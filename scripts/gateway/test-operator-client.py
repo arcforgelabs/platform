@@ -334,7 +334,7 @@ class IntegrationTests(unittest.TestCase):
                "known_hosts": "/unused-fixture", "machine_token_file": "/unused-token"}
         class CredentialBoundary(Exception):
             pass
-        for stack in ("prod-forge-openbao", "grafana", "stripe", "console"):
+        for stack in ("prod-forge-openbao", "grafana", "stripe", "console", "vultr-identities"):
             wire = "1118 tofu-apply-" + stack + " " + sha + " 6 0"
             with patch.object(client, "trusted_file", side_effect=CredentialBoundary):
                 with self.assertRaises(CredentialBoundary):
@@ -426,6 +426,51 @@ class IntegrationTests(unittest.TestCase):
             with self.subTest(wire=wire), self.assertRaises(ValueError):
                 forced.commands(wire)
             with self.assertRaises(client.Refused), patch.object(client, "trusted_file") as read:
+                client.request(wire, {})
+            read.assert_not_called()
+
+    def test_order_jobs_are_fixed_and_arc_only_before_credentials_or_sudo(self):
+        # #1166: three console jobs and one set-up job; no stack, path, option or "main".
+        sha = "a" * 40
+        fixed = {"console-migrate": ("/usr/local/sbin/platform-console", "migrate"),
+                 "console-stripe-values": ("/usr/local/sbin/platform-console", "stripe-values"),
+                 "console-runner-token": ("/usr/local/sbin/platform-console", "runner-token"),
+                 "order-vultr-keys": ("/usr/local/sbin/platform-order-setup", "vultr-keys")}
+        for name, (owner, mode) in fixed.items():
+            wire = "1166 " + name + " " + sha
+            self.assertEqual(forced.commands(wire), [(owner, mode, sha)])
+            for account, machine, allowed in (("arc-operator", "prod-arc-haven", True),
+                    ("aegis-operator", "prod-arc-maint-01", False), ("samuel", "prod-arc-haven", False)):
+                for request in (wire, "job-start " + wire):
+                    with patch.object(client, "trusted_file", side_effect=RuntimeError("credentials reached")) as read:
+                        with self.assertRaises(RuntimeError if machine == "prod-arc-haven" else client.Refused):
+                            client.request(request, {"machine_identity": machine, "gateway_host": "gateway.example",
+                                                    "openbao_addr": "https://bao.example", "known_hosts": "/pins"})
+                        self.assertEqual(read.called, machine == "prod-arc-haven")
+                with self.subTest(wire=wire, account=account), \
+                     patch.object(forced.pwd, "getpwuid", return_value=types.SimpleNamespace(pw_name=account)), \
+                     patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": wire}), \
+                     patch.object(forced.sys, "argv", ["selector"]), \
+                     patch.object(forced.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as sudo:
+                    self.assertEqual(forced.main(), 0 if allowed else 2)
+                    self.assertEqual(sudo.called, allowed)
+                    if allowed:
+                        self.assertEqual(sudo.call_args.args[0], ["/usr/bin/sudo", "-n", owner, mode, sha])
+                        self.assertEqual(sudo.call_args.kwargs["stdin"], subprocess.DEVNULL)
+        for tail in ("console-migrate main", "console-migrate " + sha + " --sql", "console-apply " + sha,
+                     "console-state-key " + sha, "console-runner-token " + sha[:-1], "console-migrate " + "A" * 40,
+                     "order-vultr-keys main", "order-vultr-keys " + sha + " --only customers",
+                     "order-vultr-keys " + sha + " --to apply/x.env", "order-place-key " + sha,
+                     "order-enable " + sha, "order-vultr-keys " + sha + ";id", "order-vultr-keys " + sha + "\n"):
+            wire = "1166 " + tail
+            with self.subTest(wire=wire), self.assertRaises(ValueError):
+                forced.commands(wire)
+            with self.assertRaises(client.Refused), patch.object(client, "trusted_file") as read:
+                client.request(wire, {})
+            read.assert_not_called()
+        for wire in ("console-migrate " + sha, "/usr/local/sbin/platform-console migrate " + sha,
+                     "1118 console-migrate " + sha, "1166 tofu-apply-console " + sha + " 1 0"):
+            with self.subTest(wire=wire), self.assertRaises(client.Refused), patch.object(client, "trusted_file") as read:
                 client.request(wire, {})
             read.assert_not_called()
 

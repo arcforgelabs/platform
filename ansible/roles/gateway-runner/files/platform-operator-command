@@ -26,7 +26,8 @@ JOB_OUTPUT_LIMIT = 8 * 1048576     # One job's kept output; the rest is drained,
 ALL_OUTPUT_LIMIT = 64 * 1048576    # All kept jobs of one account; /run also holds the locks.
 HAVEN_ONLY = ("/usr/local/sbin/platform-reviewed-plan", "/usr/local/sbin/platform-reviewed-apply",
               "/usr/local/sbin/platform-retire-worker", "/usr/local/sbin/platform-gateway-widgets",
-              "/usr/local/sbin/platform-customer-gateway")
+              "/usr/local/sbin/platform-customer-gateway",
+              "/usr/local/sbin/platform-console", "/usr/local/sbin/platform-order-setup")
 ENV = {"PATH": "/opt/platform-tools/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"}
 
 
@@ -35,7 +36,7 @@ def commands(original):
     if plan:
         return [("/usr/local/sbin/platform-reviewed-plan", "tofu/" + plan[1], plan[2])]
     # #1118: apply at the Deploy record's exact add and change counts; no delete.
-    apply = re.fullmatch(r"1118 tofu-apply-(prod-forge-openbao|grafana|stripe|console) ([0-9a-f]{40}) (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})", original)
+    apply = re.fullmatch(r"1118 tofu-apply-(prod-forge-openbao|grafana|stripe|console|vultr-identities) ([0-9a-f]{40}) (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})", original)
     if apply:
         return [("/usr/local/sbin/platform-reviewed-apply", "tofu/" + apply[1], apply[2], apply[3], apply[4])]
     widgets = re.fullmatch(r"1184 widgets-(state-key|bootstrap-plan|bootstrap|mint|plan|apply) ([0-9a-f]{40})", original)
@@ -44,6 +45,14 @@ def commands(original):
     retire = re.fullmatch(r"1047 retire-worker-(hooks|connect) ([0-9a-f]{40})", original)
     if retire:
         return [("/usr/local/sbin/platform-retire-worker", retire[1], retire[2])]
+    # #1166: the fixed jobs of the first team server order. No stack, path,
+    # target or option; the commit must be a full main SHA (never "main").
+    console = re.fullmatch(r"1166 console-(migrate|stripe-values|runner-token) ([0-9a-f]{40})", original)
+    if console:
+        return [("/usr/local/sbin/platform-console", console[1], console[2])]
+    order = re.fullmatch(r"1166 order-(vultr-keys) ([0-9a-f]{40})", original)
+    if order:
+        return [("/usr/local/sbin/platform-order-setup", order[1], order[2])]
     # #1066: the read-only check run (--check --diff) of the test box only.
     check = re.fullmatch(r"1066 customer-check-c0test ([0-9a-f]{40})", original)
     if check:

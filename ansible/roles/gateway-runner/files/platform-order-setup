@@ -1,0 +1,90 @@
+#!/usr/bin/python3 -I
+"""Fixed set-up jobs of the first team server order (handover #1166):
+sudo -n platform-order-setup vultr-keys <full main SHA>.
+
+vultr-keys: puts the two Vultr keys of tofu/customers into their env files
+with vultr-place-keys, from a copy of merged main: customers-read into
+plan/customers.env and customers into apply/customers.env. Run it after the
+tofu/vultr-identities apply. A dry run of both comes first, so a bad output
+stops the job before any write. Output names identities, user ids, ACLs and
+files only; a key is never printed and never in argv.
+
+Uses the root-owned main resolver, source unpacker and gateway locks. No
+caller identity, file, stack, path, credential, shell or provider operation
+is admitted, and "main" is not a commit: the caller names the reviewed SHA.
+A Deploy record remains an operational prerequisite.
+"""
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+
+# The tool shelf this file runs from (/opt/platform-tools/releases/<commit>),
+# else /usr/local. A job calls only the tools of its own shelf, so a role run
+# that fills a new shelf never changes the tools of a job that is running.
+def tools_root(path: str) -> str:
+    parts = os.path.realpath(path).split("/")
+    shelf = (len(parts) > 5 and parts[1:4] == ["opt", "platform-tools", "releases"]
+             and len(parts[4]) == 40 and set(parts[4]) <= set("0123456789abcdef"))
+    return "/".join(parts[:5]) if shelf else "/usr/local"
+
+
+TOOLS = tools_root(__file__)
+
+VULTR_PLACE_KEYS = f"{TOOLS}/sbin/vultr-place-keys"
+# The only identities this job places: the plan key and the apply key of
+# tofu/customers (tofu/vultr-identities variables.tf).
+VULTR_IDENTITIES = ("customers-read", "customers")
+MODES = ("vultr-keys",)
+
+
+def vultr_keys(dest, env):
+    # vultr-place-keys reads tofu/vultr-identities through platform-tofu
+    # output, which takes that stack's lock itself.
+    for dry in (("--dry-run",), ()):
+        for identity in VULTR_IDENTITIES:
+            done = subprocess.run([VULTR_PLACE_KEYS, *dry, "--only", identity], cwd=dest, env=env)
+            if done.returncode:
+                raise ValueError("vultr-place-keys refused " + identity)
+    print("platform-order-setup: the tofu/customers plan and apply keys are placed", flush=True)
+    return 0
+
+
+def main(argv):
+    if len(argv) != 2 or argv[0] not in MODES or not re.fullmatch(r"[0-9a-f]{40}", argv[1]):
+        raise SystemExit(__doc__)
+    if os.geteuid() != 0:
+        raise SystemExit("run as root")
+    loader = importlib.machinery.SourceFileLoader("platform_role_self", f"{TOOLS}/sbin/platform-role-self")
+    rs = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(rs)
+    # One set-up job at a time, then the role lock shared: no role run
+    # changes the tools while keys move. Each lock is held until this
+    # process ends.
+    rs.host_lock("order-setup")
+    rs.host_lock(rs.ROLE_LOCK, shared=True)
+    with open(rs.CONFIG) as stream:
+        repo = json.load(stream)["repo"]
+    tt = rs.load("platform_github_token", rs.LIBEXEC + "/platform-github-token")
+    ps = rs.load("platform_plan_source", rs.LIBEXEC + "/platform-plan-source")
+    token = tt.installation_token({"contents": "read"})
+    sha = rs.resolve(tt.github, repo, token, argv[1])
+    env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}
+    with tempfile.TemporaryDirectory(prefix="platform-order-setup-", dir="/run") as dest:
+        with ps.tarball(repo, token, sha) as stream:
+            base = repo.replace("/", "-")
+            rs.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+        print("platform-order-setup: " + argv[0] + " from main at " + sha, file=sys.stderr, flush=True)
+        return vultr_keys(dest, env)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except Exception as error:
+        raise SystemExit("platform-order-setup refused: " + type(error).__name__)

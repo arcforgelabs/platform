@@ -156,8 +156,9 @@ applied.
 ### Bounded reviewed apply (#1118)
 
 `1118 tofu-apply-<stack> SHA <add> <change>` lets Haven/Arc apply one named
-stack: `tofu/prod-forge-openbao`, `tofu/grafana`, `tofu/stripe` or
-`tofu/console`. The Deploy record names the stack, the SHA and the counts, and
+stack: `tofu/prod-forge-openbao`, `tofu/grafana`, `tofu/stripe`,
+`tofu/console` or `tofu/vultr-identities` (#1166; it has an apply key only
+while the one-time Vultr owner key is placed, its README steps 2 and 6). The Deploy record names the stack, the SHA and the counts, and
 Samuel's go on that record is the approval. Aegis and ordinary requests are
 refused on this certificate route (ordinary operators already have
 `platform-tofu apply`). Dedicated sudo grants only
@@ -180,6 +181,36 @@ To add a stack: one pull request changes the four lists together
 (`platform-reviewed-apply`, platform-tofu `reviewed_apply_args`, the sudoers
 template and both operator command checks), then a role run. A stack that
 needs a terminal or a YubiKey during apply cannot be added.
+
+### First team server order jobs (#1166)
+
+Handover #1166 needs gateway steps that the certificate route did not have.
+Each one is a fixed job at a full reviewed main SHA. Haven/Arc only; Aegis
+and ordinary requests are refused. No `main` alias, stack, path, target,
+identity or option is admitted, and the forced command gives every job an
+empty stdin.
+
+| Wire | Installed owner | What it does |
+|---|---|---|
+| `1166 console-migrate SHA` | `platform-console migrate SHA` | Applies the reviewed order database migrations in their pinned order |
+| `1166 console-stripe-values SHA` | `platform-console stripe-values SHA` | Root reads tofu/stripe's outputs and places the webhook secret, price IDs, credit packs and coupons in the console env files |
+| `1166 console-runner-token SHA` | `platform-console runner-token SHA` | Root reads tofu/console's order runner token and places it as `order-runner/runner-api-token.json` |
+| `1166 order-vultr-keys SHA` | `platform-order-setup vultr-keys SHA` | Root runs `vultr-place-keys --only customers-read` and `--only customers` (a dry run of both first) |
+| `1118 tofu-apply-vultr-identities SHA <add> <change>` | `platform-reviewed-apply` | The bounded apply above, for the two `tofu/customers` service users |
+
+These jobs give Arc one more apply stack and three jobs that move a secret
+inside the gateway. In each of the three, root copies the value from OpenTofu state to
+its fixed file; the value is never printed, never in argv and never leaves
+the gateway. Arc gets no general `platform-tofu`, `place-key`,
+`vultr-place-keys` or mint script. The lane of each job is in
+[lanes.toml](../scripts/gateway/lanes.toml): only `console.migrate` is
+no-stop; a job that moves a secret needs Samuel's go on its Deploy record.
+Source support is not a live go.
+
+Not on this route: a key that a person makes in a provider console (the four
+Stripe restricted keys, the Vultr owner key) still needs a placement path,
+and the tofu/stripe state set-up and the stage 7 backup key mint have no
+fixed job yet.
 
 ### Bounded read-only Console and Keycloak plans (#1020)
 

@@ -35,6 +35,10 @@ why = "read-only plan on Arc's route"
 lane = "no-stop"
 why = "apply at the record's exact add and change counts, with no delete; an add with a cost goes to named-go"
 
+[job."reviewed-apply.apply-vultr-identities"]
+lane = "named-go"
+why = "makes Vultr API users and their keys with the one-time owner key (first team server order, #1166)"
+
 [job."tofu.apply"]
 lane = "named-go"
 why = "a hand apply has no count check in code"
@@ -242,6 +246,22 @@ why = "a provider key read with Samuel's staff sign-in"
 [job."place-key.place"]
 lane = "one-sitting"
 why = "a copied key placed from Samuel's session"
+
+[job."console.migrate"]
+lane = "no-stop"
+why = "adds the reviewed order database tables in their pinned order; a migration that deletes goes to named-go"
+
+[job."console.stripe-values"]
+lane = "named-go"
+why = "root copies the Stripe webhook secret and price IDs from state to the console env files; no person sees the secret"
+
+[job."console.runner-token"]
+lane = "named-go"
+why = "root copies the order runner's console API token from state to its key file; no person sees it"
+
+[job."order-setup.vultr-keys"]
+lane = "named-go"
+why = "root copies the two tofu/customers Vultr keys from state to their env files; no person sees them"
 
 [job."retire-worker.delete"]
 lane = "named-go"
