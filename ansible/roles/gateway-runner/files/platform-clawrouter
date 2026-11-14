@@ -31,23 +31,51 @@ meter (a timer, off until its Deploy record):
   markup (credits design: over-allowance = 5x router cost). Sandbox key only
   until Samuel's live go.
 
+The router's admin interface has two locks (tofu/clawrouter-access): the
+Access service token of this gateway, then the router's own admin token. This
+job reads the Access token at run time from the stack's outputs
+(`platform-tofu output tofu/clawrouter-access`, in a tree of main), so no
+file on the gateway holds a copy and a replaced token needs no hand step.
+
 Files (names only; never printed):
-  /etc/arcforge/secrets/platform/clawrouter/admin.json
-      {"admin_token", "access_client_id", "access_client_secret"}
+  /etc/arcforge/secrets/platform/clawrouter/admin.json      {"admin_token"}
   /etc/arcforge/secrets/platform/clawrouter/metronome-key   (sandbox)
   /etc/arcforge/platform/clawrouter.enabled                  (activation)
 Errors print their type or HTTP status only: provider bodies can echo secrets.
 """
+import contextlib
 import hashlib
 import json
 import os
 import re
 import secrets
+import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
 
+
+# The tool shelf this file runs from (/opt/platform-tools/releases/<commit>),
+# else /usr/local. A job calls only the tools of its own shelf, so a role run
+# that fills a new shelf never changes the tools of a job that is running.
+def tools_root(path: str) -> str:
+    parts = os.path.realpath(path).split("/")
+    shelf = (len(parts) > 5 and parts[1:4] == ["opt", "platform-tools", "releases"]
+             and len(parts[4]) == 40 and set(parts[4]) <= set("0123456789abcdef"))
+    return "/".join(parts[:5]) if shelf else "/usr/local"
+
+
+TOOLS = tools_root(__file__)
+
+PLATFORM_TOFU = f"{TOOLS}/sbin/platform-tofu"
+ROLE_SELF = f"{TOOLS}/sbin/platform-role-self"
+REPO = "arcforgelabs/platform"
+ACCESS_STACK = "tofu/clawrouter-access"
+# Values that go into request headers: no space and no control character.
+ACCESS_ID = re.compile(r"[0-9A-Za-z._-]{8,128}")
+HEADER_SECRET = re.compile(r"[\x21-\x7e]{16,512}")
 ROUTER = "https://clawrouter.arcforge.au"
 METRONOME = "https://api.metronome.com"
 SECRETS = "/etc/arcforge/secrets/platform/clawrouter"
@@ -297,6 +325,63 @@ def metronome_ingest(key: str, call=https, base: str = METRONOME):
 
 # ---- Host wiring ------------------------------------------------------------
 
+def admin_token(admin: dict) -> str:
+    """The router's own admin token from admin.json, which holds nothing else."""
+    if not isinstance(admin, dict) or set(admin) != {"admin_token"} or not isinstance(admin["admin_token"], str) \
+            or not HEADER_SECRET.fullmatch(admin["admin_token"]):
+        raise Refused("the router admin file is not the expected form (admin_token only)")
+    return admin["admin_token"]
+
+
+def access_token(dest: str, run=subprocess.run, tofu: str = PLATFORM_TOFU) -> dict:
+    """This gateway's Access service token, from the stack's outputs in dest.
+
+    platform-tofu output runs only init and output, under the stack's lock.
+    Its JSON holds the secret, so it is read from a pipe and never printed.
+    """
+    env = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/root", "LANG": "C.UTF-8"}
+    out = run([tofu, "output", ACCESS_STACK], cwd=dest, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
+    if out.returncode:
+        raise Refused(f"platform-tofu could not read the outputs of {ACCESS_STACK}")
+    try:
+        outputs = json.loads(out.stdout)
+        client_id = outputs["gateway_access_client_id"]["value"]
+        secret = outputs["gateway_access_client_secret"]["value"]
+    except (ValueError, KeyError, TypeError):
+        raise Refused(f"{ACCESS_STACK} has no gateway Access token; apply it first") from None
+    if not isinstance(client_id, str) or not ACCESS_ID.fullmatch(client_id) \
+            or not isinstance(secret, str) or not HEADER_SECRET.fullmatch(secret):
+        raise Refused(f"{ACCESS_STACK} gave an Access token of an invalid form")
+    return {"access_client_id": client_id, "access_client_secret": secret}
+
+
+def load_module(name: str, path: str):
+    import importlib.machinery
+    import importlib.util
+    loader = importlib.machinery.SourceFileLoader(name, path)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
+    loader.exec_module(module)
+    return module
+
+
+@contextlib.contextmanager
+def tree_of_main():
+    """A fresh tree of main, for the meter (it has no caller that gives one)."""
+    rs = load_module("platform_role_self", ROLE_SELF)
+    with open(rs.CONFIG) as f:
+        if json.load(f)["repo"] != REPO:
+            raise Refused("unexpected source repository")
+    token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
+    plan_source = rs.load("platform_plan_source", f"{rs.LIBEXEC}/platform-plan-source")
+    token = token_tool.installation_token({"contents": "read"})
+    sha = rs.resolve(token_tool.github, REPO, token, "main")
+    with tempfile.TemporaryDirectory(prefix="clawrouter-", dir=rs.LOCK_DIR) as dest:
+        with plan_source.tarball(REPO, token, sha) as stream:
+            base = REPO.replace("/", "-")
+            rs.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+        yield dest
+
+
 def load_catalogue(root: str) -> dict:
     with open(os.path.join(root, "catalogue/boxes.json")) as f:
         catalogue = json.load(f)
@@ -321,16 +406,24 @@ def main(argv: list) -> int:
         return 3
     try:
         with open(ADMIN) as f:
-            router = Router(json.load(f))
+            token = admin_token(json.load(f))
         if argv[1] == "meter":
             with open(METRONOME_KEY) as f:
                 key = f.read().strip()
+            with tree_of_main() as root:
+                router = Router({"admin_token": token, **access_token(root)})
             print(f"platform-clawrouter: sent {meter(router, metronome_ingest(key))} usage events")
             return 0
         root = os.environ.get("PLATFORM_CHECKOUT", "")
         if not root:
             raise Refused("no checkout of main (PLATFORM_CHECKOUT)")
-        print("platform-clawrouter: " + ensure_box(router, argv[2], argv[3], argv[4], load_catalogue(root)))
+        catalogue = load_catalogue(root)
+        # A product with no allowance gets no policy: ensure_box makes no call
+        # to the router then, so the Access token is not read.
+        router = None
+        if budget_micros(argv[4], catalogue) is not None:
+            router = Router({"admin_token": token, **access_token(root)})
+        print("platform-clawrouter: " + ensure_box(router, argv[2], argv[3], argv[4], catalogue))
         return 0
     except Exception as error:
         reason = str(error) if isinstance(error, (Refused, HTTPError)) else type(error).__name__

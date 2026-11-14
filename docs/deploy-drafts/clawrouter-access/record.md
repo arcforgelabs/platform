@@ -14,8 +14,9 @@ Two Access apps and two Access objects as code: the dashboard paths and
 /v1/admin admit only the staff gateway's service token. No person signs in
 from the internet (Samuel, 13 Nov: only the staff Keycloak and its security
 gateways reach router admin). Model calls keep
-the per-box router key and get no Access app. Then the gateway's admin.json gets
-the new service token (#1167 reads it).
+the per-box router key and get no Access app. The gateway's router job
+(`platform-clawrouter`, #1167) reads the new service token from the stack's
+outputs at each run; no file on the gateway holds a copy.
 
 ### Gates before this record opens
 1. #1173 inventory. Arc's anonymous read (13 Nov 21:52 UTC) shows that Access
@@ -47,17 +48,18 @@ NOT RUN. Order, one gateway job at a time:
    steps by pull request, then plan again.
 5. `sudo -n platform-tofu apply tofu/clawrouter-access`. YUBIKEY: Samuel's
    approval of the apply.
-6. Write `gateway_access_client_id` and `gateway_access_client_secret` into
-   `/etc/arcforge/secrets/platform/clawrouter/admin.json` (root only, 0600),
-   never to a screen or log. Set register row
-   `clawrouter-gateway-access-token` to live with made and expires dates.
+6. No hand step for the service token: `platform-clawrouter` reads
+   `gateway_access_client_id` and `gateway_access_client_secret` from the
+   stack's outputs at each run (a pipe, never a screen or log). Set register
+   row `clawrouter-gateway-access-token` to live with made and expires dates.
 7. Router owner sets the new audience values; delete each old app named in
    gate 1.
 
 ### Proof
 - No token: /dashboard and /v1/admin are refused, with no sign-in page.
 - A box router key on /v1/admin: refused by Access.
-- `platform-clawrouter` reads /v1/admin/policies with admin.json: 200.
+- `platform-clawrouter` reads /v1/admin/policies: 200 (after the ClawRouter
+  activation Deploy record places the router's admin token).
 - A box model call on /v1 with its router key: unchanged.
 
 ### Result
