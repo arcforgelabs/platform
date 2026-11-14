@@ -11,6 +11,8 @@
 #   gateway-deploy.sh mail-delivery  copy the management client and the mail
 #                                token from OpenBao into plan/ and
 #                                apply/keycloak.env (#1191)
+#   gateway-deploy.sh console-handoff  the console's two Keycloak admin keys
+#                                from state outputs into OpenBao (#1212)
 #   migrate-management/check-management/retire-bootstrap: explicit cutover
 #   master-events: master audit policy during bootstrap/private recovery
 #
@@ -29,10 +31,10 @@ KV="${KEYCLOAK_KV:-keycloak-customer}"
 PLATFORM_TOFU="${PLATFORM_TOFU:-/usr/local/sbin/platform-tofu}"
 RUN_DIR="${KEYCLOAK_RUN_DIR:-/run}"
 
-usage() { die "usage: gateway-deploy.sh keys|playbook|realm|mail-delivery|migrate-management|check-management|retire-bootstrap|master-events|profile-schema|profile-schema-bootstrap|profile-review|profile-adopt|staff-status|staff-invite"; }
+usage() { die "usage: gateway-deploy.sh keys|playbook|realm|mail-delivery|console-handoff|migrate-management|check-management|retire-bootstrap|master-events|profile-schema|profile-schema-bootstrap|profile-review|profile-adopt|staff-status|staff-invite"; }
 [ $# -eq 1 ] || usage
 step="$1"
-case "$step" in keys | playbook | realm | mail-delivery | migrate-management | check-management | retire-bootstrap | master-events | profile-schema | profile-schema-bootstrap | profile-review | profile-adopt | staff-status | staff-invite) ;; *) usage ;; esac
+case "$step" in keys | playbook | realm | mail-delivery | console-handoff | migrate-management | check-management | retire-bootstrap | master-events | profile-schema | profile-schema-bootstrap | profile-review | profile-adopt | staff-status | staff-invite) ;; *) usage ;; esac
 
 need_root
 # Local artifact operations neither read credentials nor contact a provider.
@@ -178,6 +180,49 @@ mail_delivery() {
   mail_env
   deliver_env "KEYCLOAK_CLIENT_ID KEYCLOAK_CLIENT_SECRET KEYCLOAK_ACCESS_TOKEN" \
     TF_VAR_management_auth_realm TF_VAR_management_client_id TF_VAR_management_client_secret TF_VAR_mail_token
+}
+
+# The console's two keys for the Keycloak admin API, from encrypted state to
+# OpenBao (#1212, #1166): the console-accounts client (tofu/keycloak) and the
+# Access service token of the admin route (tofu/keycloak-host). Each path gets
+# exactly client_id and client_secret, written once with check-and-set 0. A
+# second run keeps a path that holds the same values and stops on a path that
+# holds other values: rotation is its own reviewed step. Names only.
+console_handoff() {
+  run="$(mktemp -d "$RUN_DIR/platform-keycloak.XXXXXX")"
+  chmod 0700 "$run"
+  (
+    umask 077
+    "$PLATFORM_TOFU" output tofu/keycloak >"$run/keycloak.json" ||
+      die "could not read tofu/keycloak outputs; nothing written"
+    "$PLATFORM_TOFU" output tofu/keycloak-host >"$run/host.json" ||
+      die "could not read tofu/keycloak-host outputs; nothing written"
+    jq -ce '.console_accounts_client.value | select(type == "object") | {client_id, client_secret}' \
+      "$run/keycloak.json" >"$run/console-accounts-client" ||
+      die "no console_accounts_client output: apply tofu/keycloak first; nothing written"
+    jq -ce '.admin_api_service_token.value | select(type == "object") | {client_id, client_secret}' \
+      "$run/host.json" >"$run/admin-api-token" ||
+      die "no admin_api_service_token output: apply tofu/keycloak-host with the admin route first; nothing written"
+    rm -f "$run/keycloak.json" "$run/host.json"
+    local f
+    for f in console-accounts-client admin-api-token; do
+      jq -e 'all(.[]; type == "string" and length > 0 and (test("[\\r\\n]") | not))' "$run/$f" >/dev/null ||
+        die "the $f output is not two plain values; nothing written"
+    done
+    for f in console-accounts-client admin-api-token; do
+      if has "$f"; then
+        bao kv get -mount=secret -format=json "$KV/$f" | jq -cS '.data.data' >"$run/$f.stored"
+        if [ "$(jq -cS . "$run/$f")" = "$(cat "$run/$f.stored")" ]; then
+          say "$f: already in OpenBao with the same values, kept"
+          continue
+        fi
+        die "$f: OpenBao holds other values; not overwritten (rotation is a separate reviewed step)"
+      fi
+      bao kv put -mount=secret -cas=0 "$KV/$f" - <"$run/$f" >/dev/null ||
+        die "could not store $f"
+      say "$f: stored at secret/$KV/$f (client_id, client_secret)"
+    done
+  )
 }
 
 bootstrap_env() {
@@ -391,6 +436,7 @@ case "$step" in
   check-management) check_management ;;
   retire-bootstrap) retire_bootstrap ;;
   mail-delivery) mail_delivery ;;
+  console-handoff) console_handoff ;;
   master-events) master_events ;;
   profile-schema | profile-schema-bootstrap) profile_schema ;;
   staff-status | staff-invite) staff ;;

@@ -68,9 +68,12 @@ step serves sign-in by an account's own identity provider, found by email
 domain. We link none, and with the step the sign-in turns into two pages as
 soon as one account exists.
 
-The client secret goes from encrypted state to OpenBao
+The client secret goes from encrypted state (sensitive output
+`console_accounts_client`) to OpenBao
 `secret/keycloak-customer/console-accounts-client` (fields `client_id`,
-`client_secret`) and from there to the console Worker as a Worker secret.
+`client_secret`) through `platform-keycloak console-handoff <main SHA>` (Arc:
+`1212 keycloak-console-handoff SHA`, named go, check-and-set 0), and from
+there to the console Worker as a Worker secret.
 Register row `keycloak-console-accounts-client`.
 
 Keycloak cannot push removals to Access (no outbound SCIM), so the console
