@@ -204,9 +204,13 @@ ancestry, fresh private tree, shared role lock). It then runs platform-tofu
 root mode as `PLATFORM_TOFU_JOB=reviewed-apply`, which admits only init, a plan
 saved to `reviewed.tfplan`, `show -json` of that file and apply of that saved
 file, on the named stacks. Before the apply, the saved plan must be exactly
-`<add>` creates and `<change>` updates. Any delete, replace, import, move or
+`<add>` creates and `<change>` updates. Any delete, replace, move or
 forget, any other count, or a check block of the stack that fails, stops the
-run with nothing applied. Deletes stay
+run with nothing applied. An import also stops it, unless its address is on
+the fixed `IMPORTS` list of that stack in the helper (today only
+`cloudflare_zero_trust_access_application.console` of tofu/clawrouter-access,
+#1196). A listed import counts in `<change>` when it also updates, and the job
+prints its address. Deletes stay
 with a person (`platform-tofu destroy-target`). An in-place update can still
 lose data (a resize, a rule removed, a price made inactive), and any SHA on
 main is accepted, so an older SHA is a rollback: the Deploy record must name

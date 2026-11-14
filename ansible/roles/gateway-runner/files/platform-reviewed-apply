@@ -6,8 +6,8 @@
 
 The Deploy record names the stack, the SHA and the counts; Samuel's go on it is
 the approval. This job does not decide anything: it refuses unless the plan is
-exactly that many creates and updates, with no delete, replace, import, forget
-or move, and no check block of the stack that fails. Deletes stay with a person (platform-tofu destroy-target).
+exactly that many creates and updates, with no delete, replace, forget or
+move, no import outside IMPORTS, and no check block of the stack that fails. Deletes stay with a person (platform-tofu destroy-target).
 
 Steps, each stopping the run on any surprise:
 1. The source at the SHA, as platform-reviewed-plan takes it (on main, fresh
@@ -64,6 +64,14 @@ STACKS = ("tofu/prod-forge-openbao", "tofu/grafana", "tofu/stripe", "tofu/consol
 COUNT = re.compile(r"(0|[1-9][0-9]{0,2})")
 # Stacks of the count mode: their plan route has no read-only provider key yet.
 COUNT_STACKS = ("tofu/keycloak", "tofu/keycloak-host")
+# The only imports an apply may carry: a fixed address list for each stack.
+# An import may come with an update (it counts in <change>), never with a
+# delete or replace. Once applied, the import block is a no-op, so a later plan
+# has no import and this list does not block it.
+IMPORTS = {
+    # #1196: the hand-built "ClawRouter Console" Access application, brought into code once (PR #1277).
+    "tofu/clawrouter-access": ("cloudflare_zero_trust_access_application.console",),
+}
 
 
 class Refused(Exception):
@@ -74,8 +82,8 @@ class Applied(Exception):
     """The apply ran (or may have run) and then something was wrong."""
 
 
-def counts(plan: dict) -> tuple[int, int]:
-    """(add, change) of a plan that has only creates and updates."""
+def counts(plan: dict, stack: str = "") -> tuple[int, int]:
+    """(add, change) of a plan that has only creates and updates, and only the imports of IMPORTS[stack]."""
     # A check block that fails is the stack's own stop rule (for example a
     # hand-built resource the plan cannot see). The apply never runs past it.
     for check in plan.get("checks") or []:
@@ -85,7 +93,7 @@ def counts(plan: dict) -> tuple[int, int]:
     for row in plan.get("resource_changes", []):
         body = row["change"]
         actions = body["actions"]
-        if body.get("importing") is not None:
+        if body.get("importing") is not None and row["address"] not in IMPORTS.get(stack, ()):
             raise Refused(f"the plan imports {row['address']}")
         if row.get("previous_address"):
             raise Refused(f"the plan moves {row['previous_address']} to {row['address']}")
@@ -114,7 +122,12 @@ def tofu(dest: str, stack: str, *args: str, out=None) -> subprocess.CompletedPro
 def plan_counts(dest: str, stack: str) -> tuple[int, int]:
     tofu(dest, stack, "plan", "-input=false", "-no-color", f"-out={PLAN}")
     shown = tofu(dest, stack, "show", "-json", PLAN, out=subprocess.PIPE)
-    return counts(json.loads(shown.stdout))
+    plan = json.loads(shown.stdout)
+    got = counts(plan, stack)
+    for row in plan.get("resource_changes", []):
+        if row["change"].get("importing") is not None:
+            print(f"platform-reviewed-apply: the plan imports {row['address']} (a listed import)", file=sys.stderr)
+    return got
 
 
 def summary(plan: dict) -> list[str]:
