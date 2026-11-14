@@ -95,7 +95,9 @@ def request(command, config):
     pickup = re.fullmatch(r"781 device-pickup ([1-9][0-9]{0,6})", command_checked)
     job = re.fullmatch(r"(role-run|wazuh-manager|wazuh-agent-(?:gateway|keycloak|openbao|openbao-2|openbao-3|openbao-unseal)|wazuh-manager-check|wazuh-agent-(?:gateway|keycloak|openbao|openbao-2|openbao-3|openbao-unseal)-check) [0-9a-f]{40}", command_checked)
     team = re.fullmatch(r"846 team-(check|layout|apply|sandbox-test|restore-test|tunnel-proof|tunnel-proof-cleanup) [0-9a-f]{40}", command_checked)
-    plan = re.fullmatch(r"tofu-plan-(console|keycloak|customers|estate) [0-9a-f]{40}", command_checked)
+    plan = re.fullmatch(r"tofu-plan-(arc-a2a|clawrouter-access|clawsweeper-worker|console|crabbox-coordinator|customers|docs-site|edge-logs|edge-rules|estate|gateway-widgets|github|grafana|keycloak|keycloak-host|maintenance-gateway|oce-canary|octopool|prod-forge-gateway|prod-forge-openbao|retire|staff-keycloak|staff-keycloak-host|stripe|tailscale|vultr-identities|wazuh-host|work-gateway|xforge-p4-backup|zone-security) [0-9a-f]{40}", command_checked)
+    # Deploy gate step 4: no-stop job types (scripts/gateway/lanes.toml), Haven only.
+    lane = re.fullmatch(r"(customer-(check|apply|users|sandbox-test|backup-now|restore-test) [bc][0-9abcdefghjkmnpqrstvwxyz]{5}|staff-keycloak-(check|apply)|openbao-(playbook-check|raft-playbook-check|unseal-playbook-check|agent-check|raft-check|snapshot-check|transit-check|gate)) [0-9a-f]{40}", command_checked)
     # #1184: Gandalf only; no caller stack, path, target or counts.
     widgets = re.fullmatch(r"1184 widgets-(state-key|bootstrap-plan|bootstrap|mint|plan|apply) [0-9a-f]{40}", command_checked)
     # #1047: the fixed retired-Worker delete, Haven only like the plan route.
@@ -107,7 +109,7 @@ def request(command, config):
     # #1166: the fixed jobs of the first team server order, Haven only.
     order = re.fullmatch(r"1166 (console-(migrate|stripe-values|runner-token)|order-(vultr-keys|stripe-state-key|state-buckets|stripe-state-keys|backup-key-[bc][0-9a-hjkmnp-tv-z]{5})) [0-9a-f]{40}", command_checked)
     status = command_checked in ("wazuh-status", "wazuh-alloy-pause")
-    if not reads and not widgets and not plan and not apply and not retire and not check and not order and not job and not team and not status and not (pickup and int(pickup[1]) <= 4194304):
+    if not reads and not widgets and not plan and not lane and not apply and not retire and not check and not order and not job and not team and not status and not (pickup and int(pickup[1]) <= 4194304):
         raise Refused("invalid command")
     # Owner-installed selection only: role, principal and account are inseparable.
     identities = {
@@ -117,7 +119,7 @@ def request(command, config):
     identity = config.get("machine_identity", "prod-arc-haven")
     if identity not in identities:
         raise Refused("unrecognized installed machine identity")
-    if (widgets or plan or apply or retire or check or order) and identity != "prod-arc-haven":
+    if (widgets or plan or lane or apply or retire or check or order) and identity != "prod-arc-haven":
         raise Refused("plan, apply, retire, widgets, check and order routes are Haven only")
     signing_role, principal, account = identities[identity]
     host = config["gateway_host"]

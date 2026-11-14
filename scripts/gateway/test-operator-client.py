@@ -313,7 +313,7 @@ class IntegrationTests(unittest.TestCase):
                         self.assertEqual(set(run.call_args.kwargs["env"]), {"PATH", "LANG"})
                     else:
                         run.assert_not_called()
-        bad = ["tofu-plan-other " + sha, "tofu-apply-console " + sha, "tofu-plan-github " + sha,
+        bad = ["tofu-plan-other " + sha, "tofu-apply-console " + sha, "tofu-plan-bootstrap " + sha, "tofu-plan-modules " + sha,
                "tofu-plan-console main", "tofu-plan-console " + "A" * 40,
                "tofu-plan-console " + sha[:-1], "tofu-plan-console " + sha + " -destroy",
                "tofu-plan-console " + sha + ";id", "tofu-plan-console " + sha + "\n",
@@ -557,6 +557,79 @@ class IntegrationTests(unittest.TestCase):
                     patch.object(forced.sys, "argv", ["selector"]), patch.object(forced.subprocess, "run") as run:
                 self.assertEqual(forced.main(), 2)
                 run.assert_not_called()
+
+    def test_no_stop_lane_routes_are_fixed_and_haven_only(self):
+        # Deploy gate step 4: Arc's routes for no-stop job types (scripts/gateway/lanes.toml).
+        import re, tomllib
+        sha = "a" * 40
+        cfg = {"gateway_host": "gateway.example", "openbao_addr": "https://bao.example",
+               "known_hosts": "/unused-fixture", "machine_token_file": "/unused-token"}
+        class CredentialBoundary(Exception):
+            pass
+        good = {
+            "customer-apply c0test " + sha: ["platform-customer-gateway", "apply", "c0test", sha],
+            "customer-users b1a2c3 " + sha: ["platform-customer-gateway", "users", "b1a2c3", sha],
+            "customer-backup-now c0test " + sha: ["platform-customer-gateway", "backup-now", "c0test", sha],
+            "customer-restore-test c0test " + sha: ["platform-customer-gateway", "restore-test", "c0test", sha],
+            "staff-keycloak-check " + sha: ["platform-staff-keycloak", "check", sha],
+            "staff-keycloak-apply " + sha: ["platform-staff-keycloak", "apply", sha],
+            "openbao-raft-playbook-check " + sha: ["platform-openbao", "raft-playbook-check", sha],
+            "openbao-raft-check " + sha: ["platform-openbao", "raft-check", sha],
+            "tofu-plan-github " + sha: ["platform-reviewed-plan", "tofu/github", sha],
+            # #1166: the two no-stop jobs of the first team server order.
+            "1166 console-migrate " + sha: ["platform-console", "migrate", sha],
+            "1166 order-stripe-state-key " + sha: ["platform-order-setup", "stripe-state-key", sha],
+        }
+        sudoers = (ROOT / "ansible/roles/gateway-runner/templates/openclaw-operator-sudoers.j2").read_text()
+        grants = [rule.strip().partition(" ")[::2] for line in sudoers.splitlines() if line.startswith("arc-operator ") for rule in line.split("NOPASSWD:", 1)[1].split(", ")]
+        for wire, row in good.items():
+            with self.subTest(wire=wire):
+                with patch.object(client, "trusted_file", side_effect=CredentialBoundary), self.assertRaises(CredentialBoundary):
+                    client.request(wire, cfg)
+                with patch.object(client, "trusted_file") as read, self.assertRaises(client.Refused):
+                    client.request(wire, dict(cfg, machine_identity="prod-arc-maint-01"))
+                read.assert_not_called()
+                self.assertEqual([list(r) for r in forced.commands(wire)], [["/usr/local/sbin/" + row[0], *row[1:]]])
+                # The sudoers rule admits exactly what the forced command sends.
+                self.assertTrue(any(path == "/usr/local/sbin/" + row[0] and re.fullmatch(args, " ".join(row[1:])) for path, args in grants), wire)
+                for account, expected in (("arc-operator", 0), ("aegis-operator", 2)):
+                    with patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": wire}), patch.object(forced.pwd, "getpwuid", return_value=types.SimpleNamespace(pw_name=account)), \
+                            patch.object(forced.sys, "argv", ["selector"]), patch.object(forced.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
+                        self.assertEqual(forced.main(), expected)
+                        self.assertEqual(run.call_count, int(expected == 0))
+        bad = ["customer-model-login c0test " + sha, "customer-apply prod-arc-haven-02 " + sha, "customer-apply c0test main",
+               "customer-apply c0test " + sha + " --tags=all", "customer-apply ../c0test " + sha, "customer-destroy c0test " + sha,
+               "staff-keycloak-fetch-sealed " + sha, "staff-keycloak-apply main",
+               "openbao-playbook " + sha, "openbao-raft-playbook " + sha, "openbao-init " + sha, "openbao-staff " + sha,
+               "openbao-raft-staff " + sha, "openbao-unseal-open " + sha, "openbao-arc-keys " + sha, "openbao-drill-host-up " + sha]
+        for wire in bad:
+            with self.subTest(wire=wire), patch.object(client, "trusted_file") as read, self.assertRaises(client.Refused):
+                client.request(wire, cfg)
+            read.assert_not_called()
+            with self.assertRaises(ValueError):
+                forced.commands(wire)
+        for tool, args in (("platform-openbao", "playbook " + sha), ("platform-openbao", "raft-staff " + sha), ("platform-openbao", "init " + sha),
+                           ("platform-staff-keycloak", "fetch-sealed"), ("platform-customer-gateway", "model-login c0test " + sha),
+                           ("platform-customer-gateway", "apply c0test main"), ("platform-reviewed-plan", "tofu/bootstrap " + sha)):
+            self.assertFalse(any(path.endswith("/" + tool) and re.fullmatch(rule, args) for path, rule in grants), (tool, args))
+        # Every route is a no-stop row of the lane list, and the plan list is every stack but bootstrap.
+        with open(ROOT / "scripts/gateway/lanes.toml", "rb") as f:
+            lanes = tomllib.load(f)["job"]
+        for wire in good:
+            name = wire.split(" ")[1 if wire.startswith("1166 ") else 0]
+            key = ("reviewed-plan.plan" if name.startswith("tofu-plan-") else
+                   "console." + name[len("console-"):] if name.startswith("console-") else
+                   "order-setup." + name[len("order-"):] if name.startswith("order-") else
+                   "customer-gateway." + name[len("customer-"):] if name.startswith("customer-") else
+                   "staff-keycloak." + name[len("staff-keycloak-"):] if name.startswith("staff-keycloak-") else
+                   "openbao." + name[len("openbao-"):])
+            self.assertEqual(lanes[key]["lane"], "no-stop", key)
+        plan = load("reviewed_plan", ROOT / "ansible/roles/gateway-runner/files/platform-reviewed-plan")
+        stacks = sorted("tofu/" + d.name for d in (ROOT / "tofu").iterdir() if d.is_dir() and d.name not in ("modules", "bootstrap"))
+        self.assertEqual(sorted(plan.STACKS), stacks)
+        for stack in stacks:
+            self.assertTrue(forced.commands("tofu-plan-" + stack[5:] + " " + sha))
+            self.assertTrue(any(path.endswith("platform-reviewed-plan") and re.fullmatch(args, stack + " " + sha) for path, args in grants), stack)
 
 
 if __name__ == "__main__":

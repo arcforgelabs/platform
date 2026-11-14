@@ -202,14 +202,17 @@ class ReviewedPlanTests(unittest.TestCase):
                         grants.append((path, args))
             def allowed(path, args):
                 return any(p == path and re.fullmatch(pattern, args) for p, pattern in grants)
-            for stack in ("console", "keycloak", "customers", "estate", "other", "../console", "github"):
+            for stack in ("console", "keycloak", "customers", "estate", "other", "../console", "github", "bootstrap", "modules"):
                 for ref in (SHA, "main", "A" * 40, SHA + " --target=x"):
                     self.assertEqual(bool(allowed("/usr/local/sbin/platform-reviewed-plan", "tofu/" + stack + " " + ref)),
-                                     account == "arc-operator" and stack in ("console", "keycloak", "customers", "estate") and ref == SHA)
-            for args in ("check c0test " + SHA, "apply c0test " + SHA, "check c7k2mq " + SHA, "check c0test main",
-                         "users c0test " + SHA, "check c0test " + SHA + " --diff", "model-login c0test " + SHA):
+                                     account == "arc-operator" and stack in ("console", "keycloak", "customers", "estate", "github") and ref == SHA)
+            # Deploy gate step 4: the no-stop modes for one box ID at a full SHA; never model-login, main or options.
+            for args, ok in (("check c0test " + SHA, True), ("apply c0test " + SHA, True), ("check c7k2mq " + SHA, True),
+                             ("users c0test " + SHA, True), ("backup-now c0test " + SHA, True), ("check c0test main", False),
+                             ("check c0test " + SHA + " --diff", False), ("model-login c0test " + SHA, False),
+                             ("apply prod-arc-haven-02 " + SHA, False), ("destroy c0test " + SHA, False)):
                 self.assertEqual(bool(allowed("/usr/local/sbin/platform-customer-gateway", args)),
-                                 account == "arc-operator" and args == "check c0test " + SHA)
+                                 account == "arc-operator" and ok, args)
             for target in ("hooks", "connect", "other", "hooks connect"):
                 for ref in (SHA, "main", "A" * 40, SHA + " --target=x"):
                     self.assertEqual(bool(allowed("/usr/local/sbin/platform-retire-worker", target + " " + ref)),
