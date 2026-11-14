@@ -16,7 +16,13 @@ does while it is on.
 the last good run to the commit (GitHub's compare), gives each file its rule
 in scripts/gateway/batch-map.toml at that commit, and prints the steps a run
 would start. A file with no rule stops a run with nothing done. With no last
-good run, or more than 300 changed files, every batch job runs.
+good run, every batch job runs. With 300 or more changed files (GitHub lists
+no more) it refuses: run the batch at an earlier commit first.
+
+A role run outside the batch (a direct role-run job) changes the tools the
+last good run installed. The role writes its commit to box-users-sync.ref;
+when that is not the commit the last good run saw, every batch job runs.
+A direct security manager run leaves no such mark: run a batch after it.
 
 "run" holds /run/platform-batch/gateway-batch.lock alone, so two runs never
 overlap; a second run waits in line, then deploys only what is still new.
@@ -66,6 +72,7 @@ role = load("platform_role_self", os.path.join(HERE, "platform-role-self"))
 Refused = role.Refused
 
 STATE = "/var/lib/platform-batch"
+ROLE_REF = "/etc/arcforge/platform/box-users-sync.ref"  # the commit of the last role run (tasks/box-users-sync.yml)
 LOCK_DIR = "/run/platform-batch"
 MAP = "scripts/gateway/batch-map.toml"
 LANES = "scripts/gateway/lanes.toml"
@@ -140,7 +147,9 @@ class GitHub:
         """GitHub's compare status from base to sha, the changed paths (old
         and new name of a move), and True when GitHub listed only some."""
         result = self.get(f"/compare/{base}...{sha}?per_page=1")
-        listed = result.get("files", [])
+        listed = result.get("files")
+        if not isinstance(listed, list):
+            raise Refused("GitHub's compare gave no file list; nothing ran")
         paths = set()
         for item in listed:
             paths.add(item["filename"])
@@ -165,6 +174,8 @@ def load_map(text: str) -> list[dict]:
 def matches(path: str, pattern: str) -> bool:
     if pattern.endswith("/**"):
         return path.startswith(pattern[:-2])
+    if "/" not in pattern and "/" in path:
+        return False  # "*.md" is a file at the top of the repo, not in any folder
     return fnmatch.fnmatchcase(path, pattern)
 
 
@@ -204,11 +215,13 @@ def plan(gh, sha: str, base, rules: list[dict], lanes: dict) -> dict:
             if rule.get("outside"):
                 outside.setdefault(rule["outside"], []).append(path)
         if partial:
-            needed = set(ORDER)
-            result["note"] = f"GitHub listed only {FILE_LIMIT} changed files: every batch job runs; the outside list may be short"
+            raise Refused(f"GitHub lists at most {FILE_LIMIT} changed files, so some files have no check; "
+                          "run the batch at an earlier commit on main first; nothing ran")
     result["steps"] = steps_for(needed)
     result["outside"] = [{"why": why, "count": len(paths), "paths": paths[:20]} for why, paths in outside.items()]
-    # A step runs with no go only in the no-stop lane, and never when its row says it deletes.
+    # A step runs with no go only in the no-stop lane, and never when its lane row
+    # says it deletes (deletes = true). A role run's removal of retired files is
+    # part of its no-stop lane; lanes.toml marks a real delete with its own lane.
     result["held"] = [step for step in result["steps"]
                       if lanes.get(LANE[step], {}).get("lane") != "no-stop" or lanes.get(LANE[step], {}).get("deletes")]
     return result
@@ -218,11 +231,30 @@ def read_rules(gh, sha: str):
     return load_map(gh.file(MAP, sha)), tomllib.loads(gh.file(LANES, sha)).get("job", {})
 
 
+def role_commit() -> str:
+    try:
+        with open(ROLE_REF) as f:
+            return f.read().strip()
+    except FileNotFoundError:
+        return ""
+
+
 def last_good():
     good = read_json(os.path.join(STATE, "last-good"))
     if good is not None and not role.SHA.fullmatch(str(good.get("commit", ""))):
         raise Refused(f"{STATE}/last-good does not hold a commit")
     return good
+
+
+def base_commit(good):
+    """The commit to compare from, or None (every job runs). A role run since
+    the last good run, outside the batch, makes the last good run unknown."""
+    if good is None:
+        return None
+    if good.get("role") != role_commit():
+        say(f"the gateway role was run outside the batch (at {role_commit()[:12] or 'no commit'}): every batch job runs")
+        return None
+    return good["commit"]
 
 
 def batch_lock() -> int:
@@ -258,8 +290,7 @@ def run(record: str, ref: str, started_by: str, gh=None) -> int:
 def run_locked(record: str, ref: str, started_by: str, gh=None) -> int:
     gh = gh or GitHub()
     sha = gh.resolve(ref)
-    good = last_good()
-    p = plan(gh, sha, good and good["commit"], *read_rules(gh, sha))
+    p = plan(gh, sha, base_commit(last_good()), *read_rules(gh, sha))
     show(p)
     if p["unknown"]:
         raise Refused("no rule in batch-map.toml for " + ", ".join(p["unknown"][:20]) + "; nothing ran")
@@ -290,7 +321,7 @@ def run_locked(record: str, ref: str, started_by: str, gh=None) -> int:
     write_json(name, receipt)
     if not code:
         write_json(os.path.join(STATE, "last-good"), {"commit": sha, "at": receipt["ended"], "record": int(record),
-                                                      "receipt": os.path.basename(name)})
+                                                      "receipt": os.path.basename(name), "role": role_commit()})
         say(f"last good run is now {sha[:12]}; receipt {os.path.basename(name)}")
     print(json.dumps(receipt))
     return code
@@ -306,7 +337,7 @@ def status(gh=None) -> dict:
     try:
         gh = gh or GitHub()
         head = gh.resolve("main")
-        answer["main"] = plan(gh, head, good and good["commit"], *read_rules(gh, head))
+        answer["main"] = plan(gh, head, base_commit(good), *read_rules(gh, head))
     except (Refused, OSError, ValueError, KeyError) as error:
         answer["main"] = {"error": f"{type(error).__name__}: {error}"}
     return answer
@@ -344,8 +375,7 @@ def main(argv: list[str]) -> int:
         if len(argv) == 2 and argv[0] == "plan" and role.REF.fullmatch(ref):
             gh = GitHub()
             sha = gh.resolve(ref)
-            good = last_good()
-            print(json.dumps(plan(gh, sha, good and good["commit"], *read_rules(gh, sha)), indent=2))
+            print(json.dumps(plan(gh, sha, base_commit(last_good()), *read_rules(gh, sha)), indent=2))
             return 0
         if len(argv) == 3 and argv[0] == "run" and RECORD.fullmatch(argv[1]) and role.REF.fullmatch(ref):
             return run(argv[1], ref, by)

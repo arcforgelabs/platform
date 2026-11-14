@@ -98,6 +98,13 @@ A merge deploys nothing by itself. An agent or a person starts the run.
   that commit, and must not delete. If not, nothing runs.
 - One run at a time: a second run waits in line, then deploys only what is
   still new.
+- With no last good run, every batch job runs. With 300 or more changed
+  files (GitHub lists no more), it refuses: run a batch at an earlier commit
+  first.
+- A direct role run outside the batch makes the last good run unknown (the
+  role writes its commit to `/etc/arcforge/platform/box-users-sync.ref`),
+  so the next batch runs every job. A direct security manager run leaves no
+  mark: run a batch after it.
 - When every step passes, the commit becomes the last good run
   (`/var/lib/platform-batch/last-good`). Each run writes a receipt in
   `/var/lib/platform-batch/receipts/`.

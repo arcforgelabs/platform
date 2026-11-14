@@ -90,10 +90,10 @@ class Plan(unittest.TestCase):
     def test_a_path_with_no_rule_is_listed(self):
         self.assertEqual(self.plan(["new-top-folder/x"])["unknown"], ["new-top-folder/x"])
 
-    def test_no_last_good_run_or_a_partial_list_runs_every_job(self):
-        every = ["role-run", "wazuh-manager-check", "wazuh-manager"]
-        self.assertEqual(self.plan([], base=None)["steps"], every)
-        self.assertEqual(self.plan(["docs/x.md"], partial=True)["steps"], every)
+    def test_no_last_good_run_runs_every_job_and_a_partial_list_refuses(self):
+        self.assertEqual(self.plan([], base=None)["steps"], ["role-run", "wazuh-manager-check", "wazuh-manager"])
+        with self.assertRaisesRegex(batch.Refused, "at most 300 changed files"):
+            self.plan(["docs/x.md"], partial=True)
 
     def test_nothing_new_when_the_last_good_run_is_at_or_after_the_commit(self):
         for status in ("identical", "behind"):
@@ -109,6 +109,22 @@ class Plan(unittest.TestCase):
         p = self.plan(["versions.yaml"], lanes=LANES_TEXT.replace('[job."role-self.run"]', '[job."role-self.gone"]'))
         self.assertEqual(p["held"], ["role-run"])
 
+    def test_a_top_level_pattern_matches_only_top_level_files(self):
+        self.assertTrue(batch.matches("README.md", "*.md"))
+        self.assertFalse(batch.matches("new-top-folder/README.md", "*.md"))
+        self.assertEqual(self.plan(["new-top-folder/README.md"])["unknown"], ["new-top-folder/README.md"])
+
+    def test_the_compare_reader_keeps_moves_counts_the_limit_and_refuses_no_list(self):
+        def gh(answer):
+            g = batch.GitHub.__new__(batch.GitHub)
+            g.get = lambda path: answer
+            return g
+        files = [{"filename": "b"}, {"filename": "c", "previous_filename": "a"}]
+        self.assertEqual(gh({"status": "ahead", "files": files}).changes(BASE, SHA), ("ahead", ["a", "b", "c"], False))
+        self.assertTrue(gh({"status": "ahead", "files": [{"filename": str(i)} for i in range(300)]}).changes(BASE, SHA)[2])
+        with self.assertRaisesRegex(batch.Refused, "no file list"):
+            gh({"status": "ahead"}).changes(BASE, SHA)
+
     def test_a_bad_map_is_refused(self):
         for text in ('[[rule]]\njobs = ["role-run"]\n', '[[rule]]\npaths = ["x"]\njobs = ["tofu-apply"]\n',
                      '[[rule]]\npaths = ["x"]\noutside = 1\n'):
@@ -122,14 +138,15 @@ class Run(unittest.TestCase):
         self.addCleanup(work.cleanup)
         self.state = Path(work.name) / "state"
         locks = Path(work.name) / "locks"
-        for patcher in (mock.patch.object(batch, "STATE", str(self.state)), mock.patch.object(batch, "LOCK_DIR", str(locks))):
+        for patcher in (mock.patch.object(batch, "STATE", str(self.state)), mock.patch.object(batch, "LOCK_DIR", str(locks)),
+                        mock.patch.object(batch, "ROLE_REF", str(Path(work.name) / "role.ref"))):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.state.mkdir(mode=0o700)
         self.calls = []
 
-    def good(self, commit):
-        (self.state / "last-good").write_text(json.dumps({"commit": commit}))
+    def good(self, commit, role=""):
+        (self.state / "last-good").write_text(json.dumps({"commit": commit, "role": role}))
 
     def run_batch(self, gh, fail=None):
         def owner(row, **kw):
@@ -171,6 +188,13 @@ class Run(unittest.TestCase):
                 self.run_batch(gh)
         self.assertEqual(self.calls, [])
         self.assertFalse((self.state / "receipts").exists())
+
+    def test_a_role_run_outside_the_batch_makes_every_job_run(self):
+        self.good(SHA, role=SHA)
+        Path(batch.ROLE_REF).write_text(BASE + "\n")  # a direct role-run at an older commit
+        self.assertEqual(self.run_batch(FakeGitHub(status="identical"))[0], 0)
+        self.assertEqual([os.path.basename(r[0]) for r in self.calls],
+                         ["platform-role-self", "platform-wazuh", "platform-wazuh", "platform-wazuh"])
 
     def test_nothing_new_runs_nothing(self):
         self.good(SHA)
@@ -235,8 +259,14 @@ class Repo(unittest.TestCase):
                 self.assertIn("role-run", batch.rule_for(path, RULES).get("jobs", []))
 
     def test_the_security_manager_files_run_the_manager(self):
-        for path in ("ansible/roles/wazuh-manager/tasks/main.yml", "ansible/roles/security-agent/tasks/main.yml",
-                     "ansible/playbooks/security-monitoring.yml"):
+        read = ["ansible/roles/wazuh-manager/tasks/main.yml", "ansible/roles/security-agent/tasks/main.yml",
+                "ansible/playbooks/security-monitoring.yml"]
+        for name in ("wazuh-manager", "security-agent"):
+            for path in re.findall(r"playbook_dir \}\}/\.\./\.\./([^\"' ]+)", (REPO / f"ansible/roles/{name}/defaults/main.yml").read_text()):
+                read.append(path + "/x")
+        self.assertIn("secrets/wazuh/x", read)
+        self.assertIn("secrets/age-recipients/x", read)
+        for path in read:
             self.assertIn("wazuh-manager", batch.rule_for(path, RULES)["jobs"])
 
     def test_batch_rows_are_the_fixed_menu_rows(self):

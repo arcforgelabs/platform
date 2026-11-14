@@ -14,8 +14,9 @@
 # test-platform-batch checks that every file in the repo has a rule, and that
 # every file the gateway-runner role reads from the repo needs "role-run".
 #
-# A path ending in "/**" matches everything under that folder. Any other path
-# is a shell-style pattern (fnmatch) for the whole path.
+# A path ending in "/**" matches everything under that folder. A pattern with
+# a "/" is a shell-style pattern (fnmatch) for the whole path. A pattern with
+# no "/" (for example "*.md") matches only files at the top of the repo.
 
 # The gateway's own tools: the gateway-runner role and every repo file it
 # copies to the host.
@@ -50,8 +51,13 @@ outside = "the other hosts in the inventory deploy through their own Deploy reco
 
 # The security manager (wazuh-1). It also runs the security agent role.
 [[rule]]
-paths = ["ansible/roles/wazuh-manager/**"]
+paths = ["ansible/roles/wazuh-manager/**", "secrets/wazuh/**"]
 jobs = ["wazuh-manager"]
+
+[[rule]]
+paths = ["secrets/age-recipients/**"]
+jobs = ["wazuh-manager"]
+outside = "other owners that encrypt to these recipients (backups, state keys) take them at their own commit"
 
 [[rule]]
 paths = ["ansible/roles/security-agent/**", "ansible/playbooks/security-monitoring.yml"]
