@@ -172,6 +172,7 @@ resource "grafana_rule_group" "keycloak_event_log" {
     data {
       ref_id         = "A"
       datasource_uid = local.prom
+      query_type     = "instant"
       relative_time_range {
         from = 3600
         to   = 0
@@ -187,6 +188,7 @@ resource "grafana_rule_group" "keycloak_event_log" {
     data {
       ref_id         = "B"
       datasource_uid = local.loki
+      query_type     = "instant"
       relative_time_range {
         from = 3600
         to   = 0

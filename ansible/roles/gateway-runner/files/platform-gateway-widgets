@@ -1,13 +1,17 @@
 #!/usr/bin/python3 -I
 """Fixed Arc #1184 route for Gandalf #1164. Root only; no live authority implied.
 
-platform-gateway-widgets state-key|bootstrap-plan|bootstrap|mint|setup|plan|apply|reconcile|clear-bootstrap-marker FULL_MAIN_SHA
+platform-gateway-widgets state-key|bootstrap-plan|bootstrap|mint|setup|finish-mint|plan|apply|reconcile|clear-bootstrap-marker FULL_MAIN_SHA
 Only state-key returns SOPS ciphertext. All other output is names/status only.
 setup runs bootstrap, then mint, under one device approval for the listed
 steps (the two 1 hour tokens, their two revokes, the four 90 day keys).
 When the only pending file is bootstrap.pending in its one shape, setup ends
 the two tokens it names (one approval, revoke --missing-ok), removes it, and
 runs nothing else.
+finish-mint ends a mint that stopped part way (the only pending file is
+mint.pending). Under one approval it keeps each key whose piece file is there,
+ends any token of a missing piece's name (revoke --missing-ok) and mints it
+again, then writes the two env files and removes mint.pending.
 reconcile and clear-bootstrap-marker are the two modes that run while a pending
 file is there. reconcile reads names and token metadata only, and writes, clears
 and revokes nothing. clear-bootstrap-marker makes the same read, then removes
@@ -155,11 +159,15 @@ class Batch:
 
     def __init__(self, steps):
         self.steps, self.done, self.child, self.where = [list(step) for step in steps], 0, None, ""
+        self.errors, self.tail = None, b""
 
     def start(self):
         # Started at the first step, so the job has written its marker before a token can exist.
+        # stderr goes to a private temporary file, not a pipe: a pipe could fill while
+        # this job waits on stdout. Only its last line is read, through failure_reason.
+        self.errors = tempfile.TemporaryFile()
         self.child = subprocess.Popen([MINT, "--job-approval", "batch"], stdin=subprocess.PIPE,
-                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                      stdout=subprocess.PIPE, stderr=self.errors,
                                       env={"PATH": RS.PATH, "LANG": "C.UTF-8"})
         print(f"platform-gateway-widgets: approval process {self.child.pid}", file=sys.stderr, flush=True)
         for number, step in enumerate(self.steps, 1):
@@ -177,8 +185,8 @@ class Batch:
     def stopped(self):
         # mint-token's batch ends with the exit code of the step that stopped it.
         self.close()
-        print(f"platform-gateway-widgets: the approved batch stopped{self.where} (exit {self.child.returncode})",
-              file=sys.stderr, flush=True)
+        print(f"platform-gateway-widgets: the approved batch stopped{self.where} "
+              f"({failure_reason(self.child.returncode, self.stderr())})", file=sys.stderr, flush=True)
         return Refused("attended batch stopped; reconcile before retry")
 
     def step(self, args):
@@ -202,6 +210,10 @@ class Batch:
         if given != answer:
             raise self.stopped()
 
+    def stderr(self):
+        """mint-token's stderr: fixed stop lines and metadata, never a value. Read only for its last line."""
+        return self.tail
+
     def close(self):
         if self.child is None:
             return
@@ -211,6 +223,14 @@ class Batch:
             except (OSError, ValueError):
                 pass
         self.child.wait()
+        if self.errors is not None:
+            try:
+                self.errors.seek(0)
+                self.tail = self.errors.read()[-4096:]
+            except (OSError, ValueError):
+                pass
+            self.errors.close()
+            self.errors = None
 
 
 def attended(args):
@@ -268,6 +288,55 @@ def mint_stack():
         for suffix in ("state", "dns"):
             (JOB / f"{kind}-{suffix}.env").unlink()
     (JOB / "mint.pending").unlink()
+
+
+def finish_mint():
+    """End a mint_stack that stopped part way, under one approval (#1184 run 2).
+
+    The only pending file is mint.pending (run() checks). A piece file in JOB is
+    written by mint-token only after Cloudflare made its token, so a piece that
+    is there is a whole key: it is kept. For each missing piece, the batch first
+    ends any token with its fixed name (revoke --missing-ok: a token that was made
+    but whose file was not written), then mints it again. An env file that is
+    there already keeps its kind: mint_stack wrote it only after both pieces.
+    """
+    global BATCH
+    report = pending_report()
+    if report["unsafe_names"] or report["bootstrap_pending"] is not None or any(
+            name not in ("mint.pending", "plan-state.env", "plan-dns.env", "apply-state.env", "apply-dns.env")
+            for name in report["job_files"]):
+        raise Refused("the job folder holds a file finish-mint does not know; reconcile on Deploy #1184")
+    steps = stack_mints()
+    todo, kinds = [], []
+    for number, kind in enumerate(("plan", "apply")):
+        if os.path.lexists(SECRETS / kind / "gateway-widgets.env"):
+            continue
+        kinds.append(kind)
+        for step, suffix in ((steps[2 * number], "state"), (steps[2 * number + 1], "dns")):
+            piece = JOB / f"{kind}-{suffix}.env"
+            if os.path.lexists(piece):
+                env_values(piece)  # a piece that is not private or not whole stops the job here
+            else:
+                todo += [["revoke", step[1], "--only-ip", IP, "--missing-ok"], step]
+    if todo:
+        BATCH = Batch(todo)
+        try:
+            for step in todo:
+                attended(step)
+        finally:
+            BATCH.close()
+            BATCH = None
+    for kind in kinds:
+        exclusive(SECRETS / kind / "gateway-widgets.env",
+                  env_bytes({**env_values(JOB / f"{kind}-state.env"), **env_values(JOB / f"{kind}-dns.env")}))
+    for kind in ("plan", "apply"):
+        for suffix in ("state", "dns"):
+            piece = JOB / f"{kind}-{suffix}.env"
+            if piece.exists():
+                piece.unlink()
+    (JOB / "mint.pending").unlink()
+    print(json.dumps({"mode": "finish-mint", "kept": sorted(set(report["job_files"]) - {"mint.pending"}),
+                      "minted": [step[1] for step in todo if step[0] == "mint"], "written": kinds}))
 
 
 def tofu(dest, stack, *args, read_only=False):
@@ -541,6 +610,11 @@ def run(mode, dest):
     pending = sorted(p.name for p in JOB.glob("*.pending"))
     if mode == "setup" and pending == ["bootstrap.pending"]:
         end_earlier_bootstrap()
+    if mode == "finish-mint":
+        if pending != ["mint.pending"]:
+            raise Refused("finish-mint runs only when the one pending file is mint.pending")
+        finish_mint()
+        return 0
     if pending:
         raise Refused("pending operation: reconcile on Deploy #1184 before retry")
     if mode == "setup":
@@ -558,7 +632,7 @@ def run(mode, dest):
 
 def main(argv):
     global RS
-    if (len(argv) != 2 or argv[0] not in ("state-key", "bootstrap-plan", "bootstrap", "mint", "setup", "plan", "apply", "reconcile", "clear-bootstrap-marker")
+    if (len(argv) != 2 or argv[0] not in ("state-key", "bootstrap-plan", "bootstrap", "mint", "setup", "finish-mint", "plan", "apply", "reconcile", "clear-bootstrap-marker")
             or not re.fullmatch(r"[0-9a-f]{40}", argv[1])):
         raise SystemExit(__doc__)
     if os.geteuid() != 0:

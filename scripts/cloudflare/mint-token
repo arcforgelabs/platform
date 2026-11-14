@@ -55,6 +55,10 @@ use the live name. A name that is not there stops the mint before any token.
 
 A zone permission (DNS Write, for example) needs --zone, and applies to the
 named zones only: this script never grants a zone permission on every zone.
+--zone-name takes a name from the fixed ZONES table instead of an id. The
+master token cannot read zones (it has only Account API Tokens Edit), so a
+name is never looked up at Cloudflare; a name not in the table is refused
+before the sign-in.
 A group with both an account and a zone scope (Logs Write) goes on the zone;
 --account-perm '<group>' grants it on the account as well (account-level
 Logpush jobs need that). A group named with --account-perm only goes on the
@@ -164,6 +168,14 @@ ACCOUNT_SCOPE = "com.cloudflare.api.account"
 R2_BUCKET_SCOPE = "com.cloudflare.edge.r2.bucket"
 ZONE_SCOPE = "com.cloudflare.api.account.zone"
 ZONE_ID_RE = re.compile(r"^[0-9a-f]{32}$")
+# --zone-name: the account's zones, by name. Not secret. The master token cannot
+# list zones (Account API Tokens Edit only), so a live lookup always came back
+# empty (#1184 run 2). Ids from the Cloudflare dashboard: arcforge.au #440 and
+# #848, arcforge.space #875 and tofu/customers/README.md.
+ZONES = {
+    "arcforge.au": "1af9a25123ee826ec7cada8aa2016376",
+    "arcforge.space": "12fe42498f29eb06c3eefc6a147e5625",
+}
 CURL = "/usr/bin/curl"
 # The gateway-runner role installs the pinned bao here (versions.yaml); sudo's
 # secure_path does not hold it. Elsewhere (tests), bao comes from PATH.
@@ -615,8 +627,8 @@ def check_mint(a: argparse.Namespace, now: datetime) -> dict:
             die(f"--openbao-path takes a path under secret/, such as keycloak-customer/r2-backup, not {a.openbao_path!r}")
     else:
         check_env_target(a.env_file, must_be_root=is_root, append=a.append, names=tuple(names))
-    if a.zone_name and (a.zone or not re.fullmatch(r"[a-z0-9]+(?:[.-][a-z0-9]+)+", a.zone_name)):
-        die("--zone-name needs one DNS name and cannot be combined with --zone")
+    if a.zone_name and (a.zone or a.zone_name not in ZONES):
+        die(f"--zone-name takes one of {', '.join(sorted(ZONES))} and cannot be combined with --zone")
     for zone in a.zone:
         if not ZONE_ID_RE.fullmatch(zone):
             die(f"--zone takes a 32-character zone id, not {zone!r}")
@@ -630,15 +642,8 @@ def check_mint(a: argparse.Namespace, now: datetime) -> dict:
 
 def cmd_mint(api: Api, a: argparse.Namespace, checked: dict) -> None:
     fields, s3_names, is_root = checked["fields"], checked["s3_names"], checked["is_root"]
-    zones = a.zone
-    if a.zone_name:
-        # Resolve with the already approved master read; never mint an all-zone key.
-        rows = api.request("GET", f"zones?name={a.zone_name}&account.id={api.account}")["result"]
-        if (len(rows) != 1 or rows[0].get("name") != a.zone_name
-                or rows[0].get("account", {}).get("id") != api.account
-                or not ZONE_ID_RE.fullmatch(rows[0].get("id", ""))):
-            die("zone lookup did not return exactly the named account zone")
-        zones = [rows[0]["id"]]
+    # One fixed zone id (check_mint refused any other name); never an all-zone key.
+    zones = [ZONES[a.zone_name]] if a.zone_name else a.zone
     groups = api.request("GET", f"accounts/{api.account}/tokens/permission_groups")["result"]
     body = token_body(a.name, groups, a.perm, a.bucket, a.allow_ip, checked["expires_on"],
                       api.account, zones, a.any_ip, a.account_perm)
@@ -1066,7 +1071,7 @@ def parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="cmd", required=True)
     m = sub.add_parser("mint")
     m.add_argument("name")
-    m.add_argument("--zone-name", help="resolve one exact account zone using the approved master read")
+    m.add_argument("--zone-name", help="one zone of the fixed ZONES table, by name (no lookup: the master cannot read zones)")
     m.add_argument("--perm", action="append", required=True)
     m.add_argument("--bucket", action="append", default=[])
     m.add_argument("--zone", action="append", default=[])
