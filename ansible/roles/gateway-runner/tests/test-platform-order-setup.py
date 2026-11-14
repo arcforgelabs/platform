@@ -85,6 +85,21 @@ class Job(unittest.TestCase):
                     m.main(["vultr-keys", "c" * 40])
                 self.assertEqual(ran, [])
 
+    def test_an_unknown_error_prints_its_type_only_and_a_refusal_prints_our_text(self):
+        for error, text in ((ValueError("synthetic-private"), "platform-order-setup stopped: ValueError"),
+                            (json.JSONDecodeError("synthetic-private", "synthetic-private", 0), "platform-order-setup stopped: JSONDecodeError"),
+                            (m.Refused("tofu plan stopped"), "platform-order-setup refused: tofu plan stopped"),
+                            (m.Stopped(3), "platform-order-setup refused: an attended mint or revoke stopped; reconcile before a new run")):
+            with self.subTest(error=type(error).__name__), patch.object(m, "main", side_effect=error), \
+                 self.assertRaises(SystemExit) as stop:
+                m.guarded(["state-buckets", SHA])
+            self.assertEqual(stop.exception.code, text)
+            if not isinstance(error, m.Refused):
+                self.assertTrue(stop.exception.__suppress_context__)  # no traceback chain with the first error's text
+        source = (FILES / "platform-order-setup").read_text()
+        self.assertTrue(source.endswith('\nif __name__ == "__main__":\n    sys.exit(guarded(sys.argv[1:]))\n'))
+        self.assertEqual([(m.Stopped(code).maybe_made) for code in (1, 2, 3, -9)], [False, False, True, True])
+
     def test_a_refused_dry_run_stops_before_any_write(self):
         ran = []
 
@@ -131,6 +146,8 @@ class Install(unittest.TestCase):
             text = template.render(ansible_managed="fixture", platform_cert_operator={"account": account})
             for owner, admitted in good.items():
                 rules = [line.split(owner + " ", 1)[1] for line in text.splitlines() if "NOPASSWD: /usr/local/sbin/" + owner + " " in line]
+                for rule in rules:  # sudo reads a rule as a pattern only with both anchors
+                    self.assertRegex(rule, r"^\^[^^$]+\$$")
                 self.assertEqual(len(rules), {"platform-console": 1, "platform-order-setup": 2}[owner] if account == "arc-operator" else 0)
                 for args in (*good["platform-console"], *good["platform-order-setup"], *bad):
                     got = any(re.fullmatch(rule.strip("^$"), args) for rule in rules)
@@ -203,6 +220,12 @@ class PlanGate(unittest.TestCase):
         # The job's own key file, and only for this job's bootstrap run.
         self.assertIn('[ "${PLATFORM_TOFU_JOB:-}" = order-setup ] && [ "$2" = bootstrap ]; then\n    file="$SECRETS/order-setup-job/bootstrap.env"', text)
         self.assertIn('[ "${PLATFORM_TOFU_JOB:-}" = order-setup ] && [ "$(id -u)" = 0 ] && [ "$order_setup_ok" = 1 ]', text)
+        # The flag is set in one place only, and only after the fixed command check passed.
+        self.assertEqual(re.findall(r"order_setup_ok=\S+", text), ["order_setup_ok=0", "order_setup_ok=1"])
+        gate = text[text.index('  if [ "${PLATFORM_TOFU_JOB:-}" = order-setup ]; then\n'):text.index("order_setup_ok=1")]
+        self.assertTrue(gate.startswith('  if [ "${PLATFORM_TOFU_JOB:-}" = order-setup ]; then\n'
+                                        '    order_setup_args "$@" || die "fixed order set-up command refused"\n'))
+        self.assertNotIn("\n  fi", gate)
 
 
 CIPHER = b"passphrase: ENC[AES256_GCM,data:synthetic,type:str]\nsops:\n    age:\n        - recipient: age1synthetic\n    mac: ENC[AES256_GCM,data:synthetic,type:str]\n"
@@ -221,7 +244,8 @@ class Custody(unittest.TestCase):
                             ("BACKUP_ENV", str(self.root / "customers/{box}-backup.env")),
                             ("RS", types.SimpleNamespace(PATH="/fixed/bin"))):
             p = patch.object(m, name, value); p.start(); self.addCleanup(p.stop)
-        self.minted, self.runs, self.fail, self.plans, self.pid = [], [], set(), [], 4000
+        self.minted, self.runs, self.stop, self.plans, self.pid = [], [], set(), [], 4000
+        self.tokens, self.codes = set(), {}  # the names that exist at the provider; a set exit code per action
 
     def popen(self, argv, **kwargs):
         """mint-token --job-approval: writes its env file or fails, as the real one does."""
@@ -230,18 +254,29 @@ class Custody(unittest.TestCase):
         self.assertEqual(kwargs["env"], {"PATH": "/fixed/bin", "LANG": "C.UTF-8"})
         action, name = argv[2], argv[3]
         self.minted.append(argv[2:])
-        code = 1 if (action, name.rsplit("-", 1)[0] if "bootstrap" in name else name) in self.fail or action in self.fail else 0
+        # The real exit rules: 1 = stopped before the token request (or the
+        # token was deleted again), 3 = the token can exist with no file.
+        code = self.codes.get(action, 1 if action in self.stop else 0)
+        if action == "mint" and code in (0, 3, -9):
+            self.tokens.add(name)
         if action == "mint" and not code:
             target = Path(argv[argv.index("--env-file") + 1])
             self.assertFalse(target.exists())
             fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             os.write(fd, b"AWS_ACCESS_KEY_ID=synthetic-id\nAWS_SECRET_ACCESS_KEY=synthetic-private\n"); os.close(fd)
+        if action == "revoke" and not code:
+            if name in self.tokens:
+                self.tokens.discard(name)
+            elif "--missing-ok" not in argv:
+                code = 1  # "no token named ...; nothing deleted"
         self.pid += 1
         return types.SimpleNamespace(pid=self.pid, wait=lambda: code)
 
     def run_tofu(self, argv, **kwargs):
         self.runs.append(argv[1:])
         self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
+        # tofu prints provider text; it must never reach the job log.
+        self.assertEqual((kwargs["stdout"], kwargs["stderr"]), (subprocess.PIPE, subprocess.DEVNULL))
         self.assertNotIn("TF_CLI_ARGS", kwargs["env"])
         if argv[1] == "new-state-key":
             return subprocess.CompletedProcess(argv, 0, stdout=CIPHER)
@@ -252,7 +287,7 @@ class Custody(unittest.TestCase):
         if argv[3] == "apply":
             self.assertTrue((m.JOB / "bootstrap.env").exists())  # the key is there only while the job runs
         out = json.dumps(self.plans.pop(0)).encode() if argv[3] == "show" else b""
-        return subprocess.CompletedProcess(argv, 1 if argv[3] in self.fail else 0, stdout=out)
+        return subprocess.CompletedProcess(argv, 1 if argv[3] in self.stop else 0, stdout=out)
 
     def job(self, fn, *args):
         with patch.object(m.subprocess, "Popen", side_effect=self.popen), patch.object(m.subprocess, "run", side_effect=self.run_tofu), \
@@ -306,9 +341,10 @@ class Custody(unittest.TestCase):
         self.assertRegex(name, r"^platform-1166-bootstrap-[0-9a-f]{32}$")
         self.assertEqual(mint, ["mint", name, "--perm", "Workers R2 Storage Write", "--ttl", "1h", "--allow-ip", "194.195.127.214/32",
                                 "--env-file", str(m.JOB / "bootstrap.env"), "--fields", "cf,s3"])
-        self.assertEqual(revoke, ["revoke", name, "--only-ip", "194.195.127.214/32"])
+        self.assertEqual(revoke, ["revoke", name, "--only-ip", "194.195.127.214/32", "--missing-ok"])
         self.assertEqual(json.loads(self.out), {"stack": "tofu/bootstrap", "made": ["clawrouter-access", "stripe"], "applied": True})
         self.assertEqual(sorted(p.name for p in m.JOB.iterdir()), [])
+        self.assertEqual(self.tokens, set())
         self.assertRegex(self.err, r"approval process 4001\n.*approval process 4002\n")
 
     def test_state_buckets_with_nothing_to_make_applies_nothing(self):
@@ -323,35 +359,107 @@ class Custody(unittest.TestCase):
         for plans, fail in (([plan(bucket("stripe"), bucket("gateway-widgets"))], set()), ([plan(bucket("console"))], set()),
                             ([], {"plan"}), ([], {"init"}), ([plan(bucket("stripe")), plan(bucket("stripe"))], set())):
             applies = len(plans) == 2  # only the case whose second plan is not empty reaches the apply
-            self.plans, self.fail, self.runs, self.minted = plans, fail, [], []
+            self.plans, self.stop, self.runs, self.minted = plans, fail, [], []
             with self.subTest(plans=plans, fail=fail), self.assertRaises(m.Refused):
                 self.job(m.state_buckets, self.root / "tree")
             self.assertEqual("apply" in [r[2] for r in self.runs], applies)
             self.assertEqual([c[0] for c in self.minted], ["mint", "revoke"])
-            self.assertEqual(list(m.JOB.iterdir()), [])  # the token is ended: the job can run again
+            self.assertEqual((list(m.JOB.iterdir()), self.tokens), ([], set()))  # the token is ended: the job can run again
+            # A stop after the apply still says what was made; a stop before it prints no receipt.
+            self.assertEqual(self.out, json.dumps({"stack": "tofu/bootstrap", "made": ["stripe"], "applied": True}) + "\n" if applies else "")
 
     def test_a_mint_that_was_not_approved_leaves_nothing_and_asks_no_revoke(self):
-        self.fail = {"mint"}
+        self.stop = {"mint"}
         with self.assertRaises(m.Refused):
             self.job(m.state_buckets, self.root / "tree")
         self.assertEqual([c[0] for c in self.minted], ["mint"])
         self.assertEqual((self.runs, list(m.JOB.iterdir())), ([], []))
+        # Exit 2 (bad arguments) is also before the token request; the next run starts clean.
+        self.stop, self.codes, self.minted, self.plans = set(), {"mint": 2}, [], []
+        with self.assertRaises(m.Refused):
+            self.job(m.state_buckets, self.root / "tree")
+        self.assertEqual((self.runs, list(m.JOB.iterdir()), self.tokens), ([], [], set()))
+        self.codes, self.minted, self.plans = {}, [], [plan()]
+        self.job(m.state_buckets, self.root / "tree")
+        self.assertEqual([c[0] for c in self.minted], ["mint", "revoke"])
+
+    def test_a_mint_that_may_have_made_the_token_keeps_the_marker_and_the_next_run_ends_it(self):
+        for code in (3, -9, 70):  # mint-token's MAYBE_MADE, a kill, an unknown code
+            self.codes, self.minted, self.runs, self.tokens = {"mint": code}, [], [], set()
+            with self.subTest(code=code):
+                with self.assertRaises(m.Refused):
+                    self.job(m.state_buckets, self.root / "tree")
+                name = self.minted[0][1]
+                self.assertEqual([p.name for p in m.JOB.iterdir()], ["state-buckets.pending"])  # no key file was written
+                self.assertIn("may exist with no key file; the next run ends it", self.err)
+                self.assertEqual(self.runs, [])
+                self.codes, self.minted = {}, []
+                with self.assertRaisesRegex(m.Refused, "nothing else ran"):
+                    self.job(m.state_buckets, self.root / "tree")
+                self.assertEqual((self.minted, self.runs, list(m.JOB.iterdir()), self.tokens), ([["revoke", name, "--only-ip", "194.195.127.214/32", "--missing-ok"]], [], [], set()))
+
+    def test_a_marker_with_no_token_is_cleared_by_one_approved_revoke(self):
+        # A run that was killed between its marker and its mint, or after its revoke.
+        name = "platform-1166-bootstrap-" + "a" * 32
+        m.custody(); m.exclusive(m.JOB / "state-buckets.pending", json.dumps({"token": name, "ttl": "1h"}).encode())
+        with self.assertRaisesRegex(m.Refused, "nothing else ran"):
+            self.job(m.state_buckets, self.root / "tree")
+        self.assertEqual((self.minted, self.runs, list(m.JOB.iterdir())), ([["revoke", name, "--only-ip", "194.195.127.214/32", "--missing-ok"]], [], []))
+        self.minted, self.plans = [], [plan(bucket("stripe")), plan()]
+        self.job(m.state_buckets, self.root / "tree")  # the job is not blocked
+        self.assertEqual([c[0] for c in self.minted], ["mint", "revoke"])
+        self.assertEqual(json.loads(self.out)["made"], ["stripe"])
+
+    def test_a_damaged_marker_holds_no_token_and_the_run_goes_on(self):
+        for damaged in (b"", b'{"token": "platform-1166-boot', b"[]", b"null"):
+            m.custody(); m.exclusive(m.JOB / "state-buckets.pending", damaged)
+            self.minted, self.runs, self.plans = [], [], [plan()]
+            with self.subTest(damaged=damaged):
+                self.job(m.state_buckets, self.root / "tree")
+                self.assertEqual([c[0] for c in self.minted], ["mint", "revoke"])
+                self.assertEqual(list(m.JOB.iterdir()), [])
+        # A marker that is not root-only is never trusted and never removed.
+        m.exclusive(m.JOB / "state-buckets.pending", b"")
+        os.chmod(m.JOB / "state-buckets.pending", 0o640)
+        self.minted = []
+        with self.assertRaisesRegex(m.Refused, "not a root-only file"):
+            self.job(m.state_buckets, self.root / "tree")
+        self.assertEqual((self.minted, [p.name for p in m.JOB.iterdir()]), ([], ["state-buckets.pending"]))
+
+    def test_a_custody_file_must_be_a_plain_file_of_this_user_closed_to_all_others(self):
+        path = self.root / "keys/held"
+        m.exclusive(path, b"held")
+        self.assertEqual((m.private(path), path.stat().st_mode & 0o777), (b"held", 0o600))
+        for mode in (0o640, 0o604, 0o660, 0o644, 0o610, 0o601):
+            os.chmod(path, mode)
+            with self.subTest(mode=oct(mode)), self.assertRaises(m.Refused):
+                m.private(path)
+        os.chmod(path, 0o600)
+        with patch.object(m.os, "geteuid", return_value=os.geteuid() + 1), self.assertRaises(m.Refused):
+            m.private(path)  # another owner
+        link = self.root / "keys/link"
+        link.symlink_to(path)
+        with self.assertRaises(OSError):
+            m.private(link)
+        with self.assertRaises(FileExistsError):
+            m.exclusive(path, b"again")  # never writes over a file
 
     def test_a_revoke_that_fails_keeps_the_marker_and_the_next_run_does_only_the_revoke(self):
-        self.plans, self.fail = [plan(bucket("stripe")), plan()], {"revoke"}
+        self.plans, self.stop = [plan(bucket("stripe")), plan()], {"revoke"}
         with self.assertRaises(m.Refused):
             self.job(m.state_buckets, self.root / "tree")
         name = self.minted[0][1]
         self.assertEqual([p.name for p in m.JOB.iterdir()], ["state-buckets.pending"])  # the key file is gone
         self.assertEqual(json.loads((m.JOB / "state-buckets.pending").read_text()), {"token": name, "ttl": "1h"})
+        self.assertEqual(json.loads(self.out), {"stack": "tofu/bootstrap", "made": ["stripe"], "applied": True})  # not hidden by the stop
         self.runs, self.minted = [], []
         with self.assertRaises(m.Refused):  # still not approved: nothing else runs
             self.job(m.state_buckets, self.root / "tree")
-        self.assertEqual((self.minted, self.runs), ([["revoke", name, "--only-ip", "194.195.127.214/32"]], []))
-        self.fail, self.minted = set(), []
+        self.assertEqual((self.minted, self.runs), ([["revoke", name, "--only-ip", "194.195.127.214/32", "--missing-ok"]], []))
+        self.stop, self.minted = set(), []
         with self.assertRaisesRegex(m.Refused, "now revoked; nothing else ran"):
             self.job(m.state_buckets, self.root / "tree")
-        self.assertEqual((self.minted, self.runs, list(m.JOB.iterdir())), ([["revoke", name, "--only-ip", "194.195.127.214/32"]], [], []))
+        self.assertEqual((self.minted, self.runs, list(m.JOB.iterdir())), ([["revoke", name, "--only-ip", "194.195.127.214/32", "--missing-ok"]], [], []))
         (m.JOB / "state-buckets.pending").write_text(json.dumps({"token": "platform-bootstrap-apply"}))
         os.chmod(m.JOB / "state-buckets.pending", 0o600)
         self.minted = []

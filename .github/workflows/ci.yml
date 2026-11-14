@@ -745,8 +745,10 @@ jobs:
         tofu -chdir=tofu/retire init -backend=false -input=false -lockfile=readonly
         tofu -chdir=tofu/retire validate
         tofu fmt -check -recursive tofu/retire
-    - name: Test the Linode token mint script
-      run: python3 scripts/linode/test-mint-token
+    - name: Test the token mint scripts
+      run: |
+        python3 scripts/cloudflare/test-mint-token
+        python3 scripts/linode/test-mint-token
     - name: Test the Amazon Bedrock Australia scripts
       run: |
         shellcheck scripts/aws/bedrock-au-account scripts/aws/bedrock-au-key scripts/aws/bedrock-au-check

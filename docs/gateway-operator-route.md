@@ -225,7 +225,13 @@ the job waits.
   hold only creates of the two named buckets with their exact names; any
   other change stops the job with nothing applied, and a second plan must be
   empty. If the revoke is not approved, `state-buckets.pending` stays and
-  the next run does only that revoke.
+  the next run does only that revoke. The marker also stays when the mint
+  stopped after it asked for the token and wrote no key file (mint-token
+  exit code 3): the token can exist, nobody holds its value, and the next run
+  ends it. That revoke uses `--missing-ok`, so a marker whose token was never
+  made is cleared by one approved read and never blocks the job. The receipt
+  (`made`, `applied`) prints before the revoke, so a stop after the apply
+  still shows what was made.
 - `order-stripe-state-keys` and `order-backup-key-<box id>` never write over
   a file, and mint-token never makes a second token with a name in use, so a
   job that stopped can run again.

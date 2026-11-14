@@ -34,7 +34,9 @@ Output names files, buckets and identities only. Only stripe-state-key
 prints ciphertext. A key is never printed and never in argv. mint-token never
 writes over a file and never makes a second token with a name in use, so a
 job that stopped can run again. If state-buckets could not revoke its token,
-state-buckets.pending stays: the next run does only that revoke.
+or its mint stopped after the token request with no key file (mint-token exit
+code 3), state-buckets.pending stays: the next run does only that revoke, and
+a token that was never made does not block it (revoke --missing-ok).
 
 Uses the root-owned main resolver, source unpacker and gateway locks. No
 caller stack, file, path, credential, shell or option is admitted, and "main"
@@ -129,6 +131,17 @@ def custody():
         raise Refused("the job folder is not a root-only folder")
 
 
+class Stopped(Refused):
+    """An attended mint or revoke ended with an error.
+
+    maybe_made: for a mint, mint-token did not stop before it asked for the
+    token (its exit codes 1 and 2), so a token can exist with no key file."""
+
+    def __init__(self, code):
+        super().__init__("an attended mint or revoke stopped; reconcile before a new run")
+        self.maybe_made = code not in (1, 2)
+
+
 def attended(*args):
     # A person approves each call on their own device. The pickup helper is
     # bound to this child's PID, never to a caller path.
@@ -136,8 +149,9 @@ def attended(*args):
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                              env={"PATH": RS.PATH, "LANG": "C.UTF-8"})
     print(f"platform-order-setup: approval process {child.pid}", file=sys.stderr, flush=True)
-    if child.wait():
-        raise Refused("an attended mint or revoke stopped; reconcile before a new run")
+    code = child.wait()
+    if code:
+        raise Stopped(code)
 
 
 def vultr_keys(dest):
@@ -236,17 +250,31 @@ def revoke_bootstrap(marker, path):
     if not re.fullmatch(r"platform-1166-bootstrap-[0-9a-f]{32}", name):
         raise Refused("the marker names no token of this job")
     try:
-        attended("revoke", name, "--only-ip", GATEWAY_IP)
+        # --missing-ok: the name is this job's own random one. A run that
+        # stopped before its mint, or after its revoke, left no token; the
+        # approved read shows that, and the marker can go.
+        attended("revoke", name, "--only-ip", GATEWAY_IP, "--missing-ok")
     finally:
         if os.path.lexists(path):
             os.unlink(path)  # the broad key never stays on disk
     marker.unlink()
 
 
+def whole_marker(marker):
+    try:
+        return isinstance(json.loads(private(marker)), dict)
+    except ValueError:
+        return False
+
+
 def state_buckets(dest):
     custody()
     marker = JOB / "state-buckets.pending"
     path = JOB / "bootstrap.env"
+    if os.path.lexists(marker) and not whole_marker(marker):
+        # A run that was killed while it wrote the marker. The mint starts
+        # only after the marker is whole and synced, so no token was asked for.
+        marker.unlink()
     if os.path.lexists(marker):
         # An earlier run made its token and did not end it. End it now; the
         # buckets wait for the next run.
@@ -258,28 +286,43 @@ def state_buckets(dest):
     name = "platform-1166-bootstrap-" + uuid.uuid4().hex
     exclusive(marker, json.dumps({"token": name, "ttl": "1h"}).encode())
     receipt = {"stack": "tofu/bootstrap", "made": [], "applied": False}
+    maybe_made = True
     try:
         # R2 write on the account is needed to make a bucket. The token lives
         # 1 hour at most, in this job's own file, and is revoked below.
-        attended("mint", name, "--perm", "Workers R2 Storage Write", "--ttl", "1h", "--allow-ip", GATEWAY_IP,
-                 "--env-file", str(path), "--fields", "cf,s3")
+        try:
+            attended("mint", name, "--perm", "Workers R2 Storage Write", "--ttl", "1h", "--allow-ip", GATEWAY_IP,
+                     "--env-file", str(path), "--fields", "cf,s3")
+        except Stopped as stopped:
+            maybe_made = stopped.maybe_made
+            raise
         tofu(dest, "init", "-input=false", "-lockfile=readonly", "-no-color")
         names = saved_plan(dest)
         receipt["made"] = names
         if names:
             tofu(dest, "apply", "-input=false", "-no-color", PLAN)
-            if saved_plan(dest):
-                raise Refused("the second plan is not empty")
             receipt["applied"] = True
+            if saved_plan(dest):
+                raise Refused("the buckets were made, but the second plan is not empty")
+        # Before the revoke: a revoke that stops must not hide what was made.
+        print(json.dumps(receipt), flush=True)
+    except BaseException:
+        if receipt["applied"]:
+            print(json.dumps(receipt), flush=True)
+        raise
     finally:
         if os.path.lexists(path):
             # The token exists. A revoke that fails keeps the marker; the next
             # run tries the revoke again, and the 1 hour life is the backstop.
             revoke_bootstrap(marker, path)
+        elif maybe_made:
+            # mint-token stopped after it asked for the token and wrote no
+            # file: the token can exist. The marker stays, so the next run
+            # ends it. Nobody holds its value.
+            print("platform-order-setup: the 1 hour token may exist with no key file; the next run ends it", file=sys.stderr, flush=True)
         else:
-            # mint-token writes the file or deletes its token: no key to end.
+            # mint-token stopped before it asked for a token, or deleted it.
             marker.unlink()
-    print(json.dumps(receipt), flush=True)
 
 
 def stripe_state_keys():
@@ -380,11 +423,15 @@ def main(argv):
     return 0
 
 
-if __name__ == "__main__":
+def guarded(argv):
     try:
-        sys.exit(main(sys.argv[1:]))
+        return main(argv)
     except Refused as refused:
         raise SystemExit("platform-order-setup refused: " + str(refused))
     except Exception as error:
         # A parser or transport error can hold key text. Print its type only.
-        raise SystemExit("platform-order-setup stopped: " + type(error).__name__)
+        raise SystemExit("platform-order-setup stopped: " + type(error).__name__) from None
+
+
+if __name__ == "__main__":
+    sys.exit(guarded(sys.argv[1:]))
