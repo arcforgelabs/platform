@@ -146,6 +146,52 @@ class Run(unittest.TestCase):
         self.assertEqual([c[0] for c in self.calls], ["init", "plan"])
 
 
+class Count(unittest.TestCase):
+    """#1191: count mode plans with the apply keys and prints addresses only; it never applies."""
+
+    def setUp(self):
+        ra.RS = types.SimpleNamespace(PATH="/usr/bin:/bin")
+        self.calls = []
+
+    def boundary(self, shown):
+        def run(argv, cwd, env, stdin, stdout):
+            self.assertEqual(argv[:3], ["/usr/local/sbin/platform-tofu", "tofu", "tofu/keycloak"])
+            self.assertEqual(env["PLATFORM_TOFU_JOB"], "reviewed-apply")
+            self.calls.append((argv[3:], stdout))
+            out = json.dumps(shown) if argv[3] == "show" else ""
+            return subprocess.CompletedProcess(argv, 0, stdout=out)
+        return run
+
+    def test_count_prints_addresses_and_counts_and_never_applies(self):
+        shown = plan(row("keycloak_role.rule", ["create"]), row("keycloak_role.key", ["create"]),
+                     row("cloudflare_zero_trust_access_identity_provider.arcforge", ["update"]),
+                     row("keycloak_group.old", ["delete"]), row("data.cloudflare_zone.site", ["read"]),
+                     row("keycloak_realm.arcforge", ["no-op"]))
+        shown["resource_changes"][0]["change"]["after"] = {"secret": "VALUE-SECRET"}
+        with patch.object(ra.subprocess, "run", side_effect=self.boundary(shown)), \
+                patch.object(ra.sys, "stderr", new_callable=__import__("io").StringIO) as err:
+            self.assertEqual(ra.count("tofu/keycloak", "/unused"), 0)
+        self.assertEqual([c[0][0] for c in self.calls], ["init", "plan", "show"])
+        # The init and plan text goes nowhere.
+        self.assertEqual([c[1] for c in self.calls][:2], [subprocess.DEVNULL, subprocess.DEVNULL])
+        text = err.getvalue()
+        self.assertIn("count: create: keycloak_role.rule", text)
+        self.assertIn("count: update: cloudflare_zero_trust_access_identity_provider.arcforge", text)
+        self.assertIn("count: delete: keycloak_group.old", text)
+        self.assertIn("count: 2 add, 1 change, 1 other; nothing was applied", text)
+        self.assertNotIn("VALUE-SECRET", text)
+        self.assertNotIn("data.cloudflare_zone.site", text)
+        self.assertNotIn("keycloak_realm.arcforge", text)
+
+    def test_count_arguments_are_fixed(self):
+        for argv in (["count", "tofu/grafana", SHA], ["count", "tofu/keycloak", "main"], ["count", "tofu/keycloak"],
+                     ["count", "tofu/keycloak", SHA, "0"], ["count", "keycloak", SHA], ["count", "tofu/keycloak/../stripe", SHA],
+                     ["tofu/keycloak", "count", SHA]):
+            with self.subTest(argv=argv), patch.object(ra.subprocess, "run") as run, self.assertRaises(SystemExit):
+                ra.main(argv)
+            run.assert_not_called()
+
+
 class PlatformTofuGate(unittest.TestCase):
     """platform-tofu's reviewed-apply gate: four commands, named stacks."""
 
@@ -212,6 +258,11 @@ class SudoGrant(unittest.TestCase):
                     good = account == "arc-operator" and stack in STACKS and tail in (SHA + " 6 0", SHA + " 0 3")
                     with self.subTest(account=account, stack=stack, tail=tail):
                         self.assertEqual(allowed("tofu/" + stack + " " + tail), good)
+            for stack in ("keycloak", "keycloak-host", "grafana", "stripe", "../keycloak"):
+                for tail in (SHA, "main", SHA + " 0", SHA + " --x"):
+                    good = account == "arc-operator" and stack in ("keycloak", "keycloak-host") and tail == SHA
+                    with self.subTest(account=account, count=stack, tail=tail):
+                        self.assertEqual(allowed("count tofu/" + stack + " " + tail), good)
             self.assertFalse(any(path == "/usr/local/sbin/platform-tofu" for path, args in grants))
 
 
