@@ -114,10 +114,14 @@ esac
         picked = [t for t in tasks if t.get("name") in names]
         self.assertEqual([t["name"] for t in picked], names)
         for name in ["Read this host's tailnet name", "Read the active swap areas",
-                     "Read the active swap again", "Check that Tailscale SSH is off",
-                     "Check the installed version"]:
+                     "Check that Tailscale SSH is off"]:
             task = next(t for t in tasks if t.get("name") == name)
             self.assertIs(task.get("check_mode"), False, name)
+        # These read the state that an earlier, simulated task would change
+        # (swapoff, the apt install), so in check mode they stay skipped.
+        for name in ["Read the active swap again", "Check the installed version"]:
+            task = next(t for t in tasks if t.get("name") == name)
+            self.assertNotIn("check_mode", task, name)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             stub = root / "tailscale"

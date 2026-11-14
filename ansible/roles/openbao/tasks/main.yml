@@ -16,7 +16,7 @@
       - ansible_architecture == 'x86_64'
     quiet: true
 
-# Read-only reads run in check mode too, so a dry run gets real values
+# Reads of state that no earlier task changes run in check mode too, so a dry run gets real values
 # (openbao-playbook-check, #1206 check 3).
 - name: Read this host's tailnet name
   ansible.builtin.command: tailscale status --json
@@ -64,7 +64,6 @@
   ansible.builtin.command: swapon --show=NAME --noheadings
   register: openbao_swap_after
   changed_when: false
-  check_mode: false
 
 - name: Stop if any swap is still active
   ansible.builtin.assert:
@@ -161,7 +160,6 @@
   ansible.builtin.command: /usr/bin/bao version
   register: openbao_installed
   changed_when: false
-  check_mode: false
   failed_when: ("v" ~ openbao_version) not in openbao_installed.stdout
 
 - name: Make the openbao system user
