@@ -60,7 +60,7 @@ PLAN = "reviewed.tfplan"
 # tofu/keycloak and tofu/keycloak-host (#1191) are the customer sign-in and
 # its box: their lane is named-go, and the record names each update.
 STACKS = ("tofu/prod-forge-openbao", "tofu/grafana", "tofu/stripe", "tofu/console", "tofu/clawrouter-access",
-          "tofu/keycloak", "tofu/keycloak-host", "tofu/vultr-identities")
+          "tofu/clawrouter-router", "tofu/keycloak", "tofu/keycloak-host", "tofu/vultr-identities")
 COUNT = re.compile(r"(0|[1-9][0-9]{0,2})")
 # Stacks of the count mode: their plan route has no read-only provider key yet.
 COUNT_STACKS = ("tofu/keycloak", "tofu/keycloak-host")
@@ -71,6 +71,9 @@ COUNT_STACKS = ("tofu/keycloak", "tofu/keycloak-host")
 IMPORTS = {
     # #1196: the hand-built "ClawRouter Console" Access application, brought into code once (PR #1277).
     "tofu/clawrouter-access": ("cloudflare_zero_trust_access_application.console",),
+    # #1279: the hand-made Worker clawrouter-edge, adopted and upgraded to the
+    # release in its bundle (one import with an update).
+    "tofu/clawrouter-router": ("cloudflare_workers_script.edge",),
 }
 
 

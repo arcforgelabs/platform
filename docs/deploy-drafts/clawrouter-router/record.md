@@ -35,19 +35,23 @@ the audio transcription route. Vars and the admin token hash are kept
 NOT RUN. Run the steps in this order; each step needs the one before it:
 1. `sudo -n platform-tofu plan tofu/bootstrap`, then apply: exactly 1 add (the
    `arcforge-platform-tfstate-clawrouter-router` bucket), 0 change, 0 destroy.
-2. `sudo -n platform-tofu new-state-key tofu/clawrouter-router`.
-3. Mint the stack's plan and apply tokens, Workers Scripts read and write
-   only, `--ttl 90d`, the gateway's addresses (register row
-   `clawrouter-router-stack`). YUBIKEY: one staff-approve sign-in, batched.
-4. `sudo -n platform-tofu plan tofu/clawrouter-router`: exactly 1 to import,
+2. Arc: `1196 stack-state-key-clawrouter-router SHA` (prints the SOPS
+   ciphertext for a pull request to `secrets/tofu-state/clawrouter-router.sops.yaml`,
+   then a role run).
+3. Arc: `1196 stack-keys-clawrouter-router SHA`: the plan token (Workers
+   Scripts Read) and the apply token (Workers Scripts Write), the gateway's
+   address only (register row `clawrouter-router-stack`). YUBIKEY: one
+   device approval for the listed steps.
+4. Arc: `tofu-plan-clawrouter-router SHA`: exactly 1 to import,
    `clawrouter-edge` updated in place (content hash, assets), no binding
    removed, 0 add, 0 destroy. Any other changed field: stop (README, Plan
    proof).
 5. `platform-clawrouter snapshot` on the gateway: the record of policies,
    tenants and grants. Copy the counts (not the rows) into this record.
 6. Read the `clawrouter-usage` queue and its dead-letter queue: backlog 0.
-7. `sudo -n platform-tofu apply tofu/clawrouter-router`. YUBIKEY: Samuel's
-   approval of the apply.
+7. Arc: `1118 tofu-apply-clawrouter-router SHA 0 1` (the import with its
+   update counts as 1 change; lane named-go: Samuel's go on this record
+   names it).
 
 ### Proof
 - `GET /health` (public): version 0.5.0 and the new Worker version id.

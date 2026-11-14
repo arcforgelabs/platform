@@ -19,7 +19,7 @@ from jinja2 import Template
 
 FILES = Path(__file__).resolve().parent.parent / "files"
 SHA = "d" * 40
-STACKS = ("prod-forge-openbao", "grafana", "stripe", "console", "clawrouter-access", "keycloak", "keycloak-host", "vultr-identities")
+STACKS = ("prod-forge-openbao", "grafana", "stripe", "console", "clawrouter-access", "clawrouter-router", "keycloak", "keycloak-host", "vultr-identities")
 
 
 def load(name, path):
@@ -92,7 +92,7 @@ class Counts(unittest.TestCase):
                 ra.counts(plan(*rows, bad), "tofu/clawrouter-access")
         # After the apply, the import block is a no-op: a plan with no import still passes.
         self.assertEqual(ra.counts(plan(row(app, ["no-op"])), "tofu/clawrouter-access"), (0, 0))
-        self.assertEqual(set(ra.IMPORTS), {"tofu/clawrouter-access"})
+        self.assertEqual(set(ra.IMPORTS), {"tofu/clawrouter-access", "tofu/clawrouter-router"})
         self.assertTrue(set(ra.IMPORTS) <= set(ra.STACKS))
 
     def test_arguments_are_fixed(self):
