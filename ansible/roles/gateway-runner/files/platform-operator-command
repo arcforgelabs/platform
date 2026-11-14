@@ -218,9 +218,14 @@ def certificate_identity():
     """Key id and serial of the certificate that opened this session, or None.
 
     sshd writes them (ExposeAuthInfo), so the caller cannot choose them. The key
-    id names the OpenBao login and the public key, and is in OpenBao's audit log."""
+    id names the OpenBao login and the public key. The serial is a string, so a
+    JSON reader with 53-bit numbers cannot round it."""
     try:
-        for line in Path(os.environ["SSH_USER_AUTH"]).read_text().splitlines():
+        lines = Path(os.environ["SSH_USER_AUTH"]).read_text().splitlines()
+    except (KeyError, OSError, ValueError):
+        return None
+    for line in lines:
+        try:
             method, kind, blob = line.split()[:3]
             if method != "publickey" or kind != "ssh-ed25519-cert-v01@openssh.com":
                 continue
@@ -229,14 +234,14 @@ def certificate_identity():
                 if size is None:
                     size, data = int.from_bytes(data[:4], "big"), data[4:]
                 if len(data) < size:
-                    return None
+                    raise ValueError("short certificate")
                 fields.append(data[:size])
                 data = data[size:]
             key_id = fields[5].decode("ascii")
             if fields[0].decode("ascii") == kind and re.fullmatch(r"[\x21-\x7e]{1,200}", key_id):
-                return {"key_id": key_id, "serial": int.from_bytes(fields[3], "big")}
-    except (KeyError, OSError, ValueError):
-        pass
+                return {"key_id": key_id, "serial": str(int.from_bytes(fields[3], "big"))}
+        except ValueError:
+            continue  # One bad line does not hide a good certificate line after it.
     return None
 
 
@@ -261,9 +266,9 @@ def start_job(inner, account, caller=None):
     job = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()) + "-" + secrets.token_hex(4)
     directory = root / job
     directory.mkdir(mode=0o700)
-    write_file(directory / "command", inner)
-    write_file(directory / "caller", json.dumps({"caller": caller, **(certificate_identity() or {"key_id": None, "serial": None})}))
     try:
+        write_file(directory / "command", inner)
+        write_file(directory / "caller", json.dumps({"caller": caller, **(certificate_identity() or {"key_id": None, "serial": None})}))
         detach(directory, rows)
     except OSError:
         shutil.rmtree(directory)  # Nothing started: leave no job that reads as lost.

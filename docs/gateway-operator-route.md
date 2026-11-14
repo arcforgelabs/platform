@@ -265,9 +265,15 @@ Rules:
   bounds do not change with it. `key_id` and `serial` come from the SSH
   certificate that opened the session: sshd writes them (`ExposeAuthInfo yes`
   in the account's `Match` block), so a caller cannot choose them. OpenBao
-  sets the key id from the machine login and the public key, and writes the
-  same id in its audit log. All three are `null` on a job from before this
-  record, or when sshd gave no certificate file.
+  sets the key id from the machine login and a hash of the public key. The
+  OpenBao audit log does not show it in plain text (responses are hashed by
+  default), so match a job to a login by its time and account, not by
+  searching the audit log for the key id. `serial` is a string, so no JSON
+  reader rounds it. All three are `null` on a job from before this record,
+  or when sshd gave no certificate file.
+- Keep `key_id` out of issues, pull requests and chat: it holds a key hash,
+  and the [secret rules](secrets/README.md) keep key ids out of public text.
+  Quote the job id and the caller label instead.
 - A disconnect no longer makes the outcome UNKNOWN: read the job again by its
   id. `lost` means the job's process ended without an exit code (for example a
   reboot); reconcile it, never start it again blindly.

@@ -105,7 +105,7 @@ class Selector(unittest.TestCase):
                 patch.dict(os.environ, {"SSH_USER_AUTH": self.auth_file(folder, key_id)}):
             code, started = self.wire("job-start-as sub-agent.7 tofu-plan-console " + SHA)
         self.assertEqual((code, started["caller"], started["command"]), (0, "sub-agent.7", "tofu-plan-console " + SHA))
-        mine = {"caller": "sub-agent.7", "key_id": key_id.decode(), "serial": 7}
+        mine = {"caller": "sub-agent.7", "key_id": key_id.decode(), "serial": "7"}
         code, read = self.wire("job-read " + started["job"] + " 0")
         self.assertEqual({name: read[name] for name in mine}, mine)
         code, listed = self.wire("job-list")
@@ -127,9 +127,14 @@ class Selector(unittest.TestCase):
                          self.auth_file(folder, b"ok", kind=b"ssh-rsa-cert-v01@openssh.com")):
                 with self.subTest(path=Path(path).read_text()[:60]), patch.dict(os.environ, {"SSH_USER_AUTH": path}):
                     self.assertIsNone(forced.certificate_identity())
+            good = Path(self.auth_file(folder, b"good-id")).read_text()
             Path(folder, "auth").write_text("password\nnot three\npublickey ssh-ed25519-cert-v01@openssh.com !!!\n")
             with patch.dict(os.environ, {"SSH_USER_AUTH": str(Path(folder, "auth"))}):
                 self.assertIsNone(forced.certificate_identity())
+            # Bad lines before a good certificate line do not hide it.
+            Path(folder, "auth").write_text("keyboard-interactive/pam\npublickey ssh-ed25519-cert-v01@openssh.com !!!\n" + good)
+            with patch.dict(os.environ, {"SSH_USER_AUTH": str(Path(folder, "auth"))}):
+                self.assertEqual(forced.certificate_identity(), {"key_id": "good-id", "serial": "7"})
 
     def test_nonzero_and_unknown_outcomes_keep_the_sync_codes(self):
         directory = self.jobs / "arc-operator" / "20261113T000000Z-00000001"
