@@ -247,7 +247,8 @@ Three more wire forms on the same certificate route. None adds a sudo rule:
 |---|---|
 | `job-start <fixed command>` | Checks the command exactly as the plain form does (same jobs, same SHA rules, same Haven-only routes), then starts it in a new session that does not end with the SSH connection. Answers `{"job": "<id>", "command": ...}` at once. `781 device-pickup` is refused: its private link must never go to a file. |
 | `job-read <id> <offset>` | Answers the job's state (`starting`, `running`, `done` or `lost`), its exit code when done, and up to 64 KiB of new output from `offset`, in whole lines. `next` is the offset for the next read. |
-| `job-list` | The newest 50 jobs of this account: id, command, state, exit code. |
+| `job-start-as <caller> <fixed command>` | The same as `job-start`, and the job record keeps `<caller>`: a short name (`[a-z0-9][a-z0-9._-]`, at most 40) that the agent or sub-agent gives itself. |
+| `job-list` | The newest 50 jobs of this account: id, command, who started it, state, exit code. |
 
 Rules:
 
@@ -258,6 +259,21 @@ Rules:
 - Each account has its own folder, `/run/platform-operator-jobs/<account>`,
   made by the role at boot (tmpfs, `0700`, owned by that account). arc-operator
   cannot read aegis-operator jobs, and the other way. Root can read both.
+- Each job records who started it, and `job-read` and `job-list` show it:
+  `caller`, `key_id` and `serial`. `caller` is the caller's own word. It is a
+  label for people who read the list, never a permission, and the account
+  bounds do not change with it. `key_id` and `serial` come from the SSH
+  certificate that opened the session: sshd writes them (`ExposeAuthInfo yes`
+  in the account's `Match` block), so a caller cannot choose them. OpenBao
+  sets the key id from the machine login and a hash of the public key. The
+  OpenBao audit log does not show it in plain text (responses are hashed by
+  default), so match a job to a login by its time and account, not by
+  searching the audit log for the key id. `serial` is a string, so no JSON
+  reader rounds it. All three are `null` on a job from before this record,
+  or when sshd gave no certificate file.
+- Keep `key_id` out of issues, pull requests and chat: it holds a key hash,
+  and the [secret rules](secrets/README.md) keep key ids out of public text.
+  Quote the job id and the caller label instead.
 - A disconnect no longer makes the outcome UNKNOWN: read the job again by its
   id. `lost` means the job's process ended without an exit code (for example a
   reboot); reconcile it, never start it again blindly.
