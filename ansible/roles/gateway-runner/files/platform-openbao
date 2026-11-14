@@ -29,6 +29,15 @@ Steps (tofu/prod-forge-openbao/README.md, "Install day", platform#219):
                 step main down, remove-peer it, move its Raft folder aside
                 and let it join again at its tailnet name. Recovery key on
                 stdin, from staff-ceremony.sh --raft-rejoin
+    raft-recover
+                scripts/openbao/raft-recover.sh (#1216): outage repair when
+                no voter is active. Stops the three voters, copies each Raft
+                folder aside, writes peers.json with each voter at its
+                tailnet name and starts them again. No token or key
+    revoke-stray-root
+                staff-setup.sh --revoke-stray-root: revoke every other root
+                token (one a stopped run left valid). Recovery key on stdin,
+                from staff-ceremony.sh --revoke-stray-root
     init        scripts/openbao/init.sh
     staff       scripts/openbao/staff-setup.sh: staff and machine sign-in
                 (platform#220). Reads the recovery key on stdin, from
@@ -124,6 +133,8 @@ STEPS = {
     "init": ("", ["scripts/openbao/init.sh"]),
     "raft-staff": ("", ["scripts/openbao/staff-setup.sh"]),
     "raft-rejoin-main": ("", ["scripts/openbao/staff-setup.sh", "--raft-rejoin-main"]),
+    "raft-recover": ("", ["scripts/openbao/raft-recover.sh"]),
+    "revoke-stray-root": ("", ["scripts/openbao/staff-setup.sh", "--revoke-stray-root"]),
     "staff": ("", ["scripts/openbao/staff-setup.sh"]),
     "drill-token-mint": ("", ["scripts/openbao/staff-setup.sh", "--drill-token-mint"]),
     "drill-token-revoke": ("", ["scripts/openbao/staff-setup.sh", "--drill-token-revoke"]),

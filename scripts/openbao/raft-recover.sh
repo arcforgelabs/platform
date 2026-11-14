@@ -1,0 +1,190 @@
+#!/usr/bin/env bash
+# Fixed outage repair for the production Raft cluster (#1216, #1168):
+#
+#   sudo platform-openbao raft-recover <commit on main>
+#
+# Why: main was initialised alone, so its Raft address is 127.0.0.1:8201.
+# When -2 or -3 leads, it sends main's heartbeat to 127.0.0.1:8201, which is
+# its OWN cluster port (the listener is on 0.0.0.0). It receives its own
+# AppendEntries and drops to follower. So no voter but main can stay leader,
+# and main cannot win again once the others' logs are ahead: no active node.
+#
+# This is OpenBao's documented "manual recovery using peers.json". It needs no
+# token and no recovery key, and it deletes nothing:
+#
+#   1. Preflight, read-only: no voter is active (else stop: nothing to
+#      repair), the transit unseal box is active, each voter has its Raft
+#      data, no peers.json, and room for a copy.
+#   2. Stop OpenBao on all three voters.
+#   3. On each: COPY the Raft folder aside (cp -a, never moved or deleted),
+#      then write raft/peers.json with the three voters at their tailnet
+#      names. OpenBao reads it once at start, applies it and deletes it.
+#   4. Start -2 and -3 (2 of 3 is quorum), wait for one to be active, then
+#      start main and wait until it is unsealed.
+#   5. Wait for three voters, each at its own tailnet name, and one leader.
+#
+# A stop part way prints what to reconcile. It never puts old data back by
+# itself. The copies are named <data>.pre-recover-<time>.
+#
+# Local test only (test-raft-recover.py): OPENBAO_RECOVER_PEERS (node=api
+# URL list), OPENBAO_RECOVER_ADDRS (node=cluster address list),
+# OPENBAO_RECOVER_UNSEAL (URL), OPENBAO_RECOVER_DATA (%n is the node name),
+# OPENBAO_RECOVER_SSH= (empty: run each node's command here, with
+# OPENBAO_RECOVER_NODE set) and OPENBAO_RECOVER_WAIT (seconds per wait).
+# sudo's env_reset drops these in production.
+# shellcheck source-path=SCRIPTDIR source=lib.sh
+. "$(dirname "$0")/lib.sh"
+
+[ "$#" = 0 ] || die "raft-recover takes no arguments"
+RECOVER_NODES=(prod-forge-openbao prod-forge-openbao-2 prod-forge-openbao-3)
+need_tools jq curl bao
+if [ -z "${OPENBAO_RECOVER_PEERS:-}" ]; then
+  need_root
+  need_tools ssh tailscale
+  suffix="$(tailscale status --json | jq -r .MagicDNSSuffix)"
+  [ -n "$suffix" ] && [ "$suffix" != null ] || die "no MagicDNS suffix; is tailscale up? nothing done"
+fi
+wait_s="${OPENBAO_RECOVER_WAIT:-180}"
+ssh_user="${OPENBAO_RECOVER_SSH-root}"
+stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+
+pick() { # pick <list> <node>: the value for node in "node=value ..."
+  local pair
+  for pair in $1; do
+    [ "${pair%%=*}" = "$2" ] && { printf '%s' "${pair#*=}"; return 0; }
+  done
+  die "no test value for $2"
+}
+api() { if [ -n "${OPENBAO_RECOVER_PEERS:-}" ]; then pick "$OPENBAO_RECOVER_PEERS" "$1"; else printf 'https://%s.%s:8200' "$1" "$suffix"; fi; }
+want() { if [ -n "${OPENBAO_RECOVER_ADDRS:-}" ]; then pick "$OPENBAO_RECOVER_ADDRS" "$1"; else printf '%s.%s:8201' "$1" "$suffix"; fi; }
+data_dir() { local d="${OPENBAO_RECOVER_DATA:-/var/lib/openbao/raft}"; printf '%s' "${d//%n/$1}"; }
+unseal_url() { printf '%s' "${OPENBAO_RECOVER_UNSEAL:-https://prod-forge-openbao-unseal.${suffix:-}:8200}"; }
+
+# on <node> <command>: one fixed command on that voter, as root.
+on() {
+  if [ -n "$ssh_user" ]; then
+    ssh -o BatchMode=yes -o ConnectTimeout=10 "$ssh_user@$1" "$2"
+  else
+    OPENBAO_RECOVER_NODE="$1" bash -c "$2"
+  fi
+}
+
+# health <url>: sys/health code. 200 active, 429 unsealed standby, 503
+# sealed, 501 not initialised, 000 no answer. No token.
+health() {
+  curl --silent --output /dev/null --write-out '%{http_code}' --max-time 5 \
+    ${BAO_CACERT:+--cacert "$BAO_CACERT"} "$1/v1/sys/health" || true
+}
+
+peers_json="$(for n in "${RECOVER_NODES[@]}"; do
+  jq -nc --arg id "$n" --arg a "$(want "$n")" '{id: $id, address: $a, non_voter: false}'
+done | jq -sc .)"
+
+# --- 1. Preflight: read-only -------------------------------------------------
+for n in "${RECOVER_NODES[@]}"; do
+  code="$(health "$(api "$n")")"
+  say "$n: sys/health $code"
+  [ "$code" != 200 ] || die "$n is ACTIVE: the cluster has a leader, so this repair is not for now; run raft-check; nothing done"
+done
+# The voters unseal through the transit box when they start again. Ask from
+# main, which uses it for its seal.
+q_unseal="$(printf '%q' "$(unseal_url)/v1/sys/health")"
+code="$(on "${RECOVER_NODES[0]}" "curl --silent --output /dev/null --write-out '%{http_code}' --max-time 5 $q_unseal || true")" || code=000
+[ "$code" = 200 ] || die "the transit unseal box answers $code, not 200 (active): the voters could not unseal after a restart; nothing done"
+say "unseal box: active"
+for n in "${RECOVER_NODES[@]}"; do
+  q="$(printf '%q' "$(data_dir "$n")")"
+  on "$n" "set -e; d=$q; [ -f \"\$d/raft/raft.db\" ] || { echo \"no \$d/raft/raft.db\" >&2; exit 4; }
+[ ! -e \"\$d/raft/peers.json\" ] || { echo \"\$d/raft/peers.json is already there\" >&2; exit 5; }
+[ ! -e \"\$d.pre-recover-$stamp\" ] || { echo \"\$d.pre-recover-$stamp is already there\" >&2; exit 6; }
+used=\$(du -sk \"\$d\" | cut -f1); free=\$(df -Pk \"\$(dirname \"\$d\")\" | awk 'NR==2 {print \$4}')
+[ \"\$free\" -gt \$((used * 2 + 102400)) ] || { echo \"not enough disk for a copy: \$used KiB used, \$free KiB free\" >&2; exit 7; }
+echo \"data \$used KiB, free \$free KiB\"" | sed "s/^/$n: /" ||
+    die "$n failed the preflight (above); nothing done"
+done
+say "preflight ok: no active voter; three voters to set at $(jq -r '[.[].address] | join(", ")' <<<"$peers_json")"
+
+# --- 2-3. Stop, copy aside, write peers.json --------------------------------
+stopped=()
+written=()
+own_token=false
+# shellcheck disable=SC2329 # called by the EXIT trap
+report() {
+  local rc=$?
+  if [ "$own_token" = true ]; then BAO_ADDR="$leader_api" bao token revoke -self >/dev/null 2>&1 || true; fi
+  [ "$rc" = 0 ] && return 0
+  say "recovery did NOT finish. Stopped: ${stopped[*]:-none}. peers.json written on: ${written[*]:-none}."
+  say "Each copy is kept at <data>.pre-recover-$stamp. Nothing was deleted. Do not run this again before you reconcile."
+}
+trap report EXIT
+
+for n in "${RECOVER_NODES[@]}"; do
+  on "$n" "systemctl stop openbao; ! systemctl is-active --quiet openbao" ||
+    die "OpenBao on $n did not stop"
+  stopped+=("$n")
+  say "$n: stopped"
+done
+q_peers="$(printf '%q' "$peers_json")"
+for n in "${RECOVER_NODES[@]}"; do
+  q="$(printf '%q' "$(data_dir "$n")")"
+  on "$n" "set -e; d=$q; cp -a \"\$d\" \"\$d.pre-recover-$stamp\"
+printf '%s\n' $q_peers > \"\$d/raft/peers.json.new\"
+chown --reference=\"\$d/raft/raft.db\" \"\$d/raft/peers.json.new\"; chmod 0600 \"\$d/raft/peers.json.new\"
+mv \"\$d/raft/peers.json.new\" \"\$d/raft/peers.json\"
+echo \"copy kept: \$d.pre-recover-$stamp\"" | sed "s/^/$n: /" ||
+    die "copy or peers.json failed on $n"
+  written+=("$n")
+done
+
+# --- 4. Start -2 and -3, then main -------------------------------------------
+for n in "${RECOVER_NODES[@]:1}"; do
+  on "$n" "systemctl start openbao" || die "OpenBao on $n did not start"
+  say "$n: started"
+done
+active=''
+for _ in $(seq "$wait_s"); do
+  for n in "${RECOVER_NODES[@]:1}"; do
+    [ "$(health "$(api "$n")")" = 200 ] && { active="$n"; break 2; }
+  done
+  sleep 1
+done
+[ -n "$active" ] || die "neither -2 nor -3 became active within $wait_s s; main is still stopped"
+say "active: $active"
+on "${RECOVER_NODES[0]}" "systemctl start openbao" || die "OpenBao on main did not start"
+say "${RECOVER_NODES[0]}: started"
+for _ in $(seq "$wait_s"); do
+  code="$(health "$(api "${RECOVER_NODES[0]}")")"
+  [ "$code" = 429 ] || [ "$code" = 200 ] && break
+  sleep 1
+done
+[ "$code" = 429 ] || [ "$code" = 200 ] || die "main did not unseal within $wait_s s (sys/health $code)"
+say "${RECOVER_NODES[0]}: unsealed"
+
+# --- 5. Three voters at their tailnet names ----------------------------------
+leader_api="$(api "$active")"
+if [ -z "${BAO_TOKEN:-}" ]; then
+  BAO_TOKEN="$(BAO_ADDR="$leader_api" gateway_login)" || die "gateway sign-in failed after the restart"
+  own_token=true
+fi
+export BAO_TOKEN
+peers=''
+for _ in $(seq "$wait_s"); do
+  peers="$(BAO_ADDR="$leader_api" bao operator raft list-peers -format=json 2>/dev/null)" || peers=''
+  if [ -n "$peers" ] && jq -e --argjson want "$peers_json" '
+      .data.config.servers as $s |
+      ($s | length) == 3 and ([$s[] | select(.leader == true)] | length) == 1 and
+      all($want[]; . as $w | any($s[]; .node_id == $w.id and .address == $w.address and .voter == true))
+    ' <<<"$peers" >/dev/null; then
+    printf 'Node\tAddress\tLeader\tVoter\n'
+    jq -r '.data.config.servers[] | [.node_id, .address, .leader, .voter] | @tsv' <<<"$peers"
+    for n in "${RECOVER_NODES[@]}"; do
+      q="$(printf '%q' "$(data_dir "$n")")"
+      on "$n" "[ ! -e $q/raft/peers.json ]" || say "WARNING: $n still has raft/peers.json; OpenBao did not apply it"
+    done
+    say "recovered: three voters, each at its tailnet name; one active node (#1216, #1168)"
+    exit 0
+  fi
+  sleep 1
+done
+[ -z "$peers" ] || jq -r '.data.config.servers[] | [.node_id, .address, .leader, .voter] | @tsv' <<<"$peers" >&2
+die "the peer table did not show three voters at their tailnet names within $wait_s s"

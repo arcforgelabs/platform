@@ -14,7 +14,9 @@
 #     only root there can reach. This script calls it over the gateway's root
 #     SSH to the host. A root token still needs the recovery key.
 #  3. Runs configure-staff.sh with that token.
-#     (--raft-rejoin-main: raft-rejoin.sh instead, the #1168 repair.)
+#     (--raft-rejoin-main: raft-rejoin.sh instead, the #1168 repair.
+#     --revoke-stray-root: revoke every OTHER root token instead, such as
+#     one a stopped run left behind, #1216.)
 #  4. Revokes the token and checks it no longer works. On a failure it
 #     revokes the token, or cancels the unfinished generation.
 #
@@ -31,7 +33,8 @@ case "$#:$*" in
   1:--drill-token-mint) mode=mint ;;
   1:--drill-token-revoke) mode=revoke ;;
   1:--raft-rejoin-main) mode=rejoin ;;
-  *) die "use staff-setup.sh with no arguments, or a fixed drill-token or raft-rejoin-main operation" ;;
+  1:--revoke-stray-root) mode=strayroot ;;
+  *) die "use staff-setup.sh with no arguments, or a fixed drill-token, raft-rejoin-main or revoke-stray-root operation" ;;
 esac
 [ ! -t 0 ] || die "pipe the recovery key on stdin (scripts/openbao/staff-ceremony.sh); never type it"
 IFS= read -r key || true
@@ -42,6 +45,8 @@ elif [ "$mode" = rejoin ]; then
   . "$REPO/scripts/openbao/raft-rejoin.sh"
   rejoin_preflight
   if [ "${rejoin_nothing:-}" = true ]; then unset key; exit 0; fi
+elif [ "$mode" = strayroot ]; then
+  :
 else
   . "$REPO/scripts/openbao/drill-token.sh"
   drill_token_preflight
@@ -54,9 +59,13 @@ if [ "$mode" = staff ] && [ -z "${BAO_ADDR:-}" ]; then
   need_root
   BAO_ADDR="$(bao_addr "$OPENBAO_HOST")"
 fi
+if [ "$mode" = strayroot ] && [ -z "${BAO_ADDR:-}" ]; then
+  need_root
+  BAO_ADDR="$(bao_any_addr)"
+fi
 export BAO_ADDR
 unset BAO_TOKEN
-if [ "$mode" = staff ] || [ "$mode" = rejoin ]; then
+if [ "$mode" = staff ] || [ "$mode" = rejoin ] || [ "$mode" = strayroot ]; then
   RECOVERY_ADDR="${OPENBAO_RECOVERY_ADDR:-http://127.0.0.1:8210}"
   RECOVERY_SSH="${OPENBAO_RECOVERY_SSH-root@$OPENBAO_HOST}"
   recovery_ssh_args=(-o BatchMode=yes)
@@ -94,6 +103,25 @@ revoke_root() {
     sleep 2
   done
   return 1
+}
+
+# Revoke every root token but this run's own: a stopped run can leave one
+# valid (#1216), and root tokens never expire. Accessors go on stdin, not
+# argv. Prints issue times and a count only.
+stray_root_revoke() {
+  local self acc info n=0
+  self="$(bao token lookup -format=json | jq -er .data.accessor)" || die "cannot read this run's own token"
+  while IFS= read -r acc; do
+    [ -n "$acc" ] && [ "$acc" != "$self" ] || continue
+    info="$(printf '%s' "$acc" | bao write -format=json auth/token/lookup-accessor accessor=-)" ||
+      die "cannot look up a token accessor; nothing more revoked"
+    jq -e '.data.policies | index("root")' <<<"$info" >/dev/null || continue
+    printf '%s' "$acc" | bao write auth/token/revoke-accessor accessor=- >/dev/null ||
+      die "revoke of a stray root token failed"
+    say "revoked a stray root token issued $(jq -r .data.issue_time <<<"$info")"
+    n=$((n + 1))
+  done < <(bao list -format=json auth/token/accessors | jq -er '.[]')
+  say "stray root tokens revoked: $n"
 }
 
 stage=generate-pending
@@ -141,6 +169,8 @@ if [ "$mode" = staff ]; then
   "$REPO/scripts/openbao/configure-staff.sh"
 elif [ "$mode" = rejoin ]; then
   rejoin_change
+elif [ "$mode" = strayroot ]; then
+  stray_root_revoke
 else
   drill_token_change
 fi
@@ -154,6 +184,8 @@ if [ "$mode" = staff ]; then
   say "root token revoked; staff and machine sign-in set up"
 elif [ "$mode" = rejoin ]; then
   say "root token revoked; main rejoined at its tailnet name (#1168)"
+elif [ "$mode" = strayroot ]; then
+  say "root token revoked; no other root token is left"
 else
   say "root token revoked; drill token $mode complete"
 fi

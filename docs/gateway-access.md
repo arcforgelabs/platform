@@ -741,6 +741,13 @@ OpenBao-only additions to the existing fixed platform-openbao dispatcher:
   then revokes ephemeral root. No arbitrary flags/hosts/files reach the dispatcher.
 - sudo -n platform-openbao raft-check <commit>: read-only Raft peer table; succeeds
   only for exactly the three named voters with one leader. No token output.
+- sudo -n platform-openbao raft-recover <commit> (#1216): outage repair, only
+  when no voter is active. Stops the three voters, copies each Raft folder
+  aside, writes peers.json with each voter at its tailnet name, starts -2 and
+  -3, then main. No token or key; deletes nothing.
+- scripts/openbao/staff-ceremony.sh --revoke-stray-root <commit>: recovery-kit
+  PIN/touch; revokes every other root token (one a stopped run left valid),
+  then its own.
 
 These are source interfaces, not installed commands or live approval. Each needs
 reviewed merged main, a Deploy record and one go for the queue that holds
