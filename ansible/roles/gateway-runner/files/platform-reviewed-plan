@@ -35,6 +35,7 @@ REPO = "arcforgelabs/platform"
 STACKS = tuple("tofu/" + s for s in (
     "arc-a2a",
     "clawrouter-access",
+    "clawrouter-router",
     "clawsweeper-worker",
     "console",
     "crabbox-coordinator",

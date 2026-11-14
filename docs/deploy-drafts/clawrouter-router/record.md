@@ -1,0 +1,64 @@
+# Draft Deploy: ClawRouter router upgrade to v0.5.0 (#1279, tofu/clawrouter-router)
+
+Not an active Deploy record or approval. Copy it into its own issue with
+.github/ISSUE_TEMPLATE/deploy_record.yml; fill Source with reviewed merged main.
+Replace every uppercase placeholder with observed values before preflight/go.
+
+### Target
+prod-forge-gateway; tofu/bootstrap (one state bucket); tofu/clawrouter-router;
+the Cloudflare Worker `clawrouter-edge` (clawrouter.arcforge.au). No box, no
+customer host. Access (tofu/clawrouter-access), the custom domain, the queues,
+KV, R2 and `clawrouter-private` are unchanged.
+
+### Change
+Adopt the hand-made Worker `clawrouter-edge` into OpenTofu with one import
+block and upload upstream openclaw/clawrouter release v0.5.0 (commit
+608050e4e4dae5ebc93919e0759ffb4bf0664528), built by CI with no secrets. This
+is an in-place upgrade (Arc's audit #1276): the Durable Object state stays and
+upstream's code migrates its rows on first use. Live is already at migration
+tag v5, the last tag of v0.5.0, so no class migration is sent. v0.5.0 brings
+the policy budget API (`budgetMode`, `budget-limits`), tenants by policy, and
+the audio transcription route. Vars and the admin token hash are kept
+(`keep_bindings`).
+
+### Gates before this record opens
+1. PR #1261 merged (bundle, stack, wrapper fixes for the v0.5.0 API).
+2. #1279 part B: the live source range is known, and it is at or after the
+   usage receipt producer 8c25f8109434adfc4a5aa60b4888e53be3b732e7. If it is
+   before it, the usage queue must be empty at step 6 (old producer, strict
+   consumer).
+3. Deploy #1196 applied, and the router admin token placed on the gateway
+   (ClawRouter activation record, step 3), so the snapshot job can read.
+4. No other job holds the Cloudflare account's Workers lane.
+
+### How it will be applied
+NOT RUN. Run the steps in this order; each step needs the one before it:
+1. `sudo -n platform-tofu plan tofu/bootstrap`, then apply: exactly 1 add (the
+   `arcforge-platform-tfstate-clawrouter-router` bucket), 0 change, 0 destroy.
+2. `sudo -n platform-tofu new-state-key tofu/clawrouter-router`.
+3. Mint the stack's plan and apply tokens, Workers Scripts read and write
+   only, `--ttl 90d`, the gateway's addresses (register row
+   `clawrouter-router-stack`). YUBIKEY: one staff-approve sign-in, batched.
+4. `sudo -n platform-tofu plan tofu/clawrouter-router`: exactly 1 to import,
+   `clawrouter-edge` updated in place (content hash, assets), no binding
+   removed, 0 add, 0 destroy. Any other changed field: stop (README, Plan
+   proof).
+5. `platform-clawrouter snapshot` on the gateway: the record of policies,
+   tenants and grants. Copy the counts (not the rows) into this record.
+6. Read the `clawrouter-usage` queue and its dead-letter queue: backlog 0.
+7. `sudo -n platform-tofu apply tofu/clawrouter-router`. YUBIKEY: Samuel's
+   approval of the apply.
+
+### Proof
+- `GET /health` (public): version 0.5.0 and the new Worker version id.
+- `platform-clawrouter snapshot` again: the same policies, tenants and
+  grants as step 5.
+- ClawSweeper's router calls keep working (its policy and grant unchanged).
+- `GET /v1/admin/policies` shows `budgetMode` where set; `PUT
+  /v1/admin/policies/<id>/budget-limits` exists (404 for an unknown id, not
+  for the route).
+
+### Rollback
+None by restore: the grant attachment boundary is forward-only (#1276 part
+A). A fault is fixed forward with a fix or a newer release through this
+stack.

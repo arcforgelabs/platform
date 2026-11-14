@@ -45,6 +45,10 @@
   - changed-files:
       - any-glob-to-any-file:
           - "tofu/clawrouter-access/**"
+"stack: clawrouter-router":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "tofu/clawrouter-router/**"
 "stack: crabbox-coordinator":
   - changed-files:
       - any-glob-to-any-file:

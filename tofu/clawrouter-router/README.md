@@ -1,0 +1,65 @@
+# ClawRouter router stack
+
+The ClawRouter edge Worker `clawrouter-edge` at `clawrouter.arcforge.au`: the
+one shared model router for every account, customers and the team console
+(Deploy draft `docs/deploy-drafts/clawrouter-activation/record.md`).
+
+```text
+box or console (proxy key clawrouter-live-...)
+  -> Cloudflare Access (tofu/clawrouter-access, staff gateway token for admin)
+  -> Worker clawrouter-edge (this stack, upstream release in bundle/RELEASE)
+  -> Durable Objects: policies and keys, grants, budgets, usage
+  -> model provider (scoped grant per policy or tenant)
+```
+
+wrangler made the Worker by hand in October 2026 (health 0.4.0, migration
+tag v5). This stack adopts it with an import block and uploads release
+v0.5.0: an in-place upgrade (Arc's audit #1276, build and live source #1279).
+A clean start on the same Worker is not possible: its Durable Object state
+stays.
+
+| Resource | What it is |
+|---|---|
+| `cloudflare_workers_script.edge` | `clawrouter-edge`: `bundle/index.js`, the admin dashboard in `bundle/assets/` (Worker first), upstream's bindings, no migration. |
+
+Not in this stack, and unchanged by it: the custom domain, the usage queue
+consumer and its dead-letter queue, the `workers.dev` address, the KV
+namespace `clawrouter-policy`, the R2 bucket `clawrouter-content`, and
+`clawrouter-private`. Their ids are in #1276 part C.
+
+## Bundle
+
+`bundle/` is the artifact `clawrouter-edge-bundle` of the CI job
+`ClawRouter bundle` (`.github/workflows/clawrouter-bundle.yml`). It builds
+upstream at the commit in `RELEASE` on a GitHub-hosted runner with no
+secrets, and on every change proves that `bundle/` is that build. Outside
+source never builds on the gateway or a workstation with keys. To move to a
+new release: change `tag` and `commit` in `RELEASE`, take the artifact of the
+failing check, commit it, and read the upstream migrations first.
+
+## Vars and secrets
+
+The admin token hash `CLAWROUTER_ADMIN_TOKEN_SHA256` and the vars (Access team
+domain, `CLAWROUTER_ACCESS_AUD`, admin emails, default tenant, content
+retention, deploy env) were set by hand. `keep_bindings` keeps them on each
+upload, as upstream's `keep_vars = true` does. The audience tag must stay the
+tag of the Access app in `tofu/clawrouter-access`. Moving the vars into this
+stack is a follow-up.
+
+## Plan proof
+
+An import block cannot run under `tofu test`'s mock provider, so CI runs
+`tofu validate` only and the gateway plan is the proof. Before any apply the
+plan must show exactly: 1 to import, `clawrouter-edge` updated in place (new
+content hash and assets), no binding removed, and nothing to destroy. A
+change to a field this file does not set (placement, limits, tail
+consumers, observability) means the live Worker has a setting the stack
+does not know: stop and add it to `main.tf` first.
+
+## Rollback
+
+There is none by restore. Upstream's grant attachment boundary is
+forward-only, and an old Worker version over newer Durable Object state can
+re-open access or lose charges (#1276 part A). A fault is fixed forward with
+a new release or a fix. Before the apply, `platform-clawrouter snapshot`
+keeps a record of policies, tenants and grants.

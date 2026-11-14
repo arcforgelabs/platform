@@ -5,9 +5,10 @@
 #   pnpm install --frozen-lockfile
 #   pnpm exec wrangler deploy --dry-run --outdir <dir>   (runs upstream's
 #     build hook: provider:compile and the admin build)
-# index.js is wrangler's module; assets/ is admin/dist. sha256 lines are
-# filled from the first CI build (artifact clawrouter-edge-bundle); until then
-# CI builds and uploads only.
+# index.js is wrangler's module; assets/ is admin/dist; SHA256SUMS lists
+# every file; upstream-wrangler.toml is upstream's config, for review only.
+# This bundle is the artifact clawrouter-edge-bundle of the CI build, and CI
+# rebuilds and compares on every change (scripts/clawrouter/check-bundle.sh).
 repo=openclaw/clawrouter
 tag=v0.5.0
 commit=608050e4e4dae5ebc93919e0759ffb4bf0664528
