@@ -20925,6 +20925,23 @@ async function ensureContract(db, metronome, mc, accountId, now) {
   return { customer, contract };
 }
 __name(ensureContract, "ensureContract");
+async function meterOrder(env, orderId, now = Date.now()) {
+  let c;
+  try {
+    c = configured(env);
+  } catch {
+    return "skipped";
+  }
+  try {
+    const owner2 = await c.db.prepare("SELECT account_id FROM checkout_orders WHERE id = ?").bind(orderId).first();
+    if (!owner2?.account_id) return "skipped";
+    await ensureContract(c.db, c.metronome, c.mc, owner2.account_id, now);
+    return "made";
+  } catch {
+    return "failed";
+  }
+}
+__name(meterOrder, "meterOrder");
 async function createTopUp(env, input2) {
   const { db, stripe, live } = configured(env);
   const pack = packs(env).find((p) => p.sku === input2.sku);
@@ -21436,6 +21453,8 @@ async function webhook(request, env, accounts) {
   await db.batch(writes);
   if (event.type === "invoice.paid") await openAccount(db, orderId, accounts);
   await flushCheckoutOutbox(env);
+  if (event.type === "invoice.paid")
+    await meterOrder(env, orderId);
   return json({ received: true });
 }
 __name(webhook, "webhook");

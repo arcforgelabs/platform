@@ -27,6 +27,7 @@ let db: Awaited<ReturnType<Miniflare['getD1Database']>>
 let paymentStatus = 'paid'
 let amountTotal = 5000
 let loseEditResponse = false
+let metronomeDown = false
 type Item = { amount: number; starting_at: string; ending_before: string }
 type Edit = {
   customer_id: string
@@ -158,6 +159,8 @@ beforeAll(async () => {
           if (url.hostname !== 'api.metronome.com')
             throw new Error('Unexpected external network: ' + url.hostname)
           expect(request.headers.get('authorization')).toBe('Bearer synthetic')
+          if (metronomeDown)
+            return RuntimeResponse.json({ message: 'down' }, { status: 500 })
           if (url.pathname === '/v1/customers' && request.method === 'GET')
             return RuntimeResponse.json({ data: [] })
           if (url.pathname === '/v1/customers')
@@ -354,6 +357,87 @@ describe.sequential(
     })
   }
 )
+
+describe.sequential('a paid plan meters its account', () => {
+  const ORDER = '7c1d2e3f-4a5b-4c6d-8e7f-8091a2b3c4d5'
+  const plain = '6b1d2e3f-4a5b-4c6d-8e7f-8091a2b3c4d5'
+  async function paid(id: string, order: string) {
+    const payload = JSON.stringify({
+      id,
+      object: 'event',
+      type: 'invoice.paid',
+      livemode: false,
+      data: {
+        object: {
+          id: 'in_synthetic',
+          livemode: false,
+          parent: {
+            subscription_details: {
+              metadata: { order_id: order },
+              subscription: 'sub_synthetic',
+            },
+          },
+        },
+      },
+    })
+    const signature = await Stripe.webhooks.generateTestHeaderStringAsync({
+      payload,
+      secret,
+    })
+    return mf.dispatchFetch(origin + '/webhooks/stripe', {
+      method: 'POST',
+      headers: { 'stripe-signature': signature },
+      body: payload,
+    })
+  }
+  const metered = () =>
+    db
+      .prepare('SELECT * FROM credit_accounts WHERE account_id = ?')
+      .bind('c9x4ab')
+      .first()
+  beforeAll(async () => {
+    // The sandbox credits set-up (an earlier test turned it off).
+    await mf.setOptions(convertV4MiniflareOptions(options))
+    db = await mf.getD1Database('CHECKOUT_DB', 'credits')
+    await db.batch([
+      db
+        .prepare(
+          "INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin, account_id, created_by, agent_name) VALUES (?, 'h', 'team-server', 'price_x', 1, ?, 'c9x4ab', 'u-1', 'Arc')"
+        )
+        .bind(ORDER, origin),
+      db
+        .prepare(
+          "INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin) VALUES (?, 'h', 'personal', 'price_x', 1, ?)"
+        )
+        .bind(plain, origin),
+    ])
+  })
+
+  it('never fails the plan webhook when Metronome is down; the next paid invoice meters it', async () => {
+    calls.length = 0
+    metronomeDown = true
+    expect((await paid('evt_plan_down', ORDER)).status).toBe(200)
+    metronomeDown = false
+    expect(await metered()).toBeNull()
+    expect((await paid('evt_plan_1', ORDER)).status).toBe(200)
+    expect(await metered()).toMatchObject({
+      metronome_customer_id: 'cust-1',
+      metronome_contract_id: 'contract-1',
+    })
+  })
+
+  it('makes no second customer or contract on a later invoice', async () => {
+    calls.length = 0
+    expect((await paid('evt_plan_2', ORDER)).status).toBe(200)
+    expect(calls.filter((c) => c.startsWith('api.metronome.com'))).toEqual([])
+  })
+
+  it('meters no order that has no account yet', async () => {
+    calls.length = 0
+    expect((await paid('evt_plain', plain)).status).toBe(200)
+    expect(calls.filter((c) => c.startsWith('api.metronome.com'))).toEqual([])
+  })
+})
 
 describe('credits mode', () => {
   const gst = JSON.stringify({ exclusive: 'txr_ex', inclusive: 'txr_inc' })
