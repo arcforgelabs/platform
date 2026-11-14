@@ -37,8 +37,8 @@ job reads the Access token at run time from the stack's outputs
 (`platform-tofu output tofu/clawrouter-access`, in a tree of main), so no
 file on the gateway holds a copy and a replaced token needs no hand step.
 
-Files (names only; never printed):
-  /etc/arcforge/secrets/platform/clawrouter/admin.json      {"admin_token"}
+Files (names only; never printed; each is one line, placed with place-key):
+  /etc/arcforge/secrets/platform/clawrouter/admin-token     the router's admin token
   /etc/arcforge/secrets/platform/clawrouter/metronome-key   (sandbox)
   /etc/arcforge/platform/clawrouter.enabled                  (activation)
 Errors print their type or HTTP status only: provider bodies can echo secrets.
@@ -79,7 +79,7 @@ HEADER_SECRET = re.compile(r"[\x21-\x7e]{16,512}")
 ROUTER = "https://clawrouter.arcforge.au"
 METRONOME = "https://api.metronome.com"
 SECRETS = "/etc/arcforge/secrets/platform/clawrouter"
-ADMIN = SECRETS + "/admin.json"
+ADMIN_TOKEN = SECRETS + "/admin-token"
 METRONOME_KEY = SECRETS + "/metronome-key"
 ENABLED = "/etc/arcforge/platform/clawrouter.enabled"
 KEY_ENV = "/etc/arcforge/secrets/customers/{box}-router.env"
@@ -325,12 +325,12 @@ def metronome_ingest(key: str, call=https, base: str = METRONOME):
 
 # ---- Host wiring ------------------------------------------------------------
 
-def admin_token(admin: dict) -> str:
-    """The router's own admin token from admin.json, which holds nothing else."""
-    if not isinstance(admin, dict) or set(admin) != {"admin_token"} or not isinstance(admin["admin_token"], str) \
-            or not HEADER_SECRET.fullmatch(admin["admin_token"]):
-        raise Refused("the router admin file is not the expected form (admin_token only)")
-    return admin["admin_token"]
+def admin_token(text: str) -> str:
+    """The router's own admin token: the one line of its file."""
+    value = text.strip("\n")
+    if not HEADER_SECRET.fullmatch(value):
+        raise Refused("the router admin token file is not one token")
+    return value
 
 
 def access_token(dest: str, run=subprocess.run, tofu: str = PLATFORM_TOFU) -> dict:
@@ -405,8 +405,8 @@ def main(argv: list) -> int:
         print("platform-clawrouter: not enabled (no activation Deploy record)")
         return 3
     try:
-        with open(ADMIN) as f:
-            token = admin_token(json.load(f))
+        with open(ADMIN_TOKEN) as f:
+            token = admin_token(f.read())
         if argv[1] == "meter":
             with open(METRONOME_KEY) as f:
                 key = f.read().strip()
