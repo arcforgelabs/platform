@@ -169,11 +169,12 @@ class PlatformTofu(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         root = Path(self.tmp.name)
-        for folder in ("secrets/plan", "secrets/gateway-widgets-job", "config", "libexec"):
+        for folder in ("secrets/plan", "secrets/gateway-widgets-job", "secrets/order-setup-job", "config", "libexec"):
             (root / folder).mkdir(parents=True)
         (root / "secrets/plan/logging.env").write_text("TF_VAR_from=file\n")
         (root / "secrets/plan/bootstrap.env").write_text("TF_VAR_from=file\n")
-        (root / "secrets/gateway-widgets-job/bootstrap.env").write_text("TF_VAR_from=widgets\n")
+        for job in ("gateway-widgets-job", "order-setup-job"):
+            (root / f"secrets/{job}/bootstrap.env").write_text(f"TF_VAR_from={job}\n")
         self.root = root
 
     def helper(self, code, output=""):
@@ -221,12 +222,17 @@ credentials plan {stack} {self.root}/out
         (self.root / "config/stack-key-sources.json").symlink_to(self.root / "gone")
         self.assertEqual(self.credentials()[0], 1)
 
-    def test_the_widgets_job_keeps_its_own_key_file(self):
-        (self.root / "config/stack-key-sources.json").write_text(MAP)
-        self.helper(1)
-        rc, out, _ = self.credentials("bootstrap", PLATFORM_TOFU_JOB="gateway-widgets")
-        self.assertEqual((rc, out), (0, "TF_VAR_from=widgets\n"))
-        self.assertFalse((self.root / "called").exists())
+    def test_a_job_with_a_key_file_of_its_own_keeps_it_when_the_stack_is_switched(self):
+        switched = json.dumps({"address": "https://bao.example", "stacks": {"bootstrap": "openbao"}})
+        (self.root / "config/stack-key-sources.json").write_text(switched)
+        self.helper(0, "TF_VAR_from=openbao\\n")
+        for job, folder in (("gateway-widgets", "gateway-widgets-job"), ("order-setup", "order-setup-job")):
+            with self.subTest(job=job):
+                rc, out, _ = self.credentials("bootstrap", PLATFORM_TOFU_JOB=job)
+                self.assertEqual((rc, out), (0, f"TF_VAR_from={folder}\n"))
+                self.assertFalse((self.root / "called").exists())
+        # Any other job of that stack reads OpenBao.
+        self.assertEqual(self.credentials("bootstrap")[:2], (0, "TF_VAR_from=openbao\n"))
 
 
 class RoleSettings(unittest.TestCase):

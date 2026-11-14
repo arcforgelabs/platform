@@ -86,6 +86,9 @@ not used:
   staff Keycloak scripts, `team-tunnel-proof`). Their stacks are in
   `platform_stack_keys_file_only`, and the role refuses to switch one. Change
   the tool, then take the stack off the list in the same change.
+- A job with a key file of its own (`gateway-widgets-job/bootstrap.env`,
+  `order-setup-job/bootstrap.env`) keeps that file when its stack is
+  switched: the file holds the job's narrower key, not the stack's.
 - A stack whose key file holds `GITHUB_APP_PERMISSIONS` stays on its file:
   that line is a mint descriptor, not a key, and has no OpenBao form.
 
