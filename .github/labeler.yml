@@ -41,6 +41,10 @@
   - changed-files:
       - any-glob-to-any-file:
           - "tofu/arc-a2a/**"
+"stack: clawrouter-access":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "tofu/clawrouter-access/**"
 "stack: crabbox-coordinator":
   - changed-files:
       - any-glob-to-any-file:
