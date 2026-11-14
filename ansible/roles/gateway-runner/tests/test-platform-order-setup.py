@@ -1099,6 +1099,37 @@ class ConsoleFirstKeys(RealMint):
         self.assertEqual(bucket_policy["permission_groups"], [{"id": "g-item-read"}])
         self.assertEqual(zone["permission_groups"], [{"id": self.gid("Zone Read")}])
 
+    def test_a_file_with_only_its_state_key_gets_a_token_line_and_keeps_the_key(self):
+        # The gateway swap (27 Oct 2026) made apply/console.env with the state key only (Deploy #1237, run 2).
+        path = self.root / "apply" / "console.env"
+        path.write_text("AWS_ACCESS_KEY_ID=i\nAWS_SECRET_ACCESS_KEY=" + "M" * 40 + "\n")
+        path.chmod(0o600)
+        self.job()
+        self.assertEqual((self.preflights, self.reads(), self.posts()), (["platform-console-plan", "platform-console-apply-cf"], 1, 2))
+        self.assertEqual(re.findall(r"this one approval covers (step [1-4] of 4: [a-z]+ platform-console-[a-z-]+)\n", self.err),
+                         ["step 1 of 4: revoke platform-console-plan", "step 2 of 4: mint platform-console-plan",
+                          "step 3 of 4: revoke platform-console-apply-cf", "step 4 of 4: mint platform-console-apply-cf"])
+        self.assertEqual(self.out, "platform-order-setup: plan/console.env now holds the new token platform-console-plan and its "
+                                   "state key; it ends after 90 days\n"
+                                   "platform-order-setup: apply/console.env now holds the new token platform-console-apply-cf; its "
+                                   "state key was there and is kept; it ends after 90 days\n"
+                                   "platform-order-setup: first set-up of the console keys: plan/console.env made; "
+                                   "apply/console.env given its token line\n")
+        lines = path.read_text().splitlines()
+        self.assertEqual(lines[:2], ["AWS_ACCESS_KEY_ID=i", "AWS_SECRET_ACCESS_KEY=" + "M" * 40])  # the state key is kept
+        self.assertEqual([line.split("=")[0] for line in lines], ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "CLOUDFLARE_API_TOKEN"])
+        self.assertEqual(stat_mode(path), 0o600)
+        # Its groups, as for a new apply key, and no bucket group: the state key is another token's.
+        body = self.body()
+        self.assertEqual(body["name"], "platform-console-apply-cf")
+        self.assertEqual(body["condition"], {"request_ip": {"in": ["194.195.127.214/32"]}})
+        account, zone = body["policies"]
+        self.assertEqual([g["id"] for g in account["permission_groups"]], [self.gid(name) for name in (
+            "Access: Apps and Policies Write", "Access: Organizations, Identity Providers, and Groups Read",
+            "Workers KV Storage Write", "Workers Scripts Write")] + ["g-svc-write", self.gid("D1 Write"), self.gid("Turnstile Write")])
+        self.assertEqual(zone["resources"], {"com.cloudflare.api.account.zone." + "a" * 32: "*"})
+        self.assertEqual([g["id"] for g in zone["permission_groups"]], [self.gid("Zone Read"), self.gid("Workers Routes Write"), "g-dns-write"])
+
     def test_a_token_that_an_earlier_run_left_with_no_file_is_revoked_first(self):
         # An earlier run made platform-console-plan and lost the reply: the token is there, no file.
         (self.state / "existing.json").write_text(json.dumps([

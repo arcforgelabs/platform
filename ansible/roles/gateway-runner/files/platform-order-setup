@@ -40,8 +40,12 @@ checkout need. One person's approval. First set-up: a key file that is not
 there (tofu/console was never applied before 14 November 2026) gets a new
 token with all its groups, the stack's own (CONSOLE_FIRST_PERMS; the zone
 groups on arcforge.au only, the others on the account) and the added ones,
-and the state key of the stack's bucket. A token of that name that an
-earlier run left with no file is revoked first. One approval covers the list
+and the state key of the stack's bucket. A key file that is there with
+only its state key (the gateway swap of 27 October 2026 made
+apply/console.env so) gets a token line added (mint-token --append --fields
+cf, name platform-console-<kind>-cf, the same groups, no bucket group); its
+state key stays. A token of that name that an earlier run left with no file
+is revoked first. One approval covers the list
 (mint-token --job-approval batch), and the run ends there. With both files there, mint-token rotate does the work: it
 finds the token behind the CLOUDFLARE_API_TOKEN line of plan/console.env and
 of apply/console.env, mints a copy of each with the missing groups added,
@@ -667,9 +671,12 @@ def shown(pattern, value):
     return value if isinstance(value, str) and pattern.fullmatch(value) else "(not shown)"
 
 
-def console_first_keys(rows, absent):
+def console_first_keys(rows, absent, tokenless=()):
     """First set-up of tofu/console: mint the token of each key file that is
-    not there, with all its groups, with one approval for the list.
+    not there, with all its groups, with one approval for the list. A file
+    that is there with no CLOUDFLARE_API_TOKEN line (tokenless: only the
+    state key of the gateway swap) gets that line added, from a token of its
+    own name (-cf); its state key is left as it is.
 
     Before each mint, a revoke of that name from the gateway's address only
     (--missing-ok): a token of that name with no key file is one that an
@@ -679,20 +686,28 @@ def console_first_keys(rows, absent):
     there is left as it is: a later run, with both files there, checks its
     groups."""
     steps = []
-    for file in absent:
+    for file in CONSOLE_KEY_FILES:
+        if file not in absent and file not in tokenless:
+            continue
         kind = file.split("/")[0]
         right = "Read" if kind == "plan" else "Write"
         row = rows[file]
         perms = [*CONSOLE_FIRST_PERMS[kind], *row] if isinstance(row, list) else None
         if not perms or not all(isinstance(perm, str) and all(GROUPS.fullmatch(name) for name in perm.split("|")) for perm in perms):
             raise Refused("the rotation plan of this commit names a permission group in a form this job does not take; nothing changed")
-        name = f"platform-console-{kind}"
+        groups = [arg for perm in perms for arg in
+                  (("--perm", perm) if perm in CONSOLE_ZONE_PERMS else ("--account-perm", perm))]
+        target = ["--ttl", "90d", "--allow-ip", GATEWAY_IP, "--env-file", str(SECRETS / file)]
+        if file in absent:
+            name = f"platform-console-{kind}"
+            mint = ["mint", name, *groups, "--zone-name", CONSOLE_ZONE, "--perm", f"Workers R2 Storage Bucket Item {right}",
+                    "--bucket", "arcforge-platform-tfstate-console", *target, "--fields", "cf,s3"]
+        else:
+            # Its state key is the file's own (a token of another name): only the token line is added.
+            name = f"platform-console-{kind}-cf"
+            mint = ["mint", name, *groups, "--zone-name", CONSOLE_ZONE, *target, "--append", "--fields", "cf"]
         steps.append(["revoke", name, "--only-ip", GATEWAY_IP, "--missing-ok"])
-        steps.append(["mint", name, *[arg for perm in perms for arg in
-                                      (("--perm", perm) if perm in CONSOLE_ZONE_PERMS else ("--account-perm", perm))],
-                      "--zone-name", CONSOLE_ZONE, "--perm", f"Workers R2 Storage Bucket Item {right}",
-                      "--bucket", "arcforge-platform-tfstate-console", "--ttl", "90d", "--allow-ip", GATEWAY_IP,
-                      "--env-file", str(SECRETS / file), "--fields", "cf,s3"])
+        steps.append(mint)
     # The checks that need no master (the target file and folder, the address
     # rule, the life), so a bad input does not use up the approval.
     for step in steps[1::2]:
@@ -707,12 +722,14 @@ def console_first_keys(rows, absent):
             batch.step(step)
             if step[0] == "mint":
                 print(f"platform-order-setup: {os.path.relpath(step[step.index('--env-file') + 1], SECRETS)} now holds the new token "
-                      f"{step[1]} and its state key; it ends after 90 days", flush=True)
+                      f"{step[1]}" + ("; its state key was there and is kept" if "--append" in step else " and its state key")
+                      + "; it ends after 90 days", flush=True)
     finally:
         batch.close()
-    left = [file for file in CONSOLE_KEY_FILES if file not in absent]
-    print("platform-order-setup: first set-up of the console keys: " + ", ".join(absent) + " made"
-          + ("; " + ", ".join(left) + " was there and is left as it is" if left else ""), flush=True)
+    left = [file for file in CONSOLE_KEY_FILES if file not in absent and file not in tokenless]
+    said = ([", ".join(absent) + " made"] if absent else []) + ([", ".join(tokenless) + " given its token line"] if tokenless else []) \
+        + ([", ".join(left) + " was there and is left as it is"] if left else [])
+    print("platform-order-setup: first set-up of the console keys: " + "; ".join(said), flush=True)
 
 
 def console_key_scopes(dest):
@@ -730,15 +747,21 @@ def console_key_scopes(dest):
     if reviewed.get("env_dir") != str(SECRETS):
         raise Refused("the rotation plan of this commit names another secrets folder; nothing changed")
     absent = [file for file in CONSOLE_KEY_FILES if not os.path.lexists(SECRETS / file)]
-    for file in CONSOLE_KEY_FILES:  # looked at, never read: this job needs no key
+    tokenless = []
+    for file in CONSOLE_KEY_FILES:  # only the names of its lines are read: this job needs no key
         if file in absent:
             continue
         info = os.lstat(SECRETS / file)
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
             raise Refused(file + " is there, but not as a root-only file; nothing changed")
-    if absent:
-        # First set-up: the stack has no key yet, so there is no token to give groups to.
-        return console_first_keys(rows, absent)
+        with open(SECRETS / file, "rb") as stream:
+            names = {line.partition(b"=")[0] for line in stream.read().splitlines()}
+        if b"CLOUDFLARE_API_TOKEN" not in names:
+            tokenless.append(file)
+        names = None
+    if absent or tokenless:
+        # First set-up: a file with no token has nothing to give groups to.
+        return console_first_keys(rows, absent, tokenless)
     # A crashed transient apply can outlive its lock (#527): its token must not go while it runs.
     units = subprocess.run(["/usr/bin/systemctl", "list-units", "--plain", "--no-legend", "--type=service",
                             "--state=active,activating,deactivating,reloading", "platform-apply-console-*"],

@@ -113,8 +113,13 @@ and the groups of the three switches, from the `[add_perms_file]` rows of
 `docs/secrets/cloudflare-rotation.toml`, and the state key. The groups for
 arcforge.au (Zone Read, Workers Routes Write, DNS Write) go on that zone
 only; every other group goes on the account only, also one that Cloudflare
-lets take a zone. A token of that name that an earlier run left with no file
-is revoked first, from the gateway's address only. With both files
+lets take a zone. A file that is there with only its state key (the
+gateway swap of 27 October 2026 made `apply/console.env` so) gets a
+`CLOUDFLARE_API_TOKEN` line from a token of its own,
+`platform-console-<plan|apply>-cf`, with the same groups and no bucket group
+(`mint-token --append --fields cf`); its state key stays. A token of that
+name that an earlier run left with no file is revoked first, from the
+gateway's address only. With both files
 there, it replaces each of the two tokens with a copy that also holds the
 groups of those rows, and deletes the old token. `mint-token --append`
 cannot do this: it adds a line to a file, not a permission to a token. The apply env also
