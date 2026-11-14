@@ -16,10 +16,13 @@
       - ansible_architecture == 'x86_64'
     quiet: true
 
+# Read-only reads run in check mode too, so a dry run gets real values
+# (openbao-playbook-check, #1206 check 3).
 - name: Read this host's tailnet name
   ansible.builtin.command: tailscale status --json
   register: openbao_tailscale_status
   changed_when: false
+  check_mode: false
 
 - name: Set the OpenBao address
   ansible.builtin.set_fact:
@@ -39,6 +42,7 @@
   ansible.builtin.command: swapon --show=NAME --noheadings
   register: openbao_swap
   changed_when: false
+  check_mode: false
 
 - name: Turn swap off now
   ansible.builtin.command: swapoff -a
@@ -60,6 +64,7 @@
   ansible.builtin.command: swapon --show=NAME --noheadings
   register: openbao_swap_after
   changed_when: false
+  check_mode: false
 
 - name: Stop if any swap is still active
   ansible.builtin.assert:
@@ -98,6 +103,7 @@
   ansible.builtin.command: tailscale debug prefs
   register: openbao_tailscale_prefs
   changed_when: false
+  check_mode: false
   failed_when: (openbao_tailscale_prefs.stdout | from_json).RunSSH | default(false)
 
 - name: Guard the OpenBao ports on every interface except the tailnet
@@ -155,6 +161,7 @@
   ansible.builtin.command: /usr/bin/bao version
   register: openbao_installed
   changed_when: false
+  check_mode: false
   failed_when: ("v" ~ openbao_version) not in openbao_installed.stdout
 
 - name: Make the openbao system user
