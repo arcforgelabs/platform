@@ -24,11 +24,6 @@ Steps (tofu/prod-forge-openbao/README.md, "Install day", platform#219):
                 on stdin through staff-ceremony.sh --raft
     raft-check  read-only list-peers; requires exactly three named voters,
                 each at its own tailnet name (#1168)
-    raft-rejoin-main
-                scripts/openbao/raft-rejoin.sh through staff-setup.sh (#1168):
-                step main down, remove-peer it, move its Raft folder aside
-                and let it join again at its tailnet name. Recovery key on
-                stdin, from staff-ceremony.sh --raft-rejoin
     raft-recover
                 scripts/openbao/raft-recover.sh (#1216): outage repair when
                 no voter is active. Stops the three voters, copies each Raft
@@ -132,7 +127,6 @@ STEPS = {
     "raft-check": ("", ["scripts/openbao/raft-check.sh"]),
     "init": ("", ["scripts/openbao/init.sh"]),
     "raft-staff": ("", ["scripts/openbao/staff-setup.sh"]),
-    "raft-rejoin-main": ("", ["scripts/openbao/staff-setup.sh", "--raft-rejoin-main"]),
     "raft-recover": ("", ["scripts/openbao/raft-recover.sh"]),
     "revoke-stray-root": ("", ["scripts/openbao/staff-setup.sh", "--revoke-stray-root"]),
     "staff": ("", ["scripts/openbao/staff-setup.sh"]),

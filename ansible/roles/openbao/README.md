@@ -146,11 +146,17 @@ the create-time cloud firewall and host nft guard keep it tailnet-only.
 OpenBao stores a voter's Raft address only at first init and at join, so a
 later `cluster_addr` change and restart do not move it. Main was first
 initialised alone at `127.0.0.1:8201` (#1168). `raft-check` fails until each
-voter is at its own tailnet name. The repair is `staff-ceremony.sh
---raft-rejoin main` (recovery key, YubiKey PIN and touch): it steps main down,
-removes it from the Raft configuration, moves its Raft folder aside (never
-deleted) and lets it join again. Quorum stays at 2 of 3 throughout.
-`scripts/openbao/test-raft-rejoin.py` proves it on a real local cluster.
+voter is at its own tailnet name.
+
+Never move leadership off a voter while any voter is listed at a loopback
+address. The listener binds 8201 on all interfaces, so a new leader sends
+that voter's heartbeat to its own port, receives it and drops to follower:
+no node can stay active. The old rejoin step did that with a step-down and
+stopped OpenBao on 14 Nov 2026 (#1216); it is retired. The repair is
+`platform-openbao raft-recover` (peers.json, no key): it stops the voters,
+copies each Raft folder aside, writes each voter at its tailnet name and
+starts them again. `scripts/openbao/test-raft-recover.py` proves it on a
+real local cluster.
 
 Clients use any healthy voter, as the OpenBao docs allow: a standby sends a
 write on to the leader (request forwarding, on by default). `bao_any_addr` in
@@ -161,7 +167,7 @@ repair, audit reads) keep `bao_addr <node>`.
 
 Raft timing: `openbao_raft_performance_multiplier` is 5 (OpenBao's default),
 which renders no line. The OpenBao docs recommend 1 for production. The
-inventory sets 1 only after the #1168 rejoin passes, through
+inventory sets 1 only after the #1168 repair passes, through
 `platform-openbao raft-playbook`, which restarts one voter at a time.
 
 Every voter keeps its own snapshot key. raft-staff registers the new nodes’ public

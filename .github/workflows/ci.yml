@@ -225,8 +225,6 @@ jobs:
         PATH="$RUNNER_TEMP:$RUNNER_TEMP/agent-venv/bin:$PATH" scripts/openbao/test-local.sh
         # The transit unseal box seals a second throwaway server (#675).
         PATH="$RUNNER_TEMP:$PATH" scripts/openbao/test-unseal-local.sh
-        # #1168: main rejoins a real three-voter transit-sealed cluster at its new address.
-        PATH="$RUNNER_TEMP:$PATH" python3 -I scripts/openbao/test-raft-rejoin.py
         # #1216: peers.json outage repair of a leaderless cluster, then the stray root token revoke.
         PATH="$RUNNER_TEMP:$PATH" python3 -I scripts/openbao/test-raft-recover.py
     - name: platform-wazuh takes only its fixed steps
