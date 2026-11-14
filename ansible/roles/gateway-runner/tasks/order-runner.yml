@@ -110,12 +110,14 @@
 # rule, so this is how an operator reads them. Shown, never enforced here: a
 # role run must not fail because a key file is not placed yet or the latch is
 # set. The activation Deploy record needs the line "preflight: every gate
-# holds"; exit code 3 with "blocked:" lines names what is missing.
+# holds"; exit code 3 with "blocked:" lines names what is missing. It is a
+# read, so a check run does it too (and shows the gates as they are then).
 - name: Read the order runner gates
   ansible.builtin.command:
     cmd: "{{ platform_libexec_dir }}/platform-order-runner preflight"
   register: platform_order_runner_gates
   changed_when: false
+  check_mode: false
   failed_when: platform_order_runner_gates.rc not in [0, 3]
   when: platform_order_runner_enabled
 

@@ -462,6 +462,8 @@ class Gates(unittest.TestCase):
         read = task("Read the order runner gates")
         self.assertIn('cmd: "{{ platform_libexec_dir }}/platform-order-runner preflight"', read)
         self.assertIn("changed_when: false", read)
+        # A read: a check run does it too, so the next task has its lines.
+        self.assertIn("check_mode: false", read)
         # A missing gate (exit code 3) is shown and does not fail the role run.
         self.assertIn("failed_when: platform_order_runner_gates.rc not in [0, 3]", read)
         self.assertIn("platform_order_runner_gates.stdout_lines", task("Show the order runner gates"))
