@@ -17,6 +17,9 @@ export interface CheckoutEnv {
   // tofu/stripe's coupons (tofu/console): {promotion: {coupon, products}}.
   // A grant (account_grants) names a promotion; the checkout applies it.
   CHECKOUT_COUPONS?: string
+  // tofu/stripe's GST tax rates (tofu/console): {exclusive, inclusive}.
+  // Box prices are ex GST (exclusive); credit packs include GST (inclusive).
+  GST_TAX_RATES?: string
 }
 export interface ProvisioningReference {
   schema_version: 1
@@ -104,6 +107,28 @@ export function coupons(env: CheckoutEnv): Record<string, Coupon> {
     reject(503, 'Checkout is not configured')
   return rows as Record<string, Coupon>
 }
+type GstRates = { exclusive: string; inclusive: string }
+// The GST tax rates, or null when the deploy has none yet. A bad value
+// fails closed.
+export function gstRates(env: CheckoutEnv): GstRates | null {
+  if (!env.GST_TAX_RATES) return null
+  let rates: unknown
+  try {
+    rates = JSON.parse(env.GST_TAX_RATES)
+  } catch {
+    return reject(503, 'Checkout is not configured')
+  }
+  const r = rates as Partial<GstRates> | null
+  if (
+    !r ||
+    typeof r !== 'object' ||
+    Object.keys(r).length !== 2 ||
+    !/^txr_[A-Za-z0-9]{1,64}$/.test(r.exclusive || '') ||
+    !/^txr_[A-Za-z0-9]{1,64}$/.test(r.inclusive || '')
+  )
+    reject(503, 'Checkout is not configured')
+  return r as GstRates
+}
 // What the order may be sold as: the coupon of the account's grant for this
 // product, or none. In live mode a draft price sells only with a grant
 // (Samuel, 12 and 13 Nov 2026: draft prices are never sold; go-live drips
@@ -128,6 +153,10 @@ async function admit(
     known && known.products.includes(product.sku) ? known.coupon : null
   if (live && product.price_state !== 'locked' && !coupon)
     reject(403, 'This product is not on sale yet')
+  // A live sale that takes money needs the GST tax rate (box prices are ex
+  // GST). Checked before the order row, so a refusal leaves nothing behind.
+  if (live && !coupon && !gstRates(env))
+    reject(503, 'Checkout is not configured')
   return coupon
 }
 function configured(env: CheckoutEnv) {
@@ -262,10 +291,20 @@ async function createSession(
   // Stripe may prune keys after 24 hours. Never recreate an uncertain old effect.
   if (Date.now() - order.created_at >= 23 * 3600000)
     reject(409, 'Order expired. Contact support before starting again.')
+  // Box prices are ex GST. A live sale that takes money must add GST 10%;
+  // a fully waived order (100% coupon) is A$0 either way.
+  const gst = gstRates(env)
+  if (live && !gst && !order.coupon) reject(503, 'Checkout is not configured')
   const session = await stripe.checkout.sessions.create(
     {
       mode: 'subscription',
-      line_items: [{ price: order.price_id, quantity: 1 }],
+      line_items: [
+        {
+          price: order.price_id,
+          quantity: 1,
+          ...(gst ? { tax_rates: [gst.exclusive] } : {}),
+        },
+      ],
       client_reference_id: order.id,
       metadata: { order_id: order.id },
       subscription_data: { metadata: { order_id: order.id } },

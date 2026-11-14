@@ -13,7 +13,7 @@
 //   secret METRONOME_API_KEY
 // plus the checkout bindings (CHECKOUT_DB, STRIPE_*), shared with checkout.ts.
 import Stripe from 'stripe'
-import { Rejection, type CheckoutEnv } from './checkout'
+import { Rejection, gstRates, type CheckoutEnv } from './checkout'
 
 export interface CreditsEnv extends CheckoutEnv {
   CREDITS_MODE?: string
@@ -267,10 +267,18 @@ export async function createTopUp(
       Date.now()
     )
     .run()
+  // The pack price includes GST; the tax rate shows it on the tax invoice.
+  const gst = gstRates(env)
   const session = await stripe.checkout.sessions.create(
     {
       mode: 'payment',
-      line_items: [{ price: pack!.price_id, quantity: 1 }],
+      line_items: [
+        {
+          price: pack!.price_id,
+          quantity: 1,
+          ...(gst ? { tax_rates: [gst.inclusive] } : {}),
+        },
+      ],
       client_reference_id: id,
       metadata: { topup_id: id, account_id: input.accountId },
       payment_intent_data: {

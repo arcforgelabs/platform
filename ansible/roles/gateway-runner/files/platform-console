@@ -73,16 +73,27 @@ def stripe_values(dest, env):
         raise ValueError("tofu/stripe has no valid promotion coupons")
     coupons_line = json.dumps({k: {"coupon": found[k]["coupon"], "products": found[k]["products"]} for k in sorted(found)},
                               separators=(",", ":"))
+    # The GST tax rates (checkout.ts, credits.ts): null until tofu/stripe's
+    # tax_and_portal is on. Then both IDs, or nothing is placed.
+    rates = (outputs.get("gst_tax_rates") or {}).get("value")
+    if rates is not None and not (
+            isinstance(rates, dict) and set(rates) == {"exclusive", "inclusive"}
+            and all(isinstance(v, str) and re.fullmatch(r"txr_[A-Za-z0-9]{1,64}", v) for v in rates.values())):
+        raise ValueError("tofu/stripe has no valid GST tax rates")
+    gst = [] if rates is None else [
+        (target, "TF_VAR_gst_tax_rates", json.dumps({"exclusive": rates["exclusive"], "inclusive": rates["inclusive"]},
+                                                    separators=(",", ":")))
+        for target in ("apply/console.env", "plan/console.env")]
     # place-key owns the format checks, atomic writes and the protected targets.
-    for target, name, value in (("apply/console.env", "TF_VAR_stripe_webhook_secret", secret),
+    for target, name, value in gst + [("apply/console.env", "TF_VAR_stripe_webhook_secret", secret),
                                 ("apply/console.env", "TF_VAR_checkout_price_ids", compact),
                                 ("plan/console.env", "TF_VAR_checkout_price_ids", compact),
                                 ("apply/console.env", "TF_VAR_credit_packs", packs_line),
                                 ("plan/console.env", "TF_VAR_credit_packs", packs_line),
                                 ("apply/console.env", "TF_VAR_checkout_coupons", coupons_line),
-                                ("plan/console.env", "TF_VAR_checkout_coupons", coupons_line)):
+                                ("plan/console.env", "TF_VAR_checkout_coupons", coupons_line)]:
         subprocess.run([PLACE_KEY, target, name, "--replace"], input=value.encode(), env=env, capture_output=True, check=True)
-    print("platform-console: webhook secret, " + str(len(prices)) + " box prices and " + str(len(packs)) + " credit packs and " + str(len(found)) + " coupons placed; run a console apply next", flush=True)
+    print("platform-console: webhook secret, " + str(len(prices)) + " box prices and " + str(len(packs)) + " credit packs and " + str(len(found)) + " coupons placed" + (", GST tax rates placed" if gst else ", no GST tax rates yet") + "; run a console apply next", flush=True)
     return 0
 
 
