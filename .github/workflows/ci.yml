@@ -27,7 +27,12 @@ jobs:
   preflight:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read  # list lane-pass cache entries (unchanged-input reuse)
     outputs:
+      fingerprints: ${{ steps.scope.outputs.fingerprints }}
+      reused: ${{ steps.scope.outputs.reused }}
       check_shard: ${{ steps.scope.outputs.check_shard }}
       security_fast: ${{ steps.scope.outputs.security_fast }}
       checks_box_policy: ${{ steps.scope.outputs.checks_box_policy }}
@@ -60,6 +65,11 @@ jobs:
     - name: Select lanes from changed paths
       id: scope
       env:
+        REUSE_LANES: checks-roles,checks-ui,checks-extensions,checks-ui-sign-in,checks-customers-recommended-setup,checks-security-monitoring,checks-workstation
+        REUSE: ${{ vars.PLATFORM_CI_REUSE }}
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        PR_REF: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/merge', github.event.pull_request.number) || '' }}
         EVENT: ${{ github.event_name }}
         BASE: ${{ github.event_name == 'push' && github.event.before || github.event.pull_request.base.sha }}
         HEAD: ${{ github.event_name == 'push' && github.sha || github.event.pull_request.head.sha }}
@@ -738,6 +748,15 @@ jobs:
           --mount type=bind,src=/etc/ssl/certs/ca-certificates.crt,dst=/run/fixture-ca.pem,readonly \
           ubuntu@sha256:c4a8d5503dfb2a3eb8ab5f807da5bc69a85730fb49b5cfca2330194ebcc41c7b \
           /role/tests/symlink-attack.sh
+    - name: Mark these lane inputs as passed (unchanged-input reuse)
+      if: ${{ success() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
+      working-directory: .
+      run: ': > "$RUNNER_TEMP/lane-pass"'
+    - if: ${{ success() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/lane-pass
+        key: ci-lane-pass-v1-checks-roles-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-roles'] }}
   checks-ui:
     # The Platform console front end (ui/, moved from arcforgelabs/console).
     # Steps copied from that repo's ci.yml, run in ui/.
@@ -771,6 +790,15 @@ jobs:
     - name: The tofu/console bundle is a build of ui/
       working-directory: .
       run: scripts/console/check-bundle.sh tofu/console/bundle
+    - name: Mark these lane inputs as passed (unchanged-input reuse)
+      if: ${{ success() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
+      working-directory: .
+      run: ': > "$RUNNER_TEMP/lane-pass"'
+    - if: ${{ success() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/lane-pass
+        key: ci-lane-pass-v1-checks-ui-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-ui'] }}
   checks-extensions:
     # Arc Forge OpenClaw plugins (extensions/<name>, moved from arcforgelabs/tools).
     # One job for all plugins: each plugin takes about 30 seconds, and GitHub
@@ -804,6 +832,15 @@ jobs:
         for test in connector/tests/test_*.py; do
           "$RUNNER_TEMP/venv/bin/python" "$test"
         done
+    - name: Mark these lane inputs as passed (unchanged-input reuse)
+      if: ${{ success() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
+      working-directory: .
+      run: ': > "$RUNNER_TEMP/lane-pass"'
+    - if: ${{ success() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/lane-pass
+        key: ci-lane-pass-v1-checks-extensions-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-extensions'] }}
   checks-ui-sign-in:
     # The real sign-in test (moved from arcforgelabs/console sign-in-test.yml):
     # Keycloak with the arcforge theme built from this commit, the realm in
@@ -857,6 +894,15 @@ jobs:
     - run: pnpm test:sign-in
     - if: failure()
       run: docker logs keycloak
+    - name: Mark these lane inputs as passed (unchanged-input reuse)
+      if: ${{ success() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
+      working-directory: .
+      run: ': > "$RUNNER_TEMP/lane-pass"'
+    - if: ${{ success() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/lane-pass
+        key: ci-lane-pass-v1-checks-ui-sign-in-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-ui-sign-in'] }}
   checks-customers-recommended-setup:
     needs: preflight
     if: needs.preflight.outputs.checks_customers_recommended_setup == 'true'
@@ -885,6 +931,15 @@ jobs:
         python3 -I ansible/roles/openclaw-gateway/tests/test-box-profile.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-short-jobs.py
         bash ansible/roles/openclaw-gateway/tests/test-beta-config.sh
+    - name: Mark these lane inputs as passed (unchanged-input reuse)
+      if: ${{ success() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
+      working-directory: .
+      run: ': > "$RUNNER_TEMP/lane-pass"'
+    - if: ${{ success() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/lane-pass
+        key: ci-lane-pass-v1-checks-customers-recommended-setup-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-customers-recommended-setup'] }}
   checks-security-monitoring:
     needs: preflight
     if: needs.preflight.outputs.checks_security_monitoring == 'true'
@@ -994,6 +1049,15 @@ jobs:
         PATH="$RUNNER_TEMP/venv/bin:$PATH" "$RUNNER_TEMP/venv/bin/python3" -I roles/security-agent/tests/test-check.py
         PATH="$RUNNER_TEMP/venv/bin:$PATH" ansible-playbook --syntax-check playbooks/security-monitoring.yml
         PATH="$RUNNER_TEMP/venv/bin:$PATH" ansible-lint roles/security-agent roles/wazuh-manager playbooks/security-monitoring.yml
+    - name: Mark these lane inputs as passed (unchanged-input reuse)
+      if: ${{ success() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
+      working-directory: .
+      run: ': > "$RUNNER_TEMP/lane-pass"'
+    - if: ${{ success() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/lane-pass
+        key: ci-lane-pass-v1-checks-security-monitoring-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-security-monitoring'] }}
   checks-workstation:
     needs: preflight
     if: needs.preflight.outputs.checks_workstation == 'true'
@@ -1072,6 +1136,15 @@ jobs:
         [ "$(wc -l < "$stub/restarts")" -eq 1 ]
         [ -z "$(run --apply a=1 b=2)" ]
         [ "$(wc -l < "$stub/restarts")" -eq 1 ]
+    - name: Mark these lane inputs as passed (unchanged-input reuse)
+      if: ${{ success() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
+      working-directory: .
+      run: ': > "$RUNNER_TEMP/lane-pass"'
+    - if: ${{ success() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/lane-pass
+        key: ci-lane-pass-v1-checks-workstation-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-workstation'] }}
   pr-failure-report:
     permissions:
       contents: read

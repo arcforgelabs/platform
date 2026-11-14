@@ -64,6 +64,31 @@ class Changed(unittest.TestCase):
         self.assertIsNone(s.changed("workflow_dispatch", self.one, self.two))
 
 
+class Reuse(unittest.TestCase):
+    FILES = [("a1", "ansible/x.yml"), ("d1", "docs/a.md"), ("c1", ".github/workflows/ci.yml")]
+
+    def test_fingerprint_follows_only_lane_inputs_and_ci_files(self):
+        base = s.fingerprint(["ansible/**"], self.FILES)
+        docs = [r if r[1] != "docs/a.md" else ("d2", r[1]) for r in self.FILES]
+        self.assertEqual(s.fingerprint(["ansible/**"], docs), base)
+        lane = [r if r[1] != "ansible/x.yml" else ("a2", r[1]) for r in self.FILES]
+        self.assertNotEqual(s.fingerprint(["ansible/**"], lane), base)
+        ci = [r if r[1] != ".github/workflows/ci.yml" else ("c2", r[1]) for r in self.FILES]
+        self.assertNotEqual(s.fingerprint(["ansible/**"], ci), base)
+
+    def test_only_main_or_this_pull_request_counts(self):
+        allowed = {"refs/heads/main", "refs/pull/7/merge"}
+        self.assertTrue(s.reusable("x", "f", lambda k: {"refs/pull/7/merge"}, allowed))
+        self.assertTrue(s.reusable("x", "f", lambda k: {"refs/heads/main"}, allowed))
+        self.assertFalse(s.reusable("x", "f", lambda k: {"refs/pull/8/merge"}, allowed))
+        self.assertFalse(s.reusable("x", "f", lambda k: set(), allowed))
+
+    def test_lookup_error_runs_the_lane(self):
+        def boom(key):
+            raise OSError("no network")
+        self.assertFalse(s.reusable("x", "f", boom, {"refs/heads/main"}))
+
+
 class Globs(unittest.TestCase):
     def test_globs(self):
         self.assertTrue(s.regex("docs/**").match("docs/a/b.md"))
