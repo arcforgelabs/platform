@@ -23,9 +23,20 @@
     cmd: tailscale status --self --json
   register: platform_tailscale_self
   changed_when: false
+  check_mode: false  # a read; check mode needs it too
 
 - name: Set the tailnet device name
   ansible.builtin.command:
     cmd: tailscale set --hostname={{ platform_host_name | default(inventory_hostname) | quote }}
   when: (platform_tailscale_self.stdout | from_json).Self.HostName != (platform_host_name | default(inventory_hostname))
   changed_when: true
+
+# In check mode the command above is skipped. This shows it as a change, so
+# a tools-only role run (platform-role-self tools) refuses.
+- name: Report a tailnet device name change in check mode
+  ansible.builtin.debug:
+    msg: The tailnet device name would change.
+  changed_when: true
+  when:
+    - ansible_check_mode
+    - (platform_tailscale_self.stdout | from_json).Self.HostName != (platform_host_name | default(inventory_hostname))

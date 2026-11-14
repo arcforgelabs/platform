@@ -21,7 +21,7 @@ umask 077
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # Installed by the gateway-runner role as /usr/local/sbin/staff-keycloak-*;
 # from a checkout, the file next to this one.
-# The tool shelf this file runs from (/opt/platform-tools/releases/<commit>),
+# The tool shelf this file runs from (/opt/platform-tools/releases/<id>),
 # else /usr/local, so a job calls only the tools of its own shelf.
 TOOLS=/usr/local
 self="$(readlink -f "$0")"

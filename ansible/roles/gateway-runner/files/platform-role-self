@@ -2,6 +2,7 @@
 """Run the gateway-runner role on this host, from a commit on main. Root only.
 
     sudo platform-role-self main|<40-character commit on main>
+    sudo platform-role-self tools main|<40-character commit on main>
 
 For an operator on prod-forge-gateway (platform#150): since swap step 7
 no other host holds a root key to this one, so the role runs here, locally.
@@ -35,6 +36,14 @@ while it holds nothing, so the marker adds no deadlock. A job that meets
 a taken lock waits for it, up to LOCK_WAIT seconds, and says what it waits
 for. Then it runs, or stops with nothing done. Jobs whose locks do not clash
 run side by side; nobody has to decide the order by hand.
+
+"tools" puts only that commit's gateway tools on their shelf (tasks/shelf.yml,
+tag shelf) while other jobs run. A running job keeps the shelf it started
+on, so this needs the role lock only shared, plus its own lock
+(gateway-tools.lock) so two of them never run together. First it runs the
+rest of the role in check mode (--check --skip-tags shelf). If that fails or
+shows any change, it stops with nothing done: that commit needs a full role
+run. Then it runs only the shelf tasks (--tags shelf).
 """
 import fcntl
 import json
@@ -48,7 +57,7 @@ import tarfile
 import time
 
 
-# The tool shelf this file runs from (/opt/platform-tools/releases/<commit>),
+# The tool shelf this file runs from (/opt/platform-tools/releases/<id>),
 # else /usr/local. A job calls only the tools of its own shelf, so a role run
 # that fills a new shelf never changes the tools of a job that is running.
 def tools_root(path: str) -> str:
@@ -69,9 +78,17 @@ REF = re.compile(r"main|[0-9a-f]{40}")
 HOST = re.compile(r"[a-z][a-z0-9-]{0,62}")
 LOCK_DIR = "/run/platform-tofu"
 ROLE_LOCK = "gateway-role"
+TOOLS_LOCK = "gateway-tools"
+# A PLAY RECAP line: "<host> : ok=N changed=N unreachable=N failed=N ...".
+RECAP = re.compile(r"^\S+\s*:\s*ok=\d+\s+(.*)$")
+# What a clean check run shows: only these counts, all 0 (skipped is fine).
+CLEAN = ("changed", "unreachable", "failed", "rescued", "ignored")
 LOCK_WAIT = 3600  # seconds a job waits for a taken lock before it stops
 LOCK_POLL = 5
-PATH = "/opt/platform-tools/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+# A job's children find bare tool names (platform-tofu) on the job's own shelf
+# first; on no shelf this is the plain /usr/local list.
+PATH = ":".join(dict.fromkeys(["/opt/platform-tools/bin", f"{TOOLS}/sbin", "/usr/local/sbin",
+                               "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"]))
 
 
 class Refused(Exception):
@@ -239,14 +256,54 @@ def command(target: str) -> list[str]:
     return ["ansible-playbook", "playbooks/gateway-runner.yml", "-e", f"target={target}", "-c", "local"]
 
 
+def run_counted(argv: list[str], cwd: str, env: dict) -> tuple[int, list[dict]]:
+    """Run Ansible, show its output, and return (exit code, one dict of counts per recap line)."""
+    recaps = []
+    with subprocess.Popen(argv, cwd=cwd, env=env, stdout=subprocess.PIPE, text=True, errors="replace") as run:
+        for line in run.stdout:
+            try:  # a caller that went away does not stop the run (say)
+                sys.stdout.write(line)
+            except OSError:
+                pass
+            found = RECAP.match(line)
+            if found:
+                recaps.append({k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", found.group(1))})
+    try:
+        sys.stdout.flush()
+    except OSError:
+        pass
+    return run.returncode, recaps
+
+
+def tools_only(target: str, cwd: str, env: dict) -> int:
+    say("platform-role-self: tools only: checking that the rest of the role would change nothing")
+    code, recaps = run_counted([*command(target), "--check", "--skip-tags", "shelf"], cwd, env)
+    # One host, one recap line; each count that is not "nothing" must be 0.
+    clean = len(recaps) == 1 and all(k in recaps[0] for k in CLEAN) and not any(recaps[0][k] for k in CLEAN)
+    if code or not clean:
+        what = " ".join(f"{k}={v}" for r in recaps for k, v in r.items() if k in CLEAN) or "no recap"
+        print(f"platform-role-self: refused: the check run exited {code} ({what}, {len(recaps)} recap lines); "
+              "this commit needs a full role run (platform-role-self <commit>)", file=sys.stderr)
+        return 1
+    say("platform-role-self: tools only: nothing else changes; filling the shelf")
+    code, _ = run_counted([*command(target), "--tags", "shelf"], cwd, env)
+    return code
+
+
 def main(argv: list[str]) -> int:
     if os.geteuid() != 0:
         raise SystemExit("run as root")
-    if len(argv) != 1 or not REF.fullmatch(argv[0]):
+    tools = len(argv) == 2 and argv[0] == "tools"
+    if len(argv) != 1 + tools or not REF.fullmatch(argv[-1]):
         raise SystemExit(__doc__.split("\n\n")[1])
-    sha = argv[0]
+    sha = argv[-1]
     try:
-        host_lock(ROLE_LOCK)
+        if tools:
+            # Own lock first: a waiting full role run's marker is checked there.
+            host_lock(TOOLS_LOCK)
+            host_lock(ROLE_LOCK, shared=True)
+        else:
+            host_lock(ROLE_LOCK)
         with open(TARGET) as f:
             target = f.read().strip()
         if not HOST.fullmatch(target):
@@ -272,6 +329,8 @@ def main(argv: list[str]) -> int:
         return 1
     print(f"platform-role-self: main's code at {sha[:12]}, role on {target}, locally", file=sys.stderr)
     env = {"PATH": PATH, "HOME": "/root", "LANG": "C.UTF-8", "ANSIBLE_NOCOLOR": "1"}
+    if tools:
+        return tools_only(target, os.path.join(dest, "ansible"), env)
     return subprocess.run(command(target), cwd=os.path.join(dest, "ansible"), env=env).returncode
 
 

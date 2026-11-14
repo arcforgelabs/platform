@@ -13,16 +13,7 @@
     - /usr/local/sbin/b2-mint-key
     - /usr/local/sbin/platform-clownfish-retire
 
-- name: Install the key mint scripts, owned by root
-  ansible.builtin.copy:
-    src: "{{ platform_repo_root }}/{{ item.src }}"
-    dest: "/usr/local/sbin/{{ item.dest }}"
-    owner: root
-    group: root
-    mode: "0755"
-  loop: "{{ platform_mint_scripts }}"
-  loop_control:
-    label: "{{ item.dest }}"
+# The key mint scripts are on the tool shelf (scripts.yml, shelf.yml).
 
 # The distro supplies bootstrap Ansible and signed runtime libraries.
 # The checked wheel owns later role runs through the existing tools PATH.
@@ -52,6 +43,22 @@
     force: true
   loop: [ansible, ansible-playbook]
   when: not ansible_check_mode
+
+# The two tasks above skip in check mode. A tools-only role run refuses when
+# its check run reports a change, so a missing pinned Ansible shows as one.
+- name: Look for the pinned Ansible in check mode
+  ansible.builtin.stat:
+    path: >-
+      {{ platform_tools_dir }}/ansible-{{ platform_versions.python['ansible-core'].version
+      }}/.pin-{{ platform_versions.python['ansible-core'].sha256 }}
+  register: platform_ansible_pin
+  when: ansible_check_mode
+
+- name: Report a missing pinned Ansible as a change in check mode
+  ansible.builtin.debug:
+    msg: The pinned Ansible is not installed; a full role run installs it.
+  changed_when: true
+  when: ansible_check_mode and not platform_ansible_pin.stat.exists
 
 - name: Write this host's inventory name for platform-role-self
   ansible.builtin.copy:
@@ -115,14 +122,3 @@
 - name: Configure the dedicated OpenClaw certificate operator
   ansible.builtin.import_tasks: operator-cert.yml
 
-
-- name: Install the job-owned staff device flow and public issuer pins
-  ansible.builtin.copy:
-    src: "{{ platform_repo_root }}/scripts/openbao/{{ item }}"
-    dest: "/usr/local/libexec/platform-runner/{{ item }}"
-    owner: root
-    group: root
-    mode: "0644"
-  loop:
-    - staff-login.py
-    - staff-jwt.json

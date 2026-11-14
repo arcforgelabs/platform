@@ -208,8 +208,9 @@ Expected high emails from the gateway file watch (rule 100312):
 
 - A gateway role run on a new commit rewrites
   `/etc/arcforge/platform/box-users-sync.ref`.
-- The same run changes each script it updates under `/usr/local/sbin` or
-  `/usr/local/libexec/platform-runner`.
+- A role run that changes any gateway tool adds a new tool shelf, one file
+  for each tool (about 35), under `/opt/platform-tools/releases/<id>`, and
+  moves `/opt/platform-tools/current`. A run with no tool change adds none.
 - To turn the order runner on or off changes
   `/etc/arcforge/platform/order-runner.enabled`.
 - A role run that brings a register change rewrites

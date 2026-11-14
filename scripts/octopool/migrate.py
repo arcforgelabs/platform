@@ -16,7 +16,8 @@ import urllib.request
 
 ACCOUNT = "fdc03af65091401927c0557d895df743"
 ENV = Path("/etc/arcforge/secrets/platform/apply/octopool.env")
-TOFU = "/usr/local/sbin/platform-tofu"
+# The calling job passes its own shelf's platform-tofu (platform-octopool).
+TOFU = os.environ.get("PLATFORM_TOFU", "/usr/local/sbin/platform-tofu")
 
 
 def migrations(folder):
