@@ -1,0 +1,307 @@
+#!/usr/bin/env python3
+"""The role puts the gateway tools on a shelf per commit (tasks/shelf.yml).
+
+Runs the role's real shelf tasks with Ansible, locally, into a temporary
+folder that stands for /opt/platform-tools, /usr/local/sbin and
+/usr/local/libexec/platform-runner. Root only, because the tasks make the
+files root-owned; it skips otherwise (PLATFORM_TEST_NO_SKIP=1, as in CI,
+makes a skip fail). No network, no credentials.
+
+    sudo python3 -I ansible/roles/gateway-runner/tests/test-tool-shelf.py
+"""
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import subprocess
+import tempfile
+import unittest
+
+import yaml
+
+ROLE = Path(__file__).resolve().parents[1]
+REPO = ROLE.parents[2]
+DEFAULTS = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
+SHELF = DEFAULTS["platform_shelf_tools"] + [
+    dict(item, dir="sbin", mode="0755") for item in DEFAULTS["platform_mint_scripts"]]
+PLAIN = set(DEFAULTS["platform_shelf_plain"])
+A, B = "a" * 40, "b" * 40
+NO_SKIP = os.environ.get("PLATFORM_TEST_NO_SKIP") == "1"
+SHELF_ID = re.compile(r"[0-9a-f]{40}")
+PLAYBOOK = """- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    # As main.yml includes it, and run with --tags shelf as a tools-only role
+    # run does: every shelf task must carry the tag.
+    - ansible.builtin.include_role:
+        name: gateway-runner
+        tasks_from: shelf
+        apply: {tags: [shelf]}
+      tags: [shelf]
+"""
+
+
+def skip(reason):
+    if NO_SKIP:
+        raise AssertionError(f"would skip: {reason}")
+    raise unittest.SkipTest(reason)
+
+
+def sub(item):
+    return "sbin" if item["dir"] == "sbin" else "libexec/platform-runner"
+
+
+class Host:
+    """A temporary host: a repo checkout per commit and the tool paths."""
+
+    def __init__(self, root: Path):
+        self.root = root
+        self.tools = root / "opt/platform-tools"
+        self.sbin = root / "usr/local/sbin"
+        self.libexec = root / "usr/local/libexec/platform-runner"
+        self.config = root / "etc/arcforge/platform"
+        self.config.mkdir(parents=True)
+        (root / "play.yml").write_text(PLAYBOOK)
+
+    def checkout(self, name: str, mark: str) -> Path:
+        """A checkout named like platform-role-self's, each tool marked."""
+        repo = self.root / "role" / name
+        for item in SHELF:
+            dest = repo / item["src"]
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(f"{item['dest']} {mark}\n")
+        return repo
+
+    def run(self, repo: Path, more: dict | None = None) -> str:
+        ansible = shutil.which("ansible-playbook")
+        if ansible is None:
+            skip("ansible-playbook is required")
+        extra = {"platform_repo_root": str(repo), "platform_tools_dir": str(self.tools),
+                 "platform_sbin_dir": str(self.sbin), "platform_libexec_dir": str(self.libexec),
+                 "platform_config_dir": str(self.config), **(more or {})}
+        env = dict(os.environ, ANSIBLE_ROLES_PATH=str(REPO / "ansible/roles"),
+                   ANSIBLE_NOCOLOR="1", ANSIBLE_RETRY_FILES_ENABLED="0")
+        out = subprocess.run([ansible, str(self.root / "play.yml"), "--tags", "shelf", "-e", json.dumps(extra)],
+                             capture_output=True, text=True, env=env, cwd=self.root)
+        if out.returncode:
+            raise AssertionError(out.stdout + out.stderr)
+        return out.stdout
+
+    def fixed(self, item) -> Path:
+        return (self.sbin if item["dir"] == "sbin" else self.libexec) / item["dest"]
+
+    def current(self) -> str:
+        """The id of the shelf current points at, checked."""
+        target = Path(os.readlink(self.tools / "current"))
+        assert target.parent == self.tools / "releases" and SHELF_ID.fullmatch(target.name), target
+        return target.name
+
+    def shelf(self, name: str, item) -> Path:
+        return self.tools / "releases" / name / sub(item) / item["dest"]
+
+
+class ToolShelf(unittest.TestCase):
+    def setUp(self):
+        if os.geteuid() != 0:
+            skip("the shelf tasks make root-owned files")
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.host = Host(Path(self.tmp.name))
+
+    def test_a_role_run_fills_its_shelf_and_links_each_fixed_path_through_current(self):
+        host = self.host
+        # A host from before shelves: every tool is a plain file at its fixed path.
+        for item in SHELF:
+            host.fixed(item).parent.mkdir(parents=True, exist_ok=True)
+            host.fixed(item).write_text("before shelves\n")
+        host.run(host.checkout(A, "A"))
+        a = host.current()
+        # The box user sync runs this role run's commit, also after a tools-only run.
+        self.assertEqual((host.config / "box-users-sync.ref").read_text(), A + "\n")
+        for item in SHELF:
+            with self.subTest(tool=item["dest"]):
+                on_shelf = host.shelf(a, item)
+                self.assertEqual(on_shelf.read_text(), f"{item['dest']} A\n")
+                info = on_shelf.stat()
+                self.assertEqual((info.st_uid, oct(stat.S_IMODE(info.st_mode))), (0, oct(int(item["mode"], 8))))
+                fixed = host.fixed(item)
+                if item["dest"] in PLAIN:
+                    self.assertFalse(fixed.is_symlink())
+                    self.assertEqual(fixed.read_text(), f"{item['dest']} A\n")
+                else:
+                    self.assertEqual(os.readlink(fixed), str(host.tools / "current" / sub(item) / item["dest"]))
+                    self.assertEqual(os.path.realpath(fixed), str(on_shelf))
+        # platform-tofu refuses a tool in a folder that another user can write.
+        shelf = host.tools / "releases" / a
+        for folder in [host.tools / "releases", shelf, shelf / "sbin", shelf / "libexec",
+                       shelf / "libexec/platform-runner", host.sbin, host.libexec]:
+            with self.subTest(folder=str(folder)):
+                info = folder.stat()
+                self.assertEqual((info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)), (0, 0, 0o755))
+
+    def test_a_later_run_moves_current_and_leaves_the_old_shelf_as_it_was(self):
+        host = self.host
+        host.run(host.checkout(A, "A"))
+        a = host.current()
+        tofu = next(item for item in SHELF if item["dest"] == "platform-tofu")
+        started = os.path.realpath(host.fixed(tofu))  # a job that started on A
+        host.run(host.checkout(B, "B"))
+        b = host.current()
+        self.assertNotEqual(a, b)
+        self.assertEqual(Path(started).read_text(), "platform-tofu A\n")
+        for item in SHELF:
+            with self.subTest(tool=item["dest"]):
+                self.assertEqual(host.shelf(a, item).read_text(), f"{item['dest']} A\n")
+                self.assertEqual(host.fixed(item).read_text(), f"{item['dest']} B\n")
+
+    def test_the_same_commit_again_changes_nothing(self):
+        host = self.host
+        repo = host.checkout(B, "B")
+        host.run(repo)
+        recap = host.run(repo)
+        self.assertRegex(recap, r"changed=0\s")
+
+    def test_a_new_commit_with_the_same_tools_reuses_their_shelf(self):
+        # So the file watch reports a new shelf only when a tool changes.
+        host = self.host
+        host.run(host.checkout(A, "same"))
+        a = host.current()
+        out = host.run(host.checkout(B, "same"))
+        # Only the box user sync's commit moves (in the config folder); no tool file.
+        changed = re.findall(r"TASK \[gateway-runner : ([^\]]+)\][^\n]*\nchanged:", out)
+        self.assertEqual(changed, ["Pin the box user sync to this role run's commit"])
+        self.assertEqual((host.config / "box-users-sync.ref").read_text(), B + "\n")
+        self.assertEqual([p.name for p in (host.tools / "releases").iterdir()], [a])
+
+    def test_a_changed_mode_is_a_new_shelf(self):
+        host = self.host
+        host.run(host.checkout(A, "same"))
+        a = host.current()
+        extra = {"platform_shelf_tools": [dict(t, mode="0750") if t["dest"] == "platform-order-runner" else t
+                                          for t in DEFAULTS["platform_shelf_tools"]]}
+        host.run(host.checkout(B, "same"), extra)
+        self.assertNotEqual(host.current(), a)
+
+
+class ShelfList(unittest.TestCase):
+    def test_every_shelf_tool_is_in_the_repo(self):
+        for item in SHELF:
+            with self.subTest(tool=item["dest"]):
+                self.assertTrue((REPO / item["src"]).is_file())
+                self.assertIn(item["dir"], ("sbin", "libexec"))
+        self.assertEqual(len({item["dest"] for item in SHELF}), len(SHELF))
+        self.assertLessEqual(PLAIN, {item["dest"] for item in SHELF})
+
+    def test_only_the_shelf_installs_a_tool_at_a_fixed_path(self):
+        # Kept out of the shelf on purpose: the certificate operator's command
+        # and pickup (their own route) and the secret register reader, which
+        # calls no other tool.
+        allowed = {"platform-operator-command", "platform-device-pickup", "platform-secret-register"}
+        fixed = re.compile(r"dest: \"?(/usr/local/sbin/|\{\{ platform_libexec_dir \}\}/|/usr/local/libexec/platform-runner/)([\w.-]+)")
+        for tasks in sorted((ROLE / "tasks").glob("*.yml")):
+            if tasks.name == "shelf.yml":
+                continue
+            for match in fixed.finditer(tasks.read_text()):
+                with self.subTest(tasks=tasks.name, tool=match.group(2)):
+                    self.assertIn(match.group(2), allowed)
+
+    def test_every_tool_a_caller_names_is_on_the_shelf(self):
+        # A script's own-shelf paths, the unit files and the sudo rules. A tool
+        # missing from the list would leave a link that points at nothing.
+        on_shelf = {(sub(item), item["dest"]) for item in SHELF}
+        plain = {("libexec/platform-runner", "platform-operator-command"), ("sbin", "platform-device-pickup"),
+                 ("libexec/platform-runner", "platform-secret-register")}
+        sources = [p for p in (ROLE / "files").glob("platform-*") if p.is_file()]
+        sources += [REPO / item["src"] for item in DEFAULTS["platform_mint_scripts"]]
+        named = set()
+        for path in sources:
+            text = path.read_text()
+            named |= {("sbin", n) for n in re.findall(r"(?:\{TOOLS\}|\$TOOLS)/sbin/([\w.-]+)", text)}
+            named |= {("libexec/platform-runner", n) for n in re.findall(
+                r"(?:(?:\{TOOLS\}|\$TOOLS)/libexec/platform-runner|\{LIBEXEC\}|\$LIBEXEC)/([\w.-]+)", text)}
+        for path in [*(ROLE / "files").glob("*.service"), *(ROLE / "templates").glob("*.j2"),
+                     ROLE / "files/platform-operator-command"]:
+            named |= set(re.findall(r"/usr/local/(sbin|libexec/platform-runner)/([\w.-]+)", path.read_text()))
+        self.assertGreater(len(named), 15)
+        for place in sorted(named):
+            with self.subTest(tool="/".join(place)):
+                self.assertIn(place, on_shelf | plain)
+
+    def test_a_job_finds_bare_tool_names_on_its_own_shelf_first(self):
+        source = (ROLE / "files/platform-role-self").read_text()
+        for where, first in [(f"/opt/platform-tools/releases/{A}/sbin/platform-role-self", f"/opt/platform-tools/releases/{A}/sbin"),
+                             ("/usr/local/sbin/platform-role-self", "/usr/local/sbin")]:
+            with self.subTest(where=where):
+                names = {"__file__": where, "__name__": "platform_role_self_test"}
+                exec(compile(source, where, "exec"), names)
+                self.assertEqual(names["PATH"].split(":")[:2], ["/opt/platform-tools/bin", first])
+                self.assertIn("/usr/local/sbin", names["PATH"].split(":"))
+
+    def test_main_includes_the_shelf_with_its_tag_and_nothing_else_has_it(self):
+        # A tools-only role run checks every task but the shelf, then runs only
+        # tag shelf: a task tagged shelf or always anywhere else would run unchecked.
+        def tasks_in(items):
+            for task in items or []:
+                yield task
+                for key in ("block", "rescue", "always"):
+                    yield from tasks_in(task.get(key))
+
+        def tags(task):
+            value = task.get("tags", [])
+            return {value} if isinstance(value, str) else set(value)
+
+        found = []
+        for path in sorted((ROLE / "tasks").glob("*.yml")):
+            for task in tasks_in(yaml.safe_load(path.read_text())):
+                if tags(task) & {"shelf", "always", "never"}:
+                    found.append((path.name, task))
+        self.assertEqual(len(found), 1, [name for name, _ in found])
+        name, task = found[0]
+        include = task["ansible.builtin.include_tasks"]
+        self.assertEqual((name, tags(task), include["file"], include["apply"]["tags"]),
+                         ("main.yml", {"shelf"}, "shelf.yml", ["shelf"]))
+
+    def test_check_mode_reads_what_it_needs_and_shows_skipped_changes(self):
+        # In check mode a command or shell task is skipped unless it says
+        # check_mode: false (a read) or has creates or removes. A skipped read
+        # breaks the tasks that use its result; a skipped change looks clean,
+        # so a debug task after it must report it in check mode.
+        def tasks_in(items):
+            for task in items or []:
+                yield task
+                for key in ("block", "rescue", "always"):
+                    yield from tasks_in(task.get(key))
+
+        for path in sorted((ROLE / "tasks").glob("*.yml")):
+            tasks = list(tasks_in(yaml.safe_load(path.read_text())))
+            for n, task in enumerate(tasks):
+                module = next((k for k in task if k in ("ansible.builtin.command", "ansible.builtin.shell")), None)
+                if module is None:
+                    continue
+                args = task[module] if isinstance(task[module], dict) else {}
+                if "creates" in args or "removes" in args or "not ansible_check_mode" in str(task.get("when", "")):
+                    continue
+                with self.subTest(tasks=path.name, task=task["name"]):
+                    if task.get("changed_when") is False:
+                        # A read whose result a later task uses must run in check
+                        # mode too. One with no result (a step that never reports
+                        # a change, such as systemd-tmpfiles --create) may skip.
+                        if "register" in task:
+                            self.assertIs(task.get("check_mode"), False, "a read must run in check mode too")
+                    else:
+                        guard = tasks[n + 1] if n + 1 < len(tasks) else {}
+                        self.assertIn("ansible.builtin.debug", guard)
+                        self.assertIs(guard.get("changed_when"), True)
+                        self.assertIn("ansible_check_mode", str(guard.get("when")))
+
+    def test_current_moves_only_after_every_tool_is_on_the_shelf(self):
+        names = [task["name"] for task in yaml.safe_load((ROLE / "tasks/shelf.yml").read_text())]
+        self.assertLess(names.index("Put each gateway tool on this run's shelf"), names.index("Point current at this shelf"))
+        self.assertLess(names.index("Point current at this shelf"), names.index("Link each fixed tool path through current"))
+
+
+if __name__ == "__main__":
+    unittest.main()

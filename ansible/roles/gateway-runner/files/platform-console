@@ -26,7 +26,7 @@ import tempfile
 import os
 
 
-# The tool shelf this file runs from (/opt/platform-tools/releases/<commit>),
+# The tool shelf this file runs from (/opt/platform-tools/releases/<id>),
 # else /usr/local. A job calls only the tools of its own shelf, so a role run
 # that fills a new shelf never changes the tools of a job that is running.
 def tools_root(path: str) -> str:
@@ -133,7 +133,7 @@ def main(argv):
             return stripe_values(dest, {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"})
         if argv[0] == "runner-token":
             return runner_token(dest, {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"})
-        return subprocess.run(["/usr/bin/python3", "-I", "scripts/console/migrate.py"], cwd=dest, env={"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}, pass_fds=locks).returncode
+        return subprocess.run(["/usr/bin/python3", "-I", "scripts/console/migrate.py"], cwd=dest, env={"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8", "PLATFORM_TOFU": PLATFORM_TOFU}, pass_fds=locks).returncode
 
 
 if __name__ == "__main__":

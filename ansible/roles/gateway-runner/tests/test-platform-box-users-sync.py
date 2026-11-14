@@ -11,6 +11,8 @@ from pathlib import Path
 import tempfile
 import unittest
 
+import yaml
+
 FILES = Path(__file__).resolve().parent.parent / "files"
 ROLE = FILES.parent
 REPO = Path(__file__).resolve().parents[4]
@@ -179,9 +181,12 @@ class Install(unittest.TestCase):
     def test_the_timer_runs_it_and_no_operator_can(self):
         tasks = (ROLE / "tasks" / "box-users-sync.yml").read_text()
         self.assertIn("platform-box-users-sync.timer", tasks)
-        self.assertIn('mode: "0700"', tasks)
         self.assertIn("box-users-sync.yml", (ROLE / "tasks" / "main.yml").read_text())
-        self.assertNotIn("platform-box-users-sync", (ROLE / "defaults" / "main.yml").read_text())
+        defaults = yaml.safe_load((ROLE / "defaults" / "main.yml").read_text())
+        # On the tool shelf, root only, and not a mint script (no sudo rule).
+        shelf = [t for t in defaults["platform_shelf_tools"] if t["dest"] == "platform-box-users-sync"]
+        self.assertEqual([(t["dir"], t["mode"]) for t in shelf], [("libexec", "0700")])
+        self.assertNotIn("platform-box-users-sync", [t["dest"] for t in defaults["platform_mint_scripts"]])
         self.assertNotIn("platform-box-users-sync", (ROLE / "templates" / "openclaw-operator-sudoers.j2").read_text())
         unit = (FILES / "platform-box-users-sync.service").read_text()
         self.assertIn("ExecStart=/usr/local/libexec/platform-runner/platform-box-users-sync\n", unit)

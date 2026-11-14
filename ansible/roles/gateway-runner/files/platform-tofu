@@ -55,7 +55,7 @@ export PATH=/opt/platform-tools/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/us
 SECRETS=/etc/arcforge/secrets/platform
 SOPS_KEY=/etc/arcforge/secrets/sops/platform.agekey
 CONFIG=/etc/arcforge/platform
-# The tool shelf this file runs from (/opt/platform-tools/releases/<commit>),
+# The tool shelf this file runs from (/opt/platform-tools/releases/<id>),
 # else /usr/local: a run calls only the tools of its own shelf, so a role run
 # that fills a new shelf never changes the tools of a run that is running.
 TOOLS=/usr/local
