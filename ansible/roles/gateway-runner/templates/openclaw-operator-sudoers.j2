@@ -18,6 +18,8 @@ arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-customer-gateway ^che
 # One customer box by its box ID; never model-login (a person's sign-in).
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-customer-gateway ^(check|apply|users|sandbox-test|backup-now|restore-test) [bc][0-9abcdefghjkmnpqrstvwxyz]{5} [0-9a-f]{40}$
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-staff-keycloak ^(check|apply) [0-9a-f]{40}$
+# #1191: the mail token from OpenBao into plan/ and apply/keycloak.env, the files of the plan and apply routes.
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-keycloak ^mail-delivery [0-9a-f]{40}$
 # OpenBao: dry runs and read-only checks only. The real playbooks and every key step stay with a person.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-openbao ^(playbook-check|raft-playbook-check|unseal-playbook-check|agent-check|raft-check|snapshot-check|transit-check|gate) [0-9a-f]{40}$
 # Fixed retired-Worker delete (#1047); the Deploy record and Samuel's go still apply.

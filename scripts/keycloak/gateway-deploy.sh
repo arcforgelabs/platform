@@ -8,6 +8,8 @@
 #                                OpenBao, each once; check the R2 key is there
 #   gateway-deploy.sh playbook   run playbooks/keycloak.yml with the keys
 #   gateway-deploy.sh realm      apply with durable arcforge management
+#   gateway-deploy.sh mail-delivery  copy the mail token from OpenBao into
+#                                plan/ and apply/keycloak.env (#1191)
 #   migrate-management/check-management/retire-bootstrap: explicit cutover
 #   master-events: master audit policy during bootstrap/private recovery
 #
@@ -26,10 +28,10 @@ KV="${KEYCLOAK_KV:-keycloak-customer}"
 PLATFORM_TOFU="${PLATFORM_TOFU:-/usr/local/sbin/platform-tofu}"
 RUN_DIR="${KEYCLOAK_RUN_DIR:-/run}"
 
-usage() { die "usage: gateway-deploy.sh keys|playbook|realm|migrate-management|check-management|retire-bootstrap|master-events|profile-schema|profile-schema-bootstrap|profile-review|profile-adopt|staff-status|staff-invite"; }
+usage() { die "usage: gateway-deploy.sh keys|playbook|realm|mail-delivery|migrate-management|check-management|retire-bootstrap|master-events|profile-schema|profile-schema-bootstrap|profile-review|profile-adopt|staff-status|staff-invite"; }
 [ $# -eq 1 ] || usage
 step="$1"
-case "$step" in keys | playbook | realm | migrate-management | check-management | retire-bootstrap | master-events | profile-schema | profile-schema-bootstrap | profile-review | profile-adopt | staff-status | staff-invite) ;; *) usage ;; esac
+case "$step" in keys | playbook | realm | mail-delivery | migrate-management | check-management | retire-bootstrap | master-events | profile-schema | profile-schema-bootstrap | profile-review | profile-adopt | staff-status | staff-invite) ;; *) usage ;; esac
 
 need_root
 # Local artifact operations neither read credentials nor contact a provider.
@@ -117,6 +119,59 @@ mail_env() {
   has mail || die "no secret/$KV/mail: mint it first with mint-token --fields cf --openbao-path keycloak-customer/mail"
   TF_VAR_mail_token="$(field mail CLOUDFLARE_API_TOKEN)"
   export TF_VAR_mail_token
+}
+
+# Put the named exported values into plan/ and apply/keycloak.env, the files
+# that platform-tofu gives this stack's plan and apply. OpenBao stays the
+# source: a later run replaces each copy. Only these names change (and the
+# extra names to drop, the first argument); every other line is kept. Both
+# files must already be root-owned 0600 regular files, checked before either
+# changes. Prints names only, never a value.
+deliver_env() { # "<extra names to drop>" <name>...
+  need_tools python3
+  python3 - "$@" <<'PY'
+import os
+import pathlib
+import stat
+import sys
+import tempfile
+
+root = pathlib.Path(os.environ.get("KEYCLOAK_SECRETS_DIR", "/etc/arcforge/secrets/platform"))
+names = sys.argv[2:]
+drop = set(sys.argv[1].split()) | set(names)
+paths = [root / mode / "keycloak.env" for mode in ("plan", "apply")]
+# Validate both existing files and every value before changing either file.
+for path in paths:
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o600:
+        raise SystemExit("provider delivery file must already be a root-owned regular 0600 file")
+values = {name: os.environ.get(name, "") for name in names}
+for name, value in values.items():
+    if not value or value == "null" or any(c in value for c in "\r\n"):
+        raise SystemExit(f"invalid value for {name}; nothing delivered")
+for path in paths:
+    lines = [line for line in path.read_text().splitlines()
+             if line.split("=", 1)[0] not in drop]
+    lines += [f"{name}={value}" for name, value in values.items()]
+    fd, name = tempfile.mkstemp(prefix=".keycloak-delivery-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write("\n".join(lines) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(name, path)
+    finally:
+        if os.path.exists(name):
+            os.unlink(name)
+print("delivered " + " ".join(names) + " to plan/keycloak.env and apply/keycloak.env")
+PY
+}
+
+# The plan and apply routes (platform-reviewed-plan, platform-reviewed-apply,
+# #1191) read only these files. Run again after the mail token is rotated.
+mail_delivery() {
+  mail_env
+  deliver_env "" TF_VAR_mail_token
 }
 
 bootstrap_env() {
@@ -269,43 +324,8 @@ migrate_management() {
   # Existing plan/apply callers read these delivery files. OpenBao remains
   # authoritative; merge only this client's fields, preserving provider keys.
   # Do not retire bootstrap if custody/placement for either caller fails.
-  need_tools python3
-  python3 - <<'PY'
-import os
-import pathlib
-import stat
-import tempfile
-
-root = pathlib.Path("/etc/arcforge/secrets/platform")
-keys = {"KEYCLOAK_CLIENT_ID", "KEYCLOAK_CLIENT_SECRET", "KEYCLOAK_ACCESS_TOKEN",
-        "TF_VAR_management_auth_realm", "TF_VAR_management_client_id",
-        "TF_VAR_management_client_secret"}
-paths = [root / mode / "keycloak.env" for mode in ("plan", "apply")]
-# Validate both existing files before changing either one.
-for path in paths:
-    info = path.lstat()
-    if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o600:
-        raise SystemExit("provider delivery file must already be a root-owned regular 0600 file")
-secret = os.environ["TF_VAR_management_client_secret"]
-if not secret or any(c in secret for c in "\r\n"):
-    raise SystemExit("invalid durable secret for env delivery")
-for path in paths:
-    lines = [line for line in path.read_text().splitlines()
-             if line.split("=", 1)[0] not in keys]
-    lines += ["TF_VAR_management_auth_realm=arcforge",
-              "TF_VAR_management_client_id=platform-management",
-              "TF_VAR_management_client_secret=" + secret]
-    fd, name = tempfile.mkstemp(prefix=".keycloak-management-", dir=path.parent)
-    try:
-        with os.fdopen(fd, "w") as f:
-            f.write("\n".join(lines) + "\n")
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(name, path)
-    finally:
-        if os.path.exists(name):
-            os.unlink(name)
-PY
+  deliver_env "KEYCLOAK_CLIENT_ID KEYCLOAK_CLIENT_SECRET KEYCLOAK_ACCESS_TOKEN" \
+    TF_VAR_management_auth_realm TF_VAR_management_client_id TF_VAR_management_client_secret
   check_management
   say "durable route ready; bootstrap NOT retired; retire-bootstrap is a separate reviewed operator step"
 }
@@ -364,6 +384,7 @@ case "$step" in
   migrate-management) migrate_management ;;
   check-management) check_management ;;
   retire-bootstrap) retire_bootstrap ;;
+  mail-delivery) mail_delivery ;;
   master-events) master_events ;;
   profile-schema | profile-schema-bootstrap) profile_schema ;;
   staff-status | staff-invite) staff ;;

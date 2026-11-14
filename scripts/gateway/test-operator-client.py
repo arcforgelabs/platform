@@ -558,6 +558,8 @@ class IntegrationTests(unittest.TestCase):
         cases = [("1196 stack-" + mode + "-clawrouter-access " + sha, ("/usr/local/sbin/platform-stack-setup", mode, "clawrouter-access", sha), False)
                  for mode in ("state-key", "keys")]
         cases.append(("tools-run " + sha, ("/usr/local/sbin/platform-role-self", "tools", sha), True))
+        # #1191: the customer Keycloak mail token into its two key files, Arc only.
+        cases.append(("1191 keycloak-mail-delivery " + sha, ("/usr/local/sbin/platform-keycloak", "mail-delivery", sha), False))
         for wire, row, both in cases:
             self.assertEqual(forced.commands(wire), [row])
             for account, machine in (("arc-operator", "prod-arc-haven"), ("aegis-operator", "prod-arc-maint-01")):
@@ -576,14 +578,19 @@ class IntegrationTests(unittest.TestCase):
                         self.assertEqual(sudo.called, allowed)
         for wire in ("1196 stack-keys-stripe " + sha, "1196 stack-keys-clawrouter-access main", "1196 stack-keys-clawrouter-access " + sha + " --any-ip",
                      "1196 stack-apply-clawrouter-access " + sha, "stack-keys-clawrouter-access " + sha, "1196 stack-keys-../clawrouter-access " + sha,
-                     "tools-run main", "tools-run " + sha + " --check", "tools-run " + sha + "\n", "tools " + sha):
+                     "tools-run main", "tools-run " + sha + " --check", "tools-run " + sha + "\n", "tools " + sha,
+                     "1191 keycloak-mail-delivery main", "1191 keycloak-mail-delivery " + sha[:7], "1191 keycloak-mail-delivery " + sha + " --plan-only",
+                     "1191 keycloak-realm " + sha, "keycloak-mail-delivery " + sha, "1191 keycloak-mail-delivery " + sha + " /etc/arcforge/secrets",
+                     "1191 keycloak-mail-delivery-staff " + sha):
             with self.subTest(wire=wire), self.assertRaises(ValueError):
                 forced.commands(wire)
             with self.assertRaises(client.Refused), patch.object(client, "trusted_file") as read:
                 client.request(wire, {})
             read.assert_not_called()
         for row in (("/usr/local/sbin/platform-stack-setup", "keys", "stripe", sha), ("/usr/local/sbin/platform-stack-setup", "keys", "clawrouter-access", "main"),
-                    ("/usr/local/sbin/platform-role-self", "tools", "main"), ("/usr/local/sbin/platform-role-self", "tools", sha, "--check")):
+                    ("/usr/local/sbin/platform-role-self", "tools", "main"), ("/usr/local/sbin/platform-role-self", "tools", sha, "--check"),
+                    ("/usr/local/sbin/platform-keycloak", "mail-delivery", "main"), ("/usr/local/sbin/platform-keycloak", "realm", sha),
+                    ("/usr/local/sbin/platform-keycloak", "mail-delivery", sha, "--x"), ("/usr/local/sbin/platform-keycloak", "keys", sha)):
             self.assertFalse(sudo_admits("arc-operator", row))
         # The stack table of the owner, the wires and the lane list name the same stacks and job types.
         lanes = tomllib.loads((ROOT / "scripts/gateway/lanes.toml").read_text())["job"]
@@ -593,6 +600,10 @@ class IntegrationTests(unittest.TestCase):
         for stack in ("keycloak", "keycloak-host"):  # the customer sign-in never rides the no-stop default
             self.assertEqual(lanes["reviewed-apply.apply-" + stack]["lane"], "named-go")
         self.assertEqual(lanes["role-self.tools"]["lane"], "no-stop")
+        self.assertEqual(lanes["keycloak.mail-delivery"]["lane"], "one-sitting")  # it places a key copy
+        # The wire's step is a step of the owner.
+        owner = load("platform_keycloak", ROOT / "ansible/roles/gateway-runner/files/platform-keycloak")
+        self.assertIn("mail-delivery", owner.STEPS)
 
     def test_key_input_job_is_one_fixed_slot_arc_only_and_never_a_detached_job(self):
         # #1166: a console-made key goes on the session's input for one fixed slot; no file, name or option.
