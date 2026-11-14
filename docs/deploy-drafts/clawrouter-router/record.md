@@ -30,11 +30,22 @@ the audio transcription route. Vars and the admin token hash are kept
 3. Deploy #1196 applied, and the router admin token placed on the gateway
    (ClawRouter activation record, step 3), so the snapshot job can read.
 4. No other job holds the Cloudflare account's Workers lane.
+5. Durable Object classes: release v0.5.0 binds the same 5 classes as live
+   (BudgetLedgerObject, UsageLedgerObject, PolicyBindingIndexObject,
+   GrantCredentialObject, ContentArchiveCleanupObject) and ends at migration
+   tag v5, as live does (#1276 part C; `bundle/upstream-wrangler.toml`). So
+   the upload sends no migration. If the step 4 plan or the live tag differs,
+   stop: an upload with a missing class migration is refused whole.
+6. Key scope: the apply key has Workers Scripts Write only. If the upload is
+   refused for a KV, R2 or queue binding, nothing changes (the upload is
+   whole); add the read group to platform-stack-setup by pull request.
 
 ### How it will be applied
 NOT RUN. Run the steps in this order; each step needs the one before it:
-1. `sudo -n platform-tofu plan tofu/bootstrap`, then apply: exactly 1 add (the
-   `arcforge-platform-tfstate-clawrouter-router` bucket), 0 change, 0 destroy.
+1. Arc: `1166 order-state-buckets SHA` makes the
+   `arcforge-platform-tfstate-clawrouter-router` bucket through tofu/bootstrap
+   (with any other listed bucket still missing). YUBIKEY: approval of its
+   1-hour R2 token and of its revoke.
 2. Arc: `1196 stack-state-key-clawrouter-router SHA` (prints the SOPS
    ciphertext for a pull request to `secrets/tofu-state/clawrouter-router.sops.yaml`,
    then a role run).

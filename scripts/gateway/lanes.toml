@@ -329,7 +329,7 @@ why = "makes the encryption key of the new tofu/stripe state once and prints its
 
 [job."order-setup.state-buckets"]
 lane = "named-go"
-why = "makes the stripe and clawrouter-access state buckets with an account R2 write token that lives 1 hour; Samuel approves its mint and its revoke on his device"
+why = "makes the stripe, clawrouter-access and clawrouter-router state buckets with an account R2 write token that lives 1 hour; Samuel approves its mint and its revoke on his device"
 
 [job."order-setup.stripe-state-keys"]
 lane = "one-sitting"
