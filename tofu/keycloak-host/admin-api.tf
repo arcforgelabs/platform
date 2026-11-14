@@ -8,6 +8,13 @@
 #   -> Access app "Keycloak accounts admin API" (service token only)
 #   -> cloudflared checks the Access token -> Keycloak on loopback
 #
+# And one more, for the account sign-in rule (signin-rules.tf in
+# tofu/keycloak): a person's realm role mappings, to give or take the two
+# rule roles that the account Owner picks.
+#
+#   .../admin/realms/arcforge/users/<user ID>/role-mappings/realm
+#   .../admin/realms/arcforge/users/<user ID>/role-mappings/realm/available
+#
 # Every other path on that host gets a 404 at the edge. The Worker gets its
 # Keycloak token from the public issuer (accounts.arcforge.au), and Keycloak
 # then allows only what console-accounts holds (tofu/keycloak accounts.tf).
@@ -34,9 +41,14 @@ variable "team_name" {
 
 locals {
   admin_api = var.admin_api_hostname == "" ? 0 : 1
-  # Organizations of the arcforge realm only: no users, clients, roles,
-  # realm groups, events or other realm.
-  admin_api_paths = ["^/admin/realms/arcforge/organizations(/|$)"]
+  # Organizations of the arcforge realm, and a person's realm role
+  # mappings. No other user path, no clients, roles, realm groups, events or
+  # other realm. Keycloak then lets the console map only the two rule roles
+  # (tofu/keycloak accounts.tf).
+  admin_api_paths = [
+    "^/admin/realms/arcforge/organizations(/|$)",
+    "^/admin/realms/arcforge/users/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/role-mappings/realm(/available)?$",
+  ]
 }
 
 # The console Worker sends this token's two headers. One year, renewed by

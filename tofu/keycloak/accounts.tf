@@ -66,13 +66,31 @@ resource "keycloak_openid_client_client_policy" "console_accounts" {
 # manage-group-membership: put a member in or out of the account's groups.
 # Keycloak refuses a non-member in an Organization group (400), and a realm
 # group still needs a Groups permission this client does not have (403).
-# Not given: manage, reset-password, impersonate, map-roles. So the key
-# cannot change an email, a password or a second step (403 on Keycloak 26.8.1).
+# map-roles: give or take a realm role, but only a role that the Roles
+# permission below also allows: the two sign-in rule roles.
+# Not given: manage, reset-password, impersonate. So the key cannot change
+# an email, a password or a second step (403 on Keycloak 26.8.1).
 resource "keycloak_users_admin_permissions" "console_accounts" {
   realm_id          = keycloak_realm.arcforge.id
   name              = "console-accounts users"
-  description       = "The console reads members and sets their account groups"
-  scopes            = ["view", "manage-group-membership"]
+  description       = "The console reads members, sets their account groups and their sign-in rule"
+  scopes            = ["view", "manage-group-membership", "map-roles"]
+  policies          = [keycloak_openid_client_client_policy.console_accounts.id]
+  decision_strategy = "UNANIMOUS"
+}
+
+# The account sign-in rule (signin-rules.tf): the console gives each member
+# the rule that their account Owner picked. map-role on these two roles only.
+# Proved on Keycloak 26.8.1 with this permission and map-roles above: the
+# key gives and takes both rule roles (204); any other realm role, a
+# realm-management role, a role on its own service account and an email
+# change get 403. role-mappings/realm/available lists only these two.
+resource "keycloak_role_admin_permissions" "console_accounts_rules" {
+  realm_id          = keycloak_realm.arcforge.id
+  name              = "console-accounts sign-in rules"
+  description       = "The console gives or takes the two sign-in rule roles, and no other role"
+  role_ids          = [keycloak_role.second_step.id, keycloak_role.security_key.id]
+  scopes            = ["map-role"]
   policies          = [keycloak_openid_client_client_policy.console_accounts.id]
   decision_strategy = "UNANIMOUS"
 }

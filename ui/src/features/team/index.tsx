@@ -22,6 +22,7 @@ import { CollectionToolbar, NoMatch } from '@/components/collection-toolbar'
 import { Page, QueryView } from '@/components/page'
 import { Invite, InviteActions } from './invite'
 import { RoleControl } from './role'
+import { SigninRuleCard } from './signin-rule'
 
 const roleLabel = { owner: 'Owner', admin: 'Admin', member: 'Member' }
 
@@ -49,7 +50,10 @@ export function Team() {
       />
       <QueryView query={query} what='The team list'>
         {(data) => (
-          <People key={data.members.length} team={data} search={search} />
+          <>
+            {data.signinRule && <SigninRuleCard team={data} />}
+            <People key={data.members.length} team={data} search={search} />
+          </>
         )}
       </QueryView>
     </Page>

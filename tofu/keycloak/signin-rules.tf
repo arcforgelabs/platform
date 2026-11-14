@@ -8,7 +8,8 @@
 #   passkey. A code app is not enough.
 #
 # Nothing in this stack gives a rule to anyone. An account's Owner picks the
-# rule for their account in the console, and the Arc Forge account is an
+# rule for their account in the console, which gives each member the role
+# (accounts.tf: map-role on these two roles only), and the Arc Forge account is an
 # account like any other (Samuel, 13 Nov 2026 22:36 UTC). This realm is the
 # public one: no group in it opens infrastructure. Infrastructure admin
 # (ClawRouter included) belongs to the staff Keycloak and its gateways.

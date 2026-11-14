@@ -51,6 +51,10 @@ resource "keycloak_organization" "arcforge" {
   }
 
   lifecycle {
+    # The sign-in rule is the account Owner's choice in the console, as for
+    # any customer account (keycloak.ts in ui/worker): an apply keeps it.
+    ignore_changes = [attributes["signin_rule"]]
+
     precondition {
       condition     = var.application_staff[var.internal_account_owner].enabled
       error_message = "The Arc Forge account owner must be an enabled staff member."

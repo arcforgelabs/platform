@@ -8,9 +8,29 @@
 // groups. It cannot change a person's email, password or second step, and
 // it cannot add or remove a member directly: Keycloak does that when an
 // invite is accepted.
+//
+// The account sign-in rule (Samuel, 13 Nov 2026): the Owner picks one rule
+// for the account, kept as the Organization attribute signin_rule. Keycloak
+// enforces a rule only by a realm role on the person (tofu/keycloak
+// signin-rules.tf; a role on an Organization group does not count). So the
+// Worker gives each member the role of the strictest rule among all their
+// accounts, on a second narrow path (users/<id>/role-mappings/realm), where
+// the key can map these two roles and no other.
 
 export type Role = 'owner' | 'admin' | 'member'
 export type BoxLevel = 'operate' | 'administer'
+
+export type SigninRule = 'none' | 'second-step' | 'security-key'
+export const SIGNIN_RULES: readonly SigninRule[] = [
+  'none',
+  'second-step',
+  'security-key',
+]
+// The realm roles of tofu/keycloak signin-rules.tf.
+const RULE_ROLES: Record<Exclude<SigninRule, 'none'>, string> = {
+  'second-step': 'signin-second-step',
+  'security-key': 'signin-security-key',
+}
 
 export type Account = { id: string; name: string; role: Role }
 export type Member = {
@@ -40,6 +60,10 @@ export interface AccountsDirectory {
   cancelInvite(accountId: string, inviteId: string): Promise<void>
   resendInvite(accountId: string, inviteId: string): Promise<void>
   removeMember(accountId: string, uid: string): Promise<void>
+  signinRule(accountId: string): Promise<SigninRule>
+  // Owner only (the route checks). Saves the rule, then gives every member
+  // the rule role that now applies to them.
+  setSigninRule(accountId: string, rule: SigninRule): Promise<void>
   boxUsers(accountId: string, boxId: string): Promise<BoxUser[]>
   setBoxUser(
     accountId: string,
@@ -72,6 +96,7 @@ export class KeycloakError extends Error {
 export class ConflictError extends Error {}
 
 const ACCOUNT_ID = /^c[0-9a-hjkmnp-tv-z]{5}$/
+const USER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const BOX_ID = /^[bc][0-9a-hjkmnp-tv-z]{5}$/
 const ID_LETTERS = '0123456789abcdefghjkmnpqrstvwxyz'
 
@@ -82,6 +107,7 @@ type Org = {
   attributes?: Record<string, string[]>
 }
 type Group = { id: string; name: string; path: string }
+type RealmRole = { id: string; name: string }
 type KcUser = {
   id: string
   email?: string
@@ -164,6 +190,31 @@ export class KeycloakDirectory implements AccountsDirectory {
     return this.fetcher(
       `${this.env.KEYCLOAK_ADMIN_ORIGIN}/admin/realms/arcforge/organizations${path}`,
       { method, headers, body: payload }
+    )
+  }
+
+  // The second path family: one person's realm role mappings, for the
+  // sign-in rule. The edge routes only .../role-mappings/realm and
+  // .../role-mappings/realm/available for a user ID.
+  private async roleMappings(
+    method: string,
+    uid: string,
+    available = false,
+    body?: RealmRole[]
+  ): Promise<Response> {
+    if (!USER_ID.test(uid)) throw new KeycloakError(404, 'no such person')
+    return this.fetcher(
+      `${this.env.KEYCLOAK_ADMIN_ORIGIN}/admin/realms/arcforge/users/${uid}/role-mappings/realm${available ? '/available' : ''}`,
+      {
+        method,
+        headers: {
+          authorization: `Bearer ${await this.accessToken()}`,
+          'cf-access-client-id': this.env.KEYCLOAK_ACCESS_CLIENT_ID,
+          'cf-access-client-secret': this.env.KEYCLOAK_ACCESS_CLIENT_SECRET,
+          ...(body ? { 'content-type': 'application/json' } : {}),
+        },
+        body: body ? JSON.stringify(body) : undefined,
+      }
     )
   }
 
@@ -298,7 +349,96 @@ export class KeycloakDirectory implements AccountsDirectory {
       const role = await this.roleIn(org, uid)
       if (role) out.push({ id: org.alias, name: org.name, role })
     }
+    // A person who joined by an invite gets their accounts' rule here, at
+    // their first visit. A failure must not lock them out of the console:
+    // the Owner's save shows it instead.
+    try {
+      await this.applyRule(uid, orgs)
+    } catch (e) {
+      // eslint-disable-next-line no-console -- Workers logs keep it
+      console.error('sign-in rule not applied', uid, e)
+    }
     return out.sort((a, b) => a.name.localeCompare(b.name))
+  }
+
+  async signinRule(accountId: string): Promise<SigninRule> {
+    return ruleOf(await this.mustOrg(accountId))
+  }
+
+  async setSigninRule(accountId: string, rule: SigninRule): Promise<void> {
+    if (!SIGNIN_RULES.includes(rule)) throw new ConflictError('unknown rule')
+    const org = await this.mustOrg(accountId)
+    if (ruleOf(org) !== rule) {
+      await this.ok(
+        await this.call('PUT', `/${org.id}`, {
+          ...org,
+          attributes: { ...org.attributes, signin_rule: [rule] },
+        }),
+        'save sign-in rule'
+      )
+    }
+    // Every member, also when the rule was already saved: a run that
+    // failed half way is finished by the next save.
+    const members = await this.json<KcUser[]>(
+      await this.call(
+        'GET',
+        `/${org.id}/members?first=0&max=1000&briefRepresentation=true`
+      ),
+      'members'
+    )
+    for (const m of members) {
+      const res = await this.call(
+        'GET',
+        `/members/${encodeURIComponent(m.id)}/organizations?briefRepresentation=false`
+      )
+      await this.applyRule(m.id, await this.json<Org[]>(res, 'accounts of'))
+    }
+  }
+
+  // Gives the person the role of the strictest rule among their accounts,
+  // and takes away the other rule role.
+  private async applyRule(uid: string, orgs: Org[]): Promise<void> {
+    const rules = orgs.filter((o) => ACCOUNT_ID.test(o.alias)).map(ruleOf)
+    const want = rules.includes('security-key')
+      ? RULE_ROLES['security-key']
+      : rules.includes('second-step')
+        ? RULE_ROLES['second-step']
+        : null
+    const ruleNames = Object.values(RULE_ROLES)
+    const held = (
+      await this.json<RealmRole[]>(
+        await this.roleMappings('GET', uid),
+        'rule roles'
+      )
+    ).filter((r) => ruleNames.includes(r.name))
+    const drop = held.filter((r) => r.name !== want)
+    if (want && !held.some((r) => r.name === want)) {
+      const role = (
+        await this.json<RealmRole[]>(
+          await this.roleMappings('GET', uid, true),
+          'rule roles available'
+        )
+      ).find((r) => r.name === want)
+      if (!role) throw new KeycloakError(500, 'rule role missing')
+      // Give the new rule before taking the old one: never a moment with
+      // less than the account asks for.
+      await this.ok(
+        await this.roleMappings('POST', uid, false, [
+          { id: role.id, name: role.name },
+        ]),
+        'give rule'
+      )
+    }
+    if (drop.length)
+      await this.ok(
+        await this.roleMappings(
+          'DELETE',
+          uid,
+          false,
+          drop.map((r) => ({ id: r.id, name: r.name }))
+        ),
+        'take rule'
+      )
   }
 
   async createAccount(uid: string, name: string) {
@@ -525,6 +665,11 @@ export class KeycloakDirectory implements AccountsDirectory {
         await this.ok(await this.call('DELETE', at), 'unset box user')
     }
   }
+}
+
+function ruleOf(org: Org): SigninRule {
+  const v = org.attributes?.signin_rule?.[0]
+  return SIGNIN_RULES.includes(v as SigninRule) ? (v as SigninRule) : 'none'
 }
 
 export function newAccountId(random: (n: number) => Uint8Array = randomBytes) {

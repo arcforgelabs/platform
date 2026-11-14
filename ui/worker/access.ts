@@ -11,7 +11,13 @@ export type Identity = {
   // live from Keycloak (authz.ts). Empty for a sign-in without them.
   uid: string
   orgs: string[]
+  // How the person signed in (claim amr, tofu/keycloak signin-rules.tf):
+  // pwd, otp (code app), hwk (security key or passkey). Empty when the
+  // sign-in did not say.
+  amr?: string[]
 }
+
+const AMR = ['pwd', 'otp', 'hwk']
 
 // An account ID: the Organization alias and the customer file name.
 export const ACCOUNT_ID = /^c[0-9a-hjkmnp-tv-z]{5}$/
@@ -69,6 +75,7 @@ export async function verifyAccess(
   if (!email) throw new AccessError('Access token has no email')
   const uid = claim(payload, 'uid')
   const orgs = claim(payload, 'organization')
+  const amr = claim(payload, 'amr')
   return {
     email,
     name: email.split('@')[0],
@@ -76,6 +83,9 @@ export async function verifyAccess(
     orgs: (Array.isArray(orgs) ? orgs : typeof orgs === 'string' ? [orgs] : [])
       .filter((o): o is string => typeof o === 'string' && ACCOUNT_ID.test(o))
       .sort(),
+    amr: (Array.isArray(amr) ? amr : []).filter(
+      (m): m is string => typeof m === 'string' && AMR.includes(m)
+    ),
   }
 }
 
