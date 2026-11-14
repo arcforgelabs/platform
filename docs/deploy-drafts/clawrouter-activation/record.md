@@ -47,9 +47,9 @@ Facts that set this shape (14 Nov 2026):
    console hand step), from the router report.
 5. Router tenants: the live router runs 0.4.0; tenants and budget limits need
    0.5.0 or later (#1260 question 2). An upgrade is its own Deploy record.
-6. Each product that sells a box has a plan budget in catalogue/boxes.json
-   (`router_budget_aud_month`). Today only `team-server` has one; `personal`
-   has none, so a personal box gets no router policy.
+6. DONE in PR #1261: each product that sells a box has a plan budget in
+   catalogue/boxes.json (`router_budget_aud_month`): `team-server` A$200,
+   `personal` A$20 (Samuel's card, 14 Nov 2026 13:45 UTC; drafts until the price lock).
 7. Metronome customer per account at a plan order, not only at the first
    credit top-up (billing go-live thread), before the meter turns on.
 

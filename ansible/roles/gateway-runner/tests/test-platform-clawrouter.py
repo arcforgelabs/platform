@@ -214,7 +214,12 @@ class AccessToken(unittest.TestCase):
                                                   "CF-Access-Client-Secret": "s" * 32})
 
     def test_a_product_with_no_allowance_reads_no_token(self):
-        code, seen = self.run_main(["platform-clawrouter", "ensure-box", "bx4k9t", "c7k2mq", "personal"], str(REPO))
+        with tempfile.TemporaryDirectory() as tree:
+            (Path(tree) / "catalogue").mkdir()
+            (Path(tree) / "catalogue" / "router.json").write_text((REPO / "catalogue" / "router.json").read_text())
+            (Path(tree) / "catalogue" / "boxes.json").write_text(json.dumps(
+                {"basic": {"label": "Basic", "build": "standard", "price_state": "draft", "draft_price_aud_month": 1}}))
+            code, seen = self.run_main(["platform-clawrouter", "ensure-box", "bx4k9t", "c7k2mq", "basic"], tree)
         self.assertEqual((code, seen), (0, {"router": None}))
 
 
@@ -234,10 +239,12 @@ class Install(unittest.TestCase):
         self.assertIn("ConditionPathExists=" + c.ENABLED, (FILES / "platform-clawrouter-meter.service").read_text())
         self.assertNotIn("platform-clawrouter", defaults.split("platform_mint_scripts:")[1].split("\n\n")[0])
 
-    def test_the_repository_catalogue_gives_a_team_server_budget(self):
+    def test_the_repository_catalogue_gives_every_box_product_a_budget(self):
+        # Samuel, 14 Nov 2026: every plan has a router budget (draft: team server A$200, personal A$20).
         catalogue = c.load_catalogue(str(REPO))
         self.assertGreater(c.budget_micros("team-server", catalogue), 0)
-        self.assertIsNone(c.budget_micros("personal", catalogue))
+        self.assertGreater(c.budget_micros("personal", catalogue), 0)
+        self.assertLess(c.budget_micros("personal", catalogue), c.budget_micros("team-server", catalogue))
 
 
 if __name__ == "__main__":
