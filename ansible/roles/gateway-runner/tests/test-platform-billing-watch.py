@@ -3,9 +3,11 @@
 
 Gate: an unpaid subscription locks its box once; a paid one opens it again;
 a box locked three days is reported as removal due and never removed; a
-subscription that is neither paid nor unpaid changes nothing; the router
-switch follows the lock, and its failure keeps the lock; a file a person
-wrote is not billed; the lock file holds a time only.
+subscription that is neither paid nor unpaid (paused too), an empty Stripe
+list and a staff account box change nothing; the router follows the marker,
+and a failed switch keeps the lock and is tried again next pass; a busy box
+waits for the next pass; a file a person wrote is not billed; the lock file
+holds a time only.
 """
 import importlib.machinery
 import importlib.util
@@ -30,7 +32,9 @@ runner = load("platform_order_runner", FILES / "platform-order-runner")
 
 ORDER_A = "0b5c2a7e-1d2f-4c3b-9a8e-112233445566"
 ORDER_B = "9f8e7d6c-5b4a-4c3b-8a1e-665544332211"
-BOXES = [("c235hc", "c235hc", ORDER_A), ("c7k2mq", "c7k2mq", ORDER_B)]
+ORDER_S = "5a6b7c8d-9e0f-4a1b-8c2d-3e4f5a6b7c8d"
+A, B = "c9x4ab", "c7k2mq"
+BOXES = [(A, A, ORDER_A), (B, B, ORDER_B)]
 DAY = 86400
 
 
@@ -67,56 +71,99 @@ class Pass(unittest.TestCase):
         self.dir = tempfile.TemporaryDirectory()
         self.locks = self.dir.name
         self.switched = []
+        self.busy = set()
 
     def tearDown(self):
         self.dir.cleanup()
 
-    def run_pass(self, subs, now, router=None):
-        actions = w.decide(BOXES, subs, self.locks, now)
-        failed = w.act(actions, router or (lambda box, on: self.switched.append((box, on))), self.locks, now)
-        return actions, failed
+    def box_lock(self, box):
+        if box in self.busy:
+            raise BlockingIOError("deploy running")
+        return os.open(self.locks, os.O_RDONLY)
+
+    def router(self, box, on):
+        self.switched.append((box, on))
+        return "switched"
+
+    def run_pass(self, subs, now, router=None, boxes=BOXES):
+        actions = w.decide(boxes, subs, self.locks, now)
+        skipped = w.act(actions, self.box_lock, self.locks, now)
+        failed = w.follow_router(router or self.router, self.locks)
+        return actions, skipped, failed
 
     def test_unpaid_locks_once_and_paid_opens_again(self):
         unpaid = {ORDER_A: ("past_due", "sub_1"), ORDER_B: ("active", "sub_2")}
-        self.assertEqual(self.run_pass(unpaid, 1000)[0], [("lock", "c235hc")])
-        self.assertEqual(json.loads(Path(self.locks, "c235hc").read_text()), {"since": 1000})
-        self.assertEqual(os.stat(Path(self.locks, "c235hc")).st_mode & 0o777, 0o600)
+        self.assertEqual(self.run_pass(unpaid, 1000)[0], [("lock", A)])
+        self.assertEqual(json.loads(Path(self.locks, A).read_text()), {"since": 1000})
+        self.assertEqual(os.stat(Path(self.locks, A)).st_mode & 0o777, 0o600)
         self.assertEqual(self.run_pass(unpaid, 2000)[0], [], "a second pass changes nothing")
-        self.assertEqual(w.locked_since("c235hc", self.locks), 1000)
+        self.assertEqual(w.locked_since(A, self.locks), 1000)
         paid = {ORDER_A: ("active", "sub_1"), ORDER_B: ("active", "sub_2")}
-        self.assertEqual(self.run_pass(paid, 3000)[0], [("open", "c235hc")])
-        self.assertFalse(Path(self.locks, "c235hc").exists())
-        self.assertEqual(self.switched, [("c235hc", False), ("c235hc", True)])
+        self.assertEqual(self.run_pass(paid, 3000)[0], [("open", A)])
+        self.assertFalse(Path(self.locks, A).exists())
+        self.assertEqual(self.switched, [(A, False), (A, True)], "one switch per change, none on a quiet pass")
+        self.assertEqual(w.flagged(self.locks), [])
 
     def test_three_days_is_removal_due_and_nothing_is_removed(self):
         unpaid = {ORDER_A: ("unpaid", "sub_1"), ORDER_B: ("canceled", "sub_2")}
         self.run_pass(unpaid, 0)
         self.switched.clear()
         self.assertEqual(self.run_pass(unpaid, 3 * DAY - 1)[0], [])
-        actions, _ = self.run_pass(unpaid, 3 * DAY)
-        self.assertEqual(actions, [("removal-due", "c235hc"), ("removal-due", "c7k2mq")])
+        actions = self.run_pass(unpaid, 3 * DAY)[0]
+        self.assertEqual(actions, [("removal-due", A), ("removal-due", B)])
         self.assertEqual(self.switched, [])
-        self.assertTrue(Path(self.locks, "c235hc").exists())
+        self.assertTrue(Path(self.locks, A).exists())
 
     def test_other_states_or_no_subscription_change_nothing(self):
-        subs = {ORDER_A: ("incomplete", "sub_1")}
-        actions, _ = self.run_pass(subs, 0)
-        self.assertEqual(actions, [("report", "c235hc"), ("report", "c7k2mq")])
+        for status in ("incomplete", "paused"):
+            actions = self.run_pass({ORDER_A: (status, "sub_1")}, 0)[0]
+            self.assertEqual(actions, [("report", A), ("report", B)])
         self.assertEqual(os.listdir(self.locks), [])
         self.assertEqual(self.switched, [])
 
-    def test_a_router_failure_keeps_the_lock(self):
+    def test_an_empty_stripe_list_locks_nothing(self):
+        self.assertEqual(self.run_pass({}, 0)[0], [("report", A), ("report", B)])
+        self.assertEqual(os.listdir(self.locks), [])
+
+    def test_staff_account_boxes_are_report_only(self):
+        boxes = [(w.STAFF_ACCOUNT, w.STAFF_ACCOUNT, ORDER_S), *BOXES]
+        actions = self.run_pass({ORDER_S: ("canceled", "sub_9"), ORDER_A: ("active", "sub_1")}, 0, boxes=boxes)[0]
+        self.assertEqual(actions, [("staff", w.STAFF_ACCOUNT), ("report", B)])
+        self.assertEqual(os.listdir(self.locks), [])
+        self.assertEqual(self.switched, [])
+
+    def test_a_failed_router_switch_is_tried_again_next_pass(self):
         def broken(box, on):
             raise OSError("router down")
-        actions, failed = self.run_pass({ORDER_A: ("past_due", "sub_1"), ORDER_B: ("active", "sub_2")}, 0, broken)
-        self.assertEqual((actions, failed), ([("lock", "c235hc")], 1))
-        self.assertTrue(Path(self.locks, "c235hc").exists())
+        unpaid = {ORDER_A: ("past_due", "sub_1"), ORDER_B: ("active", "sub_2")}
+        actions, _, failed = self.run_pass(unpaid, 0, broken)
+        self.assertEqual((actions, failed), ([("lock", A)], 1))
+        self.assertTrue(Path(self.locks, A).exists(), "the lock holds without the router")
+        self.assertEqual(w.flagged(self.locks), [A])
+        actions, _, failed = self.run_pass(unpaid, 300)
+        self.assertEqual((actions, failed, self.switched), ([], 0, [(A, False)]))
+        self.assertEqual(w.flagged(self.locks), [])
+        # Paid while the router is down: the box opens, and the policy follows later.
+        paid = {ORDER_A: ("active", "sub_1"), ORDER_B: ("active", "sub_2")}
+        self.assertEqual(self.run_pass(paid, 600, broken)[2], 1)
+        self.run_pass(paid, 900)
+        self.assertEqual(self.switched, [(A, False), (A, True)])
+
+    def test_a_busy_box_waits_for_the_next_pass(self):
+        unpaid = {ORDER_A: ("past_due", "sub_1"), ORDER_B: ("active", "sub_2")}
+        self.busy.add(A)
+        actions, skipped, _ = self.run_pass(unpaid, 0)
+        self.assertEqual((actions, skipped), ([("lock", A)], 1))
+        self.assertEqual((os.listdir(self.locks), self.switched), ([], []))
+        self.busy.clear()
+        self.assertEqual(self.run_pass(unpaid, 300)[:2], ([("lock", A)], 0))
+        self.assertEqual(self.switched, [(A, False)])
 
     def test_a_bad_lock_file_stays_locked(self):
-        Path(self.locks, "c235hc").write_text("not json")
-        self.assertEqual(w.locked_since("c235hc", self.locks), 0.0)
-        actions, _ = self.run_pass({ORDER_A: ("past_due", "sub_1"), ORDER_B: ("active", "sub_2")}, 3 * DAY)
-        self.assertEqual(actions, [("removal-due", "c235hc")])
+        Path(self.locks, A).write_text("not json")
+        self.assertEqual(w.locked_since(A, self.locks), 0.0)
+        actions = self.run_pass({ORDER_A: ("past_due", "sub_1"), ORDER_B: ("active", "sub_2")}, 3 * DAY)[0]
+        self.assertEqual(actions, [("removal-due", A)])
         with self.assertRaises(ValueError):
             w.locked_since("../etc", self.locks)
 
@@ -124,7 +171,7 @@ class Pass(unittest.TestCase):
 class RunnerBoxes(unittest.TestCase):
     def test_only_runner_written_files_are_billed(self):
         text = runner.emit("c235hc", {"c235hc": {"agent_name": "Arc", "order": ORDER_A}})
-        files = [("c235hc", text), ("c7k2mq", "login: arcforge\nstaff: [a@b.c]\n")]
+        files = [("c235hc", text), (B, "login: arcforge\nstaff: [a@b.c]\n")]
         self.assertEqual(w.runner_boxes(files, runner.parse), [("c235hc", "c235hc", ORDER_A)])
 
 
@@ -140,6 +187,11 @@ class Role(unittest.TestCase):
         self.assertIn('enabled: "{{ platform_billing_watch_enabled }}"', tasks)
         self.assertEqual(w.ENABLED, "/etc/arcforge/platform/billing-watch.enabled")
         self.assertIn("include_tasks: billing-watch.yml", (FILES.parent / "tasks" / "main.yml").read_text())
+        self.assertIn("when: not (ansible_check_mode and platform_billing_watch_units is changed)", tasks)
+
+    def test_staff_account_matches_the_gateway_job(self):
+        pcg = load("platform_customer_gateway", FILES / "platform-customer-gateway")
+        self.assertEqual(w.STAFF_ACCOUNT, pcg.STAFF_ACCOUNT)
 
 
 if __name__ == "__main__":

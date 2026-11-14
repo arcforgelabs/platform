@@ -39,3 +39,5 @@
     enabled: "{{ platform_billing_watch_enabled }}"
     state: "{{ 'started' if platform_billing_watch_enabled else 'stopped' }}"
     daemon_reload: "{{ platform_billing_watch_units is changed }}"
+  # In check mode a new unit is not on disk yet, so systemd would not know it.
+  when: not (ansible_check_mode and platform_billing_watch_units is changed)

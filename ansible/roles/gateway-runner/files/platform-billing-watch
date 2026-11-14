@@ -17,18 +17,32 @@ Stripe is the truth. Each pass:
 2. every subscription in Stripe, read with the order runner's restricted
    read key (order-runner/stripe-restricted-key), by its order_id metadata;
 3. for each box: active or trialing is open; past_due, unpaid, canceled and
-   incomplete_expired are locked; anything else (or no subscription) changes
-   nothing and is reported;
-4. lock: the lock marker /var/lib/arcforge/billing-locks/<box> (the time it
-   was locked, nothing else). platform-customer-gateway then reads the box's
-   user lists as empty, so the box user sync closes the box (OpenClaw's
-   closed allowUsers) within minutes. The box's ClawRouter policy is
-   disabled, so its key spends nothing (when ClawRouter is on);
-5. open: the marker is removed and the policy enabled again; the box user
-   sync gives the people back;
-6. a box locked for REMOVE_AFTER or more is reported as removal due. This job
+   incomplete_expired are locked; anything else (paused, incomplete, or no
+   subscription) changes nothing and is reported. A box of the staff account
+   (STAFF_ACCOUNT, our own boxes) is reported only, never locked;
+4. lock: under the box's own lock (the platform-customer-gateway box lock,
+   taken at once or the box waits for the next pass), the lock marker
+   /var/lib/arcforge/billing-locks/<box> (the time it was locked, nothing
+   else). platform-customer-gateway then reads the box's user lists as
+   empty, so the box user sync closes the box (OpenClaw's closed
+   allowUsers) within minutes;
+5. open: the marker is removed, under the box lock too; the box user sync
+   gives the people back;
+6. the router follows the marker: a box whose marker changed gets a router
+   flag (billing-locks/router-pending/<box>) before the change, and each pass
+   sets the ClawRouter policy of every flagged box to match its marker (off
+   while locked, so the key spends nothing), then clears the flag. A failed
+   switch keeps the flag and is tried again next pass. (Each pass does not
+   read every policy: the router needs a tree of main and the Access token,
+   too much every five minutes.) When ClawRouter is off, the flag clears;
+7. a box locked for REMOVE_AFTER or more is reported as removal due. This job
    never removes a box: the removal (last copy, then destroy) runs under a
    Deploy record with Samuel's go.
+
+Fail safe: an empty or wrong Stripe answer locks nothing. A box with no
+matching subscription is only reported, and a pass where no subscription
+matches any box says so in one line (a key of the wrong Stripe account).
+A bad Stripe page stops the pass with nothing changed.
 
 It prints box IDs, states and counts only, never an address or a key.
 """
@@ -61,6 +75,8 @@ ENABLED = "/etc/arcforge/platform/billing-watch.enabled"
 STRIPE_KEY = "/etc/arcforge/secrets/platform/order-runner/stripe-restricted-key"
 LOCKS = "/var/lib/arcforge/billing-locks"
 LOCK = "billing-watch"
+PENDING = "router-pending"  # in LOCKS; never a box ID
+STAFF_ACCOUNT = "c235hc"  # platform-customer-gateway STAFF_ACCOUNT; main checks they agree
 REMOVE_AFTER = 3 * 86400
 OPEN = ("active", "trialing")
 CLOSED = ("past_due", "unpaid", "canceled", "incomplete_expired")
@@ -113,6 +129,20 @@ def remove_lock(box: str, locks: str = LOCKS) -> None:
         pass
 
 
+def flag_router(box: str, locks: str = LOCKS) -> None:
+    """Mark the box's router policy as maybe not matching its marker."""
+    folder = os.path.join(locks, PENDING)
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    os.close(os.open(os.path.join(folder, box), os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600))
+
+
+def flagged(locks: str = LOCKS) -> list:
+    try:
+        return sorted(name for name in os.listdir(os.path.join(locks, PENDING)) if BOX_ID.fullmatch(name))
+    except FileNotFoundError:
+        return []
+
+
 # ---- Stripe ----------------------------------------------------------------
 
 def subscriptions(get) -> dict:
@@ -151,12 +181,15 @@ def subscriptions(get) -> dict:
 # ---- One pass --------------------------------------------------------------
 
 def decide(boxes: list, subs: dict, locks: str, now: float) -> list:
-    """[(action, box)] for one pass: lock, open, removal-due or report.
+    """[(action, box)] for one pass: lock, open, removal-due, report or staff.
 
     boxes: [(account, box, order id)]. Nothing is written here.
     """
     out = []
-    for _, box, order in boxes:
+    for account, box, order in boxes:
+        if account == STAFF_ACCOUNT:
+            out.append(("staff", box))
+            continue
         status = subs.get(order, (None, None))[0]
         since = locked_since(box, locks)
         if status in OPEN:
@@ -172,27 +205,56 @@ def decide(boxes: list, subs: dict, locks: str, now: float) -> list:
     return out
 
 
-def act(actions: list, set_router, locks: str, now: float) -> int:
-    """Write the locks and switch the router policies. Returns the failures."""
-    failed = 0
+def act(actions: list, box_lock, locks: str, now: float) -> int:
+    """Write or remove the markers, each under its box lock. Returns the boxes skipped.
+
+    box_lock(box) gives a lock file descriptor at once, or raises when the
+    box is busy (a deploy runs on it): that box waits for the next pass.
+    """
+    skipped = 0
     for action, box in actions:
-        if action == "lock":
-            write_lock(box, now, locks)
-            say(f"{box}: locked (subscription not paid); the box user sync closes it")
-        elif action == "open":
-            remove_lock(box, locks)
-            say(f"{box}: opened again (subscription paid)")
-        elif action == "removal-due":
+        if action == "removal-due":
             say(f"{box}: locked {REMOVE_AFTER // 86400} days or more; removal due (Deploy record, Samuel's go)")
             continue
-        else:
+        if action == "staff":
+            say(f"{box}: a box of the staff account; not billed here, nothing changed")
+            continue
+        if action == "report":
             say(f"{box}: no paid or unpaid subscription found; nothing changed")
             continue
         try:
-            set_router(box, action == "open")
-        except Exception as error:  # The lock holds without the router; try again next pass.
+            fd = box_lock(box)
+        except Exception as error:
+            skipped += 1
+            say(f"{box}: busy ({type(error).__name__}); not {action}ed this pass, next pass tries again")
+            continue
+        try:
+            flag_router(box, locks)  # first: a kill after the marker change still leaves the flag
+            if action == "lock":
+                write_lock(box, now, locks)
+                say(f"{box}: locked (subscription not paid); the box user sync closes it")
+            else:
+                remove_lock(box, locks)
+                say(f"{box}: opened again (subscription paid)")
+        finally:
+            os.close(fd)
+    return skipped
+
+
+def follow_router(set_router, locks: str) -> int:
+    """Set the router policy of each flagged box to match its marker. Returns the failures."""
+    failed = 0
+    for box in flagged(locks):
+        try:
+            say(f"{box}: " + set_router(box, locked_since(box, locks) is None))
+        except Exception as error:  # The marker holds without the router; the flag stays, next pass tries again.
             failed += 1
-            say(f"{box}: router policy not switched: {type(error).__name__}")
+            say(f"{box}: router policy not switched: {type(error).__name__}; tried again next pass")
+            continue
+        try:
+            os.unlink(os.path.join(locks, PENDING, box))
+        except FileNotFoundError:
+            pass
     return failed
 
 
@@ -226,16 +288,16 @@ def customer_files(github, repo: str, token: str, sha: str) -> list:
 def router_switch(cr):
     """set(box, enabled) on the box's ClawRouter policy, or a no-op when ClawRouter is off."""
     if not os.path.exists(cr.ENABLED):
-        return lambda box, enabled: say(f"{box}: ClawRouter is off; no policy to switch")
+        return lambda box, enabled: "ClawRouter is off; no policy to switch"
     state = {}
 
-    def switch(box: str, enabled: bool) -> None:
+    def switch(box: str, enabled: bool) -> str:
         if "router" not in state:
             with open(cr.ADMIN_TOKEN) as f:
                 token = cr.admin_token(f.read())
             with cr.tree_of_main() as root:
                 state["router"] = cr.Router({"admin_token": token, **cr.access_token(root)})
-        say(f"{box}: " + cr.set_box_enabled(state["router"], box, enabled))
+        return cr.set_box_enabled(state["router"], box, enabled)
     return switch
 
 
@@ -250,9 +312,13 @@ def main(argv: list) -> int:
     rs = load("platform_role_self", ROLE_SELF)
     try:
         rs.host_lock(LOCK, wait=0)
+        # Not during a role run: it may be replacing these tools (platform-order-runner does the same).
+        rs.host_lock(rs.ROLE_LOCK, shared=True, lock_dir=rs.LOCK_DIR)
         with open(rs.CONFIG) as f:
             repo = json.load(f)["repo"]
         sync = load("platform_box_users_sync", USERS_SYNC)
+        if load("platform_customer_gateway", sync.GATEWAY_JOB).STAFF_ACCOUNT != STAFF_ACCOUNT:
+            raise ValueError("the staff account is not the one platform-customer-gateway names")
         runner = load("platform_order_runner", ORDER_RUNNER)
         token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
         token = token_tool.installation_token({"contents": "read"})
@@ -263,11 +329,14 @@ def main(argv: list) -> int:
     except Exception as error:  # GitHub, Stripe, the lock or no commit: try again next tick; locks stay.
         say(f"refused: {type(error).__name__}: {error if isinstance(error, ValueError) else ''}; nothing changed")
         return 1
+    if boxes and not any(order in subs for _, _, order in boxes):
+        say(f"no Stripe subscription matches any of {len(boxes)} boxes; nothing is locked (is the read key of the right account?)")
     now = time.time()
     actions = decide(boxes, subs, LOCKS, now)
-    failed = act(actions, router_switch(load("platform_clawrouter", CLAWROUTER)), LOCKS, now)
+    skipped = act(actions, lambda box: rs.host_lock(f"customer-{box}", wait=0), LOCKS, now)
+    failed = follow_router(router_switch(load("platform_clawrouter", CLAWROUTER)), LOCKS)
     locked = sum(1 for _, box, _ in boxes if locked_since(box) is not None)
-    say(f"{len(boxes)} boxes, {locked} locked, {len(actions)} changes or reports")
+    say(f"{len(boxes)} boxes, {locked} locked, {len(actions)} changes or reports, {skipped} busy, {failed} router failures")
     return 1 if failed else 0
 
 
