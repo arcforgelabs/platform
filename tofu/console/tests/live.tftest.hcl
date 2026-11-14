@@ -17,16 +17,22 @@ mock_provider "cloudflare" {
 }
 
 variables {
-  state_passphrase   = "test-passphrase-that-is-long-enough-000"
-  customers_dir      = "tests/fixtures/customers"
-  console_bundle_dir = "tests/fixtures/bundle"
+  state_passphrase = "test-passphrase-that-is-long-enough-000"
+  customers_dir    = "tests/fixtures/customers"
 }
 
-# Step 9 of platform#1166 turned on order_db and order_runner_api. The
-# database is not bound and the checkout is shut until the migrate job has
-# run (step 12).
+# The first deployment of the console (platform#1166): the Worker from the
+# bundle of this commit at its address, the order database and the runner
+# API. The database is not bound and the checkout is shut until the migrate
+# job has run (step 12). No account value is in the test, as in a plan with
+# the plan key.
 run "the_switches_as_they_stand" {
   command = plan
+
+  assert {
+    condition     = cloudflare_workers_script.console["console"].content_sha256 == filesha256("bundle/dist-worker/index.js") && cloudflare_workers_custom_domain.console["console"].hostname == "platform.arcforge.au"
+    error_message = "Main deploys the Worker from bundle/ at platform.arcforge.au."
+  }
 
   assert {
     condition     = length(cloudflare_d1_database.orders) == 1 && length(cloudflare_zero_trust_access_application.order_runner) == 1

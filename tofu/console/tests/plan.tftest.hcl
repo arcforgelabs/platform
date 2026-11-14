@@ -26,6 +26,9 @@ variables {
   order_runner_api = false
   checkout_open    = false
   credits          = false
+  # No Worker and no address, as before the first deployment.
+  console_bundle_dir = ""
+  serve_hostname     = false
 }
 
 run "console_behind_arc_forge_sign_in" {
