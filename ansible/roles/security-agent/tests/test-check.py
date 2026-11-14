@@ -58,5 +58,49 @@ class CheckTests(unittest.TestCase):
                     self.assertRegex(output, r'(returned|exit) 7')
 
 
+class WazuhDbHasAgentTests(unittest.TestCase):
+    """#1157: the role restarts the manager only when global.db lacks the agent."""
+
+    def run_script(self, *args):
+        return subprocess.run(['python3', '-I', str(ROLE / 'files/wazuh-db-has-agent.py'), *args],
+                              capture_output=True, text=True)
+
+    def test_answers_in_not_in_and_unreadable(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as directory:
+            db = Path(directory) / 'global.db'
+            con = sqlite3.connect(db)
+            con.execute('CREATE TABLE agent (id INTEGER PRIMARY KEY, name TEXT)')
+            con.executemany('INSERT INTO agent VALUES (?, ?)',
+                            [(0, 'wazuh-1'), (6, 'prod-forge-openbao-2')])
+            con.commit()
+            con.close()
+            found = self.run_script('prod-forge-openbao-2', str(db))
+            self.assertEqual((found.returncode, found.stdout), (0, 'prod-forge-openbao-2: in wazuh-db\n'))
+            missing = self.run_script('prod-forge-openbao-3', str(db))
+            self.assertEqual((missing.returncode, missing.stdout), (1, 'prod-forge-openbao-3: NOT in wazuh-db\n'))
+            # Agent 000 is the manager itself, never a sign that a key synced.
+            self.assertEqual(self.run_script('wazuh-1', str(db)).returncode, 1)
+            self.assertEqual(self.run_script('x', str(Path(directory) / 'absent.db')).returncode, 2)
+            self.assertEqual(self.run_script().returncode, 2)
+            before = db.stat().st_mtime_ns
+            self.run_script('prod-forge-openbao-2', str(db))
+            self.assertEqual(db.stat().st_mtime_ns, before)
+
+    def test_role_restarts_the_manager_only_for_a_missing_agent(self):
+        def flat(items):
+            for task in items:
+                yield task
+                yield from flat(task.get('block', []))
+        tasks = {task.get('name'): task for task in flat(yaml.safe_load((ROLE / 'tasks/main.yml').read_text()))}
+        check = tasks['Check that wazuh-db on wazuh-1 knows this agent']
+        self.assertEqual(check['failed_when'], 'security_agent_in_wdb.rc not in [0, 1]')
+        self.assertFalse(check['check_mode'])
+        restart = tasks['Restart the Wazuh manager so wazuh-db loads the new key']
+        self.assertIn('security_agent_in_wdb.rc == 1', restart['when'])
+        self.assertIn('not ansible_check_mode', restart['when'])
+        self.assertEqual(restart['ansible.builtin.systemd_service']['name'], 'wazuh-manager')
+
+
 if __name__ == '__main__':
     unittest.main()
