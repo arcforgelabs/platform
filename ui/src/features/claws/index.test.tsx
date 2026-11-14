@@ -84,4 +84,37 @@ describe('Agents page', () => {
       .not.toBeInTheDocument()
     expect(localStorage.getItem('two-step-nudge')).toBe('done')
   })
+
+  it('asks again when the person becomes an Owner', async () => {
+    localStorage.setItem('two-step-nudge', 'done')
+    localStorage.removeItem('two-step-nudge:owner')
+    const me = {
+      email: 'jordan@acme.example',
+      name: 'jordan',
+      accountsUrl: 'https://accounts.example.test/realms/arcforge/account',
+      accounts: [{ id: 'c7k2mq', name: 'Acme', role: 'owner' as const }],
+    }
+    const s = await renderRoute('/', { claws, me })
+    await expect
+      .element(s.getByText('You are an Owner.', { exact: false }))
+      .toBeVisible()
+    await s.getByRole('button', { name: 'Skip' }).click()
+    expect(localStorage.getItem('two-step-nudge:owner')).toBe('done')
+    localStorage.removeItem('two-step-nudge')
+    localStorage.removeItem('two-step-nudge:owner')
+  })
+
+  it('says nothing when this sign-in used a second step', async () => {
+    localStorage.removeItem('two-step-nudge:admin')
+    const me = {
+      email: 'jordan@acme.example',
+      name: 'jordan',
+      accountsUrl: 'https://accounts.example.test/realms/arcforge/account',
+      secondStep: true,
+      accounts: [{ id: 'c7k2mq', name: 'Acme', role: 'admin' as const }],
+    }
+    const s = await renderRoute('/', { claws, me })
+    await expect.element(s.getByRole('heading').first()).toBeVisible()
+    expect(s.getByRole('button', { name: 'Skip' }).elements()).toHaveLength(0)
+  })
 })

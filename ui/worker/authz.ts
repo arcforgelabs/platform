@@ -17,6 +17,7 @@ export type Permission =
   | 'boxes.read'
   | 'boxes.users.manage'
   | 'boxes.buy'
+  | 'signin.manage'
 
 // Owner: everything. Admin: people and box lists, but never Owners or
 // Admins, never billing. User ('member' on the wire): their own view.
@@ -32,6 +33,8 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   'boxes.read': ['owner', 'admin', 'member'],
   'boxes.users.manage': ['owner', 'admin'],
   'boxes.buy': ['owner'],
+  // The account's sign-in rule (keycloak.ts): the Owner's choice.
+  'signin.manage': ['owner'],
 }
 
 export function allowed(role: Role, permission: Permission): boolean {

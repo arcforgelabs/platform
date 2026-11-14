@@ -16,6 +16,7 @@ export const demoTeam: Team = {
     { name: 'acme-ops', label: 'Acme ops' },
   ],
   seatsIncluded: 10,
+  signinRule: 'none',
   members: [
     {
       email: 'jordan@acme.example',
