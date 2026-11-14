@@ -1,6 +1,7 @@
 # Deploy draft: five OpenBao voters and Raft timing
 
-SOURCE DRAFT ONLY. It becomes a Deploy record (docs/tracking.md) when the
+SOURCE DRAFT ONLY. The queue TOML for one go is `queue.toml` beside this
+file. It becomes a Deploy record (docs/tracking.md) when the
 gates below pass. One typed go from Samuel starts the queue; the gateway lane
 runs one job at a time; a failed check stops the queue.
 
@@ -41,7 +42,7 @@ supplier. Samuel's go on the record is the spend approval.
 | identities | `scripts/openbao/staff-ceremony.sh --raft <sha>` (snapshot certificates for 4 and 5), then `platform-openbao raft-check <sha>` (five voters at tailnet names, one leader) | recovery kit YubiKey PIN and touch |
 | backups | `platform-openbao snapshot-check <sha>` | none |
 | monitoring | Grafana apply (Alloy tokens for 4 and 5; the "OpenBao no active node" rule from #1240 covers voters 1 to 5), `wazuh-agent-openbao-4 <sha>`, `wazuh-agent-openbao-5 <sha>`, `wazuh-status` | none |
-| failover proof | Step the leader down once (`bao operator step-down` through a reviewed fixed job), then `raft-check`, `snapshot-check` and one `mint-token list` from the gateway: all pass on the new leader | none |
+| failover proof | No extra job. The voters job restarts each voter once, the leader too, so the leader moves at least once. After it: `raft-check` (five voters, one leader), `snapshot-check`, and one plugin secret read on Haven through `127.0.0.1:8100`. All pass. There is no step-down job: #1216 showed a step-down can stop the vault, and #1240's guard is the safe path | none |
 
 The inventory change `openbao_raft_performance_multiplier: 1` is in this
 source, so the voters job applies it with the rolling restart.

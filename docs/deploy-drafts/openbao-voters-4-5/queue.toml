@@ -1,0 +1,96 @@
+# SOURCE DRAFT ONLY: zero IDs and uppercase placeholders must be replaced.
+# Five OpenBao voters (record.md beside this file). #1217 merges inside this
+# queue, after the agent and plugin jobs and before the tools job.
+queue = 0
+mode = "queue"
+
+[[job]]
+id = "openbao-agent-picker"
+record = 0
+commands = ["sudo -n platform-openbao agent-check main", "sudo -n platform-openbao agent main"]
+files = ["ansible/playbooks/openbao-agent.yml", "ansible/roles/openbao-agent"]
+deletes = []
+sign_ins = 0
+hand_steps = []
+
+[[job]]
+id = "openclaw-vault-plugin-proxy"
+record = 0
+commands = ["Arc: point the OpenClaw vault plugin on Haven at http://127.0.0.1:8100, then one plugin secret read"]
+files = ["ansible/roles/openbao-agent/README.md"]
+deletes = []
+sign_ins = 0
+hand_steps = []
+
+[[job]]
+id = "gateway-openbao-tools"
+record = 0
+commands = ["sudo -n platform-role-self main"]
+files = ["ansible/roles/gateway-runner", "versions.yaml", "scripts/openbao", "scripts/cloudflare/mint-token"]
+deletes = []
+sign_ins = 0
+hand_steps = []
+
+[[job]]
+id = "openbao-voter-boxes-4-5"
+record = 0
+commands = ["sudo -n platform-tofu plan tofu/prod-forge-openbao", "sudo -n platform-tofu apply tofu/prod-forge-openbao", "sudo -n platform-tofu list-outputs tofu/prod-forge-openbao"]
+files = ["tofu/prod-forge-openbao"]
+plan = [6, 0, 0]
+deletes = []
+resources = ["linode_instance", "linode_firewall"]
+key_scopes = ["linodes:read_write", "events:read_only", "firewall:read_write"]
+sign_ins = 0
+hand_steps = []
+
+[[job]]
+id = "openbao-voter-writers-4-5"
+record = 0
+commands = [
+  "sudo -n mint-token --master openbao mint openbao-4-r2-writer --perm 'Workers R2 Storage Bucket Item Write' --bucket arcforge-openbao-snapshots --allow-ip NODE4_IPV4/32 --allow-ip NODE4_IPV6/128 --ttl 90d --fields s3 --s3-names R2_ACCESS_KEY_ID,R2_SECRET_ACCESS_KEY --set R2_ACCOUNT_ID=fdc03af65091401927c0557d895df743 --env-file /etc/arcforge/secrets/openbao/prod-forge-openbao-4-r2-writer.env",
+  "sudo -n mint-token --master openbao mint openbao-4-audit-writer --perm 'Workers R2 Storage Bucket Item Write' --bucket arcforge-platform-deploy-log --allow-ip NODE4_IPV4/32 --allow-ip NODE4_IPV6/128 --ttl 90d --fields s3 --s3-names R2_ACCESS_KEY_ID,R2_SECRET_ACCESS_KEY --set R2_ACCOUNT_ID=fdc03af65091401927c0557d895df743 --env-file /etc/arcforge/secrets/openbao/prod-forge-openbao-4-audit-writer.env",
+  "sudo -n mint-token --master openbao mint openbao-5-r2-writer --perm 'Workers R2 Storage Bucket Item Write' --bucket arcforge-openbao-snapshots --allow-ip NODE5_IPV4/32 --allow-ip NODE5_IPV6/128 --ttl 90d --fields s3 --s3-names R2_ACCESS_KEY_ID,R2_SECRET_ACCESS_KEY --set R2_ACCOUNT_ID=fdc03af65091401927c0557d895df743 --env-file /etc/arcforge/secrets/openbao/prod-forge-openbao-5-r2-writer.env",
+  "sudo -n mint-token --master openbao mint openbao-5-audit-writer --perm 'Workers R2 Storage Bucket Item Write' --bucket arcforge-platform-deploy-log --allow-ip NODE5_IPV4/32 --allow-ip NODE5_IPV6/128 --ttl 90d --fields s3 --s3-names R2_ACCESS_KEY_ID,R2_SECRET_ACCESS_KEY --set R2_ACCOUNT_ID=fdc03af65091401927c0557d895df743 --env-file /etc/arcforge/secrets/openbao/prod-forge-openbao-5-audit-writer.env",
+]
+files = ["scripts/cloudflare/mint-token", "scripts/openbao/staff-approve.sh", "docs/deploy-drafts/openbao-voters-4-5/queue.toml"]
+key_reads = ["kv-admin/cloudflare/master", "kv-admin/cloudflare/master", "kv-admin/cloudflare/master", "kv-admin/cloudflare/master"]
+deletes = []
+sign_ins = 1
+hand_steps = ["one staff-approve --expect reads.txt --count 4 YubiKey sign-in"]
+
+[[job]]
+id = "openbao-voter-writers-seal-4-5"
+record = 0
+commands = ["sudo -n platform-openbao bootstrap main", "merge the bootstrap pull request (four SOPS files) with the four register rows set live"]
+files = ["scripts/openbao/gateway-bootstrap.sh", "secrets/openbao", "docs/secrets/register.toml"]
+deletes = []
+sign_ins = 0
+hand_steps = []
+
+[[job]]
+id = "openbao-raft-role-5"
+record = 0
+commands = ["sudo -n platform-openbao raft-playbook main"]
+files = ["ansible/inventory/hosts.yml", "ansible/playbooks/openbao-raft.yml", "ansible/roles/openbao", "secrets/openbao", "scripts/openbao", "docs/deploy-drafts/openbao-voters-4-5"]
+deletes = []
+sign_ins = 0
+hand_steps = []
+
+[[job]]
+id = "openbao-raft-identities-and-check-5"
+record = 0
+commands = ["scripts/openbao/staff-ceremony.sh --raft main", "sudo -n platform-openbao raft-check main", "sudo -n platform-openbao snapshot-check main"]
+files = ["scripts/openbao", "ansible/roles/gateway-runner/files/platform-openbao"]
+deletes = []
+sign_ins = 0
+hand_steps = ["recovery-kit YubiKey PIN/touch on workstation; temporary root token revoked after cert/policy setup"]
+
+[[job]]
+id = "openbao-monitoring-4-5"
+record = 0
+commands = ["sudo -n platform-tofu plan tofu/grafana", "sudo -n platform-tofu apply tofu/grafana", "Arc wazuh-agent-openbao-4 main", "Arc wazuh-agent-openbao-5 main", "Arc wazuh-status"]
+# plan: set [add, change, destroy] from the preflight plan of tofu/grafana.
+files = ["tofu/grafana", "ansible/roles/wazuh-manager", "ansible/roles/gateway-runner/files/platform-wazuh"]
+deletes = []
+sign_ins = 0
+hand_steps = []
