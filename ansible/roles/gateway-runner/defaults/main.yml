@@ -254,6 +254,9 @@ platform_mint_scripts:
   # Fixed Gandalf widget state/bootstrap/mint/DNS job (Deploy #1184).
   - src: ansible/roles/gateway-runner/files/platform-gateway-widgets
     dest: platform-gateway-widgets
+  # One-shot legacy Stripe cleanup; exact manifest from selected main source (#1266).
+  - src: ansible/roles/gateway-runner/files/platform-stripe-cleanup
+    dest: platform-stripe-cleanup
   # Fixed set-up jobs of the first team server order (handover #1166).
   - src: ansible/roles/gateway-runner/files/platform-order-setup
     dest: platform-order-setup

@@ -1,0 +1,141 @@
+{
+  "deploy": 1266,
+  "ready": true,
+  "account": "acct_14bXQqG07jWG2NIf",
+  "targets": [
+    {
+      "kind": "product",
+      "id": "prod_UvlgPemA8AkWau",
+      "expect": {
+        "name": "Pickup Business Bundle — Early Adopter"
+      }
+    },
+    {
+      "kind": "product",
+      "id": "prod_Uvlfnd7PzGSphS",
+      "expect": {
+        "name": "Pickup Business Bundle — Early Adopter"
+      }
+    },
+    {
+      "kind": "product",
+      "id": "prod_UvjeoHMXkWxhTd",
+      "expect": {
+        "name": "Pickup Custom Integration (setup)"
+      }
+    },
+    {
+      "kind": "product",
+      "id": "prod_Uvjexjs5k0D8SI",
+      "expect": {
+        "name": "Pickup AI Receptionist"
+      }
+    },
+    {
+      "kind": "product",
+      "id": "prod_UvjeBqJZ75tlad",
+      "expect": {
+        "name": "Pickup Work Phone"
+      }
+    },
+    {
+      "kind": "product",
+      "id": "prod_Uvjeaz06TrfH3z",
+      "expect": {
+        "name": "Pickup CRM"
+      }
+    },
+    {
+      "kind": "product",
+      "id": "prod_Uprdlpi4inqe69",
+      "expect": {
+        "name": "Arc Forge — Complete Tool Pack Bundle (Design + Research + Architecture)"
+      }
+    },
+    {
+      "kind": "product",
+      "id": "prod_Uprd7BtaFr9Xhc",
+      "expect": {
+        "name": "Arc Forge — Architecture Pack"
+      }
+    },
+    {
+      "kind": "product",
+      "id": "prod_UprdjqRc5YVIiS",
+      "expect": {
+        "name": "Arc Forge — Research Pack"
+      }
+    },
+    {
+      "kind": "product",
+      "id": "prod_UprdPdME4JFtF9",
+      "expect": {
+        "name": "Arc Forge — Design Pack"
+      }
+    },
+    {
+      "kind": "coupon",
+      "id": "ultra_intro_123_2mo_2026",
+      "expect": {
+        "name": "Ultra Intro A$123 for 2 months"
+      }
+    },
+    {
+      "kind": "coupon",
+      "id": "plus_intro_73_2mo_2026",
+      "expect": {
+        "name": "Plus Intro A$73 for 2 months"
+      }
+    },
+    {
+      "kind": "coupon",
+      "id": "plus_50_3mo_2026",
+      "expect": {
+        "name": "Plus Launch Discount"
+      }
+    },
+    {
+      "kind": "coupon",
+      "id": "ultra_50_3mo_2026",
+      "expect": {
+        "name": "Ultra Launch Discount"
+      }
+    },
+    {
+      "kind": "webhook_endpoint",
+      "id": "we_1TIUwvG07jWG2NIfO1q8fuN1",
+      "expect": {
+        "url": "https://gateway.arcforge.au/webhooks/stripe"
+      }
+    }
+  ],
+  "protected": [
+    {
+      "kind": "product",
+      "id": "prod_VcwqkRK7dh4F1X",
+      "expect": {}
+    },
+    {
+      "kind": "product",
+      "id": "prod_VcwqqFq1JervaN",
+      "expect": {}
+    },
+    {
+      "kind": "product",
+      "id": "prod_VcwqQHvFvBerbF",
+      "expect": {}
+    },
+    {
+      "kind": "coupon",
+      "id": "K4IaIJv4",
+      "expect": {}
+    },
+    {
+      "kind": "webhook_endpoint",
+      "id": "we_1UbgwwG07jWG2NIfmCavPV35",
+      "expect": {
+        "url": "https://platform.arcforge.au/webhooks/stripe"
+      }
+    }
+  ]
+}

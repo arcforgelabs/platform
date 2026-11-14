@@ -499,6 +499,18 @@ This extends no provider-secret read, public route or private infrastructure gra
 Use the source-owned profile-adoption operation for the captured profile JSON.
 Never copy an apply credential into a plan file.
 
+## Legacy Stripe retirement (#1266)
+
+The fixed Haven-only `1266 stripe-cleanup-check|apply SHA` route runs the
+installed `platform-stripe-cleanup` owner against its exact reviewed source
+manifest. It archives only listed products/prices, deletes only four listed
+coupons and the old gateway endpoint, and protects all eleven #1238 objects.
+An incomplete manifest refuses before reading the existing restricted apply key;
+an uncertain apply permanently blocks repeats pending reviewed reconciliation.
+No arbitrary ID, Tofu state, secret grant or customer-history operation is
+admitted. See the [scope, custody and recovery contract](operations/stripe-cleanup-1266.md).
+Source support is not role installation or live acceptance.
+
 ## What Samuel does by hand
 
 Samuel's hand steps are the tool gates below. Ask for them all in one

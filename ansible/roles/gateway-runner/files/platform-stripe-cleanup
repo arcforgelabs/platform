@@ -1,0 +1,385 @@
+#!/usr/bin/python3 -I
+"""Deploy #1266 only: platform-stripe-cleanup check|apply <full reviewed main SHA>.
+
+Installed root owner; fixed source manifest, no caller IDs/paths/options. Direct
+Stripe API archives products/prices, deletes only four coupons and one endpoint.
+Never imports into or changes tofu/stripe state. No key placement or mint.
+"""
+import hashlib
+import importlib.machinery
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+import urllib.error
+import urllib.parse
+import urllib.request
+
+
+def tools_root(path):
+    parts = os.path.realpath(path).split("/")
+    shelf = (len(parts) > 5 and parts[1:4] == ["opt", "platform-tools", "releases"]
+             and len(parts[4]) == 40 and set(parts[4]) <= set("0123456789abcdef"))
+    return "/".join(parts[:5]) if shelf else "/usr/local"
+
+
+TOOLS = tools_root(__file__)
+REPO = "arcforgelabs/platform"
+OWNER = "ansible/roles/gateway-runner/files/platform-stripe-cleanup"
+MANIFEST = "ansible/roles/gateway-runner/files/stripe-cleanup-1266.json"
+KEY = Path("/etc/arcforge/secrets/platform/apply/stripe.env")
+JOURNAL = Path("/var/lib/platform-stripe-cleanup-1266")
+OLD_URL = "https://gateway.arcforge.au/webhooks/stripe"
+NEW_URL = "https://platform.arcforge.au/webhooks/stripe"
+KINDS = {"product": ("products", "prod_"), "price": ("prices", "price_"),
+         "coupon": ("coupons", ""), "webhook_endpoint": ("webhook_endpoints", "we_")}
+MAX_REPLY = 2 * 1024 * 1024
+
+
+class Refused(Exception):
+    """Only fixed safe text, never provider text or values."""
+
+
+def private(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077:
+            raise Refused("custody file is not root-only")
+        data = stream.read(65537)
+        if len(data) > 65536:
+            raise Refused("custody file exceeds its bound")
+        return data
+
+
+def credential():
+    lines = private(KEY).decode("utf-8").splitlines()
+    values = [line.split("=", 1)[1] for line in lines if line.startswith("TF_VAR_stripe_api_key=")]
+    if len(values) != 1 or not re.fullmatch(r"rk_live_[A-Za-z0-9]{16,256}", values[0]):
+        raise Refused("the existing apply slot has no single restricted live Stripe key")
+    return values[0]
+
+
+def manifest(dest):
+    data = json.loads((Path(dest) / MANIFEST).read_bytes())
+    if set(data) != {"deploy", "ready", "account", "targets", "protected"} or data["deploy"] != 1266 or data["ready"] is not True:
+        raise Refused("the exact reviewed manifest is not complete")
+    if not isinstance(data["account"], str) or not re.fullmatch(r"acct_[A-Za-z0-9]+", data["account"]):
+        raise Refused("the reviewed dashboard account provenance is missing")
+    targets, protected = data["targets"], data["protected"]
+    if not isinstance(targets, list) or not isinstance(protected, list) or len(protected) != 5:
+        raise Refused("the manifest must name the five protected roots of the eleven new objects")
+    seen = set()
+    for rows in (targets, protected):
+        for row in rows:
+            if not isinstance(row, dict) or set(row) != {"kind", "id", "expect"} or row["kind"] not in KINDS:
+                raise Refused("invalid manifest row")
+            kind, ident, expected = row["kind"], row["id"], row["expect"]
+            if (not isinstance(ident, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", ident)
+                    or not ident.startswith(KINDS[kind][1]) or ident in seen):
+                raise Refused("invalid, duplicate or overlapping target ID")
+            seen.add(ident)
+            if kind == "price":
+                raise Refused("price IDs are discovered only under the exact source products")
+            fields = {"product": {"name"}, "coupon": {"name"}, "webhook_endpoint": {"url"}}[kind]
+            if rows is protected and kind in ("product", "coupon"):
+                fields = set()
+            if not isinstance(expected, dict) or set(expected) != fields:
+                raise Refused("the manifest lacks exact identity checks")
+            if rows is targets and kind in ("product", "coupon") and (not isinstance(expected["name"], str) or not expected["name"]):
+                raise Refused("a reviewed name is missing")
+    for rows, counts in ((targets, {"product": 10, "price": 0, "coupon": 4, "webhook_endpoint": 1}),
+                         (protected, {"product": 3, "price": 0, "coupon": 1, "webhook_endpoint": 1})):
+        for kind, count in counts.items():
+            if sum(row["kind"] == kind for row in rows) != count:
+                raise Refused("the manifest has the wrong object counts")
+    for rows, url in ((targets, OLD_URL), (protected, NEW_URL)):
+        if next(row for row in rows if row["kind"] == "webhook_endpoint")["expect"]["url"] != url:
+            raise Refused("the webhook identity is not the approved one")
+    return data
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+class Stripe:
+    def __init__(self, key):
+        # Ignore caller proxy environment; never redirect a credential.
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+        self.key = key
+
+    def call(self, method, path, body=None):
+        request = urllib.request.Request("https://api.stripe.com/v1/" + path, method=method,
+            data=urllib.parse.urlencode(body).encode() if body is not None else None,
+            headers={"Authorization": "Bearer " + self.key, "Stripe-Version": "2026-10-28.endive",
+                     "Content-Type": "application/x-www-form-urlencoded", "User-Agent": "platform-stripe-cleanup-1266"})
+        try:
+            with self.opener.open(request, timeout=30) as response:
+                raw = response.read(MAX_REPLY + 1)
+            if len(raw) > MAX_REPLY:
+                raise Refused("Stripe reply exceeded the bounded response size")
+            return json.loads(raw)
+        except urllib.error.HTTPError as error:
+            # Missing deletable resources can be verified on GET, never on a write.
+            if method == "GET" and error.code == 404:
+                try:
+                    body = json.loads(error.read(MAX_REPLY))
+                except ValueError:
+                    body = {}
+                if body.get("error", {}).get("code") == "resource_missing":
+                    return None
+            raise Refused("Stripe HTTP request failed; no automatic retry") from None
+        except (OSError, ValueError):
+            raise Refused("Stripe transport or response failed; no automatic retry") from None
+
+
+def path_of(row):
+    return KINDS[row["kind"]][0] + "/" + urllib.parse.quote(row["id"], safe="")
+
+
+def checked(row, obj, protected=False):
+    if obj is not None and not isinstance(obj, dict):
+        raise Refused("Stripe returned no object")
+    if obj is None or obj.get("deleted") is True:
+        if not protected and row["kind"] in ("coupon", "webhook_endpoint"):
+            if obj is None or obj.get("id") == row["id"]:
+                return False
+        raise Refused("a required object is missing")
+    if obj.get("id") != row["id"] or obj.get("object") != row["kind"] or obj.get("livemode") is not True:
+        raise Refused("Stripe object identity or live mode differs from the manifest")
+    expected = row["expect"]
+    if any((not isinstance(obj.get(key), dict) or any(obj[key].get(k) != v for k, v in value.items()))
+           if isinstance(value, dict) else obj.get(key) != value for key, value in expected.items()):
+        raise Refused("Stripe object name or attributes differ from the manifest")
+    if row["kind"] in ("product", "price"):
+        if type(obj.get("active")) is not bool or protected and obj["active"] is not True:
+            raise Refused("a product or price has unexpected active state")
+        return obj["active"]
+    return True
+
+
+def prices(api, product):
+    """Complete bounded inventory under one source-defined product only."""
+    cursor, seen = None, set()
+    result = []
+    for _ in range(20):
+        query = {"product": product, "limit": 100}
+        if cursor:
+            query["starting_after"] = cursor
+        page = api.call("GET", "prices?" + urllib.parse.urlencode(query))
+        if (not isinstance(page, dict) or not isinstance(page.get("data"), list)
+                or type(page.get("has_more")) is not bool or len(page["data"]) > 100):
+            raise Refused("the product price inventory is incomplete")
+        for obj in page["data"]:
+            ident = obj.get("id") if isinstance(obj, dict) else None
+            if not isinstance(ident, str) or ident in seen or obj.get("product") != product:
+                raise Refused("price inventory repeats or crosses products")
+            seen.add(ident)
+            result.append(obj)
+        if not page["has_more"]:
+            return result
+        if not page["data"]:
+            raise Refused("price inventory did not advance")
+        cursor = page["data"][-1]["id"]
+    raise Refused("price inventory exceeded its bound")
+
+
+def preflight(api, data):
+    # Exact live object IDs (including eleven protected #1238 IDs) bind this
+    # restricted key to the approved account. Do not ask for Account Read or
+    # pull account/customer details: its current four resource scopes suffice.
+    protected = {}
+    product_names = set()
+    for row in data["protected"]:
+        obj = api.call("GET", path_of(row))
+        checked(row, obj, True)
+        protected[path_of(row)] = obj
+        if row["kind"] == "product":
+            product_names.add(obj.get("name"))
+    if product_names != {"Personal claw", "Team server", "Arc Forge credits"}:
+        raise Refused("protected product names differ from the #1238 catalogue")
+    # Their six associated prices are preservation-only. Discover via only
+    # the exact three protected product IDs, with a strict six-price count.
+    for row in data["protected"]:
+        if row["kind"] != "product":
+            continue
+        for obj in prices(api, row["id"]):
+            ident = obj.get("id")
+            if not isinstance(ident, str) or not re.fullmatch(r"price_[A-Za-z0-9]+", ident):
+                raise Refused("invalid protected price identity")
+            price = {"kind": "price", "id": ident, "expect": {"product": row["id"]}}
+            checked(price, obj, True)
+            detail = api.call("GET", path_of(price))
+            checked(price, detail, True)
+            if detail != obj or path_of(price) in protected:
+                raise Refused("protected price inventory changed or repeated")
+            protected[path_of(price)] = detail
+    if len(protected) != 11:
+        raise Refused("protected catalogue does not contain exactly six active prices")
+    work = []
+    for row in data["targets"]:
+        if checked(row, api.call("GET", path_of(row))):
+            work.append(row)
+    # All prices of ONLY these ten products are approved. Discover them
+    # root-side and validate each exact relation before any update. Never list
+    # all products or broaden to another product discovered through a price.
+    protected_ids = {obj["id"] for obj in protected.values()}
+    seen, totals = set(), {"products_total": 10, "products_active": sum(r["kind"] == "product" for r in work),
+                          "prices_total": 0, "prices_active": 0}
+    for row in data["targets"]:
+        if row["kind"] != "product":
+            continue
+        for price in prices(api, row["id"]):
+            ident = price.get("id")
+            if (not isinstance(ident, str) or not re.fullmatch(r"price_[A-Za-z0-9]+", ident)
+                    or ident in seen or ident in protected_ids):
+                raise Refused("a discovered price is repeated or protected")
+            seen.add(ident)
+            target = {"kind": "price", "id": ident, "expect": {"product": row["id"]}}
+            active = checked(target, price)
+            # Retrieve independently: list-only data never authorizes a write.
+            if checked(target, api.call("GET", path_of(target))) != active:
+                raise Refused("a discovered price changed during preflight")
+            totals["prices_total"] += 1
+            if active:
+                totals["prices_active"] += 1
+                work.append(target)
+    return work, protected, totals
+
+
+def journal_dir():
+    JOURNAL.mkdir(mode=0o700, exist_ok=True)
+    info = JOURNAL.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o700:
+        raise Refused("the cleanup journal is not a root-only directory")
+    # Persist the initial directory entry too, before any started marker.
+    fd = os.open(JOURNAL.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def record(name, body):
+    # Durable exclusive reservation BEFORE a request. A killed/uncertain write
+    # cannot silently repeat even after reboot, a new SHA or another session.
+    fd = os.open(JOURNAL / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w") as stream:
+        json.dump(body, stream, sort_keys=True)
+        stream.flush()
+        os.fsync(stream.fileno())
+    fd = os.open(JOURNAL, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def receipt(sha, mode, status, **extra):
+    print(json.dumps({"deploy": 1266, "source": sha, "mode": mode, "status": status, **extra}), flush=True)
+
+
+def run(mode, sha, dest):
+    # Source identity includes the executing owner, not just a manifest fetched
+    # from a different commit. Never execute downloaded source as root.
+    if (Path(dest) / OWNER).read_bytes() != Path(__file__).read_bytes():
+        raise Refused("the installed owner differs from the selected source; install reviewed source first")
+    data = manifest(dest)
+    journal_dir()
+    pending = os.path.lexists(JOURNAL / "started.json") and not os.path.lexists(JOURNAL / "complete.json")
+    if mode == "apply" and pending:
+        raise Refused("an earlier apply is pending or uncertain; check only, reconcile on Deploy #1266; no repeat")
+    api = Stripe(credential())
+    work, protected, totals = preflight(api, data)
+    if mode == "check":
+        receipt(sha, mode, "reconcile" if pending else "checked", changes=[{"kind": r["kind"], "id": r["id"]} for r in work], **totals)
+        return
+    if os.path.lexists(JOURNAL / "started.json"):
+        if work:
+            raise Refused("a completed cleanup drifted; this one-shot route never repeats writes")
+        receipt(sha, mode, "no-op")
+        return
+    if not work:
+        receipt(sha, mode, "no-op")
+        return
+    record("started.json", {"source": sha, "manifest_sha256": hashlib.sha256((Path(dest) / MANIFEST).read_bytes()).hexdigest()})
+    order = {"price": 0, "product": 1, "coupon": 2, "webhook_endpoint": 3}
+    for number, row in enumerate(sorted(work, key=lambda r: order[r["kind"]]), 1):
+        target = {"kind": row["kind"], "id": row["id"]}
+        record(f"{number:03d}-pending.json", target)
+        try:
+            archive = row["kind"] in ("price", "product")
+            obj = api.call("POST" if archive else "DELETE", path_of(row), {"active": "false"} if archive else None)
+            if archive:
+                if checked(row, obj) is not False:
+                    raise Refused("the archive reply did not confirm inactive")
+            elif not isinstance(obj, dict) or obj.get("id") != row["id"] or obj.get("deleted") is not True:
+                raise Refused("the delete reply did not confirm the exact ID")
+            if checked(row, api.call("GET", path_of(row))) is not False:
+                raise Refused("the post-write read did not confirm retirement")
+            record(f"{number:03d}-confirmed.json", target)
+            receipt(sha, mode, "confirmed", **target)
+        except BaseException:
+            receipt(sha, mode, "uncertain", **target)
+            raise
+    if preflight(api, data)[0]:
+        raise Refused("the final check still has changes; reconcile, never repeat")
+    for path, before in protected.items():
+        if api.call("GET", path) != before:
+            raise Refused("a protected object changed during cleanup; reconcile")
+    record("complete.json", {"source": sha})
+    receipt(sha, mode, "complete")
+
+
+def main(argv):
+    if len(argv) != 2 or argv[0] not in ("check", "apply") or not re.fullmatch(r"[0-9a-f]{40}", argv[1]):
+        raise SystemExit(__doc__)
+    if os.geteuid() != 0:
+        raise SystemExit("run as root")
+    mode, sha = argv
+    loader = importlib.machinery.SourceFileLoader("platform_role_self", f"{TOOLS}/sbin/platform-role-self")
+    rs = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(rs)
+    locks = []
+    try:
+        locks.append(rs.host_lock("stripe"))
+        locks.append(rs.host_lock(rs.ROLE_LOCK, shared=True))
+        units = subprocess.run(["/usr/bin/systemctl", "list-units", "--plain", "--no-legend", "--type=service",
+                                "--state=active,activating,deactivating,reloading", "platform-apply-stripe-*"],
+                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                               env={"PATH": rs.PATH, "LANG": "C"})
+        if units.returncode or re.search(rb"^platform-apply-stripe-[0-9]+-[0-9]+\.service", units.stdout, re.M):
+            raise Refused("a Stripe apply is running or its check failed")
+        with open(rs.CONFIG) as stream:
+            if json.load(stream)["repo"] != REPO:
+                raise Refused("unexpected source repository")
+        tt = rs.load("platform_github_token", rs.LIBEXEC + "/platform-github-token")
+        ps = rs.load("platform_plan_source", rs.LIBEXEC + "/platform-plan-source")
+        token = tt.installation_token({"contents": "read"})
+        rs.resolve(tt.github, REPO, token, sha)
+        with tempfile.TemporaryDirectory(prefix="stripe-cleanup-", dir=rs.LOCK_DIR) as dest:
+            with ps.tarball(REPO, token, sha) as stream:
+                base = REPO.replace("/", "-")
+                rs.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+            run(mode, sha, dest)
+        return 0
+    except Refused as error:
+        receipt(sha, mode, "stopped", reason=str(error))
+        return 1
+    except Exception:
+        receipt(sha, mode, "stopped", reason="internal, custody or transport failure; reconcile before any repeat")
+        return 1
+    finally:
+        for fd in reversed(locks):
+            os.close(fd)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
