@@ -81,6 +81,19 @@ genroot() {
 genroot GET attempt </dev/null | jq -e '.started == false' >/dev/null ||
   die "cannot reach the recovery listener, or a root token generation is already open; find who started it before you cancel it"
 
+# Retry for 30 s: a leader change (raft-rejoin) can refuse requests briefly.
+revoke_root() {
+  local _
+  for _ in $(seq 15); do
+    bao token revoke -self >/dev/null 2>&1 && return 0
+    # An earlier try may have worked with its answer lost: a revoked token
+    # gets "permission denied" on its own lookup.
+    bao token lookup 2>&1 >/dev/null | grep -q 'permission denied' && return 0
+    sleep 2
+  done
+  return 1
+}
+
 stage=generate-pending
 nonce=
 on_exit() {
@@ -92,7 +105,7 @@ on_exit() {
         say "WARNING: owned root generation could not be cancelled; reconcile its nonce" >&2
     fi
   elif [ "$stage" = root ]; then
-    bao token revoke -self >/dev/null 2>&1 || say "WARNING: revoke failed; a root token may still be valid until it is revoked" >&2
+    revoke_root || say "WARNING: revoke failed; a root token may still be valid until it is revoked" >&2
   fi
   [ "$rc" = 0 ] || say "recovery operation did NOT finish (stage $stage); check any cleanup warning above" >&2
 }
@@ -130,7 +143,7 @@ else
   drill_token_change
 fi
 
-bao token revoke -self >/dev/null
+revoke_root || die "root token revoke failed for 30 s; it may still be valid"
 if bao token lookup >/dev/null 2>&1; then die "root token still valid after revoke"; fi
 unset BAO_TOKEN
 stage=finished

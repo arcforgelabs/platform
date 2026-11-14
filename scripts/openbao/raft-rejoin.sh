@@ -16,7 +16,8 @@
 #
 # Quorum stays at 2 of 3 throughout. A stop after step 2 leaves main out of
 # the cluster and its old data in the moved folder; it prints what to
-# reconcile and never puts the old data back by itself.
+# reconcile and never puts the old data back by itself. The remote step runs
+# under systemd-run, so a dropped SSH session cannot stop it half way.
 #
 # Local test only (test-raft-rejoin.py): OPENBAO_REJOIN_PEERS (node=api URL
 # list), OPENBAO_REJOIN_ADDRS (node=cluster address list), OPENBAO_REJOIN_SUFFIX, OPENBAO_REJOIN_DATA, OPENBAO_REJOIN_SSH= and
@@ -116,6 +117,20 @@ rejoin_leader() {
   rejoin_peers "$1" 2>/dev/null | jq -r '.data.config.servers[] | select(.leader == true) | .node_id' 2>/dev/null || true
 }
 
+# Print the node that is the ACTIVE OpenBao node, not only the Raft leader:
+# right after a step-down the Raft leader can still answer "local node not
+# active". sys/leader needs no token.
+rejoin_active() {
+  local node
+  for node in prod-forge-openbao-2 prod-forge-openbao-3; do
+    if BAO_ADDR="$(rejoin_api "$node")" bao read -format=json sys/leader 2>/dev/null |
+        jq -e '.data.is_self == true' >/dev/null 2>&1; then
+      printf '%s' "$node"
+      return 0
+    fi
+  done
+}
+
 rejoin_remote() {
   # One fixed command on main; the data path is quoted, nothing comes from a caller.
   local q
@@ -124,7 +139,8 @@ rejoin_remote() {
 [ ! -e \"\$aside\" ]; mv $q \"\$aside\"; install -d -o openbao -g openbao -m 0700 $q; \
 systemctl start openbao; echo \"moved aside: \$aside\""
   if [ -n "$rejoin_ssh" ]; then
-    ssh -o BatchMode=yes "$rejoin_ssh" "$cmd"
+    ssh -o BatchMode=yes "$rejoin_ssh" \
+      "systemd-run --quiet --wait --pipe --collect --unit=openbao-rejoin-1168 bash -c $(printf '%q' "$cmd")"
   else
     bash -c "$cmd"
   fi
@@ -132,24 +148,27 @@ systemctl start openbao; echo \"moved aside: \$aside\""
 
 rejoin_change() {
   [ "$rejoin_nothing" = false ] || return 0
-  local main_api other_api leader peers
+  local main_api leader peers
   main_api="$(rejoin_api "$REJOIN_MAIN")"
-  other_api="$(rejoin_api prod-forge-openbao-2)"
   leader="$(rejoin_leader "$main_api")"
   if [ "$leader" = "$REJOIN_MAIN" ]; then
     BAO_ADDR="$main_api" bao operator step-down >/dev/null || die "step-down failed; nothing changed"
-    for _ in $(seq 60); do
-      leader="$(rejoin_leader "$other_api")"
-      [ -n "$leader" ] && [ "$leader" != "$REJOIN_MAIN" ] && break
-      sleep 1
-    done
+    say "main stepped down"
   fi
-  [ -n "$leader" ] && [ "$leader" != "$REJOIN_MAIN" ] || die "no new leader after step-down; main is still a voter; nothing removed"
+  # Wait until another voter is the active node and main itself names it.
+  leader=''
+  for _ in $(seq 90); do
+    leader="$(rejoin_active)"
+    if [ -n "$leader" ] && [ "$(rejoin_leader "$main_api")" = "$leader" ]; then break; fi
+    leader=''
+    sleep 1
+  done
+  [ -n "$leader" ] || die "no other voter became active within 90 s; main is still a voter; nothing removed"
   say "leader: $leader"
   # From here every call, and the root token's revoke, goes to the leader.
   BAO_ADDR="$(rejoin_api "$leader")"
   export BAO_ADDR
-  BAO_ADDR="$(rejoin_api "$leader")" bao operator raft remove-peer "$REJOIN_MAIN" >/dev/null ||
+  bao operator raft remove-peer "$REJOIN_MAIN" >/dev/null ||
     die "remove-peer failed; main is still a voter; nothing moved"
   say "main removed from the Raft configuration (2 voters keep quorum)"
   rejoin_remote || die "main is OUT of the cluster and the move or restart on main failed; reconcile on main (its old data folder is kept); do not run this again before that"

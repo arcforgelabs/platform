@@ -6,8 +6,10 @@ named like production. Main is first initialised with one cluster address,
 then restarted with another. The test shows that a restart does not change
 main's stored address (why #1168 needs a repair), then pipes the real
 recovery key to `staff-setup.sh --raft-rejoin-main` and checks that main
-is a voter again at its new address, its old Raft folder is kept, the root
-token is revoked, and nothing secret reached the output.
+is a voter again at its new address, its old Raft folder is kept, no root
+token is left (an auditor lists every token), and nothing secret reached the
+output. Main leads before the run, as in production, so the step-down and
+the wait for a new ACTIVE node run too.
 """
 import json
 import os
@@ -144,6 +146,28 @@ seal "transit" {{
             stored = {p["node_id"]: p["address"] for p in peers(NODES[0])}
             assert stored[NODES[0]] == f"127.0.0.1:{clu[NODES[0]]}", stored
 
+            # Main leads, as in production (it was initialised alone): step the
+            # others down until it does, so the step-down path runs.
+            def leader():
+                return next((p["node_id"] for p in peers(NODES[0]) if p["leader"]), None)
+
+            for _ in range(20):
+                if leader() == NODES[0]:
+                    break
+                lead = leader()
+                if lead:
+                    call([BAO, "operator", "step-down"], extra={"BAO_ADDR": addr[lead], "BAO_TOKEN": root})
+                time.sleep(3)
+            wait(lambda: leader() == NODES[0] and json.loads(call(
+                [BAO, "read", "-format=json", "sys/leader"], extra={"BAO_ADDR": addr[NODES[0]]}).stdout)["data"]["is_self"],
+                "main active")
+
+            # An auditor that can list tokens, to prove no root token is left.
+            (work / "audit.hcl").write_text('path "auth/token/accessors" { capabilities = ["list", "sudo"] }\n'
+                                            'path "auth/token/lookup-accessor" { capabilities = ["update"] }\n')
+            checked([BAO, "policy", "write", "token-audit", str(work / "audit.hcl")], extra=admin)
+            auditor = checked([BAO, "token", "create", "-orphan", "-policy=token-audit", "-field=token"], extra=admin).strip()
+
             # A read-only token for the preflight, like the gateway's.
             (work / "read.hcl").write_text('path "sys/storage/raft/configuration" { capabilities = ["read", "sudo"] }\n')
             checked([BAO, "policy", "write", "raft-read", str(work / "read.hcl")], extra=admin)
@@ -194,11 +218,18 @@ else:
             result = call(setup, recovery_key + "\n", run_env, timeout=300)
             text = result.stdout + result.stderr
             assert result.returncode == 0, text[-2000:]
-            for secret in (recovery_key, root, reader):
+            for secret in (recovery_key, root, reader, auditor):
                 assert secret not in text, "a secret reached the output"
             assert "root token revoked; main rejoined at its tailnet name (#1168)" in text, text
             after = {p["node_id"]: (p["address"], p["voter"]) for p in peers()}
             assert after == {n: (f"{IPS[n]}:{clu[n]}", True) for n in NODES}, after
+            assert "main stepped down" in text, text
+            listed = json.loads(checked([BAO, "list", "-format=json", "auth/token/accessors"],
+                                        extra={"BAO_ADDR": addr[NODES[1]], "BAO_TOKEN": auditor}))
+            for accessor in listed:
+                info = json.loads(checked([BAO, "token", "lookup", "-format=json", "-accessor", accessor],
+                                          extra={"BAO_ADDR": addr[NODES[1]], "BAO_TOKEN": auditor}))
+                assert "root" not in info["data"]["policies"], "a root token is still valid"
             aside = [p.name for p in work.iterdir() if p.name.startswith(NODES[0] + ".pre-1168-")]
             assert len(aside) == 1 and any((work / aside[0]).iterdir()), "old Raft folder not kept"
             # A second run sees nothing to do and makes no root token.
