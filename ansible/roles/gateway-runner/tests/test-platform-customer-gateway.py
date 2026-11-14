@@ -853,6 +853,17 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
         with bao, https:
             self.assertEqual(pcg.keycloak_box_users("cqrs00", "b4x9tz"), {"users": [], "administrators": []})
 
+    def test_a_billing_lock_empties_the_lists_without_asking_keycloak(self):
+        asked, bao, https = self.keycloak(self.replies())
+        with tempfile.TemporaryDirectory() as locks, bao, https, mock.patch.object(pcg, "BILLING_LOCKS", locks):
+            marker = os.path.join(locks, "b4x9tz")
+            with open(marker, "w") as f:
+                f.write('{"since": 1}')
+            self.assertEqual(pcg.keycloak_box_users("cqrs00", "b4x9tz"), {"users": [], "administrators": []})
+            self.assertEqual(asked, [])
+            os.unlink(marker)
+            self.assertEqual(pcg.keycloak_box_users("cqrs00", "b4x9tz")["administrators"], ["bob@quarry.example"])
+
     def test_keycloak_box_users_fails_closed(self):
         for name, replies in [
             ("no organization", self.replies(orgs=[])),

@@ -247,5 +247,26 @@ class Install(unittest.TestCase):
         self.assertLess(c.budget_micros("personal", catalogue), c.budget_micros("team-server", catalogue))
 
 
+class SetBoxEnabled(unittest.TestCase):
+    POLICY = {"policyId": "box_c235hc", "enabled": True, "tenantId": "c235hc", "monthlyBudgetMicros": 5, "providers": ["openai"]}
+
+    def test_off_keeps_every_other_field_and_on_again(self):
+        fake = FakeRouter([TEMPLATE, dict(self.POLICY)])
+        self.assertIn("off", c.set_box_enabled(c.Router(CREDS, fake), "c235hc", False))
+        put = [x for x in fake.calls if x[0] == "PUT"]
+        self.assertEqual(put, [("PUT", "/v1/admin/policies/box_c235hc",
+                                {"enabled": False, "tenantId": "c235hc", "monthlyBudgetMicros": 5, "providers": ["openai"]})])
+        fake = FakeRouter([TEMPLATE, {**self.POLICY, "enabled": False}])
+        self.assertIn("on", c.set_box_enabled(c.Router(CREDS, fake), "c235hc", True))
+
+    def test_no_write_when_already_so_or_no_policy(self):
+        for policies in ([TEMPLATE, dict(self.POLICY)], [TEMPLATE]):
+            fake = FakeRouter(policies)
+            c.set_box_enabled(c.Router(CREDS, fake), "c235hc", True)
+            self.assertFalse([x for x in fake.calls if x[0] == "PUT"])
+        with self.assertRaises(c.Refused):
+            c.set_box_enabled(c.Router(CREDS, FakeRouter([])), "../x", False)
+
+
 if __name__ == "__main__":
     unittest.main()

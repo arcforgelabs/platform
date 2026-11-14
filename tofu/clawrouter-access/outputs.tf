@@ -1,11 +1,6 @@
-output "people_aud" {
-  description = "Access audience tag of the dashboard app. The router checks Access tokens against its configured audience; its owner sets it at the Deploy record."
-  value       = cloudflare_zero_trust_access_application.people.aud
-}
-
-output "admin_aud" {
-  description = "Access audience tag of the admin interface app."
-  value       = cloudflare_zero_trust_access_application.admin.aud
+output "console_aud" {
+  description = "Access audience tag of the one app. It is the tag of the adopted hand-built app, so the router's configured audience does not change."
+  value       = cloudflare_zero_trust_access_application.console.aud
 }
 
 # platform-clawrouter reads these two at run time (`platform-tofu output

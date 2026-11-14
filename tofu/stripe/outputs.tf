@@ -32,3 +32,15 @@ output "promotion_coupons" {
     products = local.promos[k].products
   } }
 }
+
+# For tofu/console TF_VAR_gst_tax_rates (the GST_TAX_RATES binding).
+output "gst_tax_rates" {
+  description = "The GST 10% tax rate IDs: {exclusive (box prices), inclusive (credit packs)}."
+  value       = var.tax_and_portal ? { for k, r in stripe_tax_rate.gst : k => r.id } : null
+}
+
+# For a later console portal session (not wired yet).
+output "portal_configuration_id" {
+  description = "The customer portal configuration: card change and invoice history only."
+  value       = one(stripe_billing_portal_configuration.console[*].id)
+}

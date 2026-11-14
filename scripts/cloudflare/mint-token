@@ -49,11 +49,17 @@ Cloudflare never lets a token minted by another token hold Account API Tokens
 Write, so a stack cannot make tokens with a key from this script. Mint such a
 token here and pass it to the stack instead.
 
+--perm 'A|B' takes the first of those names that Cloudflare lists as a
+permission group: Cloudflare has renamed groups, and a README does not always
+use the live name. A name that is not there stops the mint before any token.
+
 A zone permission (DNS Write, for example) needs --zone, and applies to the
 named zones only: this script never grants a zone permission on every zone.
 A group with both an account and a zone scope (Logs Write) goes on the zone;
 --account-perm '<group>' grants it on the account as well (account-level
-Logpush jobs need that).
+Logpush jobs need that). A group named with --account-perm only goes on the
+account only. It takes the "A|B" form too: the first of these names that is
+an account group.
 
 list --perm 'DNS' --perm 'Zone' finds every account token that can change
 DNS or zone settings, with its policies (#203). It lists account-owned tokens
@@ -462,7 +468,10 @@ def token_body(name: str, groups: list[dict], perms: list[str], buckets: list[st
     by_name = {g["name"]: g for g in groups}
     selected = []
     for perm in perms:
-        group = by_name.get(perm) or next((g for g in groups if g["id"] == perm), None)
+        # "A|B": the first of these names that Cloudflare lists, as in
+        # rotate's add_perms (Cloudflare has renamed groups; the live list decides).
+        group = (next((by_name[n] for n in perm.split("|") if n in by_name), None)
+                 or next((g for g in groups if g["id"] == perm), None))
         if group is None:
             die(f"no permission group named {perm!r}")
         selected.append(group)
@@ -470,7 +479,10 @@ def token_body(name: str, groups: list[dict], perms: list[str], buckets: list[st
     zone_groups = [g for g in selected if ZONE_SCOPE in g.get("scopes", [])]
     account_groups = [g for g in selected if g not in bucket_groups and g not in zone_groups]
     for perm in account_perms:
-        group = by_name.get(perm) or next((g for g in groups if g["id"] == perm), None)
+        # "A|B" as with --perm, but only a name with an account scope counts.
+        group = (next((by_name[n] for n in perm.split("|")
+                       if ACCOUNT_SCOPE in by_name.get(n, {}).get("scopes", [])), None)
+                 or next((g for g in groups if g["id"] == perm), None))
         if group is None or ACCOUNT_SCOPE not in group.get("scopes", []):
             die(f"--account-perm takes a group with an account scope, not {perm!r}")
         if group not in account_groups:

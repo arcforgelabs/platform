@@ -17,7 +17,12 @@ top-up webhook.
   the pack price. It adds a Metronome commit only when the session is `paid`.
 - One Metronome customer and contract for each account. The account ID is the
   customer's ingest alias, so usage events name the account. The contract
-  uniqueness key is `credits-<account>`.
+  uniqueness key is `credits-<account>`. They are made at the first paid
+  invoice of a plan (`meterOrder`, from the `invoice.paid` webhook of an
+  order of an account), or at the first top-up, whichever comes first. A
+  plan-only account is metered too. A Metronome failure never fails the plan
+  webhook: the next paid invoice tries again. With credits not configured for
+  the Stripe mode, nothing is made.
 - The commit is PREPAID, priority 10, with the pack's `commit_cents` (the price
   less GST: A$50 gives A$45.45). It lasts 2 years from the hour of payment. It
   has no invoice schedule, because Stripe Checkout already took the money. The

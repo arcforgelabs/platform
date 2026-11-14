@@ -98,6 +98,7 @@ REF = re.compile(r"main|[0-9a-f]{40}")
 CLIENT_ID = re.compile(r"c[a-z0-9]{5}")
 # A box: the account's client ID (version 1, or the first box) or b + 5.
 BOX_ID = re.compile(r"[bc][0-9abcdefghjkmnpqrstvwxyz]{5}")
+BILLING_LOCKS = "/var/lib/arcforge/billing-locks"
 MODES = ("check", "apply", "users", "sandbox-test", "backup-now", "restore-test", "model-login")
 DEPLOY_KEY = "/root/.ssh/customers-deploy"
 # Fixed: no argument of the operator reaches the host's shell.
@@ -473,6 +474,11 @@ def keycloak_box_users(account: str, box: str) -> dict:
     """
     if not CLIENT_ID.fullmatch(account) or not BOX_ID.fullmatch(box):
         raise ValueError("invalid account or box id")
+    # A missed payment (platform-billing-watch, platform#819): the box is
+    # locked, so its lists are empty and the role closes allowUsers. Paid
+    # again, the marker goes and the people come back.
+    if os.path.lexists(os.path.join(BILLING_LOCKS, box)):
+        return {"users": [], "administrators": []}
     call, _ = keycloak_org(account)
     lists = {}
     for level in BOX_LEVELS:

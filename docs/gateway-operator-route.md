@@ -165,9 +165,14 @@ token name, file or option; they are fixed in the tool.
   `secrets/tofu-state/<stack>.sops.yaml` and a role run. A second run prints
   the same bytes.
 - `keys` mints the plan token (read) and the apply token (write) into
-  `plan/<stack>.env` and `apply/<stack>.env`. Each needs one approval on
-  Samuel's device, works only from the gateway's address and ends after 90
-  days. It never writes over a file or adds to one.
+  `plan/<stack>.env` and `apply/<stack>.env`, under one approval on Samuel's
+  device for the listed steps (the batch protocol of `1166 order-state-setup`).
+  For each missing file the list is: revoke a token of that name that is
+  bound to the gateway's address (`--missing-ok`), then mint it. A token whose
+  file is missing has no key that anyone holds, and its name would block the
+  mint. Each token works only from the gateway's address and ends after 90
+  days. It never writes over a file or adds to one. A stop prints the step
+  and mint-token's exit code, as `platform-order-setup` does (#1225).
 
 The order for a new stack is: state bucket, `state-key`, the ciphertext pull
 request and a role run, `keys`, `tofu-plan-<stack> SHA`, then the bounded
@@ -199,9 +204,13 @@ ancestry, fresh private tree, shared role lock). It then runs platform-tofu
 root mode as `PLATFORM_TOFU_JOB=reviewed-apply`, which admits only init, a plan
 saved to `reviewed.tfplan`, `show -json` of that file and apply of that saved
 file, on the named stacks. Before the apply, the saved plan must be exactly
-`<add>` creates and `<change>` updates. Any delete, replace, import, move or
+`<add>` creates and `<change>` updates. Any delete, replace, move or
 forget, any other count, or a check block of the stack that fails, stops the
-run with nothing applied. Deletes stay
+run with nothing applied. An import also stops it, unless its address is on
+the fixed `IMPORTS` list of that stack in the helper (today only
+`cloudflare_zero_trust_access_application.console` of tofu/clawrouter-access,
+#1196). A listed import counts in `<change>` when it also updates, and the job
+prints its address. Deletes stay
 with a person (`platform-tofu destroy-target`). An in-place update can still
 lose data (a resize, a rule removed, a price made inactive), and any SHA on
 main is accepted, so an older SHA is a rollback: the Deploy record must name
@@ -225,23 +234,26 @@ empty input, but the key input job.
 | `1166 console-migrate SHA` | `platform-console migrate SHA` | Applies the reviewed order database migrations in their pinned order |
 | `1166 console-stripe-values SHA` | `platform-console stripe-values SHA` | Root reads tofu/stripe's outputs and places the webhook secret, price IDs, credit packs and coupons in the console env files |
 | `1166 console-runner-token SHA` | `platform-console runner-token SHA` | Root reads tofu/console's order runner token and places it as `order-runner/runner-api-token.json` |
+| `1166 console-account-values SHA` | `platform-console account-values SHA` | Root reads the console-accounts client secret and the Keycloak admin API service token from OpenBao (the gateway's certificate sign-in), and the admin API address from tofu/keycloak-host's outputs, and places the four values in `apply/console.env` |
 | `1118 tofu-apply-vultr-identities SHA <add> <change>` | `platform-reviewed-apply` | The bounded apply above, for the two `tofu/customers` service users |
 | `1166 order-vultr-keys SHA` | `platform-order-setup vultr-keys SHA` | Root runs `vultr-place-keys --only customers-read` and `--only customers` (a dry run of both first) |
 | `1166 order-stripe-state-key SHA` | `platform-order-setup stripe-state-key SHA` | Makes the tofu/stripe state passphrase once and prints its SOPS ciphertext for a reviewed pull request (`secrets/tofu-state/stripe.sops.yaml`); a second run prints the same ciphertext |
 | `1166 order-state-buckets SHA` | `platform-order-setup state-buckets SHA` | Makes the `stripe` and `clawrouter-access` state buckets through tofu/bootstrap, and nothing else |
 | `1166 order-stripe-state-keys SHA` | `platform-order-setup stripe-state-keys SHA` | Mints the two R2 state keys of tofu/stripe into `plan/stripe.env` and `apply/stripe.env` |
 | `1166 order-state-setup SHA` | `platform-order-setup state-setup SHA` | The two jobs above in one job, with one device approval for the listed steps |
-| `1166 order-console-key-scopes SHA` | `platform-order-setup console-key-scopes SHA` | Replaces the Cloudflare tokens of `plan/console.env` and `apply/console.env` with copies that also hold the permission groups of the order database, the order runner API and the checkout; one device approval |
+| `1166 order-console-key-scopes SHA` | `platform-order-setup console-key-scopes SHA` | First set-up (a key file is not there): mints the Cloudflare token and state key of `plan/console.env` and `apply/console.env` with all their permission groups; one device approval for the two. With both files there: replaces the two tokens with copies that also hold the permission groups of the order database, the order runner API and the checkout; one device approval |
 | `1166 order-backup-key-<box id> SHA` | `platform-order-setup backup-key <box id> SHA` | Stage 7: mints the backup key of one box into the file the order runner waits for |
 | `1166 order-place-key-<slot>` | `platform-order-setup place-key <slot>` | Key input job: takes one console-made key on the session's input and gives it to the installed `place-key` for the one fixed target of the slot. Refused when the slot holds a key |
 | `1166 order-replace-key-<slot>` | `platform-order-setup replace-key <slot>` | The same, and writes over the key of the slot |
 | `1166 order-remove-key-vultr-owner` | `platform-order-setup remove-key vultr-owner` | Takes the one-time Vultr owner key out of `apply/vultr-identities.env` (tofu/vultr-identities README, step 6) |
 
-These jobs give Arc one more apply stack, three jobs that move a secret
+These jobs give Arc one more apply stack, four jobs that move a secret
 inside the gateway, five jobs that mint a key with a person's approval and
-the key input job. In the three copy jobs (`console-stripe-values`,
+the key input job. In three copy jobs (`console-stripe-values`,
 `console-runner-token`, `order-vultr-keys`), root copies the value from
-OpenTofu state to its fixed file. A value is never printed, never in argv
+OpenTofu state to its fixed file; in `console-account-values`, root copies
+it from OpenBao, which only root can sign in to with the gateway's
+certificate. A value is never printed, never in argv
 and never leaves the gateway. The key input job is the one job that takes a
 value from outside the gateway ([Key input job](#key-input-job)). Arc gets
 no general `platform-tofu`, `place-key`, `vultr-place-keys` or `mint-token`.
@@ -352,7 +364,11 @@ A key that a person makes in a provider console cannot come from OpenTofu
 state. Samuel, 14 November 2026, for this order: "you can do it in the jobs
 for this order of root. That's fine with me, so long as the result means that
 we get the team server up running today." The move of these keys to OpenBao
-is separate work, after the order.
+is separate work, after the order. The two Metronome slots (#1257) were
+added on Samuel's card of 14 November 2026 ("Add two Arc key slots for the
+Metronome live keys?": "Add the two slots"): one key placement per record,
+with the key made in the Metronome dashboard by `/desktop` in the same
+sitting.
 
 | Slot | Target of `place-key` |
 |---|---|
@@ -361,6 +377,8 @@ is separate work, after the order.
 | `console-checkout` | `apply/console.env` `TF_VAR_stripe_secret_key` |
 | `runner-stripe` | `order-runner/stripe-restricted-key` |
 | `vultr-owner` | `apply/vultr-identities.env` `VULTR_API_KEY` (one-time; removed after `order-vultr-keys`) |
+| `metronome-console` | `apply/console.env` `TF_VAR_metronome_api_key` (live; `replace-key` over the sandbox key, in the record that turns live credits on) |
+| `metronome-gateway` | `clawrouter/metronome-key` (live; `replace-key` over the sandbox key, in the ClawRouter activation record) |
 
 - The caller names a slot only. The file and the env name are fixed in
   `platform-order-setup`; `place-key` checks the form of the key and writes
@@ -475,6 +493,25 @@ not one line for each job. The bundle has this shape:
 
 A bundle gives no new authority. Each part still needs its Deploy record, its
 lane and the code locks, and a part that the bundle does not name does not run.
+
+#### Sign-in and browser steps go through `/desktop`
+
+Samuel, 14 November 2026: every sign-in step and every browser task in a
+handover to Arc uses Arc's `/desktop` skill. `/desktop` is a skill on Arc's
+gateway, not in this repository. It works on Samuel's virtual desktops on his
+own machine, where Samuel can sign in and touch his YubiKey.
+
+- A handover or bundle part with a sign-in or browser step says
+  `/desktop` at that step. Examples: a provider console click, a permission
+  click, making or copying a key in a provider page, and a sign-in to a
+  provider account.
+- Arc does the browser work. Samuel only signs in and touches his YubiKey
+  when the page asks. He does not do the clicks by hand.
+- The rule changes no gate. The step still needs its Deploy record, its lane
+  and Samuel's go. A key that a page shows still goes to its vault or key
+  input job only, never to chat, a log or model input.
+- The gateway jobs on this route (the SSH wires) are not browser work. They
+  do not change.
 
 Three more wire forms on the same certificate route. None adds a sudo rule:
 

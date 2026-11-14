@@ -12,7 +12,7 @@
 variable "order_runner_api" {
   type        = bool
   description = "Make the runner API's Access app and service token, and give the Worker their two values."
-  default     = false
+  default     = true
 }
 
 locals {

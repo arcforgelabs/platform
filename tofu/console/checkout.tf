@@ -71,6 +71,24 @@ variable "checkout_coupons" {
   }
 }
 
+# tofu/stripe output gst_tax_rates, placed by platform-console
+# stripe-values: GST 10% on each Checkout line. Null until placed; the
+# Worker then refuses a live sale that takes money (only a coupon 100% off
+# forever still sells).
+variable "gst_tax_rates" {
+  type = object({
+    exclusive = string
+    inclusive = string
+  })
+  description = "The GST tax rate IDs: {exclusive (box prices), inclusive (credit packs)}."
+  default     = null
+
+  validation {
+    condition     = var.gst_tax_rates == null || alltrue([for id in values(var.gst_tax_rates) : can(regex("^txr_[A-Za-z0-9]{1,64}$", id))])
+    error_message = "Each GST tax rate is a Stripe tax rate ID (txr_...)."
+  }
+}
+
 variable "stripe_secret_key" {
   type        = string
   sensitive   = true
@@ -167,6 +185,7 @@ locals {
     { type = "plain_text", name = "CHECKOUT_ORIGIN", text = "https://${var.hostname}" },
     { type = "plain_text", name = "CHECKOUT_CATALOGUE", text = jsonencode(local.checkout_catalogue) },
     { type = "plain_text", name = "CHECKOUT_COUPONS", text = jsonencode(var.checkout_coupons) },
+    { type = "plain_text", name = "GST_TAX_RATES", text = jsonencode(var.gst_tax_rates), set = var.gst_tax_rates != null },
     { type = "plain_text", name = "TURNSTILE_SITE_KEY", text = one(cloudflare_turnstile_widget.checkout[*].sitekey) },
     { type = "secret_text", name = "TURNSTILE_SECRET_KEY", text = one(cloudflare_turnstile_widget.checkout[*].secret) },
     { type = "secret_text", name = "STRIPE_SECRET_KEY", text = var.stripe_secret_key, set = nonsensitive(var.stripe_secret_key != "") },

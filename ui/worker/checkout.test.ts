@@ -14,6 +14,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import {
   Rejection,
   createAccountOrder,
+  gstRates,
   openAccount,
   type CheckoutEnv,
 } from './checkout'
@@ -736,7 +737,16 @@ describe.sequential(
 // Grants (Samuel, 13 Nov 2026): the console database says what an account
 // may buy at a discount, and the checkout applies the coupon itself.
 describe('account order with a grant', () => {
-  function setup(live: boolean, grants: Record<string, string>, state: string) {
+  function setup(
+    live: boolean,
+    grants: Record<string, string>,
+    state: string,
+    gst = true,
+    waiver: { percent_off: number | null; duration: string } = {
+      percent_off: 100,
+      duration: 'forever',
+    }
+  ) {
     const rows: unknown[][] = []
     const sent: URLSearchParams[] = []
     const db = {
@@ -770,6 +780,8 @@ describe('account order with a grant', () => {
           livemode: live,
           type: 'recurring',
         })
+      if (url.pathname === '/v1/coupons/co_ours')
+        return Response.json({ id: 'co_ours', livemode: live, ...waiver })
       const body = new URLSearchParams(String(init?.body))
       sent.push(body)
       return Response.json({
@@ -797,6 +809,14 @@ describe('account order with a grant', () => {
         ours: { coupon: 'co_ours', products: ['team-server'] },
         other: { coupon: 'co_other', products: ['personal'] },
       }),
+      ...(gst
+        ? {
+            GST_TAX_RATES: JSON.stringify({
+              exclusive: 'txr_ex',
+              inclusive: 'txr_inc',
+            }),
+          }
+        : {}),
     }
     const order = (accountId: string | null) =>
       createAccountOrder(env, {
@@ -843,6 +863,55 @@ describe('account order with a grant', () => {
     expect(await t.order('c7k2mq')).toBe(200)
     expect(t.sent[0].get('discounts[0][coupon]')).toBeNull()
     expect(t.rows[0].at(-1)).toBeNull()
+  })
+
+  it('adds GST 10% on top of the ex GST box price', async () => {
+    const t = setup(true, {}, 'locked')
+    expect(await t.order('c7k2mq')).toBe(200)
+    expect(t.sent[0].get('line_items[0][tax_rates][0]')).toBe('txr_ex')
+  })
+
+  it('refuses a live paid sale with no GST tax rate, before any order row', async () => {
+    const t = setup(true, {}, 'locked', false)
+    expect(await t.order('c7k2mq')).toBe(503)
+    expect(t.sent).toHaveLength(0)
+    expect(t.rows).toHaveLength(0)
+  })
+
+  it('still sells a fully waived live order before the tax rate is placed', async () => {
+    const t = setup(true, { 'c235hc/team-server': 'ours' }, 'draft', false)
+    expect(await t.order('c235hc')).toBe(200)
+    expect(t.sent[0].get('line_items[0][tax_rates][0]')).toBeNull()
+  })
+
+  it('refuses a live part discount or a first-invoice waiver with no GST tax rate', async () => {
+    for (const waiver of [
+      { percent_off: 50, duration: 'forever' },
+      { percent_off: 100, duration: 'once' },
+      { percent_off: null, duration: 'forever' },
+    ]) {
+      const t = setup(
+        true,
+        { 'c235hc/team-server': 'ours' },
+        'draft',
+        false,
+        waiver
+      )
+      expect(await t.order('c235hc')).toBe(503)
+      expect(t.sent).toHaveLength(0)
+      expect(t.rows).toHaveLength(0)
+    }
+  })
+
+  it('fails closed on a bad GST tax rate value', async () => {
+    for (const bad of [
+      '{',
+      '{}',
+      '{"exclusive":"txr_a"}',
+      '{"exclusive":"x","inclusive":"txr_b"}',
+    ])
+      expect(() => gstRates({ GST_TAX_RATES: bad })).toThrow(Rejection)
+    expect(gstRates({})).toBeNull()
   })
 
   it('keeps the sandbox open for a draft price', async () => {

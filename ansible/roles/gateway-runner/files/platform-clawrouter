@@ -226,6 +226,25 @@ def ensure_box(router: Router, box: str, account: str, sku: str, catalogue: dict
     return f"policy {policy_id} set ({budget} microUSD a month); key made"
 
 
+def set_box_enabled(router: Router, box: str, enabled: bool) -> str:
+    """Turn a box's policy on or off (platform-billing-watch: a missed payment).
+
+    Off, the box's key spends nothing; every other field stays. A box with
+    no policy (a product with no allowance) has nothing to switch.
+    """
+    if not BOX_ID.fullmatch(box):
+        raise Refused("invalid box")
+    policy_id = POLICY_PREFIX + box
+    rows = {p["policyId"]: p for p in router.policies()}
+    old = rows.get(policy_id)
+    if old is None:
+        return f"no router policy for {box}"
+    if old.get("enabled") is enabled:
+        return f"policy {policy_id} already {'on' if enabled else 'off'}"
+    router.put(f"/v1/admin/policies/{policy_id}", {**{k: v for k, v in old.items() if k != "policyId"}, "enabled": enabled})
+    return f"policy {policy_id} {'on' if enabled else 'off'}"
+
+
 # ---- Usage to Metronome -----------------------------------------------------
 
 def daily_cost(reply: dict) -> dict:

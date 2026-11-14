@@ -1,5 +1,5 @@
 import Stripe from 'stripe'
-import { creditEvent, type CreditsEnv } from './credits'
+import { creditEvent, meterOrder, type CreditsEnv } from './credits'
 
 // Optional until platform activation; missing bindings always fail closed.
 export interface CheckoutEnv {
@@ -17,6 +17,9 @@ export interface CheckoutEnv {
   // tofu/stripe's coupons (tofu/console): {promotion: {coupon, products}}.
   // A grant (account_grants) names a promotion; the checkout applies it.
   CHECKOUT_COUPONS?: string
+  // tofu/stripe's GST tax rates (tofu/console): {exclusive, inclusive}.
+  // Box prices are ex GST (exclusive); credit packs include GST (inclusive).
+  GST_TAX_RATES?: string
 }
 export interface ProvisioningReference {
   schema_version: 1
@@ -104,6 +107,28 @@ export function coupons(env: CheckoutEnv): Record<string, Coupon> {
     reject(503, 'Checkout is not configured')
   return rows as Record<string, Coupon>
 }
+type GstRates = { exclusive: string; inclusive: string }
+// The GST tax rates, or null when the deploy has none yet. A bad value
+// fails closed.
+export function gstRates(env: CheckoutEnv): GstRates | null {
+  if (!env.GST_TAX_RATES) return null
+  let rates: unknown
+  try {
+    rates = JSON.parse(env.GST_TAX_RATES)
+  } catch {
+    return reject(503, 'Checkout is not configured')
+  }
+  const r = rates as Partial<GstRates> | null
+  if (
+    !r ||
+    typeof r !== 'object' ||
+    Object.keys(r).length !== 2 ||
+    !/^txr_[A-Za-z0-9]{1,64}$/.test(r.exclusive || '') ||
+    !/^txr_[A-Za-z0-9]{1,64}$/.test(r.inclusive || '')
+  )
+    reject(503, 'Checkout is not configured')
+  return r as GstRates
+}
 // What the order may be sold as: the coupon of the account's grant for this
 // product, or none. In live mode a draft price sells only with a grant
 // (Samuel, 12 and 13 Nov 2026: draft prices are never sold; go-live drips
@@ -129,6 +154,29 @@ async function admit(
   if (live && product.price_state !== 'locked' && !coupon)
     reject(403, 'This product is not on sale yet')
   return coupon
+}
+// Box prices are ex GST, so a live sale that takes money needs the GST tax
+// rate. With no rate placed yet, only an order that never pays sells: its
+// coupon is 100% off forever, as Stripe (not our config) says. A part
+// discount or a first-invoice waiver would charge with no GST, so it is
+// refused. Called before the order row, so a refusal leaves nothing behind.
+async function requireGst(
+  env: CheckoutEnv,
+  stripe: Stripe,
+  live: boolean,
+  coupon: string | null | undefined
+) {
+  if (!live || gstRates(env)) return
+  if (coupon) {
+    const c = await stripe.coupons.retrieve(coupon)
+    if (
+      c.livemode === live &&
+      c.percent_off === 100 &&
+      c.duration === 'forever'
+    )
+      return
+  }
+  reject(503, 'Checkout is not configured')
 }
 function configured(env: CheckoutEnv) {
   const live = keyMode(env.STRIPE_SECRET_KEY)
@@ -262,10 +310,19 @@ async function createSession(
   // Stripe may prune keys after 24 hours. Never recreate an uncertain old effect.
   if (Date.now() - order.created_at >= 23 * 3600000)
     reject(409, 'Order expired. Contact support before starting again.')
+  // Box prices are ex GST. A live sale that takes money must add GST 10%.
+  await requireGst(env, stripe, live, order.coupon)
+  const gst = gstRates(env)
   const session = await stripe.checkout.sessions.create(
     {
       mode: 'subscription',
-      line_items: [{ price: order.price_id, quantity: 1 }],
+      line_items: [
+        {
+          price: order.price_id,
+          quantity: 1,
+          ...(gst ? { tax_rates: [gst.exclusive] } : {}),
+        },
+      ],
       client_reference_id: order.id,
       metadata: { order_id: order.id },
       subscription_data: { metadata: { order_id: order.id } },
@@ -526,6 +583,10 @@ async function webhook(
   if (event.type === 'invoice.paid') await openAccount(db, orderId!, accounts)
   // Failure after commit returns 503: Stripe retry or scheduled replay drains SAME queue.
   await flushCheckoutOutbox(env)
+  // A paid plan's account is metered from now on (credits.ts meterOrder).
+  // It never throws, so it never fails this webhook.
+  if (event.type === 'invoice.paid')
+    await meterOrder(env as CreditsEnv, orderId!)
   return json({ received: true })
 }
 export async function handleCheckout(
@@ -563,6 +624,7 @@ export async function handleCheckout(
       if (!product) reject(400, 'Select an available product')
       // No account yet, so no grant: in live mode only a locked price sells.
       await admit(env, db, live, product!, null)
+      await requireGst(env, stripe, live, null)
       await verifyHuman(request, env, body.turnstile_token)
       // Admit a valid price once; recovery must replay the immutable order
       // even if the price is later archived after a successful, unseen effect.
@@ -648,6 +710,7 @@ export async function createAccountOrder(
   const product = catalogue(env).find((p) => p.sku === input.sku)
   if (!product) reject(400, 'Select an available product')
   const coupon = await admit(env, db, live, product!, input.accountId)
+  await requireGst(env, stripe, live, coupon)
   const price = await stripe.prices.retrieve(product!.price_id)
   if (price.livemode !== live || !price.active || price.type !== 'recurring')
     reject(503, 'Subscription price unavailable')

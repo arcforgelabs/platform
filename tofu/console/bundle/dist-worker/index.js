@@ -20784,6 +20784,15 @@ Stripe.initialize(new WebPlatformFunctions());
 var stripe_esm_worker_default = Stripe;
 
 // worker/credits.ts
+function creditsMode(env) {
+  const key = env.STRIPE_SECRET_KEY || "";
+  if (env.CREDITS_MODE === "sandbox" && /^(?:sk|rk)_test_.+/.test(key))
+    return false;
+  if (env.CREDITS_MODE === "live" && /^rk_live_.+/.test(key) && gstRates(env))
+    return true;
+  return null;
+}
+__name(creditsMode, "creditsMode");
 var METRONOME = "https://api.metronome.com";
 var LIFE_YEARS = 2;
 var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -20812,9 +20821,11 @@ function configured(env) {
   } catch {
     mc = null;
   }
-  if (env.CREDITS_MODE !== "sandbox" || !/^(?:sk|rk)_test_.+/.test(env.STRIPE_SECRET_KEY || "") || !env.CHECKOUT_DB || !env.STRIPE_WEBHOOK_SECRET || !env.METRONOME_API_KEY || !env.CHECKOUT_ORIGIN?.startsWith("https://") || !mc || !UUID.test(mc.rate_card_id) || !UUID.test(mc.credit_product_id) || !UUID.test(mc.credit_type_id))
+  const live = creditsMode(env);
+  if (live === null || !env.CHECKOUT_DB || !env.STRIPE_WEBHOOK_SECRET || !env.METRONOME_API_KEY || !env.CHECKOUT_ORIGIN?.startsWith("https://") || !mc || !UUID.test(mc.rate_card_id) || !UUID.test(mc.credit_product_id) || !UUID.test(mc.credit_type_id))
     reject(503, "Credits are not configured");
   return {
+    live,
     db: env.CHECKOUT_DB,
     mc,
     stripe: new stripe_esm_worker_default(env.STRIPE_SECRET_KEY, {
@@ -20914,13 +20925,30 @@ async function ensureContract(db, metronome, mc, accountId, now) {
   return { customer, contract };
 }
 __name(ensureContract, "ensureContract");
+async function meterOrder(env, orderId, now = Date.now()) {
+  let c;
+  try {
+    c = configured(env);
+  } catch {
+    return "skipped";
+  }
+  try {
+    const owner2 = await c.db.prepare("SELECT account_id FROM checkout_orders WHERE id = ?").bind(orderId).first();
+    if (!owner2?.account_id) return "skipped";
+    await ensureContract(c.db, c.metronome, c.mc, owner2.account_id, now);
+    return "made";
+  } catch {
+    return "failed";
+  }
+}
+__name(meterOrder, "meterOrder");
 async function createTopUp(env, input2) {
-  const { db, stripe } = configured(env);
+  const { db, stripe, live } = configured(env);
   const pack = packs(env).find((p) => p.sku === input2.sku);
   if (!pack) reject(400, "Select an available credit pack");
   const price = await stripe.prices.retrieve(pack.price_id);
-  if (price.livemode || !price.active || price.type !== "one_time" || price.currency !== "aud" || price.unit_amount !== pack.price_cents)
-    reject(503, "Test credit price unavailable");
+  if (price.livemode !== live || !price.active || price.type !== "one_time" || price.currency !== "aud" || price.unit_amount !== pack.price_cents)
+    reject(503, "Credit price unavailable");
   const id = crypto.randomUUID();
   await db.prepare(
     "INSERT INTO credit_topups(id, account_id, created_by, sku, price_id, price_cents, commit_cents, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
@@ -20934,10 +20962,17 @@ async function createTopUp(env, input2) {
     pack.commit_cents,
     Date.now()
   ).run();
+  const gst = gstRates(env);
   const session = await stripe.checkout.sessions.create(
     {
       mode: "payment",
-      line_items: [{ price: pack.price_id, quantity: 1 }],
+      line_items: [
+        {
+          price: pack.price_id,
+          quantity: 1,
+          ...gst ? { tax_rates: [gst.inclusive] } : {}
+        }
+      ],
       client_reference_id: id,
       metadata: { topup_id: id, account_id: input2.accountId },
       payment_intent_data: {
@@ -20952,14 +20987,14 @@ async function createTopUp(env, input2) {
     },
     { idempotencyKey: "topup-v1-" + id }
   );
-  if (session.livemode || !session.url || new URL(session.url).origin !== "https://checkout.stripe.com")
+  if (session.livemode !== live || !session.url || new URL(session.url).origin !== "https://checkout.stripe.com")
     reject(502, "Unexpected provider answer");
   await db.prepare("UPDATE credit_topups SET session_id = ? WHERE id = ?").bind(session.id, id).run();
   return { topup_id: id, url: session.url };
 }
 __name(createTopUp, "createTopUp");
 async function creditEvent(env, event) {
-  const { db, stripe, metronome, mc } = configured(env);
+  const { db, stripe, metronome, mc, live: mode } = configured(env);
   const session = event.data.object;
   const topupId = session.metadata?.topup_id;
   if (!topupId || !UUID.test(topupId)) reject(400, "Missing top-up reference");
@@ -20970,7 +21005,7 @@ async function creditEvent(env, event) {
   ).bind(event.id, topupId, event.type, Date.now()).run();
   if (row.commit_id) return;
   const live = await stripe.checkout.sessions.retrieve(row.session_id);
-  if (live.livemode || live.mode !== "payment" || live.metadata?.topup_id !== row.id || live.currency !== "aud" || live.amount_total !== row.price_cents)
+  if (live.livemode !== mode || live.mode !== "payment" || live.metadata?.topup_id !== row.id || live.currency !== "aud" || live.amount_total !== row.price_cents)
     reject(502, "Provider top-up mismatch");
   if (live.payment_status !== "paid") {
     if (event.type === "checkout.session.async_payment_failed")
@@ -21089,6 +21124,20 @@ function coupons(env) {
   return rows2;
 }
 __name(coupons, "coupons");
+function gstRates(env) {
+  if (!env.GST_TAX_RATES) return null;
+  let rates;
+  try {
+    rates = JSON.parse(env.GST_TAX_RATES);
+  } catch {
+    return reject2(503, "Checkout is not configured");
+  }
+  const r = rates;
+  if (!r || typeof r !== "object" || Object.keys(r).length !== 2 || !/^txr_[A-Za-z0-9]{1,64}$/.test(r.exclusive || "") || !/^txr_[A-Za-z0-9]{1,64}$/.test(r.inclusive || ""))
+    reject2(503, "Checkout is not configured");
+  return r;
+}
+__name(gstRates, "gstRates");
 async function admit(env, db, live, product, accountId) {
   const grant = accountId ? await db.prepare(
     "SELECT promotion FROM account_grants WHERE account_id = ? AND sku = ?"
@@ -21100,6 +21149,16 @@ async function admit(env, db, live, product, accountId) {
   return coupon;
 }
 __name(admit, "admit");
+async function requireGst(env, stripe, live, coupon) {
+  if (!live || gstRates(env)) return;
+  if (coupon) {
+    const c = await stripe.coupons.retrieve(coupon);
+    if (c.livemode === live && c.percent_off === 100 && c.duration === "forever")
+      return;
+  }
+  reject2(503, "Checkout is not configured");
+}
+__name(requireGst, "requireGst");
 function configured2(env) {
   const live = keyMode(env.STRIPE_SECRET_KEY);
   if (live === null || !env.CHECKOUT_DB || !env.STRIPE_WEBHOOK_SECRET || !env.CHECKOUT_ORIGIN || new URL(env.CHECKOUT_ORIGIN).origin !== env.CHECKOUT_ORIGIN || !env.CHECKOUT_ORIGIN.startsWith("https://"))
@@ -21207,10 +21266,18 @@ async function createSession(order, env, returnPath = "/buy/status") {
   }
   if (Date.now() - order.created_at >= 23 * 36e5)
     reject2(409, "Order expired. Contact support before starting again.");
+  await requireGst(env, stripe, live, order.coupon);
+  const gst = gstRates(env);
   const session = await stripe.checkout.sessions.create(
     {
       mode: "subscription",
-      line_items: [{ price: order.price_id, quantity: 1 }],
+      line_items: [
+        {
+          price: order.price_id,
+          quantity: 1,
+          ...gst ? { tax_rates: [gst.exclusive] } : {}
+        }
+      ],
       client_reference_id: order.id,
       metadata: { order_id: order.id },
       subscription_data: { metadata: { order_id: order.id } },
@@ -21386,6 +21453,8 @@ async function webhook(request, env, accounts) {
   await db.batch(writes);
   if (event.type === "invoice.paid") await openAccount(db, orderId, accounts);
   await flushCheckoutOutbox(env);
+  if (event.type === "invoice.paid")
+    await meterOrder(env, orderId);
   return json({ received: true });
 }
 __name(webhook, "webhook");
@@ -21416,6 +21485,7 @@ async function handleCheckout(request, env, accounts) {
       const product = catalogue(env).find((p) => p.sku === body4.sku);
       if (!product) reject2(400, "Select an available product");
       await admit(env, db, live, product, null);
+      await requireGst(env, stripe, live, null);
       await verifyHuman(request, env, body4.turnstile_token);
       const price = await stripe.prices.retrieve(product.price_id);
       if (price.livemode !== live || !price.active || price.type !== "recurring")
@@ -21464,6 +21534,7 @@ async function createAccountOrder(env, input2) {
   const product = catalogue(env).find((p) => p.sku === input2.sku);
   if (!product) reject2(400, "Select an available product");
   const coupon = await admit(env, db, live, product, input2.accountId);
+  await requireGst(env, stripe, live, coupon);
   const price = await stripe.prices.retrieve(product.price_id);
   if (price.livemode !== live || !price.active || price.type !== "recurring")
     reject2(503, "Subscription price unavailable");

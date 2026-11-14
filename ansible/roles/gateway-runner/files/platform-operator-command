@@ -26,7 +26,7 @@ KEEP_SECONDS = 7 * 86400
 MAX_JOBS = 500
 JOB_OUTPUT_LIMIT = 8 * 1048576     # One job's kept output; the rest is drained, not kept.
 ALL_OUTPUT_LIMIT = 64 * 1048576    # All kept jobs of one account; /run also holds the locks.
-HAVEN_ONLY = ("/usr/local/sbin/platform-reviewed-plan", "/usr/local/sbin/platform-reviewed-apply",
+HAVEN_ONLY = ("/usr/local/sbin/platform-stripe-cleanup", "/usr/local/sbin/platform-reviewed-plan", "/usr/local/sbin/platform-reviewed-apply",
               "/usr/local/sbin/platform-retire-worker", "/usr/local/sbin/platform-gateway-widgets",
               "/usr/local/sbin/platform-customer-gateway",
               "/usr/local/sbin/platform-staff-keycloak", "/usr/local/sbin/platform-openbao",
@@ -44,6 +44,10 @@ def commands(original):
     apply = re.fullmatch(r"1118 tofu-apply-(prod-forge-openbao|grafana|stripe|console|clawrouter-access|keycloak|keycloak-host|vultr-identities) ([0-9a-f]{40}) (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})", original)
     if apply:
         return [("/usr/local/sbin/platform-reviewed-apply", "tofu/" + apply[1], apply[2], apply[3], apply[4])]
+    # #1191: the counts of a plan with the apply keys (no read-only plan key yet); never applies.
+    counted = re.fullmatch(r"1191 tofu-count-(keycloak|keycloak-host) ([0-9a-f]{40})", original)
+    if counted:
+        return [("/usr/local/sbin/platform-reviewed-apply", "count", "tofu/" + counted[1], counted[2])]
     # #1196: first set-up of one named stack; the owner holds the scopes and the files.
     setup = re.fullmatch(r"1196 stack-(state-key|keys)-(clawrouter-access) ([0-9a-f]{40})", original)
     if setup:
@@ -52,15 +56,18 @@ def commands(original):
     tools = re.fullmatch(r"tools-run ([0-9a-f]{40})", original)
     if tools:
         return [("/usr/local/sbin/platform-role-self", "tools", tools[1])]
-    widgets = re.fullmatch(r"1184 widgets-(state-key|bootstrap-plan|bootstrap|mint|plan|apply|reconcile|clear-bootstrap-marker) ([0-9a-f]{40})", original)
+    widgets = re.fullmatch(r"1184 widgets-(state-key|bootstrap-plan|bootstrap|mint|setup|plan|apply|reconcile|clear-bootstrap-marker) ([0-9a-f]{40})", original)
     if widgets:
         return [("/usr/local/sbin/platform-gateway-widgets", *widgets.groups())]
+    cleanup = re.fullmatch(r"1266 stripe-cleanup-(check|apply) ([0-9a-f]{40})", original)
+    if cleanup:
+        return [("/usr/local/sbin/platform-stripe-cleanup", *cleanup.groups())]
     retire = re.fullmatch(r"1047 retire-worker-(hooks|connect) ([0-9a-f]{40})", original)
     if retire:
         return [("/usr/local/sbin/platform-retire-worker", retire[1], retire[2])]
     # #1166: the fixed jobs of the first team server order. No stack, path,
     # target or option; the commit must be a full main SHA (never "main").
-    console = re.fullmatch(r"1166 console-(migrate|stripe-values|runner-token) ([0-9a-f]{40})", original)
+    console = re.fullmatch(r"1166 console-(migrate|stripe-values|runner-token|account-values) ([0-9a-f]{40})", original)
     if console:
         return [("/usr/local/sbin/platform-console", console[1], console[2])]
     order = re.fullmatch(r"1166 order-(vultr-keys|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes) ([0-9a-f]{40})", original)
@@ -68,7 +75,7 @@ def commands(original):
         return [("/usr/local/sbin/platform-order-setup", order[1], order[2])]
     # A console-made key of the order, on this session's input, for one fixed slot. No commit:
     # the installed place-key writes it. remove-key takes the one-time Vultr owner key out again.
-    keyed = re.fullmatch(r"1166 order-(place-key|replace-key)-(stripe-plan|stripe-apply|console-checkout|runner-stripe|vultr-owner)", original)
+    keyed = re.fullmatch(r"1166 order-(place-key|replace-key)-(stripe-plan|stripe-apply|console-checkout|runner-stripe|vultr-owner|metronome-console|metronome-gateway)", original)
     if keyed:
         return [("/usr/local/sbin/platform-order-setup", keyed[1], keyed[2])]
     if original == "1166 order-remove-key-vultr-owner":
@@ -89,6 +96,10 @@ def commands(original):
     mail = re.fullmatch(r"1191 keycloak-mail-delivery ([0-9a-f]{40})", original)
     if mail:
         return [("/usr/local/sbin/platform-keycloak", "mail-delivery", mail[1])]
+    # #1212/#1166: the console's two Keycloak admin keys from state outputs into OpenBao.
+    handoff = re.fullmatch(r"1212 keycloak-console-handoff ([0-9a-f]{40})", original)
+    if handoff:
+        return [("/usr/local/sbin/platform-keycloak", "console-handoff", handoff[1])]
     staff = re.fullmatch(r"staff-keycloak-(check|apply) ([0-9a-f]{40})", original)
     if staff:
         return [("/usr/local/sbin/platform-staff-keycloak", *staff.groups())]

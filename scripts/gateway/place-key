@@ -101,7 +101,14 @@ NAMES = (
     # (live, or a sandbox key) and the webhook secret only in
     # apply/console.env; the price list in both console files.
     "TF_VAR_stripe_secret_key", "TF_VAR_stripe_webhook_secret",
-    "TF_VAR_checkout_price_ids", "TF_VAR_checkout_coupons",
+    "TF_VAR_checkout_price_ids", "TF_VAR_checkout_coupons", "TF_VAR_gst_tax_rates",
+    # tofu/console customer accounts (accounts.tf, platform#821): the
+    # console-accounts client secret, the Access service token of the
+    # Keycloak admin API and that API's address. Root copies them from
+    # OpenBao and tofu/keycloak-host (platform-console account-values); only
+    # apply/console.env accepts them.
+    "TF_VAR_keycloak_client_secret", "TF_VAR_keycloak_access_client_id",
+    "TF_VAR_keycloak_access_client_secret", "TF_VAR_keycloak_admin_origin",
     # tofu/console credits (credits.tf): the Metronome key only in
     # apply/console.env; the Metronome IDs in both console files.
     "TF_VAR_metronome_api_key", "TF_VAR_metronome_config",
@@ -148,11 +155,20 @@ VALUE_RES["TF_VAR_checkout_price_ids"] = re.compile(r'^\{"[a-z][a-z0-9-]{0,39}":
 _SKU = r'"[a-z][a-z0-9-]{0,39}"'
 _COUPON = _SKU + r':\{"coupon":"[A-Za-z0-9_-]{1,64}","products":\[' + _SKU + r'(,' + _SKU + r'){0,19}\]\}'
 VALUE_RES["TF_VAR_checkout_coupons"] = re.compile(r'^\{(' + _COUPON + r'(,' + _COUPON + r'){0,19})?\}$')
+# One JSON object: the two GST tax rate IDs (tofu/stripe output gst_tax_rates).
+VALUE_RES["TF_VAR_gst_tax_rates"] = re.compile(r'^\{"exclusive":"txr_[A-Za-z0-9]{1,64}","inclusive":"txr_[A-Za-z0-9]{1,64}"\}$')
 # One JSON object: the three Metronome IDs, lowercase UUIDs, in this order.
 _UUID = r'"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"'
 VALUE_RES["TF_VAR_metronome_config"] = re.compile(
     r'^\{"rate_card_id":' + _UUID + r',"credit_product_id":' + _UUID + r',"credit_type_id":' + _UUID + r'\}$')
 CONSOLE_STRIPE_NAMES = ("TF_VAR_stripe_secret_key", "TF_VAR_stripe_webhook_secret", "TF_VAR_metronome_api_key")
+# https:// and one arcforge.au host name, with no path (tofu/keycloak-host output admin_api_origin).
+VALUE_RES["TF_VAR_keycloak_admin_origin"] = re.compile(r"^https://[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.arcforge\.au$")
+# An Access service token, in the forms of RUNNER_TOKEN_RES below (the same kind of token).
+VALUE_RES["TF_VAR_keycloak_access_client_id"] = re.compile(r"^[0-9A-Za-z._-]{8,128}$")
+VALUE_RES["TF_VAR_keycloak_access_client_secret"] = re.compile(r"^[A-Za-z0-9._-]{16,512}$")
+CONSOLE_ACCOUNT_NAMES = ("TF_VAR_keycloak_client_secret", "TF_VAR_keycloak_access_client_id",
+                         "TF_VAR_keycloak_access_client_secret", "TF_VAR_keycloak_admin_origin")
 CONSOLE_ENV_FILES = ("plan/console.env", "apply/console.env")
 # tofu/stripe is the live stack: a restricted live key only.
 VALUE_RES["TF_VAR_stripe_api_key"] = re.compile(r"^rk_live_[A-Za-z0-9]{20,200}$")
@@ -318,11 +334,11 @@ def place_env(secrets: str, target: str, name: str, value: str, replace: bool) -
         die(f"{name} goes only in {' or '.join(RETIRE_ENV_FILES)}")
     if name in GRAFANA_ONLY_NAMES and target not in GRAFANA_ENV_FILES:
         die(f"{name} goes only in {' or '.join(GRAFANA_ENV_FILES)}")
-    if name in CONSOLE_STRIPE_NAMES and target != "apply/console.env":
+    if name in CONSOLE_STRIPE_NAMES + CONSOLE_ACCOUNT_NAMES and target != "apply/console.env":
         die(f"{name} goes only in apply/console.env")
     if name == "TF_VAR_stripe_api_key" and target not in STRIPE_ENV_FILES:
         die(f"{name} goes only in {' or '.join(STRIPE_ENV_FILES)}")
-    if name in ("TF_VAR_checkout_price_ids", "TF_VAR_checkout_coupons", "TF_VAR_metronome_config") and target not in CONSOLE_ENV_FILES:
+    if name in ("TF_VAR_checkout_price_ids", "TF_VAR_checkout_coupons", "TF_VAR_gst_tax_rates", "TF_VAR_metronome_config") and target not in CONSOLE_ENV_FILES:
         die(f"{name} goes only in {' or '.join(CONSOLE_ENV_FILES)}")
     if name == "TF_VAR_credit_packs":
         if target not in CONSOLE_ENV_FILES:

@@ -272,16 +272,29 @@ delete, replace, import or move, then checks that a second plan is empty; see
 `1196 stack-state-key-clawrouter-access SHA` and
 `1196 stack-keys-clawrouter-access SHA` run the first set-up of that stack
 (platform-stack-setup): its state key as ciphertext, and its plan and apply
-key files with one device approval each; see
+key files under one device approval for the listed steps; see
 [first set-up of a stack](gateway-operator-route.md#first-set-up-of-a-stack-1196).
 `tools-run SHA` fills the tool shelf of a commit beside other jobs
 (`platform-role-self tools`).
 `1191 keycloak-mail-delivery SHA` runs `platform-keycloak mail-delivery`: it
-copies the customer Keycloak mail token from OpenBao into
+copies the customer Keycloak management client and mail token from OpenBao into
 `plan/keycloak.env` and `apply/keycloak.env`, which are the only key files the
 plan and apply routes give `tofu/keycloak`. This is a bridge: at the switch of
 `tofu/keycloak` to OpenBao stack keys (#756) these copies go. Lane one-sitting.
-The separate Arc-only 1184 widgets-state-key|bootstrap-plan|bootstrap|mint|plan|apply SHA
+`1212 keycloak-console-handoff SHA` runs `platform-keycloak console-handoff`:
+root copies the console's two Keycloak admin keys (the `console-accounts`
+client, output of `tofu/keycloak`, and the admin route's Access service token,
+output of `tofu/keycloak-host`) into OpenBao `secret/keycloak-customer/
+console-accounts-client` and `admin-api-token`, each `client_id` and
+`client_secret`, with check-and-set 0. A second run keeps the same values and
+stops on other values. Lane named-go.
+`1191 tofu-count-keycloak|keycloak-host SHA` runs `platform-reviewed-apply
+count`: steps 1 to 3 of the bounded apply (source, init, a saved plan with the
+apply keys, show -json), then it prints each change's address and action and
+the counts. It never applies and prints no plan text or value. It exists
+because `tofu/keycloak` has no read-only Cloudflare plan key yet
+(`keycloak-provider-plan`). Lane one-sitting.
+The separate Arc-only 1184 widgets-state-key|bootstrap-plan|bootstrap|mint|setup|plan|apply SHA
 route runs only platform-gateway-widgets for Gandalf #1164. The bootstrap-plan
 mode shows its full refreshed plan without apply before the live go. Bootstrap admits
 ONLY the exact gateway-widgets bucket create in the full refreshed plan;
@@ -290,6 +303,11 @@ flags, path, counts, shared samuel login, Aegis or Wit operation. State-key
 returns encrypted-only, repeat-stable custody for a later reviewed ciphertext
 PR and role install. Four separately scoped state/DNS tokens retain attended
 secret approvals; bootstrap's broad one-hour token is revoked after every run.
+`1184 widgets-setup SHA` runs bootstrap (with apply), then mint, under one
+device approval for the eight listed steps (the batch protocol of
+`1166 order-state-setup`); its revokes use `--missing-ok`. When the only
+pending file is a whole `bootstrap.pending`, setup ends its two tokens (one
+approval) and runs nothing else. Lane named-go.
 `1184 widgets-reconcile SHA` is the one mode that runs while a pending file
 blocks the route. It prints the names in the job folder, the token names and
 ttl of the bootstrap marker, and the name, id, status, expiry and allowed
@@ -304,11 +322,12 @@ case it changes nothing and prints why. It revokes nothing and retries
 nothing; a revoke is a later reviewed step.
 Source support is NOT a live go. See the [ordered setup and uncertainty
 contract](../tofu/gateway-widgets/README.md#first-setup).
-The separate Arc-only `1166 console-migrate|console-stripe-values|console-runner-token SHA`
+The separate Arc-only `1166 console-migrate|console-stripe-values|console-runner-token|console-account-values SHA`
 and `1166 order-vultr-keys|order-stripe-state-key|order-state-buckets|order-stripe-state-keys|order-state-setup|order-console-key-scopes SHA`
 and `1166 order-backup-key-<box id> SHA` run root-owned platform-console and
 platform-order-setup for the first team server order: fixed modes at a full
-main SHA. Root copies a value from OpenTofu state to its fixed file, or mints
+main SHA. Root copies a value from OpenTofu state (or, for
+`console-account-values`, from OpenBao) to its fixed file, or mints
 a key with a person's device approval, and prints names only. The state
 bucket job admits only creates of the `stripe` and `clawrouter-access`
 buckets, and its 1 hour token is revoked when it ends. The key input job
@@ -479,6 +498,12 @@ Send one value on stdin through the authenticated operator connection.
 This extends no provider-secret read, public route or private infrastructure grant.
 Use the source-owned profile-adoption operation for the captured profile JSON.
 Never copy an apply credential into a plan file.
+
+## Legacy Stripe retirement (#1266)
+
+Haven-only `1266 stripe-cleanup-check|apply SHA` retires only the source-defined
+legacy inventory and protects all eleven #1238 objects. See the
+[scope, custody, admission and no-repeat recovery contract](operations/stripe-cleanup-1266.md).
 
 ## What Samuel does by hand
 

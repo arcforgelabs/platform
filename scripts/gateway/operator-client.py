@@ -88,6 +88,7 @@ def capture(argv, env, data=None):
         if result:
             failed = Refused("transport failed; remote outcome unknown, reconcile")
             failed.status = result
+            failed.err = bytes(chunks["err"])  # Only send_key reads it, for the gateway's fixed refusal line.
             raise failed
         return bytes(chunks["out"])
 
@@ -101,9 +102,21 @@ def send_key(argv, env, data):
         status = getattr(failed, "status", 255)
         if status == 255:
             raise
+        # The owner's own refusal line is a fixed text that names the slot, the file and
+        # the env name, never a value (platform-order-setup key_slot passes on only
+        # place-key's own lines). It is passed on only in that form, and never when it
+        # holds the key: run 1 of #1230 stopped here with no cause shown.
+        key = data.strip()
+        said = [line for line in getattr(failed, "err", b"").decode("utf-8", "replace").splitlines()
+                if REFUSAL.fullmatch(line) and key not in line.encode()]
         raise Refused("the gateway refused or ended the key job (exit " + str(status) + "); this is not a transport failure. "
-                      "A slot that holds a key, a missing env file and a wrong form are refused. "
-                      "Check with admit and the plan of the stack before a retry") from None
+                      + (said[-1] + ". " if said else "A slot that holds a key, a missing env file and a wrong form are refused. ")
+                      + "Check with admit and the plan of the stack before a retry") from None
+
+
+# The one stderr line of the key input job that the caller sees (platform-order-setup main).
+# "stopped:" names an error type only, for example a lock that was not free in time.
+REFUSAL = re.compile(r"platform-order-setup (refused: [A-Za-z0-9 ,;:./_()-]{1,300}|stopped: [A-Za-z]{1,60})")
 
 
 JOB_ID = r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}"
@@ -116,6 +129,9 @@ KEY_SLOTS = {
     "console-checkout": r"rk_(live|test)_[A-Za-z0-9]{20,200}",
     "runner-stripe": r"rk_(live|test)_[A-Za-z0-9]{20,200}",
     "vultr-owner": r"[A-Za-z0-9._-]{8,200}",
+    # place-key HEADER_VALUE: printable, no space.
+    "metronome-console": r"[\x21-\x7e]{16,512}",
+    "metronome-gateway": r"[\x21-\x7e]{16,512}",
 }
 KEYED = r"1166 order-(place-key|replace-key)-(" + "|".join(KEY_SLOTS) + r")"
 
@@ -147,15 +163,21 @@ def request(command, config, data=None):
     tools = re.fullmatch(r"tools-run [0-9a-f]{40}", command_checked)
     # #1191: the customer Keycloak mail token into its plan and apply key files, Haven only.
     mail = re.fullmatch(r"1191 keycloak-mail-delivery [0-9a-f]{40}", command_checked)
-    widgets = re.fullmatch(r"1184 widgets-(state-key|bootstrap-plan|bootstrap|mint|plan|apply|reconcile|clear-bootstrap-marker) [0-9a-f]{40}", command_checked)
+    # #1212/#1166: the console's two Keycloak admin keys into OpenBao, Haven only.
+    mail = mail or re.fullmatch(r"1212 keycloak-console-handoff [0-9a-f]{40}", command_checked)
+    widgets = re.fullmatch(r"1184 widgets-(state-key|bootstrap-plan|bootstrap|mint|setup|plan|apply|reconcile|clear-bootstrap-marker) [0-9a-f]{40}", command_checked)
+    # #1266: exact legacy Stripe cleanup; installed source manifest, Haven only.
+    cleanup = re.fullmatch(r"1266 stripe-cleanup-(check|apply) [0-9a-f]{40}", command_checked)
     # #1047: the fixed retired-Worker delete, Haven only like the plan route.
     retire = re.fullmatch(r"1047 retire-worker-(hooks|connect) [0-9a-f]{40}", command_checked)
     # #1118: the bounded apply at the Deploy record's exact counts, Haven only.
     apply = re.fullmatch(r"1118 tofu-apply-(prod-forge-openbao|grafana|stripe|console|clawrouter-access|keycloak|keycloak-host|vultr-identities) [0-9a-f]{40} (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})", command_checked)
+    # #1191: the counts of a plan with the apply keys, never an apply, Haven only.
+    apply = apply or re.fullmatch(r"1191 tofu-count-(keycloak|keycloak-host) [0-9a-f]{40}", command_checked)
     # #1066: the read-only check run of the test box, Haven only.
     check = re.fullmatch(r"1066 customer-check-c0test [0-9a-f]{40}", command_checked)
     # #1166: the fixed jobs of the first team server order, Haven only.
-    order = re.fullmatch(r"1166 (console-(migrate|stripe-values|runner-token)|order-(vultr-keys|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes|backup-key-[bc][0-9a-hjkmnp-tv-z]{5})) [0-9a-f]{40}", command_checked)
+    order = re.fullmatch(r"1166 (console-(migrate|stripe-values|runner-token|account-values)|order-(vultr-keys|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes|backup-key-[bc][0-9a-hjkmnp-tv-z]{5})) [0-9a-f]{40}", command_checked)
     # Console-made keys of the order: one key on the input for one fixed slot; never a detached job.
     keyed = re.fullmatch(KEYED, command_checked)
     if keyed and started:
@@ -164,7 +186,7 @@ def request(command, config, data=None):
     status = command_checked in ("wazuh-status", "wazuh-alloy-pause")
     # Piece E: the batch run, its dry run, its status and the timer switch; both machines.
     batch = re.fullmatch(r"batch-(status|timer-off)|batch-timer-on [1-9][0-9]{0,6}|batch-plan [0-9a-f]{40}|batch-run [1-9][0-9]{0,6} [0-9a-f]{40}", command_checked)
-    if not batch and not reads and not mail and not setup and not tools and not widgets and not plan and not lane and not apply and not retire and not check and not order and not job and not team and not status and not (pickup and int(pickup[1]) <= 4194304):
+    if not batch and not reads and not mail and not setup and not tools and not widgets and not plan and not lane and not apply and not retire and not cleanup and not check and not order and not job and not team and not status and not (pickup and int(pickup[1]) <= 4194304):
         raise Refused("invalid command")
     # Owner-installed selection only: role, principal and account are inseparable.
     identities = {
@@ -174,7 +196,7 @@ def request(command, config, data=None):
     identity = config.get("machine_identity", "prod-arc-haven")
     if identity not in identities:
         raise Refused("unrecognized installed machine identity")
-    if (setup or mail or widgets or plan or lane or apply or retire or check or order) and identity != "prod-arc-haven":
+    if (setup or mail or widgets or plan or lane or apply or retire or cleanup or check or order) and identity != "prod-arc-haven":
         raise Refused("plan, apply, retire, widgets, set-up, mail delivery, check and order routes are Haven only")
     signing_role, principal, account = identities[identity]
     host = config["gateway_host"]
@@ -306,17 +328,20 @@ def follow(job, config, on_output, *, offset=0, poll=10, sleep=time.sleep):
 
 
 def approval_steps(output):
-    """From the output of a batch job (order-state-setup): its approval process
-    and the whole list of steps that the one approval covers.
+    """From the output of a batch job (order-state-setup, 1184 widgets-setup, 1196 stack-keys):
+    its approval process and the whole list of steps that the one approval covers.
 
     Refused unless the output holds one approval process and steps 1 to m in
-    order, so a list that was read only in part never goes into a message."""
+    order, all from one job, so a list that was read only in part never goes
+    into a message."""
     text = output.decode("utf-8", "replace") if isinstance(output, bytes) else output
-    pids = re.findall(r"^platform-order-setup: approval process ([1-9][0-9]{0,6})$", text, re.M)
-    rows = re.findall(r"^platform-order-setup: this one approval covers (step ([1-8]) of ([1-8]): (?:mint|revoke) [a-z0-9][a-z0-9-]{0,99})$", text, re.M)
-    if len(pids) != 1 or not rows or [(int(n), int(m)) for _, n, m in rows] != [(n, len(rows)) for n in range(1, len(rows) + 1)]:
+    job = r"(platform-order-setup|platform-gateway-widgets|platform-stack-setup)"
+    pids = re.findall(r"^" + job + r": approval process ([1-9][0-9]{0,6})$", text, re.M)
+    rows = re.findall(r"^" + job + r": this one approval covers (step ([1-8]) of ([1-8]): (?:mint|revoke) [a-z0-9][a-z0-9-]{0,99})$", text, re.M)
+    if (len(pids) != 1 or not rows or {row[0] for row in rows} != {pids[0][0]}
+            or [(int(n), int(m)) for _, _, n, m in rows] != [(n, len(rows)) for n in range(1, len(rows) + 1)]):
         raise Refused("the job output does not hold one approval process and its whole step list")
-    return {"pid": int(pids[0]), "covers": [row[0] for row in rows]}
+    return {"pid": int(pids[0][1]), "covers": [row[1] for row in rows]}
 
 
 def deliver_approval(pid, config, send_private, *, audience, expected_path, covers=()):
