@@ -308,6 +308,15 @@ device approval for the eight listed steps (the batch protocol of
 `1166 order-state-setup`); its revokes use `--missing-ok`. When the only
 pending file is a whole `bootstrap.pending`, setup ends its two tokens (one
 approval) and runs nothing else. Lane named-go.
+`1184 widgets-finish-mint SHA` ends a mint that stopped part way: it runs only
+when the one pending file is `mint.pending` and the job folder holds only the
+four known piece files. Under one device approval it keeps each piece that is
+there (a whole key: mint-token writes it only after Cloudflare made it), and
+for each missing piece ends any token of its fixed name (`revoke --missing-ok`)
+and mints it again. Then it writes the two env files and removes `mint.pending`.
+An env file that is there already keeps its kind. Lane named-go.
+A stopped batch prints `mint-token`'s last plain line (the same safe reason
+as the token list).
 `1184 widgets-reconcile SHA` is the one mode that runs while a pending file
 blocks the route. It prints the names in the job folder, the token names and
 ttl of the bootstrap marker, and the name, id, status, expiry and allowed

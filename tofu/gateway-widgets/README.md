@@ -21,6 +21,7 @@ existing admit prefix), with a full 40-character lowercase reviewed main SHA:
     1184 widgets-bootstrap SHA
     1184 widgets-mint SHA
     1184 widgets-setup SHA
+    1184 widgets-finish-mint SHA
     1184 widgets-plan SHA
     1184 widgets-apply SHA
 

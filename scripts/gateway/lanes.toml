@@ -291,6 +291,10 @@ why = "removes the bootstrap marker of a stopped widgets job only if its two tok
 lane = "named-go"
 why = "first run: makes the Gandalf widgets state bucket and its four 90 day keys, with one device approval for the eight listed steps; Samuel chose \"One code first (small route PR)\" on 14 Nov 2026"
 
+[job."gateway-widgets.finish-mint"]
+lane = "named-go"
+why = "makes the long-lived widgets keys that a stopped mint left out (revoke --missing-ok of each missing name, then its mint), with one device approval for the listed steps; keeps each key already made; Samuel chose \"Yes, add finish-mint\" (one-off recovery) on 14 Nov 2026"
+
 [job."place-key.place"]
 lane = "one-sitting"
 why = "a copied key placed from Samuel's session"

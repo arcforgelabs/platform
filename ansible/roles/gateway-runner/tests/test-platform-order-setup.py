@@ -996,7 +996,8 @@ class ConsoleFirstKeys(RealMint):
             + [{"id": gid(name), "name": name, "scopes": ["com.cloudflare.api.account", "com.cloudflare.api.account.zone"]}
                for name in self.BOTH]
             + [{"id": gid(name), "name": name, "scopes": ["com.cloudflare.api.account.zone"]} for name in self.ZONE]))
-        (self.state / "zones.json").write_text(json.dumps([{"id": "a" * 32, "name": "arcforge.au", "account": {"id": m.ACCOUNT}}]))
+        # The master cannot read zones: mint-token takes the id from its fixed table, never a lookup.
+        (self.state / "zones.json").write_text("[]")
         self.units = subprocess.CompletedProcess([], 0, stdout=b"", stderr=b"")
         self.preflights = []
         locks = patch.object(m, "LOCKS", []); locks.start(); self.addCleanup(locks.stop)
@@ -1077,7 +1078,7 @@ class ConsoleFirstKeys(RealMint):
             "Workers KV Storage Write", "Workers Scripts Write")] + ["g-svc-write", self.gid("D1 Write"), self.gid("Turnstile Write")])
         self.assertEqual(bucket_policy["resources"], {"com.cloudflare.edge.r2.bucket." + m.ACCOUNT + "_default_arcforge-platform-tfstate-console": "*"})
         self.assertEqual(bucket_policy["permission_groups"], [{"id": "g-item-write"}])
-        self.assertEqual(zone["resources"], {"com.cloudflare.api.account.zone." + "a" * 32: "*"})  # arcforge.au only
+        self.assertEqual(zone["resources"], {"com.cloudflare.api.account.zone.1af9a25123ee826ec7cada8aa2016376": "*"})  # arcforge.au only
         self.assertEqual([g["id"] for g in zone["permission_groups"]], [self.gid("Zone Read"), self.gid("Workers Routes Write"), "g-dns-write"])
         self.assertTrue(body["expires_on"])
 
@@ -1127,7 +1128,7 @@ class ConsoleFirstKeys(RealMint):
         self.assertEqual([g["id"] for g in account["permission_groups"]], [self.gid(name) for name in (
             "Access: Apps and Policies Write", "Access: Organizations, Identity Providers, and Groups Read",
             "Workers KV Storage Write", "Workers Scripts Write")] + ["g-svc-write", self.gid("D1 Write"), self.gid("Turnstile Write")])
-        self.assertEqual(zone["resources"], {"com.cloudflare.api.account.zone." + "a" * 32: "*"})
+        self.assertEqual(zone["resources"], {"com.cloudflare.api.account.zone.1af9a25123ee826ec7cada8aa2016376": "*"})
         self.assertEqual([g["id"] for g in zone["permission_groups"]], [self.gid("Zone Read"), self.gid("Workers Routes Write"), "g-dns-write"])
 
     def test_a_token_that_an_earlier_run_left_with_no_file_is_revoked_first(self):
