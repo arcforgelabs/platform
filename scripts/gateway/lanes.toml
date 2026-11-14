@@ -273,7 +273,7 @@ why = "puts the ClawRouter dashboard and admin interface behind Access; Samuel's
 
 [job."reviewed-apply.apply-clawrouter-router"]
 lane = "named-go"
-why = "first run adopts and replaces the live router Worker clawrouter-edge (release upgrade, forward-only); Samuel's go names it on the Deploy record"
+why = "adopts and upgrades the live router Worker clawrouter-edge (release upgrade, forward-only); Samuel chose \"Yes, as everyday infra\" on 14 Nov 2026 21:32 UTC; his go names each apply on its Deploy record; the wire moves to the infra agent later (his 14 Nov 12:00 UTC role rule)"
 
 [job."reviewed-apply.apply-keycloak"]
 lane = "named-go"
