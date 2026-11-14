@@ -90,6 +90,7 @@ resource "grafana_notification_policy" "root" {
   }
 
   # Warning: a quiet daily email (series budget, swap, CPU and the like).
+  # Grafana stores 24h as "1d", so the code says "1d" and plans stay clean.
   policy {
     matcher {
       label = "severity"
@@ -99,8 +100,8 @@ resource "grafana_notification_policy" "root" {
     contact_point   = grafana_contact_point.samuel_high.name
     group_by        = ["alertname"]
     group_wait      = "5m"
-    group_interval  = "24h"
-    repeat_interval = "24h"
+    group_interval  = "1d"
+    repeat_interval = "1d"
   }
 }
 
@@ -259,8 +260,11 @@ resource "grafana_rule_group" "group" {
       }, try(rule.value[7], {}))
 
       data {
+        # Grafana sets query_type from the model; without it every plan
+        # shows a change on each rule group (#1255).
         ref_id         = "A"
         datasource_uid = rule.value[0]
+        query_type     = "instant"
         relative_time_range {
           from = 900
           to   = 0
