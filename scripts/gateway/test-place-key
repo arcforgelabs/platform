@@ -408,6 +408,34 @@ class PlaceKeyTests(unittest.TestCase):
             code, _, _ = self.run_main([destination, name, "--replace"], value)
             self.assertEqual(code, 1, (destination, name))
 
+    def test_console_account_values_go_only_in_the_apply_file_and_have_their_form(self):
+        for env in ("plan", "apply"):
+            target = os.path.join(self.dir, env, "console.env")
+            os.makedirs(os.path.dirname(target), 0o700, exist_ok=True)
+            with open(target, "w") as stream:
+                stream.write("AWS_ACCESS_KEY_ID=preserved\n")
+            os.chmod(target, 0o600)
+        good = (("TF_VAR_keycloak_client_secret", "Kc" * 16), ("TF_VAR_keycloak_access_client_id", "0f" * 16 + ".access"),
+                ("TF_VAR_keycloak_access_client_secret", "ab" * 32), ("TF_VAR_keycloak_admin_origin", "https://accounts-admin.arcforge.au"))
+        for name, value in good:
+            code, out, err = self.run_main(["apply/console.env", name], value)
+            self.assertEqual(code, 0, err)
+            self.assertNotIn(value, out + err)
+            for other in ("plan/console.env", "apply/keycloak.env", "apply/tailscale.env"):
+                code, _, _ = self.run_main([other, name, "--replace"], value)
+                self.assertEqual(code, 1, (other, name))
+        with open(os.path.join(self.dir, "apply", "console.env")) as stream:
+            self.assertEqual(stream.read().splitlines(), ["AWS_ACCESS_KEY_ID=preserved"] + [f"{name}={value}" for name, value in good])
+        for name, value in (("TF_VAR_keycloak_admin_origin", "http://accounts-admin.arcforge.au"),
+                            ("TF_VAR_keycloak_admin_origin", "https://accounts-admin.arcforge.au/admin"),
+                            ("TF_VAR_keycloak_admin_origin", "https://accounts-admin.example.com"),
+                            ("TF_VAR_keycloak_admin_origin", "https://a.b.arcforge.au"),
+                            ("TF_VAR_keycloak_access_client_id", "id with space"),
+                            ("TF_VAR_keycloak_access_client_secret", "short"),
+                            ("TF_VAR_keycloak_client_secret", "two\nlines-0123456789")):
+            code, _, _ = self.run_main(["apply/console.env", name, "--replace"], value)
+            self.assertEqual(code, 1, (name, value))
+
     def test_the_stripe_stack_takes_only_a_restricted_live_key(self):
         for env in ("plan", "apply"):
             target = os.path.join(self.dir, env, "stripe.env")

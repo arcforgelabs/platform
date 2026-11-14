@@ -36,7 +36,13 @@ a run that must go step by step.
 
 console-key-scopes: gives the two Cloudflare tokens of tofu/console the
 permission groups that the order database, the order runner API and the
-checkout need. One person's approval. mint-token rotate does the work: it
+checkout need. One person's approval. First set-up: a key file that is not
+there (tofu/console was never applied before 14 November 2026) gets a new
+token with all its groups, the stack's own (CONSOLE_FIRST_PERMS; the zone
+groups on arcforge.au only, the others on the account) and the added ones,
+and the state key of the stack's bucket. A token of that name that an
+earlier run left with no file is revoked first. One approval covers the list
+(mint-token --job-approval batch), and the run ends there. With both files there, mint-token rotate does the work: it
 finds the token behind the CLOUDFLARE_API_TOKEN line of plan/console.env and
 of apply/console.env, mints a copy of each with the missing groups added,
 proves it, swaps its lines in the env file and deletes the old token. The
@@ -120,6 +126,22 @@ MODES = ("vultr-keys", "stripe-state-key", "state-buckets", "stripe-state-keys",
 # permission groups, and the reviewed plan that names the groups.
 CONSOLE_KEY_FILES = ("plan/console.env", "apply/console.env")
 ROTATION_PLAN = "docs/secrets/cloudflare-rotation.toml"
+# console-key-scopes, first set-up: tofu/console has no key file yet (the
+# stack was never applied). The groups of each new token: these (tofu/console
+# README, "Credentials"), then the [add_perms_file] row of its file. A group
+# of CONSOLE_ZONE_PERMS goes on CONSOLE_ZONE only (mint-token --zone-name).
+# Every other group goes on the account (--account-perm), also when
+# Cloudflare lets it take a zone too ("Access: Apps and Policies" can), as
+# mint-token rotate does with a row. The state key is the item right on the
+# stack's own bucket.
+CONSOLE_ZONE = "arcforge.au"
+CONSOLE_ZONE_PERMS = ("Zone Read", "Workers Routes Write", "DNS Write")
+CONSOLE_FIRST_PERMS = {
+    "plan": ("Access: Apps and Policies Read", "Access: Organizations, Identity Providers, and Groups Read",
+             "Workers KV Storage Read", "Workers Scripts Read", "Zone Read"),
+    "apply": ("Access: Apps and Policies Write", "Access: Organizations, Identity Providers, and Groups Read",
+              "Workers KV Storage Write", "Workers Scripts Write", "Zone Read", "Workers Routes Write", "DNS Write"),
+}
 # Console-made keys of the order: slot -> the one place-key target (and env
 # name) the job may write. A fixed list; the caller gives the slot only.
 KEY_SLOTS = {
@@ -640,6 +662,54 @@ def shown(pattern, value):
     return value if isinstance(value, str) and pattern.fullmatch(value) else "(not shown)"
 
 
+def console_first_keys(rows, absent):
+    """First set-up of tofu/console: mint the token of each key file that is
+    not there, with all its groups, with one approval for the list.
+
+    Before each mint, a revoke of that name from the gateway's address only
+    (--missing-ok): a token of that name with no key file is one that an
+    earlier run made and could not write (a lost reply, for example). Nobody
+    holds its value, and mint-token makes no second token with a name in use,
+    so without the revoke every later run would stop there. A file that is
+    there is left as it is: a later run, with both files there, checks its
+    groups."""
+    steps = []
+    for file in absent:
+        kind = file.split("/")[0]
+        right = "Read" if kind == "plan" else "Write"
+        row = rows[file]
+        perms = [*CONSOLE_FIRST_PERMS[kind], *row] if isinstance(row, list) else None
+        if not perms or not all(isinstance(perm, str) and all(GROUPS.fullmatch(name) for name in perm.split("|")) for perm in perms):
+            raise Refused("the rotation plan of this commit names a permission group in a form this job does not take; nothing changed")
+        name = f"platform-console-{kind}"
+        steps.append(["revoke", name, "--only-ip", GATEWAY_IP, "--missing-ok"])
+        steps.append(["mint", name, *[arg for perm in perms for arg in
+                                      (("--perm", perm) if perm in CONSOLE_ZONE_PERMS else ("--account-perm", perm))],
+                      "--zone-name", CONSOLE_ZONE, "--perm", f"Workers R2 Storage Bucket Item {right}",
+                      "--bucket", "arcforge-platform-tfstate-console", "--ttl", "90d", "--allow-ip", GATEWAY_IP,
+                      "--env-file", str(SECRETS / file), "--fields", "cf,s3"])
+    # The checks that need no master (the target file and folder, the address
+    # rule, the life), so a bad input does not use up the approval.
+    for step in steps[1::2]:
+        checks = subprocess.run([MINT, *step, "--preflight"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, env={"PATH": RS.PATH, "LANG": "C.UTF-8"})
+        if checks.returncode:
+            raise Refused(f"the checks before the approval stopped for {step[1]} with exit {checks.returncode}; "
+                          "nothing changed; no approval was asked for")
+    batch = Batch(steps)
+    try:
+        for step in steps:
+            batch.step(step)
+            if step[0] == "mint":
+                print(f"platform-order-setup: {os.path.relpath(step[step.index('--env-file') + 1], SECRETS)} now holds the new token "
+                      f"{step[1]} and its state key; it ends after 90 days", flush=True)
+    finally:
+        batch.close()
+    left = [file for file in CONSOLE_KEY_FILES if file not in absent]
+    print("platform-order-setup: first set-up of the console keys: " + ", ".join(absent) + " made"
+          + ("; " + ", ".join(left) + " was there and is left as it is" if left else ""), flush=True)
+
+
 def console_key_scopes(dest):
     plan = os.path.join(dest, ROTATION_PLAN)
     # Checked before the approval: a run that can add nothing must not cost one.
@@ -654,13 +724,16 @@ def console_key_scopes(dest):
     # mint-token finds the two files under the plan's env_dir: it must be the folder this job checks.
     if reviewed.get("env_dir") != str(SECRETS):
         raise Refused("the rotation plan of this commit names another secrets folder; nothing changed")
+    absent = [file for file in CONSOLE_KEY_FILES if not os.path.lexists(SECRETS / file)]
     for file in CONSOLE_KEY_FILES:  # looked at, never read: this job needs no key
-        try:
-            info = os.lstat(SECRETS / file)
-        except OSError:
-            info = None
-        if info is None or not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
-            raise Refused(file + " is not there as a root-only file; nothing changed")
+        if file in absent:
+            continue
+        info = os.lstat(SECRETS / file)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+            raise Refused(file + " is there, but not as a root-only file; nothing changed")
+    if absent:
+        # First set-up: the stack has no key yet, so there is no token to give groups to.
+        return console_first_keys(rows, absent)
     # A crashed transient apply can outlive its lock (#527): its token must not go while it runs.
     units = subprocess.run(["/usr/bin/systemctl", "list-units", "--plain", "--no-legend", "--type=service",
                             "--state=active,activating,deactivating,reloading", "platform-apply-console-*"],

@@ -16,9 +16,19 @@ mock_provider "cloudflare" {
   }
 }
 
+# Every switch is off here, whatever its default is: each run turns on what
+# it tests. tests/live.tftest.hcl plans the defaults, as the gateway does.
 variables {
   state_passphrase = "test-passphrase-that-is-long-enough-000"
   customers_dir    = "tests/fixtures/customers"
+  order_db         = false
+  order_db_bound   = false
+  order_runner_api = false
+  checkout_open    = false
+  credits          = false
+  # No Worker and no address, as before the first deployment.
+  console_bundle_dir = ""
+  serve_hostname     = false
 }
 
 run "console_behind_arc_forge_sign_in" {
@@ -130,10 +140,29 @@ run "account_routes_only_with_every_value" {
   }
 }
 
+run "no_account_routes_without_the_audit_log" {
+  command = plan
+
+  variables {
+    console_bundle_dir            = "tests/fixtures/bundle"
+    keycloak_admin_origin         = "https://accounts-admin.arcforge.au"
+    keycloak_client_secret        = "test-client-secret"
+    keycloak_access_client_id     = "test-id.access"
+    keycloak_access_client_secret = "test-access-secret"
+  }
+
+  assert {
+    condition     = !contains([for b in cloudflare_workers_script.console["console"].bindings : b.name], "KEYCLOAK_ADMIN_ORIGIN")
+    error_message = "Every account value but no bound order database: no account bindings, so no account write runs without its audit log."
+  }
+}
+
 run "account_routes_with_their_bindings" {
   command = plan
 
   variables {
+    order_db                      = true
+    order_db_bound                = true
     console_bundle_dir            = "tests/fixtures/bundle"
     keycloak_admin_origin         = "https://accounts-admin.arcforge.au"
     keycloak_client_secret        = "test-client-secret"
@@ -155,6 +184,8 @@ run "account_routes_with_their_bindings" {
 run "staff_account_only_with_the_account_routes" {
   command = plan
   variables {
+    order_db                      = true
+    order_db_bound                = true
     console_bundle_dir            = "tests/fixtures/bundle"
     keycloak_admin_origin         = "https://accounts-admin.arcforge.au"
     keycloak_client_secret        = "synthetic"
@@ -184,7 +215,7 @@ run "no_internal_boxes_without_the_arc_forge_account" {
   }
 }
 
-run "no_runner_api_by_default" {
+run "no_runner_api_when_off" {
   command = plan
   variables { console_bundle_dir = "tests/fixtures/bundle" }
 
@@ -217,7 +248,7 @@ run "runner_api_behind_its_own_service_token" {
   }
 }
 
-run "no_order_database_by_default" {
+run "no_order_database_when_off" {
   command = plan
   variables {
     console_bundle_dir = "tests/fixtures/bundle"
@@ -269,7 +300,7 @@ run "no_binding_without_a_database" {
   expect_failures = [var.order_db_bound]
 }
 
-run "no_public_checkout_by_default" {
+run "no_public_checkout_when_off" {
   command = plan
   variables {
     console_bundle_dir = "tests/fixtures/bundle"
@@ -366,7 +397,7 @@ run "only_catalogue_products_on_sale" {
   expect_failures = [terraform_data.catalogue_check]
 }
 
-run "no_credits_by_default" {
+run "no_credits_when_off" {
   command = plan
   variables {
     console_bundle_dir = "tests/fixtures/bundle"
