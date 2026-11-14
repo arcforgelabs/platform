@@ -48,8 +48,10 @@ Facts that set this shape (14 Nov 2026):
 4. Code for the router-side steps 2 and 3 below as gateway jobs (no
    console hand step), written against the new router's API (gate 5).
 5. Router upgrade to the latest upstream release, its own Deploy record.
-   Route (Samuel's card, 14 Nov 2026 14:24 UTC): upgrade the live router in
-   place. A new OpenTofu stack `tofu/clawrouter-router` adopts the live
+   Route (Samuel, 14 Nov 2026 14:24 UTC: in place or a clean start,
+   "whatever works best"): clean start on the live Workers and address, with
+   new empty storage and the ClawSweeper policies and grants made again by
+   code, unless #1276 shows live state we must keep; then in place. A new OpenTofu stack `tofu/clawrouter-router` adopts the live
    clawrouter-edge and clawrouter-private Workers with import blocks (pattern
    `tofu/clawsweeper-worker`) and replaces their code with the latest
    release. Before the apply: a storage backup and a tested rollback, and
