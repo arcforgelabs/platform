@@ -33,6 +33,7 @@ jobs:
       checks_roles: ${{ steps.scope.outputs.checks_roles }}
       check_docs: ${{ steps.scope.outputs.check_docs }}
       checks_arc_a2a: ${{ steps.scope.outputs.checks_arc_a2a }}
+      checks_clawrouter_access: ${{ steps.scope.outputs.checks_clawrouter_access }}
       checks_console: ${{ steps.scope.outputs.checks_console }}
       checks_ui: ${{ steps.scope.outputs.checks_ui }}
       checks_extensions: ${{ steps.scope.outputs.checks_extensions }}
@@ -62,7 +63,7 @@ jobs:
         BASE: ${{ github.event.pull_request.base.sha }}
         HEAD: ${{ github.event.pull_request.head.sha }}
         SCOPES: '{"check-shard": ["tofu/**", "versions.yaml", "docs/ssh-exceptions.md", "docs/tag-exceptions.md"], "security-fast": ["**"], "checks-box-policy": ["tofu/**", "ansible/**", "scripts/policy/**",
-          "docs/box-exceptions.md"], "checks-roles": ["ansible/**", "scripts/**", "versions.yaml", "catalogue/**"], "check-docs": ["docs/**"], "checks-arc-a2a": ["tofu/arc-a2a/**"], "checks-console":
+          "docs/box-exceptions.md"], "checks-roles": ["ansible/**", "scripts/**", "versions.yaml", "catalogue/**"], "check-docs": ["docs/**"], "checks-arc-a2a": ["tofu/arc-a2a/**"], "checks-clawrouter-access": ["tofu/clawrouter-access/**"], "checks-console":
           ["tofu/console/**", "tofu/stripe/**", "customers/**", "scripts/console/**", "catalogue/**", "ui/worker/migrations/**", "ansible/roles/gateway-runner/files/platform-console", "ansible/roles/gateway-runner/tests/test-platform-console.py"], "checks-ui": ["ui/**", "tofu/console/bundle/**", "scripts/console/**"], "checks-extensions": ["extensions/**"], "checks-ui-sign-in": ["ui/theme/**", "ui/e2e/**", "ui/pnpm-lock.yaml", "tofu/keycloak/**", "ansible/roles/keycloak/**"], "checks-clawsweeper-worker": ["tofu/clawsweeper-worker/**", "scripts/clawsweeper/**"], "checks-crabbox-coordinator": ["tofu/crabbox-coordinator/**", "scripts/crabbox/**"], "checks-customers-tofu-test": ["versions.yaml",
           "scripts/install-ansible", "customers/**", "tofu/customers/**", "tofu/bootstrap/**", "tofu/modules/customer-gateway/**", "tofu/modules/team-server/**", "tofu/modules/gateway-host/**", "tofu/modules/gateway-edge/**", "tofu/maintenance-gateway/**",
           "scripts/customers/**", "ansible/roles/openclaw-gateway/**", "hosts/prod-arc-haven/memory/**", "hosts/prod-arc-maint-01/**", "hosts/prod-arc-haven-02/**", "ansible/playbooks/team-gateway.yml",
@@ -183,7 +184,9 @@ jobs:
         python3 -I ansible/roles/gateway-runner/tests/test-platform-reviewed-plan.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-reviewed-apply.py
         python3 -I scripts/gateway/test-operator-client.py
+        python3 -I scripts/gateway/test-operator-jobs.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-retire-worker.py
+        python3 -I ansible/roles/gateway-runner/tests/test-platform-gateway-widgets.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-order-runner.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-box-users-sync.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-clawrouter.py
@@ -312,6 +315,29 @@ jobs:
         tofu -chdir=tofu/arc-a2a init -backend=false -input=false -lockfile=readonly
         tofu -chdir=tofu/arc-a2a validate
         tofu -chdir=tofu/arc-a2a test
+  checks-clawrouter-access:
+    needs: preflight
+    if: needs.preflight.outputs.checks_clawrouter_access == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
+    - name: Install OpenTofu from versions.yaml, by checksum
+      run: |
+        url="$(yq -r '.tools.tofu.url' versions.yaml)"
+        sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
+        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/tofu.tar.gz" "$url"
+        echo "$sum  $RUNNER_TEMP/tofu.tar.gz" | sha256sum -c --quiet -
+        mkdir -p "$RUNNER_TEMP/bin"
+        tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
+        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+    - name: Validate and test
+      run: |
+        tofu -chdir=tofu/clawrouter-access init -backend=false -input=false -lockfile=readonly
+        tofu -chdir=tofu/clawrouter-access validate
+        tofu -chdir=tofu/clawrouter-access test
   checks-console:
     needs: preflight
     if: needs.preflight.outputs.checks_console == 'true'
@@ -1033,6 +1059,7 @@ jobs:
     - checks-roles
     - check-docs
     - checks-arc-a2a
+    - checks-clawrouter-access
     - checks-console
     - checks-ui
     - checks-extensions
@@ -1092,6 +1119,7 @@ jobs:
     - checks-roles
     - check-docs
     - checks-arc-a2a
+    - checks-clawrouter-access
     - checks-console
     - checks-ui
     - checks-ui-sign-in

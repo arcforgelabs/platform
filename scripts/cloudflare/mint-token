@@ -541,6 +541,8 @@ def check_mint(a: argparse.Namespace, now: datetime) -> dict:
             die(f"--openbao-path takes a path under secret/, such as keycloak-customer/r2-backup, not {a.openbao_path!r}")
     else:
         check_env_target(a.env_file, must_be_root=is_root, append=a.append, names=tuple(names))
+    if a.zone_name and (a.zone or not re.fullmatch(r"[a-z0-9]+(?:[.-][a-z0-9]+)+", a.zone_name)):
+        die("--zone-name needs one DNS name and cannot be combined with --zone")
     for zone in a.zone:
         if not ZONE_ID_RE.fullmatch(zone):
             die(f"--zone takes a 32-character zone id, not {zone!r}")
@@ -554,9 +556,18 @@ def check_mint(a: argparse.Namespace, now: datetime) -> dict:
 
 def cmd_mint(api: Api, a: argparse.Namespace, checked: dict) -> None:
     fields, s3_names, is_root = checked["fields"], checked["s3_names"], checked["is_root"]
+    zones = a.zone
+    if a.zone_name:
+        # Resolve with the already approved master read; never mint an all-zone key.
+        rows = api.request("GET", f"zones?name={a.zone_name}&account.id={api.account}")["result"]
+        if (len(rows) != 1 or rows[0].get("name") != a.zone_name
+                or rows[0].get("account", {}).get("id") != api.account
+                or not ZONE_ID_RE.fullmatch(rows[0].get("id", ""))):
+            die("zone lookup did not return exactly the named account zone")
+        zones = [rows[0]["id"]]
     groups = api.request("GET", f"accounts/{api.account}/tokens/permission_groups")["result"]
     body = token_body(a.name, groups, a.perm, a.bucket, a.allow_ip, checked["expires_on"],
-                      api.account, a.zone, a.any_ip, a.account_perm)
+                      api.account, zones, a.any_ip, a.account_perm)
     existing = [t["id"] for t in api.tokens() if t.get("name") == a.name]
     if existing:
         die(f"a token named {a.name!r} exists ({', '.join(existing)}); revoke it first")
@@ -817,6 +828,7 @@ def parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="cmd", required=True)
     m = sub.add_parser("mint")
     m.add_argument("name")
+    m.add_argument("--zone-name", help="resolve one exact account zone using the approved master read")
     m.add_argument("--perm", action="append", required=True)
     m.add_argument("--bucket", action="append", default=[])
     m.add_argument("--zone", action="append", default=[])

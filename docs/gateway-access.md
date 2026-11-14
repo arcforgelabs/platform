@@ -120,7 +120,10 @@ stopped while `platform_order_runner_enabled` is false, and each service runs
 only when `/etc/arcforge/platform/order-runner.enabled` exists. The
 activation Deploy record sets both. Its preflight still lists what is
 missing: the enabled marker, the runner API token file and a read-only Stripe
-key. Until the standing backup-key minter exists (platform#812), stage 7 of
+key. Both key files are placed as code, with no root shell:
+`sudo -n platform-console runner-token main` copies the console API token
+from the `tofu/console` outputs, and `place-key
+order-runner/stripe-restricted-key` takes the Stripe key on stdin. Until the standing backup-key minter exists (platform#812), stage 7 of
 each order waits: the runner asks once on the order's Deploy record for one
 attended `mint-token mint <box>-gw-backups ...` (the line is in the comment)
 and goes on at its next tick once the key file is there. Each stage's time is
@@ -139,7 +142,7 @@ At the time of writing (check the owner files above):
 | `sudo -n platform-tofu list-outputs tofu/<stack>` | Read the stack's outputs (addresses, IDs). Each sensitive output shows as `<sensitive>` |
 | `sudo -n platform-tofu plan\|apply\|destroy-target\|list-outputs tofu/customers@box-<box id>` | The same forms on the own state of one customer box ([tofu/customers](../tofu/customers/README.md#one-state-for-each-box)). It has its own lock, so it runs beside other boxes |
 | `sudo -n platform-testbox plan main` / `sweep <deploy record> main [<plan id> ...]` / `show <run id>` | Internal test boxes (platform#804): `plan` shows the plans, cost and Crabbox commands and calls no provider; `sweep` makes, tests and deletes one cloud box per enabled plan from main's code; `show` prints one run's manifests and the Crabbox machine lists taken after each plan |
-| `sudo -n <script> ...` for each `platform_mint_scripts` entry | Mint or place a key (`mint-token`, `linode-mint-token`, `place-key`, ...), run a role or job (`platform-role-self`, `platform-openbao`, `platform-wazuh`, `platform-workstation`, `platform-customer-gateway`, `platform-staff-keycloak`, `platform-console migrate|stripe-values`), staff Keycloak jobs |
+| `sudo -n <script> ...` for each `platform_mint_scripts` entry | Mint or place a key (`mint-token`, `linode-mint-token`, `place-key`, ...), run a role or job (`platform-role-self`, `platform-openbao`, `platform-wazuh`, `platform-workstation`, `platform-customer-gateway`, `platform-staff-keycloak`, `platform-console migrate|stripe-values|runner-token`), staff Keycloak jobs |
 
 
 These forms are root only, and **no operator can run them**:
@@ -196,6 +199,17 @@ root-owned platform-reviewed-apply for `tofu/prod-forge-openbao`,
 only when it is exactly the Deploy record's creates and updates, with no
 delete, replace, import or move, then checks that a second plan is empty; see
 [bounded reviewed apply](gateway-operator-route.md#bounded-reviewed-apply-1118).
+The separate Arc-only 1184 widgets-state-key|bootstrap-plan|bootstrap|mint|plan|apply SHA
+route runs only platform-gateway-widgets for Gandalf #1164. The bootstrap-plan
+mode shows its full refreshed plan without apply before the live go. Bootstrap admits
+ONLY the exact gateway-widgets bucket create in the full refreshed plan;
+DNS admits ONLY its fixed CNAME create. It grants no arbitrary stack, target,
+flags, path, counts, shared samuel login, Aegis or Wit operation. State-key
+returns encrypted-only, repeat-stable custody for a later reviewed ciphertext
+PR and role install. Four separately scoped state/DNS tokens retain attended
+secret approvals; bootstrap's broad one-hour token is revoked after every run.
+Source support is NOT a live go. See the [ordered setup and uncertainty
+contract](../tofu/gateway-widgets/README.md#first-setup).
 The separate Arc-only `1047 retire-worker-hooks SHA` and
 `1047 retire-worker-connect SHA` run root-owned platform-retire-worker for
 that one retired Worker and its custom domain in `tofu/retire`: three
@@ -340,9 +354,6 @@ Send one value on stdin through the authenticated operator connection.
   and enabled fields. It cannot set passwords or assert email verification.
 - `TF_VAR_internal_account_owner` also belongs only to `plan|apply/keycloak.env`:
   one roster email, the Owner of the Arc Forge account (`tofu/keycloak` internal.tf).
-- `TF_VAR_clawrouter_admins` also belongs only to `plan|apply/keycloak.env`:
-  a one-line JSON list of distinct roster emails who must sign in with a
-  security key (`tofu/keycloak` signin-rules.tf). `[]` removes them all.
 - These files must already exist with protected credentials.
   The command preserves unrelated fields and requires `--replace` for an existing input.
 - For work-gateway, use team.arcforge.space for TF_VAR_hostname. The required
@@ -522,9 +533,12 @@ so they hold the box for a short time. Users, model sign-in and a full set-up
 all write the same OpenClaw config file and restart the Gateway, so two writes
 to one box never run together. Writes to different boxes run at the same time.
 
-Arc and Aegis get a job's output when the job ends, so they see the
-`waiting:` line only then. A job that stops at the limit exits nonzero and
-nothing ran; the operator route still reports any nonzero exit as "reconcile".
+With the plain form, Arc and Aegis get a job's stdout only when the job ends,
+and never its `waiting:` line. With `job-start` (#1170), the job runs on after
+the connection closes and any session reads its full output, lock lines
+included, while it runs ([detached jobs](gateway-operator-route.md#detached-jobs-and-live-output-1170)).
+A job that stops at the limit exits nonzero and nothing ran; the operator
+route still reports any nonzero exit as "reconcile".
 
 `queue-check job` checks newest main and the window when a job is sent, and
 names that commit. The job runs that commit (it is pinned), so it runs the

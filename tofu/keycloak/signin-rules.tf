@@ -7,14 +7,15 @@
 # - signin-security-key: a security key at every sign-in, also after a
 #   passkey. A code app is not enough.
 #
-# A person gets a rule from a group: Arc Forge staff (the floor, below),
-# ClawRouter admins (below), or an account whose Owner picks a rule in the
-# console (a console change: the Worker gives the account's members the role).
-# Not every staff member needs a security key; all staff need a second step.
+# Nothing in this stack gives a rule to anyone. An account's Owner picks the
+# rule for their account in the console, and the Arc Forge account is an
+# account like any other (Samuel, 13 Nov 2026 22:36 UTC). This realm is the
+# public one: no group in it opens infrastructure. Infrastructure admin
+# (ClawRouter included) belongs to the staff Keycloak and its gateways.
 #
 # Each sign-in step names its method in the token's amr claim ("pwd", "otp",
-# "hwk"), so a Cloudflare Access door can ask for a security key: the
-# cloudflare-access client carries the amr mapper and Access gets the claim.
+# "hwk"), so a door can ask for a security key: the cloudflare-access client
+# carries the amr mapper and Access gets the claim.
 # Proof: ui/e2e/signin-rules.spec.ts on the real Keycloak 26.8.1.
 
 locals {
@@ -37,54 +38,6 @@ resource "keycloak_role" "security_key" {
   realm_id    = keycloak_realm.arcforge.id
   name        = local.security_key_role
   description = "Sign-in rule: a security key at every sign-in."
-}
-
-# ---- The floor for Arc Forge staff: a second step, of any kind. ----
-resource "keycloak_group" "staff_signin" {
-  realm_id = keycloak_realm.arcforge.id
-  name     = "arcforge-staff-signin"
-}
-
-resource "keycloak_group_roles" "staff_signin" {
-  realm_id = keycloak_realm.arcforge.id
-  group_id = keycloak_group.staff_signin.id
-  role_ids = [keycloak_role.second_step.id]
-}
-
-# Authoritative, like the Arc Forge account: every enabled roster person.
-resource "keycloak_group_memberships" "staff_signin" {
-  realm_id = keycloak_realm.arcforge.id
-  group_id = keycloak_group.staff_signin.id
-  members  = [for email in local.internal_staff : keycloak_user.application_staff[email].username]
-}
-
-# ---- ClawRouter administrators: a security key every time. ----
-variable "clawrouter_admins" {
-  type        = list(string)
-  default     = []
-  description = "Application staff emails (keys of application_staff) who administer ClawRouter. They must sign in with a security key. A protected operator input, like the roster."
-
-  validation {
-    condition     = alltrue([for email in var.clawrouter_admins : contains(keys(var.application_staff), email)])
-    error_message = "A ClawRouter administrator must be a person in application_staff."
-  }
-}
-
-resource "keycloak_group" "clawrouter_admins" {
-  realm_id = keycloak_realm.arcforge.id
-  name     = "clawrouter-admins"
-}
-
-resource "keycloak_group_roles" "clawrouter_admins" {
-  realm_id = keycloak_realm.arcforge.id
-  group_id = keycloak_group.clawrouter_admins.id
-  role_ids = [keycloak_role.security_key.id]
-}
-
-resource "keycloak_group_memberships" "clawrouter_admins" {
-  realm_id = keycloak_realm.arcforge.id
-  group_id = keycloak_group.clawrouter_admins.id
-  members  = [for email in sort(var.clawrouter_admins) : keycloak_user.application_staff[email].username if var.application_staff[email].enabled]
 }
 
 # ---- The amr claim for Cloudflare Access. ----

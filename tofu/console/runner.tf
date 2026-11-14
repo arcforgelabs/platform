@@ -64,8 +64,9 @@ locals {
   ] : []
 }
 
-# The runner's two headers. The install pull request places them on the
-# gateway as order-runner/runner-api-token.json (platform-order-runner
+# The runner's two headers. `sudo -n platform-console runner-token main`
+# reads them as root and places them on the gateway as
+# order-runner/runner-api-token.json (platform-order-runner
 # RUNNER_API_TOKEN); they are never printed.
 output "order_runner_api_token" {
   description = "client_id and client_secret of the order runner's Access service token, or null."

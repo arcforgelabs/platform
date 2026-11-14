@@ -286,7 +286,11 @@ class ShelfList(unittest.TestCase):
                     continue
                 with self.subTest(tasks=path.name, task=task["name"]):
                     if task.get("changed_when") is False:
-                        self.assertIs(task.get("check_mode"), False, "a read must run in check mode too")
+                        # A read whose result a later task uses must run in check
+                        # mode too. One with no result (a step that never reports
+                        # a change, such as systemd-tmpfiles --create) may skip.
+                        if "register" in task:
+                            self.assertIs(task.get("check_mode"), False, "a read must run in check mode too")
                     else:
                         guard = tasks[n + 1] if n + 1 < len(tasks) else {}
                         self.assertIn("ansible.builtin.debug", guard)
