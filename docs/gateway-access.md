@@ -501,15 +501,9 @@ Never copy an apply credential into a plan file.
 
 ## Legacy Stripe retirement (#1266)
 
-The fixed Haven-only `1266 stripe-cleanup-check|apply SHA` route runs the
-installed `platform-stripe-cleanup` owner against its exact reviewed source
-manifest. It archives only listed products/prices, deletes only four listed
-coupons and the old gateway endpoint, and protects all eleven #1238 objects.
-An incomplete manifest refuses before reading the existing restricted apply key;
-an uncertain apply permanently blocks repeats pending reviewed reconciliation.
-No arbitrary ID, Tofu state, secret grant or customer-history operation is
-admitted. See the [scope, custody and recovery contract](operations/stripe-cleanup-1266.md).
-Source support is not role installation or live acceptance.
+Haven-only `1266 stripe-cleanup-check|apply SHA` retires only the source-defined
+legacy inventory and protects all eleven #1238 objects. See the
+[scope, custody, admission and no-repeat recovery contract](operations/stripe-cleanup-1266.md).
 
 ## What Samuel does by hand
 

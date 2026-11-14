@@ -158,9 +158,7 @@ def checked(row, obj, protected=False):
         raise Refused("a required object is missing")
     if obj.get("id") != row["id"] or obj.get("object") != row["kind"] or obj.get("livemode") is not True:
         raise Refused("Stripe object identity or live mode differs from the manifest")
-    expected = row["expect"]
-    if any((not isinstance(obj.get(key), dict) or any(obj[key].get(k) != v for k, v in value.items()))
-           if isinstance(value, dict) else obj.get(key) != value for key, value in expected.items()):
+    if any(obj.get(key) != value for key, value in row["expect"].items()):
         raise Refused("Stripe object name or attributes differ from the manifest")
     if row["kind"] in ("product", "price"):
         if type(obj.get("active")) is not bool or protected and obj["active"] is not True:

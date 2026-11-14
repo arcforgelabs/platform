@@ -1,115 +1,81 @@
 # Legacy Stripe cleanup — Deploy #1266
 
-Source owner: `platform-stripe-cleanup`, installed by the gateway-runner role.
-Deploy: https://github.com/arcforgelabs/platform/issues/1266.
-Samuel authorized the limited route, legacy archives, four coupon deletes and
-old endpoint delete. Source support is not installation or live acceptance.
+[Deploy #1266](https://github.com/arcforgelabs/platform/issues/1266) authorizes
+archiving ten named legacy products and all their associated prices, deleting
+four named coupons and the old gateway webhook, and preserving the eleven
+#1238 objects. No other product, customer, subscription, invoice, payment,
+promotion-code or API-key operation is admitted. No Tofu state is changed.
 
-## Scope and prerequisites
+## Source and preflight
 
-- Gateway-only, root through the existing operator route. No new service,
-  supplier, key, grant, general shell, arbitrary provider command or Tofu state.
-- Parent owns independent review, required CI, publication, merge, role run and
-  live effects. First deliverable is local source and focused tests only.
-- The checked-in `ansible/roles/gateway-runner/files/stripe-cleanup-1266.json`
-  contains the complete approved dashboard manifest from 15 November 2026
-  Adelaide: account acct_14bXQqG07jWG2NIf, exactly ten legacy products with
-  names, four exact coupon IDs/names and the exact old endpoint ID/URL.
-  No target is inferred from a name or an all-products query.
-- Every associated price of those ten products is in scope. Root discovers
-  complete bounded inventories and independently retrieves every exact price
-  to validate its live type, active state and exact product relation before
-  any write. Check reports total and active product/price counts.
-- Five source-defined protected roots identify the eleven new #1238 objects:
-  the three exact new product IDs, own-team coupon ID and console endpoint ID.
-  Product names must be exactly Personal claw, Team server and Arc Forge credits
-  as a set. Their independently retrieved, complete price inventories must
-  match the six exact source-defined `protected_price_ids` extracted from
-  the existing #1238 evidence, all active and live. All eleven full objects are kept
-  only in memory for post-write equality; no price, name or attribute is guessed.
-- Row schema is `{"kind": "product", "id": "prod_…", "expect": {"name": "exact name"}}`.
-  Target products/coupons require exact names; endpoint requires exact URL.
-  Protected product/coupon rows use empty `expect`: preservation is ID-bound,
-  not mutation-bound; product-name set and six-price checks run at preflight.
-  No price rows, duplicate or overlapping IDs are allowed. An incomplete or
-  `ready:false` manifest refuses before credential access.
+The source-owned `ansible/roles/gateway-runner/files/stripe-cleanup-1266.json`
+records the approved 15 November 2026 Adelaide dashboard inventory for account
+`acct_14bXQqG07jWG2NIf`. Targets require exact product/coupon names or endpoint
+URL. The protected roots and six protected price IDs are explicit. Duplicate,
+overlapping, incomplete or `ready:false` manifests refuse before credential access.
 
-## Runtime contract
+The installed `platform-stripe-cleanup` owner uses the existing main resolver,
+private source unpacker and fixed repository; its bytes must match the selected
+reviewed main commit. It holds the Stripe target lock, then shared role lock,
+and refuses an orphaned transient Stripe apply. Downloaded code never executes.
 
-Wire forms (Haven/arc-operator only):
+Preflight checks every target and all eleven protected live identities. Only
+the exact three protected products are queried for their price inventories;
+these must match the six exact active price IDs. Product names must be Personal
+claw, Team server and Arc Forge credits. Only the exact ten legacy products are
+queried for cleanup prices. All inventories are paginated and bounded; every
+price is independently retrieved and checked for its exact product relation.
+Wrong-product, protected or repeated IDs and incomplete inventories stop all
+writes. No all-products query or name-based discovery occurs.
+
+The existing root-only `apply/stripe.env` restricted live key stays in memory,
+never logs, argv, exports or copied files. HTTPS permits only api.stripe.com,
+no redirects/caller proxies, bounded responses and no retries. Existing four
+resource scopes suffice; the dashboard account is provenance and exact live
+object IDs bind the account without fetching account/customer details.
+
+## Operator sequence
+
+After independent source review, required CI and normal merge, install the
+reviewed role through the admitted owner and record the installation under
+#1266. Inspect relevant consumers and the exact check receipt before apply.
+Haven/arc-operator wire forms, including normal admission/detached-job support:
 
 ```text
 1266 stripe-cleanup-check FULL_REVIEWED_MAIN_SHA
 1266 stripe-cleanup-apply FULL_REVIEWED_MAIN_SHA
 ```
 
-Both use the existing main resolver and safe source unpacker, fixed repository,
-stripe target lock followed by shared gateway-role lock, and fixed installed
-owner. The executing owner's bytes must equal that selected main source.
-No downloaded program executes as root. Refuse an outstanding transient Stripe
-apply even if its original lock holder died.
-
-The root owner reads only the existing `apply/stripe.env` restricted live key
-into memory. It never prints/copies it, exports it or passes it in argv. HTTPS
-uses only api.stripe.com, no redirects or caller proxies, bounded responses and
-no transport retries. Existing Products/Prices/Coupons/Webhook Endpoints rights
-suffice: account provenance is dashboard evidence; exact live target and
-protected IDs bind the key without fetching Account or customer details.
-
-Before any write: validate all eleven protected live identities, all target
-IDs/names/attributes and complete paginated price inventories for only the ten
-legacy products. Every discovered price is independently retrieved; wrong
-relations, protected/duplicate IDs or incomplete inventory stop everything.
-No all-products selection occurs. Check prints proposed kind/ID actions and
-total/active product and price counts. Existing retired objects are no-op.
-
-Apply archives prices then products with only `active=false`; deletes only the
-manifest coupons and old `https://gateway.arcforge.au/webhooks/stripe` endpoint.
-No customer, subscription, invoice, payment, promotion-code or API-key call is
-possible. Deleting a coupon does not change existing discounts (Stripe's
-[contract](https://docs.stripe.com/api/coupons/delete)). New console endpoint
-`https://platform.arcforge.au/webhooks/stripe` and all new objects remain.
-Each reply and follow-up GET must confirm the exact effect. Then full preflight
-and protected-object equality run again. No object payload is logged or saved.
+Check is read-only at Stripe; it reports exact kind/ID actions and total/active
+product/price counts. Apply archives prices then products using only
+`active=false`, then deletes the four coupons and old gateway endpoint.
+Existing retired objects are no-op. Every reply and follow-up GET must confirm
+the exact effect; final preflight and full protected-object equality precede
+completion. Only safe structured receipts are printed, never object payloads.
+Source tests do not prove installed admission or provider acceptance; record
+actual check/apply results under #1266. Stripe documents
+[product archival](https://docs.stripe.com/api/products/update),
+[price archival](https://docs.stripe.com/api/prices/update),
+[coupon deletion preserving existing discounts](https://docs.stripe.com/api/coupons/delete)
+and [endpoint deletion](https://docs.stripe.com/api/webhook_endpoints/delete).
 
 ## Uncertain or interrupted apply
 
-The root-only `/var/lib/platform-stripe-cleanup-1266/` journal fsyncs an exclusive
-`started.json` before any provider request, and pending/confirmed kind+ID records
-for each effect. `complete.json` is written only after full verification.
-Any error, signal or lost reply leaves the one-shot apply blocked across sessions,
-commits and reboot. It never repeats a write automatically, even a known failed
-request. Check remains available and reports `reconcile`; parent records observed
-outcomes under #1266. There is deliberately no reset, clear or resume command:
-recovery that requires another write needs a separately reviewed bounded repair,
-not journal removal or a blanket retry. After completed cleanup a repeat apply
-can only verify no-op; drift refuses new writes.
+Root-only `/var/lib/platform-stripe-cleanup-1266/` durably reserves
+`started.json` before any write and records each pending/confirmed kind+ID.
+`complete.json` follows full verification only. An interrupted/error/uncertain
+apply blocks all later writes across sessions, commits and reboot; check
+remains available and reports `reconcile`. Record observed effects under #1266.
+There is no reset, clear or resume route: further writes need a separately
+reviewed bounded repair, never journal deletion or a blanket retry. A completed
+apply can verify no-op only; drift refuses new writes.
 
-## Source evidence
+## Focused proof
 
-Focused proof (synthetic HTTPS and temporary filesystem only):
-
-```sh
-python3 -I ansible/roles/gateway-runner/tests/test-platform-stripe-cleanup.py
-python3 -I scripts/gateway/test-operator-client.py
-python3 -I scripts/gateway/test-operator-jobs.py
-git diff --check
-```
-
-Proof exercises check/no-op, exact retirement, protected objects, complete
-preflight before writes, wrong-product price/name refusal, source mismatch,
-not-ready manifest, lost-success/error stop and durable no-repeat behavior.
-CI runs the focused owner suite in the existing checks-roles job; required
-platform/ci-gate and independent review remain. API documentation corroborates
-[archive product](https://docs.stripe.com/api/products/update),
-[archive price](https://docs.stripe.com/api/prices/update) and
-[endpoint delete](https://docs.stripe.com/api/webhook_endpoints/delete).
-Fixtures do not prove installed permissions or provider acceptance. Parent must
-review consumers, install reviewed source, rehearse
-check/admit and record live result. No live provider call or role install was
-performed by this source task.
-
-Local focused evidence at the final source task: cleanup **16 pass**, existing
-operator client **22 pass**, detached jobs **17 pass**, batch **31 pass**; Python
-compilation and diff whitespace checks passed. Provider, sudo/sshd admission,
-role installation, independent review and required remote CI were not run here.
+Run `python3 -I ansible/roles/gateway-runner/tests/test-platform-stripe-cleanup.py`,
+`python3 -I scripts/gateway/test-operator-client.py`,
+`python3 -I scripts/gateway/test-operator-jobs.py` and `git diff --check`.
+The cleanup suite uses synthetic HTTPS and a temporary filesystem, covering
+scope/protection, complete preflight, source binding, pagination, check/no-op
+and lost-success/error no-repeat behavior. It runs in existing checks-roles CI;
+required platform/ci-gate and independent review remain.

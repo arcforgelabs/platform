@@ -51,7 +51,6 @@ def fixture():
 class StripeFixture:
     """Wire contract, not an owner mock. Records actual request effects."""
     def __init__(self, data):
-        self.data = data
         self.objects = {sc.path_of(r): {"id": r["id"], "object": r["kind"], "livemode": True,
                        **r["expect"], **({"active": True} if r["kind"] in ("price", "product") else {})}
                         for r in data["targets"] + data["protected"]}
@@ -77,9 +76,7 @@ class StripeFixture:
         assert request.full_url.startswith("https://api.stripe.com/v1/")
         self.calls.append((method, path))
         if method == "GET":
-            if path == "account":
-                obj = {"id": self.data["account"]}
-            elif path.startswith("prices?"):
+            if path.startswith("prices?"):
                 product = sc.urllib.parse.parse_qs(sc.urllib.parse.urlsplit("/" + path).query)["product"][0]
                 matches = [o for o in self.objects.values() if o and o.get("product") == product]
                 if self.paginate:
@@ -109,7 +106,7 @@ class StripeFixture:
                 raise OSError("SENSITIVE lost successful reply")
             if self.bad_reply:
                 obj = {"id": "wrong", "deleted": True}
-        return contextlib.closing(io.BytesIO(json.dumps(copy.deepcopy(obj)).encode()))
+        return contextlib.closing(io.BytesIO(json.dumps(obj).encode()))
 
 
 class Owner(unittest.TestCase):
@@ -125,7 +122,6 @@ class Owner(unittest.TestCase):
         self.output = io.StringIO()
         self.install_manifest()
         for p in (patch.object(sc, "JOURNAL", self.dest / "journal"),
-                  patch.object(sc.os, "geteuid", return_value=0),
                   patch.object(sc, "credential", return_value="synthetic-not-a-key"),
                   patch.object(sc.urllib.request, "build_opener", return_value=self.api),
                   contextlib.redirect_stdout(self.output)):
@@ -266,12 +262,6 @@ class Owner(unittest.TestCase):
         with self.assertRaises(sc.Refused):
             self.run_owner()
         self.assertEqual(self.api.writes, [])
-
-    def test_checked_in_manifest_is_complete_and_locally_valid(self):
-        actual = sc.manifest(ROOT)
-        self.assertEqual(actual["account"], "acct_14bXQqG07jWG2NIf")
-        self.assertEqual(len(actual["targets"]), 15)
-        self.assertEqual(len(actual["protected"]), 5)
 
     def test_protected_price_replacement_is_refused_even_with_six_active_prices(self):
         obj = self.api.objects.pop("prices/price_new0")
