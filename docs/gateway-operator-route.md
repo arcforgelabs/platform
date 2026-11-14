@@ -165,9 +165,14 @@ token name, file or option; they are fixed in the tool.
   `secrets/tofu-state/<stack>.sops.yaml` and a role run. A second run prints
   the same bytes.
 - `keys` mints the plan token (read) and the apply token (write) into
-  `plan/<stack>.env` and `apply/<stack>.env`. Each needs one approval on
-  Samuel's device, works only from the gateway's address and ends after 90
-  days. It never writes over a file or adds to one.
+  `plan/<stack>.env` and `apply/<stack>.env`, under one approval on Samuel's
+  device for the listed steps (the batch protocol of `1166 order-state-setup`).
+  For each missing file the list is: revoke a token of that name that is
+  bound to the gateway's address (`--missing-ok`), then mint it. A token whose
+  file is missing has no key that anyone holds, and its name would block the
+  mint. Each token works only from the gateway's address and ends after 90
+  days. It never writes over a file or adds to one. A stop prints the step
+  and mint-token's exit code, as `platform-order-setup` does (#1225).
 
 The order for a new stack is: state bucket, `state-key`, the ciphertext pull
 request and a role run, `keys`, `tofu-plan-<stack> SHA`, then the bounded

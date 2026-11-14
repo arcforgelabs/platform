@@ -738,7 +738,9 @@ class IntegrationTests(unittest.TestCase):
         # 1184 widgets-setup prints the same lines under its own name. One job's lines only.
         widgets = [line.replace("platform-order-setup:", "platform-gateway-widgets:") for line in lines]
         self.assertEqual(client.approval_steps("\n".join(widgets) + "\n"), {"pid": 4321, "covers": rows})
-        for bad in ([lines[0]] + widgets[1:], [widgets[0]] + lines[1:], widgets[:2] + lines[2:],
+        stack = [line.replace("platform-order-setup:", "platform-stack-setup:") for line in lines]
+        self.assertEqual(client.approval_steps("\n".join(stack) + "\n"), {"pid": 4321, "covers": rows})
+        for bad in ([lines[0]] + widgets[1:], [widgets[0]] + lines[1:], widgets[:2] + lines[2:], [stack[0]] + widgets[1:],
                     [line.replace("platform-order-setup:", "platform-other:") for line in lines]):
             with self.subTest(bad=bad), self.assertRaises(client.Refused):
                 client.approval_steps("\n".join(bad) + "\n")

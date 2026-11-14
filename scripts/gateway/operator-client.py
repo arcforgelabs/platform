@@ -323,14 +323,14 @@ def follow(job, config, on_output, *, offset=0, poll=10, sleep=time.sleep):
 
 
 def approval_steps(output):
-    """From the output of a batch job (order-state-setup, 1184 widgets-setup):
+    """From the output of a batch job (order-state-setup, 1184 widgets-setup, 1196 stack-keys):
     its approval process and the whole list of steps that the one approval covers.
 
     Refused unless the output holds one approval process and steps 1 to m in
     order, all from one job, so a list that was read only in part never goes
     into a message."""
     text = output.decode("utf-8", "replace") if isinstance(output, bytes) else output
-    job = r"(platform-order-setup|platform-gateway-widgets)"
+    job = r"(platform-order-setup|platform-gateway-widgets|platform-stack-setup)"
     pids = re.findall(r"^" + job + r": approval process ([1-9][0-9]{0,6})$", text, re.M)
     rows = re.findall(r"^" + job + r": this one approval covers (step ([1-8]) of ([1-8]): (?:mint|revoke) [a-z0-9][a-z0-9-]{0,99})$", text, re.M)
     if (len(pids) != 1 or not rows or {row[0] for row in rows} != {pids[0][0]}

@@ -272,7 +272,7 @@ delete, replace, import or move, then checks that a second plan is empty; see
 `1196 stack-state-key-clawrouter-access SHA` and
 `1196 stack-keys-clawrouter-access SHA` run the first set-up of that stack
 (platform-stack-setup): its state key as ciphertext, and its plan and apply
-key files with one device approval each; see
+key files under one device approval for the listed steps; see
 [first set-up of a stack](gateway-operator-route.md#first-set-up-of-a-stack-1196).
 `tools-run SHA` fills the tool shelf of a commit beside other jobs
 (`platform-role-self tools`).
