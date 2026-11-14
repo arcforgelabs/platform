@@ -67,6 +67,7 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -101,6 +102,9 @@ KNOWN_HOSTS = "/root/.ssh/known_hosts"
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "root@wazuh-1"]
 # status and report must not accept a first-contact key.
 SSH_KNOWN = ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "root@wazuh-1"]
+# One line per known agent from archives.json: name and event time, no payload.
+EVENT_METADATA = ('fromjson? | select((.agent.name // "") | test("^(prod-forge-gateway|prod-keycloak|'
+                  'prod-forge-openbao(-2|-3|-unseal)?)$")) | [.agent.name, .timestamp] | @tsv')
 REMOTE = {
     # cloud-init-output.log never holds a password: the first-boot script
     # sends the installer's output to install.log. From that log and the
@@ -137,10 +141,17 @@ REMOTE = {
               "echo '--- archive writer state'; "
               "if test -s /etc/wazuh-archive/r2.env; then echo writer-present; "
               "else echo 'writer-absent: uploads deferred by Deploy 728'; fi; "
+              "echo '--- agent detail as wazuh-db sees it (no keys)'; "
+              "for id in $(/var/ossec/bin/agent_control -l | sed -n 's/^ *ID: \\([0-9]*\\),.*/\\1/p'); do "
+              "[ \"$id\" = 000 ] || /var/ossec/bin/agent_control -i \"$id\" | "
+              "grep -E '^ *(Agent ID|Agent Name|Status|Client version|Last keep alive):'; done; echo; "
+              "echo '--- wazuh-db and agent group lines in ossec.log'; "
+              "grep -E 'wazuh-db|wdb|group' /var/ossec/logs/ossec.log 2>/dev/null | grep -vi pass | tail -n 40; echo; "
               "echo '--- recent agent event metadata (no payload)'; "
+              # -R + fromjson?: the line being written at the end of the file is
+              # cut short; skip it instead of failing the whole read.
               "tail -n 20000 /var/ossec/logs/archives/archives.json 2>/dev/null | "
-              "jq -r 'select(.agent.name | test(\"^(prod-forge-gateway|prod-keycloak|prod-forge-openbao(-2|-3|-unseal)?)$\")) "
-              "| [.agent.name, .timestamp] | @tsv' | "
+              f"jq -Rr {shlex.quote(EVENT_METADATA)} | "
               "awk '{n[$1]++; t[$1]=$2} END {for (h in n) print h, n[h], t[h]}'; "
               "free -m; df -h /",
     "read": f"cat {FILE}",
