@@ -141,7 +141,18 @@ resource "cloudflare_workers_script" "console" {
     # The person's account pages at the sign-in service: the console's
     # "Sign-in and security" page opens Signing in there.
     { type = "plain_text", name = "ACCOUNTS_URL", text = var.accounts_url },
-  ], local.account_bindings, local.runner_bindings, local.order_db_bindings, local.checkout_bindings, local.credit_bindings)
+  ], local.account_bindings, local.runner_bindings, local.order_db_bindings, local.checkout_bindings, local.credit_bindings, local.error_bindings)
+}
+
+# Error reports: the page and the Worker send errors to Sentry through the
+# Worker's /api/errors route (ui/worker/errors.ts), which strips anything
+# that can name a person. Grafana reads the Sentry project and alerts. The
+# route also needs CONSOLE_ORIGIN (the account routes). Empty: no binding,
+# and nothing leaves the Worker.
+locals {
+  error_bindings = var.sentry_dsn == "" ? [] : [
+    { type = "plain_text", name = "SENTRY_DSN", text = var.sentry_dsn },
+  ]
 }
 
 data "cloudflare_zone" "site" {

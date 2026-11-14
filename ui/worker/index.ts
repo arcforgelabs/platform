@@ -8,6 +8,7 @@
 //   KEYCLOAK_ACCESS_CLIENT_SECRET (keycloak.ts)
 //   order runner API (optional): var RUNNER_ACCESS_AUD, secret
 //   RUNNER_CLIENT_ID, and the D1 CHECKOUT_DB (runner.ts)
+//   error reports (optional): var SENTRY_DSN (errors.ts)
 import { AccessError, verifyAccess } from './access'
 import { HttpError } from './authz'
 import {
@@ -17,6 +18,7 @@ import {
 } from './checkout'
 import { clawsFor, parseClaws } from './claws'
 import type { CreditsEnv } from './credits'
+import { handleErrorReport, reportWorkerError, type ErrorsEnv } from './errors'
 import {
   ConflictError,
   KeycloakError,
@@ -32,7 +34,8 @@ import { handleGrants } from './routes/grants'
 import { handleTeam } from './routes/team'
 import { handleRunner, type RunnerEnv } from './runner'
 
-export interface Env extends CheckoutEnv, CreditsEnv, KeycloakEnv, RunnerEnv {
+export interface Env
+  extends CheckoutEnv, CreditsEnv, ErrorsEnv, KeycloakEnv, RunnerEnv {
   ASSETS: Fetcher
   CLAWS: KVNamespace
   ACCESS_TEAM_DOMAIN: string
@@ -78,10 +81,14 @@ export async function handleApi(
   deps: {
     verify?: typeof verifyAccess
     directory?: AccountsDirectory | null
+    fetcher?: typeof fetch
   } = {}
 ): Promise<Response> {
   const url = new URL(request.url)
-  const refused = writeRefused(request, env)
+  // Error reports come as a Sentry envelope (plain text), so they skip the
+  // JSON write rule; errors.ts checks the origin and the size instead.
+  const report = url.pathname === '/api/errors'
+  const refused = report ? null : writeRefused(request, env)
   if (refused) return refused
 
   let identity
@@ -94,6 +101,7 @@ export async function handleApi(
     if (e instanceof AccessError) return json({ error: 'not signed in' }, 401)
     throw e
   }
+  if (report) return handleErrorReport(request, env, deps.fetcher)
 
   const dir = deps.directory === undefined ? directoryFrom(env) : deps.directory
   const ctx: RouteContext = {
@@ -192,18 +200,35 @@ const security = {
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(
+    request: Request,
+    env: Env,
+    ctx?: ExecutionContext
+  ): Promise<Response> {
     const url = new URL(request.url)
-    // The runner API has its own Access app and token (runner.ts): it never
-    // takes a person's sign-in, and a person's route never takes the token.
-    const res = url.pathname.startsWith('/api/runner/')
-      ? await handleRunner(request, env)
-      : url.pathname.startsWith('/api/')
-        ? await handleApi(request, env)
-        : url.pathname.startsWith('/checkout/') ||
-            url.pathname === '/webhooks/stripe'
-          ? await handleCheckout(request, env, directoryFrom(env) ?? undefined)
-          : await env.ASSETS.fetch(request)
+    let res: Response
+    try {
+      // The runner API has its own Access app and token (runner.ts): it never
+      // takes a person's sign-in, and a person's route never takes the token.
+      res = url.pathname.startsWith('/api/runner/')
+        ? await handleRunner(request, env)
+        : url.pathname.startsWith('/api/')
+          ? await handleApi(request, env)
+          : url.pathname.startsWith('/checkout/') ||
+              url.pathname === '/webhooks/stripe'
+            ? await handleCheckout(
+                request,
+                env,
+                directoryFrom(env) ?? undefined
+              )
+            : await env.ASSETS.fetch(request)
+    } catch (e) {
+      // An error no route handled: report it (path only), then answer 500.
+      const sent = reportWorkerError(e, url.pathname, env)
+      if (ctx) ctx.waitUntil(sent)
+      else await sent
+      res = json({ error: 'internal error' }, 500)
+    }
     const out = new Response(res.body, res)
     for (const [k, v] of Object.entries(security)) out.headers.set(k, v)
     if (
