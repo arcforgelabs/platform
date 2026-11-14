@@ -274,11 +274,15 @@ nothing is minted until he approves on his own device. Start them with
   can hold provider text, never reaches the job log. init alone tries again,
   up to 6 times 15 s apart, on a 401, a 403 or a network error, because R2
   can take some seconds to take the S3 keys of a new token (Deploy #1219).
-  A mint or revoke that stops names its place (the approval, or its step
-  of the list) and mint-token's exit code: 1 is a refusal or no approval in
-  time, 2 is refused arguments (a mint with 1 or 2 left no token), 3 is a
-  token that can exist with no key file. mint-token's own output never
-  shows: it can hold the approval link.
+  A mint or revoke that stops names its action (`mint` or `revoke`) and
+  mint-token's exit code. 1 is every stop of mint-token's own: a refusal,
+  no approval in time, or an OpenBao, network or file error. 2 is refused
+  arguments. A mint with 1 or 2 left no new token. 3 is a mint whose token
+  can exist with no key file. Any other code (a kill, for example) has no
+  known cause, and a token can exist. After a revoke that stops, the token
+  can still exist. `order-state-setup` also names the place: the approval,
+  or the step of its list. mint-token's own output never shows: it can
+  hold the approval link.
 - `order-state-setup` is `order-state-buckets`, then
   `order-stripe-state-keys`, with one approval (Samuel chose "Yes, one
   approval for a list" on 14 November 2026). It uses
