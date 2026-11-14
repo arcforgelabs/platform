@@ -110,24 +110,30 @@ revoke_root() {
 # revokes that token's child tokens. Accessors go on stdin, not argv. Prints
 # display names, issue times and a count only.
 stray_root_revoke() {
-  local self list acc info out n=0
+  local self list acc info err rc out n=0
   self="$(bao token lookup -format=json | jq -er .data.accessor)" || die "cannot read this run's own token"
   list="$(bao list -format=json auth/token/accessors | jq -er '.[]')" || die "cannot list the token accessors; nothing revoked"
   grep -qxF -- "$self" <<<"$list" || die "the accessor list does not hold this run's own token; nothing revoked"
+  err="$(mktemp)"
   while IFS= read -r acc; do
     [ -n "$acc" ] && [ "$acc" != "$self" ] || continue
-    if ! info="$(printf '%s' "$acc" | bao write -format=json auth/token/lookup-accessor accessor=- 2>&1)"; then
-      # A short-lived token can expire between the list and its lookup.
-      grep -q 'invalid accessor' <<<"$info" && continue
+    if ! info="$(printf '%s' "$acc" | bao write -format=json auth/token/lookup-accessor accessor=- 2>"$err")"; then
+      # A short-lived token can expire or go between the list and its lookup.
+      grep -qE 'invalid accessor|bad token' "$err" && continue
+      rm -f "$err"
       die "cannot look up a token accessor; stopped"
     fi
-    jq -e '.data.policies | index("root")' <<<"$info" >/dev/null || continue
+    rc=0
+    jq -e '(.data.policies | type) == "array" and (.data.policies | index("root")) != null' <<<"$info" >/dev/null || rc=$?
+    [ "$rc" = 1 ] && continue
+    [ "$rc" = 0 ] || { rm -f "$err"; die "a token lookup answer is not readable; stopped"; }
     out="$(jq -r '"\(.data.display_name) issued \(.data.issue_time)"' <<<"$info")"
-    printf '%s' "$acc" | bao write auth/token/revoke-accessor accessor=- >/dev/null ||
-      die "revoke of a stray root token ($out) failed"
+    printf '%s' "$acc" | bao write auth/token/revoke-accessor accessor=- >/dev/null 2>"$err" ||
+      { rm -f "$err"; die "revoke of a stray root token ($out) failed"; }
     say "revoked a stray root token: $out"
     n=$((n + 1))
   done <<<"$list"
+  rm -f "$err"
   say "stray root tokens revoked: $n"
 }
 

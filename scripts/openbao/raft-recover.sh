@@ -83,13 +83,31 @@ peers_json="$(for n in "${RECOVER_NODES[@]}"; do
   jq -nc --arg id "$n" --arg a "$(want "$n")" '{id: $id, address: $a, non_voter: false}'
 done | jq -sc .)"
 
-# A dropped SSH session must not stop this half way (all voters stopped), so
-# the run continues in its own transient unit; --pipe keeps the output here.
-if [ -z "${OPENBAO_RECOVER_PEERS:-}" ] && [ -z "${INVOCATION_ID:-}" ]; then
-  exec systemd-run --quiet --wait --pipe --collect --unit="openbao-raft-recover-$stamp" \
-    --setenv=PATH="$PATH" /bin/bash "$(realpath "$0")"
+# A dropped SSH session must not stop this half way (all voters stopped). So
+# the run is its own transient unit with one fixed name (systemd refuses a
+# second one while it runs), writing to a root-only log file, never to the
+# caller's terminal. The caller only follows that file.
+if [ -z "${OPENBAO_RECOVER_PEERS:-}" ] && [ -z "${RAFT_RECOVER_LOG:-}" ]; then
+  log="/var/log/openbao-raft-recover-$stamp.log"
+  install -m 0600 /dev/null "$log"
+  systemd-run --quiet --collect --unit=openbao-raft-recover \
+    -p StandardOutput="append:$log" -p StandardError="append:$log" \
+    --setenv=PATH="$PATH" --setenv=HOME=/root --setenv=LANG=C.UTF-8 --setenv=RAFT_RECOVER_LOG="$log" \
+    /bin/bash "$(realpath "$0")" || die "could not start the unit openbao-raft-recover (is one running already?); nothing done"
+  say "running as the unit openbao-raft-recover; log: $log (it goes on if this session drops)"
+  tail -n +1 -f "$log" &
+  follow=$!
+  sleep 1
+  while systemctl is-active --quiet openbao-raft-recover; do sleep 2; done
+  sleep 1
+  kill "$follow" 2>/dev/null || true
+  rc="$(sed -n 's/^RAFT_RECOVER_EXIT=//p' "$log" | tail -n 1)"
+  [ -n "$rc" ] || die "the unit ended with no exit line; read $log"
+  exit "$rc"
 fi
 
+# Until the full handler below: the exit line for the caller.
+trap 'echo "RAFT_RECOVER_EXIT=$?"' EXIT
 q_peers="$(printf '%q' "$peers_json")"
 
 # probe <node>: one word for the voter's state, read-only.
@@ -149,27 +167,31 @@ copied=()
 written=()
 own_token=false
 leader_api=''
-# On a stop part way, start every voter this run stopped again: with or
-# without peers.json, a running voter is no worse than before, and a rerun
-# of this step resumes from a voter stopped with our peers.json.
+# On a stop part way, start every voter this run holds stopped again: with
+# or without peers.json, a running voter is no worse than before, and a
+# rerun of this step resumes from a voter stopped with our peers.json. The
+# last line is always RAFT_RECOVER_EXIT=<code>, for the caller.
 # shellcheck disable=SC2329 # called by the EXIT trap
 report() {
   local rc=$? n
-  if [ "$own_token" = true ]; then BAO_ADDR="$leader_api" bao token revoke -self >/dev/null 2>&1 || true; fi
-  [ "$rc" = 0 ] && return 0
-  for n in "${stopped[@]}"; do
-    if on "$n" "systemctl start openbao" >/dev/null 2>&1; then say "$n: started again"; else say "$n: could NOT start again"; fi
-  done
-  say "recovery did NOT finish. Stopped by this run: ${stopped[*]:-none}. Copies made: ${copied[*]:-none} (at <data>.pre-recover-$stamp). peers.json written on: ${written[*]:-none}."
-  say "Nothing was deleted. Read the error above before you run this step again."
+  set +e
+  if [ "$own_token" = true ]; then BAO_ADDR="$leader_api" bao token revoke -self >/dev/null 2>&1; fi
+  if [ "$rc" != 0 ]; then
+    for n in "${stopped[@]}"; do
+      if on "$n" "systemctl start openbao" >/dev/null 2>&1; then say "$n: started again"; else say "$n: could NOT start again"; fi
+    done
+    say "recovery did NOT finish. Held stopped by this run: ${stopped[*]:-none}. Copies made: ${copied[*]:-none} (at <data>.pre-recover-$stamp). peers.json written on: ${written[*]:-none}."
+    say "Nothing was deleted. Read the error above before you run this step again."
+  fi
+  say "RAFT_RECOVER_EXIT=$rc"
 }
 trap report EXIT
 
+# Stop every voter, also one that probed down: a stop cancels a pending
+# automatic restart, so nothing starts OpenBao during the copy.
 for n in "${RECOVER_NODES[@]}"; do
-  if [ "${state[$n]}" = up ]; then
-    on "$n" "systemctl stop openbao; ! systemctl is-active --quiet openbao" ||
-      die "OpenBao on $n did not stop"
-  fi
+  on "$n" "systemctl stop openbao; ! systemctl is-active --quiet openbao" ||
+    die "OpenBao on $n did not stop"
   stopped+=("$n")
   say "$n: stopped"
 done
