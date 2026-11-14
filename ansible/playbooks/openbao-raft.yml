@@ -18,6 +18,14 @@
           - not openbao_main_seal.json.sealed
           - not (openbao_main_seal.json.migration | default(false))
         quiet: true
+    # A voter restart can move leadership. While any voter is listed at a
+    # loopback address, a leader move stops the vault (#1216, 14 Nov 2026).
+    # raft-recover is the repair; this run refuses until then.
+    - name: Refuse while any Raft voter is listed at a loopback address
+      ansible.builtin.command:
+        argv: ["bash", "{{ playbook_dir }}/../../scripts/openbao/raft-check.sh", "--addresses"]
+      changed_when: false
+      check_mode: false
 
 - name: Configure production Raft voters one at a time
   hosts: openbao
