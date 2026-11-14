@@ -11,7 +11,7 @@
 variable "order_db" {
   type        = bool
   description = "Make the console's D1 order database."
-  default     = false
+  default     = true
 }
 
 variable "order_db_bound" {

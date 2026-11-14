@@ -16,9 +16,16 @@ mock_provider "cloudflare" {
   }
 }
 
+# Every switch is off here, whatever its default is: each run turns on what
+# it tests. tests/live.tftest.hcl plans the defaults, as the gateway does.
 variables {
   state_passphrase = "test-passphrase-that-is-long-enough-000"
   customers_dir    = "tests/fixtures/customers"
+  order_db         = false
+  order_db_bound   = false
+  order_runner_api = false
+  checkout_open    = false
+  credits          = false
 }
 
 run "console_behind_arc_forge_sign_in" {
@@ -184,7 +191,7 @@ run "no_internal_boxes_without_the_arc_forge_account" {
   }
 }
 
-run "no_runner_api_by_default" {
+run "no_runner_api_when_off" {
   command = plan
   variables { console_bundle_dir = "tests/fixtures/bundle" }
 
@@ -217,7 +224,7 @@ run "runner_api_behind_its_own_service_token" {
   }
 }
 
-run "no_order_database_by_default" {
+run "no_order_database_when_off" {
   command = plan
   variables {
     console_bundle_dir = "tests/fixtures/bundle"
@@ -269,7 +276,7 @@ run "no_binding_without_a_database" {
   expect_failures = [var.order_db_bound]
 }
 
-run "no_public_checkout_by_default" {
+run "no_public_checkout_when_off" {
   command = plan
   variables {
     console_bundle_dir = "tests/fixtures/bundle"
@@ -366,7 +373,7 @@ run "only_catalogue_products_on_sale" {
   expect_failures = [terraform_data.catalogue_check]
 }
 
-run "no_credits_by_default" {
+run "no_credits_when_off" {
   command = plan
   variables {
     console_bundle_dir = "tests/fixtures/bundle"

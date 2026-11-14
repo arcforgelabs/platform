@@ -120,8 +120,9 @@ prod-forge-gateway: platform-order-runner (calls out only)
   -> D1 CHECKOUT_DB: paid orders (checkout_orders) and runner_orders
 ```
 
-Off by default. With `order_runner_api = true` the stack makes the app, the
-policy and the token, gives the Worker the two values, and outputs the
+On since step 9 of platform#1166: `order_runner_api = true` is the default,
+and `false` makes none of it. The stack makes the app, the policy and the
+token, gives the Worker the two values, and outputs the
 token as `order_runner_api_token` (sensitive) for the install pull request
 to place on the gateway. The routes answer 404 until the Worker also has the
 D1 order database (`order_db_bound`, below).
@@ -136,8 +137,10 @@ sudo -n platform-console migrate main
 order_db_bound = true    -> Worker binding CHECKOUT_DB
 ```
 
-Off by default, in two applies, so the Worker never sees a database without
-its tables (the account audit writes to it). The migrate job
+Two switches, in two applies, so the Worker never sees a database without
+its tables (the account audit writes to it). `order_db` is on since step 9
+of platform#1166. `order_db_bound` stays off until the migrate job has run
+(step 12). The migrate job
 (`ansible/roles/gateway-runner/files/platform-console`) takes a copy of merged
 main, holds this stack's lock, reads `order_database_id` with
 `platform-tofu list-outputs` and refuses a history that is not the pinned
