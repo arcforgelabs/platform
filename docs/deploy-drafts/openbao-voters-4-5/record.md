@@ -14,10 +14,9 @@ Related: #1168, #1203, #1214.
    `raft-check` lists three voters at their tailnet names. The voters job
    runs `raft-check --addresses` first (#1240), so it refuses while any voter
    is at a loopback address.
-2. #1214 (clients use any voter) is merged and installed by a gateway role
-   run, and the OpenBao Agent on Haven runs the picker (`platform-openbao
-   agent <sha>`). Arc points the OpenClaw vault plugin at
-   `http://127.0.0.1:8100` (the Agent's proxy).
+2. #1214 (clients use any voter) is merged (df674ad) and its gateway parts
+   are installed (Deploy #1215). Its Agent parts go in the first two jobs
+   below, at the three voters, before any new box.
 3. This source is merged inside the window only: `raft-check` then expects
    five voters, so a merge before the boxes exist makes it fail.
 4. The Arc routes for `wazuh-agent-openbao-4` and `-5` exist (deploy gate
@@ -32,6 +31,8 @@ supplier. Samuel's go on the record is the spend approval.
 
 | Job | Commands | Hand steps |
 |---|---|---|
+| agent | `platform-openbao agent-check <sha>` (dry run: picker, failover timer, loopback proxy 8100 on each `openbao_agents` machine), then `platform-openbao agent <sha>`; check each Agent's `/run/openbao-agent/addr.env` names a voter and its token works | none |
+| plugin | Arc points the OpenClaw vault plugin on Haven at `http://127.0.0.1:8100` (the Agent's proxy), then one plugin secret read | none |
 | tools | `sudo -n platform-role-self <sha>` | none |
 | boxes | `sudo -n platform-tofu plan tofu/prod-forge-openbao` (expect 6 to add: 2 join keys, 2 boxes, 2 firewalls; 0 change; 0 destroy), then `apply`, then `list-outputs` | none |
 | writers | `mint-token --master openbao mint openbao-{4,5}-{r2,audit}-writer` as in `docs/deploy-drafts/openbao-raft/queue.toml`, with the new boxes' addresses | one `staff-approve --count 4` YubiKey sign-in |
