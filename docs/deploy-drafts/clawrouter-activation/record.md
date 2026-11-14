@@ -47,7 +47,8 @@ Facts that set this shape (14 Nov 2026):
 
 ### How it will be applied
 NOT RUN. Each step needs the one before it.
-1. Arc, OpenAI Platform: a new project "arcforge boxes" with a monthly project
+1. Arc, OpenAI Platform, with `/desktop` on Samuel's virtual desktop (he signs in and
+   touches his YubiKey there): a new project "arcforge boxes" with a monthly project
    budget of US$20 (Samuel's card, 14 Nov 2026 13:32 UTC); one API key in it, placed with `place-key`
    (slot from step 4's code). Register row in the same pull request.
 2. Gateway job: the router's upstream grant for that key, and the template
