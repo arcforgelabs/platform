@@ -18,7 +18,7 @@ class MergeSecretsTests(unittest.TestCase):
         result = subprocess.run([sys.executable, "-I", str(SCRIPT)], input=json.dumps(given),
                                 env={"HOME": str(home), "PATH": os.defpath}, capture_output=True, text=True)
         for value in given.values():
-            if isinstance(value, str):
+            if isinstance(value, str) and value.strip():
                 self.assertNotIn(value, result.stdout + result.stderr)
         return result
 
@@ -85,6 +85,25 @@ class MergeSecretsTests(unittest.TestCase):
             (Path(home) / ".openclaw/openclaw.json").write_text(json.dumps(
                 {"storage": {"locations": {"offsite": {"settings": {"prefix": "openclaw-3"}}}}}))
             self.assertNotEqual(self.merge(home, {**moving, "backup_passphrase": "synthetic-other"}).returncode, 0)
+
+    def test_router_key_is_set_replaced_and_kept_and_its_presence_reported(self):
+        given = {**PROVIDER, "backup_passphrase": "synthetic-custody"}
+        with tempfile.TemporaryDirectory() as home:
+            path = Path(home) / ".openclaw/secrets.json"
+            result = self.merge(home, given)
+            self.assertFalse(json.loads(result.stdout)["clawrouter_key"])
+            for key in ("cr_synthetic-one", "cr_synthetic-two"):  # first key, then a rotated key
+                result = self.merge(home, {**given, "clawrouter_api_key": key})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(json.loads(result.stdout)["clawrouter_key"])
+                self.assertEqual(json.loads(path.read_text())["clawrouter"]["apiKey"], key)
+            result = self.merge(home, given)  # no key given: the placed key stays
+            self.assertTrue(json.loads(result.stdout)["clawrouter_key"])
+            self.assertFalse(json.loads(result.stdout)["changed"])
+            before = path.read_bytes()
+            for bad in ("", " cr_synthetic-x", 5):
+                self.assertNotEqual(self.merge(home, {**given, "clawrouter_api_key": bad}).returncode, 0)
+                self.assertEqual(path.read_bytes(), before)
 
 
 if __name__ == "__main__":

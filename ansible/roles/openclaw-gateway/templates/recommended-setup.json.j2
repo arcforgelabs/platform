@@ -113,6 +113,25 @@
   'remote': {'baseUrl': 'https://api.openai.com/v1/', 'apiKey': main_ref | combine({'id': '/memory/openaiKey'})},
 }}}) -%}
 {%- endif -%}
+{#- The shared ClawRouter (stock bundled clawrouter plugin,
+    docs/providers/clawrouter.md): our router origin and the box's own key as
+    a SecretRef. Chat keeps the box's default model; the router's models are
+    there to pick. Audio transcription uses the stock ClawRouter adapter:
+    gpt-4o-transcribe on the router's native OpenAI route
+    (/v1/native/openai/v1/audio/transcriptions). Not whisper-1: the adapter
+    takes only gpt-4o-transcribe. -#}
+{%- if openclaw_gateway_has_clawrouter_key | default(false) | bool -%}
+{%- set _ = setup.update({'models': {'providers': {'clawrouter': {
+  'baseUrl': openclaw_gateway_clawrouter_url | default('https://clawrouter.arcforge.au'),
+  'apiKey': main_ref | combine({'id': '/clawrouter/apiKey'}),
+}}}}) -%}
+{%- if openclaw_gateway_clawrouter_audio | default(false) | bool -%}
+{%- set _ = setup.tools.update({'media': {
+  'models': [{'provider': 'clawrouter', 'model': 'gpt-4o-transcribe', 'capabilities': ['audio']}],
+  'audio': {'enabled': true},
+}}) -%}
+{%- endif -%}
+{%- endif -%}
 {%- if openclaw_gateway_profile | default('customer') != 'customer' -%}
 {# Stock v2026.11.5-beta.1 has no email-to-role config assignment: only
    assignments.byGithubLogin and durable users.setRole(profileId, role).

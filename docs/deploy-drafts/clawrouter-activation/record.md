@@ -1,0 +1,78 @@
+# Draft Deploy: ClawRouter activation for paid boxes (first: the team server)
+
+Not an active Deploy record or approval. Copy it into its own issue with
+.github/ISSUE_TEMPLATE/deploy_record.yml; fill Source with reviewed merged main.
+Replace every uppercase placeholder with observed values before preflight/go.
+
+### Target
+prod-forge-gateway (role switches, two placed keys); the live router
+clawrouter.arcforge.au (one template policy, one upstream grant); the first
+team server box (its role run). No new supplier.
+
+### Change
+Turn on the shared router for boxes that the order runner builds (Samuel,
+11 Nov 2026: day one is one router that Arc Forge runs, one policy and budget
+per box). The order runner's stage 8 then makes the box's policy, budget
+(catalogue `router_budget_aud_month`, reserve mode) and key, and the box's role
+run binds the stock `clawrouter` plugin to that key (models.providers.clawrouter,
+SecretRef `/clawrouter/apiKey`). Chat keeps the box's own default model; the
+router's granted models are there to pick. Audio transcription uses the stock
+adapter: `gpt-4o-transcribe` on `/v1/native/openai/v1/audio/transcriptions`.
+
+Facts that set this shape (14 Nov 2026):
+- `/v1/audio/transcriptions` gives 404 on our router. That is expected: the
+  stock adapter uses the native OpenAI route, never the generic one.
+- The native route gives 401 without a key. A box key fixes that.
+- The adapter takes only `gpt-4o-transcribe`. `whisper-1` (Haven's Summarize
+  skill) is not on this path and needs no router change.
+- Transcription needs an OpenAI **API** grant (metered). A ChatGPT
+  subscription grant cannot do it. The router already holds one OpenAI API
+  grant (register row `clawrouter-clawsweeper-keys`, US$20 a month, for
+  ClawSweeper only).
+- The stock adapter is in OpenClaw 2026.11.5-beta.1 and later. Stable
+  2026.11.3 and the pinned 2026.10.9 do not have it. `openclaw_gateway_clawrouter_audio`
+  stays false until the box runs a release with the adapter.
+- Reserve budgets can answer `pricing_required` for a file upload with no
+  price ceiling. The proof step tests this; a fix is a router price row, never
+  soft mode.
+
+### Gates before this record opens
+1. Samuel's approval of metered OpenAI API spend for boxes (decision card in
+   the thread "Get ClawRouter working for the team server").
+2. Deploy #1196 applied (Access lock on /v1/admin; the job reads its token).
+3. Read-only router report (Arc): version, template policy, grants, admin API
+   for grants and prices. Its issue: ROUTER_READ_ISSUE.
+4. Code for the router-side steps 2 and 3 below as gateway jobs (no
+   console hand step), from the router report.
+
+### How it will be applied
+NOT RUN. Each step needs the one before it.
+1. Arc, OpenAI Platform: a new project "arcforge boxes" with a monthly project
+   budget of OPENAI_CAP_USD; one API key in it, placed with `place-key`
+   (slot from step 4's code). Register row in the same pull request.
+2. Gateway job: the router's upstream grant for that key, and the template
+   policy `arcforge_box_template` (providers and models from a reviewed file,
+   including `openai/gpt-4o-transcribe`).
+3. Rotate the router admin token (new token, its hash on the Worker), then
+   `place-key clawrouter/admin-token` (row `clawrouter-gateway-admin`).
+   YUBIKEY: Samuel's approval of the Worker secret change.
+4. Pull request: `platform_clawrouter_enabled: true` for group gateway in
+   ansible/inventory/hosts.yml (the meter stays off: Metronome is sandbox).
+   Merge, then `role-run SHA`. Check: `platform-order-runner preflight` shows
+   the ClawRouter gate on.
+5. The order reaches stage 8: `platform-clawrouter ensure-box` comments
+   "policy box_BOX set (...); key made" on the order's record.
+6. When the team server runs a release with the adapter: pull request that
+   sets `openclaw_gateway_clawrouter_audio: true` for that box, then its role
+   run.
+
+### Proof
+- On the box: `openclaw models list --all --provider clawrouter` lists the
+  template's models; no key shows in the output.
+- A short test clip through the box's normal media path gives a transcript;
+  the router usage for `box_BOX` shows one `gpt-4o-transcribe` request.
+- A call with no key on `/v1/native/openai/v1/audio/transcriptions`: 401.
+- The box key on `/v1/admin/policies`: refused.
+
+### Result
+NOT RUN.

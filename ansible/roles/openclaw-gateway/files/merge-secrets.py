@@ -1,7 +1,9 @@
 """Merge provider secrets into ~/.openclaw/secrets.json, mode 0600.
 
 Reads a JSON object on stdin: {"tunnel_token", "r2_access_key_id",
-"r2_secret_access_key", "backup_passphrase", "backup_prefix"}. Makes the
+"r2_secret_access_key", "backup_passphrase", "backup_prefix"} and, for a box
+with a ClawRouter policy, "clawrouter_api_key" (the box's router key that
+platform-clawrouter ensure-box made on the gateway). Makes the
 Gateway password once. The backup passphrase comes from OpenBao custody on the
 gateway, for customer and internal hosts alike, so a rebuilt host reads its old
 backups. A differing value already on the host is refused, never rotated,
@@ -62,6 +64,15 @@ offsite["passphrase"] = phrase
 offsite["accessKeyId"] = given["r2_access_key_id"]
 offsite["secretAccessKey"] = given["r2_secret_access_key"]
 
+# The box's ClawRouter key (stock clawrouter plugin, models.providers.clawrouter
+# apiKey SecretRef /clawrouter/apiKey). The gateway's file is the source: a
+# rotated key replaces the old one. No key given keeps what is there.
+router_key = given.get("clawrouter_api_key")
+if router_key is not None:
+    if not isinstance(router_key, str) or not router_key.strip() or router_key != router_key.strip():
+        raise SystemExit("the ClawRouter key is not one plain line")
+    data.setdefault("clawrouter", {})["apiKey"] = router_key
+
 changed = json.dumps(data, sort_keys=True) != before
 if changed:
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
@@ -76,4 +87,5 @@ os.chmod(path, 0o600)
 print(json.dumps({
     "changed": changed,
     "openai_key": bool(data.get("memory", {}).get("openaiKey")),
+    "clawrouter_key": bool(data.get("clawrouter", {}).get("apiKey")),
 }))
