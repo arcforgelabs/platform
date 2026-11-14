@@ -37,7 +37,7 @@ Facts that set this shape (14 Nov 2026):
   soft mode.
 
 ### Gates before this record opens
-1. Samuel's approval of metered OpenAI API spend for boxes (decision card in
+1. DONE 14 Nov 2026 13:32 UTC: Samuel approved metered OpenAI API spend for boxes, own project, US$20 a month cap (decision card in
    the thread "Get ClawRouter working for the team server").
 2. Deploy #1196 applied (Access lock on /v1/admin; the job reads its token).
 3. Read-only router report (Arc): version, template policy, grants, admin API
@@ -48,7 +48,7 @@ Facts that set this shape (14 Nov 2026):
 ### How it will be applied
 NOT RUN. Each step needs the one before it.
 1. Arc, OpenAI Platform: a new project "arcforge boxes" with a monthly project
-   budget of OPENAI_CAP_USD; one API key in it, placed with `place-key`
+   budget of US$20 (Samuel's card, 14 Nov 2026 13:32 UTC); one API key in it, placed with `place-key`
    (slot from step 4's code). Register row in the same pull request.
 2. Gateway job: the router's upstream grant for that key, and the template
    policy `arcforge_box_template` (providers and models from a reviewed file,
