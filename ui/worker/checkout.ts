@@ -43,7 +43,6 @@ type Order = {
   request_params?: string | null
   request_id?: string | null
   selection?: string | null
-  admission_scope?: string | null
   created_by?: string | null
   account_name?: string | null
   id: string
@@ -812,7 +811,7 @@ export async function createAccountOrder(
   }
   await db
     .prepare(
-      'INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin, account_id, created_by, agent_name, account_name, coupon, request_version, request_params, request_id, selection, admission_scope, request_livemode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 2, ?, ?, ?, ?, ?) ON CONFLICT(created_by, request_id) DO NOTHING'
+      'INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin, account_id, created_by, agent_name, account_name, coupon, request_version, request_params, request_id, selection, request_livemode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 2, ?, ?, ?, ?) ON CONFLICT(created_by, request_id) DO NOTHING'
     )
     .bind(
       id,
@@ -829,7 +828,6 @@ export async function createAccountOrder(
       JSON.stringify(params),
       input.requestId,
       selection,
-      scope,
       Number(live)
     )
     .run()

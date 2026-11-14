@@ -44,7 +44,7 @@ class Migrations(unittest.TestCase):
         m.apply(self.query, self.entries)
         old = self.db.execute("SELECT request_version,request_params,session_id FROM checkout_orders WHERE id='legacy'").fetchone()
         self.assertEqual(tuple(old), (1, None, None))
-        self.db.execute("INSERT INTO checkout_orders(id,capability_hash,sku,price_id,created_at,origin,created_by,request_version,request_params,request_id,selection,admission_scope,request_livemode) VALUES ('new','hash','personal','price_new',2,'https://example.test','buyer',2,'{}','uuid','selection','first',0)")
+        self.db.execute("INSERT INTO checkout_orders(id,capability_hash,sku,price_id,created_at,origin,created_by,request_version,request_params,request_id,selection,request_livemode) VALUES ('new','hash','personal','price_new',2,'https://example.test','buyer',2,'{}','uuid','selection',0)")
         with self.assertRaisesRegex(sqlite3.IntegrityError, "immutable"):
             self.db.execute("UPDATE checkout_orders SET request_params='changed' WHERE id='new'")
         with self.assertRaises(sqlite3.IntegrityError):

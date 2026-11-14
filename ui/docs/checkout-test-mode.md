@@ -119,6 +119,12 @@ an order reference, then opens /purchase/:order (with ?account=:id for an
 existing account). /create-agent selects only accounts currently owned by the
 buyer; the server rechecks that role on every payment resume. The first buyer
 retains their first-order route after a paid webhook binds the new account.
+The tab retains only the bounded selection, request UUID and acknowledged order
+reference. An uncertain admission replays the UUID; acknowledged admission
+resumes the order even if navigation failed. Only server-confirmed payment
+clears that matching intent, so a later explicit purchase with identical inputs
+gets a new request. Completion callbacks, complete sessions, pending/failure and
+viewing another order never clear it; old order URLs remain durable.
 
 POST /api/orders/:order/session is restricted to that exact first buyer.
 POST /api/accounts/:account/orders/:order/session requires current Owner
@@ -131,7 +137,11 @@ owns card entry in its iframe. The official @stripe/stripe-js loader uses
 createEmbeddedCheckoutPage, supported by server SDK 23.1.0's embedded_page.
 
 Migration 0008_embedded_checkout.sql must run through the admitted
-console-migrate owner before deploying this code. New version-2 orders hold
+console-migrate owner before deploying this code. This migration is necessary
+to distinguish legacy effects and enforce unique admission plus immutable
+provider requests across restarts; the current catalogue cannot reconstruct a
+historical request. Scope is already part of selection, not a separate column.
+New version-2 orders hold
 an immutable exact Stripe-create snapshot, original mode, selection and scoped
 buyer request ID. Concurrent admission and lost responses resolve to the same
 order. A resume uses checkout-v2-<order> and the same serialized parameters,

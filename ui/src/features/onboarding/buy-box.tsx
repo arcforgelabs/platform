@@ -5,6 +5,7 @@ import { ApiError } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { readPurchaseIntent } from './purchase-intent'
 
 // The Owner buys a box for one account. With no account, this is the first
 // box, and the person names the account too: the account is made when the
@@ -32,22 +33,27 @@ export function BuyBox({ account }: { account?: string }) {
         agent.trim(),
         account ? null : name.trim(),
       ])
-      const saved = sessionStorage.getItem('purchase-intent')
-      const intent = saved
-        ? (JSON.parse(saved) as { selection: string; request: string })
-        : null
-      const request =
-        intent?.selection === selection ? intent.request : crypto.randomUUID()
-      sessionStorage.setItem(
-        'purchase-intent',
-        JSON.stringify({ selection, request })
-      )
-      const { order_id } = await startOrder(account, {
-        sku,
-        agent_name: agent,
-        ...(!account ? { account_name: name } : {}),
-        request_id: request,
-      })
+      const saved = readPurchaseIntent()
+      const intent =
+        saved?.selection === selection
+          ? saved
+          : { selection, request: crypto.randomUUID() }
+      sessionStorage.setItem('purchase-intent', JSON.stringify(intent))
+      const { order_id } = intent.order_id
+        ? { order_id: intent.order_id }
+        : await startOrder(account, {
+            sku,
+            agent_name: agent,
+            ...(!account ? { account_name: name } : {}),
+            request_id: intent.request,
+          })
+      // Acknowledged admission survives a failed navigation. Do not replace a
+      // different purchase started while this response was in flight.
+      if (readPurchaseIntent()?.request === intent.request)
+        sessionStorage.setItem(
+          'purchase-intent',
+          JSON.stringify({ ...intent, order_id })
+        )
       await navigate({
         to: '/purchase/$order',
         params: { order: order_id },

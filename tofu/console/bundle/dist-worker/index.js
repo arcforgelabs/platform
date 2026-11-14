@@ -21609,7 +21609,7 @@ async function createAccountOrder(env, input2) {
     return_url: env.CHECKOUT_ORIGIN + "/purchase/" + id + (input2.accountId ? "?account=" + input2.accountId : "")
   };
   await db.prepare(
-    "INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin, account_id, created_by, agent_name, account_name, coupon, request_version, request_params, request_id, selection, admission_scope, request_livemode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 2, ?, ?, ?, ?, ?) ON CONFLICT(created_by, request_id) DO NOTHING"
+    "INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin, account_id, created_by, agent_name, account_name, coupon, request_version, request_params, request_id, selection, request_livemode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 2, ?, ?, ?, ?) ON CONFLICT(created_by, request_id) DO NOTHING"
   ).bind(
     id,
     await hash(crypto.randomUUID()),
@@ -21625,7 +21625,6 @@ async function createAccountOrder(env, input2) {
     JSON.stringify(params),
     input2.requestId,
     selection,
-    scope,
     Number(live)
   ).run();
   const saved = await find();

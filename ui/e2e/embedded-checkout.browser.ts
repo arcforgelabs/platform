@@ -306,6 +306,16 @@ for (const width of [390, 1280]) {
           await db.prepare('SELECT count(*) n FROM checkout_orders').first('n')
         ).toBe(1)
         expect(sessionCreates).toBe(0)
+        const uncertain = await page.evaluate(() =>
+          sessionStorage.getItem('purchase-intent')
+        )
+        await page.reload()
+        await page.getByRole('radio', { name: 'Personal' }).check()
+        await page.getByLabel('Agent name', { exact: true }).fill('Helper')
+        await page.getByLabel('Account name', { exact: true }).fill('Example')
+        expect(
+          await page.evaluate(() => sessionStorage.getItem('purchase-intent'))
+        ).toBe(uncertain)
         await page.getByRole('button', { name: 'Continue to payment' }).click()
         await expect(page).toHaveURL(/\/purchase\/[0-9a-f-]+$/)
         await expect(
@@ -418,6 +428,79 @@ for (const width of [390, 1280]) {
         await expect(page).toHaveURL(/\/purchase\/[0-9a-f-]+\?account=c7k2mq$/)
         await expect(page.locator('iframe')).toBeVisible()
         const second = new URL(page.url()).pathname.split('/').at(-1)!
+        const secondUrl = page.url()
+        const pendingIntent = await page.evaluate(() =>
+          sessionStorage.getItem('purchase-intent')
+        )
+        // Navigating away before payment must resume this order, not create another.
+        await page.goto(origin + '/create-agent')
+        await page.getByRole('radio', { name: 'Personal' }).check()
+        await page
+          .getByLabel('Agent name', { exact: true })
+          .fill('Second helper')
+        await page.getByRole('button', { name: 'Continue to payment' }).click()
+        await expect(page).toHaveURL(secondUrl)
+        await expect(page.locator('iframe')).toBeVisible()
+        expect(sessionCreates).toBe(3)
+        complete = true
+        await page
+          .frameLocator('iframe')
+          .getByRole('button', { name: 'Synthetic complete' })
+          .click()
+        await expect(page.locator('iframe')).toHaveCount(0)
+        await page.reload()
+        await expect(page.getByRole('status')).toContainText(
+          'Payment not confirmed yet.'
+        )
+        expect(
+          await page.evaluate(() => sessionStorage.getItem('purchase-intent'))
+        ).toBe(pendingIntent)
+        failed = true
+        paid = true
+        await page.reload()
+        await expect(page.getByRole('status')).toContainText(
+          'Payment needs attention.'
+        )
+        expect(
+          await page.evaluate(() => sessionStorage.getItem('purchase-intent'))
+        ).toBe(pendingIntent)
+        failed = false
+        await page.reload()
+        await expect(page.getByRole('status')).toContainText(
+          'Payment confirmed.'
+        )
+        // A later explicit purchase with exactly the same inputs is a new intent.
+        complete = false
+        paid = false
+        await page.goto(origin + '/create-agent')
+        await page.getByRole('radio', { name: 'Personal' }).check()
+        await page
+          .getByLabel('Agent name', { exact: true })
+          .fill('Second helper')
+        await page.getByRole('button', { name: 'Continue to payment' }).click()
+        await expect(page.locator('iframe')).toBeVisible()
+        expect(new URL(page.url()).pathname.split('/').at(-1)).not.toBe(second)
+        expect(
+          await db.prepare('SELECT count(*) n FROM checkout_orders').first('n')
+        ).toBe(3)
+        expect(sessionCreates).toBe(4)
+        const thirdUrl = page.url()
+        const thirdIntent = await page.evaluate(() =>
+          sessionStorage.getItem('purchase-intent')
+        )
+        complete = true
+        paid = true
+        await page.goto(secondUrl)
+        await expect(page.getByRole('status')).toContainText(
+          'Payment confirmed.'
+        )
+        expect(
+          await page.evaluate(() => sessionStorage.getItem('purchase-intent'))
+        ).toBe(thirdIntent)
+        complete = false
+        paid = false
+        await page.goto(thirdUrl)
+        await expect(page.locator('iframe')).toBeVisible()
         role = 'member'
         const privateResponse = await page.evaluate(async (id) => {
           const r = await fetch(
@@ -435,7 +518,7 @@ for (const width of [390, 1280]) {
         await page.reload()
         await expect(page.getByRole('alert')).toBeVisible()
         await expect(page.locator('iframe')).toHaveCount(0)
-        expect(sessionCreates).toBe(3)
+        expect(sessionCreates).toBe(4)
         expect(violations).toEqual([])
       } finally {
         await context.close()

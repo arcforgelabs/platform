@@ -7,6 +7,7 @@ import {
   usePurchaseStatus,
 } from '@/lib/accounts-api'
 import { Button } from '@/components/ui/button'
+import { readPurchaseIntent } from './purchase-intent'
 
 // No Query cache, storage, URL or telemetry receives a client secret. The
 // authenticated POST is the only source; a callback never confirms payment.
@@ -19,6 +20,15 @@ export function Purchase({
 }) {
   const status = usePurchaseStatus(order, account)
   const { refetch } = status
+  useEffect(() => {
+    // Only server-confirmed payment finishes this intent. Stripe completion,
+    // pending/failure and a different order's page must retain it for recovery.
+    if (
+      status.data?.status === 'confirmed' &&
+      readPurchaseIntent()?.order_id === order
+    )
+      sessionStorage.removeItem('purchase-intent')
+  }, [status.data?.status, order])
   const mount = useRef<HTMLDivElement>(null)
   const [attempt, setAttempt] = useState(0)
   const [error, setError] = useState('')
