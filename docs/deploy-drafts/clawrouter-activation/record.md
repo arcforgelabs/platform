@@ -41,12 +41,19 @@ Facts that set this shape (14 Nov 2026):
 1. DONE 14 Nov 2026 13:32 UTC: Samuel approved metered OpenAI API spend for boxes, own project, US$20 a month cap (decision card in
    the thread "Get ClawRouter working for the team server").
 2. Deploy #1196 applied (Access lock on /v1/admin; the job reads its token).
-3. Read-only router report (Arc): version, template policy, grants, admin API
-   for grants and prices. Its issue: #1260.
+3. DONE: read-only router report (Arc, #1260, 14 Nov 2026). Live router is
+   clawrouter-edge 0.4.0 (October 2026): one `default` tenant, no
+   budget-limits API, no budgetMode, no price-row API, no transcription offer.
+   No settings changed.
 4. Code for the router-side steps 2 and 3 below as gateway jobs (no
-   console hand step), from the router report.
-5. Router tenants: the live router runs 0.4.0; tenants and budget limits need
-   0.5.0 or later (#1260 question 2). An upgrade is its own Deploy record.
+   console hand step), written against the new router's API (gate 5).
+5. Router upgrade to the latest upstream release, its own Deploy record.
+   Route (proposed): a new OpenTofu stack `tofu/clawrouter-router` builds the
+   latest release side by side with 0.4.0 on a new host; ClawSweeper
+   policies and grants move by code; tests pass; then `clawrouter.arcforge.au`
+   moves to it and 0.4.0 retires. No wrangler hand deploy. Facts for the
+   stack (Workers, bindings, migrations, admin API): read-only issue #1276.
+   Access stays with Deploy #1196.
 6. DONE in PR #1261: each product that sells a box has a plan budget in
    catalogue/boxes.json (`router_budget_aud_month`): `team-server` A$200,
    `personal` A$20 (Samuel's card, 14 Nov 2026 13:45 UTC; drafts until the price lock).
