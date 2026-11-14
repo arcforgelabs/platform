@@ -161,6 +161,8 @@ class AccountValues(unittest.TestCase):
     ORIGIN = "https://accounts-admin.arcforge.au"
 
     def setUp(self):
+        # The real place-key's forms: the job checks all four values with them before any write.
+        p = patch.object(m, "PLACE_KEY", str(PATH.parents[4] / "scripts/gateway/place-key")); p.start(); self.addCleanup(p.stop)
         self.kv = {m.ACCOUNT_CLIENT: dict(self.CLIENT), m.ACCOUNT_ACCESS: dict(self.ACCESS)}
         self.origin, self.tofu_code, self.refuse_at, self.calls, self.sessions = self.ORIGIN, 0, None, [], []
 
@@ -235,7 +237,11 @@ class AccountValues(unittest.TestCase):
 
         def other_client():
             self.kv[m.ACCOUNT_CLIENT]["client_id"] = "console"
-        for change, said in ((no_origin, "tofu/keycloak-host has no admin API address"), (other_origin, "has no admin API address"),
+
+        def last_value_bad():  # OpenBao takes it, place-key would not: no value is written
+            self.kv[m.ACCOUNT_ACCESS]["client_secret"] = "short"
+        for change, said in ((last_value_bad, "the value for TF_VAR_keycloak_access_client_secret is not in the form place-key takes"),
+                             (no_origin, "tofu/keycloak-host has no admin API address"), (other_origin, "has no admin API address"),
                              (tofu_failed, "could not read tofu/keycloak-host's outputs"),
                              (no_client, "OpenBao has no secret/keycloak-customer/console-accounts-client; run platform-keycloak console-handoff first"),
                              (no_access, "OpenBao has no secret/keycloak-customer/admin-api-token"),
@@ -272,6 +278,13 @@ class AccountValues(unittest.TestCase):
             self.assertIn(name, pk.CONSOLE_ACCOUNT_NAMES)
             self.assertTrue(pk.VALUE_RES.get(name, pk.VALUE_RE).match(value), name)
         self.assertTrue(m.ORIGIN.fullmatch(self.ORIGIN) and pk.VALUE_RES["TF_VAR_keycloak_admin_origin"].match(self.ORIGIN))
+
+    def test_the_owner_tool_has_what_the_job_uses(self):
+        # The job loads platform-customer-gateway on the gateway; the tests above use a stand-in.
+        loader = importlib.machinery.SourceFileLoader("customer_gateway_real", str(PATH.parent / "platform-customer-gateway"))
+        owner = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(owner)
+        self.assertTrue(callable(owner.openbao) and callable(owner.kv_data) and hasattr(owner.VALUE, "fullmatch"))
 
 
 if __name__ == "__main__":

@@ -147,8 +147,16 @@ def account_values(dest, env, owner):
               ("TF_VAR_keycloak_access_client_secret", pairs[ACCOUNT_ACCESS]["client_secret"]))
     pairs = None
     # place-key owns the format checks, atomic writes and the protected target.
-    # A dry pass first is not possible, so the address goes first: it is not
-    # secret, and a file that is not there stops the job at it.
+    # Its own forms are checked here first, for all four values, so a value
+    # it would refuse stops the job before the first write: a re-run after a
+    # rotation never leaves a new secret beside an old one. The address goes
+    # first: it is not secret, and a file that is not there stops the job at it.
+    loader = importlib.machinery.SourceFileLoader("place_key_forms", PLACE_KEY)
+    forms = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(forms)
+    for name, value in values:
+        if not forms.VALUE_RES.get(name, forms.VALUE_RE).match(value):
+            raise Refused(f"the value for {name} is not in the form place-key takes; nothing changed")
     for number, (name, value) in enumerate(values):
         done = subprocess.run([PLACE_KEY, "apply/console.env", name, "--replace"], input=value.encode(), env=env, capture_output=True)
         if done.returncode:

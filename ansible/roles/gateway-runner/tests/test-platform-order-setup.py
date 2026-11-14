@@ -971,8 +971,9 @@ class ConsoleFirstKeys(RealMint):
     The real mint-token batch mode over real pipes and the fake Cloudflare.
     Replaced: the parent read (one counted call), curl and the systemctl check."""
 
-    BASE = ["Access: Apps and Policies Read", "Access: Apps and Policies Write",
-            "Access: Organizations, Identity Providers, and Groups Read", "Workers KV Storage Read", "Workers KV Storage Write",
+    # Cloudflare lists the Access app groups with an account and a zone scope.
+    BOTH = ["Access: Apps and Policies Read", "Access: Apps and Policies Write"]
+    BASE = ["Access: Organizations, Identity Providers, and Groups Read", "Workers KV Storage Read", "Workers KV Storage Write",
             "Workers Scripts Read", "Workers Scripts Write", "Access: Service Tokens Read", "D1 Read", "D1 Write",
             "Turnstile Read", "Turnstile Write"]  # Cloudflare's list today: "Turnstile Read", not "Turnstile Sites Read"
     ZONE = ["Zone Read", "Workers Routes Write"]
@@ -992,6 +993,8 @@ class ConsoleFirstKeys(RealMint):
         self.gid = gid
         (self.state / "groups.json").write_text(json.dumps(
             groups + [{"id": gid(name), "name": name, "scopes": ["com.cloudflare.api.account"]} for name in self.BASE]
+            + [{"id": gid(name), "name": name, "scopes": ["com.cloudflare.api.account", "com.cloudflare.api.account.zone"]}
+               for name in self.BOTH]
             + [{"id": gid(name), "name": name, "scopes": ["com.cloudflare.api.account.zone"]} for name in self.ZONE]))
         (self.state / "zones.json").write_text(json.dumps([{"id": "a" * 32, "name": "arcforge.au", "account": {"id": m.ACCOUNT}}]))
         self.units = subprocess.CompletedProcess([], 0, stdout=b"", stderr=b"")
@@ -1048,8 +1051,10 @@ class ConsoleFirstKeys(RealMint):
         self.assertEqual((self.preflights, self.reads(), self.posts()), (["platform-console-plan", "platform-console-apply"], 1, 2))
         self.assertEqual(json.loads((self.state / "reads.log").read_text()), {"job_approval": True})
         self.assertEqual(len(re.findall(r"approval process [0-9]+\n", self.err)), 1)
-        self.assertEqual(re.findall(r"this one approval covers (step [12] of 2: mint platform-console-[a-z]+)\n", self.err),
-                         ["step 1 of 2: mint platform-console-plan", "step 2 of 2: mint platform-console-apply"])
+        self.assertEqual(re.findall(r"this one approval covers (step [1-4] of 4: [a-z]+ platform-console-[a-z]+)\n", self.err),
+                         ["step 1 of 4: revoke platform-console-plan", "step 2 of 4: mint platform-console-plan",
+                          "step 3 of 4: revoke platform-console-apply", "step 4 of 4: mint platform-console-apply"])
+        self.assertFalse((self.state / "deleted.log").exists())  # no token of these names was there
         self.assertEqual(self.out, "platform-order-setup: plan/console.env now holds the new token platform-console-plan and its "
                                    "state key; it ends after 90 days\n"
                                    "platform-order-setup: apply/console.env now holds the new token platform-console-apply and its "
@@ -1061,6 +1066,7 @@ class ConsoleFirstKeys(RealMint):
                              ["CLOUDFLARE_API_TOKEN", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"])
             self.assertEqual(stat_mode(path), 0o600)
         # The last request is the apply key: its groups, each on its own resource.
+        # The Access app group can take a zone too: it goes on the account only.
         body = self.body()
         self.assertEqual(body["name"], "platform-console-apply")
         self.assertEqual(body["condition"], {"request_ip": {"in": ["194.195.127.214/32"]}})
@@ -1092,6 +1098,29 @@ class ConsoleFirstKeys(RealMint):
             "Workers KV Storage Read", "Workers Scripts Read", "Access: Service Tokens Read", "D1 Read", "Turnstile Read")])
         self.assertEqual(bucket_policy["permission_groups"], [{"id": "g-item-read"}])
         self.assertEqual(zone["permission_groups"], [{"id": self.gid("Zone Read")}])
+
+    def test_a_token_that_an_earlier_run_left_with_no_file_is_revoked_first(self):
+        # An earlier run made platform-console-plan and lost the reply: the token is there, no file.
+        (self.state / "existing.json").write_text(json.dumps([
+            {"id": "tok-left", "name": "platform-console-plan", "condition": {"request_ip": {"in": ["194.195.127.214/32"]}}}]))
+        self.job()
+        self.assertEqual((self.state / "deleted.log").read_text(), "tok-left\n")
+        self.assertEqual((self.reads(), self.posts()), (1, 2))
+        self.assertTrue((self.root / "plan" / "console.env").exists() and (self.root / "apply" / "console.env").exists())
+
+    def test_a_token_of_that_name_open_to_other_addresses_is_left_and_stops_the_run(self):
+        (self.state / "existing.json").write_text(json.dumps([
+            {"id": "tok-other", "name": "platform-console-plan", "condition": {"request_ip": {"in": ["10.0.0.1/32"]}}}]))
+        with self.assertRaisesRegex(m.Refused, r"stopped at step 1 of 4 \(revoke\)"):
+            self.job()
+        self.assertFalse((self.state / "deleted.log").exists())
+        self.assertEqual(self.posts(), 0)
+
+    def test_a_row_that_is_not_a_list_of_names_stops_before_the_approval(self):
+        self.write_plan({**self.rows, "plan/console.env": "Zone"})
+        with self.assertRaisesRegex(m.Refused, "names a permission group in a form this job does not take"):
+            self.job()
+        self.assertEqual((self.reads(), self.posts()), (0, 0))
 
     def test_a_stop_before_the_approval_costs_no_approval_and_makes_no_file(self):
         def open_folder():
@@ -1127,7 +1156,7 @@ class ConsoleFirstKeys(RealMint):
     def test_a_group_that_cloudflare_does_not_list_stops_the_mint_before_any_token(self):
         groups = [g for g in json.loads((self.state / "groups.json").read_text()) if not g["name"].startswith("Turnstile")]
         (self.state / "groups.json").write_text(json.dumps(groups))
-        with self.assertRaisesRegex(m.Refused, r"stopped at step 1 of 2 \(mint\)") as stop:
+        with self.assertRaisesRegex(m.Refused, r"stopped at step 2 of 4 \(mint\)") as stop:
             self.job()
         self.assertFalse(stop.exception.maybe_made)
         self.assertEqual((self.reads(), self.posts()), (1, 0))

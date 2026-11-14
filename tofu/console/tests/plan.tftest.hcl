@@ -140,10 +140,29 @@ run "account_routes_only_with_every_value" {
   }
 }
 
+run "no_account_routes_without_the_audit_log" {
+  command = plan
+
+  variables {
+    console_bundle_dir            = "tests/fixtures/bundle"
+    keycloak_admin_origin         = "https://accounts-admin.arcforge.au"
+    keycloak_client_secret        = "test-client-secret"
+    keycloak_access_client_id     = "test-id.access"
+    keycloak_access_client_secret = "test-access-secret"
+  }
+
+  assert {
+    condition     = !contains([for b in cloudflare_workers_script.console["console"].bindings : b.name], "KEYCLOAK_ADMIN_ORIGIN")
+    error_message = "Every account value but no bound order database: no account bindings, so no account write runs without its audit log."
+  }
+}
+
 run "account_routes_with_their_bindings" {
   command = plan
 
   variables {
+    order_db                      = true
+    order_db_bound                = true
     console_bundle_dir            = "tests/fixtures/bundle"
     keycloak_admin_origin         = "https://accounts-admin.arcforge.au"
     keycloak_client_secret        = "test-client-secret"
@@ -165,6 +184,8 @@ run "account_routes_with_their_bindings" {
 run "staff_account_only_with_the_account_routes" {
   command = plan
   variables {
+    order_db                      = true
+    order_db_bound                = true
     console_bundle_dir            = "tests/fixtures/bundle"
     keycloak_admin_origin         = "https://accounts-admin.arcforge.au"
     keycloak_client_secret        = "synthetic"

@@ -46,8 +46,10 @@ two fixed jobs, and live in this stack's encrypted state:
 `platform-keycloak console-handoff` writes the two OpenBao paths from the
 Keycloak stacks' outputs, then `platform-console account-values` (wire
 `1166 console-account-values SHA`) copies them and the address to the file.
-No person sees a value. Until all are set, the Worker gets none, and its
-account routes answer 404.
+No person sees a value. Until all are set and `order_db_bound` is true, the
+Worker gets none, and its account routes answer 404: the Worker writes its
+audit log of account changes to the order database, so no account write runs
+without it.
 
 ## Deploy the Worker
 
@@ -108,7 +110,11 @@ One job makes the two key files, with one device approval:
 (`platform-order-setup console-key-scopes`). First set-up (a file is not
 there): it mints the token of that file with the groups of the table above
 and the groups of the three switches, from the `[add_perms_file]` rows of
-`docs/secrets/cloudflare-rotation.toml`, and the state key. With both files
+`docs/secrets/cloudflare-rotation.toml`, and the state key. The groups for
+arcforge.au (Zone Read, Workers Routes Write, DNS Write) go on that zone
+only; every other group goes on the account only, also one that Cloudflare
+lets take a zone. A token of that name that an earlier run left with no file
+is revoked first, from the gateway's address only. With both files
 there, it replaces each of the two tokens with a copy that also holds the
 groups of those rows, and deletes the old token. `mint-token --append`
 cannot do this: it adds a line to a file, not a permission to a token. The apply env also
