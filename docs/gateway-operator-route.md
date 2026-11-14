@@ -447,6 +447,12 @@ dropped the job's stderr (so the lock `waiting:` and `got` lines never
 showed), and Arc saw the output only when the job ended. A dropped connection
 made the outcome UNKNOWN. So one Arc session ran one job at a time.
 
+That was a limit of the old client, not a rule. Arc can run in many sessions
+at the same time. The [code locks](gateway-access.md) are the only rule for
+which jobs run together: jobs with different locks run side by side, a job on
+the same box or stack waits in line, and a role run takes the gateway alone.
+A line for Arc says if it can start now or must wait.
+
 Three more wire forms on the same certificate route. None adds a sudo rule:
 
 | Wire form | What it does |
