@@ -9,7 +9,7 @@ name: ClawRouter bundle
 on:
   pull_request:
     paths:
-      - tofu/clawrouter-router/bundle/**
+      - tofu/clawrouter-router/**
       - scripts/clawrouter/**
       - .github/workflows/clawrouter-bundle.yml
 

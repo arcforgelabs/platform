@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the ClawRouter edge Worker that tofu/clawrouter-router/bundle/RELEASE
+# Builds the ClawRouter edge Worker that tofu/clawrouter-router/bundle/RELEASE (until that stack exists: scripts/clawrouter/RELEASE)
 # names, and proves the committed bundle is that build. Needs no token
 # (openclaw/clawrouter is public). Runs on a GitHub-hosted runner only:
 # never on the gateway or a workstation with keys, where pnpm and upstream's
@@ -12,6 +12,9 @@ set -euo pipefail
 bundle="${1:-tofu/clawrouter-router/bundle}"
 out="${2:-$(mktemp -d)}"
 release="$bundle/RELEASE"
+# Before the stack exists, the release pin lives beside this script (a
+# tofu/ directory with no stack would count as a stack).
+[ -f "$release" ] || release="$(dirname "$0")/RELEASE"
 [ -f "$release" ] || { echo "missing $release" >&2; exit 1; }
 
 value() { sed -n "s/^$1=//p" "$release"; }
@@ -43,7 +46,7 @@ cp -R "$work/src/admin/dist" "$out/assets"
 (cd "$out" && find . -type f ! -name SHA256SUMS | LC_ALL=C sort | xargs sha256sum > SHA256SUMS)
 echo "built $repo $tag ($commit) into $out"
 
-if [ ! -f "$bundle/index.js" ]; then
+if [ ! -f "$bundle/index.js" ] 2>/dev/null; then
   echo "no committed bundle yet: build only"
   exit 0
 fi
