@@ -83,12 +83,14 @@ genroot GET attempt </dev/null | jq -e '.started == false' >/dev/null ||
 
 # Retry for 30 s: a leader change (raft-rejoin) can refuse requests briefly.
 revoke_root() {
-  local _
+  local _ out
   for _ in $(seq 15); do
     bao token revoke -self >/dev/null 2>&1 && return 0
     # An earlier try may have worked with its answer lost: a revoked token
     # gets "permission denied" on its own lookup.
-    bao token lookup 2>&1 >/dev/null | grep -q 'permission denied' && return 0
+    if ! out="$(bao token lookup 2>&1 >/dev/null)" && grep -q 'permission denied' <<<"$out"; then
+      return 0
+    fi
     sleep 2
   done
   return 1
