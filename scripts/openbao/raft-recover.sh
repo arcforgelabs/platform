@@ -19,12 +19,15 @@
 #   3. On each: COPY the Raft folder aside (cp -a, never moved or deleted),
 #      then write raft/peers.json with the three voters at their tailnet
 #      names. OpenBao reads it once at start, applies it and deletes it.
-#   4. Start -2 and -3 (2 of 3 is quorum), wait for one to be active, then
-#      start main and wait until it is unsealed.
+#   4. Start all three (-2, -3, then main), wait for one active node and
+#      for all three to unseal.
 #   5. Wait for three voters, each at its own tailnet name, and one leader.
 #
-# A stop part way prints what to reconcile. It never puts old data back by
-# itself. The copies are named <data>.pre-recover-<time>.
+# A stop part way starts again each voter it stopped and prints what it did.
+# A rerun resumes from a voter stopped with this step's peers.json. It never
+# puts old data back by itself. The copies are named <data>.pre-recover-<time>.
+# The run continues in a transient systemd unit, so a dropped SSH session
+# cannot stop it half way.
 #
 # Local test only (test-raft-recover.py): OPENBAO_RECOVER_PEERS (node=api
 # URL list), OPENBAO_RECOVER_ADDRS (node=cluster address list),
@@ -80,23 +83,59 @@ peers_json="$(for n in "${RECOVER_NODES[@]}"; do
   jq -nc --arg id "$n" --arg a "$(want "$n")" '{id: $id, address: $a, non_voter: false}'
 done | jq -sc .)"
 
+# A dropped SSH session must not stop this half way (all voters stopped), so
+# the run continues in its own transient unit; --pipe keeps the output here.
+if [ -z "${OPENBAO_RECOVER_PEERS:-}" ] && [ -z "${INVOCATION_ID:-}" ]; then
+  exec systemd-run --quiet --wait --pipe --collect --unit="openbao-raft-recover-$stamp" \
+    --setenv=PATH="$PATH" /bin/bash "$(realpath "$0")"
+fi
+
+q_peers="$(printf '%q' "$peers_json")"
+
+# probe <node>: one word for the voter's state, read-only.
+#   up      openbao running, raft.db there, no peers.json
+#   down    openbao stopped, raft.db there, no peers.json
+#   resume  openbao stopped, peers.json there and the same as ours (an
+#           earlier run of this step stopped after writing it)
+# Anything else stops the run with the reason.
+probe() {
+  local q
+  q="$(printf '%q' "$(data_dir "$1")")"
+  on "$1" "d=$q
+[ -f \"\$d/raft/raft.db\" ] || { echo \"no \$d/raft/raft.db\" >&2; exit 4; }
+for x in \"\$d\".pre-1168-*; do [ ! -e \"\$x\" ] || { echo \"\$x exists: a rejoin moved data; reconcile first\" >&2; exit 6; }; done
+if systemctl is-active --quiet openbao; then run=up; else run=down; fi
+if [ -e \"\$d/raft/peers.json\" ]; then
+  [ \"\$run\" = down ] && [ \"\$(cat \"\$d/raft/peers.json\")\" = $q_peers ] || { echo \"\$d/raft/peers.json is there and not from a stopped run of this step\" >&2; exit 5; }
+  echo resume; exit 0
+fi
+echo \$run"
+}
+
 # --- 1. Preflight: read-only -------------------------------------------------
+declare -A state
 for n in "${RECOVER_NODES[@]}"; do
   code="$(health "$(api "$n")")"
-  say "$n: sys/health $code"
-  [ "$code" != 200 ] || die "$n is ACTIVE: the cluster has a leader, so this repair is not for now; run raft-check; nothing done"
+  st="$(probe "$n")" || die "$n failed the preflight (above); nothing done"
+  state[$n]="$st"
+  say "$n: sys/health $code, $st"
+  case "$code:$st" in
+    200:*) die "$n is ACTIVE: the cluster has a leader, so this repair is not for now; run raft-check; nothing done" ;;
+    429:up | 000:down | 000:resume) ;;
+    *) die "$n: sys/health $code with OpenBao $st; this repair needs each voter an unsealed standby (429) or stopped by this step; nothing done" ;;
+  esac
 done
-# The voters unseal through the transit box when they start again. Ask from
-# main, which uses it for its seal.
+# The voters unseal through the transit box when they start again.
 q_unseal="$(printf '%q' "$(unseal_url)/v1/sys/health")"
-code="$(on "${RECOVER_NODES[0]}" "curl --silent --output /dev/null --write-out '%{http_code}' --max-time 5 $q_unseal || true")" || code=000
-[ "$code" = 200 ] || die "the transit unseal box answers $code, not 200 (active): the voters could not unseal after a restart; nothing done"
-say "unseal box: active"
 for n in "${RECOVER_NODES[@]}"; do
+  code="$(on "$n" "curl --silent --output /dev/null --write-out '%{http_code}' --max-time 5 $q_unseal || true")" || code=000
+  [ "$code" = 200 ] || die "the transit unseal box answers $code to $n, not 200 (active): it could not unseal after a restart; nothing done"
+done
+say "unseal box: active, seen from all three voters"
+for n in "${RECOVER_NODES[@]}"; do
+  [ "${state[$n]}" != resume ] || continue
   q="$(printf '%q' "$(data_dir "$n")")"
-  on "$n" "set -e; d=$q; [ -f \"\$d/raft/raft.db\" ] || { echo \"no \$d/raft/raft.db\" >&2; exit 4; }
-[ ! -e \"\$d/raft/peers.json\" ] || { echo \"\$d/raft/peers.json is already there\" >&2; exit 5; }
-[ ! -e \"\$d.pre-recover-$stamp\" ] || { echo \"\$d.pre-recover-$stamp is already there\" >&2; exit 6; }
+  on "$n" "set -e; d=$q; [ ! -e \"\$d.pre-recover-$stamp\" ] || { echo \"\$d.pre-recover-$stamp is already there\" >&2; exit 6; }
 used=\$(du -sk \"\$d\" | cut -f1); free=\$(df -Pk \"\$(dirname \"\$d\")\" | awk 'NR==2 {print \$4}')
 [ \"\$free\" -gt \$((used * 2 + 102400)) ] || { echo \"not enough disk for a copy: \$used KiB used, \$free KiB free\" >&2; exit 7; }
 echo \"data \$used KiB, free \$free KiB\"" | sed "s/^/$n: /" ||
@@ -106,59 +145,76 @@ say "preflight ok: no active voter; three voters to set at $(jq -r '[.[].address
 
 # --- 2-3. Stop, copy aside, write peers.json --------------------------------
 stopped=()
+copied=()
 written=()
 own_token=false
+leader_api=''
+# On a stop part way, start every voter this run stopped again: with or
+# without peers.json, a running voter is no worse than before, and a rerun
+# of this step resumes from a voter stopped with our peers.json.
 # shellcheck disable=SC2329 # called by the EXIT trap
 report() {
-  local rc=$?
+  local rc=$? n
   if [ "$own_token" = true ]; then BAO_ADDR="$leader_api" bao token revoke -self >/dev/null 2>&1 || true; fi
   [ "$rc" = 0 ] && return 0
-  say "recovery did NOT finish. Stopped: ${stopped[*]:-none}. peers.json written on: ${written[*]:-none}."
-  say "Each copy is kept at <data>.pre-recover-$stamp. Nothing was deleted. Do not run this again before you reconcile."
+  for n in "${stopped[@]}"; do
+    if on "$n" "systemctl start openbao" >/dev/null 2>&1; then say "$n: started again"; else say "$n: could NOT start again"; fi
+  done
+  say "recovery did NOT finish. Stopped by this run: ${stopped[*]:-none}. Copies made: ${copied[*]:-none} (at <data>.pre-recover-$stamp). peers.json written on: ${written[*]:-none}."
+  say "Nothing was deleted. Read the error above before you run this step again."
 }
 trap report EXIT
 
 for n in "${RECOVER_NODES[@]}"; do
-  on "$n" "systemctl stop openbao; ! systemctl is-active --quiet openbao" ||
-    die "OpenBao on $n did not stop"
+  if [ "${state[$n]}" = up ]; then
+    on "$n" "systemctl stop openbao; ! systemctl is-active --quiet openbao" ||
+      die "OpenBao on $n did not stop"
+  fi
   stopped+=("$n")
   say "$n: stopped"
 done
-q_peers="$(printf '%q' "$peers_json")"
 for n in "${RECOVER_NODES[@]}"; do
+  if [ "${state[$n]}" = resume ]; then
+    say "$n: peers.json already in place from an earlier run"
+    written+=("$n")
+    continue
+  fi
   q="$(printf '%q' "$(data_dir "$n")")"
   on "$n" "set -e; d=$q; cp -a \"\$d\" \"\$d.pre-recover-$stamp\"
+echo \"copy kept: \$d.pre-recover-$stamp\"" | sed "s/^/$n: /" || die "the copy failed on $n"
+  copied+=("$n")
+  on "$n" "set -e; d=$q
 printf '%s\n' $q_peers > \"\$d/raft/peers.json.new\"
 chown --reference=\"\$d/raft/raft.db\" \"\$d/raft/peers.json.new\"; chmod 0600 \"\$d/raft/peers.json.new\"
-mv \"\$d/raft/peers.json.new\" \"\$d/raft/peers.json\"
-echo \"copy kept: \$d.pre-recover-$stamp\"" | sed "s/^/$n: /" ||
-    die "copy or peers.json failed on $n"
+mv \"\$d/raft/peers.json.new\" \"\$d/raft/peers.json\"" || die "writing peers.json failed on $n"
   written+=("$n")
 done
 
-# --- 4. Start -2 and -3, then main -------------------------------------------
-for n in "${RECOVER_NODES[@]:1}"; do
+# --- 4. Start all three: -2, -3, then main -----------------------------------
+# Raft's election rule keeps a voter with an older log (main) from winning.
+for n in "${RECOVER_NODES[@]:1}" "${RECOVER_NODES[0]}"; do
   on "$n" "systemctl start openbao" || die "OpenBao on $n did not start"
   say "$n: started"
 done
+stopped=()
 active=''
 for _ in $(seq "$wait_s"); do
-  for n in "${RECOVER_NODES[@]:1}"; do
+  for n in "${RECOVER_NODES[@]}"; do
     [ "$(health "$(api "$n")")" = 200 ] && { active="$n"; break 2; }
   done
   sleep 1
 done
-[ -n "$active" ] || die "neither -2 nor -3 became active within $wait_s s; main is still stopped"
+[ -n "$active" ] || die "no voter became active within $wait_s s after the restart"
 say "active: $active"
-on "${RECOVER_NODES[0]}" "systemctl start openbao" || die "OpenBao on main did not start"
-say "${RECOVER_NODES[0]}: started"
-for _ in $(seq "$wait_s"); do
-  code="$(health "$(api "${RECOVER_NODES[0]}")")"
-  [ "$code" = 429 ] || [ "$code" = 200 ] && break
-  sleep 1
+for n in "${RECOVER_NODES[@]}"; do
+  for _ in $(seq "$wait_s"); do
+    code="$(health "$(api "$n")")"
+    [ "$code" = 429 ] || [ "$code" = 200 ] && break
+    sleep 1
+  done
+  [ "$code" = 429 ] || [ "$code" = 200 ] || die "$n did not unseal within $wait_s s (sys/health $code)"
 done
-[ "$code" = 429 ] || [ "$code" = 200 ] || die "main did not unseal within $wait_s s (sys/health $code)"
-say "${RECOVER_NODES[0]}: unsealed"
+say "all three voters unsealed"
 
 # --- 5. Three voters at their tailnet names ----------------------------------
 leader_api="$(api "$active")"

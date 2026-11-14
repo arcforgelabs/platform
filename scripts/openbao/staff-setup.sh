@@ -106,21 +106,28 @@ revoke_root() {
 }
 
 # Revoke every root token but this run's own: a stopped run can leave one
-# valid (#1216), and root tokens never expire. Accessors go on stdin, not
-# argv. Prints issue times and a count only.
+# valid (#1216), and root tokens never expire. A revoke by accessor also
+# revokes that token's child tokens. Accessors go on stdin, not argv. Prints
+# display names, issue times and a count only.
 stray_root_revoke() {
-  local self acc info n=0
+  local self list acc info out n=0
   self="$(bao token lookup -format=json | jq -er .data.accessor)" || die "cannot read this run's own token"
+  list="$(bao list -format=json auth/token/accessors | jq -er '.[]')" || die "cannot list the token accessors; nothing revoked"
+  grep -qxF -- "$self" <<<"$list" || die "the accessor list does not hold this run's own token; nothing revoked"
   while IFS= read -r acc; do
     [ -n "$acc" ] && [ "$acc" != "$self" ] || continue
-    info="$(printf '%s' "$acc" | bao write -format=json auth/token/lookup-accessor accessor=-)" ||
-      die "cannot look up a token accessor; nothing more revoked"
+    if ! info="$(printf '%s' "$acc" | bao write -format=json auth/token/lookup-accessor accessor=- 2>&1)"; then
+      # A short-lived token can expire between the list and its lookup.
+      grep -q 'invalid accessor' <<<"$info" && continue
+      die "cannot look up a token accessor; stopped"
+    fi
     jq -e '.data.policies | index("root")' <<<"$info" >/dev/null || continue
+    out="$(jq -r '"\(.data.display_name) issued \(.data.issue_time)"' <<<"$info")"
     printf '%s' "$acc" | bao write auth/token/revoke-accessor accessor=- >/dev/null ||
-      die "revoke of a stray root token failed"
-    say "revoked a stray root token issued $(jq -r .data.issue_time <<<"$info")"
+      die "revoke of a stray root token ($out) failed"
+    say "revoked a stray root token: $out"
     n=$((n + 1))
-  done < <(bao list -format=json auth/token/accessors | jq -er '.[]')
+  done <<<"$list"
   say "stray root tokens revoked: $n"
 }
 

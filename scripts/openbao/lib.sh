@@ -156,7 +156,8 @@ wait_unsealed() {
   return 1
 }
 
-# Wait up to 30 s until $BAO_ADDR is the active node (sys/health 200). Right
+# Wait until $BAO_ADDR is the active node (sys/health 200): 60 tries, 0.5 s
+# apart, each up to 5 s. Right
 # after an unseal a node can be unsealed but not yet active, and a write then
 # fails with "local node not active but active cluster node not found".
 wait_active() {
@@ -273,7 +274,7 @@ unseal_from_stdin() {
 # capture into a variable only. Periodic and orphan: the transit seal renews
 # it, and no parent token's revoke can take it away.
 unseal_configure() {
-  wait_active || die "OpenBao at $BAO_ADDR did not become active within 30 s of the unseal"
+  wait_active || die "OpenBao at $BAO_ADDR did not become active after the unseal"
   bao secrets enable -path=transit transit >/dev/null
   bao write -f "transit/keys/$UNSEAL_KEY_NAME" type=aes256-gcm96 >/dev/null
   bao read -format=json "transit/keys/$UNSEAL_KEY_NAME" |
