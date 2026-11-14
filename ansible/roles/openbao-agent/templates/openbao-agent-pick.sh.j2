@@ -10,7 +10,7 @@
 #                              no longer healthy and another voter is
 set -euo pipefail
 ADDRS=({% for a in openbao_agent_addrs %}{{ a | quote }} {% endfor %})
-ENV_FILE={{ (openbao_agent_token_file | dirname ~ '/addr.env') | quote }}
+ENV_FILE={{ openbao_agent_addr_file | quote }}
 {% if openbao_agent_ca_cert %}
 CA=(--cacert {{ openbao_agent_ca_cert | quote }})
 {% else %}
@@ -42,7 +42,10 @@ case "${1:-}" in
     ;;
   check)
     systemctl is-active --quiet openbao-agent.service || exit 0
-    current="$(sed -n 's/^BAO_ADDR=//p' "$ENV_FILE" 2>/dev/null || true)"
+    # No file yet: the Agent still runs from a unit without the picker, or is
+    # starting. Its next start writes the file; do not restart it here.
+    [ -f "$ENV_FILE" ] || exit 0
+    current="$(sed -n 's/^BAO_ADDR=//p' "$ENV_FILE")"
     code="$(health "${current:-none}")"
     case "$code" in 200|429) exit 0 ;; esac
     addr="$(pick)"

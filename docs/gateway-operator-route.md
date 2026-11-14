@@ -551,7 +551,7 @@ from a successful SSH login.
 ephemeral Ed25519 key/cert on /dev/shm, five-minute OpenBao signing with the existing explicit machine
 token file, strict pinned known_hosts, no SSH agent/config/forwarding/multiplexing/password fallback,
 and bounded private capture. It is a library, not a raw-output CLI. Owner-installed config supplies
-gateway_host, openbao_addr (one origin, or a list of every Raft voter: the next voter is tried only when one is down or answers 5xx), openbao_ca (if private trust), known_hosts, machine_token_file, staff_issuer
+gateway_host, openbao_addr (one origin, or a list of every Raft voter: the next voter is tried only when one is down, times out or answers 5xx; after a timeout the next voter may sign a second five-minute certificate), openbao_ca (if private trust), known_hosts, machine_token_file, staff_issuer
 and samuel_private_audience. These are trusted deployment settings, never chat overrides.
 The stock token sink is /run/openbao-agent/token, owned by openbao-agent:openbao-token mode 0640;
 the client accepts only that exact service owner/group/mode or a root/current-user owner-only file.

@@ -63,7 +63,7 @@ class AgentPick(unittest.TestCase):
         self.script = self.dir / "openbao-agent-pick"
         self.script.write_text(template.render(
             ansible_managed="test", openbao_agent_addrs=[self.gone, *self.addrs],
-            openbao_agent_token_file=str(self.dir / "token"), openbao_agent_ca_cert=""))
+            openbao_agent_addr_file=str(self.dir / "addr.env"), openbao_agent_ca_cert=""))
         # systemctl stand-in: the Agent is active; a restart is written down.
         bin_dir = self.dir / "bin"
         bin_dir.mkdir()
@@ -124,6 +124,13 @@ class AgentPick(unittest.TestCase):
         result = self.run_pick("check")
         self.assertEqual(self.restarts(), [])
         self.assertIn("no other voter answers", result.stderr)
+
+    def test_check_waits_for_the_first_start_to_write_the_file(self):
+        # First rollout: the Agent still runs from the old unit, with no file.
+        self.codes(503, 503, 200)
+        self.run_pick("check")
+        self.assertEqual(self.restarts(), [])
+
 
     def any_addr(self):
         lib = ROLE.parents[2] / "scripts/openbao/lib.sh"

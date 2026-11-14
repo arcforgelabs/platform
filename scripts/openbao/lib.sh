@@ -102,18 +102,20 @@ bao_addr() {
 # The Raft voters. A client that reads or writes data may use any of them:
 # a standby sends a write on to the leader (OpenBao request forwarding, on by
 # default). Steps that act on one node (init, seal, Raft repair) use bao_addr.
-OPENBAO_NODES="${OPENBAO_NODES:-prod-forge-openbao prod-forge-openbao-2 prod-forge-openbao-3}"
+OPENBAO_NODES="${OPENBAO_NODES:-$OPENBAO_HOST prod-forge-openbao-2 prod-forge-openbao-3}"
 
 # The address of a healthy voter: the active node if one answers, else the
 # first unsealed standby. sys/health answers 200 on the active node and 429 on
 # an unsealed standby; a sealed, uninitialised or unreachable node is skipped.
 # OPENBAO_ADDRS (space-separated URLs) replaces the node list, for local tests.
 bao_any_addr() {
-  local addrs=() a code standby=""
+  local addrs=() a code standby="" first
   if [ -n "${OPENBAO_ADDRS:-}" ]; then
     read -r -a addrs <<<"$OPENBAO_ADDRS"
   else
-    for a in $OPENBAO_NODES; do addrs+=("$(bao_addr "$a")"); done
+    # bao_addr dies in a subshell, so check its result once before the loop.
+    first="$(bao_addr "${OPENBAO_NODES%% *}")" || exit 1
+    for a in $OPENBAO_NODES; do addrs+=("${first/${OPENBAO_NODES%% *}/$a}"); done
   fi
   for a in "${addrs[@]}"; do
     code="$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 5 \
