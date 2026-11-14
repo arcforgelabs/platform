@@ -29,6 +29,9 @@ def tools_root(path):
 
 
 TOOLS = tools_root(__file__)
+# Resolve once at load: a tools-only install may move current while we wait.
+EXECUTING_OWNER = (Path(TOOLS) / "sbin/platform-stripe-cleanup"
+                   if TOOLS != "/usr/local" else Path(__file__).resolve())
 REPO = "arcforgelabs/platform"
 OWNER = "ansible/roles/gateway-runner/files/platform-stripe-cleanup"
 MANIFEST = "ansible/roles/gateway-runner/files/stripe-cleanup-1266.json"
@@ -292,7 +295,7 @@ def receipt(sha, mode, status, **extra):
 def run(mode, sha, dest):
     # Source identity includes the executing owner, not just a manifest fetched
     # from a different commit. Never execute downloaded source as root.
-    if (Path(dest) / OWNER).read_bytes() != Path(__file__).read_bytes():
+    if (Path(dest) / OWNER).read_bytes() != EXECUTING_OWNER.read_bytes():
         raise Refused("the installed owner differs from the selected source; install reviewed source first")
     data = manifest(dest)
     journal_dir()

@@ -219,6 +219,30 @@ class Owner(unittest.TestCase):
             self.run_owner()
         self.assertEqual(self.api.calls, [])
 
+    def test_moving_install_link_cannot_validate_new_source_for_old_process(self):
+        old = self.dest / "old-shelf/sbin/platform-stripe-cleanup"
+        new = self.dest / "new-shelf/sbin/platform-stripe-cleanup"
+        for path, suffix in ((old, b""), (new, b"\n# newer installed source\n")):
+            path.parent.mkdir(parents=True)
+            path.write_bytes(Path(sc.__file__).read_bytes() + suffix)
+        link = self.dest / "platform-stripe-cleanup"
+        link.symlink_to(old)
+        running = load("stripe_cleanup_running", link)
+        link.unlink()
+        link.symlink_to(new)
+        (self.dest / sc.OWNER).write_bytes(new.read_bytes())
+        with patch.object(running, "journal_dir"), patch.object(running, "JOURNAL", self.dest / "unused"), \
+                patch.object(running, "credential") as key, self.assertRaises(running.Refused):
+            running.run("check", SHA, self.dest)
+        key.assert_not_called()
+        # The old process still accepts only its own shelf, not current.
+        (self.dest / sc.OWNER).write_bytes(old.read_bytes())
+        class CredentialBoundary(Exception):
+            pass
+        with patch.object(running, "journal_dir"), patch.object(running, "JOURNAL", self.dest / "unused"), \
+                patch.object(running, "credential", side_effect=CredentialBoundary), self.assertRaises(CredentialBoundary):
+            running.run("check", SHA, self.dest)
+
     def test_error_or_lost_success_stops_and_blocks_next_apply(self):
         for failure in ("before", "after"):
             with self.subTest(failure=failure):
