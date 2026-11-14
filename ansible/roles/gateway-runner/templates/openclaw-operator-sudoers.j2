@@ -28,7 +28,7 @@ arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-keycloak ^console-han
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-openbao ^(playbook-check|raft-playbook-check|unseal-playbook-check|agent-check|agent|raft-check|snapshot-check|transit-check|gate) [0-9a-f]{40}$
 # Fixed retired-Worker delete (#1047); the Deploy record and Samuel's go still apply.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-retire-worker ^(hooks|connect) [0-9a-f]{40}$
-arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-gateway-widgets ^(state-key|bootstrap-plan|bootstrap|mint|plan|apply|reconcile|clear-bootstrap-marker) [0-9a-f]{40}$
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-gateway-widgets ^(state-key|bootstrap-plan|bootstrap|mint|setup|plan|apply|reconcile|clear-bootstrap-marker) [0-9a-f]{40}$
 # First team server order (#1166): the four fixed console jobs and the fixed
 # order set-up jobs, each at a full reviewed main SHA. No main alias, no option.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-console ^(migrate|stripe-values|runner-token|account-values) [0-9a-f]{40}$
