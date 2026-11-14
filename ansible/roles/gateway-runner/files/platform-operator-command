@@ -93,6 +93,10 @@ def commands(original):
     mail = re.fullmatch(r"1191 keycloak-mail-delivery ([0-9a-f]{40})", original)
     if mail:
         return [("/usr/local/sbin/platform-keycloak", "mail-delivery", mail[1])]
+    # #1212/#1166: the console's two Keycloak admin keys from state outputs into OpenBao.
+    handoff = re.fullmatch(r"1212 keycloak-console-handoff ([0-9a-f]{40})", original)
+    if handoff:
+        return [("/usr/local/sbin/platform-keycloak", "console-handoff", handoff[1])]
     staff = re.fullmatch(r"staff-keycloak-(check|apply) ([0-9a-f]{40})", original)
     if staff:
         return [("/usr/local/sbin/platform-staff-keycloak", *staff.groups())]

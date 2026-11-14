@@ -51,6 +51,10 @@ why = "copies the customer Keycloak mail token from OpenBao into its plan and ap
 lane = "one-sitting"
 why = "plans tofu/keycloak or tofu/keycloak-host with their apply keys and prints only addresses and counts; never applies (#1191)"
 
+[job."keycloak.console-handoff"]
+lane = "named-go"
+why = "root copies the console's two Keycloak admin keys from state into OpenBao; no person sees a key (#1212, #1166). Samuel, card in the order thread, 14 Nov 2026 12:47 UTC: Yes, all three (named go)"
+
 [job."tofu.apply"]
 lane = "named-go"
 why = "a hand apply has no count check in code"

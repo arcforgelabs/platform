@@ -147,6 +147,8 @@ def request(command, config, data=None):
     tools = re.fullmatch(r"tools-run [0-9a-f]{40}", command_checked)
     # #1191: the customer Keycloak mail token into its plan and apply key files, Haven only.
     mail = re.fullmatch(r"1191 keycloak-mail-delivery [0-9a-f]{40}", command_checked)
+    # #1212/#1166: the console's two Keycloak admin keys into OpenBao, Haven only.
+    mail = mail or re.fullmatch(r"1212 keycloak-console-handoff [0-9a-f]{40}", command_checked)
     widgets = re.fullmatch(r"1184 widgets-(state-key|bootstrap-plan|bootstrap|mint|plan|apply|reconcile|clear-bootstrap-marker) [0-9a-f]{40}", command_checked)
     # #1047: the fixed retired-Worker delete, Haven only like the plan route.
     retire = re.fullmatch(r"1047 retire-worker-(hooks|connect) [0-9a-f]{40}", command_checked)

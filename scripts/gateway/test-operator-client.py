@@ -565,6 +565,7 @@ class IntegrationTests(unittest.TestCase):
         cases.append(("tools-run " + sha, ("/usr/local/sbin/platform-role-self", "tools", sha), True))
         # #1191: the customer Keycloak mail token into its two key files, Arc only.
         cases.append(("1191 keycloak-mail-delivery " + sha, ("/usr/local/sbin/platform-keycloak", "mail-delivery", sha), False))
+        cases.append(("1212 keycloak-console-handoff " + sha, ("/usr/local/sbin/platform-keycloak", "console-handoff", sha), False))
         for stack in ("keycloak", "keycloak-host"):
             cases.append(("1191 tofu-count-" + stack + " " + sha, ("/usr/local/sbin/platform-reviewed-apply", "count", "tofu/" + stack, sha), False))
         for wire, row, both in cases:
@@ -589,7 +590,8 @@ class IntegrationTests(unittest.TestCase):
                      "1191 keycloak-mail-delivery main", "1191 keycloak-mail-delivery " + sha[:7], "1191 keycloak-mail-delivery " + sha + " --plan-only",
                      "1191 keycloak-realm " + sha, "keycloak-mail-delivery " + sha, "1191 keycloak-mail-delivery " + sha + " /etc/arcforge/secrets",
                      "1191 keycloak-mail-delivery-staff " + sha, "1191 tofu-count-grafana " + sha, "1191 tofu-count-keycloak main",
-                     "1191 tofu-count-keycloak " + sha + " 0 0", "tofu-count-keycloak " + sha, "1191 tofu-count-../keycloak " + sha):
+                     "1191 tofu-count-keycloak " + sha + " 0 0", "1212 keycloak-console-handoff main",
+                     "1191 keycloak-console-handoff " + sha, "keycloak-console-handoff " + sha, "1212 keycloak-console-handoff " + sha + " --rotate", "tofu-count-keycloak " + sha, "1191 tofu-count-../keycloak " + sha):
             with self.subTest(wire=wire), self.assertRaises(ValueError):
                 forced.commands(wire)
             with self.assertRaises(client.Refused), patch.object(client, "trusted_file") as read:
@@ -599,7 +601,8 @@ class IntegrationTests(unittest.TestCase):
                     ("/usr/local/sbin/platform-role-self", "tools", "main"), ("/usr/local/sbin/platform-role-self", "tools", sha, "--check"),
                     ("/usr/local/sbin/platform-keycloak", "mail-delivery", "main"), ("/usr/local/sbin/platform-keycloak", "realm", sha),
                     ("/usr/local/sbin/platform-keycloak", "mail-delivery", sha, "--x"), ("/usr/local/sbin/platform-keycloak", "keys", sha),
-                    ("/usr/local/sbin/platform-reviewed-apply", "count", "tofu/grafana", sha), ("/usr/local/sbin/platform-reviewed-apply", "count", "tofu/keycloak", "main")):
+                    ("/usr/local/sbin/platform-reviewed-apply", "count", "tofu/grafana", sha), ("/usr/local/sbin/platform-reviewed-apply", "count", "tofu/keycloak", "main"),
+                    ("/usr/local/sbin/platform-keycloak", "console-handoff", "main"), ("/usr/local/sbin/platform-keycloak", "console-handoff", sha, "--x")):
             self.assertFalse(sudo_admits("arc-operator", row))
         # The stack table of the owner, the wires and the lane list name the same stacks and job types.
         lanes = tomllib.loads((ROOT / "scripts/gateway/lanes.toml").read_text())["job"]
@@ -614,6 +617,8 @@ class IntegrationTests(unittest.TestCase):
         owner = load("platform_keycloak", ROOT / "ansible/roles/gateway-runner/files/platform-keycloak")
         self.assertIn("mail-delivery", owner.STEPS)
         self.assertEqual(lanes["reviewed-apply.count"]["lane"], "one-sitting")  # it reads apply keys
+        self.assertEqual(lanes["keycloak.console-handoff"]["lane"], "named-go")
+        self.assertIn("console-handoff", owner.STEPS)
 
     def test_key_input_job_is_one_fixed_slot_arc_only_and_never_a_detached_job(self):
         # #1166: a console-made key goes on the session's input for one fixed slot; no file, name or option.

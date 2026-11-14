@@ -281,6 +281,13 @@ copies the customer Keycloak management client and mail token from OpenBao into
 `plan/keycloak.env` and `apply/keycloak.env`, which are the only key files the
 plan and apply routes give `tofu/keycloak`. This is a bridge: at the switch of
 `tofu/keycloak` to OpenBao stack keys (#756) these copies go. Lane one-sitting.
+`1212 keycloak-console-handoff SHA` runs `platform-keycloak console-handoff`:
+root copies the console's two Keycloak admin keys (the `console-accounts`
+client, output of `tofu/keycloak`, and the admin route's Access service token,
+output of `tofu/keycloak-host`) into OpenBao `secret/keycloak-customer/
+console-accounts-client` and `admin-api-token`, each `client_id` and
+`client_secret`, with check-and-set 0. A second run keeps the same values and
+stops on other values. Lane named-go.
 `1191 tofu-count-keycloak|keycloak-host SHA` runs `platform-reviewed-apply
 count`: steps 1 to 3 of the bounded apply (source, init, a saved plan with the
 apply keys, show -json), then it prints each change's address and action and
