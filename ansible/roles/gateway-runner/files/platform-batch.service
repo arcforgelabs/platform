@@ -1,5 +1,5 @@
-# One batch run of main's newest commit under the standing Deploy record
-# (/etc/arcforge/platform/batch.json). Started by platform-batch.timer only.
+# One batch run of main's newest commit under the Deploy record that
+# "platform-batch timer on <record>" named. Started by platform-batch.timer only.
 [Unit]
 Description=Gateway batch run of every change merged since the last good run
 Wants=network-online.target

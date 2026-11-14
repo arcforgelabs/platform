@@ -104,11 +104,6 @@ platform_operators: []
 # stops and disables it at the next role run.
 platform_box_users_sync_enabled: true
 
-# The standing Deploy record for batch timer runs (tasks/batch.yml). 0: a
-# timer run refuses. The timer itself is off until an operator runs
-# "platform-batch timer on".
-platform_batch_record: 0
-
 # The order runner (tasks/order-runner.yml, platform#1078). Off: only the
 # activation Deploy record turns it on, with a reviewed pull request that
 # sets this to true for the gateway (ansible/inventory/hosts.yml, group

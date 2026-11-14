@@ -109,12 +109,14 @@ The batch timer copies upstream's `update-team-server` cadence: every
 6 hours at 05:17, 11:17, 17:17 and 23:17 UTC, with up to 10 minutes of
 random delay. It is off by default.
 
-- `sudo platform-batch timer on` and `sudo platform-batch timer off` make or
-  remove `/var/lib/platform-batch/timer-on`. No role run is necessary.
+- `sudo platform-batch timer on <Deploy record>` and
+  `sudo platform-batch timer off` make or remove
+  `/var/lib/platform-batch/timer-on`. No role run is necessary. Turning it
+  on is named-go: Samuel's go is on that record. Turning it off needs no go.
 - While that file is missing, the timer runs nothing. The role never makes
   it, so a rebuilt gateway comes back with the timer off.
-- A timer run deploys main's newest commit under the standing Deploy record
-  `platform_batch_record`. With no record (0), a timer run refuses.
+- A timer run deploys main's newest commit under the record that
+  `timer on` named, and names it in its receipt.
 
 Agents are in this loop only to start a run, and to repair a failed run
 through a pull request. An agent never edits the live server.

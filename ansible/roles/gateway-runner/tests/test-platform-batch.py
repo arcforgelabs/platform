@@ -122,8 +122,7 @@ class Run(unittest.TestCase):
         self.addCleanup(work.cleanup)
         self.state = Path(work.name) / "state"
         locks = Path(work.name) / "locks"
-        for patcher in (mock.patch.object(batch, "STATE", str(self.state)), mock.patch.object(batch, "LOCK_DIR", str(locks)),
-                        mock.patch.object(batch, "BATCH_CONFIG", str(Path(work.name) / "batch.json"))):
+        for patcher in (mock.patch.object(batch, "STATE", str(self.state)), mock.patch.object(batch, "LOCK_DIR", str(locks))):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.state.mkdir(mode=0o700)
@@ -193,11 +192,14 @@ class Run(unittest.TestCase):
     def test_the_timer_runs_nothing_while_off_or_with_no_record(self):
         with mock.patch.object(batch, "run") as run, contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(batch.timer_run(), 0)
-            batch.timer("on", "arc-operator")
-            Path(batch.BATCH_CONFIG).write_text('{"record": 0}')
-            with self.assertRaisesRegex(batch.Refused, "no standing Deploy record"):
+            for bad in ("", "0", "12x"):
+                with self.assertRaisesRegex(batch.Refused, "needs the Deploy record"):
+                    batch.timer("on", "arc-operator", bad)
+            self.assertFalse((self.state / "timer-on").exists())
+            (self.state / "timer-on").write_text('{"by": "x"}')
+            with self.assertRaisesRegex(batch.Refused, "names no Deploy record"):
                 batch.timer_run()
-            Path(batch.BATCH_CONFIG).write_text('{"record": 1203}')
+            self.assertEqual(batch.timer("on", "arc-operator", "1203")["timer"]["record"], 1203)
             batch.timer_run()
             run.assert_called_once_with("1203", "main", "timer")
             self.assertEqual(batch.timer("off", "arc-operator"), {"timer": "off"})
@@ -255,7 +257,6 @@ class Repo(unittest.TestCase):
         self.assertIn("ConditionPathExists=/var/lib/platform-batch/timer-on", (FILES / "platform-batch.service").read_text())
         code = [line for line in (ROLE / "tasks/batch.yml").read_text().splitlines() if not line.lstrip().startswith("#")]
         self.assertFalse([line for line in code if "timer-on" in line])
-        self.assertIn("platform_batch_record: 0", (ROLE / "defaults/main.yml").read_text())
         status = (FILES / "platform-batch-status.service").read_text()
         self.assertIn("ExecStart=/usr/local/sbin/platform-batch status", status)
 

@@ -4,7 +4,8 @@
     sudo platform-batch plan main|<commit>
     sudo platform-batch run <Deploy record> main|<commit>
     sudo platform-batch status
-    sudo platform-batch timer on|off
+    sudo platform-batch timer on <Deploy record>
+    sudo platform-batch timer off
     platform-batch timer-run          (the batch timer only)
 
 Many agents merge; one run deploys what they merged (piece E). A merge
@@ -27,12 +28,13 @@ no-stop lane of scripts/gateway/lanes.toml at that commit, else nothing runs.
 When every step passes, the commit becomes the last good run. Each run
 writes a receipt in /var/lib/platform-batch/receipts.
 
-"timer on" and "timer off" only make or remove /var/lib/platform-batch/timer-on.
-The batch timer (every 6 hours, as upstream's update-team-server) starts
-"timer-run", which does nothing while that file is missing. The role never
-makes the file, so a rebuilt gateway comes back with the timer off.
-"timer-run" deploys main's newest commit under the standing Deploy record
-in /etc/arcforge/platform/batch.json; with no record there it refuses.
+"timer on <record>" and "timer off" only make or remove
+/var/lib/platform-batch/timer-on. The batch timer (every 6 hours, as
+upstream's update-team-server) starts "timer-run", which does nothing while
+that file is missing. The role never makes the file, so a rebuilt gateway
+comes back with the timer off. "timer-run" deploys main's newest commit
+under the Deploy record that "timer on" named: the record that holds
+Samuel's go for unattended runs (lanes.toml: batch.timer-on is named-go).
 """
 import base64
 import datetime
@@ -65,7 +67,6 @@ Refused = role.Refused
 
 STATE = "/var/lib/platform-batch"
 LOCK_DIR = "/run/platform-batch"
-BATCH_CONFIG = "/etc/arcforge/platform/batch.json"
 MAP = "scripts/gateway/batch-map.toml"
 LANES = "scripts/gateway/lanes.toml"
 RECORD = re.compile(r"[1-9][0-9]{0,6}")
@@ -311,23 +312,26 @@ def status(gh=None) -> dict:
     return answer
 
 
-def timer(state: str, by: str) -> dict:
+def timer(state: str, by: str, record: str = "") -> dict:
     path = os.path.join(STATE, "timer-on")
     os.makedirs(STATE, mode=0o700, exist_ok=True)
     if state == "on":
-        write_json(path, {"by": by, "at": now()})
+        if not RECORD.fullmatch(record):
+            raise Refused("timer on needs the Deploy record that holds the go")
+        write_json(path, {"record": int(record), "by": by, "at": now()})
     elif os.path.exists(path):
         os.unlink(path)
     return {"timer": read_json(path) or "off"}
 
 
 def timer_run() -> int:
-    if not os.path.exists(os.path.join(STATE, "timer-on")):
+    on = read_json(os.path.join(STATE, "timer-on"))
+    if on is None:
         say("the batch timer is off; nothing ran")
         return 0
-    record = str((read_json(BATCH_CONFIG) or {}).get("record", 0))
+    record = str(on.get("record", ""))
     if not RECORD.fullmatch(record):
-        raise Refused(f"no standing Deploy record for timer runs in {BATCH_CONFIG}; nothing ran")
+        raise Refused("the timer-on file names no Deploy record; nothing ran")
     return run(record, "main", "timer")
 
 
@@ -348,8 +352,11 @@ def main(argv: list[str]) -> int:
         if argv == ["status"]:
             print(json.dumps(status(), indent=2))
             return 0
-        if len(argv) == 2 and argv[0] == "timer" and ref in ("on", "off"):
-            print(json.dumps(timer(ref, by)))
+        if argv[:2] == ["timer", "on"] and len(argv) == 3 and RECORD.fullmatch(ref):
+            print(json.dumps(timer("on", by, ref)))
+            return 0
+        if argv == ["timer", "off"]:
+            print(json.dumps(timer("off", by)))
             return 0
         if argv == ["timer-run"]:
             return timer_run()
