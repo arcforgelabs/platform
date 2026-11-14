@@ -72,6 +72,7 @@ role = load("platform_role_self", os.path.join(HERE, "platform-role-self"))
 Refused = role.Refused
 
 STATE = "/var/lib/platform-batch"
+CURRENT = "/opt/platform-tools/current"  # the link that tasks/shelf.yml moves to each new shelf
 ROLE_REF = "/etc/arcforge/platform/box-users-sync.ref"  # the commit of the last role run (tasks/box-users-sync.yml)
 LOCK_DIR = "/run/platform-batch"
 MAP = "scripts/gateway/batch-map.toml"
@@ -88,7 +89,12 @@ LANE = {"role-run": "role-self.run", "wazuh-manager-check": "wazuh.manager-check
 
 
 def rows(step: str, sha: str) -> list[list[str]]:
-    tool = lambda name: os.path.join(HERE, name)  # noqa: E731
+    # The shelf that is current when each step starts (docs/gateway-access.md,
+    # Tool shelves): after the role run step, the tools of the commit being
+    # deployed. Each step then keeps its own shelf. No shelf yet: this folder.
+    current = os.path.realpath(CURRENT)
+    sbin = os.path.join(current, "sbin") if os.path.isdir(os.path.join(current, "sbin")) else HERE
+    tool = lambda name: os.path.join(sbin, name)  # noqa: E731
     return {
         "role-run": [[tool("platform-role-self"), sha]],
         "wazuh-manager-check": [[tool("platform-wazuh"), "manager", sha, "--check"]],

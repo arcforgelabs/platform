@@ -255,7 +255,7 @@ class Repo(unittest.TestCase):
 
     def test_every_repo_file_the_gateway_role_reads_runs_the_role(self):
         defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
-        read = [s["src"] for s in defaults["platform_mint_scripts"]]
+        read = [s["src"] for s in defaults["platform_mint_scripts"] + defaults.get("platform_shelf_tools", [])]
         for task in (ROLE / "tasks").glob("*.yml"):
             for path in re.findall(r"platform_repo_root \}\}/([^\"' ]+)", task.read_text()):
                 if not path.startswith("{{"):  # the mint script list, read above
@@ -282,6 +282,19 @@ class Repo(unittest.TestCase):
         for step in ("role-run", "wazuh-manager-check", "wazuh-manager"):
             menu = [[os.path.basename(r[0]), *r[1:]] for r in forced.commands(f"{step} {SHA}")]
             self.assertEqual([[os.path.basename(r[0]), *r[1:]] for r in batch.rows(step, SHA)], menu)
+
+    def test_each_step_takes_the_shelf_that_is_current_when_it_starts(self):
+        with tempfile.TemporaryDirectory() as work:
+            old, new = Path(work) / "releases/old", Path(work) / "releases/new"
+            for shelf in (old, new):
+                (shelf / "sbin").mkdir(parents=True)
+            link = Path(work) / "current"
+            link.symlink_to(old)
+            with mock.patch.object(batch, "CURRENT", str(link)):
+                self.assertEqual(batch.rows("role-run", SHA)[0][0], str(old / "sbin/platform-role-self"))
+                link.unlink()
+                link.symlink_to(new)  # the role run step moved current
+                self.assertEqual(batch.rows("wazuh-manager", SHA)[0][0], str(new / "sbin/platform-wazuh"))
 
     def test_every_batch_step_is_no_stop_in_the_lane_list(self):
         lanes = tomllib.loads(LANES_TEXT)["job"]
