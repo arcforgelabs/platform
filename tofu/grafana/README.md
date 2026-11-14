@@ -41,7 +41,7 @@ Grafana alert rule (label severity)
   +-- severity=high ------> samuel-high --> email "[high]"
   |     group by alertname, wait 30s, group 5m, repeat 12h
   +-- severity=warning ---> samuel-high --> email "[warning]"
-  |     group by alertname, wait 5m, group 24h, repeat 24h
+  |     group by alertname, wait 5m, group 1d, repeat 1d
   +-- no severity label --> root route: samuel-high
 ```
 
