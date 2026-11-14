@@ -1,0 +1,1 @@
+import{i as e}from"./index-By-0golg.js";var t=e;export{t as component};

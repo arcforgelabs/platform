@@ -239,3 +239,15 @@ tofu -chdir=tofu/console init -backend=false && tofu -chdir=tofu/console test
 python3 -I scripts/console/test-migrations.py
 python3 -I ansible/roles/gateway-runner/tests/test-platform-console.py
 ```
+
+### Embedded claw payment
+
+stripe_publishable_key is an optional non-secret pk_test_/pk_live_ value
+bound as STRIPE_PUBLISHABLE_KEY when checkout is open. Without a matching-mode
+key, new embedded purchases fail closed. The deployment/configuration owner must
+verify the same Stripe account, run migration 0008 with console-migrate first,
+and prove sandbox payment under production CSP. Every document is Worker-first,
+so initial routes and SPA payment navigation receive that policy. No activation
+flags or prices are opened by this source change. See
+[the authenticated checkout contract](../../ui/docs/checkout-test-mode.md#authenticated-embedded-claw-purchase-1280)
+for recovery, legacy reconciliation and the remaining activation gates.

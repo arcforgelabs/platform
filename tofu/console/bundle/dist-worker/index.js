@@ -21266,6 +21266,22 @@ async function createSession(order, env, returnPath = "/buy/status") {
   }
   if (Date.now() - order.created_at >= 23 * 36e5)
     reject2(409, "Order expired. Contact support before starting again.");
+  if (order.request_version === 2) {
+    if (order.request_livemode !== Number(live))
+      reject2(409, "Order mode changed. Contact support.");
+    if (!order.request_params) reject2(409, "Order needs support reconciliation");
+    const session2 = await stripe.checkout.sessions.create(
+      JSON.parse(order.request_params),
+      {
+        idempotencyKey: "checkout-v2-" + order.id,
+        apiVersion: "2026-10-28.endive"
+      }
+    );
+    if (session2.livemode !== live || session2.metadata?.order_id !== order.id)
+      reject2(502, "Provider order mismatch");
+    await db.prepare("UPDATE checkout_orders SET session_id = ? WHERE id = ?").bind(session2.id, order.id).run();
+    return session2;
+  }
   await requireGst(env, stripe, live, order.coupon);
   const gst = gstRates(env);
   const session = await stripe.checkout.sessions.create(
@@ -21526,11 +21542,44 @@ async function handleCheckout(request, env, accounts) {
   }
 }
 __name(handleCheckout, "handleCheckout");
+function publishableKey(env) {
+  const live = keyMode(env.STRIPE_SECRET_KEY);
+  const key = env.STRIPE_PUBLISHABLE_KEY || "";
+  if (live === null || !new RegExp("^pk_" + (live ? "live" : "test") + "_[A-Za-z0-9]+$").test(key))
+    reject2(503, "Embedded checkout is not configured");
+  return key;
+}
+__name(publishableKey, "publishableKey");
+async function buyerLimit(env, uid) {
+  if (!env.CHECKOUT_LIMITER) reject2(503, "Checkout protection unavailable");
+  if (!(await env.CHECKOUT_LIMITER.limit({ key: await hash("uid:" + uid) })).success)
+    reject2(429, "Too many requests. Try again later.");
+}
+__name(buyerLimit, "buyerLimit");
 async function createAccountOrder(env, input2) {
   const { db, stripe, live } = configured2(env);
-  if (!env.CHECKOUT_LIMITER) reject2(503, "Checkout protection unavailable");
-  if (!(await env.CHECKOUT_LIMITER.limit({ key: await hash("uid:" + input2.uid) })).success)
-    reject2(429, "Too many requests. Try again later.");
+  publishableKey(env);
+  await buyerLimit(env, input2.uid);
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
+    input2.requestId || ""
+  ))
+    reject2(400, "A purchase request ID is required");
+  const scope = input2.accountId || "first";
+  const selection = JSON.stringify([
+    scope,
+    input2.sku,
+    input2.agentName,
+    input2.accountName ?? null
+  ]);
+  const find = /* @__PURE__ */ __name(() => db.prepare(
+    "SELECT * FROM checkout_orders WHERE created_by = ? AND request_id = ?"
+  ).bind(input2.uid, input2.requestId).first(), "find");
+  const existing = await find();
+  if (existing) {
+    if (existing.selection !== selection)
+      reject2(409, "Purchase request already used for another selection");
+    return { order_id: existing.id };
+  }
   const product = catalogue(env).find((p) => p.sku === input2.sku);
   if (!product) reject2(400, "Select an available product");
   const coupon = await admit(env, db, live, product, input2.accountId);
@@ -21538,45 +21587,110 @@ async function createAccountOrder(env, input2) {
   const price = await stripe.prices.retrieve(product.price_id);
   if (price.livemode !== live || !price.active || price.type !== "recurring")
     reject2(503, "Subscription price unavailable");
-  const order = {
-    id: crypto.randomUUID(),
-    // No capability cookie: the signed-in Owner is the authority. The hash
-    // of a random value no one holds keeps the column's meaning.
-    capability_hash: await hash(crypto.randomUUID()),
-    sku: product.sku,
-    price_id: product.price_id,
-    created_at: Date.now(),
-    origin: env.CHECKOUT_ORIGIN,
-    session_id: null,
-    account_id: input2.accountId,
-    coupon
+  const id = crypto.randomUUID();
+  const gst = gstRates(env);
+  const params = {
+    mode: "subscription",
+    ui_mode: "embedded_page",
+    line_items: [
+      {
+        price: product.price_id,
+        quantity: 1,
+        ...gst ? { tax_rates: [gst.exclusive] } : {}
+      }
+    ],
+    client_reference_id: id,
+    metadata: { order_id: id },
+    subscription_data: { metadata: { order_id: id } },
+    ...coupon ? { discounts: [{ coupon }] } : {},
+    payment_method_collection: "if_required",
+    adaptive_pricing: { enabled: false },
+    redirect_on_completion: "if_required",
+    return_url: env.CHECKOUT_ORIGIN + "/purchase/" + id + (input2.accountId ? "?account=" + input2.accountId : "")
   };
   await db.prepare(
-    "INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin, account_id, created_by, agent_name, account_name, coupon) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    "INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin, account_id, created_by, agent_name, account_name, coupon, request_version, request_params, request_id, selection, admission_scope, request_livemode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 2, ?, ?, ?, ?, ?) ON CONFLICT(created_by, request_id) DO NOTHING"
   ).bind(
-    order.id,
-    order.capability_hash,
-    order.sku,
-    order.price_id,
-    order.created_at,
-    order.origin,
+    id,
+    await hash(crypto.randomUUID()),
+    product.sku,
+    product.price_id,
+    Date.now(),
+    env.CHECKOUT_ORIGIN,
     input2.accountId,
     input2.uid,
     input2.agentName,
     input2.accountId ? null : input2.accountName ?? null,
-    coupon
+    coupon,
+    JSON.stringify(params),
+    input2.requestId,
+    selection,
+    scope,
+    Number(live)
   ).run();
-  const session = await createSession(order, env, "/?order=" + order.id);
-  if (!session.url || new URL(session.url).origin !== "https://checkout.stripe.com")
-    reject2(409, "Checkout is closed. Check payment status.");
-  return { order_id: order.id, url: session.url };
+  const saved = await find();
+  if (saved.selection !== selection)
+    reject2(409, "Purchase request already used for another selection");
+  return { order_id: saved.id };
 }
 __name(createAccountOrder, "createAccountOrder");
+async function resumeAccountOrder(env, uid, orderId, accountId) {
+  const { db, stripe, live } = configured2(env);
+  await buyerLimit(env, uid);
+  const order = await db.prepare(
+    accountId ? "SELECT * FROM checkout_orders WHERE id = ? AND account_id = ?" : "SELECT * FROM checkout_orders WHERE id = ? AND created_by = ? AND account_name IS NOT NULL"
+  ).bind(orderId, accountId || uid).first();
+  if (!order) reject2(404, "Order not found");
+  if (order.request_version !== 2 && !order.session_id)
+    reject2(
+      409,
+      "Legacy checkout needs support reconciliation. Do not start another order."
+    );
+  if (order.request_version === 2) {
+    publishableKey(env);
+    if (order.request_livemode !== Number(live))
+      reject2(409, "Order mode changed. Contact support.");
+  }
+  const sessionId = order.session_id || (await createSession(order, env)).id;
+  const session = await stripe.checkout.sessions.retrieve(sessionId, {
+    expand: ["line_items"]
+  });
+  if (session.livemode !== live || session.mode !== "subscription" || session.metadata?.order_id !== orderId || session.line_items?.data.length !== 1 || session.line_items.data[0].price?.id !== order.price_id || session.line_items.data[0].quantity !== 1)
+    reject2(502, "Provider order mismatch");
+  if (order.request_version === 2 && session.ui_mode !== "embedded_page")
+    reject2(502, "Provider presentation mismatch");
+  if (order.request_version !== 2 && session.ui_mode !== "hosted_page")
+    reject2(502, "Provider presentation mismatch");
+  if (session.status === "complete") return { state: "complete" };
+  if (session.status === "expired") return { state: "expired" };
+  if (session.status !== "open") reject2(502, "Unexpected provider state");
+  if (order.request_version === 2) {
+    if (session.ui_mode !== "embedded_page" || !session.client_secret)
+      reject2(502, "Provider presentation mismatch");
+    return {
+      state: "embedded",
+      client_secret: session.client_secret,
+      publishable_key: publishableKey(env)
+    };
+  }
+  if (!session.url || new URL(session.url).origin !== "https://checkout.stripe.com")
+    reject2(502, "Provider presentation mismatch");
+  return { state: "hosted", url: session.url };
+}
+__name(resumeAccountOrder, "resumeAccountOrder");
+async function setupStatus(db, orderId) {
+  const row = await db.prepare("SELECT state FROM runner_orders WHERE order_id = ?").bind(orderId).first();
+  return row?.state === "built" ? "ready" : row?.state === "building" ? "in_progress" : row?.state === "halted" ? "stopped" : "pending";
+}
+__name(setupStatus, "setupStatus");
 async function accountOrderStatus(env, accountId, orderId) {
   const { db, stripe, live } = configured2(env);
   const order = await db.prepare("SELECT * FROM checkout_orders WHERE id = ? AND account_id = ?").bind(orderId, accountId).first();
   if (!order) reject2(404, "Order not found");
-  return status(order, stripe, live);
+  return {
+    ...await status(order, stripe, live),
+    setup: await setupStatus(db, orderId)
+  };
 }
 __name(accountOrderStatus, "accountOrderStatus");
 async function firstBoxStatus(env, uid, orderId) {
@@ -21585,7 +21699,10 @@ async function firstBoxStatus(env, uid, orderId) {
   if (!order) reject2(404, "Order not found");
   return {
     ...await status(order, stripe, live),
-    account_id: order.account_id
+    account_id: order.account_id,
+    // A safe route hint for old /?order= returns, not payment authority.
+    purchase_account: order.account_name ? null : order.account_id,
+    setup: await setupStatus(db, orderId)
   };
 }
 __name(firstBoxStatus, "firstBoxStatus");
@@ -22161,6 +22278,7 @@ __name(accountName, "accountName");
 function ordersFrom(env) {
   return {
     products: /* @__PURE__ */ __name(async () => accountProducts(env), "products"),
+    resume: /* @__PURE__ */ __name((uid, orderId, accountId) => resumeAccountOrder(env, uid, orderId, accountId), "resume"),
     create: /* @__PURE__ */ __name((input2) => createAccountOrder(env, input2), "create"),
     status: /* @__PURE__ */ __name((accountId, orderId) => accountOrderStatus(env, accountId, orderId), "status"),
     firstStatus: /* @__PURE__ */ __name((uid, orderId) => firstBoxStatus(env, uid, orderId), "firstStatus")
@@ -22180,18 +22298,40 @@ __name(body, "body");
 function accountsRoute(orders) {
   const route = /* @__PURE__ */ __name(async (request, ctx) => {
     const path = ctx.url.pathname;
-    const order = path.match(/^\/api\/accounts\/([^/]+)\/orders(?:\/([^/]+))?$/);
-    const first = path.match(/^\/api\/orders(?:\/([^/]+))?$/);
+    const order = path.match(
+      /^\/api\/accounts\/([^/]+)\/orders(?:\/([^/]+)(\/session)?)?$/
+    );
+    const first = path.match(/^\/api\/orders(?:\/([^/]+)(\/session)?)?$/);
     if (!order && !first) return null;
     if (!ctx.dir || !ctx.identity.uid)
       return json2({ error: "not connected" }, 404);
     try {
+      const match = order || first;
+      const orderId = order ? match[2] : match[1];
+      const session = order ? match[3] : match[2];
+      if (session) {
+        if (request.method !== "POST")
+          return json2({ error: "method not allowed" }, 405);
+        if (!ORDER_ID.test(orderId))
+          return json2({ error: "Order not found" }, 404);
+        if (order) {
+          if (!ACCOUNT_ID3.test(order[1])) throw new HttpError(404, "not found");
+          await authorize(ctx.dir, ctx.identity, order[1], "boxes.buy");
+        }
+        return json2(
+          await orders(ctx).resume(ctx.identity.uid, orderId, order?.[1])
+        );
+      }
       if (order)
         return await orderRoute(request, ctx, orders(ctx), order[1], order[2]);
       return await firstBox(request, ctx, orders(ctx), first[1]);
     } catch (e) {
       if (e instanceof Rejection) return json2({ error: e.message }, e.status);
-      throw e;
+      if (e instanceof HttpError || e instanceof KeycloakError) throw e;
+      return json2(
+        { error: "Checkout unavailable. Resume this order later." },
+        503
+      );
     }
   }, "route");
   return route;
@@ -22210,8 +22350,10 @@ async function firstBox(request, ctx, orders, orderId) {
   if (request.method !== "POST")
     return json2({ error: "method not allowed" }, 405);
   const input2 = await body(request);
+  if (typeof input2.request_id !== "string" || !ORDER_ID.test(input2.request_id))
+    return json2({ error: "A purchase request ID is required" }, 400);
   if (Object.keys(input2).some(
-    (k) => !["sku", "agent_name", "account_name"].includes(k)
+    (k) => !["sku", "agent_name", "account_name", "request_id"].includes(k)
   ))
     return json2(
       { error: "Only a product, an agent name and an account name" },
@@ -22243,7 +22385,8 @@ async function firstBox(request, ctx, orders, orderId) {
       accountName: name,
       uid,
       sku: input2.sku,
-      agentName
+      agentName,
+      requestId: input2.request_id
     }),
     201
   );
@@ -22271,7 +22414,11 @@ async function orderRoute(request, ctx, orders, accountId, orderId) {
   if (request.method === "GET")
     return json2({ products: await orders.products() });
   const input2 = await body(request);
-  if (Object.keys(input2).some((k) => !["sku", "agent_name"].includes(k)))
+  if (typeof input2.request_id !== "string" || !ORDER_ID.test(input2.request_id))
+    return json2({ error: "A purchase request ID is required" }, 400);
+  if (Object.keys(input2).some(
+    (k) => !["sku", "agent_name", "request_id"].includes(k)
+  ))
     return json2({ error: "Only a product and an agent name are accepted" }, 400);
   if (typeof input2.sku !== "string" || !input2.sku)
     return json2({ error: "Select an available product" }, 400);
@@ -22281,7 +22428,8 @@ async function orderRoute(request, ctx, orders, accountId, orderId) {
     accountId,
     uid: ctx.identity.uid,
     sku: input2.sku,
-    agentName
+    agentName,
+    requestId: input2.request_id
   });
   await audit(ctx, accountId, "order.create", made.order_id);
   return json2(made, 201);
@@ -22867,9 +23015,11 @@ __name(builtIn, "builtIn");
 var security = {
   "content-security-policy": [
     "default-src 'self'",
-    "script-src 'self'",
+    "script-src 'self' https://js.stripe.com https://checkout.stripe.com",
     "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data:",
+    "img-src 'self' data: https://stripe.com https://checkout.stripe.com",
+    "frame-src https://js.stripe.com https://hooks.stripe.com https://checkout.stripe.com",
+    "connect-src 'self' https://api.stripe.com https://checkout.stripe.com https://js.stripe.com",
     "font-src 'self' data:",
     "object-src 'none'",
     "base-uri 'none'",
@@ -22890,12 +23040,21 @@ var index_default = {
       out.headers.set(
         "content-security-policy",
         security["content-security-policy"].replace(
-          "script-src 'self'",
-          "script-src 'self' https://challenges.cloudflare.com"
-        ) + "; frame-src https://challenges.cloudflare.com; connect-src 'self' https://challenges.cloudflare.com"
+          "script-src 'self' https://js.stripe.com https://checkout.stripe.com",
+          "script-src 'self' https://js.stripe.com https://checkout.stripe.com https://challenges.cloudflare.com"
+        )
+      );
+      out.headers.set(
+        "content-security-policy",
+        out.headers.get("content-security-policy").replace("frame-src ", "frame-src https://challenges.cloudflare.com ").replace(
+          "connect-src ",
+          "connect-src https://challenges.cloudflare.com "
+        )
       );
       out.headers.set("cache-control", "no-store");
     }
+    if (!url.pathname.startsWith("/assets/") && !url.pathname.startsWith("/fonts/"))
+      out.headers.set("cache-control", "no-store");
     return out;
   },
   async scheduled(_event, env) {

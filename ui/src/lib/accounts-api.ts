@@ -52,13 +52,22 @@ export function useProducts(account?: string) {
 }
 
 // The order names its account (or, for a first box, the new account's name)
-// and the buyer. The answer is Stripe's hosted checkout page.
+// and the buyer. Admission returns a durable reference, not a payment effect.
 export const startOrder = (
   account: string | undefined,
-  order: { sku: string; agent_name: string; account_name?: string }
-) => postJson<{ order_id: string; url: string }>(ordersPath(account), order)
+  order: {
+    sku: string
+    agent_name: string
+    account_name?: string
+    request_id: string
+  }
+) => postJson<{ order_id: string }>(ordersPath(account), order)
 
-export type FirstOrder = { status: string; account_id?: string | null }
+export type FirstOrder = {
+  status: string
+  account_id?: string | null
+  purchase_account?: string | null
+}
 
 // After Stripe, until the first payment lands and the account is made.
 export function useFirstOrder(order: string) {
@@ -70,5 +79,25 @@ export function useFirstOrder(order: string) {
       q.state.data?.account_id || q.state.data?.status === 'failure'
         ? false
         : 5000,
+  })
+}
+
+export type CheckoutSession =
+  | { state: 'embedded'; client_secret: string; publishable_key: string }
+  | { state: 'hosted'; url: string }
+  | { state: 'complete' | 'expired' }
+export const resumeOrder = (order: string, account?: string) =>
+  postJson<CheckoutSession>(
+    ordersPath(account) + '/' + encodeURIComponent(order) + '/session',
+    {}
+  )
+export function usePurchaseStatus(order: string, account?: string) {
+  return useQuery({
+    queryKey: ['purchase-status', order, account],
+    queryFn: () =>
+      getJson<{ status: string; setup: string; account_id?: string | null }>(
+        ordersPath(account) + '/' + encodeURIComponent(order)
+      ),
+    refetchInterval: 5000,
   })
 }

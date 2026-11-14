@@ -9,6 +9,12 @@ locals {
   packs  = jsondecode(file("${var.catalogue_dir}/credit-packs.json"))
   promos = jsondecode(file("${var.catalogue_dir}/promotions.json"))
 
+  # Customer-facing copy only, not catalogue fields or price-release decisions.
+  box_descriptions = {
+    personal    = "Your own managed OpenClaw agent."
+    team-server = "A dedicated OpenClaw server for your team."
+  }
+
   # The events ui/worker/checkout.ts handles, and nothing else.
   webhook_events = [
     "checkout.session.completed",
@@ -24,8 +30,9 @@ locals {
 resource "stripe_product" "box" {
   for_each = local.boxes
 
-  name     = each.value.label
-  metadata = { sku = each.key, catalogue = "boxes" }
+  name        = each.value.label
+  description = local.box_descriptions[each.key]
+  metadata    = { sku = each.key, catalogue = "boxes" }
 }
 
 # Monthly, per server, ex GST. The runner checks lookup_key == sku.
@@ -51,8 +58,9 @@ resource "stripe_price" "box" {
 }
 
 resource "stripe_product" "credits" {
-  name     = "Arc Forge credits"
-  metadata = { catalogue = "credit-packs" }
+  name        = "Arc Forge credits"
+  description = "Prepaid credit for Arc Forge usage."
+  metadata    = { catalogue = "credit-packs" }
 }
 
 # One-time, GST inclusive. The commit (credits.ts) is the price ex GST.

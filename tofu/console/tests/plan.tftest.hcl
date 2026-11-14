@@ -307,7 +307,7 @@ run "no_public_checkout_when_off" {
   }
 
   assert {
-    condition     = length(cloudflare_zero_trust_access_application.checkout_public) == 0 && length(cloudflare_turnstile_widget.checkout) == 0 && !contains([for b in cloudflare_workers_script.console["console"].bindings : b.name], "STRIPE_SECRET_KEY") && cloudflare_workers_script.console["console"].assets.config.run_worker_first == ["/api/*"]
+    condition     = length(cloudflare_zero_trust_access_application.checkout_public) == 0 && length(cloudflare_turnstile_widget.checkout) == 0 && !contains([for b in cloudflare_workers_script.console["console"].bindings : b.name], "STRIPE_SECRET_KEY") && cloudflare_workers_script.console["console"].assets.config.run_worker_first == ["/*"]
     error_message = "No public path, Turnstile widget or Stripe value until checkout_open is true."
   }
 }
@@ -315,15 +315,16 @@ run "no_public_checkout_when_off" {
 run "public_checkout_with_every_value" {
   command = plan
   variables {
-    console_bundle_dir    = "tests/fixtures/bundle"
-    order_db              = true
-    order_db_bound        = true
-    checkout_open         = true
-    checkout_price_ids    = { personal = "price_test1" }
-    stripe_secret_key     = "rk_test_fixture"
-    stripe_webhook_secret = "whsec_fixture"
-    checkout_coupons      = { arcforge-team-server = { coupon = "co_fixture1", products = ["team-server"] } }
-    gst_tax_rates         = { exclusive = "txr_fixtureex", inclusive = "txr_fixtureinc" }
+    console_bundle_dir     = "tests/fixtures/bundle"
+    order_db               = true
+    order_db_bound         = true
+    checkout_open          = true
+    checkout_price_ids     = { personal = "price_test1" }
+    stripe_secret_key      = "rk_test_fixture"
+    stripe_publishable_key = "pk_test_synthetic"
+    stripe_webhook_secret  = "whsec_fixture"
+    checkout_coupons       = { arcforge-team-server = { coupon = "co_fixture1", products = ["team-server"] } }
+    gst_tax_rates          = { exclusive = "txr_fixtureex", inclusive = "txr_fixtureinc" }
   }
 
   assert {
@@ -347,8 +348,13 @@ run "public_checkout_with_every_value" {
   }
 
   assert {
-    condition     = contains(cloudflare_workers_script.console["console"].assets.config.run_worker_first, "/checkout/*") && contains(cloudflare_workers_script.console["console"].assets.config.run_worker_first, "/buy")
+    condition     = cloudflare_workers_script.console["console"].assets.config.run_worker_first == ["/*"]
     error_message = "The Worker answers the checkout routes and the buy pages before the static files."
+  }
+
+  assert {
+    condition     = one([for b in cloudflare_workers_script.console["console"].bindings : b.type if b.name == "STRIPE_PUBLISHABLE_KEY"]) == "plain_text" && one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "STRIPE_PUBLISHABLE_KEY"]) == "pk_test_synthetic"
+    error_message = "The public Stripe.js key is an explicit non-secret binding, never a secret lookup."
   }
 
   # Go-live drips in (Samuel, 13 Nov 2026): the Worker gets each product's
@@ -481,4 +487,35 @@ run "credits_mode_is_sandbox_or_live" {
     credits_mode = "production"
   }
   expect_failures = [var.credits_mode]
+}
+
+run "embedded_payment_documents_are_worker_first" {
+  command = plan
+  variables {
+    console_bundle_dir = "tests/fixtures/bundle"
+  }
+  assert {
+    condition     = cloudflare_workers_script.console["console"].assets.config.run_worker_first == ["/*"]
+    error_message = "Every initial document and SPA shell must carry the Worker's exact-origin Stripe CSP."
+  }
+}
+
+run "embedded_public_key_is_plain_text_and_activation_stays_closed" {
+  command = plan
+  variables {
+    console_bundle_dir     = "tests/fixtures/bundle"
+    stripe_publishable_key = "pk_test_synthetic"
+  }
+  assert {
+    condition     = !contains([for b in cloudflare_workers_script.console["console"].bindings : b.name], "STRIPE_PUBLISHABLE_KEY") && !var.checkout_open && !var.credits
+    error_message = "A public key alone must not activate checkout or credits."
+  }
+}
+
+run "invalid_embedded_public_key_refused" {
+  command = plan
+  variables {
+    stripe_publishable_key = "sk_test_not_a_public_key"
+  }
+  expect_failures = [var.stripe_publishable_key]
 }

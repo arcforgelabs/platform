@@ -168,15 +168,18 @@ async function builtIn(url: URL, env: Env, ctx: RouteContext) {
   }
 }
 
-// Every response: only our own scripts, no framing, no referrer to the
+// Every response: our scripts and the exact Stripe origins, no framing of the
+// console, no referrer to the
 // claws a person opens. Styles allow inline, for the style tags the UI
 // library adds.
 const security = {
   'content-security-policy': [
     "default-src 'self'",
-    "script-src 'self'",
+    "script-src 'self' https://js.stripe.com https://checkout.stripe.com",
     "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data:",
+    "img-src 'self' data: https://stripe.com https://checkout.stripe.com",
+    'frame-src https://js.stripe.com https://hooks.stripe.com https://checkout.stripe.com',
+    "connect-src 'self' https://api.stripe.com https://checkout.stripe.com https://js.stripe.com",
     "font-src 'self' data:",
     "object-src 'none'",
     "base-uri 'none'",
@@ -211,13 +214,27 @@ export default {
       out.headers.set(
         'content-security-policy',
         security['content-security-policy'].replace(
-          "script-src 'self'",
-          "script-src 'self' https://challenges.cloudflare.com"
-        ) +
-          "; frame-src https://challenges.cloudflare.com; connect-src 'self' https://challenges.cloudflare.com"
+          "script-src 'self' https://js.stripe.com https://checkout.stripe.com",
+          "script-src 'self' https://js.stripe.com https://checkout.stripe.com https://challenges.cloudflare.com"
+        )
+      )
+      out.headers.set(
+        'content-security-policy',
+        out.headers
+          .get('content-security-policy')!
+          .replace('frame-src ', 'frame-src https://challenges.cloudflare.com ')
+          .replace(
+            'connect-src ',
+            'connect-src https://challenges.cloudflare.com '
+          )
       )
       out.headers.set('cache-control', 'no-store')
     }
+    if (
+      !url.pathname.startsWith('/assets/') &&
+      !url.pathname.startsWith('/fonts/')
+    )
+      out.headers.set('cache-control', 'no-store')
     return out
   },
   async scheduled(_event: ScheduledController, env: Env) {

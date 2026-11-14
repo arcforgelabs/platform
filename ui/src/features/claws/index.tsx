@@ -47,7 +47,7 @@ export function Claws() {
         label='Search agents by name or address'
         action={
           <Button asChild>
-            <Link to='/buy'>
+            <Link to='/create-agent'>
               <Plus /> Create agent
             </Link>
           </Button>

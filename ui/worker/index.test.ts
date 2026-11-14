@@ -236,3 +236,73 @@ describe('fetch', () => {
     expect(h.get('x-content-type-options')).toBe('nosniff')
   })
 })
+
+describe('embedded checkout document CSP', () => {
+  it('uses one exact-origin policy across root, account, order reload and SPA entry documents', async () => {
+    const asset = {
+      fetch: async () =>
+        new Response('<html>fixture</html>', {
+          headers: { 'content-type': 'text/html' },
+        }),
+    } as unknown as Fetcher
+    const policies = new Set<string>()
+    for (const path of [
+      '/',
+      '/create-agent',
+      '/purchase/order',
+      '/accounts/c7k2mq/buy',
+    ]) {
+      const res = await worker.fetch(get(path), { ...env(), ASSETS: asset })
+      const csp = res.headers.get('content-security-policy')!
+      policies.add(csp)
+      expect(csp).toContain('https://js.stripe.com')
+      expect(csp).toContain('https://checkout.stripe.com')
+      expect(csp).toContain("frame-ancestors 'none'")
+      expect(csp).not.toContain('*')
+      expect(csp).not.toContain('unsafe-eval')
+      expect(res.headers.get('cache-control')).toBe('no-store')
+    }
+    expect(policies.size).toBe(1)
+    const publicBuy = await worker.fetch(get('/buy'), {
+      ...env(),
+      ASSETS: asset,
+    })
+    const csp = publicBuy.headers.get('content-security-policy')!
+    expect(csp).toContain('https://challenges.cloudflare.com')
+    expect(csp.match(/(?:^|; )frame-src /g)).toHaveLength(1)
+    expect(csp.match(/(?:^|; )connect-src /g)).toHaveLength(1)
+    expect(csp).toContain('https://js.stripe.com')
+  })
+  it('rejects cross-site, non-JSON and oversized session writes before authentication or provider access', async () => {
+    const base = { ...env(), CONSOLE_ORIGIN: 'https://console.example' }
+    for (const [headers, status] of [
+      [
+        { origin: 'https://evil.example', 'content-type': 'application/json' },
+        403,
+      ],
+      [
+        { origin: 'https://console.example', 'content-type': 'text/plain' },
+        415,
+      ],
+      [
+        {
+          origin: 'https://console.example',
+          'content-type': 'application/json',
+          'content-length': '9000',
+        },
+        413,
+      ],
+    ] as const) {
+      const request = new Request(
+        'https://console.example/api/orders/0b0e7d3c-1111-4222-8333-444455556666/session',
+        { method: 'POST', headers, body: '{}' }
+      )
+      const res = await handleApi(request, base, {
+        verify: async () => {
+          throw new Error('must not authenticate rejected write')
+        },
+      })
+      expect(res.status).toBe(status)
+    }
+  })
+})

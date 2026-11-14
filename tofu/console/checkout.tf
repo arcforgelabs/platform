@@ -124,9 +124,8 @@ locals {
   }]
   # The SPA shell the buy pages load, plus the Worker's public routes.
   checkout_public_paths = ["buy", "checkout", "webhooks/stripe", "assets", "fonts", "themes", "theme-boot.js", "favicon.svg", "manifest.webmanifest"]
-  # Paths the Worker answers before the static files: its routes and the
-  # buy pages' Turnstile CSP (ui/worker/index.ts).
-  checkout_worker_first = var.checkout_open ? ["/checkout/*", "/webhooks/stripe", "/buy", "/buy/*"] : []
+  # main.tf runs every document through the Worker: an SPA can enter
+  # embedded payment from any authenticated shell. No Access bypass is added.
 }
 
 resource "terraform_data" "catalogue_check" {
@@ -184,6 +183,7 @@ locals {
     { type = "ratelimit", name = "CHECKOUT_LIMITER", namespace_id = "1078", simple = { limit = 10, period = 60 } },
     { type = "plain_text", name = "CHECKOUT_ORIGIN", text = "https://${var.hostname}" },
     { type = "plain_text", name = "CHECKOUT_CATALOGUE", text = jsonencode(local.checkout_catalogue) },
+    { type = "plain_text", name = "STRIPE_PUBLISHABLE_KEY", text = var.stripe_publishable_key, set = var.stripe_publishable_key != "" },
     { type = "plain_text", name = "CHECKOUT_COUPONS", text = jsonencode(var.checkout_coupons) },
     { type = "plain_text", name = "GST_TAX_RATES", text = jsonencode(var.gst_tax_rates), set = var.gst_tax_rates != null },
     { type = "plain_text", name = "TURNSTILE_SITE_KEY", text = one(cloudflare_turnstile_widget.checkout[*].sitekey) },
@@ -193,4 +193,16 @@ locals {
     # An empty Stripe value (a hand plan: the values are in the apply env
     # only) gives no binding, never an empty one.
   ] : { for k, v in b : k => v if k != "set" } if var.checkout_open && try(b.set, true)]
+}
+
+# Public, non-secret Stripe.js key. An empty or wrong-mode key fails closed
+# in the Worker; activation must verify that it belongs to the same account.
+variable "stripe_publishable_key" {
+  type        = string
+  default     = ""
+  description = "Stripe publishable key for embedded claw checkout; same account/mode as the restricted server key."
+  validation {
+    condition     = var.stripe_publishable_key == "" || can(regex("^pk_(test|live)_[A-Za-z0-9]+$", var.stripe_publishable_key))
+    error_message = "Use an empty value or a Stripe pk_test_/pk_live_ publishable key."
+  }
 }

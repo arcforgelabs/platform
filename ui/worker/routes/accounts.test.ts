@@ -32,10 +32,15 @@ const ORDER = '0b0e7d3c-1111-4222-8333-444455556666'
 function fakeOrders() {
   const created: unknown[] = []
   const orders: OrdersPort = {
+    resume: async () => ({
+      state: 'embedded',
+      client_secret: 'synthetic-private',
+      publishable_key: 'pk_test_synthetic',
+    }),
     products: async () => [{ sku: 'personal', label: 'Personal' }],
     async create(input) {
       created.push(input)
-      return { order_id: ORDER, url: 'https://checkout.stripe.com/c/x' }
+      return { order_id: ORDER }
     },
     async status(_accountId, orderId) {
       if (orderId !== ORDER) throw new Rejection(404, 'Order not found')
@@ -83,6 +88,7 @@ async function call(
 
 describe('a first box (its account is made when it is paid)', () => {
   const buy = {
+    request_id: ORDER,
     sku: 'personal',
     agent_name: ' Acme helper ',
     account_name: ' Acme  Pty ',
@@ -99,7 +105,6 @@ describe('a first box (its account is made when it is paid)', () => {
     expect(res?.status).toBe(201)
     expect(await res?.json()).toEqual({
       order_id: ORDER,
-      url: 'https://checkout.stripe.com/c/x',
     })
     expect(created).toEqual([
       {
@@ -108,6 +113,7 @@ describe('a first box (its account is made when it is paid)', () => {
         uid: 'u-1',
         sku: 'personal',
         agentName: 'Acme helper',
+        requestId: ORDER,
       },
     ])
     expect(accounts).toHaveLength(0)
@@ -213,7 +219,11 @@ describe('orders bound to an account', () => {
     })
     return { ...d, ...fakeOrders() }
   }
-  const buy = { sku: 'personal', agent_name: ' Acme helper ' }
+  const buy = {
+    request_id: ORDER,
+    sku: 'personal',
+    agent_name: ' Acme helper ',
+  }
 
   it('lets the Owner list products and buy, bound to the account and the buyer', async () => {
     const { dir, orders, created } = withRole('owner')
@@ -231,7 +241,6 @@ describe('orders bound to an account', () => {
     expect(res?.status).toBe(201)
     expect(await res?.json()).toEqual({
       order_id: ORDER,
-      url: 'https://checkout.stripe.com/c/x',
     })
     expect(created).toEqual([
       {
@@ -239,6 +248,7 @@ describe('orders bound to an account', () => {
         uid: 'u-1',
         sku: 'personal',
         agentName: 'Acme helper',
+        requestId: ORDER,
       },
     ])
   })
@@ -340,5 +350,70 @@ describe('accountName', () => {
     expect(accountName('Café Zoë & Co.')).toBe('Café Zoë & Co.')
     expect(accountName('株式会社')).toBe('株式会社')
     expect(accountName(42)).toBeNull()
+  })
+})
+
+describe('private payment resume authority', () => {
+  it.each(['member', 'admin', 'owner'] as Role[])(
+    'checks the current %s role, unlike member-visible status',
+    async (role) => {
+      const { dir, accounts } = fakeDirectory()
+      accounts.push({
+        id: 'c7k2mq',
+        name: 'Example',
+        members: new Map([['u-1', role]]),
+      })
+      const { orders } = fakeOrders()
+      const path = '/api/accounts/c7k2mq/orders/' + ORDER
+      const status = await call(dir, orders, path, 'GET')
+      expect(status?.status).toBe(200)
+      expect(JSON.stringify(await status?.json())).not.toContain(
+        'synthetic-private'
+      )
+      const res = await call(dir, orders, path + '/session', 'POST', {})
+      expect(res?.status).toBe(role === 'owner' ? 200 : 403)
+      if (role === 'owner') {
+        expect(await res?.json()).toMatchObject({ state: 'embedded' })
+        expect(res?.headers.get('cache-control')).toBe('no-store')
+        accounts[0].members.set('u-1', 'member')
+        expect(
+          (await call(dir, orders, path + '/session', 'POST', {}))?.status
+        ).toBe(403)
+      }
+      expect((await call(dir, orders, path + '/session', 'GET'))?.status).toBe(
+        405
+      )
+    }
+  )
+  it('uses the exact first buyer seam, rejects unknown IDs, and redacts provider errors', async () => {
+    const { dir } = fakeDirectory(),
+      { orders } = fakeOrders()
+    const seen: unknown[] = []
+    orders.resume = async (...args) => {
+      seen.push(args)
+      return { state: 'complete' }
+    }
+    expect(
+      (await call(dir, orders, '/api/orders/' + ORDER + '/session', 'POST', {}))
+        ?.status
+    ).toBe(200)
+    expect(seen).toEqual([['u-1', ORDER, undefined]])
+    expect(
+      (await call(dir, orders, '/api/orders/bad/session', 'POST', {}))?.status
+    ).toBe(404)
+    orders.resume = async () => {
+      throw new Error('secret provider payload')
+    }
+    const res = await call(
+      dir,
+      orders,
+      '/api/orders/' + ORDER + '/session',
+      'POST',
+      {}
+    )
+    expect(res?.status).toBe(503)
+    expect(JSON.stringify(await res?.json())).not.toContain(
+      'secret provider payload'
+    )
   })
 })
