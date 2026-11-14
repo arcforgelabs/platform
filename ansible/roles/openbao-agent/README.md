@@ -22,6 +22,8 @@ sudo platform-openbao agent <commit>
 | First certificate | Only when the machine has none valid for one more day: the gateway runs `scripts/openbao/issue-machine-cert.sh <name>` with its own OpenBao sign-in, and the key goes to the host in a `no_log` task |
 | Agent | `templates/agent.hcl.j2`: cert sign-in with `reload = true`, a file sink at `/run/openbao-agent/token` (mode 0640), one template per `openbao_agent_env_files` item, and a `pkiCert` template that renews the 30-day certificate before it ends. The certificate and its key share one file, `machine.pem`, because pkiCert reads the pair back from it after a restart |
 | Admission | Inventory target, certificate CN and key must agree before changes. Real cert login must carry exactly Haven's `arc-read, default` or Aegis's `aegis-machine`, including identity policies; admission tokens are self-revoked when authorized, otherwise installation fails with an expiry/reconciliation record |
+| Voter | `openbao-agent-pick start` (ExecStartPre) writes `BAO_ADDR` for a healthy voter from `openbao_agent_addrs` (active, else an unsealed standby) to `/run/openbao-agent/addr.env`; that value overrides the address in `agent.hcl`. `openbao-agent-failover.timer` checks it every minute and restarts the Agent on another voter when its voter is down or sealed |
+| Proxy | A loopback listener on `127.0.0.1:<openbao_agent_proxy_port>` (default 8100) with `api_proxy`, so apps follow the Agent to a healthy voter. The app's own token goes with each request; the proxy never adds the Agent's token. 0 turns it off |
 | Check | The token file appears, and its token has exactly the authorized policies |
 
 ## Before the first run on a machine
@@ -37,7 +39,8 @@ Then point the app at its keys. That setting belongs to the Gateway's own
 config, not this role:
 
 - A setting that takes a SecretRef: OpenClaw's stock vault plugin with
-  `token_file = /run/openbao-agent/token`.
+  `token_file = /run/openbao-agent/token` and the address
+  `http://127.0.0.1:8100` (the Agent's proxy), not one voter.
 - A setting that does not (A2A peer tokens, Crabbox's coordinator and Access
   values): `openbao_agent_env_files`. The Agent writes the file from KV fields
   (mode 0640, group `openbao-token`) and writes it again when a key changes;

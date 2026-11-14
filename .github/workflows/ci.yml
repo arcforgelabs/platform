@@ -267,6 +267,8 @@ jobs:
       run: '"$RUNNER_TEMP/venv/bin/python3" -I ansible/roles/openbao/tests/test-r2-audit.py'
     - name: OpenBao three-voter check (offline)
       run: python3 -I scripts/openbao/test-raft-check.py
+    - name: Vault clients pick a healthy voter (Agent picker and bao_any_addr, offline)
+      run: '"$RUNNER_TEMP/venv/bin/python3" -I scripts/openbao/test-agent-pick.py'
     - name: OpenBao Raft TLS and leader-only snapshot jobs (offline)
       run: '"$RUNNER_TEMP/venv/bin/python3" -I ansible/roles/openbao/tests/test-raft.py'
     - name: OpenBao snapshot freshness after leader failover (native PromQL)

@@ -23,6 +23,11 @@ openbao_cluster_port: 8201
 # Loopback, plain HTTP: the recovery-only generate-root API (templates/openbao.hcl.j2).
 openbao_recovery_port: 8210
 openbao_data_dir: /var/lib/openbao/raft
+# Raft timing. 5 is OpenBao's default and leaves the configuration unchanged.
+# The OpenBao docs recommend 1 for production. ansible/inventory/hosts.yml sets
+# 1 only after every voter is listed at its tailnet name (platform#1168): the
+# change restarts each voter, and a restart moves the leader.
+openbao_raft_performance_multiplier: 5
 openbao_audit_dir: /var/log/openbao
 # Readers of the audit log (Grafana Alloy). Not group openbao: that group can
 # read the seal key.

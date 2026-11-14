@@ -152,6 +152,18 @@ removes it from the Raft configuration, moves its Raft folder aside (never
 deleted) and lets it join again. Quorum stays at 2 of 3 throughout.
 `scripts/openbao/test-raft-rejoin.py` proves it on a real local cluster.
 
+Clients use any healthy voter, as the OpenBao docs allow: a standby sends a
+write on to the leader (request forwarding, on by default). `bao_any_addr` in
+`scripts/openbao/lib.sh` and `openbao_addr()` in `scripts/cloudflare/mint-token`
+take the active voter, else an unsealed standby; the OpenBao Agent does the same
+(`ansible/roles/openbao-agent`). Steps that act on one node (init, seal, Raft
+repair, audit reads) keep `bao_addr <node>`.
+
+Raft timing: `openbao_raft_performance_multiplier` is 5 (OpenBao's default),
+which renders no line. The OpenBao docs recommend 1 for production. The
+inventory sets 1 only after the #1168 rejoin passes, through
+`platform-openbao raft-playbook`, which restarts one voter at a time.
+
 Every voter keeps its own snapshot key. raft-staff registers the new nodes’ public
 certificates through existing ephemeral-root staff setup; no new standing auth
 write capability is granted. The gateway policy gains read+sudo on the exact

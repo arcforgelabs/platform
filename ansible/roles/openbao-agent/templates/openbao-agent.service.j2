@@ -8,6 +8,10 @@ After=network-online.target tailscaled.service
 [Service]
 User=openbao-agent
 Group=openbao-token
+# Pick a healthy Raft voter first. BAO_ADDR in the file overrides the
+# address in agent.hcl; systemd reads the file after ExecStartPre wrote it.
+ExecStartPre=/usr/local/sbin/openbao-agent-pick start
+EnvironmentFile=-/run/openbao-agent/addr.env
 ExecStart=/usr/bin/bao agent -config={{ openbao_agent_dir }}/agent.hcl
 RuntimeDirectory=openbao-agent
 RuntimeDirectoryMode=0750

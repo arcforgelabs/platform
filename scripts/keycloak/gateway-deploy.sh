@@ -41,7 +41,7 @@ case "$step" in
     ;;
 esac
 need_tools bao jq openssl
-BAO_ADDR="${BAO_ADDR:-$(bao_addr "$OPENBAO_HOST")}"
+BAO_ADDR="${BAO_ADDR:-$(bao_any_addr)}"
 export BAO_ADDR
 [ "$(bao_state)" = unsealed ] || die "OpenBao at $BAO_ADDR is not unsealed; nothing done"
 

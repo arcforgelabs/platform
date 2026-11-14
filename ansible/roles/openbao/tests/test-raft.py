@@ -43,6 +43,15 @@ class RaftTest(unittest.TestCase):
             values["openbao_seal_key_id"] = "synthetic"
             self.assertNotIn("retry_join {", template.render(values))
 
+    def test_raft_timing_line_only_when_set_below_the_default(self):
+        # The default renders no line, so a role run leaves the file and the
+        # voter untouched until the inventory asks for 1.
+        template = ENV.from_string((ROLE / "templates/openbao.hcl.j2").read_text())
+        peers = ["prod-forge-openbao", "prod-forge-openbao-2", "prod-forge-openbao-3"]
+        self.assertNotIn("performance_multiplier", template.render(self.values(peers=peers)))
+        values = self.values(peers=peers)
+        values["openbao_raft_performance_multiplier"] = 1
+        self.assertIn("performance_multiplier = 1", template.render(values))
 
     def test_production_transit_guard_before_secret_lookup(self):
         # Execute the real first role task only: no SOPS, SSH, facts or keys.

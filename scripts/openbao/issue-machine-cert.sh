@@ -15,7 +15,7 @@
 need_root
 need_tools bao jq tailscale
 [ "$#" = 1 ] && [[ "$1" =~ ^[a-z0-9-]+$ ]] || die "use issue-machine-cert.sh <machine name>"
-BAO_ADDR="$(bao_addr "$OPENBAO_HOST")"
+BAO_ADDR="$(bao_any_addr)"
 export BAO_ADDR
 BAO_TOKEN="$(gateway_login)" || die "gateway sign-in to OpenBao failed"
 export BAO_TOKEN

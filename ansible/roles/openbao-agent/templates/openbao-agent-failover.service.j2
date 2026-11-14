@@ -1,0 +1,8 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Move the OpenBao Agent to a healthy vault voter
+After=openbao-agent.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/openbao-agent-pick check
