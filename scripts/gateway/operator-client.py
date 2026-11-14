@@ -145,6 +145,8 @@ def request(command, config, data=None):
     # #1196: first set-up of one named stack, Haven only. #1193: tools only, both machines.
     setup = re.fullmatch(r"1196 stack-(state-key|keys)-(clawrouter-access) [0-9a-f]{40}", command_checked)
     tools = re.fullmatch(r"tools-run [0-9a-f]{40}", command_checked)
+    # #1191: the customer Keycloak mail token into its plan and apply key files, Haven only.
+    mail = re.fullmatch(r"1191 keycloak-mail-delivery [0-9a-f]{40}", command_checked)
     widgets = re.fullmatch(r"1184 widgets-(state-key|bootstrap-plan|bootstrap|mint|plan|apply|reconcile|clear-bootstrap-marker) [0-9a-f]{40}", command_checked)
     # #1047: the fixed retired-Worker delete, Haven only like the plan route.
     retire = re.fullmatch(r"1047 retire-worker-(hooks|connect) [0-9a-f]{40}", command_checked)
@@ -162,7 +164,7 @@ def request(command, config, data=None):
     status = command_checked in ("wazuh-status", "wazuh-alloy-pause")
     # Piece E: the batch run, its dry run, its status and the timer switch; both machines.
     batch = re.fullmatch(r"batch-(status|timer-off)|batch-timer-on [1-9][0-9]{0,6}|batch-plan [0-9a-f]{40}|batch-run [1-9][0-9]{0,6} [0-9a-f]{40}", command_checked)
-    if not batch and not reads and not setup and not tools and not widgets and not plan and not lane and not apply and not retire and not check and not order and not job and not team and not status and not (pickup and int(pickup[1]) <= 4194304):
+    if not batch and not reads and not mail and not setup and not tools and not widgets and not plan and not lane and not apply and not retire and not check and not order and not job and not team and not status and not (pickup and int(pickup[1]) <= 4194304):
         raise Refused("invalid command")
     # Owner-installed selection only: role, principal and account are inseparable.
     identities = {
@@ -172,8 +174,8 @@ def request(command, config, data=None):
     identity = config.get("machine_identity", "prod-arc-haven")
     if identity not in identities:
         raise Refused("unrecognized installed machine identity")
-    if (setup or widgets or plan or lane or apply or retire or check or order) and identity != "prod-arc-haven":
-        raise Refused("plan, apply, retire, widgets, set-up, check and order routes are Haven only")
+    if (setup or mail or widgets or plan or lane or apply or retire or check or order) and identity != "prod-arc-haven":
+        raise Refused("plan, apply, retire, widgets, set-up, mail delivery, check and order routes are Haven only")
     signing_role, principal, account = identities[identity]
     host = config["gateway_host"]
     if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,252}", host):

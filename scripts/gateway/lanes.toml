@@ -43,6 +43,10 @@ why = "apply at the record's exact add and change counts, with no delete; an add
 lane = "named-go"
 why = "makes Vultr API users and their keys with the one-time owner key (first team server order, #1166)"
 
+[job."keycloak.mail-delivery"]
+lane = "one-sitting"
+why = "copies the customer Keycloak mail token from OpenBao into its plan and apply key files (#1191)"
+
 [job."tofu.apply"]
 lane = "named-go"
 why = "a hand apply has no count check in code"

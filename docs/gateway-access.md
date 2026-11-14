@@ -272,6 +272,11 @@ key files with one device approval each; see
 [first set-up of a stack](gateway-operator-route.md#first-set-up-of-a-stack-1196).
 `tools-run SHA` fills the tool shelf of a commit beside other jobs
 (`platform-role-self tools`).
+`1191 keycloak-mail-delivery SHA` runs `platform-keycloak mail-delivery`: it
+copies the customer Keycloak mail token from OpenBao into
+`plan/keycloak.env` and `apply/keycloak.env`, which are the only key files the
+plan and apply routes give `tofu/keycloak`. This is a bridge: at the switch of
+`tofu/keycloak` to OpenBao stack keys (#756) these copies go. Lane one-sitting.
 The separate Arc-only 1184 widgets-state-key|bootstrap-plan|bootstrap|mint|plan|apply SHA
 route runs only platform-gateway-widgets for Gandalf #1164. The bootstrap-plan
 mode shows its full refreshed plan without apply before the live go. Bootstrap admits
