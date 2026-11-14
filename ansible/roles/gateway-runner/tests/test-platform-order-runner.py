@@ -1291,6 +1291,7 @@ class BuildBox(unittest.TestCase):
         self.assertIn(f"sudo mint-token mint {self.BOX}-gw-backups", ask)
         self.assertIn(f"/etc/arcforge/secrets/customers/{self.BOX}-backup.env", ask)
         self.assertIn("--bucket " + self.BOX + "-gw-backups", ask)
+        self.assertIn(f"`1166 order-backup-key-{self.BOX} <full main SHA>`", ask)  # Arc's fixed job (platform-order-setup)
 
     def test_the_closing_record_gives_the_time_of_each_stage(self):
         with tempfile.TemporaryDirectory() as d:

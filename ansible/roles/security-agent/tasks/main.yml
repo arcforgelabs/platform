@@ -195,6 +195,39 @@
       no_log: true
       notify: Restart wazuh-agent
 
+    # #1157: wazuh-db copies client.keys only when the manager starts (authd
+    # is off), so a key made above is not in global.db until a restart.
+    - name: Check that wazuh-db on wazuh-1 knows this agent
+      ansible.builtin.script:
+        cmd: wazuh-db-has-agent.py {{ inventory_hostname | quote }}
+        executable: python3
+      delegate_to: "{{ security_agent_manager_host }}"
+      register: security_agent_in_wdb
+      changed_when: false
+      failed_when: security_agent_in_wdb.rc not in [0, 1]
+      check_mode: false
+
+    - name: Restart the Wazuh manager so wazuh-db loads the new key
+      when: security_agent_in_wdb.rc == 1 and not ansible_check_mode
+      ansible.builtin.systemd_service:
+        name: wazuh-manager
+        state: restarted
+      delegate_to: "{{ security_agent_manager_host }}"
+      throttle: 1
+
+    - name: Wait until wazuh-db knows this agent
+      when: security_agent_in_wdb.rc == 1 and not ansible_check_mode
+      ansible.builtin.script:
+        cmd: wazuh-db-has-agent.py {{ inventory_hostname | quote }}
+        executable: python3
+      delegate_to: "{{ security_agent_manager_host }}"
+      register: security_agent_in_wdb_after
+      until: security_agent_in_wdb_after.rc == 0
+      retries: 30
+      delay: 5
+      changed_when: false
+      failed_when: security_agent_in_wdb_after.rc != 0
+
     - name: Note the key is present
       when: not ansible_check_mode
       ansible.builtin.set_fact:

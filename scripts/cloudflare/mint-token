@@ -8,7 +8,7 @@ that the platform stacks need, with plain `curl`.
     sudo mint-token mint <name> --perm '<group>' ...
         [--bucket <name>] [--zone <zone id>] [--account-perm '<group>'] [--ttl 1d] (--allow-ip <cidr> ... | --any-ip)
         (--env-file <path> [--append] | --openbao-path <path>) [--fields cf,s3] [--s3-names ID,SECRET] [--set KEY=VALUE ...] [--dry-run | --preflight]
-    sudo mint-token revoke <name> ... [--only-ip <cidr> ...] [--env-file <path>] [--dry-run]
+    sudo mint-token revoke <name> ... [--only-ip <cidr> ...] [--env-file <path>] [--missing-ok] [--dry-run]
     sudo mint-token list [--prefix <name prefix>] [--perm <text> ...]
     sudo mint-token rotate --plan <file or -> [--only <stem> ...] [--due-days 30] [--ttl 90d] [--dry-run]
     sudo mint-token --job-approval approval-test [--parent cloudflare|linode]
@@ -107,7 +107,7 @@ import tomllib
 from datetime import datetime, timedelta, timezone
 
 
-# The tool shelf this file runs from (/opt/platform-tools/releases/<commit>),
+# The tool shelf this file runs from (/opt/platform-tools/releases/<id>),
 # else /usr/local. A job calls only the tools of its own shelf, so a role run
 # that fills a new shelf never changes the tools of a job that is running.
 def tools_root(path: str) -> str:
@@ -153,6 +153,12 @@ def die(message: str) -> "NoReturn":
     sys.exit(1)
 
 
+# mint's exit code when it stopped after it asked Cloudflare for the token and
+# did not delete it: a token can exist with no file. Exit 1 and 2 (bad
+# arguments) mean that no token was asked for, or that it was deleted again.
+MAYBE_MADE = 3
+
+
 class Api:
     """Cloudflare API calls through curl. The token reaches curl only in a -K file."""
 
@@ -161,6 +167,7 @@ class Api:
             die("stdin did not hold one Cloudflare API token line")
         self.curl = curl
         self.account = account
+        self.refused = False  # the last request got a plain "no" from Cloudflare
         self.dir = tempfile.mkdtemp(prefix="mint-token-", dir=self._tmp_root())
         self.config = os.path.join(self.dir, "curl.conf")
         fd = os.open(self.config, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
@@ -179,6 +186,7 @@ class Api:
         args = [self.curl, "-sS", "--proto", "=https", "--max-time", "60", "-K", self.config,
                 "-X", method, "-H", "Content-Type: application/json", f"{API}/{path}"]
         data = None
+        self.refused = False
         if body is not None:
             args += ["--data-binary", "@-"]
             data = json.dumps(body).encode()
@@ -190,6 +198,7 @@ class Api:
         except json.JSONDecodeError:
             die(f"{method} {path}: the reply was not JSON")
         if not reply.get("success"):
+            self.refused = True
             errors = [{"code": e.get("code"), "message": e.get("message")} for e in reply.get("errors", [])]
             die(f"{method} {path}: {json.dumps(errors)}")
         return reply
@@ -664,24 +673,36 @@ def cmd_mint(api: Api, a: argparse.Namespace, checked: dict) -> None:
     if a.dry_run:
         print(json.dumps(plan, indent=2))
         return
-    created = api.request("POST", f"accounts/{api.account}/tokens", body)["result"]
-    value = created.get("value")
-    if not value:
-        die(f"token {created.get('id')} was made but no value came back; revoke it")
-    content = env_lines(created["id"], value, fields, a.set, s3_names)
+    maybe_made, created = True, None
     try:
-        if a.openbao_path:
-            put_openbao(a.openbao_path, dict(line.split("=", 1) for line in content.splitlines()))
-        else:
-            write_env(a.env_file, content, owner_root=is_root, append=a.append)
-    except OpenBaoWriteUncertain:
-        print(json.dumps({"reconciliation_required": True, "id": created["id"], **target,
-                          "new_token_retained": True, "rollback_claimed": False}))
-        die("OpenBao write outcome unresolved; new token retained; reconcile the named destination before proceeding")
-    except (OSError, SystemExit) as error:
-        api.request("DELETE", f"accounts/{api.account}/tokens/{created['id']}")
-        where = (a.openbao_path if a.openbao_path.startswith("kv-platform/") else f"secret/{a.openbao_path}") if a.openbao_path else a.env_file
-        die(f"could not write {where} ({getattr(error, 'strerror', None) or 'see above'}); the new token was deleted")
+        created = api.request("POST", f"accounts/{api.account}/tokens", body)["result"]
+        value = created.get("value")
+        if not value:
+            die(f"token {created.get('id')} was made but no value came back; revoke it")
+        content = env_lines(created["id"], value, fields, a.set, s3_names)
+        try:
+            if a.openbao_path:
+                put_openbao(a.openbao_path, dict(line.split("=", 1) for line in content.splitlines()))
+            else:
+                write_env(a.env_file, content, owner_root=is_root, append=a.append)
+        except OpenBaoWriteUncertain:
+            # The new token is kept: the outer handler exits with MAYBE_MADE.
+            print(json.dumps({"reconciliation_required": True, "id": created["id"], **target,
+                              "new_token_retained": True, "rollback_claimed": False}))
+            die("OpenBao write outcome unresolved; new token retained; reconcile the named destination before proceeding")
+        except (OSError, SystemExit) as error:
+            api.request("DELETE", f"accounts/{api.account}/tokens/{created['id']}")
+            maybe_made = False
+            where = (a.openbao_path if a.openbao_path.startswith("kv-platform/") else f"secret/{a.openbao_path}") if a.openbao_path else a.env_file
+            die(f"could not write {where} ({getattr(error, 'strerror', None) or 'see above'}); the new token was deleted")
+    except SystemExit:
+        if created is None and api.refused:
+            maybe_made = False  # Cloudflare answered the request with a refusal: no token
+        sys.exit(MAYBE_MADE if maybe_made else 1)
+    except Exception as error:
+        # A reply of an unknown shape. Its text can hold the value: print the type only.
+        print(f"mint-token: stopped after the token request: {type(error).__name__}", file=sys.stderr)
+        sys.exit(MAYBE_MADE)
     print(json.dumps({**plan, "id": created["id"], "status": created.get("status")}, indent=2))
 
 
@@ -694,6 +715,8 @@ def cmd_revoke(api: Api, a: argparse.Namespace) -> None:
     for name in a.name:
         hits = [t for t in tokens if t.get("name") == name]
         if not hits:
+            if a.missing_ok:
+                continue
             die(f"no token named {name!r}; nothing deleted")
         for t in hits:
             ips = ((t.get("condition") or {}).get("request_ip") or {}).get("in")
@@ -989,6 +1012,8 @@ def parser() -> argparse.ArgumentParser:
     r.add_argument("--only-ip", action="append", default=[],
                    help="refuse unless every named token allows only these addresses (a dead host's)")
     r.add_argument("--env-file")
+    r.add_argument("--missing-ok", action="store_true",
+                   help="a name with no token is done: no error (a job that ends its own token after a stop it cannot see)")
     r.add_argument("--dry-run", action="store_true")
     rot = sub.add_parser("rotate")
     rot.add_argument("--plan", required=True, help="rotation plan TOML file, or - for stdin")

@@ -143,6 +143,15 @@ host's tailnet FQDN on 8201 (OpenBao negotiates cluster mTLS itself). The listen
 binds 8201 on all interfaces so tailnet startup order does not prevent startup;
 the create-time cloud firewall and host nft guard keep it tailnet-only.
 
+OpenBao stores a voter's Raft address only at first init and at join, so a
+later `cluster_addr` change and restart do not move it. Main was first
+initialised alone at `127.0.0.1:8201` (#1168). `raft-check` fails until each
+voter is at its own tailnet name. The repair is `staff-ceremony.sh
+--raft-rejoin main` (recovery key, YubiKey PIN and touch): it steps main down,
+removes it from the Raft configuration, moves its Raft folder aside (never
+deleted) and lets it join again. Quorum stays at 2 of 3 throughout.
+`scripts/openbao/test-raft-rejoin.py` proves it on a real local cluster.
+
 Every voter keeps its own snapshot key. raft-staff registers the new nodes’ public
 certificates through existing ephemeral-root staff setup; no new standing auth
 write capability is granted. The gateway policy gains read+sudo on the exact

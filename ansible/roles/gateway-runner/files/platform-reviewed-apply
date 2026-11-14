@@ -6,7 +6,7 @@
 The Deploy record names the stack, the SHA and the counts; Samuel's go on it is
 the approval. This job does not decide anything: it refuses unless the plan is
 exactly that many creates and updates, with no delete, replace, import, forget
-or move. Deletes stay with a person (platform-tofu destroy-target).
+or move, and no check block of the stack that fails. Deletes stay with a person (platform-tofu destroy-target).
 
 Steps, each stopping the run on any surprise:
 1. The source at the SHA, as platform-reviewed-plan takes it (on main, fresh
@@ -29,7 +29,7 @@ import sys
 import tempfile
 
 
-# The tool shelf this file runs from (/opt/platform-tools/releases/<commit>),
+# The tool shelf this file runs from (/opt/platform-tools/releases/<id>),
 # else /usr/local. A job calls only the tools of its own shelf, so a role run
 # that fills a new shelf never changes the tools of a job that is running.
 def tools_root(path: str) -> str:
@@ -48,7 +48,10 @@ PLAN = "reviewed.tfplan"
 # Stacks Arc may apply (#1118). Each has its apply keys on the gateway and
 # needs no terminal. Keep this list the same as platform-tofu
 # reviewed_apply_args, the sudoers file and both operator command checks.
-STACKS = ("tofu/prod-forge-openbao", "tofu/grafana", "tofu/stripe", "tofu/console")
+# tofu/vultr-identities (#1166) has an apply key only while Samuel's Vultr
+# owner key is placed for one apply (its README, steps 2 and 6).
+STACKS = ("tofu/prod-forge-openbao", "tofu/grafana", "tofu/stripe", "tofu/console", "tofu/clawrouter-access",
+          "tofu/vultr-identities")
 COUNT = re.compile(r"(0|[1-9][0-9]{0,2})")
 
 
@@ -62,6 +65,11 @@ class Applied(Exception):
 
 def counts(plan: dict) -> tuple[int, int]:
     """(add, change) of a plan that has only creates and updates."""
+    # A check block that fails is the stack's own stop rule (for example a
+    # hand-built resource the plan cannot see). The apply never runs past it.
+    for check in plan.get("checks") or []:
+        if check.get("status") in ("fail", "error"):
+            raise Refused(f"the plan fails its check {check.get('address', {}).get('to_display', 'unnamed')}")
     add = change = 0
     for row in plan.get("resource_changes", []):
         body = row["change"]

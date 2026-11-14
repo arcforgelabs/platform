@@ -25,6 +25,7 @@
     cmd: /usr/sbin/sshd -T -C user=root,host=check,addr=100.64.0.1
   register: platform_sshd_effective
   changed_when: false
+  check_mode: false  # a read; check mode needs it too
 
 - name: Stop unless sshd refuses root
   ansible.builtin.assert:
@@ -44,6 +45,7 @@
     cmd: grep -cvE '^[[:space:]]*(#|$)' /root/.ssh/authorized_keys
   register: platform_root_key_count
   changed_when: false
+  check_mode: false  # a read; check mode needs it too
   failed_when: platform_root_key_count.rc > 1
   when: platform_root_keys_file.stat.exists
 

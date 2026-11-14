@@ -17,7 +17,8 @@ import stat
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+import unittest.mock
+from contextlib import redirect_stderr, redirect_stdout
 import shutil
 from datetime import datetime, timezone
 
@@ -73,7 +74,15 @@ elif method == "GET" and "/tokens?" in url:
 elif method == "POST":
     body = sys.stdin.read()
     open(os.path.join(state, "post.json"), "w").write(body)
-    print(json.dumps({"success": True, "result": {"id": "tok-new", "value": os.environ["FAKE_VALUE"], "status": "active"}}))
+    mode = os.environ.get("FAKE_POST", "")
+    if mode == "refuse":  # Cloudflare's plain "no": nothing was made
+        print(json.dumps({"success": False, "errors": [{"code": 9109, "message": "refused"}]}))
+    elif mode == "drop":  # the reply was lost: the token may exist
+        sys.exit(28)
+    elif mode == "shape":  # a reply of an unknown shape, with the value in it
+        print(json.dumps({"success": True, "result": [os.environ["FAKE_VALUE"]]}))
+    else:
+        print(json.dumps({"success": True, "result": {"id": "tok-new", "value": os.environ["FAKE_VALUE"], "status": "active"}}))
 elif method == "DELETE":
     with open(os.path.join(state, "deleted.log"), "a") as f:
         f.write(url.rsplit("/", 1)[1] + "\n")
@@ -177,6 +186,38 @@ class MintTokenTest(unittest.TestCase):
             self.run_cli(["mint", "x-key", "--perm", "Workers R2 Storage Read", "--allow-ip", "192.0.2.10/32",
                           "--openbao-path", "keycloak-customer/r2-backup"])
         self.assertEqual(read(os.path.join(self.state, "deleted.log")).split(), ["tok-new"])
+
+    def test_mint_exit_code_says_if_a_token_can_exist_with_no_file(self):
+        # platform-order-setup keeps its marker on 3 and drops it on 1 (platform#1200).
+        env = os.path.join(self.secrets, "job.env")
+        argv = ["mint", "job-key", "--perm", "Workers R2 Storage Read", "--allow-ip", "192.0.2.10/32", "--env-file", env]
+        self.addCleanup(os.environ.pop, "FAKE_POST", None)
+
+        def code(post="", value=MINTED, args=argv):
+            os.environ["FAKE_POST"], os.environ["FAKE_VALUE"] = post, value
+            err = io.StringIO()
+            with self.assertRaises(SystemExit) as stop, redirect_stderr(err):
+                self.run_cli(args)
+            self.assertNotIn(MINTED, err.getvalue())
+            self.assertFalse(os.path.exists(env))
+            return stop.exception.code
+
+        # Before the request, or Cloudflare's plain refusal: no token.
+        self.assertEqual(code(args=[*argv[:3], "No Such Group", *argv[4:]]), 1)
+        self.assertFalse(os.path.exists(os.path.join(self.state, "post.json")))
+        self.assertEqual(code("refuse"), 1)
+        # After the request with no file and no delete: the token can exist.
+        self.assertEqual(code("drop"), mt.MAYBE_MADE)
+        self.assertEqual(code("shape"), mt.MAYBE_MADE)
+        self.assertEqual(code(value=""), mt.MAYBE_MADE)
+        with unittest.mock.patch.object(mt, "env_lines", side_effect=ValueError(MINTED)):
+            self.assertEqual(code(), mt.MAYBE_MADE)  # and the error's own text, with the value, is not printed
+        self.assertFalse(os.path.exists(os.path.join(self.state, "deleted.log")))
+        # The file could not be written: the token was deleted again.
+        with unittest.mock.patch.object(mt, "write_env", side_effect=OSError(13, "Permission denied")):
+            self.assertEqual(code(), 1)
+        self.assertEqual(read(os.path.join(self.state, "deleted.log")).split(), ["tok-new"])
+        self.assertEqual(mt.MAYBE_MADE, 3)
 
     def test_openbao_path_refusals(self):
         self.patch_put(lambda path, data: self.fail("no write expected"))
@@ -619,6 +660,22 @@ class MintTokenTest(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.state, "deleted.log")))
         out = json.loads(self.run_cli(["revoke", "old-a", "old-b", *dead]))
         self.assertEqual(out["deleted"], {"old-a": ["t1"], "old-b": ["t2"]})
+
+    def test_revoke_missing_ok_skips_only_a_name_with_no_token(self):
+        self.existing([{"id": "t1", "name": "job-a", "condition": {"request_ip": {"in": ["198.51.100.7/32"]}}},
+                       {"id": "t2", "name": "other", "condition": {"request_ip": {"in": ["203.0.113.9/32"]}}}])
+        with self.assertRaises(SystemExit):  # the default: a missing name stops the whole revoke
+            self.run_cli(["revoke", "job-gone", "job-a", "--only-ip", "198.51.100.7/32"])
+        self.assertFalse(os.path.exists(os.path.join(self.state, "deleted.log")))
+        out = json.loads(self.run_cli(["revoke", "job-gone", "--only-ip", "198.51.100.7/32", "--missing-ok"]))
+        self.assertEqual(out["deleted"], {})
+        self.assertFalse(os.path.exists(os.path.join(self.state, "deleted.log")))
+        with self.assertRaises(SystemExit):  # it never loosens the address check of a token that is there
+            self.run_cli(["revoke", "job-gone", "other", "--only-ip", "198.51.100.7/32", "--missing-ok"])
+        self.assertFalse(os.path.exists(os.path.join(self.state, "deleted.log")))
+        out = json.loads(self.run_cli(["revoke", "job-gone", "job-a", "--only-ip", "198.51.100.7/32", "--missing-ok"]))
+        self.assertEqual(out["deleted"], {"job-a": ["t1"]})
+        self.assertEqual(read(os.path.join(self.state, "deleted.log")), "t1\n")
 
     def test_revoke_deletes_token_and_env_file(self):
         env = os.path.join(self.secrets, "apply.env")

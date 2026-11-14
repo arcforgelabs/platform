@@ -153,11 +153,40 @@ below: a Deploy record, `role-run SHA`, then the three read-only requests.
 They change nothing; a plan that shows a change for `c0test` is reported, not
 applied.
 
+### First set-up of a stack (#1196)
+
+`1196 stack-state-key-<stack> SHA` and `1196 stack-keys-<stack> SHA` let
+Haven/Arc run `platform-stack-setup` for one stack of that tool's own table.
+Today the table holds `clawrouter-access` only. The caller gives no scope,
+token name, file or option; they are fixed in the tool.
+
+- `state-key` makes the state passphrase once and prints only its SOPS
+  ciphertext, for a reviewed pull request to
+  `secrets/tofu-state/<stack>.sops.yaml` and a role run. A second run prints
+  the same bytes.
+- `keys` mints the plan token (read) and the apply token (write) into
+  `plan/<stack>.env` and `apply/<stack>.env`. Each needs one approval on
+  Samuel's device, works only from the gateway's address and ends after 90
+  days. It never writes over a file or adds to one.
+
+The order for a new stack is: state bucket, `state-key`, the ciphertext pull
+request and a role run, `keys`, `tofu-plan-<stack> SHA`, then the bounded
+apply at the Deploy record's exact counts. To add a stack, add it to the
+table, the sudo row and both wire checks in one pull request.
+
+### Tools-only run (#1193)
+
+`tools-run SHA` runs `platform-role-self tools SHA` for both certificate
+accounts. It fills the tool shelf of that commit beside other jobs, and
+refuses with nothing done if the rest of the role would change; that commit
+then needs a full `role-run SHA`.
+
 ### Bounded reviewed apply (#1118)
 
 `1118 tofu-apply-<stack> SHA <add> <change>` lets Haven/Arc apply one named
-stack: `tofu/prod-forge-openbao`, `tofu/grafana`, `tofu/stripe` or
-`tofu/console`. The Deploy record names the stack, the SHA and the counts, and
+stack: `tofu/prod-forge-openbao`, `tofu/grafana`, `tofu/stripe`,
+`tofu/console`, `tofu/clawrouter-access` or `tofu/vultr-identities` (#1166; it has an apply key only
+while the one-time Vultr owner key is placed, its README steps 2 and 6). The Deploy record names the stack, the SHA and the counts, and
 Samuel's go on that record is the approval. Aegis and ordinary requests are
 refused on this certificate route (ordinary operators already have
 `platform-tofu apply`). Dedicated sudo grants only
@@ -170,7 +199,8 @@ root mode as `PLATFORM_TOFU_JOB=reviewed-apply`, which admits only init, a plan
 saved to `reviewed.tfplan`, `show -json` of that file and apply of that saved
 file, on the named stacks. Before the apply, the saved plan must be exactly
 `<add>` creates and `<change>` updates. Any delete, replace, import, move or
-forget, or any other count, stops the run with nothing applied. Deletes stay
+forget, any other count, or a check block of the stack that fails, stops the
+run with nothing applied. Deletes stay
 with a person (`platform-tofu destroy-target`). An in-place update can still
 lose data (a resize, a rule removed, a price made inactive), and any SHA on
 main is accepted, so an older SHA is a rollback: the Deploy record must name
@@ -180,6 +210,71 @@ To add a stack: one pull request changes the four lists together
 (`platform-reviewed-apply`, platform-tofu `reviewed_apply_args`, the sudoers
 template and both operator command checks), then a role run. A stack that
 needs a terminal or a YubiKey during apply cannot be added.
+
+### First team server order jobs (#1166)
+
+Handover #1166 needs gateway steps that the certificate route did not have.
+Each one is a fixed job at a full reviewed main SHA. Haven/Arc only; Aegis
+and ordinary requests are refused. No `main` alias, stack, path, target,
+identity or option is admitted, and the forced command gives every job an
+empty stdin.
+
+| Wire | Installed owner | What it does |
+|---|---|---|
+| `1166 console-migrate SHA` | `platform-console migrate SHA` | Applies the reviewed order database migrations in their pinned order |
+| `1166 console-stripe-values SHA` | `platform-console stripe-values SHA` | Root reads tofu/stripe's outputs and places the webhook secret, price IDs, credit packs and coupons in the console env files |
+| `1166 console-runner-token SHA` | `platform-console runner-token SHA` | Root reads tofu/console's order runner token and places it as `order-runner/runner-api-token.json` |
+| `1118 tofu-apply-vultr-identities SHA <add> <change>` | `platform-reviewed-apply` | The bounded apply above, for the two `tofu/customers` service users |
+| `1166 order-vultr-keys SHA` | `platform-order-setup vultr-keys SHA` | Root runs `vultr-place-keys --only customers-read` and `--only customers` (a dry run of both first) |
+| `1166 order-stripe-state-key SHA` | `platform-order-setup stripe-state-key SHA` | Makes the tofu/stripe state passphrase once and prints its SOPS ciphertext for a reviewed pull request (`secrets/tofu-state/stripe.sops.yaml`); a second run prints the same ciphertext |
+| `1166 order-state-buckets SHA` | `platform-order-setup state-buckets SHA` | Makes the `stripe` and `clawrouter-access` state buckets through tofu/bootstrap, and nothing else |
+| `1166 order-stripe-state-keys SHA` | `platform-order-setup stripe-state-keys SHA` | Mints the two R2 state keys of tofu/stripe into `plan/stripe.env` and `apply/stripe.env` |
+| `1166 order-backup-key-<box id> SHA` | `platform-order-setup backup-key <box id> SHA` | Stage 7: mints the backup key of one box into the file the order runner waits for |
+
+These jobs give Arc one more apply stack, three jobs that move a secret
+inside the gateway and three jobs that mint a key with a person's approval.
+In the three copy jobs (`console-stripe-values`, `console-runner-token`,
+`order-vultr-keys`), root copies the value from OpenTofu state to its fixed
+file. A value is never printed, never in argv and never leaves the gateway.
+Arc gets no general `platform-tofu`, `place-key`, `vultr-place-keys` or
+`mint-token`.
+
+The three mint jobs use `mint-token --job-approval`: each mint and each
+revoke prints `approval process <pid>`, Arc sends the private link from
+`781 device-pickup <pid>` to Samuel, and nothing is minted until he approves
+on his own device. Start them with `job-start`, so the link can be read while
+the job waits.
+
+- `order-state-buckets` needs R2 write on the account to make a bucket. Its
+  token has a new random name, lives 1 hour at most, stays in the job's own
+  root-only file and is revoked when the job ends (a second approval).
+  platform-tofu admits only four commands for it
+  (`PLATFORM_TOFU_JOB=order-setup`, tofu/bootstrap). The plan leaves out the
+  `gateway-widgets` bucket, which the #1184 job makes. The saved plan may
+  hold only creates of the two named buckets with their exact names; any
+  other change stops the job with nothing applied, and a second plan must be
+  empty. If the revoke is not approved, `state-buckets.pending` stays and
+  the next run does only that revoke. The marker also stays when the mint
+  stopped after it asked for the token and wrote no key file (mint-token
+  exit code 3): the token can exist, nobody holds its value, and the next run
+  ends it. That revoke uses `--missing-ok`, so a marker whose token was never
+  made is cleared by one approved read and never blocks the job. The receipt
+  (`made`, `applied`) prints before the revoke, so a stop after the apply
+  still shows what was made.
+- `order-stripe-state-keys` and `order-backup-key-<box id>` never write over
+  a file, and mint-token never makes a second token with a name in use, so a
+  job that stopped can run again.
+- `order-backup-key-<box id>` takes the box ID only. The bucket
+  (`<box id>-gw-backups`) and the host address come from the box's own state
+  (`tofu/customers@box-<box id>`); an address that is not public stops the
+  job.
+
+The lane of each job is in [lanes.toml](../scripts/gateway/lanes.toml).
+Source support is not a live go.
+
+Not on this route: a key that a person makes in a provider console (the four
+Stripe restricted keys, the Vultr owner key, the GitHub App key) still needs
+a placement path. `tofu/customers` shared-state apply is not on this route.
 
 ### Bounded read-only Console and Keycloak plans (#1020)
 

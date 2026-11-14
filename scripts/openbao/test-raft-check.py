@@ -33,13 +33,19 @@ esac
                        for i, n in enumerate(["prod-forge-openbao", "prod-forge-openbao-2", "prod-forge-openbao-3"])]
             for nodes, success in ((servers, True), (servers[:2], False),
                                    ([{**n, "voter": False} for n in servers], False),
-                                   ([{**n, "leader": False} for n in servers], False)):
+                                   ([{**n, "leader": False} for n in servers], False),
+                                   # #1168: main still at its first-init loopback address.
+                                   ([{**servers[0], "address": "127.0.0.1:8201"}, *servers[1:]], False),
+                                   ([{**servers[0], "address": "prod-forge-openbao.other.ts.net:8201"}, *servers[1:]], False),
+                                   ([{**servers[1], "address": servers[2]["address"]}, servers[0], servers[2]], False)):
                 peers = root / "peers.json"
                 peers.write_text(json.dumps({"data": {"config": {"servers": nodes}}}))
                 result = subprocess.run(["bash", str(HERE / "raft-check.sh")], text=True, capture_output=True,
                                         env={**os.environ, "PATH": str(root) + ":" + os.environ["PATH"], "PEERS": str(peers)})
                 self.assertEqual(result.returncode == 0, success, result.stderr)
                 self.assertNotIn("synthetic-sensitive-token", result.stdout + result.stderr)
+                if nodes[0]["address"] == "127.0.0.1:8201":
+                    self.assertIn("#1168", result.stderr)
                 if success:
                     self.assertEqual(len(result.stdout.splitlines()), 4)
 
@@ -62,13 +68,15 @@ class CeremonyTest(unittest.TestCase):
                 tool.chmod(0o755)
             for argv, step, ref in ((["--raft", "main"], "raft-staff", "main"),
                                     (["main"], "staff", "main"),
-                                    (["--raft", "a" * 40], "raft-staff", "a" * 40)):
+                                    (["--raft", "a" * 40], "raft-staff", "a" * 40),
+                                    (["--raft-rejoin", "main"], "raft-rejoin-main", "main")):
                 result = subprocess.run(["bash", str(script), *argv], text=True, capture_output=True,
                                         env={**os.environ, "PATH": str(tools) + ":" + os.environ["PATH"]})
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout.splitlines(), ["-T", "prod-forge-gateway", "sudo", "-n", "platform-openbao", step, ref])
                 self.assertNotIn("synthetic-recovery-input", result.stdout + result.stderr)
-            for argv in (["--raft", "branch"], ["--raft", "main", "extra"], ["--bad", "main"], ["--raft", "-e"]):
+            for argv in (["--raft", "branch"], ["--raft", "main", "extra"], ["--bad", "main"], ["--raft", "-e"],
+                         ["--raft-rejoin"], ["--raft-rejoin", "--raft", "main"]):
                 result = subprocess.run(["bash", str(script), *argv], capture_output=True, text=True)
                 self.assertEqual(result.returncode, 2)
 

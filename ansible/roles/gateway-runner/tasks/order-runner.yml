@@ -6,13 +6,9 @@
 # starts the worker timers and writes /etc/arcforge/platform/order-runner.enabled.
 # The service runs only when that marker exists. Its own preflight then
 # refuses while any gate is missing (platform-order-runner preflight).
-- name: Install the order runner
-  ansible.builtin.copy:
-    src: platform-order-runner
-    dest: "{{ platform_libexec_dir }}/platform-order-runner"
-    owner: root
-    group: root
-    mode: "0700"
+# platform-order-runner is on the tool shelf (shelf.yml). Its fixed path in
+# platform_libexec_dir is a link through current, so each run starts with
+# the newest shelf and keeps it to the end.
 
 # A pool of workers (platform-order-runner@<n>): each one takes a lease on one
 # order, so several orders build at the same time. The size is

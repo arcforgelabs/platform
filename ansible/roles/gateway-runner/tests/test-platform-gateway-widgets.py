@@ -179,6 +179,55 @@ class CustodyAndEffects(unittest.TestCase):
         mint.assert_not_called()
         self.assertEqual((self.root / "plan/gateway-widgets.env").read_bytes(), before)
 
+    def test_reconcile_reads_names_and_token_metadata_and_changes_nothing(self):
+        name = "platform-1184-bootstrap-" + "a" * 32
+        marker = w.JOB / "bootstrap.pending"
+        w.exclusive(marker, json.dumps({"tokens": [name, name + "-state"], "ttl": "1h"}).encode())
+        (w.JOB / "Odd Name").write_bytes(b"")
+        rows = [{"name": name, "id": "c" * 32, "status": "active", "expires_on": "2026-11-14T03:45:00Z",
+                 "allow_ip": ["194.195.127.214/32"], "value": "synthetic-private-token"},
+                {"name": "platform-1184-bootstrap-strange", "id": "d" * 32, "status": "active", "expires_on": None, "allow_ip": None}]
+        def tree():
+            return sorted((p.name, p.read_bytes()) for p in w.JOB.iterdir())
+        before = tree()
+        for code, out, listed, want in ((0, json.dumps(rows).encode(), "ok", 0), (0, b"[]", "ok", 0), (1, b"", "failed", 1),
+                                        (0, b"not json", "failed", 1),
+                                        (0, json.dumps([{**rows[0], "id": "synthetic-private-token"}]).encode(), "failed", 1)):
+            child = types.SimpleNamespace(pid=4242, returncode=code, communicate=lambda out=out: (out, None))
+            printed, errors = io.StringIO(), io.StringIO()
+            with patch.object(w.subprocess, "Popen", return_value=child) as popen, patch("sys.stdout", printed), redirect_stderr(errors):
+                self.assertEqual(w.reconcile(), want)
+            argv, kwargs = popen.call_args.args[0], popen.call_args.kwargs
+            self.assertEqual(argv[1:], ["--job-approval", "list", "--prefix", "platform-1184-bootstrap"])
+            self.assertEqual((kwargs["stdin"], kwargs["stderr"]), (subprocess.DEVNULL, subprocess.DEVNULL))
+            report = json.loads(printed.getvalue())
+            self.assertEqual(report["token_list"], listed)
+            self.assertEqual(report["job_files"], ["bootstrap.pending"])
+            self.assertEqual(report["unsafe_names"], 1)
+            self.assertEqual(report["bootstrap_pending"], {"tokens": [name, name + "-state"], "ttl": "1h"})
+            self.assertNotIn("synthetic-private-token", printed.getvalue() + errors.getvalue())
+            self.assertIn("approval process 4242", errors.getvalue())
+            if out == json.dumps(rows).encode():
+                self.assertEqual([(t["name"], t["expected_shape"]) for t in report["tokens"]],
+                                 [(name, True), ("platform-1184-bootstrap-strange", False)])
+                self.assertEqual(set(report["tokens"][0]), {"name", "id", "status", "expires_on", "allow_ip", "expected_shape"})
+            elif listed == "ok":
+                self.assertEqual(report["tokens"], [])
+            else:
+                self.assertIsNone(report["tokens"])
+            self.assertEqual(tree(), before)
+        # A marker of another shape is never printed; every other mode still refuses while it is there.
+        marker.unlink(); w.exclusive(marker, b'{"tokens": ["synthetic-private-token"], "ttl": "1h"}')
+        child = types.SimpleNamespace(pid=1, returncode=0, communicate=lambda: (b"[]", None))
+        printed = io.StringIO()
+        with patch.object(w.subprocess, "Popen", return_value=child), patch("sys.stdout", printed), redirect_stderr(io.StringIO()):
+            self.assertEqual(w.reconcile(), 0)
+        self.assertEqual(json.loads(printed.getvalue())["bootstrap_pending"], "unreadable")
+        self.assertNotIn("synthetic-private-token", printed.getvalue())
+        for mode in ("state-key", "bootstrap-plan", "bootstrap", "mint", "plan", "apply"):
+            with self.assertRaises(w.Refused):
+                w.run(mode, str(self.root))
+
     def test_partial_mint_and_unknown_bootstrap_files_never_get_overwritten_or_retried(self):
         with patch.object(w, "attended", side_effect=w.Refused("uncertain")) as mint:
             with self.assertRaises(w.Refused): w.mint_stack()
@@ -264,9 +313,10 @@ class IndependentGates(unittest.TestCase):
         for account in ("arc-operator", "aegis-operator"):
             text = template.render(ansible_managed="fixture", platform_cert_operator={"account": account})
             rules = [line.split("platform-gateway-widgets ", 1)[1] for line in text.splitlines() if "NOPASSWD: /usr/local/sbin/platform-gateway-widgets " in line]
-            for args in ("plan " + SHA, "apply " + SHA, "plan main", "mint " + SHA + " /tmp/key", "apply " + SHA + " 1 0"):
+            for args in ("plan " + SHA, "apply " + SHA, "reconcile " + SHA, "plan main", "reconcile main", "reconcile " + SHA + " clear",
+                         "mint " + SHA + " /tmp/key", "apply " + SHA + " 1 0"):
                 got = any(re.fullmatch(rule.strip("^$"), args) for rule in rules)
-                self.assertEqual(bool(got), account == "arc-operator" and args in ("plan " + SHA, "apply " + SHA))
+                self.assertEqual(bool(got), account == "arc-operator" and args in ("plan " + SHA, "apply " + SHA, "reconcile " + SHA))
 
 
 if __name__ == "__main__":

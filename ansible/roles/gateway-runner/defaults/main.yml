@@ -143,7 +143,37 @@ platform_openclaw_operator_enabled: false
 platform_openclaw_operator_revoke: false
 platform_openclaw_operator_ca: ""
 
-# The key mint scripts, installed root-owned in /usr/local/sbin so sudo never
+# Tool shelves (tasks/shelf.yml; docs/gateway-access.md, Tool shelves). Each
+# role run copies the gateway tools into a folder of their own,
+# <platform_tools_dir>/releases/<id> (id: a hash of the tools), and then moves one link,
+# <platform_tools_dir>/current, to that folder. The fixed paths in
+# platform_sbin_dir and platform_libexec_dir are links through current. A job
+# resolves its own path once when it starts and then calls only the tools of
+# that shelf, so a later role run never changes the tools of a running job.
+# src is from the repo root. The mint scripts below go in sbin as well. To
+# retire a tool, remove it here and add its fixed path to a removal task (as
+# operators.yml does), or its link points at nothing on the next shelf.
+# platform_tools_dir and platform_sbin_dir are for tests: tools_root in each
+# script, the sudo rules and the unit files name the default paths.
+platform_sbin_dir: /usr/local/sbin
+platform_shelf_tools:
+  - {src: ansible/roles/gateway-runner/files/platform-tofu, dir: sbin, dest: platform-tofu, mode: "0755"}
+  - {src: ansible/roles/gateway-runner/files/platform-reviewed-plan, dir: sbin, dest: platform-reviewed-plan, mode: "0755"}
+  - {src: ansible/roles/gateway-runner/files/platform-github-token, dir: libexec, dest: platform-github-token, mode: "0700"}
+  - {src: ansible/roles/gateway-runner/files/platform-plan-source, dir: libexec, dest: platform-plan-source, mode: "0700"}
+  - {src: ansible/roles/gateway-runner/files/platform-tofu-sandbox, dir: libexec, dest: platform-tofu-sandbox, mode: "0755"}
+  - {src: ansible/roles/gateway-runner/files/platform-box-users-sync, dir: libexec, dest: platform-box-users-sync, mode: "0700"}
+  - {src: ansible/roles/gateway-runner/files/platform-clawrouter, dir: libexec, dest: platform-clawrouter, mode: "0700"}
+  - {src: ansible/roles/gateway-runner/files/platform-order-runner, dir: libexec, dest: platform-order-runner, mode: "0700"}
+  # The job-owned staff device flow and its public issuer pins (mint-token).
+  - {src: scripts/openbao/staff-login.py, dir: libexec, dest: staff-login.py, mode: "0644"}
+  - {src: scripts/openbao/staff-jwt.json, dir: libexec, dest: staff-jwt.json, mode: "0644"}
+# These are on the shelf and are also plain files at their fixed paths: a role
+# run (and the tokens and plan source it uses) must work when current is
+# broken, so that the next role run can mend it.
+platform_shelf_plain: [platform-role-self, platform-github-token, platform-plan-source]
+
+# The key mint scripts, on the tool shelf (above), root-owned, so sudo never
 # runs a file an operator can change.
 platform_mint_scripts:
   - src: ansible/roles/gateway-runner/files/platform-octopool
@@ -209,10 +239,17 @@ platform_mint_scripts:
   # Fixed Gandalf widget state/bootstrap/mint/DNS job (Deploy #1184).
   - src: ansible/roles/gateway-runner/files/platform-gateway-widgets
     dest: platform-gateway-widgets
+  # Fixed set-up jobs of the first team server order (handover #1166).
+  - src: ansible/roles/gateway-runner/files/platform-order-setup
+    dest: platform-order-setup
   # Fixed delete of one retired Cloudflare Worker through tofu/retire
   # (hooks.arcforge.au, connect.arcforge.au; Deploy #1047).
   - src: ansible/roles/gateway-runner/files/platform-retire-worker
     dest: platform-retire-worker
+  # First set-up of one named stack: state key ciphertext and the attended
+  # mint of its plan and apply key files (Deploy #1196).
+  - src: ansible/roles/gateway-runner/files/platform-stack-setup
+    dest: platform-stack-setup
   # Applies one named stack at a reviewed main SHA only on the Deploy
   # record's exact counts, with no delete (Arc's bounded apply, #1118).
   - src: ansible/roles/gateway-runner/files/platform-reviewed-apply
