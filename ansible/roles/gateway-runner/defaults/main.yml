@@ -104,6 +104,11 @@ platform_operators: []
 # stops and disables it at the next role run.
 platform_box_users_sync_enabled: true
 
+# The standing Deploy record for batch timer runs (tasks/batch.yml). 0: a
+# timer run refuses. The timer itself is off until an operator runs
+# "platform-batch timer on".
+platform_batch_record: 0
+
 # The order runner (tasks/order-runner.yml, platform#1078). Off: only the
 # activation Deploy record turns it on, with a reviewed pull request that
 # sets this to true for the gateway (ansible/inventory/hosts.yml, group
@@ -216,6 +221,11 @@ platform_mint_scripts:
   # after swap step 7 no other host holds a root key to the gateway).
   - src: ansible/roles/gateway-runner/files/platform-role-self
     dest: platform-role-self
+  # One deploy for every change merged since the last good run: the role
+  # run, then the security manager, at one commit (piece E). Loads
+  # platform-role-self from beside itself.
+  - src: ansible/roles/gateway-runner/files/platform-batch
+    dest: platform-batch
   # Runs one OpenBao install step (scripts/openbao) from a commit on main,
   # as root, with no root shell (platform#219).
   - src: ansible/roles/gateway-runner/files/platform-openbao

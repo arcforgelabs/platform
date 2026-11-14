@@ -1,0 +1,14 @@
+# One batch run of main's newest commit under the standing Deploy record
+# (/etc/arcforge/platform/batch.json). Started by platform-batch.timer only.
+[Unit]
+Description=Gateway batch run of every change merged since the last good run
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/var/lib/platform-batch/timer-on
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/platform-batch timer-run
+# A step waits in the gateway lock line for up to an hour; a role run and the
+# security manager run take most of the rest.
+TimeoutStartSec=4h

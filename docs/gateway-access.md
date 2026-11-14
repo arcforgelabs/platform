@@ -78,6 +78,47 @@ change: it keeps one rule per account.
 - A failed run waits an hour before the same list is tried again.
 - Stop it: a role run with `platform_box_users_sync_enabled: false`.
 
+### The batch run
+
+Many agents merge. One batch run deploys all that they merged (piece E).
+A merge deploys nothing by itself. An agent or a person starts the run.
+
+- `sudo platform-batch plan <commit>` is the dry run. It changes nothing.
+  It lists the files changed from the last good run to the commit, and the
+  steps that a run would start.
+- `sudo platform-batch run <Deploy record> <commit>` runs those steps at the
+  commit, in a fixed order: the role run first, then each dry run
+  (`wazuh-manager-check`), then the security manager. It stops at the first
+  step that fails.
+- `scripts/gateway/batch-map.toml` gives each changed file its jobs. A file
+  with no rule stops the run with nothing done. A file that deploys through
+  its own record (a stack, a customer box, another host) is named in the
+  receipt and runs nothing.
+- Each step must be in the no-stop lane of `scripts/gateway/lanes.toml` at
+  that commit, and must not delete. If not, nothing runs.
+- One run at a time: a second run waits in line, then deploys only what is
+  still new.
+- When every step passes, the commit becomes the last good run
+  (`/var/lib/platform-batch/last-good`). Each run writes a receipt in
+  `/var/lib/platform-batch/receipts/`.
+- `sudo platform-batch status` shows the last good run, the timer and what a
+  run at main would do. An hourly timer writes it to the journal. It changes
+  nothing.
+
+The batch timer copies upstream's `update-team-server` cadence: every
+6 hours at 05:17, 11:17, 17:17 and 23:17 UTC, with up to 10 minutes of
+random delay. It is off by default.
+
+- `sudo platform-batch timer on` and `sudo platform-batch timer off` make or
+  remove `/var/lib/platform-batch/timer-on`. No role run is necessary.
+- While that file is missing, the timer runs nothing. The role never makes
+  it, so a rebuilt gateway comes back with the timer off.
+- A timer run deploys main's newest commit under the standing Deploy record
+  `platform_batch_record`. With no record (0), a timer run refuses.
+
+Agents are in this loop only to start a run, and to repair a failed run
+through a pull request. An agent never edits the live server.
+
 ### The order runner (not live)
 
 Samuel's one named exception (account model design review Q1, 11 November
