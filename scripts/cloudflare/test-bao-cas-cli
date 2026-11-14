@@ -92,7 +92,7 @@ with tempfile.TemporaryDirectory(prefix='bao-cas-cli-') as d:
             refused = False
             try:
                 with contextlib.redirect_stderr(io.StringIO()):
-                    m.put_openbao('kv-platform/stacks/synthetic/plan', {'AWS_ACCESS_KEY_ID': 'new-synthetic-id'})
+                    m.put_openbao('kv-platform/stacks/synthetic/plan', {'AWS_ACCESS_KEY_ID': 'new-synthetic-id'}, replace=True)
             except SystemExit:
                 refused = True
             assert server.writes == 1, 'CAS write was retried'
@@ -102,7 +102,7 @@ with tempfile.TemporaryDirectory(prefix='bao-cas-cli-') as d:
         server.mode, server.writes = 'redirect', 0
         try:
             with contextlib.redirect_stderr(io.StringIO()):
-                m.put_openbao('kv-platform/stacks/synthetic/plan', {'AWS_ACCESS_KEY_ID': 'new-synthetic-id'})
+                m.put_openbao('kv-platform/stacks/synthetic/plan', {'AWS_ACCESS_KEY_ID': 'new-synthetic-id'}, replace=True)
         except m.OpenBaoWriteUncertain:
             pass
         else:

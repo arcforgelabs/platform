@@ -118,9 +118,19 @@ state_passphrase() { # <stack name> <out file>
 
 # The stack's credentials, as an env file with allowlisted names only.
 credentials() { # <plan|apply> <stack name> <out file>
-  local file="$SECRETS/$1/$2.env" key value
+  local file="$SECRETS/$1/$2.env" key value rc=0
   if [ "${PLATFORM_TOFU_JOB:-}" = gateway-widgets ] && [ "$2" = bootstrap ]; then
     file="$SECRETS/gateway-widgets-job/bootstrap.env"
+  elif [ -e "$CONFIG/stack-key-sources.json" ] || [ -L "$CONFIG/stack-key-sources.json" ]; then
+    # A stack that main switched to OpenBao (docs/stack-keys.md): its keys
+    # come from there, to the same root-only file in /run. After the switch
+    # a refused read stops the run; the old key file is never a fallback.
+    "$LIBEXEC/platform-stack-keys" "$1" "$2" "$ALLOWED" >"$3" || rc=$?
+    case "$rc" in
+      0) return 0 ;;
+      3) ;; # not switched: the stack's key file, below
+      *) die "OpenBao gave no $1 keys for $2; a switched stack never reads its old key file" ;;
+    esac
   fi
   if [ "${PLATFORM_TOFU_JOB:-}" = order-setup ] && [ "$2" = bootstrap ]; then
     file="$SECRETS/order-setup-job/bootstrap.env"
@@ -200,6 +210,7 @@ sandbox() { # <plan> <stack> <stack name> <checkout>
     -p LoadCredential="provider:$tmp/provider.env" \
     -p LoadCredential="state-passphrase:$tmp/state-passphrase" \
     -p InaccessiblePaths=/etc/arcforge \
+    -p InaccessiblePaths=-/etc/openbao-agent \
     -p TemporaryFileSystem=/run:ro \
     -p BindReadOnlyPaths=/run/systemd/resolve/stub-resolv.conf \
     -p InaccessiblePaths=-/var/lib/tailscale \

@@ -1,16 +1,27 @@
 ---
+# Each identity is its host's own name. The one exception is the gateway's
+# stack-key reader (platform#756): prod-forge-gateway runs it, under its own
+# name, so that it never shares the gateway's privileged certificate.
 - name: Bind the Agent identity to the inventory target
   ansible.builtin.assert:
     that:
       - openbao_agent_enabled | bool
-      - openbao_agent_name == inventory_hostname
-      - openbao_agent_name in ['prod-arc-haven', 'prod-arc-maint-01']
-      - openbao_agent_name != 'prod-arc-maint-01' or openbao_agent_env_files | length == 0
-    fail_msg: "Agent identity must match an enrolled inventory target; Aegis has no secret templates"
+      - >-
+        (openbao_agent_name == inventory_hostname and openbao_agent_name != 'prod-forge-gateway-stacks') or
+        (openbao_agent_name == 'prod-forge-gateway-stacks' and inventory_hostname == 'prod-forge-gateway')
+      - openbao_agent_name in ['prod-arc-haven', 'prod-arc-maint-01', 'prod-forge-gateway-stacks']
+      - openbao_agent_name == 'prod-arc-haven' or openbao_agent_env_files | length == 0
+      - openbao_agent_name != 'prod-forge-gateway-stacks' or openbao_agent_token_readers | length == 0
+    fail_msg: >-
+      Agent identity must match an enrolled inventory target; only Haven has
+      secret templates, and the stack-key reader has no token readers
 
 - name: Select the fixed machine policy expectation
   ansible.builtin.set_fact:
-    openbao_agent_authorized_policies: "{{ ['arc-read', 'default'] if openbao_agent_name == 'prod-arc-haven' else ['aegis-machine'] }}"
+    openbao_agent_authorized_policies: >-
+      {{ {'prod-arc-haven': ['arc-read', 'default'],
+          'prod-arc-maint-01': ['aegis-machine'],
+          'prod-forge-gateway-stacks': ['stack-key-reader']}[openbao_agent_name] }}
 
 - name: Inspect the existing machine certificate
   ansible.builtin.stat:

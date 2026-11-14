@@ -190,6 +190,7 @@ jobs:
         python3 -I ansible/roles/gateway-runner/tests/test-platform-order-setup.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-stack-setup.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-order-runner.py
+        python3 -I ansible/roles/gateway-runner/tests/test-platform-stack-keys.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-box-users-sync.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-clawrouter.py
     - name: The secret register reader writes label-safe Alloy metrics, and no file watch covers them
@@ -225,6 +226,9 @@ jobs:
         # Stack keys (#756): the pinned bao CLI makes one CAS write, with no
         # retry and no redirect replay, against a throwaway TLS server.
         PATH="$RUNNER_TEMP:$PATH" python3 -I scripts/cloudflare/test-bao-cas-cli
+        # The Agent role admits only its enrolled machines, each with its own
+        # policy set: Haven, Aegis and the gateway's stack-key reader (#756).
+        PATH="$RUNNER_TEMP:$RUNNER_TEMP/venv/bin:$PATH" python3 scripts/openbao/test-agent-admission.py
         # The transit unseal box seals a second throwaway server (#675).
         PATH="$RUNNER_TEMP:$PATH" scripts/openbao/test-unseal-local.sh
         # #1168: main rejoins a real three-voter transit-sealed cluster at its new address.
@@ -768,7 +772,6 @@ jobs:
         python3 scripts/gateway/test-place-key
         python3 scripts/gateway/test-queue-check
         bash scripts/gateway/test-place-copied
-        python3 -I scripts/cloudflare/test-mint-token
     - name: Test the YubiKey PIN window
       run: bash scripts/test-yubikey-pin-window
   checks-keycloak:

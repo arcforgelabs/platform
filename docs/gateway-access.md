@@ -686,13 +686,14 @@ Drafts and remaining gates: deploy-drafts/openbao-raft/record.md. Customer comma
 runtime secret-delivery changes (#756/#758) and bootstrap/logging (#748) have
 separate owners; this section changes none of their command contracts.
 
-### Stack-key OpenBao mode (#756; source-only)
+### Stack keys in OpenBao (#756; source only)
 
-Vault side only so far: placement, migration and the mint writer. No gateway
-tool reads a stack key from OpenBao until the reader part merges.
-[Stack credential contract](stack-keys.md) owns exact wrapped-response
-isolation, direct place-copied/place-key OpenBao mode, migration and per-stack
-cutover. [Draft Deploy/queue](deploy-drafts/stack-keys-756.md) is not approval.
-File fallback remains until recorded cutover; Bao failure then fails closed.
-No envfile/client removal is authorized. Commands still take main; saved
-allow rules do not change.
+Nothing is switched: no stack reads OpenBao, and the gateway has no stack-key
+Agent. [Stack keys in OpenBao](stack-keys.md) owns the contract: where the
+keys are, how `platform-tofu` reads a switched stack (root's
+`platform-stack-keys`, never the old key file after the switch), the reader's
+own Agent identity, `place-key --openbao`, `place-key --migrate-openbao`,
+the mint writer and the steps of one stack's switch.
+[Draft Deploy record and queue](deploy-drafts/stack-keys-756.md) is not an
+approval. No key file or provider key is removed by any of this. Commands
+still take main; saved allow rules do not change.

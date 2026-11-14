@@ -57,6 +57,9 @@ fi
 if ! bao secrets list -format=json | jq -e 'has("kv-platform/")' >/dev/null; then
   bao secrets enable -path=kv-platform -version=2 kv >/dev/null
 fi
+# Every write to a stack path names the version it read (check-and-set), by
+# the server's rule and not only by the scripts' habit.
+bao write kv-platform/config cas_required=true >/dev/null
 
 # A control-group read gates each direct console placement/migration batch.
 # Nonsecret sentinel; it is never a credential supplied to a provider.
@@ -118,8 +121,9 @@ bao write "$alias_path" name=staff-approve mount_accessor="$mint_accessor" canon
 # machine renews it with its own token (ansible/roles/openbao-agent).
 # <machine name>:<policy>:<no default policy>. Keep Haven's existing grants;
 # Aegis gets only its own renewal policy, not arc-read or default's cubbyhole.
+# The gateway's stack-key reader (#756) gets only its own policy as well.
 machines=(prod-arc-haven:arc-read:false prod-arc-maint-01:aegis-machine:true
-  prod-forge-gateway-stacks:stack-key-reader:false)
+  prod-forge-gateway-stacks:stack-key-reader:true)
 if ! bao secrets list -format=json | jq -e 'has("pki-machines/")' >/dev/null; then
   bao secrets enable -path=pki-machines -max-lease-ttl=87600h pki >/dev/null
 fi

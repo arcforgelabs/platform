@@ -1,0 +1,160 @@
+#!/usr/bin/python3 -I
+"""Read one stack's keys from OpenBao, for platform-tofu. Root only.
+
+    platform-stack-keys <plan|apply> <stack name> <allowed-name expression>
+
+Exit 0  main switched this stack to OpenBao (stack-key-sources.json). Its
+        keys are on stdout as NAME=value lines. platform-tofu sends stdout to
+        the root-only file in /run that held a copy of the old key file.
+Exit 3  the stack is not switched. platform-tofu reads its key file.
+Other   refused. platform-tofu stops. A switched stack never reads its old
+        key file, and no value is in any message.
+
+The token is the one of the gateway's own OpenBao Agent
+(prod-forge-gateway-stacks, policy stack-key-reader): it reads stack keys
+and nothing else. docs/stack-keys.md has the design.
+"""
+import json
+import os
+import pwd
+import re
+import stat
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+CONFIG = "/etc/arcforge/platform/stack-key-sources.json"
+TOKEN = "/run/openbao-agent/token"
+AGENT_USER = "openbao-agent"
+NOT_SWITCHED = 3
+LIMIT = 131072
+NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
+TRIES, WAIT = 3, 2
+
+
+class Refused(Exception):
+    pass
+
+
+def trusted_file(path: str, owner: int, mode: int | None = None) -> str:
+    """The text of a regular file that only root or its owner can change."""
+    for item in (os.path.dirname(path), path):
+        s = os.lstat(item)
+        if stat.S_ISLNK(s.st_mode) or s.st_uid not in (0, owner) or s.st_mode & 0o022:
+            raise Refused(f"{item} is a link, or another user can change it")
+    s = os.lstat(path)
+    if not stat.S_ISREG(s.st_mode):
+        raise Refused(f"{path} is not a regular file")
+    if mode is not None and stat.S_IMODE(s.st_mode) != mode:
+        raise Refused(f"{path} does not have mode {mode:04o}")
+    with open(path, encoding="utf-8") as f:
+        text = f.read(LIMIT + 1)
+    if len(text) > LIMIT:
+        raise Refused(f"{path} is too long")
+    return text
+
+
+def sources(text: str) -> tuple[str, dict]:
+    """The OpenBao address and the switched stacks, from the cutover map."""
+    try:
+        config = json.loads(text)
+        address, stacks = config["address"], config["stacks"]
+    except (ValueError, KeyError, TypeError):
+        raise Refused("the cutover map is not valid") from None
+    if not isinstance(address, str) or not isinstance(stacks, dict) or any(
+            not isinstance(name, str) or not NAME.fullmatch(name) or value != "openbao"
+            for name, value in stacks.items()):
+        raise Refused("the cutover map is not valid")
+    return address, stacks
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def read_keys(address: str, token: str, mode: str, stack: str) -> object:
+    """One KV v2 read of this stack and mode. The token goes to this HTTPS
+    origin only: no proxy and no redirect."""
+    url = urllib.parse.urlsplit(address)
+    if (url.scheme != "https" or not url.hostname or url.username or url.password
+            or url.query or url.fragment or url.path not in ("", "/")):
+        raise Refused("the OpenBao address must be an HTTPS origin")
+    request = urllib.request.Request(
+        f"{address.rstrip('/')}/v1/kv-platform/data/stacks/{stack}/{mode}",
+        headers={"X-Vault-Token": token})
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+    for attempt in range(TRIES):
+        try:
+            with opener.open(request, timeout=30) as response:
+                raw = response.read(LIMIT + 1)
+            if len(raw) > LIMIT:
+                raise Refused("the OpenBao answer is too long")
+            return json.loads(raw)["data"]["data"]
+        except urllib.error.HTTPError as error:
+            # The body and the URL stay out of the message. A refusal (no
+            # such path, no permission) is final; a server fault can pass.
+            if error.code < 500:
+                raise Refused(f"OpenBao refused the read (HTTP {error.code})") from None
+            last = f"HTTP {error.code}"
+        except (ValueError, KeyError, TypeError):
+            raise Refused("the OpenBao answer is not a KV v2 object") from None
+        except OSError as error:
+            last = type(error).__name__
+        if attempt + 1 < TRIES:
+            time.sleep(WAIT)
+    raise Refused(f"no answer from OpenBao after {TRIES} tries ({last})")
+
+
+def admit(data: object, mode: str, allowed: str) -> dict:
+    """The whole object or nothing: allowed names, one-line values."""
+    if not isinstance(data, dict) or not data:
+        raise Refused("the stack's key object is empty or not an object")
+    for key, value in data.items():
+        if key == "PLAN_REFRESH":
+            if mode != "plan" or value != "false":
+                raise Refused("PLAN_REFRESH=false is the only form, and only in plan keys")
+        elif not isinstance(key, str) or not re.fullmatch(allowed, key):
+            raise Refused("a name in the stack's key object is not an allowed name")
+        if not isinstance(value, str) or not value or any(c in value for c in "\n\r\0"):
+            raise Refused("a value in the stack's key object is not one line of text")
+    return data
+
+
+def keys(mode: str, stack: str, allowed: str) -> dict | None:
+    """The stack's keys, or None when main has not switched the stack."""
+    if mode not in ("plan", "apply") or not NAME.fullmatch(stack):
+        raise Refused("use platform-stack-keys <plan|apply> <stack name> <allowed-name expression>")
+    address, stacks = sources(trusted_file(CONFIG, 0))
+    if stack not in stacks:
+        return None
+    token = trusted_file(TOKEN, pwd.getpwnam(AGENT_USER).pw_uid, 0o640).strip()
+    if not token:
+        raise Refused("the OpenBao Agent has no token")
+    return admit(read_keys(address, token, mode, stack), mode, allowed)
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) != 3:
+        raise Refused("use platform-stack-keys <plan|apply> <stack name> <allowed-name expression>")
+    if os.geteuid() != 0:
+        raise Refused("root only")
+    if sys.stdout.isatty():
+        raise Refused("stdout is a terminal; the keys go to platform-tofu's file only")
+    got = keys(*argv)
+    if got is None:
+        return NOT_SWITCHED
+    sys.stdout.write("".join(f"{name}={value}\n" for name, value in got.items()))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except Refused as error:
+        sys.exit(f"platform-stack-keys: refused: {error}")
+    except (OSError, KeyError) as error:
+        # A missing file or user. The type and the path only, never a value.
+        sys.exit(f"platform-stack-keys: refused: {type(error).__name__} {getattr(error, 'filename', '') or ''}".rstrip())

@@ -107,5 +107,19 @@
 - name: Make the deploy keys for the hosts the gateway builds
   ansible.builtin.include_tasks: deploy-keys.yml
 
+# The gateway's own OpenBao Agent for stack keys (docs/stack-keys.md,
+# platform#756). Its token reads stack keys only; no user is a token reader,
+# so only root (platform-stack-keys) reads the token file.
+- name: Run the stack-key OpenBao Agent (off until its Deploy record)
+  ansible.builtin.include_role:
+    name: openbao-agent
+  vars:
+    openbao_agent_enabled: true
+    openbao_agent_name: prod-forge-gateway-stacks
+    openbao_agent_addr: "{{ platform_stack_keys_address }}"
+    openbao_agent_token_readers: []
+    openbao_agent_env_files: []
+  when: platform_stack_keys_agent_enabled | bool
+
 - name: Close SSH login as root
   ansible.builtin.include_tasks: root-login.yml

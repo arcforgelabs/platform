@@ -16,6 +16,8 @@ import time
 ROOT = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parents[2]
 ANSIBLE = os.environ.get('ANSIBLE_PLAYBOOK', 'ansible-playbook')
 HAVEN, AEGIS = 'prod-arc-haven', 'prod-arc-maint-01'
+# The gateway's stack-key reader (#756): the one identity that is not its host's name.
+GATEWAY, STACKS = 'prod-forge-gateway', 'prod-forge-gateway-stacks'
 
 
 def run(argv, **kw):
@@ -46,11 +48,12 @@ with tempfile.TemporaryDirectory(prefix='agent-admission-') as tmp:
         run(['bao', 'auth', 'enable', 'cert'], env=env)
         # Exercise the actual role owner; no production endpoint or root token.
         run([str(ROOT / 'scripts/openbao/configure-staff.sh')], env=env)
-        for name in (HAVEN, AEGIS):
+        for name in (HAVEN, AEGIS, STACKS):
             configured = json.loads(run(['bao', 'read', '-format=json', f'auth/cert/certs/{name}'], env=env).stdout)
             assert configured['data']['token_explicit_max_ttl'] == 3600, 'machine token hard cap missing'
+        assert configured['data']['token_policies'] == ['stack-key-reader'] and configured['data']['token_no_default_policy']
         print('PASS source-owned hard one-hour token caps', flush=True)
-        for name in (HAVEN, AEGIS):
+        for name in (HAVEN, AEGIS, STACKS):
             run(['openssl', 'req', '-x509', '-newkey', 'ec', '-pkeyopt',
                  'ec_paramgen_curve:prime256v1', '-nodes', '-days', '1', '-subj', f'/CN={name}',
                  '-keyout', str(work / f'{name}.key'), '-out', str(work / f'{name}.crt')])
@@ -61,7 +64,8 @@ with tempfile.TemporaryDirectory(prefix='agent-admission-') as tmp:
                  f'token_policies={policies}', f'token_no_default_policy={str(not default).lower()}',
                  f'token_ttl={ttl}s', f'token_explicit_max_ttl={ttl}s', 'token_max_ttl=24h'], env=env)
 
-        def check(label, target, certificate, allowed, *, key=None, override=None, templates=None, enabled=True):
+        def check(label, target, certificate, allowed, *, key=None, override=None, templates=None, enabled=True,
+                  readers=None):
             pair = work / 'pair'
             pair.mkdir(exist_ok=True)
             (pair / 'machine.pem').write_text((work / f'{certificate}.crt').read_text() +
@@ -74,6 +78,8 @@ with tempfile.TemporaryDirectory(prefix='agent-admission-') as tmp:
                 variables['openbao_agent_name'] = override
             if templates:
                 variables['openbao_agent_env_files'] = templates
+            if readers:
+                variables['openbao_agent_token_readers'] = readers
             play = [dict(hosts='all', gather_facts=False, vars=variables,
                          roles=[str(ROOT / 'ansible/roles/openbao-agent')])]
             (work / 'play.json').write_text(json.dumps(play))
@@ -99,6 +105,20 @@ with tempfile.TemporaryDirectory(prefix='agent-admission-') as tmp:
         check('inventory identity substitution', AEGIS, HAVEN, False, override=HAVEN)
         check('Aegis secret template refused', AEGIS, AEGIS, False, templates=[dict(path='/unused', entries=[])])
         check('Aegis disabled by default', AEGIS, AEGIS, False, enabled=None)
+        role(STACKS, 'stack-key-reader')
+        check('stack-key reader on the gateway', GATEWAY, STACKS, True, override=STACKS)
+        check('stack-key reader as a host of its own', STACKS, STACKS, False)
+        check('stack-key reader on Haven', HAVEN, STACKS, False, override=STACKS)
+        check('gateway under its own host name', GATEWAY, STACKS, False)
+        check('Haven certificate as the stack-key reader', GATEWAY, HAVEN, False, override=STACKS)
+        check('stack-key reader with a token reader', GATEWAY, STACKS, False, override=STACKS, readers=['deploy'])
+        check('stack-key reader with a secret template', GATEWAY, STACKS, False, override=STACKS,
+              templates=[dict(path='/unused', entries=[])])
+        role(STACKS, 'stack-key-reader', True)
+        check('stack-key reader with the default policy', GATEWAY, STACKS, False, override=STACKS)
+        role(STACKS, 'stack-key-reader,arc-read')
+        check('stack-key reader with an extra policy', GATEWAY, STACKS, False, override=STACKS)
+        role(STACKS, 'stack-key-reader')
         # Wrong policy intentionally has no revoke-self. Prove a real residual
         # token is reported, cannot outlive its encoded cap and becomes invalid.
         before = set(json.loads(run(['bao', 'list', '-format=json', 'auth/token/accessors'], env=env).stdout))

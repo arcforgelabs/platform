@@ -27,9 +27,12 @@ root-only folder on /run (memory), deleted on exit.
 
 A minted token's value is written only into --env-file (root:root 0600, in a
 root-only folder, never over an existing file), or with --openbao-path only
-into OpenBao secret/<path> (a new path only: cas=0), and never printed. The
-OpenBao write uses its own gateway sign-in, revoked right after. If the write
-fails, the new token is deleted. With
+into OpenBao, and never printed: secret/<path> (a new path only: cas=0), or
+kv-platform/stacks/<stack>/plan|apply (the stack's keys, docs/stack-keys.md:
+new names beside the ones it holds, one check-and-set write). The OpenBao
+write uses its own gateway sign-in, revoked right after. If the write is
+refused, the new token is deleted. If its outcome is not known, the new token
+is kept and mint exits 4: read the path before any revoke. With
 --append the file must already exist (root-owned 0600, not a link) and hold
 none of the new names; the lines are added and the file is replaced whole.
 For a stack that needs two tokens in one file (tofu/docs-site: its own
@@ -69,7 +72,9 @@ swaps only its lines in every env file that holds it, and then deletes the
 old token. The plan (docs/secrets/cloudflare-rotation.toml) names env_dir and
 the stems to skip. A dry run lists every problem; a real run with any
 problem changes nothing. A token that fails after that loses only its new
-token, and the run goes on and exits 1. Live platform- tokens with no home
+token, and the run goes on and exits 1; when a home already holds the new
+token, or an OpenBao write is unresolved, both tokens are kept and the report
+names them. Live platform- tokens with no home
 and no skip entry are listed as unmapped.
 
 The plan's [add_perms] table adds account permission groups to a stem's
@@ -157,6 +162,11 @@ def die(message: str) -> "NoReturn":
 # did not delete it: a token can exist with no file. Exit 1 and 2 (bad
 # arguments) mean that no token was asked for, or that it was deleted again.
 MAYBE_MADE = 3
+# mint's exit code when the new token is kept because it may be in OpenBao
+# (an unresolved write to kv-platform/ or secret/). Never revoke that token as
+# cleanup: read the path first. A caller that answers MAYBE_MADE with a revoke
+# must not do so for this code.
+KEPT_IN_DOUBT = 4
 
 
 class Api:
@@ -281,6 +291,9 @@ def read_openbao_stack(path: str) -> tuple[dict, int]:
                 return {}, 0
             die("OpenBao stack read refused; no create/overwrite attempted")
         got = json.loads(result.stdout)["data"]
+        if not isinstance(got.get("data"), dict):
+            # KV v2 keeps the version number of a deleted latest version.
+            die("OpenBao stack path has no readable latest version; no create/overwrite attempted")
         return got["data"], got["metadata"]["version"]
     finally:
         bao(["token", "revoke", "-self"], token)
@@ -290,16 +303,28 @@ class OpenBaoWriteUncertain(RuntimeError):
     """Write may be installed. Never revoke the credential as cleanup."""
 
 
-def put_openbao(path: str, data: dict) -> None:
-    """CAS owner: distinguish pre-write failure, confirmed commit and uncertainty.
+def put_openbao(path: str, data: dict, replace: bool = False) -> None:
+    """Read, check, then one CAS write (cas_write).
 
-    Legacy secret/ destinations remain CAS=0/create-only. A readback of the
-    old version is NOT proof of noncommit: an earlier request may be in flight.
+    Legacy secret/ destinations remain CAS=0/create-only. A stack path takes
+    new names beside the ones it holds; only replace (rotation) changes a name
+    that is already there.
     """
-    api_path = openbao_api_path(path)
     old, version = read_openbao_stack(path)
     if not path.startswith("kv-platform/") and version:
         die("create-only OpenBao destination already exists; no write attempted")
+    if not replace and set(old) & set(data):
+        die("OpenBao stack path already holds one of these names; no write attempted")
+    cas_write(path, old, version, data)
+
+
+def cas_write(path: str, old: dict, version: int, data: dict) -> None:
+    """CAS owner: distinguish pre-write failure, confirmed commit and uncertainty.
+
+    old and version are the caller's own read of the path. A readback of the
+    old version is NOT proof of noncommit: an earlier request may be in flight.
+    """
+    api_path = openbao_api_path(path)
     gateway = gateway_login()
     try:
         body = json.dumps({"options": {"cas": version}, "data": {**old, **data}}).encode()
@@ -673,7 +698,7 @@ def cmd_mint(api: Api, a: argparse.Namespace, checked: dict) -> None:
     if a.dry_run:
         print(json.dumps(plan, indent=2))
         return
-    maybe_made, created = True, None
+    maybe_made, in_doubt, created = True, False, None
     try:
         created = api.request("POST", f"accounts/{api.account}/tokens", body)["result"]
         value = created.get("value")
@@ -686,7 +711,8 @@ def cmd_mint(api: Api, a: argparse.Namespace, checked: dict) -> None:
             else:
                 write_env(a.env_file, content, owner_root=is_root, append=a.append)
         except OpenBaoWriteUncertain:
-            # The new token is kept: the outer handler exits with MAYBE_MADE.
+            # The new token is kept: the outer handler exits with KEPT_IN_DOUBT.
+            in_doubt = True
             print(json.dumps({"reconciliation_required": True, "id": created["id"], **target,
                               "new_token_retained": True, "rollback_claimed": False}))
             die("OpenBao write outcome unresolved; new token retained; reconcile the named destination before proceeding")
@@ -698,7 +724,7 @@ def cmd_mint(api: Api, a: argparse.Namespace, checked: dict) -> None:
     except SystemExit:
         if created is None and api.refused:
             maybe_made = False  # Cloudflare answered the request with a refusal: no token
-        sys.exit(MAYBE_MADE if maybe_made else 1)
+        sys.exit(KEPT_IN_DOUBT if in_doubt else MAYBE_MADE if maybe_made else 1)
     except Exception as error:
         # A reply of an unknown shape. Its text can hold the value: print the type only.
         print(f"mint-token: stopped after the token request: {type(error).__name__}", file=sys.stderr)
@@ -777,7 +803,8 @@ def find_homes(api: Api, tokens: list[dict], env_dir: str, is_root: bool, openba
     inputs = {}
     for folder, _, files in sorted(os.walk(env_dir)):
         for file in sorted(f for f in files if f.endswith(".env")):
-            if file.removesuffix(".env") in openbao_stacks:
+            if (os.path.relpath(folder, env_dir) in ("plan", "apply")
+                    and file.removesuffix(".env") in openbao_stacks):
                 continue  # Preserved migration fallback is no longer the owner.
             path = os.path.join(folder, file)
             try:
@@ -915,7 +942,6 @@ def cmd_rotate(api: Api, a: argparse.Namespace, now: datetime, stdin) -> None:
                               copy_body(old, new_name, expires_on, missing, api.account))["result"]
         value = created.get("value")
         installed = []
-        attempted = False
         try:
             if not value:
                 raise RuntimeError("no value came back")
@@ -928,9 +954,8 @@ def cmd_rotate(api: Api, a: argparse.Namespace, now: datetime, stdin) -> None:
                 raise RuntimeError(f"verify says {status}")
             new_values = {"cf": value, "s3-id": created["id"], "s3-secret": hashlib.sha256(value.encode()).hexdigest()}
             for path, keys in where.items():
-                attempted = True
                 if path.startswith("kv-platform/"):
-                    put_openbao(path, {k: new_values[kind] for k, kind in keys.items()})
+                    put_openbao(path, {k: new_values[kind] for k, kind in keys.items()}, replace=True)
                 else:
                     with open(path) as f:
                         lines = f.read().splitlines()
@@ -938,13 +963,19 @@ def cmd_rotate(api: Api, a: argparse.Namespace, now: datetime, stdin) -> None:
                               owner_root=is_root, replace=True)
                 installed.append(path)
         except (RuntimeError, OSError, SystemExit) as error:
-            # A partial multi-home swap is not rollback. Keep both tokens
-            # valid for a named reconciliation; revoking new would break the
-            # homes already written. No old token is deleted on this path.
-            if not attempted:
+            # The new token is deleted while it is in no home. After a home
+            # is written, or when an OpenBao write is unresolved, a delete
+            # would break that home: both tokens stay valid for a named
+            # reconciliation. No old token is deleted on this path.
+            in_doubt = isinstance(error, OpenBaoWriteUncertain)
+            failed = {"name": old["name"], "kept": old["name"],
+                      "reason": (str(error) if isinstance(error, RuntimeError) else "") or "destination swap failed"}
+            if installed or in_doubt:
+                failed.update({"partial_destinations": installed, "new": new_name, "new_id": created["id"],
+                               "new_token_retained": True})
+            else:
                 api.request("DELETE", f"accounts/{api.account}/tokens/{created['id']}")
-            report["failed"].append({"name": old["name"], "reason": "verify or destination swap failed", "kept": old["name"],
-                                     "partial_destinations": installed, "new": new_name, "new_id": created["id"] if attempted else None})
+            report["failed"].append(failed)
             continue
         api.request("DELETE", f"accounts/{api.account}/tokens/{old['id']}")
         report["rotated"].append({"old": old["name"], "new": new_name, "id": created["id"],
@@ -999,7 +1030,7 @@ def parser() -> argparse.ArgumentParser:
     m.add_argument("--allow-ip", action="append", default=[])
     m.add_argument("--any-ip", action="store_true")
     m.add_argument("--env-file")
-    m.add_argument("--openbao-path", help="write the fields to OpenBao secret/<path> instead (a new path only)")
+    m.add_argument("--openbao-path", help="write the fields to OpenBao instead: secret/<path> (a new path only) or kv-platform/stacks/<stack>/plan|apply")
     m.add_argument("--append", action="store_true")
     m.add_argument("--fields", default="cf,s3")
     m.add_argument("--s3-names", default="AWS_ACCESS_KEY_ID,AWS_SECRET_ACCESS_KEY")

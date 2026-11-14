@@ -162,6 +162,7 @@ platform_shelf_tools:
   - {src: ansible/roles/gateway-runner/files/platform-github-token, dir: libexec, dest: platform-github-token, mode: "0700"}
   - {src: ansible/roles/gateway-runner/files/platform-plan-source, dir: libexec, dest: platform-plan-source, mode: "0700"}
   - {src: ansible/roles/gateway-runner/files/platform-tofu-sandbox, dir: libexec, dest: platform-tofu-sandbox, mode: "0755"}
+  - {src: ansible/roles/gateway-runner/files/platform-stack-keys, dir: libexec, dest: platform-stack-keys, mode: "0700"}
   - {src: ansible/roles/gateway-runner/files/platform-box-users-sync, dir: libexec, dest: platform-box-users-sync, mode: "0700"}
   - {src: ansible/roles/gateway-runner/files/platform-clawrouter, dir: libexec, dest: platform-clawrouter, mode: "0700"}
   - {src: ansible/roles/gateway-runner/files/platform-order-runner, dir: libexec, dest: platform-order-runner, mode: "0700"}
@@ -274,3 +275,22 @@ platform_mint_scripts:
 platform_aegis_operator_enabled: false
 platform_aegis_operator_revoke: false
 platform_aegis_operator_ca: ""
+
+# Stack keys in OpenBao (docs/stack-keys.md, platform#756). All off: no stack
+# is switched, and the gateway has no stack-key Agent.
+platform_stack_keys_address: https://prod-forge-openbao.tail652898.ts.net:8200
+# The gateway's own OpenBao Agent (prod-forge-gateway-stacks). Set true in a
+# reviewed change, after the staff ceremony made its certificate role.
+platform_stack_keys_agent_enabled: false
+# <stack name>: openbao. One reviewed change for each stack, after its keys
+# are in kv-platform/stacks/<stack>/plan and /apply. platform-tofu then reads
+# that stack's keys from OpenBao and never from its key files.
+platform_stack_key_sources: {}
+# Stacks that a tool other than platform-tofu reads or writes as a key file
+# (platform-console, platform-octopool, platform-order-setup,
+# platform-retire-worker, platform-testbox, the staff Keycloak scripts,
+# team-tunnel-proof). A switch of one of these is refused: change its tools
+# first, then take the stack off this list in the same change.
+# test-platform-stack-keys.py keeps this list equal to the key files that the
+# tools name.
+platform_stack_keys_file_only: [console, customers, octopool, retire, staff-keycloak, stripe, testbox, work-gateway]

@@ -1,158 +1,179 @@
-# Stack credentials in OpenBao (#756)
+# Stack keys in OpenBao (#756)
 
-Source-only. Nothing is cut over. The work lands in two parts:
+A stack's keys are the provider keys that `platform-tofu` gives to OpenTofu
+for one stack: its plan keys (read-only) and its apply keys. Today each set
+is a root-only key file on prod-forge-gateway
+(`/etc/arcforge/secrets/platform/plan|apply/<stack>.env`). This document is
+the contract for holding them in OpenBao instead.
 
-1. **Vault side (this part, merged first):** the kv-platform mount, the
-   stack-key-reader policy and machine role, the gateway's write rule, direct
-   place-key and place-copied OpenBao mode, the one-file migration and the
-   mint-token CAS writer. No gateway tool reads a stack key from OpenBao yet.
-2. **Reader (next part, not merged):** the wrapped read in platform-tofu and
-   its per-stack cutover map. The sections below that describe the broker,
-   the transient unit and the cutover map are the design of that part. It
-   must also serve the root job flows that main gained after 4 November 2026
-   (order runner, reviewed apply, box workspaces, widget job), which apply a
-   saved plan from a host path.
+**State: source only. Nothing is switched.** No stack reads OpenBao, the
+gateway has no stack-key Agent, and no key was moved. Each of those is its
+own reviewed change with a Deploy record and Samuel's own typed go, after the
+failover fix (#1168).
 
-The failover fix (#1168), independent review, a Deploy record and Samuel's
-own typed go precede any install, read or write.
+## Where the keys are
 
-## Contract and plan/apply boundary
+| What | Where |
+|---|---|
+| A stack's keys | KV v2 mount `kv-platform`, one object for each of `stacks/<stack>/plan` and `stacks/<stack>/apply`: environment names to one-line text values. API paths add `/data/` after the mount |
+| The write rule | The mount has `cas_required`: each write names the version it read |
+| State passphrases | Not here. They stay SOPS files (`secrets/tofu-state/`) |
+| The approval marker | `kv-admin/platform/stack-write`: a read of it needs one staff approval. It holds no key |
 
-KV v2 mount kv-platform; JSON object of environment names to string values
-at stacks/<stack>/plan and stacks/<stack>/apply. API paths add /data/ after
-the mount. State passphrases remain SOPS-owned.
+## How a run reads them
 
-The gateway's stock Agent uses prod-forge-gateway-stacks, not the privileged
-bootstrap certificate identity. Its stack-key-reader policy has no KV write
-or token-creation ability. No token reader users or env templates are
-configured. The Agent token and certificate never enter a unit.
+1. main names the switched stacks: `platform_stack_key_sources` in the
+   gateway-runner role, `<stack>: openbao`. The role writes them to
+   `/etc/arcforge/platform/stack-key-sources.json` (names only). With no
+   switched stack there is no file, and `platform-tofu` reads key files
+   exactly as before.
+2. `platform-tofu` (`credentials`) calls root's `platform-stack-keys <plan|apply>
+   <stack>` for every stack while that file exists.
+3. For a switched stack the helper reads `kv-platform/data/stacks/<stack>/<mode>`
+   once, over HTTPS to the one address in the map, with the token of the
+   gateway's own OpenBao Agent. It admits the whole object or nothing: only the
+   names that `platform-tofu` allows, each value one line of text.
+4. The keys go to the same root-only file in `/run` that held a copy of the
+   key file, and the run goes on unchanged. Every job type is served: a plan
+   in its throwaway unit, apply, destroy-target, output, the order runner and
+   reviewed apply (saved plans), and a box's own workspace.
+5. **A switched stack never reads its old key file.** A sealed or unreachable
+   OpenBao, a refused read, a bad object or a missing token stops the run. A
+   server fault is tried three times; a refusal is final.
 
-After the existing gate accepts a stack and mode, installed root code asks
-Bao to response-wrap that exact KV read, for 60 seconds. Root receives only
-a wrapping capability; it never receives plaintext stack values. The
-transient unit unwraps once, validates the complete object against the
-existing allowed-name expression, then execs the installed sandbox with an
-ephemeral environment. No provider envfile is written in this mode. The
-systemd credential contains only the wrapping capability.
+A plan unit gets nothing new: no token, no certificate and no network path to
+OpenBao. It gets the plan keys as a systemd credential, as it does today.
 
-A plan receives a capability for its exact plan response, not the Agent
-token, a machine certificate, or a general read token. Changing the CLI path
-cannot turn it into apply authority. A used/expired capability cannot be
-reused. The existing main class still protects state containing secrets;
-wrapping does not make secret-holding state PR-safe. The unit gets network
-access to configured Bao host addresses, in addition to its existing egress
-policy. Real systemd proof remains a live gate, not a synthetic-test claim.
+### The reader's identity
 
-### Residual risks requiring review before activation
+The gateway runs a second, stock OpenBao Agent under the machine name
+`prod-forge-gateway-stacks` (the `openbao-agent` role, included by the
+gateway-runner role when `platform_stack_keys_agent_enabled` is true). It
+never uses the gateway's privileged certificate (`platform-gateway`).
 
-The Agent reader is intentionally all-stack: its policy can read BOTH plan
-and apply objects for every stack. Empty token-reader membership, 0640 mode,
-Agent-only file ownership, inaccessible unit paths and exact wrapping keep
-that broad capability away from PR code; they do not attenuate the Agent
-itself. Root/Agent compromise exposes the full stack credential set for the
-machine token lifetime. This is a documented limit, not Samuel's acceptance.
+- Policy `stack-key-reader`, with no default policy: read
+  `stacks/+/plan` and `stacks/+/apply`, renew its own certificate, and look
+  up, renew and revoke its own token. No write, no list, no other mount, no
+  new token. The token lives one hour at most.
+- The token file `/run/openbao-agent/token` has no reader group members: only
+  root reads it. The Agent role refuses this identity with a token reader,
+  with a secret template, on another host, or with any other policy set.
 
-In Bao mode the unit's IP allow exception reaches the Bao host, not only the
-unwrap API/port. After the helper spends the wrapping capability, PR code
-still has network reachability to unauthenticated Bao endpoints and any
-other reachable service on those addresses. It does not receive the Agent
-credential, but server/proxy vulnerabilities and anonymous API abuse remain
-residual attack surface. Filesystem isolation and a one-use capability do
-not equal network isolation. Actual unit/network proof and an explicit
-review/deployment risk decision remain outstanding; no risk go is invented.
+### Why the read is not response-wrapped
 
-## Placement, minting and migration
+Draft #771 wrapped each read and unwrapped it inside the unit. That design is
+not used:
 
-place-key --openbao plan/<stack>.env NAME reads stdin, requests one existing
-staff-approve control-group approval on
-kv-admin/data/platform/stack-write, then CAS-merges the field into Bao.
-The sentinel is a nonsecret authorization marker, not a provider credential.
-**The approval is enforced by the installed script, not by a server control
-group on the KV write paths.** The privileged gateway certificate already has
-create/read/update on those paths. A compromised root process/certificate can
-bypass the sentinel and write directly; OpenBao does not cryptographically
-bind that sentinel approval to a later write. Changing this trust model needs
-separate design/review, not an implicit claim that it is server-enforced here.
-No envfile need exist. --replace explicitly replaces an existing field.
-A TAILSCALE_OAUTH_CLIENT_SECRET places ID and secret atomically under one
-approval. place-copied --openbao --scopes '<exact scopes>' uses this route,
-still validating vendor acceptance first. No saved sudo allow rule widens.
-Never put a value in argv, a queue or an issue.
+- Root holds the Agent token, so wrapping hid nothing from root.
+- The unit then needed a network path to the OpenBao host. Pull request code
+  runs in that unit; the direct read gives it no such path.
+- The newer root jobs apply a saved plan from a host path (order runner,
+  reviewed apply, box workspaces). A unit that runs from a tar stream cannot
+  serve them.
 
-mint-token mint ... --openbao-path kv-platform/stacks/<stack>/<plan|apply>
-CAS-merges new fields after its existing parent approval. Legacy
---openbao-path <path> remains create-only under secret/ for customer keys.
-Existing rotation plans may list openbao_stacks = ["stack"]; these paths
-become the owner and preserved envfiles for those stacks are not scanned or
-updated. Update that list in the same reviewed cutover as
-platform_stack_key_sources. No scheduler is added.
+### Limits to know before a switch
 
-Write acknowledgment is not effect proof. The KV CAS adapter explicitly sets
-BAO_MAX_RETRIES=0 (and its legacy alias), and disables HTTP redirects, for
-a single client HTTP attempt;
-the pinned CLI defaults to two retries otherwise. A zero-exit response without
-a KV version receipt is reconciled too (the CLI can exit zero for a disabled
-307 redirect). Pinned 2.7.1 HA forwarding invokes the active handler once;
-forwarding errors fall back to redirects, which this writer does not replay.
-This relies on the reviewed Bao endpoint, not an arbitrary replaying proxy;
-HA/proxy behavior still requires deployment proof. A pre-existing legacy
-create-only path is refused before any write. After an attempted write,
-exact-field readback at a higher version confirms commit and keeps the key.
-A canonical authenticated CAS/permission refusal plus a successful readback
-identical to the pre-write object AND version proves this single attempt
-was rejected, permitting cleanup of the unused new token. This is not an
-old-readback-only rule. Transport failures, failed readbacks, changed versions
-or mismatched objects remain unresolved: retain the new key, fail closed and
-reconcile the reported destination/token ID. No blind KV rollback/stale fallback.
+- The reader's token reads the plan and apply keys of every stack. Root on
+  the gateway can read all of them, as root can read every key file today.
+- The keys are in a root-only file in `/run` (memory) for the length of the
+  run, as today.
+- The map has one OpenBao address. While the main voter is down, a switched
+  stack cannot plan or apply, even with two voters up. The resilience work
+  owns that address.
+- A switch moves a stack's `platform-tofu` reads only. Some tools read or
+  write a key file themselves (`platform-console`, `platform-octopool`,
+  `platform-order-setup`, `platform-retire-worker`, `platform-testbox`, the
+  staff Keycloak scripts, `team-tunnel-proof`). Their stacks are in
+  `platform_stack_keys_file_only`, and the role refuses to switch one. Change
+  the tool, then take the stack off the list in the same change.
+- A stack whose key file holds `GITHUB_APP_PERMISSIONS` stays on its file:
+  that line is a mint descriptor, not a key, and has no OpenBao form.
 
-Rotation matches only the explicit AWS state and TF_VAR_push_* log-writer
-pairs; other custom names remain refused until separately modelled. A log writer is an external consumer:
-regular rotate reports consumer_delivery_required and exit 3, without minting,
-swapping or revoking that writer. Other approved state-key jobs may complete;
-read the complete report. The dedicated follow-up must apply both Tailscale
-stream destinations (or the owning Logpush consumer), prove replacement
-consumption/delivery, then request a separately named old-writer revoke.
-Mapping the pair is not end-to-end rotation acceptance. Do not mark the log
-writer rotation cutover ready from KV readback alone.
+## Placing, minting and migrating
 
-sudo -n place-key --migrate-openbao plan/<stack>.env copies one existing
-regular root-owned 0600 file, under the existing folder lock, into a new
-Bao path with CAS=0. The --preflight option checks only names and source
-permissions, with no value read or API call. Repeat separately for apply. It never sources a file,
-prints a value, overwrites a path or removes the original file. Malformed,
-duplicate, disallowed and empty inputs stop it. GITHUB_APP_PERMISSIONS is a
-mint descriptor, not an environment variable: keep that stack on file
-fallback until a reviewed in-unit App-token contract exists. Migration
-refuses it rather than storing a nonworking descriptor.
+Every write is one check-and-set merge by one writer (`cas_write` in
+mint-token): a single HTTP attempt with no retry and no redirect, a version
+receipt, and a readback when the answer is lost.
 
-## Recorded per-stack cutover
+- **`place-key --openbao plan|apply/<stack>.env NAME [--replace]`** reads the
+  value on stdin. It follows every rule of a key file line (which names exist,
+  which stack a name may go to, apply-only names, the form of the value), then
+  asks for one staff approval (the marker read), then writes. A check that
+  fails asks for no approval. A `TAILSCALE_OAUTH_CLIENT_SECRET` places its
+  client ID in the same write. `place-copied --openbao` uses this route.
+- **`place-key --migrate-openbao plan|apply/<stack>.env`** copies one key file
+  into a new path (`cas=0`). It never deletes, overwrites or prints, and the
+  old file stays. `--preflight` checks the names and the file with no value
+  read and no API call. The folder lock covers the file read only, not the
+  approval wait.
+- **`place-key <target> NAME`** (a key file line) is refused for a switched
+  stack: nothing would read it.
+- **`mint-token mint ... --openbao-path kv-platform/stacks/<stack>/<plan|apply>`**
+  adds the new token's names beside the names the path holds. A name that is
+  already there is refused and the new token is deleted. Only rotation
+  replaces a name.
+- **Rotation** (`openbao_stacks` in `docs/secrets/cloudflare-rotation.toml`):
+  for a listed stack the OpenBao paths are the owner, and its kept key files
+  in `plan/` and `apply/` are not read or changed. List a stack there in the
+  same change that switches it.
 
-1. Install source via sudo -n platform-role-self main, initially with
-   platform_stack_keys_agent_enabled: false and empty
-   platform_stack_key_sources. No source PR claims values moved.
-2. With the approved staff ceremony, configure the KV mount, reader policy,
-   certificate role and approval sentinel. Enable the Agent in a separate
-   reviewed main change. Record cert expiry/rotation in the register.
-3. Migrate both modes or place all required fields (including state bucket
-   access) directly. Keep the files. Empty plans using each new mode and
-   actual apply-key negative controls precede accepting cutover.
-4. A per-stack PR sets platform_stack_key_sources: {<stack>: openbao} and
-   lists that stack in the owned rotation plan's openbao_stacks; update its
-   existing register rows with the actual OpenBao location and evidence.
-   After selection, absence, sealing, TLS, malformed data or a denied Bao
-   response fails closed; it never falls back to a stale file.
-5. Operator apply/destroy use an isolated pty: the same unit shows the plan,
-   asks for confirmation, then applies that saved plan. Destroy still
-   checks exactly the named single deletion before asking. Its nonsecret
-   source archive is a root-created temporary /run file, bound read-only
-   into only that unit; credentials never enter that archive. Output and
-   list-outputs use piped units; list-outputs masks sensitive values and
-   root-only output pipes JSON only to its installed consumer.
-6. Removal/shredding of each named old file is a later live delete with a
-   separate queue entry and Samuel's own named-delete approval. No source
-   cleanup or migration grants deletion. Revoke old provider clients
-   separately, only after consumer proof.
+**The approval is a script rule, not a server rule.** The gateway's
+privileged certificate can write the stack paths directly; OpenBao does not
+tie the marker read to the write. A server-side control group on the write
+paths is a separate design.
 
-Live proof omitted: Agent on the real gateway, HA availability, exact
-systemd filesystem/egress denial, no-change plans, provider permissions,
-rotation delivery and consumers. No live credentials were touched.
+### When a write is not known to have landed
+
+| Outcome | What the script does |
+|---|---|
+| The server refused this one attempt (wrong version, no permission) and the path is unchanged | Nothing was written. mint-token deletes the new token. Exit 1 |
+| The answer was lost, and the readback shows the new values at a higher version | The write landed. Success |
+| Anything else: no readback, a changed version, a different object | Not known. The new token is **kept**, the report names it, and mint exits 4. place-key says the key may be placed. Read the path's version before any retry or revoke |
+
+mint's exit 3 still means a token can exist with no home, and a caller may
+answer it with a revoke. Exit 4 is never answered with a revoke. Two writers
+on one path: the second one's refusal arrives with a changed version, so it
+is exit 4 for that writer.
+
+A log writer (`TF_VAR_push_*`) is an outside consumer. Rotation reports
+`consumer_delivery_required` and exits 3 for it without a mint, a swap or a
+revoke: its own job changes both stream destinations and proves delivery
+first.
+
+## The switch of one stack
+
+1. **Install, all off.** A role run from main installs the tools. No stack
+   is switched and the Agent is off.
+2. **Staff ceremony.** `platform-openbao staff` makes the mount, the reader
+   policy, the certificate role and the marker.
+3. **Agent on.** A reviewed change sets `platform_stack_keys_agent_enabled`.
+   The next role run issues the certificate and starts the Agent. Record the
+   certificate's dates in the register.
+4. **Keys in.** Migrate both key files of the stack, or place each name. The
+   files stay.
+5. **Switch.** A reviewed change sets `<stack>: openbao`, lists the stack in
+   `openbao_stacks`, and updates its register rows. After the role run, a plan
+   of the stack must show no change, and a run with OpenBao refused must stop.
+6. **Delete the old files.** Later, a named delete of each file with Samuel's
+   own approval. Revoke an old provider key only after its consumers moved.
+
+Undo before step 6: a reviewed change takes the stack out of
+`platform_stack_key_sources`. Compare the key versions first: the file can be
+older than the OpenBao path.
+
+## Proof, and what has none yet
+
+- `ansible/roles/gateway-runner/tests/test-platform-stack-keys.py`: the real
+  `credentials()` of platform-tofu never falls back for a switched stack; the
+  helper's admission, exact path and transport rules; the file-only list.
+- `scripts/openbao/test-local.sh` (a real OpenBao 2.7.1): the reader's token
+  reads plan and apply and is refused a write, a delete, a list, another
+  mount and a new token; the helper reads over verified HTTPS.
+- `scripts/openbao/test-agent-admission.py`: the Agent role admits the reader
+  only on the gateway, with its one policy.
+- `scripts/cloudflare/test-bao-cas-cli`: the pinned CLI makes one write
+  attempt and never replays a redirect.
+
+No live proof exists: the Agent on the real gateway, a read during a voter
+failure, a no-change plan after a switch, or a rotation that reaches its
+consumers. No live key was touched.

@@ -1,48 +1,66 @@
-# Draft Deploy record and queue — #756
+# Draft Deploy record and queue: stack keys in OpenBao (#756)
 
-Not an approval or runnable queue: assign real issue numbers and exact main
-heads after review. Separate from #742/#743 and customer jobs.
+Not an approval and not a queue that can run. It is the shape of the first
+two jobs. The one Deploy record for the whole key move gets real issue
+numbers, exact main commits and every stack, path and named delete in order,
+after the failover fix (#1168) passes. Samuel's own typed go starts it.
 
 ## Deploy record draft
 
 ### What changes
-Install stack credential reader/placement source, KV v2 mount and narrowly
-scoped Agent identity on prod-forge-gateway; no stack cutover yet.
+1. The gateway tools of this change are installed, all off: no stack is
+   switched and the stack-key Agent is off.
+2. The staff ceremony makes the `kv-platform` mount (check-and-set required),
+   the `stack-key-reader` policy, the `prod-forge-gateway-stacks` certificate
+   role and the approval marker.
+3. A reviewed change turns the stack-key Agent on; a role run issues its
+   certificate and starts it.
+4. For each named stack: both key files are copied into OpenBao, then a
+   reviewed change switches the stack.
+
 ### Where
-prod-forge-gateway; existing OpenBao cluster, after HA gates #742/#743.
+prod-forge-gateway and the existing OpenBao cluster.
+
 ### Source
-The reviewed #756 PR/head and a subsequent per-stack cutover PR.
+The merged commit of this change, then one reviewed commit for the Agent and
+one for each stack's switch.
+
 ### Commands
-sudo -n platform-role-self main; existing approved OpenBao staff ceremony
-and Agent enablement main change; then approved place-key --openbao or
-place-key --migrate-openbao for each named plan/apply file.
-Commands use main, never a widened saved rule or a root shell.
-### Result/gate
-Read policy + one-use wrapping negative controls; gateway unit denial of
-apply/other-stack reads and Agent files; both credential modes accepted;
-post-cutover plan empty. Record evidence/commit, no values.
+`sudo -n platform-role-self <main commit>`; `sudo -n platform-openbao staff
+<main commit>` with the staff ceremony; for each stack
+`sudo -n place-key --migrate-openbao plan/<stack>.env` and the same for
+`apply/`. Commands take main. No saved rule widens and no root shell is used.
+
+### Result and gate
+- The reader's token reads only stack plan and apply paths, and holds only
+  `stack-key-reader` (the Agent role's own check).
+- A plan unit reaches neither the token file nor `/etc/openbao-agent`.
+- After a stack's switch: its plan shows no change, and a plan with the
+  Agent stopped stops with no read of the old key file.
+- Record the evidence and the commits. No value is recorded.
+
 ### Undo
-Disable selected cutover via reviewed main change only after comparing key
-versions. Never silently use a stale file after a failed Bao read. Reinstall
-last reviewed source with a new approved Deploy step if necessary. No delete.
+Before the old files are deleted, a reviewed change takes the stack out of
+`platform_stack_key_sources`; compare the key versions first. No delete is
+part of this record's first jobs.
 
 ## Deploy queue draft
 
-Copy into the native Deploy queue form as TOML, replacing placeholders:
+Copy into the Deploy queue form as TOML and replace each placeholder:
 
-    queue = 0 # actual queue issue required; not preflight-ready
+    queue = 0 # the real queue issue; not ready for preflight
     mode = "queue"
     [[job]]
-    id = "stack-reader-install"
-    record = 0 # actual Deploy record required
+    id = "stack-keys-install"
+    record = 0 # the real Deploy record
     commands = ["sudo -n platform-role-self main"]
-    files = ["ansible/roles/gateway-runner/", "ansible/roles/openbao-agent/", "scripts/openbao/configure-staff.sh", "scripts/openbao/policies/stack-key-reader.hcl"]
+    files = ["ansible/roles/gateway-runner/", "ansible/roles/openbao-agent/", "scripts/gateway/place-key", "scripts/cloudflare/mint-token"]
     deletes = []
     resources = []
     key_scopes = []
     key_reads = []
     sign_ins = 0
-    hand_steps = ["Wait for reviewed HA gates; Agent stays disabled until separate approved enablement"]
+    hand_steps = []
     [[job]]
     id = "one-stack-migration"
     record = 0
@@ -53,8 +71,8 @@ Copy into the native Deploy queue form as TOML, replacing placeholders:
     key_scopes = []
     key_reads = ["kv-admin/data/platform/stack-write", "kv-admin/data/platform/stack-write"]
     sign_ins = 1
-    hand_steps = ["One staff-approve batch for two sentinel reads; then reviewed cutover and empty-plan proof"]
+    hand_steps = ["One staff-approve batch for the two marker reads"]
 
-Run queue-check and input-only preflights after replacing placeholders. No
-delete is bundled. Name each old envfile and OAuth client in a later queue
-only after cutover/consumer proof. Samuel's own typed go remains required.
+Run queue-check and the input-only preflights after the placeholders are
+real. No delete is in these jobs: each old key file and each old provider key
+is a named delete later in the one record, after the switch has its proof.

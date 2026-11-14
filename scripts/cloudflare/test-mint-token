@@ -166,7 +166,7 @@ class MintTokenTest(unittest.TestCase):
     def test_openbao_path_puts_the_fields_in_openbao_not_a_file(self):
         # The customer Keycloak backup key goes to secret/keycloak-customer/r2-backup (#221, #390).
         put = {}
-        self.patch_put(lambda path, data: put.update(path=path, data=data))
+        self.patch_put(lambda path, data, replace=False: put.update(path=path, data=data))
         out = self.run_cli(["mint", "keycloak-customer-r2-backup", "--perm", "Workers R2 Storage Bucket Item Read",
                             "--bucket", "arcforge-keycloak-backups", "--allow-ip", "192.0.2.10/32",
                             "--fields", "s3", "--s3-names", "r2_access_key_id,r2_secret_access_key",
@@ -220,7 +220,7 @@ class MintTokenTest(unittest.TestCase):
         self.assertEqual(mt.MAYBE_MADE, 3)
 
     def test_openbao_path_refusals(self):
-        self.patch_put(lambda path, data: self.fail("no write expected"))
+        self.patch_put(lambda path, data, replace=False: self.fail("no write expected"))
         env = os.path.join(self.secrets, "a.env")
         base = ["mint", "x-key", "--perm", "Workers R2 Storage Read", "--allow-ip", "192.0.2.10/32"]
         for extra in (["--env-file", env, "--openbao-path", "a/b"], [],
@@ -238,20 +238,27 @@ class MintTokenTest(unittest.TestCase):
     def test_mint_stack_real_cas_writer_lost_ack_and_reconciliation(self):
         from unittest.mock import patch
         import subprocess
+        # A kept token that may be in OpenBao has its own exit code: a caller
+        # that answers MAYBE_MADE with a revoke must never revoke this one.
+        doubt = mt.KEPT_IN_DOUBT
+        self.assertNotIn(doubt, (0, 1, 2, mt.MAYBE_MADE))
         cases = [('committed-lost-ack', True, False, False, 0, False),
                  ('committed-cas-error-after-retry', True, True, False, 0, False),
                  ('cas-rejected', False, True, False, 1, True),
-                 ('cas-refusal-changed-version', False, True, False, 1, False),
+                 ('cas-refusal-changed-version', False, True, False, doubt, False),
                  ('write-forbidden', False, True, False, 1, True),
                  ('read-before-write-forbidden', False, True, False, 1, True),
-                 ('committed-readback-unavailable', True, False, True, 1, False),
-                 ('no-commit-old-readback', False, False, False, 1, False)]
+                 ('name-already-held', False, False, False, 1, True),
+                 ('committed-readback-unavailable', True, False, True, doubt, False),
+                 ('no-commit-old-readback', False, False, False, doubt, False)]
         for name, commit, rejected, readback_fails, expected_code, expected_deleted in cases:
             with self.subTest(outcome=name):
                 deleted = os.path.join(self.state, "deleted.log")
                 if os.path.exists(deleted):
                     os.unlink(deleted)
-                store = {"data": {"TF_VAR_existing": "keep", "AWS_ACCESS_KEY_ID": "old-id", "AWS_SECRET_ACCESS_KEY": "old-secret"}, "version": 4}
+                store = {"data": {"TF_VAR_existing": "keep"}, "version": 4}
+                if name == 'name-already-held':  # mint adds names; it never replaces one
+                    store["data"]["AWS_ACCESS_KEY_ID"] = "old-id"
                 attempts = []
                 def bao(args, token, stdin=None):
                     if args[0] == "read":
@@ -279,15 +286,18 @@ class MintTokenTest(unittest.TestCase):
                     try:
                         output = self.run_cli(["mint", "platform-stack-plan", "--perm", "Workers R2 Storage Read", "--allow-ip", "192.0.2.10/32", "--openbao-path", "kv-platform/stacks/logging/plan"])
                         code = 0
-                    except SystemExit:
-                        code, output = 1, out.getvalue()
+                    except SystemExit as stop:
+                        code, output = stop.code, out.getvalue()
                 self.assertEqual(code, expected_code)
                 removed = read(deleted).split() if os.path.exists(deleted) else []
                 self.assertEqual('tok-new' in removed, expected_deleted)
                 self.assertEqual(store['data']['TF_VAR_existing'], 'keep')
-                self.assertEqual(store['data']['AWS_ACCESS_KEY_ID'], 'tok-new' if commit else 'old-id')
+                held = 'old-id' if name == 'name-already-held' else None
+                self.assertEqual(store['data'].get('AWS_ACCESS_KEY_ID'), 'tok-new' if commit else held)
                 self.assert_no_secret_leak(output)
                 self.assertLessEqual(len(attempts), 1)  # never blindly repeat a write
+                if name in ('name-already-held', 'read-before-write-forbidden'):
+                    self.assertEqual(attempts, [])
 
     def test_bucket_scope_ttl_and_extra_lines(self):
         env = os.path.join(self.secrets, "github.env")
@@ -571,7 +581,8 @@ class MintTokenTest(unittest.TestCase):
                  "kv-platform/stacks/tailscale/apply": {"TF_VAR_unused": "keep"}}
         def get(path):
             return dict(store[path]), 1
-        def put(path, values):
+        def put(path, values, replace=False):
+            self.assertTrue(replace)  # rotation is the one writer that changes a name already there
             store[path].update(values)
         with patch.object(mt, "read_openbao_stack", side_effect=get), patch.object(mt, "put_openbao", side_effect=put):
             out = self.run_cli(["rotate", "--plan", self.plan])
@@ -580,6 +591,45 @@ class MintTokenTest(unittest.TestCase):
                          {"AWS_ACCESS_KEY_ID": "tok-new", "AWS_SECRET_ACCESS_KEY": hashlib.sha256(MINTED.encode()).hexdigest(), "TAILSCALE_OAUTH_CLIENT_ID": "keep"})
         self.assertIn("tok-old", self.deleted())
         self.assert_no_secret_leak(out)
+
+    def rotate_report(self, *argv):
+        out = io.StringIO()
+        with redirect_stdout(out), self.assertRaises(SystemExit) as stop:
+            mt.main(["--master", "stdin", "rotate", "--plan", self.plan, *argv], stdin=io.StringIO(MASTER + "\n"),
+                    curl=self.curl, now=datetime(2026, 10, 15, 3, 0, tzinfo=timezone.utc))
+        self.assert_no_secret_leak(out.getvalue())
+        return stop.exception.code, json.loads(out.getvalue())
+
+    def test_rotate_deletes_a_new_token_that_reached_no_home(self):
+        self.rotation_setup()
+        before = read(self.env)
+        with unittest.mock.patch.object(mt, "write_env", side_effect=OSError(28, "No space left on device")):
+            code, report = self.rotate_report()
+        self.assertEqual(code, 1)
+        self.assertEqual(read(self.env), before)
+        self.assertEqual(set(self.deleted()), {"tok-new"})  # each unused new token, and no old token
+        self.assertEqual(report["rotated"], [])
+        for failed in report["failed"]:
+            self.assertEqual(sorted(failed), ["kept", "name", "reason"])
+
+    def test_rotate_keeps_both_tokens_when_an_openbao_write_is_unresolved(self):
+        from unittest.mock import patch
+        self.rotation_setup()
+        with open(self.plan, "a") as f:
+            f.write('openbao_stacks = ["tailscale"]\n')
+        store = {"kv-platform/stacks/tailscale/plan": {"AWS_SECRET_ACCESS_KEY": "old-secret", "AWS_ACCESS_KEY_ID": "tok-old"},
+                 "kv-platform/stacks/tailscale/apply": {"TF_VAR_unused": "keep"}}
+        def put(path, values, replace=False):
+            raise mt.OpenBaoWriteUncertain("unresolved")
+        with patch.object(mt, "read_openbao_stack", side_effect=lambda path: (dict(store[path]), 1)), \
+                patch.object(mt, "put_openbao", side_effect=put):
+            code, report = self.rotate_report("--only", "platform-tailscale-plan")
+        self.assertEqual(code, 1)
+        self.assertEqual(self.deleted(), [])  # the new token may be in OpenBao: no delete of new or old
+        self.assertEqual(report["failed"], [{
+            "name": "platform-tailscale-plan-20261027", "kept": "platform-tailscale-plan-20261027",
+            "reason": "unresolved", "partial_destinations": [], "new": "platform-tailscale-plan-20261015",
+            "new_id": "tok-new", "new_token_retained": True}])
 
     def test_rotate_keeps_the_old_token_when_the_new_one_fails_verify(self):
         self.rotation_setup(verify="disabled")

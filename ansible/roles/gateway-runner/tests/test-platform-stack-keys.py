@@ -1,0 +1,264 @@
+#!/usr/bin/python3 -I
+"""Offline tests for the stack key reader (docs/stack-keys.md, platform#756).
+
+Owns: which stacks read OpenBao, the exact read, admission of the whole key
+object, and that a switched stack never falls back to its old key file (the
+real credentials() of platform-tofu runs here, with a stand-in helper). The
+real server, policy and TLS proof is in scripts/openbao/test-local.sh.
+"""
+import importlib.machinery
+import importlib.util
+import io
+import json
+import os
+import re
+import subprocess
+import tempfile
+import unittest
+import urllib.error
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+
+ROLE = Path(__file__).resolve().parents[1]
+REPO = ROLE.parents[2]
+loader = importlib.machinery.SourceFileLoader("stack_keys", str(ROLE / "files/platform-stack-keys"))
+k = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+loader.exec_module(k)
+ALLOWED = r"^(AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|TF_VAR_[a-z0-9_]+)$"
+MAP = json.dumps({"address": "https://bao.example:8200", "stacks": {"logging": "openbao"}})
+
+
+class Admission(unittest.TestCase):
+    def test_the_whole_object_or_nothing_and_no_value_in_a_message(self):
+        for data, mode in [({"PATH": "do-not-echo"}, "plan"),
+                           ({"GITHUB_APP_PERMISSIONS": "do-not-echo"}, "plan"),
+                           ({"TF_VAR_x": "do-not-echo\nPATH=bad"}, "plan"),
+                           ({"TF_VAR_x": "do-not-echo\0"}, "plan"),
+                           ({"TF_VAR_x": "ok", "TF_VAR_y": ""}, "apply"),
+                           ({"PLAN_REFRESH": "false"}, "apply"),
+                           ({"PLAN_REFRESH": "true"}, "plan"),
+                           ({"TF_VAR_x": 2}, "plan"), ({}, "plan"), ([], "plan"), (None, "plan")]:
+            with self.subTest(data=data), self.assertRaises(k.Refused) as refused:
+                k.admit(data, mode, ALLOWED)
+            self.assertNotIn("do-not-echo", str(refused.exception))
+        good = {"TF_VAR_x": "ordinary0=a=b", "PLAN_REFRESH": "false"}
+        self.assertEqual(k.admit(good, "plan", ALLOWED), good)
+
+    def test_a_map_of_another_shape_is_refused(self):
+        for text in ("", "[]", '{"stacks": {}}', '{"address": 1, "stacks": {}}',
+                     '{"address": "https://bao.example", "stacks": []}',
+                     '{"address": "https://bao.example", "stacks": {"logging": "file"}}',
+                     '{"address": "https://bao.example", "stacks": {"../x": "openbao"}}'):
+            with self.subTest(text=text), self.assertRaises(k.Refused):
+                k.sources(text)
+        self.assertEqual(k.sources(MAP), ("https://bao.example:8200", {"logging": "openbao"}))
+
+
+class Reader(unittest.TestCase):
+    def read(self, path, owner, mode=None):
+        self.opened.append(path)
+        return MAP if path == k.CONFIG else "agent-token\n"
+
+    def setUp(self):
+        self.opened, self.asked = [], []
+        for patcher in (patch.object(k, "trusted_file", side_effect=self.read),
+                        patch.object(k.pwd, "getpwnam")):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_only_a_switched_stack_reads_openbao_and_reads_its_exact_path(self):
+        def answer(address, token, mode, stack):
+            self.asked.append((address, token, mode, stack))
+            return {"TF_VAR_x": "value"}
+        with patch.object(k, "read_keys", side_effect=answer):
+            self.assertIsNone(k.keys("plan", "unswitched", ALLOWED))
+            self.assertEqual(self.opened, [k.CONFIG])  # no token read, no request
+            self.assertEqual(k.keys("apply", "logging", ALLOWED), {"TF_VAR_x": "value"})
+        self.assertEqual(self.asked, [("https://bao.example:8200", "agent-token", "apply", "logging")])
+        for mode, stack in (("plan", "../logging/apply"), ("write", "logging"), ("plan", "Logging")):
+            with self.subTest(stack=stack), self.assertRaises(k.Refused):
+                k.keys(mode, stack, ALLOWED)
+
+    def test_a_refused_read_or_a_bad_object_gives_no_keys(self):
+        with patch.object(k, "read_keys", side_effect=k.Refused("sealed")), self.assertRaises(k.Refused):
+            k.keys("plan", "logging", ALLOWED)
+        with patch.object(k, "read_keys", return_value={"PATH": "x"}), self.assertRaises(k.Refused):
+            k.keys("plan", "logging", ALLOWED)
+
+    def test_main_prints_lines_only_to_a_file_and_names_an_unswitched_stack(self):
+        out = io.StringIO()
+        with patch.object(k.os, "geteuid", return_value=0), redirect_stdout(out), \
+                patch.object(k, "read_keys", return_value={"TF_VAR_a": "1", "PLAN_REFRESH": "false"}):
+            self.assertEqual(k.main(["plan", "unswitched", ALLOWED]), k.NOT_SWITCHED)
+            self.assertEqual(out.getvalue(), "")
+            self.assertEqual(k.main(["plan", "logging", ALLOWED]), 0)
+        self.assertEqual(out.getvalue(), "TF_VAR_a=1\nPLAN_REFRESH=false\n")
+        terminal = io.StringIO()
+        terminal.isatty = lambda: True
+        with patch.object(k.os, "geteuid", return_value=0), redirect_stdout(terminal), \
+                patch.object(k, "read_keys", return_value={"TF_VAR_a": "1"}), self.assertRaises(k.Refused):
+            k.main(["plan", "logging", ALLOWED])
+        self.assertEqual(terminal.getvalue(), "")
+        with patch.object(k.os, "geteuid", return_value=1000), self.assertRaises(k.Refused):
+            k.main(["plan", "logging", ALLOWED])
+
+
+class Files(unittest.TestCase):
+    def test_a_file_that_another_user_can_change_is_refused(self):
+        me = os.getuid()
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "token"
+            path.write_text("synthetic")
+            path.chmod(0o640)
+            self.assertEqual(k.trusted_file(str(path), me, 0o640), "synthetic")
+            with self.assertRaises(k.Refused):
+                k.trusted_file(str(path), me, 0o600)  # not the mode the role sets
+            if me != 0:
+                with self.assertRaises(k.Refused):
+                    k.trusted_file(str(path), me + 1)  # another owner
+            path.chmod(0o660)
+            with self.assertRaises(k.Refused):
+                k.trusted_file(str(path), me)
+            path.chmod(0o640)
+            link = Path(folder) / "link"
+            link.symlink_to(path)
+            with self.assertRaises(k.Refused):
+                k.trusted_file(str(link), me)
+            os.chmod(folder, 0o777)
+            with self.assertRaises(k.Refused):
+                k.trusted_file(str(path), me)
+
+
+class Transport(unittest.TestCase):
+    def test_the_token_goes_only_to_an_https_origin(self):
+        for address in ("http://bao.example", "https://user:pass@bao.example", "https://bao.example/path",
+                        "https://bao.example?x=1", "bao.example"):
+            with self.subTest(address=address), self.assertRaises(k.Refused):
+                k.read_keys(address, "token", "plan", "logging")
+
+    def test_a_refusal_is_final_and_a_fault_is_tried_again_with_no_server_text(self):
+        def http(code):
+            return urllib.error.HTTPError("https://bao.example/secret-url", code, "secret-reason", {}, None)
+        with patch.object(k.urllib.request, "build_opener") as opener, patch.object(k.time, "sleep") as sleep:
+            opener.return_value.open.side_effect = http(403)
+            with self.assertRaises(k.Refused) as refused:
+                k.read_keys("https://bao.example", "token", "plan", "logging")
+            self.assertEqual(opener.return_value.open.call_count, 1)
+            self.assertNotIn("secret", str(refused.exception))
+            for fault in (http(503), OSError("secret-server-body")):
+                opener.return_value.open.reset_mock()
+                opener.return_value.open.side_effect = fault
+                with self.assertRaises(k.Refused) as refused:
+                    k.read_keys("https://bao.example", "token", "plan", "logging")
+                self.assertEqual(opener.return_value.open.call_count, k.TRIES)
+                self.assertNotIn("secret", str(refused.exception))
+            self.assertEqual(sleep.call_count, 2 * (k.TRIES - 1))
+            request = opener.return_value.open.call_args.args[0]
+            self.assertEqual(request.full_url, "https://bao.example/v1/kv-platform/data/stacks/logging/plan")
+            self.assertEqual(request.get_method(), "GET")
+
+
+class PlatformTofu(unittest.TestCase):
+    """The real credentials() of platform-tofu, with a stand-in helper."""
+
+    def setUp(self):
+        text = (ROLE / "files/platform-tofu").read_text()
+        self.function = re.search(r"^credentials\(\) \{.*?^\}\n", text, re.S | re.M).group(0)
+        self.allowed = re.search(r"^ALLOWED='[^']+'$", text, re.M).group(0)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = Path(self.tmp.name)
+        for folder in ("secrets/plan", "secrets/gateway-widgets-job", "config", "libexec"):
+            (root / folder).mkdir(parents=True)
+        (root / "secrets/plan/logging.env").write_text("TF_VAR_from=file\n")
+        (root / "secrets/plan/bootstrap.env").write_text("TF_VAR_from=file\n")
+        (root / "secrets/gateway-widgets-job/bootstrap.env").write_text("TF_VAR_from=widgets\n")
+        self.root = root
+
+    def helper(self, code, output=""):
+        path = self.root / "libexec/platform-stack-keys"
+        path.write_text(f"#!/bin/bash\necho \"$*\" >>{self.root}/called\nprintf '{output}'\nexit {code}\n")
+        path.chmod(0o755)
+
+    def credentials(self, stack="logging", **env):
+        script = f"""set -euo pipefail
+die() {{ echo "platform-tofu: $*" >&2; exit 1; }}
+SECRETS={self.root}/secrets CONFIG={self.root}/config LIBEXEC={self.root}/libexec
+{self.allowed}
+{self.function}
+credentials plan {stack} {self.root}/out
+"""
+        done = subprocess.run(["bash", "-c", script], text=True, capture_output=True,
+                              env={"PATH": os.environ["PATH"], **env})
+        out = self.root / "out"
+        return done.returncode, out.read_text() if out.exists() else None, done.stderr
+
+    def test_no_map_means_no_helper_call(self):
+        self.helper(1)
+        self.assertEqual(self.credentials()[:2], (0, "TF_VAR_from=file\n"))
+        self.assertFalse((self.root / "called").exists())
+
+    def test_a_switched_stack_reads_openbao_and_an_unswitched_stack_its_file(self):
+        (self.root / "config/stack-key-sources.json").write_text(MAP)
+        self.helper(0, "TF_VAR_from=openbao\\n")
+        self.assertEqual(self.credentials()[:2], (0, "TF_VAR_from=openbao\n"))
+        self.assertEqual((self.root / "called").read_text().split()[:2], ["plan", "logging"])
+        self.helper(3)
+        self.assertEqual(self.credentials()[:2], (0, "TF_VAR_from=file\n"))
+
+    def test_a_refused_read_stops_the_run_and_never_reads_the_old_file(self):
+        (self.root / "config/stack-key-sources.json").write_text(MAP)
+        for code in (1, 2, 4, 127):
+            self.helper(code)
+            rc, out, err = self.credentials()
+            with self.subTest(code=code):
+                self.assertEqual(rc, 1)
+                self.assertNotIn("file", out or "")
+                self.assertIn("never reads its old key file", err)
+        # A map that is a dangling link is still a map: the helper refuses it.
+        (self.root / "config/stack-key-sources.json").unlink()
+        (self.root / "config/stack-key-sources.json").symlink_to(self.root / "gone")
+        self.assertEqual(self.credentials()[0], 1)
+
+    def test_the_widgets_job_keeps_its_own_key_file(self):
+        (self.root / "config/stack-key-sources.json").write_text(MAP)
+        self.helper(1)
+        rc, out, _ = self.credentials("bootstrap", PLATFORM_TOFU_JOB="gateway-widgets")
+        self.assertEqual((rc, out), (0, "TF_VAR_from=widgets\n"))
+        self.assertFalse((self.root / "called").exists())
+
+
+class RoleSettings(unittest.TestCase):
+    def test_file_only_names_each_stack_whose_key_file_a_tool_names(self):
+        """A tool that names plan/<stack>.env or apply/<stack>.env reads or
+        writes that file itself, so a switch of that stack would leave it on
+        a file that platform-tofu no longer reads. place-key refuses a
+        switched stack itself; place-copied goes through it."""
+        named = set()
+        skip = {"place-key", "place-copied"}
+        for top in (ROLE / "files", REPO / "scripts"):
+            for path in top.rglob("*"):
+                if (not path.is_file() or path.name in skip or path.name.startswith("test")
+                        or path.suffix in (".md", ".pyc") or "__pycache__" in path.parts):
+                    continue
+                try:
+                    text = path.read_text()
+                except UnicodeDecodeError:
+                    continue
+                named.update(re.findall(r"\b(?:plan|apply)/([a-z0-9][a-z0-9-]*)\.env\b", text))
+        defaults = (ROLE / "defaults/main.yml").read_text()
+        listed = re.search(r"^platform_stack_keys_file_only: \[([a-z0-9, -]*)\]$", defaults, re.M).group(1)
+        self.assertEqual(sorted(named), sorted(listed.replace(" ", "").split(",")))
+        # A key file migrates only with names that platform-tofu takes.
+        allowed = re.search(r"^ALLOWED='\^\((.+)\)\$'$", (ROLE / "files/platform-tofu").read_text(), re.M).group(1)
+        migrated = re.search(r'^STACK_NAME_RE = re\.compile\(r"(.+)"\)$',
+                             (REPO / "scripts/gateway/place-key").read_text(), re.M).group(1)
+        self.assertEqual(migrated, allowed)
+        # All off in source: a switch is its own reviewed change.
+        self.assertRegex(defaults, r"(?m)^platform_stack_key_sources: \{\}$")
+        self.assertRegex(defaults, r"(?m)^platform_stack_keys_agent_enabled: false$")
+
+
+if __name__ == "__main__":
+    unittest.main()

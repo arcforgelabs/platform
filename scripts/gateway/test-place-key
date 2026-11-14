@@ -9,6 +9,7 @@ import stat
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from contextlib import redirect_stderr, redirect_stdout
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -30,6 +31,31 @@ class PlaceKeyTests(unittest.TestCase):
         with open(self.env, "w") as f:
             f.write("AWS_ACCESS_KEY_ID=a\nAWS_SECRET_ACCESS_KEY=b\n")
         os.chmod(self.env, 0o600)
+        # No test reads the host's own cutover map.
+        self.sources = os.path.join(self.dir, "stack-key-sources.json")
+        patcher = unittest.mock.patch.object(pk, "SOURCES", self.sources)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_a_stack_switched_to_openbao_takes_no_key_file_line(self):
+        with open(self.sources, "w") as f:
+            json.dump({"address": "https://bao.example", "stacks": {"tailscale": "openbao"}}, f)
+        before = self.read(self.env)
+        code, out, err = self.run_main(["apply/tailscale.env", "TF_VAR_linode_token"], "a" * 64)
+        self.assertEqual(code, 1)
+        self.assertIn("use --openbao", err)
+        self.assertNotIn("a" * 64, out + err)
+        self.assertEqual(self.read(self.env), before)
+        # Another stack still takes a key file line; a broken map places nothing.
+        with open(self.sources, "w") as f:
+            json.dump({"address": "https://bao.example", "stacks": {"grafana": "openbao"}}, f)
+        self.assertEqual(self.run_main(["apply/tailscale.env", "TF_VAR_linode_token"], "a" * 64)[0], 0)
+        with open(self.sources, "w") as f:
+            f.write("{")
+        code, _, err = self.run_main(["apply/tailscale.env", "TF_VAR_linode_token", "--replace"], "b" * 64)
+        self.assertEqual(code, 1)
+        self.assertIn("not a valid cutover map", err)
+        self.assertNotIn("b" * 64, self.read(self.env))
 
     def run_main(self, argv, stdin):
         out, err = io.StringIO(), io.StringIO()
@@ -51,17 +77,29 @@ class PlaceKeyTests(unittest.TestCase):
         store = {}
         def read(path):
             return store.get(path, ({}, 0))
-        def bao(args, token, stdin=None):
-            if args[0] == "write":
-                key = args[1].replace("kv-platform/data/", "kv-platform/", 1)
-                body = json.loads(stdin)
-                _, version = read(key)
-                if body["options"]["cas"] != version:
-                    return SimpleNamespace(returncode=2)
-                store[key] = (body["data"], version + 1)
-            return SimpleNamespace(returncode=0)
-        fake = SimpleNamespace(master_from_openbao=lambda **kw: "approval-marker",
-                               gateway_login=lambda: "synthetic", read_openbao_stack=read, bao=bao)
+        class Uncertain(RuntimeError):
+            pass
+        approvals = []
+        def approve(path):
+            # The staff approval can take minutes: no folder lock is held then.
+            import fcntl
+            for folder in ("apply",):
+                fd = os.open(os.path.join(self.dir, folder), os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                finally:
+                    os.close(fd)
+            approvals.append(path)
+            return "approval-marker"
+        def cas_write(path, old, version, values):
+            # mint-token's one writer: the version that the caller read, or a refusal.
+            if read(path)[1] != version:
+                raise SystemExit(1)
+            if "unresolved" in path:
+                raise Uncertain()
+            store[path] = ({**old, **values}, version + 1)
+        fake = SimpleNamespace(master_from_openbao=approve, read_openbao_stack=read, cas_write=cas_write,
+                               OpenBaoWriteUncertain=Uncertain)
         value = "tskey" + "-client-abcdefgh-synthetic-not-live"
         # Preflight must not open values, authenticate or call any API.
         with patch("builtins.open", side_effect=AssertionError("preflight read a value")), patch.object(pk, "mint_module", side_effect=AssertionError("preflight called API")):
@@ -85,15 +123,78 @@ class PlaceKeyTests(unittest.TestCase):
             self.assertEqual(self.read(self.env), before)
             self.assertEqual(store["kv-platform/stacks/tailscale/apply"],
                              ({"AWS_ACCESS_KEY_ID": "a", "AWS_SECRET_ACCESS_KEY": "b"}, 1))
+            self.assertEqual(approvals, ["kv-admin/data/platform/stack-write"] * 3)
+            # A run that cannot succeed asks for no approval: a name already
+            # there, a path that already exists, and each refused input below.
             self.assertEqual(self.run_main(["--migrate-openbao", "apply/tailscale.env"], "")[0], 1)
+            # A field in OpenBao follows every rule of a key file line: a write
+            # key never goes into plan keys, and a name goes only to its stack.
             for target, name, bad in [("apply/../bad.env", "TF_VAR_linode_token", "abcdefgh"),
                                        ("plan/new.env", "PATH", "abcdefgh"),
-                                       ("plan/new.env", "TF_VAR_linode_token", "abcdefgh\nPATH=bad")]:
+                                       ("plan/new.env", "TF_VAR_linode_token", "abcdefgh\nPATH=bad"),
+                                       ("plan/console.env", "TF_VAR_stripe_secret_key", "abcdefgh"),
+                                       ("plan/new.env", "TF_VAR_stripe_api_key", "abcdefgh"),
+                                       ("plan/new.env", "TF_VAR_irm_username", "abcdefgh"),
+                                       ("plan/new.env", "TF_VAR_credit_packs", "abcdefgh"),
+                                       ("plan/github.env", "GITHUB_APP_PERMISSIONS", "administration=read")]:
                 snapshot = dict(store)
-                self.assertEqual(self.run_main(["--openbao", target, name], bad)[0], 1)
-                self.assertEqual(store, snapshot)
+                with self.subTest(target=target, name=name):
+                    self.assertEqual(self.run_main(["--openbao", target, name], bad)[0], 1)
+                    self.assertEqual(store, snapshot)
+                    if "\n" not in bad and ".." not in target:
+                        self.assertEqual(self.run_main(["--openbao", target, name, "--preflight"], "")[0], 1)
             os.chmod(self.env, 0o644)
             self.assertEqual(self.run_main(["--migrate-openbao", "apply/tailscale.env"], "")[0], 1)
+            os.chmod(self.env, 0o600)
+            # A line ends at a newline only, as platform-tofu reads it.
+            for name, text in (("split", "TF_VAR_a=v\rTF_VAR_b=w\n"), ("nul", "TF_VAR_a=v\0\n"),
+                               ("twice", "TF_VAR_a=v\nTF_VAR_a=w\n"), ("b2", "B2_APPLICATION_KEY=abcdefgh\n"),
+                               ("empty", "# no keys\n")):
+                path = os.path.join(self.dir, "apply", f"{name}.env")
+                with open(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600), "w") as f:
+                    f.write(text)
+                with self.subTest(file=name):
+                    self.assertEqual(self.run_main(["--migrate-openbao", f"apply/{name}.env"], "")[0], 1)
+            for argv in (["--migrate-openbao", "apply/absent.env"], ["--migrate-openbao", "apply/absent.env", "--preflight"]):
+                code, _, err = self.run_main(argv, "")
+                self.assertEqual((code, "nothing to migrate" in err), (1, True))
+            self.assertEqual(approvals, ["kv-admin/data/platform/stack-write"] * 3)
+            self.assertEqual(sorted(store), ["kv-platform/stacks/new-stack/plan", "kv-platform/stacks/tailscale/apply"])
+            # An answer that was lost is not a refusal: the key may be placed.
+            code, out, err = self.run_main(["--openbao", "plan/unresolved.env", "TF_VAR_linode_token"], "abcdefgh")
+            self.assertEqual(code, 1)
+            self.assertIn("may be placed", err)
+            self.assertNotIn("abcdefgh", out + err)
+
+    def test_openbao_placement_uses_the_one_single_attempt_writer_of_mint_token(self):
+        # The real mint-token module, with only its bao call and sign-ins
+        # replaced: the write has the exact shape that mint-token's bao()
+        # limits to one HTTP attempt, and a lost answer is read back.
+        import subprocess
+        from unittest.mock import patch
+        mint = pk.mint_module()
+        api = "kv-platform/data/stacks/new-stack/apply"
+        saved, calls = {}, []
+        def bao(args, token, stdin=None):
+            calls.append(args)
+            if args[0] == "read":
+                if not saved:
+                    return subprocess.CompletedProcess(args, 2, b"", f"No value found at {api}\n".encode())
+                return subprocess.CompletedProcess(args, 0, json.dumps({"data": saved}).encode(), b"")
+            if args[0] == "write":
+                body = json.loads(stdin)
+                self.assertEqual(body["options"]["cas"], 0)
+                saved.update(data=body["data"], metadata={"version": 1})
+                return subprocess.CompletedProcess(args, 1, b"", b"transport lost after request")
+            return subprocess.CompletedProcess(args, 0, b"{}", b"")
+        with patch.object(mint, "bao", side_effect=bao), patch.object(mint, "gateway_login", return_value="synthetic"), \
+                patch.object(mint, "master_from_openbao", return_value="approval-marker"), \
+                patch.object(pk, "mint_module", return_value=mint):
+            code, out, err = self.run_main(["--openbao", "apply/new-stack.env", "TF_VAR_linode_token"], "a" * 64)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(saved["data"], {"TF_VAR_linode_token": "a" * 64})
+        self.assertEqual([c for c in calls if c[0] == "write"], [["write", "-format=json", api, "-"]])
+        self.assertNotIn("a" * 64, out + err)
 
     def test_a_second_writer_waits_its_turn(self):
         # #353 finding 9: one lock per env folder, shared with linode-mint-token,
