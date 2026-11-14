@@ -38,7 +38,10 @@ class Job(unittest.TestCase):
                          ["--dry-run", SHA], ["vultr-keys", SHA + "\n"], ["state-buckets", SHA, "stripe"],
                          ["stripe-state-key", "tofu/other", SHA], ["backup-key", SHA], ["backup-key", "c0test", "main"],
                          ["backup-key", "../c0test", SHA], ["backup-key", "C0TEST", SHA], ["backup-key", "c0tes", SHA],
-                         ["backup-key", "c0test", SHA, "--allow-ip"], ["vultr-keys", "c0test", SHA]):
+                         ["backup-key", "c0test", SHA, "--allow-ip"], ["vultr-keys", "c0test", SHA],
+                         ["place-key", "plan/stripe.env"], ["place-key", "stripe-plan", SHA], ["place-key", "github-app"],
+                         ["replace-key", "stripe-plan", "--replace"], ["place-key", "STRIPE-PLAN"], ["place-key"],
+                         ["remove-key", "stripe-apply"], ["remove-key", "vultr-owner", SHA], ["remove-key", "../vultr-owner"]):
                 with self.subTest(argv=argv), self.assertRaises(SystemExit):
                     m.main(argv)
             with patch.object(m.os, "geteuid", return_value=1000), self.assertRaises(SystemExit):
@@ -137,18 +140,24 @@ class Install(unittest.TestCase):
         template = Template((FILES.parent / "templates/openclaw-operator-sudoers.j2").read_text())
         good = {"platform-console": ("migrate " + SHA, "stripe-values " + SHA, "runner-token " + SHA),
                 "platform-order-setup": ("vultr-keys " + SHA, "stripe-state-key " + SHA, "state-buckets " + SHA,
-                                         "stripe-state-keys " + SHA, "backup-key c0test " + SHA, "backup-key b9zzzz " + SHA)}
+                                         "stripe-state-keys " + SHA, "state-setup " + SHA, "backup-key c0test " + SHA, "backup-key b9zzzz " + SHA,
+                                         *("place-key " + slot for slot in m.KEY_SLOTS),
+                                         *("replace-key " + slot for slot in m.KEY_SLOTS), "remove-key vultr-owner")}
         bad = ("migrate main", "migrate " + SHA + " --sql", "apply " + SHA, "state-key " + SHA, "vultr-keys main",
                "vultr-keys " + SHA + " --only customers", "vultr-keys " + SHA[:-1], "runner-token " + "B" * 40,
                "backup-key " + SHA, "backup-key c0test main", "backup-key ../c0test " + SHA, "backup-key c0test " + SHA + " --any-ip",
-               "state-buckets " + SHA + " stripe", "bootstrap " + SHA, "vultr-keys c0test " + SHA)
+               "state-buckets " + SHA + " stripe", "bootstrap " + SHA, "vultr-keys c0test " + SHA,
+               "state-setup main", "state-setup " + SHA + " --steps", "batch " + SHA,
+               "place-key plan/stripe.env", "place-key stripe-plan " + SHA, "place-key stripe-plan --replace",
+               "place-key github-app.pem", "place-key", "remove-key stripe-plan", "remove-key vultr-owner " + SHA,
+               "replace-key vultr-owner VULTR_API_KEY")
         for account in ("arc-operator", "aegis-operator"):
             text = template.render(ansible_managed="fixture", platform_cert_operator={"account": account})
             for owner, admitted in good.items():
                 rules = [line.split(owner + " ", 1)[1] for line in text.splitlines() if "NOPASSWD: /usr/local/sbin/" + owner + " " in line]
                 for rule in rules:  # sudo reads a rule as a pattern only with both anchors
                     self.assertRegex(rule, r"^\^[^^$]+\$$")
-                self.assertEqual(len(rules), {"platform-console": 1, "platform-order-setup": 2}[owner] if account == "arc-operator" else 0)
+                self.assertEqual(len(rules), {"platform-console": 1, "platform-order-setup": 4}[owner] if account == "arc-operator" else 0)
                 for args in (*good["platform-console"], *good["platform-order-setup"], *bad):
                     got = any(re.fullmatch(rule.strip("^$"), args) for rule in rules)
                     with self.subTest(account=account, owner=owner, args=args):
@@ -157,6 +166,104 @@ class Install(unittest.TestCase):
             for general in ("platform-tofu", "place-key", "vultr-place-keys", "mint-token", "platform-order-runner"):
                 self.assertNotIn("/usr/local/sbin/" + general + " ", text)
                 self.assertFalse(text.rstrip().endswith("/usr/local/sbin/" + general))
+
+
+class KeyInput(unittest.TestCase):
+    """Console-made keys: one key on the job's input for one fixed slot."""
+    KEY = b"rk_live_" + b"S" * 30  # synthetic
+
+    def owner(self, seen):
+        rs = types.SimpleNamespace(ROLE_LOCK="gateway-role")
+        rs.host_lock = lambda name, shared=False: (seen.append((name, shared)) or 9)
+        rs.load = lambda *args: self.fail("a key job reads no token and no source")
+        fake_loader = types.SimpleNamespace(name="test_owner", exec_module=lambda module: module.__dict__.update(rs.__dict__))
+        return (patch.object(m.os, "geteuid", return_value=0),
+                patch.object(m.importlib.machinery, "SourceFileLoader", return_value=fake_loader),
+                patch.object(m.importlib.util, "spec_from_loader", return_value=importlib.util.spec_from_loader("test_owner", loader=None)))
+
+    def test_each_slot_gives_the_input_to_place_key_for_its_one_target(self):
+        for verb in ("place-key", "replace-key"):
+            for slot, target in m.KEY_SLOTS.items():
+                seen, ran = [], []
+
+                def run(argv, **kwargs):
+                    self.assertEqual(seen, [("order-setup", False), ("gateway-role", True)])
+                    ran.append((argv, kwargs))
+                    return subprocess.CompletedProcess(argv, 0, b"place-key: NAME added in FILE\n", b"")
+                a, b, c = self.owner(seen)
+                with a, b, c, patch.object(m.subprocess, "run", side_effect=run), \
+                     patch.object(m.sys, "stdin", types.SimpleNamespace(buffer=io.BytesIO(self.KEY + b"\n"))), \
+                     contextlib.redirect_stdout(io.StringIO()) as out, self.subTest(verb=verb, slot=slot):
+                    self.assertEqual(m.main([verb, slot]), 0)
+                    (argv, kwargs), = ran
+                    self.assertEqual(argv, [m.PLACE_KEY, *target] + (["--replace"] if verb == "replace-key" else []))
+                    self.assertEqual(kwargs["input"], self.KEY + b"\n")
+                    self.assertNotIn("stdin", kwargs)
+                    # The key is on the input only: never in argv, the environment or the output.
+                    self.assertNotIn(self.KEY.decode(), str(argv) + str(kwargs["env"]) + out.getvalue())
+                    self.assertIn("place-key: NAME added in FILE (slot " + slot + ")", out.getvalue())
+
+    def test_remove_takes_only_the_one_time_vultr_owner_key_and_reads_no_input(self):
+        ran = []
+
+        def run(argv, **kwargs):
+            ran.append((argv, kwargs))
+            return subprocess.CompletedProcess(argv, 0, b"place-key: VULTR_API_KEY removed from apply/vultr-identities.env\n", b"")
+        a, b, c = self.owner([])
+        with a, b, c, patch.object(m.subprocess, "run", side_effect=run), contextlib.redirect_stdout(io.StringIO()), \
+             patch.object(m.sys, "stdin", types.SimpleNamespace(buffer=types.SimpleNamespace(read=lambda n: self.fail("input was read")))):
+            self.assertEqual(m.main(["remove-key", "vultr-owner"]), 0)
+        (argv, kwargs), = ran
+        self.assertEqual(argv, [m.PLACE_KEY, "--remove", "apply/vultr-identities.env", "VULTR_API_KEY"])
+        self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
+        self.assertNotIn("input", kwargs)
+        self.assertEqual(m.REMOVE_SLOTS, ("vultr-owner",))
+
+    def test_an_empty_or_long_input_runs_nothing_and_a_refusal_never_shows_other_output(self):
+        # self.KEY with no new line: an input that was cut off still has the form of a key.
+        for data in (b"", b"\n", b"k" * (m.MAX_KEY_INPUT + 1), self.KEY, self.KEY[:-2]):
+            with patch.object(m.subprocess, "run") as run, self.assertRaises(m.Refused):
+                m.key_slot("place-key", "stripe-plan", io.BytesIO(data))
+            run.assert_not_called()
+        # place-key's own line goes on; any other line (a trace could hold the key) is dropped.
+        noise = b"Traceback: " + self.KEY + b"\nplace-key: plan/stripe.env already holds TF_VAR_stripe_api_key; pass --replace to change it\n"
+        with patch.object(m.subprocess, "run", return_value=subprocess.CompletedProcess([], 1, b"", noise)), \
+             self.assertRaises(m.Refused) as refused:
+            m.key_slot("place-key", "stripe-plan", io.BytesIO(self.KEY + b"\n"))
+        self.assertIn("already holds TF_VAR_stripe_api_key", str(refused.exception))
+        self.assertNotIn(self.KEY.decode(), str(refused.exception))
+
+    def test_the_real_place_key_takes_each_slot_and_no_slot_can_name_another_file(self):
+        root = FILES.parents[3]
+        pk_loader = importlib.machinery.SourceFileLoader("place_key", str(root / "scripts/gateway/place-key"))
+        pk = importlib.util.module_from_spec(importlib.util.spec_from_loader(pk_loader.name, pk_loader))
+        pk_loader.exec_module(pk)
+        self.assertEqual(m.MAX_KEY_INPUT, pk.MAX_INPUT)
+        values = {"vultr-owner": "V" * 36}
+        with tempfile.TemporaryDirectory() as work, patch.object(pk, "OWNER", os.getuid()):
+            os.chmod(work, 0o700)
+            for folder in ("plan", "apply"):
+                os.mkdir(Path(work, folder), 0o700)
+            for slot, target in m.KEY_SLOTS.items():
+                value = values.get(slot, self.KEY.decode())
+                if len(target) == 2:
+                    path = Path(work, target[0])
+                    path.write_text("AWS_ACCESS_KEY_ID=synthetic\n")
+                    path.chmod(0o600)
+                with self.subTest(slot=slot), contextlib.redirect_stdout(io.StringIO()) as out:
+                    pk.main(list(target), stdin=value + "\n", secrets=work)
+                    self.assertNotIn(value, out.getvalue())
+                    placed = Path(work, target[0]).read_text()
+                    self.assertIn(value, placed)
+                    self.assertEqual(stat_mode(Path(work, target[0])), 0o600)
+            with contextlib.redirect_stdout(io.StringIO()):
+                pk.main(["--remove", *m.KEY_SLOTS["vultr-owner"]], secrets=work)
+            self.assertEqual(Path(work, "apply/vultr-identities.env").read_text(), "AWS_ACCESS_KEY_ID=synthetic\n")
+        self.assertEqual(sorted(m.KEY_SLOTS), ["console-checkout", "runner-stripe", "stripe-apply", "stripe-plan", "vultr-owner"])
+
+
+def stat_mode(path):
+    return os.stat(path).st_mode & 0o777
 
 
 def bucket(stack, **after):
@@ -487,6 +594,26 @@ class Custody(unittest.TestCase):
             self.job(m.stripe_state_keys)
         self.assertEqual(self.minted, [])
 
+    def test_state_setup_ends_an_earlier_token_alone_and_checks_the_key_files_before_any_approval(self):
+        # An earlier run left its token: this run only ends it, with the single approval.
+        self.plans, self.stop = [plan(bucket("stripe")), plan()], {"revoke"}
+        with self.assertRaises(m.Refused):
+            self.job(m.state_buckets, self.root / "tree")
+        name = self.minted[0][1]
+        self.stop, self.minted, self.runs = set(), [], []
+        with self.assertRaisesRegex(m.Refused, "now revoked; nothing else ran"):
+            self.job(m.state_setup, self.root / "tree")
+        self.assertEqual((self.minted, self.runs, list(m.JOB.iterdir())),
+                         ([["revoke", name, "--only-ip", "194.195.127.214/32", "--missing-ok"]], [], []))
+        self.assertIsNone(m.BATCH)
+        # A key file with no state keys stops the job before the sign-in.
+        (self.root / "plan/stripe.env").write_text("TF_VAR_stripe_api_key=rk_live_synthetic-private\n")
+        os.chmod(self.root / "plan/stripe.env", 0o600)
+        self.minted = []
+        with self.assertRaisesRegex(m.Refused, "never adds to a file"):
+            self.job(m.state_setup, self.root / "tree")
+        self.assertEqual((self.minted, self.runs, list(m.JOB.iterdir())), ([], [], []))
+
     def test_the_backup_key_takes_its_bucket_and_address_from_the_box_state_only(self):
         self.outputs = {"gateways": {"value": {"c0test": {"backup_bucket": "c0test-gw-backups", "public_ips": ["45.76.1.2"]}}}}
         self.job(m.backup_key, self.root / "tree", "c0test")
@@ -512,6 +639,211 @@ class Custody(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(m.Refused):
                 self.job(m.backup_key, self.root / "tree", "c0test")
             self.assertEqual(self.minted, [])
+
+
+class OneApproval(unittest.TestCase):
+    """state-setup with the real mint-token batch mode over real pipes.
+
+    Replaced: the parent read (one counted call), curl (the fake Cloudflare of
+    test-mint-token) and platform-tofu. The step list, the wait between two
+    steps and every file are real."""
+
+    def setUp(self):
+        root = FILES.parents[3]
+        loader = importlib.machinery.SourceFileLoader("mint_tests", str(root / "scripts/cloudflare/test-mint-token"))
+        fake = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(fake)
+        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        os.chmod(self.root, 0o700)
+        for name in ("plan", "apply", "state", "tree"):
+            (self.root / name).mkdir(mode=0o700)
+        self.state = self.root / "state"
+        (self.state / "groups.json").write_text(json.dumps(fake.GROUPS + [
+            {"id": "g-item-write", "name": "Workers R2 Storage Bucket Item Write", "scopes": ["com.cloudflare.edge.r2.bucket"]}]))
+        (self.state / "existing.json").write_text("[]")
+        curl = self.root / "curl"
+        curl.write_text(fake.FAKE_CURL); curl.chmod(0o755)
+        mint = self.root / "mint-token"
+        mint.write_text("#!" + os.sys.executable + """ -I
+import importlib.machinery, importlib.util, json, os, sys
+loader = importlib.machinery.SourceFileLoader("mint_token", %r)
+mt = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+loader.exec_module(mt)
+os.environ.update(FAKE_STATE=%r, FAKE_VALUE="V" * 40)
+mode = os.path.join(os.environ["FAKE_STATE"], "post-mode")
+os.environ["FAKE_POST"] = open(mode).read() if os.path.exists(mode) else ""
+def read(**kwargs):
+    with open(os.path.join(%r, "reads.log"), "a") as log:
+        log.write(json.dumps(kwargs) + "\\n")
+    return "M" * 40
+mt.master_from_openbao = read
+mt.main(sys.argv[1:], curl=%r)
+""" % (str(root / "scripts/cloudflare/mint-token"), str(self.state), str(self.state), str(curl)))
+        mint.chmod(0o755)
+        for name, value in (("SECRETS", self.root), ("JOB", self.root / "order-setup-job"), ("MINT", str(mint)),
+                            ("RS", types.SimpleNamespace(PATH=os.environ.get("PATH", "/usr/bin:/bin")))):
+            p = patch.object(m, name, value); p.start(); self.addCleanup(p.stop)
+        self.plans, self.stop, self.runs, self.token_ip = [], set(), [], "194.195.127.214/32"
+
+    def run_tofu(self, argv, **kwargs):
+        self.runs.append(argv[3])
+        if argv[3] == "init":
+            # The 1 hour token is live at Cloudflare while tofu works with its key file.
+            self.assertTrue((m.JOB / "bootstrap.env").exists())
+            name = json.loads((m.JOB / "state-buckets.pending").read_text())["token"]
+            (self.state / "existing.json").write_text(json.dumps([
+                {"id": "tok-temp", "name": name, "condition": {"request_ip": {"in": [self.token_ip]}}}]))
+        out = json.dumps(self.plans.pop(0)).encode() if argv[3] == "show" else b""
+        return subprocess.CompletedProcess(argv, 1 if argv[3] in self.stop else 0, stdout=out)
+
+    def job(self):
+        with patch.object(m.subprocess, "run", side_effect=self.run_tofu), \
+             contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
+            try:
+                return m.state_setup(self.root / "tree")
+            finally:
+                self.out, self.err = out.getvalue(), err.getvalue()
+                self.assertNotIn("V" * 40, self.out + self.err)
+                self.assertNotIn("M" * 40, self.out + self.err)
+                self.assertIsNone(m.BATCH)
+
+    def log(self, name):
+        return (self.state / name).read_text() if (self.state / name).exists() else ""
+
+    def test_buckets_and_both_state_keys_need_one_parent_read(self):
+        self.plans = [plan(bucket("stripe"), bucket("clawrouter-access")), plan()]
+        self.job()
+        self.assertEqual(self.log("reads.log"), json.dumps({"job_approval": True}) + "\n")  # one read, one approval
+        self.assertEqual(self.runs, ["init", "plan", "show", "apply", "plan", "show"])
+        self.assertEqual(self.log("deleted.log"), "tok-temp\n")                             # the 1 hour token is ended
+        self.assertEqual(sorted(p.name for p in m.JOB.iterdir()), [])                        # no key file, no marker
+        for kind in ("plan", "apply"):
+            text = (self.root / kind / "stripe.env").read_text()
+            self.assertEqual([line.split("=")[0] for line in text.splitlines()], ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"])
+            self.assertEqual(os.stat(self.root / kind / "stripe.env").st_mode & 0o777, 0o600)
+        self.assertEqual(self.log("argv.log").count('"POST"'), 3)
+        self.assertEqual(len(re.findall(r"approval process [0-9]+\n", self.err)), 1)
+        covers = re.findall(r"this one approval covers (step [1-4] of 4: (?:mint|revoke) [a-z0-9-]+)\n", self.err)
+        self.assertEqual([line.split(": ")[1].split(" ")[0] for line in covers], ["mint", "revoke", "mint", "mint"])
+        self.assertIn('"made": ["clawrouter-access", "stripe"], "applied": true', self.out)
+        self.assertIn("state keys minted for plan, apply", self.out)
+        # A second run: both key files are there, so the list is the token and its revoke only.
+        (self.state / "existing.json").write_text("[]")
+        self.plans, self.runs = [plan()], []
+        self.job()
+        self.assertEqual(len(self.log("reads.log").splitlines()), 2)
+        self.assertEqual(self.log("argv.log").count('"POST"'), 4)
+        self.assertIn("no file (both are there)", self.out)
+
+    def test_a_refused_plan_still_ends_the_token_and_mints_no_state_key(self):
+        for plans, fail in (([plan(bucket("stripe"), bucket("gateway-widgets"))], set()), ([], {"init"})):
+            self.setUp()
+            self.plans, self.stop = plans, fail
+            with self.subTest(fail=fail), self.assertRaises(m.Refused):
+                self.job()
+            self.assertEqual(len(self.log("reads.log").splitlines()), 1)
+            self.assertEqual(self.log("deleted.log"), "tok-temp\n")
+            self.assertEqual(self.log("argv.log").count('"POST"'), 1)
+            self.assertEqual(sorted(p.name for p in m.JOB.iterdir()), [])
+            self.assertFalse((self.root / "plan/stripe.env").exists() or (self.root / "apply/stripe.env").exists())
+
+    def test_a_batch_mint_that_may_have_made_its_token_keeps_the_marker_and_the_next_run_ends_it(self):
+        # Cloudflare's plain refusal: no token, so no marker stays and no revoke is asked.
+        (self.state / "post-mode").write_text("refuse")
+        with self.assertRaises(m.Stopped) as stop:
+            self.job()
+        self.assertEqual((stop.exception.maybe_made, list(m.JOB.iterdir()), self.runs), (False, [], []))
+        self.assertEqual(len(self.log("reads.log").splitlines()), 1)
+        # The reply was lost: the token can exist with no file. The marker stays; no listed later step runs.
+        (self.state / "post-mode").write_text("drop")
+        with self.assertRaises(m.Stopped) as stop:
+            self.job()
+        self.assertTrue(stop.exception.maybe_made)
+        self.assertEqual(([p.name for p in m.JOB.iterdir()], self.runs), (["state-buckets.pending"], []))
+        self.assertIn("may exist with no key file; the next run ends it", self.err)
+        name = json.loads((m.JOB / "state-buckets.pending").read_text())["token"]
+        self.assertEqual((self.log("deleted.log"), self.log("argv.log").count('"POST"')), ("", 2))
+        self.assertFalse((self.root / "plan/stripe.env").exists() or (self.root / "apply/stripe.env").exists())
+        # The next run ends that token alone, then the job is free.
+        (self.state / "post-mode").unlink()
+        (self.state / "existing.json").write_text(json.dumps([
+            {"id": "tok-lost", "name": name, "condition": {"request_ip": {"in": ["194.195.127.214/32"]}}}]))
+        with self.assertRaisesRegex(m.Refused, "nothing else ran"):
+            self.job()
+        self.assertEqual((self.log("deleted.log"), list(m.JOB.iterdir()), self.runs), ("tok-lost\n", [], []))
+        (self.state / "existing.json").write_text("[]")
+        self.plans = [plan()]
+        self.job()
+        self.assertEqual(self.runs, ["init", "plan", "show"])
+        self.assertEqual(sorted(p.name for p in m.JOB.iterdir()), [])
+
+    def test_a_marker_that_is_not_whole_is_removed_and_the_one_approval_run_goes_on(self):
+        # A run that was killed while it wrote the marker: no token was asked for.
+        m.JOB.mkdir(mode=0o700)
+        (m.JOB / "state-buckets.pending").touch(mode=0o600)
+        self.plans = [plan(bucket("stripe"), bucket("clawrouter-access")), plan()]
+        self.job()
+        self.assertEqual(len(self.log("reads.log").splitlines()), 1)  # one approval, with its list
+        self.assertEqual(len(re.findall(r"this one approval covers step [1-4] of 4: ", self.err)), 4)
+        self.assertIn("state keys minted for plan, apply", self.out)
+        self.assertEqual(sorted(p.name for p in m.JOB.iterdir()), [])
+
+    def test_a_revoke_step_that_fails_keeps_the_marker_and_mints_no_state_key(self):
+        # The token at Cloudflare does not hold this job's one address: the revoke refuses it.
+        self.token_ip = "203.0.113.9/32"
+        self.plans = [plan(bucket("stripe")), plan()]
+        with self.assertRaises(m.Stopped):
+            self.job()
+        self.assertEqual(self.log("deleted.log"), "")
+        self.assertEqual([p.name for p in m.JOB.iterdir()], ["state-buckets.pending"])  # the key file is gone, the marker stays
+        self.assertIn('"applied": true', self.out)                                      # the receipt still shows what was made
+        self.assertEqual(self.log("argv.log").count('"POST"'), 1)
+        self.assertFalse((self.root / "plan/stripe.env").exists() or (self.root / "apply/stripe.env").exists())
+
+    def test_the_batch_child_gets_a_fixed_environment_and_runs_a_step_only_when_asked(self):
+        # A person's sudo of the job leaves SUDO_USER in the job's own environment;
+        # mint-token refuses batch with it, so the child must never get it.
+        ready = json.dumps({"batch_ready": 1}).encode() + b"\n"
+        done = json.dumps({"batch_step": 1, "of": 1, "done": "mint"}).encode() + b"\n"
+        with patch.object(m.subprocess, "Popen") as popen, contextlib.redirect_stderr(io.StringIO()), \
+             patch.dict(os.environ, {"SUDO_USER": "samuel", "SUDO_UID": "1000"}):
+            child = popen.return_value
+            child.pid, child.returncode = 4001, 1
+            wrote = []
+            child.stdin.write.side_effect = wrote.append
+            # mint-token has not said that the person approved: the job asks for no step.
+            for line in (b"", done):
+                child.stdout.readline.side_effect = [line]
+                with self.subTest(line=line), self.assertRaises(m.Stopped):
+                    m.Batch([["mint", "a", "--env-file", "/x"]]).step(["mint", "a", "--env-file", "/x"])
+                self.assertNotIn(b"next\n", wrote)
+            child.stdout.readline.side_effect = [ready, done]
+            batch = m.Batch([["mint", "a", "--env-file", "/x"]])
+            batch.step(["mint", "a", "--env-file", "/x"])
+            self.assertEqual((batch.done, wrote[-1]), (1, b"next\n"))
+            for call in popen.call_args_list:
+                self.assertEqual(call.kwargs["env"], {"PATH": m.RS.PATH, "LANG": "C.UTF-8"})
+                self.assertEqual(call.args[0], [m.MINT, "--job-approval", "batch"])
+
+    def test_a_step_that_is_not_the_next_listed_one_never_runs(self):
+        with patch.object(m.subprocess, "Popen") as popen, contextlib.redirect_stderr(io.StringIO()):
+            popen.return_value.pid = 4001
+            batch = m.Batch([["mint", "a", "--env-file", "/x"], ["revoke", "a"]])
+            for args in (["revoke", "a"], ["mint", "b", "--env-file", "/x"], ["mint", "a", "--env-file", "/y"], []):
+                with self.subTest(args=args), self.assertRaisesRegex(m.Refused, "not the next step"):
+                    batch.step(args)
+            popen.assert_not_called()  # no sign-in is asked for a step that is not listed
+            batch.close()
+            # A wrong or missing step line from mint-token stops the job.
+            popen.return_value.returncode = 1  # where a child ended, it ended before its token request
+            for line in (b"", b"not json\n", json.dumps({"batch_step": 2, "of": 2, "done": "mint"}).encode() + b"\n"):
+                popen.return_value.stdout.readline.return_value = line
+                with self.subTest(line=line), self.assertRaisesRegex(m.Stopped, "stopped") as stop:
+                    batch.step(["mint", "a", "--env-file", "/x"])
+                # A line we do not know is no proof that no token was made.
+                self.assertEqual(stop.exception.maybe_made, bool(line))
+            self.assertEqual(batch.done, 0)
 
 
 if __name__ == "__main__":
