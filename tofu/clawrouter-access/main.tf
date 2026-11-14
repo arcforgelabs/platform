@@ -19,8 +19,8 @@ locals {
   people_paths = [for p in var.people_paths : "${var.hostname}${p}"]
 }
 
-# The one service token that prod-forge-gateway holds, root only, in
-# /etc/arcforge/secrets/platform/clawrouter/admin.json (#1167).
+# The one service token of prod-forge-gateway. No file there holds a copy:
+# platform-clawrouter (#1167) reads it from this stack's outputs at run time.
 resource "cloudflare_zero_trust_access_service_token" "gateway" {
   account_id = var.account_id
   name       = "ClawRouter admin: prod-forge-gateway"

@@ -54,8 +54,10 @@ line:
 2. `sudo -n platform-tofu plan tofu/clawrouter-access`; the plan must match
    the Deploy record.
 3. `sudo -n platform-tofu apply tofu/clawrouter-access`.
-4. Write `gateway_access_client_id` and `gateway_access_client_secret` into
-   `/etc/arcforge/secrets/platform/clawrouter/admin.json` (root only).
+4. No hand step for the service token: `platform-clawrouter` reads
+   `gateway_access_client_id` and `gateway_access_client_secret` from this
+   stack's outputs at each run. Its `admin.json` holds only the router's own
+   admin token. A replaced token (`apply -replace`) is used at the next run.
 5. Proof on each door: a box key is refused on `/v1/admin`; a browser with no
    token is refused on `/dashboard`; the gateway job reads
    `/v1/admin/policies`; a box model call still works.
