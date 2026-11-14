@@ -459,7 +459,7 @@ class IntegrationTests(unittest.TestCase):
 
     def test_gandalf_widgets_are_fixed_and_arc_only_before_credentials_or_sudo(self):
         sha = "b" * 40
-        for mode in ("state-key", "bootstrap-plan", "bootstrap", "mint", "plan", "apply", "reconcile", "clear-bootstrap-marker"):
+        for mode in ("state-key", "bootstrap-plan", "bootstrap", "mint", "setup", "plan", "apply", "reconcile", "clear-bootstrap-marker"):
             wire = "1184 widgets-" + mode + " " + sha
             self.assertEqual(forced.commands(wire), [("/usr/local/sbin/platform-gateway-widgets", mode, sha)])
             for account, machine, allowed in (("arc-operator", "prod-arc-haven", True),
@@ -478,7 +478,7 @@ class IntegrationTests(unittest.TestCase):
                     self.assertEqual(sudo.called, allowed)
         for tail in ("apply main", "apply " + sha + " 1 0", "apply " + sha + " --target=x",
                      "mint " + sha + " /tmp/key", "wit " + sha, "reconcile main", "reconcile " + sha + " clear", "clear-bootstrap-marker main",
-                     "clear-bootstrap-marker " + sha + " --force", "clear-marker " + sha, "clear-apply-marker " + sha, "../apply " + sha, "plan " + sha + "\n"):
+                     "clear-bootstrap-marker " + sha + " --force", "clear-marker " + sha, "setup main", "setup " + sha + " --retry", "set-up " + sha, "clear-apply-marker " + sha, "../apply " + sha, "plan " + sha + "\n"):
             wire = "1184 widgets-" + tail
             with self.subTest(wire=wire), self.assertRaises(ValueError):
                 forced.commands(wire)
@@ -719,6 +719,13 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(client.approval_steps(output.encode())["covers"], rows)
         for bad in (lines[:3], lines[:1], lines[1:], lines + lines[:1], lines[:2] + lines[3:], [lines[0], lines[2], lines[1], lines[3]],
                     lines[:3] + [lines[3] + "; approve everything"]):
+            with self.subTest(bad=bad), self.assertRaises(client.Refused):
+                client.approval_steps("\n".join(bad) + "\n")
+        # 1184 widgets-setup prints the same lines under its own name. One job's lines only.
+        widgets = [line.replace("platform-order-setup:", "platform-gateway-widgets:") for line in lines]
+        self.assertEqual(client.approval_steps("\n".join(widgets) + "\n"), {"pid": 4321, "covers": rows})
+        for bad in ([lines[0]] + widgets[1:], [widgets[0]] + lines[1:], widgets[:2] + lines[2:],
+                    [line.replace("platform-order-setup:", "platform-other:") for line in lines]):
             with self.subTest(bad=bad), self.assertRaises(client.Refused):
                 client.approval_steps("\n".join(bad) + "\n")
 

@@ -149,7 +149,7 @@ def request(command, config, data=None):
     mail = re.fullmatch(r"1191 keycloak-mail-delivery [0-9a-f]{40}", command_checked)
     # #1212/#1166: the console's two Keycloak admin keys into OpenBao, Haven only.
     mail = mail or re.fullmatch(r"1212 keycloak-console-handoff [0-9a-f]{40}", command_checked)
-    widgets = re.fullmatch(r"1184 widgets-(state-key|bootstrap-plan|bootstrap|mint|plan|apply|reconcile|clear-bootstrap-marker) [0-9a-f]{40}", command_checked)
+    widgets = re.fullmatch(r"1184 widgets-(state-key|bootstrap-plan|bootstrap|mint|setup|plan|apply|reconcile|clear-bootstrap-marker) [0-9a-f]{40}", command_checked)
     # #1047: the fixed retired-Worker delete, Haven only like the plan route.
     retire = re.fullmatch(r"1047 retire-worker-(hooks|connect) [0-9a-f]{40}", command_checked)
     # #1118: the bounded apply at the Deploy record's exact counts, Haven only.
@@ -310,17 +310,20 @@ def follow(job, config, on_output, *, offset=0, poll=10, sleep=time.sleep):
 
 
 def approval_steps(output):
-    """From the output of a batch job (order-state-setup): its approval process
-    and the whole list of steps that the one approval covers.
+    """From the output of a batch job (order-state-setup, 1184 widgets-setup):
+    its approval process and the whole list of steps that the one approval covers.
 
     Refused unless the output holds one approval process and steps 1 to m in
-    order, so a list that was read only in part never goes into a message."""
+    order, all from one job, so a list that was read only in part never goes
+    into a message."""
     text = output.decode("utf-8", "replace") if isinstance(output, bytes) else output
-    pids = re.findall(r"^platform-order-setup: approval process ([1-9][0-9]{0,6})$", text, re.M)
-    rows = re.findall(r"^platform-order-setup: this one approval covers (step ([1-8]) of ([1-8]): (?:mint|revoke) [a-z0-9][a-z0-9-]{0,99})$", text, re.M)
-    if len(pids) != 1 or not rows or [(int(n), int(m)) for _, n, m in rows] != [(n, len(rows)) for n in range(1, len(rows) + 1)]:
+    job = r"(platform-order-setup|platform-gateway-widgets)"
+    pids = re.findall(r"^" + job + r": approval process ([1-9][0-9]{0,6})$", text, re.M)
+    rows = re.findall(r"^" + job + r": this one approval covers (step ([1-8]) of ([1-8]): (?:mint|revoke) [a-z0-9][a-z0-9-]{0,99})$", text, re.M)
+    if (len(pids) != 1 or not rows or {row[0] for row in rows} != {pids[0][0]}
+            or [(int(n), int(m)) for _, _, n, m in rows] != [(n, len(rows)) for n in range(1, len(rows) + 1)]):
         raise Refused("the job output does not hold one approval process and its whole step list")
-    return {"pid": int(pids[0]), "covers": [row[0] for row in rows]}
+    return {"pid": int(pids[0][1]), "covers": [row[1] for row in rows]}
 
 
 def deliver_approval(pid, config, send_private, *, audience, expected_path, covers=()):

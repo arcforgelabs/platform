@@ -294,7 +294,7 @@ apply keys, show -json), then it prints each change's address and action and
 the counts. It never applies and prints no plan text or value. It exists
 because `tofu/keycloak` has no read-only Cloudflare plan key yet
 (`keycloak-provider-plan`). Lane one-sitting.
-The separate Arc-only 1184 widgets-state-key|bootstrap-plan|bootstrap|mint|plan|apply SHA
+The separate Arc-only 1184 widgets-state-key|bootstrap-plan|bootstrap|mint|setup|plan|apply SHA
 route runs only platform-gateway-widgets for Gandalf #1164. The bootstrap-plan
 mode shows its full refreshed plan without apply before the live go. Bootstrap admits
 ONLY the exact gateway-widgets bucket create in the full refreshed plan;
@@ -303,6 +303,11 @@ flags, path, counts, shared samuel login, Aegis or Wit operation. State-key
 returns encrypted-only, repeat-stable custody for a later reviewed ciphertext
 PR and role install. Four separately scoped state/DNS tokens retain attended
 secret approvals; bootstrap's broad one-hour token is revoked after every run.
+`1184 widgets-setup SHA` runs bootstrap (with apply), then mint, under one
+device approval for the eight listed steps (the batch protocol of
+`1166 order-state-setup`); its revokes use `--missing-ok`. When the only
+pending file is a whole `bootstrap.pending`, setup ends its two tokens (one
+approval) and runs nothing else. Lane named-go.
 `1184 widgets-reconcile SHA` is the one mode that runs while a pending file
 blocks the route. It prints the names in the job folder, the token names and
 ttl of the bootstrap marker, and the name, id, status, expiry and allowed
