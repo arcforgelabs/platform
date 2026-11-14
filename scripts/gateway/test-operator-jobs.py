@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Detached gateway jobs (#1170): start, live read by offset, list. Offline; no SSH or sudo."""
+import base64
 import contextlib
 import importlib.machinery
 import importlib.util
@@ -85,7 +86,50 @@ class Selector(unittest.TestCase):
         code, again = self.wire("job-read " + started["job"] + " " + str(first["next"]))
         self.assertEqual((again["text"], again["more"]), ("", False))
         code, listed = self.wire("job-list")
-        self.assertEqual(listed["jobs"][0], {"job": started["job"], "command": "tofu-plan-console " + SHA, "state": "done", "exit": 0})
+        self.assertEqual(listed["jobs"][0], {"job": started["job"], "command": "tofu-plan-console " + SHA, "caller": None,
+                                             "key_id": None, "serial": None, "state": "done", "exit": 0})
+
+    @staticmethod
+    def auth_file(folder, key_id, kind=b"ssh-ed25519-cert-v01@openssh.com", cut=None):
+        """What sshd writes with ExposeAuthInfo: the method, the key type and the certificate."""
+        def text(value):
+            return len(value).to_bytes(4, "big") + value
+        blob = text(kind) + text(b"n" * 32) + text(b"k" * 32) + (7).to_bytes(8, "big") + (1).to_bytes(4, "big") + text(key_id) + b"rest"
+        path = Path(folder) / "auth"
+        path.write_text("publickey " + kind.decode() + " " + base64.b64encode(blob[:cut]).decode() + "\n")
+        return str(path)
+
+    def test_job_records_the_caller_label_and_the_certificate_key_id(self):
+        key_id = b"vault-cert-prod-arc-haven-0123abcd"
+        with tempfile.TemporaryDirectory() as folder, patch.object(forced.subprocess, "Popen", side_effect=self.owner(["ok\n"])), \
+                patch.dict(os.environ, {"SSH_USER_AUTH": self.auth_file(folder, key_id)}):
+            code, started = self.wire("job-start-as sub-agent.7 tofu-plan-console " + SHA)
+        self.assertEqual((code, started["caller"], started["command"]), (0, "sub-agent.7", "tofu-plan-console " + SHA))
+        mine = {"caller": "sub-agent.7", "key_id": key_id.decode(), "serial": 7}
+        code, read = self.wire("job-read " + started["job"] + " 0")
+        self.assertEqual({name: read[name] for name in mine}, mine)
+        code, listed = self.wire("job-list")
+        self.assertEqual({name: listed["jobs"][0][name] for name in mine}, mine)
+        # The label is the caller's own word; the key id comes only from sshd's file.
+        with patch.object(forced.subprocess, "Popen", side_effect=self.owner(["ok\n"])), patch.dict(os.environ, {"SSH_USER_AUTH": "/nonexistent"}):
+            code, plain = self.wire("job-start tofu-plan-console " + SHA)
+        code, read = self.wire("job-read " + plain["job"] + " 0")
+        self.assertEqual((read["caller"], read["key_id"], read["serial"]), (None, None, None))
+
+    def test_bad_caller_labels_and_bad_certificates_are_refused_or_ignored(self):
+        for wire in ("job-start-as Sub tofu-plan-console " + SHA, "job-start-as a/b tofu-plan-console " + SHA, "job-start-as x", "job-start-as "
+                     + "a" * 41 + " tofu-plan-console " + SHA, "job-start-as x 781 device-pickup 12", "job-start-as x nothing"):
+            with self.subTest(wire=wire):
+                self.assertEqual(self.wire(wire), (2, None))
+        self.assertEqual(list((self.jobs / "arc-operator").iterdir()), [])
+        with tempfile.TemporaryDirectory() as folder:
+            for path in (self.auth_file(folder, b"bad id\n"), self.auth_file(folder, b"x" * 201), self.auth_file(folder, b"ok", cut=60),
+                         self.auth_file(folder, b"ok", kind=b"ssh-rsa-cert-v01@openssh.com")):
+                with self.subTest(path=Path(path).read_text()[:60]), patch.dict(os.environ, {"SSH_USER_AUTH": path}):
+                    self.assertIsNone(forced.certificate_identity())
+            Path(folder, "auth").write_text("password\nnot three\npublickey ssh-ed25519-cert-v01@openssh.com !!!\n")
+            with patch.dict(os.environ, {"SSH_USER_AUTH": str(Path(folder, "auth"))}):
+                self.assertIsNone(forced.certificate_identity())
 
     def test_nonzero_and_unknown_outcomes_keep_the_sync_codes(self):
         directory = self.jobs / "arc-operator" / "20261113T000000Z-00000001"
@@ -205,7 +249,8 @@ class Selector(unittest.TestCase):
 class Client(unittest.TestCase):
     def test_wire_forms_are_checked_before_credentials(self):
         for wire in ("job-start 781 device-pickup 12", "job-start role-run main", "job-start admit role-run " + SHA, "job-start nothing",
-                     "job-read 20261113T000000Z-00000001 -1", "job-read x 0", "job-list now", "job-start"):
+                     "job-read 20261113T000000Z-00000001 -1", "job-read x 0", "job-list now", "job-start",
+                     "job-start-as x 781 device-pickup 12", "job-start-as BAD role-run " + SHA, "job-start-as x admit role-run " + SHA, "job-start-as x"):
             with self.subTest(wire=wire), patch.object(client, "trusted_file") as read:
                 with self.assertRaises(client.Refused):
                     client.request(wire, {})
@@ -218,7 +263,7 @@ class Client(unittest.TestCase):
             pass
         cfg = {"gateway_host": "gateway.example", "openbao_addr": "https://bao.example",
                "known_hosts": "/unused", "machine_token_file": "/unused"}
-        for wire in ("job-start role-run " + SHA, "job-start 1184 widgets-mint " + SHA,
+        for wire in ("job-start role-run " + SHA, "job-start 1184 widgets-mint " + SHA, "job-start-as claude.thread-1 role-run " + SHA,
                      "job-read 20261113T000000Z-00000001 0", "job-list"):
             with self.subTest(wire=wire), patch.object(client, "trusted_file", side_effect=CredentialBoundary):
                 with self.assertRaises(CredentialBoundary):
@@ -258,6 +303,16 @@ class Client(unittest.TestCase):
         with patch.object(client, "request") as request, self.assertRaises(client.Refused):
             client.read("20261113T000000Z-00000001", -5, {})
         request.assert_not_called()
+
+    def test_start_sends_the_caller_label_only_when_it_is_valid(self):
+        with patch.object(client, "request", return_value=b'{"job": "20261113T000000Z-00000001"}') as request:
+            client.start("role-run " + SHA, {}, caller="sub-agent.7")
+            client.start("role-run " + SHA, {})
+        self.assertEqual([call.args[0] for call in request.call_args_list], ["job-start-as sub-agent.7 role-run " + SHA, "job-start role-run " + SHA])
+        for label in ("Sub", "a b", "", "a" * 41, "-x"):
+            with self.subTest(label=label), patch.object(client, "request") as request, self.assertRaises(client.Refused):
+                client.start("role-run " + SHA, {}, caller=label)
+            request.assert_not_called()
 
 
 if __name__ == "__main__":
