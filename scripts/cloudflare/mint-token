@@ -93,14 +93,16 @@ request body; revoke prints the token ids it would delete. Both still read
 from the API, so they still need the master token.
 
 --job-approval batch is for a root job that needs several mints and revokes
-in one run (platform-order-setup state-setup); it is refused under a person's
-sudo. The job gives the whole list
+in one run (platform-order-setup state-setup). A person's sudo of this tool
+itself is refused: a person reaches batch only through such a job, and the
+job's code fixes the list. The job gives the whole list
 as one JSON line on stdin: 1 to 8 argument lists, each a mint or a revoke.
 Every step is checked and printed before the sign-in, so one device approval
-covers a list that cannot change. The parent is read once. After each step
-the tool prints one JSON line on stdout and waits for the line "next" on
-stdin; anything else, or a step that fails, stops the batch with the later
-steps not run.
+covers a list that cannot change. The parent is read once. After the read the
+tool prints one JSON line ("batch_ready") on stdout. It waits for the line
+"next" on stdin before each step, the first one too, and prints one JSON line
+after each step; anything else, or a step that fails, stops the batch with
+that step and the later steps not run.
 """
 import argparse
 import contextlib
@@ -882,27 +884,31 @@ def cmd_batch(stdin, curl: str, now: datetime) -> None:
     The caller (a root job) gives the whole list first. Every step is checked
     and printed before the sign-in, so the person approves a list that cannot
     change. The steps then run in the listed order with that one read. After
-    each step this prints one JSON line on stdout and waits for a line "next"
-    on stdin before the next step, so the caller can work between two steps
-    (make a bucket with a key before the key is revoked). Any other line, or
-    the end of stdin, stops the batch: the later steps do not run. A step that
-    fails stops it too. The master is held only in this process and its curl
-    config file on /run, as for rotate, and goes when the process ends."""
+    the read this prints one JSON line ("batch_ready") on stdout. It waits
+    for a line "next" on stdin before each step, the first one too, and
+    prints one JSON line after each step. So the caller can work between two
+    steps (make a bucket with a key before the key is revoked), and a caller
+    that ended while the person signed in gets no step. Any other line, or
+    the end of stdin, stops the batch: that step and the later steps do not
+    run. A step that fails stops it too. The master is held only in this
+    process and its curl config file on /run, as for rotate, and goes when
+    the process ends."""
     listed = load_batch(stdin.readline(), now)
     for number, (a, _) in enumerate(listed, 1):
         names = a.name if a.cmd == "revoke" else [a.name]
         print(f"mint-token: batch step {number} of {len(listed)}: {a.cmd} {' '.join(names)}", file=sys.stderr, flush=True)
     api = Api(master_from_openbao(job_approval=True), curl=curl)
     try:
+        print(json.dumps({"batch_ready": len(listed)}), flush=True)
         for number, (a, checked) in enumerate(listed, 1):
-            with contextlib.redirect_stdout(sys.stderr):  # stdout carries only the step lines
+            if stdin.readline() != "next\n":
+                die(f"the caller did not ask for step {number} of {len(listed)}; it and the later steps did not run")
+            with contextlib.redirect_stdout(sys.stderr):  # stdout carries only the ready line and the step lines
                 if a.cmd == "mint":
                     cmd_mint(api, a, checked)
                 else:
                     cmd_revoke(api, a)
             print(json.dumps({"batch_step": number, "of": len(listed), "done": a.cmd}), flush=True)
-            if number < len(listed) and stdin.readline() != "next\n":
-                die(f"the caller stopped the batch after step {number} of {len(listed)}; the later steps did not run")
     finally:
         api.close()
 

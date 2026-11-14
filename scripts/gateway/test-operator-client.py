@@ -100,6 +100,7 @@ class IntegrationTests(unittest.TestCase):
             self.assertNotIn("SYNTHETIC", output.getvalue() + json.dumps(receipt))
             with patch.object(client, "request") as request:
                 for bad in (["step 1 of 1: mint x; approve everything"], ["mint x"], ["step 9 of 9: mint x"], [7],
+                            covers[:2], covers[1:], covers[::-1], [covers[0], covers[0], covers[2]],  # not the whole list in order
                             ["step 1 of 1: delete x"], ["step 1 of 1: mint x\nhttps://other.example"], ["step 1 of 1: mint x"] * 9):
                     with self.subTest(bad=bad), self.assertRaises(client.Refused):
                         client.deliver_approval(os.getpid(), cfg, native, audience=cfg["samuel_private_audience"],
@@ -631,6 +632,23 @@ class IntegrationTests(unittest.TestCase):
         env = {"PATH": "/usr/bin:/bin"}
         self.assertEqual(client.capture(["/bin/cat"], env, key + b"\n"), key + b"\n")
         self.assertEqual(client.capture(["/bin/cat"], env), b"")
+        # The gateway's own refusal (a slot that holds a key) is told apart from a lost line (ssh ends with 255).
+        for code, text in ((3, "refused or ended the key job \\(exit 3\\); this is not a transport failure"), (255, "transport failed")):
+            with self.subTest(code=code), self.assertRaisesRegex(client.Refused, text) as refused:
+                client.send_key(["/bin/sh", "-c", "cat; cat >&2; exit " + str(code)], env, key + b"\n")
+            self.assertNotIn("SSSS", str(refused.exception))
+
+    def test_the_step_list_of_a_batch_job_is_read_whole_or_not_at_all(self):
+        name = "platform-1166-bootstrap-" + "a" * 32
+        rows = ["step 1 of 3: mint " + name, "step 2 of 3: revoke " + name, "step 3 of 3: mint platform-stripe-plan-state"]
+        lines = ["platform-order-setup: approval process 4321"] + ["platform-order-setup: this one approval covers " + row for row in rows]
+        output = "\n".join(["Source verified on main"] + lines + ["mint-token: waiting for the approval", ""])
+        self.assertEqual(client.approval_steps(output), {"pid": 4321, "covers": rows})
+        self.assertEqual(client.approval_steps(output.encode())["covers"], rows)
+        for bad in (lines[:3], lines[:1], lines[1:], lines + lines[:1], lines[:2] + lines[3:], [lines[0], lines[2], lines[1], lines[3]],
+                    lines[:3] + [lines[3] + "; approve everything"]):
+            with self.subTest(bad=bad), self.assertRaises(client.Refused):
+                client.approval_steps("\n".join(bad) + "\n")
 
     def test_customer_check_is_haven_only_test_box_and_sha(self):
         # #1066: the read-only check run of c0test; no other box, mode or ref.

@@ -644,7 +644,7 @@ class BatchTest(unittest.TestCase):
             seen.append(read(os.path.join(self.state, "deleted.log")))
             self.existing([])
             return "next\n"
-        self.run_batch(self.steps(), [after_mint, after_revoke])
+        self.run_batch(self.steps(), [lambda: "next\n", after_mint, after_revoke])
         self.assertEqual(self.reads, [{"job_approval": True}])  # one read, by the device approval
         self.assertEqual(seen[0], (True, False))
         self.assertEqual(seen[1], "tok-temp\n")
@@ -652,7 +652,7 @@ class BatchTest(unittest.TestCase):
         self.assertEqual(self.posts(), 2)
         # stdout carries only the step lines; the list is shown before the read.
         self.assertEqual([json.loads(line) for line in self.out.splitlines()],
-                         [{"batch_step": 1, "of": 3, "done": "mint"}, {"batch_step": 2, "of": 3, "done": "revoke"},
+                         [{"batch_ready": 3}, {"batch_step": 1, "of": 3, "done": "mint"}, {"batch_step": 2, "of": 3, "done": "revoke"},
                           {"batch_step": 3, "of": 3, "done": "mint"}])
         for line in ("batch step 1 of 3: mint platform-temp", "batch step 2 of 3: revoke platform-temp",
                      "batch step 3 of 3: mint platform-plan-state"):
@@ -662,14 +662,22 @@ class BatchTest(unittest.TestCase):
         for answer in ("", "stop\n", "next", "next \n"):
             with self.subTest(answer=answer), self.assertRaises(SystemExit):
                 self.setUp()
-                self.run_batch(self.steps(), [lambda: answer])
+                self.run_batch(self.steps(), [lambda: "next\n", lambda: answer])
             self.assertEqual(self.posts(), 1)
             self.assertFalse(os.path.exists(os.path.join(self.state, "deleted.log")))
             self.assertIn("the later steps did not run", self.err)
+            # The first step waits for the caller too: a caller that ended while
+            # the person signed in gets no token from the approved read.
+            with self.subTest(first=answer), self.assertRaises(SystemExit) as stop:
+                self.setUp()
+                self.run_batch(self.steps(), [lambda: answer])
+            self.assertEqual((self.posts(), len(self.reads), stop.exception.code), (0, 1, 1))
+            self.assertEqual(self.out, json.dumps({"batch_ready": 3}) + "\n")
+            self.assertIn("did not ask for step 1 of 3", self.err)
         # The revoke finds no token: it stops, and the mint after it never runs.
         self.setUp()
         with self.assertRaises(SystemExit):
-            self.run_batch(self.steps(), [lambda: "next\n", lambda: self.fail("no wait after a failed step")])
+            self.run_batch(self.steps(), [lambda: "next\n", lambda: "next\n", lambda: self.fail("no wait after a failed step")])
         self.assertEqual(self.posts(), 1)
         self.assertFalse(os.path.exists(self.plan))
 

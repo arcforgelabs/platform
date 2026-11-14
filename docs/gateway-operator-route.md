@@ -236,18 +236,20 @@ empty input, but the key input job.
 | `1166 order-remove-key-vultr-owner` | `platform-order-setup remove-key vultr-owner` | Takes the one-time Vultr owner key out of `apply/vultr-identities.env` (tofu/vultr-identities README, step 6) |
 
 These jobs give Arc one more apply stack, three jobs that move a secret
-inside the gateway and three jobs that mint a key with a person's approval.
-In the three copy jobs (`console-stripe-values`, `console-runner-token`,
-`order-vultr-keys`), root copies the value from OpenTofu state to its fixed
-file. A value is never printed, never in argv and never leaves the gateway.
-Arc gets no general `platform-tofu`, `place-key`, `vultr-place-keys` or
-`mint-token`.
+inside the gateway, four jobs that mint a key with a person's approval and
+the key input job. In the three copy jobs (`console-stripe-values`,
+`console-runner-token`, `order-vultr-keys`), root copies the value from
+OpenTofu state to its fixed file. A value is never printed, never in argv
+and never leaves the gateway. The key input job is the one job that takes a
+value from outside the gateway ([Key input job](#key-input-job)). Arc gets
+no general `platform-tofu`, `place-key`, `vultr-place-keys` or `mint-token`.
 
-The three mint jobs use `mint-token --job-approval`: each mint and each
-revoke prints `approval process <pid>`, Arc sends the private link from
-`781 device-pickup <pid>` to Samuel, and nothing is minted until he approves
-on his own device. Start them with `job-start`, so the link can be read while
-the job waits.
+The four mint jobs (`order-state-buckets`, `order-stripe-state-keys`,
+`order-state-setup`, `order-backup-key-<box id>`) use
+`mint-token --job-approval`: each approval prints `approval process <pid>`,
+Arc sends the private link from `781 device-pickup <pid>` to Samuel, and
+nothing is minted until he approves on his own device. Start them with
+`job-start`, so the link can be read while the job waits.
 
 - `order-state-buckets` needs R2 write on the account to make a bucket. Its
   token has a new random name, lives 1 hour at most, stays in the job's own
@@ -273,10 +275,17 @@ the job waits.
   step is checked and printed before the sign-in, and the parent key is read
   once. The job prints one `approval process <pid>` line and one
   `this one approval covers step <n> of <m>: <mint|revoke> <token name>`
-  line for each step; Arc gives those lines to `deliver_approval(...,
-  covers=[...])`, so Samuel's private message lists every step. Each step
-  must be the next listed one, or nothing runs for it. A plan that is
-  refused still ends the token and mints no state key. With this job the
+  line for each step; Arc reads them with `approval_steps(output)` and gives
+  them to `deliver_approval(..., covers=[...])`, so Samuel's private message
+  lists every step. The client refuses a list that is not steps 1 to m in
+  order. The list in the message is the job's output as Arc read it: the
+  gateway does not check the message. What one approval can do is fixed by
+  the job's code, not by the message. Each step must be the next listed one,
+  or nothing runs for it. mint-token runs a step only when the job asks for
+  it, the first one too, so a job that ended while Samuel signed in leaves
+  no token. A plan that is refused still ends the token and mints no state
+  key. A marker that is not whole (a run that was killed while it wrote it)
+  is removed first, in both jobs. With this job the
   order needs 2 approvals (this one and the backup key), not 5. The two
   single jobs stay for a run that must go step by step.
 - `order-stripe-state-keys` and `order-backup-key-<box id>` never write over
@@ -312,10 +321,13 @@ is separate work, after the order.
 - The key is on the input only: never in argv, a log, the job list or the
   output. The forced command does not read it; the root owner reads at most
   8192 bytes and gives them to `place-key`. Only `place-key`'s own lines are
-  shown; they name the file and the env name.
+  shown; they name the file and the env name. The input must end with a
+  new line (the client adds it), so a key that was cut off is refused.
 - It is not a detached job: `job-start` refuses it, because a job has no
   session input. It takes no commit, because it runs the installed
-  `place-key` and reads no source.
+  `place-key` and reads no source. So it uses the `place-key` and the slot
+  table of the last role run: a merged change to a slot does nothing until
+  the next role run.
 - Arc's client: `place_key(slot, config, read_secret)` in
   `scripts/gateway/operator-client.py`. `read_secret` is an adapter of the
   owning turn that gives the key from a private source (for example the
@@ -518,7 +530,8 @@ host delivery. Haven/Arc/Cato
 remain in place, and the separate Aegis host stays off. Installing these source
 changes is a reviewed main/Deploy stage, not a new human approval hold.
 
-Each owner runs as a separate absolute sudo -n argv invocation, with closed stdin and sanitized
+Each owner runs as a separate absolute sudo -n argv invocation, with closed stdin (the one
+exception is the key input job of #1166, which gets the session input) and sanitized
 environment. No shell evaluation.
 SHA-bound owners verify source on main and take their existing locks.
 The status route uses installed code and retains its existing lock behavior.

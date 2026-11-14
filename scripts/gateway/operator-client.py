@@ -85,8 +85,24 @@ def capture(argv, env, data=None):
                     chunks[key.data].extend(data)
             result = child.wait()
         if result:
-            raise Refused("transport failed; remote outcome unknown, reconcile")
+            failed = Refused("transport failed; remote outcome unknown, reconcile")
+            failed.status = result
+            raise failed
         return bytes(chunks["out"])
+
+
+def send_key(argv, env, data):
+    """The key input job. ssh ends with 255 for a failure of its own; any other
+    code is the gateway's, so the caller can tell a refusal from a lost line."""
+    try:
+        return capture(argv, env, data)
+    except Refused as failed:
+        status = getattr(failed, "status", 255)
+        if status == 255:
+            raise
+        raise Refused("the gateway refused or ended the key job (exit " + str(status) + "); this is not a transport failure. "
+                      "A slot that holds a key, a missing env file and a wrong form are refused. "
+                      "Check with admit and the plan of the stack before a retry") from None
 
 
 JOB_ID = r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}"
@@ -188,7 +204,7 @@ def request(command, config, data=None):
         for option in ["BatchMode=yes", "IdentitiesOnly=yes", "IdentityAgent=none", "StrictHostKeyChecking=yes", "GlobalKnownHostsFile=/dev/null", "UserKnownHostsFile=" + known, "KnownHostsCommand=none", "ForwardAgent=no", "ClearAllForwardings=yes", "PermitLocalCommand=no", "ControlMaster=no", "ControlPath=none", "ControlPersist=no", "ConnectTimeout=15", "ServerAliveInterval=15", "ServerAliveCountMax=2", "PreferredAuthentications=publickey", "PasswordAuthentication=no", "KbdInteractiveAuthentication=no"]:
             ssh += ["-o", option]
         argv = ssh + [account + "@" + host, command]
-        return capture(argv, env) if data is None else capture(argv, env, data)
+        return capture(argv, env) if data is None else send_key(argv, env, data)
 
 
 def place_key(slot, config, read_secret, *, replace=False):
@@ -266,16 +282,35 @@ def follow(job, config, on_output, *, offset=0, poll=10, sleep=time.sleep):
         sleep(poll)
 
 
+def approval_steps(output):
+    """From the output of a batch job (order-state-setup): its approval process
+    and the whole list of steps that the one approval covers.
+
+    Refused unless the output holds one approval process and steps 1 to m in
+    order, so a list that was read only in part never goes into a message."""
+    text = output.decode("utf-8", "replace") if isinstance(output, bytes) else output
+    pids = re.findall(r"^platform-order-setup: approval process ([1-9][0-9]{0,6})$", text, re.M)
+    rows = re.findall(r"^platform-order-setup: this one approval covers (step ([1-8]) of ([1-8]): (?:mint|revoke) [a-z0-9][a-z0-9-]{0,99})$", text, re.M)
+    if len(pids) != 1 or not rows or [(int(n), int(m)) for _, n, m in rows] != [(n, len(rows)) for n in range(1, len(rows) + 1)]:
+        raise Refused("the job output does not hold one approval process and its whole step list")
+    return {"pid": int(pids[0]), "covers": [row[0] for row in rows]}
+
+
 def deliver_approval(pid, config, send_private, *, audience, expected_path, covers=()):
     """Native-tool adapter supplied by owning OpenClaw turn; no CLI/HTTP messaging fallback.
 
     The owner must have verified this exact audience as Samuel's private destination.
     Callback returns an accepted native delivery receipt. No URI/code in return/logs.
     covers: for a batch job, the "this one approval covers step ..." lines of the job
-    output (step, verb and token name only), so the message lists every step.
+    output (step, verb and token name only; approval_steps reads them), so the message
+    lists every step. The list must be steps 1 to m in order. It is the job's output as
+    the caller read it: the gateway does not check the message, and what one approval
+    can do is fixed by the job's code.
     """
     covers = list(covers)
-    if len(covers) > 8 or not all(isinstance(line, str) and re.fullmatch(r"step [1-8] of [1-8]: (mint|revoke) [a-z0-9][a-z0-9-]{0,99}", line) for line in covers):
+    if len(covers) > 8 or not all(isinstance(line, str) and re.fullmatch(
+            "step " + str(number) + " of " + str(len(covers)) + r": (mint|revoke) [a-z0-9][a-z0-9-]{0,99}", line)
+            for number, line in enumerate(covers, 1)):
         raise Refused("unverified batch step list")
     if not audience or audience != config.get("samuel_private_audience"):
         raise Refused("unverified private audience")

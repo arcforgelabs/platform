@@ -220,7 +220,8 @@ class KeyInput(unittest.TestCase):
         self.assertEqual(m.REMOVE_SLOTS, ("vultr-owner",))
 
     def test_an_empty_or_long_input_runs_nothing_and_a_refusal_never_shows_other_output(self):
-        for data in (b"", b"\n", b"k" * (m.MAX_KEY_INPUT + 1)):
+        # self.KEY with no new line: an input that was cut off still has the form of a key.
+        for data in (b"", b"\n", b"k" * (m.MAX_KEY_INPUT + 1), self.KEY, self.KEY[:-2]):
             with patch.object(m.subprocess, "run") as run, self.assertRaises(m.Refused):
                 m.key_slot("place-key", "stripe-plan", io.BytesIO(data))
             run.assert_not_called()
@@ -228,7 +229,7 @@ class KeyInput(unittest.TestCase):
         noise = b"Traceback: " + self.KEY + b"\nplace-key: plan/stripe.env already holds TF_VAR_stripe_api_key; pass --replace to change it\n"
         with patch.object(m.subprocess, "run", return_value=subprocess.CompletedProcess([], 1, b"", noise)), \
              self.assertRaises(m.Refused) as refused:
-            m.key_slot("place-key", "stripe-plan", io.BytesIO(self.KEY))
+            m.key_slot("place-key", "stripe-plan", io.BytesIO(self.KEY + b"\n"))
         self.assertIn("already holds TF_VAR_stripe_api_key", str(refused.exception))
         self.assertNotIn(self.KEY.decode(), str(refused.exception))
 
@@ -683,7 +684,7 @@ mt.main(sys.argv[1:], curl=%r)
         for name, value in (("SECRETS", self.root), ("JOB", self.root / "order-setup-job"), ("MINT", str(mint)),
                             ("RS", types.SimpleNamespace(PATH=os.environ.get("PATH", "/usr/bin:/bin")))):
             p = patch.object(m, name, value); p.start(); self.addCleanup(p.stop)
-        self.plans, self.stop, self.runs = [], set(), []
+        self.plans, self.stop, self.runs, self.token_ip = [], set(), [], "194.195.127.214/32"
 
     def run_tofu(self, argv, **kwargs):
         self.runs.append(argv[3])
@@ -692,7 +693,7 @@ mt.main(sys.argv[1:], curl=%r)
             self.assertTrue((m.JOB / "bootstrap.env").exists())
             name = json.loads((m.JOB / "state-buckets.pending").read_text())["token"]
             (self.state / "existing.json").write_text(json.dumps([
-                {"id": "tok-temp", "name": name, "condition": {"request_ip": {"in": ["194.195.127.214/32"]}}}]))
+                {"id": "tok-temp", "name": name, "condition": {"request_ip": {"in": [self.token_ip]}}}]))
         out = json.dumps(self.plans.pop(0)).encode() if argv[3] == "show" else b""
         return subprocess.CompletedProcess(argv, 1 if argv[3] in self.stop else 0, stdout=out)
 
@@ -776,6 +777,54 @@ mt.main(sys.argv[1:], curl=%r)
         self.job()
         self.assertEqual(self.runs, ["init", "plan", "show"])
         self.assertEqual(sorted(p.name for p in m.JOB.iterdir()), [])
+
+    def test_a_marker_that_is_not_whole_is_removed_and_the_one_approval_run_goes_on(self):
+        # A run that was killed while it wrote the marker: no token was asked for.
+        m.JOB.mkdir(mode=0o700)
+        (m.JOB / "state-buckets.pending").touch(mode=0o600)
+        self.plans = [plan(bucket("stripe"), bucket("clawrouter-access")), plan()]
+        self.job()
+        self.assertEqual(len(self.log("reads.log").splitlines()), 1)  # one approval, with its list
+        self.assertEqual(len(re.findall(r"this one approval covers step [1-4] of 4: ", self.err)), 4)
+        self.assertIn("state keys minted for plan, apply", self.out)
+        self.assertEqual(sorted(p.name for p in m.JOB.iterdir()), [])
+
+    def test_a_revoke_step_that_fails_keeps_the_marker_and_mints_no_state_key(self):
+        # The token at Cloudflare does not hold this job's one address: the revoke refuses it.
+        self.token_ip = "203.0.113.9/32"
+        self.plans = [plan(bucket("stripe")), plan()]
+        with self.assertRaises(m.Stopped):
+            self.job()
+        self.assertEqual(self.log("deleted.log"), "")
+        self.assertEqual([p.name for p in m.JOB.iterdir()], ["state-buckets.pending"])  # the key file is gone, the marker stays
+        self.assertIn('"applied": true', self.out)                                      # the receipt still shows what was made
+        self.assertEqual(self.log("argv.log").count('"POST"'), 1)
+        self.assertFalse((self.root / "plan/stripe.env").exists() or (self.root / "apply/stripe.env").exists())
+
+    def test_the_batch_child_gets_a_fixed_environment_and_runs_a_step_only_when_asked(self):
+        # A person's sudo of the job leaves SUDO_USER in the job's own environment;
+        # mint-token refuses batch with it, so the child must never get it.
+        ready = json.dumps({"batch_ready": 1}).encode() + b"\n"
+        done = json.dumps({"batch_step": 1, "of": 1, "done": "mint"}).encode() + b"\n"
+        with patch.object(m.subprocess, "Popen") as popen, contextlib.redirect_stderr(io.StringIO()), \
+             patch.dict(os.environ, {"SUDO_USER": "samuel", "SUDO_UID": "1000"}):
+            child = popen.return_value
+            child.pid, child.returncode = 4001, 1
+            wrote = []
+            child.stdin.write.side_effect = wrote.append
+            # mint-token has not said that the person approved: the job asks for no step.
+            for line in (b"", done):
+                child.stdout.readline.side_effect = [line]
+                with self.subTest(line=line), self.assertRaises(m.Stopped):
+                    m.Batch([["mint", "a", "--env-file", "/x"]]).step(["mint", "a", "--env-file", "/x"])
+                self.assertNotIn(b"next\n", wrote)
+            child.stdout.readline.side_effect = [ready, done]
+            batch = m.Batch([["mint", "a", "--env-file", "/x"]])
+            batch.step(["mint", "a", "--env-file", "/x"])
+            self.assertEqual((batch.done, wrote[-1]), (1, b"next\n"))
+            for call in popen.call_args_list:
+                self.assertEqual(call.kwargs["env"], {"PATH": m.RS.PATH, "LANG": "C.UTF-8"})
+                self.assertEqual(call.args[0], [m.MINT, "--job-approval", "batch"])
 
     def test_a_step_that_is_not_the_next_listed_one_never_runs(self):
         with patch.object(m.subprocess, "Popen") as popen, contextlib.redirect_stderr(io.StringIO()):

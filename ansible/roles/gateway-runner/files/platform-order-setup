@@ -181,9 +181,11 @@ class Batch:
     """One device approval for a listed batch of mint and revoke steps.
 
     The whole list goes to mint-token first; it checks and prints every step
-    before the sign-in. step() lets the next listed step run and waits for
-    its end, so the job can work between two steps. A step that is not the
-    next listed one is refused here: what runs is what was listed."""
+    before the sign-in, and says when the person has approved. step() then
+    asks for the next listed step and waits for its end, so the job can work
+    between two steps. mint-token runs no step that this job did not ask for:
+    a job that ended while the person signed in leaves no token. A step that
+    is not the next listed one is refused here: what runs is what was listed."""
 
     def __init__(self, steps):
         self.steps, self.done, self.child = [list(step) for step in steps], 0, None
@@ -219,16 +221,19 @@ class Batch:
             raise Refused("a step is not the next step of the approved list; nothing ran for it")
         if self.child is None:
             self.start()
-        else:
-            self.send(b"next\n")
+            self.expect({"batch_ready": len(self.steps)})  # the person has approved
+        self.send(b"next\n")
+        self.expect({"batch_step": self.done + 1, "of": len(self.steps), "done": args[0]})
+        self.done += 1
+
+    def expect(self, answer):
         line = self.child.stdout.readline()
         try:
-            answer = json.loads(line)
+            given = json.loads(line)
         except ValueError:
-            answer = None
-        if answer != {"batch_step": self.done + 1, "of": len(self.steps), "done": args[0]}:
+            given = None
+        if given != answer:
             raise self.stopped(ended=not line)
-        self.done += 1
 
     def close(self):
         """End the batch. A listed step that did not start never runs."""
@@ -470,7 +475,10 @@ def state_setup(dest):
     """state-buckets, then stripe-state-keys, with one approval for the whole list."""
     global BATCH
     custody()
-    if os.path.lexists(JOB / "state-buckets.pending") or os.path.lexists(JOB / "bootstrap.env"):
+    marker = JOB / "state-buckets.pending"
+    if os.path.lexists(marker) and not whole_marker(marker):
+        marker.unlink()  # as in state_buckets: no token was asked for
+    if os.path.lexists(marker) or os.path.lexists(JOB / "bootstrap.env"):
         # An earlier run left its token or an unknown key file: the single job
         # ends it (one approval) or refuses. Nothing else runs in this run.
         state_buckets(dest)
@@ -529,8 +537,9 @@ def key_slot(verb, slot, stdin=None):
         argv, data = [PLACE_KEY, "--remove", *target], None
     else:
         data = (stdin or sys.stdin.buffer).read(MAX_KEY_INPUT + 1)
-        if not data.strip() or len(data) > MAX_KEY_INPUT:
-            raise Refused("the job input must hold one key, at most 8192 bytes")
+        # The client ends the key with a new line: an input that was cut off has none.
+        if not data.strip() or len(data) > MAX_KEY_INPUT or not data.endswith(b"\n"):
+            raise Refused("the job input must hold one whole key and its new line, at most 8192 bytes")
         argv = [PLACE_KEY, *target] + (["--replace"] if verb == "replace-key" else [])
     feed = {"stdin": subprocess.DEVNULL} if data is None else {"input": data}
     done = subprocess.run(argv, env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"},
