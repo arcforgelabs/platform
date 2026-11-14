@@ -48,17 +48,17 @@ Facts that set this shape (14 Nov 2026):
 4. Code for the router-side steps 2 and 3 below as gateway jobs (no
    console hand step), written against the new router's API (gate 5).
 5. Router upgrade to the latest upstream release, its own Deploy record.
-   Route (Samuel, 14 Nov 2026 14:24 UTC: in place or a clean start,
-   "whatever works best"): clean start on the live Workers and address, with
-   new empty storage and the ClawSweeper policies and grants made again by
-   code, unless #1276 shows live state we must keep; then in place. A new OpenTofu stack `tofu/clawrouter-router` adopts the live
-   clawrouter-edge and clawrouter-private Workers with import blocks (pattern
-   `tofu/clawsweeper-worker`) and replaces their code with the latest
-   release. Before the apply: a storage backup and a tested rollback, and
-   the storage migrations from 0.4.0 run in order. ClawSweeper can stop if a
-   migration fails, so the Deploy record names the rollback. No wrangler hand
-   deploy. Facts for the stack (Workers, bindings, migrations, admin API):
-   read-only issue #1276.
+   Route (Samuel left the choice to us, 14 Nov 2026 14:24 UTC; Arc's audit
+   #1276): in-place upgrade of `clawrouter-edge` to release v0.5.0
+   (`608050e`). A clean start on the same Workers has no upstream recipe:
+   the Durable Object state stays. Live edge is already at migration tag
+   v5, as v0.5.0 is, so no class migration. A new OpenTofu stack
+   `tofu/clawrouter-router` adopts the Worker with import blocks and uploads
+   Arc's pinned bundle (#1279). Before the apply: `platform-clawrouter
+   snapshot`, the live source identified (#1279 part B), the usage queue
+   empty. Rollback is a forward fix only (upstream: the grant boundary is
+   forward-only). `clawrouter-private` is not changed. Wrapper fixes for
+   the v0.5.0 API are in PR #1261.
    Access stays with Deploy #1196.
 6. DONE in PR #1261: each product that sells a box has a plan budget in
    catalogue/boxes.json (`router_budget_aud_month`): `team-server` A$200,
