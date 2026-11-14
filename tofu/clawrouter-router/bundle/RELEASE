@@ -1,0 +1,33 @@
+repo=openclaw/clawrouter
+commit=608050e4e4dae5ebc93919e0759ffb4bf0664528
+tag=v0.5.0
+node=v24.22.1
+pnpm=11.28.4
+wrangler=4.147.0
+build_environment=local-landlock-unqualified
+release_verifier=incomplete-stopped
+# The initial build used a local Landlock process, not the required CI runner.
+# Reproduce in secretless GitHub-hosted CI. No Cloudflare credentials are needed.
+# The renderer writes a local configuration; deploy MUST retain --dry-run.
+# Use pnpm 11.28.4 (upstream packageManager), not the host pnpm 10.25.0.
+command=git clone --filter=blob:none --no-checkout https://github.com/openclaw/clawrouter.git source
+command=cd source && git checkout 608050e4e4dae5ebc93919e0759ffb4bf0664528
+command=pnpm install --frozen-lockfile
+command=pnpm provider:compile -- --output worker/generated/provider-snapshot.json
+command=pnpm --dir admin build
+command=export CLOUDFLARE_ACCOUNT_ID=fdc03af65091401927c0557d895df743 CLAWROUTER_DEPLOY_ENV=production CLAWROUTER_WORKER_NAME=clawrouter-edge CLAWROUTER_ROUTE_HOSTNAME=clawrouter.arcforge.au CLAWROUTER_POLICY_KV_NAMESPACE=clawrouter-policy CLAWROUTER_POLICY_KV_ID=5ffbe7ba418b4ab0b8961091cbb2ea11 CLAWROUTER_CONTENT_BUCKET=clawrouter-content CLAWROUTER_USAGE_QUEUE=clawrouter-usage CLAWROUTER_USAGE_DLQ=clawrouter-usage-dead-letter CLAWROUTER_CONTENT_RETENTION_DEFAULT=false
+command=pnpm cf:config
+command=WRANGLER_SEND_METRICS=false pnpm exec wrangler deploy --dry-run --outdir ../out --config .wrangler.generated.toml
+command=bash scripts/verify-release.sh
+# index.js is the unmodified Wrangler dry-run module; assets/ is admin/dist/.
+# Source map and Wrangler README are not deployment module/static assets.
+# This source-only bundle does not define bindings, upload assets or migrate DOs.
+sha256=5717f37059660ca5c899bad6c48ee22c3ac55cb3c484055241689d0f905a1a86  assets/assets/archivo-latin-ext-standard-normal-7khWdh9v.woff2
+sha256=e3a28eade21a900c7155a247757f4b2834c07bb7ef07ad7efa55cebaac1e8f5e  assets/assets/archivo-latin-standard-normal-DY7AcnAa.woff2
+sha256=332e6f66de84927cdffc60894e4e186ced783f5cb4b3e88200f45b7c1d306810  assets/assets/archivo-vietnamese-standard-normal-rJmnGBSt.woff2
+sha256=ff65704b8be77b613ed30fb84232a2e1b84b092a1aee32816d1639a1df3a7681  assets/assets/index-CojdOGnY.js
+sha256=82f535dd3a2b18b92cf57a3abf595fd6a49b96cca939b2697f1846a273038ea2  assets/assets/index-De3JfG0c.css
+sha256=0ca9a3989044d1f9b4da1f303cea3c3091f5cb02fe54da04fd51fceaf676ecf9  assets/assets/spline-sans-mono-latin-ext-wght-normal-Dh0aNLWd.woff2
+sha256=46b7dcafe3e51dbe87be1bafaac3fed7646db1fe0a146647a6ffce3699f2752d  assets/assets/spline-sans-mono-latin-wght-normal-DlaB5ohX.woff2
+sha256=6acd4e6ca8f657d29be5b8ba382fda395d06ed0dc4946810e95ab085726029a4  assets/index.html
+sha256=d7b4060938b81d13c635e5d2fde1a0b159f7c9ab8ff57e4a3e8f027ba29b0674  index.js
