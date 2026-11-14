@@ -627,7 +627,7 @@ class IntegrationTests(unittest.TestCase):
         cfg = {"gateway_host": "gateway.example", "openbao_addr": "https://bao.example", "known_hosts": "/pins"}
         key = b"rk_live_" + b"S" * 30  # synthetic
         owner = "/usr/local/sbin/platform-order-setup"
-        self.assertEqual(sorted(client.KEY_SLOTS), ["console-checkout", "runner-stripe", "stripe-apply", "stripe-plan", "vultr-owner"])
+        self.assertEqual(sorted(client.KEY_SLOTS), ["console-checkout", "metronome-console", "metronome-gateway", "runner-stripe", "stripe-apply", "stripe-plan", "vultr-owner"])
         for verb in ("place-key", "replace-key"):
             for slot in client.KEY_SLOTS:
                 wire = "1166 order-" + verb + "-" + slot
@@ -690,6 +690,17 @@ class IntegrationTests(unittest.TestCase):
             self.assertEqual(client.place_key("vultr-owner", cfg, lambda: b"V" * 36, replace=True)["placed"], "replace-key")
             request.assert_called_once_with("1166 order-replace-key-vultr-owner", cfg, b"V" * 36 + b"\n")
             request.reset_mock()
+            # The Metronome live keys (#1257): place-key's HEADER_VALUE form, over the sandbox key.
+            metronome = b"M" * 64  # synthetic
+            for slot in ("metronome-console", "metronome-gateway"):
+                self.assertEqual(client.place_key(slot, cfg, lambda: metronome, replace=True), {"slot": slot, "placed": "replace-key"})
+                request.assert_called_once_with("1166 order-replace-key-" + slot, cfg, metronome + b"\n")
+                request.reset_mock()
+                for bad in (b"M" * 15, b"M" * 513, b"MMMM MMMMMMMMMMMMMMMM", b"M" * 20 + b"\t"):
+                    with self.subTest(slot=slot, bad=len(bad)), self.assertRaises(client.Refused) as refused:
+                        client.place_key(slot, cfg, lambda bad=bad: bad)
+                    self.assertNotIn("MMMM", str(refused.exception))
+                request.assert_not_called()
             def broken():
                 raise RuntimeError(key.decode())
             for slot, source in (("stripe-plan", lambda: b"rk_test_" + b"S" * 30), ("stripe-apply", lambda: b"sk_live_" + b"S" * 30),

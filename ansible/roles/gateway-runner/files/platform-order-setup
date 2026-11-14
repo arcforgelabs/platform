@@ -150,6 +150,11 @@ KEY_SLOTS = {
     "console-checkout": ("apply/console.env", "TF_VAR_stripe_secret_key"),
     "runner-stripe": ("order-runner/stripe-restricted-key",),
     "vultr-owner": ("apply/vultr-identities.env", "VULTR_API_KEY"),
+    # The Metronome live keys (#1257; Samuel's card, 14 Nov 2026: "Add the two
+    # slots"). Each is placed once, in the Deploy record that uses it, over the
+    # sandbox key (replace-key): live credits, then ClawRouter activation.
+    "metronome-console": ("apply/console.env", "TF_VAR_metronome_api_key"),
+    "metronome-gateway": ("clawrouter/metronome-key",),
 }
 # The only key a job takes out again: it is deleted at Vultr the same day.
 REMOVE_SLOTS = ("vultr-owner",)
