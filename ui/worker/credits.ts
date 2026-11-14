@@ -4,16 +4,30 @@
 // GST included in the price). The signed checkout event then adds one
 // prepaid commit in Metronome that lasts 2 years. Metronome holds the
 // balance and counts use; the ClawRouter budget and the claw day check stop
-// use at zero (Metronome never blocks). Sandbox only until Samuel's go.
+// use at zero (Metronome never blocks). Samuel approved the Metronome live
+// plan on 14 Nov 2026; live waits for its key and the GST tax rates.
 //
 // Contract with the deploy (all or none; missing bindings fail closed):
-//   CREDITS_MODE = "sandbox"
+//   CREDITS_MODE = "sandbox" (a rk_test_/sk_test_ key) or "live" (a
+//     restricted rk_live_ key and GST_TAX_RATES); the mode and the key agree"
 //   CREDIT_PACKS = JSON [{sku, label, price_id, price_cents, commit_cents}]
 //   METRONOME_CONFIG = JSON {rate_card_id, credit_product_id, credit_type_id}
 //   secret METRONOME_API_KEY
 // plus the checkout bindings (CHECKOUT_DB, STRIPE_*), shared with checkout.ts.
 import Stripe from 'stripe'
 import { Rejection, gstRates, type CheckoutEnv } from './checkout'
+
+// The Stripe mode the credits run in, or null when the mode, the key and
+// the tax rates do not agree. A live top-up takes real money, so it needs
+// the GST tax rate for its tax invoice.
+export function creditsMode(env: CreditsEnv): boolean | null {
+  const key = env.STRIPE_SECRET_KEY || ''
+  if (env.CREDITS_MODE === 'sandbox' && /^(?:sk|rk)_test_.+/.test(key))
+    return false
+  if (env.CREDITS_MODE === 'live' && /^rk_live_.+/.test(key) && gstRates(env))
+    return true
+  return null
+}
 
 export interface CreditsEnv extends CheckoutEnv {
   CREDITS_MODE?: string
@@ -87,9 +101,9 @@ function configured(env: CreditsEnv) {
   } catch {
     mc = null
   }
+  const live = creditsMode(env)
   if (
-    env.CREDITS_MODE !== 'sandbox' ||
-    !/^(?:sk|rk)_test_.+/.test(env.STRIPE_SECRET_KEY || '') ||
+    live === null ||
     !env.CHECKOUT_DB ||
     !env.STRIPE_WEBHOOK_SECRET ||
     !env.METRONOME_API_KEY ||
@@ -101,6 +115,7 @@ function configured(env: CreditsEnv) {
   )
     reject(503, 'Credits are not configured')
   return {
+    live: live!,
     db: env.CHECKOUT_DB!,
     mc: mc!,
     stripe: new Stripe(env.STRIPE_SECRET_KEY!, {
@@ -239,18 +254,18 @@ export async function createTopUp(
   env: CreditsEnv,
   input: { accountId: string; uid: string; sku: string }
 ): Promise<{ topup_id: string; url: string }> {
-  const { db, stripe } = configured(env)
+  const { db, stripe, live } = configured(env)
   const pack = packs(env).find((p) => p.sku === input.sku)
   if (!pack) reject(400, 'Select an available credit pack')
   const price = await stripe.prices.retrieve(pack!.price_id)
   if (
-    price.livemode ||
+    price.livemode !== live ||
     !price.active ||
     price.type !== 'one_time' ||
     price.currency !== 'aud' ||
     price.unit_amount !== pack!.price_cents
   )
-    reject(503, 'Test credit price unavailable')
+    reject(503, 'Credit price unavailable')
   const id = crypto.randomUUID()
   await db
     .prepare(
@@ -294,7 +309,7 @@ export async function createTopUp(
     { idempotencyKey: 'topup-v1-' + id }
   )
   if (
-    session.livemode ||
+    session.livemode !== live ||
     !session.url ||
     new URL(session.url).origin !== 'https://checkout.stripe.com'
   )
@@ -312,7 +327,7 @@ export async function creditEvent(
   env: CreditsEnv,
   event: Stripe.Event
 ): Promise<void> {
-  const { db, stripe, metronome, mc } = configured(env)
+  const { db, stripe, metronome, mc, live: mode } = configured(env)
   const session = event.data.object as Stripe.Checkout.Session
   const topupId = session.metadata?.topup_id
   if (!topupId || !UUID.test(topupId)) reject(400, 'Missing top-up reference')
@@ -330,7 +345,7 @@ export async function creditEvent(
   if (row!.commit_id) return
   const live = await stripe.checkout.sessions.retrieve(row!.session_id!)
   if (
-    live.livemode ||
+    live.livemode !== mode ||
     live.mode !== 'payment' ||
     live.metadata?.topup_id !== row!.id ||
     live.currency !== 'aud' ||

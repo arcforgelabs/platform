@@ -443,3 +443,11 @@ run "no_pack_with_gst_in_the_commit" {
   }
   expect_failures = [var.credit_packs]
 }
+
+run "credits_mode_is_sandbox_or_live" {
+  command = plan
+  variables {
+    credits_mode = "production"
+  }
+  expect_failures = [var.credits_mode]
+}
