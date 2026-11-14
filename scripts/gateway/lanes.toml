@@ -31,6 +31,10 @@ why = "read-only plan"
 lane = "no-stop"
 why = "read-only plan on Arc's route"
 
+[job."role-self.tools"]
+lane = "no-stop"
+why = "installs reviewed gateway tools only, beside other jobs; refuses if the rest of the role would change"
+
 [job."reviewed-apply.apply"]
 lane = "no-stop"
 why = "apply at the record's exact add and change counts, with no delete; an add with a cost goes to named-go"
@@ -242,6 +246,18 @@ why = "first run; makes the seal key"
 [job."mint-token.batch"]
 lane = "one-sitting"
 why = "a provider key read with Samuel's staff sign-in"
+
+[job."stack-setup.state-key"]
+lane = "no-stop"
+why = "makes the state key of one named stack once; prints ciphertext only"
+
+[job."stack-setup.keys"]
+lane = "one-sitting"
+why = "mints the plan and apply keys of one named stack; two device approvals"
+
+[job."reviewed-apply.apply-clawrouter-access"]
+lane = "named-go"
+why = "puts the ClawRouter dashboard and admin interface behind Access; Samuel's go names it on the Deploy record"
 
 [job."gateway-widgets.reconcile"]
 lane = "one-sitting"

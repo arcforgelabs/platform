@@ -19,7 +19,7 @@ from jinja2 import Template
 
 FILES = Path(__file__).resolve().parent.parent / "files"
 SHA = "d" * 40
-STACKS = ("prod-forge-openbao", "grafana", "stripe", "console", "vultr-identities")
+STACKS = ("prod-forge-openbao", "grafana", "stripe", "console", "clawrouter-access", "vultr-identities")
 
 
 def load(name, path):
@@ -52,6 +52,18 @@ class Counts(unittest.TestCase):
         self.assertEqual(ra.counts(SIX), (6, 0))
         self.assertEqual(ra.counts(plan(row("a.b", ["update"]), row("a.c", ["create"]))), (1, 1))
         self.assertEqual(ra.counts(plan()), (0, 0))
+
+    def test_a_failed_check_block_of_the_stack_stops_the_apply(self):
+        four = [row(f"cloudflare_zero_trust_access_application.a{n}", ["create"]) for n in range(4)]
+        check = {"address": {"kind": "check", "name": "no_hand_built_app_on_host", "to_display": "check.no_hand_built_app_on_host"}}
+        for status, good in (("pass", True), ("unknown", True), ("fail", False), ("error", False)):
+            shown = {"resource_changes": four, "checks": [dict(check, status=status)]}
+            if good:
+                self.assertEqual(ra.counts(shown), (4, 0))
+            else:
+                with self.assertRaisesRegex(ra.Refused, "check.no_hand_built_app_on_host"):
+                    ra.counts(shown)
+        self.assertEqual(ra.counts({"resource_changes": four, "checks": None}), (4, 0))
 
     def test_delete_replace_import_move_and_forget_are_refused(self):
         bad = [row("a.b", ["delete"]), row("a.b", ["delete", "create"]), row("a.b", ["create", "delete"]),
