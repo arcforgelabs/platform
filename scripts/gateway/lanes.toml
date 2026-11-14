@@ -263,6 +263,22 @@ why = "root copies the order runner's console API token from state to its key fi
 lane = "named-go"
 why = "root copies the two tofu/customers Vultr keys from state to their env files; no person sees them"
 
+[job."order-setup.stripe-state-key"]
+lane = "no-stop"
+why = "makes the encryption key of the new tofu/stripe state once and prints its ciphertext only; no provider change"
+
+[job."order-setup.state-buckets"]
+lane = "named-go"
+why = "makes the stripe and clawrouter-access state buckets with an account R2 write token that lives 1 hour; Samuel approves its mint and its revoke on his device"
+
+[job."order-setup.stripe-state-keys"]
+lane = "one-sitting"
+why = "two R2 state keys for tofu/stripe, each minted with Samuel's device approval"
+
+[job."order-setup.backup-key"]
+lane = "one-sitting"
+why = "stage 7 backup key of one ordered box, minted with Samuel's device approval; bucket and host address come from the box's own state"
+
 [job."retire-worker.delete"]
 lane = "named-go"
 why = "delete"

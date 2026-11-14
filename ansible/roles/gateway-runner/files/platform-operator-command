@@ -50,9 +50,13 @@ def commands(original):
     console = re.fullmatch(r"1166 console-(migrate|stripe-values|runner-token) ([0-9a-f]{40})", original)
     if console:
         return [("/usr/local/sbin/platform-console", console[1], console[2])]
-    order = re.fullmatch(r"1166 order-(vultr-keys) ([0-9a-f]{40})", original)
+    order = re.fullmatch(r"1166 order-(vultr-keys|stripe-state-key|state-buckets|stripe-state-keys) ([0-9a-f]{40})", original)
     if order:
         return [("/usr/local/sbin/platform-order-setup", order[1], order[2])]
+    # Stage 7 of one order: the box ID only; its bucket and host address come from the box's own state.
+    backup = re.fullmatch(r"1166 order-backup-key-([bc][0-9a-hjkmnp-tv-z]{5}) ([0-9a-f]{40})", original)
+    if backup:
+        return [("/usr/local/sbin/platform-order-setup", "backup-key", backup[1], backup[2])]
     # #1066: the read-only check run (--check --diff) of the test box only.
     check = re.fullmatch(r"1066 customer-check-c0test ([0-9a-f]{40})", original)
     if check:

@@ -435,10 +435,15 @@ class IntegrationTests(unittest.TestCase):
         fixed = {"console-migrate": ("/usr/local/sbin/platform-console", "migrate"),
                  "console-stripe-values": ("/usr/local/sbin/platform-console", "stripe-values"),
                  "console-runner-token": ("/usr/local/sbin/platform-console", "runner-token"),
-                 "order-vultr-keys": ("/usr/local/sbin/platform-order-setup", "vultr-keys")}
-        for name, (owner, mode) in fixed.items():
+                 "order-vultr-keys": ("/usr/local/sbin/platform-order-setup", "vultr-keys"),
+                 "order-stripe-state-key": ("/usr/local/sbin/platform-order-setup", "stripe-state-key"),
+                 "order-state-buckets": ("/usr/local/sbin/platform-order-setup", "state-buckets"),
+                 "order-stripe-state-keys": ("/usr/local/sbin/platform-order-setup", "stripe-state-keys"),
+                 # Stage 7: the box ID is the only caller value; it becomes its own argument.
+                 "order-backup-key-c235hc": ("/usr/local/sbin/platform-order-setup", "backup-key", "c235hc")}
+        for name, (owner, *mode) in fixed.items():
             wire = "1166 " + name + " " + sha
-            self.assertEqual(forced.commands(wire), [(owner, mode, sha)])
+            self.assertEqual(forced.commands(wire), [(owner, *mode, sha)])
             for account, machine, allowed in (("arc-operator", "prod-arc-haven", True),
                     ("aegis-operator", "prod-arc-maint-01", False), ("samuel", "prod-arc-haven", False)):
                 for request in (wire, "job-start " + wire):
@@ -455,13 +460,18 @@ class IntegrationTests(unittest.TestCase):
                     self.assertEqual(forced.main(), 0 if allowed else 2)
                     self.assertEqual(sudo.called, allowed)
                     if allowed:
-                        self.assertEqual(sudo.call_args.args[0], ["/usr/bin/sudo", "-n", owner, mode, sha])
+                        self.assertEqual(sudo.call_args.args[0], ["/usr/bin/sudo", "-n", owner, *mode, sha])
                         self.assertEqual(sudo.call_args.kwargs["stdin"], subprocess.DEVNULL)
         for tail in ("console-migrate main", "console-migrate " + sha + " --sql", "console-apply " + sha,
                      "console-state-key " + sha, "console-runner-token " + sha[:-1], "console-migrate " + "A" * 40,
                      "order-vultr-keys main", "order-vultr-keys " + sha + " --only customers",
                      "order-vultr-keys " + sha + " --to apply/x.env", "order-place-key " + sha,
-                     "order-enable " + sha, "order-vultr-keys " + sha + ";id", "order-vultr-keys " + sha + "\n"):
+                     "order-enable " + sha, "order-vultr-keys " + sha + ";id", "order-vultr-keys " + sha + "\n",
+                     "order-backup-key " + sha, "order-backup-key-c235hc main", "order-backup-key-C235HC " + sha,
+                     "order-backup-key-c235h " + sha, "order-backup-key-../c0test " + sha,
+                     "order-backup-key-c235hc " + sha + " --any-ip", "order-backup-key c235hc " + sha,
+                     "order-state-buckets " + sha + " stripe", "order-state-buckets-console " + sha,
+                     "order-stripe-state-key tofu/console " + sha, "order-bootstrap " + sha):
             wire = "1166 " + tail
             with self.subTest(wire=wire), self.assertRaises(ValueError):
                 forced.commands(wire)

@@ -63,6 +63,14 @@ the credit packs and the coupons (plan and apply) with `place-key`; the
 secret never reaches an operator. Then apply `tofu/console`. Repeat both
 after a price or promotion change.
 
+On Arc's route each of these steps is a fixed job
+([first team server order jobs](../../docs/gateway-operator-route.md#first-team-server-order-jobs-1166)):
+`1166 order-stripe-state-key`, `1166 order-state-buckets`,
+`1166 order-stripe-state-keys`, `1118 tofu-apply-stripe`,
+`1166 console-stripe-values` and `1118 tofu-apply-console`. The state key's
+ciphertext goes into `secrets/tofu-state/stripe.sops.yaml` in a reviewed pull
+request, and a role run installs it, before the first apply.
+
 ## Grants and coupons
 
 Samuel, 12 and 13 November 2026: a waived price or a deal is a Stripe coupon,

@@ -122,6 +122,9 @@ credentials() { # <plan|apply> <stack name> <out file>
   if [ "${PLATFORM_TOFU_JOB:-}" = gateway-widgets ] && [ "$2" = bootstrap ]; then
     file="$SECRETS/gateway-widgets-job/bootstrap.env"
   fi
+  if [ "${PLATFORM_TOFU_JOB:-}" = order-setup ] && [ "$2" = bootstrap ]; then
+    file="$SECRETS/order-setup-job/bootstrap.env"
+  fi
   [ -f "$file" ] || die "no $file; the stack has no $1 keys on this host"
   : >"$3"
   while IFS='=' read -r key value; do
@@ -293,6 +296,28 @@ widgets_args() {
 }
 # <<< widgets-args
 
+# platform-order-setup state-buckets (handover #1166) runs root mode "tofu"
+# with no terminal, as PLATFORM_TOFU_JOB=order-setup, only for tofu/bootstrap
+# and only these four commands. The plan leaves out the gateway-widgets
+# bucket (its own job makes it, #1184); the job's own checks read the saved
+# plan before it applies it. Its key is its own 1 hour file (credentials).
+order_setup_ok=0
+# >>> order-setup-args
+order_setup_args() { # <stack> <tofu args...>: return 0 only for an allowed command
+  local stack="$1"
+  shift
+  [ "$stack" = tofu/bootstrap ] || return 1
+  [ -z "${workspace:-}" ] || return 1
+  local a IFS=' '
+  for a in "$@"; do [[ "$a" =~ [[:space:]] ]] && return 1; done
+  [[ "$*" == 'init -input=false -lockfile=readonly -no-color' ]] && return 0
+  [[ "$*" == 'plan -input=false -no-color -exclude=cloudflare_r2_bucket.state["gateway-widgets"] -out=order-setup.tfplan' ]] && return 0
+  [[ "$*" == 'show -json order-setup.tfplan' ]] && return 0
+  [[ "$*" == 'apply -input=false -no-color order-setup.tfplan' ]] && return 0
+  return 1
+}
+# <<< order-setup-args
+
 # Root or an operator, interactive, in a copy of merged main.
 root_only() {
   # A reviewed root job with its own plan checks (platform-retire-worker,
@@ -308,6 +333,9 @@ root_only() {
     return 0
   fi
   if [ "${PLATFORM_TOFU_JOB:-}" = gateway-widgets ] && [ "$(id -u)" = 0 ] && [ "$widgets_ok" = 1 ]; then
+    return 0
+  fi
+  if [ "${PLATFORM_TOFU_JOB:-}" = order-setup ] && [ "$(id -u)" = 0 ] && [ "$order_setup_ok" = 1 ]; then
     return 0
   fi
   [ -t 0 ] || die "$mode is interactive: run it from a root shell on the gateway"
@@ -498,6 +526,12 @@ raw() {
     while IFS= read -r v; do unset "$v"; done < <(compgen -e | grep -E '^TF_CLI_ARGS' || true)
     unset TF_DATA_DIR TF_WORKSPACE TF_CLI_CONFIG_FILE TF_PLUGIN_CACHE_DIR
     widgets_ok=1
+  fi
+  if [ "${PLATFORM_TOFU_JOB:-}" = order-setup ]; then
+    order_setup_args "$@" || die "fixed order set-up command refused"
+    while IFS= read -r v; do unset "$v"; done < <(compgen -e | grep -E '^TF_CLI_ARGS' || true)
+    unset TF_DATA_DIR TF_WORKSPACE TF_CLI_CONFIG_FILE TF_PLUGIN_CACHE_DIR
+    order_setup_ok=1
   fi
   shift
   root_only
