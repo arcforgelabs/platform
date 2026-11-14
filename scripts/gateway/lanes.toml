@@ -338,3 +338,26 @@ why = "first run of builds with no person"
 [job."break-glass.any"]
 lane = "named-go"
 why = "outside the fixed jobs"
+
+# Piece E, the batch run (platform-batch). Samuel approved the menu rows on
+# 14 November 2026, 02:53 UTC. batch.run refuses unless every step it runs is
+# no-stop and deletes nothing at that commit (scripts/gateway/batch-map.toml).
+[job."batch.plan"]
+lane = "no-stop"
+why = "dry run of the batch: read-only"
+
+[job."batch.status"]
+lane = "no-stop"
+why = "read-only"
+
+[job."batch.run"]
+lane = "no-stop"
+why = "runs only no-stop steps that delete nothing, at reviewed main"
+
+[job."batch.timer-off"]
+lane = "no-stop"
+why = "stops unattended batch runs"
+
+[job."batch.timer-on"]
+lane = "named-go"
+why = "starts unattended batch runs every 6 hours; Samuel's go names it"

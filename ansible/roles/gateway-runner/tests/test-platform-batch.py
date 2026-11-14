@@ -38,6 +38,7 @@ def load(name, path):
 
 batch = load("platform_batch", FILES / "platform-batch")
 forced = load("forced", FILES / "platform-operator-command")
+client = load("client", REPO / "scripts/gateway/operator-client.py")
 MAP_TEXT = (REPO / "scripts/gateway/batch-map.toml").read_text()
 LANES_TEXT = (REPO / "scripts/gateway/lanes.toml").read_text()
 RULES = batch.load_map(MAP_TEXT)
@@ -257,6 +258,59 @@ class Repo(unittest.TestCase):
         self.assertIn("platform_batch_record: 0", (ROLE / "defaults/main.yml").read_text())
         status = (FILES / "platform-batch-status.service").read_text()
         self.assertIn("ExecStart=/usr/local/sbin/platform-batch status", status)
+
+
+class Menu(unittest.TestCase):
+    """The fixed menu rows (Samuel, 14 November 2026, 02:53 UTC)."""
+    GOOD = {"batch-status": ["status"], "batch-timer-on 1203": ["timer", "on", "1203"], "batch-timer-off": ["timer", "off"],
+            f"batch-plan {SHA}": ["plan", SHA], f"batch-run 1203 {SHA}": ["run", "1203", SHA]}
+    BAD = ["batch-plan main", f"batch-run 0 {SHA}", f"batch-run 1203 main", f"batch-run 1203 {SHA} --x",
+           "batch-timer-run", "batch-timer on", "batch-timer-on", "batch-timer-on 0", "batch-timer-off 1203", f"batch-plan {SHA[:39]}", f"batch-run {SHA}", "batch-baseline " + SHA]
+
+    def sudo_rules(self, account):
+        from jinja2 import Template
+        text = Template((ROLE / "templates/openclaw-operator-sudoers.j2").read_text()).render(
+            ansible_managed="offline", platform_cert_operator={"account": account})
+        rules = []
+        for line in text.splitlines():
+            if "NOPASSWD:" in line:
+                for rule in line.split("NOPASSWD:", 1)[1].split(", "):
+                    path, _, args = rule.strip().partition(" ")
+                    rules.append((path, args))
+        return rules
+
+    def test_each_wire_is_one_fixed_owner_command_and_sudo_allows_only_those(self):
+        for account in ("arc-operator", "aegis-operator"):
+            rules = self.sudo_rules(account)
+            allowed = lambda args: any(p == "/usr/local/sbin/platform-batch" and re.fullmatch(a, args) for p, a in rules)  # noqa: E731
+            for wire, args in self.GOOD.items():
+                with self.subTest(account=account, wire=wire):
+                    rows = forced.commands(wire)
+                    self.assertEqual(rows, [("/usr/local/sbin/platform-batch", *args)])
+                    self.assertTrue(forced.admitted(rows, account))
+                    self.assertTrue(allowed(" ".join(args)))
+            for args in ("timer-run", "plan main", f"run 1203 main", "timer on", "timer on 0", "timer off 1", f"run 01 {SHA}", "status --x"):
+                self.assertFalse(allowed(args), args)
+
+    def test_bad_wires_are_refused_by_the_selector_and_the_client(self):
+        config = {"machine_identity": "prod-arc-maint-01", "gateway_host": "!"}
+        for wire in self.BAD:
+            with self.subTest(wire=wire):
+                with self.assertRaises(ValueError):
+                    forced.commands(wire)
+                with self.assertRaisesRegex(client.Refused, "invalid command"):
+                    client.request(wire, config)
+        for wire in self.GOOD:  # both machines pass the command check (then stop at the bad host)
+            with self.subTest(wire=wire), self.assertRaisesRegex(client.Refused, "invalid fixed gateway host"):
+                client.request(wire, config)
+            with self.assertRaisesRegex(client.Refused, "invalid fixed gateway host"):
+                client.request("job-start-as cloud-thread " + wire, config)
+
+    def test_lane_rows(self):
+        lanes = tomllib.loads(LANES_TEXT)["job"]
+        self.assertEqual({k: v["lane"] for k, v in lanes.items() if k.startswith("batch.")},
+                         {"batch.plan": "no-stop", "batch.status": "no-stop", "batch.run": "no-stop",
+                          "batch.timer-off": "no-stop", "batch.timer-on": "named-go"})
 
 
 if __name__ == "__main__":
