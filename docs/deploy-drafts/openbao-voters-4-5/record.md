@@ -32,7 +32,7 @@ supplier. Samuel's go on the record is the spend approval.
 
 | Job | Commands | Hand steps |
 |---|---|---|
-| agent | Arc wires `openbao-agent-check <sha>` (dry run: picker, failover timer, loopback proxy 8100 on each `openbao_agents` machine), then `openbao-agent <sha>` (route PR #1244 plus a role run at or after its merge; until then a staff operator runs `platform-openbao agent <sha>` on the attended route); check each Agent's `/run/openbao-agent/addr.env` names a voter and its token works | none |
+| agent | Arc wires `openbao-agent-check <sha>` (dry run: picker, failover timer, loopback proxy 8100 on each `openbao_agents` machine), then `openbao-agent <sha>` only after that dry run exits 0. Source at or after the #1254 merge (dry-run fix for a machine with no failover timer yet). The wire is live since Deploy #1246; check each Agent's `/run/openbao-agent/addr.env` names a voter and its token works | none |
 | plugin | Arc points the OpenClaw vault plugin on Haven at `http://127.0.0.1:8100` (the Agent's proxy), then one plugin secret read | none |
 | tools | `sudo -n platform-role-self <sha>` | none |
 | boxes | `sudo -n platform-tofu plan tofu/prod-forge-openbao` (expect 6 to add: 2 join keys, 2 boxes, 2 firewalls; 0 change; 0 destroy), then `apply`, then `list-outputs` | none |
