@@ -118,9 +118,15 @@ goes on at a later pass; a worker never waits for it under the role lock).
 Nothing runs it: the timers stay
 stopped while `platform_order_runner_enabled` is false, and each service runs
 only when `/etc/arcforge/platform/order-runner.enabled` exists. The
-activation Deploy record sets both. Its preflight still lists what is
-missing: the enabled marker, the runner API token file and a read-only Stripe
-key. Both key files are placed as code, with no root shell:
+activation Deploy record sets both with one reviewed pull request
+(`platform_order_runner_enabled: true` in `ansible/inventory/hosts.yml`,
+group `gateway`): its role run starts the timers and
+writes the marker. No person writes the marker by hand, and `false` removes
+it at the next role run. The runner is in no sudo rule, so the same role run
+shows its gates (task "Show the order runner gates"): `preflight: every gate
+holds`, or one `blocked:` line for each missing gate (the enabled marker, the
+halt latch, the runner API token file, a read-only Stripe
+key). Both key files are placed as code, with no root shell:
 `sudo -n platform-console runner-token main` copies the console API token
 from the `tofu/console` outputs, and `place-key
 order-runner/stripe-restricted-key` takes the Stripe key on stdin. Until the standing backup-key minter exists (platform#812), stage 7 of
