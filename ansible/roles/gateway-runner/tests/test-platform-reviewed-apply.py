@@ -73,6 +73,28 @@ class Counts(unittest.TestCase):
             with self.subTest(row=one), self.assertRaises(ra.Refused):
                 ra.counts(plan(*SIX["resource_changes"], one))
 
+    def test_only_a_listed_import_of_its_own_stack_is_allowed(self):
+        # #1196: the hand-built ClawRouter Console app comes into code once, maybe with an update.
+        app = "cloudflare_zero_trust_access_application.console"
+        rows = [row("cloudflare_zero_trust_access_policy.gateway", ["create"]), row("cloudflare_zero_trust_access_policy.router", ["create"])]
+        for actions, want in ((["no-op"], (2, 0)), (["update"], (2, 1))):
+            shown = plan(*rows, row(app, actions, importing={"id": "x"}))
+            self.assertEqual(ra.counts(shown, "tofu/clawrouter-access"), want)
+            # The same import on another stack, or with no stack, is refused.
+            for stack in ("tofu/console", ""):
+                with self.subTest(stack=stack), self.assertRaisesRegex(ra.Refused, "imports"):
+                    ra.counts(shown, stack)
+        # Another address, or the listed one with a delete, replace or forget, is refused.
+        for bad in (row("cloudflare_zero_trust_access_application.other", ["no-op"], importing={"id": "x"}),
+                    row(app, ["delete", "create"], importing={"id": "x"}), row(app, ["forget"], importing={"id": "x"}),
+                    row(app, ["no-op"], importing={"id": "x"}, previous_address="a.old")):
+            with self.subTest(row=bad), self.assertRaises(ra.Refused):
+                ra.counts(plan(*rows, bad), "tofu/clawrouter-access")
+        # After the apply, the import block is a no-op: a plan with no import still passes.
+        self.assertEqual(ra.counts(plan(row(app, ["no-op"])), "tofu/clawrouter-access"), (0, 0))
+        self.assertEqual(set(ra.IMPORTS), {"tofu/clawrouter-access"})
+        self.assertTrue(set(ra.IMPORTS) <= set(ra.STACKS))
+
     def test_arguments_are_fixed(self):
         for argv in ([], ["tofu/grafana", SHA, "1"], ["tofu/other", SHA, "1", "0"],
                      ["tofu/estate", SHA, "1", "0"], ["tofu/customers", SHA, "1", "0"],
