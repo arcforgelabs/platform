@@ -149,6 +149,11 @@ class Pass(unittest.TestCase):
         self.run_pass(paid, 900)
         self.assertEqual(self.switched, [(A, False), (A, True)])
 
+    def test_a_flag_of_a_box_gone_from_the_files_is_cleared(self):
+        w.flag_router(A, self.locks)
+        self.assertEqual(w.follow_router(self.router, self.locks, {B}), 0)
+        self.assertEqual((w.flagged(self.locks), self.switched), ([], []))
+
     def test_a_busy_box_waits_for_the_next_pass(self):
         unpaid = {ORDER_A: ("past_due", "sub_1"), ORDER_B: ("active", "sub_2")}
         self.busy.add(A)

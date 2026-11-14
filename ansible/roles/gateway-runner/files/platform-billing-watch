@@ -241,10 +241,18 @@ def act(actions: list, box_lock, locks: str, now: float) -> int:
     return skipped
 
 
-def follow_router(set_router, locks: str) -> int:
-    """Set the router policy of each flagged box to match its marker. Returns the failures."""
+def follow_router(set_router, locks: str, billed=None) -> int:
+    """Set the router policy of each flagged box to match its marker. Returns the failures.
+
+    billed: the box IDs of this pass. A flagged box in no customers file is
+    gone: its flag is cleared, and its policy is the removal's to handle.
+    """
     failed = 0
     for box in flagged(locks):
+        if billed is not None and box not in billed:
+            say(f"{box}: in no customers file; router flag cleared")
+            os.unlink(os.path.join(locks, PENDING, box))
+            continue
         try:
             say(f"{box}: " + set_router(box, locked_since(box, locks) is None))
         except Exception as error:  # The marker holds without the router; the flag stays, next pass tries again.
@@ -334,7 +342,7 @@ def main(argv: list) -> int:
     now = time.time()
     actions = decide(boxes, subs, LOCKS, now)
     skipped = act(actions, lambda box: rs.host_lock(f"customer-{box}", wait=0), LOCKS, now)
-    failed = follow_router(router_switch(load("platform_clawrouter", CLAWROUTER)), LOCKS)
+    failed = follow_router(router_switch(load("platform_clawrouter", CLAWROUTER)), LOCKS, {box for _, box, _ in boxes})
     locked = sum(1 for _, box, _ in boxes if locked_since(box) is not None)
     say(f"{len(boxes)} boxes, {locked} locked, {len(actions)} changes or reports, {skipped} busy, {failed} router failures")
     return 1 if failed else 0
