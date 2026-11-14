@@ -323,6 +323,12 @@ run "public_checkout_with_every_value" {
     stripe_secret_key     = "rk_test_fixture"
     stripe_webhook_secret = "whsec_fixture"
     checkout_coupons      = { arcforge-team-server = { coupon = "co_fixture1", products = ["team-server"] } }
+    gst_tax_rates         = { exclusive = "txr_fixtureex", inclusive = "txr_fixtureinc" }
+  }
+
+  assert {
+    condition     = jsondecode(one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "GST_TAX_RATES"])) == { exclusive = "txr_fixtureex", inclusive = "txr_fixtureinc" }
+    error_message = "The GST binding is tofu/stripe's gst_tax_rates output."
   }
 
   assert {
@@ -364,6 +370,21 @@ run "a_restricted_live_key_is_accepted" {
     stripe_secret_key     = "rk_live_fixture"
     stripe_webhook_secret = "whsec_fixture"
   }
+
+  # Before stripe-values places the tax rates there is no GST binding, and
+  # the Worker sells live only a fully waived order.
+  assert {
+    condition     = length([for b in cloudflare_workers_script.console["console"].bindings : b if b.name == "GST_TAX_RATES"]) == 0
+    error_message = "No GST binding until tofu/stripe's tax rates are placed."
+  }
+}
+
+run "gst_tax_rates_must_be_stripe_ids" {
+  command = plan
+  variables {
+    gst_tax_rates = { exclusive = "10", inclusive = "txr_ok" }
+  }
+  expect_failures = [var.gst_tax_rates]
 }
 
 run "no_checkout_without_its_values" {
@@ -452,4 +473,12 @@ run "no_pack_with_gst_in_the_commit" {
     credit_packs = [{ sku = "credits-50", label = "A$50 of credit", price_id = "price_test50", price_cents = 5000, commit_cents = 5000 }]
   }
   expect_failures = [var.credit_packs]
+}
+
+run "credits_mode_is_sandbox_or_live" {
+  command = plan
+  variables {
+    credits_mode = "production"
+  }
+  expect_failures = [var.credits_mode]
 }

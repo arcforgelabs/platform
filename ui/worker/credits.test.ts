@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 import Stripe from 'stripe'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { creditsMode } from './credits'
 
 // The real Worker, a real D1, and the Stripe and Metronome wire boundary.
 const origin = 'https://console.example'
@@ -353,3 +354,39 @@ describe.sequential(
     })
   }
 )
+
+describe('credits mode', () => {
+  const gst = JSON.stringify({ exclusive: 'txr_ex', inclusive: 'txr_inc' })
+  it('runs the sandbox only on a test key', () => {
+    expect(
+      creditsMode({ CREDITS_MODE: 'sandbox', STRIPE_SECRET_KEY: 'rk_test_x' })
+    ).toBe(false)
+    expect(
+      creditsMode({ CREDITS_MODE: 'sandbox', STRIPE_SECRET_KEY: 'rk_live_x' })
+    ).toBeNull()
+  })
+  it('runs live only on a restricted live key with the GST tax rates', () => {
+    expect(
+      creditsMode({
+        CREDITS_MODE: 'live',
+        STRIPE_SECRET_KEY: 'rk_live_x',
+        GST_TAX_RATES: gst,
+      })
+    ).toBe(true)
+    for (const env of [
+      { CREDITS_MODE: 'live', STRIPE_SECRET_KEY: 'rk_live_x' },
+      {
+        CREDITS_MODE: 'live',
+        STRIPE_SECRET_KEY: 'sk_live_x',
+        GST_TAX_RATES: gst,
+      },
+      {
+        CREDITS_MODE: 'live',
+        STRIPE_SECRET_KEY: 'rk_test_x',
+        GST_TAX_RATES: gst,
+      },
+      { CREDITS_MODE: 'other', STRIPE_SECRET_KEY: 'rk_test_x' },
+    ])
+      expect(creditsMode(env)).toBeNull()
+  })
+})

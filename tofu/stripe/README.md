@@ -34,8 +34,37 @@ reads the product from the price's `metadata.sku`, which never moves. Stripe
 refuses to change `tax_behavior` on a price, so change it only with a new
 lookup key.
 
-Not in this stack yet (#815): the customer portal settings, the GST tax rate
-and Smart Retries. The checkout does not use them in test mode.
+## GST and the customer portal
+
+`tax_and_portal` (off by default) makes two GST 10% Australia tax rates and
+one customer portal configuration (#815):
+
+```text
+gst_tax_rates.exclusive -> each box line in Checkout (prices are ex GST);
+                           the subscription keeps it on every invoice
+gst_tax_rates.inclusive -> each credit pack line (prices include GST;
+                           the total stays the pack price)
+portal                  -> card change and invoice history; the buyer may
+                           add an address and a tax ID (ABN). No cancel,
+                           no plan change: those go through the console.
+```
+
+`platform-console stripe-values` places `gst_tax_rates` in both console env
+files (`TF_VAR_gst_tax_rates`, the `GST_TAX_RATES` binding). Until it is
+there, the Worker sells live only a fully waived order (a coupon 100% off,
+forever, as Stripe reports it). Any other live sale, a part discount or a
+first-invoice waiver too, takes money and is refused (`ui/worker/checkout.ts`).
+
+It is off because the apply key needs Tax Rates and Customer portal write,
+and keys made before 14 November 2026 may lack them. To turn it on: Arc
+adds the two rights to the restricted key (register row
+`stripe-tofu-live-apply`), a one-line pull request sets the default to
+true, then one apply and one `stripe-values`.
+
+Smart Retries and "after all retries fail" are account settings that the
+API does not set. Arc sets them in the Stripe dashboard (Billing, Revenue
+recovery): retries for one week, then cancel the subscription. The
+missed payment lock (#819) acts on `invoice.payment_failed` from day 0.
 
 ## Credentials
 

@@ -35,3 +35,13 @@ variable "console_hostname" {
   description = "The console address whose /webhooks/stripe takes the events (tofu/console hostname)."
   default     = "platform.arcforge.au"
 }
+
+# Off until the restricted apply key has Tax Rates and Customer portal write
+# (register row stripe-tofu-live-apply). Keys made before 14 Nov 2026 may
+# lack them, and the first live order (platform#1166) must not wait on it.
+# A one-line pull request turns it on, then one apply.
+variable "tax_and_portal" {
+  type        = bool
+  description = "Make the GST tax rates and the customer portal configuration."
+  default     = false
+}

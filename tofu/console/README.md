@@ -196,11 +196,16 @@ provisioning queue is bound: the order runner reads paid orders from D1.
 ## Prepaid credits
 
 ```text
-credits = true -> Worker bindings CREDITS_MODE = "sandbox", CREDIT_PACKS,
+credits = true -> Worker bindings CREDITS_MODE = credits_mode, CREDIT_PACKS,
                   METRONOME_CONFIG and the secret METRONOME_API_KEY
                -> ui/worker/credits.ts: /api/accounts/:id/topups and the
                   top-up branch of /webhooks/stripe (ui/docs/credits-sandbox.md)
 ```
+
+`credits_mode` is `sandbox` (default: a test Stripe key, the Metronome
+sandbox) or `live` (a restricted live key, `GST_TAX_RATES` and the Metronome
+live key, row `metronome-live-console-key`). The Worker answers 503 when the
+mode, the key and the tax rates do not agree.
 
 Off by default. `credits = true` (credits.tf) needs `checkout_open`, at least
 one `credit_packs` entry and `metronome_config`; else the plan stops. The

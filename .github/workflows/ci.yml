@@ -656,6 +656,7 @@ jobs:
         python3 -I ansible/roles/gateway-runner/tests/test-platform-order-runner.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-box-users-sync.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-clawrouter.py
+        python3 -I ansible/roles/gateway-runner/tests/test-platform-billing-watch.py
     - name: The secret register reader writes label-safe Alloy metrics, and no file watch covers them
       run: |
         python3 -I scripts/secrets/test-expiry-watch

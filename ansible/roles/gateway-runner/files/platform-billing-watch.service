@@ -1,0 +1,11 @@
+# Locks a box whose subscription is not paid and opens it again when it is
+# (platform#819). Root, no arguments; the timer starts it.
+[Unit]
+Description=Lock unpaid boxes and open paid ones again
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/platform-runner/platform-billing-watch
+TimeoutStartSec=30min

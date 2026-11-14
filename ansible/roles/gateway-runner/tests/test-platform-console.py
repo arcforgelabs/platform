@@ -81,8 +81,10 @@ class Job(unittest.TestCase):
 class StripeValues(unittest.TestCase):
     COUPONS = {"arcforge-team-server": {"coupon": "Zk3_xY-9", "products": ["team-server"]}}
 
-    def outputs(self, secret="whsec_" + "a1" * 20, prices=None, packs=None, coupons=COUPONS):
-        return json.dumps({"promotion_coupons": {"value": coupons}, "webhook_secret": {"sensitive": True, "value": secret},
+    GST = {"exclusive": "txr_1AbCd", "inclusive": "txr_2AbCd"}
+
+    def outputs(self, secret="whsec_" + "a1" * 20, prices=None, packs=None, coupons=COUPONS, gst=None):
+        return json.dumps({"promotion_coupons": {"value": coupons}, "gst_tax_rates": {"value": gst}, "webhook_secret": {"sensitive": True, "value": secret},
                            "box_price_ids": {"value": prices if prices is not None else {"team-server": "price_2AbCdEfGh", "personal": "price_1AbCdEfGh"}},
                            "credit_packs": {"value": packs if packs is not None else [{"sku": "credits-20", "label": "A$20 credits", "price_id": "price_3AbCdEfGh", "price_cents": 2000, "commit_cents": 1818}]}}).encode()
 
@@ -110,12 +112,27 @@ class StripeValues(unittest.TestCase):
         self.assertEqual(json.loads(calls[3][2])[0]["commit_cents"], 1818)
         self.assertEqual(calls[1][2], '{"personal":"price_1AbCdEfGh","team-server":"price_2AbCdEfGh"}')
 
+    def test_places_the_gst_tax_rates_in_both_console_files_once_made(self):
+        calls = []
+        def run(cmd, **kw):
+            if cmd[0] == m.PLATFORM_TOFU:
+                return types.SimpleNamespace(returncode=0, stdout=self.outputs(gst=self.GST))
+            calls.append((cmd[1], cmd[2], kw["input"].decode()))
+            return types.SimpleNamespace(returncode=0)
+        with patch.object(m.subprocess, "run", side_effect=run), contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(m.stripe_values("/trusted", {}), 0)
+        self.assertEqual([c for c in calls if c[1] == "TF_VAR_gst_tax_rates"],
+                         [("apply/console.env", "TF_VAR_gst_tax_rates", '{"exclusive":"txr_1AbCd","inclusive":"txr_2AbCd"}'),
+                          ("plan/console.env", "TF_VAR_gst_tax_rates", '{"exclusive":"txr_1AbCd","inclusive":"txr_2AbCd"}')])
+        self.assertIn("GST tax rates placed", out.getvalue())
+
     def test_refuses_missing_or_malformed_outputs_before_any_write(self):
         for data in (self.outputs(secret=None), self.outputs(secret="sk_test_x"), self.outputs(prices={}),
                      self.outputs(prices={"personal": "prod_1AbCdEfGh"}), self.outputs(prices={"Bad Key": "price_1AbCdEfGh"}), self.outputs(packs=[]),
                      self.outputs(coupons=None), self.outputs(coupons={"deal": {"coupon": "a b", "products": ["x"]}}),
                      self.outputs(coupons={"deal": {"coupon": "co_1", "products": []}}),
-                     self.outputs(coupons={"deal": {"coupon": "co_1", "products": ["x"], "code": "GUESS"}})):
+                     self.outputs(coupons={"deal": {"coupon": "co_1", "products": ["x"], "code": "GUESS"}}),
+                     self.outputs(gst={"exclusive": "txr_1AbCd"}), self.outputs(gst={"exclusive": "10", "inclusive": "txr_2AbCd"})):
             def run(cmd, data=data, **kw):
                 if cmd[0] == m.PLATFORM_TOFU:
                     return types.SimpleNamespace(returncode=0, stdout=data)
