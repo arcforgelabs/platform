@@ -757,6 +757,10 @@ def console_key_scopes(dest):
         with open(SECRETS / file, "rb") as stream:
             names = {line.partition(b"=")[0] for line in stream.read().splitlines()}
         if b"CLOUDFLARE_API_TOKEN" not in names:
+            # Only the token line is added: the state key must be there already.
+            if not {b"AWS_ACCESS_KEY_ID", b"AWS_SECRET_ACCESS_KEY"} <= names:
+                raise Refused(file + " is there with no Cloudflare token and no state key; nothing changed; "
+                              "no approval was asked for")
             tokenless.append(file)
         names = None
     if absent or tokenless:

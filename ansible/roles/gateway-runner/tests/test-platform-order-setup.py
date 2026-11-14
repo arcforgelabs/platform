@@ -1164,7 +1164,12 @@ class ConsoleFirstKeys(RealMint):
             (self.root / "apply" / "console.env").write_text("x=1\n")
             (self.root / "apply" / "console.env").chmod(0o644)
 
+        def no_state_key():
+            (self.root / "apply" / "console.env").write_text("TF_VAR_x=1\n")
+            (self.root / "apply" / "console.env").chmod(0o600)
+
         for change, said in ((open_folder, r"the checks before the approval stopped for platform-console-plan with exit [1-9]"),
+                             (no_state_key, r"apply/console\.env is there with no Cloudflare token and no state key; nothing changed"),
                              (bad_group_form, "names a permission group in a form this job does not take"),
                              (other_file_open, r"apply/console\.env is there, but not as a root-only file")):
             with self.subTest(change=change.__name__):
