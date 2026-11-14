@@ -257,7 +257,11 @@ apply, users, sandbox-test, backup-now and restore-test (never `model-login`);
 `staff-keycloak-check|apply SHA`; and for OpenBao only the dry runs and
 read-only checks (`openbao-playbook-check`, `-raft-playbook-check`,
 `-unseal-playbook-check`, `-agent-check`, `-raft-check`, `-snapshot-check`,
-`-transit-check`, `-gate`). The real OpenBao playbooks and every key step stay
+`-transit-check`, `-gate`) and one apply, `openbao-agent SHA`
+(`platform-openbao agent SHA`: the certificate sign-in agent on each machine in
+`openbao_agents`). Run `openbao-agent-check` at the same SHA first. If the
+agent apply stops Arc's own certificate, a staff operator repairs it on the
+attended route. The other real OpenBao playbooks and every key step stay
 with a person. A Deploy record and the code locks still apply.
 The separate Arc-only `1118 tofu-apply-<stack> SHA <add> <change>` runs
 root-owned platform-reviewed-apply for `tofu/prod-forge-openbao`,
