@@ -11,8 +11,8 @@ locals {
 
   # Customer-facing copy only, not catalogue fields or price-release decisions.
   box_descriptions = {
-    personal    = "Your own managed OpenClaw agent."
-    team-server = "A dedicated OpenClaw server for your team."
+    personal    = "Your own managed AI agent."
+    team-server = "A dedicated AI agent server for your team."
   }
 
   # The events ui/worker/checkout.ts handles, and nothing else.

@@ -146,7 +146,7 @@ run "portal_card_and_invoices_only" {
 run "short_managed_product_descriptions_leave_draft_prices_unchanged" {
   command = plan
   assert {
-    condition     = stripe_product.box["personal"].description == "Your own managed OpenClaw agent." && stripe_product.box["team-server"].description == "A dedicated OpenClaw server for your team." && stripe_product.credits.description == "Prepaid credit for Arc Forge usage."
+    condition     = stripe_product.box["personal"].description == "Your own managed AI agent." && stripe_product.box["team-server"].description == "A dedicated AI agent server for your team." && stripe_product.credits.description == "Prepaid credit for Arc Forge usage."
     error_message = "Managed products have one short factual description, without changing the strict catalogue schema."
   }
   assert {
