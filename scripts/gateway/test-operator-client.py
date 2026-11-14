@@ -334,7 +334,7 @@ class IntegrationTests(unittest.TestCase):
                "known_hosts": "/unused-fixture", "machine_token_file": "/unused-token"}
         class CredentialBoundary(Exception):
             pass
-        for stack in ("prod-forge-openbao", "grafana", "stripe", "console"):
+        for stack in ("prod-forge-openbao", "grafana", "stripe", "console", "clawrouter-access"):
             wire = "1118 tofu-apply-" + stack + " " + sha + " 6 0"
             with patch.object(client, "trusted_file", side_effect=CredentialBoundary):
                 with self.assertRaises(CredentialBoundary):
@@ -428,6 +428,54 @@ class IntegrationTests(unittest.TestCase):
             with self.assertRaises(client.Refused), patch.object(client, "trusted_file") as read:
                 client.request(wire, {})
             read.assert_not_called()
+
+    def test_stack_setup_is_fixed_and_arc_only_and_tools_run_is_fixed_for_both(self):
+        sha = "b" * 40
+        cfg = {"gateway_host": "gateway.example", "openbao_addr": "https://bao.example", "known_hosts": "/pins"}
+        import re, tomllib
+        sudoers = (ROOT / "ansible/roles/gateway-runner/templates/openclaw-operator-sudoers.j2").read_text()
+        def sudo_admits(account, row):
+            # A line for "arc-operator" is Arc's only; a line for the template account is for both.
+            lines = [line for line in sudoers.splitlines() if "NOPASSWD:" in line
+                     and (line.startswith("{{ platform_cert_operator.account }} ") or line.startswith(account + " "))]
+            grants = [rule.strip().partition(" ")[::2] for line in lines for rule in line.split("NOPASSWD:", 1)[1].split(", ")]
+            return any(owner == row[0] and re.fullmatch(rule.strip("^$"), " ".join(row[1:])) for owner, rule in grants)
+        cases = [("1196 stack-" + mode + "-clawrouter-access " + sha, ("/usr/local/sbin/platform-stack-setup", mode, "clawrouter-access", sha), False)
+                 for mode in ("state-key", "keys")]
+        cases.append(("tools-run " + sha, ("/usr/local/sbin/platform-role-self", "tools", sha), True))
+        for wire, row, both in cases:
+            self.assertEqual(forced.commands(wire), [row])
+            for account, machine in (("arc-operator", "prod-arc-haven"), ("aegis-operator", "prod-arc-maint-01")):
+                allowed = both or account == "arc-operator"
+                with self.subTest(wire=wire, account=account):
+                    self.assertEqual(sudo_admits(account, row), allowed)
+                    for request in (wire, "job-start " + wire, "admit " + wire):
+                        with patch.object(client, "trusted_file", side_effect=RuntimeError("credentials reached")) as read:
+                            with self.assertRaises(RuntimeError if allowed else client.Refused):
+                                client.request(request, dict(cfg, machine_identity=machine))
+                            self.assertEqual(read.called, allowed)
+                    with patch.object(forced.pwd, "getpwuid", return_value=types.SimpleNamespace(pw_name=account)), \
+                         patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": wire}), patch.object(forced.sys, "argv", ["selector"]), \
+                         patch.object(forced.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as sudo:
+                        self.assertEqual(forced.main(), 0 if allowed else 2)
+                        self.assertEqual(sudo.called, allowed)
+        for wire in ("1196 stack-keys-stripe " + sha, "1196 stack-keys-clawrouter-access main", "1196 stack-keys-clawrouter-access " + sha + " --any-ip",
+                     "1196 stack-apply-clawrouter-access " + sha, "stack-keys-clawrouter-access " + sha, "1196 stack-keys-../clawrouter-access " + sha,
+                     "tools-run main", "tools-run " + sha + " --check", "tools-run " + sha + "\n", "tools " + sha):
+            with self.subTest(wire=wire), self.assertRaises(ValueError):
+                forced.commands(wire)
+            with self.assertRaises(client.Refused), patch.object(client, "trusted_file") as read:
+                client.request(wire, {})
+            read.assert_not_called()
+        for row in (("/usr/local/sbin/platform-stack-setup", "keys", "stripe", sha), ("/usr/local/sbin/platform-stack-setup", "keys", "clawrouter-access", "main"),
+                    ("/usr/local/sbin/platform-role-self", "tools", "main"), ("/usr/local/sbin/platform-role-self", "tools", sha, "--check")):
+            self.assertFalse(sudo_admits("arc-operator", row))
+        # The stack table of the owner, the wires and the lane list name the same stacks and job types.
+        lanes = tomllib.loads((ROOT / "scripts/gateway/lanes.toml").read_text())["job"]
+        self.assertEqual(lanes["stack-setup.state-key"]["lane"], "no-stop")
+        self.assertEqual(lanes["stack-setup.keys"]["lane"], "one-sitting")
+        self.assertEqual(lanes["reviewed-apply.apply-clawrouter-access"]["lane"], "named-go")
+        self.assertEqual(lanes["role-self.tools"]["lane"], "no-stop")
 
     def test_customer_check_is_haven_only_test_box_and_sha(self):
         # #1066: the read-only check run of c0test; no other box, mode or ref.

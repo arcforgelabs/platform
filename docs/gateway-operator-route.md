@@ -153,11 +153,39 @@ below: a Deploy record, `role-run SHA`, then the three read-only requests.
 They change nothing; a plan that shows a change for `c0test` is reported, not
 applied.
 
+### First set-up of a stack (#1196)
+
+`1196 stack-state-key-<stack> SHA` and `1196 stack-keys-<stack> SHA` let
+Haven/Arc run `platform-stack-setup` for one stack of that tool's own table.
+Today the table holds `clawrouter-access` only. The caller gives no scope,
+token name, file or option; they are fixed in the tool.
+
+- `state-key` makes the state passphrase once and prints only its SOPS
+  ciphertext, for a reviewed pull request to
+  `secrets/tofu-state/<stack>.sops.yaml` and a role run. A second run prints
+  the same bytes.
+- `keys` mints the plan token (read) and the apply token (write) into
+  `plan/<stack>.env` and `apply/<stack>.env`. Each needs one approval on
+  Samuel's device, works only from the gateway's address and ends after 90
+  days. It never writes over a file or adds to one.
+
+The order for a new stack is: state bucket, `state-key`, the ciphertext pull
+request and a role run, `keys`, `tofu-plan-<stack> SHA`, then the bounded
+apply at the Deploy record's exact counts. To add a stack, add it to the
+table, the sudo row and both wire checks in one pull request.
+
+### Tools-only run (#1193)
+
+`tools-run SHA` runs `platform-role-self tools SHA` for both certificate
+accounts. It fills the tool shelf of that commit beside other jobs, and
+refuses with nothing done if the rest of the role would change; that commit
+then needs a full `role-run SHA`.
+
 ### Bounded reviewed apply (#1118)
 
 `1118 tofu-apply-<stack> SHA <add> <change>` lets Haven/Arc apply one named
-stack: `tofu/prod-forge-openbao`, `tofu/grafana`, `tofu/stripe` or
-`tofu/console`. The Deploy record names the stack, the SHA and the counts, and
+stack: `tofu/prod-forge-openbao`, `tofu/grafana`, `tofu/stripe`,
+`tofu/console` or `tofu/clawrouter-access`. The Deploy record names the stack, the SHA and the counts, and
 Samuel's go on that record is the approval. Aegis and ordinary requests are
 refused on this certificate route (ordinary operators already have
 `platform-tofu apply`). Dedicated sudo grants only
@@ -170,7 +198,8 @@ root mode as `PLATFORM_TOFU_JOB=reviewed-apply`, which admits only init, a plan
 saved to `reviewed.tfplan`, `show -json` of that file and apply of that saved
 file, on the named stacks. Before the apply, the saved plan must be exactly
 `<add>` creates and `<change>` updates. Any delete, replace, import, move or
-forget, or any other count, stops the run with nothing applied. Deletes stay
+forget, any other count, or a check block of the stack that fails, stops the
+run with nothing applied. Deletes stay
 with a person (`platform-tofu destroy-target`). An in-place update can still
 lose data (a resize, a rule removed, a price made inactive), and any SHA on
 main is accepted, so an older SHA is a rollback: the Deploy record must name
