@@ -762,6 +762,25 @@ class OpenBaoClientTest(unittest.TestCase):
         self.assertEqual(seen, [("acc-1\n", "0o644")])
         self.assertEqual(os.listdir(mt.ACCESSOR_DIR), [])
 
+    def test_openbao_addr_picks_the_active_voter_else_a_standby(self):
+        # A standby forwards writes, so any unsealed voter serves the read.
+        def run(codes):
+            def fake_run(argv, capture_output=True, check=False):
+                if argv[0] == "tailscale":
+                    return mt.subprocess.CompletedProcess(argv, 0, b'{"MagicDNSSuffix": "tail.example"}', b"")
+                host = argv[-1].split("//")[1].split(".")[0]
+                return mt.subprocess.CompletedProcess(argv, 0, codes[host].encode(), b"")
+            with unittest.mock.patch.object(mt.subprocess, "run", side_effect=fake_run):
+                return mt.openbao_addr()
+        url = "https://{}.tail.example:8200"
+        self.assertEqual(run({"prod-forge-openbao": "000", "prod-forge-openbao-2": "429", "prod-forge-openbao-3": "200"}),
+                         url.format("prod-forge-openbao-3"))
+        self.assertEqual(run({"prod-forge-openbao": "503", "prod-forge-openbao-2": "429", "prod-forge-openbao-3": "429"}),
+                         url.format("prod-forge-openbao-2"))
+        with redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+            run({"prod-forge-openbao": "000", "prod-forge-openbao-2": "503", "prod-forge-openbao-3": "503"})
+        self.assertIn("no OpenBao voter answers as unsealed", err.getvalue())
+
 
 if __name__ == "__main__":
     sys.exit(unittest.main())

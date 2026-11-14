@@ -99,6 +99,34 @@ bao_addr() {
   printf 'https://%s.%s:8200' "$host" "$suffix"
 }
 
+# The Raft voters. A client that reads or writes data may use any of them:
+# a standby sends a write on to the leader (OpenBao request forwarding, on by
+# default). Steps that act on one node (init, seal, Raft repair) use bao_addr.
+OPENBAO_NODES="${OPENBAO_NODES:-$OPENBAO_HOST prod-forge-openbao-2 prod-forge-openbao-3}"
+
+# The address of a healthy voter: the active node if one answers, else the
+# first unsealed standby. sys/health answers 200 on the active node and 429 on
+# an unsealed standby; a sealed, uninitialised or unreachable node is skipped.
+# OPENBAO_ADDRS (space-separated URLs) replaces the node list, for local tests.
+bao_any_addr() {
+  local addrs=() a code standby="" first
+  if [ -n "${OPENBAO_ADDRS:-}" ]; then
+    read -r -a addrs <<<"$OPENBAO_ADDRS"
+  else
+    # bao_addr dies in a subshell, so check its result once before the loop.
+    first="$(bao_addr "${OPENBAO_NODES%% *}")" || exit 1
+    for a in $OPENBAO_NODES; do addrs+=("${first/${OPENBAO_NODES%% *}/$a}"); done
+  fi
+  for a in "${addrs[@]}"; do
+    code="$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 5 \
+      ${BAO_CACERT:+--cacert "$BAO_CACERT"} "$a/v1/sys/health" || true)"
+    if [ "$code" = 200 ]; then printf '%s' "$a"; return 0; fi
+    if [ "$code" = 429 ] && [ -z "$standby" ]; then standby="$a"; fi
+  done
+  [ -n "$standby" ] || die "no OpenBao voter answers as unsealed (tried: ${addrs[*]}); nothing done"
+  printf '%s' "$standby"
+}
+
 # Print uninitialised, sealed or unsealed for $BAO_ADDR. Stop with a clear
 # message when OpenBao cannot be reached, so "unreachable" is never read as
 # "already initialised". bao status exits 0 when unsealed, 2 when sealed and

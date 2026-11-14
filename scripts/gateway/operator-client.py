@@ -12,6 +12,7 @@ import stat
 import subprocess
 import tempfile
 import time
+import urllib.error
 import urllib.request
 from urllib.parse import urlsplit, parse_qs
 
@@ -175,9 +176,16 @@ def request(command, config, data=None):
     host = config["gateway_host"]
     if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,252}", host):
         raise Refused("invalid fixed gateway host")
-    addr = urlsplit(config["openbao_addr"])
-    if addr.scheme != "https" or not addr.hostname or addr.username or addr.password or addr.query or addr.fragment or addr.path not in ("", "/"):
+    # One origin, or a list of every Raft voter: a standby forwards the signing
+    # request to the leader, so the next voter is tried when one is down or sealed.
+    origins = config["openbao_addr"]
+    origins = [origins] if isinstance(origins, str) else origins
+    if not isinstance(origins, list) or not 1 <= len(origins) <= 7:
         raise Refused("invalid fixed OpenBao origin")
+    for origin in origins:
+        addr = urlsplit(origin) if isinstance(origin, str) else None
+        if not addr or addr.scheme != "https" or not addr.hostname or addr.username or addr.password or addr.query or addr.fragment or addr.path not in ("", "/"):
+            raise Refused("invalid fixed OpenBao origin")
     known = str(Path(config["known_hosts"]).absolute())
     trusted_file(known)
     token = trusted_file(config["machine_token_file"], private=True).decode().strip()
@@ -191,12 +199,23 @@ def request(command, config, data=None):
         key = str(Path(directory) / "key")
         capture(["/usr/bin/ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key], env)
         body = {"public_key": Path(key + ".pub").read_text(), "valid_principals": principal, "ttl": "5m"}
-        req = urllib.request.Request(config["openbao_addr"].rstrip("/") + "/v1/ssh-operators/sign/" + signing_role, data=json.dumps(body).encode(), headers={"X-Vault-Token": token, "Content-Type": "application/json"})
-        with opener.open(req, timeout=10) as reply:
-            raw = reply.read(65537)
-            if len(raw) > 65536:
-                raise Refused("issuer response too large")
-            certificate = json.loads(raw)["data"]["signed_key"]
+        raw = None
+        for i, origin in enumerate(origins):
+            req = urllib.request.Request(origin.rstrip("/") + "/v1/ssh-operators/sign/" + signing_role, data=json.dumps(body).encode(), headers={"X-Vault-Token": token, "Content-Type": "application/json"})
+            try:
+                with opener.open(req, timeout=10) as reply:
+                    raw = reply.read(65537)
+                break
+            except urllib.error.HTTPError as error:
+                # 5xx: this voter is sealed or has no leader. Any 4xx is the answer.
+                if error.code < 500 or i == len(origins) - 1:
+                    raise
+            except (urllib.error.URLError, OSError):
+                if i == len(origins) - 1:
+                    raise
+        if len(raw) > 65536:
+            raise Refused("issuer response too large")
+        certificate = json.loads(raw)["data"]["signed_key"]
         if not certificate.startswith("ssh-ed25519-cert-v01@openssh.com ") or len(certificate) > 16384:
             raise Refused("unexpected certificate")
         Path(key + "-cert.pub").write_text(certificate)

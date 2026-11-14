@@ -185,6 +185,47 @@ class IntegrationTests(unittest.TestCase):
             self.assertEqual(len(seen), 1)
             self.assertFalse(keydirs[0].exists())
 
+    def test_signing_moves_to_the_next_voter_only_when_one_is_down_or_sealed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            known, token = Path(directory) / "known", Path(directory) / "token"
+            known.write_text("synthetic public host trust")
+            known.chmod(0o644)
+            token.write_text("synthetic-machine-token")
+            token.chmod(0o600)
+            voters = ["https://bao-1.example", "https://bao-2.example", "https://bao-3.example"]
+            cfg = {"gateway_host": "gateway.example", "openbao_addr": voters, "known_hosts": str(known), "machine_token_file": str(token)}
+            def boundary(argv, env):
+                if argv[0].endswith("ssh-keygen"):
+                    key = Path(argv[-1])
+                    key.write_text("synthetic private fixture")
+                    key.with_suffix(".pub").write_text("ssh-ed25519 SYNTHETIC")
+                return b"synthetic-result"
+            signed = json.dumps({"data": {"signed_key": "ssh-ed25519-cert-v01@openssh.com SYNTHETIC"}}).encode()
+            def opener(answers):
+                class Opener:
+                    tried = []
+                    def open(self, req, timeout):
+                        self.tried.append(req.full_url.split("/v1/")[0])
+                        answer = answers[len(self.tried) - 1]
+                        if isinstance(answer, Exception):
+                            raise answer
+                        return contextlib.closing(io.BytesIO(answer))
+                return Opener()
+            sealed = client.urllib.error.HTTPError(voters[1], 503, "sealed", {}, None)
+            down = client.urllib.error.URLError("connection refused")
+            used = opener([down, sealed, signed])
+            with patch.object(client, "capture", side_effect=boundary), patch.object(client.urllib.request, "build_opener", return_value=used):
+                self.assertEqual(client.request("role-run " + "a" * 40, cfg), b"synthetic-result")
+            self.assertEqual(used.tried, voters)
+            refused = opener([client.urllib.error.HTTPError(voters[0], 403, "permission denied", {}, None), signed])
+            with patch.object(client, "capture", side_effect=boundary), patch.object(client.urllib.request, "build_opener", return_value=refused):
+                with self.assertRaises(client.urllib.error.HTTPError):
+                    client.request("role-run " + "a" * 40, cfg)
+            self.assertEqual(refused.tried, voters[:1])
+            for bad in ([], ["http://bao.example"], ["https://bao.example", 7], {"a": 1}):
+                with self.assertRaises(client.Refused):
+                    client.request("role-run " + "a" * 40, dict(cfg, openbao_addr=bad))
+
     def test_wazuh_checks_keep_only_the_existing_queue_targets(self):
         sha = "a" * 40
         for job, args in (("wazuh-manager-check", ["manager", sha, "--check"]),

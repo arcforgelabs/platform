@@ -144,6 +144,9 @@ CURL = "/usr/bin/curl"
 # secure_path does not hold it. Elsewhere (tests), bao comes from PATH.
 TOOLS_BAO = "/opt/platform-tools/bin/bao"
 OPENBAO_HOST = "prod-forge-openbao"
+# Every Raft voter. A standby sends a write on to the leader, so any healthy
+# voter serves this client (scripts/openbao/lib.sh, bao_any_addr).
+OPENBAO_NODES = (OPENBAO_HOST, "prod-forge-openbao-2", "prod-forge-openbao-3")
 MASTER_PATH = "kv-admin/data/cloudflare/master"
 APPROVAL_WAIT = 300  # seconds: the control group's ttl (policies/platform-gateway.hcl)
 # The waiting accessor, for an operator's second ssh session: sudo's use_pty
@@ -240,12 +243,29 @@ def bao_json(args: list[str], token: str, what: str, stdin: bytes | None = None)
     return json.loads(run.stdout or b"{}")
 
 
+def health_code(addr: str) -> str:
+    """sys/health's status: 200 on the active node, 429 on an unsealed standby."""
+    run = subprocess.run([CURL, "--silent", "--output", "/dev/null", "--write-out", "%{http_code}",
+                          "--max-time", "5", f"{addr}/v1/sys/health"], capture_output=True, check=False)
+    return run.stdout.decode(errors="replace").strip()
+
+
 def openbao_addr() -> str:
+    """The active voter if one answers, else the first unsealed standby."""
     run = subprocess.run(["tailscale", "status", "--json"], capture_output=True, check=False)
     suffix = json.loads(run.stdout or b"{}").get("MagicDNSSuffix") if run.returncode == 0 else None
     if not suffix:
         die("no MagicDNS suffix; is tailscale up?")
-    return f"https://{OPENBAO_HOST}.{suffix}:8200"
+    codes = {}
+    for node in OPENBAO_NODES:
+        addr = f"https://{node}.{suffix}:8200"
+        codes[addr] = health_code(addr)
+        if codes[addr] == "200":
+            return addr
+    standby = [addr for addr, code in codes.items() if code == "429"]
+    if standby:
+        return standby[0]
+    die("no OpenBao voter answers as unsealed (" + ", ".join(f"{a} {c or 'none'}" for a, c in codes.items()) + ")")
 
 
 def gateway_login() -> str:
