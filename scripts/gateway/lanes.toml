@@ -271,6 +271,10 @@ why = "changes the box and tunnel of the customer sign-in; Samuel's go names it 
 lane = "one-sitting"
 why = "read-only report of a stopped widgets job; one device approval for the token list"
 
+[job."gateway-widgets.clear-bootstrap-marker"]
+lane = "one-sitting"
+why = "removes the bootstrap marker of a stopped widgets job only if its two tokens cannot work; one device approval for the token list"
+
 [job."place-key.place"]
 lane = "one-sitting"
 why = "a copied key placed from Samuel's session"

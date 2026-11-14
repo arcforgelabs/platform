@@ -235,8 +235,14 @@ secret approvals; bootstrap's broad one-hour token is revoked after every run.
 blocks the route. It prints the names in the job folder, the token names and
 ttl of the bootstrap marker, and the name, id, status, expiry and allowed
 address of each `platform-1184-bootstrap` token (one device approval for the
-parent read). It writes, clears and revokes nothing; a clear or a revoke is a
-later reviewed step.
+parent read). It writes, clears and revokes nothing. A token list that fails
+shows a safe reason: the exit code and the last plain line of `mint-token`.
+`1184 widgets-clear-bootstrap-marker SHA` makes the same read (one device
+approval), then removes `bootstrap.pending` only if the marker has its one
+shape, the job folder holds no key file, the list is complete, and neither
+token of the marker is active with an expiry in the future. In every other
+case it changes nothing and prints why. It revokes nothing and retries
+nothing; a revoke is a later reviewed step.
 Source support is NOT a live go. See the [ordered setup and uncertainty
 contract](../tofu/gateway-widgets/README.md#first-setup).
 The separate Arc-only `1166 console-migrate|console-stripe-values|console-runner-token SHA`
