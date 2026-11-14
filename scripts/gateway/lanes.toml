@@ -47,6 +47,10 @@ why = "makes Vultr API users and their keys with the one-time owner key (first t
 lane = "one-sitting"
 why = "copies the customer Keycloak mail token from OpenBao into its plan and apply key files (#1191)"
 
+[job."reviewed-apply.count"]
+lane = "one-sitting"
+why = "plans tofu/keycloak or tofu/keycloak-host with their apply keys and prints only addresses and counts; never applies (#1191)"
+
 [job."tofu.apply"]
 lane = "named-go"
 why = "a hand apply has no count check in code"

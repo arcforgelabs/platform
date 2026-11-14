@@ -281,6 +281,12 @@ copies the customer Keycloak management client and mail token from OpenBao into
 `plan/keycloak.env` and `apply/keycloak.env`, which are the only key files the
 plan and apply routes give `tofu/keycloak`. This is a bridge: at the switch of
 `tofu/keycloak` to OpenBao stack keys (#756) these copies go. Lane one-sitting.
+`1191 tofu-count-keycloak|keycloak-host SHA` runs `platform-reviewed-apply
+count`: steps 1 to 3 of the bounded apply (source, init, a saved plan with the
+apply keys, show -json), then it prints each change's address and action and
+the counts. It never applies and prints no plan text or value. It exists
+because `tofu/keycloak` has no read-only Cloudflare plan key yet
+(`keycloak-provider-plan`). Lane one-sitting.
 The separate Arc-only 1184 widgets-state-key|bootstrap-plan|bootstrap|mint|plan|apply SHA
 route runs only platform-gateway-widgets for Gandalf #1164. The bootstrap-plan
 mode shows its full refreshed plan without apply before the live go. Bootstrap admits
