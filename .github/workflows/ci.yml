@@ -1,9 +1,10 @@
 # CI: every pull request check, in the upstream openclaw/openclaw ci.yml shape.
 # The preflight job reads the changed paths and turns each lane on or off
 # (.github/scripts/ci-scope.py). platform/ci-gate is the one required check: it
-# passes when every selected lane passed or was skipped. Push to main and a
-# manual run select every lane. Nothing here deploys: a deploy is a separate
-# manual gateway cut with a Deploy record (docs/tracking.md).
+# passes when every selected lane passed or was skipped. A push to main selects
+# the lanes its commits changed, as upstream does; a manual run selects every
+# lane. Nothing here deploys: a deploy is a separate manual gateway cut with a
+# Deploy record (docs/tracking.md).
 # Lane steps are copied unchanged from the per-area workflows they replace.
 name: CI
 on:
@@ -60,8 +61,8 @@ jobs:
       id: scope
       env:
         EVENT: ${{ github.event_name }}
-        BASE: ${{ github.event.pull_request.base.sha }}
-        HEAD: ${{ github.event.pull_request.head.sha }}
+        BASE: ${{ github.event_name == 'push' && github.event.before || github.event.pull_request.base.sha }}
+        HEAD: ${{ github.event_name == 'push' && github.sha || github.event.pull_request.head.sha }}
         SCOPES: '{"check-shard": ["tofu/**", "versions.yaml", "docs/ssh-exceptions.md", "docs/tag-exceptions.md"], "security-fast": ["**"], "checks-box-policy": ["tofu/**", "ansible/**", "scripts/policy/**",
           "docs/box-exceptions.md"], "checks-roles": ["ansible/**", "scripts/**", "versions.yaml", "catalogue/**", "docs/secrets/cloudflare-rotation.toml"], "check-docs": ["docs/**"], "checks-arc-a2a": ["tofu/arc-a2a/**"], "checks-clawrouter-access": ["tofu/clawrouter-access/**"], "checks-console":
           ["tofu/console/**", "tofu/stripe/**", "customers/**", "scripts/console/**", "catalogue/**", "ui/worker/migrations/**", "ansible/roles/gateway-runner/files/platform-console", "ansible/roles/gateway-runner/tests/test-platform-console.py"], "checks-ui": ["ui/**", "tofu/console/bundle/**", "scripts/console/**"], "checks-extensions": ["extensions/**"], "checks-ui-sign-in": ["ui/theme/**", "ui/e2e/**", "ui/pnpm-lock.yaml", "tofu/keycloak/**", "ansible/roles/keycloak/**"], "checks-clawsweeper-worker": ["tofu/clawsweeper-worker/**", "scripts/clawsweeper/**"], "checks-crabbox-coordinator": ["tofu/crabbox-coordinator/**", "scripts/crabbox/**"], "checks-customers-tofu-test": ["versions.yaml",
@@ -77,7 +78,9 @@ jobs:
           "scripts/install-ansible", "ansible/roles/security-agent/**", "ansible/roles/wazuh-manager/**", "ansible/playbooks/security-monitoring.yml", "ansible/inventory/hosts.yml", "tofu/wazuh-host/**",
           "tofu/grafana/**"], "checks-workstation": ["versions.yaml", "scripts/install-ansible", "tofu/tailscale/devices.*", "tofu/tailscale/policy.hujson", "tofu/tailscale/test-devices.py", "ansible/inventory/hosts.yml",
           "ansible/playbooks/workstation.yml", "ansible/roles/workstation/**", "ansible/playbooks/workstation-audit.yml", "scripts/workstation/**", "workstations/**"], "checks-zone-security": ["tofu/zone-security/**"]}'
-      run: python3 -I .github/scripts/ci-scope.py >> "$GITHUB_OUTPUT"
+      run: |
+        python3 -I .github/scripts/test-ci-scope.py >&2
+        python3 -I .github/scripts/ci-scope.py >> "$GITHUB_OUTPUT"
     - name: An order runner pull request changes only one customer file
       env:
         EVENT: ${{ github.event_name }}
