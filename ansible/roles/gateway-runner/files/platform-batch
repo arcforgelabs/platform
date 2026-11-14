@@ -191,8 +191,9 @@ def steps_for(jobs) -> list[str]:
     return first + [CHECK[job] for job in rest if job in CHECK] + rest
 
 
-def plan(gh, sha: str, base, rules: list[dict], lanes: dict) -> dict:
-    """What a run at sha does, from the last good commit base (or None)."""
+def plan(gh, sha: str, start, rules: list[dict], lanes: dict) -> dict:
+    """What a run at sha does, from start: (last good commit or None, every job)."""
+    base, every = start
     result = {"from": base, "to": sha, "files": 0, "steps": [], "outside": [], "unknown": [], "held": [],
               "current": False, "note": ""}
     needed, outside = set(), {}
@@ -200,10 +201,10 @@ def plan(gh, sha: str, base, rules: list[dict], lanes: dict) -> dict:
         needed, result["note"] = set(ORDER), "no last good run: every batch job runs"
     else:
         status, paths, partial = gh.changes(base, sha)
-        if status in ("identical", "behind"):
+        if status == "behind" or (status == "identical" and not every):
             result.update(current=True, note="nothing new: the last good run is at or after this commit")
             return result
-        if status != "ahead":
+        if status not in ("ahead", "identical"):
             raise Refused(f"{sha[:12]} is not after the last good run {base[:12]} (compare status {status!r})")
         result["files"] = len(paths)
         for path in paths:
@@ -214,6 +215,8 @@ def plan(gh, sha: str, base, rules: list[dict], lanes: dict) -> dict:
             needed.update(rule.get("jobs", []))
             if rule.get("outside"):
                 outside.setdefault(rule["outside"], []).append(path)
+        if every:
+            needed, result["note"] = set(ORDER), "the role was run outside the batch: every batch job runs"
         if partial:
             raise Refused(f"GitHub lists at most {FILE_LIMIT} changed files, so some files have no check; "
                           "run the batch at an earlier commit on main first; nothing ran")
@@ -247,14 +250,15 @@ def last_good():
 
 
 def base_commit(good):
-    """The commit to compare from, or None (every job runs). A role run since
-    the last good run, outside the batch, makes the last good run unknown."""
+    """The commit to compare from (or None) and True when every job must run:
+    a role run since the last good run, outside the batch, changed the tools.
+    The compare still runs, so the no-rule and "behind" checks still hold."""
     if good is None:
-        return None
+        return None, True
     if good.get("role") != role_commit():
         say(f"the gateway role was run outside the batch (at {role_commit()[:12] or 'no commit'}): every batch job runs")
-        return None
-    return good["commit"]
+        return good["commit"], True
+    return good["commit"], False
 
 
 def batch_lock() -> int:
@@ -357,6 +361,7 @@ def timer(state: str, by: str, record: str = "") -> dict:
 
 def timer_run() -> int:
     on = read_json(os.path.join(STATE, "timer-on"))
+    on = on if isinstance(on, dict) or on is None else {}
     if on is None:
         say("the batch timer is off; nothing ran")
         return 0

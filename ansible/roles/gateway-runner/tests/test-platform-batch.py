@@ -67,7 +67,7 @@ def lanes_with(**rows):
 class Plan(unittest.TestCase):
     def plan(self, paths, base=BASE, **kw):
         gh = FakeGitHub(paths=paths, **kw)
-        return batch.plan(gh, SHA, base, *batch.read_rules(gh, SHA))
+        return batch.plan(gh, SHA, (base, base is None), *batch.read_rules(gh, SHA))
 
     def test_docs_only_needs_no_step(self):
         p = self.plan(["docs/tracking.md", "README.md", ".github/workflows/ci.yml"])
@@ -195,6 +195,15 @@ class Run(unittest.TestCase):
         self.assertEqual(self.run_batch(FakeGitHub(status="identical"))[0], 0)
         self.assertEqual([os.path.basename(r[0]) for r in self.calls],
                          ["platform-role-self", "platform-wazuh", "platform-wazuh", "platform-wazuh"])
+
+    def test_after_a_role_drift_the_map_and_the_behind_check_still_hold(self):
+        self.good(SHA, role=SHA)
+        Path(batch.ROLE_REF).write_text(BASE + "\n")
+        with self.assertRaisesRegex(batch.Refused, "no rule in batch-map.toml"):
+            self.run_batch(FakeGitHub(paths=["new-top-folder/x"]))
+        self.assertEqual(self.run_batch(FakeGitHub(status="behind"))[0], 0)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(json.loads((self.state / "last-good").read_text())["commit"], SHA)
 
     def test_nothing_new_runs_nothing(self):
         self.good(SHA)
