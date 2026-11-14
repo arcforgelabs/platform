@@ -12,6 +12,7 @@
 #               TF_VAR_irm_username (a Grafana login, not secret),
 #               TF_VAR_tailscale_oauth_client (the secret only),
 #               TF_VAR_operator_ssh_public_key (not secret), and others
+#   --openbao   direct OpenBao placement; no envfile; one staff approval
 #   --copied    the key is on the clipboard already: do not wait for Enter
 #               (for a run with no terminal)
 #   --replace   replace a line that is there already
@@ -40,8 +41,10 @@ usage() { die "usage: place-copied [--copied] [--replace] [--scopes '<scope> ...
 copied=false
 replace=""
 scopes=""
+openbao=""
 while [ $# -gt 0 ]; do
   case "$1" in
+    --openbao) openbao=" --openbao"; shift ;;
     --copied) copied=true; shift ;;
     --replace) replace=" --replace"; shift ;;
     --scopes) [ $# -ge 2 ] || usage; scopes="$2"; shift 2 ;;
@@ -78,7 +81,7 @@ tailscale_scopes() { # <client id>
     python3 -I -c 'import json, sys; print(" ".join(sorted(json.load(sys.stdin).get("scope", "").split())))'
 }
 place() { # <name> <value>
-  printf '%s\n' "$2" | ssh -o BatchMode=yes "$GATEWAY_HOST" "sudo -n /usr/local/sbin/place-key $target $1$replace"
+  printf '%s\n' "$2" | ssh -o BatchMode=yes "$GATEWAY_HOST" "sudo -n /usr/local/sbin/place-key$openbao $target $1$replace"
 }
 
 if ! $copied; then
@@ -117,7 +120,7 @@ esac
 
 place "$name" "$key" || { key=""; die "place-key on $GATEWAY_HOST refused $name; the clipboard still holds it"; }
 key=""
-if [ -n "$client_id" ]; then
+if [ -n "$client_id" ] && [ -z "$openbao" ]; then
   place TAILSCALE_OAUTH_CLIENT_ID "$client_id" ||
     die "the secret is placed but TAILSCALE_OAUTH_CLIENT_ID is not; run again with --replace"
 fi

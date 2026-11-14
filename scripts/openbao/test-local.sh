@@ -78,6 +78,27 @@ for p in "$REPO"/scripts/openbao/policies/*.hcl; do
 done
 bao auth enable -path=cert cert >/dev/null
 bao secrets enable -path=secret -version=2 kv >/dev/null
+
+# #756: prove response wrapping is a real server-side capability boundary,
+# not a CLI convention selecting /plan from an apply-capable machine token.
+bao secrets enable -path=kv-platform -version=2 kv >/dev/null
+bao kv put kv-platform/stacks/synthetic/plan TF_VAR_example=synthetic-plan >/dev/null
+bao kv put kv-platform/stacks/synthetic/apply TF_VAR_example=synthetic-apply >/dev/null
+reader="$(bao token create -policy=stack-key-reader -no-default-policy -field=token)"
+wrapped="$(BAO_TOKEN="$reader" bao read -wrap-ttl=60s -format=json kv-platform/data/stacks/synthetic/plan | jq -r .wrap_info.token)"
+if BAO_TOKEN="$wrapped" bao kv get kv-platform/stacks/synthetic/apply >/dev/null 2>&1; then
+  die "plan wrapping capability could read apply"
+fi
+wrapped="$(BAO_TOKEN="$reader" bao read -wrap-ttl=60s -format=json kv-platform/data/stacks/synthetic/plan | jq -r .wrap_info.token)"
+BAO_TOKEN="$wrapped" bao unwrap -format=json | jq -e '.data.data.TF_VAR_example == "synthetic-plan"' >/dev/null
+if BAO_TOKEN="$wrapped" bao unwrap >/dev/null 2>&1; then die "wrapping capability reused"; fi
+# The installed helper's unwrap entry point is tested with the reader part.
+BAO_TOKEN="$reader" bao token revoke -self >/dev/null
+unset wrapped reader
+say "stack wrapping: exact plan response, no apply read, single use"
+# Focused local proof avoids the unrelated long certificate-renewal drill.
+if [ "${1:-}" = --stack-keys-only ]; then exit 0; fi
+
 bao write auth/cert/certs/prod-forge-gateway certificate=@"$work/gateway.crt" \
   token_policies=platform-gateway >/dev/null
 GATEWAY_CERT="$work/gateway.crt" GATEWAY_KEY="$work/gateway.key"

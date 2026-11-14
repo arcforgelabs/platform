@@ -633,3 +633,14 @@ coordinator slot. A fix in the job's own files runs under that go.
 Drafts and remaining gates: deploy-drafts/openbao-raft/record.md. Customer commands,
 runtime secret-delivery changes (#756/#758) and bootstrap/logging (#748) have
 separate owners; this section changes none of their command contracts.
+
+### Stack-key OpenBao mode (#756; source-only)
+
+Vault side only so far: placement, migration and the mint writer. No gateway
+tool reads a stack key from OpenBao until the reader part merges.
+[Stack credential contract](stack-keys.md) owns exact wrapped-response
+isolation, direct place-copied/place-key OpenBao mode, migration and per-stack
+cutover. [Draft Deploy/queue](deploy-drafts/stack-keys-756.md) is not approval.
+File fallback remains until recorded cutover; Bao failure then fails closed.
+No envfile/client removal is authorized. Commands still take main; saved
+allow rules do not change.

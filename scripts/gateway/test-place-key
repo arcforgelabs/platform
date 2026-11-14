@@ -45,6 +45,56 @@ class PlaceKeyTests(unittest.TestCase):
         with open(path) as f:
             return f.read()
 
+    def test_openbao_no_env_file_merge_migration_and_denied_inputs(self):
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        store = {}
+        def read(path):
+            return store.get(path, ({}, 0))
+        def bao(args, token, stdin=None):
+            if args[0] == "write":
+                key = args[1].replace("kv-platform/data/", "kv-platform/", 1)
+                body = json.loads(stdin)
+                _, version = read(key)
+                if body["options"]["cas"] != version:
+                    return SimpleNamespace(returncode=2)
+                store[key] = (body["data"], version + 1)
+            return SimpleNamespace(returncode=0)
+        fake = SimpleNamespace(master_from_openbao=lambda **kw: "approval-marker",
+                               gateway_login=lambda: "synthetic", read_openbao_stack=read, bao=bao)
+        value = "tskey" + "-client-abcdefgh-synthetic-not-live"
+        # Preflight must not open values, authenticate or call any API.
+        with patch("builtins.open", side_effect=AssertionError("preflight read a value")), patch.object(pk, "mint_module", side_effect=AssertionError("preflight called API")):
+            self.assertEqual(self.run_main(["--migrate-openbao", "apply/tailscale.env", "--preflight"], "")[0], 0)
+            self.assertEqual(self.run_main(["--openbao", "plan/new-stack.env", "TAILSCALE_OAUTH_CLIENT_SECRET", "--preflight"], "")[0], 0)
+        with patch.object(pk, "mint_module", return_value=fake):
+            code, out, err = self.run_main(["--openbao", "plan/new-stack.env", "TAILSCALE_OAUTH_CLIENT_SECRET"], value)
+            self.assertEqual(code, 0, err)
+            self.assertEqual(store["kv-platform/stacks/new-stack/plan"],
+                             ({"TAILSCALE_OAUTH_CLIENT_SECRET": value, "TAILSCALE_OAUTH_CLIENT_ID": "abcdefgh"}, 1))
+            self.assertFalse(os.path.exists(os.path.join(self.dir, "plan/new-stack.env")))
+            self.assertNotIn(value, out + err)
+            # A second placement must not clobber the pair; explicit replacement
+            # preserves unrelated fields and uses the current CAS version.
+            self.assertEqual(self.run_main(["--openbao", "plan/new-stack.env", "TAILSCALE_OAUTH_CLIENT_SECRET"], value)[0], 1)
+            self.assertEqual(self.run_main(["--openbao", "plan/new-stack.env", "TF_VAR_linode_token"], "abcdefgh")[0], 0)
+            self.assertEqual(store["kv-platform/stacks/new-stack/plan"][1], 2)
+            before = self.read(self.env)
+            code, out, err = self.run_main(["--migrate-openbao", "apply/tailscale.env"], "")
+            self.assertEqual(code, 0, err)
+            self.assertEqual(self.read(self.env), before)
+            self.assertEqual(store["kv-platform/stacks/tailscale/apply"],
+                             ({"AWS_ACCESS_KEY_ID": "a", "AWS_SECRET_ACCESS_KEY": "b"}, 1))
+            self.assertEqual(self.run_main(["--migrate-openbao", "apply/tailscale.env"], "")[0], 1)
+            for target, name, bad in [("apply/../bad.env", "TF_VAR_linode_token", "abcdefgh"),
+                                       ("plan/new.env", "PATH", "abcdefgh"),
+                                       ("plan/new.env", "TF_VAR_linode_token", "abcdefgh\nPATH=bad")]:
+                snapshot = dict(store)
+                self.assertEqual(self.run_main(["--openbao", target, name], bad)[0], 1)
+                self.assertEqual(store, snapshot)
+            os.chmod(self.env, 0o644)
+            self.assertEqual(self.run_main(["--migrate-openbao", "apply/tailscale.env"], "")[0], 1)
+
     def test_a_second_writer_waits_its_turn(self):
         # #353 finding 9: one lock per env folder, shared with linode-mint-token,
         # so two runs at once cannot lose a line.

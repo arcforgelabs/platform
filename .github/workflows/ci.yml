@@ -217,6 +217,9 @@ jobs:
         python3 -m venv "$RUNNER_TEMP/agent-venv"
         "$RUNNER_TEMP/agent-venv/bin/pip" install -q jinja2==3.1.6 pyyaml==6.0.2
         PATH="$RUNNER_TEMP:$RUNNER_TEMP/agent-venv/bin:$PATH" scripts/openbao/test-local.sh
+        # Stack keys (#756): the pinned bao CLI makes one CAS write, with no
+        # retry and no redirect replay, against a throwaway TLS server.
+        PATH="$RUNNER_TEMP:$PATH" python3 -I scripts/cloudflare/test-bao-cas-cli
         # The transit unseal box seals a second throwaway server (#675).
         PATH="$RUNNER_TEMP:$PATH" scripts/openbao/test-unseal-local.sh
     - name: platform-wazuh takes only its fixed steps
@@ -756,6 +759,7 @@ jobs:
         python3 scripts/gateway/test-place-key
         python3 scripts/gateway/test-queue-check
         bash scripts/gateway/test-place-copied
+        python3 -I scripts/cloudflare/test-mint-token
     - name: Test the YubiKey PIN window
       run: bash scripts/test-yubikey-pin-window
   checks-keycloak:

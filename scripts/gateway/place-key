@@ -4,6 +4,8 @@
     <value> | sudo place-key <plan|apply>/<stack>.env <NAME> [--replace]
               sudo place-key --remove <plan|apply>/<stack>.env <NAME>
               sudo place-key --copy <plan|apply>/<from>.env <plan|apply>/<stack>.env <NAME>
+    <value> | sudo place-key --openbao <plan|apply>/<stack>.env <NAME> [--replace]
+              sudo place-key --migrate-openbao <plan|apply>/<stack>.env
     <pem>   | sudo place-key github-app.pem [--replace]
     <json>  | sudo place-key github-app.json [--replace]
     <value> | sudo place-key order-runner/stripe-restricted-key [--replace]
@@ -465,7 +467,130 @@ def place_key_file(secrets: str, target: str, text: str, replace: bool) -> str:
     return action
 
 
+def mint_module():
+    # Both scripts are installed root-owned together. No caller-supplied path.
+    import importlib.machinery
+    import importlib.util
+    from pathlib import Path
+    path = Path(__file__).with_name("mint-token")
+    if not path.exists():
+        path = Path(__file__).resolve().parents[1] / "cloudflare/mint-token"
+    loader = importlib.machinery.SourceFileLoader("stack_mint", str(path))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+def stack_path(target):
+    if not ENV_FILE_RE.fullmatch(target):
+        die("the target must be plan/<stack>.env or apply/<stack>.env")
+    mode, stack = target.removesuffix(".env").split("/")
+    return f"kv-platform/data/stacks/{stack}/{mode}"
+
+
+def put_stack(target, values, replace=False, migrate=False):
+    """CAS merge only. One staff approval, no env file and no value output."""
+    path = stack_path(target)
+    mint = mint_module()
+    # This approved read is an authorization sentinel, NOT a provider key.
+    # A single placement can carry a complete OAuth pair atomically.
+    mint.master_from_openbao(path="kv-admin/data/platform/stack-write")
+    old, version = mint.read_openbao_stack(path.replace("kv-platform/data/", "kv-platform/", 1))
+    token = mint.gateway_login()
+    try:
+        if migrate and version:
+            die("migration requires a new OpenBao path; no overwrite")
+        if not replace and set(old) & set(values):
+            die("OpenBao already holds that name; pass --replace")
+        body = json.dumps({"options": {"cas": version}, "data": {**old, **values}}).encode()
+        result = mint.bao(["write", path, "-"], token, stdin=body)
+        if result.returncode:
+            die("OpenBao CAS write refused; reread before retrying")
+    finally:
+        mint.bao(["token", "revoke", "-self"], token)
+
+
+def direct_openbao(argv, stdin):
+    replace = "--replace" in argv
+    args = [a for a in argv if a != "--replace"]
+    if len(args) != 2:
+        die("use --openbao plan|apply/<stack>.env NAME [--replace]")
+    target, name = args
+    stack_path(target)
+    if name not in NAMES or name == "GITHUB_APP_PERMISSIONS":
+        die("name is not supported for direct OpenBao placement")
+    data = stdin if stdin is not None else sys.stdin.read(MAX_INPUT + 1)
+    value = data.strip("\n")
+    if len(data) > MAX_INPUT or not VALUE_RES.get(name, VALUE_RE).fullmatch(value):
+        die("stdin did not hold one valid credential line")
+    values = {name: value}
+    if name == "TAILSCALE_OAUTH_CLIENT_SECRET":
+        pair = re.fullmatch(r"tskey-client-([A-Za-z0-9]+)-[A-Za-z0-9-]+", value)
+        if not pair:
+            die("stdin did not hold a Tailscale OAuth client secret")
+        values["TAILSCALE_OAUTH_CLIENT_ID"] = pair[1]
+    put_stack(target, values, replace)
+    print(f"place-key: placed {name} in OpenBao {target}; no env file")
+
+
+def migrate_openbao(target, secrets):
+    stack_path(target)
+    folder = os.path.join(secrets, target.split('/')[0])
+    check_folder(folder)
+    held = lock(folder)
+    try:
+        path = os.path.join(secrets, target)
+        check_file(path)
+        with open(path) as f:
+            lines = f.read(MAX_INPUT * 16 + 1)
+        if len(lines) > MAX_INPUT * 16:
+            die("migration input too large")
+        values = {}
+        allowed = re.compile(r"CLOUDFLARE_API_TOKEN|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|GITHUB_TOKEN|GITHUB_OWNER|TAILSCALE_OAUTH_CLIENT_ID|TAILSCALE_OAUTH_CLIENT_SECRET|B2_APPLICATION_KEY_ID|B2_APPLICATION_KEY|VULTR_API_KEY|KEYCLOAK_CLIENT_ID|KEYCLOAK_CLIENT_SECRET|KEYCLOAK_ACCESS_TOKEN|GRAFANA_AUTH|GRAFANA_CLOUD_ACCESS_POLICY_TOKEN|TF_VAR_[a-z0-9_]+")
+        for line in lines.splitlines():
+            if not line or line.startswith('#'):
+                continue
+            key, sep, value = line.partition('=')
+            if not sep or key in values or not value or '\0' in value:
+                die("malformed or duplicate migration credential")
+            if key == 'PLAN_REFRESH':
+                if not target.startswith('plan/') or value != 'false':
+                    die("PLAN_REFRESH=false is plan-only")
+            elif not allowed.fullmatch(key):
+                die("unsupported migration name; preserve file fallback")
+            values[key] = value
+        if not values:
+            die("migration input empty")
+        put_stack(target, values, migrate=True)
+    finally:
+        os.close(held)
+    print(f"place-key: migrated {target}; old file PRESERVED; cutover requires empty plan")
+
+
 def main(argv: list[str], stdin: str | None = None, secrets: str = SECRETS) -> None:
+    if "--preflight" in argv:
+        args = [a for a in argv if a != "--preflight"]
+        if len(args) == 2 and args[0] == "--migrate-openbao":
+            stack_path(args[1])
+            check_folder(os.path.join(secrets, args[1].split('/')[0]))
+            check_file(os.path.join(secrets, args[1]))
+        elif len(args) == 3 and args[0] == "--openbao":
+            stack_path(args[1])
+            if args[2] not in NAMES or args[2] == "GITHUB_APP_PERMISSIONS":
+                die("unsupported direct placement name")
+        else:
+            die("--preflight is for one OpenBao placement or migration target")
+        print("place-key: input preflight passed; no value read, no API called")
+        return
+    if argv[:1] == ["--openbao"]:
+        direct_openbao(argv[1:], stdin)
+        return
+    if argv[:1] == ["--migrate-openbao"]:
+        if len(argv) != 2:
+            die("use --migrate-openbao plan|apply/<stack>.env")
+        migrate_openbao(argv[1], secrets)
+        return
     if argv[:1] == ["--remove"]:
         if len(argv) != 3:
             die(__doc__.split("\n\n")[1])
