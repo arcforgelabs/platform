@@ -88,6 +88,7 @@ def capture(argv, env, data=None):
         if result:
             failed = Refused("transport failed; remote outcome unknown, reconcile")
             failed.status = result
+            failed.err = bytes(chunks["err"])  # Only send_key reads it, for the gateway's fixed refusal line.
             raise failed
         return bytes(chunks["out"])
 
@@ -101,9 +102,21 @@ def send_key(argv, env, data):
         status = getattr(failed, "status", 255)
         if status == 255:
             raise
+        # The owner's own refusal line is a fixed text that names the slot, the file and
+        # the env name, never a value (platform-order-setup key_slot passes on only
+        # place-key's own lines). It is passed on only in that form, and never when it
+        # holds the key: run 1 of #1230 stopped here with no cause shown.
+        key = data.strip()
+        said = [line for line in getattr(failed, "err", b"").decode("utf-8", "replace").splitlines()
+                if REFUSAL.fullmatch(line) and key not in line.encode()]
         raise Refused("the gateway refused or ended the key job (exit " + str(status) + "); this is not a transport failure. "
-                      "A slot that holds a key, a missing env file and a wrong form are refused. "
-                      "Check with admit and the plan of the stack before a retry") from None
+                      + (said[-1] + ". " if said else "A slot that holds a key, a missing env file and a wrong form are refused. ")
+                      + "Check with admit and the plan of the stack before a retry") from None
+
+
+# The one stderr line of the key input job that the caller sees (platform-order-setup main).
+# "stopped:" names an error type only, for example a lock that was not free in time.
+REFUSAL = re.compile(r"platform-order-setup (refused: [A-Za-z0-9 ,;:./_()-]{1,300}|stopped: [A-Za-z]{1,60})")
 
 
 JOB_ID = r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}"
