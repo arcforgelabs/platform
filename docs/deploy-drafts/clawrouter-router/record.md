@@ -23,10 +23,10 @@ the audio transcription route. Vars and the admin token hash are kept
 
 ### Gates before this record opens
 1. PR #1261 merged (bundle, stack, wrapper fixes for the v0.5.0 API).
-2. #1279 part B: the live source range is known, and it is at or after the
-   usage receipt producer 8c25f8109434adfc4a5aa60b4888e53be3b732e7. If it is
-   before it, the usage queue must be empty at step 6 (old producer, strict
-   consumer).
+2. DONE (#1279 part B, 14 Nov 2026): the live edge script is byte-identical
+   to a build of upstream #269 to #271 (3e31abb to 9a68cf6), which is after
+   both the grant attachment boundary and the usage receipt producer
+   8c25f81. Queue backlog was 0 in 3 samples. The step 6 queue check stays.
 3. Deploy #1196 applied, and the router admin token placed on the gateway
    (ClawRouter activation record, step 3), so the snapshot job can read.
 4. No other job holds the Cloudflare account's Workers lane.
