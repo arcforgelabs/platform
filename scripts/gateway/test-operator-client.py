@@ -803,6 +803,8 @@ class IntegrationTests(unittest.TestCase):
             "staff-keycloak-apply " + sha: ["platform-staff-keycloak", "apply", sha],
             "openbao-raft-playbook-check " + sha: ["platform-openbao", "raft-playbook-check", sha],
             "openbao-raft-check " + sha: ["platform-openbao", "raft-check", sha],
+            # The sign-in agent apply: the one real OpenBao playbook on Arc's route.
+            "openbao-agent " + sha: ["platform-openbao", "agent", sha],
             "tofu-plan-github " + sha: ["platform-reviewed-plan", "tofu/github", sha],
             # #1166: the two no-stop jobs of the first team server order.
             "1166 console-migrate " + sha: ["platform-console", "migrate", sha],
@@ -829,14 +831,14 @@ class IntegrationTests(unittest.TestCase):
                "customer-apply c0test " + sha + " --tags=all", "customer-apply ../c0test " + sha, "customer-destroy c0test " + sha,
                "staff-keycloak-fetch-sealed " + sha, "staff-keycloak-apply main",
                "openbao-playbook " + sha, "openbao-raft-playbook " + sha, "openbao-init " + sha, "openbao-staff " + sha,
-               "openbao-raft-staff " + sha, "openbao-unseal-open " + sha, "openbao-arc-keys " + sha, "openbao-drill-host-up " + sha]
+               "openbao-raft-staff " + sha, "openbao-unseal-open " + sha, "openbao-agent main", "openbao-agent " + sha + " --limit=all", "openbao-unseal-playbook " + sha, "openbao-arc-keys " + sha, "openbao-drill-host-up " + sha]
         for wire in bad:
             with self.subTest(wire=wire), patch.object(client, "trusted_file") as read, self.assertRaises(client.Refused):
                 client.request(wire, cfg)
             read.assert_not_called()
             with self.assertRaises(ValueError):
                 forced.commands(wire)
-        for tool, args in (("platform-openbao", "playbook " + sha), ("platform-openbao", "raft-staff " + sha), ("platform-openbao", "init " + sha),
+        for tool, args in (("platform-openbao", "playbook " + sha), ("platform-openbao", "raft-playbook " + sha), ("platform-openbao", "unseal-playbook " + sha), ("platform-openbao", "agent main"), ("platform-openbao", "raft-staff " + sha), ("platform-openbao", "init " + sha),
                            ("platform-staff-keycloak", "fetch-sealed"), ("platform-customer-gateway", "model-login c0test " + sha),
                            ("platform-customer-gateway", "apply c0test main"), ("platform-reviewed-plan", "tofu/bootstrap " + sha)):
             self.assertFalse(any(path.endswith("/" + tool) and re.fullmatch(rule, args) for path, rule in grants), (tool, args))

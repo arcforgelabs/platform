@@ -32,7 +32,7 @@ outputs at each run; no file on the gateway holds a copy.
    owner sets PEOPLE_AUD and ADMIN_AUD after step 5).
 
 ### How it will be applied
-NOT RUN. Order, one gateway job at a time:
+NOT RUN. Run the steps in this order; each step needs the one before it:
 1. `sudo -n platform-tofu plan tofu/bootstrap`, then apply: exactly 1 add (the
    `arcforge-platform-tfstate-clawrouter-access` bucket), 0 change, 0 destroy.
 2. `sudo -n platform-tofu new-state-key tofu/clawrouter-access`.
