@@ -1,0 +1,15 @@
+# The batch timer (piece E). It fires every 6 hours, as upstream's
+# update-team-server timer does, but its service runs only while
+# /var/lib/platform-batch/timer-on exists. "platform-batch timer on|off"
+# makes or removes that file; the role never makes it, so the timer is off
+# until an operator turns it on.
+[Unit]
+Description=Start a gateway batch run every 6 hours while the batch timer is on
+
+[Timer]
+OnCalendar=*-*-* 05/6:17:00 UTC
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

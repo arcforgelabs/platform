@@ -160,7 +160,9 @@ def request(command, config, data=None):
         raise Refused("the key input job cannot run as a detached job")
     order = order or keyed or (command_checked == "1166 order-remove-key-vultr-owner")
     status = command_checked in ("wazuh-status", "wazuh-alloy-pause")
-    if not reads and not setup and not tools and not widgets and not plan and not lane and not apply and not retire and not check and not order and not job and not team and not status and not (pickup and int(pickup[1]) <= 4194304):
+    # Piece E: the batch run, its dry run, its status and the timer switch; both machines.
+    batch = re.fullmatch(r"batch-(status|timer-off)|batch-timer-on [1-9][0-9]{0,6}|batch-plan [0-9a-f]{40}|batch-run [1-9][0-9]{0,6} [0-9a-f]{40}", command_checked)
+    if not batch and not reads and not setup and not tools and not widgets and not plan and not lane and not apply and not retire and not check and not order and not job and not team and not status and not (pickup and int(pickup[1]) <= 4194304):
         raise Refused("invalid command")
     # Owner-installed selection only: role, principal and account are inseparable.
     identities = {

@@ -100,6 +100,20 @@ def commands(original):
     if team:
         return [("/usr/local/sbin/platform-team-gateway", *team.groups())]
 
+    # Piece E: one batch run for every change merged since the last good run.
+    # Both accounts; the owner checks the map, the lanes and the commit itself.
+    # timer-on takes the Deploy record that holds Samuel's go (named-go lane); code
+    # cannot check the go itself, so the record is the check.
+    if original in ("batch-status", "batch-timer-off"):
+        return [("/usr/local/sbin/platform-batch", *original[len("batch-"):].split("-"))]
+    batch = re.fullmatch(r"batch-plan ([0-9a-f]{40})|batch-run ([1-9][0-9]{0,6}) ([0-9a-f]{40})|batch-timer-on ([1-9][0-9]{0,6})", original)
+    if batch and batch[1]:
+        return [("/usr/local/sbin/platform-batch", "plan", batch[1])]
+    if batch and batch[2]:
+        return [("/usr/local/sbin/platform-batch", "run", batch[2], batch[3])]
+    if batch:
+        return [("/usr/local/sbin/platform-batch", "timer", "on", batch[4])]
+
     pickup = re.fullmatch(r"781 device-pickup ([1-9][0-9]{0,6})", original)
     if pickup and int(pickup[1]) <= 4194304:
         return [("/usr/local/sbin/platform-device-pickup", pickup[1])]
