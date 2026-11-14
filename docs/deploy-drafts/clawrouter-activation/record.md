@@ -51,7 +51,10 @@ Facts that set this shape (14 Nov 2026):
    catalogue/boxes.json (`router_budget_aud_month`): `team-server` A$200,
    `personal` A$20 (Samuel's card, 14 Nov 2026 13:45 UTC; drafts until the price lock).
 7. Metronome customer per account at a plan order, not only at the first
-   credit top-up (billing go-live thread), before the meter turns on.
+   credit top-up: PR #1272 (`meterAccount` on the first paid or A$0 plan
+   invoice; ingest alias = account ID, as the meter sends). The meter's key
+   (`clawrouter/metronome-key`) and the console's credits key must name the
+   same Metronome environment (sandbox or live), or events have no customer.
 
 ### How it will be applied
 NOT RUN. Each step needs the one before it.
