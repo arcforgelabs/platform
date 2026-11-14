@@ -74,7 +74,7 @@ touch "$work/log/bao.argv"
 
 run() {
   env PATH="$work/bin:$PATH" LOG="$work/log" KVDIR="$work/kv" BAO_ADDR=https://openbao.test:8200 \
-    PLATFORM_TOFU="$work/bin/platform-tofu" KEYCLOAK_RUN_DIR="$work/run" "$deploy" "$@" 2>&1
+    PLATFORM_TOFU="$work/bin/platform-tofu" KEYCLOAK_RUN_DIR="$work/run" KEYCLOAK_SECRETS_DIR="$work/secrets" "$deploy" "$@" 2>&1
 }
 
 # 1. Bad step: refused before any sign-in.
@@ -121,6 +121,29 @@ out="$(run realm)" && ok "realm step runs" || bad "realm failed: $out"
 [ "$(cat "$work/log/realm-secret")" = management-SECRET ] && ok "platform-tofu apply gets the durable secret in its environment" || bad "secret not passed"
 [ "$(cat "$work/log/realm-mail" 2>/dev/null)" = MAIL-SECRET ] && ok "platform-tofu apply gets TF_VAR_mail_token from OpenBao" || bad "mail token not passed"
 
+# mail-delivery: the mail token goes from OpenBao into both key files that
+# the plan and apply routes read; every other line stays; no value printed.
+mkdir -p "$work/secrets/plan" "$work/secrets/apply"
+for m in plan apply; do
+  printf 'CLOUDFLARE_API_TOKEN=cf-%s\nTF_VAR_mail_token=OLD-MAIL\nTF_VAR_management_client_secret=management-SECRET\n' "$m" >"$work/secrets/$m/keycloak.env"
+done
+chmod 0600 "$work/secrets/plan/keycloak.env"; chmod 0644 "$work/secrets/apply/keycloak.env"
+if out="$(run mail-delivery)"; then bad "delivery wrote to a file open to others: $out"; else ok "delivery refuses a key file that is not 0600"; fi
+grep -q OLD-MAIL "$work/secrets/plan/keycloak.env" && ok "a refused delivery changes neither file" || bad "plan file changed before the check of both"
+chmod 0600 "$work/secrets/apply/keycloak.env"
+out="$(run mail-delivery)" && ok "mail-delivery runs" || bad "mail-delivery failed: $out"
+for m in plan apply; do
+  f="$work/secrets/$m/keycloak.env"
+  [ "$(grep -c '^TF_VAR_mail_token=' "$f")" = 1 ] && grep -qx 'TF_VAR_mail_token=MAIL-SECRET' "$f" && ok "$m file holds the one current mail token" || bad "$m file: $(cut -d= -f1 "$f" | tr '\n' ' ')"
+  grep -qx "CLOUDFLARE_API_TOKEN=cf-$m" "$f" && grep -qx 'TF_VAR_management_client_secret=management-SECRET' "$f" && ok "$m file keeps its other keys" || bad "$m file lost a key"
+  [ "$(stat -c %a "$f")" = 600 ] && ok "$m file stays 0600" || bad "$m file mode $(stat -c %a "$f")"
+done
+grep -q MAIL-SECRET <<<"$out" && bad "mail-delivery printed the token" || ok "mail-delivery prints names only"
+grep -q 'delivered TF_VAR_mail_token' <<<"$out" && ok "mail-delivery names what it delivered" || bad "no delivery receipt: $out"
+mv "$work/kv/keycloak-customer_mail" "$work/kv/mail.aside"
+if out="$(run mail-delivery)"; then bad "delivery ran with no mail token in OpenBao"; else ok "delivery stops when OpenBao has no mail token"; fi
+mv "$work/kv/mail.aside" "$work/kv/keycloak-customer_mail"
+
 [ "$(cat "$work/log/realm-identity")" = 'platform-management arcforge' ] && ok "normal realm uses only arcforge durable principal" || bad "wrong normal principal"
 # Read-only capture must stop at transport failure, never enter apply or GET
 # user records. The real filesystem publisher has its own focused regression.
@@ -147,7 +170,7 @@ else
   ok "no secret value in any argv"
 fi
 grep -qE "tunnel-SECRET|AKID-SECRET|SAK-SECRET|MAIL-SECRET|management-SECRET|$adm" <<<"$out" && bad "a secret value was printed" || ok "nothing secret printed"
-[ "$(wc -l <"$work/log/revoked")" -ge 5 ] && ok "the OpenBao token is revoked on every run, failures too" || bad "revokes: $(wc -l <"$work/log/revoked")"
+[ "$(wc -l <"$work/log/revoked")" -ge 8 ] && ok "the OpenBao token is revoked on every run, failures too" || bad "revokes: $(wc -l <"$work/log/revoked")"
 
 echo "$pass passed, $fail failed"
 [ "$fail" = 0 ]

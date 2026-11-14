@@ -198,7 +198,7 @@ At the time of writing (check the owner files above):
 | `sudo -n platform-tofu list-outputs tofu/<stack>` | Read the stack's outputs (addresses, IDs). Each sensitive output shows as `<sensitive>` |
 | `sudo -n platform-tofu plan\|apply\|destroy-target\|list-outputs tofu/customers@box-<box id>` | The same forms on the own state of one customer box ([tofu/customers](../tofu/customers/README.md#one-state-for-each-box)). It has its own lock, so it runs beside other boxes |
 | `sudo -n platform-testbox plan main` / `sweep <deploy record> main [<plan id> ...]` / `show <run id>` | Internal test boxes (platform#804): `plan` shows the plans, cost and Crabbox commands and calls no provider; `sweep` makes, tests and deletes one cloud box per enabled plan from main's code; `show` prints one run's manifests and the Crabbox machine lists taken after each plan |
-| `sudo -n <script> ...` for each `platform_mint_scripts` entry | Mint or place a key (`mint-token`, `linode-mint-token`, `place-key`, ...), run a role or job (`platform-role-self`, `platform-openbao`, `platform-wazuh`, `platform-workstation`, `platform-customer-gateway`, `platform-staff-keycloak`, `platform-console migrate|stripe-values|runner-token`, `platform-order-setup vultr-keys|stripe-state-key|state-buckets|stripe-state-keys|state-setup <main SHA>`, `backup-key <box id> <main SHA>`, `place-key|replace-key <slot>` and `remove-key vultr-owner`), staff Keycloak jobs |
+| `sudo -n <script> ...` for each `platform_mint_scripts` entry | Mint or place a key (`mint-token`, `linode-mint-token`, `place-key`, ...), run a role or job (`platform-role-self`, `platform-openbao`, `platform-wazuh`, `platform-workstation`, `platform-customer-gateway`, `platform-staff-keycloak`, `platform-console migrate|stripe-values|runner-token`, `platform-order-setup vultr-keys|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes <main SHA>`, `backup-key <box id> <main SHA>`, `place-key|replace-key <slot>` and `remove-key vultr-owner`), staff Keycloak jobs |
 
 
 These forms are root only, and **no operator can run them**:
@@ -272,6 +272,11 @@ key files with one device approval each; see
 [first set-up of a stack](gateway-operator-route.md#first-set-up-of-a-stack-1196).
 `tools-run SHA` fills the tool shelf of a commit beside other jobs
 (`platform-role-self tools`).
+`1191 keycloak-mail-delivery SHA` runs `platform-keycloak mail-delivery`: it
+copies the customer Keycloak mail token from OpenBao into
+`plan/keycloak.env` and `apply/keycloak.env`, which are the only key files the
+plan and apply routes give `tofu/keycloak`. This is a bridge: at the switch of
+`tofu/keycloak` to OpenBao stack keys (#756) these copies go. Lane one-sitting.
 The separate Arc-only 1184 widgets-state-key|bootstrap-plan|bootstrap|mint|plan|apply SHA
 route runs only platform-gateway-widgets for Gandalf #1164. The bootstrap-plan
 mode shows its full refreshed plan without apply before the live go. Bootstrap admits
@@ -296,7 +301,7 @@ nothing; a revoke is a later reviewed step.
 Source support is NOT a live go. See the [ordered setup and uncertainty
 contract](../tofu/gateway-widgets/README.md#first-setup).
 The separate Arc-only `1166 console-migrate|console-stripe-values|console-runner-token SHA`
-and `1166 order-vultr-keys|order-stripe-state-key|order-state-buckets|order-stripe-state-keys|order-state-setup SHA`
+and `1166 order-vultr-keys|order-stripe-state-key|order-state-buckets|order-stripe-state-keys|order-state-setup|order-console-key-scopes SHA`
 and `1166 order-backup-key-<box id> SHA` run root-owned platform-console and
 platform-order-setup for the first team server order: fixed modes at a full
 main SHA. Root copies a value from OpenTofu state to its fixed file, or mints
@@ -736,6 +741,13 @@ OpenBao-only additions to the existing fixed platform-openbao dispatcher:
   then revokes ephemeral root. No arbitrary flags/hosts/files reach the dispatcher.
 - sudo -n platform-openbao raft-check <commit>: read-only Raft peer table; succeeds
   only for exactly the three named voters with one leader. No token output.
+- sudo -n platform-openbao raft-recover <commit> (#1216): outage repair, only
+  when no voter is active. Stops the three voters, copies each Raft folder
+  aside, writes peers.json with each voter at its tailnet name, starts -2 and
+  -3, then main. No token or key; deletes nothing.
+- scripts/openbao/staff-ceremony.sh --revoke-stray-root <commit>: recovery-kit
+  PIN/touch; revokes every other root token (one a stopped run left valid),
+  then its own.
 
 These are source interfaces, not installed commands or live approval. Each needs
 reviewed merged main, a Deploy record and one go for the queue that holds
