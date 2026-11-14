@@ -41,7 +41,7 @@ def commands(original):
     apply = re.fullmatch(r"1118 tofu-apply-(prod-forge-openbao|grafana|stripe|console) ([0-9a-f]{40}) (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})", original)
     if apply:
         return [("/usr/local/sbin/platform-reviewed-apply", "tofu/" + apply[1], apply[2], apply[3], apply[4])]
-    widgets = re.fullmatch(r"1184 widgets-(state-key|bootstrap-plan|bootstrap|mint|plan|apply) ([0-9a-f]{40})", original)
+    widgets = re.fullmatch(r"1184 widgets-(state-key|bootstrap-plan|bootstrap|mint|plan|apply|reconcile) ([0-9a-f]{40})", original)
     if widgets:
         return [("/usr/local/sbin/platform-gateway-widgets", *widgets.groups())]
     retire = re.fullmatch(r"1047 retire-worker-(hooks|connect) ([0-9a-f]{40})", original)
