@@ -186,11 +186,14 @@ prod-forge-gateway under `/etc/arcforge/secrets/platform/`.
   and apply routes (`platform-reviewed-plan`, `platform-reviewed-apply`) read
   only `plan/keycloak.env` and `apply/keycloak.env`, so
   `platform-keycloak mail-delivery <main SHA>` (Arc: `1191
-  keycloak-mail-delivery SHA`) copies it there, beside the management client
-  secret. OpenBao stays the source. The token works only from the Keycloak
+  keycloak-mail-delivery SHA`) copies it there, together with the durable
+  management client (the same fields `migrate-management` merges). OpenBao
+  stays the source. The token works only from the Keycloak
   box's addresses, so the copy cannot send mail from the gateway.
   Rotate through the reviewed mint/realm procedure, run `mail-delivery`
-  again, then revoke the old token.
+  again, then revoke the old token. The plan route also needs the planned
+  read-only Cloudflare token (`keycloak-provider-plan`, below); until it is
+  minted, only the apply route can plan this stack.
   Register row: `keycloak-mail-token`.
 
 ### Restoring missing provider/backend deliveries

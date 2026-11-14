@@ -277,7 +277,7 @@ key files with one device approval each; see
 `tools-run SHA` fills the tool shelf of a commit beside other jobs
 (`platform-role-self tools`).
 `1191 keycloak-mail-delivery SHA` runs `platform-keycloak mail-delivery`: it
-copies the customer Keycloak mail token from OpenBao into
+copies the customer Keycloak management client and mail token from OpenBao into
 `plan/keycloak.env` and `apply/keycloak.env`, which are the only key files the
 plan and apply routes give `tofu/keycloak`. This is a bridge: at the switch of
 `tofu/keycloak` to OpenBao stack keys (#756) these copies go. Lane one-sitting.

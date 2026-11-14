@@ -125,7 +125,7 @@ out="$(run realm)" && ok "realm step runs" || bad "realm failed: $out"
 # the plan and apply routes read; every other line stays; no value printed.
 mkdir -p "$work/secrets/plan" "$work/secrets/apply"
 for m in plan apply; do
-  printf 'CLOUDFLARE_API_TOKEN=cf-%s\nTF_VAR_mail_token=OLD-MAIL\nTF_VAR_management_client_secret=management-SECRET\n' "$m" >"$work/secrets/$m/keycloak.env"
+  printf 'CLOUDFLARE_API_TOKEN=cf-%s\nTF_VAR_mail_token=OLD-MAIL\nKEYCLOAK_CLIENT_ID=platform-tofu\nKEYCLOAK_CLIENT_SECRET=OLD-BOOTSTRAP\n' "$m" >"$work/secrets/$m/keycloak.env"
 done
 chmod 0600 "$work/secrets/plan/keycloak.env"; chmod 0644 "$work/secrets/apply/keycloak.env"
 if out="$(run mail-delivery)"; then bad "delivery wrote to a file open to others: $out"; else ok "delivery refuses a key file that is not 0600"; fi
@@ -135,11 +135,14 @@ out="$(run mail-delivery)" && ok "mail-delivery runs" || bad "mail-delivery fail
 for m in plan apply; do
   f="$work/secrets/$m/keycloak.env"
   [ "$(grep -c '^TF_VAR_mail_token=' "$f")" = 1 ] && grep -qx 'TF_VAR_mail_token=MAIL-SECRET' "$f" && ok "$m file holds the one current mail token" || bad "$m file: $(cut -d= -f1 "$f" | tr '\n' ' ')"
-  grep -qx "CLOUDFLARE_API_TOKEN=cf-$m" "$f" && grep -qx 'TF_VAR_management_client_secret=management-SECRET' "$f" && ok "$m file keeps its other keys" || bad "$m file lost a key"
+  grep -qx "CLOUDFLARE_API_TOKEN=cf-$m" "$f" && ok "$m file keeps its provider key" || bad "$m file lost a key"
+  grep -qx 'TF_VAR_management_client_secret=management-SECRET' "$f" && grep -qx 'TF_VAR_management_client_id=platform-management' "$f" &&
+    grep -qx 'TF_VAR_management_auth_realm=arcforge' "$f" && ok "$m file holds the durable management client" || bad "$m file: no management client"
+  grep -q '^KEYCLOAK_CLIENT_' "$f" && bad "$m file keeps the legacy master client" || ok "$m file drops the legacy master client"
   [ "$(stat -c %a "$f")" = 600 ] && ok "$m file stays 0600" || bad "$m file mode $(stat -c %a "$f")"
 done
-grep -q MAIL-SECRET <<<"$out" && bad "mail-delivery printed the token" || ok "mail-delivery prints names only"
-grep -q 'delivered TF_VAR_mail_token' <<<"$out" && ok "mail-delivery names what it delivered" || bad "no delivery receipt: $out"
+grep -qE "MAIL-SECRET|management-SECRET" <<<"$out" && bad "mail-delivery printed a secret" || ok "mail-delivery prints names only"
+grep -q 'delivered TF_VAR_management_auth_realm TF_VAR_management_client_id TF_VAR_management_client_secret TF_VAR_mail_token' <<<"$out" && ok "mail-delivery names what it delivered" || bad "no delivery receipt: $out"
 mv "$work/kv/keycloak-customer_mail" "$work/kv/mail.aside"
 if out="$(run mail-delivery)"; then bad "delivery ran with no mail token in OpenBao"; else ok "delivery stops when OpenBao has no mail token"; fi
 mv "$work/kv/mail.aside" "$work/kv/keycloak-customer_mail"

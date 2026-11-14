@@ -8,8 +8,9 @@
 #                                OpenBao, each once; check the R2 key is there
 #   gateway-deploy.sh playbook   run playbooks/keycloak.yml with the keys
 #   gateway-deploy.sh realm      apply with durable arcforge management
-#   gateway-deploy.sh mail-delivery  copy the mail token from OpenBao into
-#                                plan/ and apply/keycloak.env (#1191)
+#   gateway-deploy.sh mail-delivery  copy the management client and the mail
+#                                token from OpenBao into plan/ and
+#                                apply/keycloak.env (#1191)
 #   migrate-management/check-management/retire-bootstrap: explicit cutover
 #   master-events: master audit policy during bootstrap/private recovery
 #
@@ -168,10 +169,15 @@ PY
 }
 
 # The plan and apply routes (platform-reviewed-plan, platform-reviewed-apply,
-# #1191) read only these files. Run again after the mail token is rotated.
+# #1191) read only these files, so this copies there the two inputs that the
+# realm step takes from OpenBao: the durable management client (as
+# migrate-management does) and the mail token. Run again after either is
+# rotated.
 mail_delivery() {
+  management_env
   mail_env
-  deliver_env "" TF_VAR_mail_token
+  deliver_env "KEYCLOAK_CLIENT_ID KEYCLOAK_CLIENT_SECRET KEYCLOAK_ACCESS_TOKEN" \
+    TF_VAR_management_auth_realm TF_VAR_management_client_id TF_VAR_management_client_secret TF_VAR_mail_token
 }
 
 bootstrap_env() {
