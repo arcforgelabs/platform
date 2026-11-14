@@ -70,6 +70,12 @@ STACKS = {
         "plan": ("Access: Apps and Policies Read", "Access: Service Tokens Read"),
         "apply": ("Access: Apps and Policies Write", "Access: Service Tokens Write"),
     },
+    # Router upgrade Deploy record (#1279), register row clawrouter-router-stack.
+    # The stack manages the clawrouter-edge script only.
+    "clawrouter-router": {
+        "plan": ("Workers Scripts Read",),
+        "apply": ("Workers Scripts Write",),
+    },
 }
 ENV_NAMES = {"CLOUDFLARE_API_TOKEN", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"}
 RS = None

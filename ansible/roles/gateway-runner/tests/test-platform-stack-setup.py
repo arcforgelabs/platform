@@ -72,7 +72,7 @@ class Inputs(unittest.TestCase):
             self.assertNotIn("private-token", err.getvalue())
 
     def test_the_table_holds_only_account_groups_and_the_register_row_exists(self):
-        self.assertEqual(sorted(m.STACKS), [STACK])
+        self.assertEqual(sorted(m.STACKS), [STACK, "clawrouter-router"])
         for stack, kinds in m.STACKS.items():
             self.assertEqual(sorted(kinds), ["apply", "plan"])
             self.assertTrue(all(p.endswith(" Read") for p in kinds["plan"]))

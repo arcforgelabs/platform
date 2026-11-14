@@ -7,13 +7,13 @@ Defaults:{{ platform_cert_operator.account }} env_reset, !requiretty
 {{ platform_cert_operator.account }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-batch ^(status|timer off|timer on [1-9][0-9]{0,6}|plan [0-9a-f]{40}|run [1-9][0-9]{0,6} [0-9a-f]{40})$
 {% if platform_cert_operator.account == 'arc-operator' %}
 # Read-only plans of every stack (#1020, #1066, deploy gate step 4); never expose platform-tofu itself to this account.
-arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-plan ^tofu/(arc-a2a|clawrouter-access|clawsweeper-worker|console|crabbox-coordinator|customers|docs-site|edge-logs|edge-rules|estate|gateway-widgets|github|grafana|keycloak|keycloak-host|maintenance-gateway|oce-canary|octopool|prod-forge-gateway|prod-forge-openbao|retire|staff-keycloak|staff-keycloak-host|stripe|tailscale|vultr-identities|wazuh-host|work-gateway|xforge-p4-backup|zone-security) [0-9a-f]{40}$
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-plan ^tofu/(arc-a2a|clawrouter-access|clawrouter-router|clawsweeper-worker|console|crabbox-coordinator|customers|docs-site|edge-logs|edge-rules|estate|gateway-widgets|github|grafana|keycloak|keycloak-host|maintenance-gateway|oce-canary|octopool|prod-forge-gateway|prod-forge-openbao|retire|staff-keycloak|staff-keycloak-host|stripe|tailscale|vultr-identities|wazuh-host|work-gateway|xforge-p4-backup|zone-security) [0-9a-f]{40}$
 # Bounded apply at the Deploy record's exact counts, no delete (#1118); never platform-tofu itself.
 # #1191: the counts of a plan with the apply keys, for a stack with no read-only plan key yet; never applies.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^count tofu/(keycloak|keycloak-host) [0-9a-f]{40}$
-arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^tofu/(prod-forge-openbao|grafana|stripe|console|clawrouter-access|keycloak|keycloak-host|vultr-identities) [0-9a-f]{40} (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})$
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^tofu/(prod-forge-openbao|grafana|stripe|console|clawrouter-access|clawrouter-router|keycloak|keycloak-host|vultr-identities) [0-9a-f]{40} (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})$
 # First set-up of one named stack (#1196): state key ciphertext, and the attended mint of its two key files.
-arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-stack-setup ^(state-key|keys) clawrouter-access [0-9a-f]{40}$
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-stack-setup ^(state-key|keys) (clawrouter-access|clawrouter-router) [0-9a-f]{40}$
 # Read-only check run of the test box only (#1066); never apply or another box.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-customer-gateway ^check c0test [0-9a-f]{40}$
 # Deploy gate step 4: the no-stop job types of scripts/gateway/lanes.toml, at a full reviewed main SHA.

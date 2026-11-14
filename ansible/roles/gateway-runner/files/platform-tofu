@@ -265,7 +265,7 @@ reviewed_apply_ok=0
 reviewed_apply_args() { # <stack> <tofu args...>: return 0 only for an allowed command
   local stack="$1" plan='reviewed\.tfplan'
   shift
-  case "$stack" in tofu/prod-forge-openbao | tofu/grafana | tofu/stripe | tofu/console | tofu/clawrouter-access | tofu/keycloak | tofu/keycloak-host | tofu/vultr-identities) ;; *) return 1 ;; esac
+  case "$stack" in tofu/prod-forge-openbao | tofu/grafana | tofu/stripe | tofu/console | tofu/clawrouter-access | tofu/clawrouter-router | tofu/keycloak | tofu/keycloak-host | tofu/vultr-identities) ;; *) return 1 ;; esac
   local a IFS=' '
   for a in "$@"; do [[ "$a" =~ [[:space:]] ]] && return 1; done
   [[ "$*" =~ ^init\ -input=false\ -lockfile=readonly\ -no-color$ ]] && return 0

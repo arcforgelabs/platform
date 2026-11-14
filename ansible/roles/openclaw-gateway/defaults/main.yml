@@ -50,6 +50,19 @@ openclaw_gateway_backup_args: [--to, offsite, --every, 6h, --keep-daily, "7", --
 # or any critical finding, fails the role.
 openclaw_gateway_audit_max_warnings: 3
 
+# The shared ClawRouter (Samuel, 11 Nov 2026: day one is one router that Arc
+# Forge runs). A box gets models.providers.clawrouter and ClawRouter audio
+# transcription only when its key is in ~/.openclaw/secrets.json
+# (merge-secrets.py sets openclaw_gateway_has_clawrouter_key). The key comes
+# from <box id>-router.env on the gateway (platform-clawrouter ensure-box).
+openclaw_gateway_clawrouter_url: https://clawrouter.arcforge.au
+openclaw_gateway_has_clawrouter_key: false
+# ClawRouter audio transcription (tools.media). The stock adapter is in
+# 2026.11.5-beta.1 and later; stable 2026.11.3 and the pinned 2026.10.9 do not
+# have it (checked 14 Nov 2026 in each package's clawrouter plugin manifest).
+# Turn it on for a host whose OpenClaw has the adapter.
+openclaw_gateway_clawrouter_audio: false
+
 # true runs the real chat turns in checks.yml (platform-customer-gateway
 # sandbox-test). They need the model sign-in and spend model tokens.
 openclaw_gateway_sandbox_test: false

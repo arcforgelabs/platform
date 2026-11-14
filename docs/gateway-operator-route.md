@@ -157,7 +157,7 @@ applied.
 
 `1196 stack-state-key-<stack> SHA` and `1196 stack-keys-<stack> SHA` let
 Haven/Arc run `platform-stack-setup` for one stack of that tool's own table.
-Today the table holds `clawrouter-access` only. The caller gives no scope,
+Today the table holds `clawrouter-access` and `clawrouter-router`. The caller gives no scope,
 token name, file or option; they are fixed in the tool.
 
 - `state-key` makes the state passphrase once and prints only its SOPS
@@ -190,7 +190,7 @@ then needs a full `role-run SHA`.
 
 `1118 tofu-apply-<stack> SHA <add> <change>` lets Haven/Arc apply one named
 stack: `tofu/prod-forge-openbao`, `tofu/grafana`, `tofu/stripe`,
-`tofu/console`, `tofu/clawrouter-access`, `tofu/keycloak`, `tofu/keycloak-host` (#1191; the customer
+`tofu/console`, `tofu/clawrouter-access`, `tofu/clawrouter-router` (#1279, the router upgrade), `tofu/keycloak`, `tofu/keycloak-host` (#1191; the customer
 sign-in and its box, lane named-go) or `tofu/vultr-identities` (#1166; it has an apply key only
 while the one-time Vultr owner key is placed, its README steps 2 and 6). The Deploy record names the stack, the SHA and the counts, and
 Samuel's go on that record is the approval. Aegis and ordinary requests are
@@ -209,7 +209,7 @@ forget, any other count, or a check block of the stack that fails, stops the
 run with nothing applied. An import also stops it, unless its address is on
 the fixed `IMPORTS` list of that stack in the helper (today only
 `cloudflare_zero_trust_access_application.console` of tofu/clawrouter-access,
-#1196). A listed import counts in `<change>` when it also updates, and the job
+#1196, and `cloudflare_workers_script.edge` of tofu/clawrouter-router, #1279). A listed import counts in `<change>` when it also updates, and the job
 prints its address. Deletes stay
 with a person (`platform-tofu destroy-target`). An in-place update can still
 lose data (a resize, a rule removed, a price made inactive), and any SHA on
@@ -238,7 +238,7 @@ empty input, but the key input job.
 | `1118 tofu-apply-vultr-identities SHA <add> <change>` | `platform-reviewed-apply` | The bounded apply above, for the two `tofu/customers` service users |
 | `1166 order-vultr-keys SHA` | `platform-order-setup vultr-keys SHA` | Root runs `vultr-place-keys --only customers-read` and `--only customers` (a dry run of both first) |
 | `1166 order-stripe-state-key SHA` | `platform-order-setup stripe-state-key SHA` | Makes the tofu/stripe state passphrase once and prints its SOPS ciphertext for a reviewed pull request (`secrets/tofu-state/stripe.sops.yaml`); a second run prints the same ciphertext |
-| `1166 order-state-buckets SHA` | `platform-order-setup state-buckets SHA` | Makes the `stripe` and `clawrouter-access` state buckets through tofu/bootstrap, and nothing else |
+| `1166 order-state-buckets SHA` | `platform-order-setup state-buckets SHA` | Makes the `stripe`, `clawrouter-access` and `clawrouter-router` state buckets through tofu/bootstrap, and nothing else |
 | `1166 order-stripe-state-keys SHA` | `platform-order-setup stripe-state-keys SHA` | Mints the two R2 state keys of tofu/stripe into `plan/stripe.env` and `apply/stripe.env` |
 | `1166 order-state-setup SHA` | `platform-order-setup state-setup SHA` | The two jobs above in one job, with one device approval for the listed steps |
 | `1166 order-console-key-scopes SHA` | `platform-order-setup console-key-scopes SHA` | First set-up (a key file is not there): mints the Cloudflare token and state key of `plan/console.env` and `apply/console.env` with all their permission groups; one device approval for the two. With both files there: replaces the two tokens with copies that also hold the permission groups of the order database, the order runner API and the checkout; one device approval |

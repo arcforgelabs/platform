@@ -237,6 +237,26 @@ def backup_keys(client: str) -> dict:
     return keys
 
 
+def router_key(client: str) -> dict:
+    """The box's ClawRouter key from <box id>-router.env, or nothing.
+
+    platform-clawrouter ensure-box writes the file at order stage 8 when the
+    router is on and the product has a router allowance. No file: the box has
+    no router binding (an older box, or a product with no allowance).
+    """
+    path = os.path.join(SECRETS, f"{client}-router.env")
+    try:
+        with open(path) as f:
+            lines = f.read().splitlines()
+    except FileNotFoundError:
+        return {}
+    for line in lines:
+        name, _, value = line.partition("=")
+        if name == "CLAWROUTER_API_KEY" and VALUE.fullmatch(value):
+            return {"clawrouter_api_key": value}
+    raise ValueError(f"{path} has no valid CLAWROUTER_API_KEY line")
+
+
 def internal_backup(client: str, initialize: bool = False) -> dict:
     """Read independent custody; only the fixed keys operation may create it."""
     writer, recovery = INTERNAL_BACKUP[client]
@@ -746,7 +766,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
             if login == "arcforge":
                 box_users = keycloak_box_users(account, client)
             secrets = {"tunnel_token": tunnel_token(outputs, client), **backup_keys(client),
-                       **customer_backup(client, initialize=mode != "check")}
+                       **customer_backup(client, initialize=mode != "check"), **router_key(client)}
             run_env = ssh_env(outputs, env)
             ssh_ca = ssh_ca_key(outputs, client)
             expiry = support_expiry(outputs, client)
