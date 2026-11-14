@@ -113,22 +113,25 @@ class MintTokenTest(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def test_named_zone_resolution_is_exact_before_any_token_create(self):
-        zone = {"id": "a" * 32, "name": "arcforge.au", "account": {"id": mt.ACCOUNT_ID}}
+    def test_named_zone_comes_from_the_fixed_table_with_no_lookup(self):
         path = os.path.join(self.secrets, "named.env")
         argv = ["mint", "named", "--perm", "DNS Write", "--zone-name", "arcforge.au",
                 "--allow-ip", "194.195.127.214/32", "--env-file", path, "--fields", "cf"]
-        for rows in ([], [zone, zone], [{**zone, "name": "other.au"}],
-                     [{**zone, "account": {"id": "wrong"}}], [{**zone, "id": "bad"}]):
-            write_json(os.path.join(self.state, "zones.json"), rows)
-            with self.subTest(rows=rows), self.assertRaises(SystemExit):
-                self.run_cli(argv)
+        # The master cannot read zones: a lookup would come back empty. None is made.
+        write_json(os.path.join(self.state, "zones.json"), [])
+        for name in ("other.au", "arcforge.au.", "ARCFORGE.AU", "*"):
+            with self.subTest(name=name), self.assertRaises(SystemExit):
+                self.run_cli([*argv[:5], name, *argv[6:]])
             self.assertFalse(os.path.exists(os.path.join(self.state, "post.json")))
             self.assertFalse(os.path.exists(path))
-        write_json(os.path.join(self.state, "zones.json"), [zone])
+        with self.assertRaises(SystemExit):
+            self.run_cli([*argv, "--zone", "a" * 32])
         self.run_cli(argv)
         body = json.loads(read(os.path.join(self.state, "post.json")))
-        self.assertEqual(body["policies"][0]["resources"], {"com.cloudflare.api.account.zone." + "a" * 32: "*"})
+        self.assertEqual(body["policies"][0]["resources"],
+                         {"com.cloudflare.api.account.zone.1af9a25123ee826ec7cada8aa2016376": "*"})
+        self.assertEqual(mt.ZONES, {"arcforge.au": "1af9a25123ee826ec7cada8aa2016376",
+                                    "arcforge.space": "12fe42498f29eb06c3eefc6a147e5625"})
 
     def existing(self, tokens):
         write_json(os.path.join(self.state, "existing.json"), tokens)

@@ -352,7 +352,7 @@ class CustodyAndEffects(unittest.TestCase):
                     w.run("mint", self.root)
                 mint.assert_not_called()
 
-    def batch_child(self, approve=True, stop_at=None):
+    def batch_child(self, approve=True, stop_at=None, say=b""):
         """A stand-in for `mint-token --job-approval batch`: its protocol, and the files a mint writes."""
         test = self
         class Child:
@@ -360,6 +360,7 @@ class CustodyAndEffects(unittest.TestCase):
             def __init__(self, argv, **kwargs):
                 test.assertEqual(argv[1:], ["--job-approval", "batch"])
                 test.children.append(self)
+                self.err = kwargs.get("stderr")
                 self.steps, self.ran, self.out, self.closed, self.returncode = None, [], [], False, None
                 self.stdin = self.stdout = self
             def write(self, data):
@@ -374,6 +375,7 @@ class CustodyAndEffects(unittest.TestCase):
                 test.assertEqual(data, b"next\n")
                 step = self.steps[len(self.ran)]
                 if len(self.ran) + 1 == stop_at:
+                    self.err.write(say)
                     self.out.append("")
                     return
                 self.ran.append(step)
@@ -468,6 +470,76 @@ class CustodyAndEffects(unittest.TestCase):
                     self.assertEqual(left, ["bootstrap.pending"])
                     self.assertFalse(any(len(c) > 3 and c[3] == "apply" for c in self.calls))
 
+    def test_a_stopped_batch_names_mint_token_s_last_line_and_never_a_value(self):
+        say = b"mint-token: batch step 2 of 2: mint x\nmint-token: zone lookup did not return exactly the named account zone synthetic0123456789abcdefghij\n"
+        stderr = io.StringIO()
+        with patch.object(w.subprocess, "Popen", self.batch_child(True, 2, say)), redirect_stderr(stderr):
+            batch = w.Batch([["revoke", "a"], ["revoke", "b"]])
+            batch.step(["revoke", "a"])
+            with self.assertRaises(w.Refused):
+                batch.step(["revoke", "b"])
+        self.assertIn("platform-gateway-widgets: the approved batch stopped at step 2 of 2 (revoke) "
+                      "(exit 1: mint-token: zone lookup did not return exactly the named account zone (removed))",
+                      stderr.getvalue())
+        self.assertNotIn("synthetic", stderr.getvalue())
+
+    def test_finish_mint_keeps_each_made_key_and_mints_only_the_missing_ones(self):
+        # Run 2: the bucket key of plan was made, then the zone mint stopped.
+        w.exclusive(w.JOB / "mint.pending", b"Deploy #1184\n")
+        w.exclusive(w.JOB / "plan-state.env", b"AWS_ACCESS_KEY_ID=kept-id\nAWS_SECRET_ACCESS_KEY=kept-s3\n")
+        out = io.StringIO()
+        with patch.object(w.subprocess, "Popen", self.batch_child()), redirect_stderr(io.StringIO()), \
+             self.owned_job(), patch.object(w.subprocess, "run") as tofu, patch("sys.stdout", out):
+            self.assertEqual(w.run("finish-mint", self.root), 0)
+        tofu.assert_not_called()
+        self.assertEqual(len(self.children), 1)
+        steps = self.children[0].steps
+        self.assertEqual(self.children[0].ran, steps)
+        self.assertEqual([s[:2] for s in steps], [
+            ["revoke", "platform-gateway-widgets-plan"], ["mint", "platform-gateway-widgets-plan"],
+            ["revoke", "platform-gateway-widgets-apply-state"], ["mint", "platform-gateway-widgets-apply-state"],
+            ["revoke", "platform-gateway-widgets-apply"], ["mint", "platform-gateway-widgets-apply"]])
+        for step in steps[0::2]:
+            self.assertEqual(step[2:], ["--only-ip", w.IP, "--missing-ok"])
+        self.assertEqual(steps[1::2], w.stack_mints()[1:])
+        plan_env = (self.root / "plan/gateway-widgets.env").read_text()
+        self.assertIn("AWS_SECRET_ACCESS_KEY=kept-s3", plan_env)  # the made key is kept, not minted again
+        for kind in ("plan", "apply"):
+            names = {l.split("=")[0] for l in (self.root / kind / "gateway-widgets.env").read_text().splitlines()}
+            self.assertEqual(names, {"CLOUDFLARE_API_TOKEN", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"})
+        self.assertEqual(os.listdir(w.JOB), [])
+        report = json.loads(out.getvalue())
+        self.assertEqual(report["kept"], ["plan-state.env"])
+        self.assertEqual(report["written"], ["plan", "apply"])
+        self.assertNotIn("kept-s3", out.getvalue())
+
+    def test_finish_mint_with_plan_installed_mints_only_apply_and_a_stop_keeps_the_marker(self):
+        w.exclusive(w.JOB / "mint.pending", b"Deploy #1184\n")
+        w.exclusive(self.root / "plan/gateway-widgets.env", b"KEEP=1\n")
+        w.exclusive(w.JOB / "apply-state.env", b"AWS_ACCESS_KEY_ID=a\nAWS_SECRET_ACCESS_KEY=b\n")
+        with patch.object(w.subprocess, "Popen", self.batch_child(True, 2)), redirect_stderr(io.StringIO()), \
+             self.owned_job(), self.assertRaises(w.Refused):
+            w.run("finish-mint", self.root)
+        self.assertEqual([s[:2] for s in self.children[0].steps],
+                         [["revoke", "platform-gateway-widgets-apply"], ["mint", "platform-gateway-widgets-apply"]])
+        self.assertEqual(sorted(os.listdir(w.JOB)), ["apply-state.env", "mint.pending"])
+        self.assertFalse((self.root / "apply/gateway-widgets.env").exists())
+        self.assertEqual((self.root / "plan/gateway-widgets.env").read_bytes(), b"KEEP=1\n")
+
+    def test_finish_mint_refuses_any_other_state_before_an_approval(self):
+        cases = ([], ["bootstrap.pending", "mint.pending"], ["apply.pending", "mint.pending"],
+                 ["mint.pending", "bootstrap.env"], ["mint.pending", "other.env"])
+        for files in cases:
+            with self.subTest(files=files):
+                for name in os.listdir(w.JOB):
+                    (w.JOB / name).unlink()
+                for name in files:
+                    w.exclusive(w.JOB / name, b"x\n")
+                with patch.object(w.subprocess, "Popen", self.batch_child()), self.owned_job(), self.assertRaises(w.Refused):
+                    w.run("finish-mint", self.root)
+                self.assertEqual(self.children, [])
+                self.assertEqual(sorted(os.listdir(w.JOB)), sorted(files))
+
     def test_setup_ends_the_tokens_of_an_earlier_run_and_runs_nothing_else(self):
         name = "platform-1184-bootstrap-" + "c" * 32
         w.exclusive(w.JOB / "bootstrap.pending", json.dumps({"tokens": [name, name + "-state"], "ttl": "1h"}).encode())
@@ -524,11 +596,12 @@ class IndependentGates(unittest.TestCase):
             text = template.render(ansible_managed="fixture", platform_cert_operator={"account": account})
             rules = [line.split("platform-gateway-widgets ", 1)[1] for line in text.splitlines() if "NOPASSWD: /usr/local/sbin/platform-gateway-widgets " in line]
             for args in ("plan " + SHA, "apply " + SHA, "reconcile " + SHA, "clear-bootstrap-marker " + SHA, "setup " + SHA, "setup main", "setup " + SHA + " --retry",
+                         "finish-mint " + SHA, "finish-mint main", "finish-mint " + SHA + " --force",
                          "plan main", "reconcile main", "reconcile " + SHA + " clear",
                          "clear-bootstrap-marker " + SHA + " --force", "clear-apply-marker " + SHA,
                          "mint " + SHA + " /tmp/key", "apply " + SHA + " 1 0"):
                 got = any(re.fullmatch(rule.strip("^$"), args) for rule in rules)
-                self.assertEqual(bool(got), account == "arc-operator" and args in ("plan " + SHA, "apply " + SHA, "reconcile " + SHA, "clear-bootstrap-marker " + SHA, "setup " + SHA))
+                self.assertEqual(bool(got), account == "arc-operator" and args in ("plan " + SHA, "apply " + SHA, "reconcile " + SHA, "clear-bootstrap-marker " + SHA, "setup " + SHA, "finish-mint " + SHA))
 
 
 if __name__ == "__main__":
