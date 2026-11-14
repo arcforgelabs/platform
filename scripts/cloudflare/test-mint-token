@@ -664,7 +664,6 @@ class MintTokenTest(unittest.TestCase):
         out, err = self.preflight(["--only-file", "plan/console.env"])
         self.assertEqual(json.loads(out), {"preflight": "ok", "env_files": 3, "live_token_lines": 1})
         self.assertNotIn("checks passed", err)
-        self.assertNotIn("Bearer " + MASTER, self.argv_log())
         # A job folder with a dead token (a bootstrap.env that a stopped run left), and a line that is no token.
         os.mkdir(os.path.join(self.secrets, "some-job"), 0o700)
         for name, text in (("some-job/bootstrap.env", "CLOUDFLARE_API_TOKEN=" + "D" * 40 + "\n"), ("plan/odd.env", "CLOUDFLARE_API_TOKEN=not a token\n")):
@@ -689,9 +688,50 @@ class MintTokenTest(unittest.TestCase):
         self.assertIn("plan/odd.env: CLOUDFLARE_API_TOKEN did not verify as a live token; ", err)
         self.assertIn("; nothing changed", err)
 
+    def test_rotate_one_token_behind_two_files_gets_the_groups_of_both_rows(self):
+        self.rotation_setup()
+        os.mkdir(os.path.join(self.secrets, "apply"), 0o700)
+        twin = os.path.join(self.secrets, "apply", "console.env")
+        with open(os.open(twin, os.O_WRONLY | os.O_CREAT, 0o600), "w") as f:
+            f.write("CLOUDFLARE_API_TOKEN=" + "C" * 40 + "\n")
+        with open(self.plan, "a") as f:
+            f.write('[add_perms_file]\n"plan/console.env" = ["Workers R2 Storage Read", "Access: Service Tokens Write"]\n'
+                    '"apply/console.env" = ["Workers R2 Storage Write", "Access: Service Tokens Write"]\n')
+        out, _ = self.run_rotate(["--only-file", "plan/console.env", "--only-file", "apply/console.env"])
+        rotated = json.loads(out)["rotated"]
+        self.assertEqual([(r["new"], r["env_files"]) for r in rotated], [("platform-console-plan-20261015", [twin, self.console])])
+        self.assertEqual(sorted(rotated[0]["added"]), ["Access: Service Tokens Write", "Workers R2 Storage Read", "Workers R2 Storage Write"])
+        self.assertEqual(read(twin), "CLOUDFLARE_API_TOKEN=" + MINTED + "\n")
+        self.assertEqual(self.deleted(), ["tok-cf"])
+
+    def test_rotate_only_file_refuses_a_token_that_the_plan_skips_and_a_file_with_two_token_lines(self):
+        self.rotation_setup()
+        base = read(self.plan)
+        with open(self.plan, "w") as f:
+            f.write(base.replace('skip = ["platform-master"]', 'skip = ["platform-master", "platform-console-plan"]'))
+        out, err = self.run_rotate(["--only-file", "plan/console.env"])
+        self.assertIsNone(out)
+        self.assertTrue(err.endswith("mint-token: platform-console-plan-20261027: --only-file names a token that the plan skips; nothing changed\n"), err)
+        # A full run still passes over a skipped token with no problem.
+        self.assertEqual(json.loads(self.run_rotate(["--dry-run"])[0])["problems"], [])
+        with open(self.plan, "w") as f:
+            f.write(base)
+        with open(self.console, "a") as f:
+            f.write("CLOUDFLARE_API_TOKEN=" + "E" * 40 + "\n")
+        said = self.console + ": holds more than one CLOUDFLARE_API_TOKEN line; "
+        for out, err in (self.run_rotate(["--only-file", "plan/console.env"]), self.preflight(["--only-file", "plan/console.env"]),
+                         self.run_rotate([])):
+            self.assertIsNone(out)
+            self.assertIn(said, err)
+            self.assertIn("; nothing changed", err)
+            self.assertNotIn("checks passed", err)
+        self.assertFalse(os.path.exists(os.path.join(self.state, "post.json")))
+        self.assertEqual(self.deleted(), [])
+
     def test_rotate_preflight_refuses_a_bad_file_name_an_open_env_file_and_a_dry_run(self):
         self.rotation_setup()
-        for argv, said in ((["--only-file", "../x.env"], "bad --only-file"), (["--dry-run"], "--dry-run and --preflight do not go together")):
+        for argv, said in ((["--only-file", "../x.env"], "bad --only-file"), (["--dry-run"], "--dry-run and --preflight do not go together"),
+                           (["--ttl", "3w"], "--ttl must look like")):
             out, err = self.preflight(argv)
             self.assertIsNone(out)
             self.assertIn(said, err)

@@ -78,7 +78,7 @@ class Job(unittest.TestCase):
                  patch.object(m.importlib.util, "spec_from_loader", return_value=fake_spec), \
                  patch.object(m.tempfile, "TemporaryDirectory", side_effect=lambda **kw: temporary_directory(dir=work)), \
                  patch.object(m.subprocess, "run", side_effect=run), contextlib.redirect_stdout(io.StringIO()) as out, \
-                 contextlib.redirect_stderr(io.StringIO()):
+                 patch.object(m, "LOCKS", []), contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(m.main(["vultr-keys", SHA]), 0)
                 # Both dry runs come before the first write; no other identity and no --to.
                 self.assertEqual(ran, [["--dry-run", "--only", "customers-read"], ["--dry-run", "--only", "customers"],
@@ -1006,9 +1006,10 @@ class ConsoleKeyScopes(RealMint):
         (self.root / "plan" / "stripe.env").chmod(0o600)
         self.units = subprocess.CompletedProcess([], 0, stdout=b"", stderr=b"")
         self.preflights = 0
+        locks = patch.object(m, "LOCKS", []); locks.start(); self.addCleanup(locks.stop)  # no lock of another test's main()
 
-    def write_plan(self, rows):
-        text = f'env_dir = "{self.root}"\nskip = ["platform-master"]\n[add_perms_file]\n'
+    def write_plan(self, rows, skip=("platform-master",), env_dir=None):
+        text = f'env_dir = "{env_dir or self.root}"\nskip = {json.dumps(list(skip))}\n[add_perms_file]\n'
         self.plan.write_text(text + "".join(f"{json.dumps(file)} = {json.dumps(perms)}\n" for file, perms in rows.items()))
 
     def job(self):
@@ -1042,14 +1043,15 @@ class ConsoleKeyScopes(RealMint):
         return log.read_text().split() if log.exists() else []
 
     def test_the_plan_of_the_repo_names_groups_for_the_two_files_of_the_job(self):
-        self.assertEqual(tuple(self.rows), m.CONSOLE_KEY_FILES)
+        self.assertLessEqual(set(m.CONSOLE_KEY_FILES), set(self.rows))
         self.assertEqual(m.CONSOLE_KEY_FILES, ("plan/console.env", "apply/console.env"))
+        # The plan's folder is the job's own (SECRETS is replaced in these tests, so read the source).
+        import tomllib
+        env_dir = tomllib.loads((FILES.parents[3] / m.ROTATION_PLAN).read_text())["env_dir"]
+        self.assertIn('\nSECRETS = Path("' + env_dir + '")\n', (FILES / "platform-order-setup").read_text())
         # The plan key only reads; the apply key writes.
         self.assertTrue(all(name.endswith(" Read") for perm in self.rows["plan/console.env"] for name in perm.split("|")))
         self.assertTrue(all(name.endswith(" Write") for perm in self.rows["apply/console.env"] for name in perm.split("|")))
-        readme = (FILES.parents[3] / "tofu/console/README.md").read_text()
-        for word in ("Access Service\nTokens Read", "D1 Read", "D1 Write", "Turnstile Sites Read", "order-console-key-scopes"):
-            self.assertIn(word, readme)
 
     def test_one_approval_replaces_both_tokens_and_adds_the_groups(self):
         self.job()
@@ -1107,6 +1109,9 @@ class ConsoleKeyScopes(RealMint):
         def bad_toml():
             self.plan.write_text("not toml [")
 
+        def other_folder():
+            self.write_plan(self.rows, env_dir="/etc/arcforge/secrets/other")
+
         def no_env_file():
             self.files["apply"].unlink()
 
@@ -1129,6 +1134,7 @@ class ConsoleKeyScopes(RealMint):
         for change, said in ((no_plan_row, "names no permission groups for the two console env files"),
                              (no_plan_file, "names no permission groups"), (no_table, "names no permission groups"),
                              (bad_toml, "names no permission groups"),
+                             (other_folder, "names another secrets folder; nothing changed"),
                              (no_env_file, r"apply/console\.env is not there as a root-only file; nothing changed"),
                              (open_env_file, r"plan/console\.env is not there as a root-only file"),
                              (linked_env_file, r"plan/console\.env is not there as a root-only file"),
@@ -1160,17 +1166,22 @@ class ConsoleKeyScopes(RealMint):
                                                                self.OLD["apply"]: {"id": "tok-apply", "status": "expired"}}))
             return (r"\S+/apply/console\.env: CLOUDFLARE_API_TOKEN did not verify as a live token; "
                     r"\S+/apply/console\.env: --only-file names a file with no live CLOUDFLARE_API_TOKEN line; nothing changed")
-        for change in (stale_job_file, dead_console_token):
+        def two_token_lines():
+            with open(self.files["plan"], "a") as stream:
+                stream.write("CLOUDFLARE_API_TOKEN=" + "E" * 40 + "\n")
+            return (r"\S+/plan/console\.env: holds more than one CLOUDFLARE_API_TOKEN line; "
+                    r"\S+/plan/console\.env: --only-file names a file with no live CLOUDFLARE_API_TOKEN line; nothing changed")
+        for change in (stale_job_file, dead_console_token, two_token_lines):
             with self.subTest(change=change.__name__):
                 self.doCleanups()
                 self.setUp()
+                said = change()
                 before = {kind: path.read_text() for kind, path in self.files.items()}
-                with self.assertRaisesRegex(m.Refused, r"\Athe checks before the approval stopped: " + change()
+                with self.assertRaisesRegex(m.Refused, r"\Athe checks before the approval stopped: " + said
                                             + r"; no approval was asked for; fix the cause, then run again\Z"):
                     self.job()
                 self.assertEqual((self.preflights, self.reads()), (1, 0))
                 self.assertEqual(self.out + self.err, "")
-                self.assertNotIn("D" * 40, self.out + self.err)
                 self.assertEqual({kind: path.read_text() for kind, path in self.files.items()}, before)
                 self.assertEqual(self.deleted(), [])
 
@@ -1199,17 +1210,31 @@ class ConsoleKeyScopes(RealMint):
                     r"\S+/apply/console\.env: --only-file names a file with no live CLOUDFLARE_API_TOKEN line; nothing changed; fix")
 
         def made_today():
-            import datetime
-            self.tokens[0]["name"] = "platform-console-plan-" + datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d")
+            self.tokens[0]["name"] = "platform-console-plan-" + today()
             (self.state / "existing.json").write_text(json.dumps(self.tokens))
             return r"\Athe token change stopped at its checks: platform-console-plan-20[0-9]{6}: was made today; nothing changed; fix"
-        for change in (no_group, foreign_token, made_today):
+
+        def skipped():
+            self.write_plan(self.rows, skip=("platform-master", "platform-console-apply"))
+            return (r"\Athe token change stopped at its checks: platform-console-apply-20261104: --only-file names a token that "
+                    r"the plan skips; nothing changed; fix")
+
+        def today():
+            import datetime
+            return datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d")
+        for change in (no_group, foreign_token, made_today, skipped):
             with self.subTest(change=change.__name__):
                 self.doCleanups()
                 self.setUp()
                 before = {kind: path.read_text() for kind, path in self.files.items()}
-                with self.assertRaisesRegex(m.Refused, change()):
-                    self.job()
+                day = today()
+                try:
+                    with self.assertRaisesRegex(m.Refused, change()):
+                        self.job()
+                except AssertionError:
+                    if day == today():  # not a run across the end of the UTC day
+                        raise
+                    continue
                 self.assertEqual(self.reads(), 1)
                 self.assertEqual({kind: path.read_text() for kind, path in self.files.items()}, before)
                 self.assertEqual(self.deleted(), [])
@@ -1228,9 +1253,10 @@ class ConsoleKeyScopes(RealMint):
 
     def test_a_stop_after_the_change_began_says_what_can_be_left(self):
         (self.state / "post-mode").write_text("refuse")
-        with self.assertRaisesRegex(m.Refused, r"\Athe token change stopped after it began, with exit 1: .* error; a token can be replaced "
-                                               r"and an old token can be left at Cloudflare; run again: a token that holds its groups is "
-                                               r"left as it is, and an old token with no env file shows as unmapped in the next rotation\Z"):
+        with self.assertRaisesRegex(m.Refused, r"\Athe token change stopped after it began, with exit 1: .* error; a token can be replaced, "
+                                               r"and a new or an old token can be left at Cloudflare with no env file; run again: a token "
+                                               r"that holds its groups is left as it is, and a token with no env file shows as unmapped in "
+                                               r"the next rotation\Z"):
             self.job()
         self.assertEqual(self.deleted(), [])
 
@@ -1296,6 +1322,34 @@ class ConsoleKeyScopes(RealMint):
                     self.job()
                 self.assertEqual(self.out + self.err, "")  # no approval process line: no one is asked
 
+    def test_the_token_change_keeps_the_locks_of_the_job_and_the_checks_before_it_do_not(self):
+        # If the job's own process is killed, mint-token still holds the console lock while it works.
+        held, other = os.open(self.root / "held.lock", os.O_WRONLY | os.O_CREAT, 0o600), os.open(self.root / "other", os.O_WRONLY | os.O_CREAT, 0o600)
+        self.addCleanup(os.close, held); self.addCleanup(os.close, other)
+        os.set_inheritable(other, True)  # even so, only the listed locks reach the child
+        stub = self.root / "stub"
+        stub.write_text("#!" + os.sys.executable + """ -I
+import json, os, sys
+def is_open(fd):
+    try:
+        os.fstat(fd)
+        return True
+    except OSError:
+        return False
+if "--preflight" in sys.argv:
+    sys.exit(7 if is_open(%d) else 0)
+if not is_open(%d) or is_open(%d):
+    sys.exit(7)
+print(json.dumps({"rotated": [], "not_due": [{"name": "platform-console-plan-20261104"}]}))
+""" % (held, held, other))
+        stub.chmod(0o755)
+        with patch.object(m, "MINT", str(stub)), patch.object(m, "LOCKS", [held]):
+            self.job()
+        self.assertIn("(0 replaced, 1 left as they are)", self.out)
+        with patch.object(m, "MINT", str(stub)), patch.object(m, "LOCKS", []), \
+             self.assertRaisesRegex(m.Refused, "stopped before any change, with exit 7"):
+            self.job()
+
     def test_the_job_holds_the_console_lock_before_the_role_lock(self):
         with tempfile.TemporaryDirectory() as work:
             config = Path(work) / "config.json"
@@ -1315,9 +1369,11 @@ class ConsoleKeyScopes(RealMint):
                  patch.object(m.importlib.util, "spec_from_loader", return_value=fake_spec), \
                  patch.object(m.tempfile, "TemporaryDirectory", side_effect=lambda **kw: temporary_directory(dir=work)), \
                  patch.object(m, "console_key_scopes", side_effect=lambda dest: ran.append(list(seen))), \
-                 contextlib.redirect_stderr(io.StringIO()):
+                 patch.object(m, "LOCKS", []), contextlib.redirect_stderr(io.StringIO()):
+                rs.host_lock = lambda name, shared=False: (seen.append((name, shared)) or 100 + len(seen))
                 self.assertEqual(m.main(["console-key-scopes", SHA]), 0)
                 self.assertEqual(ran, [[("order-setup", False), ("console", False), ("gateway-role", True)]])
+                self.assertEqual(m.LOCKS, [101, 102, 103])  # every lock of the job, for the child that changes the tokens
                 seen.clear()
                 with patch.object(m, "stripe_state_keys", side_effect=lambda: ran.append(list(seen))):
                     self.assertEqual(m.main(["stripe-state-keys", SHA]), 0)

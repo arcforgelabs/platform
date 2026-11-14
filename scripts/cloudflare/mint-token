@@ -86,15 +86,16 @@ line of one env file (its path under env_dir, as plan/console.env), and
 name: the env file is the record of which token a stack uses, and a root job
 with a fixed file list uses them (platform-order-setup console-key-scopes).
 A file with no live token line is a problem for --only-file and is passed
-over for [add_perms_file]. In both tables a group can be "A|B": the first of
+over for [add_perms_file]; so is a token that --only-file names and the plan
+skips. One token behind two files gets the groups of both rows. In both tables a group can be "A|B": the first of
 those names that Cloudflare lists as an account group (it has renamed
 groups). After its checks a real run prints "rotate: checks passed; N
 token(s) to change" on stderr; a stop with no such line changed nothing.
 
 rotate --preflight runs the checks that need no master and changes nothing:
-the plan, the --only-file names, every env file under env_dir, and that each
-CLOUDFLARE_API_TOKEN line is a live token (the verify call uses the token
-itself). A job runs it before it asks a person, so a stale env file never
+the plan, --ttl, the --only-file names, every env file under env_dir (one
+CLOUDFLARE_API_TOKEN line at most), and that each such line is a live token
+(the verify call uses the token itself). A job runs it before it asks a person, so a stale env file never
 uses up an approval. That a live token is a platform- token, and that each
 permission group is there, needs the master: only the real run checks it.
 
@@ -750,6 +751,10 @@ def find_homes(api: Api, tokens: list[dict], env_dir: str, is_root: bool) -> tup
                 continue
             with open(path) as f:
                 lines = f.read().splitlines()
+            if sum(line.partition("=")[0] == "CLOUDFLARE_API_TOKEN" for line in lines) > 1:
+                # A swap goes by line name: it would write one value over both lines.
+                problems.append({"env_file": path, "problem": "holds more than one CLOUDFLARE_API_TOKEN line"})
+                continue
             for i, line in enumerate(lines):
                 key, _, value = line.partition("=")
                 if key == "CLOUDFLARE_API_TOKEN":
@@ -779,13 +784,14 @@ def verify_value(curl: str, account: str, value: str) -> dict:
     return found if isinstance(found, dict) else {}
 
 
-def rotate_preflight(a: argparse.Namespace, curl: str, stdin) -> None:
+def rotate_preflight(a: argparse.Namespace, curl: str, now: datetime, stdin) -> None:
     """rotate's checks that need no master, for a job to run before it asks a
     person: the plan, the --only-file names, every env file under env_dir,
     and that each CLOUDFLARE_API_TOKEN line is a live token. The token list
     and the permission group names need the master: only the real run checks
     that a live token is a platform- token and that each group is there."""
     plan = load_rotation_plan(a.plan, stdin)
+    parse_ttl(a.ttl, now)
     for file in a.only_file:
         if not ENV_FILE.fullmatch(file):
             die(f"bad --only-file {file!r}: an env file under env_dir, as plan/<stack>.env; nothing changed")
@@ -802,6 +808,9 @@ def rotate_preflight(a: argparse.Namespace, curl: str, stdin) -> None:
                 continue
             with open(path) as f:
                 values = [line.partition("=")[2] for line in f.read().splitlines() if line.partition("=")[0] == "CLOUDFLARE_API_TOKEN"]
+            if len(values) > 1:
+                problems.append({"env_file": path, "problem": "holds more than one CLOUDFLARE_API_TOKEN line"})
+                continue
             for value in values:
                 found = verify_value(curl, ACCOUNT_ID, value)
                 if found.get("id") and found.get("status") == "active":
@@ -880,8 +889,8 @@ def cmd_rotate(api: Api, a: argparse.Namespace, now: datetime, stdin) -> None:
         adds = {stem: wanted(stem, perms) for stem, perms in plan["add_perms"].items()}
         for file, perms in plan["add_perms_file"].items():
             found = wanted(file, perms)
-            if file in cf_at:
-                adds_at[cf_at[file]] = found
+            if file in cf_at:  # one token behind two files gets the groups of both rows
+                adds_at.setdefault(cf_at[file], []).extend(found)
     only_ids = {cf_at[file] for file in a.only_file if file in cf_at}
     selected = a.only or a.only_file
     jobs = []
@@ -896,6 +905,8 @@ def cmd_rotate(api: Api, a: argparse.Namespace, now: datetime, stdin) -> None:
             report["not_selected"].append(t["name"])
         elif stem in plan["skip"]:
             report["skipped"].append(t["name"])
+            if t["id"] in only_ids:
+                problems.append({"name": t["name"], "problem": "--only-file names a token that the plan skips"})
         elif t["id"] not in homes:
             report["unmapped"].append(t["name"])
         elif not missing and not is_due(t, now, a.due_days):
@@ -1099,7 +1110,7 @@ def main(argv: list[str], stdin=sys.stdin, curl: str = CURL, now: datetime | Non
     if a.cmd == "rotate" and a.preflight:
         if a.dry_run:
             die("--dry-run and --preflight do not go together")
-        rotate_preflight(a, curl, stdin)
+        rotate_preflight(a, curl, now, stdin)
         return
     if a.job_approval and a.master != "openbao":
         die("job approval cannot be combined with stdin master")
