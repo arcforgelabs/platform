@@ -639,7 +639,7 @@ class Custody(unittest.TestCase):
 
     def test_a_revoke_that_fails_keeps_the_marker_and_the_next_run_does_only_the_revoke(self):
         self.plans, self.stop = [plan(bucket("stripe")), plan()], {"revoke"}
-        with self.assertRaises(m.Refused):
+        with self.assertRaisesRegex(m.Refused, r"stopped \(revoke\) with exit 1: .* error; the token can still exist; "):
             self.job(m.state_buckets, self.root / "tree")
         name = self.minted[0][1]
         self.assertEqual([p.name for p in m.JOB.iterdir()], ["state-buckets.pending"])  # the key file is gone
