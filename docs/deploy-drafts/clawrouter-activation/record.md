@@ -1,4 +1,4 @@
-# Draft Deploy: ClawRouter activation for paid boxes (first: the team server)
+# Draft Deploy: ClawRouter activation for every account (first box: the team server)
 
 Not an active Deploy record or approval. Copy it into its own issue with
 .github/ISSUE_TEMPLATE/deploy_record.yml; fill Source with reviewed merged main.
@@ -10,9 +10,10 @@ clawrouter.arcforge.au (one template policy, one upstream grant); the first
 team server box (its role run). No new supplier.
 
 ### Change
-Turn on the shared router for boxes that the order runner builds (Samuel,
-11 Nov 2026: day one is one router that Arc Forge runs, one policy and budget
-per box). The order runner's stage 8 then makes the box's policy, budget
+Turn on the shared router for every account (Samuel, 11 and 14 Nov 2026: one
+router that Arc Forge runs; each account, our own team console included, is one
+tenant on the router and one customer in Metronome; each box spends inside the
+budget of its plan). Transcription is one use, not the goal. The order runner's stage 8 then makes the box's policy, budget
 (catalogue `router_budget_aud_month`, reserve mode) and key, and the box's role
 run binds the stock `clawrouter` plugin to that key (models.providers.clawrouter,
 SecretRef `/clawrouter/apiKey`). Chat keeps the box's own default model; the
@@ -44,6 +45,13 @@ Facts that set this shape (14 Nov 2026):
    for grants and prices. Its issue: #1260.
 4. Code for the router-side steps 2 and 3 below as gateway jobs (no
    console hand step), from the router report.
+5. Router tenants: the live router runs 0.4.0; tenants and budget limits need
+   0.5.0 or later (#1260 question 2). An upgrade is its own Deploy record.
+6. Each product that sells a box has a plan budget in catalogue/boxes.json
+   (`router_budget_aud_month`). Today only `team-server` has one; `personal`
+   has none, so a personal box gets no router policy.
+7. Metronome customer per account at a plan order, not only at the first
+   credit top-up (billing go-live thread), before the meter turns on.
 
 ### How it will be applied
 NOT RUN. Each step needs the one before it.
