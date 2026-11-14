@@ -75,6 +75,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 
 
@@ -311,15 +312,74 @@ def stripe_state_key(dest):
     return data
 
 
+# Why a tofu step stopped, as a fixed text of ours. tofu's own text can hold
+# provider text (a request id, a key id), so it never reaches the job log:
+# the first rule that matches its error output names the cause. Deploy #1219
+# stopped at "tofu init stopped" with no cause, because the output was
+# discarded.
+CAUSES = (
+    ("platform-tofu", r"is not an allowed name|asks for a write permission|PLAN_REFRESH",
+     "platform-tofu refused a line of the key file"),
+    ("platform-tofu", r"no \S+tofu-state/", "this host has no state passphrase file for tofu/bootstrap"),
+    ("platform-tofu", r"no \S+\.env; ", "platform-tofu found no key file for this job"),
+    ("platform-tofu", r"still holds|flock failed", "a lock wait ran out; nothing ran"),
+    ("platform-tofu", r"not root-owned|cannot resolve|cannot stat|must be root:root", "a tool path or folder is not root-only"),
+    ("platform-tofu", r"refused|may not run", "platform-tofu refused the command"),
+    ("tofu", r"SOPS|sops|age-plugin", "the gateway did not decrypt the state passphrase file"),
+    ("network", r"InvalidAccessKeyId|SignatureDoesNotMatch|StatusCode: 401|\b401\b|Unauthorized",
+     "the state bucket did not accept the new key (401)"),
+    ("network", r"AccessDenied|StatusCode: 403|\b403\b|Forbidden", "the state bucket refused the new key (403)"),
+    ("tofu", r"NoSuchBucket|bucket does not exist", "the state bucket of tofu/bootstrap was not found"),
+    ("tofu", r"Unsupported OpenTofu Core version", "the installed OpenTofu is not the version tofu/bootstrap needs"),
+    ("tofu", r"dependency lock file|locked provider|checksum", "the provider does not match the dependency lock file"),
+    ("network", r"Failed to query available provider packages|Failed to install provider|registry\.opentofu\.org",
+     "the provider download failed"),
+    ("tofu", r"[Dd]ecrypt|encryption|passphrase", "the state did not decrypt with the stack's passphrase"),
+    ("tofu", r"no space left on device", "the disk or /run is full"),
+    ("tofu", r"[Pp]ermission denied|exec format error", "a file permission or a noexec mount stopped tofu"),
+    ("network", r"dial tcp|no such host|i/o timeout|connection (refused|reset)|TLS handshake|deadline exceeded",
+     "a network error"),
+)
+# A new token can take some seconds before R2 takes its S3 keys. init only
+# reads, so it waits and tries again on a 401, a 403 or a network error,
+# well inside the 1 hour life of the token. Nothing else is tried twice.
+INIT_TRIES = 6
+INIT_WAIT = 15
+
+
+def stop_cause(stderr):
+    """(kind, our text) for tofu's error output. A headline of letters only may follow."""
+    text = stderr.decode("utf-8", "replace")
+    for kind, rule, says in CAUSES:
+        if re.search(rule, text) and (kind != "platform-tofu" or "platform-tofu:" in text):
+            break
+    else:
+        kind, says = "unknown", "no known cause in the output"
+    # OpenTofu's headline ("Error: Failed to get existing workspaces"), cut at
+    # its first colon: OpenTofu's words only, never the provider detail.
+    headline = re.search(r"^(?:\u2502\s*)?Error: ([A-Za-z ,'-]{4,80})", text, re.M)
+    if headline:
+        says += " (OpenTofu: " + headline[1].strip() + ")"
+    return kind, says
+
+
 def tofu(dest, *args):
     # PLATFORM_TOFU_JOB lets platform-tofu run its root mode with no terminal,
     # for tofu/bootstrap and only the four commands order_setup_args admits.
-    result = subprocess.run([PLATFORM_TOFU, "tofu", "tofu/bootstrap", *args], cwd=dest,
-                            env={**env(), "PLATFORM_TOFU_JOB": "order-setup"},
-                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    if result.returncode:
-        raise Refused(f"tofu {args[0]} stopped")
-    return json.loads(result.stdout) if args[0] == "show" else None
+    tries = INIT_TRIES if args[0] == "init" else 1
+    for attempt in range(1, tries + 1):
+        result = subprocess.run([PLATFORM_TOFU, "tofu", "tofu/bootstrap", *args], cwd=dest,
+                                env={**env(), "PLATFORM_TOFU_JOB": "order-setup"},
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if not result.returncode:
+            return json.loads(result.stdout) if args[0] == "show" else None
+        kind, says = stop_cause(result.stderr)
+        if kind != "network" or attempt == tries:
+            break
+        print(f"platform-order-setup: tofu {args[0]} stopped: {says}; try {attempt + 1} of {tries} in {INIT_WAIT} s",
+              file=sys.stderr, flush=True)
+        time.sleep(INIT_WAIT)
+    raise Refused(f"tofu {args[0]} stopped: {says}")
 
 
 def planned_buckets(plan):

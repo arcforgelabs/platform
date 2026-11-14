@@ -268,6 +268,12 @@ nothing is minted until he approves on his own device. Start them with
   made is cleared by one approved read and never blocks the job. The receipt
   (`made`, `applied`) prints before the revoke, so a stop after the apply
   still shows what was made.
+  A tofu step that stops names its cause in a fixed text of the job
+  (`tofu init stopped: the state bucket refused the new key (403)`, for
+  example), with OpenTofu's headline in letters only; tofu's own output, which
+  can hold provider text, never reaches the job log. init alone tries again,
+  up to 6 times 15 s apart, on a 401, a 403 or a network error, because R2
+  can take some seconds to take the S3 keys of a new token (Deploy #1219).
 - `order-state-setup` is `order-state-buckets`, then
   `order-stripe-state-keys`, with one approval (Samuel chose "Yes, one
   approval for a list" on 14 November 2026). It uses

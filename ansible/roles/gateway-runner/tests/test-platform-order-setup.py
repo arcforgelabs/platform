@@ -338,6 +338,75 @@ class PlanGate(unittest.TestCase):
 CIPHER = b"passphrase: ENC[AES256_GCM,data:synthetic,type:str]\nsops:\n    age:\n        - recipient: age1synthetic\n    mac: ENC[AES256_GCM,data:synthetic,type:str]\n"
 
 
+# What tofu init prints when R2 refuses a key, with provider text that must not reach the log.
+TOFU_ERROR = ("\u2577\n\u2502 Error: Failed to get existing workspaces: operation error S3: ListObjectsV2, "
+              "https response error StatusCode: 403, RequestID: synthetic-request, api error AccessDenied: Access Denied\n"
+              "\u2502 key synthetic-key-id\n\u2575\n").encode()
+
+
+class StopCause(unittest.TestCase):
+    """tofu's error output becomes one fixed text of ours; its provider detail never shows."""
+
+    def test_each_known_error_gets_its_cause_and_only_the_letters_of_the_headline(self):
+        cases = (
+            (TOFU_ERROR, "network", "the state bucket refused the new key (403) (OpenTofu: Failed to get existing workspaces)"),
+            (b"Error: Failed to get existing workspaces: InvalidAccessKeyId", "network",
+             "the state bucket did not accept the new key (401) (OpenTofu: Failed to get existing workspaces)"),
+            (b"\xe2\x94\x82 Error: Failed to query available provider packages\n\xe2\x94\x82 dial tcp: i/o timeout", "network",
+             "the provider download failed (OpenTofu: Failed to query available provider packages)"),
+            (b"Error: Unsupported OpenTofu Core version", "tofu",
+             "the installed OpenTofu is not the version tofu/bootstrap needs (OpenTofu: Unsupported OpenTofu Core version)"),
+            (b"Error: NoSuchBucket: The specified bucket does not exist", "tofu",
+             "the state bucket of tofu/bootstrap was not found (OpenTofu: NoSuchBucket)"),
+            (b"Failed to get the data key required to decrypt the SOPS file.", "tofu",
+             "the gateway did not decrypt the state passphrase file"),
+            (b"platform-tofu: /x/order-setup-job/bootstrap.env: SECRETLINE is not an allowed name\n", "platform-tofu",
+             "platform-tofu refused a line of the key file"),
+            (b"platform-tofu: another run on this stack still holds /run/platform-tofu/bootstrap.lock after 3600 s", "platform-tofu",
+             "a lock wait ran out; nothing ran"),
+            (b"refused AccessDenied", "network", "the state bucket refused the new key (403)"),  # not platform-tofu's own text
+            (b"", "unknown", "no known cause in the output"),
+        )
+        for stderr, kind, says in cases:
+            with self.subTest(stderr=stderr):
+                got = m.stop_cause(stderr)
+                self.assertEqual(got, (kind, says))
+                for secret in ("synthetic", "SECRETLINE", "RequestID", "/x/"):
+                    self.assertNotIn(secret, got[1])
+
+    def test_init_waits_for_a_new_key_and_other_steps_never_try_twice(self):
+        for verb, codes, runs, ok in (("init", [1, 1, 0], 3, True), ("init", [1] * 6, 6, False), ("plan", [1, 0], 1, False)):
+            calls = []
+
+            def run(argv, **kwargs):
+                calls.append(argv)
+                code = codes[len(calls) - 1]
+                return subprocess.CompletedProcess(argv, code, stdout=b"", stderr=TOFU_ERROR if code else b"")
+            with self.subTest(verb=verb, codes=codes), patch.object(m.subprocess, "run", side_effect=run), \
+                 patch.object(m.time, "sleep") as sleep, patch.object(m, "RS", types.SimpleNamespace(PATH="/fixed/bin")), \
+                 contextlib.redirect_stderr(io.StringIO()) as err:
+                if ok:
+                    self.assertIsNone(m.tofu("/dest", verb))
+                else:
+                    with self.assertRaises(m.Refused) as stop:
+                        m.tofu("/dest", verb)
+                    self.assertEqual(str(stop.exception), f"tofu {verb} stopped: the state bucket refused the new key (403) "
+                                                          "(OpenTofu: Failed to get existing workspaces)")
+                self.assertEqual((len(calls), sleep.call_count), (runs, runs - 1))
+                self.assertNotIn("synthetic", err.getvalue())
+
+    def test_a_cause_that_is_not_a_key_or_network_error_stops_init_at_once(self):
+        calls = []
+
+        def run(argv, **kwargs):
+            calls.append(argv)
+            return subprocess.CompletedProcess(argv, 1, stdout=b"", stderr=b"Error: Unsupported OpenTofu Core version")
+        with patch.object(m.subprocess, "run", side_effect=run), patch.object(m.time, "sleep") as sleep, \
+             patch.object(m, "RS", types.SimpleNamespace(PATH="/fixed/bin")), self.assertRaises(m.Refused):
+            m.tofu("/dest", "init")
+        self.assertEqual((len(calls), sleep.call_count), (1, 0))
+
+
 class Custody(unittest.TestCase):
     """Real files in a private folder; mint-token and platform-tofu are the replaced boundary."""
 
@@ -382,8 +451,9 @@ class Custody(unittest.TestCase):
     def run_tofu(self, argv, **kwargs):
         self.runs.append(argv[1:])
         self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
-        # tofu prints provider text; it must never reach the job log.
-        self.assertEqual((kwargs["stdout"], kwargs["stderr"]), (subprocess.PIPE, subprocess.DEVNULL))
+        # tofu prints provider text; the job reads it, and only our cause text reaches the job log.
+        stderr = subprocess.PIPE if argv[1] == "tofu" else subprocess.DEVNULL
+        self.assertEqual((kwargs["stdout"], kwargs["stderr"]), (subprocess.PIPE, stderr))
         self.assertNotIn("TF_CLI_ARGS", kwargs["env"])
         if argv[1] == "new-state-key":
             return subprocess.CompletedProcess(argv, 0, stdout=CIPHER)
@@ -394,7 +464,8 @@ class Custody(unittest.TestCase):
         if argv[3] == "apply":
             self.assertTrue((m.JOB / "bootstrap.env").exists())  # the key is there only while the job runs
         out = json.dumps(self.plans.pop(0)).encode() if argv[3] == "show" else b""
-        return subprocess.CompletedProcess(argv, 1 if argv[3] in self.stop else 0, stdout=out)
+        stopped = argv[3] in self.stop
+        return subprocess.CompletedProcess(argv, 1 if stopped else 0, stdout=out, stderr=TOFU_ERROR if stopped else b"")
 
     def job(self, fn, *args):
         with patch.object(m.subprocess, "Popen", side_effect=self.popen), patch.object(m.subprocess, "run", side_effect=self.run_tofu), \
@@ -695,7 +766,7 @@ mt.main(sys.argv[1:], curl=%r)
             (self.state / "existing.json").write_text(json.dumps([
                 {"id": "tok-temp", "name": name, "condition": {"request_ip": {"in": [self.token_ip]}}}]))
         out = json.dumps(self.plans.pop(0)).encode() if argv[3] == "show" else b""
-        return subprocess.CompletedProcess(argv, 1 if argv[3] in self.stop else 0, stdout=out)
+        return subprocess.CompletedProcess(argv, 1 if argv[3] in self.stop else 0, stdout=out, stderr=b"")
 
     def job(self):
         with patch.object(m.subprocess, "run", side_effect=self.run_tofu), \
