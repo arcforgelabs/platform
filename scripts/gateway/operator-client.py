@@ -84,7 +84,7 @@ def request(command, config):
     # Config is an owner-installed, non-secret mapping, NOT chat-supplied overrides.
     # #1170: job-start wraps one fixed command (never the private pickup);
     # job-read and job-list take only a job id and an offset, and run no owner.
-    started = re.fullmatch(r"job-start (\S.*)", command)
+    started = re.fullmatch(r"job-start(?:-as [a-z0-9][a-z0-9._-]{0,39})? (\S.*)", command)
     reads = bool(re.fullmatch(r"job-read " + JOB_ID + r" (0|[1-9][0-9]{0,11})", command)) or command == "job-list"
     if started and started[1].startswith("781 "):
         raise Refused("the private pickup cannot run as a job")
@@ -154,9 +154,14 @@ def request(command, config):
         return capture(ssh + [account + "@" + host, command], env)
 
 
-def start(command, config):
-    """Start one fixed command as a detached gateway job. Returns its job id at once."""
-    answer = json.loads(request("job-start " + command, config))
+def start(command, config, caller=None):
+    """Start one fixed command as a detached gateway job. Returns its job id at once.
+
+    caller: a short name for the agent or sub-agent that starts it, kept on the
+    job record with the certificate's key id. It is a label, not a permission."""
+    if caller is not None and not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,39}", caller):
+        raise Refused("invalid caller label")
+    answer = json.loads(request(("job-start " if caller is None else "job-start-as " + caller + " ") + command, config))
     if not re.fullmatch(JOB_ID, answer.get("job", "")):
         raise Refused("unexpected job-start answer")
     return answer["job"]
