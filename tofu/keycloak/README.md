@@ -182,8 +182,15 @@ prod-forge-gateway under `/etc/arcforge/secrets/platform/`.
   OpenBao `keycloak-customer/mail` (field `CLOUDFLARE_API_TOKEN`), minted
   by `mint-token --ttl 90d --fields cf --openbao-path keycloak-customer/mail`.
   Keycloak uses SMTP user `api_token`. The password remains in the realm and
-  encrypted state; the deployment owner reads it, not a duplicate env-file key.
-  Rotate through the reviewed mint/realm procedure, then revoke the old token.
+  encrypted state. `platform-keycloak realm` reads it from OpenBao. Arc's plan
+  and apply routes (`platform-reviewed-plan`, `platform-reviewed-apply`) read
+  only `plan/keycloak.env` and `apply/keycloak.env`, so
+  `platform-keycloak mail-delivery <main SHA>` (Arc: `1191
+  keycloak-mail-delivery SHA`) copies it there, beside the management client
+  secret. OpenBao stays the source. The token works only from the Keycloak
+  box's addresses, so the copy cannot send mail from the gateway.
+  Rotate through the reviewed mint/realm procedure, run `mail-delivery`
+  again, then revoke the old token.
   Register row: `keycloak-mail-token`.
 
 ### Restoring missing provider/backend deliveries

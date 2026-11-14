@@ -156,6 +156,21 @@ wait_unsealed() {
   return 1
 }
 
+# Wait until $BAO_ADDR is the active node (sys/health 200): 60 tries, 0.5 s
+# apart, each up to 5 s. Right
+# after an unseal a node can be unsealed but not yet active, and a write then
+# fails with "local node not active but active cluster node not found".
+wait_active() {
+  local _ code
+  for _ in $(seq 60); do
+    code="$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 5 \
+      ${BAO_CACERT:+--cacert "$BAO_CACERT"} "$BAO_ADDR/v1/sys/health" || true)"
+    [ "$code" = 200 ] && return 0
+    sleep 0.5
+  done
+  return 1
+}
+
 # A Raft snapshot is a gzip tar that holds meta.json, state.bin and a
 # checksum file. Check that before anything restores it.
 check_snapshot() {
@@ -259,6 +274,7 @@ unseal_from_stdin() {
 # capture into a variable only. Periodic and orphan: the transit seal renews
 # it, and no parent token's revoke can take it away.
 unseal_configure() {
+  wait_active || die "OpenBao at $BAO_ADDR did not become active after the unseal"
   bao secrets enable -path=transit transit >/dev/null
   bao write -f "transit/keys/$UNSEAL_KEY_NAME" type=aes256-gcm96 >/dev/null
   bao read -format=json "transit/keys/$UNSEAL_KEY_NAME" |

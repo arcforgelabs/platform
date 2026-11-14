@@ -48,6 +48,17 @@ done
 ! grep -q PRIVATE "$work/secrets/plan/wazuh-host.env" "$work/secrets/apply/wazuh-host.env" || fail "private key in an env file"
 grep -q "^Host wazuh-1$" "$work/ssh/config" || fail "no Host block"
 grep -q "IdentityFile $key$" "$work/ssh/config" || fail "no IdentityFile"
+# Each OpenBao voter gets its own block with the one OpenBao key (#1206 check 4).
+for h in prod-forge-openbao prod-forge-openbao-2 prod-forge-openbao-3; do
+  awk -v h="$h" '$1=="Host"{on=($2==h)} on' "$work/ssh/config" >"$work/block"
+  grep -q "HostName $h.tail652898.ts.net$" "$work/block" || fail "$h: wrong or no HostName"
+  grep -q "IdentityFile $work/ssh/openbao-deploy$" "$work/block" || fail "$h: not the OpenBao key"
+  grep -q "IdentitiesOnly yes" "$work/block" || fail "$h: other keys allowed"
+done
+# The voters keep their known_hosts pin under the short name Ansible used.
+for h in prod-forge-openbao-2 prod-forge-openbao-3; do
+  awk -v h="$h" '$1=="Host"{on=($2==h)} on' "$work/ssh/config" | grep -q "HostKeyAlias $h$" || fail "$h: no HostKeyAlias"
+done
 [ ! -e "$work/secrets/plan/grafana.env" ] || fail "an env file was made"
 # A key with no host and no stack (workstation-deploy, platform#173): made
 # once and root-only, with no Host block and no env file.
@@ -64,6 +75,7 @@ run >"$work/second.log" || { cat "$work/second.log"; fail "second run"; }
 [ "$(ssh-keygen -lf "$key.pub")" = "$before" ] || fail "the key changed on a second run"
 grep -Eq 'changed=0 ' "$work/second.log" || { cat "$work/second.log"; fail "the second run changed something"; }
 [ "$(grep -c '^Host wazuh-1$' "$work/ssh/config")" = 1 ] || fail "Host block doubled"
+[ "$(grep -c '^Host prod-forge-openbao-2$' "$work/ssh/config")" = 1 ] || fail "extra Host block doubled"
 
 # No env file: the key and the SSH block are still made, and no file appears.
 rm -rf "$work/secrets/plan/wazuh-host.env" "$work/secrets/apply/wazuh-host.env" "$work/ssh"

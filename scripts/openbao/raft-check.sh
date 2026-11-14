@@ -5,7 +5,17 @@
 . "$(dirname "$0")/lib.sh"
 need_root
 need_tools bao jq tailscale
-[ "$#" = 0 ] || die "raft-check takes no arguments"
+# --addresses: the Raft playbook's guard before it restarts voters one at a
+# time. It checks only that every listed voter is at its own tailnet name, so
+# it also passes before the new voters have joined (#743). A leader move while
+# a voter is listed at a loopback address stopped the vault on 14 Nov 2026
+# (#1216, ansible/roles/openbao/README.md).
+mode=full
+case "$*" in
+  "") ;;
+  --addresses) mode=addresses ;;
+  *) die "raft-check takes no arguments, or only --addresses" ;;
+esac
 BAO_ADDR="$(bao_addr prod-forge-openbao)"
 export BAO_ADDR
 # Each voter must be listed at its own tailnet name (#1168): a loopback
@@ -17,8 +27,9 @@ export BAO_TOKEN
 trap 'bao token revoke -self >/dev/null 2>&1 || true' EXIT
 peers="$(bao operator raft list-peers -format=json)"
 # The expected voters are OPENBAO_NODES (lib.sh), the one list every client uses.
-expected="$(printf '%s\n' $OPENBAO_NODES | jq -R . | jq -s 'sort')"
-jq -e --argjson expected "$expected" '
+expected="$(printf '%s
+' $OPENBAO_NODES | jq -R . | jq -s 'sort')"
+[ "$mode" = addresses ] || jq -e --argjson expected "$expected" '
   .data.config.servers as $s |
   ([$s[].node_id] | sort) == $expected and
   all($s[]; .voter == true) and
@@ -29,6 +40,11 @@ if ! jq -e --arg suffix "$suffix" '
 ' <<<"$peers" >/dev/null; then
   jq -r '.data.config.servers[] | [.node_id, .address, .leader, .voter] | @tsv' <<<"$peers" >&2
   die "a voter is not listed at its own tailnet name on 8201 (#1168); failover is not safe; nothing changed"
+fi
+if [ "$mode" = addresses ]; then
+  jq -e '.data.config.servers | length > 0' <<<"$peers" >/dev/null || die "no Raft voter listed; nothing changed"
+  echo "every listed voter is at its own tailnet name"
+  exit 0
 fi
 printf 'Node\tAddress\tLeader\tVoter\n'
 jq -r '.data.config.servers[] | [.node_id, .address, .leader, .voter] | @tsv' <<<"$peers"

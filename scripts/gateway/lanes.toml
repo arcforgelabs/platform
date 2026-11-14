@@ -43,6 +43,10 @@ why = "apply at the record's exact add and change counts, with no delete; an add
 lane = "named-go"
 why = "makes Vultr API users and their keys with the one-time owner key (first team server order, #1166)"
 
+[job."keycloak.mail-delivery"]
+lane = "one-sitting"
+why = "copies the customer Keycloak mail token from OpenBao into its plan and apply key files (#1191)"
+
 [job."tofu.apply"]
 lane = "named-go"
 why = "a hand apply has no count check in code"
@@ -271,6 +275,10 @@ why = "changes the box and tunnel of the customer sign-in; Samuel's go names it 
 lane = "one-sitting"
 why = "read-only report of a stopped widgets job; one device approval for the token list"
 
+[job."gateway-widgets.clear-bootstrap-marker"]
+lane = "one-sitting"
+why = "removes the bootstrap marker of a stopped widgets job only if its two tokens cannot work; one device approval for the token list"
+
 [job."place-key.place"]
 lane = "one-sitting"
 why = "a copied key placed from Samuel's session"
@@ -307,6 +315,10 @@ why = "two R2 state keys for tofu/stripe, each minted with Samuel's device appro
 lane = "named-go"
 why = "state-buckets and stripe-state-keys in one job with one device approval for the listed steps (the 1 hour token, its revoke, each missing state key); Samuel chose \"Yes, one approval for a list\" on 14 Nov 2026"
 
+[job."order-setup.console-key-scopes"]
+lane = "named-go"
+why = "replaces the two Cloudflare tokens of tofu/console with copies that also hold the permission groups of the order database, the order runner API and the checkout, with one device approval; the old tokens are deleted. Samuel, 14 Nov 2026: \"Yes, add the job (named go)\""
+
 [job."order-setup.backup-key"]
 lane = "one-sitting"
 why = "stage 7 backup key of one ordered box, minted with Samuel's device approval; bucket and host address come from the box's own state"
@@ -334,3 +346,26 @@ why = "first run of builds with no person"
 [job."break-glass.any"]
 lane = "named-go"
 why = "outside the fixed jobs"
+
+# Piece E, the batch run (platform-batch). Samuel approved the menu rows on
+# 14 November 2026, 02:53 UTC. batch.run refuses unless every step it runs is
+# no-stop and deletes nothing at that commit (scripts/gateway/batch-map.toml).
+[job."batch.plan"]
+lane = "no-stop"
+why = "dry run of the batch: read-only"
+
+[job."batch.status"]
+lane = "no-stop"
+why = "read-only"
+
+[job."batch.run"]
+lane = "no-stop"
+why = "runs only no-stop steps that delete nothing, at reviewed main"
+
+[job."batch.timer-off"]
+lane = "no-stop"
+why = "stops unattended batch runs"
+
+[job."batch.timer-on"]
+lane = "named-go"
+why = "starts unattended batch runs every 6 hours; Samuel's go names it"

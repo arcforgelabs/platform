@@ -176,6 +176,17 @@ locals {
       "{{ $labels.host }}: OpenBao is sealed and serves no secret",
       "lt",
     ]
+    # The production voters answer and are unsealed, but none is active:
+    # no leader, so no secret is served (#1216, 14 Nov 2026). "OpenBao
+    # down" and "OpenBao sealed" do not see this state. Unseal and drill
+    # hosts are not voters, so they stay out of the sum.
+    "OpenBao no active node" = [
+      local.prom,
+      "sum(max by (host) (vault_core_active{job=\"openbao\",collector=\"alloy\",host=~\"prod-forge-openbao(-[2-5])?\"}))",
+      "critical", "2m", "OK",
+      "Production OpenBao has no active node: no voter serves secrets",
+      "lt",
+    ]
     # Every audit device failed, so OpenBao refuses the request too.
     "OpenBao audit write failure" = [
       local.prom,

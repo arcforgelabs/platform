@@ -78,6 +78,56 @@ change: it keeps one rule per account.
 - A failed run waits an hour before the same list is tried again.
 - Stop it: a role run with `platform_box_users_sync_enabled: false`.
 
+### The batch run
+
+Many agents merge. One batch run deploys all that they merged (piece E).
+A merge deploys nothing by itself. An agent or a person starts the run.
+
+- `sudo platform-batch plan <commit>` is the dry run. It changes nothing.
+  It lists the files changed from the last good run to the commit, and the
+  steps that a run would start.
+- `sudo platform-batch run <Deploy record> <commit>` runs those steps at the
+  commit, in a fixed order: the role run first, then each dry run
+  (`wazuh-manager-check`), then the security manager. It stops at the first
+  step that fails.
+- `scripts/gateway/batch-map.toml` gives each changed file its jobs. A file
+  with no rule stops the run with nothing done. A file that deploys through
+  its own record (a stack, a customer box, another host) is named in the
+  receipt and runs nothing.
+- Each step must be in the no-stop lane of `scripts/gateway/lanes.toml` at
+  that commit, and must not delete. If not, nothing runs.
+- One run at a time: a second run waits in line, then deploys only what is
+  still new.
+- With no last good run, every batch job runs. With 300 or more changed
+  files (GitHub lists no more), it refuses: run a batch at an earlier commit
+  first.
+- A direct role run outside the batch makes the last good run unknown (the
+  role writes its commit to `/etc/arcforge/platform/box-users-sync.ref`),
+  so the next batch runs every job. A direct security manager run leaves no
+  mark: run a batch after it.
+- When every step passes, the commit becomes the last good run
+  (`/var/lib/platform-batch/last-good`). Each run writes a receipt in
+  `/var/lib/platform-batch/receipts/`.
+- `sudo platform-batch status` shows the last good run, the timer and what a
+  run at main would do. An hourly timer writes it to the journal. It changes
+  nothing.
+
+The batch timer copies upstream's `update-team-server` cadence: every
+6 hours at 05:17, 11:17, 17:17 and 23:17 UTC, with up to 10 minutes of
+random delay. It is off by default.
+
+- `sudo platform-batch timer on <Deploy record>` and
+  `sudo platform-batch timer off` make or remove
+  `/var/lib/platform-batch/timer-on`. No role run is necessary. Turning it
+  on is named-go: Samuel's go is on that record. Turning it off needs no go.
+- While that file is missing, the timer runs nothing. The role never makes
+  it, so a rebuilt gateway comes back with the timer off.
+- A timer run deploys main's newest commit under the record that
+  `timer on` named, and names it in its receipt.
+
+Agents are in this loop only to start a run, and to repair a failed run
+through a pull request. An agent never edits the live server.
+
 ### The order runner (not live)
 
 Samuel's one named exception (account model design review Q1, 11 November
@@ -148,7 +198,7 @@ At the time of writing (check the owner files above):
 | `sudo -n platform-tofu list-outputs tofu/<stack>` | Read the stack's outputs (addresses, IDs). Each sensitive output shows as `<sensitive>` |
 | `sudo -n platform-tofu plan\|apply\|destroy-target\|list-outputs tofu/customers@box-<box id>` | The same forms on the own state of one customer box ([tofu/customers](../tofu/customers/README.md#one-state-for-each-box)). It has its own lock, so it runs beside other boxes |
 | `sudo -n platform-testbox plan main` / `sweep <deploy record> main [<plan id> ...]` / `show <run id>` | Internal test boxes (platform#804): `plan` shows the plans, cost and Crabbox commands and calls no provider; `sweep` makes, tests and deletes one cloud box per enabled plan from main's code; `show` prints one run's manifests and the Crabbox machine lists taken after each plan |
-| `sudo -n <script> ...` for each `platform_mint_scripts` entry | Mint or place a key (`mint-token`, `linode-mint-token`, `place-key`, ...), run a role or job (`platform-role-self`, `platform-openbao`, `platform-wazuh`, `platform-workstation`, `platform-customer-gateway`, `platform-staff-keycloak`, `platform-console migrate|stripe-values|runner-token`, `platform-order-setup vultr-keys|stripe-state-key|state-buckets|stripe-state-keys|state-setup <main SHA>`, `backup-key <box id> <main SHA>`, `place-key|replace-key <slot>` and `remove-key vultr-owner`), staff Keycloak jobs |
+| `sudo -n <script> ...` for each `platform_mint_scripts` entry | Mint or place a key (`mint-token`, `linode-mint-token`, `place-key`, ...), run a role or job (`platform-role-self`, `platform-openbao`, `platform-wazuh`, `platform-workstation`, `platform-customer-gateway`, `platform-staff-keycloak`, `platform-console migrate|stripe-values|runner-token`, `platform-order-setup vultr-keys|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes <main SHA>`, `backup-key <box id> <main SHA>`, `place-key|replace-key <slot>` and `remove-key vultr-owner`), staff Keycloak jobs |
 
 
 These forms are root only, and **no operator can run them**:
@@ -222,6 +272,11 @@ key files with one device approval each; see
 [first set-up of a stack](gateway-operator-route.md#first-set-up-of-a-stack-1196).
 `tools-run SHA` fills the tool shelf of a commit beside other jobs
 (`platform-role-self tools`).
+`1191 keycloak-mail-delivery SHA` runs `platform-keycloak mail-delivery`: it
+copies the customer Keycloak mail token from OpenBao into
+`plan/keycloak.env` and `apply/keycloak.env`, which are the only key files the
+plan and apply routes give `tofu/keycloak`. This is a bridge: at the switch of
+`tofu/keycloak` to OpenBao stack keys (#756) these copies go. Lane one-sitting.
 The separate Arc-only 1184 widgets-state-key|bootstrap-plan|bootstrap|mint|plan|apply SHA
 route runs only platform-gateway-widgets for Gandalf #1164. The bootstrap-plan
 mode shows its full refreshed plan without apply before the live go. Bootstrap admits
@@ -235,12 +290,18 @@ secret approvals; bootstrap's broad one-hour token is revoked after every run.
 blocks the route. It prints the names in the job folder, the token names and
 ttl of the bootstrap marker, and the name, id, status, expiry and allowed
 address of each `platform-1184-bootstrap` token (one device approval for the
-parent read). It writes, clears and revokes nothing; a clear or a revoke is a
-later reviewed step.
+parent read). It writes, clears and revokes nothing. A token list that fails
+shows a safe reason: the exit code and the last plain line of `mint-token`.
+`1184 widgets-clear-bootstrap-marker SHA` makes the same read (one device
+approval), then removes `bootstrap.pending` only if the marker has its one
+shape, the job folder holds no key file, the list is complete, and neither
+token of the marker is active with an expiry in the future. In every other
+case it changes nothing and prints why. It revokes nothing and retries
+nothing; a revoke is a later reviewed step.
 Source support is NOT a live go. See the [ordered setup and uncertainty
 contract](../tofu/gateway-widgets/README.md#first-setup).
 The separate Arc-only `1166 console-migrate|console-stripe-values|console-runner-token SHA`
-and `1166 order-vultr-keys|order-stripe-state-key|order-state-buckets|order-stripe-state-keys|order-state-setup SHA`
+and `1166 order-vultr-keys|order-stripe-state-key|order-state-buckets|order-stripe-state-keys|order-state-setup|order-console-key-scopes SHA`
 and `1166 order-backup-key-<box id> SHA` run root-owned platform-console and
 platform-order-setup for the first team server order: fixed modes at a full
 main SHA. Root copies a value from OpenTofu state to its fixed file, or mints
@@ -680,6 +741,13 @@ OpenBao-only additions to the existing fixed platform-openbao dispatcher:
   then revokes ephemeral root. No arbitrary flags/hosts/files reach the dispatcher.
 - sudo -n platform-openbao raft-check <commit>: read-only Raft peer table; succeeds
   only for exactly the three named voters with one leader. No token output.
+- sudo -n platform-openbao raft-recover <commit> (#1216): outage repair, only
+  when no voter is active. Stops the three voters, copies each Raft folder
+  aside, writes peers.json with each voter at its tailnet name, starts -2 and
+  -3, then main. No token or key; deletes nothing.
+- scripts/openbao/staff-ceremony.sh --revoke-stray-root <commit>: recovery-kit
+  PIN/touch; revokes every other root token (one a stopped run left valid),
+  then its own.
 
 These are source interfaces, not installed commands or live approval. Each needs
 reviewed merged main, a Deploy record and one go for the queue that holds

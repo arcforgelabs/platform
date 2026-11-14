@@ -14,7 +14,8 @@
 #     only root there can reach. This script calls it over the gateway's root
 #     SSH to the host. A root token still needs the recovery key.
 #  3. Runs configure-staff.sh with that token.
-#     (--raft-rejoin-main: raft-rejoin.sh instead, the #1168 repair.)
+#     (--revoke-stray-root: revoke every OTHER root token instead, such as
+#     one a stopped run left behind, #1216.)
 #  4. Revokes the token and checks it no longer works. On a failure it
 #     revokes the token, or cancels the unfinished generation.
 #
@@ -30,33 +31,32 @@ case "$#:$*" in
   0:) ;;
   1:--drill-token-mint) mode=mint ;;
   1:--drill-token-revoke) mode=revoke ;;
-  1:--raft-rejoin-main) mode=rejoin ;;
-  *) die "use staff-setup.sh with no arguments, or a fixed drill-token or raft-rejoin-main operation" ;;
+  1:--revoke-stray-root) mode=strayroot ;;
+  *) die "use staff-setup.sh with no arguments, or a fixed drill-token or revoke-stray-root operation" ;;
 esac
 [ ! -t 0 ] || die "pipe the recovery key on stdin (scripts/openbao/staff-ceremony.sh); never type it"
 IFS= read -r key || true
 [[ "$key" =~ ^[A-Za-z0-9+/]{20,}={0,2}$ ]] || die "stdin is not a base64 recovery key; nothing done"
 if [ "$mode" = staff ]; then
   "$REPO/scripts/openbao/configure-staff.sh" --check
-elif [ "$mode" = rejoin ]; then
-  . "$REPO/scripts/openbao/raft-rejoin.sh"
-  rejoin_preflight
-  if [ "${rejoin_nothing:-}" = true ]; then unset key; exit 0; fi
+elif [ "$mode" = strayroot ]; then
+  :
 else
   . "$REPO/scripts/openbao/drill-token.sh"
   drill_token_preflight
 fi
 
-if [ "$mode" = rejoin ] && [ -z "${BAO_ADDR:-}" ]; then
-  BAO_ADDR="$(rejoin_api "$OPENBAO_HOST")"
-fi
 if [ "$mode" = staff ] && [ -z "${BAO_ADDR:-}" ]; then
   need_root
   BAO_ADDR="$(bao_addr "$OPENBAO_HOST")"
 fi
+if [ "$mode" = strayroot ] && [ -z "${BAO_ADDR:-}" ]; then
+  need_root
+  BAO_ADDR="$(bao_any_addr)"
+fi
 export BAO_ADDR
 unset BAO_TOKEN
-if [ "$mode" = staff ] || [ "$mode" = rejoin ]; then
+if [ "$mode" = staff ] || [ "$mode" = strayroot ]; then
   RECOVERY_ADDR="${OPENBAO_RECOVERY_ADDR:-http://127.0.0.1:8210}"
   RECOVERY_SSH="${OPENBAO_RECOVERY_SSH-root@$OPENBAO_HOST}"
   recovery_ssh_args=(-o BatchMode=yes)
@@ -81,7 +81,7 @@ genroot() {
 genroot GET attempt </dev/null | jq -e '.started == false' >/dev/null ||
   die "cannot reach the recovery listener, or a root token generation is already open; find who started it before you cancel it"
 
-# Retry for 30 s: a leader change (raft-rejoin) can refuse requests briefly.
+# Retry for 30 s: a leader change can refuse requests briefly.
 revoke_root() {
   local _ out
   for _ in $(seq 15); do
@@ -94,6 +94,38 @@ revoke_root() {
     sleep 2
   done
   return 1
+}
+
+# Revoke every root token but this run's own: a stopped run can leave one
+# valid (#1216), and root tokens never expire. A revoke by accessor also
+# revokes that token's child tokens. Accessors go on stdin, not argv. Prints
+# display names, issue times and a count only.
+stray_root_revoke() {
+  local self list acc info err rc out n=0
+  self="$(bao token lookup -format=json | jq -er .data.accessor)" || die "cannot read this run's own token"
+  list="$(bao list -format=json auth/token/accessors | jq -er '.[]')" || die "cannot list the token accessors; nothing revoked"
+  grep -qxF -- "$self" <<<"$list" || die "the accessor list does not hold this run's own token; nothing revoked"
+  err="$(mktemp)"
+  while IFS= read -r acc; do
+    [ -n "$acc" ] && [ "$acc" != "$self" ] || continue
+    if ! info="$(printf '%s' "$acc" | bao write -format=json auth/token/lookup-accessor accessor=- 2>"$err")"; then
+      # A short-lived token can expire or go between the list and its lookup.
+      grep -qE 'invalid accessor|bad token' "$err" && continue
+      rm -f "$err"
+      die "cannot look up a token accessor; stopped"
+    fi
+    rc=0
+    jq -e '(.data.policies | type) == "array" and (.data.policies | index("root")) != null' <<<"$info" >/dev/null || rc=$?
+    [ "$rc" = 1 ] && continue
+    [ "$rc" = 0 ] || { rm -f "$err"; die "a token lookup answer is not readable; stopped"; }
+    out="$(jq -r '"\(.data.display_name) issued \(.data.issue_time)"' <<<"$info")"
+    printf '%s' "$acc" | bao write auth/token/revoke-accessor accessor=- >/dev/null 2>"$err" ||
+      { rm -f "$err"; die "revoke of a stray root token ($out) failed"; }
+    say "revoked a stray root token: $out"
+    n=$((n + 1))
+  done <<<"$list"
+  rm -f "$err"
+  say "stray root tokens revoked: $n"
 }
 
 stage=generate-pending
@@ -139,8 +171,8 @@ say "root token made (it is revoked at the end of this run)"
 
 if [ "$mode" = staff ]; then
   "$REPO/scripts/openbao/configure-staff.sh"
-elif [ "$mode" = rejoin ]; then
-  rejoin_change
+elif [ "$mode" = strayroot ]; then
+  stray_root_revoke
 else
   drill_token_change
 fi
@@ -152,8 +184,8 @@ stage=finished
 case "$mode" in mint|revoke) drill_committed=true ;; esac
 if [ "$mode" = staff ]; then
   say "root token revoked; staff and machine sign-in set up"
-elif [ "$mode" = rejoin ]; then
-  say "root token revoked; main rejoined at its tailnet name (#1168)"
+elif [ "$mode" = strayroot ]; then
+  say "root token revoked; no other root token is left"
 else
   say "root token revoked; drill token $mode complete"
 fi

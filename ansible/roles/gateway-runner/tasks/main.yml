@@ -92,6 +92,9 @@
 - name: Make the operator accounts and their sudo rule
   ansible.builtin.include_tasks: operators.yml
 
+- name: Install the batch run and its timer (the timer is off until an operator turns it on)
+  ansible.builtin.include_tasks: batch.yml
+
 - name: Keep box user lists in step with the Platform console
   ansible.builtin.include_tasks: box-users-sync.yml
 

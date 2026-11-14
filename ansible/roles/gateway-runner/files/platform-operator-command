@@ -30,6 +30,7 @@ HAVEN_ONLY = ("/usr/local/sbin/platform-reviewed-plan", "/usr/local/sbin/platfor
               "/usr/local/sbin/platform-retire-worker", "/usr/local/sbin/platform-gateway-widgets",
               "/usr/local/sbin/platform-customer-gateway",
               "/usr/local/sbin/platform-staff-keycloak", "/usr/local/sbin/platform-openbao",
+              "/usr/local/sbin/platform-keycloak",
               "/usr/local/sbin/platform-console", "/usr/local/sbin/platform-order-setup",
               "/usr/local/sbin/platform-stack-setup")
 ENV = {"PATH": "/opt/platform-tools/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"}
@@ -51,7 +52,7 @@ def commands(original):
     tools = re.fullmatch(r"tools-run ([0-9a-f]{40})", original)
     if tools:
         return [("/usr/local/sbin/platform-role-self", "tools", tools[1])]
-    widgets = re.fullmatch(r"1184 widgets-(state-key|bootstrap-plan|bootstrap|mint|plan|apply|reconcile) ([0-9a-f]{40})", original)
+    widgets = re.fullmatch(r"1184 widgets-(state-key|bootstrap-plan|bootstrap|mint|plan|apply|reconcile|clear-bootstrap-marker) ([0-9a-f]{40})", original)
     if widgets:
         return [("/usr/local/sbin/platform-gateway-widgets", *widgets.groups())]
     retire = re.fullmatch(r"1047 retire-worker-(hooks|connect) ([0-9a-f]{40})", original)
@@ -62,7 +63,7 @@ def commands(original):
     console = re.fullmatch(r"1166 console-(migrate|stripe-values|runner-token) ([0-9a-f]{40})", original)
     if console:
         return [("/usr/local/sbin/platform-console", console[1], console[2])]
-    order = re.fullmatch(r"1166 order-(vultr-keys|stripe-state-key|state-buckets|stripe-state-keys|state-setup) ([0-9a-f]{40})", original)
+    order = re.fullmatch(r"1166 order-(vultr-keys|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes) ([0-9a-f]{40})", original)
     if order:
         return [("/usr/local/sbin/platform-order-setup", order[1], order[2])]
     # A console-made key of the order, on this session's input, for one fixed slot. No commit:
@@ -84,6 +85,10 @@ def commands(original):
     box = re.fullmatch(r"customer-(check|apply|users|sandbox-test|backup-now|restore-test) ([bc][0-9abcdefghjkmnpqrstvwxyz]{5}) ([0-9a-f]{40})", original)
     if box:
         return [("/usr/local/sbin/platform-customer-gateway", *box.groups())]
+    # #1191: copy the mail token from OpenBao into the customer Keycloak plan and apply key files.
+    mail = re.fullmatch(r"1191 keycloak-mail-delivery ([0-9a-f]{40})", original)
+    if mail:
+        return [("/usr/local/sbin/platform-keycloak", "mail-delivery", mail[1])]
     staff = re.fullmatch(r"staff-keycloak-(check|apply) ([0-9a-f]{40})", original)
     if staff:
         return [("/usr/local/sbin/platform-staff-keycloak", *staff.groups())]
@@ -99,6 +104,20 @@ def commands(original):
     team = re.fullmatch(r"846 team-(check|layout|apply|sandbox-test|restore-test|tunnel-proof|tunnel-proof-cleanup) ([0-9a-f]{40})", original)
     if team:
         return [("/usr/local/sbin/platform-team-gateway", *team.groups())]
+
+    # Piece E: one batch run for every change merged since the last good run.
+    # Both accounts; the owner checks the map, the lanes and the commit itself.
+    # timer-on takes the Deploy record that holds Samuel's go (named-go lane); code
+    # cannot check the go itself, so the record is the check.
+    if original in ("batch-status", "batch-timer-off"):
+        return [("/usr/local/sbin/platform-batch", *original[len("batch-"):].split("-"))]
+    batch = re.fullmatch(r"batch-plan ([0-9a-f]{40})|batch-run ([1-9][0-9]{0,6}) ([0-9a-f]{40})|batch-timer-on ([1-9][0-9]{0,6})", original)
+    if batch and batch[1]:
+        return [("/usr/local/sbin/platform-batch", "plan", batch[1])]
+    if batch and batch[2]:
+        return [("/usr/local/sbin/platform-batch", "run", batch[2], batch[3])]
+    if batch:
+        return [("/usr/local/sbin/platform-batch", "timer", "on", batch[4])]
 
     pickup = re.fullmatch(r"781 device-pickup ([1-9][0-9]{0,6})", original)
     if pickup and int(pickup[1]) <= 4194304:

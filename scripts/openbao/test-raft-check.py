@@ -49,6 +49,26 @@ esac
                     self.assertIn("#1168", result.stderr)
                 if success:
                     self.assertEqual(len(result.stdout.splitlines()), 6)
+            # --addresses (the Raft playbook guard): any voter count, but every
+            # listed voter at its own tailnet name.
+            for nodes, reason in ((servers, None), (servers[:1], None),
+                                  ([{**n, "leader": False} for n in servers], None),
+                                  ([], "no Raft voter listed"),
+                                  ([{**servers[0], "address": "127.0.0.1:8201"}, *servers[1:]], "#1168"),
+                                  ([{**servers[0], "address": "127.0.0.1:8201"}], "#1168")):
+                peers = root / "peers.json"
+                peers.write_text(json.dumps({"data": {"config": {"servers": nodes}}}))
+                result = subprocess.run(["bash", str(HERE / "raft-check.sh"), "--addresses"], text=True,
+                                        capture_output=True,
+                                        env={**os.environ, "PATH": str(root) + ":" + os.environ["PATH"], "PEERS": str(peers)})
+                self.assertEqual(result.returncode == 0, reason is None, (nodes, result.stderr))
+                if reason:
+                    self.assertIn(reason, result.stderr)
+                self.assertNotIn("synthetic-sensitive-token", result.stdout + result.stderr)
+            result = subprocess.run(["bash", str(HERE / "raft-check.sh"), "--other"], text=True, capture_output=True,
+                                    env={**os.environ, "PATH": str(root) + ":" + os.environ["PATH"], "PEERS": str(peers)})
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("only --addresses", result.stderr)
 
 
 class CeremonyTest(unittest.TestCase):
@@ -70,16 +90,42 @@ class CeremonyTest(unittest.TestCase):
             for argv, step, ref in ((["--raft", "main"], "raft-staff", "main"),
                                     (["main"], "staff", "main"),
                                     (["--raft", "a" * 40], "raft-staff", "a" * 40),
-                                    (["--raft-rejoin", "main"], "raft-rejoin-main", "main")):
+                                    (["--revoke-stray-root", "main"], "revoke-stray-root", "main")):
                 result = subprocess.run(["bash", str(script), *argv], text=True, capture_output=True,
                                         env={**os.environ, "PATH": str(tools) + ":" + os.environ["PATH"]})
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout.splitlines(), ["-T", "prod-forge-gateway", "sudo", "-n", "platform-openbao", step, ref])
                 self.assertNotIn("synthetic-recovery-input", result.stdout + result.stderr)
             for argv in (["--raft", "branch"], ["--raft", "main", "extra"], ["--bad", "main"], ["--raft", "-e"],
-                         ["--raft-rejoin"], ["--raft-rejoin", "--raft", "main"]):
+                         ["--revoke-stray-root"], ["--revoke-stray-root", "--raft", "main"],
+                         ["--raft-rejoin", "main"]):
                 result = subprocess.run(["bash", str(script), *argv], capture_output=True, text=True)
                 self.assertEqual(result.returncode, 2)
+
+
+class NoLeaderMoveTest(unittest.TestCase):
+    """#1216: a step-down while a voter is listed at a loopback address left
+    no active node. No script or role may move OpenBao leadership; a future
+    step that needs it must first check each voter's address, and change
+    this test in the same reviewed PR."""
+
+    def test_no_step_down_in_code(self):
+        repo = HERE.parents[1]
+        found = []
+        for top in ("scripts", "ansible", "tofu", ".github"):
+            for path in (repo / top).rglob("*"):
+                if not path.is_file() or path.suffix in (".md", ".pyc") or path == Path(__file__).resolve():
+                    continue
+                # The Wazuh rule only watches for the request; it makes none.
+                if path.name == "arcforge_hosts.xml":
+                    continue
+                try:
+                    text = path.read_text()
+                except (UnicodeDecodeError, OSError):
+                    continue
+                if "operator step-down" in text or "sys/step-down" in text:
+                    found.append(str(path.relative_to(repo)))
+        self.assertEqual(found, [], "OpenBao leadership must not move from code (#1216)")
 
 
 class SnapshotCheckTest(unittest.TestCase):

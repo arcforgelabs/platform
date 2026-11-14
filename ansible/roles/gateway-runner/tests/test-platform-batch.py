@@ -1,0 +1,370 @@
+#!/usr/bin/env python3
+"""Offline tests for platform-batch (piece E). No credentials, sudo or GitHub.
+
+Gate: a run deploys every change merged since the last good run, once, in a
+fixed order; a changed file with no map rule, a step outside the no-stop lane
+or a step that deletes stops it with nothing run; a failed step keeps the last
+good run; the timer runs nothing while it is off; every repo file has a rule.
+"""
+import base64
+import contextlib
+import importlib.machinery
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import tomllib
+import unittest
+from unittest import mock
+
+import yaml
+
+FILES = Path(__file__).resolve().parent.parent / "files"
+ROLE = FILES.parent
+REPO = Path(__file__).resolve().parents[4]
+SHA, BASE = "b" * 40, "a" * 40
+
+
+def load(name, path):
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
+    loader.exec_module(module)
+    return module
+
+
+batch = load("platform_batch", FILES / "platform-batch")
+forced = load("forced", FILES / "platform-operator-command")
+client = load("client", REPO / "scripts/gateway/operator-client.py")
+MAP_TEXT = (REPO / "scripts/gateway/batch-map.toml").read_text()
+LANES_TEXT = (REPO / "scripts/gateway/lanes.toml").read_text()
+RULES = batch.load_map(MAP_TEXT)
+
+
+class FakeGitHub:
+    def __init__(self, status="ahead", paths=(), partial=False, lanes=LANES_TEXT):
+        self.status, self.paths, self.partial, self.lanes = status, list(paths), partial, lanes
+
+    def resolve(self, ref):
+        return SHA if ref == "main" else ref
+
+    def changes(self, base, sha):
+        return self.status, self.paths, self.partial
+
+    def file(self, path, sha):
+        return {batch.MAP: MAP_TEXT, batch.LANES: self.lanes}[path]
+
+
+def lanes_with(**rows):
+    lanes = tomllib.loads(LANES_TEXT)["job"]
+    lanes.update(rows)
+    return "\n".join(f'[job."{k}"]\n' + "\n".join(f"{f} = {json.dumps(v)}" for f, v in row.items()) + "\n" for k, row in lanes.items())
+
+
+class Plan(unittest.TestCase):
+    def plan(self, paths, base=BASE, **kw):
+        gh = FakeGitHub(paths=paths, **kw)
+        return batch.plan(gh, SHA, (base, base is None), *batch.read_rules(gh, SHA))
+
+    def test_docs_only_needs_no_step(self):
+        p = self.plan(["docs/tracking.md", "README.md", ".github/workflows/ci.yml"])
+        self.assertEqual((p["steps"], p["unknown"], p["held"]), ([], [], []))
+
+    def test_a_role_change_runs_the_role_once(self):
+        p = self.plan(["ansible/roles/gateway-runner/files/platform-tofu", "versions.yaml", "scripts/gateway/place-key"])
+        self.assertEqual(p["steps"], ["role-run"])
+
+    def test_inventory_runs_the_role_then_the_manager_check_then_the_manager(self):
+        p = self.plan(["ansible/inventory/hosts.yml"])
+        self.assertEqual(p["steps"], ["role-run", "wazuh-manager-check", "wazuh-manager"])
+        self.assertEqual(p["outside"][0]["paths"], ["ansible/inventory/hosts.yml"])
+
+    def test_outside_paths_are_named_and_run_nothing(self):
+        p = self.plan(["tofu/console/main.tf", "ansible/roles/openbao/tasks/main.yml"])
+        self.assertEqual(p["steps"], [])
+        self.assertEqual(sorted(i["count"] for i in p["outside"]), [1, 1])
+
+    def test_a_path_with_no_rule_is_listed(self):
+        self.assertEqual(self.plan(["new-top-folder/x"])["unknown"], ["new-top-folder/x"])
+
+    def test_no_last_good_run_runs_every_job_and_a_partial_list_refuses(self):
+        self.assertEqual(self.plan([], base=None)["steps"], ["role-run", "wazuh-manager-check", "wazuh-manager"])
+        with self.assertRaisesRegex(batch.Refused, "at most 300 changed files"):
+            self.plan(["docs/x.md"], partial=True)
+
+    def test_nothing_new_when_the_last_good_run_is_at_or_after_the_commit(self):
+        for status in ("identical", "behind"):
+            self.assertTrue(self.plan([], status=status)["current"])
+        with self.assertRaisesRegex(batch.Refused, "not after the last good run"):
+            self.plan([], status="diverged")
+
+    def test_a_step_outside_no_stop_or_that_deletes_is_held(self):
+        p = self.plan(["ansible/inventory/hosts.yml"], lanes=lanes_with(**{"wazuh.manager": {"lane": "named-go"}}))
+        self.assertEqual(p["held"], ["wazuh-manager"])
+        p = self.plan(["versions.yaml"], lanes=lanes_with(**{"role-self.run": {"lane": "no-stop", "deletes": True}}))
+        self.assertEqual(p["held"], ["role-run"])
+        p = self.plan(["versions.yaml"], lanes=LANES_TEXT.replace('[job."role-self.run"]', '[job."role-self.gone"]'))
+        self.assertEqual(p["held"], ["role-run"])
+
+    def test_a_top_level_pattern_matches_only_top_level_files(self):
+        self.assertTrue(batch.matches("README.md", "*.md"))
+        self.assertFalse(batch.matches("new-top-folder/README.md", "*.md"))
+        self.assertEqual(self.plan(["new-top-folder/README.md"])["unknown"], ["new-top-folder/README.md"])
+
+    def test_the_compare_reader_keeps_moves_counts_the_limit_and_refuses_no_list(self):
+        def gh(answer):
+            g = batch.GitHub.__new__(batch.GitHub)
+            g.get = lambda path: answer
+            return g
+        files = [{"filename": "b"}, {"filename": "c", "previous_filename": "a"}]
+        self.assertEqual(gh({"status": "ahead", "files": files}).changes(BASE, SHA), ("ahead", ["a", "b", "c"], False))
+        self.assertTrue(gh({"status": "ahead", "files": [{"filename": str(i)} for i in range(300)]}).changes(BASE, SHA)[2])
+        with self.assertRaisesRegex(batch.Refused, "no file list"):
+            gh({"status": "ahead"}).changes(BASE, SHA)
+
+    def test_a_bad_map_is_refused(self):
+        for text in ('[[rule]]\njobs = ["role-run"]\n', '[[rule]]\npaths = ["x"]\njobs = ["tofu-apply"]\n',
+                     '[[rule]]\npaths = ["x"]\noutside = 1\n'):
+            with self.assertRaises(batch.Refused):
+                batch.load_map(text)
+
+
+class Run(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.state = Path(work.name) / "state"
+        locks = Path(work.name) / "locks"
+        for patcher in (mock.patch.object(batch, "STATE", str(self.state)), mock.patch.object(batch, "LOCK_DIR", str(locks)),
+                        mock.patch.object(batch, "ROLE_REF", str(Path(work.name) / "role.ref"))):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.state.mkdir(mode=0o700)
+        self.calls = []
+
+    def good(self, commit, role=""):
+        (self.state / "last-good").write_text(json.dumps({"commit": commit, "role": role}))
+
+    def run_batch(self, gh, fail=None):
+        def owner(row, **kw):
+            self.calls.append(row)
+            return subprocess.CompletedProcess(row, 7 if fail and fail in row else 0)
+        with mock.patch.object(batch.subprocess, "run", side_effect=owner), \
+                contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+            code = batch.run("1203", SHA, "arc-operator", gh)
+        return code, out.getvalue()
+
+    def test_a_good_run_runs_each_step_once_in_order_and_moves_the_last_good_run(self):
+        self.good(BASE)
+        code, out = self.run_batch(FakeGitHub(paths=["ansible/inventory/hosts.yml", "docs/x.md"]))
+        self.assertEqual(code, 0)
+        self.assertEqual([[os.path.basename(r[0]), *r[1:]] for r in self.calls], [
+            ["platform-role-self", SHA], ["platform-wazuh", "manager", SHA, "--check"],
+            ["platform-wazuh", "manager", SHA], ["platform-wazuh", "status"]])
+        good = json.loads((self.state / "last-good").read_text())
+        self.assertEqual((good["commit"], good["record"]), (SHA, 1203))
+        receipt = json.loads((self.state / "receipts" / good["receipt"]).read_text())
+        self.assertEqual((receipt["from"], receipt["to"], receipt["result"], receipt["started_by"]), (BASE, SHA, "good", "arc-operator"))
+        self.assertEqual(json.loads(out)["steps"][0]["step"], "role-run")
+
+    def test_a_failed_step_stops_the_later_steps_and_keeps_the_last_good_run(self):
+        self.good(BASE)
+        code, _ = self.run_batch(FakeGitHub(paths=["ansible/inventory/hosts.yml"]), fail="--check")
+        self.assertEqual(code, 7)
+        self.assertEqual(len(self.calls), 2)
+        self.assertEqual(json.loads((self.state / "last-good").read_text())["commit"], BASE)
+        receipt = json.loads(next((self.state / "receipts").iterdir()).read_text())
+        self.assertEqual((receipt["result"], receipt["steps"][-1]), ("failed", {"step": "wazuh-manager-check", "exit": 7, "seconds": 0}))
+
+    def test_unknown_files_held_steps_and_deletes_run_nothing(self):
+        self.good(BASE)
+        for gh, reason in ((FakeGitHub(paths=["versions.yaml", "new-top-folder/x"]), "no rule in batch-map.toml"),
+                           (FakeGitHub(paths=["versions.yaml"], lanes=lanes_with(**{"role-self.run": {"lane": "one-sitting"}})), "not in the no-stop lane"),
+                           (FakeGitHub(paths=["versions.yaml"], lanes=lanes_with(**{"role-self.run": {"lane": "no-stop", "deletes": True}})), "deletes")):
+            with self.subTest(reason=reason), self.assertRaisesRegex(batch.Refused, reason):
+                self.run_batch(gh)
+        self.assertEqual(self.calls, [])
+        self.assertFalse((self.state / "receipts").exists())
+
+    def test_a_role_run_outside_the_batch_makes_every_job_run(self):
+        self.good(SHA, role=SHA)
+        Path(batch.ROLE_REF).write_text(BASE + "\n")  # a direct role-run at an older commit
+        self.assertEqual(self.run_batch(FakeGitHub(status="identical"))[0], 0)
+        self.assertEqual([os.path.basename(r[0]) for r in self.calls],
+                         ["platform-role-self", "platform-wazuh", "platform-wazuh", "platform-wazuh"])
+
+    def test_after_a_role_drift_the_map_and_the_behind_check_still_hold(self):
+        self.good(SHA, role=SHA)
+        Path(batch.ROLE_REF).write_text(BASE + "\n")
+        with self.assertRaisesRegex(batch.Refused, "no rule in batch-map.toml"):
+            self.run_batch(FakeGitHub(paths=["new-top-folder/x"]))
+        self.assertEqual(self.run_batch(FakeGitHub(status="behind"))[0], 0)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(json.loads((self.state / "last-good").read_text())["commit"], SHA)
+
+    def test_nothing_new_runs_nothing(self):
+        self.good(SHA)
+        self.assertEqual(self.run_batch(FakeGitHub(status="identical"))[0], 0)
+        self.assertEqual(self.calls, [])
+
+    def test_docs_only_moves_the_last_good_run_with_no_step(self):
+        self.good(BASE)
+        self.assertEqual(self.run_batch(FakeGitHub(paths=["docs/x.md"]))[0], 0)
+        self.assertEqual((self.calls, json.loads((self.state / "last-good").read_text())["commit"]), ([], SHA))
+
+    def test_two_runs_never_overlap(self):
+        held = batch.batch_lock()
+        self.addCleanup(os.close, held)
+        with mock.patch.object(batch.role, "LOCK_WAIT", 0), contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaisesRegex(batch.Refused, "another batch run still holds"):
+                batch.batch_lock()
+
+    def test_the_timer_runs_nothing_while_off_or_with_no_record(self):
+        with mock.patch.object(batch, "run") as run, contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(batch.timer_run(), 0)
+            for bad in ("", "0", "12x"):
+                with self.assertRaisesRegex(batch.Refused, "needs the Deploy record"):
+                    batch.timer("on", "arc-operator", bad)
+            self.assertFalse((self.state / "timer-on").exists())
+            (self.state / "timer-on").write_text('{"by": "x"}')
+            with self.assertRaisesRegex(batch.Refused, "names no Deploy record"):
+                batch.timer_run()
+            self.assertEqual(batch.timer("on", "arc-operator", "1203")["timer"]["record"], 1203)
+            batch.timer_run()
+            run.assert_called_once_with("1203", "main", "timer")
+            self.assertEqual(batch.timer("off", "arc-operator"), {"timer": "off"})
+            self.assertEqual(batch.timer_run(), 0)
+            run.assert_called_once()
+
+    def test_status_reads_and_changes_nothing(self):
+        self.good(BASE)
+        before = sorted(p.name for p in self.state.iterdir())
+        answer = batch.status(FakeGitHub(paths=["versions.yaml"]))
+        self.assertEqual((answer["timer"], answer["main"]["steps"]), ("off", ["role-run"]))
+        self.assertEqual(sorted(p.name for p in self.state.iterdir()), before)
+
+
+class Repo(unittest.TestCase):
+    def test_every_repo_file_has_a_rule(self):
+        files = subprocess.run(["git", "-C", str(REPO), "ls-files"], capture_output=True, text=True, check=True).stdout.split()
+        self.assertGreater(len(files), 100)
+        self.assertEqual([f for f in files if batch.rule_for(f, RULES) is None], [])
+
+    def test_every_repo_file_the_gateway_role_reads_runs_the_role(self):
+        defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
+        read = [s["src"] for s in defaults["platform_mint_scripts"] + defaults.get("platform_shelf_tools", [])]
+        for task in (ROLE / "tasks").glob("*.yml"):
+            for path in re.findall(r"platform_repo_root \}\}/([^\"' ]+)", task.read_text()):
+                if not path.startswith("{{"):  # the mint script list, read above
+                    read.append(re.sub(r"\{\{ *item *\}\}|\*", "x", path))
+        read += ["ansible/playbooks/gateway-runner.yml", "ansible/inventory/hosts.yml", "versions.yaml"]
+        read += [str(p.relative_to(REPO)) for p in ROLE.rglob("*") if p.is_file() and "__pycache__" not in p.parts]
+        self.assertGreater(len(read), 40)
+        for path in read:
+            with self.subTest(path=path):
+                self.assertIn("role-run", batch.rule_for(path, RULES).get("jobs", []))
+
+    def test_the_security_manager_files_run_the_manager(self):
+        read = ["ansible/roles/wazuh-manager/tasks/main.yml", "ansible/roles/security-agent/tasks/main.yml",
+                "ansible/playbooks/security-monitoring.yml"]
+        for name in ("wazuh-manager", "security-agent"):
+            for path in re.findall(r"playbook_dir \}\}/\.\./\.\./([^\"' ]+)", (REPO / f"ansible/roles/{name}/defaults/main.yml").read_text()):
+                read.append(path + "/x")
+        self.assertIn("secrets/wazuh/x", read)
+        self.assertIn("secrets/age-recipients/x", read)
+        for path in read:
+            self.assertIn("wazuh-manager", batch.rule_for(path, RULES)["jobs"])
+
+    def test_batch_rows_are_the_fixed_menu_rows(self):
+        for step in ("role-run", "wazuh-manager-check", "wazuh-manager"):
+            menu = [[os.path.basename(r[0]), *r[1:]] for r in forced.commands(f"{step} {SHA}")]
+            self.assertEqual([[os.path.basename(r[0]), *r[1:]] for r in batch.rows(step, SHA)], menu)
+
+    def test_each_step_takes_the_shelf_that_is_current_when_it_starts(self):
+        with tempfile.TemporaryDirectory() as work:
+            old, new = Path(work) / "releases/old", Path(work) / "releases/new"
+            for shelf in (old, new):
+                (shelf / "sbin").mkdir(parents=True)
+            link = Path(work) / "current"
+            link.symlink_to(old)
+            with mock.patch.object(batch, "CURRENT", str(link)):
+                self.assertEqual(batch.rows("role-run", SHA)[0][0], str(old / "sbin/platform-role-self"))
+                link.unlink()
+                link.symlink_to(new)  # the role run step moved current
+                self.assertEqual(batch.rows("wazuh-manager", SHA)[0][0], str(new / "sbin/platform-wazuh"))
+
+    def test_every_batch_step_is_no_stop_in_the_lane_list(self):
+        lanes = tomllib.loads(LANES_TEXT)["job"]
+        for step, kind in batch.LANE.items():
+            self.assertEqual(lanes[kind]["lane"], "no-stop", step)
+            self.assertFalse(lanes[kind].get("deletes"), step)
+
+    def test_the_timer_copies_upstream_and_is_off_until_an_operator_turns_it_on(self):
+        timer = (FILES / "platform-batch.timer").read_text()
+        self.assertIn("OnCalendar=*-*-* 05/6:17:00 UTC", timer)
+        self.assertIn("RandomizedDelaySec=10min", timer)
+        self.assertIn("ConditionPathExists=/var/lib/platform-batch/timer-on", (FILES / "platform-batch.service").read_text())
+        code = [line for line in (ROLE / "tasks/batch.yml").read_text().splitlines() if not line.lstrip().startswith("#")]
+        self.assertFalse([line for line in code if "timer-on" in line])
+        status = (FILES / "platform-batch-status.service").read_text()
+        self.assertIn("ExecStart=/usr/local/sbin/platform-batch status", status)
+
+
+class Menu(unittest.TestCase):
+    """The fixed menu rows (Samuel, 14 November 2026, 02:53 UTC)."""
+    GOOD = {"batch-status": ["status"], "batch-timer-on 1203": ["timer", "on", "1203"], "batch-timer-off": ["timer", "off"],
+            f"batch-plan {SHA}": ["plan", SHA], f"batch-run 1203 {SHA}": ["run", "1203", SHA]}
+    BAD = ["batch-plan main", f"batch-run 0 {SHA}", f"batch-run 1203 main", f"batch-run 1203 {SHA} --x",
+           "batch-timer-run", "batch-timer on", "batch-timer-on", "batch-timer-on 0", "batch-timer-off 1203", f"batch-plan {SHA[:39]}", f"batch-run {SHA}", "batch-baseline " + SHA]
+
+    def sudo_rules(self, account):
+        from jinja2 import Template
+        text = Template((ROLE / "templates/openclaw-operator-sudoers.j2").read_text()).render(
+            ansible_managed="offline", platform_cert_operator={"account": account})
+        rules = []
+        for line in text.splitlines():
+            if "NOPASSWD:" in line:
+                for rule in line.split("NOPASSWD:", 1)[1].split(", "):
+                    path, _, args = rule.strip().partition(" ")
+                    rules.append((path, args))
+        return rules
+
+    def test_each_wire_is_one_fixed_owner_command_and_sudo_allows_only_those(self):
+        for account in ("arc-operator", "aegis-operator"):
+            rules = self.sudo_rules(account)
+            allowed = lambda args: any(p == "/usr/local/sbin/platform-batch" and re.fullmatch(a, args) for p, a in rules)  # noqa: E731
+            for wire, args in self.GOOD.items():
+                with self.subTest(account=account, wire=wire):
+                    rows = forced.commands(wire)
+                    self.assertEqual(rows, [("/usr/local/sbin/platform-batch", *args)])
+                    self.assertTrue(forced.admitted(rows, account))
+                    self.assertTrue(allowed(" ".join(args)))
+            for args in ("timer-run", "plan main", f"run 1203 main", "timer on", "timer on 0", "timer off 1", f"run 01 {SHA}", "status --x"):
+                self.assertFalse(allowed(args), args)
+
+    def test_bad_wires_are_refused_by_the_selector_and_the_client(self):
+        config = {"machine_identity": "prod-arc-maint-01", "gateway_host": "!"}
+        for wire in self.BAD:
+            with self.subTest(wire=wire):
+                with self.assertRaises(ValueError):
+                    forced.commands(wire)
+                with self.assertRaisesRegex(client.Refused, "invalid command"):
+                    client.request(wire, config)
+        for wire in self.GOOD:  # both machines pass the command check (then stop at the bad host)
+            with self.subTest(wire=wire), self.assertRaisesRegex(client.Refused, "invalid fixed gateway host"):
+                client.request(wire, config)
+            with self.assertRaisesRegex(client.Refused, "invalid fixed gateway host"):
+                client.request("job-start-as cloud-thread " + wire, config)
+
+    def test_lane_rows(self):
+        lanes = tomllib.loads(LANES_TEXT)["job"]
+        self.assertEqual({k: v["lane"] for k, v in lanes.items() if k.startswith("batch.")},
+                         {"batch.plan": "no-stop", "batch.status": "no-stop", "batch.run": "no-stop",
+                          "batch.timer-off": "no-stop", "batch.timer-on": "named-go"})
+
+
+if __name__ == "__main__":
+    unittest.main()

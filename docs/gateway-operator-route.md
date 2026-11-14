@@ -231,13 +231,14 @@ empty input, but the key input job.
 | `1166 order-state-buckets SHA` | `platform-order-setup state-buckets SHA` | Makes the `stripe` and `clawrouter-access` state buckets through tofu/bootstrap, and nothing else |
 | `1166 order-stripe-state-keys SHA` | `platform-order-setup stripe-state-keys SHA` | Mints the two R2 state keys of tofu/stripe into `plan/stripe.env` and `apply/stripe.env` |
 | `1166 order-state-setup SHA` | `platform-order-setup state-setup SHA` | The two jobs above in one job, with one device approval for the listed steps |
+| `1166 order-console-key-scopes SHA` | `platform-order-setup console-key-scopes SHA` | Replaces the Cloudflare tokens of `plan/console.env` and `apply/console.env` with copies that also hold the permission groups of the order database, the order runner API and the checkout; one device approval |
 | `1166 order-backup-key-<box id> SHA` | `platform-order-setup backup-key <box id> SHA` | Stage 7: mints the backup key of one box into the file the order runner waits for |
 | `1166 order-place-key-<slot>` | `platform-order-setup place-key <slot>` | Key input job: takes one console-made key on the session's input and gives it to the installed `place-key` for the one fixed target of the slot. Refused when the slot holds a key |
 | `1166 order-replace-key-<slot>` | `platform-order-setup replace-key <slot>` | The same, and writes over the key of the slot |
 | `1166 order-remove-key-vultr-owner` | `platform-order-setup remove-key vultr-owner` | Takes the one-time Vultr owner key out of `apply/vultr-identities.env` (tofu/vultr-identities README, step 6) |
 
 These jobs give Arc one more apply stack, three jobs that move a secret
-inside the gateway, four jobs that mint a key with a person's approval and
+inside the gateway, five jobs that mint a key with a person's approval and
 the key input job. In the three copy jobs (`console-stripe-values`,
 `console-runner-token`, `order-vultr-keys`), root copies the value from
 OpenTofu state to its fixed file. A value is never printed, never in argv
@@ -245,8 +246,8 @@ and never leaves the gateway. The key input job is the one job that takes a
 value from outside the gateway ([Key input job](#key-input-job)). Arc gets
 no general `platform-tofu`, `place-key`, `vultr-place-keys` or `mint-token`.
 
-The four mint jobs (`order-state-buckets`, `order-stripe-state-keys`,
-`order-state-setup`, `order-backup-key-<box id>`) use
+The five mint jobs (`order-state-buckets`, `order-stripe-state-keys`,
+`order-state-setup`, `order-console-key-scopes`, `order-backup-key-<box id>`) use
 `mint-token --job-approval`: each approval prints `approval process <pid>`,
 Arc sends the private link from `781 device-pickup <pid>` to Samuel, and
 nothing is minted until he approves on his own device. Start them with
@@ -268,6 +269,21 @@ nothing is minted until he approves on his own device. Start them with
   made is cleared by one approved read and never blocks the job. The receipt
   (`made`, `applied`) prints before the revoke, so a stop after the apply
   still shows what was made.
+  A tofu step that stops names its cause in a fixed text of the job
+  (`tofu init stopped: the state bucket refused the new key (403)`, for
+  example), with OpenTofu's headline in letters only; tofu's own output, which
+  can hold provider text, never reaches the job log. init alone tries again,
+  up to 6 times 15 s apart, on a 401, a 403 or a network error, because R2
+  can take some seconds to take the S3 keys of a new token (Deploy #1219).
+  A mint or revoke that stops names its action (`mint` or `revoke`) and
+  mint-token's exit code. 1 is every stop of mint-token's own: a refusal,
+  no approval in time, or an OpenBao, network or file error. 2 is refused
+  arguments. A mint with 1 or 2 left no new token. 3 is a mint whose token
+  can exist with no key file. Any other code (a kill, for example) has no
+  known cause, and a token can exist. After a revoke that stops, the token
+  can still exist. `order-state-setup` also names the place: the approval,
+  or the step of its list. mint-token's own output never shows: it can
+  hold the approval link.
 - `order-state-setup` is `order-state-buckets`, then
   `order-stripe-state-keys`, with one approval (Samuel chose "Yes, one
   approval for a list" on 14 November 2026). It uses
@@ -289,6 +305,34 @@ nothing is minted until he approves on his own device. Start them with
   is removed first, in both jobs. With this job the
   order needs 2 approvals (this one and the backup key), not 5. The two
   single jobs stay for a run that must go step by step.
+- `order-console-key-scopes` runs `mint-token --job-approval rotate` for two
+  fixed env files (`--only-file plan/console.env` and `apply/console.env`).
+  The groups are the `[add_perms_file]` rows of
+  `docs/secrets/cloudflare-rotation.toml` at the job's commit; the job stops
+  before the approval if that commit has no row for a file. Also before the
+  approval it runs `mint-token rotate --preflight`: every env file under the
+  secrets folder passes its check and each `CLOUDFLARE_API_TOKEN` line is a
+  live token, so a stale file that a stopped job left does not use up an
+  approval ("the checks before the approval stopped", with the file). It needs no
+  token name: the token is the one behind the file's `CLOUDFLARE_API_TOKEN`
+  line. For each token that lacks a group, mint-token makes a copy with the
+  group added (the same policies and address rule, 90 days), proves it,
+  swaps its lines in the env file and deletes the old token. A token that
+  holds its groups, and does not expire in the next 30 days, is left as it
+  is, so a second run changes nothing. The
+  job holds the console stack's lock, so no console plan or apply holds a
+  token while it changes. Its output names each new and old token, the
+  groups added and the expiry date; record them in the register. A stop
+  after the approval began says which of three it is: at the checks that
+  need the master (nothing changed, with the check's own cause: a wrong
+  group name, a token that is not a platform- token, a token made today),
+  before any change (no approval in time, for example), or after
+  the change began (a token can be replaced, and a new or an old token can
+  be left at Cloudflare with no env file; a second run is safe). If this
+  job's own process ends, mint-token keeps the job's locks until it ends.
+  A token whose copy did not pass its check keeps its old token and is
+  named. Samuel approved this job on
+  14 November 2026 ("Yes, add the job (named go)"); it is a named-go row.
 - `order-stripe-state-keys` and `order-backup-key-<box id>` never write over
   a file, and mint-token never makes a second token with a name in use, so a
   job that stopped can run again.
@@ -468,6 +512,32 @@ example `wazuh-manager-check SHA`), close the connection at once, and read the
 job to `done` from a new connection. Check that logind does not kill the
 detached job when the SSH session closes (`KillUserProcesses=no`, the Debian
 default).
+
+### Batch run (piece E)
+
+Many agents merge; one batch run deploys what they merged
+([gateway access](gateway-access.md), The batch run). Samuel approved these
+menu rows on 14 November 2026, 02:53 UTC. Both accounts (arc-operator and
+aegis-operator) have them; none is Haven only.
+
+| Wire form | Runs | Lane |
+|---|---|---|
+| `batch-plan SHA` | `platform-batch plan SHA`: the dry run, changes nothing | no-stop |
+| `batch-run RECORD SHA` | `platform-batch run RECORD SHA`: the role run, the security manager check and the security manager, as the batch map asks | no-stop |
+| `batch-status` | `platform-batch status`: last good run, timer, what a run at main would do | no-stop |
+| `batch-timer-off` | `platform-batch timer off` | no-stop |
+| `batch-timer-on RECORD` | `platform-batch timer on RECORD`: unattended runs every 6 hours, each under RECORD | named-go |
+
+- `RECORD` is the Deploy record number (1 to 7 digits); the receipt keeps it.
+  `SHA` is a full commit on main. No `main`, no option.
+- `batch-timer-on` is named-go: Samuel's go must be on the Deploy record it
+  names. The code cannot check a go; it checks only that a record number is
+  given, and every timer run names that record in its receipt.
+- Start a run as a job, so it outlives the connection:
+  `job-start-as <caller> batch-run RECORD SHA`, then `job-read`.
+- A run refuses with nothing done when a changed file has no rule in
+  `scripts/gateway/batch-map.toml`, or when a step is not no-stop or deletes
+  at that commit.
 
 ### Final Wazuh status
 

@@ -10,8 +10,10 @@ Related: #1168, #1203, #1214.
 
 ## Gates before the go
 
-1. The #1168 rejoin passed: `platform-openbao raft-check <sha>` lists three
-   voters at their tailnet names (join thread).
+1. Passed 14 Nov 2026 11:23 UTC: Deploy #1236 repaired #1168, and
+   `raft-check` lists three voters at their tailnet names. The voters job
+   runs `raft-check --addresses` first (#1240), so it refuses while any voter
+   is at a loopback address.
 2. #1214 (clients use any voter) is merged and installed by a gateway role
    run, and the OpenBao Agent on Haven runs the picker (`platform-openbao
    agent <sha>`). Arc points the OpenClaw vault plugin at
@@ -37,7 +39,7 @@ supplier. Samuel's go on the record is the spend approval.
 | voters | `sudo -n platform-openbao raft-playbook <sha>`: one voter at a time; joins 4 and 5, and restarts 1 to 3 once for the new peer list and `performance_multiplier = 1` | none |
 | identities | `scripts/openbao/staff-ceremony.sh --raft <sha>` (snapshot certificates for 4 and 5), then `platform-openbao raft-check <sha>` (five voters at tailnet names, one leader) | recovery kit YubiKey PIN and touch |
 | backups | `platform-openbao snapshot-check <sha>` | none |
-| monitoring | Grafana apply (Alloy tokens for 4 and 5), `wazuh-agent-openbao-4 <sha>`, `wazuh-agent-openbao-5 <sha>`, `wazuh-status` | none |
+| monitoring | Grafana apply (Alloy tokens for 4 and 5; the "OpenBao no active node" rule from #1240 covers voters 1 to 5), `wazuh-agent-openbao-4 <sha>`, `wazuh-agent-openbao-5 <sha>`, `wazuh-status` | none |
 | failover proof | Step the leader down once (`bao operator step-down` through a reviewed fixed job), then `raft-check`, `snapshot-check` and one `mint-token list` from the gateway: all pass on the new leader | none |
 
 The inventory change `openbao_raft_performance_multiplier: 1` is in this

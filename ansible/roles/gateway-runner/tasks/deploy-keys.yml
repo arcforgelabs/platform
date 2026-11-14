@@ -67,6 +67,25 @@
   loop_control:
     label: "{{ item.name }}"
 
+- name: SSH to each extra host of a key with that key only
+  ansible.builtin.blockinfile:
+    path: "{{ platform_deploy_key_dir }}/config"
+    create: true
+    owner: "{{ platform_deploy_key_owner }}"
+    group: "{{ platform_deploy_key_group }}"
+    mode: "0600"
+    marker: "# {mark} {{ item.0.name }} {{ item.1 }} (gateway-runner role)"
+    block: |
+      Host {{ item.1 }}
+        HostName {{ item.1 }}.{{ item.0.hostname.split('.', 1)[1] }}
+        # Ansible pinned these hosts by their short inventory name.
+        HostKeyAlias {{ item.1 }}
+        IdentityFile {{ platform_deploy_key_dir }}/{{ item.0.name }}
+        IdentitiesOnly yes
+  loop: "{{ platform_deploy_keys | selectattr('hostname', 'defined') | subelements('extra_hosts', skip_missing=True) }}"
+  loop_control:
+    label: "{{ item.1 }}"
+
 # Only into files that exist: an env file starts with its R2 keys
 # (mint-token), and this role never makes one.
 - name: Look for each stack's plan and apply files

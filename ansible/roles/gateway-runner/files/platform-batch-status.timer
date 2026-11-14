@@ -1,0 +1,11 @@
+# The hourly batch status (piece E): it reports only and changes nothing.
+[Unit]
+Description=Report the gateway batch state every hour
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
