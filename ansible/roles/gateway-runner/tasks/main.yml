@@ -101,6 +101,9 @@
 - name: Install the order runner (off until its activation Deploy record)
   ansible.builtin.include_tasks: order-runner.yml
 
+- name: Install the missed payment lock (off until the go-live Deploy record)
+  ansible.builtin.include_tasks: billing-watch.yml
+
 - name: Install the ClawRouter job (off until its activation Deploy record)
   ansible.builtin.include_tasks: clawrouter.yml
 

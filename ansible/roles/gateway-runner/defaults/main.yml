@@ -104,6 +104,12 @@ platform_operators: []
 # stops and disables it at the next role run.
 platform_box_users_sync_enabled: true
 
+# The missed payment lock (tasks/billing-watch.yml, platform#819). Off: only
+# the go-live Deploy record turns it on, with a reviewed pull request that
+# sets this to true for the gateway (ansible/inventory/hosts.yml, group
+# gateway; this default stays false).
+platform_billing_watch_enabled: false
+
 # The order runner (tasks/order-runner.yml, platform#1078). Off: only the
 # activation Deploy record turns it on, with a reviewed pull request that
 # sets this to true for the gateway (ansible/inventory/hosts.yml, group
@@ -168,6 +174,7 @@ platform_shelf_tools:
   - {src: ansible/roles/gateway-runner/files/platform-box-users-sync, dir: libexec, dest: platform-box-users-sync, mode: "0700"}
   - {src: ansible/roles/gateway-runner/files/platform-clawrouter, dir: libexec, dest: platform-clawrouter, mode: "0700"}
   - {src: ansible/roles/gateway-runner/files/platform-order-runner, dir: libexec, dest: platform-order-runner, mode: "0700"}
+  - {src: ansible/roles/gateway-runner/files/platform-billing-watch, dir: libexec, dest: platform-billing-watch, mode: "0700"}
   # The job-owned staff device flow and its public issuer pins (mint-token).
   - {src: scripts/openbao/staff-login.py, dir: libexec, dest: staff-login.py, mode: "0644"}
   - {src: scripts/openbao/staff-jwt.json, dir: libexec, dest: staff-jwt.json, mode: "0644"}
