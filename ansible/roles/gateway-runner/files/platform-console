@@ -1,12 +1,17 @@
 #!/usr/bin/python3 -I
-"""Fixed console jobs: sudo -n platform-console migrate|stripe-values main|<main SHA>.
+"""Fixed console jobs: sudo -n platform-console migrate|stripe-values|runner-token main|<main SHA>.
 
 migrate: applies ui/worker/migrations to the console's D1 order database
 from a copy of merged main (scripts/console/migrate.py).
 stripe-values: reads tofu/stripe's outputs as root and places the webhook
 signing secret (apply/console.env), the box price IDs and the credit packs
 (plan and apply)
-with place-key, so the secret never reaches an operator. Uses the root-owned main
+with place-key, so the secret never reaches an operator.
+runner-token: reads tofu/console's output order_runner_api_token as root (the
+order runner's Access service token for the console's runner API) and places
+it as order-runner/runner-api-token.json with place-key. Run it after the
+console apply that sets order_runner_api, and again after that token is
+replaced. Uses the root-owned main
 resolver, source unpacker and gateway locks. No caller SQL, path, account,
 credential, shell or provider operation is admitted. A Deploy record remains
 an operational prerequisite.
@@ -20,8 +25,21 @@ import sys
 import tempfile
 import os
 
-PLATFORM_TOFU = "/usr/local/sbin/platform-tofu"
-PLACE_KEY = "/usr/local/sbin/place-key"
+
+# The tool shelf this file runs from (/opt/platform-tools/releases/<id>),
+# else /usr/local. A job calls only the tools of its own shelf, so a role run
+# that fills a new shelf never changes the tools of a job that is running.
+def tools_root(path: str) -> str:
+    parts = os.path.realpath(path).split("/")
+    shelf = (len(parts) > 5 and parts[1:4] == ["opt", "platform-tools", "releases"]
+             and len(parts[4]) == 40 and set(parts[4]) <= set("0123456789abcdef"))
+    return "/".join(parts[:5]) if shelf else "/usr/local"
+
+
+TOOLS = tools_root(__file__)
+
+PLATFORM_TOFU = f"{TOOLS}/sbin/platform-tofu"
+PLACE_KEY = f"{TOOLS}/sbin/place-key"
 PRICE = re.compile(r"price_[A-Za-z0-9]{8,64}")
 SKU = re.compile(r"[a-z][a-z0-9-]{0,39}")
 
@@ -43,28 +61,59 @@ def stripe_values(dest, env):
     if not isinstance(packs, list) or not packs:
         raise ValueError("tofu/stripe has no credit packs")
     packs_line = json.dumps(packs, separators=(",", ":"))
+    # The coupons a staff grant may apply (checkout.ts admit). An empty map
+    # is valid: no promotion yet.
+    found = (outputs.get("promotion_coupons") or {}).get("value")
+    if not isinstance(found, dict) or not all(
+            isinstance(k, str) and SKU.fullmatch(k) and isinstance(v, dict) and set(v) == {"coupon", "products"}
+            and isinstance(v["coupon"], str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", v["coupon"])
+            and isinstance(v["products"], list) and v["products"]
+            and all(isinstance(p, str) and SKU.fullmatch(p) for p in v["products"])
+            for k, v in found.items()):
+        raise ValueError("tofu/stripe has no valid promotion coupons")
+    coupons_line = json.dumps({k: {"coupon": found[k]["coupon"], "products": found[k]["products"]} for k in sorted(found)},
+                              separators=(",", ":"))
     # place-key owns the format checks, atomic writes and the protected targets.
-    for target, name, value in (("apply/console.env", "TF_VAR_stripe_test_webhook_secret", secret),
+    for target, name, value in (("apply/console.env", "TF_VAR_stripe_webhook_secret", secret),
                                 ("apply/console.env", "TF_VAR_checkout_price_ids", compact),
                                 ("plan/console.env", "TF_VAR_checkout_price_ids", compact),
                                 ("apply/console.env", "TF_VAR_credit_packs", packs_line),
-                                ("plan/console.env", "TF_VAR_credit_packs", packs_line)):
+                                ("plan/console.env", "TF_VAR_credit_packs", packs_line),
+                                ("apply/console.env", "TF_VAR_checkout_coupons", coupons_line),
+                                ("plan/console.env", "TF_VAR_checkout_coupons", coupons_line)):
         subprocess.run([PLACE_KEY, target, name, "--replace"], input=value.encode(), env=env, capture_output=True, check=True)
-    print("platform-console: webhook secret, " + str(len(prices)) + " box prices and " + str(len(packs)) + " credit packs placed; run a console apply next", flush=True)
+    print("platform-console: webhook secret, " + str(len(prices)) + " box prices and " + str(len(packs)) + " credit packs and " + str(len(found)) + " coupons placed; run a console apply next", flush=True)
+    return 0
+
+
+def runner_token(dest, env):
+    # platform-tofu output takes the console stack's lock itself.
+    out = subprocess.run([PLATFORM_TOFU, "output", "tofu/console"], cwd=dest, env=env, stdout=subprocess.PIPE)
+    if out.returncode:
+        raise ValueError("platform-tofu could not read tofu/console's outputs")
+    token = (json.loads(out.stdout).get("order_runner_api_token") or {}).get("value")
+    if not isinstance(token, dict) or set(token) != {"client_id", "client_secret"}:
+        raise ValueError("tofu/console has no order runner token; apply it with order_runner_api first")
+    # place-key owns the format check, the atomic write and the protected target.
+    subprocess.run([PLACE_KEY, "order-runner/runner-api-token.json", "--replace"],
+                   input=json.dumps(token).encode(), env=env, capture_output=True, check=True)
+    print("platform-console: the order runner's console API token is placed", flush=True)
     return 0
 
 
 def main(argv):
-    if len(argv) != 2 or argv[0] not in ("migrate", "stripe-values") or not re.fullmatch(r"main|[0-9a-f]{40}", argv[1]):
+    if len(argv) != 2 or argv[0] not in ("migrate", "stripe-values", "runner-token") or not re.fullmatch(r"main|[0-9a-f]{40}", argv[1]):
         raise SystemExit(__doc__)
     if os.geteuid() != 0:
         raise SystemExit("run as root")
-    loader = importlib.machinery.SourceFileLoader("platform_role_self", "/usr/local/sbin/platform-role-self")
+    loader = importlib.machinery.SourceFileLoader("platform_role_self", f"{TOOLS}/sbin/platform-role-self")
     rs = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
     loader.exec_module(rs)
     # The same stack lock as platform-tofu, then the role lock shared: no
     # console apply and no role run while the tables change.
-    locks = [rs.host_lock("console"), rs.host_lock(rs.ROLE_LOCK, shared=True)]
+    # runner-token reads tofu/console itself: platform-tofu output takes that
+    # stack's lock, so this job must not hold it.
+    locks = ([] if argv[0] == "runner-token" else [rs.host_lock("console")]) + [rs.host_lock(rs.ROLE_LOCK, shared=True)]
     with open(rs.CONFIG) as stream:
         repo = json.load(stream)["repo"]
     tt = rs.load("platform_github_token", rs.LIBEXEC + "/platform-github-token")
@@ -82,7 +131,9 @@ def main(argv):
         print("platform-console: " + argv[0] + " from main at " + sha, file=sys.stderr, flush=True)
         if argv[0] == "stripe-values":
             return stripe_values(dest, {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"})
-        return subprocess.run(["/usr/bin/python3", "-I", "scripts/console/migrate.py"], cwd=dest, env={"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}, pass_fds=locks).returncode
+        if argv[0] == "runner-token":
+            return runner_token(dest, {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"})
+        return subprocess.run(["/usr/bin/python3", "-I", "scripts/console/migrate.py"], cwd=dest, env={"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8", "PLATFORM_TOFU": PLATFORM_TOFU}, pass_fds=locks).returncode
 
 
 if __name__ == "__main__":

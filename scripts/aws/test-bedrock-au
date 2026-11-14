@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""Tests for scripts/aws/bedrock-au-*. No network: fake aws and curl on PATH.
+
+    python3 scripts/aws/test-bedrock-au
+
+Checks that the setup sets data retention none in Sydney and Melbourne and
+reads it back; that it refuses another account and a long-lived key; that the
+policy names the account and only Australian regions; that no session value
+reaches any argv; and that a key is minted only into a pipe, for 92 days or less.
+"""
+import json
+import os
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SECRET = "synthetic-secret-value"
+TOKEN = "synthetic-session-token"
+
+FAKE_AWS = r'''#!/usr/bin/env python3
+import json, os, sys
+log = os.environ["FAKE_LOG"]
+open(log, "a").write("aws " + " ".join(sys.argv[1:]) + "\n")
+a = sys.argv[1:]
+if a[:2] == ["sts", "get-caller-identity"]:
+    print(json.dumps({"Account": os.environ["FAKE_ACCOUNT"]}))
+elif a[:2] == ["configure", "export-credentials"]:
+    print("export AWS_ACCESS_KEY_ID=ASIASYNTHETIC")
+    print("export AWS_SECRET_ACCESS_KEY=" + os.environ["FAKE_SECRET"])
+    if os.environ.get("FAKE_TOKEN"):
+        print("export AWS_SESSION_TOKEN=" + os.environ["FAKE_TOKEN"])
+elif a[:2] == ["iam", "get-user"]:
+    sys.exit(1)
+elif a[:2] == ["iam", "put-user-policy"]:
+    p = a[a.index("--policy-document") + 1][len("file://"):]
+    open(os.environ["FAKE_POLICY"], "w").write(open(p).read())
+elif a[:2] == ["iam", "list-access-keys"]:
+    print("0")
+elif a[:2] == ["budgets", "describe-budget"]:
+    sys.exit(1)
+elif a[:2] == ["iam", "create-service-specific-credential"]:
+    print(json.dumps({"ServiceSpecificCredential": {"ServiceCredentialSecret": "minted-key"}}))
+'''
+
+FAKE_CURL = r'''#!/usr/bin/env python3
+import json, os, sys
+state = os.environ["FAKE_STATE"]
+cfg = sys.stdin.read()
+open(os.environ["FAKE_LOG"], "a").write("curl " + " ".join(sys.argv[1:]) + "\n")
+open(os.environ["FAKE_LOG"] + ".stdin", "a").write(cfg)
+modes = json.load(open(state)) if os.path.exists(state) else {}
+url = sys.argv[-1]
+region = url.split("//bedrock.")[1].split(".")[0]
+if "-X" in sys.argv and sys.argv[sys.argv.index("-X") + 1] == "PUT":
+    modes[region] = json.loads(sys.argv[sys.argv.index("-d") + 1])["mode"]
+    json.dump(modes, open(state, "w"))
+print(json.dumps({"mode": modes.get(region, "inherit")}))
+'''
+
+
+class BedrockAu(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        for name, body in (("aws", FAKE_AWS), ("curl", FAKE_CURL)):
+            p = os.path.join(self.d, name)
+            open(p, "w").write(body)
+            os.chmod(p, stat.S_IRWXU)
+        self.log = os.path.join(self.d, "log")
+        self.env = dict(os.environ, PATH=self.d + os.pathsep + os.environ["PATH"], FAKE_LOG=self.log,
+                        FAKE_STATE=os.path.join(self.d, "state.json"), FAKE_POLICY=os.path.join(self.d, "policy.json"),
+                        FAKE_ACCOUNT="123456789012", FAKE_SECRET=SECRET, FAKE_TOKEN=TOKEN,
+                        ACCOUNT="123456789012", BUDGET_EMAIL="budget@example.invalid")
+
+    def run_script(self, name, *args, **extra):
+        env = dict(self.env, **extra)
+        return subprocess.run([os.path.join(HERE, name), *args], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+
+    def test_sets_retention_none_in_both_regions(self):
+        r = self.run_script("bedrock-au-account")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.load(open(self.env["FAKE_STATE"])), {"ap-southeast-2": "none", "ap-southeast-4": "none"})
+        self.assertNotIn(SECRET, r.stdout + r.stderr)
+
+    def test_no_session_value_in_argv(self):
+        self.run_script("bedrock-au-account")
+        argv = open(self.log).read()
+        self.assertNotIn(SECRET, argv)
+        self.assertNotIn(TOKEN, argv)
+        self.assertIn(TOKEN, open(self.log + ".stdin").read())
+
+    def test_policy_is_australia_only_and_names_the_account(self):
+        self.run_script("bedrock-au-account")
+        policy = json.load(open(self.env["FAKE_POLICY"]))
+        allow = [s for s in policy["Statement"] if s["Sid"] == "InvokeInAustraliaOnly"][0]
+        self.assertTrue(all(":ap-southeast-2:" in r or ":ap-southeast-4:" in r for r in allow["Resource"]))
+        self.assertTrue(any("123456789012" in r for r in allow["Resource"]))
+        self.assertNotIn("{ACCOUNT}", json.dumps(policy))
+
+    def test_refuses_another_account(self):
+        r = self.run_script("bedrock-au-account", FAKE_ACCOUNT="999999999999")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertFalse(os.path.exists(self.env["FAKE_STATE"]))
+
+    def test_refuses_a_long_lived_key(self):
+        r = self.run_script("bedrock-au-account", FAKE_TOKEN="")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("short sign-in session", r.stderr)
+
+    def test_mints_into_a_pipe_only_within_92_days(self):
+        r = self.run_script("bedrock-au-key", "mint")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip(), "minted-key")
+        self.assertIn("--credential-age-days 90", open(self.log).read())
+        self.assertNotEqual(self.run_script("bedrock-au-key", "mint", DAYS="365").returncode, 0)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)

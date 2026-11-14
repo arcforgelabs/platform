@@ -42,6 +42,9 @@ function fake(myRole: Role | null) {
       void calls.push(`role ${uid} ${role}`),
     removeMember: async (_: string, uid: string) =>
       void calls.push(`remove ${uid}`),
+    signinRule: async () => 'second-step',
+    setSigninRule: async (_: string, rule: string) =>
+      void calls.push(`rule ${rule}`),
   } as unknown as AccountsDirectory
   return { dir, calls }
 }
@@ -234,5 +237,38 @@ describe('the Arc Forge account', () => {
         )
       ).calls
     ).toEqual([`role ${USER} admin`])
+  })
+})
+
+describe('PUT signin-rule', () => {
+  it('lets the Owner pick the rule', async () => {
+    const r = await call('owner', 'PUT', '/signin-rule', {
+      rule: 'security-key',
+    })
+    expect(r.status).toBe(200)
+    expect(r.calls).toEqual(['rule security-key'])
+  })
+
+  it.each(['admin', 'member'] as const)('refuses an %s', async (role) => {
+    const r = await call(role, 'PUT', '/signin-rule', { rule: 'none' })
+    expect(r.status).toBe(403)
+    expect(r.calls).toEqual([])
+  })
+
+  it('hides the account from an outsider', async () => {
+    const r = await call(null, 'PUT', '/signin-rule', { rule: 'none' })
+    expect(r.status).toBe(404)
+  })
+
+  it('refuses an unknown rule', async () => {
+    const r = await call('owner', 'PUT', '/signin-rule', { rule: 'yubikey' })
+    expect(r.status).toBe(400)
+    expect(r.calls).toEqual([])
+  })
+
+  it('shows every member the rule', async () => {
+    expect((await call('member', 'GET', '/team')).body.signinRule).toBe(
+      'second-step'
+    )
   })
 })

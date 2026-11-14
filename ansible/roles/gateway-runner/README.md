@@ -16,8 +16,9 @@ removes what earlier role runs installed.
 | Item | Where | Owner |
 |---|---|---|
 | Every tool in `versions.yaml` `tools`, each checked against its SHA-256 before use | `/opt/platform-tools/<tool>-<version>/`, linked from `/opt/platform-tools/bin/` | root, `0755`, closed to others |
-| `platform-github-token`, `platform-plan-source`, `platform-tofu-sandbox` | `/usr/local/libexec/platform-runner/` | root |
-| `platform-tofu` | `/usr/local/sbin/` | root |
+| The tool shelf (`tasks/shelf.yml`, `platform_shelf_tools` and `platform_mint_scripts`): every gateway script, in a folder named by a hash of the tools; then one link, `current`, moves to it | `/opt/platform-tools/releases/<id>/{sbin,libexec/platform-runner}/`, `/opt/platform-tools/current` | root, `0755` folders |
+| `platform-tofu`, `platform-reviewed-plan` and the mint and job scripts, as links through `current` (`docs/gateway-access.md`, Locks and merges) | `/usr/local/sbin/` | root |
+| `platform-github-token`, `platform-plan-source`, `platform-tofu-sandbox` and the root job scripts, as links through `current`. `platform-role-self`, `platform-github-token` and `platform-plan-source` are plain files instead, so a role run works when `current` is broken | `/usr/local/libexec/platform-runner/`, `/usr/local/sbin/platform-role-self` | root |
 | `runner.json`: the repo and the credentials folder, for `platform-github-token`, `platform-role-self` and the job scripts | `/etc/arcforge/platform/runner.json` | root |
 | One encrypted state passphrase per stack, from `secrets/tofu-state/<stack>.sops.yaml` | `/etc/arcforge/platform/tofu-state/` (`0700`) | root |
 | The addresses no plan may reach (`platform_ip_deny` plus every address of the host, from facts) | `/etc/arcforge/platform/ip-deny` | root |
@@ -25,6 +26,7 @@ removes what earlier role runs installed.
 | Operator accounts, their sudo rule and the key mint scripts | `tasks/operators.yml`, `/usr/local/sbin/` | root |
 | The box user sync (platform#1078): a root timer that runs `platform-customer-gateway users <box id> <commit>` when a Platform console change moves a box's Keycloak user list. In no sudo rule. Pinned to this role run's commit (`/etc/arcforge/platform/box-users-sync.ref`); `platform_box_users_sync_enabled: false` stops it | `/usr/local/libexec/platform-runner/platform-box-users-sync`, `platform-box-users-sync.timer` | root |
 | The secret register reader (`docs/secrets/README.md`, Alerts): a daily timer that writes each register row's next date to `/var/lib/arcforge/metrics/secret_register.prom` for Grafana. It runs as a dynamic user in the group `alloy`, with no capability and no network, and it cannot see `/etc/arcforge/secrets` or the tofu state keys. The script (`scripts/secrets/expiry-watch`) and the register copy are this role run's commit, so a register change reaches Grafana only after a role run. In no sudo rule. It skips while the Alloy folder is missing; `platform_secret_register_enabled: false` stops it | `/usr/local/libexec/platform-runner/platform-secret-register`, `/etc/arcforge/platform/secret-register.toml`, `platform-secret-register.timer` | root; the service runs as a dynamic user |
+| The batch run (piece E): `platform-batch` (plan, run, status, timer on RECORD, timer off) deploys every change merged since the last good run, in one run (docs/gateway-access.md, The batch run). The batch timer runs every 6 hours only while `/var/lib/platform-batch/timer-on` exists; the role never makes it. `timer on` names the Deploy record that holds the go; each timer run names it in its receipt. An hourly status timer reports only | `/usr/local/sbin/platform-batch`, `/var/lib/platform-batch/`, `platform-batch.timer`, `platform-batch-status.timer` | root |
 | No SSH login as root (`PermitRootLogin no`), and no `/root/.ssh/authorized_keys`: the first boot's `gateway-next-deploy` key is removed. The role runs on the host with `sudo platform-role-self` | `/etc/ssh/sshd_config.d/05-no-root-login.conf` | root |
 
 ## Disposable connector prerequisite (#848)
@@ -113,6 +115,11 @@ required gate, separate from actual gateway installation and live acceptance.
    job overlaps a role run (platform#527). A job that meets a taken lock waits
    in line for up to an hour and prints `waiting: ...`, then runs; if the lock
    is still held after that, it stops with nothing done.
+   `platform-customer-gateway check` only reads its box, so it takes the
+   box lock shared, in its own temporary checkout: checks of one box run
+   together. Every other mode takes the box lock alone. `users` and
+   `backup-now` on a customer box run only their area of the playbook
+   (`MODE_TAGS`); team and maintenance runs always run the whole playbook.
 
 ## Explicit deployment cuts
 
@@ -165,6 +172,13 @@ throwaway container, and checks that each one fails:
 - an operator pre-creates a lock or plants a link in `/run/lock`;
 - a running apply unit of one stack blocks another stack (#527).
 
+`tests/test-tool-shelf.py` runs `tasks/shelf.yml` with Ansible into a
+temporary folder, as root: each run fills its own shelf before it moves
+`current`, an older shelf stays as it was, the same tools reuse their shelf,
+the folders are root `0755` and the fixed paths are links (three plain
+files). It also checks that every tool a script, a unit or a sudo rule calls
+is on the shelf. In CI, `PLATFORM_TEST_NO_SKIP=1` makes a skip fail.
+
 The `checks-roles` lane of `ci.yml` runs it, with the role's other tests
 (`tests/test-*.py`), on every pull request that changes `ansible/**`.
 
@@ -209,6 +223,12 @@ not from `main`. So after merging a change to this role or to
 `versions.yaml`, run the role again. On 25 October
 2026 the installed `platform-tofu` was still older than #119 and refused the
 Tailscale and B2 key names until the role ran (Deploy #141).
+
+When the change is only to gateway tools (the scripts in `files/`, the mint
+scripts, `platform_shelf_tools`), `sudo -n platform-role-self tools <commit>`
+installs them while other jobs run (`docs/gateway-access.md`, Tool shelves).
+It refuses, with nothing done, when a check run of the rest of the role shows
+any change; then run `sudo -n platform-role-self <commit>`.
 
 The copy of `main` must be owned by root and closed to others
 (`chown -R root:root` and `chmod -R go-w`). `platform-tofu` refuses to run

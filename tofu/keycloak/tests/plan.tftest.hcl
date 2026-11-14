@@ -258,8 +258,13 @@ run "console_accounts_key_is_narrow" {
   }
 
   assert {
-    condition     = keycloak_realm.arcforge.admin_permissions_enabled && keycloak_users_admin_permissions.console_accounts.scopes == toset(["view", "manage-group-membership"])
-    error_message = "Fine-grained permissions give it only view and manage-group-membership on people: no manage, reset-password, impersonate or map-roles."
+    condition     = keycloak_realm.arcforge.admin_permissions_enabled && keycloak_users_admin_permissions.console_accounts.scopes == toset(["view", "manage-group-membership", "map-roles"])
+    error_message = "Fine-grained permissions give it only view, manage-group-membership and map-roles on people: no manage, reset-password or impersonate."
+  }
+
+  assert {
+    condition     = keycloak_role_admin_permissions.console_accounts_rules.scopes == toset(["map-role"]) && keycloak_role_admin_permissions.console_accounts_rules.role_ids == toset([keycloak_role.second_step.id, keycloak_role.security_key.id])
+    error_message = "map-roles reaches only the two sign-in rule roles: never all roles (an empty list means all)."
   }
 }
 

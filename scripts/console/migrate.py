@@ -19,7 +19,8 @@ import urllib.request
 
 ACCOUNT = "fdc03af65091401927c0557d895df743"
 ENV = Path("/etc/arcforge/secrets/platform/apply/console.env")
-TOFU = "/usr/local/sbin/platform-tofu"
+# The calling job passes its own shelf's platform-tofu (platform-console).
+TOFU = os.environ.get("PLATFORM_TOFU", "/usr/local/sbin/platform-tofu")
 FOLDER = Path("ui/worker/migrations")
 
 

@@ -8,6 +8,7 @@ package with its own lockfile, tests and `openclaw.plugin.json`.
 | --- | --- | --- | --- |
 | [`deputy`](deputy/README.md) | `@arcforgelabs/openclaw-deputy` | `arcforgelabs-deputy` | Deputy REST tools (`deputy_*`), permanent token |
 | [`fergus`](fergus/README.md) | `@arcforgelabs/openclaw-fergus` | `arcforgelabs-fergus` | Fergus REST tools (`fergus_*`), personal access token |
+| [`flow`](flow/README.md) | `@arcforgelabs/openclaw-flow` | `arcforgelabs-flow` | Accounts dashboard page, side panel and tools (`flow_*`); skeleton, no data source yet |
 | [`field`](field/README.md) | `@arcforgelabs/openclaw-field` | `arcforgelabs-field` | Field MCP connector, OAuth |
 | [`hubspot`](hubspot/README.md) | `@arcforgelabs/openclaw-hubspot` | `arcforgelabs-hubspot` | HubSpot tools (`hs_*`) |
 | [`xero`](xero/README.md) | `@arcforgelabs/openclaw-xero` | `arcforgelabs-xero` | Xero MCP and CLI; each customer uses their own Xero app |

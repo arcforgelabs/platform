@@ -12,6 +12,48 @@ not change.
 The stack also makes the one Access group that every Gateway shares,
 `Arc Forge support (customers)`, from every file's `support_email`.
 
+## One state for each box
+
+Each box has its own OpenTofu state, so two boxes build at the same time and
+an apply can change only the box of its own state. The OpenTofu workspace
+names the state:
+
+| Workspace | State object in the bucket | Holds |
+|---|---|---|
+| `default` (the shared state) | `terraform.tfstate` | The shared support group, the build token, and the boxes that `shared_state_boxes` names (the boxes built before 13 November 2026: `c0test`) |
+| `box-<box id>` | `boxes/box-<box id>/terraform.tfstate` | That one box, and nothing else |
+
+The stack plans a box only in the state that holds it (`main.tf`,
+`state_boxes`). The own state of a box makes neither shared resource: it
+reads the ID of the support group and of the build token from Cloudflare by
+their exact names, never the token's secret. So the shared state must be
+applied before the first box. A box of `shared_state_boxes` has no own state
+(a plan there stops), and no box is added to that list: a box leaves it when
+it is built again in its own state.
+
+On the gateway the state of one box is `tofu/customers@box-<box id>`, in
+every `platform-tofu` mode but `new-state-key` (the stack has one state
+passphrase):
+
+```bash
+sudo -n platform-tofu plan tofu/customers@box-b4x9tz
+sudo -n platform-tofu list-outputs tofu/customers@box-b4x9tz
+```
+
+`platform-tofu` checks the name, sets the workspace after `init` and takes
+the host lock `customers@box-<box id>`, so a run on one box does not wait for
+a run on another box or on the shared state. No one runs `tofu workspace`:
+the first plan with write keys makes the state (the order runner, or an
+`apply`), and a plan with the read-only plan keys needs it to exist. The
+order runner may use only the own state of a box; the shared state is closed
+to it. `platform-customer-gateway` reads the build token from the shared
+state and, for a box that the shared state does not list, the box's
+`gateways` and `host_secrets` entries from its own state.
+
+To remove a box, remove it from its customer file and apply its own state
+(the same delete rules as before). The empty state object stays in the
+bucket.
+
 ## State and class
 
 Its state holds secrets: each customer's tunnel secret (the token is built from it, so a read-only plan never reads one from Cloudflare, platform#633) and the build service token (customer hosts have no tailnet join key since platform#986). So
@@ -56,7 +98,13 @@ Offline, with fake providers (no credential, no network):
 cd tofu/customers
 tofu init -backend=false -input=false
 tofu test
+for d in tests/state/*; do TF_WORKSPACE="$(basename "$d")" tofu test -test-directory="$d"; done
 ```
+
+`tofu test` plans the shared state. Each folder of `tests/state` is run in
+the workspace of its name: the own state of a standard box and of a team
+server (only that box, no shared resource, the shared IDs by name), and a
+workspace name that is not a box state (refused).
 
 They check what a customer file turns into: names, the Access app settings,
 policy lengths, the ingress rules, the bucket, the join key, the Linode and
@@ -93,7 +141,9 @@ key. Cloudflare never lets a token minted by another token hold Account API
 Tokens Write, and the apply token is minted from the master (the same reason
 as tofu/docs-site's upload key). So after the apply, `mint-token` makes the
 key on the gateway, for that bucket only and from the host's own addresses
-(`public_ips` in the `gateways` output, which every plan and apply prints):
+(`public_ips` in the `gateways` output of the state that holds the box, which
+every plan and apply prints; `sudo -n platform-tofu list-outputs
+tofu/customers@box-<box id>` for a box with its own state):
 
 ```bash
 sudo mint-token mint <client id>-gw-backups \

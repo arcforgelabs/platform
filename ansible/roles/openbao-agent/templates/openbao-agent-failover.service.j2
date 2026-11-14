@@ -1,0 +1,14 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Move the OpenBao Agent to a healthy vault voter
+After=openbao-agent.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/openbao-agent-pick check
+# Root only to restart the Agent; it reads one file and calls sys/health.
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes

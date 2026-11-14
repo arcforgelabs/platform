@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""The short box jobs run the tasks their area needs (side-by-side step C).
+
+platform-customer-gateway runs users and backup-now with --tags (MODE_TAGS).
+This lists the real customer playbook's tasks for each tag set and checks that
+the facts every area needs, the config write and the checks are in, and that
+the areas a short job must not touch are out. No host, network or credentials.
+Run: python3 -I tests/test-short-jobs.py (Ansible on PATH).
+"""
+import ast
+from pathlib import Path
+import shutil
+import subprocess
+import unittest
+
+ROLE = Path(__file__).resolve().parents[1]
+ANSIBLE = ROLE.parents[1]
+RUNNER = ANSIBLE / "roles/gateway-runner/files/platform-customer-gateway"
+
+
+def mode_tags() -> dict:
+    tree = ast.parse(RUNNER.read_text())
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "MODE_TAGS" for t in node.targets):
+            return ast.literal_eval(node.value)
+    raise AssertionError("MODE_TAGS not found in platform-customer-gateway")
+
+
+def tasks(tags: str) -> str:
+    ansible = shutil.which("ansible-playbook")
+    if ansible is None:
+        raise unittest.SkipTest("ansible-playbook is required")
+    out = subprocess.run([ansible, "playbooks/openclaw-gateway.yml", "--list-tasks", "--tags", tags],
+                         cwd=ANSIBLE, capture_output=True, text=True)
+    if out.returncode:
+        raise AssertionError(out.stdout + out.stderr)
+    return out.stdout
+
+
+# Facts every area reads: the host list, the identity and the service user.
+ALWAYS = ("Add one host for each box", "Check the customer identity",
+          "Make the OpenClaw service user", "Set the service user's environment")
+CONFIG = ("Write ~/.openclaw/secrets.json", "Write the recommended setup in one write", "Validate the config")
+BACKUPS = ("Initialise and test the R2 location",)
+CHECKS = ("Stop if anything else listens",)
+NEVER = ("Install the cloudflared service", "Leave the tailnet", "Install Node")
+
+
+class ShortJobs(unittest.TestCase):
+    def test_users_writes_the_config_and_nothing_else(self):
+        listed = tasks(mode_tags()["users"])
+        for name in ALWAYS + CONFIG + CHECKS:
+            self.assertIn(name, listed)
+        for name in BACKUPS:
+            self.assertNotIn(name, listed)
+
+    def test_backup_now_puts_the_current_keys_in_place_first(self):
+        # A rotated storage key or a new backup folder reaches the host before the backup.
+        listed = tasks(mode_tags()["backup-now"])
+        for name in ALWAYS + CONFIG + BACKUPS + CHECKS:
+            self.assertIn(name, listed)
+        self.assertLess(listed.index("Write ~/.openclaw/secrets.json"), listed.index(BACKUPS[0]))
+
+    def test_no_short_job_touches_the_tunnel_or_the_runtime(self):
+        for mode, tags in mode_tags().items():
+            listed = tasks(tags)
+            with self.subTest(mode=mode):
+                for name in NEVER:
+                    self.assertNotIn(name, listed)
+
+
+if __name__ == "__main__":
+    unittest.main()

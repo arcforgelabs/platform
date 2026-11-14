@@ -17,7 +17,8 @@ import stat
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+import unittest.mock
+from contextlib import redirect_stderr, redirect_stdout
 import shutil
 from datetime import datetime, timezone
 
@@ -66,12 +67,22 @@ elif method == "GET" and url.endswith("/tokens/verify"):
     bearer = open(conf).read().split("Bearer ", 1)[1].split('"', 1)[0]
     known = json.load(open(os.path.join(state, "verify.json"))) if os.path.exists(os.path.join(state, "verify.json")) else {}
     print(json.dumps({"success": True, "result": known.get(bearer, {"id": "tok-new", "status": os.environ.get("FAKE_VERIFY", "active")})}))
+elif method == "GET" and "/zones?" in url:
+    print(json.dumps({"success": True, "result": json.load(open(os.path.join(state, "zones.json")))}))
 elif method == "GET" and "/tokens?" in url:
     print(json.dumps({"success": True, "result": existing, "result_info": {"total_pages": 1}}))
 elif method == "POST":
     body = sys.stdin.read()
     open(os.path.join(state, "post.json"), "w").write(body)
-    print(json.dumps({"success": True, "result": {"id": "tok-new", "value": os.environ["FAKE_VALUE"], "status": "active"}}))
+    mode = os.environ.get("FAKE_POST", "")
+    if mode == "refuse":  # Cloudflare's plain "no": nothing was made
+        print(json.dumps({"success": False, "errors": [{"code": 9109, "message": "refused"}]}))
+    elif mode == "drop":  # the reply was lost: the token may exist
+        sys.exit(28)
+    elif mode == "shape":  # a reply of an unknown shape, with the value in it
+        print(json.dumps({"success": True, "result": [os.environ["FAKE_VALUE"]]}))
+    else:
+        print(json.dumps({"success": True, "result": {"id": "tok-new", "value": os.environ["FAKE_VALUE"], "status": "active"}}))
 elif method == "DELETE":
     with open(os.path.join(state, "deleted.log"), "a") as f:
         f.write(url.rsplit("/", 1)[1] + "\n")
@@ -99,6 +110,23 @@ class MintTokenTest(unittest.TestCase):
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_named_zone_resolution_is_exact_before_any_token_create(self):
+        zone = {"id": "a" * 32, "name": "arcforge.au", "account": {"id": mt.ACCOUNT_ID}}
+        path = os.path.join(self.secrets, "named.env")
+        argv = ["mint", "named", "--perm", "DNS Write", "--zone-name", "arcforge.au",
+                "--allow-ip", "194.195.127.214/32", "--env-file", path, "--fields", "cf"]
+        for rows in ([], [zone, zone], [{**zone, "name": "other.au"}],
+                     [{**zone, "account": {"id": "wrong"}}], [{**zone, "id": "bad"}]):
+            write_json(os.path.join(self.state, "zones.json"), rows)
+            with self.subTest(rows=rows), self.assertRaises(SystemExit):
+                self.run_cli(argv)
+            self.assertFalse(os.path.exists(os.path.join(self.state, "post.json")))
+            self.assertFalse(os.path.exists(path))
+        write_json(os.path.join(self.state, "zones.json"), [zone])
+        self.run_cli(argv)
+        body = json.loads(read(os.path.join(self.state, "post.json")))
+        self.assertEqual(body["policies"][0]["resources"], {"com.cloudflare.api.account.zone." + "a" * 32: "*"})
 
     def existing(self, tokens):
         write_json(os.path.join(self.state, "existing.json"), tokens)
@@ -158,6 +186,38 @@ class MintTokenTest(unittest.TestCase):
             self.run_cli(["mint", "x-key", "--perm", "Workers R2 Storage Read", "--allow-ip", "192.0.2.10/32",
                           "--openbao-path", "keycloak-customer/r2-backup"])
         self.assertEqual(read(os.path.join(self.state, "deleted.log")).split(), ["tok-new"])
+
+    def test_mint_exit_code_says_if_a_token_can_exist_with_no_file(self):
+        # platform-order-setup keeps its marker on 3 and drops it on 1 (platform#1200).
+        env = os.path.join(self.secrets, "job.env")
+        argv = ["mint", "job-key", "--perm", "Workers R2 Storage Read", "--allow-ip", "192.0.2.10/32", "--env-file", env]
+        self.addCleanup(os.environ.pop, "FAKE_POST", None)
+
+        def code(post="", value=MINTED, args=argv):
+            os.environ["FAKE_POST"], os.environ["FAKE_VALUE"] = post, value
+            err = io.StringIO()
+            with self.assertRaises(SystemExit) as stop, redirect_stderr(err):
+                self.run_cli(args)
+            self.assertNotIn(MINTED, err.getvalue())
+            self.assertFalse(os.path.exists(env))
+            return stop.exception.code
+
+        # Before the request, or Cloudflare's plain refusal: no token.
+        self.assertEqual(code(args=[*argv[:3], "No Such Group", *argv[4:]]), 1)
+        self.assertFalse(os.path.exists(os.path.join(self.state, "post.json")))
+        self.assertEqual(code("refuse"), 1)
+        # After the request with no file and no delete: the token can exist.
+        self.assertEqual(code("drop"), mt.MAYBE_MADE)
+        self.assertEqual(code("shape"), mt.MAYBE_MADE)
+        self.assertEqual(code(value=""), mt.MAYBE_MADE)
+        with unittest.mock.patch.object(mt, "env_lines", side_effect=ValueError(MINTED)):
+            self.assertEqual(code(), mt.MAYBE_MADE)  # and the error's own text, with the value, is not printed
+        self.assertFalse(os.path.exists(os.path.join(self.state, "deleted.log")))
+        # The file could not be written: the token was deleted again.
+        with unittest.mock.patch.object(mt, "write_env", side_effect=OSError(13, "Permission denied")):
+            self.assertEqual(code(), 1)
+        self.assertEqual(read(os.path.join(self.state, "deleted.log")).split(), ["tok-new"])
+        self.assertEqual(mt.MAYBE_MADE, 3)
 
     def test_openbao_path_refusals(self):
         self.patch_put(lambda path, data: self.fail("no write expected"))
@@ -497,6 +557,22 @@ class MintTokenTest(unittest.TestCase):
         out = json.loads(self.run_cli(["revoke", "old-a", "old-b", *dead]))
         self.assertEqual(out["deleted"], {"old-a": ["t1"], "old-b": ["t2"]})
 
+    def test_revoke_missing_ok_skips_only_a_name_with_no_token(self):
+        self.existing([{"id": "t1", "name": "job-a", "condition": {"request_ip": {"in": ["198.51.100.7/32"]}}},
+                       {"id": "t2", "name": "other", "condition": {"request_ip": {"in": ["203.0.113.9/32"]}}}])
+        with self.assertRaises(SystemExit):  # the default: a missing name stops the whole revoke
+            self.run_cli(["revoke", "job-gone", "job-a", "--only-ip", "198.51.100.7/32"])
+        self.assertFalse(os.path.exists(os.path.join(self.state, "deleted.log")))
+        out = json.loads(self.run_cli(["revoke", "job-gone", "--only-ip", "198.51.100.7/32", "--missing-ok"]))
+        self.assertEqual(out["deleted"], {})
+        self.assertFalse(os.path.exists(os.path.join(self.state, "deleted.log")))
+        with self.assertRaises(SystemExit):  # it never loosens the address check of a token that is there
+            self.run_cli(["revoke", "job-gone", "other", "--only-ip", "198.51.100.7/32", "--missing-ok"])
+        self.assertFalse(os.path.exists(os.path.join(self.state, "deleted.log")))
+        out = json.loads(self.run_cli(["revoke", "job-gone", "job-a", "--only-ip", "198.51.100.7/32", "--missing-ok"]))
+        self.assertEqual(out["deleted"], {"job-a": ["t1"]})
+        self.assertEqual(read(os.path.join(self.state, "deleted.log")), "t1\n")
+
     def test_revoke_deletes_token_and_env_file(self):
         env = os.path.join(self.secrets, "apply.env")
         open(env, "w").close()
@@ -509,6 +585,131 @@ class MintTokenTest(unittest.TestCase):
         self.assertFalse(os.path.exists(env))
         self.assertEqual(read(os.path.join(self.state, "deleted.log")), "t1\n")
         self.assert_no_secret_leak(json.dumps(out))
+
+
+class BatchTest(unittest.TestCase):
+    """One approved master read for a listed batch of mint and revoke steps."""
+    setUp, tearDown = MintTokenTest.setUp, MintTokenTest.tearDown
+    existing, argv_log, assert_no_secret_leak = MintTokenTest.existing, MintTokenTest.argv_log, MintTokenTest.assert_no_secret_leak
+    NOW = datetime(2026, 10, 15, 3, 0, tzinfo=timezone.utc)
+    IP = ["--allow-ip", "194.195.127.214/32"]
+
+    def steps(self):
+        self.temp = os.path.join(self.secrets, "bootstrap.env")
+        self.plan = os.path.join(self.secrets, "plan.env")
+        return [["mint", "platform-temp", "--perm", "Workers R2 Storage Write", "--ttl", "1h", *self.IP, "--env-file", self.temp],
+                ["revoke", "platform-temp", "--only-ip", "194.195.127.214/32"],
+                ["mint", "platform-plan-state", "--perm", "Workers R2 Storage Bucket Item Read", "--bucket", "b", *self.IP,
+                 "--env-file", self.plan, "--fields", "s3"]]
+
+    def run_batch(self, steps, answers, argv=("--job-approval", "batch")):
+        """answers: one callable for each wait; it does the caller's work and gives the caller's line."""
+        reads = []
+
+        class Caller:
+            def __init__(self):
+                self.lines = [json.dumps(steps) + "\n" if not isinstance(steps, str) else steps]
+                self.waits = iter(answers)
+
+            def readline(self):
+                if self.lines:
+                    return self.lines.pop()
+                return next(self.waits)()
+
+        def master(**kwargs):
+            reads.append(kwargs)
+            return MASTER
+        out, err = io.StringIO(), io.StringIO()
+        try:
+            with unittest.mock.patch.object(mt, "master_from_openbao", side_effect=master), redirect_stdout(out), \
+                 unittest.mock.patch.object(mt.sys, "stderr", err):
+                mt.main(list(argv), stdin=Caller(), curl=self.curl, now=self.NOW)
+        finally:
+            self.reads, self.out, self.err = reads, out.getvalue(), err.getvalue()
+            self.assert_no_secret_leak(self.out + self.err)
+
+    def posts(self):
+        return self.argv_log().count('"POST"')
+
+    def test_listed_steps_run_in_order_with_one_read_and_wait_for_the_caller(self):
+        seen = []
+
+        def after_mint():
+            # The caller works with the key between the mint and its revoke.
+            seen.append((os.path.exists(self.temp), os.path.exists(self.plan)))
+            self.existing([{"id": "tok-temp", "name": "platform-temp", "condition": {"request_ip": {"in": ["194.195.127.214/32"]}}}])
+            return "next\n"
+
+        def after_revoke():
+            seen.append(read(os.path.join(self.state, "deleted.log")))
+            self.existing([])
+            return "next\n"
+        self.run_batch(self.steps(), [lambda: "next\n", after_mint, after_revoke])
+        self.assertEqual(self.reads, [{"job_approval": True}])  # one read, by the device approval
+        self.assertEqual(seen[0], (True, False))
+        self.assertEqual(seen[1], "tok-temp\n")
+        self.assertTrue(os.path.exists(self.plan))
+        self.assertEqual(self.posts(), 2)
+        # stdout carries only the step lines; the list is shown before the read.
+        self.assertEqual([json.loads(line) for line in self.out.splitlines()],
+                         [{"batch_ready": 3}, {"batch_step": 1, "of": 3, "done": "mint"}, {"batch_step": 2, "of": 3, "done": "revoke"},
+                          {"batch_step": 3, "of": 3, "done": "mint"}])
+        for line in ("batch step 1 of 3: mint platform-temp", "batch step 2 of 3: revoke platform-temp",
+                     "batch step 3 of 3: mint platform-plan-state"):
+            self.assertIn("mint-token: " + line, self.err)
+
+    def test_the_caller_can_stop_and_a_failed_step_stops_the_later_steps(self):
+        for answer in ("", "stop\n", "next", "next \n"):
+            with self.subTest(answer=answer), self.assertRaises(SystemExit):
+                self.setUp()
+                self.run_batch(self.steps(), [lambda: "next\n", lambda: answer])
+            self.assertEqual(self.posts(), 1)
+            self.assertFalse(os.path.exists(os.path.join(self.state, "deleted.log")))
+            self.assertIn("the later steps did not run", self.err)
+            # The first step waits for the caller too: a caller that ended while
+            # the person signed in gets no token from the approved read.
+            with self.subTest(first=answer), self.assertRaises(SystemExit) as stop:
+                self.setUp()
+                self.run_batch(self.steps(), [lambda: answer])
+            self.assertEqual((self.posts(), len(self.reads), stop.exception.code), (0, 1, 1))
+            self.assertEqual(self.out, json.dumps({"batch_ready": 3}) + "\n")
+            self.assertIn("did not ask for step 1 of 3", self.err)
+        # The revoke finds no token: it stops, and the mint after it never runs.
+        self.setUp()
+        with self.assertRaises(SystemExit):
+            self.run_batch(self.steps(), [lambda: "next\n", lambda: "next\n", lambda: self.fail("no wait after a failed step")])
+        self.assertEqual(self.posts(), 1)
+        self.assertFalse(os.path.exists(self.plan))
+
+    def test_a_bad_list_or_a_bad_step_stops_before_the_read(self):
+        good = self.steps()
+        open(os.path.join(self.secrets, "there.env"), "w").close()
+        bad = ["not json\n", "{}\n", "[]\n", "", json.dumps(good * 3) + "\n", json.dumps([["list"]]) + "\n",
+               json.dumps([["rotate", "--plan", "-"]]) + "\n", json.dumps([["batch"]]) + "\n", json.dumps([good[0], "revoke x"]) + "\n",
+               json.dumps([["mint", 7]]) + "\n", json.dumps([[]]) + "\n", json.dumps([good[0] + ["--dry-run"]]) + "\n",
+               json.dumps([good[0] + ["--preflight"]]) + "\n", json.dumps([good[1] + ["--dry-run"]]) + "\n",
+               json.dumps([good[0], ["mint", "x", "--perm", "p", "--env-file", self.temp]]) + "\n",       # no --allow-ip
+               json.dumps([good[0][:-1] + [os.path.join(self.secrets, "there.env")]]) + "\n",             # never over a file
+               json.dumps([["--master", "stdin", "mint", "x"]]) + "\n"]
+        for line in bad:
+            with self.subTest(line=line[:60]), self.assertRaises(SystemExit):
+                self.run_batch(line, [])
+            self.assertEqual(self.reads, [])
+            self.assertEqual(self.argv_log(), "")
+        self.assertEqual(len(good * 3), mt.BATCH_MAX + 1)
+
+    def test_batch_is_only_for_the_job_approval(self):
+        for argv in (["batch"], ["--master", "stdin", "batch"], ["--master", "stdin", "--job-approval", "batch"]):
+            with self.subTest(argv=argv), self.assertRaises(SystemExit):
+                self.run_batch(self.steps(), [], argv)
+            self.assertEqual(self.reads, [])
+            self.assertEqual(self.argv_log(), "")
+        # A person's sudo always carries these; a root job starts the tool with a fixed environment.
+        for name in ("SUDO_USER", "SUDO_UID"):
+            with self.subTest(name=name), unittest.mock.patch.dict(os.environ, {name: "1000"}), self.assertRaises(SystemExit):
+                self.run_batch(self.steps(), [])
+            self.assertEqual(self.reads, [])
+            self.assertIn("not for a person's sudo", self.err)
 
 
 class OpenBaoClientTest(unittest.TestCase):
@@ -560,6 +761,25 @@ class OpenBaoClientTest(unittest.TestCase):
         self.assertEqual(mt.master_from_openbao(show=lambda a: None), "synthetic-master")
         self.assertEqual(seen, [("acc-1\n", "0o644")])
         self.assertEqual(os.listdir(mt.ACCESSOR_DIR), [])
+
+    def test_openbao_addr_picks_the_active_voter_else_a_standby(self):
+        # A standby forwards writes, so any unsealed voter serves the read.
+        def run(codes):
+            def fake_run(argv, capture_output=True, check=False):
+                if argv[0] == "tailscale":
+                    return mt.subprocess.CompletedProcess(argv, 0, b'{"MagicDNSSuffix": "tail.example"}', b"")
+                host = argv[-1].split("//")[1].split(".")[0]
+                return mt.subprocess.CompletedProcess(argv, 0, codes[host].encode(), b"")
+            with unittest.mock.patch.object(mt.subprocess, "run", side_effect=fake_run):
+                return mt.openbao_addr()
+        url = "https://{}.tail.example:8200"
+        self.assertEqual(run({"prod-forge-openbao": "000", "prod-forge-openbao-2": "429", "prod-forge-openbao-3": "200"}),
+                         url.format("prod-forge-openbao-3"))
+        self.assertEqual(run({"prod-forge-openbao": "503", "prod-forge-openbao-2": "429", "prod-forge-openbao-3": "429"}),
+                         url.format("prod-forge-openbao-2"))
+        with redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+            run({"prod-forge-openbao": "000", "prod-forge-openbao-2": "503", "prod-forge-openbao-3": "503"})
+        self.assertIn("no OpenBao voter answers as unsealed", err.getvalue())
 
 
 if __name__ == "__main__":

@@ -1,0 +1,14 @@
+# One batch run of main's newest commit under the Deploy record that
+# "platform-batch timer on <record>" named. Started by platform-batch.timer only.
+[Unit]
+Description=Gateway batch run of every change merged since the last good run
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/var/lib/platform-batch/timer-on
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/platform-batch timer-run
+# The batch lock and each step's locks wait up to an hour each, then three
+# steps run: 8 hours covers the worst case. A killed step keeps the last good run.
+TimeoutStartSec=8h

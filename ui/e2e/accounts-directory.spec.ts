@@ -3,6 +3,8 @@ import { KeycloakDirectory } from '../worker/keycloak'
 import { SECRET, useConsoleAccounts } from './accounts'
 import {
   KC,
+  SECOND_STEP_ROLE,
+  SECURITY_KEY_ROLE,
   admin,
   createUser,
   freshPage,
@@ -26,6 +28,16 @@ function directory() {
     KEYCLOAK_ACCESS_CLIENT_SECRET: 'unused-in-test',
     CONSOLE_ORIGIN: 'http://localhost:4173/',
   })
+}
+
+// The person's two sign-in rule roles, read as the admin.
+async function ruleRoles(uid: string) {
+  const all = (await (
+    await admin(`/users/${uid}/role-mappings/realm`)
+  ).json()) as { name: string }[]
+  return all
+    .map((r) => r.name)
+    .filter((n) => n === SECOND_STEP_ROLE || n === SECURITY_KEY_ROLE)
 }
 
 async function uidOf(username: string) {
@@ -141,6 +153,39 @@ test('a new account, its Owner, an Admin and a box user', async ({
     ])
     await dir.setBoxUser(made.id, box, teammateId, null)
     expect(await dir.boxUsers(made.id, box)).toEqual([])
+  })
+
+  await test.step("the Owner's sign-in rule reaches every member", async () => {
+    expect(await dir.signinRule(made.id)).toBe('none')
+    await dir.setSigninRule(made.id, 'second-step')
+    expect(await dir.signinRule(made.id)).toBe('second-step')
+    expect(await ruleRoles(ownerId)).toEqual([SECOND_STEP_ROLE])
+    expect(await ruleRoles(teammateId)).toEqual([SECOND_STEP_ROLE])
+    // A security key replaces the second step rule; it is never both.
+    await dir.setSigninRule(made.id, 'security-key')
+    expect(await ruleRoles(teammateId)).toEqual([SECURITY_KEY_ROLE])
+    // The account keeps its name and its other attributes.
+    expect(await dir.accountsOf(ownerId)).toEqual([
+      { id: made.id, name: made.name, role: 'owner' },
+    ])
+    // A member who lost the role (here: by hand) gets it back at their
+    // next visit, as a person who joined by an invite does.
+    const [key] = (await (await admin('/roles')).json() as { id: string; name: string }[]).filter((r) => r.name === SECURITY_KEY_ROLE)
+    await admin(`/users/${teammateId}/role-mappings/realm`, { method: 'DELETE', body: JSON.stringify([key]) })
+    expect(await ruleRoles(teammateId)).toEqual([])
+    await dir.accountsOf(teammateId)
+    expect(await ruleRoles(teammateId)).toEqual([SECURITY_KEY_ROLE])
+    // In two accounts, the strictest rule counts.
+    const other = await dir.createAccount(teammateId, 'Other')
+    await accept(await freshPage(browser), await lastMailLink(`${teammate.username}@example.test`))
+    expect(await dir.roleOf(other.id, teammateId)).toBe('owner')
+    await dir.setSigninRule(other.id, 'second-step')
+    expect(await ruleRoles(teammateId)).toEqual([SECURITY_KEY_ROLE])
+    await dir.setSigninRule(made.id, 'none')
+    expect(await ruleRoles(ownerId)).toEqual([])
+    expect(await ruleRoles(teammateId)).toEqual([SECOND_STEP_ROLE])
+    await dir.setSigninRule(other.id, 'none')
+    expect(await ruleRoles(teammateId)).toEqual([])
   })
 
   await test.step('an outsider is not a member of the account', async () => {

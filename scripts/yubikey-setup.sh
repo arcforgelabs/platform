@@ -3,7 +3,8 @@
 # an age recipient for SOPS and the OpenBao init (platform#25), and a FIDO2
 # SSH key. Run it once per key, with only that key plugged in.
 #
-#   scripts/yubikey-setup.sh install          # once per workstation; uses sudo
+#   scripts/yubikey-setup.sh install          # full setup; uses sudo
+#   scripts/yubikey-setup.sh install-age      # age only; no sudo
 #   scripts/yubikey-setup.sh key keychain     # then once per key
 #   scripts/yubikey-setup.sh key safe
 #   scripts/yubikey-setup.sh key offsite
@@ -28,6 +29,11 @@ AGE_PLUGIN_URL="https://github.com/str4d/age-plugin-yubikey/releases/download/v$
 # still apply; `install` prints what it installed.
 APT_PACKAGES=(yubikey-manager fido2-tools pcscd)
 
+# GitHub release asset digest, checked on 2026-11-13.
+AGE_VERSION=1.3.2
+AGE_SHA256=cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10
+AGE_URL="https://github.com/FiloSottile/age/releases/download/v${AGE_VERSION}/age-v${AGE_VERSION}-linux-amd64.tar.gz"
+
 KEY_NAMES=(keychain safe offsite)
 AGE_SLOT=1 # first retired PIV slot (82), as age-plugin-yubikey numbers them
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -46,7 +52,23 @@ need() {
   done
 }
 
+cmd_install_age() (
+  [ "$(id -u)" != 0 ] || die "run as your own user, not root"
+  [ "$(uname -s)-$(uname -m)" = Linux-x86_64 ] || die "the pinned age binary is Linux x86_64 only"
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' EXIT
+  curl -fsSL --proto '=https' -o "$tmp/age.tar.gz" "$AGE_URL"
+  echo "$AGE_SHA256  $tmp/age.tar.gz" | sha256sum -c --quiet - ||
+    die "checksum mismatch for $AGE_URL; nothing was installed"
+  tar -xzf "$tmp/age.tar.gz" -C "$tmp" age/age
+  [ "$("$tmp/age/age" --version)" = "v$AGE_VERSION" ] || die "unexpected age version"
+  mkdir -p "$HOME/.local/bin"
+  install -m 0755 "$tmp/age/age" "$HOME/.local/bin/age"
+  "$HOME/.local/bin/age" --version
+)
+
 cmd_install() {
+  cmd_install_age
   [ "$(uname -m)" = x86_64 ] || die "the pinned age-plugin-yubikey binary is x86_64 only"
   say "Installing ${APT_PACKAGES[*]} from apt (sudo)"
   sudo apt-get update
@@ -73,6 +95,7 @@ cmd_install() {
   dpkg-query -W "${APT_PACKAGES[@]}"
   ykman --version
   age-plugin-yubikey --version
+  "$HOME/.local/bin/age" --version
 }
 
 # Print the serial number of the one YubiKey that is plugged in.
@@ -236,6 +259,7 @@ cmd_status() {
 
 case "${1:-}" in
   install) [ $# = 1 ] || usage; cmd_install ;;
+  install-age) [ $# = 1 ] || usage; cmd_install_age ;;
   key) [ $# = 2 ] || usage; cmd_key "$2" ;;
   status) [ $# = 1 ] || usage; cmd_status ;;
   *) usage ;;

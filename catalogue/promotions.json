@@ -1,0 +1,9 @@
+{
+  "arcforge-team-server": {
+    "label": "Arc Forge own team server",
+    "percent_off": 100,
+    "duration": "forever",
+    "products": ["team-server"],
+    "max_redemptions": 5
+  }
+}

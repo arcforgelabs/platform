@@ -41,6 +41,10 @@ default, passkey, recovery codes) and passkey settings. Differences:
   turns fine-grained admin permissions on (`adminPermissionsEnabled`).
 - `useArcforgeBrowserFlow` drops the built-in organization step, as
   `tofu/keycloak` does.
+- `useSigninRules` adds the account sign-in rules of
+  `tofu/keycloak/signin-rules.tf` (the two roles, their flow steps, the amr
+  names) through the admin API, and puts the amr mapper on the `console`
+  stand-in client instead of `cloudflare-access`.
 - Self sign-up is off, as `tofu/keycloak` has it by default.
   `e2e/sign-up.spec.ts` turns it on through the admin API
   (`useSelfSignUp` in `keycloak.ts`) as `self_registration_enabled = true`

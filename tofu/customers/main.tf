@@ -24,12 +24,22 @@ locals {
   }
   boxes = merge(values(local.boxes_by_file)...)
 
+  # One state for each box (customers README, One state for each box). The
+  # OpenTofu workspace names the state. "default" is the shared state: the
+  # support group, the build token and the boxes that var.shared_state_boxes
+  # names. "box-<box id>" is the own state of that one box, and of nothing
+  # else. So two boxes build at the same time, and an apply can change only
+  # the box of its own state.
+  shared      = terraform.workspace == "default"
+  own_box     = local.shared ? null : trimprefix(terraform.workspace, "box-")
+  state_boxes = { for k, b in local.boxes : k => b if local.shared ? contains(var.shared_state_boxes, k) : k == local.own_box }
+
   # The order runner writes build for a box that is not standard (the
   # catalogue gives it; a person never chooses it). A team server is one bare
   # metal host with the same edge (platform#1097). Any other value goes to
   # module.gateway, which refuses it.
-  team_boxes     = { for k, b in local.boxes : k => b if try(b.build, "standard") == "team-server" }
-  standard_boxes = { for k, b in local.boxes : k => b if !contains(keys(local.team_boxes), k) }
+  team_boxes     = { for k, b in local.state_boxes : k => b if try(b.build, "standard") == "team-server" }
+  standard_boxes = { for k, b in local.state_boxes : k => b if !contains(keys(local.team_boxes), k) }
 
   # Every customer's support address joins the one shared group.
   support_emails = sort(distinct([for c in local.customers : c.support_email]))
@@ -51,6 +61,19 @@ data "cloudflare_zone" "space" {
   filter = {
     name = var.zone_name
   }
+
+  # Every plan reads the zone, so a state with a wrong name stops here,
+  # before any change.
+  lifecycle {
+    precondition {
+      condition     = local.shared || can(regex("^box-[bc][0-9a-hjkmnp-tv-z]{5}$", terraform.workspace))
+      error_message = "The workspace is default (the shared state) or box-<box id> (the own state of one box)."
+    }
+    precondition {
+      condition     = local.shared || !contains(var.shared_state_boxes, coalesce(local.own_box, "-"))
+      error_message = "This box is in the shared state (shared_state_boxes). It has no own state."
+    }
+  }
 }
 
 # The login methods that exist in the Zero Trust organisation. email_code is
@@ -67,13 +90,21 @@ locals {
   }
 }
 
-# Shared by every Gateway: only Arc Forge support addresses.
-resource "cloudflare_zero_trust_access_group" "support" {
-  account_id = var.account_id
+locals {
   # Not "Arc Forge support": a hand-built group outside any stack holds that
   # name, and Cloudflare group names are unique (Deploy #615).
-  name    = "Arc Forge support (customers)"
-  include = [for e in local.support_emails : { email = { email = e } }]
+  support_group_name = "Arc Forge support (customers)"
+  build_token_name   = "Arc Forge gateway build (customers)"
+}
+
+# Shared by every Gateway: only Arc Forge support addresses. The shared state
+# holds it; the own state of a box reads its ID (data.*.shared below).
+resource "cloudflare_zero_trust_access_group" "support" {
+  count = local.shared ? 1 : 0
+
+  account_id = var.account_id
+  name       = local.support_group_name
+  include    = [for e in local.support_emails : { email = { email = e } }]
 
   lifecycle {
     precondition {
@@ -88,9 +119,56 @@ resource "cloudflare_zero_trust_access_group" "support" {
 # secret: platform-customer-gateway reads it from the sensitive output below.
 # Register row: docs/secrets/register.toml (customers-build-service-token).
 resource "cloudflare_zero_trust_access_service_token" "build" {
+  count = local.shared ? 1 : 0
+
   account_id = var.account_id
-  name       = "Arc Forge gateway build (customers)"
+  name       = local.build_token_name
   duration   = "2160h"
+}
+
+# The two shared resources kept their one address before each box had its own
+# state.
+moved {
+  from = cloudflare_zero_trust_access_group.support
+  to   = cloudflare_zero_trust_access_group.support[0]
+}
+
+moved {
+  from = cloudflare_zero_trust_access_service_token.build
+  to   = cloudflare_zero_trust_access_service_token.build[0]
+}
+
+# The own state of a box makes neither shared resource. It reads their IDs
+# from Cloudflare by name: an ID only, never the token's secret. Both must
+# exist, so the shared state is applied before the first box.
+data "cloudflare_zero_trust_access_groups" "shared" {
+  count = local.shared ? 0 : 1
+
+  account_id = var.account_id
+  name       = local.support_group_name
+}
+
+data "cloudflare_zero_trust_access_service_tokens" "shared" {
+  count = local.shared ? 0 : 1
+
+  account_id = var.account_id
+  name       = local.build_token_name
+
+  lifecycle {
+    postcondition {
+      condition     = length([for t in self.result : t.id if t.name == local.build_token_name]) == 1 && length([for g in data.cloudflare_zero_trust_access_groups.shared[0].result : g.id if g.name == local.support_group_name]) == 1
+      error_message = "The support group or the build token is not in Cloudflare. Apply the shared state first (the default workspace)."
+    }
+  }
+}
+
+locals {
+  support_group_id = local.shared ? cloudflare_zero_trust_access_group.support[0].id : one([
+    for g in data.cloudflare_zero_trust_access_groups.shared[0].result : g.id if g.name == local.support_group_name
+  ])
+  build_token_id = local.shared ? cloudflare_zero_trust_access_service_token.build[0].id : one([
+    for t in data.cloudflare_zero_trust_access_service_tokens.shared[0].result : t.id if t.name == local.build_token_name
+  ])
 }
 
 module "gateway" {
@@ -106,14 +184,14 @@ module "gateway" {
   agent_name         = each.value.agent_name
   build              = try(each.value.build, "standard")
 
-  support_group_id       = cloudflare_zero_trust_access_group.support.id
+  support_group_id       = local.support_group_id
   account_id             = var.account_id
   zone_id                = data.cloudflare_zone.space.zone_id
   zone_name              = var.zone_name
   team_name              = var.team_name
   identity_provider_id   = local.idp_by_login[each.value.login]
   gateway_ssh_public_key = var.gateway_ssh_public_key
-  build_service_token_id = cloudflare_zero_trust_access_service_token.build.id
+  build_service_token_id = local.build_token_id
   # The customer grants support access through the end of the until day,
   # UTC (platform#986). yamldecode turns an unquoted date into an RFC 3339
   # time; keep the day, and end at 00:00 UTC on the next one.
@@ -134,14 +212,14 @@ module "team_server" {
   staff_emails       = try(each.value.staff.emails, [])
   agent_name         = each.value.agent_name
 
-  support_group_id       = cloudflare_zero_trust_access_group.support.id
+  support_group_id       = local.support_group_id
   account_id             = var.account_id
   zone_id                = data.cloudflare_zone.space.zone_id
   zone_name              = var.zone_name
   team_name              = var.team_name
   identity_provider_id   = local.idp_by_login[each.value.login]
   gateway_ssh_public_key = var.gateway_ssh_public_key
-  build_service_token_id = cloudflare_zero_trust_access_service_token.build.id
+  build_service_token_id = local.build_token_id
   support_until          = local.grant_ok[each.key] ? timeadd("${substr(tostring(each.value.support_access.until), 0, 10)}T00:00:00Z", "24h") : null
 }
 

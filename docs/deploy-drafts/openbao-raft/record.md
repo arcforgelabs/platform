@@ -21,7 +21,7 @@ owns queue slot and merge order. Never run branch code privileged.
 ### How it was applied
 NOT RUN. Source only. Jobs and fixed commands are in queue.toml. Before any live
 job: Deploy issues, actual provider plan, queue-check preflight with real issue
-numbers, own job preflights, Samuel's own typed go, and coordinator slot. A
+numbers, own job preflights and one go for the queue (docs/gateway-access.md). A
 successful source queue preflight proves neither authority nor provider state.
 
 Order:
@@ -36,9 +36,9 @@ Order:
 4. Mint all FOUR in one staff-approve --count 4 batch (one sign-in), exact repeated
    kv-admin/cloudflare/master reads. Mint commands must each pass --preflight
    first; never --any-ip. Minting/key delivery is NOT authorised by this source PR.
-5. Seal each env to its matching inventory SOPS filename using the established
-   approved bootstrap path; its source extension is a FOLLOW-UP gate, not an
-   arbitrary sudo shell. Parent coordinates with #748 bootstrap owner. Register
+5. Seal each env to its matching inventory SOPS filename with
+   `sudo -n platform-openbao bootstrap main` (step 7 of gateway-bootstrap.sh,
+   #743); it opens one pull request with the four SOPS files. Set the
    four planned register rows in docs/secrets/register.toml to live, with observed
    made/expires dates in that mint/secret PR.
    No token exists yet; no empty encrypted placeholders in this change.
@@ -91,9 +91,10 @@ raft-staff read the public snapshot certs with StrictHostKeyChecking=yes. A host
 key mismatch stops both; do not keyscan, disable verification or run raft-staff
 first. Verify the role-established fingerprints against the reviewed box record.
 
-Use literal main for the fixed operator interface. At each queue slot compare
-the dispatcher's resolved printed commit with the queue-check job approved --head;
-abort on a mismatch. A string 'main' is not authority for a moving/unreviewed head.
+Give each job the checked commit (40 characters), not the word main:
+queue-check stops a job whose --head is main (#1176). At each queue slot compare
+the dispatcher's printed commit with the queue-check job approved --head;
+abort on a mismatch.
 
 
 Before merging the policy (which applies on merge), coordinator must verify no

@@ -1,0 +1,177 @@
+#!/usr/bin/python3 -I
+"""Apply one named stack at a full reviewed main SHA, only on the expected counts. Root only.
+
+    platform-reviewed-apply tofu/<stack> <full reviewed main SHA> <add> <change>
+
+The Deploy record names the stack, the SHA and the counts; Samuel's go on it is
+the approval. This job does not decide anything: it refuses unless the plan is
+exactly that many creates and updates, with no delete, replace, import, forget
+or move, and no check block of the stack that fails. Deletes stay with a person (platform-tofu destroy-target).
+
+Steps, each stopping the run on any surprise:
+1. The source at the SHA, as platform-reviewed-plan takes it (on main, fresh
+   private tree, the shared role lock).
+2. init, then a plan saved to a file in that tree, with the stack's apply keys
+   (platform-tofu root mode, PLATFORM_TOFU_JOB=reviewed-apply).
+3. show -json of that file: the counts must be exactly <add>/<change>/0.
+4. apply of that saved file, and nothing else.
+5. A second plan must show no changes.
+
+Values are never printed. Errors print only their type.
+"""
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+
+# The tool shelf this file runs from (/opt/platform-tools/releases/<id>),
+# else /usr/local. A job calls only the tools of its own shelf, so a role run
+# that fills a new shelf never changes the tools of a job that is running.
+def tools_root(path: str) -> str:
+    parts = os.path.realpath(path).split("/")
+    shelf = (len(parts) > 5 and parts[1:4] == ["opt", "platform-tools", "releases"]
+             and len(parts[4]) == 40 and set(parts[4]) <= set("0123456789abcdef"))
+    return "/".join(parts[:5]) if shelf else "/usr/local"
+
+
+TOOLS = tools_root(__file__)
+
+ROLE_SELF = f"{TOOLS}/sbin/platform-role-self"
+TOFU = f"{TOOLS}/sbin/platform-tofu"
+REPO = "arcforgelabs/platform"
+PLAN = "reviewed.tfplan"
+# Stacks Arc may apply (#1118). Each has its apply keys on the gateway and
+# needs no terminal. Keep this list the same as platform-tofu
+# reviewed_apply_args, the sudoers file and both operator command checks.
+# tofu/vultr-identities (#1166) has an apply key only while Samuel's Vultr
+# owner key is placed for one apply (its README, steps 2 and 6).
+# tofu/keycloak and tofu/keycloak-host (#1191) are the customer sign-in and
+# its box: their lane is named-go, and the record names each update.
+STACKS = ("tofu/prod-forge-openbao", "tofu/grafana", "tofu/stripe", "tofu/console", "tofu/clawrouter-access",
+          "tofu/keycloak", "tofu/keycloak-host", "tofu/vultr-identities")
+COUNT = re.compile(r"(0|[1-9][0-9]{0,2})")
+
+
+class Refused(Exception):
+    pass
+
+
+class Applied(Exception):
+    """The apply ran (or may have run) and then something was wrong."""
+
+
+def counts(plan: dict) -> tuple[int, int]:
+    """(add, change) of a plan that has only creates and updates."""
+    # A check block that fails is the stack's own stop rule (for example a
+    # hand-built resource the plan cannot see). The apply never runs past it.
+    for check in plan.get("checks") or []:
+        if check.get("status") in ("fail", "error"):
+            raise Refused(f"the plan fails its check {check.get('address', {}).get('to_display', 'unnamed')}")
+    add = change = 0
+    for row in plan.get("resource_changes", []):
+        body = row["change"]
+        actions = body["actions"]
+        if body.get("importing") is not None:
+            raise Refused(f"the plan imports {row['address']}")
+        if row.get("previous_address"):
+            raise Refused(f"the plan moves {row['previous_address']} to {row['address']}")
+        if actions == ["no-op"] or actions == ["read"]:
+            continue
+        if actions == ["create"]:
+            add += 1
+        elif actions == ["update"]:
+            change += 1
+        else:
+            raise Refused(f"the plan has {actions} for {row['address']}; only creates and updates are allowed")
+    return add, change
+
+
+def tofu(dest: str, stack: str, *args: str, out=None) -> subprocess.CompletedProcess:
+    # PLATFORM_TOFU_JOB lets platform-tofu run its root mode with no terminal,
+    # for only the four commands that reviewed_apply_args allows.
+    env = {"PATH": RS.PATH, "HOME": "/root", "LANG": "C.UTF-8", "PLATFORM_TOFU_JOB": "reviewed-apply"}
+    result = subprocess.run([TOFU, "tofu", stack, *args], cwd=dest, env=env,
+                            stdin=subprocess.DEVNULL, stdout=out)
+    if result.returncode:
+        raise Refused(f"tofu {args[0]} exited {result.returncode}")
+    return result
+
+
+def plan_counts(dest: str, stack: str) -> tuple[int, int]:
+    tofu(dest, stack, "plan", "-input=false", "-no-color", f"-out={PLAN}")
+    shown = tofu(dest, stack, "show", "-json", PLAN, out=subprocess.PIPE)
+    return counts(json.loads(shown.stdout))
+
+
+def run(stack: str, want: tuple[int, int], dest: str) -> int:
+    tofu(dest, stack, "init", "-input=false", "-lockfile=readonly", "-no-color")
+    got = plan_counts(dest, stack)
+    if got != want:
+        raise Refused(f"the plan is {got[0]} add, {got[1]} change, 0 destroy, not {want[0]}/{want[1]}/0")
+    print(f"platform-reviewed-apply: plan is {got[0]} add, {got[1]} change, 0 destroy, as expected; applying", file=sys.stderr)
+    try:
+        tofu(dest, stack, "apply", "-input=false", "-no-color", PLAN)
+    except Refused as refused:
+        raise Applied(f"{refused}; the apply may have changed part of the stack") from None
+    print(f"platform-reviewed-apply: applied {got[0]} add, {got[1]} change, 0 destroy", file=sys.stderr)
+    after = plan_counts(dest, stack)
+    if after != (0, 0):
+        raise Applied(f"the second plan is not empty: {after[0]} add, {after[1]} change")
+    print("platform-reviewed-apply: second plan has no changes", file=sys.stderr)
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    global RS
+    if (len(argv) != 4 or argv[0] not in STACKS or not re.fullmatch(r"[0-9a-f]{40}", argv[1])
+            or not COUNT.fullmatch(argv[2]) or not COUNT.fullmatch(argv[3])):
+        raise SystemExit(__doc__)
+    if os.geteuid() != 0:
+        raise SystemExit("run as root")
+    stack, sha = argv[0], argv[1]
+    want = (int(argv[2]), int(argv[3]))
+    if want == (0, 0):
+        raise SystemExit("nothing to apply: use the reviewed plan")
+    loader = importlib.machinery.SourceFileLoader("platform_role_self", ROLE_SELF)
+    RS = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(RS)
+    lock = None
+    try:
+        lock = RS.host_lock(RS.ROLE_LOCK, shared=True, lock_dir=RS.LOCK_DIR)
+        with open(RS.CONFIG) as source:
+            if json.load(source)["repo"] != REPO:
+                raise Refused("unexpected source repository")
+        token_tool = RS.load("platform_github_token", f"{RS.LIBEXEC}/platform-github-token")
+        plan_source = RS.load("platform_plan_source", f"{RS.LIBEXEC}/platform-plan-source")
+        token = token_tool.installation_token({"contents": "read"})
+        RS.resolve(token_tool.github, REPO, token, sha)
+        with tempfile.TemporaryDirectory(prefix="reviewed-apply-", dir=RS.LOCK_DIR) as dest:
+            with plan_source.tarball(REPO, token, sha) as stream:
+                base = REPO.replace("/", "-")
+                RS.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+            print(f"platform-reviewed-apply: {stack} main source {sha}", file=sys.stderr)
+            return run(stack, want, dest)
+    except Applied as applied:
+        print(f"platform-reviewed-apply: applied, then: {applied}; reconcile on the Deploy record", file=sys.stderr)
+        return 1
+    except Refused as refused:
+        print(f"platform-reviewed-apply: refused: {refused}; nothing was applied", file=sys.stderr)
+        return 1
+    except Exception as error:
+        # Provider and transport errors can carry credentials. Type only.
+        print(f"platform-reviewed-apply: stopped ({type(error).__name__}); reconcile on the Deploy record before retry", file=sys.stderr)
+        return 1
+    finally:
+        if lock is not None:
+            os.close(lock)
+
+
+RS = None
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

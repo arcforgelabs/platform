@@ -8,11 +8,17 @@
 //   POST   /api/accounts/:id/invites/:inviteId/resend
 //   PUT    /api/accounts/:id/members/:uid/role        {role}
 //   DELETE /api/accounts/:id/members/:uid
+//   PUT    /api/accounts/:id/signin-rule              {rule}
 import { ACCOUNT_ID } from '../access'
 import { audit } from '../audit'
 import { HttpError, authorize, mayRemove } from '../authz'
 import { parseClaws } from '../claws'
-import { ConflictError, type Role } from '../keycloak'
+import {
+  ConflictError,
+  SIGNIN_RULES,
+  type Role,
+  type SigninRule,
+} from '../keycloak'
 import { json, type Route, type RouteContext } from './context'
 
 const UID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
@@ -23,6 +29,7 @@ const PATHS = {
   resend: new RegExp(`^/api/accounts/([a-z0-9]{6})/invites/(${UID})/resend$`),
   role: new RegExp(`^/api/accounts/([a-z0-9]{6})/members/(${UID})/role$`),
   member: new RegExp(`^/api/accounts/([a-z0-9]{6})/members/(${UID})$`),
+  signin: new RegExp('^/api/accounts/([a-z0-9]{6})/signin-rule$'),
 }
 const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,63}$/
 const ROLES: readonly Role[] = ['owner', 'admin', 'member']
@@ -54,10 +61,13 @@ async function team(ctx: RouteContext, id: string) {
   const dir = ctx.dir!
   const role = await authorize(dir, ctx.identity, id, 'members.read')
   const members = await dir.members(id)
+  // Everyone on the team sees the rule that applies to them.
+  const signinRule = await dir.signinRule(id)
   if (role === 'member') {
     // A User sees who is on the team, not their addresses or invites.
     return json({
       role,
+      signinRule,
       members: members.map((m) => ({ uid: m.uid, name: m.name, role: m.role })),
       boxes: [],
       seatsIncluded: null,
@@ -71,6 +81,7 @@ async function team(ctx: RouteContext, id: string) {
   const invites = await dir.invitations(id)
   return json({
     role,
+    signinRule,
     members: [
       ...members.map((m) => ({ ...m, boxes: onBox.get(m.uid) ?? [] })),
       ...invites.map((i) => ({
@@ -162,6 +173,18 @@ export const handleTeam: Route = async (request, ctx) => {
       if (!mayRemove(caller, target)) throw new HttpError(403, 'forbidden')
       await dir.removeMember(id, m![2])
       await audit(ctx, id, 'member.remove', m![2])
+      return json({ ok: true })
+    }
+
+    case 'PUT signin': {
+      // The Owner picks the account's rule; Keycloak enforces it. Arc
+      // Forge enforces nothing on customers (Samuel, 13 Nov 2026).
+      await authorize(dir, me, id, 'signin.manage')
+      const rule = (await body(request)).rule
+      if (!SIGNIN_RULES.includes(rule as SigninRule))
+        throw new HttpError(400, 'unknown rule')
+      await dir.setSigninRule(id, rule as SigninRule)
+      await audit(ctx, id, 'signin.rule.set', String(rule))
       return json({ ok: true })
     }
 

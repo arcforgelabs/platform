@@ -43,6 +43,26 @@
     msg: "Check mode skips apt source changes, enrollment and settings for absent packages. Live acceptance remains required."
   when: ansible_check_mode
 
+# --- Memory floor (small boxes) ----------------------------------------------
+# A box with little memory sets security_agent_memory_floor_mb. Before any
+# change the run reads MemAvailable and stops if the agent and Alloy (about
+# 250 MB together) would leave less than the floor. Check mode reports it too.
+
+- name: Read available memory
+  ansible.builtin.command: awk '/^MemAvailable:/ {print int($2 / 1024)}' /proc/meminfo
+  register: security_agent_mem_before
+  changed_when: false
+  check_mode: false
+  when: security_agent_memory_floor_mb | int > 0
+
+- name: Stop before install if memory is too low
+  ansible.builtin.assert:
+    that:
+      - security_agent_mem_before.stdout | int >= security_agent_memory_floor_mb | int + 250
+    success_msg: "MemAvailable {{ security_agent_mem_before.stdout }} MB before install (floor {{ security_agent_memory_floor_mb }} MB + 250 MB)"
+    fail_msg: "MemAvailable {{ security_agent_mem_before.stdout }} MB is under {{ security_agent_memory_floor_mb | int + 250 }} MB: nothing installed"
+  when: security_agent_memory_floor_mb | int > 0
+
 - name: Install base packages
   ansible.builtin.apt:
     name: [curl, gnupg, ca-certificates, iproute2]
@@ -175,6 +195,39 @@
       no_log: true
       notify: Restart wazuh-agent
 
+    # #1157: wazuh-db copies client.keys only when the manager starts (authd
+    # is off), so a key made above is not in global.db until a restart.
+    - name: Check that wazuh-db on wazuh-1 knows this agent
+      ansible.builtin.script:
+        cmd: wazuh-db-has-agent.py {{ inventory_hostname | quote }}
+        executable: python3
+      delegate_to: "{{ security_agent_manager_host }}"
+      register: security_agent_in_wdb
+      changed_when: false
+      failed_when: security_agent_in_wdb.rc not in [0, 1]
+      check_mode: false
+
+    - name: Restart the Wazuh manager so wazuh-db loads the new key
+      when: security_agent_in_wdb.rc == 1 and not ansible_check_mode
+      ansible.builtin.systemd_service:
+        name: wazuh-manager
+        state: restarted
+      delegate_to: "{{ security_agent_manager_host }}"
+      throttle: 1
+
+    - name: Wait until wazuh-db knows this agent
+      when: security_agent_in_wdb.rc == 1 and not ansible_check_mode
+      ansible.builtin.script:
+        cmd: wazuh-db-has-agent.py {{ inventory_hostname | quote }}
+        executable: python3
+      delegate_to: "{{ security_agent_manager_host }}"
+      register: security_agent_in_wdb_after
+      until: security_agent_in_wdb_after.rc == 0
+      retries: 30
+      delay: 5
+      changed_when: false
+      failed_when: security_agent_in_wdb_after.rc != 0
+
     - name: Note the key is present
       when: not ansible_check_mode
       ansible.builtin.set_fact:
@@ -191,3 +244,35 @@
 - name: Configure Alloy when its package is available
   ansible.builtin.include_tasks: alloy.yml
   when: not ansible_check_mode or 'alloy' in ansible_facts.packages
+
+# --- Memory floor after start ---------------------------------------------------
+# The services start in the handlers. Run them now, give them a minute, then
+# read MemAvailable again. Under the floor: stop Alloy (the larger one) and fail.
+
+- name: Start the changed services before the memory check
+  ansible.builtin.meta: flush_handlers
+
+- name: Memory floor after start
+  when: security_agent_memory_floor_mb | int > 0 and not ansible_check_mode
+  block:
+    - name: Let the services settle
+      ansible.builtin.wait_for:
+        timeout: 60
+
+    - name: Read available memory after start
+      ansible.builtin.command: awk '/^MemAvailable:/ {print int($2 / 1024)}' /proc/meminfo
+      register: security_agent_mem_after
+      changed_when: false
+
+    - name: Stop Alloy if memory is under the floor
+      ansible.builtin.systemd_service:
+        name: alloy
+        state: stopped
+      when: security_agent_mem_after.stdout | int < security_agent_memory_floor_mb | int
+
+    - name: Check the memory floor
+      ansible.builtin.assert:
+        that:
+          - security_agent_mem_after.stdout | int >= security_agent_memory_floor_mb | int
+        success_msg: "MemAvailable {{ security_agent_mem_after.stdout }} MB after start (floor {{ security_agent_memory_floor_mb }} MB)"
+        fail_msg: "MemAvailable {{ security_agent_mem_after.stdout }} MB is under the {{ security_agent_memory_floor_mb }} MB floor: Alloy stopped"

@@ -4,15 +4,17 @@ The order runner (`platform-order-runner`, platform#1078) reads these two files 
 
 | File | What it holds |
 | --- | --- |
-| `boxes.json` | One entry per product name (the checkout `sku`): `label`, `build` (`standard` or `team-server`; the build types in `BUILDS` of the runner), `price_state` and `draft_price_aud_month`. |
+| `boxes.json` | One entry per product name (the checkout `sku`): `label`, `build` (`standard` or `team-server`; the build types in `BUILDS` of the runner), `price_state`, `draft_price_aud_month` and optional `router_budget_aud_month` (the box's monthly model allowance on the shared ClawRouter; no field = no router policy). |
 | `credit-packs.json` | One entry per credit pack (the top-up `sku`): `label`, `price_state` and `price_cents` (A$ cents, GST inclusive, one-time). tofu/stripe makes its price; the commit is `price_cents / 1.1`, rounded. |
-| `test-accounts.json` | The accounts for which a test-mode order may build a box. A test-mode payment is free, so no other account gets one. |
+| `promotions.json` | The deals: each is one Stripe coupon (tofu/stripe) with `percent_off`, `duration`, the `products` it covers and `max_redemptions`. Nobody types a code. Staff give an account a grant in the console database (`account_grants`); the checkout applies the coupon; the order runner accepts a free live order only when Stripe shows one of these coupons (Samuel, 13 November 2026). |
+| `router.json` | `router_aud_per_usd`: the draft A$ per US$ that turns `router_budget_aud_month` into the router's microUSD budget (platform-clawrouter). |
+| `test-accounts.json` | The accounts for which a test-mode (sandbox) order may build a box. A test-mode payment is free, so no other account gets one. `c0test` is the golden test box; `c235hc` is Arc Forge itself. Live orders do not use this list. |
 
 ## Draft prices
 
 Samuel, 12 November 2026: build everything with draft prices now and lock the prices as the last step.
 
-- `price_state: draft` means the price can still change. The runner refuses a live-mode order for that product. Test-mode orders for a listed test account still build.
+- `price_state: draft` means the price can still change. In live mode the checkout does not sell that product, and the runner refuses a live order for it, unless one of our coupons (a staff grant) made the invoice A$0. A `locked` price is on sale to every account. Test-mode orders for a listed test account still build.
 - `price_state: locked` is set in one reviewed pull request when Samuel locks the price. That pull request also names the Stripe price.
 - Each product's Stripe price, test or live, has `lookup_key` and `metadata.sku` set to the product name. The runner asks Stripe for the subscription and refuses it unless it holds exactly one price of that product (`metadata.sku`, or `lookup_key` when the price has no sku), so the console cannot name another product than the one paid for. An old price keeps its `metadata.sku` after a new price takes the lookup key.
 - `draft_price_aud_month` is a note for people: A$ a month, ex GST, per server. The amount the customer pays is the Stripe price, never this number.

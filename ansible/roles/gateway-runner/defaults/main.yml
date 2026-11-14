@@ -52,6 +52,9 @@ platform_deploy_keys:
     host: prod-forge-openbao
     hostname: prod-forge-openbao.tail652898.ts.net
     stack: prod-forge-openbao
+    # The Raft voters take the same key (tofu/prod-forge-openbao). Their own
+    # blocks let snapshot-check read each voter's journal (#1206 check 4).
+    extra_hosts: [prod-forge-openbao-2, prod-forge-openbao-3]
   # Customer Gateways (platform#117): tofu/customers puts this key on every
   # prod-gw-<client id>-<instance> host, and playbooks/openclaw-gateway.yml
   # signs in with it. Many hosts, so no SSH config block.
@@ -101,9 +104,38 @@ platform_operators: []
 # stops and disables it at the next role run.
 platform_box_users_sync_enabled: true
 
-# The order runner timer (tasks/order-runner.yml, platform#1078). Off: only
-# the activation Deploy record turns it on, with the enabled marker.
+# The order runner (tasks/order-runner.yml, platform#1078). Off: only the
+# activation Deploy record turns it on, with a reviewed pull request that
+# sets this to true for the gateway (ansible/inventory/hosts.yml, group
+# gateway; this default stays false). The role run then starts the worker
+# timers, writes /etc/arcforge/platform/order-runner.enabled and shows the
+# runner's gates.
+# false stops the timers and removes the marker at the next role run.
 platform_order_runner_enabled: false
+
+# How many orders build at the same time: one worker timer for each
+# (platform-order-runner@<n>). Each box has its own OpenTofu state and lock,
+# so the builds do not wait for each other. The max is only how many timers
+# a role run turns off again when the size goes down.
+platform_order_runner_workers: 3
+platform_order_runner_workers_max: 8
+
+# What the next role run may resume (tasks/order-runner.yml): the ID of one
+# stopped order, or the halt latch tag ("console", "orders" or "manual").
+# Empty: nothing. Set it for the gateway (ansible/inventory/hosts.yml, group
+# gateway) in a reviewed pull request after the fix, and remove it there
+# after the run. This default stays empty.
+platform_order_runner_resume: ""
+
+# ClawRouter for paid boxes (tasks/clawrouter.yml). Off: only its activation
+# Deploy record turns it on, with a reviewed pull request that sets these for
+# the gateway (ansible/inventory/hosts.yml, group gateway).
+# platform_clawrouter_enabled writes /etc/arcforge/platform/clawrouter.enabled:
+# the order runner then gives each box its router policy, budget and key.
+# platform_clawrouter_meter_enabled starts the usage meter timer; the meter
+# service also needs the marker.
+platform_clawrouter_enabled: false
+platform_clawrouter_meter_enabled: false
 
 # The secret register timer (tasks/secret-register.yml). false stops and
 # disables it at the next role run; Grafana's "Key register not read" then
@@ -114,7 +146,37 @@ platform_openclaw_operator_enabled: false
 platform_openclaw_operator_revoke: false
 platform_openclaw_operator_ca: ""
 
-# The key mint scripts, installed root-owned in /usr/local/sbin so sudo never
+# Tool shelves (tasks/shelf.yml; docs/gateway-access.md, Tool shelves). Each
+# role run copies the gateway tools into a folder of their own,
+# <platform_tools_dir>/releases/<id> (id: a hash of the tools), and then moves one link,
+# <platform_tools_dir>/current, to that folder. The fixed paths in
+# platform_sbin_dir and platform_libexec_dir are links through current. A job
+# resolves its own path once when it starts and then calls only the tools of
+# that shelf, so a later role run never changes the tools of a running job.
+# src is from the repo root. The mint scripts below go in sbin as well. To
+# retire a tool, remove it here and add its fixed path to a removal task (as
+# operators.yml does), or its link points at nothing on the next shelf.
+# platform_tools_dir and platform_sbin_dir are for tests: tools_root in each
+# script, the sudo rules and the unit files name the default paths.
+platform_sbin_dir: /usr/local/sbin
+platform_shelf_tools:
+  - {src: ansible/roles/gateway-runner/files/platform-tofu, dir: sbin, dest: platform-tofu, mode: "0755"}
+  - {src: ansible/roles/gateway-runner/files/platform-reviewed-plan, dir: sbin, dest: platform-reviewed-plan, mode: "0755"}
+  - {src: ansible/roles/gateway-runner/files/platform-github-token, dir: libexec, dest: platform-github-token, mode: "0700"}
+  - {src: ansible/roles/gateway-runner/files/platform-plan-source, dir: libexec, dest: platform-plan-source, mode: "0700"}
+  - {src: ansible/roles/gateway-runner/files/platform-tofu-sandbox, dir: libexec, dest: platform-tofu-sandbox, mode: "0755"}
+  - {src: ansible/roles/gateway-runner/files/platform-box-users-sync, dir: libexec, dest: platform-box-users-sync, mode: "0700"}
+  - {src: ansible/roles/gateway-runner/files/platform-clawrouter, dir: libexec, dest: platform-clawrouter, mode: "0700"}
+  - {src: ansible/roles/gateway-runner/files/platform-order-runner, dir: libexec, dest: platform-order-runner, mode: "0700"}
+  # The job-owned staff device flow and its public issuer pins (mint-token).
+  - {src: scripts/openbao/staff-login.py, dir: libexec, dest: staff-login.py, mode: "0644"}
+  - {src: scripts/openbao/staff-jwt.json, dir: libexec, dest: staff-jwt.json, mode: "0644"}
+# These are on the shelf and are also plain files at their fixed paths: a role
+# run (and the tokens and plan source it uses) must work when current is
+# broken, so that the next role run can mend it.
+platform_shelf_plain: [platform-role-self, platform-github-token, platform-plan-source]
+
+# The key mint scripts, on the tool shelf (above), root-owned, so sudo never
 # runs a file an operator can change.
 platform_mint_scripts:
   - src: ansible/roles/gateway-runner/files/platform-octopool
@@ -154,6 +216,11 @@ platform_mint_scripts:
   # after swap step 7 no other host holds a root key to the gateway).
   - src: ansible/roles/gateway-runner/files/platform-role-self
     dest: platform-role-self
+  # One deploy for every change merged since the last good run: the role
+  # run, then the security manager, at one commit (piece E). Loads
+  # platform-role-self from beside itself.
+  - src: ansible/roles/gateway-runner/files/platform-batch
+    dest: platform-batch
   # Runs one OpenBao install step (scripts/openbao) from a commit on main,
   # as root, with no root shell (platform#219).
   - src: ansible/roles/gateway-runner/files/platform-openbao
@@ -177,10 +244,24 @@ platform_mint_scripts:
   # Fixed internal team lifecycle; reuses the shared deployment owner.
   - src: ansible/roles/gateway-runner/files/platform-team-gateway
     dest: platform-team-gateway
+  # Fixed Gandalf widget state/bootstrap/mint/DNS job (Deploy #1184).
+  - src: ansible/roles/gateway-runner/files/platform-gateway-widgets
+    dest: platform-gateway-widgets
+  # Fixed set-up jobs of the first team server order (handover #1166).
+  - src: ansible/roles/gateway-runner/files/platform-order-setup
+    dest: platform-order-setup
   # Fixed delete of one retired Cloudflare Worker through tofu/retire
   # (hooks.arcforge.au, connect.arcforge.au; Deploy #1047).
   - src: ansible/roles/gateway-runner/files/platform-retire-worker
     dest: platform-retire-worker
+  # First set-up of one named stack: state key ciphertext and the attended
+  # mint of its plan and apply key files (Deploy #1196).
+  - src: ansible/roles/gateway-runner/files/platform-stack-setup
+    dest: platform-stack-setup
+  # Applies one named stack at a reviewed main SHA only on the Deploy
+  # record's exact counts, with no delete (Arc's bounded apply, #1118).
+  - src: ansible/roles/gateway-runner/files/platform-reviewed-apply
+    dest: platform-reviewed-apply
   # Runs playbooks/staff-keycloak.yml on prod-staff-keycloak from a commit on
   # main, over the root-only staff-keycloak-deploy key, while its door is open
   # (platform#599 step 3).

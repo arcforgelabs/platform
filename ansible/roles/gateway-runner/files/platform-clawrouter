@@ -1,0 +1,435 @@
+#!/usr/bin/python3 -I
+"""ClawRouter for paid boxes: one budget per box, and usage to Metronome. Root only.
+
+    platform-clawrouter ensure-box <box id> <account id> <sku>
+    platform-clawrouter meter
+
+Samuel, 11 Nov 2026 (ClawRouter as an account feature): day one is ONE shared
+router that Arc Forge runs (clawrouter.arcforge.au), one tenant per account and
+one policy and budget per box. Customers are never router administrators.
+
+ensure-box (the order runner calls it at stage 8, before the box's role run):
+  1. the box's monthly model allowance comes from catalogue/boxes.json on main
+     (router_budget_aud_month, a draft price) at the catalogue's draft rate
+     router_aud_per_usd; a product with no allowance gets no policy;
+  2. PUT /v1/admin/policies/box_<box id>: the providers and models of the
+     template policy staff keep in the router console (TEMPLATE), tenant = the
+     account, a monthly budget in microUSD, budgetMode reserve (a hard stop;
+     soft fails open), no retained request content;
+  3. one proxy key box_<box id>_key for that policy. The raw key is made here,
+     only its SHA-256 goes to the router, and the key goes to
+     /etc/arcforge/secrets/customers/<box id>-router.env (root 0600) for the
+     box's role run. A key that is already there is kept.
+
+meter (a timer, off until its Deploy record):
+  for each box_ policy, the daily cost per UTC day from
+  GET /v1/admin/upstream-grants/usage (router accounting prices, microUSD).
+  The part not yet sent becomes one Metronome event "router_usage" for the
+  account (Metronome ingest alias = account ID) with properties box and
+  cost_micro_usd. transaction_id = router:<policy>:<day>:<total so far>, so a
+  repeat sends nothing twice. The rate card turns microUSD into A$ and the
+  markup (credits design: over-allowance = 5x router cost). Sandbox key only
+  until Samuel's live go.
+
+The router's admin interface has two locks (tofu/clawrouter-access): the
+Access service token of this gateway, then the router's own admin token. This
+job reads the Access token at run time from the stack's outputs
+(`platform-tofu output tofu/clawrouter-access`, in a tree of main), so no
+file on the gateway holds a copy and a replaced token needs no hand step.
+
+Files (names only; never printed; each is one line, placed with place-key):
+  /etc/arcforge/secrets/platform/clawrouter/admin-token     the router's admin token
+  /etc/arcforge/secrets/platform/clawrouter/metronome-key   (sandbox)
+  /etc/arcforge/platform/clawrouter.enabled                  (activation)
+Errors print their type or HTTP status only: provider bodies can echo secrets.
+"""
+import contextlib
+import hashlib
+import json
+import os
+import re
+import secrets
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+
+
+# The tool shelf this file runs from (/opt/platform-tools/releases/<commit>),
+# else /usr/local. A job calls only the tools of its own shelf, so a role run
+# that fills a new shelf never changes the tools of a job that is running.
+def tools_root(path: str) -> str:
+    parts = os.path.realpath(path).split("/")
+    shelf = (len(parts) > 5 and parts[1:4] == ["opt", "platform-tools", "releases"]
+             and len(parts[4]) == 40 and set(parts[4]) <= set("0123456789abcdef"))
+    return "/".join(parts[:5]) if shelf else "/usr/local"
+
+
+TOOLS = tools_root(__file__)
+
+PLATFORM_TOFU = f"{TOOLS}/sbin/platform-tofu"
+ROLE_SELF = f"{TOOLS}/sbin/platform-role-self"
+REPO = "arcforgelabs/platform"
+ACCESS_STACK = "tofu/clawrouter-access"
+# Values that go into request headers: no space and no control character.
+ACCESS_ID = re.compile(r"[0-9A-Za-z._-]{8,128}")
+HEADER_SECRET = re.compile(r"[\x21-\x7e]{16,512}")
+ROUTER = "https://clawrouter.arcforge.au"
+METRONOME = "https://api.metronome.com"
+SECRETS = "/etc/arcforge/secrets/platform/clawrouter"
+ADMIN_TOKEN = SECRETS + "/admin-token"
+METRONOME_KEY = SECRETS + "/metronome-key"
+ENABLED = "/etc/arcforge/platform/clawrouter.enabled"
+KEY_ENV = "/etc/arcforge/secrets/customers/{box}-router.env"
+STATE = "/var/lib/platform-clawrouter"
+TEMPLATE = "arcforge_box_template"
+POLICY_PREFIX = "box_"
+EVENT_TYPE = "router_usage"
+DAYS = 3  # re-read the last days: late usage still settles
+BOX_ID = re.compile(r"[bc][0-9a-hjkmnp-tv-z]{5}")
+ACCOUNT_ID = re.compile(r"c[0-9a-hjkmnp-tv-z]{5}")
+SKU = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
+DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+class Refused(Exception):
+    """A check failed: nothing more is written."""
+
+
+class HTTPError(Exception):
+    def __init__(self, status: int):
+        super().__init__(f"HTTP {status}")
+        self.status = status
+
+
+def https(method: str, url: str, headers: dict, body=None):
+    data = None if body is None else json.dumps(body).encode()
+    request = urllib.request.Request(url, data=data, method=method, headers={
+        **headers, "Accept": "application/json", "User-Agent": "arcforge-platform-clawrouter",
+        **({"Content-Type": "application/json"} if data is not None else {})})
+    try:
+        with urllib.request.urlopen(request, timeout=60) as reply:
+            raw = reply.read()
+    except urllib.error.HTTPError as error:
+        raise HTTPError(error.code) from None
+    return json.loads(raw) if raw.strip() else {}
+
+
+# ---- Budget from the catalogue ----------------------------------------------
+
+def budget_micros(sku: str, catalogue: dict) -> int | None:
+    """The box's monthly router budget in microUSD, or None (no allowance)."""
+    rate = catalogue.get("_router", {}).get("router_aud_per_usd") if isinstance(catalogue.get("_router"), dict) else None
+    entry = catalogue.get(sku)
+    if not isinstance(entry, dict):
+        raise Refused("the product is not in the catalogue")
+    aud = entry.get("router_budget_aud_month")
+    if aud is None:
+        return None
+    if isinstance(aud, bool) or not isinstance(aud, (int, float)) or aud < 0:
+        raise Refused("router_budget_aud_month is not a non-negative number")
+    if isinstance(rate, bool) or not isinstance(rate, (int, float)) or not 0.5 <= rate <= 5:
+        raise Refused("router_aud_per_usd is missing or out of range")
+    return int(round(aud / rate * 1_000_000))
+
+
+def box_policy(template: dict, box: str, account: str, budget: int) -> dict:
+    """The box policy: the template's providers and models, nothing else of it."""
+    providers = template.get("providers")
+    if not isinstance(providers, list) or not providers or not all(isinstance(p, str) for p in providers):
+        raise Refused("the template policy has no provider list")
+    models = template.get("models")
+    if models is not None and not isinstance(models, list):
+        raise Refused("the template policy's models are not a list")
+    return {
+        "enabled": True,
+        "providers": providers,
+        "models": models,
+        "tenantId": account,
+        "monthlyBudgetMicros": budget,
+        "budgetMode": "reserve",
+        "budgetScope": "policy",
+        "retainRequestContent": False,
+        "limitHint": f"Box {box}: the plan's monthly model allowance is used. It resets on the 1st (UTC).",
+    }
+
+
+class Router:
+    def __init__(self, creds: dict, call=https, base: str = ROUTER):
+        if not isinstance(creds, dict) or set(creds) != {"admin_token", "access_client_id", "access_client_secret"}:
+            raise Refused("the router admin file is not the expected form")
+        self.headers = {
+            "Authorization": "Bearer " + creds["admin_token"],
+            "CF-Access-Client-Id": creds["access_client_id"],
+            "CF-Access-Client-Secret": creds["access_client_secret"],
+        }
+        self.call, self.base = call, base
+
+    def get(self, path: str):
+        return self.call("GET", self.base + path, self.headers)
+
+    def put(self, path: str, body: dict):
+        return self.call("PUT", self.base + path, self.headers, body)
+
+    def post(self, path: str, body: dict):
+        return self.call("POST", self.base + path, self.headers, body)
+
+    def policies(self) -> list:
+        reply = self.get("/v1/admin/policies")
+        rows = reply.get("policies") if isinstance(reply, dict) else None
+        if not isinstance(rows, list):
+            raise Refused("the router gave no policy list")
+        return [p for p in rows if isinstance(p, dict) and isinstance(p.get("policyId"), str)]
+
+
+def write_key(path: str, key: str) -> None:
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    tmp = path + ".tmp"
+    with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        f.write(f"CLAWROUTER_API_KEY={key}\n")
+    os.replace(tmp, path)
+
+
+def ensure_box(router: Router, box: str, account: str, sku: str, catalogue: dict,
+               key_env: str = KEY_ENV, new_secret=lambda: "cr_" + secrets.token_urlsafe(32)) -> str:
+    """Make or update the box's policy and key. Returns what it did."""
+    if not BOX_ID.fullmatch(box) or not ACCOUNT_ID.fullmatch(account) or not SKU.fullmatch(sku):
+        raise Refused("invalid box, account or product")
+    budget = budget_micros(sku, catalogue)
+    if budget is None:
+        return "no router allowance for this product"
+    rows = {p["policyId"]: p for p in router.policies()}
+    if TEMPLATE not in rows:
+        raise Refused(f"the router has no template policy {TEMPLATE}")
+    policy_id = POLICY_PREFIX + box
+    old = rows.get(policy_id)
+    if old is not None and old.get("tenantId") not in (None, account):
+        raise Refused("the box policy belongs to another account")
+    router.put(f"/v1/admin/policies/{policy_id}", box_policy(rows[TEMPLATE], box, account, budget))
+    path = key_env.format(box=box)
+    if os.path.isfile(path):
+        return f"policy {policy_id} set ({budget} microUSD a month); key kept"
+    key = new_secret()
+    digest = hashlib.sha256(key.encode()).hexdigest()
+    credential = policy_id + "_key"
+    try:
+        router.post("/v1/admin/credentials", {"credentialId": credential, "policyId": policy_id,
+                                              "secretSha256": digest, "name": f"Box {box}"})
+    except HTTPError as error:
+        if error.status != 409:
+            raise
+        # The key was made, but its file was lost: give it a new secret.
+        router.post(f"/v1/admin/credentials/{credential}/rotate", {"secretSha256": digest})
+    write_key(path, key)
+    return f"policy {policy_id} set ({budget} microUSD a month); key made"
+
+
+# ---- Usage to Metronome -----------------------------------------------------
+
+def daily_cost(reply: dict) -> dict:
+    """{day: microUSD} from an upstream-grants usage reply (rows per model/lane)."""
+    rows = reply.get("daily") if isinstance(reply, dict) else None
+    if not isinstance(rows, list):
+        raise Refused("the router gave no daily usage")
+    totals = {}
+    for row in rows:
+        day, cost = (row.get("day"), row.get("costMicros")) if isinstance(row, dict) else (None, None)
+        if not isinstance(day, str) or not DAY.fullmatch(day):
+            raise Refused("a usage row has no UTC day")
+        if isinstance(cost, bool) or not isinstance(cost, int) or cost < 0:
+            raise Refused("a usage row has no whole microUSD cost")
+        totals[day] = totals.get(day, 0) + cost
+    return totals
+
+
+def usage_events(policy: dict, totals: dict, sent: dict, now: float) -> list:
+    """Metronome events for the cost not yet sent, per day."""
+    policy_id, account = policy["policyId"], policy.get("tenantId")
+    box = policy_id[len(POLICY_PREFIX):]
+    if not BOX_ID.fullmatch(box) or not isinstance(account, str) or not ACCOUNT_ID.fullmatch(account):
+        raise Refused(f"policy {policy_id} has no box or account")
+    today = time.strftime("%Y-%m-%d", time.gmtime(now))
+    events = []
+    for day in sorted(totals):
+        total, before = totals[day], sent.get(day, 0)
+        if total < before:
+            raise Refused(f"policy {policy_id}: the router total for {day} went down")
+        if total == before:
+            continue
+        stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)) if day == today else day + "T23:59:59Z"
+        events.append({
+            "transaction_id": f"router:{policy_id}:{day}:{total}",
+            "customer_id": account,
+            "event_type": EVENT_TYPE,
+            "timestamp": stamp,
+            "properties": {"box": box, "cost_micro_usd": str(total - before), "day": day},
+        })
+    return events
+
+
+def load_sent(state_dir: str) -> dict:
+    try:
+        with open(os.path.join(state_dir, "sent.json")) as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        return {}
+    if not isinstance(data, dict):
+        raise Refused("the meter state cannot be read")
+    return data
+
+
+def save_sent(state_dir: str, data: dict) -> None:
+    os.makedirs(state_dir, mode=0o700, exist_ok=True)
+    path = os.path.join(state_dir, "sent.json")
+    with open(os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        json.dump(data, f, sort_keys=True)
+    os.replace(path + ".tmp", path)
+
+
+def meter(router: Router, ingest, state_dir: str = STATE, now: float | None = None) -> int:
+    """One pass. ingest(events) sends one batch to Metronome. Returns events sent."""
+    now = time.time() if now is None else now
+    sent = load_sent(state_dir)
+    count = 0
+    for policy in router.policies():
+        policy_id = policy["policyId"]
+        if not policy_id.startswith(POLICY_PREFIX):
+            continue
+        reply = router.get(f"/v1/admin/upstream-grants/usage?scope=policies&scopeId={policy_id}&days={DAYS}")
+        totals = daily_cost(reply)
+        # Days the router no longer returns leave the state.
+        mine = {d: v for d, v in sent.get(policy_id, {}).items() if d in totals}
+        events = usage_events(policy, totals, mine, now)
+        if not events:
+            continue
+        ingest(events)
+        for event in events:
+            day = event["properties"]["day"]
+            mine[day] = mine.get(day, 0) + int(event["properties"]["cost_micro_usd"])
+        sent[policy_id] = mine
+        save_sent(state_dir, sent)
+        count += len(events)
+    return count
+
+
+def metronome_ingest(key: str, call=https, base: str = METRONOME):
+    headers = {"Authorization": "Bearer " + key}
+
+    def ingest(events: list) -> None:
+        for start in range(0, len(events), 100):
+            call("POST", base + "/v1/ingest", headers, events[start:start + 100])
+    return ingest
+
+
+# ---- Host wiring ------------------------------------------------------------
+
+def admin_token(text: str) -> str:
+    """The router's own admin token: the one line of its file."""
+    value = text.strip("\n")
+    if not HEADER_SECRET.fullmatch(value):
+        raise Refused("the router admin token file is not one token")
+    return value
+
+
+def access_token(dest: str, run=subprocess.run, tofu: str = PLATFORM_TOFU) -> dict:
+    """This gateway's Access service token, from the stack's outputs in dest.
+
+    platform-tofu output runs only init and output, under the stack's lock.
+    Its JSON holds the secret, so it is read from a pipe and never printed.
+    """
+    env = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/root", "LANG": "C.UTF-8"}
+    out = run([tofu, "output", ACCESS_STACK], cwd=dest, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
+    if out.returncode:
+        raise Refused(f"platform-tofu could not read the outputs of {ACCESS_STACK}")
+    try:
+        outputs = json.loads(out.stdout)
+        client_id = outputs["gateway_access_client_id"]["value"]
+        secret = outputs["gateway_access_client_secret"]["value"]
+    except (ValueError, KeyError, TypeError):
+        raise Refused(f"{ACCESS_STACK} has no gateway Access token; apply it first") from None
+    if not isinstance(client_id, str) or not ACCESS_ID.fullmatch(client_id) \
+            or not isinstance(secret, str) or not HEADER_SECRET.fullmatch(secret):
+        raise Refused(f"{ACCESS_STACK} gave an Access token of an invalid form")
+    return {"access_client_id": client_id, "access_client_secret": secret}
+
+
+def load_module(name: str, path: str):
+    import importlib.machinery
+    import importlib.util
+    loader = importlib.machinery.SourceFileLoader(name, path)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
+    loader.exec_module(module)
+    return module
+
+
+@contextlib.contextmanager
+def tree_of_main():
+    """A fresh tree of main, for the meter (it has no caller that gives one)."""
+    rs = load_module("platform_role_self", ROLE_SELF)
+    with open(rs.CONFIG) as f:
+        if json.load(f)["repo"] != REPO:
+            raise Refused("unexpected source repository")
+    token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
+    plan_source = rs.load("platform_plan_source", f"{rs.LIBEXEC}/platform-plan-source")
+    token = token_tool.installation_token({"contents": "read"})
+    sha = rs.resolve(token_tool.github, REPO, token, "main")
+    with tempfile.TemporaryDirectory(prefix="clawrouter-", dir=rs.LOCK_DIR) as dest:
+        with plan_source.tarball(REPO, token, sha) as stream:
+            base = REPO.replace("/", "-")
+            rs.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+        yield dest
+
+
+def load_catalogue(root: str) -> dict:
+    with open(os.path.join(root, "catalogue/boxes.json")) as f:
+        catalogue = json.load(f)
+    path = os.path.join(root, "catalogue/router.json")
+    if os.path.isfile(path):
+        with open(path) as f:
+            catalogue["_router"] = json.load(f)
+    return catalogue
+
+
+def main(argv: list) -> int:
+    usage = __doc__.split("\n\n")[1]
+    if len(argv) < 2 or argv[1] not in ("ensure-box", "meter") or (argv[1] == "ensure-box") != (len(argv) == 5) \
+            or (argv[1] == "meter" and len(argv) != 2):
+        print(usage, file=sys.stderr)
+        return 2
+    if os.geteuid() != 0:
+        print("platform-clawrouter: root only", file=sys.stderr)
+        return 2
+    if not os.path.exists(ENABLED):
+        print("platform-clawrouter: not enabled (no activation Deploy record)")
+        return 3
+    try:
+        with open(ADMIN_TOKEN) as f:
+            token = admin_token(f.read())
+        if argv[1] == "meter":
+            with open(METRONOME_KEY) as f:
+                key = f.read().strip()
+            with tree_of_main() as root:
+                router = Router({"admin_token": token, **access_token(root)})
+            print(f"platform-clawrouter: sent {meter(router, metronome_ingest(key))} usage events")
+            return 0
+        root = os.environ.get("PLATFORM_CHECKOUT", "")
+        if not root:
+            raise Refused("no checkout of main (PLATFORM_CHECKOUT)")
+        catalogue = load_catalogue(root)
+        # A product with no allowance gets no policy: ensure_box makes no call
+        # to the router then, so the Access token is not read.
+        router = None
+        if budget_micros(argv[4], catalogue) is not None:
+            router = Router({"admin_token": token, **access_token(root)})
+        print("platform-clawrouter: " + ensure_box(router, argv[2], argv[3], argv[4], catalogue))
+        return 0
+    except Exception as error:
+        reason = str(error) if isinstance(error, (Refused, HTTPError)) else type(error).__name__
+        print(f"platform-clawrouter: stopped: {reason}")
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

@@ -11,12 +11,21 @@ import ssl
 import stat
 import subprocess
 import tempfile
+import time
+import urllib.error
 import urllib.request
 from urllib.parse import urlsplit, parse_qs
 
 
 class Refused(Exception):
     pass
+
+
+class FollowBroken(Refused):
+    """A read failed while following; the job itself is not changed. Read again from offset."""
+    def __init__(self, job, offset):
+        super().__init__("job read failed; read " + job + " again from offset " + str(offset))
+        self.job, self.offset = job, offset
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -44,9 +53,21 @@ def trusted_file(path, private=False):
         return stream.read(65537)
 
 
-def capture(argv, env):
-    """Bound captured output, not privileged remote lifetime. No raw diagnostics escape."""
-    with subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env) as child:
+def capture(argv, env, data=None):
+    """Bound captured output, not privileged remote lifetime. No raw diagnostics escape.
+
+    data: the one key of the key input job, at most 8192 bytes, written to the
+    child's input and nowhere else. Every other call gives the child no input."""
+    with subprocess.Popen(argv, stdin=subprocess.DEVNULL if data is None else subprocess.PIPE,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env) as child:
+        if data is not None:
+            try:
+                # One pipe buffer holds it, so this never blocks on the child's output.
+                child.stdin.write(data)
+                child.stdin.close()
+            except OSError:
+                child.kill()
+                raise Refused("transport failed; remote outcome unknown, reconcile") from None
         with selectors.DefaultSelector() as selector:
             selector.register(child.stdout, selectors.EVENT_READ, "out")
             selector.register(child.stderr, selectors.EVENT_READ, "err")
@@ -65,22 +86,83 @@ def capture(argv, env):
                     chunks[key.data].extend(data)
             result = child.wait()
         if result:
-            raise Refused("transport failed; remote outcome unknown, reconcile")
+            failed = Refused("transport failed; remote outcome unknown, reconcile")
+            failed.status = result
+            raise failed
         return bytes(chunks["out"])
 
 
-def request(command, config):
+def send_key(argv, env, data):
+    """The key input job. ssh ends with 255 for a failure of its own; any other
+    code is the gateway's, so the caller can tell a refusal from a lost line."""
+    try:
+        return capture(argv, env, data)
+    except Refused as failed:
+        status = getattr(failed, "status", 255)
+        if status == 255:
+            raise
+        raise Refused("the gateway refused or ended the key job (exit " + str(status) + "); this is not a transport failure. "
+                      "A slot that holds a key, a missing env file and a wrong form are refused. "
+                      "Check with admit and the plan of the stack before a retry") from None
+
+
+JOB_ID = r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}"
+
+
+KEY_SLOTS = {
+    # slot -> the form place-key takes for it on the gateway (scripts/gateway/place-key).
+    "stripe-plan": r"rk_live_[A-Za-z0-9]{20,200}",
+    "stripe-apply": r"rk_live_[A-Za-z0-9]{20,200}",
+    "console-checkout": r"rk_(live|test)_[A-Za-z0-9]{20,200}",
+    "runner-stripe": r"rk_(live|test)_[A-Za-z0-9]{20,200}",
+    "vultr-owner": r"[A-Za-z0-9._-]{8,200}",
+}
+KEYED = r"1166 order-(place-key|replace-key)-(" + "|".join(KEY_SLOTS) + r")"
+
+
+def request(command, config, data=None):
     # Config is an owner-installed, non-secret mapping, NOT chat-supplied overrides.
-    pickup = re.fullmatch(r"781 device-pickup ([1-9][0-9]{0,6})", command)
-    job = re.fullmatch(r"(role-run|wazuh-manager|wazuh-agent-(?:gateway|keycloak|openbao|openbao-2|openbao-3|openbao-unseal)|wazuh-manager-check|wazuh-agent-(?:gateway|keycloak|openbao|openbao-2|openbao-3|openbao-unseal)-check) [0-9a-f]{40}", command)
-    team = re.fullmatch(r"846 team-(check|layout|apply|sandbox-test|restore-test|tunnel-proof|tunnel-proof-cleanup) [0-9a-f]{40}", command)
-    plan = re.fullmatch(r"tofu-plan-(console|keycloak|customers|estate) [0-9a-f]{40}", command)
+    # data: only the key input job of #1166 sends input, and it always does (place_key).
+    if (data is not None) != bool(re.fullmatch(KEYED, command)):
+        raise Refused("only the key input job takes input, and it needs one key")
+    # #1170: job-start wraps one fixed command (never the private pickup);
+    # job-read and job-list take only a job id and an offset, and run no owner.
+    started = re.fullmatch(r"job-start(?:-as [a-z0-9][a-z0-9._-]{0,39})? (\S.*)", command)
+    reads = bool(re.fullmatch(r"job-read " + JOB_ID + r" (0|[1-9][0-9]{0,11})", command)) or command == "job-list"
+    if started and started[1].startswith("781 "):
+        raise Refused("the private pickup cannot run as a job")
+    # "admit <job>" asks the gateway if it would admit <job>, and runs nothing (deploy gate step 2).
+    command_checked = started[1] if started else command
+    if not started and command_checked.startswith("admit "):
+        command_checked = command_checked[len("admit "):]
+    pickup = re.fullmatch(r"781 device-pickup ([1-9][0-9]{0,6})", command_checked)
+    job = re.fullmatch(r"(role-run|wazuh-manager|wazuh-agent-(?:gateway|keycloak|openbao|openbao-2|openbao-3|openbao-unseal)|wazuh-manager-check|wazuh-agent-(?:gateway|keycloak|openbao|openbao-2|openbao-3|openbao-unseal)-check) [0-9a-f]{40}", command_checked)
+    team = re.fullmatch(r"846 team-(check|layout|apply|sandbox-test|restore-test|tunnel-proof|tunnel-proof-cleanup) [0-9a-f]{40}", command_checked)
+    plan = re.fullmatch(r"tofu-plan-(arc-a2a|clawrouter-access|clawsweeper-worker|console|crabbox-coordinator|customers|docs-site|edge-logs|edge-rules|estate|gateway-widgets|github|grafana|keycloak|keycloak-host|maintenance-gateway|oce-canary|octopool|prod-forge-gateway|prod-forge-openbao|retire|staff-keycloak|staff-keycloak-host|stripe|tailscale|vultr-identities|wazuh-host|work-gateway|xforge-p4-backup|zone-security) [0-9a-f]{40}", command_checked)
+    # Deploy gate step 4: no-stop job types (scripts/gateway/lanes.toml), Haven only.
+    lane = re.fullmatch(r"(customer-(check|apply|users|sandbox-test|backup-now|restore-test) [bc][0-9abcdefghjkmnpqrstvwxyz]{5}|staff-keycloak-(check|apply)|openbao-(playbook-check|raft-playbook-check|unseal-playbook-check|agent-check|raft-check|snapshot-check|transit-check|gate)) [0-9a-f]{40}", command_checked)
+    # #1184: Gandalf only; no caller stack, path, target or counts.
+    # #1196: first set-up of one named stack, Haven only. #1193: tools only, both machines.
+    setup = re.fullmatch(r"1196 stack-(state-key|keys)-(clawrouter-access) [0-9a-f]{40}", command_checked)
+    tools = re.fullmatch(r"tools-run [0-9a-f]{40}", command_checked)
+    widgets = re.fullmatch(r"1184 widgets-(state-key|bootstrap-plan|bootstrap|mint|plan|apply|reconcile|clear-bootstrap-marker) [0-9a-f]{40}", command_checked)
     # #1047: the fixed retired-Worker delete, Haven only like the plan route.
-    retire = re.fullmatch(r"1047 retire-worker-(hooks|connect) [0-9a-f]{40}", command)
+    retire = re.fullmatch(r"1047 retire-worker-(hooks|connect) [0-9a-f]{40}", command_checked)
+    # #1118: the bounded apply at the Deploy record's exact counts, Haven only.
+    apply = re.fullmatch(r"1118 tofu-apply-(prod-forge-openbao|grafana|stripe|console|clawrouter-access|keycloak|keycloak-host|vultr-identities) [0-9a-f]{40} (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})", command_checked)
     # #1066: the read-only check run of the test box, Haven only.
-    check = re.fullmatch(r"1066 customer-check-c0test [0-9a-f]{40}", command)
-    status = command in ("wazuh-status", "wazuh-alloy-pause")
-    if not plan and not retire and not check and not job and not team and not status and not (pickup and int(pickup[1]) <= 4194304):
+    check = re.fullmatch(r"1066 customer-check-c0test [0-9a-f]{40}", command_checked)
+    # #1166: the fixed jobs of the first team server order, Haven only.
+    order = re.fullmatch(r"1166 (console-(migrate|stripe-values|runner-token)|order-(vultr-keys|stripe-state-key|state-buckets|stripe-state-keys|state-setup|backup-key-[bc][0-9a-hjkmnp-tv-z]{5})) [0-9a-f]{40}", command_checked)
+    # Console-made keys of the order: one key on the input for one fixed slot; never a detached job.
+    keyed = re.fullmatch(KEYED, command_checked)
+    if keyed and started:
+        raise Refused("the key input job cannot run as a detached job")
+    order = order or keyed or (command_checked == "1166 order-remove-key-vultr-owner")
+    status = command_checked in ("wazuh-status", "wazuh-alloy-pause")
+    # Piece E: the batch run, its dry run, its status and the timer switch; both machines.
+    batch = re.fullmatch(r"batch-(status|timer-off)|batch-timer-on [1-9][0-9]{0,6}|batch-plan [0-9a-f]{40}|batch-run [1-9][0-9]{0,6} [0-9a-f]{40}", command_checked)
+    if not batch and not reads and not setup and not tools and not widgets and not plan and not lane and not apply and not retire and not check and not order and not job and not team and not status and not (pickup and int(pickup[1]) <= 4194304):
         raise Refused("invalid command")
     # Owner-installed selection only: role, principal and account are inseparable.
     identities = {
@@ -90,15 +172,22 @@ def request(command, config):
     identity = config.get("machine_identity", "prod-arc-haven")
     if identity not in identities:
         raise Refused("unrecognized installed machine identity")
-    if (plan or retire or check) and identity != "prod-arc-haven":
-        raise Refused("plan, retire and check routes are Haven only")
+    if (setup or widgets or plan or lane or apply or retire or check or order) and identity != "prod-arc-haven":
+        raise Refused("plan, apply, retire, widgets, set-up, check and order routes are Haven only")
     signing_role, principal, account = identities[identity]
     host = config["gateway_host"]
     if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,252}", host):
         raise Refused("invalid fixed gateway host")
-    addr = urlsplit(config["openbao_addr"])
-    if addr.scheme != "https" or not addr.hostname or addr.username or addr.password or addr.query or addr.fragment or addr.path not in ("", "/"):
+    # One origin, or a list of every Raft voter: a standby forwards the signing
+    # request to the leader, so the next voter is tried when one is down or sealed.
+    origins = config["openbao_addr"]
+    origins = [origins] if isinstance(origins, str) else origins
+    if not isinstance(origins, list) or not 1 <= len(origins) <= 7:
         raise Refused("invalid fixed OpenBao origin")
+    for origin in origins:
+        addr = urlsplit(origin) if isinstance(origin, str) else None
+        if not addr or addr.scheme != "https" or not addr.hostname or addr.username or addr.password or addr.query or addr.fragment or addr.path not in ("", "/"):
+            raise Refused("invalid fixed OpenBao origin")
     known = str(Path(config["known_hosts"]).absolute())
     trusted_file(known)
     token = trusted_file(config["machine_token_file"], private=True).decode().strip()
@@ -112,27 +201,138 @@ def request(command, config):
         key = str(Path(directory) / "key")
         capture(["/usr/bin/ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key], env)
         body = {"public_key": Path(key + ".pub").read_text(), "valid_principals": principal, "ttl": "5m"}
-        req = urllib.request.Request(config["openbao_addr"].rstrip("/") + "/v1/ssh-operators/sign/" + signing_role, data=json.dumps(body).encode(), headers={"X-Vault-Token": token, "Content-Type": "application/json"})
-        with opener.open(req, timeout=10) as reply:
-            raw = reply.read(65537)
-            if len(raw) > 65536:
-                raise Refused("issuer response too large")
-            certificate = json.loads(raw)["data"]["signed_key"]
+        raw = None
+        for i, origin in enumerate(origins):
+            req = urllib.request.Request(origin.rstrip("/") + "/v1/ssh-operators/sign/" + signing_role, data=json.dumps(body).encode(), headers={"X-Vault-Token": token, "Content-Type": "application/json"})
+            try:
+                with opener.open(req, timeout=10) as reply:
+                    raw = reply.read(65537)
+                break
+            except urllib.error.HTTPError as error:
+                # 5xx: this voter is sealed or has no leader. Any 4xx is the answer.
+                if error.code < 500 or i == len(origins) - 1:
+                    raise
+            except (urllib.error.URLError, OSError):
+                if i == len(origins) - 1:
+                    raise
+        if len(raw) > 65536:
+            raise Refused("issuer response too large")
+        certificate = json.loads(raw)["data"]["signed_key"]
         if not certificate.startswith("ssh-ed25519-cert-v01@openssh.com ") or len(certificate) > 16384:
             raise Refused("unexpected certificate")
         Path(key + "-cert.pub").write_text(certificate)
         ssh = ["/usr/bin/ssh", "-F", "/dev/null", "-p", "2222", "-T", "-i", key]
         for option in ["BatchMode=yes", "IdentitiesOnly=yes", "IdentityAgent=none", "StrictHostKeyChecking=yes", "GlobalKnownHostsFile=/dev/null", "UserKnownHostsFile=" + known, "KnownHostsCommand=none", "ForwardAgent=no", "ClearAllForwardings=yes", "PermitLocalCommand=no", "ControlMaster=no", "ControlPath=none", "ControlPersist=no", "ConnectTimeout=15", "ServerAliveInterval=15", "ServerAliveCountMax=2", "PreferredAuthentications=publickey", "PasswordAuthentication=no", "KbdInteractiveAuthentication=no"]:
             ssh += ["-o", option]
-        return capture(ssh + [account + "@" + host, command], env)
+        argv = ssh + [account + "@" + host, command]
+        return capture(argv, env) if data is None else send_key(argv, env, data)
 
 
-def deliver_approval(pid, config, send_private, *, audience, expected_path):
+def place_key(slot, config, read_secret, *, replace=False):
+    """Place one console-made key of the first team server order (#1166) on the gateway.
+
+    read_secret: an adapter of the owning turn. It returns the key as bytes from a
+    private source (for example the clipboard of the browser that showed it), never
+    from chat text or model input. The key goes to SSH on its input only: it is
+    never returned, logged or in argv. The form is checked here first,
+    and place-key checks it again on the gateway. Returns the slot and the verb only.
+    """
+    if slot not in KEY_SLOTS:
+        raise Refused("unknown key slot")
+    try:
+        data = read_secret()
+    except Exception:
+        raise Refused("the private key source failed; nothing was sent") from None
+    if not isinstance(data, bytes) or len(data) > 8192:
+        raise Refused("the private key source must give one key as bytes")
+    data = data.strip(b"\r\n")
+    if not re.fullmatch(KEY_SLOTS[slot].encode(), data):
+        raise Refused("the private key source did not hold one key of the form of " + slot)
+    verb = "replace-key" if replace else "place-key"
+    request("1166 order-" + verb + "-" + slot, config, data + b"\n")
+    return {"slot": slot, "placed": verb}
+
+
+def start(command, config, caller=None):
+    """Start one fixed command as a detached gateway job. Returns its job id at once.
+
+    caller: a short name for the agent or sub-agent that starts it, kept on the
+    job record with the certificate's key id. It is a label, not a permission."""
+    if caller is not None and not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,39}", caller):
+        raise Refused("invalid caller label")
+    answer = json.loads(request(("job-start " if caller is None else "job-start-as " + caller + " ") + command, config))
+    if not re.fullmatch(JOB_ID, answer.get("job", "")):
+        raise Refused("unexpected job-start answer")
+    return answer["job"]
+
+
+def read(job, offset, config):
+    """New output of a job from offset, and its state: starting, running, done or lost."""
+    if not re.fullmatch(JOB_ID, job) or not isinstance(offset, int) or offset < 0:
+        raise Refused("invalid job read")
+    answer = json.loads(request("job-read " + job + " " + str(offset), config))
+    if answer.get("job") != job or answer.get("state") not in ("starting", "running", "done", "lost"):
+        raise Refused("unexpected job-read answer")
+    return answer
+
+
+def jobs(config):
+    """The newest 50 jobs of this machine's account, any session."""
+    return json.loads(request("job-list", config))["jobs"]
+
+
+def follow(job, config, on_output, *, offset=0, poll=10, sleep=time.sleep):
+    """Give each new piece of output to on_output while the job runs; return the last read.
+
+    A transport failure here does not change the job: it keeps running on the
+    gateway. FollowBroken carries the offset to read again from; never start the
+    job again blindly.
+    """
+    while True:
+        try:
+            answer = read(job, offset, config)
+        except Refused:
+            raise FollowBroken(job, offset) from None
+        if answer["text"]:
+            on_output(answer["text"])
+        offset = answer["next"]
+        if answer["more"]:
+            continue
+        if answer["state"] in ("done", "lost"):
+            return answer
+        sleep(poll)
+
+
+def approval_steps(output):
+    """From the output of a batch job (order-state-setup): its approval process
+    and the whole list of steps that the one approval covers.
+
+    Refused unless the output holds one approval process and steps 1 to m in
+    order, so a list that was read only in part never goes into a message."""
+    text = output.decode("utf-8", "replace") if isinstance(output, bytes) else output
+    pids = re.findall(r"^platform-order-setup: approval process ([1-9][0-9]{0,6})$", text, re.M)
+    rows = re.findall(r"^platform-order-setup: this one approval covers (step ([1-8]) of ([1-8]): (?:mint|revoke) [a-z0-9][a-z0-9-]{0,99})$", text, re.M)
+    if len(pids) != 1 or not rows or [(int(n), int(m)) for _, n, m in rows] != [(n, len(rows)) for n in range(1, len(rows) + 1)]:
+        raise Refused("the job output does not hold one approval process and its whole step list")
+    return {"pid": int(pids[0]), "covers": [row[0] for row in rows]}
+
+
+def deliver_approval(pid, config, send_private, *, audience, expected_path, covers=()):
     """Native-tool adapter supplied by owning OpenClaw turn; no CLI/HTTP messaging fallback.
 
     The owner must have verified this exact audience as Samuel's private destination.
     Callback returns an accepted native delivery receipt. No URI/code in return/logs.
+    covers: for a batch job, the "this one approval covers step ..." lines of the job
+    output (step, verb and token name only; approval_steps reads them), so the message
+    lists every step. The list must be steps 1 to m in order. It is the job's output as
+    the caller read it: the gateway does not check the message, and what one approval
+    can do is fixed by the job's code.
     """
+    covers = list(covers)
+    if len(covers) > 8 or not all(isinstance(line, str) and re.fullmatch(
+            "step " + str(number) + " of " + str(len(covers)) + r": (mint|revoke) [a-z0-9][a-z0-9-]{0,99}", line)
+            for number, line in enumerate(covers, 1)):
+        raise Refused("unverified batch step list")
     if not audience or audience != config.get("samuel_private_audience"):
         raise Refused("unverified private audience")
     if expected_path not in ("kv-admin/data/cloudflare/master", "kv-admin/data/linode/parent"):
@@ -152,7 +352,9 @@ def deliver_approval(pid, config, send_private, *, audience, expected_path):
         raise Refused("pickup does not match expected parent and comparable code")
     try:
         receipt = send_private(audience=audience, message="Gateway job " + str(pid) + " asks to read " + expected_path +
-                               " (for your record; the Keycloak page does not show it). Approve only if the page shows code " +
+                               " (for your record; the Keycloak page does not show it)." +
+                               (" This one approval covers: " + "; ".join(covers) + "." if covers else "") +
+                               " Approve only if the page shows code " +
                                code + ". If a consent screen shows, the client must say vendor-parent approval. " + uri)
     except Exception:
         raise Refused("private delivery failed; outcome unconfirmed, reconcile") from None

@@ -10,9 +10,21 @@ The existing Worker serves public /buy, /buy/status, /checkout/* and
 Only the two buy pages allow the Turnstile script/frame in CSP. Platform must
 separately configure Access bypass for these exact public paths, not /api/*.
 
-Official Stripe SDK; prefer a restricted sandbox key (rk_test_). sk_test_ is also
-accepted for compatibility. Live, organization, publishable and unknown key
-prefixes, plus live events/prices/provider responses, are rejected.
+Official Stripe SDK. The key's prefix sets the mode: a restricted live key
+(rk_live_) or a sandbox key (rk_test_; sk_test_ is also accepted for
+compatibility). Unrestricted live, organization, publishable and unknown key
+prefixes are rejected, and so are events, prices and provider responses from
+the other mode.
+
+Live mode (Samuel, 13 November 2026: go-live drips in). A locked catalogue
+price is on sale to every account. A draft price sells only to an account
+with a staff grant: a row of the D1 table `account_grants`
+(migrations/0007), set by an Owner of the staff account through
+`/api/staff/accounts/:id/grants/:sku` (routes/grants.ts), each change in
+`account_audit`. The Worker puts the grant's coupon on the Checkout Session
+(`discounts`), fixed on the order row for an exact replay. No person types a
+code, so `allow_promotion_codes` is never set. A restricted live key also
+needs Coupons: Read.
 [Stripe recommends restricted keys](https://docs.stripe.com/keys) over unrestricted
 secret keys. The source requires Checkout Sessions: Write (create/retrieve),
 Prices: Read, Subscriptions: Read, Invoices: Read, Invoice Payments: Read and

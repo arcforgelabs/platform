@@ -5,8 +5,9 @@
 # archived (active = false) when it leaves the state.
 
 locals {
-  boxes = jsondecode(file("${var.catalogue_dir}/boxes.json"))
-  packs = jsondecode(file("${var.catalogue_dir}/credit-packs.json"))
+  boxes  = jsondecode(file("${var.catalogue_dir}/boxes.json"))
+  packs  = jsondecode(file("${var.catalogue_dir}/credit-packs.json"))
+  promos = jsondecode(file("${var.catalogue_dir}/promotions.json"))
 
   # The events ui/worker/checkout.ts handles, and nothing else.
   webhook_events = [
@@ -78,4 +79,25 @@ resource "stripe_webhook_endpoint" "console" {
   # The API version of the Worker's Stripe SDK (ui/pnpm-lock.yaml).
   api_version = "2026-10-28.endive"
   description = "Platform console checkout and credit top-ups (tofu/stripe)"
+}
+
+# The cost lever (Samuel, 12 and 13 Nov 2026): a waived or reduced box is a
+# coupon, limited to named catalogue boxes and to a number of uses. Nobody
+# types a code: staff give an account a grant in the console database
+# (account_grants), and the checkout puts that promotion's coupon on the
+# session (ui/worker/checkout.ts admit). The order runner accepts a free
+# order only when Stripe shows this coupon, by its metadata. Live: a coupon
+# here waives real money, so max_redemptions is the hard cap.
+resource "stripe_coupon" "promo" {
+  for_each = local.promos
+
+  name            = each.value.label
+  percent_off     = each.value.percent_off
+  duration        = each.value.duration
+  max_redemptions = each.value.max_redemptions
+  metadata        = { promotion = each.key, catalogue = "promotions" }
+
+  applies_to {
+    products = [for sku in each.value.products : stripe_product.box[sku].id]
+  }
 }

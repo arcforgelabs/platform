@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """Offline tests for platform-role-self: python3 ansible/roles/gateway-runner/tests/test-role-self.py"""
+import fcntl
 import importlib.machinery
 import importlib.util
 import io
 import os
+import re
+import subprocess
+import sys
 import tarfile
 import tempfile
 import threading
@@ -59,7 +63,7 @@ class RoleSelfTests(unittest.TestCase):
         with self.assertRaisesRegex(rs.Refused, "a gateway role run still holds.*nothing ran"):
             rs.host_lock(rs.ROLE_LOCK, shared=True, lock_dir=locks, wait=0)
         os.close(held)
-        os.close(rs.host_lock(rs.ROLE_LOCK, shared=True, lock_dir=locks))
+        os.close(rs.host_lock(rs.ROLE_LOCK, shared=True, lock_dir=locks, wait=0))
 
     def test_a_job_waits_in_line_and_starts_when_the_lock_frees(self):
         locks = os.path.join(self.dest, "locks")
@@ -81,6 +85,170 @@ class RoleSelfTests(unittest.TestCase):
                 rs.host_lock(rs.ROLE_LOCK, shared=True, lock_dir=locks, wait=0.2)
         self.assertLess(time.monotonic() - start, 2)
         os.close(held)
+
+    # One job in its own process: take <name> (default the role lock shared), as a gateway job does.
+    JOB = ("import importlib.machinery, importlib.util, subprocess, sys\n"
+           "loader = importlib.machinery.SourceFileLoader('rs', {path!r})\n"
+           "rs = importlib.util.module_from_spec(importlib.util.spec_from_loader('rs', loader))\n"
+           "loader.exec_module(rs)\n"
+           "rs.LOCK_POLL = 0.05\n"
+           "name = sys.argv[1] if len(sys.argv) > 1 else rs.ROLE_LOCK\n"
+           "wait = float(sys.argv[2]) if len(sys.argv) > 2 else 0\n"
+           "try:\n"
+           "    fd = rs.host_lock(name, shared=name == rs.ROLE_LOCK, lock_dir={locks!r}, wait=wait)\n"
+           "except rs.Refused as e:\n"
+           "    sys.exit(str(e))\n")
+    # ...then hold it; on "child" start one more job (role lock shared) as its child; on "end" stop.
+    HOLD = ("print('held', flush=True)\n"
+            "for line in sys.stdin:\n"
+            "    if line.strip() == 'end':\n"
+            "        break\n"
+            "    child = subprocess.run([sys.executable, '-I', '-c', JOB])\n"
+            "    print('child', child.returncode, flush=True)\n")
+
+    def job(self, locks, *args):
+        code = self.JOB.format(path=loader.path, locks=locks)
+        return subprocess.run([sys.executable, "-I", "-c", code, *args], capture_output=True, text=True)
+
+    def holder(self, locks):
+        code = self.JOB.format(path=loader.path, locks=locks)
+        running = subprocess.Popen([sys.executable, "-I", "-c", code + f"JOB = {code!r}\n" + self.HOLD],
+                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.assertEqual(running.stdout.readline().strip(), "held")
+        return running
+
+    def say_to(self, running, line):
+        running.stdin.write(line + "\n")
+        running.stdin.flush()
+
+    def role_run_waiting(self, locks, wait, err):
+        """A role run in a thread; returns once it waits (it holds the marker)."""
+        got = []
+        role = threading.Thread(target=lambda: got.append(rs.host_lock(rs.ROLE_LOCK, lock_dir=locks, wait=wait)),
+                                daemon=True)
+        role.start()
+        for _ in range(200):
+            if "waiting: another job holds" in err.getvalue():
+                break
+            time.sleep(0.02)
+        self.assertIn("waiting: another job holds", err.getvalue())  # the role run waits for the running job
+        return role, got
+
+    def test_a_waiting_role_run_goes_before_new_jobs(self):
+        # Jobs that keep starting must not keep a waiting role run out (order runner workers).
+        locks = os.path.join(self.dest, "locks")
+        running = self.holder(locks)
+        with mock.patch.object(rs, "LOCK_POLL", 0.05), mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            role, got = self.role_run_waiting(locks, 10, err)
+            # A new job queues behind the waiting role run.
+            new = self.job(locks)
+            self.assertNotEqual(new.returncode, 0)
+            self.assertIn("a waiting gateway role run still holds", new.stderr)
+            self.assertIn("gateway-role.intent", new.stderr)
+            # A child of the running job (a box job's platform-tofu) does not: the role run waits for its parent.
+            self.say_to(running, "child")
+            self.assertEqual(running.stdout.readline().strip(), "child 0")
+            self.say_to(running, "end")  # the running job ends; the role run is next
+            running.wait(5)
+            running.stdout.close()
+            role.join(5)
+        self.assertFalse(role.is_alive())
+        self.assertEqual(len(got), 1)
+        # The role run has the lock, so it frees the marker: new jobs queue on the lock itself.
+        new = self.job(locks)
+        self.assertIn("a gateway role run still holds", new.stderr)
+        self.assertIn("gateway-role.lock", new.stderr)
+        os.close(got[0])
+        self.assertEqual(self.job(locks).returncode, 0)
+
+    def test_a_new_job_waits_on_the_marker_holding_no_target_lock(self):
+        # A job takes its target lock first. If it held it while it waited on the marker, a child of
+        # the running job that needs that target would wait for it: a cycle until LOCK_WAIT.
+        locks = os.path.join(self.dest, "locks")
+        running = self.holder(locks)
+        with mock.patch.object(rs, "LOCK_POLL", 0.05), mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            role, got = self.role_run_waiting(locks, 10, err)
+            code = self.JOB.format(path=loader.path, locks=locks)
+            waiter = subprocess.Popen([sys.executable, "-I", "-c", code, "console", "3"],
+                                      stderr=subprocess.PIPE, text=True)
+            time.sleep(0.3)
+            # While the new job waits, its target is free: the running job's child can take it.
+            target = os.open(os.path.join(locks, "console.lock"), os.O_WRONLY | os.O_CREAT, 0o600)
+            fcntl.flock(target, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            os.close(target)
+            self.say_to(running, "end")
+            running.wait(5)
+            running.stdout.close()
+            role.join(5)
+            os.close(got[0])  # the role run ends
+            out = waiter.communicate(timeout=10)[1]
+            waiter.stderr.close()
+        self.assertEqual(waiter.returncode, 0, out)
+        self.assertIn("waiting: a waiting gateway role run holds", out)  # it waited on the marker, then ran
+
+    def test_a_role_run_that_stops_at_its_limit_frees_the_marker(self):
+        locks = os.path.join(self.dest, "locks")
+        running = self.holder(locks)
+        with mock.patch.object(rs, "LOCK_POLL", 0.05), mock.patch("sys.stderr", new_callable=io.StringIO):
+            with self.assertRaises(rs.Refused):
+                rs.host_lock(rs.ROLE_LOCK, lock_dir=locks, wait=0.2)  # gives up at its limit
+        new = self.job(locks)  # another process, holding nothing: it checks the marker
+        self.assertEqual(new.returncode, 0, new.stderr)
+        self.say_to(running, "end")
+        running.wait(5)
+        running.stdout.close()
+
+    def test_platform_tofu_honours_the_marker(self):
+        with open(os.path.join(HERE, "..", "files", "platform-tofu")) as f:
+            tofu = f.read()
+        funcs = tofu[tofu.index("wait_lock() {"):tofu.index("lock() { # one OpenTofu run")]
+        locks = os.path.join(self.dest, "locks")
+        os.makedirs(locks, 0o700)
+        script = ("set -e; die() { echo \"$*\" >&2; exit 1; }; root_dir() { :; }; "
+                  f"LOCK_DIR={locks}; LOCK_WAIT=0; {funcs}\nrole_shared; echo ran")
+        mark = os.open(os.path.join(locks, "gateway-role.intent"), os.O_WRONLY | os.O_CREAT, 0o600)
+        fcntl.flock(mark, fcntl.LOCK_EX)  # a role run waits for the lock
+        # A new run (not started by a job that holds the role lock) waits behind the role run.
+        out = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn("waiting: a waiting gateway role run holds", out.stderr)
+        self.assertNotIn("ran", out.stdout)
+        # A run started by a job that holds the role lock skips the marker (this test becomes that job).
+        role = os.open(os.path.join(locks, "gateway-role.lock"), os.O_WRONLY | os.O_CREAT, 0o600)
+        fcntl.flock(role, fcntl.LOCK_SH)
+        out = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+        self.assertEqual((out.returncode, out.stdout.strip()), (0, "ran"), out.stderr)
+        os.close(role)
+        os.close(mark)
+        out = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+        self.assertEqual((out.returncode, out.stdout.strip()), (0, "ran"), out.stderr)
+
+    def test_platform_tofu_waits_on_the_marker_before_its_stack_lock(self):
+        # lock(): the marker before fd 9, so a waiting run never holds a stack that a running job's child needs.
+        with open(os.path.join(HERE, "..", "files", "platform-tofu")) as f:
+            tofu = f.read()
+        start = tofu.index("wait_lock() {")
+        funcs = tofu[start:tofu.index("\n}\n", tofu.index("lock() { # one OpenTofu run")) + 3]
+        locks = os.path.join(self.dest, "locks")
+        os.makedirs(locks, 0o700)
+        script = ("set -e; die() { echo \"$*\" >&2; exit 1; }; root_dir() { :; }; no_apply_running() { :; }; "
+                  f"workspace=; LOCK_DIR={locks}; LOCK_WAIT=5; {funcs}\nlock console; echo ran")
+        mark = os.open(os.path.join(locks, "gateway-role.intent"), os.O_WRONLY | os.O_CREAT, 0o600)
+        fcntl.flock(mark, fcntl.LOCK_EX)  # a role run waits for the lock
+        run = subprocess.Popen(["bash", "-c", script], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        for _ in range(200):
+            if os.path.exists(os.path.join(locks, "console.lock")) or run.poll() is not None:
+                break
+            time.sleep(0.02)
+        time.sleep(0.3)
+        # While it waits on the marker, the stack is free.
+        stack = os.open(os.path.join(locks, "console.lock"), os.O_WRONLY | os.O_CREAT, 0o600)
+        fcntl.flock(stack, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        os.close(stack)
+        os.close(mark)  # the role run has the lock and ends
+        out, err = run.communicate(timeout=10)
+        self.assertEqual((run.returncode, out.strip()), (0, "ran"), err)
+        self.assertIn("waiting: a waiting gateway role run holds", err)
 
     def test_a_job_waiting_for_its_target_does_not_hold_the_role_lock(self):
         locks = os.path.join(self.dest, "locks")
@@ -113,6 +281,42 @@ class RoleSelfTests(unittest.TestCase):
         os.chmod(locks, 0o755)
         with self.assertRaisesRegex(rs.Refused, "not a folder only this user"):
             rs.host_lock("openbao", lock_dir=locks)
+
+    def test_tools_root_is_the_shelf_of_this_file_or_usr_local(self):
+        sha = "0123456789abcdef" * 2 + "01234567"
+        self.assertEqual(rs.tools_root(f"/opt/platform-tools/releases/{sha}/sbin/platform-tofu"),
+                         f"/opt/platform-tools/releases/{sha}")
+        self.assertEqual(rs.tools_root(f"/opt/platform-tools/releases/{sha}/libexec/platform-runner/x"),
+                         f"/opt/platform-tools/releases/{sha}")
+        for path in ("/usr/local/sbin/platform-tofu", "/opt/platform-tools/releases/main/sbin/x",
+                     f"/opt/platform-tools/releases/{sha.upper()}/sbin/x", f"/opt/platform-tools/releases/{sha}",
+                     f"/opt/other/releases/{sha}/sbin/x", os.path.join(HERE, "..", "files", "platform-role-self")):
+            self.assertEqual(rs.tools_root(path), "/usr/local", path)
+        self.assertEqual(rs.LIBEXEC, "/usr/local/libexec/platform-runner")  # not on a shelf: as before
+
+    def test_gateway_scripts_call_the_tools_of_their_own_shelf(self):
+        # A fixed /usr/local path would call the current shelf, not the one the job started on.
+        files = os.path.join(HERE, "..", "files")
+        root = os.path.join(HERE, "..", "..", "..", "..")
+        allowed = {"platform-operator-command"}  # sudo admits fixed paths only; it holds no lock
+        with open(os.path.join(HERE, "..", "defaults", "main.yml")) as f:
+            defaults = f.read()
+        mint = defaults[defaults.index("platform_mint_scripts:"):]
+        mint = mint[:re.search(r"\n\S", mint[1:]).start() + 1]  # the list only
+        paths = [os.path.join(files, n) for n in sorted(os.listdir(files))]
+        paths += [os.path.join(root, src) for src in re.findall(r"src: (\S+)", mint)]
+        self.assertGreater(len(paths), 40)
+        for path in paths:
+            name = os.path.basename(path)
+            if name in allowed or not os.path.isfile(path) or "." in name and not name.endswith((".py", ".sh")):
+                continue
+            with open(path) as f:
+                for n, line in enumerate(f, 1):
+                    code = line.split("#", 1)[0]
+                    if "PATH" in code:
+                        continue  # a search path, not a tool
+                    with self.subTest(file=path, line=n):
+                        self.assertNotRegex(code, r"/usr/local/(sbin/|libexec/platform-runner)")
 
     def test_on_main_accepts_identical_and_ahead_only(self):
         for status in ("identical", "ahead"):
@@ -156,9 +360,46 @@ class RoleSelfTests(unittest.TestCase):
 
     def test_argv_takes_one_commit_only(self):
         with mock.patch.object(rs.os, "geteuid", return_value=0):
-            for argv in ([], ["Main"], [SHA[:39]], [SHA, "-e"], [SHA + "0"], ["--check"]):
-                with self.assertRaises(SystemExit):
+            for argv in ([], ["Main"], [SHA[:39]], [SHA, "-e"], [SHA + "0"], ["--check"], ["tools"],
+                         ["Tools", SHA], [SHA, "tools"], ["tools", SHA, "--check"], ["tools", "tools"]):
+                with self.subTest(argv=argv), self.assertRaises(SystemExit):
                     rs.main(argv)
+
+    def test_a_tools_run_holds_its_own_lock_and_the_role_lock_shared(self):
+        for argv, locks in ((["tools", SHA], [mock.call(rs.TOOLS_LOCK), mock.call(rs.ROLE_LOCK, shared=True)]),
+                            ([SHA], [mock.call(rs.ROLE_LOCK)])):
+            with self.subTest(argv=argv), mock.patch.object(rs.os, "geteuid", return_value=0), \
+                    mock.patch.object(rs, "host_lock") as lock, \
+                    mock.patch.object(rs, "TARGET", os.path.join(self.dest, "missing")):
+                self.assertEqual(rs.main(argv), 1)  # stops at the missing target file
+                self.assertEqual(lock.call_args_list, locks)
+
+    def test_a_tools_run_fills_the_shelf_only_after_a_clean_check(self):
+        log = os.path.join(self.dest, "argv")
+        fake = os.path.join(self.dest, "ansible-playbook")
+        with open(fake, "w") as f:
+            f.write("#!/bin/sh\necho \"$*\" >>" + log + "\nprintf '%b\\n' \"$RECAP\"\nexit \"${CODE:-0}\"\n")
+        os.chmod(fake, 0o755)
+        check = " ".join([*rs.command("gw")[1:], "--check", "--skip-tags", "shelf"])
+        fill = " ".join([*rs.command("gw")[1:], "--tags", "shelf"])
+        clean = "gw : ok=40 changed=0 unreachable=0 failed=0 skipped=9 rescued=0 ignored=0"
+        # Each count is checked on its own: the exit code is 0 in each bad case.
+        bad = [clean.replace(f"{k}=0", f"{k}=1") for k in rs.CLEAN]
+        for recap, code, ran in ((clean, "0", [check, fill]),
+                                 *((line, "0", [check]) for line in bad),
+                                 (clean.replace(" ignored=0", ""), "0", [check]),  # a count is missing
+                                 (clean + "\\n" + clean.replace("gw", "other"), "0", [check]),  # two hosts
+                                 (clean, "1", [check]),
+                                 ("no recap line", "0", [check])):
+            with self.subTest(recap=recap, code=code):
+                if os.path.exists(log):
+                    os.remove(log)
+                env = {"PATH": f"{self.dest}:/usr/bin:/bin", "RECAP": recap, "CODE": code}
+                with mock.patch("sys.stdout", new=io.StringIO()):
+                    result = rs.tools_only("gw", self.dest, env)
+                with open(log) as f:
+                    self.assertEqual(f.read().splitlines(), ran)
+                self.assertEqual(result, 0 if len(ran) == 2 else 1)
 
     def test_resolve_reads_main_once_and_checks_a_commit(self):
         calls = []

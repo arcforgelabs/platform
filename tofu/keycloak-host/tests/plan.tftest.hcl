@@ -93,12 +93,40 @@ run "address_must_be_in_the_zone" {
   expect_failures = [var.hostname]
 }
 
-run "admin_api_route_is_one_path_behind_a_service_token" {
+run "admin_api_route_is_two_paths_behind_a_service_token" {
   command = plan
 
   assert {
-    condition     = [for r in cloudflare_zero_trust_tunnel_cloudflared_config.keycloak.config.ingress : r.path if r.hostname == "accounts-admin.arcforge.au"] == ["^/admin/realms/arcforge/organizations(/|$)"]
-    error_message = "The admin host carries the arcforge Organizations API only: no users, clients or master realm."
+    condition = [for r in cloudflare_zero_trust_tunnel_cloudflared_config.keycloak.config.ingress : r.path if r.hostname == "accounts-admin.arcforge.au"] == [
+      "^/admin/realms/arcforge/organizations(/|$)",
+      "^/admin/realms/arcforge/users/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/role-mappings/realm(/available)?$",
+    ]
+    error_message = "The admin host carries the arcforge Organizations API and a person's realm role mappings only."
+  }
+
+  # The role mapping path lets through nothing else of a person.
+  assert {
+    condition = alltrue([for path in [
+      "/admin/realms/arcforge/users/0b6c4a52-6b0e-4a39-9d0e-0f3c1b2a4d5e/role-mappings/realm",
+      "/admin/realms/arcforge/users/0b6c4a52-6b0e-4a39-9d0e-0f3c1b2a4d5e/role-mappings/realm/available",
+    ] : anytrue([for p in local.admin_api_paths : can(regex(p, path))])])
+    error_message = "The console must reach a person's realm role mappings."
+  }
+
+  assert {
+    condition = !anytrue(flatten([for path in [
+      "/admin/realms/arcforge/users",
+      "/admin/realms/arcforge/users/0b6c4a52-6b0e-4a39-9d0e-0f3c1b2a4d5e",
+      "/admin/realms/arcforge/users/0b6c4a52-6b0e-4a39-9d0e-0f3c1b2a4d5e/reset-password",
+      "/admin/realms/arcforge/users/0b6c4a52-6b0e-4a39-9d0e-0f3c1b2a4d5e/credentials",
+      "/admin/realms/arcforge/users/0b6c4a52-6b0e-4a39-9d0e-0f3c1b2a4d5e/role-mappings",
+      "/admin/realms/arcforge/users/0b6c4a52-6b0e-4a39-9d0e-0f3c1b2a4d5e/role-mappings/clients/x",
+      "/admin/realms/arcforge/users/0b6c4a52-6b0e-4a39-9d0e-0f3c1b2a4d5e/role-mappings/realm/composite",
+      "/admin/realms/arcforge/users/../roles/role-mappings/realm",
+      "/admin/realms/master/users/0b6c4a52-6b0e-4a39-9d0e-0f3c1b2a4d5e/role-mappings/realm",
+      "/admin/realms/arcforge/roles",
+    ] : [for p in local.admin_api_paths : can(regex(p, path))]]))
+    error_message = "No other user path, no roles path and no other realm."
   }
 
   assert {

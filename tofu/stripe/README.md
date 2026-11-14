@@ -1,22 +1,26 @@
-# Stripe: products, prices and the console webhook
+# Stripe: products, prices, coupons and the console webhook
 
-Stripe's sandbox (test mode) objects for the console checkout and credit
-top-ups, from `catalogue/` (platform#815, #1078). Live mode is not in this
-stack: it gets its own state key, keys and Deploy record after Samuel locks
-the prices.
+Stripe's **live** objects for the console checkout and credit top-ups, from
+`catalogue/` (platform#815, #1078). Samuel, 13 November 2026: skip the
+sandbox; go-live drips in. A sandbox, if one comes back, is its own stack
+with its own state, never this one.
 
 ```text
 catalogue/boxes.json         -> one product + one monthly A$ price per box
                                 (ex GST, lookup_key = product name)
 catalogue/credit-packs.json  -> product "Arc Forge credits" + one one-time
                                 A$ price per pack (GST inclusive)
+catalogue/promotions.json    -> one coupon per entry, limited to the named
+                                boxes and to max_redemptions uses
                              -> webhook endpoint https://<console>/webhooks/stripe
                                 with the 7 events ui/worker/checkout.ts handles
 
-outputs: box_price_ids  -> tofu/console TF_VAR_checkout_price_ids
-         credit_packs   -> tofu/console TF_VAR_credit_packs (CREDIT_PACKS binding)
-         webhook_secret -> tofu/console TF_VAR_stripe_test_webhook_secret
-                           (sensitive; register row stripe-sandbox-webhook-secret)
+outputs: box_price_ids     -> tofu/console TF_VAR_checkout_price_ids
+         credit_packs      -> tofu/console TF_VAR_credit_packs (CREDIT_PACKS binding)
+         webhook_secret    -> tofu/console TF_VAR_stripe_webhook_secret
+                              (sensitive; register row stripe-live-webhook-secret)
+         promotion_coupons -> tofu/console TF_VAR_checkout_coupons
+                              (CHECKOUT_COUPONS binding)
 ```
 
 ## Draft prices
@@ -40,11 +44,13 @@ Names only, `root:root 0600` on prod-forge-gateway in
 
 | File | Contents |
 |---|---|
-| `plan/stripe.env` | `TF_VAR_stripe_api_key`: restricted sandbox key, Products, Prices and Webhook Endpoints Read (row `stripe-tofu-sandbox-plan`). `AWS_*`: Item Read on `arcforge-platform-tfstate-stripe` only. |
-| `apply/stripe.env` | `TF_VAR_stripe_api_key`: restricted sandbox key, the same three Write (row `stripe-tofu-sandbox-apply`). `AWS_*`: Item Write on the state bucket only. |
+| `plan/stripe.env` | `TF_VAR_stripe_api_key`: restricted live key, Products, Prices, Coupons and Webhook Endpoints Read (row `stripe-tofu-live-plan`). `AWS_*`: Item Read on `arcforge-platform-tfstate-stripe` only. |
+| `apply/stripe.env` | `TF_VAR_stripe_api_key`: restricted live key, the same four Write (row `stripe-tofu-live-apply`). `AWS_*`: Item Write on the state bucket only. |
 
-`place-key` takes only an `rk_test_` key, and only into these two files.
-The provider refuses no live key by itself, so the stack's variable does.
+`place-key` takes only an `rk_live_` key here, and only into these two files.
+The provider refuses no key by itself, so the stack's variable does: no
+unrestricted key and no sandbox key reaches the live state. Arc makes the
+keys in the Stripe dashboard (browser work is Arc's) and places them.
 
 ## Apply
 
@@ -52,9 +58,45 @@ By Deploy record from the gateway: apply `tofu/bootstrap` for the `stripe`
 state bucket, `platform-tofu new-state-key tofu/stripe`, mint the R2 keys,
 place the two Stripe keys, then `platform-tofu apply tofu/stripe`. Then
 `sudo -n platform-console stripe-values main` reads this stack's outputs as
-root and places the webhook secret (apply/console.env), the box price IDs and
-the credit packs (`TF_VAR_credit_packs`, plan and apply) with `place-key`; the secret never reaches an operator.
-Then apply `tofu/console`. Repeat both after a price change.
+root and places the webhook secret (apply/console.env), the box price IDs,
+the credit packs and the coupons (plan and apply) with `place-key`; the
+secret never reaches an operator. Then apply `tofu/console`. Repeat both
+after a price or promotion change.
+
+On Arc's route each of these steps is a fixed job
+([first team server order jobs](../../docs/gateway-operator-route.md#first-team-server-order-jobs-1166)):
+`1166 order-stripe-state-key`, `1166 order-state-setup` (the state buckets
+and the two R2 state keys with one approval; or `1166 order-state-buckets`,
+then `1166 order-stripe-state-keys`, step by step),
+`1166 order-place-key-stripe-plan` and `1166 order-place-key-stripe-apply`
+(the two restricted keys), `1118 tofu-apply-stripe`,
+`1166 console-stripe-values` and `1118 tofu-apply-console`. The state key's
+ciphertext goes into `secrets/tofu-state/stripe.sops.yaml` in a reviewed pull
+request, and a role run installs it, before the first apply.
+
+## Grants and coupons
+
+Samuel, 12 and 13 November 2026: a waived price or a deal is a Stripe coupon,
+never a field of ours, and nobody types a code (a code can be guessed).
+
+```text
+staff (Owner of the Arc Forge account)
+  -> PUT /api/staff/accounts/<id>/grants/<product> {promotion}
+     -> D1 account_grants (the authority) + account_audit row
+buyer (Owner of the account) -> Buy
+  -> checkout.ts admit: grant -> promotion -> this stack's coupon
+     -> Stripe Checkout Session with discounts[0].coupon
+        (A$0 with a 100% coupon: Stripe asks for no card, marks it paid)
+order runner -> reads the subscription and the coupon again from Stripe:
+     free only when one discount, 100%, whose metadata names a promotion of
+     catalogue/promotions.json that covers the product
+```
+
+In live mode a locked price is on sale to every account. A draft price
+sells only to an account with a grant. The first grant is in the migration
+(`ui/worker/migrations/0007_account_grants.sql`): `arcforge-team-server` for
+the Arc Forge account's `team-server` (platform#1097 step 8), 100%, at most
+5 uses. `max_redemptions` is the hard cap if the console is ever wrong.
 
 ## Tests
 

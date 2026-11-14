@@ -43,6 +43,15 @@ class RaftTest(unittest.TestCase):
             values["openbao_seal_key_id"] = "synthetic"
             self.assertNotIn("retry_join {", template.render(values))
 
+    def test_raft_timing_line_only_when_set_below_the_default(self):
+        # The default renders no line, so a role run leaves the file and the
+        # voter untouched until the inventory asks for 1.
+        template = ENV.from_string((ROLE / "templates/openbao.hcl.j2").read_text())
+        peers = ["prod-forge-openbao", "prod-forge-openbao-2", "prod-forge-openbao-3"]
+        self.assertNotIn("performance_multiplier", template.render(self.values(peers=peers)))
+        values = self.values(peers=peers)
+        values["openbao_raft_performance_multiplier"] = 1
+        self.assertIn("performance_multiplier = 1", template.render(values))
 
     def test_production_transit_guard_before_secret_lookup(self):
         # Execute the real first role task only: no SOPS, SSH, facts or keys.
@@ -97,6 +106,35 @@ esac
                 self.assertEqual(result.returncode, rc, result.stderr)
                 self.assertEqual(event.read_text(), events)
                 self.assertNotIn("synthetic-token", result.stdout + result.stderr)
+
+    def test_check_mode_reads_real_values(self):
+        """#1206 check 3: a dry run stopped at from_json on a skipped read."""
+        tasks = yaml.safe_load((ROLE / "tasks/main.yml").read_text())
+        names = ["Read this host's tailnet name", "Set the OpenBao address"]
+        picked = [t for t in tasks if t.get("name") in names]
+        self.assertEqual([t["name"] for t in picked], names)
+        for name in ["Read this host's tailnet name", "Read the active swap areas",
+                     "Check that Tailscale SSH is off"]:
+            task = next(t for t in tasks if t.get("name") == name)
+            self.assertIs(task.get("check_mode"), False, name)
+        # These read the state that an earlier, simulated task would change
+        # (swapoff, the apt install), so in check mode they stay skipped.
+        for name in ["Read the active swap again", "Check the installed version"]:
+            task = next(t for t in tasks if t.get("name") == name)
+            self.assertNotIn("check_mode", task, name)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            stub = root / "tailscale"
+            stub.write_text('#!/bin/sh\necho \'{"Self": {"DNSName": "prod-forge-openbao.example.ts.net."}}\'\n')
+            stub.chmod(0o755)
+            picked.append({"name": "Show", "ansible.builtin.debug": {"msg": "fqdn={{ openbao_fqdn }}"}})
+            (root / "play.yml").write_text(yaml.safe_dump(
+                [{"hosts": "localhost", "connection": "local", "gather_facts": False, "tasks": picked}]))
+            env = {**os.environ, "PATH": f"{root}:{os.environ['PATH']}", "ANSIBLE_NOCOLOR": "1"}
+            run = subprocess.run(["ansible-playbook", "-i", "localhost,", "--check", str(root / "play.yml")],
+                                 cwd=root, env=env, capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertIn("fqdn=prod-forge-openbao.example.ts.net", run.stdout)
 
 
 if __name__ == "__main__":

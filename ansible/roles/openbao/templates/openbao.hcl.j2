@@ -12,6 +12,11 @@ cluster_addr = "https://{{ openbao_fqdn }}:{{ openbao_cluster_port }}"
 storage "raft" {
   path    = "{{ openbao_data_dir }}"
   node_id = "{{ inventory_hostname }}"
+{% if openbao_raft_performance_multiplier | int != 5 %}
+  # Raft timing (OpenBao docs: 1 is recommended for production; 5 is the
+  # default). Lower notices a lost leader sooner.
+  performance_multiplier = {{ openbao_raft_performance_multiplier | int }}
+{% endif %}
 {% for peer in openbao_raft_peers if peer != inventory_hostname %}
   retry_join {
     leader_api_addr       = "https://{{ peer }}.{{ openbao_fqdn.split('.', 1)[1] }}:{{ openbao_port }}"

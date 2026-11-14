@@ -1,4 +1,4 @@
-import { admin } from './keycloak'
+import { SECOND_STEP_ROLE, SECURITY_KEY_ROLE, admin } from './keycloak'
 
 // tofu/keycloak accounts.tf, made by hand through the admin API for the
 // account tests (accounts.spec.ts, accounts-directory.spec.ts).
@@ -9,8 +9,8 @@ export async function id(path: string, field: string, value: string) {
   return all.find((x) => x[field] === value)?.id
 }
 
-// accounts.tf, by hand: the client, its one realm role, and one fine-grained
-// Users permission for it.
+// accounts.tf, by hand: the client, its one realm role, its fine-grained
+// Users permission, and map-role on the two sign-in rule roles only.
 export async function useConsoleAccounts() {
   if (!(await id('/clients?clientId=console-accounts', 'clientId', 'console-accounts'))) {
     await admin('/clients', {
@@ -51,7 +51,26 @@ export async function useConsoleAccounts() {
       body: JSON.stringify({
         name: 'console-accounts users',
         resourceType: 'Users',
-        scopes: ['view', 'manage-group-membership'],
+        scopes: ['view', 'manage-group-membership', 'map-roles'],
+        policies: [policy],
+        decisionStrategy: 'UNANIMOUS',
+      }),
+    })
+  }
+  // The two sign-in rule roles (signin-rules.tf), and map-role on them only.
+  const roles = (await (await admin('/roles')).json()) as { id: string; name: string }[]
+  for (const name of [SECOND_STEP_ROLE, SECURITY_KEY_ROLE])
+    if (!roles.some((r) => r.name === name))
+      await admin('/roles', { method: 'POST', body: JSON.stringify({ name }) })
+  const rule = (name: string) => id('/roles', 'name', name)
+  if (!(await id(`${base}/permission?name=console-accounts%20sign-in%20rules`, 'name', 'console-accounts sign-in rules'))) {
+    await admin(`${base}/permission/scope`, {
+      method: 'POST',
+      body: JSON.stringify({
+        name: 'console-accounts sign-in rules',
+        resourceType: 'Roles',
+        resources: [await rule(SECOND_STEP_ROLE), await rule(SECURITY_KEY_ROLE)],
+        scopes: ['map-role'],
         policies: [policy],
         decisionStrategy: 'UNANIMOUS',
       }),

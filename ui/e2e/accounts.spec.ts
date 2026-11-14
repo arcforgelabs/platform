@@ -3,6 +3,8 @@ import { expect, test } from '@playwright/test'
 import { SECRET, id, useConsoleAccounts } from './accounts'
 import {
   KC,
+  SECOND_STEP_ROLE,
+  SECURITY_KEY_ROLE,
   admin,
   createUser,
   freshPage,
@@ -11,8 +13,9 @@ import {
 
 // Customer accounts on the real Keycloak (platform#821, tofu/keycloak
 // accounts.tf). Set-up copies that file through the admin API: the
-// console-accounts machine key with manage-organizations and the two
-// fine-grained user scopes view and manage-group-membership. The tests prove
+// console-accounts machine key with manage-organizations, the fine-grained
+// user scopes view, manage-group-membership and map-roles, and map-role on
+// the two sign-in rule roles only. The tests prove
 // what the key can do and, more important, what it cannot do. A second test
 // proves the claim shape Cloudflare Access gets with organization:*.
 
@@ -98,6 +101,22 @@ test('the console key manages account groups and nothing else', async () => {
     expect(await call('PUT', `/users/${outsider}`, { email: 'taken@example.test' })).toBe(403)
     expect(await call('PUT', `/users/${owner}/execute-actions-email`, ['UPDATE_PASSWORD'])).toBe(403)
     expect(await call('GET', '/clients')).toBe(403)
+  })
+
+  await test.step('gives and takes a sign-in rule role, and no other role', async () => {
+    const roles = (await (await admin('/roles')).json()) as { id: string; name: string }[]
+    const role = (name: string) => roles.filter((r) => r.name === name)
+    const mappings = `/users/${owner}/role-mappings/realm`
+    expect(await call('POST', mappings, role(SECOND_STEP_ROLE))).toBe(204)
+    expect(await call('DELETE', mappings, role(SECOND_STEP_ROLE))).toBe(204)
+    expect(await call('POST', mappings, role(SECURITY_KEY_ROLE))).toBe(204)
+    expect(await call('DELETE', mappings, role(SECURITY_KEY_ROLE))).toBe(204)
+    expect(await call('POST', mappings, role('offline_access'))).toBe(403)
+    expect(await call('POST', mappings, role('uma_authorization'))).toBe(403)
+    const rm = await id('/clients?clientId=realm-management', 'clientId', 'realm-management')
+    const realmAdmin = await (await admin(`/clients/${rm}/roles/realm-admin`)).json()
+    expect(await call('POST', `/users/${owner}/role-mappings/clients/${rm}`, [realmAdmin])).toBe(403)
+    expect(await call('POST', '/roles', { name: `x-${randomUUID().slice(0, 6)}` })).toBe(403)
   })
 })
 

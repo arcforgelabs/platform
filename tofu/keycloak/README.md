@@ -33,7 +33,7 @@ CI). The issuer is `https://accounts.arcforge.au/realms/arcforge`.
 | `keycloak_openid_client.cloudflare_access` | Confidential, code flow with PKCE S256, no password grant, no implicit flow, returns only to the Zero Trust callback. Default scopes `basic`, `profile`, `email`, `groups`, `group_paths`, `organization`. |
 | `cloudflare_zero_trust_access_identity_provider.arcforge` | Access login method `Arc Forge sign-in` (OIDC, PKCE, scope `organization:*`, claims `groups`, `group_paths`, `organization` and `uid`). Claw gates and the console look it up by this name only. |
 | `keycloak_openid_client.console` | Only when `console_hostname` is set: for the console's seats step. |
-| `keycloak_openid_client.console_accounts` (`accounts.tf`) | The console Worker's machine key for customer accounts (platform#821). Service account only. Realm role `manage-organizations`, and one fine-grained (version 2) Users permission with `view` and `manage-group-membership`. See Customer accounts. |
+| `keycloak_openid_client.console_accounts` (`accounts.tf`) | The console Worker's machine key for customer accounts (platform#821). Service account only. Realm role `manage-organizations`, a fine-grained (version 2) Users permission with `view`, `manage-group-membership` and `map-roles`, and a Roles permission with `map-role` on the two sign-in rule roles only. See Customer accounts. |
 | `keycloak_openid_user_property_protocol_mapper.access_uid` | `uid` claim (the Keycloak user ID) on the Access client. |
 
 ## Customer accounts
@@ -54,6 +54,7 @@ What the `console-accounts` key can and cannot do (proved on Keycloak
 | Make an account, its groups and invites (`manage-organizations`) | Change a person: email, password, second step, required-action mail |
 | List an account's members, a group's members, a member's groups (Users `view`) | Put a person in a realm group (staff or any other) |
 | Put a member in or out of an account group (Users `manage-group-membership`); a non-member is refused (400) | Read or change a client |
+| Give or take `signin-second-step` and `signin-security-key` (Users `map-roles` and Roles `map-role` on those two roles) | Give any other realm role or a `realm-management` role; make a role |
 | | Add or remove a member directly: Keycloak asks for Users `manage` there |
 
 The organization claim: Access asks for `organization:*`, so the claim is a
@@ -297,6 +298,34 @@ copies this stack: realm settings, required
 actions and the `arcforge browser` flow. It covers a password, a one-time
 code, a recovery code and a passkey. When you change any of those here,
 change that file in the same pull request; the lane runs on both.
+
+## Account sign-in rules (signin-rules.tf)
+
+The second step stays each person's choice unless a rule covers them
+(Samuel, 13 Nov 2026). A rule is a realm role that the `arcforge browser`
+flow enforces:
+
+| Role | At every sign-in |
+| --- | --- |
+| `signin-second-step` | A second step (code app, security key or recovery code). A person with none sets up a code app first. A passkey sign-in counts. |
+| `signin-security-key` | A security key, also after a passkey. A code app is not enough. |
+
+This stack gives no rule to anyone. An account's Owner picks the rule for
+their account on the console's Team page: each person chooses, a second
+step for everyone, or a security key for everyone. The console keeps the
+choice as the Organization attribute `signin_rule` and gives each member the
+role of the strictest rule among all their accounts (`ui/worker/keycloak.ts`;
+a role on an Organization group does not count at sign-in). A person who
+joins by an invite gets the role at their first console visit. The Arc
+Forge account is an account like any other: no group in this public realm
+opens infrastructure. Infrastructure admin, ClawRouter included, belongs to
+the staff Keycloak and its gateways (Samuel, 13 Nov 2026).
+
+Each step names its method in the token's `amr` claim: `pwd`, `otp` or
+`hwk` (security key). The `cloudflare-access` client has the amr mapper and
+the Access sign-in passes `amr` through, so a door can ask for `hwk`. The
+sign-in that first adds a security key names only `pwd`; the next one names
+`hwk`. Proof: `ui/e2e/signin-rules.spec.ts` on the real Keycloak.
 
 ## The Arc Forge account (internal.tf)
 

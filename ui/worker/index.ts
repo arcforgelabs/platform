@@ -28,6 +28,7 @@ import { handleAccounts } from './routes/accounts'
 import { boxesOn, handleBoxes } from './routes/boxes'
 import { json, type Route, type RouteContext } from './routes/context'
 import { handleCredits } from './routes/credits'
+import { handleGrants } from './routes/grants'
 import { handleTeam } from './routes/team'
 import { handleRunner, type RunnerEnv } from './runner'
 
@@ -42,7 +43,13 @@ export interface Env extends CheckoutEnv, CreditsEnv, KeycloakEnv, RunnerEnv {
 }
 
 // Each part of the account model owns one file; this list only joins them.
-const routes: Route[] = [handleAccounts, handleCredits, handleTeam, handleBoxes]
+const routes: Route[] = [
+  handleAccounts,
+  handleCredits,
+  handleGrants,
+  handleTeam,
+  handleBoxes,
+]
 
 const MAX_BODY = 8 * 1024
 
@@ -140,6 +147,11 @@ async function builtIn(url: URL, env: Env, ctx: RouteContext) {
         email: identity.email,
         name: identity.name,
         uid: identity.uid,
+        // Whether this sign-in used a second step. Null when the sign-in
+        // did not say how it was made.
+        secondStep: identity.amr?.length
+          ? identity.amr.some((m) => m === 'otp' || m === 'hwk')
+          : null,
         accountsUrl: env.ACCOUNTS_URL || null,
         staff,
         accounts,

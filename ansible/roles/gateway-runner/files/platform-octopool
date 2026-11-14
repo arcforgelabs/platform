@@ -18,6 +18,19 @@ import tempfile
 import urllib.request
 
 
+# The tool shelf this file runs from (/opt/platform-tools/releases/<id>),
+# else /usr/local. A job calls only the tools of its own shelf, so a role run
+# that fills a new shelf never changes the tools of a job that is running.
+def tools_root(path: str) -> str:
+    parts = os.path.realpath(path).split("/")
+    shelf = (len(parts) > 5 and parts[1:4] == ["opt", "platform-tools", "releases"]
+             and len(parts[4]) == 40 and set(parts[4]) <= set("0123456789abcdef"))
+    return "/".join(parts[:5]) if shelf else "/usr/local"
+
+
+TOOLS = tools_root(__file__)
+
+
 STATE_KEY = Path("/etc/arcforge/platform/tofu-state/octopool.sops.yaml")
 SOPS_KEY = "/etc/arcforge/secrets/sops/platform.agekey"
 ENV_FILE = Path("/etc/arcforge/secrets/platform/apply/octopool.env")
@@ -32,7 +45,7 @@ def protected_file(path):
 def state_key(dest, env):
     # Existing state must retain its key. Repeat calls return the same ciphertext.
     if not STATE_KEY.exists() and not STATE_KEY.is_symlink():
-        result = subprocess.run(["/usr/local/sbin/platform-tofu", "new-state-key", "tofu/octopool"],
+        result = subprocess.run([f"{TOOLS}/sbin/platform-tofu", "new-state-key", "tofu/octopool"],
                                 cwd=dest, env=env, capture_output=True, check=True)
         if not result.stdout.startswith(b"passphrase: ENC["):
             raise ValueError("state key output is not encrypted YAML")
@@ -64,7 +77,7 @@ def configure(dest, env):
     # place-key owns format checks, atomic writes and the protected target.
     for key, value in (("TF_VAR_worker_secrets", json.dumps(values)),
                        ("TF_VAR_oauth_client_id", "Iv23liInvsA99DdBfSGA")):
-        subprocess.run(["/usr/local/sbin/place-key", "apply/octopool.env", key, "--replace"],
+        subprocess.run([f"{TOOLS}/sbin/place-key", "apply/octopool.env", key, "--replace"],
                        input=value.encode(), env=env, capture_output=True, check=True)
     print("platform-octopool: dedicated credentials placed; ingress flags unchanged", flush=True)
     return 0
@@ -110,7 +123,7 @@ def main(argv):
         raise SystemExit(__doc__)
     if os.geteuid() != 0:
         raise SystemExit("run as root")
-    loader = importlib.machinery.SourceFileLoader("platform_role_self", "/usr/local/sbin/platform-role-self")
+    loader = importlib.machinery.SourceFileLoader("platform_role_self", f"{TOOLS}/sbin/platform-role-self")
     rs = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
     loader.exec_module(rs)
     # Hold handles for the complete provider job. Same stack lock as platform-tofu.
@@ -137,7 +150,7 @@ def main(argv):
             return configure(dest, env)
         if argv[0] == "register-identity":
             return register_identity(dest, env)
-        return subprocess.run(["/usr/bin/python3", "-I", "scripts/octopool/migrate.py"], cwd=dest, env={"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}, pass_fds=locks).returncode
+        return subprocess.run(["/usr/bin/python3", "-I", "scripts/octopool/migrate.py"], cwd=dest, env={"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8", "PLATFORM_TOFU": f"{TOOLS}/sbin/platform-tofu"}, pass_fds=locks).returncode
 
 
 if __name__ == "__main__":

@@ -1,0 +1,698 @@
+#!/usr/bin/python3 -I
+"""Fixed set-up jobs of the first team server order (handover #1166). Root only.
+
+    platform-order-setup vultr-keys|stripe-state-key|state-buckets|stripe-state-keys|state-setup <full main SHA>
+    platform-order-setup backup-key <box id> <full main SHA>
+    <key> | platform-order-setup place-key|replace-key <slot>
+            platform-order-setup remove-key vultr-owner
+
+vultr-keys: puts the two Vultr keys of tofu/customers into their env files
+with vultr-place-keys: customers-read into plan/customers.env and customers
+into apply/customers.env. Run it after the tofu/vultr-identities apply. A dry
+run of both comes first, so a bad output stops the job before any write.
+
+stripe-state-key: makes the state passphrase of tofu/stripe once
+(platform-tofu new-state-key) and prints its SOPS ciphertext for a reviewed
+pull request (secrets/tofu-state/stripe.sops.yaml). A second run prints the
+same ciphertext; it never makes a second key.
+
+state-buckets: makes the R2 state buckets of tofu/stripe and
+tofu/clawrouter-access through tofu/bootstrap, and nothing else. One token
+with R2 write on the account, for 1 hour, is minted with a person's approval
+and revoked with a second approval when the job ends. The saved plan may hold
+only creates of those buckets with their exact names; a second plan must be
+empty. The gateway-widgets bucket is left to its own job (#1184).
+
+stripe-state-keys: mints the two R2 state keys of tofu/stripe, each with a
+person's approval, into plan/stripe.env (read) and apply/stripe.env (write).
+It never writes over a file.
+
+state-setup: state-buckets, then stripe-state-keys, with one approval for
+the whole list (mint-token --job-approval batch): the 1 hour token, its
+revoke and each missing state key. The list is fixed and printed before the
+sign-in, and each step must be the next listed one. Samuel chose this on 14
+November 2026 ("Yes, one approval for a list"). The two single jobs stay for
+a run that must go step by step.
+
+backup-key: stage 7 of one order. Mints the backup key of one box, with a
+person's approval, into the file the order runner waits for. The bucket and
+the host address come from the box's own state; the caller gives the box ID
+only.
+
+place-key, replace-key: puts one key that a person made in a provider
+console (Stripe, Vultr) into its one fixed file. The key comes on the job's
+input, at most 8192 bytes, and goes to place-key on its input; place-key
+checks its form and writes it. The caller names a slot (KEY_SLOTS), never a
+file or a name. place-key refuses a slot that holds a key; replace-key
+writes over it. remove-key takes the one-time Vultr owner key out again
+(tofu/vultr-identities README, step 6). These three take no commit: they run
+the installed place-key and read no source. Samuel, 14 November 2026, on
+keys in these jobs and not through OpenBao for this order: "you can do it in
+the jobs for this order of root. That's fine with me, so long as the result
+means that we get the team server up running today."
+
+Output names files, buckets and identities only. Only stripe-state-key
+prints ciphertext. A key is never printed and never in argv. mint-token never
+writes over a file and never makes a second token with a name in use, so a
+job that stopped can run again. If state-buckets could not revoke its token,
+or its mint stopped after the token request with no key file (mint-token exit
+code 3), state-buckets.pending stays: the next run does only that revoke, and
+a token that was never made does not block it (revoke --missing-ok).
+
+Uses the root-owned main resolver, source unpacker and gateway locks. No
+caller stack, file, path, credential, shell or option is admitted, and "main"
+is not a commit: the caller names the reviewed SHA. A Deploy record remains
+an operational prerequisite.
+"""
+import importlib.machinery
+import importlib.util
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+
+
+# The tool shelf this file runs from (/opt/platform-tools/releases/<commit>),
+# else /usr/local. A job calls only the tools of its own shelf, so a role run
+# that fills a new shelf never changes the tools of a job that is running.
+def tools_root(path: str) -> str:
+    parts = os.path.realpath(path).split("/")
+    shelf = (len(parts) > 5 and parts[1:4] == ["opt", "platform-tools", "releases"]
+             and len(parts[4]) == 40 and set(parts[4]) <= set("0123456789abcdef"))
+    return "/".join(parts[:5]) if shelf else "/usr/local"
+
+
+TOOLS = tools_root(__file__)
+
+VULTR_PLACE_KEYS = f"{TOOLS}/sbin/vultr-place-keys"
+PLATFORM_TOFU = f"{TOOLS}/sbin/platform-tofu"
+MINT = f"{TOOLS}/sbin/mint-token"
+PLACE_KEY = f"{TOOLS}/sbin/place-key"
+# The only identities vultr-keys places: the plan key and the apply key of
+# tofu/customers (tofu/vultr-identities variables.tf).
+VULTR_IDENTITIES = ("customers-read", "customers")
+MODES = ("vultr-keys", "stripe-state-key", "state-buckets", "stripe-state-keys", "state-setup")
+# Console-made keys of the order: slot -> the one place-key target (and env
+# name) the job may write. A fixed list; the caller gives the slot only.
+KEY_SLOTS = {
+    "stripe-plan": ("plan/stripe.env", "TF_VAR_stripe_api_key"),
+    "stripe-apply": ("apply/stripe.env", "TF_VAR_stripe_api_key"),
+    "console-checkout": ("apply/console.env", "TF_VAR_stripe_secret_key"),
+    "runner-stripe": ("order-runner/stripe-restricted-key",),
+    "vultr-owner": ("apply/vultr-identities.env", "VULTR_API_KEY"),
+}
+# The only key a job takes out again: it is deleted at Vultr the same day.
+REMOVE_SLOTS = ("vultr-owner",)
+MAX_KEY_INPUT = 8192  # place-key MAX_INPUT
+SHA = re.compile(r"[0-9a-f]{40}")
+BOX_ID = re.compile(r"[bc][0-9a-hjkmnp-tv-z]{5}")  # platform-order-runner BOX_ID
+
+SECRETS = Path("/etc/arcforge/secrets/platform")
+JOB = SECRETS / "order-setup-job"
+STATE_KEY = Path("/etc/arcforge/platform/tofu-state/stripe.sops.yaml")
+BACKUP_ENV = "/etc/arcforge/secrets/customers/{box}-backup.env"  # platform-order-runner BACKUP_ENV
+ACCOUNT = "fdc03af65091401927c0557d895df743"
+GATEWAY_IP = "194.195.127.214/32"  # the gateway's egress (defaults/main.yml platform_ip_deny)
+# The state buckets this job may make, and the one it leaves out of its plan.
+STATE_BUCKETS = ("clawrouter-access", "stripe")
+EXCLUDE = 'cloudflare_r2_bucket.state["gateway-widgets"]'
+PLAN = "order-setup.tfplan"
+RS = None
+BATCH = None  # state-setup: the one approved batch that attended() takes its steps from
+
+
+class Refused(Exception):
+    """A stop with a fixed text of ours: it holds no key and no provider text."""
+
+
+def env():
+    return {"PATH": RS.PATH, "HOME": "/root", "LANG": "C.UTF-8"}
+
+
+def exclusive(path, data):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    directory = os.open(Path(path).parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
+def private(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    with os.fdopen(fd, "rb") as f:
+        info = os.fstat(f.fileno())
+        # This process is root (main), so "ours" is root's.
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+            raise Refused("a custody file is not a root-only file")
+        return f.read()
+
+
+def custody():
+    """The job's root-only folder."""
+    JOB.mkdir(mode=0o700, exist_ok=True)
+    info = JOB.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+        raise Refused("the job folder is not a root-only folder")
+
+
+class Stopped(Refused):
+    """An attended mint or revoke ended with an error.
+
+    maybe_made: for a mint, mint-token did not stop before it asked for the
+    token (its exit codes 1 and 2), so a token can exist with no key file."""
+
+    def __init__(self, code, step="", action="mint"):
+        # The step and mint-token's exit code say where it stopped (run 1 of
+        # Deploy #1219 gave no cause). mint-token's own output is never
+        # shown: it can hold the approval link. Exit 1 is every stop of
+        # mint-token's own, so its text names the kinds, not one cause.
+        cause = {1: "a refusal, no approval in time, or an OpenBao, network or file error",
+                 2: "its arguments were refused",
+                 3: "the result of the token request is not known"}.get(code, "the cause is not known")
+        self.maybe_made = code not in (1, 2)
+        if action == "revoke":
+            left = "the token can still exist"
+        else:
+            left = "a token can exist with no key file" if self.maybe_made else "no new token is left"
+        super().__init__(f"an attended mint or revoke stopped{step} with exit {code}: {cause}; {left}; reconcile before a new run")
+
+
+class Batch:
+    """One device approval for a listed batch of mint and revoke steps.
+
+    The whole list goes to mint-token first; it checks and prints every step
+    before the sign-in, and says when the person has approved. step() then
+    asks for the next listed step and waits for its end, so the job can work
+    between two steps. mint-token runs no step that this job did not ask for:
+    a job that ended while the person signed in leaves no token. A step that
+    is not the next listed one is refused here: what runs is what was listed."""
+
+    def __init__(self, steps):
+        self.steps, self.done, self.child = [list(step) for step in steps], 0, None
+        self.where, self.action = "", "mint"  # the place and the action a stop names
+
+    def start(self):
+        # Started at the first step, so the job has written its marker before a token can exist.
+        self.child = subprocess.Popen([MINT, "--job-approval", "batch"], stdin=subprocess.PIPE,
+                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                      env={"PATH": RS.PATH, "LANG": "C.UTF-8"})
+        print(f"platform-order-setup: approval process {self.child.pid}", file=sys.stderr, flush=True)
+        for number, step in enumerate(self.steps, 1):
+            print(f"platform-order-setup: this one approval covers step {number} of {len(self.steps)}: {step[0]} {step[1]}",
+                  file=sys.stderr, flush=True)
+        self.send(json.dumps(self.steps).encode() + b"\n")
+
+    def send(self, line):
+        try:
+            self.child.stdin.write(line)
+            self.child.stdin.flush()
+        except (OSError, ValueError):  # the child is gone, or this batch was closed
+            raise self.stopped() from None
+
+    def stopped(self, ended=True):
+        """The step did not end well. The child's exit code is the step's own
+        (mint-token's batch ends with the code of the step that stopped it).
+        A child that is still there gave a line we do not know: no code, so
+        a mint counts as one that may have made its token."""
+        self.close()
+        return Stopped(self.child.returncode if ended else None, self.where, self.action)
+
+    def step(self, args):
+        if self.done >= len(self.steps) or list(args) != self.steps[self.done]:
+            raise Refused("a step is not the next step of the approved list; nothing ran for it")
+        self.action = args[0]
+        if self.child is None:
+            self.where = " at the approval, before step 1"
+            self.start()
+            self.expect({"batch_ready": len(self.steps)})  # the person has approved
+        self.where = f" at step {self.done + 1} of {len(self.steps)} ({args[0]})"
+        self.send(b"next\n")
+        self.expect({"batch_step": self.done + 1, "of": len(self.steps), "done": args[0]})
+        self.done += 1
+
+    def expect(self, answer):
+        line = self.child.stdout.readline()
+        try:
+            given = json.loads(line)
+        except ValueError:
+            given = None
+        if given != answer:
+            raise self.stopped(ended=not line)
+
+    def close(self):
+        """End the batch. A listed step that did not start never runs."""
+        if self.child is None:
+            return
+        for stream in (self.child.stdin, self.child.stdout):
+            try:
+                stream.close()
+            except (OSError, ValueError):
+                pass
+        self.child.wait()
+
+
+def attended(*args):
+    if BATCH is not None:
+        BATCH.step(args)
+        return
+    # A person approves each call on their own device. The pickup helper is
+    # bound to this child's PID, never to a caller path.
+    child = subprocess.Popen([MINT, "--job-approval", *args], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             env={"PATH": RS.PATH, "LANG": "C.UTF-8"})
+    print(f"platform-order-setup: approval process {child.pid}", file=sys.stderr, flush=True)
+    code = child.wait()
+    if code:
+        raise Stopped(code, f" ({args[0]})", args[0])
+
+
+def vultr_keys(dest):
+    # vultr-place-keys reads tofu/vultr-identities through platform-tofu
+    # output, which takes that stack's lock itself.
+    for dry in (("--dry-run",), ()):
+        for identity in VULTR_IDENTITIES:
+            done = subprocess.run([VULTR_PLACE_KEYS, *dry, "--only", identity], cwd=dest, env=env(),
+                                  stdin=subprocess.DEVNULL)
+            if done.returncode:
+                raise Refused("vultr-place-keys refused " + identity)
+    print("platform-order-setup: the tofu/customers plan and apply keys are placed", flush=True)
+
+
+def ciphertext(data):
+    # Checked as text: SOPS YAML with an encrypted passphrase and its MAC. No parser sees a key.
+    text = data.decode("utf-8", "strict")
+    if (not re.search(r"^passphrase: ENC\[AES256_GCM,", text, re.MULTILINE)
+            or not re.search(r"^sops:\n", text, re.MULTILINE)
+            or not re.search(r"^ +mac: ENC\[AES256_GCM,", text, re.MULTILINE)
+            or re.search(r"^[a-z_]+: (?!ENC\[)\S", text, re.MULTILINE)):
+        raise Refused("the state key is incomplete; reconcile the first run, never make a second key")
+    return data
+
+
+def stripe_state_key(dest):
+    custody()
+    pending = JOB / "stripe-state-key.sops.yaml"
+    if STATE_KEY.exists():
+        data = ciphertext(private(STATE_KEY))
+        if pending.exists() and private(pending) != data:
+            raise Refused("the installed state key and the kept one differ")
+        return data
+    if pending.exists():
+        return ciphertext(private(pending))
+    if (Path(dest) / "secrets/tofu-state/stripe.sops.yaml").exists():
+        raise Refused("main holds the state key; install it with a role run first")
+    # Reserve the file before the key is made: a run that stops here makes no second key.
+    exclusive(pending, b"")
+    result = subprocess.run([PLATFORM_TOFU, "new-state-key", "tofu/stripe"], cwd=dest, env=env(),
+                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    if result.returncode:
+        raise Refused("the state key was not made; reconcile the kept file")
+    data = ciphertext(result.stdout)
+    with open(pending, "wb") as f:  # the reserved file, also after a write that stopped
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    return data
+
+
+# Why a tofu step stopped, as a fixed text of ours. tofu's own text can hold
+# provider text (a request id, a key id), so it never reaches the job log:
+# the first rule that matches its error output names the cause. Deploy #1219
+# stopped at "tofu init stopped" with no cause, because the output was
+# discarded.
+CAUSES = (
+    ("platform-tofu", r"is not an allowed name|asks for a write permission|PLAN_REFRESH",
+     "platform-tofu refused a line of the key file"),
+    ("platform-tofu", r"no \S+tofu-state/", "this host has no state passphrase file for tofu/bootstrap"),
+    ("platform-tofu", r"no \S+\.env; ", "platform-tofu found no key file for this job"),
+    ("platform-tofu", r"still holds|flock failed", "a lock wait ran out; nothing ran"),
+    ("platform-tofu", r"not root-owned|cannot resolve|cannot stat|must be root:root", "a tool path or folder is not root-only"),
+    ("platform-tofu", r"refused|may not run", "platform-tofu refused the command"),
+    ("tofu", r"SOPS|sops|age-plugin", "the gateway did not decrypt the state passphrase file"),
+    ("network", r"InvalidAccessKeyId|SignatureDoesNotMatch|StatusCode: 401|\b401\b|Unauthorized",
+     "the state bucket did not accept the new key (401)"),
+    ("network", r"AccessDenied|StatusCode: 403|\b403\b|Forbidden", "the state bucket refused the new key (403)"),
+    ("tofu", r"NoSuchBucket|bucket does not exist", "the state bucket of tofu/bootstrap was not found"),
+    ("tofu", r"Unsupported OpenTofu Core version", "the installed OpenTofu is not the version tofu/bootstrap needs"),
+    ("tofu", r"dependency lock file|locked provider|checksum", "the provider does not match the dependency lock file"),
+    ("network", r"Failed to query available provider packages|Failed to install provider|registry\.opentofu\.org",
+     "the provider download failed"),
+    ("tofu", r"[Dd]ecrypt|encryption|passphrase", "the state did not decrypt with the stack's passphrase"),
+    ("tofu", r"no space left on device", "the disk or /run is full"),
+    ("tofu", r"[Pp]ermission denied|exec format error", "a file permission or a noexec mount stopped tofu"),
+    ("network", r"dial tcp|no such host|i/o timeout|connection (refused|reset)|TLS handshake|deadline exceeded",
+     "a network error"),
+)
+# A new token can take some seconds before R2 takes its S3 keys. init only
+# reads, so it waits and tries again on a 401, a 403 or a network error,
+# well inside the 1 hour life of the token. Nothing else is tried twice.
+INIT_TRIES = 6
+INIT_WAIT = 15
+
+
+def stop_cause(stderr):
+    """(kind, our text) for tofu's error output. A headline of letters only may follow."""
+    text = stderr.decode("utf-8", "replace")
+    for kind, rule, says in CAUSES:
+        if re.search(rule, text) and (kind != "platform-tofu" or "platform-tofu:" in text):
+            break
+    else:
+        kind, says = "unknown", "no known cause in the output"
+    # OpenTofu's headline ("Error: Failed to get existing workspaces"), cut at
+    # its first colon: OpenTofu's words only, never the provider detail.
+    headline = re.search(r"^(?:\u2502\s*)?Error: ([A-Za-z ,'-]{4,80})", text, re.M)
+    if headline:
+        says += " (OpenTofu: " + headline[1].strip() + ")"
+    return kind, says
+
+
+def tofu(dest, *args):
+    # PLATFORM_TOFU_JOB lets platform-tofu run its root mode with no terminal,
+    # for tofu/bootstrap and only the four commands order_setup_args admits.
+    tries = INIT_TRIES if args[0] == "init" else 1
+    for attempt in range(1, tries + 1):
+        result = subprocess.run([PLATFORM_TOFU, "tofu", "tofu/bootstrap", *args], cwd=dest,
+                                env={**env(), "PLATFORM_TOFU_JOB": "order-setup"},
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if not result.returncode:
+            return json.loads(result.stdout) if args[0] == "show" else None
+        kind, says = stop_cause(result.stderr)
+        if kind != "network" or attempt == tries:
+            break
+        print(f"platform-order-setup: tofu {args[0]} stopped: {says}; try {attempt + 1} of {tries} in {INIT_WAIT} s",
+              file=sys.stderr, flush=True)
+        time.sleep(INIT_WAIT)
+    raise Refused(f"tofu {args[0]} stopped: {says}")
+
+
+def planned_buckets(plan):
+    """The bucket names the saved plan makes. Refuse every other effect."""
+    if plan.get("errored") or plan.get("deferred_changes"):
+        raise Refused("the plan is not complete")
+    names = []
+    for row in plan.get("resource_changes", []):
+        body = row["change"]
+        actions = body["actions"]
+        if body.get("importing") is not None or row.get("previous_address"):
+            raise Refused("the plan imports or moves a resource")
+        if actions == ["no-op"] or (row.get("mode") == "data" and actions == ["read"]):
+            continue
+        made = re.fullmatch(r'cloudflare_r2_bucket\.state\["([a-z0-9-]+)"\]', row["address"])
+        if not made or made[1] not in STATE_BUCKETS or actions != ["create"]:
+            raise Refused("the plan holds an address or an action that this job may not make")
+        expected = {"account_id": ACCOUNT, "name": "arcforge-platform-tfstate-" + made[1],
+                    "location": "oc", "storage_class": "Standard"}
+        if any(body["after"].get(k) != v for k, v in expected.items()):
+            raise Refused("a planned bucket is not the reviewed one")
+        names.append(made[1])
+    if len(set(names)) != len(names):
+        raise Refused("the plan names a bucket twice")
+    return sorted(names)
+
+
+def saved_plan(dest):
+    tofu(dest, "plan", "-input=false", "-no-color", "-exclude=" + EXCLUDE, "-out=" + PLAN)
+    return planned_buckets(tofu(dest, "show", "-json", PLAN))
+
+
+def revoke_bootstrap(marker, path):
+    """End the 1 hour token that the marker names; the marker goes only after that."""
+    name = json.loads(private(marker)).get("token", "")
+    if not re.fullmatch(r"platform-1166-bootstrap-[0-9a-f]{32}", name):
+        raise Refused("the marker names no token of this job")
+    try:
+        attended(*bootstrap_revoke(name))
+    finally:
+        if os.path.lexists(path):
+            os.unlink(path)  # the broad key never stays on disk
+    marker.unlink()
+
+
+def whole_marker(marker):
+    try:
+        return isinstance(json.loads(private(marker)), dict)
+    except ValueError:
+        return False
+
+
+def bootstrap_name():
+    return "platform-1166-bootstrap-" + uuid.uuid4().hex
+
+
+def bootstrap_mint(name, path):
+    # R2 write on the account is needed to make a bucket. The token lives
+    # 1 hour at most, in this job's own file, and is revoked when the job ends.
+    return ["mint", name, "--perm", "Workers R2 Storage Write", "--ttl", "1h", "--allow-ip", GATEWAY_IP,
+            "--env-file", str(path), "--fields", "cf,s3"]
+
+
+def bootstrap_revoke(name):
+    # --missing-ok: the name is this job's own random one. A run that stopped
+    # before its mint, or after its revoke, left no token; the approved read
+    # shows that, and the marker can go.
+    return ["revoke", name, "--only-ip", GATEWAY_IP, "--missing-ok"]
+
+
+def state_buckets(dest, name=None):
+    custody()
+    marker = JOB / "state-buckets.pending"
+    path = JOB / "bootstrap.env"
+    if os.path.lexists(marker) and not whole_marker(marker):
+        # A run that was killed while it wrote the marker. The mint starts
+        # only after the marker is whole and synced, so no token was asked for.
+        marker.unlink()
+    if os.path.lexists(marker):
+        # An earlier run made its token and did not end it. End it now; the
+        # buckets wait for the next run.
+        revoke_bootstrap(marker, path)
+        raise Refused("the token of an earlier run is now revoked; nothing else ran, run again")
+    if os.path.lexists(path):
+        raise Refused("an unknown bootstrap key file is there; reconcile it first")
+    # A new random name: the revoke can end only this run's token.
+    name = name or bootstrap_name()
+    exclusive(marker, json.dumps({"token": name, "ttl": "1h"}).encode())
+    receipt = {"stack": "tofu/bootstrap", "made": [], "applied": False}
+    maybe_made = True
+    try:
+        try:
+            attended(*bootstrap_mint(name, path))
+        except Stopped as stopped:
+            maybe_made = stopped.maybe_made
+            raise
+        tofu(dest, "init", "-input=false", "-lockfile=readonly", "-no-color")
+        names = saved_plan(dest)
+        receipt["made"] = names
+        if names:
+            tofu(dest, "apply", "-input=false", "-no-color", PLAN)
+            receipt["applied"] = True
+            if saved_plan(dest):
+                raise Refused("the buckets were made, but the second plan is not empty")
+        # Before the revoke: a revoke that stops must not hide what was made.
+        print(json.dumps(receipt), flush=True)
+    except BaseException:
+        if receipt["applied"]:
+            print(json.dumps(receipt), flush=True)
+        raise
+    finally:
+        if os.path.lexists(path):
+            # The token exists. A revoke that fails keeps the marker; the next
+            # run tries the revoke again, and the 1 hour life is the backstop.
+            revoke_bootstrap(marker, path)
+        elif maybe_made:
+            # mint-token stopped after it asked for the token and wrote no
+            # file: the token can exist. The marker stays, so the next run
+            # ends it. Nobody holds its value.
+            print("platform-order-setup: the 1 hour token may exist with no key file; the next run ends it", file=sys.stderr, flush=True)
+        else:
+            # mint-token stopped before it asked for a token, or deleted it.
+            marker.unlink()
+
+
+def missing_state_keys():
+    """The mint of each tofu/stripe state key whose file is not there: (kind, mint-token arguments)."""
+    # mint-token never writes over a file and never makes a second token with
+    # a name in use, so a run that stopped after the first key goes on here.
+    missing = []
+    for kind, right in (("plan", "Read"), ("apply", "Write")):
+        target = SECRETS / kind / "stripe.env"
+        if os.path.lexists(target):
+            names = {line.split("=", 1)[0] for line in private(target).decode().splitlines()}
+            if not {"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"} <= names:
+                raise Refused(f"{kind}/stripe.env is there with no state keys; this job never adds to a file")
+            continue
+        missing.append((kind, ["mint", f"platform-stripe-{kind}-state", "--perm", f"Workers R2 Storage Bucket Item {right}",
+                               "--bucket", "arcforge-platform-tfstate-stripe", "--ttl", "90d", "--allow-ip", GATEWAY_IP,
+                               "--env-file", str(target), "--fields", "s3"]))
+    return missing
+
+
+def stripe_state_keys(missing=None):
+    missing = missing_state_keys() if missing is None else missing
+    for _, args in missing:
+        attended(*args)
+    print("platform-order-setup: tofu/stripe state keys minted for "
+          + (", ".join(kind for kind, _ in missing) or "no file (both are there)"), flush=True)
+
+
+def state_setup(dest):
+    """state-buckets, then stripe-state-keys, with one approval for the whole list."""
+    global BATCH
+    custody()
+    marker = JOB / "state-buckets.pending"
+    if os.path.lexists(marker) and not whole_marker(marker):
+        marker.unlink()  # as in state_buckets: no token was asked for
+    if os.path.lexists(marker) or os.path.lexists(JOB / "bootstrap.env"):
+        # An earlier run left its token or an unknown key file: the single job
+        # ends it (one approval) or refuses. Nothing else runs in this run.
+        state_buckets(dest)
+        raise Refused("an earlier run was ended; run again")
+    missing = missing_state_keys()
+    name = bootstrap_name()
+    BATCH = Batch([bootstrap_mint(name, JOB / "bootstrap.env"), bootstrap_revoke(name)] + [args for _, args in missing])
+    try:
+        state_buckets(dest, name)
+        stripe_state_keys(missing)
+    finally:
+        BATCH.close()
+        BATCH = None
+
+
+def backup_key(dest, box):
+    target = BACKUP_ENV.format(box=box)
+    if os.path.lexists(target):
+        raise Refused("the backup key file of this box is there; this job never writes over it")
+    # The box's own state names its bucket and its host address.
+    out = subprocess.run([PLATFORM_TOFU, "output", f"tofu/customers@box-{box}"], cwd=dest, env=env(),
+                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    if out.returncode:
+        raise Refused("the own state of this box could not be read")
+    row = (json.loads(out.stdout).get("gateways") or {}).get("value")
+    row = row.get(box) if isinstance(row, dict) and set(row) == {box} else None
+    if not isinstance(row, dict) or row.get("backup_bucket") != f"{box}-gw-backups":
+        raise Refused("the state of this box does not hold this box and its backup bucket")
+    addresses = row.get("public_ips")
+    if not isinstance(addresses, list) or not 1 <= len(addresses) <= 2:
+        raise Refused("the state of this box holds no host address")
+    allow = []
+    for text in addresses:
+        try:
+            address = ipaddress.ip_address(text) if isinstance(text, str) else None
+        except ValueError:
+            address = None
+        if address is None or not address.is_global:
+            raise Refused("a host address in the state is not a public address")
+        allow += ["--allow-ip", f"{address}/{address.max_prefixlen}"]
+    # The same line as the order runner's stage 7 ask (mint_ask). mint-token
+    # never writes over a file and never makes a second token with this name.
+    attended("mint", f"{box}-gw-backups", "--perm", "Workers R2 Storage Bucket Item Write",
+             "--bucket", f"{box}-gw-backups", *allow, "--fields", "s3",
+             "--s3-names", "r2_access_key_id,r2_secret_access_key", "--env-file", target)
+    print(f"platform-order-setup: the backup key of {box} is in its file; the order runner goes on at its next tick", flush=True)
+
+
+def key_slot(verb, slot, stdin=None):
+    """Give one key from the job's input to place-key for one fixed target.
+
+    Only place-key's own "place-key: ..." lines go on: they name the file and
+    the env name, never a value. Any other output is dropped."""
+    target = list(KEY_SLOTS[slot])
+    if verb == "remove-key":
+        argv, data = [PLACE_KEY, "--remove", *target], None
+    else:
+        data = (stdin or sys.stdin.buffer).read(MAX_KEY_INPUT + 1)
+        # The client ends the key with a new line: an input that was cut off has none.
+        if not data.strip() or len(data) > MAX_KEY_INPUT or not data.endswith(b"\n"):
+            raise Refused("the job input must hold one whole key and its new line, at most 8192 bytes")
+        argv = [PLACE_KEY, *target] + (["--replace"] if verb == "replace-key" else [])
+    feed = {"stdin": subprocess.DEVNULL} if data is None else {"input": data}
+    done = subprocess.run(argv, env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"},
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, **feed)
+    feed = None
+    data = None
+    said = [line for line in (done.stdout + done.stderr).decode("utf-8", "replace").splitlines()
+            if line.startswith("place-key: ")]
+    if done.returncode:
+        raise Refused("place-key refused the " + slot + " key" + ("; " + said[-1][len("place-key: "):] if said else ""))
+    print("platform-order-setup: " + (said[-1] if said else "place-key ended") + " (slot " + slot + ")", flush=True)
+
+
+def run(mode, box, dest):
+    if mode == "vultr-keys":
+        vultr_keys(dest)
+    elif mode == "stripe-state-key":
+        sys.stdout.buffer.write(stripe_state_key(dest))
+        sys.stdout.buffer.flush()
+    elif mode == "state-buckets":
+        state_buckets(dest)
+    elif mode == "stripe-state-keys":
+        stripe_state_keys()
+    elif mode == "state-setup":
+        state_setup(dest)
+    else:
+        backup_key(dest, box)
+
+
+def main(argv):
+    global RS
+    keyed = (len(argv) == 2 and (argv[0] in ("place-key", "replace-key") and argv[1] in KEY_SLOTS
+                                 or argv[0] == "remove-key" and argv[1] in REMOVE_SLOTS))
+    if keyed:
+        mode, box, commit = argv[0], argv[1], None
+    elif len(argv) == 2 and argv[0] in MODES and SHA.fullmatch(argv[1]):
+        mode, box, commit = argv[0], None, argv[1]
+    elif len(argv) == 3 and argv[0] == "backup-key" and BOX_ID.fullmatch(argv[1]) and SHA.fullmatch(argv[2]):
+        mode, box, commit = argv
+    else:
+        raise SystemExit(__doc__)
+    if os.geteuid() != 0:
+        raise SystemExit("run as root")
+    loader = importlib.machinery.SourceFileLoader("platform_role_self", f"{TOOLS}/sbin/platform-role-self")
+    RS = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(RS)
+    # One set-up job at a time, then the role lock shared: no role run
+    # changes the tools while keys move. Each lock is held until this
+    # process ends.
+    RS.host_lock("order-setup")
+    RS.host_lock(RS.ROLE_LOCK, shared=True)
+    if keyed:
+        key_slot(mode, box)
+        return 0
+    with open(RS.CONFIG) as stream:
+        repo = json.load(stream)["repo"]
+    tt = RS.load("platform_github_token", RS.LIBEXEC + "/platform-github-token")
+    ps = RS.load("platform_plan_source", RS.LIBEXEC + "/platform-plan-source")
+    token = tt.installation_token({"contents": "read"})
+    sha = RS.resolve(tt.github, repo, token, commit)
+    with tempfile.TemporaryDirectory(prefix="platform-order-setup-", dir="/run") as dest:
+        with ps.tarball(repo, token, sha) as stream:
+            base = repo.replace("/", "-")
+            RS.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+        print("platform-order-setup: " + mode + " from main at " + sha, file=sys.stderr, flush=True)
+        run(mode, box, dest)
+    return 0
+
+
+def guarded(argv):
+    try:
+        return main(argv)
+    except Refused as refused:
+        raise SystemExit("platform-order-setup refused: " + str(refused))
+    except Exception as error:
+        # A parser or transport error can hold key text. Print its type only.
+        raise SystemExit("platform-order-setup stopped: " + type(error).__name__) from None
+
+
+if __name__ == "__main__":
+    sys.exit(guarded(sys.argv[1:]))

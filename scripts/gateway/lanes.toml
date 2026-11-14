@@ -1,0 +1,363 @@
+# The lane of each gateway job type (deploy gate step 3).
+#
+# Samuel approves this list once, in its pull request. A change to it is a new
+# pull request that he approves. scripts/gateway/queue-check reads it: every job
+# on a Deploy queue names its `type`, and an unknown type is refused.
+#
+# Lanes:
+#   no-stop      runs with no go when it is reviewed main, its rehearsal passed
+#                (docs/gateway-access.md, "Rehearsal before the ask") and it
+#                has a Deploy record. It deletes nothing and adds no cost.
+#   one-sitting  needs Samuel at his hardware key (a YubiKey sign-in, a PIN,
+#                a recovery-kit ceremony or a console click). The jobs of a
+#                queue share one sitting. No typed go.
+#   named-go     needs Samuel's typed go that names it: a delete or replace,
+#                a new cost, a new supplier, customer data, or a first run.
+#
+# A job that would do more than its lane allows (a plan that destroys, a new
+# resource with a cost) goes to named-go, whatever its row says.
+# Each row is a table, so a later field (for example `footprint`) does not
+# change the parser. Keys are "<script>.<mode>".
+
+[job."role-self.run"]
+lane = "no-stop"
+why = "installs reviewed gateway tools; holds the role lock alone"
+
+[job."tofu.plan"]
+lane = "no-stop"
+why = "read-only plan"
+
+[job."reviewed-plan.plan"]
+lane = "no-stop"
+why = "read-only plan on Arc's route"
+
+[job."role-self.tools"]
+lane = "no-stop"
+why = "installs reviewed gateway tools only, beside other jobs; refuses if the rest of the role would change"
+
+[job."reviewed-apply.apply"]
+lane = "no-stop"
+why = "apply at the record's exact add and change counts, with no delete; an add with a cost goes to named-go"
+
+[job."reviewed-apply.apply-vultr-identities"]
+lane = "named-go"
+why = "makes Vultr API users and their keys with the one-time owner key (first team server order, #1166)"
+
+[job."tofu.apply"]
+lane = "named-go"
+why = "a hand apply has no count check in code"
+
+[job."tofu.destroy-target"]
+lane = "named-go"
+why = "delete"
+
+[job."tofu.new-state-key"]
+lane = "no-stop"
+why = "makes an encryption key for a new state; no provider change"
+
+[job."tofu.list-outputs"]
+lane = "no-stop"
+why = "read-only"
+
+[job."customer-gateway.check"]
+lane = "no-stop"
+why = "dry run"
+
+[job."customer-gateway.apply"]
+lane = "no-stop"
+why = "box set-up at reviewed main"
+
+[job."customer-gateway.users"]
+lane = "no-stop"
+why = "box user list from the sign-in server"
+
+[job."customer-gateway.sandbox-test"]
+lane = "no-stop"
+why = "apply plus sandbox chat checks"
+
+[job."customer-gateway.backup-now"]
+lane = "no-stop"
+why = "apply plus one verified offsite backup"
+
+[job."customer-gateway.restore-test"]
+lane = "no-stop"
+why = "restore into a throwaway gateway on the host, then removed"
+
+[job."customer-gateway.model-login"]
+lane = "one-sitting"
+why = "a person types the provider's one-time code"
+
+[job."team-gateway.check"]
+lane = "no-stop"
+why = "dry run"
+
+[job."team-gateway.apply"]
+lane = "no-stop"
+why = "team server set-up at reviewed main"
+
+[job."team-gateway.layout"]
+lane = "no-stop"
+why = "team storage layout at reviewed main"
+
+[job."maintenance-gateway.check"]
+lane = "no-stop"
+why = "dry run"
+
+[job."maintenance-gateway.apply"]
+lane = "no-stop"
+why = "maintenance host set-up at reviewed main"
+
+[job."maintenance-gateway.keys"]
+lane = "one-sitting"
+why = "key placement for the maintenance host"
+
+[job."wazuh.status"]
+lane = "no-stop"
+why = "read-only"
+
+[job."wazuh.manager-check"]
+lane = "no-stop"
+why = "dry run"
+
+[job."wazuh.manager"]
+lane = "no-stop"
+why = "security manager set-up at reviewed main"
+
+[job."wazuh.agents-check"]
+lane = "no-stop"
+why = "dry run"
+
+[job."wazuh.agents"]
+lane = "no-stop"
+why = "security agent on one fixed host"
+
+[job."staff-keycloak.check"]
+lane = "no-stop"
+why = "dry run"
+
+[job."staff-keycloak.apply"]
+lane = "no-stop"
+why = "staff sign-in server set-up at reviewed main"
+
+[job."workstation.check"]
+lane = "no-stop"
+why = "dry run"
+
+[job."workstation.apply"]
+lane = "no-stop"
+why = "workstation set-up at reviewed main"
+
+[job."openbao.playbook-check"]
+lane = "no-stop"
+why = "dry run"
+
+[job."openbao.raft-playbook-check"]
+lane = "no-stop"
+why = "dry run"
+
+[job."openbao.unseal-playbook-check"]
+lane = "no-stop"
+why = "dry run"
+
+[job."openbao.agent-check"]
+lane = "no-stop"
+why = "dry run"
+
+[job."openbao.playbook"]
+lane = "no-stop"
+why = "secret-store set-up at reviewed main"
+
+[job."openbao.raft-playbook"]
+lane = "no-stop"
+why = "secret-store cluster set-up, one voter at a time"
+
+[job."openbao.agent"]
+lane = "no-stop"
+why = "certificate sign-in agent on each machine"
+
+[job."openbao.unseal-playbook"]
+lane = "no-stop"
+why = "unseal box set-up at reviewed main"
+
+[job."openbao.raft-check"]
+lane = "no-stop"
+why = "read-only peer list"
+
+[job."openbao.snapshot-check"]
+lane = "no-stop"
+why = "read-only"
+
+[job."openbao.transit-check"]
+lane = "no-stop"
+why = "read-only"
+
+[job."openbao.gate"]
+lane = "no-stop"
+why = "read-only audit"
+
+[job."openbao.raft-staff"]
+lane = "one-sitting"
+why = "recovery key from the hardware key ceremony"
+
+[job."openbao.staff"]
+lane = "one-sitting"
+why = "recovery key from the hardware key ceremony"
+
+[job."openbao.unseal-open"]
+lane = "one-sitting"
+why = "unseal share from the hardware key ceremony"
+
+[job."openbao.seal-migrate"]
+lane = "one-sitting"
+why = "recovery key from the hardware key ceremony"
+
+[job."openbao.arc-keys"]
+lane = "one-sitting"
+why = "writes Arc's keys; staff sign-in"
+
+[job."openbao.drill"]
+lane = "no-stop"
+why = "restore drill on the throwaway host"
+
+[job."openbao.drill-host-up"]
+lane = "named-go"
+why = "new host, new cost"
+
+[job."openbao.drill-host-down"]
+lane = "named-go"
+why = "delete"
+
+[job."openbao.init"]
+lane = "named-go"
+why = "first run; makes the recovery kit"
+
+[job."openbao.unseal-init"]
+lane = "named-go"
+why = "first run; makes the transit key"
+
+[job."openbao.unseal-reset"]
+lane = "named-go"
+why = "moves Raft data aside"
+
+[job."openbao.bootstrap"]
+lane = "named-go"
+why = "first run; makes the seal key"
+
+[job."mint-token.batch"]
+lane = "one-sitting"
+why = "a provider key read with Samuel's staff sign-in"
+
+[job."stack-setup.state-key"]
+lane = "no-stop"
+why = "makes the state key of one named stack once; prints ciphertext only"
+
+[job."stack-setup.keys"]
+lane = "one-sitting"
+why = "mints the plan and apply keys of one named stack; two device approvals"
+
+[job."reviewed-apply.apply-clawrouter-access"]
+lane = "named-go"
+why = "puts the ClawRouter dashboard and admin interface behind Access; Samuel's go names it on the Deploy record"
+
+[job."reviewed-apply.apply-keycloak"]
+lane = "named-go"
+why = "changes the customer sign-in realm; an in-place update can lock people out, so Samuel's go names it on the Deploy record"
+
+[job."reviewed-apply.apply-keycloak-host"]
+lane = "named-go"
+why = "changes the box and tunnel of the customer sign-in; Samuel's go names it on the Deploy record"
+
+[job."gateway-widgets.reconcile"]
+lane = "one-sitting"
+why = "read-only report of a stopped widgets job; one device approval for the token list"
+
+[job."gateway-widgets.clear-bootstrap-marker"]
+lane = "one-sitting"
+why = "removes the bootstrap marker of a stopped widgets job only if its two tokens cannot work; one device approval for the token list"
+
+[job."place-key.place"]
+lane = "one-sitting"
+why = "a copied key placed from Samuel's session"
+
+[job."console.migrate"]
+lane = "no-stop"
+why = "adds the reviewed order database tables in their pinned order; a migration that deletes goes to named-go"
+
+[job."console.stripe-values"]
+lane = "named-go"
+why = "root copies the Stripe webhook secret and price IDs from state to the console env files; no person sees the secret"
+
+[job."console.runner-token"]
+lane = "named-go"
+why = "root copies the order runner's console API token from state to its key file; no person sees it"
+
+[job."order-setup.vultr-keys"]
+lane = "named-go"
+why = "root copies the two tofu/customers Vultr keys from state to their env files; no person sees them"
+
+[job."order-setup.stripe-state-key"]
+lane = "no-stop"
+why = "makes the encryption key of the new tofu/stripe state once and prints its ciphertext only; no provider change"
+
+[job."order-setup.state-buckets"]
+lane = "named-go"
+why = "makes the stripe and clawrouter-access state buckets with an account R2 write token that lives 1 hour; Samuel approves its mint and its revoke on his device"
+
+[job."order-setup.stripe-state-keys"]
+lane = "one-sitting"
+why = "two R2 state keys for tofu/stripe, each minted with Samuel's device approval"
+
+[job."order-setup.state-setup"]
+lane = "named-go"
+why = "state-buckets and stripe-state-keys in one job with one device approval for the listed steps (the 1 hour token, its revoke, each missing state key); Samuel chose \"Yes, one approval for a list\" on 14 Nov 2026"
+
+[job."order-setup.backup-key"]
+lane = "one-sitting"
+why = "stage 7 backup key of one ordered box, minted with Samuel's device approval; bucket and host address come from the box's own state"
+
+[job."order-setup.place-key"]
+lane = "named-go"
+why = "Arc gives one console-made key of the first team server order on the job's input; root writes it to the one fixed file of its slot. Samuel, 14 Nov 2026: \"you can do it in the jobs for this order of root. That's fine with me, so long as the result means that we get the team server up running today.\""
+
+[job."order-setup.replace-key"]
+lane = "named-go"
+why = "the same job, and it writes over the key of the slot"
+
+[job."order-setup.remove-key"]
+lane = "named-go"
+why = "takes the one-time Vultr owner key out of apply/vultr-identities.env after the two customers keys are placed"
+
+[job."retire-worker.delete"]
+lane = "named-go"
+why = "delete"
+
+[job."order-runner.enable"]
+lane = "named-go"
+why = "first run of builds with no person"
+
+[job."break-glass.any"]
+lane = "named-go"
+why = "outside the fixed jobs"
+
+# Piece E, the batch run (platform-batch). Samuel approved the menu rows on
+# 14 November 2026, 02:53 UTC. batch.run refuses unless every step it runs is
+# no-stop and deletes nothing at that commit (scripts/gateway/batch-map.toml).
+[job."batch.plan"]
+lane = "no-stop"
+why = "dry run of the batch: read-only"
+
+[job."batch.status"]
+lane = "no-stop"
+why = "read-only"
+
+[job."batch.run"]
+lane = "no-stop"
+why = "runs only no-stop steps that delete nothing, at reviewed main"
+
+[job."batch.timer-off"]
+lane = "no-stop"
+why = "stops unattended batch runs"
+
+[job."batch.timer-on"]
+lane = "named-go"
+why = "starts unattended batch runs every 6 hours; Samuel's go names it"

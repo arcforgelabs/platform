@@ -22,7 +22,13 @@ Steps (tofu/prod-forge-openbao/README.md, "Install day", platform#219):
                 already use transit (#734). Never includes unseal/drill.
     raft-staff  staff setup plus snapshot cert registration; recovery key
                 on stdin through staff-ceremony.sh --raft
-    raft-check  read-only list-peers; requires exactly three named voters
+    raft-check  read-only list-peers; requires exactly three named voters,
+                each at its own tailnet name (#1168)
+    raft-rejoin-main
+                scripts/openbao/raft-rejoin.sh through staff-setup.sh (#1168):
+                step main down, remove-peer it, move its Raft folder aside
+                and let it join again at its tailnet name. Recovery key on
+                stdin, from staff-ceremony.sh --raft-rejoin
     init        scripts/openbao/init.sh
     staff       scripts/openbao/staff-setup.sh: staff and machine sign-in
                 (platform#220). Reads the recovery key on stdin, from
@@ -58,6 +64,10 @@ Steps (tofu/prod-forge-openbao/README.md, "Install day", platform#219):
                 scripts/openbao/snapshot-check.sh: read-only, shows that
                 one voter (the leader) uploaded its hourly snapshot in the
                 last 2 hours
+    playbook-check / raft-playbook-check / unseal-playbook-check / agent-check
+                the same playbook with --check --diff: a dry run that shows
+                each change and makes none (deploy gate step 2). Run it
+                before the ask; it holds the same locks as the real step
     publish     no script: makes the SOPS files that an earlier step left in
                 out/<commit>-*/ readable to the operator (folders 0755,
                 SOPS files 0644). Every step does this at its end too.
@@ -87,7 +97,20 @@ import stat
 import subprocess
 import sys
 
-ROLE_SELF = "/usr/local/sbin/platform-role-self"
+
+# The tool shelf this file runs from (/opt/platform-tools/releases/<id>),
+# else /usr/local. A job calls only the tools of its own shelf, so a role run
+# that fills a new shelf never changes the tools of a job that is running.
+def tools_root(path: str) -> str:
+    parts = os.path.realpath(path).split("/")
+    shelf = (len(parts) > 5 and parts[1:4] == ["opt", "platform-tools", "releases"]
+             and len(parts[4]) == 40 and set(parts[4]) <= set("0123456789abcdef"))
+    return "/".join(parts[:5]) if shelf else "/usr/local"
+
+
+TOOLS = tools_root(__file__)
+
+ROLE_SELF = f"{TOOLS}/sbin/platform-role-self"
 WORK = "/var/lib/platform-openbao"
 SOPS_KEY = "/etc/arcforge/secrets/sops/platform.agekey"
 REF = re.compile(r"main|[0-9a-f]{40}")
@@ -100,6 +123,7 @@ STEPS = {
     "raft-check": ("", ["scripts/openbao/raft-check.sh"]),
     "init": ("", ["scripts/openbao/init.sh"]),
     "raft-staff": ("", ["scripts/openbao/staff-setup.sh"]),
+    "raft-rejoin-main": ("", ["scripts/openbao/staff-setup.sh", "--raft-rejoin-main"]),
     "staff": ("", ["scripts/openbao/staff-setup.sh"]),
     "drill-token-mint": ("", ["scripts/openbao/staff-setup.sh", "--drill-token-mint"]),
     "drill-token-revoke": ("", ["scripts/openbao/staff-setup.sh", "--drill-token-revoke"]),
@@ -116,6 +140,9 @@ STEPS = {
     "snapshot-check": ("", ["scripts/openbao/snapshot-check.sh"]),
     "transit-check": ("", ["scripts/openbao/transit-check.sh"]),
 }
+# The dry run of each playbook step: the same command with --check --diff.
+CHECKED = ("playbook", "raft-playbook", "unseal-playbook", "agent")
+STEPS.update({f"{s}-check": (STEPS[s][0], [*STEPS[s][1], "--check", "--diff"]) for s in CHECKED})
 
 TOFU = ["platform-tofu", "tofu", "tofu/prod-forge-openbao"]
 DRILL_LABEL = ["-var", "label=prod-forge-openbao-drill"]

@@ -71,6 +71,20 @@ class PlatformWazuhTests(unittest.TestCase):
         self.assertNotIn("wazuh-passwords.txt", cmd)
         self.assertIn("grep -vi pass", cmd)
 
+    def test_status_event_metadata_skips_a_cut_line(self):
+        """#1157: archives.json is read while it grows; its last line is cut."""
+        events = "\n".join([
+            json.dumps({"agent": {"name": "prod-forge-openbao-2"}, "timestamp": "t1", "full_log": "secret-payload"}),
+            json.dumps({"agent": {"name": "someone-else"}, "timestamp": "t2"}),
+            json.dumps({"timestamp": "t3"}),
+            json.dumps({"agent": {"name": "prod-forge-openbao-3"}, "timestamp": "t4"}),
+            '{"agent": {"name": "prod-forge-openbao-3"}, "timestamp": "t5", "full_log": "cut sho',
+        ])
+        result = subprocess.run(["jq", "-Rr", pw.EVENT_METADATA], input=events, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ["prod-forge-openbao-2\tt1", "prod-forge-openbao-3\tt4"])
+        self.assertIn("jq -Rr", pw.REMOTE["status"])
+
     def test_report_hides_every_password(self):
         failed = TOOL_OUTPUT + "27/10/2026 10:52:10 ERROR: Invalid admin user credentials\n"
         shown = pw.hide(failed)

@@ -32,6 +32,13 @@ done
 if command -v podman >/dev/null; then ctr=podman
 elif command -v docker >/dev/null; then ctr=docker
 else die "podman or docker is needed for the throwaway PostgreSQL"; fi
+if [ "$ctr" = docker ]; then
+  # The image is public: use an empty Docker config, so a credsStore that
+  # names a missing helper (docker-credential-desktop) cannot stop the pull.
+  # The user's own ~/.docker/config.json is not read or changed.
+  DOCKER_CONFIG="$(mktemp -d)"
+  export DOCKER_CONFIG
+fi
 
 base="${XDG_RUNTIME_DIR:-/dev/shm}"
 [ "$(stat -f -c %T "$base")" = tmpfs ] || die "$base is not tmpfs: the plain dump must stay in memory"
@@ -41,8 +48,13 @@ cleanup() {
   "$ctr" rm -f "$name" >/dev/null 2>&1 || true
   find "$work" -type f -exec shred -u {} + 2>/dev/null || true
   rm -rf "$work"
+  if [ "$ctr" = docker ]; then rm -rf "$DOCKER_CONFIG"; fi
 }
 trap cleanup EXIT
+
+# Get the image before the YubiKey step, so a pull failure stops the drill
+# before anything is decrypted.
+"$ctr" pull -q "$PG_IMAGE" >/dev/null || die "cannot pull $PG_IMAGE"
 
 if [ $# -ge 1 ]; then
   sealed="$1"

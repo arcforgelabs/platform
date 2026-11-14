@@ -14,6 +14,7 @@
 #     only root there can reach. This script calls it over the gateway's root
 #     SSH to the host. A root token still needs the recovery key.
 #  3. Runs configure-staff.sh with that token.
+#     (--raft-rejoin-main: raft-rejoin.sh instead, the #1168 repair.)
 #  4. Revokes the token and checks it no longer works. On a failure it
 #     revokes the token, or cancels the unfinished generation.
 #
@@ -29,25 +30,33 @@ case "$#:$*" in
   0:) ;;
   1:--drill-token-mint) mode=mint ;;
   1:--drill-token-revoke) mode=revoke ;;
-  *) die "use staff-setup.sh with no arguments, or a fixed drill-token operation" ;;
+  1:--raft-rejoin-main) mode=rejoin ;;
+  *) die "use staff-setup.sh with no arguments, or a fixed drill-token or raft-rejoin-main operation" ;;
 esac
 [ ! -t 0 ] || die "pipe the recovery key on stdin (scripts/openbao/staff-ceremony.sh); never type it"
 IFS= read -r key || true
 [[ "$key" =~ ^[A-Za-z0-9+/]{20,}={0,2}$ ]] || die "stdin is not a base64 recovery key; nothing done"
 if [ "$mode" = staff ]; then
   "$REPO/scripts/openbao/configure-staff.sh" --check
+elif [ "$mode" = rejoin ]; then
+  . "$REPO/scripts/openbao/raft-rejoin.sh"
+  rejoin_preflight
+  if [ "${rejoin_nothing:-}" = true ]; then unset key; exit 0; fi
 else
   . "$REPO/scripts/openbao/drill-token.sh"
   drill_token_preflight
 fi
 
+if [ "$mode" = rejoin ] && [ -z "${BAO_ADDR:-}" ]; then
+  BAO_ADDR="$(rejoin_api "$OPENBAO_HOST")"
+fi
 if [ "$mode" = staff ] && [ -z "${BAO_ADDR:-}" ]; then
   need_root
   BAO_ADDR="$(bao_addr "$OPENBAO_HOST")"
 fi
 export BAO_ADDR
 unset BAO_TOKEN
-if [ "$mode" = staff ]; then
+if [ "$mode" = staff ] || [ "$mode" = rejoin ]; then
   RECOVERY_ADDR="${OPENBAO_RECOVERY_ADDR:-http://127.0.0.1:8210}"
   RECOVERY_SSH="${OPENBAO_RECOVERY_SSH-root@$OPENBAO_HOST}"
   recovery_ssh_args=(-o BatchMode=yes)
@@ -72,18 +81,33 @@ genroot() {
 genroot GET attempt </dev/null | jq -e '.started == false' >/dev/null ||
   die "cannot reach the recovery listener, or a root token generation is already open; find who started it before you cancel it"
 
+# Retry for 30 s: a leader change (raft-rejoin) can refuse requests briefly.
+revoke_root() {
+  local _ out
+  for _ in $(seq 15); do
+    bao token revoke -self >/dev/null 2>&1 && return 0
+    # An earlier try may have worked with its answer lost: a revoked token
+    # gets "permission denied" on its own lookup.
+    if ! out="$(bao token lookup 2>&1 >/dev/null)" && grep -q 'permission denied' <<<"$out"; then
+      return 0
+    fi
+    sleep 2
+  done
+  return 1
+}
+
 stage=generate-pending
 nonce=
 on_exit() {
   local rc=$?
-  if [ "$mode" != staff ]; then drill_token_failure_cleanup "$rc"; fi
+  case "$mode" in mint|revoke) drill_token_failure_cleanup "$rc" ;; esac
   if [ "$stage" = generate ]; then
     if genroot GET attempt </dev/null 2>/dev/null | jq -e --arg nonce "$nonce" ' .started == true and .nonce == $nonce' >/dev/null; then
       genroot DELETE attempt </dev/null >/dev/null 2>&1 ||
         say "WARNING: owned root generation could not be cancelled; reconcile its nonce" >&2
     fi
   elif [ "$stage" = root ]; then
-    bao token revoke -self >/dev/null 2>&1 || say "WARNING: revoke failed; a root token may still be valid until it is revoked" >&2
+    revoke_root || say "WARNING: revoke failed; a root token may still be valid until it is revoked" >&2
   fi
   [ "$rc" = 0 ] || say "recovery operation did NOT finish (stage $stage); check any cleanup warning above" >&2
 }
@@ -115,17 +139,21 @@ say "root token made (it is revoked at the end of this run)"
 
 if [ "$mode" = staff ]; then
   "$REPO/scripts/openbao/configure-staff.sh"
+elif [ "$mode" = rejoin ]; then
+  rejoin_change
 else
   drill_token_change
 fi
 
-bao token revoke -self >/dev/null
+revoke_root || die "root token revoke failed for 30 s; it may still be valid"
 if bao token lookup >/dev/null 2>&1; then die "root token still valid after revoke"; fi
 unset BAO_TOKEN
 stage=finished
-if [ "$mode" != staff ]; then drill_committed=true; fi
+case "$mode" in mint|revoke) drill_committed=true ;; esac
 if [ "$mode" = staff ]; then
   say "root token revoked; staff and machine sign-in set up"
+elif [ "$mode" = rejoin ]; then
+  say "root token revoked; main rejoined at its tailnet name (#1168)"
 else
   say "root token revoked; drill token $mode complete"
 fi

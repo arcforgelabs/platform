@@ -153,6 +153,209 @@ below: a Deploy record, `role-run SHA`, then the three read-only requests.
 They change nothing; a plan that shows a change for `c0test` is reported, not
 applied.
 
+### First set-up of a stack (#1196)
+
+`1196 stack-state-key-<stack> SHA` and `1196 stack-keys-<stack> SHA` let
+Haven/Arc run `platform-stack-setup` for one stack of that tool's own table.
+Today the table holds `clawrouter-access` only. The caller gives no scope,
+token name, file or option; they are fixed in the tool.
+
+- `state-key` makes the state passphrase once and prints only its SOPS
+  ciphertext, for a reviewed pull request to
+  `secrets/tofu-state/<stack>.sops.yaml` and a role run. A second run prints
+  the same bytes.
+- `keys` mints the plan token (read) and the apply token (write) into
+  `plan/<stack>.env` and `apply/<stack>.env`. Each needs one approval on
+  Samuel's device, works only from the gateway's address and ends after 90
+  days. It never writes over a file or adds to one.
+
+The order for a new stack is: state bucket, `state-key`, the ciphertext pull
+request and a role run, `keys`, `tofu-plan-<stack> SHA`, then the bounded
+apply at the Deploy record's exact counts. To add a stack, add it to the
+table, the sudo row and both wire checks in one pull request.
+
+### Tools-only run (#1193)
+
+`tools-run SHA` runs `platform-role-self tools SHA` for both certificate
+accounts. It fills the tool shelf of that commit beside other jobs, and
+refuses with nothing done if the rest of the role would change; that commit
+then needs a full `role-run SHA`.
+
+### Bounded reviewed apply (#1118)
+
+`1118 tofu-apply-<stack> SHA <add> <change>` lets Haven/Arc apply one named
+stack: `tofu/prod-forge-openbao`, `tofu/grafana`, `tofu/stripe`,
+`tofu/console`, `tofu/clawrouter-access`, `tofu/keycloak`, `tofu/keycloak-host` (#1191; the customer
+sign-in and its box, lane named-go) or `tofu/vultr-identities` (#1166; it has an apply key only
+while the one-time Vultr owner key is placed, its README steps 2 and 6). The Deploy record names the stack, the SHA and the counts, and
+Samuel's go on that record is the approval. Aegis and ordinary requests are
+refused on this certificate route (ordinary operators already have
+`platform-tofu apply`). Dedicated sudo grants only
+`platform-reviewed-apply tofu/<named stack> SHA <add> <change>`, never
+platform-tofu itself.
+
+The root helper takes the source as `platform-reviewed-plan` does (main
+ancestry, fresh private tree, shared role lock). It then runs platform-tofu
+root mode as `PLATFORM_TOFU_JOB=reviewed-apply`, which admits only init, a plan
+saved to `reviewed.tfplan`, `show -json` of that file and apply of that saved
+file, on the named stacks. Before the apply, the saved plan must be exactly
+`<add>` creates and `<change>` updates. Any delete, replace, import, move or
+forget, any other count, or a check block of the stack that fails, stops the
+run with nothing applied. Deletes stay
+with a person (`platform-tofu destroy-target`). An in-place update can still
+lose data (a resize, a rule removed, a price made inactive), and any SHA on
+main is accepted, so an older SHA is a rollback: the Deploy record must name
+each update and the SHA. After the apply, a second plan must show no changes. Values are never printed; errors print their type.
+
+To add a stack: one pull request changes the four lists together
+(`platform-reviewed-apply`, platform-tofu `reviewed_apply_args`, the sudoers
+template and both operator command checks), then a role run. A stack that
+needs a terminal or a YubiKey during apply cannot be added.
+
+### First team server order jobs (#1166)
+
+Handover #1166 needs gateway steps that the certificate route did not have.
+Each one is a fixed job at a full reviewed main SHA. Haven/Arc only; Aegis
+and ordinary requests are refused. No `main` alias, stack, path, target,
+identity or option is admitted. The forced command gives every job an
+empty input, but the key input job.
+
+| Wire | Installed owner | What it does |
+|---|---|---|
+| `1166 console-migrate SHA` | `platform-console migrate SHA` | Applies the reviewed order database migrations in their pinned order |
+| `1166 console-stripe-values SHA` | `platform-console stripe-values SHA` | Root reads tofu/stripe's outputs and places the webhook secret, price IDs, credit packs and coupons in the console env files |
+| `1166 console-runner-token SHA` | `platform-console runner-token SHA` | Root reads tofu/console's order runner token and places it as `order-runner/runner-api-token.json` |
+| `1118 tofu-apply-vultr-identities SHA <add> <change>` | `platform-reviewed-apply` | The bounded apply above, for the two `tofu/customers` service users |
+| `1166 order-vultr-keys SHA` | `platform-order-setup vultr-keys SHA` | Root runs `vultr-place-keys --only customers-read` and `--only customers` (a dry run of both first) |
+| `1166 order-stripe-state-key SHA` | `platform-order-setup stripe-state-key SHA` | Makes the tofu/stripe state passphrase once and prints its SOPS ciphertext for a reviewed pull request (`secrets/tofu-state/stripe.sops.yaml`); a second run prints the same ciphertext |
+| `1166 order-state-buckets SHA` | `platform-order-setup state-buckets SHA` | Makes the `stripe` and `clawrouter-access` state buckets through tofu/bootstrap, and nothing else |
+| `1166 order-stripe-state-keys SHA` | `platform-order-setup stripe-state-keys SHA` | Mints the two R2 state keys of tofu/stripe into `plan/stripe.env` and `apply/stripe.env` |
+| `1166 order-state-setup SHA` | `platform-order-setup state-setup SHA` | The two jobs above in one job, with one device approval for the listed steps |
+| `1166 order-backup-key-<box id> SHA` | `platform-order-setup backup-key <box id> SHA` | Stage 7: mints the backup key of one box into the file the order runner waits for |
+| `1166 order-place-key-<slot>` | `platform-order-setup place-key <slot>` | Key input job: takes one console-made key on the session's input and gives it to the installed `place-key` for the one fixed target of the slot. Refused when the slot holds a key |
+| `1166 order-replace-key-<slot>` | `platform-order-setup replace-key <slot>` | The same, and writes over the key of the slot |
+| `1166 order-remove-key-vultr-owner` | `platform-order-setup remove-key vultr-owner` | Takes the one-time Vultr owner key out of `apply/vultr-identities.env` (tofu/vultr-identities README, step 6) |
+
+These jobs give Arc one more apply stack, three jobs that move a secret
+inside the gateway, four jobs that mint a key with a person's approval and
+the key input job. In the three copy jobs (`console-stripe-values`,
+`console-runner-token`, `order-vultr-keys`), root copies the value from
+OpenTofu state to its fixed file. A value is never printed, never in argv
+and never leaves the gateway. The key input job is the one job that takes a
+value from outside the gateway ([Key input job](#key-input-job)). Arc gets
+no general `platform-tofu`, `place-key`, `vultr-place-keys` or `mint-token`.
+
+The four mint jobs (`order-state-buckets`, `order-stripe-state-keys`,
+`order-state-setup`, `order-backup-key-<box id>`) use
+`mint-token --job-approval`: each approval prints `approval process <pid>`,
+Arc sends the private link from `781 device-pickup <pid>` to Samuel, and
+nothing is minted until he approves on his own device. Start them with
+`job-start`, so the link can be read while the job waits.
+
+- `order-state-buckets` needs R2 write on the account to make a bucket. Its
+  token has a new random name, lives 1 hour at most, stays in the job's own
+  root-only file and is revoked when the job ends (a second approval).
+  platform-tofu admits only four commands for it
+  (`PLATFORM_TOFU_JOB=order-setup`, tofu/bootstrap). The plan leaves out the
+  `gateway-widgets` bucket, which the #1184 job makes. The saved plan may
+  hold only creates of the two named buckets with their exact names; any
+  other change stops the job with nothing applied, and a second plan must be
+  empty. If the revoke is not approved, `state-buckets.pending` stays and
+  the next run does only that revoke. The marker also stays when the mint
+  stopped after it asked for the token and wrote no key file (mint-token
+  exit code 3): the token can exist, nobody holds its value, and the next run
+  ends it. That revoke uses `--missing-ok`, so a marker whose token was never
+  made is cleared by one approved read and never blocks the job. The receipt
+  (`made`, `applied`) prints before the revoke, so a stop after the apply
+  still shows what was made.
+  A tofu step that stops names its cause in a fixed text of the job
+  (`tofu init stopped: the state bucket refused the new key (403)`, for
+  example), with OpenTofu's headline in letters only; tofu's own output, which
+  can hold provider text, never reaches the job log. init alone tries again,
+  up to 6 times 15 s apart, on a 401, a 403 or a network error, because R2
+  can take some seconds to take the S3 keys of a new token (Deploy #1219).
+  A mint or revoke that stops names its action (`mint` or `revoke`) and
+  mint-token's exit code. 1 is every stop of mint-token's own: a refusal,
+  no approval in time, or an OpenBao, network or file error. 2 is refused
+  arguments. A mint with 1 or 2 left no new token. 3 is a mint whose token
+  can exist with no key file. Any other code (a kill, for example) has no
+  known cause, and a token can exist. After a revoke that stops, the token
+  can still exist. `order-state-setup` also names the place: the approval,
+  or the step of its list. mint-token's own output never shows: it can
+  hold the approval link.
+- `order-state-setup` is `order-state-buckets`, then
+  `order-stripe-state-keys`, with one approval (Samuel chose "Yes, one
+  approval for a list" on 14 November 2026). It uses
+  `mint-token --job-approval batch`: the job gives the whole list first (the
+  1 hour token, its revoke, each missing state key; at most 4 steps), every
+  step is checked and printed before the sign-in, and the parent key is read
+  once. The job prints one `approval process <pid>` line and one
+  `this one approval covers step <n> of <m>: <mint|revoke> <token name>`
+  line for each step; Arc reads them with `approval_steps(output)` and gives
+  them to `deliver_approval(..., covers=[...])`, so Samuel's private message
+  lists every step. The client refuses a list that is not steps 1 to m in
+  order. The list in the message is the job's output as Arc read it: the
+  gateway does not check the message. What one approval can do is fixed by
+  the job's code, not by the message. Each step must be the next listed one,
+  or nothing runs for it. mint-token runs a step only when the job asks for
+  it, the first one too, so a job that ended while Samuel signed in leaves
+  no token. A plan that is refused still ends the token and mints no state
+  key. A marker that is not whole (a run that was killed while it wrote it)
+  is removed first, in both jobs. With this job the
+  order needs 2 approvals (this one and the backup key), not 5. The two
+  single jobs stay for a run that must go step by step.
+- `order-stripe-state-keys` and `order-backup-key-<box id>` never write over
+  a file, and mint-token never makes a second token with a name in use, so a
+  job that stopped can run again.
+- `order-backup-key-<box id>` takes the box ID only. The bucket
+  (`<box id>-gw-backups`) and the host address come from the box's own state
+  (`tofu/customers@box-<box id>`); an address that is not public stops the
+  job.
+
+The lane of each job is in [lanes.toml](../scripts/gateway/lanes.toml).
+Source support is not a live go.
+
+#### Key input job
+
+A key that a person makes in a provider console cannot come from OpenTofu
+state. Samuel, 14 November 2026, for this order: "you can do it in the jobs
+for this order of root. That's fine with me, so long as the result means that
+we get the team server up running today." The move of these keys to OpenBao
+is separate work, after the order.
+
+| Slot | Target of `place-key` |
+|---|---|
+| `stripe-plan` | `plan/stripe.env` `TF_VAR_stripe_api_key` |
+| `stripe-apply` | `apply/stripe.env` `TF_VAR_stripe_api_key` |
+| `console-checkout` | `apply/console.env` `TF_VAR_stripe_secret_key` |
+| `runner-stripe` | `order-runner/stripe-restricted-key` |
+| `vultr-owner` | `apply/vultr-identities.env` `VULTR_API_KEY` (one-time; removed after `order-vultr-keys`) |
+
+- The caller names a slot only. The file and the env name are fixed in
+  `platform-order-setup`; `place-key` checks the form of the key and writes
+  it (a new file renamed into place, root, 0600).
+- The key is on the input only: never in argv, a log, the job list or the
+  output. The forced command does not read it; the root owner reads at most
+  8192 bytes and gives them to `place-key`. Only `place-key`'s own lines are
+  shown; they name the file and the env name. The input must end with a
+  new line (the client adds it), so a key that was cut off is refused.
+- It is not a detached job: `job-start` refuses it, because a job has no
+  session input. It takes no commit, because it runs the installed
+  `place-key` and reads no source. So it uses the `place-key` and the slot
+  table of the last role run: a merged change to a slot does nothing until
+  the next role run.
+- Arc's client: `place_key(slot, config, read_secret)` in
+  `scripts/gateway/operator-client.py`. `read_secret` is an adapter of the
+  owning turn that gives the key from a private source (for example the
+  clipboard of the browser that showed it), never from chat text or model
+  input. The client checks the form before it sends.
+- An env file must be there first: the state key job makes `plan/stripe.env`
+  and `apply/stripe.env`. The form cannot tell a read key from a write key,
+  so the `tofu/stripe` plan is the proof of `stripe-plan`.
+
+Not on this route: the `tofu/customers` shared-state apply. The GitHub App
+step of #1166 is a permission click in the browser and places no key.
+
 ### Bounded read-only Console and Keycloak plans (#1020)
 
 Source adds exactly `tofu-plan-console SHA` and `tofu-plan-keycloak SHA`
@@ -205,6 +408,107 @@ review or approval: the coordinator still owns those gates and the Deploy record
    existing read-only evidence does not establish state existence, report that
    gap separately; do not infer it or add a state/write route. No apply follows
    from this approval. Retain the Deploy/issue until verified.
+
+### Detached jobs and live output (#1170)
+
+Before this, a request held one SSH connection for the whole job, the client
+dropped the job's stderr (so the lock `waiting:` and `got` lines never
+showed), and Arc saw the output only when the job ended. A dropped connection
+made the outcome UNKNOWN. So one Arc session ran one job at a time.
+
+Three more wire forms on the same certificate route. None adds a sudo rule:
+
+| Wire form | What it does |
+|---|---|
+| `job-start <fixed command>` | Checks the command exactly as the plain form does (same jobs, same SHA rules, same Haven-only routes), then starts it in a new session that does not end with the SSH connection. Answers `{"job": "<id>", "command": ...}` at once. `781 device-pickup` is refused: its private link must never go to a file. |
+| `job-read <id> <offset>` | Answers the job's state (`starting`, `running`, `done` or `lost`), its exit code when done, and up to 64 KiB of new output from `offset`, in whole lines. `next` is the offset for the next read. |
+| `job-start-as <caller> <fixed command>` | The same as `job-start`, and the job record keeps `<caller>`: a short name (`[a-z0-9][a-z0-9._-]`, at most 40) that the agent or sub-agent gives itself. |
+| `job-list` | The newest 50 jobs of this account: id, command, who started it, state, exit code. |
+
+Rules:
+
+- The job's stdout and stderr both go to one file, so a reader sees the lock
+  lines as they happen. The exit codes are the same as the plain form: the
+  first nonzero owner stops the job, and 124 means the owner's outcome is
+  unknown.
+- Each account has its own folder, `/run/platform-operator-jobs/<account>`,
+  made by the role at boot (tmpfs, `0700`, owned by that account). arc-operator
+  cannot read aegis-operator jobs, and the other way. Root can read both.
+- Each job records who started it, and `job-read` and `job-list` show it:
+  `caller`, `key_id` and `serial`. `caller` is the caller's own word. It is a
+  label for people who read the list, never a permission, and the account
+  bounds do not change with it. `key_id` and `serial` come from the SSH
+  certificate that opened the session: sshd writes them (`ExposeAuthInfo yes`
+  in the account's `Match` block), so a caller cannot choose them. OpenBao
+  sets the key id from the machine login and a hash of the public key. The
+  OpenBao audit log does not show it in plain text (responses are hashed by
+  default), so match a job to a login by its time and account, not by
+  searching the audit log for the key id. `serial` is a string, so no JSON
+  reader rounds it. All three are `null` on a job from before this record,
+  or when sshd gave no certificate file.
+- Keep `key_id` out of issues, pull requests and chat: it holds a key hash,
+  and the [secret rules](secrets/README.md) keep key ids out of public text.
+  Quote the job id and the caller label instead.
+- A disconnect no longer makes the outcome UNKNOWN: read the job again by its
+  id. `lost` means the job's process ended without an exit code (for example a
+  reboot); reconcile it, never start it again blindly.
+- One job keeps at most 8 MiB of output; after that the job runs on and its
+  output is drained, not kept, so an owner never fails a write. The selector
+  refuses a new start when 500 jobs or 64 MiB of output are kept, because
+  `/run` also holds the gateway locks. It removes only finished jobs older than
+  seven days; running and lost jobs stay.
+- `job-read` gives whole lines while a job runs; the last part of a line comes
+  in a later read. `follow` raises `FollowBroken` with the offset to read again
+  from when a read fails.
+- A refusal (bad command, other account, limits) exits 2, which the client
+  reports like any nonzero transport result. Check `job-list` before you start
+  the same job again.
+- Revoke: jobs now outlive the connection. Before an explicit revoke, read
+  `job-list` and reconcile every `running` job.
+- An owner already never prints a secret value (each owner's own rule). The job
+  file holds only what the plain form already sent to Arc over SSH.
+- Many sessions of one machine can start and read jobs at the same time. The
+  code locks still decide which jobs run together (gateway-access.md, Locks and
+  merges). A job id is not an approval: the Deploy record and Samuel's go still
+  come first.
+
+The client library has `start(command, config)`, `read(job, offset, config)`,
+`jobs(config)` and `follow(job, config, on_output)`. `follow` reads every 10
+seconds (a new five-minute certificate each read) and gives each new piece of
+output to the caller, so Arc can post it to the thread or issue as it comes.
+
+Live acceptance, after the role run that installs this: start
+`job-start wazuh-status`, read it to `done`, then start a check job (for
+example `wazuh-manager-check SHA`), close the connection at once, and read the
+job to `done` from a new connection. Check that logind does not kill the
+detached job when the SSH session closes (`KillUserProcesses=no`, the Debian
+default).
+
+### Batch run (piece E)
+
+Many agents merge; one batch run deploys what they merged
+([gateway access](gateway-access.md), The batch run). Samuel approved these
+menu rows on 14 November 2026, 02:53 UTC. Both accounts (arc-operator and
+aegis-operator) have them; none is Haven only.
+
+| Wire form | Runs | Lane |
+|---|---|---|
+| `batch-plan SHA` | `platform-batch plan SHA`: the dry run, changes nothing | no-stop |
+| `batch-run RECORD SHA` | `platform-batch run RECORD SHA`: the role run, the security manager check and the security manager, as the batch map asks | no-stop |
+| `batch-status` | `platform-batch status`: last good run, timer, what a run at main would do | no-stop |
+| `batch-timer-off` | `platform-batch timer off` | no-stop |
+| `batch-timer-on RECORD` | `platform-batch timer on RECORD`: unattended runs every 6 hours, each under RECORD | named-go |
+
+- `RECORD` is the Deploy record number (1 to 7 digits); the receipt keeps it.
+  `SHA` is a full commit on main. No `main`, no option.
+- `batch-timer-on` is named-go: Samuel's go must be on the Deploy record it
+  names. The code cannot check a go; it checks only that a record number is
+  given, and every timer run names that record in its receipt.
+- Start a run as a job, so it outlives the connection:
+  `job-start-as <caller> batch-run RECORD SHA`, then `job-read`.
+- A run refuses with nothing done when a changed file has no rule in
+  `scripts/gateway/batch-map.toml`, or when a step is not no-stop or deletes
+  at that commit.
 
 ### Final Wazuh status
 
@@ -268,7 +572,8 @@ host delivery. Haven/Arc/Cato
 remain in place, and the separate Aegis host stays off. Installing these source
 changes is a reviewed main/Deploy stage, not a new human approval hold.
 
-Each owner runs as a separate absolute sudo -n argv invocation, with closed stdin and sanitized
+Each owner runs as a separate absolute sudo -n argv invocation, with closed stdin (the one
+exception is the key input job of #1166, which gets the session input) and sanitized
 environment. No shell evaluation.
 SHA-bound owners verify source on main and take their existing locks.
 The status route uses installed code and retains its existing lock behavior.
@@ -288,7 +593,7 @@ from a successful SSH login.
 ephemeral Ed25519 key/cert on /dev/shm, five-minute OpenBao signing with the existing explicit machine
 token file, strict pinned known_hosts, no SSH agent/config/forwarding/multiplexing/password fallback,
 and bounded private capture. It is a library, not a raw-output CLI. Owner-installed config supplies
-gateway_host, openbao_addr, openbao_ca (if private trust), known_hosts, machine_token_file, staff_issuer
+gateway_host, openbao_addr (one origin, or a list of every Raft voter: the next voter is tried only when one is down, times out or answers 5xx; after a timeout the next voter may sign a second five-minute certificate), openbao_ca (if private trust), known_hosts, machine_token_file, staff_issuer
 and samuel_private_audience. These are trusted deployment settings, never chat overrides.
 The stock token sink is /run/openbao-agent/token, owned by openbao-agent:openbao-token mode 0640;
 the client accepts only that exact service owner/group/mode or a root/current-user owner-only file.

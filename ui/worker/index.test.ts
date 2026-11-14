@@ -36,11 +36,26 @@ describe('handleApi', () => {
       email: 'sam@acme.example',
       name: 'sam',
       uid: UID,
+      secondStep: null,
       accountsUrl: null,
       staff: false,
       accounts: [],
     })
     expect(res.headers.get('cache-control')).toBe('no-store')
+  })
+
+  it('says whether this sign-in used a second step', async () => {
+    const me = async (amr: string[]) =>
+      (
+        (await (
+          await handleApi(get('/api/me'), env(), {
+            verify: async () => ({ ...(await signedIn()), amr }),
+          })
+        ).json()) as { secondStep: boolean | null }
+      ).secondStep
+    expect(await me(['pwd'])).toBe(false)
+    expect(await me(['pwd', 'otp'])).toBe(true)
+    expect(await me(['pwd', 'hwk'])).toBe(true)
   })
 
   it("returns only that person's claws", async () => {

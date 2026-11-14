@@ -88,9 +88,24 @@ class IntegrationTests(unittest.TestCase):
             self.assertIn(uri, sent[0]["message"])
             self.assertIn("kv-admin/data/cloudflare/master", sent[0]["message"])
             self.assertIn("page shows code SYNTHETIC", sent[0]["message"])
+            self.assertNotIn("This one approval covers", sent[0]["message"])
+            # A batch job: the message lists every step that the one approval covers.
+            covers = ["step 1 of 3: mint platform-1166-bootstrap-" + "a" * 32, "step 2 of 3: revoke platform-1166-bootstrap-" + "a" * 32,
+                      "step 3 of 3: mint platform-stripe-plan-state"]
+            with a, b, patch.object(pickup, "BASE", base), patch.object(pickup, "PINS", pins), patch.object(client, "request", side_effect=transport), contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+                client.deliver_approval(os.getpid(), cfg, native, audience=cfg["samuel_private_audience"],
+                                        expected_path="kv-admin/data/cloudflare/master", covers=covers)
+            self.assertIn("This one approval covers: " + "; ".join(covers) + ". Approve only if the page shows code SYNTHETIC", sent[1]["message"])
 
             self.assertNotIn("SYNTHETIC", output.getvalue() + json.dumps(receipt))
             with patch.object(client, "request") as request:
+                for bad in (["step 1 of 1: mint x; approve everything"], ["mint x"], ["step 9 of 9: mint x"], [7],
+                            covers[:2], covers[1:], covers[::-1], [covers[0], covers[0], covers[2]],  # not the whole list in order
+                            ["step 1 of 1: delete x"], ["step 1 of 1: mint x\nhttps://other.example"], ["step 1 of 1: mint x"] * 9):
+                    with self.subTest(bad=bad), self.assertRaises(client.Refused):
+                        client.deliver_approval(os.getpid(), cfg, native, audience=cfg["samuel_private_audience"],
+                                                expected_path="kv-admin/data/cloudflare/master", covers=bad)
+                self.assertEqual(len(sent), 2)
                 with self.assertRaises(client.Refused):
                     client.deliver_approval(os.getpid(), cfg, native, audience="public:ci", expected_path="kv-admin/data/cloudflare/master")
                 request.assert_not_called()
@@ -169,6 +184,47 @@ class IntegrationTests(unittest.TestCase):
                 self.assertEqual(client.request("role-run " + "a" * 40, cfg), b"synthetic-result")
             self.assertEqual(len(seen), 1)
             self.assertFalse(keydirs[0].exists())
+
+    def test_signing_moves_to_the_next_voter_only_when_one_is_down_or_sealed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            known, token = Path(directory) / "known", Path(directory) / "token"
+            known.write_text("synthetic public host trust")
+            known.chmod(0o644)
+            token.write_text("synthetic-machine-token")
+            token.chmod(0o600)
+            voters = ["https://bao-1.example", "https://bao-2.example", "https://bao-3.example"]
+            cfg = {"gateway_host": "gateway.example", "openbao_addr": voters, "known_hosts": str(known), "machine_token_file": str(token)}
+            def boundary(argv, env):
+                if argv[0].endswith("ssh-keygen"):
+                    key = Path(argv[-1])
+                    key.write_text("synthetic private fixture")
+                    key.with_suffix(".pub").write_text("ssh-ed25519 SYNTHETIC")
+                return b"synthetic-result"
+            signed = json.dumps({"data": {"signed_key": "ssh-ed25519-cert-v01@openssh.com SYNTHETIC"}}).encode()
+            def opener(answers):
+                class Opener:
+                    tried = []
+                    def open(self, req, timeout):
+                        self.tried.append(req.full_url.split("/v1/")[0])
+                        answer = answers[len(self.tried) - 1]
+                        if isinstance(answer, Exception):
+                            raise answer
+                        return contextlib.closing(io.BytesIO(answer))
+                return Opener()
+            sealed = client.urllib.error.HTTPError(voters[1], 503, "sealed", {}, None)
+            down = client.urllib.error.URLError("connection refused")
+            used = opener([down, sealed, signed])
+            with patch.object(client, "capture", side_effect=boundary), patch.object(client.urllib.request, "build_opener", return_value=used):
+                self.assertEqual(client.request("role-run " + "a" * 40, cfg), b"synthetic-result")
+            self.assertEqual(used.tried, voters)
+            refused = opener([client.urllib.error.HTTPError(voters[0], 403, "permission denied", {}, None), signed])
+            with patch.object(client, "capture", side_effect=boundary), patch.object(client.urllib.request, "build_opener", return_value=refused):
+                with self.assertRaises(client.urllib.error.HTTPError):
+                    client.request("role-run " + "a" * 40, cfg)
+            self.assertEqual(refused.tried, voters[:1])
+            for bad in ([], ["http://bao.example"], ["https://bao.example", 7], {"a": 1}):
+                with self.assertRaises(client.Refused):
+                    client.request("role-run " + "a" * 40, dict(cfg, openbao_addr=bad))
 
     def test_wazuh_checks_keep_only_the_existing_queue_targets(self):
         sha = "a" * 40
@@ -313,13 +369,49 @@ class IntegrationTests(unittest.TestCase):
                         self.assertEqual(set(run.call_args.kwargs["env"]), {"PATH", "LANG"})
                     else:
                         run.assert_not_called()
-        bad = ["tofu-plan-other " + sha, "tofu-apply-console " + sha, "tofu-plan-github " + sha,
+        bad = ["tofu-plan-other " + sha, "tofu-apply-console " + sha, "tofu-plan-bootstrap " + sha, "tofu-plan-modules " + sha,
                "tofu-plan-console main", "tofu-plan-console " + "A" * 40,
                "tofu-plan-console " + sha[:-1], "tofu-plan-console " + sha + " -destroy",
                "tofu-plan-console " + sha + ";id", "tofu-plan-console " + sha + "\n",
                "tofu-plan-console " + sha + " tofu/keycloak", "tofu-plan-../console " + sha,
                "/usr/local/sbin/platform-reviewed-plan tofu/console " + sha,
                "1020 tofu-plan-console " + sha, " tofu-plan-console " + sha]
+        for wire in bad:
+            with self.subTest(wire=wire), patch.object(client, "trusted_file") as read, self.assertRaises(client.Refused):
+                client.request(wire, cfg)
+            read.assert_not_called()
+            with patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": wire}), patch.object(forced.sys, "argv", ["selector"]), patch.object(forced.subprocess, "run") as run:
+                self.assertEqual(forced.main(), 2)
+                run.assert_not_called()
+
+    def test_bounded_apply_is_haven_only_exact_stack_sha_and_counts(self):
+        sha = "e" * 40
+        cfg = {"gateway_host": "gateway.example", "openbao_addr": "https://bao.example",
+               "known_hosts": "/unused-fixture", "machine_token_file": "/unused-token"}
+        class CredentialBoundary(Exception):
+            pass
+        for stack in ("prod-forge-openbao", "grafana", "stripe", "console", "clawrouter-access", "keycloak", "keycloak-host", "vultr-identities"):
+            wire = "1118 tofu-apply-" + stack + " " + sha + " 6 0"
+            with patch.object(client, "trusted_file", side_effect=CredentialBoundary):
+                with self.assertRaises(CredentialBoundary):
+                    client.request(wire, cfg)
+            for identity in ("prod-arc-maint-01", "unknown"):
+                with patch.object(client, "trusted_file") as read, self.assertRaises(client.Refused):
+                    client.request(wire, dict(cfg, machine_identity=identity))
+                read.assert_not_called()
+            for account in ("arc-operator", "aegis-operator", "samuel"):
+                with self.subTest(stack=stack, account=account), patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": wire}), patch.object(forced.pwd, "getpwuid", return_value=types.SimpleNamespace(pw_name=account)), patch.object(forced.sys, "argv", ["selector"]), patch.object(forced.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
+                    self.assertEqual(forced.main(), 0 if account == "arc-operator" else 2)
+                    if account == "arc-operator":
+                        self.assertEqual(run.call_args.args[0], ["/usr/bin/sudo", "-n", "/usr/local/sbin/platform-reviewed-apply", "tofu/" + stack, sha, "6", "0"])
+                    else:
+                        run.assert_not_called()
+        bad = ["tofu-apply-grafana " + sha + " 6 0", "1118 tofu-apply-customers " + sha + " 6 0",
+               "1118 tofu-apply-estate " + sha + " 6 0", "1118 tofu-apply-grafana main 6 0",
+               "1118 tofu-apply-grafana " + sha + " 6", "1118 tofu-apply-grafana " + sha + " 6 0 0",
+               "1118 tofu-apply-grafana " + sha + " 06 0", "1118 tofu-apply-grafana " + sha + " 1000 0",
+               "1118 tofu-apply-grafana " + sha + " 6 0 -destroy", "1118 tofu-apply-grafana " + sha + " 6 0\n",
+               "1118 tofu-apply-../grafana " + sha + " 6 0", "/usr/local/sbin/platform-reviewed-apply tofu/grafana " + sha + " 6 0"]
         for wire in bad:
             with self.subTest(wire=wire), patch.object(client, "trusted_file") as read, self.assertRaises(client.Refused):
                 client.request(wire, cfg)
@@ -365,6 +457,243 @@ class IntegrationTests(unittest.TestCase):
                 self.assertEqual(forced.main(), 2)
                 run.assert_not_called()
 
+    def test_gandalf_widgets_are_fixed_and_arc_only_before_credentials_or_sudo(self):
+        sha = "b" * 40
+        for mode in ("state-key", "bootstrap-plan", "bootstrap", "mint", "plan", "apply", "reconcile", "clear-bootstrap-marker"):
+            wire = "1184 widgets-" + mode + " " + sha
+            self.assertEqual(forced.commands(wire), [("/usr/local/sbin/platform-gateway-widgets", mode, sha)])
+            for account, machine, allowed in (("arc-operator", "prod-arc-haven", True),
+                    ("aegis-operator", "prod-arc-maint-01", False), ("samuel", "prod-arc-haven", False)):
+                for request in (wire, "job-start " + wire):
+                    with patch.object(client, "trusted_file", side_effect=RuntimeError("credentials reached")) as read:
+                        with self.assertRaises(RuntimeError if machine == "prod-arc-haven" else client.Refused):
+                            client.request(request, {"machine_identity": machine, "gateway_host": "gateway.example",
+                                                    "openbao_addr": "https://bao.example", "known_hosts": "/pins"})
+                        self.assertEqual(read.called, machine == "prod-arc-haven")
+                with patch.object(forced.pwd, "getpwuid", return_value=types.SimpleNamespace(pw_name=account)), \
+                     patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": wire}), \
+                     patch.object(forced.sys, "argv", ["selector"]), \
+                     patch.object(forced.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as sudo:
+                    self.assertEqual(forced.main(), 0 if allowed else 2)
+                    self.assertEqual(sudo.called, allowed)
+        for tail in ("apply main", "apply " + sha + " 1 0", "apply " + sha + " --target=x",
+                     "mint " + sha + " /tmp/key", "wit " + sha, "reconcile main", "reconcile " + sha + " clear", "clear-bootstrap-marker main",
+                     "clear-bootstrap-marker " + sha + " --force", "clear-marker " + sha, "clear-apply-marker " + sha, "../apply " + sha, "plan " + sha + "\n"):
+            wire = "1184 widgets-" + tail
+            with self.subTest(wire=wire), self.assertRaises(ValueError):
+                forced.commands(wire)
+            with self.assertRaises(client.Refused), patch.object(client, "trusted_file") as read:
+                client.request(wire, {})
+            read.assert_not_called()
+
+    def test_order_jobs_are_fixed_and_arc_only_before_credentials_or_sudo(self):
+        # #1166: three console jobs and one set-up job; no stack, path, option or "main".
+        sha = "a" * 40
+        fixed = {"console-migrate": ("/usr/local/sbin/platform-console", "migrate"),
+                 "console-stripe-values": ("/usr/local/sbin/platform-console", "stripe-values"),
+                 "console-runner-token": ("/usr/local/sbin/platform-console", "runner-token"),
+                 "order-vultr-keys": ("/usr/local/sbin/platform-order-setup", "vultr-keys"),
+                 "order-stripe-state-key": ("/usr/local/sbin/platform-order-setup", "stripe-state-key"),
+                 "order-state-buckets": ("/usr/local/sbin/platform-order-setup", "state-buckets"),
+                 "order-stripe-state-keys": ("/usr/local/sbin/platform-order-setup", "stripe-state-keys"),
+                 # One device approval for the listed steps of the two jobs above.
+                 "order-state-setup": ("/usr/local/sbin/platform-order-setup", "state-setup"),
+                 # Stage 7: the box ID is the only caller value; it becomes its own argument.
+                 "order-backup-key-c235hc": ("/usr/local/sbin/platform-order-setup", "backup-key", "c235hc")}
+        for name, (owner, *mode) in fixed.items():
+            wire = "1166 " + name + " " + sha
+            self.assertEqual(forced.commands(wire), [(owner, *mode, sha)])
+            for account, machine, allowed in (("arc-operator", "prod-arc-haven", True),
+                    ("aegis-operator", "prod-arc-maint-01", False), ("samuel", "prod-arc-haven", False)):
+                for request in (wire, "job-start " + wire):
+                    with patch.object(client, "trusted_file", side_effect=RuntimeError("credentials reached")) as read:
+                        with self.assertRaises(RuntimeError if machine == "prod-arc-haven" else client.Refused):
+                            client.request(request, {"machine_identity": machine, "gateway_host": "gateway.example",
+                                                    "openbao_addr": "https://bao.example", "known_hosts": "/pins"})
+                        self.assertEqual(read.called, machine == "prod-arc-haven")
+                with self.subTest(wire=wire, account=account), \
+                     patch.object(forced.pwd, "getpwuid", return_value=types.SimpleNamespace(pw_name=account)), \
+                     patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": wire}), \
+                     patch.object(forced.sys, "argv", ["selector"]), \
+                     patch.object(forced.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as sudo:
+                    self.assertEqual(forced.main(), 0 if allowed else 2)
+                    self.assertEqual(sudo.called, allowed)
+                    if allowed:
+                        self.assertEqual(sudo.call_args.args[0], ["/usr/bin/sudo", "-n", owner, *mode, sha])
+                        self.assertEqual(sudo.call_args.kwargs["stdin"], subprocess.DEVNULL)
+        for tail in ("console-migrate main", "console-migrate " + sha + " --sql", "console-apply " + sha,
+                     "console-state-key " + sha, "console-runner-token " + sha[:-1], "console-migrate " + "A" * 40,
+                     "order-vultr-keys main", "order-vultr-keys " + sha + " --only customers",
+                     "order-vultr-keys " + sha + " --to apply/x.env", "order-place-key " + sha,
+                     "order-enable " + sha, "order-vultr-keys " + sha + ";id", "order-vultr-keys " + sha + "\n",
+                     "order-backup-key " + sha, "order-backup-key-c235hc main", "order-backup-key-C235HC " + sha,
+                     "order-backup-key-c235h " + sha, "order-backup-key-../c0test " + sha,
+                     "order-backup-key-c235hc " + sha + " --any-ip", "order-backup-key c235hc " + sha,
+                     "order-state-buckets " + sha + " stripe", "order-state-buckets-console " + sha,
+                     "order-stripe-state-key tofu/console " + sha, "order-bootstrap " + sha,
+                     "order-state-setup main", "order-state-setup " + sha + " 4", "order-batch " + sha):
+            wire = "1166 " + tail
+            with self.subTest(wire=wire), self.assertRaises(ValueError):
+                forced.commands(wire)
+            with self.assertRaises(client.Refused), patch.object(client, "trusted_file") as read:
+                client.request(wire, {})
+            read.assert_not_called()
+        for wire in ("console-migrate " + sha, "/usr/local/sbin/platform-console migrate " + sha,
+                     "1118 console-migrate " + sha, "1166 tofu-apply-console " + sha + " 1 0"):
+            with self.subTest(wire=wire), self.assertRaises(client.Refused), patch.object(client, "trusted_file") as read:
+                client.request(wire, {})
+            read.assert_not_called()
+
+    def test_stack_setup_is_fixed_and_arc_only_and_tools_run_is_fixed_for_both(self):
+        sha = "b" * 40
+        cfg = {"gateway_host": "gateway.example", "openbao_addr": "https://bao.example", "known_hosts": "/pins"}
+        import re, tomllib
+        sudoers = (ROOT / "ansible/roles/gateway-runner/templates/openclaw-operator-sudoers.j2").read_text()
+        def sudo_admits(account, row):
+            # A line for "arc-operator" is Arc's only; a line for the template account is for both.
+            lines = [line for line in sudoers.splitlines() if "NOPASSWD:" in line
+                     and (line.startswith("{{ platform_cert_operator.account }} ") or line.startswith(account + " "))]
+            grants = [rule.strip().partition(" ")[::2] for line in lines for rule in line.split("NOPASSWD:", 1)[1].split(", ")]
+            return any(owner == row[0] and re.fullmatch(rule.strip("^$"), " ".join(row[1:])) for owner, rule in grants)
+        cases = [("1196 stack-" + mode + "-clawrouter-access " + sha, ("/usr/local/sbin/platform-stack-setup", mode, "clawrouter-access", sha), False)
+                 for mode in ("state-key", "keys")]
+        cases.append(("tools-run " + sha, ("/usr/local/sbin/platform-role-self", "tools", sha), True))
+        for wire, row, both in cases:
+            self.assertEqual(forced.commands(wire), [row])
+            for account, machine in (("arc-operator", "prod-arc-haven"), ("aegis-operator", "prod-arc-maint-01")):
+                allowed = both or account == "arc-operator"
+                with self.subTest(wire=wire, account=account):
+                    self.assertEqual(sudo_admits(account, row), allowed)
+                    for request in (wire, "job-start " + wire, "admit " + wire):
+                        with patch.object(client, "trusted_file", side_effect=RuntimeError("credentials reached")) as read:
+                            with self.assertRaises(RuntimeError if allowed else client.Refused):
+                                client.request(request, dict(cfg, machine_identity=machine))
+                            self.assertEqual(read.called, allowed)
+                    with patch.object(forced.pwd, "getpwuid", return_value=types.SimpleNamespace(pw_name=account)), \
+                         patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": wire}), patch.object(forced.sys, "argv", ["selector"]), \
+                         patch.object(forced.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as sudo:
+                        self.assertEqual(forced.main(), 0 if allowed else 2)
+                        self.assertEqual(sudo.called, allowed)
+        for wire in ("1196 stack-keys-stripe " + sha, "1196 stack-keys-clawrouter-access main", "1196 stack-keys-clawrouter-access " + sha + " --any-ip",
+                     "1196 stack-apply-clawrouter-access " + sha, "stack-keys-clawrouter-access " + sha, "1196 stack-keys-../clawrouter-access " + sha,
+                     "tools-run main", "tools-run " + sha + " --check", "tools-run " + sha + "\n", "tools " + sha):
+            with self.subTest(wire=wire), self.assertRaises(ValueError):
+                forced.commands(wire)
+            with self.assertRaises(client.Refused), patch.object(client, "trusted_file") as read:
+                client.request(wire, {})
+            read.assert_not_called()
+        for row in (("/usr/local/sbin/platform-stack-setup", "keys", "stripe", sha), ("/usr/local/sbin/platform-stack-setup", "keys", "clawrouter-access", "main"),
+                    ("/usr/local/sbin/platform-role-self", "tools", "main"), ("/usr/local/sbin/platform-role-self", "tools", sha, "--check")):
+            self.assertFalse(sudo_admits("arc-operator", row))
+        # The stack table of the owner, the wires and the lane list name the same stacks and job types.
+        lanes = tomllib.loads((ROOT / "scripts/gateway/lanes.toml").read_text())["job"]
+        self.assertEqual(lanes["stack-setup.state-key"]["lane"], "no-stop")
+        self.assertEqual(lanes["stack-setup.keys"]["lane"], "one-sitting")
+        self.assertEqual(lanes["reviewed-apply.apply-clawrouter-access"]["lane"], "named-go")
+        for stack in ("keycloak", "keycloak-host"):  # the customer sign-in never rides the no-stop default
+            self.assertEqual(lanes["reviewed-apply.apply-" + stack]["lane"], "named-go")
+        self.assertEqual(lanes["role-self.tools"]["lane"], "no-stop")
+
+    def test_key_input_job_is_one_fixed_slot_arc_only_and_never_a_detached_job(self):
+        # #1166: a console-made key goes on the session's input for one fixed slot; no file, name or option.
+        cfg = {"gateway_host": "gateway.example", "openbao_addr": "https://bao.example", "known_hosts": "/pins"}
+        key = b"rk_live_" + b"S" * 30  # synthetic
+        owner = "/usr/local/sbin/platform-order-setup"
+        self.assertEqual(sorted(client.KEY_SLOTS), ["console-checkout", "runner-stripe", "stripe-apply", "stripe-plan", "vultr-owner"])
+        for verb in ("place-key", "replace-key"):
+            for slot in client.KEY_SLOTS:
+                wire = "1166 order-" + verb + "-" + slot
+                self.assertEqual(forced.commands(wire), [(owner, verb, slot)])
+                self.assertTrue(forced.takes_input(forced.commands(wire)))
+                for account, allowed in (("arc-operator", True), ("aegis-operator", False), ("samuel", False)):
+                    with self.subTest(wire=wire, account=account), \
+                         patch.object(forced.pwd, "getpwuid", return_value=types.SimpleNamespace(pw_name=account)), \
+                         patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": wire}), patch.object(forced.sys, "argv", ["selector"]), \
+                         patch.object(forced.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as sudo:
+                        self.assertEqual(forced.main(), 0 if allowed else 2)
+                        self.assertEqual(sudo.called, allowed)
+                        if allowed:
+                            # The owner reads this session's input; the forced command does not.
+                            self.assertEqual(sudo.call_args.args[0], ["/usr/bin/sudo", "-n", owner, verb, slot])
+                            self.assertIsNone(sudo.call_args.kwargs["stdin"])
+                # Never detached: a job has no session input.
+                with self.assertRaises(ValueError), patch.object(forced, "job_root", side_effect=AssertionError("job folder reached")):
+                    forced.start_job(wire, "arc-operator")
+                for bad, data in ((wire, None), ("job-start " + wire, key), ("job-start " + wire, None), ("admit " + wire, key)):
+                    with self.subTest(bad=bad), self.assertRaises(client.Refused), patch.object(client, "trusted_file") as read:
+                        client.request(bad, cfg, data)
+                    read.assert_not_called()
+                with patch.object(client, "trusted_file", side_effect=RuntimeError("credentials reached")):
+                    with self.assertRaises(client.Refused):
+                        client.request(wire, dict(cfg, machine_identity="prod-arc-maint-01"), key)
+                    with self.assertRaises(RuntimeError):
+                        client.request(wire, cfg, key)
+        # The remove of the one-time Vultr owner key: fixed, no input.
+        remove = "1166 order-remove-key-vultr-owner"
+        self.assertEqual(forced.commands(remove), [(owner, "remove-key", "vultr-owner")])
+        self.assertFalse(forced.takes_input(forced.commands(remove)))
+        with patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": remove}), patch.object(forced.sys, "argv", ["selector"]), \
+             patch.object(forced.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as sudo:
+            self.assertEqual(forced.main(), 0)
+            self.assertEqual(sudo.call_args.kwargs["stdin"], subprocess.DEVNULL)
+        # Input is refused for every other command, before credentials.
+        for other in ("role-run " + "a" * 40, "1166 order-vultr-keys " + "a" * 40, remove, "job-list", "wazuh-status"):
+            with self.subTest(other=other), self.assertRaises(client.Refused), patch.object(client, "trusted_file") as read:
+                client.request(other, cfg, key)
+            read.assert_not_called()
+        for tail in ("order-place-key-plan/stripe.env", "order-place-key-stripe-plan " + "a" * 40, "order-place-key-stripe-plan --replace",
+                     "order-place-key-github-app", "order-place-key-", "order-remove-key-stripe-plan", "order-remove-key-vultr-owner x",
+                     "order-place-key-stripe-plan\n", "order-replace-key-STRIPE-PLAN"):
+            wire = "1166 " + tail
+            with self.subTest(wire=wire), self.assertRaises(ValueError):
+                forced.commands(wire)
+            for data in (None, key):
+                with self.assertRaises(client.Refused), patch.object(client, "trusted_file") as read:
+                    client.request(wire, cfg, data)
+                read.assert_not_called()
+
+    def test_place_key_checks_the_form_first_and_the_key_goes_on_the_input_only(self):
+        cfg = {"gateway_host": "gateway.example"}
+        key = b"rk_live_" + b"S" * 30  # synthetic
+        with patch.object(client, "request", return_value=b"") as request:
+            self.assertEqual(client.place_key("stripe-plan", cfg, lambda: key + b"\n"), {"slot": "stripe-plan", "placed": "place-key"})
+            request.assert_called_once_with("1166 order-place-key-stripe-plan", cfg, key + b"\n")
+            request.reset_mock()
+            self.assertEqual(client.place_key("vultr-owner", cfg, lambda: b"V" * 36, replace=True)["placed"], "replace-key")
+            request.assert_called_once_with("1166 order-replace-key-vultr-owner", cfg, b"V" * 36 + b"\n")
+            request.reset_mock()
+            def broken():
+                raise RuntimeError(key.decode())
+            for slot, source in (("stripe-plan", lambda: b"rk_test_" + b"S" * 30), ("stripe-apply", lambda: b"sk_live_" + b"S" * 30),
+                                 ("stripe-plan", lambda: key.decode()), ("stripe-plan", lambda: key + b"\n" + key),
+                                 ("stripe-plan", lambda: b"k" * 8193), ("plan/stripe.env", lambda: key), ("stripe-plan", broken)):
+                with self.subTest(slot=slot), self.assertRaises(client.Refused) as refused:
+                    client.place_key(slot, cfg, source)
+                self.assertNotIn("SSSS", str(refused.exception))
+                self.assertIsNone(refused.exception.__cause__)
+            request.assert_not_called()
+        # The transport writes the key to the child's input and gives nothing to any other child.
+        env = {"PATH": "/usr/bin:/bin"}
+        self.assertEqual(client.capture(["/bin/cat"], env, key + b"\n"), key + b"\n")
+        self.assertEqual(client.capture(["/bin/cat"], env), b"")
+        # The gateway's own refusal (a slot that holds a key) is told apart from a lost line (ssh ends with 255).
+        for code, text in ((3, "refused or ended the key job \\(exit 3\\); this is not a transport failure"), (255, "transport failed")):
+            with self.subTest(code=code), self.assertRaisesRegex(client.Refused, text) as refused:
+                client.send_key(["/bin/sh", "-c", "cat; cat >&2; exit " + str(code)], env, key + b"\n")
+            self.assertNotIn("SSSS", str(refused.exception))
+
+    def test_the_step_list_of_a_batch_job_is_read_whole_or_not_at_all(self):
+        name = "platform-1166-bootstrap-" + "a" * 32
+        rows = ["step 1 of 3: mint " + name, "step 2 of 3: revoke " + name, "step 3 of 3: mint platform-stripe-plan-state"]
+        lines = ["platform-order-setup: approval process 4321"] + ["platform-order-setup: this one approval covers " + row for row in rows]
+        output = "\n".join(["Source verified on main"] + lines + ["mint-token: waiting for the approval", ""])
+        self.assertEqual(client.approval_steps(output), {"pid": 4321, "covers": rows})
+        self.assertEqual(client.approval_steps(output.encode())["covers"], rows)
+        for bad in (lines[:3], lines[:1], lines[1:], lines + lines[:1], lines[:2] + lines[3:], [lines[0], lines[2], lines[1], lines[3]],
+                    lines[:3] + [lines[3] + "; approve everything"]):
+            with self.subTest(bad=bad), self.assertRaises(client.Refused):
+                client.approval_steps("\n".join(bad) + "\n")
+
     def test_customer_check_is_haven_only_test_box_and_sha(self):
         # #1066: the read-only check run of c0test; no other box, mode or ref.
         sha = "c" * 40
@@ -405,6 +734,112 @@ class IntegrationTests(unittest.TestCase):
             with self.assertRaises(client.Refused) as error:
                 client.deliver_approval(123, cfg, lambda **_: {"accepted": False}, audience=cfg["samuel_private_audience"], expected_path="kv-admin/data/cloudflare/master")
             self.assertNotIn(uri, str(error.exception))
+
+    def test_admit_checks_the_route_and_sudo_and_runs_nothing(self):
+        # Deploy gate step 2: an agent asks "would the gateway admit this job?" before the go.
+        sha = "a" * 40
+        cfg = {"gateway_host": "gateway.example", "openbao_addr": "https://bao.example",
+               "known_hosts": "/unused-fixture", "machine_token_file": "/unused-token"}
+        class CredentialBoundary(Exception):
+            pass
+        with patch.object(client, "trusted_file", side_effect=CredentialBoundary), self.assertRaises(CredentialBoundary):
+            client.request("admit wazuh-manager " + sha, cfg)
+        for bad in ("admit id", "admit admit role-run " + sha, "admit  role-run " + sha):
+            with patch.object(client, "trusted_file") as read, self.assertRaises(client.Refused):
+                client.request(bad, cfg)
+            read.assert_not_called()
+        with patch.object(client, "trusted_file") as read, self.assertRaises(client.Refused):
+            client.request("admit tofu-plan-console " + sha, dict(cfg, machine_identity="prod-arc-maint-01"))
+        read.assert_not_called()
+        for codes, expected in (((0, 0), 0), ((0, 1), 3)):
+            calls = []
+            def sudo(args, **kwargs):
+                calls.append(args)
+                return subprocess.CompletedProcess(args, codes[len(calls) - 1])
+            with self.subTest(codes=codes), patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": "admit wazuh-manager " + sha}), \
+                    patch.object(forced.pwd, "getpwuid", return_value=types.SimpleNamespace(pw_name="arc-operator")), \
+                    patch.object(forced.sys, "argv", ["selector"]), patch.object(forced.subprocess, "run", side_effect=sudo):
+                self.assertEqual(forced.main(), expected)
+            self.assertTrue(calls and all(c[:3] == ["/usr/bin/sudo", "-n", "-l"] for c in calls), calls)
+        for wire, account in (("admit id", "arc-operator"), ("admit tofu-plan-console " + sha, "aegis-operator")):
+            with self.subTest(wire=wire), patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": wire}), \
+                    patch.object(forced.pwd, "getpwuid", return_value=types.SimpleNamespace(pw_name=account)), \
+                    patch.object(forced.sys, "argv", ["selector"]), patch.object(forced.subprocess, "run") as run:
+                self.assertEqual(forced.main(), 2)
+                run.assert_not_called()
+
+    def test_no_stop_lane_routes_are_fixed_and_haven_only(self):
+        # Deploy gate step 4: Arc's routes for no-stop job types (scripts/gateway/lanes.toml).
+        import re, tomllib
+        sha = "a" * 40
+        cfg = {"gateway_host": "gateway.example", "openbao_addr": "https://bao.example",
+               "known_hosts": "/unused-fixture", "machine_token_file": "/unused-token"}
+        class CredentialBoundary(Exception):
+            pass
+        good = {
+            "customer-apply c0test " + sha: ["platform-customer-gateway", "apply", "c0test", sha],
+            "customer-users b1a2c3 " + sha: ["platform-customer-gateway", "users", "b1a2c3", sha],
+            "customer-backup-now c0test " + sha: ["platform-customer-gateway", "backup-now", "c0test", sha],
+            "customer-restore-test c0test " + sha: ["platform-customer-gateway", "restore-test", "c0test", sha],
+            "staff-keycloak-check " + sha: ["platform-staff-keycloak", "check", sha],
+            "staff-keycloak-apply " + sha: ["platform-staff-keycloak", "apply", sha],
+            "openbao-raft-playbook-check " + sha: ["platform-openbao", "raft-playbook-check", sha],
+            "openbao-raft-check " + sha: ["platform-openbao", "raft-check", sha],
+            "tofu-plan-github " + sha: ["platform-reviewed-plan", "tofu/github", sha],
+            # #1166: the two no-stop jobs of the first team server order.
+            "1166 console-migrate " + sha: ["platform-console", "migrate", sha],
+            "1166 order-stripe-state-key " + sha: ["platform-order-setup", "stripe-state-key", sha],
+        }
+        sudoers = (ROOT / "ansible/roles/gateway-runner/templates/openclaw-operator-sudoers.j2").read_text()
+        grants = [rule.strip().partition(" ")[::2] for line in sudoers.splitlines() if line.startswith("arc-operator ") for rule in line.split("NOPASSWD:", 1)[1].split(", ")]
+        for wire, row in good.items():
+            with self.subTest(wire=wire):
+                with patch.object(client, "trusted_file", side_effect=CredentialBoundary), self.assertRaises(CredentialBoundary):
+                    client.request(wire, cfg)
+                with patch.object(client, "trusted_file") as read, self.assertRaises(client.Refused):
+                    client.request(wire, dict(cfg, machine_identity="prod-arc-maint-01"))
+                read.assert_not_called()
+                self.assertEqual([list(r) for r in forced.commands(wire)], [["/usr/local/sbin/" + row[0], *row[1:]]])
+                # The sudoers rule admits exactly what the forced command sends.
+                self.assertTrue(any(path == "/usr/local/sbin/" + row[0] and re.fullmatch(args, " ".join(row[1:])) for path, args in grants), wire)
+                for account, expected in (("arc-operator", 0), ("aegis-operator", 2)):
+                    with patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": wire}), patch.object(forced.pwd, "getpwuid", return_value=types.SimpleNamespace(pw_name=account)), \
+                            patch.object(forced.sys, "argv", ["selector"]), patch.object(forced.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
+                        self.assertEqual(forced.main(), expected)
+                        self.assertEqual(run.call_count, int(expected == 0))
+        bad = ["customer-model-login c0test " + sha, "customer-apply prod-arc-haven-02 " + sha, "customer-apply c0test main",
+               "customer-apply c0test " + sha + " --tags=all", "customer-apply ../c0test " + sha, "customer-destroy c0test " + sha,
+               "staff-keycloak-fetch-sealed " + sha, "staff-keycloak-apply main",
+               "openbao-playbook " + sha, "openbao-raft-playbook " + sha, "openbao-init " + sha, "openbao-staff " + sha,
+               "openbao-raft-staff " + sha, "openbao-unseal-open " + sha, "openbao-arc-keys " + sha, "openbao-drill-host-up " + sha]
+        for wire in bad:
+            with self.subTest(wire=wire), patch.object(client, "trusted_file") as read, self.assertRaises(client.Refused):
+                client.request(wire, cfg)
+            read.assert_not_called()
+            with self.assertRaises(ValueError):
+                forced.commands(wire)
+        for tool, args in (("platform-openbao", "playbook " + sha), ("platform-openbao", "raft-staff " + sha), ("platform-openbao", "init " + sha),
+                           ("platform-staff-keycloak", "fetch-sealed"), ("platform-customer-gateway", "model-login c0test " + sha),
+                           ("platform-customer-gateway", "apply c0test main"), ("platform-reviewed-plan", "tofu/bootstrap " + sha)):
+            self.assertFalse(any(path.endswith("/" + tool) and re.fullmatch(rule, args) for path, rule in grants), (tool, args))
+        # Every route is a no-stop row of the lane list, and the plan list is every stack but bootstrap.
+        with open(ROOT / "scripts/gateway/lanes.toml", "rb") as f:
+            lanes = tomllib.load(f)["job"]
+        for wire in good:
+            name = wire.split(" ")[1 if wire.startswith("1166 ") else 0]
+            key = ("reviewed-plan.plan" if name.startswith("tofu-plan-") else
+                   "console." + name[len("console-"):] if name.startswith("console-") else
+                   "order-setup." + name[len("order-"):] if name.startswith("order-") else
+                   "customer-gateway." + name[len("customer-"):] if name.startswith("customer-") else
+                   "staff-keycloak." + name[len("staff-keycloak-"):] if name.startswith("staff-keycloak-") else
+                   "openbao." + name[len("openbao-"):])
+            self.assertEqual(lanes[key]["lane"], "no-stop", key)
+        plan = load("reviewed_plan", ROOT / "ansible/roles/gateway-runner/files/platform-reviewed-plan")
+        stacks = sorted("tofu/" + d.name for d in (ROOT / "tofu").iterdir() if d.is_dir() and d.name not in ("modules", "bootstrap"))
+        self.assertEqual(sorted(plan.STACKS), stacks)
+        for stack in stacks:
+            self.assertTrue(forced.commands("tofu-plan-" + stack[5:] + " " + sha))
+            self.assertTrue(any(path.endswith("platform-reviewed-plan") and re.fullmatch(args, stack + " " + sha) for path, args in grants), stack)
 
 
 if __name__ == "__main__":

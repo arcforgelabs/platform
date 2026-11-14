@@ -27,10 +27,10 @@ hand_steps = []
 id = "openbao-voter-writers"
 record = 0
 commands = [
-  "sudo -n mint-token --master openbao mint openbao-2-r2-writer --perm 'Workers R2 Storage Bucket Item Write' --bucket arcforge-openbao-snapshots --allow-ip NODE2_IPV4/32 --allow-ip NODE2_IPV6/128 --ttl 90d --fields s3 --env-file /etc/arcforge/secrets/openbao/prod-forge-openbao-2-r2-writer.env",
-  "sudo -n mint-token --master openbao mint openbao-2-audit-writer --perm 'Workers R2 Storage Bucket Item Write' --bucket arcforge-platform-deploy-log --allow-ip NODE2_IPV4/32 --allow-ip NODE2_IPV6/128 --ttl 90d --fields s3 --env-file /etc/arcforge/secrets/openbao/prod-forge-openbao-2-audit-writer.env",
-  "sudo -n mint-token --master openbao mint openbao-3-r2-writer --perm 'Workers R2 Storage Bucket Item Write' --bucket arcforge-openbao-snapshots --allow-ip NODE3_IPV4/32 --allow-ip NODE3_IPV6/128 --ttl 90d --fields s3 --env-file /etc/arcforge/secrets/openbao/prod-forge-openbao-3-r2-writer.env",
-  "sudo -n mint-token --master openbao mint openbao-3-audit-writer --perm 'Workers R2 Storage Bucket Item Write' --bucket arcforge-platform-deploy-log --allow-ip NODE3_IPV4/32 --allow-ip NODE3_IPV6/128 --ttl 90d --fields s3 --env-file /etc/arcforge/secrets/openbao/prod-forge-openbao-3-audit-writer.env",
+  "sudo -n mint-token --master openbao mint openbao-2-r2-writer --perm 'Workers R2 Storage Bucket Item Write' --bucket arcforge-openbao-snapshots --allow-ip NODE2_IPV4/32 --allow-ip NODE2_IPV6/128 --ttl 90d --fields s3 --s3-names R2_ACCESS_KEY_ID,R2_SECRET_ACCESS_KEY --set R2_ACCOUNT_ID=fdc03af65091401927c0557d895df743 --env-file /etc/arcforge/secrets/openbao/prod-forge-openbao-2-r2-writer.env",
+  "sudo -n mint-token --master openbao mint openbao-2-audit-writer --perm 'Workers R2 Storage Bucket Item Write' --bucket arcforge-platform-deploy-log --allow-ip NODE2_IPV4/32 --allow-ip NODE2_IPV6/128 --ttl 90d --fields s3 --s3-names R2_ACCESS_KEY_ID,R2_SECRET_ACCESS_KEY --set R2_ACCOUNT_ID=fdc03af65091401927c0557d895df743 --env-file /etc/arcforge/secrets/openbao/prod-forge-openbao-2-audit-writer.env",
+  "sudo -n mint-token --master openbao mint openbao-3-r2-writer --perm 'Workers R2 Storage Bucket Item Write' --bucket arcforge-openbao-snapshots --allow-ip NODE3_IPV4/32 --allow-ip NODE3_IPV6/128 --ttl 90d --fields s3 --s3-names R2_ACCESS_KEY_ID,R2_SECRET_ACCESS_KEY --set R2_ACCOUNT_ID=fdc03af65091401927c0557d895df743 --env-file /etc/arcforge/secrets/openbao/prod-forge-openbao-3-r2-writer.env",
+  "sudo -n mint-token --master openbao mint openbao-3-audit-writer --perm 'Workers R2 Storage Bucket Item Write' --bucket arcforge-platform-deploy-log --allow-ip NODE3_IPV4/32 --allow-ip NODE3_IPV6/128 --ttl 90d --fields s3 --s3-names R2_ACCESS_KEY_ID,R2_SECRET_ACCESS_KEY --set R2_ACCOUNT_ID=fdc03af65091401927c0557d895df743 --env-file /etc/arcforge/secrets/openbao/prod-forge-openbao-3-audit-writer.env",
 ]
 files = ["scripts/cloudflare/mint-token", "scripts/openbao/staff-approve.sh", "docs/deploy-drafts/openbao-raft/queue.toml"]
 key_reads = ["kv-admin/cloudflare/master", "kv-admin/cloudflare/master", "kv-admin/cloudflare/master", "kv-admin/cloudflare/master"]
@@ -39,13 +39,22 @@ sign_ins = 1
 hand_steps = ["one staff-approve --expect reads.txt --count 4 YubiKey sign-in"]
 
 [[job]]
+id = "openbao-voter-writers-seal"
+record = 0
+commands = ["sudo -n platform-openbao bootstrap main", "merge the bootstrap pull request (four SOPS files) with the four register rows set live"]
+files = ["scripts/openbao/gateway-bootstrap.sh", "secrets/openbao", "docs/secrets/register.toml"]
+deletes = []
+sign_ins = 0
+hand_steps = []
+
+[[job]]
 id = "openbao-raft-role"
 record = 0
 commands = ["sudo -n platform-openbao raft-playbook main"]
 files = ["ansible/inventory/hosts.yml", "ansible/playbooks/openbao-raft.yml", "ansible/roles/openbao", "secrets/openbao", "scripts/openbao", "docs/deploy-drafts/openbao-raft"]
 deletes = []
 sign_ins = 0
-hand_steps = ["BLOCKED until four new encrypted writers and bootstrap/register follow-up are merged"]
+hand_steps = []
 
 [[job]]
 id = "openbao-raft-identities-and-check"

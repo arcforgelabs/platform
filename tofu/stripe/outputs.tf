@@ -1,6 +1,6 @@
-# For tofu/console TF_VAR_checkout_price_ids: product name -> test price.
+# For tofu/console TF_VAR_checkout_price_ids: product name -> live price.
 output "box_price_ids" {
-  description = "catalogue/boxes.json product name -> Stripe sandbox price ID."
+  description = "catalogue/boxes.json product name -> Stripe live price ID."
   value       = { for sku, p in stripe_price.box : sku => p.id }
 }
 
@@ -16,9 +16,19 @@ output "credit_packs" {
   }]
 }
 
-# Register row stripe-sandbox-webhook-secret. Never printed.
+# Register row stripe-live-webhook-secret. Never printed.
 output "webhook_secret" {
-  description = "The sandbox webhook endpoint's signing secret (tofu/console TF_VAR_stripe_test_webhook_secret)."
+  description = "The live webhook endpoint's signing secret (tofu/console TF_VAR_stripe_webhook_secret)."
   sensitive   = true
   value       = stripe_webhook_endpoint.console.secret
+}
+
+# For tofu/console TF_VAR_checkout_coupons (the CHECKOUT_COUPONS binding):
+# the coupon a grant of each promotion applies, and the products it covers.
+output "promotion_coupons" {
+  description = "catalogue/promotions.json name -> {coupon, products}."
+  value = { for k, c in stripe_coupon.promo : k => {
+    coupon   = c.id
+    products = local.promos[k].products
+  } }
 }

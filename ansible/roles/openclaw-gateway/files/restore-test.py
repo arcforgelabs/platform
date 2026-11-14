@@ -157,6 +157,9 @@ def main(argv: list) -> int:
             raise Failed("the restored state has no openclaw.json")
         with open(config) as f:
             restored = moved(json.load(f), state)
+        # The live sandboxPort is pinned to the tunnel's port. The throwaway
+        # uses its own port plus one, so it never takes the live widget port.
+        restored.get("mcp", {}).get("apps", {}).pop("sandboxPort", None)
         with open(config, "w") as f:
             json.dump(restored, f, indent=2)
         live_ids, restored_ids = agent_ids(os.path.join(LIVE, "openclaw.json")), agent_ids(config)

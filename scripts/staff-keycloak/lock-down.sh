@@ -21,7 +21,16 @@ umask 077
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # Installed by the gateway-runner role as /usr/local/sbin/staff-keycloak-*;
 # from a checkout, the file next to this one.
-KC_ADMIN=/usr/local/sbin/staff-keycloak-admin
+# The tool shelf this file runs from (/opt/platform-tools/releases/<id>),
+# else /usr/local, so a job calls only the tools of its own shelf.
+TOOLS=/usr/local
+self="$(readlink -f "$0")"
+case "$self" in
+  /opt/platform-tools/releases/*/sbin/*)
+    shelf="${self%/sbin/*}"
+    [[ "${shelf#/opt/platform-tools/releases/}" =~ ^[0-9a-f]{40}$ ]] && TOOLS="$shelf" ;;
+esac
+KC_ADMIN="$TOOLS/sbin/staff-keycloak-admin"
 [ -x "$KC_ADMIN" ] || KC_ADMIN="$HERE/kc_admin.py"
 HOST="${STAFF_KEYCLOAK_HOST:-prod-staff-keycloak}"
 KEY="${STAFF_KEYCLOAK_SSH_KEY:-/root/.ssh/staff-keycloak-deploy}"

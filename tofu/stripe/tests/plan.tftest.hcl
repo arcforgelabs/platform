@@ -5,6 +5,9 @@ mock_provider "stripe" {
   mock_resource "stripe_price" {
     defaults = { id = "price_mock" }
   }
+  mock_resource "stripe_product" {
+    defaults = { id = "prod_mock" }
+  }
 }
 
 variables {
@@ -59,10 +62,37 @@ run "webhook_only_the_handled_events" {
   }
 }
 
-run "no_live_or_unrestricted_key" {
+run "no_unrestricted_key" {
   command = plan
   variables {
     stripe_api_key = "sk_live_fixture"
   }
   expect_failures = [var.stripe_api_key]
+}
+
+run "no_sandbox_key_in_the_live_state" {
+  command = plan
+  variables {
+    stripe_api_key = "rk_test_fixture"
+  }
+  expect_failures = [var.stripe_api_key]
+}
+
+run "the_team_server_coupon_waives_only_the_team_server" {
+  command = apply
+
+  assert {
+    condition     = stripe_coupon.promo["arcforge-team-server"].percent_off == 100 && stripe_coupon.promo["arcforge-team-server"].duration == "forever" && length(stripe_coupon.promo["arcforge-team-server"].applies_to[0].products) == 1 && stripe_coupon.promo["arcforge-team-server"].applies_to[0].products[0] == stripe_product.box["team-server"].id
+    error_message = "Our team server coupon is 100% off, for good, on the team server product only."
+  }
+
+  assert {
+    condition     = stripe_coupon.promo["arcforge-team-server"].max_redemptions == 5 && stripe_coupon.promo["arcforge-team-server"].metadata["promotion"] == "arcforge-team-server" && stripe_coupon.promo["arcforge-team-server"].metadata["catalogue"] == "promotions"
+    error_message = "The coupon has a use limit and the metadata the order runner checks."
+  }
+
+  assert {
+    condition     = output.promotion_coupons["arcforge-team-server"].products == ["team-server"] && output.promotion_coupons["arcforge-team-server"].coupon == stripe_coupon.promo["arcforge-team-server"].id
+    error_message = "The output gives the console the coupon and the products it covers."
+  }
 }

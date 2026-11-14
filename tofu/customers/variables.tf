@@ -39,6 +39,12 @@ variable "customers_dir" {
   default     = "../../customers"
 }
 
+variable "shared_state_boxes" {
+  type        = set(string)
+  description = "The boxes built before each box had its own state. They stay in the shared state (the default workspace). Every other box has its own state, box-<box id>. Never add a box here; a box leaves this list when it is built again in its own state."
+  default     = ["c0test"]
+}
+
 variable "account_id" {
   type        = string
   description = "Cloudflare account (the same account as the state buckets)."

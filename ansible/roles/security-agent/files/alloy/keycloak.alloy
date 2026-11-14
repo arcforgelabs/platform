@@ -9,7 +9,9 @@
 //                               date Grafana watches (the tailnet name)
 
 // Sign-in and admin events, and everything else Keycloak writes. Wazuh reads
-// the same lines for its rules; this copy is for search in Grafana.
+// the same lines for its rules; this copy is for search in Grafana. The
+// backup units are here too, so a failed dump or upload shows its error
+// (queue #1116). They print file names and errors only, never a key.
 loki.source.journal "keycloak" {
 	forward_to    = [loki.process.common.receiver]
 	relabel_rules = loki.relabel.keycloak.rules
@@ -25,7 +27,7 @@ loki.relabel "keycloak" {
 	rule {
 		source_labels = ["__journal__systemd_unit", "__journal_syslog_identifier"]
 		separator     = ";"
-		regex         = "keycloak\\.service;.*|.*;keycloak"
+		regex         = "(keycloak|keycloak-backup|staff-keycloak-dump|staff-keycloak-upload)\\.service;.*|.*;keycloak"
 		action        = "keep"
 	}
 }

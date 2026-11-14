@@ -41,6 +41,10 @@ The owner creates:
 
 The separate widget origin follows the upstream [dashboard sandbox contract](https://docs.openclaw.ai/web/dashboard-architecture):
 the public shell contains no widget documents, credentials or view tickets.
+Each Gateway has its own widget name (per gateway, Samuel 13 Nov 2026), never a
+shared one. The `openclaw-gateway` role pins `mcp.apps.sandboxPort` to 18790,
+the port this tunnel rule uses, and its checks fetch
+`https://<widget name>/mcp-app-sandbox` from the gateway on every build.
 The [Access topology](https://docs.openclaw.ai/gateway/cloudflare-access)
 requires locked-down loopback and identity-provider admission. OpenClaw itself
 checks header presence, not the Access JWT signature; cloudflared verifies it.

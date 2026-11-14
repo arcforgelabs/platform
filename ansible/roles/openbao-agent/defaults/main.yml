@@ -7,6 +7,19 @@ openbao_agent_name: "{{ inventory_hostname }}"
 # OpenBao over the tailnet. Its listener certificate comes from Tailscale, so
 # the system CA list checks it.
 openbao_agent_addr: https://prod-forge-openbao.tail652898.ts.net:8200
+# Every Raft voter. openbao-agent-pick starts the Agent on a healthy one, and
+# a timer moves it when that voter stops or is sealed. A standby sends a
+# write on to the leader, so any voter serves the Agent.
+openbao_agent_addrs:
+  - "{{ openbao_agent_addr }}"
+  - https://prod-forge-openbao-2.tail652898.ts.net:8200
+  - https://prod-forge-openbao-3.tail652898.ts.net:8200
+# The voter picker writes BAO_ADDR here; the unit reads it (EnvironmentFile).
+openbao_agent_addr_file: /run/openbao-agent/addr.env
+# A loopback API proxy for apps on this machine, so an app follows the Agent to
+# a healthy voter. The app sends its own token (from the token file); the
+# proxy does not add one. 0 turns the proxy off.
+openbao_agent_proxy_port: 8100
 # Empty: the system CA list. Only the local test sets it.
 openbao_agent_ca_cert: ""
 # The certificate lives 30 days; the Agent asks for a new one before it ends.

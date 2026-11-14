@@ -1,31 +1,125 @@
 ---
 # The order runner (platform#1078; design review Q1, 11 November 2026): a
 # paid order builds its box with no person. Root only, not in any sudo rule.
-# Two locks keep it off until the activation Deploy record: the timer runs
-# only when platform_order_runner_enabled is true, and the service only when
-# /etc/arcforge/platform/order-runner.enabled exists. Its own preflight then
+# It stays off until the activation Deploy record: a reviewed pull request
+# sets platform_order_runner_enabled, and the role run of that record then
+# starts the worker timers and writes /etc/arcforge/platform/order-runner.enabled.
+# The service runs only when that marker exists. Its own preflight then
 # refuses while any gate is missing (platform-order-runner preflight).
-- name: Install the order runner
-  ansible.builtin.copy:
-    src: platform-order-runner
-    dest: "{{ platform_libexec_dir }}/platform-order-runner"
-    owner: root
-    group: root
-    mode: "0700"
+# platform-order-runner is on the tool shelf (shelf.yml). Its fixed path in
+# platform_libexec_dir is a link through current, so each run starts with
+# the newest shelf and keeps it to the end.
 
-- name: Install the order runner units
+# A pool of workers (platform-order-runner@<n>): each one takes a lease on one
+# order, so several orders build at the same time. The size is
+# platform_order_runner_workers; the highest size this role knows how to
+# turn off again is platform_order_runner_workers_max.
+- name: Check the order runner pool size
+  ansible.builtin.assert:
+    that:
+      - platform_order_runner_workers is integer
+      - platform_order_runner_workers >= 1
+      - platform_order_runner_workers <= platform_order_runner_workers_max
+    fail_msg: platform_order_runner_workers must be 1 to {{ platform_order_runner_workers_max }}.
+
+- name: Install the order runner worker units
   ansible.builtin.copy:
     src: "{{ item }}"
     dest: "/etc/systemd/system/{{ item }}"
     owner: root
     group: root
     mode: "0644"
-  loop: [platform-order-runner.service, platform-order-runner.timer]
+  loop: ["platform-order-runner@.service", "platform-order-runner@.timer"]
   register: platform_order_runner_units
 
-- name: Start (or stop) the order runner timer
+# Before the pool there was one runner unit. Its timer must never run beside
+# the workers: stop it, then remove both files.
+- name: Stop the single order runner timer from before the pool
+  ansible.builtin.command:
+    cmd: systemctl disable --now platform-order-runner.timer
+    removes: /etc/systemd/system/platform-order-runner.timer
+
+- name: Remove the single order runner units from before the pool
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ item }}"
+    state: absent
+  loop: [platform-order-runner.service, platform-order-runner.timer]
+  register: platform_order_runner_old_units
+
+# A reviewed pull request names what to resume; this run then removes that
+# one stop. No shell, no operator command.
+# - An order ID: the stop of that order (platform-order-runner halt_order).
+#   The order goes on from its last finished stage. Other stopped orders stay.
+# - "console", "orders" or "manual": the halt latch, when it holds that tag
+#   (platform-order-runner halt()). Any other tag (a newer stop) stays.
+- name: Remove the stop of the order the reviewed resume names
+  ansible.builtin.file:
+    path: "/var/lib/platform-order-runner/halted/{{ platform_order_runner_resume }}"
+    state: absent
+  when: platform_order_runner_resume is match('^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')
+
+- name: Read the order runner halt latch
+  ansible.builtin.slurp:
+    src: /var/lib/platform-order-runner/HALT
+  register: platform_order_runner_halt
+  failed_when: false
+  when: platform_order_runner_resume | length > 0
+
+- name: Remove the halt latch the reviewed resume names
+  ansible.builtin.file:
+    path: /var/lib/platform-order-runner/HALT
+    state: absent
+  when:
+    - platform_order_runner_resume | length > 0
+    - platform_order_runner_halt.content is defined
+    - (platform_order_runner_halt.content | b64decode | trim) == platform_order_runner_resume
+
+# The marker of the service (ConditionPathExists) and of the runner's own
+# preflight. It follows the same reviewed switch as the timers: operators have
+# no root shell, so no person writes or removes it by hand
+# (docs/gateway-access.md).
+- name: Write the order runner enabled marker
+  ansible.builtin.copy:
+    content: "platform_order_runner_enabled\n"
+    dest: /etc/arcforge/platform/order-runner.enabled
+    owner: root
+    group: root
+    mode: "0644"
+  when: platform_order_runner_enabled
+
+- name: Remove the order runner enabled marker
+  ansible.builtin.file:
+    path: /etc/arcforge/platform/order-runner.enabled
+    state: absent
+  when: not platform_order_runner_enabled
+
+- name: Start (or stop) each order runner worker timer
   ansible.builtin.systemd_service:
-    name: platform-order-runner.timer
-    enabled: "{{ platform_order_runner_enabled }}"
-    state: "{{ 'started' if platform_order_runner_enabled else 'stopped' }}"
-    daemon_reload: "{{ platform_order_runner_units is changed }}"
+    name: "platform-order-runner@{{ item }}.timer"
+    enabled: "{{ platform_order_runner_enabled and item <= platform_order_runner_workers }}"
+    state: "{{ 'started' if platform_order_runner_enabled and item <= platform_order_runner_workers else 'stopped' }}"
+    daemon_reload: "{{ platform_order_runner_units is changed or platform_order_runner_old_units is changed }}"
+  loop: "{{ range(1, platform_order_runner_workers_max + 1) | list }}"
+
+# The gates of each pass (platform-order-runner preflight): the marker, the
+# halt latch, the two key files and platform-tofu. The runner is in no sudo
+# rule, so this is how an operator reads them. Shown, never enforced here: a
+# role run must not fail because a key file is not placed yet or the latch is
+# set. The activation Deploy record needs the line "preflight: every gate
+# holds"; exit code 3 with "blocked:" lines names what is missing. It is a
+# read, so a check run does it too (and shows the gates as they are then).
+- name: Read the order runner gates
+  ansible.builtin.command:
+    cmd: "{{ platform_libexec_dir }}/platform-order-runner preflight"
+  register: platform_order_runner_gates
+  changed_when: false
+  check_mode: false
+  failed_when: platform_order_runner_gates.rc not in [0, 3]
+  when: platform_order_runner_enabled
+
+- name: Show the order runner gates
+  ansible.builtin.debug:
+    msg: "{{ platform_order_runner_gates.stdout_lines }}"
+  when:
+    - platform_order_runner_enabled
+    - platform_order_runner_gates.stdout_lines is defined

@@ -41,6 +41,18 @@
     - platform_sudo_paths.results[1].stat.lnk_source | default('') != '/usr/bin/sudo.ws'
   changed_when: true
 
+# In check mode the command above is skipped. This shows it as a change, so
+# a tools-only role run (platform-role-self tools) refuses.
+- name: Report a change of the sudo alternative in check mode
+  ansible.builtin.debug:
+    msg: The sudo alternative would change to classic sudo.
+  changed_when: true
+  when:
+    - ansible_check_mode
+    - platform_sudo_paths.results[0].stat.exists
+    - platform_sudo_paths.results[1].stat.exists
+    - platform_sudo_paths.results[1].stat.lnk_source | default('') != '/usr/bin/sudo.ws'
+
 # Root-owned all the way down: platform-tofu runs these tools as root and
 # refuses to start if any directory on its PATH is writable by another user.
 - name: Make the tools directories, owned by root
@@ -67,14 +79,30 @@
 - name: Install the root scripts and the credentials layout
   ansible.builtin.include_tasks: scripts.yml
 
+# The root scripts, the job scripts and the mint scripts. Tagged shelf: a
+# tools-only role run (platform-role-self tools <commit>) runs only these,
+# after a check run of everything else shows no change.
+- name: Put the gateway tools on this role run's shelf
+  ansible.builtin.include_tasks:
+    file: shelf.yml
+    apply:
+      tags: [shelf]
+  tags: [shelf]
+
 - name: Make the operator accounts and their sudo rule
   ansible.builtin.include_tasks: operators.yml
+
+- name: Install the batch run and its timer (the timer is off until an operator turns it on)
+  ansible.builtin.include_tasks: batch.yml
 
 - name: Keep box user lists in step with the Platform console
   ansible.builtin.include_tasks: box-users-sync.yml
 
 - name: Install the order runner (off until its activation Deploy record)
   ansible.builtin.include_tasks: order-runner.yml
+
+- name: Install the ClawRouter job (off until its activation Deploy record)
+  ansible.builtin.include_tasks: clawrouter.yml
 
 - name: Write the secret register dates for Grafana
   ansible.builtin.include_tasks: secret-register.yml

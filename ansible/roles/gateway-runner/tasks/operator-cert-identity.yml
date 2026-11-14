@@ -41,6 +41,20 @@
         group: root
         mode: "0755"
 
+    # #1170: detached jobs keep their output on tmpfs, one private folder per
+    # account, so any session of that machine can read a job live by its id.
+    - name: Make the operator's job folder at every boot
+      ansible.builtin.copy:
+        content: "d /run/platform-operator-jobs/{{ platform_cert_operator.account }} 0700 {{ platform_cert_operator.account }} {{ platform_cert_operator.account }} -\n"
+        dest: /etc/tmpfiles.d/platform-{{ platform_cert_operator.file }}-jobs.conf
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Make the operator's job folder now
+      ansible.builtin.command: /usr/bin/systemd-tmpfiles --create /etc/tmpfiles.d/platform-{{ platform_cert_operator.file }}-jobs.conf
+      changed_when: false
+
     - name: Install the bounded root-owned private approval pickup
       ansible.builtin.copy:
         src: platform-device-pickup
@@ -103,12 +117,14 @@
 - name: Validate the complete deployed SSH configuration
   ansible.builtin.command: /usr/sbin/sshd -t
   changed_when: false
+  check_mode: false  # a read; check mode needs it too
   when: platform_cert_operator.enabled | bool or platform_cert_operator.revoke | bool
 
 - name: Inspect effective certificate-operator restrictions
   ansible.builtin.command: /usr/sbin/sshd -T -C user={{ platform_cert_operator.account }},host=localhost,addr=127.0.0.1
   register: platform_operator_sshd_effective
   changed_when: false
+  check_mode: false  # a read; check mode needs it too
   when: platform_cert_operator.enabled | bool
 
 - name: Refuse conflicting full-config operator restrictions
@@ -126,6 +142,7 @@
   ansible.builtin.command: /usr/sbin/sshd -T -C user={{ platform_cert_operator.account }},host=localhost,addr=127.0.0.1
   register: platform_operator_revoked_effective
   changed_when: false
+  check_mode: false  # a read; check mode needs it too
   when: platform_cert_operator.revoke | bool
 
 - name: Refuse ineffective full-config operator revocation

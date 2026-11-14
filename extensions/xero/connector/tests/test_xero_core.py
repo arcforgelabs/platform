@@ -711,10 +711,17 @@ def test_auth_status_and_tenant_use_cli() -> None:
         assert result.returncode == 0, result.stderr
         status = json.loads(result.stdout)
         assert status["ok"] is True
+        assert status["identity_approved"] is True
         if xero_core.Fernet is not None:
             assert status["token_store_encrypted"] is True
         assert status["has_refresh_token"] is True
         assert status["stored"]["access_token"] != "access-token-secret"
+
+        stranger_path = Path(temp_dir) / "stranger.json"
+        xero_core.TokenStore(stranger_path).save({"xero_user_email": "stranger@example.test", "tenants": []})
+        stranger = json.loads(run_cli("auth", "status", store=stranger_path).stdout)
+        assert stranger["ok"] is True
+        assert stranger["identity_approved"] is False
 
         result = run_cli("tenants", "use", "tenant-new", store=store_path)
         assert result.returncode == 0, result.stderr
@@ -5696,6 +5703,60 @@ def test_normalize_aged_payables_uses_bill_field_names() -> None:
     assert rows[0]["current"] == "50.00"
 
 
+def test_changes_page_sends_if_modified_since_and_hashes_each_record() -> None:
+    seen: list[tuple[str, dict[str, str]]] = []
+    page = [
+        {"InvoiceID": f"inv-{i}", "Type": "ACCREC", "UpdatedDateUTC": f"/Date({1794540000000 + i * 1000}+0000)/", "Total": i}
+        for i in range(100)
+    ]
+    original = xero_core.http_get_json
+    try:
+        xero_core.http_get_json = lambda url, headers: (seen.append((url, headers)), {"Invoices": page})[1]
+        result = xero_core.changes_page({"Authorization": "Bearer t"}, "invoices", "2026-11-13T05:00:00Z", 2)
+    finally:
+        xero_core.http_get_json = original
+    url, headers = seen[0]
+    query = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+    assert url.startswith(xero_core.ACCOUNTING_API_BASE + "/Invoices?")
+    assert query == {"page": ["2"], "order": ["UpdatedDateUTC ASC"], "where": ['Type=="ACCREC"']}
+    assert headers["If-Modified-Since"] == "2026-11-13T05:00:00"
+    assert result["count"] == 100 and result["next_page"] == 3
+    assert result["records"][0]["id"] == "inv-0"
+    assert result["records"][0]["updated_at"] == "2026-11-13T03:20:00.000Z"
+    assert result["newest_updated_at"] == "2026-11-13T03:21:39.000Z"
+    same = json.dumps(page[0], sort_keys=True, separators=(",", ":"))
+    import hashlib
+    assert result["records"][0]["sha256"] == hashlib.sha256(same.encode()).hexdigest()
+
+
+def test_changes_page_treats_not_modified_as_an_empty_last_page() -> None:
+    original = xero_core.http_get_json
+    def not_modified(url, headers):
+        raise xero_core.XeroCliError("Xero HTTP 304: ")
+    try:
+        xero_core.http_get_json = not_modified
+        result = xero_core.changes_page({}, "bills", "2026-11-13T05:00:00Z", 1)
+    finally:
+        xero_core.http_get_json = original
+    assert result["count"] == 0 and result["next_page"] is None and result["records"] == []
+
+
+def test_changes_page_bubbles_other_errors() -> None:
+    original = xero_core.http_get_json
+    def fail(url, headers):
+        raise xero_core.XeroCliError("Xero HTTP 401: unauthorised")
+    try:
+        xero_core.http_get_json = fail
+        try:
+            xero_core.changes_page({}, "payments", "", 1)
+        except xero_core.XeroCliError as exc:
+            assert "401" in str(exc)
+        else:
+            raise AssertionError("a 401 was swallowed")
+    finally:
+        xero_core.http_get_json = original
+
+
 if __name__ == "__main__":
     test_summarize_document_batch_reports_per_element_outcomes()
     test_summarize_document_batch_dry_run_lists_planned_records()
@@ -5849,4 +5910,7 @@ if __name__ == "__main__":
     test_aged_bucket_and_days_overdue()
     test_normalize_aged_receivables_fields_and_bucket_sum()
     test_normalize_aged_payables_uses_bill_field_names()
+    test_changes_page_sends_if_modified_since_and_hashes_each_record()
+    test_changes_page_treats_not_modified_as_an_empty_last_page()
+    test_changes_page_bubbles_other_errors()
     print("xero core tests passed.")
