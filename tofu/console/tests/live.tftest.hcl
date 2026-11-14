@@ -1,4 +1,5 @@
-# Plans the switches as main holds them: what a gateway apply makes now.
+# Plans the switches as this commit holds them: what a gateway apply of it
+# makes.
 # tests/plan.tftest.hcl tests each switch on and off. Run from tofu/console:
 #   tofu init -backend=false && tofu test
 
@@ -28,17 +29,17 @@ run "the_switches_as_they_stand" {
   command = plan
 
   assert {
-    condition     = length(cloudflare_d1_database.orders) == 1 && length(cloudflare_zero_trust_access_application.order_runner) == 1 && contains([for b in cloudflare_workers_script.console["console"].bindings : b.name], "RUNNER_ACCESS_AUD")
+    condition     = length(cloudflare_d1_database.orders) == 1 && length(cloudflare_zero_trust_access_application.order_runner) == 1
     error_message = "Main makes the order database and the runner API."
   }
 
   assert {
-    condition     = !contains([for b in cloudflare_workers_script.console["console"].bindings : b.name], "CHECKOUT_DB") && length(cloudflare_zero_trust_access_application.checkout_public) == 0 && length(cloudflare_turnstile_widget.checkout) == 0
-    error_message = "Main does not bind the order database or open the checkout before the migrate job has run."
+    condition     = toset([for b in cloudflare_workers_script.console["console"].bindings : b.name]) == toset(["ASSETS", "CLAWS", "ACCESS_TEAM_DOMAIN", "ACCESS_AUD", "ACCOUNTS_URL", "RUNNER_ACCESS_AUD", "RUNNER_CLIENT_ID"])
+    error_message = "The Worker gets the runner API's two values and nothing more: no order database, checkout or credits binding before the migrate job has run."
   }
 
   assert {
-    condition     = !contains([for b in cloudflare_workers_script.console["console"].bindings : b.name], "CREDITS_MODE")
-    error_message = "Main gives the Worker no credits binding: credits are sandbox only."
+    condition     = length(cloudflare_zero_trust_access_application.checkout_public) == 0 && length(cloudflare_turnstile_widget.checkout) == 0
+    error_message = "Main does not open the checkout before the migrate job has run."
   }
 }
