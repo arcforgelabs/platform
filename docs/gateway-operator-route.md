@@ -251,7 +251,9 @@ The five mint jobs (`order-state-buckets`, `order-stripe-state-keys`,
 `mint-token --job-approval`: each approval prints `approval process <pid>`,
 Arc sends the private link from `781 device-pickup <pid>` to Samuel, and
 nothing is minted until he approves on his own device. Start them with
-`job-start`, so the link can be read while the job waits.
+`job-start`, so the link can be read while the job waits. Run
+`781 device-pickup <pid>` as soon as each `approval process <pid>` line
+shows: an approval that waits 300 seconds times out and the job fails.
 
 - `order-state-buckets` needs R2 write on the account to make a bucket. Its
   token has a new random name, lives 1 hour at most, stays in the job's own

@@ -92,7 +92,7 @@ def commands(original):
     staff = re.fullmatch(r"staff-keycloak-(check|apply) ([0-9a-f]{40})", original)
     if staff:
         return [("/usr/local/sbin/platform-staff-keycloak", *staff.groups())]
-    bao = re.fullmatch(r"openbao-(playbook-check|raft-playbook-check|unseal-playbook-check|agent-check|raft-check|snapshot-check|transit-check|gate) ([0-9a-f]{40})", original)
+    bao = re.fullmatch(r"openbao-(playbook-check|raft-playbook-check|unseal-playbook-check|agent-check|agent|raft-check|snapshot-check|transit-check|gate) ([0-9a-f]{40})", original)
     if bao:
         return [("/usr/local/sbin/platform-openbao", *bao.groups())]
     if original == "wazuh-status":
