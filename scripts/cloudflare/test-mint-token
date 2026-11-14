@@ -262,6 +262,22 @@ class MintTokenTest(unittest.TestCase):
                          {"effect": "allow", "resources": {f"com.cloudflare.api.account.zone.{zone}": "*"},
                           "permission_groups": [{"id": "g-dns-write"}]})
 
+    def test_a_perm_with_two_names_takes_the_first_name_that_cloudflare_lists(self):
+        env = os.path.join(self.secrets, "two-names.env")
+        self.run_cli(["mint", "two-names", "--perm", "Workers R2 Storage Reader|Workers R2 Storage Read",
+                      "--perm", "Workers R2 Storage Write|Workers R2 Storage Read",
+                      "--allow-ip", "194.195.127.214/32", "--env-file", env])
+        body = json.loads(read(os.path.join(self.state, "post.json")))
+        self.assertEqual(body["policies"][0]["permission_groups"], [{"id": "g-r2-read"}, {"id": "g-r2-write"}])
+        # No listed name: the mint stops before any token.
+        os.remove(os.path.join(self.state, "post.json"))
+        with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()) as err:
+            self.run_cli(["mint", "no-name", "--perm", "Turnstile Sites Read|Turnstile Read",
+                          "--allow-ip", "194.195.127.214/32", "--env-file", os.path.join(self.secrets, "no-name.env")])
+        self.assertIn("no permission group named 'Turnstile Sites Read|Turnstile Read'", err.getvalue())
+        self.assertFalse(os.path.exists(os.path.join(self.state, "post.json")))
+        self.assertFalse(os.path.exists(os.path.join(self.secrets, "no-name.env")))
+
     def test_group_with_account_and_zone_scopes_stays_on_the_zone(self):
         zone = "b" * 32
         self.run_cli(["mint", "both", "--perm", "Account and Zone Read", "--zone", zone,

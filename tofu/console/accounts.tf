@@ -23,7 +23,8 @@ variable "keycloak_issuer" {
 }
 
 # From OpenBao secret/keycloak-customer/console-accounts-client and
-# admin-api-token, placed in apply/console.env by the existing place step.
+# admin-api-token, placed in apply/console.env by the fixed job
+# platform-console account-values (README, "The Worker contract").
 variable "keycloak_client_secret" {
   type      = string
   sensitive = true

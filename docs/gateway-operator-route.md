@@ -225,23 +225,26 @@ empty input, but the key input job.
 | `1166 console-migrate SHA` | `platform-console migrate SHA` | Applies the reviewed order database migrations in their pinned order |
 | `1166 console-stripe-values SHA` | `platform-console stripe-values SHA` | Root reads tofu/stripe's outputs and places the webhook secret, price IDs, credit packs and coupons in the console env files |
 | `1166 console-runner-token SHA` | `platform-console runner-token SHA` | Root reads tofu/console's order runner token and places it as `order-runner/runner-api-token.json` |
+| `1166 console-account-values SHA` | `platform-console account-values SHA` | Root reads the console-accounts client secret and the Keycloak admin API service token from OpenBao (the gateway's certificate sign-in), and the admin API address from tofu/keycloak-host's outputs, and places the four values in `apply/console.env` |
 | `1118 tofu-apply-vultr-identities SHA <add> <change>` | `platform-reviewed-apply` | The bounded apply above, for the two `tofu/customers` service users |
 | `1166 order-vultr-keys SHA` | `platform-order-setup vultr-keys SHA` | Root runs `vultr-place-keys --only customers-read` and `--only customers` (a dry run of both first) |
 | `1166 order-stripe-state-key SHA` | `platform-order-setup stripe-state-key SHA` | Makes the tofu/stripe state passphrase once and prints its SOPS ciphertext for a reviewed pull request (`secrets/tofu-state/stripe.sops.yaml`); a second run prints the same ciphertext |
 | `1166 order-state-buckets SHA` | `platform-order-setup state-buckets SHA` | Makes the `stripe` and `clawrouter-access` state buckets through tofu/bootstrap, and nothing else |
 | `1166 order-stripe-state-keys SHA` | `platform-order-setup stripe-state-keys SHA` | Mints the two R2 state keys of tofu/stripe into `plan/stripe.env` and `apply/stripe.env` |
 | `1166 order-state-setup SHA` | `platform-order-setup state-setup SHA` | The two jobs above in one job, with one device approval for the listed steps |
-| `1166 order-console-key-scopes SHA` | `platform-order-setup console-key-scopes SHA` | Replaces the Cloudflare tokens of `plan/console.env` and `apply/console.env` with copies that also hold the permission groups of the order database, the order runner API and the checkout; one device approval |
+| `1166 order-console-key-scopes SHA` | `platform-order-setup console-key-scopes SHA` | First set-up (a key file is not there): mints the Cloudflare token and state key of `plan/console.env` and `apply/console.env` with all their permission groups; one device approval for the two. With both files there: replaces the two tokens with copies that also hold the permission groups of the order database, the order runner API and the checkout; one device approval |
 | `1166 order-backup-key-<box id> SHA` | `platform-order-setup backup-key <box id> SHA` | Stage 7: mints the backup key of one box into the file the order runner waits for |
 | `1166 order-place-key-<slot>` | `platform-order-setup place-key <slot>` | Key input job: takes one console-made key on the session's input and gives it to the installed `place-key` for the one fixed target of the slot. Refused when the slot holds a key |
 | `1166 order-replace-key-<slot>` | `platform-order-setup replace-key <slot>` | The same, and writes over the key of the slot |
 | `1166 order-remove-key-vultr-owner` | `platform-order-setup remove-key vultr-owner` | Takes the one-time Vultr owner key out of `apply/vultr-identities.env` (tofu/vultr-identities README, step 6) |
 
-These jobs give Arc one more apply stack, three jobs that move a secret
+These jobs give Arc one more apply stack, four jobs that move a secret
 inside the gateway, five jobs that mint a key with a person's approval and
-the key input job. In the three copy jobs (`console-stripe-values`,
+the key input job. In three copy jobs (`console-stripe-values`,
 `console-runner-token`, `order-vultr-keys`), root copies the value from
-OpenTofu state to its fixed file. A value is never printed, never in argv
+OpenTofu state to its fixed file; in `console-account-values`, root copies
+it from OpenBao, which only root can sign in to with the gateway's
+certificate. A value is never printed, never in argv
 and never leaves the gateway. The key input job is the one job that takes a
 value from outside the gateway ([Key input job](#key-input-job)). Arc gets
 no general `platform-tofu`, `place-key`, `vultr-place-keys` or `mint-token`.

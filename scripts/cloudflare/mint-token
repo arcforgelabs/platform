@@ -49,6 +49,10 @@ Cloudflare never lets a token minted by another token hold Account API Tokens
 Write, so a stack cannot make tokens with a key from this script. Mint such a
 token here and pass it to the stack instead.
 
+--perm 'A|B' takes the first of those names that Cloudflare lists as a
+permission group: Cloudflare has renamed groups, and a README does not always
+use the live name. A name that is not there stops the mint before any token.
+
 A zone permission (DNS Write, for example) needs --zone, and applies to the
 named zones only: this script never grants a zone permission on every zone.
 A group with both an account and a zone scope (Logs Write) goes on the zone;
@@ -462,7 +466,10 @@ def token_body(name: str, groups: list[dict], perms: list[str], buckets: list[st
     by_name = {g["name"]: g for g in groups}
     selected = []
     for perm in perms:
-        group = by_name.get(perm) or next((g for g in groups if g["id"] == perm), None)
+        # "A|B": the first of these names that Cloudflare lists, as in
+        # rotate's add_perms (Cloudflare has renamed groups; the live list decides).
+        group = (next((by_name[n] for n in perm.split("|") if n in by_name), None)
+                 or next((g for g in groups if g["id"] == perm), None))
         if group is None:
             die(f"no permission group named {perm!r}")
         selected.append(group)

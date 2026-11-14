@@ -41,15 +41,23 @@ Customer accounts (platform#821, `accounts.tf`) add, all or none:
 
 | `STAFF_ACCOUNT_ID` | plain var | `staff_account_id` (default `c235hc`, the same as `tofu/keycloak` output `internal_account_id`): the Arc Forge account. Only with the account values. Its live members get `staff: true` on `/api/me`, and that account comes first. Invites and removals on it answer 409: the staff roster owns its members. |
 
-The three secrets go into `apply/console.env` by the existing place step and
-live in this stack's encrypted state. Until all are set, the Worker gets
-none, and its account routes answer 404.
+The three secrets and the admin API address go into `apply/console.env` by
+two fixed jobs, and live in this stack's encrypted state:
+`platform-keycloak console-handoff` writes the two OpenBao paths from the
+Keycloak stacks' outputs, then `platform-console account-values` (wire
+`1166 console-account-values SHA`) copies them and the address to the file.
+No person sees a value. Until all are set, the Worker gets none, and its
+account routes answer 404.
 
 ## Deploy the Worker
 
 `cloudflare_workers_script.console` (`arcforge-console`) and
 `cloudflare_workers_custom_domain.console` exist only when
 `console_bundle_dir` is set; the address also needs `serve_hostname = true`.
+Both are the default since the first deployment (platform#1166):
+`console_bundle_dir = "bundle"` and `serve_hostname = true`. Before 14 Nov
+2026 this stack was never applied. The Access app is made before the
+address, so the address is never open.
 
 ```text
 pull request that changes ui/
@@ -58,8 +66,8 @@ pull request that changes ui/
      tofu/console/bundle/ (dist/ + dist-worker/index.js and its map)
   -> CI lane checks-ui rebuilds ui/ at the same commit on a GitHub-hosted
      runner and requires the same files
-  -> merge, then a separate Deploy record: the gateway applies with
-     console_bundle_dir = "bundle"
+  -> merge, then a separate Deploy record: the gateway applies the commit
+     (console_bundle_dir = "bundle" is the default)
 ```
 
 The bundle comes in by pull request, like any other change, so the gateway
@@ -79,8 +87,8 @@ Names only, `root:root 0600` on prod-forge-gateway in
 
 | File | Contents |
 |---|---|
-| `plan/console.env` | `CLOUDFLARE_API_TOKEN`: Access Apps and Policies Read, Access Identity Providers Read, Workers KV Storage Read, Workers Scripts Read, Zone Read for arcforge.au. `AWS_*`: Item Read on `arcforge-platform-tfstate-console` only. |
-| `apply/console.env` | `CLOUDFLARE_API_TOKEN`: Access Apps and Policies Write, Access Identity Providers Read, Workers KV Storage Write, Workers Scripts Write, Zone Read, Workers Routes Write and DNS Write for arcforge.au. `AWS_*`: Item Write on the state bucket only. |
+| `plan/console.env` | `CLOUDFLARE_API_TOKEN`: Access: Apps and Policies Read, Access: Organizations, Identity Providers, and Groups Read, Workers KV Storage Read, Workers Scripts Read; Zone Read for arcforge.au. `AWS_*`: Item Read on `arcforge-platform-tfstate-console` only. |
+| `apply/console.env` | `CLOUDFLARE_API_TOKEN`: Access: Apps and Policies Write, Access: Organizations, Identity Providers, and Groups Read, Workers KV Storage Write, Workers Scripts Write; Zone Read, Workers Routes Write and DNS Write for arcforge.au. `AWS_*`: Item Write on the state bucket only. |
 
 The state holds staff addresses, so only reviewed code is planned with this
 stack's keys.
@@ -95,13 +103,15 @@ apply key. The migrate job uses the apply key.
 key and Write on the apply key (Cloudflare's own list also names these
 groups Turnstile Read and Write).
 
-One job adds all of these, with one device approval, before the first of the
-three switches is turned on: `1166 order-console-key-scopes SHA`
-(`platform-order-setup console-key-scopes`). It replaces each of the two
-tokens with a copy that also holds its groups, from the `[add_perms_file]`
-rows of `docs/secrets/cloudflare-rotation.toml`, and deletes the old token.
-`mint-token --append` cannot do this: it adds a line to a file, not a
-permission to a token. The apply env also
+One job makes the two key files, with one device approval:
+`1166 order-console-key-scopes SHA`
+(`platform-order-setup console-key-scopes`). First set-up (a file is not
+there): it mints the token of that file with the groups of the table above
+and the groups of the three switches, from the `[add_perms_file]` rows of
+`docs/secrets/cloudflare-rotation.toml`, and the state key. With both files
+there, it replaces each of the two tokens with a copy that also holds the
+groups of those rows, and deletes the old token. `mint-token --append`
+cannot do this: it adds a line to a file, not a permission to a token. The apply env also
 holds `TF_VAR_stripe_secret_key` (register row
 `stripe-live-checkout-key`), `TF_VAR_stripe_webhook_secret`
 (`stripe-live-webhook-secret`), `TF_VAR_checkout_price_ids` and

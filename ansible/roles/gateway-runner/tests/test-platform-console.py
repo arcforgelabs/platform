@@ -61,6 +61,15 @@ class Job(unittest.TestCase):
                     self.assertEqual(m.main(["runner-token", "main"]), 0)
                 self.assertEqual(seen, [("gateway-role", True)])
                 self.assertEqual(placed.call_args.args[1], {"PATH": "/fixed/bin", "HOME": "/root", "LANG": "C.UTF-8"})
+                # account-values writes apply/console.env: it holds the console lock, and gets the owner of the OpenBao sign-in.
+                seen.clear()
+                loaded = []
+                rs.load = lambda name, path: (loaded.append((name, path)) or (tt if name == "platform_github_token" else ps))
+                with patch.object(m, "account_values", return_value=0) as placed:
+                    self.assertEqual(m.main(["account-values", "b" * 40]), 0)
+                self.assertEqual(seen, [("console", False), ("gateway-role", True)])
+                self.assertEqual(loaded[-1], ("platform_gateway_deployment", m.TOOLS + "/sbin/platform-customer-gateway"))
+                self.assertIs(placed.call_args.args[2], ps)
                 with patch.object(m.subprocess, "run", return_value=types.SimpleNamespace(stdout="platform-apply-console-1700000000-42.service loaded active running x")), self.assertRaises(ValueError):
                     m.main(["migrate", "main"])
                 rs.resolve = lambda *args: (_ for _ in ()).throw(ValueError("off-main"))
@@ -144,6 +153,125 @@ class RunnerToken(unittest.TestCase):
 
 
 TOKEN_EXTRA = RunnerToken.TOKEN
+
+
+class AccountValues(unittest.TestCase):
+    CLIENT = {"client_id": "console-accounts", "client_secret": "Kc5ecret" * 4}
+    ACCESS = {"client_id": "0123456789abcdef0123456789abcdef.access", "client_secret": "acce55" * 10}
+    ORIGIN = "https://accounts-admin.arcforge.au"
+
+    def setUp(self):
+        self.kv = {m.ACCOUNT_CLIENT: dict(self.CLIENT), m.ACCOUNT_ACCESS: dict(self.ACCESS)}
+        self.origin, self.tofu_code, self.refuse_at, self.calls, self.sessions = self.ORIGIN, 0, None, [], []
+
+        @contextlib.contextmanager
+        def openbao():
+            self.sessions.append("open")
+
+            def request(method, path, body=None, missing=False):
+                self.assertEqual((method, body, missing), ("GET", None, True))  # this job only reads
+                self.assertTrue(path.startswith("secret/data/"))
+                data = self.kv.get(path[len("secret/data/"):])
+                return None if data is None else {"data": {"data": data}}
+            try:
+                yield request
+            finally:
+                self.sessions.append("closed")
+        import re
+        self.owner = types.SimpleNamespace(openbao=openbao, VALUE=re.compile(r"[\x21-\x7e]{1,4096}"),
+                                           kv_data=lambda reply: reply["data"]["data"])
+
+    def run_cmd(self, cmd, **kw):
+        if cmd[0] == m.PLATFORM_TOFU:
+            self.assertEqual(cmd[1:], ["output", "tofu/keycloak-host"])
+            return types.SimpleNamespace(returncode=self.tofu_code, stdout=json.dumps(
+                {"admin_api_origin": {"value": self.origin}, "admin_api_service_token": {"sensitive": True, "value": {"client_secret": "state-only"}}}).encode())
+        self.assertEqual((cmd[0], cmd[1], cmd[3:]), (m.PLACE_KEY, "apply/console.env", ["--replace"]))
+        for secret in (self.CLIENT["client_secret"], self.ACCESS["client_secret"], self.ACCESS["client_id"]):
+            self.assertNotIn(secret, " ".join(cmd))
+        self.calls.append((cmd[2], kw["input"].decode()))
+        return types.SimpleNamespace(returncode=1 if cmd[2] == self.refuse_at else 0)
+
+    def job(self):
+        with patch.object(m.subprocess, "run", side_effect=self.run_cmd), contextlib.redirect_stdout(io.StringIO()) as out, \
+             contextlib.redirect_stderr(io.StringIO()) as err:
+            try:
+                return m.account_values("/trusted", {}, self.owner)
+            finally:
+                self.out = out.getvalue() + err.getvalue()
+                for secret in (self.CLIENT["client_secret"], self.ACCESS["client_secret"], self.ACCESS["client_id"], "state-only"):
+                    self.assertNotIn(secret, self.out)
+
+    def test_places_the_four_values_on_stdin_only_and_never_prints_one(self):
+        self.assertEqual(self.job(), 0)
+        self.assertEqual(self.calls, [("TF_VAR_keycloak_admin_origin", self.ORIGIN),
+                                      ("TF_VAR_keycloak_client_secret", self.CLIENT["client_secret"]),
+                                      ("TF_VAR_keycloak_access_client_id", self.ACCESS["client_id"]),
+                                      ("TF_VAR_keycloak_access_client_secret", self.ACCESS["client_secret"])])
+        self.assertEqual(self.sessions, ["open", "closed"])  # the OpenBao sign-in ends before any write
+        self.assertIn("are placed in apply/console.env; run a console apply next", self.out)
+
+    def test_each_missing_part_stops_the_job_with_its_own_cause_before_any_write(self):
+        def no_origin():
+            self.origin = ""
+
+        def other_origin():
+            self.origin = "https://accounts-admin.example.com"
+
+        def tofu_failed():
+            self.tofu_code = 1
+
+        def no_client():
+            del self.kv[m.ACCOUNT_CLIENT]
+
+        def no_access():
+            del self.kv[m.ACCOUNT_ACCESS]
+
+        def more_fields():
+            self.kv[m.ACCOUNT_ACCESS]["note"] = "x"
+
+        def not_text():
+            self.kv[m.ACCOUNT_ACCESS]["client_secret"] = 7
+
+        def other_client():
+            self.kv[m.ACCOUNT_CLIENT]["client_id"] = "console"
+        for change, said in ((no_origin, "tofu/keycloak-host has no admin API address"), (other_origin, "has no admin API address"),
+                             (tofu_failed, "could not read tofu/keycloak-host's outputs"),
+                             (no_client, "OpenBao has no secret/keycloak-customer/console-accounts-client; run platform-keycloak console-handoff first"),
+                             (no_access, "OpenBao has no secret/keycloak-customer/admin-api-token"),
+                             (more_fields, "admin-api-token does not hold exactly client_id and client_secret"),
+                             (not_text, "does not hold exactly client_id and client_secret"),
+                             (other_client, "is not the client console-accounts")):
+            with self.subTest(change=change.__name__):
+                self.setUp()
+                change()
+                with self.assertRaisesRegex(m.Refused, said + ".*nothing changed"):
+                    self.job()
+                self.assertEqual(self.calls, [])
+
+    def test_a_value_that_place_key_refuses_says_how_many_are_placed(self):
+        self.refuse_at = "TF_VAR_keycloak_admin_origin"
+        with self.assertRaisesRegex(m.Refused, "place-key did not take TF_VAR_keycloak_admin_origin; nothing changed"):
+            self.job()
+        self.setUp()
+        self.refuse_at = "TF_VAR_keycloak_access_client_id"
+        with self.assertRaisesRegex(m.Refused, "place-key did not take TF_VAR_keycloak_access_client_id; 2 of 4 values are placed"):
+            self.job()
+        self.assertEqual(len(self.calls), 3)
+
+    def test_the_real_place_key_takes_each_value_of_the_job(self):
+        import importlib.machinery as machinery
+        root = PATH.parents[4]
+        loader = machinery.SourceFileLoader("place_key_real", str(root / "scripts/gateway/place-key"))
+        pk = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(pk)
+        for name, value in (("TF_VAR_keycloak_admin_origin", self.ORIGIN), ("TF_VAR_keycloak_client_secret", self.CLIENT["client_secret"]),
+                            ("TF_VAR_keycloak_access_client_id", self.ACCESS["client_id"]),
+                            ("TF_VAR_keycloak_access_client_secret", self.ACCESS["client_secret"])):
+            self.assertIn(name, pk.NAMES)
+            self.assertIn(name, pk.CONSOLE_ACCOUNT_NAMES)
+            self.assertTrue(pk.VALUE_RES.get(name, pk.VALUE_RE).match(value), name)
+        self.assertTrue(m.ORIGIN.fullmatch(self.ORIGIN) and pk.VALUE_RES["TF_VAR_keycloak_admin_origin"].match(self.ORIGIN))
 
 
 if __name__ == "__main__":
