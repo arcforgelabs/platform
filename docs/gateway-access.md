@@ -224,6 +224,12 @@ flags, path, counts, shared samuel login, Aegis or Wit operation. State-key
 returns encrypted-only, repeat-stable custody for a later reviewed ciphertext
 PR and role install. Four separately scoped state/DNS tokens retain attended
 secret approvals; bootstrap's broad one-hour token is revoked after every run.
+`1184 widgets-reconcile SHA` is the one mode that runs while a pending file
+blocks the route. It prints the names in the job folder, the token names and
+ttl of the bootstrap marker, and the name, id, status, expiry and allowed
+address of each `platform-1184-bootstrap` token (one device approval for the
+parent read). It writes, clears and revokes nothing; a clear or a revoke is a
+later reviewed step.
 Source support is NOT a live go. See the [ordered setup and uncertainty
 contract](../tofu/gateway-widgets/README.md#first-setup).
 The separate Arc-only `1047 retire-worker-hooks SHA` and

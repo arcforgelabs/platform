@@ -91,9 +91,10 @@ raft-staff read the public snapshot certs with StrictHostKeyChecking=yes. A host
 key mismatch stops both; do not keyscan, disable verification or run raft-staff
 first. Verify the role-established fingerprints against the reviewed box record.
 
-Use literal main for the fixed operator interface. At each queue slot compare
-the dispatcher's resolved printed commit with the queue-check job approved --head;
-abort on a mismatch. A string 'main' is not authority for a moving/unreviewed head.
+Give each job the checked commit (40 characters), not the word main:
+queue-check stops a job whose --head is main (#1176). At each queue slot compare
+the dispatcher's printed commit with the queue-check job approved --head;
+abort on a mismatch.
 
 
 Before merging the policy (which applies on merge), coordinator must verify no

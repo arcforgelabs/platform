@@ -239,6 +239,10 @@ why = "first run; makes the seal key"
 lane = "one-sitting"
 why = "a provider key read with Samuel's staff sign-in"
 
+[job."gateway-widgets.reconcile"]
+lane = "one-sitting"
+why = "read-only report of a stopped widgets job; one device approval for the token list"
+
 [job."place-key.place"]
 lane = "one-sitting"
 why = "a copied key placed from Samuel's session"
