@@ -42,11 +42,15 @@
       # then no stack can run.
       - platform_stack_key_sources.keys() | reject('regex', '[a-z0-9][a-z0-9-]*', match_type='fullmatch') | list | length == 0
       - platform_stack_key_sources.keys() | select('in', platform_stack_keys_file_only) | list | length == 0
+      # The stack that builds the OpenBao servers. With its keys in OpenBao
+      # only, a lost OpenBao could not be built again.
+      - "'prod-forge-openbao' not in platform_stack_key_sources"
       - platform_stack_key_sources | length == 0 or platform_stack_keys_agent_enabled | bool
       - platform_stack_keys_address is regex('https://[a-z0-9.-]+(:[0-9]+)?', match_type='fullmatch')
     fail_msg: >-
       platform_stack_key_sources takes <stack name>: openbao only, needs the
-      stack-key Agent on, and takes no stack of platform_stack_keys_file_only
+      stack-key Agent on, and takes neither prod-forge-openbao nor a stack of
+      platform_stack_keys_file_only
 
 - name: Write the stack key cutover map
   ansible.builtin.copy:

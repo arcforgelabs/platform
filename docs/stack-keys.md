@@ -104,6 +104,9 @@ not used:
   refused (its check run fails). Use a full run then.
 - `platform_stack_keys_agent_enabled: false` does not stop an Agent that
   runs. To take the Agent away is its own reviewed change.
+- `prod-forge-openbao` is never switched (the role refuses it). That stack
+  builds the OpenBao servers: with its keys in OpenBao only, a lost OpenBao
+  could not be built again. Its two key files stay, as the recovery copy.
 - A job with a key file of its own (`gateway-widgets-job/bootstrap.env`,
   `order-setup-job/bootstrap.env`) keeps that file when its stack is
   switched: the file holds the job's narrower key, not the stack's.

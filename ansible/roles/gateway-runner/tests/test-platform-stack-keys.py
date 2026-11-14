@@ -310,6 +310,7 @@ class RoleMap(unittest.TestCase):
                 ({"tofu/logging": "openbao"}, True, "https://bao.example"),  # a path, not a stack name
                 ({"logging\n": "openbao"}, True, "https://bao.example"),
                 ({"console": "openbao"}, True, "https://bao.example"),  # a file-only stack
+                ({"prod-forge-openbao": "openbao"}, True, "https://bao.example"),  # OpenBao's own build keys
                 ({"logging": "openbao"}, False, "https://bao.example"),  # no Agent, no reader
                 ({"logging": "openbao"}, True, "http://bao.example"),
                 ({"logging": "openbao"}, True, "https://bao.example\n"),

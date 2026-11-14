@@ -44,6 +44,25 @@ Before the old files are deleted, a reviewed change takes the stack out of
 `platform_stack_key_sources`; compare the key versions first. No delete is
 part of this record's first jobs.
 
+## Order of the stacks
+
+From source at this change: 28 stacks have a state key. The order below is
+the order of the one record. `place-key --migrate-openbao --preflight` on the
+gateway (names only, no value read) confirms each file before its job is
+listed.
+
+| Group | Stacks | Before its switch |
+|---|---|---|
+| 1. Ready (15) | `docs-site` first, as the trial; then `edge-rules`, `zone-security`, `edge-logs`, `grafana`, `arc-a2a`, `clawsweeper-worker`, `crabbox-coordinator`, `xforge-p4-backup`, `keycloak-host`, `staff-keycloak-host`, `maintenance-gateway`; last `tailscale`, `bootstrap`, `prod-forge-gateway` | Nothing more: migrate both files, then the switch change |
+| 2. Vultr key route (2) | `estate`, `wazuh-host` | `vultr-place-keys` gets an OpenBao route (it refuses a switched stack) |
+| 3. Tool change (9) | `console`, `customers`, `gateway-widgets`, `keycloak`, `octopool`, `retire`, `staff-keycloak`, `vultr-identities`, `work-gateway` | Each tool that reads or writes the key file reads OpenBao; the stack leaves `platform_stack_keys_file_only` in that change |
+| 4. No OpenBao form yet (1) | `github` | A design for `GITHUB_APP_PERMISSIONS` (a mint descriptor, not a key) |
+| 5. Never (1) | `prod-forge-openbao` | Stays on its key files: it builds the OpenBao servers |
+
+Not made yet: `clawrouter-access` and `oce-canary` join group 1, and `stripe`
+joins group 3, when their key files exist. `apply/testbox.env` is not a
+`platform-tofu` stack: its tool needs its own reader (group 3).
+
 ## Deploy queue draft
 
 Copy into the Deploy queue form as TOML and replace each placeholder:
