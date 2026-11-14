@@ -153,11 +153,30 @@ async function admit(
     known && known.products.includes(product.sku) ? known.coupon : null
   if (live && product.price_state !== 'locked' && !coupon)
     reject(403, 'This product is not on sale yet')
-  // A live sale that takes money needs the GST tax rate (box prices are ex
-  // GST). Checked before the order row, so a refusal leaves nothing behind.
-  if (live && !coupon && !gstRates(env))
-    reject(503, 'Checkout is not configured')
   return coupon
+}
+// Box prices are ex GST, so a live sale that takes money needs the GST tax
+// rate. With no rate placed yet, only an order that never pays sells: its
+// coupon is 100% off forever, as Stripe (not our config) says. A part
+// discount or a first-invoice waiver would charge with no GST, so it is
+// refused. Called before the order row, so a refusal leaves nothing behind.
+async function requireGst(
+  env: CheckoutEnv,
+  stripe: Stripe,
+  live: boolean,
+  coupon: string | null | undefined
+) {
+  if (!live || gstRates(env)) return
+  if (coupon) {
+    const c = await stripe.coupons.retrieve(coupon)
+    if (
+      c.livemode === live &&
+      c.percent_off === 100 &&
+      c.duration === 'forever'
+    )
+      return
+  }
+  reject(503, 'Checkout is not configured')
 }
 function configured(env: CheckoutEnv) {
   const live = keyMode(env.STRIPE_SECRET_KEY)
@@ -291,10 +310,9 @@ async function createSession(
   // Stripe may prune keys after 24 hours. Never recreate an uncertain old effect.
   if (Date.now() - order.created_at >= 23 * 3600000)
     reject(409, 'Order expired. Contact support before starting again.')
-  // Box prices are ex GST. A live sale that takes money must add GST 10%;
-  // a fully waived order (100% coupon) is A$0 either way.
+  // Box prices are ex GST. A live sale that takes money must add GST 10%.
+  await requireGst(env, stripe, live, order.coupon)
   const gst = gstRates(env)
-  if (live && !gst && !order.coupon) reject(503, 'Checkout is not configured')
   const session = await stripe.checkout.sessions.create(
     {
       mode: 'subscription',
@@ -602,6 +620,7 @@ export async function handleCheckout(
       if (!product) reject(400, 'Select an available product')
       // No account yet, so no grant: in live mode only a locked price sells.
       await admit(env, db, live, product!, null)
+      await requireGst(env, stripe, live, null)
       await verifyHuman(request, env, body.turnstile_token)
       // Admit a valid price once; recovery must replay the immutable order
       // even if the price is later archived after a successful, unseen effect.
@@ -687,6 +706,7 @@ export async function createAccountOrder(
   const product = catalogue(env).find((p) => p.sku === input.sku)
   if (!product) reject(400, 'Select an available product')
   const coupon = await admit(env, db, live, product!, input.accountId)
+  await requireGst(env, stripe, live, coupon)
   const price = await stripe.prices.retrieve(product!.price_id)
   if (price.livemode !== live || !price.active || price.type !== 'recurring')
     reject(503, 'Subscription price unavailable')

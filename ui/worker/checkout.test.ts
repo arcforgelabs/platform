@@ -741,7 +741,11 @@ describe('account order with a grant', () => {
     live: boolean,
     grants: Record<string, string>,
     state: string,
-    gst = true
+    gst = true,
+    waiver: { percent_off: number | null; duration: string } = {
+      percent_off: 100,
+      duration: 'forever',
+    }
   ) {
     const rows: unknown[][] = []
     const sent: URLSearchParams[] = []
@@ -776,6 +780,8 @@ describe('account order with a grant', () => {
           livemode: live,
           type: 'recurring',
         })
+      if (url.pathname === '/v1/coupons/co_ours')
+        return Response.json({ id: 'co_ours', livemode: live, ...waiver })
       const body = new URLSearchParams(String(init?.body))
       sent.push(body)
       return Response.json({
@@ -876,6 +882,25 @@ describe('account order with a grant', () => {
     const t = setup(true, { 'c235hc/team-server': 'ours' }, 'draft', false)
     expect(await t.order('c235hc')).toBe(200)
     expect(t.sent[0].get('line_items[0][tax_rates][0]')).toBeNull()
+  })
+
+  it('refuses a live part discount or a first-invoice waiver with no GST tax rate', async () => {
+    for (const waiver of [
+      { percent_off: 50, duration: 'forever' },
+      { percent_off: 100, duration: 'once' },
+      { percent_off: null, duration: 'forever' },
+    ]) {
+      const t = setup(
+        true,
+        { 'c235hc/team-server': 'ours' },
+        'draft',
+        false,
+        waiver
+      )
+      expect(await t.order('c235hc')).toBe(503)
+      expect(t.sent).toHaveLength(0)
+      expect(t.rows).toHaveLength(0)
+    }
   })
 
   it('fails closed on a bad GST tax rate value', async () => {

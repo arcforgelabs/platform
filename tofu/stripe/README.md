@@ -51,8 +51,9 @@ portal                  -> card change and invoice history; the buyer may
 
 `platform-console stripe-values` places `gst_tax_rates` in both console env
 files (`TF_VAR_gst_tax_rates`, the `GST_TAX_RATES` binding). Until it is
-there, the Worker sells live only a fully waived order (100% coupon); a
-live sale that takes money is refused (`ui/worker/checkout.ts`).
+there, the Worker sells live only a fully waived order (a coupon 100% off,
+forever, as Stripe reports it). Any other live sale, a part discount or a
+first-invoice waiver too, takes money and is refused (`ui/worker/checkout.ts`).
 
 It is off because the apply key needs Tax Rates and Customer portal write,
 and keys made before 14 November 2026 may lack them. To turn it on: Arc

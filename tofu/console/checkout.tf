@@ -73,8 +73,8 @@ variable "checkout_coupons" {
 
 # tofu/stripe output gst_tax_rates, placed by platform-console
 # stripe-values: GST 10% on each Checkout line. Null until placed; the
-# Worker then refuses a live sale that takes money (a 100% coupon still
-# sells).
+# Worker then refuses a live sale that takes money (only a coupon 100% off
+# forever still sells).
 variable "gst_tax_rates" {
   type = object({
     exclusive = string

@@ -21129,11 +21129,19 @@ async function admit(env, db, live, product, accountId) {
   const coupon = known && known.products.includes(product.sku) ? known.coupon : null;
   if (live && product.price_state !== "locked" && !coupon)
     reject2(403, "This product is not on sale yet");
-  if (live && !coupon && !gstRates(env))
-    reject2(503, "Checkout is not configured");
   return coupon;
 }
 __name(admit, "admit");
+async function requireGst(env, stripe, live, coupon) {
+  if (!live || gstRates(env)) return;
+  if (coupon) {
+    const c = await stripe.coupons.retrieve(coupon);
+    if (c.livemode === live && c.percent_off === 100 && c.duration === "forever")
+      return;
+  }
+  reject2(503, "Checkout is not configured");
+}
+__name(requireGst, "requireGst");
 function configured2(env) {
   const live = keyMode(env.STRIPE_SECRET_KEY);
   if (live === null || !env.CHECKOUT_DB || !env.STRIPE_WEBHOOK_SECRET || !env.CHECKOUT_ORIGIN || new URL(env.CHECKOUT_ORIGIN).origin !== env.CHECKOUT_ORIGIN || !env.CHECKOUT_ORIGIN.startsWith("https://"))
@@ -21241,8 +21249,8 @@ async function createSession(order, env, returnPath = "/buy/status") {
   }
   if (Date.now() - order.created_at >= 23 * 36e5)
     reject2(409, "Order expired. Contact support before starting again.");
+  await requireGst(env, stripe, live, order.coupon);
   const gst = gstRates(env);
-  if (live && !gst && !order.coupon) reject2(503, "Checkout is not configured");
   const session = await stripe.checkout.sessions.create(
     {
       mode: "subscription",
@@ -21458,6 +21466,7 @@ async function handleCheckout(request, env, accounts) {
       const product = catalogue(env).find((p) => p.sku === body4.sku);
       if (!product) reject2(400, "Select an available product");
       await admit(env, db, live, product, null);
+      await requireGst(env, stripe, live, null);
       await verifyHuman(request, env, body4.turnstile_token);
       const price = await stripe.prices.retrieve(product.price_id);
       if (price.livemode !== live || !price.active || price.type !== "recurring")
@@ -21506,6 +21515,7 @@ async function createAccountOrder(env, input2) {
   const product = catalogue(env).find((p) => p.sku === input2.sku);
   if (!product) reject2(400, "Select an available product");
   const coupon = await admit(env, db, live, product, input2.accountId);
+  await requireGst(env, stripe, live, coupon);
   const price = await stripe.prices.retrieve(product.price_id);
   if (price.livemode !== live || !price.active || price.type !== "recurring")
     reject2(503, "Subscription price unavailable");
