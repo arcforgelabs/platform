@@ -222,6 +222,15 @@ class Install(unittest.TestCase):
     def test_off_until_activation(self):
         defaults = (FILES.parent / "defaults" / "main.yml").read_text()
         self.assertIn("platform_clawrouter_meter_enabled: false", defaults)
+        self.assertIn("platform_clawrouter_enabled: false", defaults)
+        # The role writes the marker from the reviewed switch; no person does.
+        tasks = (FILES.parent / "tasks" / "clawrouter.yml").read_text()
+        write = tasks.split("- name: Write the ClawRouter enabled marker\n")[1].split("\n- name:")[0]
+        self.assertIn("dest: " + c.ENABLED + "\n", write)
+        self.assertTrue(write.rstrip().endswith("when: platform_clawrouter_enabled"))
+        remove = tasks.split("- name: Remove the ClawRouter enabled marker\n")[1].split("\n- name:")[0]
+        self.assertIn("path: " + c.ENABLED + "\n", remove)
+        self.assertTrue(remove.rstrip().endswith("when: not platform_clawrouter_enabled"))
         self.assertIn("ConditionPathExists=" + c.ENABLED, (FILES / "platform-clawrouter-meter.service").read_text())
         self.assertNotIn("platform-clawrouter", defaults.split("platform_mint_scripts:")[1].split("\n\n")[0])
 

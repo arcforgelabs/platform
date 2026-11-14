@@ -2,8 +2,9 @@
 # orders. The role starts a pool of these (platform-order-runner@<n>.timer,
 # platform_order_runner_workers). Each worker takes a lease on one order, so
 # several orders build at the same time and no order is built twice. Root, no
-# arguments but "run". It runs only after the activation Deploy record writes
-# the enabled marker, and its own preflight refuses while any gate is missing.
+# arguments but "run". It runs only after the role run of the activation
+# Deploy record writes the enabled marker (platform_order_runner_enabled), and
+# its own preflight refuses while any gate is missing.
 [Unit]
 Description=Build the box of a paid Platform order (order runner, worker %i)
 Wants=network-online.target

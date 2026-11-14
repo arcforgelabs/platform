@@ -442,6 +442,34 @@ class Gates(unittest.TestCase):
         self.assertIn("systemctl disable --now platform-order-runner.timer", tasks)
         self.assertFalse((FILES / "platform-order-runner.service").exists() or (FILES / "platform-order-runner.timer").exists())
 
+    def test_the_role_writes_the_marker_and_shows_the_gates(self):
+        # Operators have no root shell and the runner is in no sudo rule: the
+        # marker and the preflight read are role tasks behind the one switch.
+        tasks = (FILES.parent / "tasks" / "order-runner.yml").read_text()
+        names = re.findall(r"^- name: (.+)$", tasks, re.M)
+
+        def task(name):
+            return tasks.split(f"- name: {name}\n")[1].split("\n- name:")[0]
+
+        write, remove = task("Write the order runner enabled marker"), task("Remove the order runner enabled marker")
+        self.assertIn("dest: " + r.ENABLED + "\n", write)
+        self.assertTrue(write.rstrip().endswith("when: platform_order_runner_enabled"))
+        self.assertIn("path: " + r.ENABLED + "\n", remove)
+        self.assertIn("state: absent", remove)
+        self.assertTrue(remove.rstrip().endswith("when: not platform_order_runner_enabled"))
+        # The marker is there before a timer starts.
+        self.assertLess(names.index("Write the order runner enabled marker"), names.index("Start (or stop) each order runner worker timer"))
+        read = task("Read the order runner gates")
+        self.assertIn('cmd: "{{ platform_libexec_dir }}/platform-order-runner preflight"', read)
+        self.assertIn("changed_when: false", read)
+        # A read: a check run does it too, so the next task has its lines.
+        self.assertIn("check_mode: false", read)
+        # A missing gate (exit code 3) is shown and does not fail the role run.
+        self.assertIn("failed_when: platform_order_runner_gates.rc not in [0, 3]", read)
+        self.assertIn("platform_order_runner_gates.stdout_lines", task("Show the order runner gates"))
+        # The runner itself stays out of the scripts that sudo admits.
+        self.assertNotIn("dest: platform-order-runner\n", (FILES.parent / "defaults" / "main.yml").read_text())
+
     def test_a_resume_names_one_order_or_the_latch_tag(self):
         tasks = (FILES.parent / "tasks" / "order-runner.yml").read_text()
         one = tasks.split("- name: Remove the stop of the order the reviewed resume names\n")[1].split("\n- name:")[0]
