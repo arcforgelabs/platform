@@ -68,13 +68,15 @@ class CeremonyTest(unittest.TestCase):
                 tool.chmod(0o755)
             for argv, step, ref in ((["--raft", "main"], "raft-staff", "main"),
                                     (["main"], "staff", "main"),
-                                    (["--raft", "a" * 40], "raft-staff", "a" * 40)):
+                                    (["--raft", "a" * 40], "raft-staff", "a" * 40),
+                                    (["--raft-rejoin", "main"], "raft-rejoin-main", "main")):
                 result = subprocess.run(["bash", str(script), *argv], text=True, capture_output=True,
                                         env={**os.environ, "PATH": str(tools) + ":" + os.environ["PATH"]})
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout.splitlines(), ["-T", "prod-forge-gateway", "sudo", "-n", "platform-openbao", step, ref])
                 self.assertNotIn("synthetic-recovery-input", result.stdout + result.stderr)
-            for argv in (["--raft", "branch"], ["--raft", "main", "extra"], ["--bad", "main"], ["--raft", "-e"]):
+            for argv in (["--raft", "branch"], ["--raft", "main", "extra"], ["--bad", "main"], ["--raft", "-e"],
+                         ["--raft-rejoin"], ["--raft-rejoin", "--raft", "main"]):
                 result = subprocess.run(["bash", str(script), *argv], capture_output=True, text=True)
                 self.assertEqual(result.returncode, 2)
 

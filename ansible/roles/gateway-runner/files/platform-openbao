@@ -22,7 +22,13 @@ Steps (tofu/prod-forge-openbao/README.md, "Install day", platform#219):
                 already use transit (#734). Never includes unseal/drill.
     raft-staff  staff setup plus snapshot cert registration; recovery key
                 on stdin through staff-ceremony.sh --raft
-    raft-check  read-only list-peers; requires exactly three named voters
+    raft-check  read-only list-peers; requires exactly three named voters,
+                each at its own tailnet name (#1168)
+    raft-rejoin-main
+                scripts/openbao/raft-rejoin.sh through staff-setup.sh (#1168):
+                step main down, remove-peer it, move its Raft folder aside
+                and let it join again at its tailnet name. Recovery key on
+                stdin, from staff-ceremony.sh --raft-rejoin
     init        scripts/openbao/init.sh
     staff       scripts/openbao/staff-setup.sh: staff and machine sign-in
                 (platform#220). Reads the recovery key on stdin, from
@@ -117,6 +123,7 @@ STEPS = {
     "raft-check": ("", ["scripts/openbao/raft-check.sh"]),
     "init": ("", ["scripts/openbao/init.sh"]),
     "raft-staff": ("", ["scripts/openbao/staff-setup.sh"]),
+    "raft-rejoin-main": ("", ["scripts/openbao/staff-setup.sh", "--raft-rejoin-main"]),
     "staff": ("", ["scripts/openbao/staff-setup.sh"]),
     "drill-token-mint": ("", ["scripts/openbao/staff-setup.sh", "--drill-token-mint"]),
     "drill-token-revoke": ("", ["scripts/openbao/staff-setup.sh", "--drill-token-revoke"]),
