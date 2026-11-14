@@ -13,5 +13,7 @@ Match User {{ platform_cert_operator.account }}
     DisableForwarding yes
     PermitTTY no
     PermitUserRC no
+    # The selector reads the certificate key id, so each job records who started it.
+    ExposeAuthInfo yes
     ForceCommand /usr/local/libexec/platform-runner/platform-operator-command
 Match all
