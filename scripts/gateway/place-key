@@ -66,6 +66,10 @@ NAMES = (
     # alerts page. Not secret, but kept out of git. Only plan/grafana.env
     # and apply/grafana.env accept it.
     "TF_VAR_irm_username",
+    # tofu/grafana sentry.tf: the read-only token of the Sentry internal
+    # integration "Grafana" (Project, Issue & Event, Organization: read).
+    # Only plan/grafana.env and apply/grafana.env accept it.
+    "TF_VAR_sentry_read_token",
     # tofu/keycloak-host: the operator public key, the only SSH key on the
     # host. Not secret. (tofu/customers takes the gateway's deploy key from
     # the gateway-runner role instead.)
@@ -137,6 +141,8 @@ VALUE_RES = {
     "TF_VAR_samuel_email": re.compile(r"^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}$"),
     # A Grafana login: short names and email-form logins both occur.
     "TF_VAR_irm_username": re.compile(r"^[A-Za-z0-9._@+-]{1,100}$"),
+    # A Sentry internal integration token: 64 lower-case hex.
+    "TF_VAR_sentry_read_token": re.compile(r"^[0-9a-f]{64}$"),
     # One OpenSSH ed25519 public key line, with an optional comment.
     "TF_VAR_operator_ssh_public_key": re.compile(r"^ssh-ed25519 AAAAC3NzaC1lZDI1NTE5[A-Za-z0-9+/]{48,52}={0,2}( [A-Za-z0-9@._-]{1,64})?$"),
 }
@@ -177,7 +183,7 @@ CONSOLE_ENV_FILES = ("plan/console.env", "apply/console.env")
 # tofu/stripe is the live stack: a restricted live key only.
 VALUE_RES["TF_VAR_stripe_api_key"] = re.compile(r"^rk_live_[A-Za-z0-9]{20,200}$")
 STRIPE_ENV_FILES = ("plan/stripe.env", "apply/stripe.env")
-GRAFANA_ONLY_NAMES = ("TF_VAR_irm_username",)
+GRAFANA_ONLY_NAMES = ("TF_VAR_irm_username", "TF_VAR_sentry_read_token")
 CI_RUNNER_NAMES = ("TF_VAR_ci_runner_app_id", "TF_VAR_ci_runner_app_key")
 VALUE_RES["TF_VAR_ci_runner_app_id"] = re.compile(r"^[0-9]{1,12}$")
 VALUE_RES["TF_VAR_ci_runner_app_key"] = re.compile(r"^[A-Za-z0-9+/=]{1200,6000}$")

@@ -76,3 +76,49 @@ variable "public_signin_check" {
   default     = false
   description = "Turn on Synthetic Monitoring's public check of accounts.arcforge.au (synthetic.tf). Set true once the customer Keycloak is live."
 }
+
+# Sentry gate (sentry.tf, README). Off by default: no plugin, data source,
+# folder or rule.
+variable "sentry_enabled" {
+  type        = bool
+  description = "Install the Sentry data source and the console rules. Needs sentry_read_token, sentry_console_project_id and the plugin scope on the Cloud token."
+  default     = false
+}
+
+variable "sentry_read_token" {
+  type        = string
+  description = "Token of the Sentry internal integration Grafana: read only (Project, Issue & Event, Organization). place-key TF_VAR_sentry_read_token."
+  default     = ""
+  sensitive   = true
+}
+
+variable "sentry_org" {
+  type        = string
+  description = "Sentry organisation slug."
+  default     = "arcforgelabs"
+}
+
+variable "sentry_console_project_id" {
+  type        = string
+  description = "Numeric id of the Sentry project console. Not secret: set by pull request once the project exists."
+  default     = ""
+}
+
+variable "sentry_plugin_version" {
+  type        = string
+  description = "grafana-sentry-datasource version from the Grafana catalogue."
+  default     = "2.2.10"
+}
+
+variable "sentry_upgrade_line" {
+  type        = number
+  description = "Errors in 30 days above which the Team plan ask starts (half the free 5,000)."
+  default     = 2500
+}
+
+check "sentry_gate_inputs" {
+  assert {
+    condition     = !var.sentry_enabled || (can(regex("^[0-9a-f]{64}$", var.sentry_read_token)) && can(regex("^[0-9]+$", var.sentry_console_project_id)))
+    error_message = "sentry_enabled needs sentry_read_token (64 hex) and a numeric sentry_console_project_id."
+  }
+}

@@ -19,10 +19,11 @@ Deploy record ([tracking](../../docs/tracking.md)).
 |---|---|
 | `security.tf` | Contact points, the notification tree, the security rules and the rule group for all folders |
 | `irm.tf` | Grafana IRM: integration, escalation chain, Samuel's personal rules. Off until `irm_enabled` |
+| `sentry.tf` | Sentry data source and the console rules (Sentry gate below). Off until `sentry_enabled` |
 | `keycloak.tf`, `health.tf`, `synthetic.tf` | Keycloak, host health and Synthetic Monitoring rules |
 | `secrets.tf` | Key expiry rules from the secret register (Key expiry family below) |
 | `alloy.tf` | One write-only push token per host for Grafana Alloy |
-| `tests/irm.tftest.hcl`, `tests/secrets.tftest.hcl` | Plan tests against a fake provider (`tofu test`, no credential) |
+| `tests/irm.tftest.hcl`, `tests/secrets.tftest.hcl`, `tests/sentry.tftest.hcl` | Plan tests against a fake provider (`tofu test`, no credential) |
 
 ## Routing tree
 
@@ -259,6 +260,35 @@ Record each line on one Deploy record.
 | 15 | Key family: the first register read after the role run (Order step 14). In Grafana Explore, query `arcforge_secret_register_rows` and `arcforge_secret_register_last_run_timestamp_seconds` for host `prod-forge-gateway` | The rows equal the count from `expiry-watch --check` at that commit. The last run is less than 1 hour old. `arcforge_secret_next_date_timestamp_seconds` has only the labels id, vendor, owner, kind, state, why and date (and the Alloy labels) |
 | 16 | A real row with a next date 30 days away or less. If none exists at test time, do test 17 with a date 10 days ahead first | One `[high] Key due within 30 days` email that names the key id, owner, why and date |
 | 17 | A forced near date: a pull request adds `check_by` with the day before the test to one live row that Samuel chooses (an early check of that key), then a role run. Then revert it by pull request and run the role again | "Key past its date" about 10 minutes after the first read: email, and a page once IRM is on. Samuel acknowledges the page in the app: IRM gets no resolve message. Expect a critical email each hour until the second role run. Then the alert resolves in Grafana. To keep it to email, do this test before step 10 |
+
+## Sentry gate
+
+Samuel chose on 14 November 2026: console errors go to Sentry, and Grafana
+reads Sentry and sends the alerts. The console side is `ui/worker/errors.ts`
+and `tofu/console` `sentry_dsn`. This stack adds, when `sentry_enabled` is
+true:
+
+| Part | What it does |
+|---|---|
+| Plugin `grafana-sentry-datasource` | The official Sentry data source, from the Grafana catalogue (`sentry_plugin_version`) |
+| Data source `Sentry` (uid `arcforge-sentry`) | Reads organisation `arcforgelabs` with a read-only token |
+| Folder `arcforge-console`, rule "Console error" | A console issue Sentry first saw in the last 15 minutes: `high`, email |
+| Rule "Sentry use past the upgrade line" | More than 2,500 errors kept in 30 days, all projects: `warning`. Samuel's rule: then ask to move to the Sentry Team plan |
+
+Order (one Deploy record, after this change merges):
+
+| # | Who | Step |
+|---|---|---|
+| 1 | Arc (browser) | In Sentry, make project `console` (platform JavaScript React, team `arc-forge-labs`). Copy its numeric id and its address (Settings, Client Keys). Neither is secret |
+| 2 | Arc (browser) | In Sentry: Settings, Developer Settings, Custom Integrations, new internal integration `Grafana`, Read on Project, Issue & Event and Organization only. Make a token. Place it with `place-key plan/grafana.env TF_VAR_sentry_read_token` and the same for `apply/grafana.env` (64 hex; needs a gateway-runner role run on the merge commit for the new `place-key`). Record row `sentry-grafana-read` |
+| 3 | Samuel (console click) | Grafana Cloud portal: the access policy of `GRAFANA_CLOUD_ACCESS_POLICY_TOKEN` adds `stack-plugins:read` and `stack-plugins:write`. Same token, no new key |
+| 4 | Samuel (console click) | Grafana: service account `tofu-grafana-apply` adds the role Data sources Writer. No new key |
+| 5 | Agent | A pull request sets `sentry_enabled = true` and `sentry_console_project_id`, and `tofu/console` `sentry_dsn`. Plan here: expected 4 add (plugin, data source, folder, rule group), nothing else |
+| 6 | Arc | Apply `tofu/grafana`, then `tofu/console` (its plan: the Worker gets `SENTRY_DSN`) |
+| 7 | Samuel and Arc | Test: in the console, open a page that throws a test error (or let Arc run one from the browser console). Sentry shows one issue in `console` with no email, cookie or query string. Within 20 minutes a `[high] Console error` email arrives |
+
+Undo: `sentry_enabled = false` and empty `sentry_dsn`, plan and apply both
+stacks. Then delete the integration token in Sentry.
 
 ## Retire after phone test
 
