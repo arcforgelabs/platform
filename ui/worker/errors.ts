@@ -191,11 +191,7 @@ export async function handleErrorReport(
 
 // One report for an error the Worker did not handle. The path only: no
 // query, no headers, no body.
-function workerEvent(
-  error: unknown,
-  path: string,
-  now = Date.now()
-): Json {
+function workerEvent(error: unknown, path: string, now = Date.now()): Json {
   const e = error instanceof Error ? error : new Error(String(error))
   return {
     event_id: crypto.randomUUID().replace(/-/g, ''),
