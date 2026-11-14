@@ -40,13 +40,14 @@ pwd > ran-in
 
 class PlatformOpenbaoTests(unittest.TestCase):
     def test_step_table_is_fixed(self):
-        self.assertEqual(sorted(po.STEPS), ["agent", "agent-check", "arc-keys", "bootstrap", "drill", "drill-playbook", "drill-token-mint", "drill-token-revoke", "gate", "handoff-clear", "init", "playbook", "playbook-check", "raft-check", "raft-playbook", "raft-playbook-check", "raft-staff", "seal-migrate", "snapshot-check", "staff", "transit-check",
+        self.assertEqual(sorted(po.STEPS), ["agent", "agent-check", "arc-keys", "bootstrap", "drill", "drill-playbook", "drill-token-mint", "drill-token-revoke", "gate", "handoff-clear", "init", "playbook", "playbook-check", "raft-check", "raft-playbook", "raft-playbook-check", "raft-rejoin-main", "raft-staff", "seal-migrate", "snapshot-check", "staff", "transit-check",
                           "unseal-init", "unseal-open", "unseal-playbook", "unseal-playbook-check", "unseal-reset"])
         self.assertEqual(po.STEPS["drill-playbook"],
                          ("ansible", ["ansible-playbook", "-i", "inventory/drill.yml", "playbooks/openbao.yml"]))
         self.assertEqual(po.STEPS["raft-playbook"], ("ansible", ["ansible-playbook", "playbooks/openbao-raft.yml"]))
         self.assertEqual(po.STEPS["raft-check"], ("", ["scripts/openbao/raft-check.sh"]))
         self.assertEqual(po.STEPS["raft-staff"], ("", ["scripts/openbao/staff-setup.sh"]))
+        self.assertEqual(po.STEPS["raft-rejoin-main"], ("", ["scripts/openbao/staff-setup.sh", "--raft-rejoin-main"]))
         self.assertNotIn("publish", po.STEPS)
         self.assertEqual(po.STEPS["playbook"], ("ansible", ["ansible-playbook", "playbooks/openbao.yml"]))
         self.assertEqual(po.STEPS["init"], ("", ["scripts/openbao/init.sh"]))

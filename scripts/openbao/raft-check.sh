@@ -8,6 +8,10 @@ need_tools bao jq tailscale
 [ "$#" = 0 ] || die "raft-check takes no arguments"
 BAO_ADDR="$(bao_addr prod-forge-openbao)"
 export BAO_ADDR
+# Each voter must be listed at its own tailnet name (#1168): a loopback
+# address works only while that voter leads, so failover would break.
+suffix="${BAO_ADDR#https://prod-forge-openbao.}"
+suffix="${suffix%:8200}"
 BAO_TOKEN="$(gateway_login)"
 export BAO_TOKEN
 trap 'bao token revoke -self >/dev/null 2>&1 || true' EXIT
@@ -19,5 +23,11 @@ jq -e '
   all($s[]; .voter == true) and
   ([$s[] | select(.leader == true)] | length) == 1
 ' <<<"$peers" >/dev/null || die "expected exactly three named Raft voters and one leader; nothing changed"
+if ! jq -e --arg suffix "$suffix" '
+  all(.data.config.servers[]; .address == (.node_id + "." + $suffix + ":8201"))
+' <<<"$peers" >/dev/null; then
+  jq -r '.data.config.servers[] | [.node_id, .address, .leader, .voter] | @tsv' <<<"$peers" >&2
+  die "a voter is not listed at its own tailnet name on 8201 (#1168); failover is not safe; nothing changed"
+fi
 printf 'Node\tAddress\tLeader\tVoter\n'
 jq -r '.data.config.servers[] | [.node_id, .address, .leader, .voter] | @tsv' <<<"$peers"
