@@ -976,11 +976,27 @@ jobs:
         add wazuh https://packages.wazuh.com/key/GPG-KEY-WAZUH "$WAZUH_KEY_FPR" "https://packages.wazuh.com/4.x/apt/ stable main"
         add grafana https://apt.grafana.com/gpg.key "$GRAFANA_KEY_FPR" "https://apt.grafana.com stable main"
         sudo apt-get update -qq
+    # The package files are cached. apt checks each cached file against the
+    # signed package index before it uses it, and downloads it again on a mismatch.
+    - id: debs
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/ci-apt-archives
+        key: ci-apt-wazuh-alloy-v1-${{ hashFiles('ansible/roles/security-agent/defaults/main.yml') }}
     - name: Install the pinned Wazuh manager and Alloy
       run: |
         wazuh="$(yq -r '.security_agent_wazuh_package' ansible/roles/security-agent/defaults/main.yml)"
         alloy="$(yq -r '.security_agent_alloy_package' ansible/roles/security-agent/defaults/main.yml)"
-        sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "wazuh-manager=$wazuh" "alloy=$alloy"
+        archives="$HOME/.cache/ci-apt-archives"
+        sudo mkdir -p "$archives/partial"
+        sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq -o "Dir::Cache::Archives=$archives" "wazuh-manager=$wazuh" "alloy=$alloy"
+        sudo rm -rf "$archives/partial" "$archives/lock"
+        sudo chown -R "$(id -u):$(id -g)" "$archives"
+    - if: steps.debs.outputs.cache-hit != 'true' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main')
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/ci-apt-archives
+        key: ${{ steps.debs.outputs.cache-primary-key }}
     - name: Load the Arc Forge rules and start the manager
       run: |
         set -euo pipefail
