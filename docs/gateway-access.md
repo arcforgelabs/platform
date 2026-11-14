@@ -199,6 +199,16 @@ sandbox, never direct platform-tofu sudo. The Arc-only
 test box; its secret tasks are `no_log`): no apply, `users`, other box or
 `main` alias. They add no apply permission or
 secret grant to Arc or Aegis; see the [bounded plan activation checklist](gateway-operator-route.md#bounded-read-only-console-and-keycloak-plans-1020).
+Deploy gate step 4 adds Arc-only routes for the no-stop job types of
+[`scripts/gateway/lanes.toml`](../scripts/gateway/lanes.toml), each at a full
+reviewed main SHA and with no other argument: `tofu-plan-<stack> SHA` for every
+stack but `bootstrap`; `customer-<mode> <box id> SHA` for the modes check,
+apply, users, sandbox-test, backup-now and restore-test (never `model-login`);
+`staff-keycloak-check|apply SHA`; and for OpenBao only the dry runs and
+read-only checks (`openbao-playbook-check`, `-raft-playbook-check`,
+`-unseal-playbook-check`, `-agent-check`, `-raft-check`, `-snapshot-check`,
+`-transit-check`, `-gate`). The real OpenBao playbooks and every key step stay
+with a person. A Deploy record and the code locks still apply.
 The separate Arc-only `1118 tofu-apply-<stack> SHA <add> <change>` runs
 root-owned platform-reviewed-apply for `tofu/prod-forge-openbao`,
 `tofu/grafana`, `tofu/stripe` or `tofu/console` only. It applies the saved plan

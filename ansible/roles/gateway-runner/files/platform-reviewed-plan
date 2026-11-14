@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Plan only tofu/console|keycloak|customers|estate at a full reviewed main SHA. Root only.
+"""Plan only one named tofu/<stack> (STACKS) at a full reviewed main SHA. Root only.
 
 Reuses the installed source owner and platform-tofu plan sandbox. No caller
 checkout, mode, options or environment reaches OpenTofu. No apply credentials.
@@ -29,8 +29,40 @@ TOOLS = tools_root(__file__)
 ROLE_SELF = f"{TOOLS}/sbin/platform-role-self"
 TOFU = f"{TOOLS}/sbin/platform-tofu"
 REPO = "arcforgelabs/platform"
-# Read-only plans Arc may run (#1020; #1066 adds customers and estate).
-STACKS = ("tofu/console", "tofu/keycloak", "tofu/customers", "tofu/estate")
+# Read-only plans Arc may run (#1020, #1066; deploy gate step 4 adds every
+# stack: a plan is in the no-stop lane, scripts/gateway/lanes.toml). Keep this
+# list the same as the sudoers file and both operator command checks.
+STACKS = tuple("tofu/" + s for s in (
+    "arc-a2a",
+    "clawrouter-access",
+    "clawsweeper-worker",
+    "console",
+    "crabbox-coordinator",
+    "customers",
+    "docs-site",
+    "edge-logs",
+    "edge-rules",
+    "estate",
+    "gateway-widgets",
+    "github",
+    "grafana",
+    "keycloak",
+    "keycloak-host",
+    "maintenance-gateway",
+    "oce-canary",
+    "octopool",
+    "prod-forge-gateway",
+    "prod-forge-openbao",
+    "retire",
+    "staff-keycloak",
+    "staff-keycloak-host",
+    "stripe",
+    "tailscale",
+    "vultr-identities",
+    "wazuh-host",
+    "work-gateway",
+    "xforge-p4-backup",
+    "zone-security"))
 
 
 def main(argv):
