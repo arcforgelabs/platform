@@ -105,9 +105,11 @@ class Job(unittest.TestCase):
                              "a refusal, no approval in time, or an OpenBao, network or file error; the token can still exist; reconcile before a new run"),
                             (m.Stopped(-9, " (revoke)", "revoke"), "platform-order-setup refused: an attended mint or revoke stopped (revoke) with exit -9: "
                                                                   "the cause is not known; the token can still exist; reconcile before a new run"),
-                            (m.Stopped(1, " at the approval, before step 1"),
+                            (m.Stopped(1, " at the approval, before step 1", "revoke", "mint-token: the approval was not given in time"),
                              "platform-order-setup refused: an attended mint or revoke stopped at the approval, before step 1 with exit 1: "
-                             "a refusal, no approval in time, or an OpenBao, network or file error; no new token is left; reconcile before a new run")):
+                             "a refusal, no approval in time, or an OpenBao, network or file error "
+                             "(mint-token said: mint-token: the approval was not given in time); "
+                             "no listed step ran, so no token was made or revoked; a new run can start")):
             with self.subTest(error=type(error).__name__), patch.object(m, "main", side_effect=error), \
                  self.assertRaises(SystemExit) as stop:
                 m.guarded(["state-buckets", SHA])
@@ -858,14 +860,16 @@ class OneApproval(RealMint):
         with self.assertRaises(m.Stopped) as stop:
             self.job()
         self.assertEqual((stop.exception.maybe_made, list(m.JOB.iterdir()), self.runs), (False, [], []))
-        self.assertIn("stopped at step 1 of 4 (mint) with exit 1: a refusal, no approval in time, or an OpenBao, network or file error; no new token is left", str(stop.exception))
+        self.assertIn("stopped at step 1 of 4 (mint) with exit 1: a refusal, no approval in time, or an OpenBao, network or file error "
+                      "(mint-token said: mint-token: POST accounts/(removed)/tokens: code: 9109, message: refused); no new token is left", str(stop.exception))
         self.assertEqual(len(self.log("reads.log").splitlines()), 1)
         # The reply was lost: the token can exist with no file. The marker stays; no listed later step runs.
         (self.state / "post-mode").write_text("drop")
         with self.assertRaises(m.Stopped) as stop:
             self.job()
         self.assertTrue(stop.exception.maybe_made)
-        self.assertIn("stopped at step 1 of 4 (mint) with exit 3: the result of the token request is not known; a token can exist with no key file", str(stop.exception))
+        self.assertIn("stopped at step 1 of 4 (mint) with exit 3: the result of the token request is not known "
+                      "(mint-token said: mint-token: POST accounts/(removed)/tokens: curl exit 28); a token can exist with no key file", str(stop.exception))
         self.assertEqual(([p.name for p in m.JOB.iterdir()], self.runs), (["state-buckets.pending"], []))
         self.assertIn("may exist with no key file; the next run ends it", self.err)
         name = json.loads((m.JOB / "state-buckets.pending").read_text())["token"]
@@ -900,8 +904,11 @@ class OneApproval(RealMint):
         (self.state / "no-approval").write_text("")
         with self.assertRaises(m.Stopped) as stop:
             self.job()
+        # Deploy #1237 B (twice): the stop now names mint-token's own last line.
         self.assertEqual(str(stop.exception), "an attended mint or revoke stopped at the approval, before step 1 with exit 1: "
-                         "a refusal, no approval in time, or an OpenBao, network or file error; no new token is left; reconcile before a new run")
+                         "a refusal, no approval in time, or an OpenBao, network or file error "
+                         "(mint-token said: mint-token: the approval was not given in time); "
+                         "no listed step ran, so no token was made or revoked; a new run can start")
         self.assertEqual((stop.exception.maybe_made, list(m.JOB.iterdir()), self.runs, self.log("argv.log").count('"POST"')), (False, [], [], 0))
 
     def test_a_revoke_step_that_fails_keeps_the_marker_and_mints_no_state_key(self):
@@ -910,7 +917,9 @@ class OneApproval(RealMint):
         self.plans = [plan(bucket("stripe")), plan()]
         with self.assertRaises(m.Stopped) as stop:
             self.job()
-        self.assertIn("stopped at step 2 of 4 (revoke) with exit 1: a refusal, no approval in time, or an OpenBao, network or file error; the token can still exist", str(stop.exception))
+        self.assertIn("stopped at step 2 of 4 (revoke) with exit 1: a refusal, no approval in time, or an OpenBao, network or file error "
+                      "(mint-token said: mint-token: '(removed)' (tok-temp) allows '203.0.113.9/32', not only '194.195.127.214/32' nothing deleted); "
+                      "the token can still exist", str(stop.exception))
         self.assertEqual(self.log("deleted.log"), "")
         self.assertEqual([p.name for p in m.JOB.iterdir()], ["state-buckets.pending"])  # the key file is gone, the marker stays
         self.assertIn('"applied": true', self.out)                                      # the receipt still shows what was made

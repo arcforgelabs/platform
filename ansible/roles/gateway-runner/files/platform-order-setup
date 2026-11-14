@@ -226,20 +226,39 @@ class Stopped(Refused):
     maybe_made: for a mint, mint-token did not stop before it asked for the
     token (its exit codes 1 and 2), so a token can exist with no key file."""
 
-    def __init__(self, code, step="", action="mint"):
+    def __init__(self, code, step="", action="mint", said=""):
         # The step and mint-token's exit code say where it stopped (run 1 of
-        # Deploy #1219 gave no cause). mint-token's own output is never
-        # shown: it can hold the approval link. Exit 1 is every stop of
-        # mint-token's own, so its text names the kinds, not one cause.
+        # Deploy #1219 gave no cause). Of mint-token's own output only its
+        # last stderr line is shown, through last_line: the approval link
+        # goes to the root pickup file, never to stderr (Deploy #1237 B gave
+        # only the exit code twice). Exit 1 is every stop of mint-token's own.
         cause = {1: "a refusal, no approval in time, or an OpenBao, network or file error",
                  2: "its arguments were refused",
                  3: "the result of the token request is not known"}.get(code, "the cause is not known")
+        if said:
+            cause += f" (mint-token said: {said})"
         self.maybe_made = code not in (1, 2)
+        if step == BEFORE_STEP_1 and code is not None:
+            # mint-token's batch runs a step only after its ready line and our "next".
+            super().__init__(f"an attended mint or revoke stopped{step} with exit {code}: {cause}; "
+                             "no listed step ran, so no token was made or revoked; a new run can start")
+            return
         if action == "revoke":
             left = "the token can still exist"
         else:
             left = "a token can exist with no key file" if self.maybe_made else "no new token is left"
         super().__init__(f"an attended mint or revoke stopped{step} with exit {code}: {cause}; {left}; reconcile before a new run")
+
+
+BEFORE_STEP_1 = " at the approval, before step 1"
+
+
+def last_line(stderr):
+    """mint-token's last stderr line, safe to show: plain characters, 200 at most,
+    and any long run that could be a key or an id taken out (as platform-gateway-widgets)."""
+    lines = [line for line in (stderr or b"").decode("utf-8", "replace").splitlines() if line.strip()]
+    last = re.sub(r"[^A-Za-z0-9 .,:'()/_-]", "", lines[-1]) if lines else ""
+    return re.sub(r"[A-Za-z0-9_-]{20,}", "(removed)", last)[:200].strip()
 
 
 class Batch:
@@ -255,11 +274,15 @@ class Batch:
     def __init__(self, steps):
         self.steps, self.done, self.child = [list(step) for step in steps], 0, None
         self.where, self.action = "", "mint"  # the place and the action a stop names
+        self.errors, self.tail = None, b""
 
     def start(self):
         # Started at the first step, so the job has written its marker before a token can exist.
+        # stderr goes to a private temporary file, not a pipe: a pipe could fill while
+        # this job waits on stdout. Only its last line is read, through last_line.
+        self.errors = tempfile.TemporaryFile()
         self.child = subprocess.Popen([MINT, "--job-approval", "batch"], stdin=subprocess.PIPE,
-                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                      stdout=subprocess.PIPE, stderr=self.errors,
                                       env={"PATH": RS.PATH, "LANG": "C.UTF-8"})
         print(f"platform-order-setup: approval process {self.child.pid}", file=sys.stderr, flush=True)
         for number, step in enumerate(self.steps, 1):
@@ -280,14 +303,14 @@ class Batch:
         A child that is still there gave a line we do not know: no code, so
         a mint counts as one that may have made its token."""
         self.close()
-        return Stopped(self.child.returncode if ended else None, self.where, self.action)
+        return Stopped(self.child.returncode if ended else None, self.where, self.action, last_line(self.tail))
 
     def step(self, args):
         if self.done >= len(self.steps) or list(args) != self.steps[self.done]:
             raise Refused("a step is not the next step of the approved list; nothing ran for it")
         self.action = args[0]
         if self.child is None:
-            self.where = " at the approval, before step 1"
+            self.where = BEFORE_STEP_1
             self.start()
             self.expect({"batch_ready": len(self.steps)})  # the person has approved
         self.where = f" at step {self.done + 1} of {len(self.steps)} ({args[0]})"
@@ -314,6 +337,14 @@ class Batch:
             except (OSError, ValueError):
                 pass
         self.child.wait()
+        if self.errors is not None:
+            try:
+                self.errors.seek(0)
+                self.tail = self.errors.read()[-4096:]
+            except (OSError, ValueError):
+                pass
+            self.errors.close()
+            self.errors = None
 
 
 def attended(*args):
