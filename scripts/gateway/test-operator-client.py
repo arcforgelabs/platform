@@ -349,7 +349,7 @@ class IntegrationTests(unittest.TestCase):
                "known_hosts": "/unused-fixture", "machine_token_file": "/unused-token"}
         class CredentialBoundary(Exception):
             pass
-        for stack in ("prod-forge-openbao", "grafana", "stripe", "console", "clawrouter-access", "vultr-identities"):
+        for stack in ("prod-forge-openbao", "grafana", "stripe", "console", "clawrouter-access", "keycloak", "keycloak-host", "vultr-identities"):
             wire = "1118 tofu-apply-" + stack + " " + sha + " 6 0"
             with patch.object(client, "trusted_file", side_effect=CredentialBoundary):
                 with self.assertRaises(CredentialBoundary):
@@ -366,7 +366,7 @@ class IntegrationTests(unittest.TestCase):
                     else:
                         run.assert_not_called()
         bad = ["tofu-apply-grafana " + sha + " 6 0", "1118 tofu-apply-customers " + sha + " 6 0",
-               "1118 tofu-apply-keycloak " + sha + " 6 0", "1118 tofu-apply-grafana main 6 0",
+               "1118 tofu-apply-estate " + sha + " 6 0", "1118 tofu-apply-grafana main 6 0",
                "1118 tofu-apply-grafana " + sha + " 6", "1118 tofu-apply-grafana " + sha + " 6 0 0",
                "1118 tofu-apply-grafana " + sha + " 06 0", "1118 tofu-apply-grafana " + sha + " 1000 0",
                "1118 tofu-apply-grafana " + sha + " 6 0 -destroy", "1118 tofu-apply-grafana " + sha + " 6 0\n",
@@ -548,6 +548,8 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(lanes["stack-setup.state-key"]["lane"], "no-stop")
         self.assertEqual(lanes["stack-setup.keys"]["lane"], "one-sitting")
         self.assertEqual(lanes["reviewed-apply.apply-clawrouter-access"]["lane"], "named-go")
+        for stack in ("keycloak", "keycloak-host"):  # the customer sign-in never rides the no-stop default
+            self.assertEqual(lanes["reviewed-apply.apply-" + stack]["lane"], "named-go")
         self.assertEqual(lanes["role-self.tools"]["lane"], "no-stop")
 
     def test_key_input_job_is_one_fixed_slot_arc_only_and_never_a_detached_job(self):

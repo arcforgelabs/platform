@@ -185,7 +185,8 @@ then needs a full `role-run SHA`.
 
 `1118 tofu-apply-<stack> SHA <add> <change>` lets Haven/Arc apply one named
 stack: `tofu/prod-forge-openbao`, `tofu/grafana`, `tofu/stripe`,
-`tofu/console`, `tofu/clawrouter-access` or `tofu/vultr-identities` (#1166; it has an apply key only
+`tofu/console`, `tofu/clawrouter-access`, `tofu/keycloak`, `tofu/keycloak-host` (#1191; the customer
+sign-in and its box, lane named-go) or `tofu/vultr-identities` (#1166; it has an apply key only
 while the one-time Vultr owner key is placed, its README steps 2 and 6). The Deploy record names the stack, the SHA and the counts, and
 Samuel's go on that record is the approval. Aegis and ordinary requests are
 refused on this certificate route (ordinary operators already have

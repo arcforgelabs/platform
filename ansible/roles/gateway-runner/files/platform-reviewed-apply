@@ -50,8 +50,10 @@ PLAN = "reviewed.tfplan"
 # reviewed_apply_args, the sudoers file and both operator command checks.
 # tofu/vultr-identities (#1166) has an apply key only while Samuel's Vultr
 # owner key is placed for one apply (its README, steps 2 and 6).
+# tofu/keycloak and tofu/keycloak-host (#1191) are the customer sign-in and
+# its box: their lane is named-go, and the record names each update.
 STACKS = ("tofu/prod-forge-openbao", "tofu/grafana", "tofu/stripe", "tofu/console", "tofu/clawrouter-access",
-          "tofu/vultr-identities")
+          "tofu/keycloak", "tofu/keycloak-host", "tofu/vultr-identities")
 COUNT = re.compile(r"(0|[1-9][0-9]{0,2})")
 
 

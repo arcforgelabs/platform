@@ -19,7 +19,7 @@ from jinja2 import Template
 
 FILES = Path(__file__).resolve().parent.parent / "files"
 SHA = "d" * 40
-STACKS = ("prod-forge-openbao", "grafana", "stripe", "console", "clawrouter-access", "vultr-identities")
+STACKS = ("prod-forge-openbao", "grafana", "stripe", "console", "clawrouter-access", "keycloak", "keycloak-host", "vultr-identities")
 
 
 def load(name, path):
@@ -75,7 +75,7 @@ class Counts(unittest.TestCase):
 
     def test_arguments_are_fixed(self):
         for argv in ([], ["tofu/grafana", SHA, "1"], ["tofu/other", SHA, "1", "0"],
-                     ["tofu/keycloak", SHA, "1", "0"], ["tofu/customers", SHA, "1", "0"],
+                     ["tofu/estate", SHA, "1", "0"], ["tofu/customers", SHA, "1", "0"],
                      ["tofu/../grafana", SHA, "1", "0"], ["grafana", SHA, "1", "0"],
                      ["tofu/grafana", "main", "1", "0"], ["tofu/grafana", SHA.upper(), "1", "0"],
                      ["tofu/grafana", SHA[:-1], "1", "0"], ["tofu/grafana", SHA, "-1", "0"],
@@ -169,7 +169,7 @@ class PlatformTofuGate(unittest.TestCase):
     def test_everything_else_is_refused(self):
         cases = [
             ["tofu/customers", "show", "-json", "reviewed.tfplan"],
-            ["tofu/keycloak", "show", "-json", "reviewed.tfplan"],
+            ["tofu/estate", "show", "-json", "reviewed.tfplan"],
             ["tofu/grafana/../customers", "show", "-json", "reviewed.tfplan"],
             ["tofu/grafana", "apply", "-input=false", "-no-color", "-auto-approve"],
             ["tofu/grafana", "apply", "-input=false", "-no-color", "/tmp/reviewed.tfplan"],
@@ -207,7 +207,7 @@ class SudoGrant(unittest.TestCase):
             def allowed(args):
                 return any(p == "/usr/local/sbin/platform-reviewed-apply" and re.fullmatch(pattern, args)
                            for p, pattern in grants)
-            for stack in (*STACKS, "customers", "keycloak", "other", "../grafana"):
+            for stack in (*STACKS, "customers", "estate", "other", "../grafana"):
                 for tail in (SHA + " 6 0", SHA + " 0 3", "main 6 0", SHA + " 6", SHA + " 6 0 0", SHA + " 6 0 --destroy"):
                     good = account == "arc-operator" and stack in STACKS and tail in (SHA + " 6 0", SHA + " 0 3")
                     with self.subTest(account=account, stack=stack, tail=tail):

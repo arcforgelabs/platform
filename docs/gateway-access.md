@@ -211,7 +211,7 @@ read-only checks (`openbao-playbook-check`, `-raft-playbook-check`,
 with a person. A Deploy record and the code locks still apply.
 The separate Arc-only `1118 tofu-apply-<stack> SHA <add> <change>` runs
 root-owned platform-reviewed-apply for `tofu/prod-forge-openbao`,
-`tofu/grafana`, `tofu/stripe`, `tofu/console`, `tofu/clawrouter-access` or `tofu/vultr-identities` only. It applies the saved plan
+`tofu/grafana`, `tofu/stripe`, `tofu/console`, `tofu/clawrouter-access`, `tofu/keycloak`, `tofu/keycloak-host` or `tofu/vultr-identities` only. It applies the saved plan
 only when it is exactly the Deploy record's creates and updates, with no
 delete, replace, import or move, then checks that a second plan is empty; see
 [bounded reviewed apply](gateway-operator-route.md#bounded-reviewed-apply-1118).
