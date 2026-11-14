@@ -48,11 +48,15 @@ Facts that set this shape (14 Nov 2026):
 4. Code for the router-side steps 2 and 3 below as gateway jobs (no
    console hand step), written against the new router's API (gate 5).
 5. Router upgrade to the latest upstream release, its own Deploy record.
-   Route (proposed): a new OpenTofu stack `tofu/clawrouter-router` builds the
-   latest release side by side with 0.4.0 on a new host; ClawSweeper
-   policies and grants move by code; tests pass; then `clawrouter.arcforge.au`
-   moves to it and 0.4.0 retires. No wrangler hand deploy. Facts for the
-   stack (Workers, bindings, migrations, admin API): read-only issue #1276.
+   Route (Samuel's card, 14 Nov 2026 14:24 UTC): upgrade the live router in
+   place. A new OpenTofu stack `tofu/clawrouter-router` adopts the live
+   clawrouter-edge and clawrouter-private Workers with import blocks (pattern
+   `tofu/clawsweeper-worker`) and replaces their code with the latest
+   release. Before the apply: a storage backup and a tested rollback, and
+   the storage migrations from 0.4.0 run in order. ClawSweeper can stop if a
+   migration fails, so the Deploy record names the rollback. No wrangler hand
+   deploy. Facts for the stack (Workers, bindings, migrations, admin API):
+   read-only issue #1276.
    Access stays with Deploy #1196.
 6. DONE in PR #1261: each product that sells a box has a plan budget in
    catalogue/boxes.json (`router_budget_aud_month`): `team-server` A$200,
