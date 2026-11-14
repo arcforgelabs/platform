@@ -12,6 +12,7 @@ export interface CheckoutEnv {
   CHECKOUT_CATALOGUE?: string
   TURNSTILE_SITE_KEY?: string
   TURNSTILE_SECRET_KEY?: string
+  STRIPE_PUBLISHABLE_KEY?: string
   STRIPE_SECRET_KEY?: string
   STRIPE_WEBHOOK_SECRET?: string
   // tofu/stripe's coupons (tofu/console): {promotion: {coupon, products}}.
@@ -37,6 +38,13 @@ type Product = {
   price_state?: string
 }
 type Order = {
+  request_livemode?: number
+  request_version?: number
+  request_params?: string | null
+  request_id?: string | null
+  selection?: string | null
+  created_by?: string | null
+  account_name?: string | null
   id: string
   capability_hash: string
   sku: string
@@ -310,6 +318,25 @@ async function createSession(
   // Stripe may prune keys after 24 hours. Never recreate an uncertain old effect.
   if (Date.now() - order.created_at >= 23 * 3600000)
     reject(409, 'Order expired. Contact support before starting again.')
+  if (order.request_version === 2) {
+    if (order.request_livemode !== Number(live))
+      reject(409, 'Order mode changed. Contact support.')
+    if (!order.request_params) reject(409, 'Order needs support reconciliation')
+    const session = await stripe.checkout.sessions.create(
+      JSON.parse(order.request_params!) as Stripe.Checkout.SessionCreateParams,
+      {
+        idempotencyKey: 'checkout-v2-' + order.id,
+        apiVersion: '2026-10-28.endive',
+      }
+    )
+    if (session.livemode !== live || session.metadata?.order_id !== order.id)
+      reject(502, 'Provider order mismatch')
+    await db
+      .prepare('UPDATE checkout_orders SET session_id = ? WHERE id = ?')
+      .bind(session.id, order.id)
+      .run()
+    return session
+  }
   // Box prices are ex GST. A live sale that takes money must add GST 10%.
   await requireGst(env, stripe, live, order.coupon)
   const gst = gstRates(env)
@@ -693,20 +720,61 @@ export type AccountOrderInput = {
   uid: string
   sku: string
   agentName: string
+  requestId: string
 }
 
+// The public key is non-secret, but must be deliberately placed for this account.
+function publishableKey(env: CheckoutEnv) {
+  const live = keyMode(env.STRIPE_SECRET_KEY)
+  const key = env.STRIPE_PUBLISHABLE_KEY || ''
+  if (
+    live === null ||
+    !new RegExp('^pk_' + (live ? 'live' : 'test') + '_[A-Za-z0-9]+$').test(key)
+  )
+    reject(503, 'Embedded checkout is not configured')
+  return key
+}
+async function buyerLimit(env: CheckoutEnv, uid: string) {
+  if (!env.CHECKOUT_LIMITER) reject(503, 'Checkout protection unavailable')
+  if (
+    !(await env.CHECKOUT_LIMITER!.limit({ key: await hash('uid:' + uid) }))
+      .success
+  )
+    reject(429, 'Too many requests. Try again later.')
+}
 export async function createAccountOrder(
   env: CheckoutEnv,
   input: AccountOrderInput
-): Promise<{ order_id: string; url: string }> {
+): Promise<{ order_id: string }> {
   const { db, stripe, live } = configured(env)
-  if (!env.CHECKOUT_LIMITER) reject(503, 'Checkout protection unavailable')
+  publishableKey(env)
+  await buyerLimit(env, input.uid)
   if (
-    !(
-      await env.CHECKOUT_LIMITER!.limit({ key: await hash('uid:' + input.uid) })
-    ).success
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
+      input.requestId || ''
+    )
   )
-    reject(429, 'Too many requests. Try again later.')
+    reject(400, 'A purchase request ID is required')
+  const scope = input.accountId || 'first'
+  const selection = JSON.stringify([
+    scope,
+    input.sku,
+    input.agentName,
+    input.accountName ?? null,
+  ])
+  const find = () =>
+    db
+      .prepare(
+        'SELECT * FROM checkout_orders WHERE created_by = ? AND request_id = ?'
+      )
+      .bind(input.uid, input.requestId)
+      .first<Order>()
+  const existing = await find()
+  if (existing) {
+    if (existing.selection !== selection)
+      reject(409, 'Purchase request already used for another selection')
+    return { order_id: existing.id }
+  }
   const product = catalogue(env).find((p) => p.sku === input.sku)
   if (!product) reject(400, 'Select an available product')
   const coupon = await admit(env, db, live, product!, input.accountId)
@@ -714,44 +782,144 @@ export async function createAccountOrder(
   const price = await stripe.prices.retrieve(product!.price_id)
   if (price.livemode !== live || !price.active || price.type !== 'recurring')
     reject(503, 'Subscription price unavailable')
-  const order: Order = {
-    id: crypto.randomUUID(),
-    // No capability cookie: the signed-in Owner is the authority. The hash
-    // of a random value no one holds keeps the column's meaning.
-    capability_hash: await hash(crypto.randomUUID()),
-    sku: product!.sku,
-    price_id: product!.price_id,
-    created_at: Date.now(),
-    origin: env.CHECKOUT_ORIGIN!,
-    session_id: null,
-    account_id: input.accountId,
-    coupon,
+  const id = crypto.randomUUID()
+  const gst = gstRates(env)
+  // Every provider-create parameter is fixed BEFORE any subscription effect.
+  // Retries do not read a changed catalogue, grant, origin or tax configuration.
+  const params: Stripe.Checkout.SessionCreateParams = {
+    mode: 'subscription',
+    ui_mode: 'embedded_page',
+    line_items: [
+      {
+        price: product!.price_id,
+        quantity: 1,
+        ...(gst ? { tax_rates: [gst.exclusive] } : {}),
+      },
+    ],
+    client_reference_id: id,
+    metadata: { order_id: id },
+    subscription_data: { metadata: { order_id: id } },
+    ...(coupon ? { discounts: [{ coupon }] } : {}),
+    payment_method_collection: 'if_required',
+    adaptive_pricing: { enabled: false },
+    redirect_on_completion: 'if_required',
+    return_url:
+      env.CHECKOUT_ORIGIN! +
+      '/purchase/' +
+      id +
+      (input.accountId ? '?account=' + input.accountId : ''),
   }
   await db
     .prepare(
-      'INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin, account_id, created_by, agent_name, account_name, coupon) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      'INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin, account_id, created_by, agent_name, account_name, coupon, request_version, request_params, request_id, selection, request_livemode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 2, ?, ?, ?, ?) ON CONFLICT(created_by, request_id) DO NOTHING'
     )
     .bind(
-      order.id,
-      order.capability_hash,
-      order.sku,
-      order.price_id,
-      order.created_at,
-      order.origin,
+      id,
+      await hash(crypto.randomUUID()),
+      product!.sku,
+      product!.price_id,
+      Date.now(),
+      env.CHECKOUT_ORIGIN!,
       input.accountId,
       input.uid,
       input.agentName,
       input.accountId ? null : (input.accountName ?? null),
-      coupon
+      coupon,
+      JSON.stringify(params),
+      input.requestId,
+      selection,
+      Number(live)
     )
     .run()
-  const session = await createSession(order, env, '/?order=' + order.id)
+  const saved = (await find())!
+  if (saved.selection !== selection)
+    reject(409, 'Purchase request already used for another selection')
+  return { order_id: saved.id }
+}
+
+export type OrderSession =
+  | { state: 'embedded'; client_secret: string; publishable_key: string }
+  | { state: 'hosted'; url: string }
+  | { state: 'complete' | 'expired' }
+// Only the exact first buyer OR a currently authorized account Owner may call.
+// Never expose this response from the member-visible status endpoint.
+export async function resumeAccountOrder(
+  env: CheckoutEnv,
+  uid: string,
+  orderId: string,
+  accountId?: string
+): Promise<OrderSession> {
+  const { db, stripe, live } = configured(env)
+  await buyerLimit(env, uid)
+  const order = await db
+    .prepare(
+      accountId
+        ? 'SELECT * FROM checkout_orders WHERE id = ? AND account_id = ?'
+        : 'SELECT * FROM checkout_orders WHERE id = ? AND created_by = ? AND account_name IS NOT NULL'
+    )
+    .bind(orderId, accountId || uid)
+    .first<Order>()
+  if (!order) reject(404, 'Order not found')
+  // Historical NULL-session rows may already have a hosted effect. Their tax
+  // snapshot is unknown: reconcile, never change their body, key or UI mode.
+  if (order!.request_version !== 2 && !order!.session_id)
+    reject(
+      409,
+      'Legacy checkout needs support reconciliation. Do not start another order.'
+    )
+  if (order!.request_version === 2) {
+    publishableKey(env)
+    if (order!.request_livemode !== Number(live))
+      reject(409, 'Order mode changed. Contact support.')
+  }
+  const sessionId = order!.session_id || (await createSession(order!, env)).id
+  const session = await stripe.checkout.sessions.retrieve(sessionId, {
+    expand: ['line_items'],
+  })
+  if (
+    session.livemode !== live ||
+    session.mode !== 'subscription' ||
+    session.metadata?.order_id !== orderId ||
+    session.line_items?.data.length !== 1 ||
+    session.line_items.data[0].price?.id !== order!.price_id ||
+    session.line_items.data[0].quantity !== 1
+  )
+    reject(502, 'Provider order mismatch')
+  if (order!.request_version === 2 && session.ui_mode !== 'embedded_page')
+    reject(502, 'Provider presentation mismatch')
+  if (order!.request_version !== 2 && session.ui_mode !== 'hosted_page')
+    reject(502, 'Provider presentation mismatch')
+  if (session.status === 'complete') return { state: 'complete' }
+  if (session.status === 'expired') return { state: 'expired' }
+  if (session.status !== 'open') reject(502, 'Unexpected provider state')
+  if (order!.request_version === 2) {
+    if (session.ui_mode !== 'embedded_page' || !session.client_secret)
+      reject(502, 'Provider presentation mismatch')
+    return {
+      state: 'embedded',
+      client_secret: session.client_secret!,
+      publishable_key: publishableKey(env),
+    }
+  }
   if (
     !session.url ||
     new URL(session.url).origin !== 'https://checkout.stripe.com'
   )
-    reject(409, 'Checkout is closed. Check payment status.')
-  return { order_id: order.id, url: session.url! }
+    reject(502, 'Provider presentation mismatch')
+  return { state: 'hosted', url: session.url! }
+}
+async function setupStatus(db: D1Database, orderId: string) {
+  const row = await db
+    .prepare('SELECT state FROM runner_orders WHERE order_id = ?')
+    .bind(orderId)
+    .first<{ state: string }>()
+  return row?.state === 'built'
+    ? 'ready'
+    : row?.state === 'building'
+      ? 'in_progress'
+      : row?.state === 'halted'
+        ? 'stopped'
+        : 'pending'
 }
 
 export async function accountOrderStatus(
@@ -765,7 +933,10 @@ export async function accountOrderStatus(
     .bind(orderId, accountId)
     .first<Order>()
   if (!order) reject(404, 'Order not found')
-  return status(order!, stripe, live)
+  return {
+    ...(await status(order!, stripe, live)),
+    setup: await setupStatus(db, orderId),
+  }
 }
 
 // A first box's order, read by its buyer. account_id is set once the first
@@ -784,6 +955,9 @@ export async function firstBoxStatus(
   return {
     ...(await status(order!, stripe, live)),
     account_id: order!.account_id,
+    // A safe route hint for old /?order= returns, not payment authority.
+    purchase_account: order!.account_name ? null : order!.account_id,
+    setup: await setupStatus(db, orderId),
   }
 }
 

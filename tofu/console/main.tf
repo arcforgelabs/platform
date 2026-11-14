@@ -125,7 +125,8 @@ resource "cloudflare_workers_script" "console" {
   assets = {
     directory = "${each.value}/dist"
     config = {
-      run_worker_first   = concat(["/api/*"], local.checkout_worker_first)
+      # Uniform document CSP also covers reloads and SPA payment transitions.
+      run_worker_first   = ["/*"]
       not_found_handling = "single-page-application"
     }
   }

@@ -70,3 +70,14 @@ pnpm test:sign-in
 ```
 
 The test builds the console demo into `dist-e2e/` and serves it on port 4173.
+
+## Authenticated embedded claw checkout (synthetic)
+
+Run pnpm build, then pnpm test:checkout:embedded. This bounded 390/1280 proof
+uses the built UI, real Worker document CSP and Origin guard, native D1 and
+explicit synthetic identity/directory/Stripe boundaries. It covers first and
+existing-account purchases, lost admission/provider responses, same-order
+reload, Create agent routing, revoked Owner access, secret-free status/storage,
+and separate payment/setup states. It is not real Access/Keycloak sign-in or
+Stripe sandbox acceptance; those remain activation gates. No real card, customer
+record or provider request is used. Do not enable checkout from fixture success.

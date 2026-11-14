@@ -30,7 +30,15 @@ describe('Agents page', () => {
   })
 
   it('tells a person with no agents how to get one', async () => {
-    const s = await renderRoute('/', { claws: [] })
+    const s = await renderRoute('/', {
+      claws: [],
+      me: {
+        email: 'jordan@acme.example',
+        name: 'Jordan',
+        accountsUrl: null,
+        accounts: [{ id: 'c7k2mq', name: 'Acme', role: 'owner' }],
+      },
+    })
     await expect
       .element(
         s.getByText(
@@ -40,7 +48,11 @@ describe('Agents page', () => {
       .toBeVisible()
     await expect
       .element(s.getByRole('link', { name: 'Create agent' }))
-      .toHaveAttribute('href', '/buy')
+      .toHaveAttribute('href', '/create-agent')
+    await s.getByRole('link', { name: 'Create agent' }).click()
+    await expect
+      .element(s.getByRole('heading', { name: 'Create an agent' }))
+      .toBeVisible()
   })
 
   it('finds an agent by name and keeps the list view on this device', async () => {

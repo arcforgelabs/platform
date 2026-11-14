@@ -749,6 +749,7 @@ describe('account order with a grant', () => {
   ) {
     const rows: unknown[][] = []
     const sent: URLSearchParams[] = []
+    let saved: Record<string, unknown> | null = null
     const db = {
       prepare(sql: string) {
         let args: unknown[] = []
@@ -758,6 +759,7 @@ describe('account order with a grant', () => {
             return statement
           },
           async first() {
+            if (sql.includes('checkout_orders')) return saved
             const promotion = grants[args[0] + '/' + args[1]]
             return sql.includes('account_grants') && promotion
               ? { promotion }
@@ -765,6 +767,23 @@ describe('account order with a grant', () => {
           },
           async run() {
             rows.push([sql, ...args])
+            if (sql.startsWith('INSERT INTO checkout_orders')) {
+              saved = { id: args[0], selection: args[13] }
+              const snapshot = JSON.parse(String(args[11]))
+              const body = new URLSearchParams()
+              if (snapshot.discounts)
+                body.set('discounts[0][coupon]', snapshot.discounts[0].coupon)
+              body.set(
+                'payment_method_collection',
+                snapshot.payment_method_collection
+              )
+              if (snapshot.line_items[0].tax_rates)
+                body.set(
+                  'line_items[0][tax_rates][0]',
+                  snapshot.line_items[0].tax_rates[0]
+                )
+              sent.push(body)
+            }
             return {}
           },
         }
@@ -792,6 +811,7 @@ describe('account order with a grant', () => {
       })
     })
     const env: CheckoutEnv = {
+      STRIPE_PUBLISHABLE_KEY: live ? 'pk_live_synthetic' : 'pk_test_synthetic',
       STRIPE_SECRET_KEY: live ? 'rk_live_synthetic' : 'rk_test_synthetic',
       STRIPE_WEBHOOK_SECRET: 'whsec_synthetic',
       CHECKOUT_ORIGIN: 'https://console.example',
@@ -824,6 +844,7 @@ describe('account order with a grant', () => {
         uid: 'u-1',
         sku: 'team-server',
         agentName: 'Arc',
+        requestId: crypto.randomUUID(),
       }).then(
         () => 200,
         (e) => (e instanceof Rejection ? e.status : -1)
@@ -840,7 +861,7 @@ describe('account order with a grant', () => {
     expect(t.sent[0].get('allow_promotion_codes')).toBeNull()
     expect(t.sent[0].get('payment_method_collection')).toBe('if_required')
     // The coupon is fixed on the order row, for an exact replay.
-    expect(t.rows[0].at(-1)).toBe('co_ours')
+    expect(t.rows[0][11]).toBe('co_ours')
   })
 
   it('sells a draft price live only with a grant that covers the product', async () => {
@@ -862,7 +883,7 @@ describe('account order with a grant', () => {
     const t = setup(true, {}, 'locked')
     expect(await t.order('c7k2mq')).toBe(200)
     expect(t.sent[0].get('discounts[0][coupon]')).toBeNull()
-    expect(t.rows[0].at(-1)).toBeNull()
+    expect(t.rows[0][11]).toBeNull()
   })
 
   it('adds GST 10% on top of the ex GST box price', async () => {

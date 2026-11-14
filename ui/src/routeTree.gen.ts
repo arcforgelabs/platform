@@ -20,6 +20,7 @@ import { Route as AuthenticatedIndexRouteImport } from './routes/_authenticated/
 import { Route as AuthenticatedAppsRouteImport } from './routes/_authenticated/apps'
 import { Route as AuthenticatedBackupsRouteImport } from './routes/_authenticated/backups'
 import { Route as AuthenticatedBillingRouteImport } from './routes/_authenticated/billing'
+import { Route as AuthenticatedCreateAgentRouteImport } from './routes/_authenticated/create-agent'
 import { Route as AuthenticatedSettingsRouteRouteImport } from './routes/_authenticated/settings/route'
 import { Route as AuthenticatedSupportRouteImport } from './routes/_authenticated/support'
 import { Route as AuthenticatedTeamRouteImport } from './routes/_authenticated/team'
@@ -27,6 +28,7 @@ import { Route as AuthenticatedUsageRouteImport } from './routes/_authenticated/
 import { Route as BuyIndexRouteImport } from './routes/buy.index'
 import { Route as BuyStatusRouteImport } from './routes/buy.status'
 import { Route as AuthenticatedErrorsErrorRouteImport } from './routes/_authenticated/errors/$error'
+import { Route as AuthenticatedPurchaseOrderRouteImport } from './routes/_authenticated/purchase.$order'
 import { Route as AuthenticatedReportsIndexRouteImport } from './routes/_authenticated/reports.index'
 import { Route as AuthenticatedReportsPeriodRouteImport } from './routes/_authenticated/reports.$period'
 import { Route as AuthenticatedSettingsIndexRouteImport } from './routes/_authenticated/settings/index'
@@ -88,6 +90,12 @@ const AuthenticatedBillingRoute = AuthenticatedBillingRouteImport.update({
   path: '/billing',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedCreateAgentRoute =
+  AuthenticatedCreateAgentRouteImport.update({
+    id: '/create-agent',
+    path: '/create-agent',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedSettingsRouteRoute =
   AuthenticatedSettingsRouteRouteImport.update({
     id: '/settings',
@@ -123,6 +131,12 @@ const AuthenticatedErrorsErrorRoute =
   AuthenticatedErrorsErrorRouteImport.update({
     id: '/errors/$error',
     path: '/errors/$error',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedPurchaseOrderRoute =
+  AuthenticatedPurchaseOrderRouteImport.update({
+    id: '/purchase/$order',
+    path: '/purchase/$order',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
 const AuthenticatedReportsIndexRoute =
@@ -174,12 +188,14 @@ export interface FileRoutesByFullPath {
   '/apps': typeof AuthenticatedAppsRoute
   '/backups': typeof AuthenticatedBackupsRoute
   '/billing': typeof AuthenticatedBillingRoute
+  '/create-agent': typeof AuthenticatedCreateAgentRoute
   '/support': typeof AuthenticatedSupportRoute
   '/team': typeof AuthenticatedTeamRoute
   '/usage': typeof AuthenticatedUsageRoute
   '/buy/status': typeof BuyStatusRoute
   '/buy/': typeof BuyIndexRoute
   '/errors/$error': typeof AuthenticatedErrorsErrorRoute
+  '/purchase/$order': typeof AuthenticatedPurchaseOrderRoute
   '/reports/$period': typeof AuthenticatedReportsPeriodRoute
   '/settings/appearance': typeof AuthenticatedSettingsAppearanceRoute
   '/settings/security': typeof AuthenticatedSettingsSecurityRoute
@@ -196,6 +212,7 @@ export interface FileRoutesByTo {
   '/apps': typeof AuthenticatedAppsRoute
   '/backups': typeof AuthenticatedBackupsRoute
   '/billing': typeof AuthenticatedBillingRoute
+  '/create-agent': typeof AuthenticatedCreateAgentRoute
   '/support': typeof AuthenticatedSupportRoute
   '/team': typeof AuthenticatedTeamRoute
   '/usage': typeof AuthenticatedUsageRoute
@@ -203,6 +220,7 @@ export interface FileRoutesByTo {
   '/': typeof AuthenticatedIndexRoute
   '/buy': typeof BuyIndexRoute
   '/errors/$error': typeof AuthenticatedErrorsErrorRoute
+  '/purchase/$order': typeof AuthenticatedPurchaseOrderRoute
   '/reports/$period': typeof AuthenticatedReportsPeriodRoute
   '/settings/appearance': typeof AuthenticatedSettingsAppearanceRoute
   '/settings/security': typeof AuthenticatedSettingsSecurityRoute
@@ -223,6 +241,7 @@ export interface FileRoutesById {
   '/_authenticated/apps': typeof AuthenticatedAppsRoute
   '/_authenticated/backups': typeof AuthenticatedBackupsRoute
   '/_authenticated/billing': typeof AuthenticatedBillingRoute
+  '/_authenticated/create-agent': typeof AuthenticatedCreateAgentRoute
   '/_authenticated/support': typeof AuthenticatedSupportRoute
   '/_authenticated/team': typeof AuthenticatedTeamRoute
   '/_authenticated/usage': typeof AuthenticatedUsageRoute
@@ -230,6 +249,7 @@ export interface FileRoutesById {
   '/_authenticated/': typeof AuthenticatedIndexRoute
   '/buy/': typeof BuyIndexRoute
   '/_authenticated/errors/$error': typeof AuthenticatedErrorsErrorRoute
+  '/_authenticated/purchase/$order': typeof AuthenticatedPurchaseOrderRoute
   '/_authenticated/reports/$period': typeof AuthenticatedReportsPeriodRoute
   '/_authenticated/settings/appearance': typeof AuthenticatedSettingsAppearanceRoute
   '/_authenticated/settings/security': typeof AuthenticatedSettingsSecurityRoute
@@ -251,12 +271,14 @@ export interface FileRouteTypes {
     | '/apps'
     | '/backups'
     | '/billing'
+    | '/create-agent'
     | '/support'
     | '/team'
     | '/usage'
     | '/buy/status'
     | '/buy/'
     | '/errors/$error'
+    | '/purchase/$order'
     | '/reports/$period'
     | '/settings/appearance'
     | '/settings/security'
@@ -273,6 +295,7 @@ export interface FileRouteTypes {
     | '/apps'
     | '/backups'
     | '/billing'
+    | '/create-agent'
     | '/support'
     | '/team'
     | '/usage'
@@ -280,6 +303,7 @@ export interface FileRouteTypes {
     | '/'
     | '/buy'
     | '/errors/$error'
+    | '/purchase/$order'
     | '/reports/$period'
     | '/settings/appearance'
     | '/settings/security'
@@ -299,6 +323,7 @@ export interface FileRouteTypes {
     | '/_authenticated/apps'
     | '/_authenticated/backups'
     | '/_authenticated/billing'
+    | '/_authenticated/create-agent'
     | '/_authenticated/support'
     | '/_authenticated/team'
     | '/_authenticated/usage'
@@ -306,6 +331,7 @@ export interface FileRouteTypes {
     | '/_authenticated/'
     | '/buy/'
     | '/_authenticated/errors/$error'
+    | '/_authenticated/purchase/$order'
     | '/_authenticated/reports/$period'
     | '/_authenticated/settings/appearance'
     | '/_authenticated/settings/security'
@@ -403,6 +429,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedBillingRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/create-agent': {
+      id: '/_authenticated/create-agent'
+      path: '/create-agent'
+      fullPath: '/create-agent'
+      preLoaderRoute: typeof AuthenticatedCreateAgentRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/settings': {
       id: '/_authenticated/settings'
       path: '/settings'
@@ -450,6 +483,13 @@ declare module '@tanstack/react-router' {
       path: '/errors/$error'
       fullPath: '/errors/$error'
       preLoaderRoute: typeof AuthenticatedErrorsErrorRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/purchase/$order': {
+      id: '/_authenticated/purchase/$order'
+      path: '/purchase/$order'
+      fullPath: '/purchase/$order'
+      preLoaderRoute: typeof AuthenticatedPurchaseOrderRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/reports/': {
@@ -520,11 +560,13 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedAppsRoute: typeof AuthenticatedAppsRoute
   AuthenticatedBackupsRoute: typeof AuthenticatedBackupsRoute
   AuthenticatedBillingRoute: typeof AuthenticatedBillingRoute
+  AuthenticatedCreateAgentRoute: typeof AuthenticatedCreateAgentRoute
   AuthenticatedSupportRoute: typeof AuthenticatedSupportRoute
   AuthenticatedTeamRoute: typeof AuthenticatedTeamRoute
   AuthenticatedUsageRoute: typeof AuthenticatedUsageRoute
   AuthenticatedIndexRoute: typeof AuthenticatedIndexRoute
   AuthenticatedErrorsErrorRoute: typeof AuthenticatedErrorsErrorRoute
+  AuthenticatedPurchaseOrderRoute: typeof AuthenticatedPurchaseOrderRoute
   AuthenticatedReportsPeriodRoute: typeof AuthenticatedReportsPeriodRoute
   AuthenticatedReportsIndexRoute: typeof AuthenticatedReportsIndexRoute
   AuthenticatedAccountsAccountBuyRoute: typeof AuthenticatedAccountsAccountBuyRoute
@@ -535,11 +577,13 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedAppsRoute: AuthenticatedAppsRoute,
   AuthenticatedBackupsRoute: AuthenticatedBackupsRoute,
   AuthenticatedBillingRoute: AuthenticatedBillingRoute,
+  AuthenticatedCreateAgentRoute: AuthenticatedCreateAgentRoute,
   AuthenticatedSupportRoute: AuthenticatedSupportRoute,
   AuthenticatedTeamRoute: AuthenticatedTeamRoute,
   AuthenticatedUsageRoute: AuthenticatedUsageRoute,
   AuthenticatedIndexRoute: AuthenticatedIndexRoute,
   AuthenticatedErrorsErrorRoute: AuthenticatedErrorsErrorRoute,
+  AuthenticatedPurchaseOrderRoute: AuthenticatedPurchaseOrderRoute,
   AuthenticatedReportsPeriodRoute: AuthenticatedReportsPeriodRoute,
   AuthenticatedReportsIndexRoute: AuthenticatedReportsIndexRoute,
   AuthenticatedAccountsAccountBuyRoute: AuthenticatedAccountsAccountBuyRoute,

@@ -121,3 +121,11 @@ usage, app care plans, support tickets, billing (Stripe customer portal).
 
 MIT. Started from [shadcn-admin](https://github.com/satnaing/shadcn-admin)
 (MIT, Sat Naing). See `LICENSE`.
+
+Authenticated claw purchases reserve a durable order before creating payment,
+then embed Stripe at /purchase/:order; /create-agent uses the buyer's owned
+accounts rather than public /buy. Worker-first production document routing
+carries the same Stripe CSP across reloads and SPA transitions. Migration 0008,
+a matching-account publishable key and sandbox acceptance are required before
+activation; defaults stay closed. Recovery and proof boundaries:
+[authenticated checkout](docs/checkout-test-mode.md#authenticated-embedded-claw-purchase-1280).

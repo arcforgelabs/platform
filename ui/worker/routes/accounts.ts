@@ -2,11 +2,12 @@
 // purchase of its first box, never on its own (Samuel, 11 Nov 2026), so
 // there is no route that makes only an account.
 //   GET  /api/orders -> {products: [{sku, label}]} (signed in)
-//   POST /api/orders {sku, agent_name, account_name} -> 201 {order_id, url}:
+//   POST /api/orders {sku, agent_name, account_name, request_id} -> 201 {order_id}:
 //        a first box; the first paid invoice makes the account (checkout.ts)
 //   GET  /api/orders/:orderId -> {status, account_id} (its buyer)
 //   GET  /api/accounts/:id/orders -> {products: [{sku, label}]} (Owner)
-//   POST /api/accounts/:id/orders {sku, agent_name} -> 201 {order_id, url}
+//   POST /api/accounts/:id/orders {sku, agent_name, request_id} -> 201 {order_id}
+//   POST either /:orderId/session -> private same-order payment resume
 //   GET  /api/accounts/:id/orders/:orderId -> {status} (any member)
 // index.ts runs the write guard (Origin, JSON, 8 KB) and maps HttpError,
 // ConflictError and KeycloakError. With no directory every route is 404.
@@ -18,8 +19,11 @@ import {
   accountProducts,
   createAccountOrder,
   firstBoxStatus,
+  resumeAccountOrder,
+  type OrderSession,
   type CheckoutEnv,
 } from '../checkout'
+import { KeycloakError } from '../keycloak'
 import { json, type Route, type RouteContext } from './context'
 
 // A person may own five accounts (design review Part 1, Security).
@@ -51,7 +55,13 @@ export interface OrdersPort {
     uid: string
     sku: string
     agentName: string
-  }): Promise<{ order_id: string; url: string }>
+    requestId: string
+  }): Promise<{ order_id: string }>
+  resume(
+    uid: string,
+    orderId: string,
+    accountId?: string
+  ): Promise<OrderSession>
   status(accountId: string, orderId: string): Promise<{ status: string }>
   firstStatus(
     uid: string,
@@ -62,6 +72,8 @@ export interface OrdersPort {
 export function ordersFrom(env: CheckoutEnv): OrdersPort {
   return {
     products: async () => accountProducts(env),
+    resume: (uid, orderId, accountId) =>
+      resumeAccountOrder(env, uid, orderId, accountId),
     create: (input) => createAccountOrder(env, input),
     status: (accountId, orderId) => accountOrderStatus(env, accountId, orderId),
     firstStatus: (uid, orderId) => firstBoxStatus(env, uid, orderId),
@@ -82,18 +94,41 @@ async function body(request: Request): Promise<Record<string, unknown>> {
 export function accountsRoute(orders: (ctx: RouteContext) => OrdersPort) {
   const route: Route = async (request, ctx) => {
     const path = ctx.url.pathname
-    const order = path.match(/^\/api\/accounts\/([^/]+)\/orders(?:\/([^/]+))?$/)
-    const first = path.match(/^\/api\/orders(?:\/([^/]+))?$/)
+    const order = path.match(
+      /^\/api\/accounts\/([^/]+)\/orders(?:\/([^/]+)(\/session)?)?$/
+    )
+    const first = path.match(/^\/api\/orders(?:\/([^/]+)(\/session)?)?$/)
     if (!order && !first) return null
     if (!ctx.dir || !ctx.identity.uid)
       return json({ error: 'not connected' }, 404)
     try {
+      const match = order || first!
+      const orderId = order ? match[2] : match[1]
+      const session = order ? match[3] : match[2]
+      if (session) {
+        if (request.method !== 'POST')
+          return json({ error: 'method not allowed' }, 405)
+        if (!ORDER_ID.test(orderId))
+          return json({ error: 'Order not found' }, 404)
+        if (order) {
+          if (!ACCOUNT_ID.test(order[1])) throw new HttpError(404, 'not found')
+          await authorize(ctx.dir, ctx.identity, order[1], 'boxes.buy')
+        }
+        return json(
+          await orders(ctx).resume(ctx.identity.uid, orderId, order?.[1])
+        )
+      }
       if (order)
         return await orderRoute(request, ctx, orders(ctx), order[1], order[2])
       return await firstBox(request, ctx, orders(ctx), first![1])
     } catch (e) {
       if (e instanceof Rejection) return json({ error: e.message }, e.status)
-      throw e
+      if (e instanceof HttpError || e instanceof KeycloakError) throw e
+      // Never let provider errors (which may carry request bodies) reach logs.
+      return json(
+        { error: 'Checkout unavailable. Resume this order later.' },
+        503
+      )
     }
   }
   return route
@@ -118,9 +153,11 @@ async function firstBox(
   if (request.method !== 'POST')
     return json({ error: 'method not allowed' }, 405)
   const input = await body(request)
+  if (typeof input.request_id !== 'string' || !ORDER_ID.test(input.request_id))
+    return json({ error: 'A purchase request ID is required' }, 400)
   if (
     Object.keys(input).some(
-      (k) => !['sku', 'agent_name', 'account_name'].includes(k)
+      (k) => !['sku', 'agent_name', 'account_name', 'request_id'].includes(k)
     )
   )
     return json(
@@ -155,6 +192,7 @@ async function firstBox(
       uid,
       sku: input.sku,
       agentName,
+      requestId: input.request_id,
     }),
     201
   )
@@ -192,7 +230,13 @@ async function orderRoute(
   if (request.method === 'GET')
     return json({ products: await orders.products() })
   const input = await body(request)
-  if (Object.keys(input).some((k) => !['sku', 'agent_name'].includes(k)))
+  if (typeof input.request_id !== 'string' || !ORDER_ID.test(input.request_id))
+    return json({ error: 'A purchase request ID is required' }, 400)
+  if (
+    Object.keys(input).some(
+      (k) => !['sku', 'agent_name', 'request_id'].includes(k)
+    )
+  )
     return json({ error: 'Only a product and an agent name are accepted' }, 400)
   if (typeof input.sku !== 'string' || !input.sku)
     return json({ error: 'Select an available product' }, 400)
@@ -203,6 +247,7 @@ async function orderRoute(
     uid: ctx.identity.uid,
     sku: input.sku,
     agentName,
+    requestId: input.request_id,
   })
   await audit(ctx, accountId, 'order.create', made.order_id)
   return json(made, 201)

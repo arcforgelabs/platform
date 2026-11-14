@@ -1,6 +1,5 @@
 import { renderRoute } from '@/test/render-route'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { leave } from '@/lib/leave'
 
 const me = {
   email: 'jordan@acme.example',
@@ -14,20 +13,21 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('Buy a box', () => {
-  it('sends the plan and agent name for this account, then opens Stripe', async () => {
+describe('Create an agent', () => {
+  it('sends the plan and agent name for this account, then opens the same-origin durable order', async () => {
     const sent: unknown[] = []
-    const assign = vi.spyOn(leave, 'to').mockImplementation(() => {})
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string, init?: RequestInit) => {
+        if (url.includes('/session'))
+          return Response.json({ state: 'complete' })
         if (init?.method !== 'POST')
           return Response.json({
             products: [{ sku: 'personal', label: 'Personal' }],
           })
         sent.push({ url, body: JSON.parse(String(init?.body)) })
         return Response.json(
-          { order_id: 'o-1', url: 'https://checkout.stripe.com/c/x' },
+          { order_id: '0b0e7d3c-1111-4222-8333-444455556666' },
           { status: 201 }
         )
       })
@@ -39,12 +39,18 @@ describe('Buy a box', () => {
     await s.getByLabelText('Agent name').fill('Acme helper')
     await pay.click()
     await vi.waitFor(() =>
-      expect(assign).toHaveBeenCalledWith('https://checkout.stripe.com/c/x')
+      expect(s.router.state.location.pathname).toBe(
+        '/purchase/0b0e7d3c-1111-4222-8333-444455556666'
+      )
     )
     expect(sent).toEqual([
       {
         url: '/api/accounts/c7k2mq/orders',
-        body: { sku: 'personal', agent_name: 'Acme helper' },
+        body: {
+          sku: 'personal',
+          agent_name: 'Acme helper',
+          request_id: expect.any(String),
+        },
       },
     ])
   })

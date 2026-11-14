@@ -142,3 +142,15 @@ run "portal_card_and_invoices_only" {
     error_message = "The portal changes the card and shows invoices; cancel and resize go through the console."
   }
 }
+
+run "short_managed_product_descriptions_leave_draft_prices_unchanged" {
+  command = plan
+  assert {
+    condition     = stripe_product.box["personal"].description == "Your own managed AI agent." && stripe_product.box["team-server"].description == "A dedicated AI agent server for your team." && stripe_product.credits.description == "Prepaid credit for Arc Forge usage."
+    error_message = "Managed products have one short factual description, without changing the strict catalogue schema."
+  }
+  assert {
+    condition     = alltrue([for sku, p in stripe_price.box : p.metadata["price_state"] == "draft"])
+    error_message = "Presentation changes do not release draft prices."
+  }
+}
