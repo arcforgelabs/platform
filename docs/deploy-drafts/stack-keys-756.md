@@ -59,6 +59,11 @@ listed.
 | 4. No OpenBao form yet (1) | `github` | A design for `GITHUB_APP_PERMISSIONS` (a mint descriptor, not a key) |
 | 5. Never (1) | `prod-forge-openbao` | Stays on its key files: it builds the OpenBao servers |
 
+At the switch of `keycloak`, the same queue also takes away the bridge of
+#1232: named deletes of `TF_VAR_mail_token` and the `TF_VAR_management_*`
+lines in `plan/keycloak.env` and `apply/keycloak.env`, and the end of the
+`platform-keycloak mail-delivery` step (code, route and lane row).
+
 Not made yet: `clawrouter-access` and `oce-canary` join group 1, and `stripe`
 joins group 3, when their key files exist. `apply/testbox.env` is not a
 `platform-tofu` stack: its tool needs its own reader (group 3).

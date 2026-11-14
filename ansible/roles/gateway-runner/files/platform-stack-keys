@@ -66,18 +66,19 @@ def trusted_file(path: str, owner: int, mode: int | None = None) -> str:
     return text
 
 
-def sources(text: str) -> tuple[str, dict]:
-    """The OpenBao address and the switched stacks, from the cutover map."""
+def sources(text: str) -> tuple[list, dict]:
+    """The OpenBao voters and the switched stacks, from the cutover map."""
     try:
         config = json.loads(text)
-        address, stacks = config["address"], config["stacks"]
+        addresses, stacks = config["addresses"], config["stacks"]
     except (ValueError, KeyError, TypeError):
         raise Refused("the cutover map is not valid") from None
-    if not isinstance(address, str) or not isinstance(stacks, dict) or any(
-            not isinstance(name, str) or not NAME.fullmatch(name) or value != "openbao"
-            for name, value in stacks.items()):
+    if (not isinstance(addresses, list) or not addresses or not all(isinstance(a, str) for a in addresses)
+            or not isinstance(stacks, dict) or any(
+                not isinstance(name, str) or not NAME.fullmatch(name) or value != "openbao"
+                for name, value in stacks.items())):
         raise Refused("the cutover map is not valid")
-    return address, stacks
+    return addresses, stacks
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -85,37 +86,45 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def read_keys(address: str, token: str, mode: str, stack: str) -> object:
-    """One KV v2 read of this stack and mode. The token goes to this HTTPS
-    origin only: no proxy and no redirect."""
-    url = urllib.parse.urlsplit(address)
-    if (url.scheme != "https" or not url.hostname or url.username or url.password
-            or url.query or url.fragment or url.path not in ("", "/")):
-        raise Refused("the OpenBao address must be an HTTPS origin")
-    request = urllib.request.Request(
-        f"{address.rstrip('/')}/v1/kv-platform/data/stacks/{stack}/{mode}",
-        headers={"X-Vault-Token": token})
+def read_keys(addresses: list, token: str, mode: str, stack: str) -> object:
+    """One KV v2 read of this stack and mode. The token goes only to the
+    HTTPS origins of the map (the Raft voters): no proxy and no redirect. A
+    voter that is down or sealed gives a fault, and the next voter is asked;
+    an unsealed standby sends the read on to the leader itself."""
+    requests = []
+    for address in addresses:
+        url = urllib.parse.urlsplit(address)
+        if (url.scheme != "https" or not url.hostname or url.username or url.password
+                or url.query or url.fragment or url.path not in ("", "/")):
+            raise Refused("each OpenBao address must be an HTTPS origin")
+        requests.append(urllib.request.Request(
+            f"{address.rstrip('/')}/v1/kv-platform/data/stacks/{stack}/{mode}",
+            headers={"X-Vault-Token": token}))
+    if not requests:
+        raise Refused("the cutover map names no OpenBao address")
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
     for attempt in range(TRIES):
-        try:
-            with opener.open(request, timeout=30) as response:
-                raw = response.read(LIMIT + 1)
-            if len(raw) > LIMIT:
-                raise Refused("the OpenBao answer is too long")
-            return json.loads(raw)["data"]["data"]
-        except urllib.error.HTTPError as error:
-            # The body and the URL stay out of the message. A refusal (no
-            # such path, no permission) is final; a server fault can pass.
-            if error.code < 500:
-                raise Refused(f"OpenBao refused the read (HTTP {error.code})") from None
-            last = f"HTTP {error.code}"
-        except (ValueError, KeyError, TypeError):
-            raise Refused("the OpenBao answer is not a KV v2 object") from None
-        except (OSError, http.client.HTTPException) as error:
-            last = type(error).__name__
+        for request in requests:
+            try:
+                with opener.open(request, timeout=30) as response:
+                    raw = response.read(LIMIT + 1)
+                if len(raw) > LIMIT:
+                    raise Refused("the OpenBao answer is too long")
+                return json.loads(raw)["data"]["data"]
+            except urllib.error.HTTPError as error:
+                # The body and the URL stay out of the message. A refusal (no
+                # such path, no permission) is final. A server fault, or a
+                # redirect that is not followed, can pass at another voter.
+                if 400 <= error.code < 500:
+                    raise Refused(f"OpenBao refused the read (HTTP {error.code})") from None
+                last = f"HTTP {error.code}"
+            except (ValueError, KeyError, TypeError):
+                raise Refused("the OpenBao answer is not a KV v2 object") from None
+            except (OSError, http.client.HTTPException) as error:
+                last = type(error).__name__
         if attempt + 1 < TRIES:
             time.sleep(WAIT)
-    raise Refused(f"no answer from OpenBao after {TRIES} tries ({last})")
+    raise Refused(f"no answer from OpenBao after {TRIES} tries of each voter ({last})")
 
 
 def admit(data: object, mode: str, allowed: str) -> dict:
@@ -137,13 +146,13 @@ def keys(mode: str, stack: str, allowed: str) -> dict | None:
     """The stack's keys, or None when main has not switched the stack."""
     if mode not in ("plan", "apply") or not NAME.fullmatch(stack):
         raise Refused("use platform-stack-keys <plan|apply> <stack name> <allowed-name expression>")
-    address, stacks = sources(trusted_file(CONFIG, 0))
+    addresses, stacks = sources(trusted_file(CONFIG, 0))
     if stack not in stacks:
         return None
     token = trusted_file(TOKEN, pwd.getpwnam(AGENT_USER).pw_uid, 0o640).strip()
     if not token:
         raise Refused("the OpenBao Agent has no token")
-    return admit(read_keys(address, token, mode, stack), mode, allowed)
+    return admit(read_keys(addresses, token, mode, stack), mode, allowed)
 
 
 def main(argv: list[str]) -> int:

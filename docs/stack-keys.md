@@ -30,8 +30,8 @@ failover fix (#1168).
 2. `platform-tofu` (`credentials`) calls root's `platform-stack-keys <plan|apply>
    <stack>` for every stack while that file exists.
 3. For a switched stack the helper reads `kv-platform/data/stacks/<stack>/<mode>`
-   once, over HTTPS to the one address in the map, with the token of the
-   gateway's own OpenBao Agent. It admits the whole object or nothing: only the
+   over HTTPS from the voters in the map (the first one that answers), with the
+   token of the gateway's own OpenBao Agent. It admits the whole object or nothing: only the
    names that `platform-tofu` allows, each value one line of text.
 4. The keys go to the same root-only file in `/run` that held a copy of the
    key file, and the run goes on unchanged. Every job type is served: a plan
@@ -77,9 +77,12 @@ not used:
   the gateway can read all of them, as root can read every key file today.
 - The keys are in a root-only file in `/run` (memory) for the length of the
   run, as today.
-- The map has one OpenBao address. While the main voter is down, a switched
-  stack cannot plan or apply, even with two voters up. The resilience work
-  owns that address.
+- The map names every Raft voter (the same list as the Agent role). The
+  helper asks the next voter when one is down or sealed, and an unsealed
+  standby sends the read on to the leader. The token still comes from the
+  Agent: with no voter in reach, or with the cluster not able to fail over
+  (#1168), a switched stack cannot plan or apply. The Agent's loopback proxy
+  is off on the gateway: nothing there uses it.
 - A switch moves a stack's `platform-tofu` reads only. Some tools read or
   write a key file themselves (`platform-console`, `platform-gateway-widgets`,
   `platform-octopool`, `platform-order-setup`, `platform-retire-worker`,

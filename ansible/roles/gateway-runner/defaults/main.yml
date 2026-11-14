@@ -286,7 +286,13 @@ platform_aegis_operator_ca: ""
 
 # Stack keys in OpenBao (docs/stack-keys.md, platform#756). All off: no stack
 # is switched, and the gateway has no stack-key Agent.
-platform_stack_keys_address: https://prod-forge-openbao.tail652898.ts.net:8200
+# Every Raft voter, as in the openbao-agent role (openbao_agent_addrs; a test
+# holds the two lists equal). The reader asks the next voter when one is down
+# or sealed.
+platform_stack_keys_addresses:
+  - https://prod-forge-openbao.tail652898.ts.net:8200
+  - https://prod-forge-openbao-2.tail652898.ts.net:8200
+  - https://prod-forge-openbao-3.tail652898.ts.net:8200
 # The gateway's own OpenBao Agent (prod-forge-gateway-stacks). Set true in a
 # reviewed change, after the staff ceremony made its certificate role.
 platform_stack_keys_agent_enabled: false

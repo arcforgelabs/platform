@@ -46,7 +46,9 @@
       # only, a lost OpenBao could not be built again.
       - "'prod-forge-openbao' not in platform_stack_key_sources"
       - platform_stack_key_sources | length == 0 or platform_stack_keys_agent_enabled | bool
-      - platform_stack_keys_address is regex('https://[a-z0-9.-]+(:[0-9]+)?', match_type='fullmatch')
+      - platform_stack_keys_addresses is sequence and platform_stack_keys_addresses is not string
+      - platform_stack_keys_addresses | length > 0
+      - platform_stack_keys_addresses | reject('regex', 'https://[a-z0-9.-]+(:[0-9]+)?', match_type='fullmatch') | list | length == 0
     fail_msg: >-
       platform_stack_key_sources takes <stack name>: openbao only, needs the
       stack-key Agent on, and takes neither prod-forge-openbao nor a stack of
@@ -54,7 +56,7 @@
 
 - name: Write the stack key cutover map
   ansible.builtin.copy:
-    content: "{{ {'address': platform_stack_keys_address, 'stacks': platform_stack_key_sources} | to_nice_json }}\n"
+    content: "{{ {'addresses': platform_stack_keys_addresses, 'stacks': platform_stack_key_sources} | to_nice_json }}\n"
     dest: "{{ platform_config_dir }}/stack-key-sources.json"
     owner: root
     group: root

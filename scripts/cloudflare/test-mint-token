@@ -113,7 +113,7 @@ class MintTokenTest(unittest.TestCase):
         self.addCleanup(sources.stop)
 
     def switch(self, *stacks):
-        write_json(mt.SOURCES, {"address": "https://bao.example", "stacks": dict.fromkeys(stacks, "openbao")})
+        write_json(mt.SOURCES, {"addresses": ["https://bao.example"], "stacks": dict.fromkeys(stacks, "openbao")})
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)

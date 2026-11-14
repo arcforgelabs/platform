@@ -27,7 +27,8 @@ loader = importlib.machinery.SourceFileLoader("stack_keys", str(ROLE / "files/pl
 k = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
 loader.exec_module(k)
 ALLOWED = r"^(AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|TF_VAR_[a-z0-9_]+)$"
-MAP = json.dumps({"address": "https://bao.example:8200", "stacks": {"logging": "openbao"}})
+VOTERS = ["https://bao.example:8200", "https://bao-2.example:8200"]
+MAP = json.dumps({"addresses": VOTERS, "stacks": {"logging": "openbao"}})
 
 
 class Admission(unittest.TestCase):
@@ -47,13 +48,15 @@ class Admission(unittest.TestCase):
         self.assertEqual(k.admit(good, "plan", ALLOWED), good)
 
     def test_a_map_of_another_shape_is_refused(self):
-        for text in ("", "[]", '{"stacks": {}}', '{"address": 1, "stacks": {}}',
-                     '{"address": "https://bao.example", "stacks": []}',
-                     '{"address": "https://bao.example", "stacks": {"logging": "file"}}',
-                     '{"address": "https://bao.example", "stacks": {"../x": "openbao"}}'):
+        for text in ("", "[]", '{"stacks": {}}', '{"addresses": 1, "stacks": {}}',
+                     '{"addresses": [], "stacks": {}}', '{"addresses": "https://bao.example", "stacks": {}}',
+                     '{"addresses": ["https://bao.example", 2], "stacks": {}}',
+                     '{"addresses": ["https://bao.example"], "stacks": []}',
+                     '{"addresses": ["https://bao.example"], "stacks": {"logging": "file"}}',
+                     '{"addresses": ["https://bao.example"], "stacks": {"../x": "openbao"}}'):
             with self.subTest(text=text), self.assertRaises(k.Refused):
                 k.sources(text)
-        self.assertEqual(k.sources(MAP), ("https://bao.example:8200", {"logging": "openbao"}))
+        self.assertEqual(k.sources(MAP), (VOTERS, {"logging": "openbao"}))
 
 
 class Reader(unittest.TestCase):
@@ -76,7 +79,7 @@ class Reader(unittest.TestCase):
             self.assertIsNone(k.keys("plan", "unswitched", ALLOWED))
             self.assertEqual(self.opened, [k.CONFIG])  # no token read, no request
             self.assertEqual(k.keys("apply", "logging", ALLOWED), {"TF_VAR_x": "value"})
-        self.assertEqual(self.asked, [("https://bao.example:8200", "agent-token", "apply", "logging")])
+        self.assertEqual(self.asked, [(VOTERS, "agent-token", "apply", "logging")])
         for mode, stack in (("plan", "../logging/apply"), ("write", "logging"), ("plan", "Logging")):
             with self.subTest(stack=stack), self.assertRaises(k.Refused):
                 k.keys(mode, stack, ALLOWED)
@@ -135,8 +138,12 @@ class Transport(unittest.TestCase):
     def test_the_token_goes_only_to_an_https_origin(self):
         for address in ("http://bao.example", "https://user:pass@bao.example", "https://bao.example/path",
                         "https://bao.example?x=1", "bao.example"):
-            with self.subTest(address=address), self.assertRaises(k.Refused):
-                k.read_keys(address, "token", "plan", "logging")
+            with self.subTest(address=address), self.assertRaises(k.Refused), \
+                    patch.object(k.urllib.request, "build_opener") as opener:
+                k.read_keys(["https://bao.example", address], "token", "plan", "logging")
+            opener.return_value.open.assert_not_called()  # no voter is asked while one address is wrong
+        with self.assertRaises(k.Refused):
+            k.read_keys([], "token", "plan", "logging")
 
     def test_a_refusal_is_final_and_a_fault_is_tried_again_with_no_server_text(self):
         def http(code):
@@ -144,20 +151,48 @@ class Transport(unittest.TestCase):
         with patch.object(k.urllib.request, "build_opener") as opener, patch.object(k.time, "sleep") as sleep:
             opener.return_value.open.side_effect = http(403)
             with self.assertRaises(k.Refused) as refused:
-                k.read_keys("https://bao.example", "token", "plan", "logging")
+                k.read_keys(["https://bao.example"], "token", "plan", "logging")
             self.assertEqual(opener.return_value.open.call_count, 1)
             self.assertNotIn("secret", str(refused.exception))
             for fault in (http(503), OSError("secret-server-body"), k.http.client.IncompleteRead(b"secret-part")):
                 opener.return_value.open.reset_mock()
                 opener.return_value.open.side_effect = fault
                 with self.assertRaises(k.Refused) as refused:
-                    k.read_keys("https://bao.example", "token", "plan", "logging")
+                    k.read_keys(["https://bao.example"], "token", "plan", "logging")
                 self.assertEqual(opener.return_value.open.call_count, k.TRIES)
                 self.assertNotIn("secret", str(refused.exception))
             self.assertEqual(sleep.call_count, 3 * (k.TRIES - 1))
             request = opener.return_value.open.call_args.args[0]
             self.assertEqual(request.full_url, "https://bao.example/v1/kv-platform/data/stacks/logging/plan")
             self.assertEqual(request.get_method(), "GET")
+
+    def test_a_voter_that_is_down_or_sealed_is_passed_and_a_refusal_is_not(self):
+        class Answer:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self, limit):
+                return json.dumps({"data": {"data": {"TF_VAR_x": "ok"}}}).encode()
+
+        def http(code):
+            return urllib.error.HTTPError("https://bao.example/secret-url", code, "secret-reason", {}, None)
+        with patch.object(k.urllib.request, "build_opener") as opener, patch.object(k.time, "sleep") as sleep:
+            for first in (http(503), http(307), OSError("down")):
+                opener.return_value.open.reset_mock()
+                opener.return_value.open.side_effect = [first, Answer()]
+                self.assertEqual(k.read_keys(VOTERS, "token", "plan", "logging"), {"TF_VAR_x": "ok"})
+                asked = [call.args[0].full_url for call in opener.return_value.open.call_args_list]
+                self.assertEqual(asked, [f"{voter}/v1/kv-platform/data/stacks/logging/plan" for voter in VOTERS])
+            sleep.assert_not_called()
+            # The cluster's "no" from one voter is the answer: the next voter is not asked.
+            opener.return_value.open.reset_mock()
+            opener.return_value.open.side_effect = [http(403), Answer()]
+            with self.assertRaises(k.Refused):
+                k.read_keys(VOTERS, "token", "plan", "logging")
+            self.assertEqual(opener.return_value.open.call_count, 1)
 
 
 class PlatformTofu(unittest.TestCase):
@@ -224,7 +259,7 @@ credentials plan {stack} {self.root}/out
         self.assertEqual(self.credentials()[0], 1)
 
     def test_a_job_with_a_key_file_of_its_own_keeps_it_when_the_stack_is_switched(self):
-        switched = json.dumps({"address": "https://bao.example", "stacks": {"bootstrap": "openbao"}})
+        switched = json.dumps({"addresses": ["https://bao.example"], "stacks": {"bootstrap": "openbao"}})
         (self.root / "config/stack-key-sources.json").write_text(switched)
         self.helper(0, "TF_VAR_from=openbao\\n")
         for job, folder in (("gateway-widgets", "gateway-widgets-job"), ("order-setup", "order-setup-job")):
@@ -264,6 +299,14 @@ class RoleSettings(unittest.TestCase):
         for script in ("scripts/gateway/place-key", "scripts/cloudflare/mint-token"):
             taken = re.search(r'^STACK_NAME_RE = re\.compile\(r"(.+)"\)$', (REPO / script).read_text(), re.M).group(1)
             self.assertEqual(taken, allowed, script)
+        # One voter list in two roles.
+        voters = r"((?:\n  - [^\n]+)+)\n"
+        mine = re.search(r"^platform_stack_keys_addresses:" + voters, defaults, re.M).group(1)
+        agent = re.search(r"^openbao_agent_addrs:" + voters,
+                          (ROLE.parent / "openbao-agent/defaults/main.yml").read_text(), re.M).group(1)
+        first = re.search(r"^openbao_agent_addr: (\S+)$",
+                          (ROLE.parent / "openbao-agent/defaults/main.yml").read_text(), re.M).group(1)
+        self.assertEqual(mine, agent.replace('"{{ openbao_agent_addr }}"', first))
         # All off in source: a switch is its own reviewed change.
         self.assertRegex(defaults, r"(?m)^platform_stack_key_sources: \{\}$")
         self.assertRegex(defaults, r"(?m)^platform_stack_keys_agent_enabled: false$")
@@ -291,9 +334,9 @@ class RoleMap(unittest.TestCase):
             "    - ansible.builtin.include_tasks: tasks.yml\n")
         self.map = self.root / "stack-key-sources.json"
 
-    def run_role(self, sources, agent=True, address="https://bao.example:8200"):
+    def run_role(self, sources, agent=True, address=("https://bao.example:8200", "https://bao-2.example:8200")):
         extra = {"platform_stack_key_sources": sources, "platform_stack_keys_agent_enabled": agent,
-                 "platform_stack_keys_address": address, "platform_config_dir": str(self.root),
+                 "platform_stack_keys_addresses": list(address) if isinstance(address, tuple) else address, "platform_config_dir": str(self.root),
                  "platform_stack_keys_file_only": ["console"]}
         # Not root here: the same tasks, without the owner lines.
         (self.root / "tasks.yml").write_text(re.sub(r"(?m)^ +(owner|group): root\n", "", self.tasks))
@@ -304,17 +347,20 @@ class RoleMap(unittest.TestCase):
     def test_the_role_writes_only_a_map_that_the_helper_reads(self):
         self.assertEqual(self.run_role({"logging": "openbao"}), 0)
         self.assertEqual(stat_mode(self.map), 0o600)
-        self.assertEqual(k.sources(self.map.read_text()), ("https://bao.example:8200", {"logging": "openbao"}))
+        self.assertEqual(k.sources(self.map.read_text()), (VOTERS, {"logging": "openbao"}))
+        good = ("https://bao.example",)
         for sources, agent, address in (
-                ({"logging": "file"}, True, "https://bao.example"),
-                ({"tofu/logging": "openbao"}, True, "https://bao.example"),  # a path, not a stack name
-                ({"logging\n": "openbao"}, True, "https://bao.example"),
-                ({"console": "openbao"}, True, "https://bao.example"),  # a file-only stack
-                ({"prod-forge-openbao": "openbao"}, True, "https://bao.example"),  # OpenBao's own build keys
-                ({"logging": "openbao"}, False, "https://bao.example"),  # no Agent, no reader
-                ({"logging": "openbao"}, True, "http://bao.example"),
-                ({"logging": "openbao"}, True, "https://bao.example\n"),
-                (["logging"], True, "https://bao.example")):
+                ({"logging": "file"}, True, good),
+                ({"tofu/logging": "openbao"}, True, good),  # a path, not a stack name
+                ({"logging\n": "openbao"}, True, good),
+                ({"console": "openbao"}, True, good),  # a file-only stack
+                ({"prod-forge-openbao": "openbao"}, True, good),  # OpenBao's own build keys
+                ({"logging": "openbao"}, False, good),  # no Agent, no reader
+                ({"logging": "openbao"}, True, ("https://bao.example", "http://bao-2.example")),
+                ({"logging": "openbao"}, True, ("https://bao.example\n",)),
+                ({"logging": "openbao"}, True, "https://bao.example"),  # one text, not a list
+                ({"logging": "openbao"}, True, ()),
+                (["logging"], True, good)):
             with self.subTest(sources=sources, agent=agent, address=address):
                 self.assertNotEqual(self.run_role(sources, agent, address), 0)
                 # A refused change leaves the map of the last good run.

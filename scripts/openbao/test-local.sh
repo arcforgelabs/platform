@@ -108,7 +108,8 @@ import importlib.machinery, importlib.util, os, sys
 loader = importlib.machinery.SourceFileLoader("stack_keys", sys.argv[1])
 k = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
 loader.exec_module(k)
-address, token, allowed = os.environ["BAO_ADDR"], os.environ["READER"], r"^TF_VAR_[a-z0-9_]+$"
+# A voter that is down comes first: the reader goes on to the next one.
+address, token, allowed = ["https://127.0.0.1:9", os.environ["BAO_ADDR"]], os.environ["READER"], r"^TF_VAR_[a-z0-9_]+$"
 assert k.admit(k.read_keys(address, token, "plan", "synthetic"), "plan", allowed) == {
     "TF_VAR_example": "synthetic-plan", "PLAN_REFRESH": "false"}
 assert k.admit(k.read_keys(address, token, "apply", "synthetic"), "apply", allowed) == {

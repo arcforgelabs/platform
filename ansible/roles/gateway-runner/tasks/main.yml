@@ -128,7 +128,10 @@
   vars:
     openbao_agent_enabled: true
     openbao_agent_name: prod-forge-gateway-stacks
-    openbao_agent_addr: "{{ platform_stack_keys_address }}"
+    openbao_agent_addr: "{{ platform_stack_keys_addresses | first }}"
+    openbao_agent_addrs: "{{ platform_stack_keys_addresses }}"
+    # No loopback API proxy: root's helper asks the voters itself.
+    openbao_agent_proxy_port: 0
     openbao_agent_token_readers: []
     openbao_agent_env_files: []
   when: platform_stack_keys_agent_enabled | bool
