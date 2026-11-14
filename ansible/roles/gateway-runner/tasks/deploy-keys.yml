@@ -78,6 +78,8 @@
     block: |
       Host {{ item.1 }}
         HostName {{ item.1 }}.{{ item.0.hostname.split('.', 1)[1] }}
+        # Ansible pinned these hosts by their short inventory name.
+        HostKeyAlias {{ item.1 }}
         IdentityFile {{ platform_deploy_key_dir }}/{{ item.0.name }}
         IdentitiesOnly yes
   loop: "{{ platform_deploy_keys | selectattr('hostname', 'defined') | subelements('extra_hosts', skip_missing=True) }}"

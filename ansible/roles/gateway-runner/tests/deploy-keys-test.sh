@@ -55,6 +55,10 @@ for h in prod-forge-openbao prod-forge-openbao-2 prod-forge-openbao-3; do
   grep -q "IdentityFile $work/ssh/openbao-deploy$" "$work/block" || fail "$h: not the OpenBao key"
   grep -q "IdentitiesOnly yes" "$work/block" || fail "$h: other keys allowed"
 done
+# The voters keep their known_hosts pin under the short name Ansible used.
+for h in prod-forge-openbao-2 prod-forge-openbao-3; do
+  awk -v h="$h" '$1=="Host"{on=($2==h)} on' "$work/ssh/config" | grep -q "HostKeyAlias $h$" || fail "$h: no HostKeyAlias"
+done
 [ ! -e "$work/secrets/plan/grafana.env" ] || fail "an env file was made"
 # A key with no host and no stack (workstation-deploy, platform#173): made
 # once and root-only, with no Host block and no env file.
