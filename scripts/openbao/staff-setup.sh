@@ -118,7 +118,9 @@ stray_root_revoke() {
     jq -e '(.data.policies | type) == "array" and (.data.policies | index("root")) != null' <<<"$info" >/dev/null || rc=$?
     [ "$rc" = 1 ] && continue
     [ "$rc" = 0 ] || { rm -f "$err"; die "a token lookup answer is not readable; stopped"; }
-    out="$(jq -r '"\(.data.display_name) issued \(.data.issue_time)"' <<<"$info")"
+    # lookup-accessor gives creation_time (Unix seconds); issue_time can be
+    # absent, and printed "null" in Deploy #1236 job 4.
+    out="$(jq -r '"\(.data.display_name) issued \(.data.issue_time // (.data.creation_time | if type == "number" then (try todate catch null) else null end) // "at an unknown time")"' <<<"$info")"
     printf '%s' "$acc" | bao write auth/token/revoke-accessor accessor=- >/dev/null 2>"$err" ||
       { rm -f "$err"; die "revoke of a stray root token ($out) failed"; }
     say "revoked a stray root token: $out"
