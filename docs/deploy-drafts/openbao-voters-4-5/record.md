@@ -1,0 +1,55 @@
+# Deploy draft: five OpenBao voters and Raft timing
+
+SOURCE DRAFT ONLY. It becomes a Deploy record (docs/tracking.md) when the
+gates below pass. One typed go from Samuel starts the queue; the gateway lane
+runs one job at a time; a failed check stops the queue.
+
+Why: the OpenBao docs recommend five voters (two can stop at once) and
+`performance_multiplier = 1` for production. Three voters tolerate one.
+Related: #1168, #1203, #1214.
+
+## Gates before the go
+
+1. The #1168 rejoin passed: `platform-openbao raft-check <sha>` lists three
+   voters at their tailnet names (join thread).
+2. #1214 (clients use any voter) is merged and installed by a gateway role
+   run, and the OpenBao Agent on Haven runs the picker (`platform-openbao
+   agent <sha>`). Arc points the OpenClaw vault plugin at
+   `http://127.0.0.1:8100` (the Agent's proxy).
+3. This source is merged inside the window only: `raft-check` then expects
+   five voters, so a merge before the boxes exist makes it fail.
+4. The Arc routes for `wazuh-agent-openbao-4` and `-5` exist (deploy gate
+   thread owns the Arc route files).
+
+## Spend
+
+Two Linode 2GB boxes in Sydney, US$12 a month each (US$24 a month). No new
+supplier. Samuel's go on the record is the spend approval.
+
+## Jobs, in order
+
+| Job | Commands | Hand steps |
+|---|---|---|
+| tools | `sudo -n platform-role-self <sha>` | none |
+| boxes | `sudo -n platform-tofu plan tofu/prod-forge-openbao` (expect 6 to add: 2 join keys, 2 boxes, 2 firewalls; 0 change; 0 destroy), then `apply`, then `list-outputs` | none |
+| writers | `mint-token --master openbao mint openbao-{4,5}-{r2,audit}-writer` as in `docs/deploy-drafts/openbao-raft/queue.toml`, with the new boxes' addresses | one `staff-approve --count 4` YubiKey sign-in |
+| seal inputs | `sudo -n platform-openbao bootstrap <sha>`; merge its pull request (four SOPS files) with the four register rows set live | none |
+| voters | `sudo -n platform-openbao raft-playbook <sha>`: one voter at a time; joins 4 and 5, and restarts 1 to 3 once for the new peer list and `performance_multiplier = 1` | none |
+| identities | `scripts/openbao/staff-ceremony.sh --raft <sha>` (snapshot certificates for 4 and 5), then `platform-openbao raft-check <sha>` (five voters at tailnet names, one leader) | recovery kit YubiKey PIN and touch |
+| backups | `platform-openbao snapshot-check <sha>` | none |
+| monitoring | Grafana apply (Alloy tokens for 4 and 5), `wazuh-agent-openbao-4 <sha>`, `wazuh-agent-openbao-5 <sha>`, `wazuh-status` | none |
+| failover proof | Step the leader down once (`bao operator step-down` through a reviewed fixed job), then `raft-check`, `snapshot-check` and one `mint-token list` from the gateway: all pass on the new leader | none |
+
+The inventory change `openbao_raft_performance_multiplier: 1` is in this
+source, so the voters job applies it with the rolling restart.
+
+## Stop and undo
+
+Stop on any failed check. Keep all Raft data. A new box that fails to join is
+removed only through a reviewed `destroy-target`, a Deploy record and
+Samuel's named delete go. Never restore a snapshot over production.
+
+## Not in this record
+
+The transit-sealed restore drill (#778, PR #946) and an unseal box restore
+drill. They prove recovery from backups; they do not add voters.

@@ -189,7 +189,7 @@ locals {
     # keep independent backup domains, including pre-cluster host-only metrics.
     "OpenBao snapshot old" = [
       local.prom,
-      "time() - max by (cluster) (label_replace(label_replace(openbao_snapshot_last_success_timestamp_seconds{collector=\"alloy\"}, \"cluster\", \"$1\", \"host\", \"(.*)\"), \"cluster\", \"$1\", \"host\", \"(prod-forge-openbao)(-[23])?\")) > bool 7200",
+      "time() - max by (cluster) (label_replace(label_replace(openbao_snapshot_last_success_timestamp_seconds{collector=\"alloy\"}, \"cluster\", \"$1\", \"host\", \"(.*)\"), \"cluster\", \"$1\", \"host\", \"(prod-forge-openbao)(-[2-5])?\")) > bool 7200",
       "high", "0s", "OK",
       "{{ $labels.cluster }}: no OpenBao snapshot reached R2 in 2 hours",
       "gt",

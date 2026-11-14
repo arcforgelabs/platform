@@ -9,8 +9,9 @@ locals {
   # repo is trusted. Read from pkgs.tailscale.com on 2026-10-14.
   tailscale_apt_key_fpr = "2596A99EAAB33821893C0A79458CA832957F5868" # gitleaks:allow (public key fingerprint)
 
-  # Additional voters exist only in the production default workspace.
-  raft_nodes = terraform.workspace == "default" && var.label == "prod-forge-openbao" ? toset(["prod-forge-openbao-2", "prod-forge-openbao-3"]) : toset([])
+  # Additional voters exist only in the production default workspace. Five
+  # voters in all, as the OpenBao docs recommend: two can stop at once.
+  raft_nodes = terraform.workspace == "default" && var.label == "prod-forge-openbao" ? toset(["prod-forge-openbao-2", "prod-forge-openbao-3", "prod-forge-openbao-4", "prod-forge-openbao-5"]) : toset([])
 
   # The transit unseal box exists once, for the live cluster only. The
   # restore-drill workspace (label prod-forge-openbao-drill) never makes one.

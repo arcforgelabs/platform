@@ -15,7 +15,7 @@
 
 need_root
 need_tools ssh
-voters="${OPENBAO_SNAPSHOT_VOTERS:-$OPENBAO_HOST prod-forge-openbao-2 prod-forge-openbao-3}"
+voters="${OPENBAO_SNAPSHOT_VOTERS:-$OPENBAO_NODES}"
 uploaded=""
 for host in $voters; do
   if ! journal="$(ssh -o ConnectTimeout=10 "root@$host" journalctl -u openbao-snapshot.service --since=-2h --no-pager -o cat)"; then
