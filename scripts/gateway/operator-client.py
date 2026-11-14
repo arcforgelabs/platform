@@ -129,6 +129,9 @@ KEY_SLOTS = {
     "console-checkout": r"rk_(live|test)_[A-Za-z0-9]{20,200}",
     "runner-stripe": r"rk_(live|test)_[A-Za-z0-9]{20,200}",
     "vultr-owner": r"[A-Za-z0-9._-]{8,200}",
+    # place-key HEADER_VALUE: printable, no space.
+    "metronome-console": r"[\x21-\x7e]{16,512}",
+    "metronome-gateway": r"[\x21-\x7e]{16,512}",
 }
 KEYED = r"1166 order-(place-key|replace-key)-(" + "|".join(KEY_SLOTS) + r")"
 

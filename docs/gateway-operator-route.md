@@ -355,7 +355,11 @@ A key that a person makes in a provider console cannot come from OpenTofu
 state. Samuel, 14 November 2026, for this order: "you can do it in the jobs
 for this order of root. That's fine with me, so long as the result means that
 we get the team server up running today." The move of these keys to OpenBao
-is separate work, after the order.
+is separate work, after the order. The two Metronome slots (#1257) were
+added on Samuel's card of 14 November 2026 ("Add two Arc key slots for the
+Metronome live keys?": "Add the two slots"): one key placement per record,
+with the key made in the Metronome dashboard by `/desktop` in the same
+sitting.
 
 | Slot | Target of `place-key` |
 |---|---|
@@ -364,6 +368,8 @@ is separate work, after the order.
 | `console-checkout` | `apply/console.env` `TF_VAR_stripe_secret_key` |
 | `runner-stripe` | `order-runner/stripe-restricted-key` |
 | `vultr-owner` | `apply/vultr-identities.env` `VULTR_API_KEY` (one-time; removed after `order-vultr-keys`) |
+| `metronome-console` | `apply/console.env` `TF_VAR_metronome_api_key` (live; `replace-key` over the sandbox key, in the record that turns live credits on) |
+| `metronome-gateway` | `clawrouter/metronome-key` (live; `replace-key` over the sandbox key, in the ClawRouter activation record) |
 
 - The caller names a slot only. The file and the env name are fixed in
   `platform-order-setup`; `place-key` checks the form of the key and writes
