@@ -32,6 +32,7 @@ import sys
 import tempfile
 
 SECRETS = "/etc/arcforge/secrets/platform"
+SOURCES = "/etc/arcforge/platform/stack-key-sources.json"
 STACK = "tofu/vultr-identities"
 ENV_FILE_RE = re.compile(r"^(plan|apply)/[a-z0-9][a-z0-9-]*\.env$")
 ENV_NAMES = ("VULTR_API_KEY", "TF_VAR_vultr_api_key")
@@ -42,6 +43,21 @@ NAME_RE = re.compile(r"^[a-z][a-z0-9-]{1,30}$")
 def die(msg: str) -> None:
     print(f"place-keys: {msg}", file=sys.stderr)
     sys.exit(1)
+
+
+def refuse_switched(env_files: list[str]) -> None:
+    """A switched stack's keys are in OpenBao (docs/stack-keys.md): a line in
+    its old key file would reach nothing."""
+    try:
+        with open(SOURCES) as f:
+            stacks = set(json.load(f)["stacks"])
+    except FileNotFoundError:
+        return
+    except (OSError, ValueError, KeyError, TypeError):
+        die(f"{SOURCES} is not a valid cutover map; nothing placed")
+    hit = sorted(e for e in env_files if e.split("/", 1)[1].removesuffix(".env") in stacks)
+    if hit:
+        die(f"{', '.join(hit)}: main switched this stack to OpenBao; its key file is no longer read. Nothing placed")
 
 
 def read_outputs() -> dict:
@@ -123,7 +139,9 @@ def main(argv: list[str], outputs: dict | None = None, secrets: str = SECRETS) -
             die("run as root (sudo vultr-place-keys)")
         outputs = read_outputs()
     done = []
-    for name, p, key in plan_writes(outputs, args.only, args.to):
+    writes = plan_writes(outputs, args.only, args.to)
+    refuse_switched([p["env_file"] for _, p, _ in writes])
+    for name, p, key in writes:
         path = os.path.join(secrets, p["env_file"])
         row = {"identity": name, "user_id": p.get("user_id"), "acl": p.get("acl"), "env_file": p["env_file"], "env_name": p["env_name"]}
         if args.dry_run:

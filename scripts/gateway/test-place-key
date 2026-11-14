@@ -50,12 +50,21 @@ class PlaceKeyTests(unittest.TestCase):
         with open(self.sources, "w") as f:
             json.dump({"address": "https://bao.example", "stacks": {"grafana": "openbao"}}, f)
         self.assertEqual(self.run_main(["apply/tailscale.env", "TF_VAR_linode_token"], "a" * 64)[0], 0)
+        for broken in ("{", '{"address": "https://bao.example", "stacks": null}'):
+            with open(self.sources, "w") as f:
+                f.write(broken)
+            code, _, err = self.run_main(["apply/tailscale.env", "TF_VAR_linode_token", "--replace"], "b" * 64)
+            self.assertEqual(code, 1)
+            self.assertIn("not a valid cutover map", err)
+            self.assertNotIn("b" * 64, self.read(self.env))
+
+    def test_copy_takes_no_key_from_the_old_file_of_a_switched_stack(self):
         with open(self.sources, "w") as f:
-            f.write("{")
-        code, _, err = self.run_main(["apply/tailscale.env", "TF_VAR_linode_token", "--replace"], "b" * 64)
+            json.dump({"address": "https://bao.example", "stacks": {"tailscale": "openbao"}}, f)
+        code, out, err = self.run_main(["--copy", "apply/tailscale.env", "apply/retire.env", "TF_VAR_linode_token"], "")
         self.assertEqual(code, 1)
-        self.assertIn("not a valid cutover map", err)
-        self.assertNotIn("b" * 64, self.read(self.env))
+        self.assertIn("switched stack", err)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "apply", "retire.env")))
 
     def run_main(self, argv, stdin):
         out, err = io.StringIO(), io.StringIO()

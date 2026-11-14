@@ -107,6 +107,13 @@ class MintTokenTest(unittest.TestCase):
         self.existing([])
         os.environ["FAKE_STATE"] = self.state
         os.environ["FAKE_VALUE"] = MINTED
+        # No test reads the gateway's own cutover map.
+        sources = unittest.mock.patch.object(mt, "SOURCES", os.path.join(self.tmp, "stack-key-sources.json"))
+        sources.start()
+        self.addCleanup(sources.stop)
+
+    def switch(self, *stacks):
+        write_json(mt.SOURCES, {"address": "https://bao.example", "stacks": dict.fromkeys(stacks, "openbao")})
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -562,6 +569,7 @@ class MintTokenTest(unittest.TestCase):
         plan = os.path.join(self.tmp, 'rotation.toml')
         with open(plan, 'w') as f:
             f.write(f'env_dir = "{self.secrets}"\nopenbao_stacks = ["tailscale-logs"]\n')
+        self.switch("tailscale-logs")
         with patch.object(mt, 'read_openbao_stack', return_value=(values, 1)):
             for dry in (['--dry-run'], []):
                 out = io.StringIO()
@@ -576,6 +584,7 @@ class MintTokenTest(unittest.TestCase):
         self.rotation_setup()
         with open(self.plan, "a") as f:
             f.write('openbao_stacks = ["tailscale"]\n')
+        self.switch("tailscale")
         preserved = read(self.env)
         store = {"kv-platform/stacks/tailscale/plan": {"AWS_SECRET_ACCESS_KEY": "old-secret", "TAILSCALE_OAUTH_CLIENT_ID": "keep", "AWS_ACCESS_KEY_ID": "tok-old"},
                  "kv-platform/stacks/tailscale/apply": {"TF_VAR_unused": "keep"}}
@@ -591,6 +600,44 @@ class MintTokenTest(unittest.TestCase):
                          {"AWS_ACCESS_KEY_ID": "tok-new", "AWS_SECRET_ACCESS_KEY": hashlib.sha256(MINTED.encode()).hexdigest(), "TAILSCALE_OAUTH_CLIENT_ID": "keep"})
         self.assertIn("tok-old", self.deleted())
         self.assert_no_secret_leak(out)
+
+    def test_a_switched_stack_takes_no_key_file_and_no_name_its_reader_refuses(self):
+        """Each refusal comes before the token request (docs/stack-keys.md)."""
+        os.mkdir(os.path.join(self.secrets, "plan"), 0o700)
+        self.switch("logging")
+        base = ["mint", "platform-x", "--perm", "Workers R2 Storage Read", "--allow-ip", "192.0.2.10/32"]
+        stack = ["--openbao-path", "kv-platform/stacks/logging/plan"]
+        for tail in (["--env-file", os.path.join(self.secrets, "plan", "logging.env")],
+                     [*stack, "--s3-names", "B2_KEY_ID,B2_APP_KEY"],
+                     [*stack, "--set", "PATH=/tmp"],
+                     [*stack, "--set", "GITHUB_OWNER=a\nPATH=/tmp"],
+                     [*stack, "--set", "PLAN_REFRESH=true"],
+                     ["--openbao-path", "kv-platform/stacks/logging/apply", "--set", "PLAN_REFRESH=false"]):
+            err = io.StringIO()
+            with self.subTest(tail=tail), redirect_stderr(err), self.assertRaises(SystemExit) as stop:
+                self.run_cli([*base, *tail])
+            self.assertEqual(stop.exception.code, 1)
+            self.assertRegex(err.getvalue(), "switched this stack|takes no (B2_APP_KEY, B2_KEY_ID|PATH|PLAN_REFRESH) from|one line of text")
+        self.assertFalse(os.path.exists(os.path.join(self.state, "post.json")))
+        # Another stack's key file is not touched by the map.
+        self.run_cli([*base, "--env-file", os.path.join(self.secrets, "plan", "other.env")])
+
+    def test_rotate_stops_when_its_openbao_list_and_the_switched_stacks_differ(self):
+        self.rotation_setup()
+
+        def refused():
+            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as stop:
+                self.run_cli(["rotate", "--plan", self.plan])
+            self.assertEqual(stop.exception.code, 1)
+            self.assertEqual(self.deleted(), [])
+            self.assertFalse(os.path.exists(os.path.join(self.state, "post.json")))
+
+        self.switch("tailscale")  # switched on the gateway, not in the plan
+        refused()
+        os.unlink(mt.SOURCES)  # in the plan, not switched
+        with open(self.plan, "a") as f:
+            f.write('openbao_stacks = ["tailscale"]\n')
+        refused()
 
     def rotate_report(self, *argv):
         out = io.StringIO()
@@ -617,6 +664,7 @@ class MintTokenTest(unittest.TestCase):
         self.rotation_setup()
         with open(self.plan, "a") as f:
             f.write('openbao_stacks = ["tailscale"]\n')
+        self.switch("tailscale")
         store = {"kv-platform/stacks/tailscale/plan": {"AWS_SECRET_ACCESS_KEY": "old-secret", "AWS_ACCESS_KEY_ID": "tok-old"},
                  "kv-platform/stacks/tailscale/apply": {"TF_VAR_unused": "keep"}}
         def put(path, values, replace=False):

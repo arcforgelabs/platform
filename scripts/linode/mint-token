@@ -92,6 +92,7 @@ TOOLS = tools_root(__file__)
 
 API = "https://api.linode.com/v4"
 SECRETS = "/etc/arcforge/secrets/platform"
+SOURCES = "/etc/arcforge/platform/stack-key-sources.json"  # the stacks main switched to OpenBao
 ENV_FILE_RE = re.compile(r"^(plan|apply)/[a-z0-9][a-z0-9-]*\.env$")
 TOKEN_FILE_RE = re.compile(r"^linode-sso[a-z0-9-]*\.token$")
 CURL = "/usr/bin/curl"
@@ -306,6 +307,23 @@ class Target:
         return True
 
 
+def refuse_switched(path: str) -> None:
+    """A switched stack's keys are in OpenBao (docs/stack-keys.md): a line in
+    its old key file would reach nothing."""
+    folder, leaf = os.path.split(os.path.abspath(path))
+    if os.path.basename(folder) not in ("plan", "apply") or not leaf.endswith(".env"):
+        return
+    try:
+        with open(SOURCES) as f:
+            hit = leaf.removesuffix(".env") in json.load(f)["stacks"]
+    except FileNotFoundError:
+        return
+    except (OSError, ValueError, KeyError, TypeError):
+        die(f"{SOURCES} is not a valid cutover map; nothing minted")
+    if hit:
+        die(f"{path}: main switched this stack to OpenBao; its key file is no longer read")
+
+
 def env_target(path: str) -> Target:
     return Target(path, ENV_FILE_RE, "--env-file", must_be_root=os.geteuid() == 0)
 
@@ -363,6 +381,8 @@ def check_mint(a: argparse.Namespace, now: datetime) -> tuple[str, str]:
             die("--token-file is only for --account-write")
         scopes = check_scopes(a.scope)
     expiry = parse_expiry(a.expiry, now, short=a.account_write)
+    if a.env_file:
+        refuse_switched(a.env_file)
     target = open_target(a)
     try:
         check_target(a, target)

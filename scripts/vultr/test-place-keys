@@ -15,6 +15,7 @@ import json
 import os
 import tempfile
 import unittest
+import unittest.mock
 from contextlib import redirect_stderr, redirect_stdout
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -93,6 +94,19 @@ class PlaceKeys(unittest.TestCase):
         code, out, err = self.run_main([], outputs())
         for key in (ESTATE_KEY, WAZUH_KEY):
             self.assertNotIn(key, out + err)
+
+    def test_a_stack_switched_to_openbao_takes_no_key_file_line(self):
+        sources = os.path.join(self.dir, "stack-key-sources.json")
+        before = self.read(self.estate), self.read(self.wazuh)
+        for text in ('{"stacks": {"wazuh-host": "openbao"}}', "{"):
+            with open(sources, "w") as f:
+                f.write(text)
+            with self.subTest(text=text), unittest.mock.patch.object(place_keys, "SOURCES", sources):
+                code, out, err = self.run_main([], outputs())
+            self.assertEqual(code, 1)
+            # No file is written, the one of the other stack too: all or nothing.
+            self.assertEqual((self.read(self.estate), self.read(self.wazuh)), before)
+            self.assertNotIn(ESTATE_KEY, out + err)
 
     def test_dry_run_writes_nothing(self):
         before = self.read(self.wazuh)

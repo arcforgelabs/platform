@@ -81,11 +81,29 @@ not used:
   stack cannot plan or apply, even with two voters up. The resilience work
   owns that address.
 - A switch moves a stack's `platform-tofu` reads only. Some tools read or
-  write a key file themselves (`platform-console`, `platform-octopool`,
-  `platform-order-setup`, `platform-retire-worker`, `platform-testbox`, the
-  staff Keycloak scripts, `team-tunnel-proof`). Their stacks are in
-  `platform_stack_keys_file_only`, and the role refuses to switch one. Change
-  the tool, then take the stack off the list in the same change.
+  write a key file themselves (`platform-console`, `platform-gateway-widgets`,
+  `platform-octopool`, `platform-order-setup`, `platform-retire-worker`,
+  `platform-testbox`, the Keycloak and staff Keycloak scripts,
+  `team-tunnel-proof`). Their stacks are in `platform_stack_keys_file_only`,
+  and the role refuses to switch one. Change the tool, then take the stack off
+  the list in the same change.
+- A tool that takes the key file as an argument refuses a switched stack when
+  it runs: `--env-file` of both mint-token scripts (so `platform-stack-setup`
+  too), `vultr-place-keys`, and `place-key` (a line, and the source of
+  `--copy`). Such a stack gets its keys with `--openbao-path` or
+  `place-key --openbao`. `vultr-place-keys` has no OpenBao route yet: a stack
+  with a Vultr key from it stays on its file until it has one.
+- The promise "never reads its old key file" is a promise of the installed
+  tools. A role run (full or `tools`) from a commit before this change, or a
+  full run from a commit that no longer lists the stack, puts the gateway back
+  on that stack's key file. After the old file is deleted, such a run stops
+  with "no key file" and reads nothing.
+- With the Agent on, each role run signs in to OpenBao with the Agent's
+  certificate. This step is the last one of the role: with OpenBao down, a full
+  run installs every other part and then ends red, and a `tools` run is
+  refused (its check run fails). Use a full run then.
+- `platform_stack_keys_agent_enabled: false` does not stop an Agent that
+  runs. To take the Agent away is its own reviewed change.
 - A job with a key file of its own (`gateway-widgets-job/bootstrap.env`,
   `order-setup-job/bootstrap.env`) keeps that file when its stack is
   switched: the file holds the job's narrower key, not the stack's.
@@ -114,11 +132,13 @@ receipt, and a readback when the answer is lost.
 - **`mint-token mint ... --openbao-path kv-platform/stacks/<stack>/<plan|apply>`**
   adds the new token's names beside the names the path holds. A name that is
   already there is refused and the new token is deleted. Only rotation
-  replaces a name.
+  replaces a name. A name or a `--set` value that the reader would refuse stops
+  the run before the token request.
 - **Rotation** (`openbao_stacks` in `docs/secrets/cloudflare-rotation.toml`):
   for a listed stack the OpenBao paths are the owner, and its kept key files
   in `plan/` and `apply/` are not read or changed. List a stack there in the
-  same change that switches it.
+  same change that switches it: rotation stops, with no change, while that
+  list and the gateway's cutover map name different stacks.
 
 **The approval is a script rule, not a server rule.** The gateway's
 privileged certificate can write the stack paths directly; OpenBao does not
@@ -168,7 +188,8 @@ older than the OpenBao path.
 
 - `ansible/roles/gateway-runner/tests/test-platform-stack-keys.py`: the real
   `credentials()` of platform-tofu never falls back for a switched stack; the
-  helper's admission, exact path and transport rules; the file-only list.
+  helper's admission, exact path and transport rules; the file-only list; the
+  role's own map tasks, run by ansible-playbook.
 - `scripts/openbao/test-local.sh` (a real OpenBao 2.7.1): the reader's token
   reads plan and apply and is refused a write, a delete, a list, another
   mount and a new token; the helper reads over verified HTTPS.

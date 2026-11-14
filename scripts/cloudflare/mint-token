@@ -151,6 +151,11 @@ OPENBAO_S3_PAIRS = {
     "TF_VAR_push_access_key_id": "TF_VAR_push_secret_access_key",
 }
 OPENBAO_PATH_RE = re.compile(r"[a-z0-9][a-z0-9-]*(/[a-z0-9][a-z0-9-]*)+")
+# The stacks that main switched to OpenBao (the gateway-runner role writes it;
+# docs/stack-keys.md), and the names that platform-tofu takes from a stack's
+# keys (its ALLOWED; test-platform-stack-keys.py holds the two equal).
+SOURCES = "/etc/arcforge/platform/stack-key-sources.json"
+STACK_NAME_RE = re.compile(r"CLOUDFLARE_API_TOKEN|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|GITHUB_TOKEN|GITHUB_OWNER|TAILSCALE_OAUTH_CLIENT_ID|TAILSCALE_OAUTH_CLIENT_SECRET|VULTR_API_KEY|KEYCLOAK_CLIENT_ID|KEYCLOAK_CLIENT_SECRET|KEYCLOAK_ACCESS_TOKEN|GRAFANA_AUTH|GRAFANA_CLOUD_ACCESS_POLICY_TOKEN|TF_VAR_[a-z0-9_]+")
 
 
 def die(message: str) -> "NoReturn":
@@ -272,6 +277,17 @@ def gateway_login() -> str:
     return login.stdout.decode().strip()
 
 
+def switched_stacks() -> set:
+    """The stacks whose keys platform-tofu reads from OpenBao. No map: none."""
+    try:
+        with open(SOURCES) as f:
+            return set(json.load(f)["stacks"])
+    except FileNotFoundError:
+        return set()
+    except (OSError, ValueError, KeyError, TypeError):
+        die(f"{SOURCES} is not a valid cutover map; nothing changed")
+
+
 def openbao_api_path(path: str) -> str:
     if path.startswith("kv-platform/"):
         if not re.fullmatch(r"kv-platform/stacks/[a-z0-9][a-z0-9-]*/(plan|apply)", path):
@@ -290,11 +306,15 @@ def read_openbao_stack(path: str) -> tuple[dict, int]:
             if result.stderr.decode(errors="replace").strip() == f"No value found at {openbao_api_path(path)}":
                 return {}, 0
             die("OpenBao stack read refused; no create/overwrite attempted")
-        got = json.loads(result.stdout)["data"]
-        if not isinstance(got.get("data"), dict):
+        try:
+            got = json.loads(result.stdout)["data"]
+            data, version = got["data"], got["metadata"]["version"]
+        except (ValueError, KeyError, TypeError):
+            die("OpenBao stack read has an unknown shape; no create/overwrite attempted")
+        if not isinstance(data, dict) or type(version) is not int:
             # KV v2 keeps the version number of a deleted latest version.
             die("OpenBao stack path has no readable latest version; no create/overwrite attempted")
-        return got["data"], got["metadata"]["version"]
+        return data, version
     finally:
         bao(["token", "revoke", "-self"], token)
 
@@ -660,7 +680,23 @@ def check_mint(a: argparse.Namespace, now: datetime) -> dict:
         openbao_api_path(a.openbao_path)
         if not OPENBAO_PATH_RE.fullmatch(a.openbao_path) or a.openbao_path.startswith("break-glass/"):
             die(f"--openbao-path takes a path under secret/, such as keycloak-customer/r2-backup, not {a.openbao_path!r}")
+        if a.openbao_path.startswith("kv-platform/"):
+            # The reader admits the whole object or nothing (platform-stack-keys):
+            # one field it refuses would stop every run of the stack.
+            refresh = ([i for i in a.set if i.startswith("PLAN_REFRESH=")] == ["PLAN_REFRESH=false"]
+                       and a.openbao_path.endswith("/plan"))
+            for item in a.set:
+                value = item.partition("=")[2]
+                if not value or "\n" in value or "\r" in value:
+                    die("--set for a stack path needs one line of text after the name")
+            bad = sorted(n for n in set(names) if not STACK_NAME_RE.fullmatch(n) and not (n == "PLAN_REFRESH" and refresh))
+            if bad:
+                die(f"platform-tofu takes no {', '.join(bad)} from a stack's keys; nothing minted")
     else:
+        folder, leaf = os.path.split(os.path.abspath(a.env_file))
+        if (os.path.basename(folder) in ("plan", "apply") and leaf.endswith(".env")
+                and leaf.removesuffix(".env") in switched_stacks()):
+            die(f"{a.env_file}: main switched this stack to OpenBao; give --openbao-path")
         check_env_target(a.env_file, must_be_root=is_root, append=a.append, names=tuple(names))
     if a.zone_name and (a.zone or not re.fullmatch(r"[a-z0-9]+(?:[.-][a-z0-9]+)+", a.zone_name)):
         die("--zone-name needs one DNS name and cannot be combined with --zone")
@@ -883,6 +919,10 @@ def swap_lines(lines: list[str], new: dict[str, str]) -> str:
 
 def cmd_rotate(api: Api, a: argparse.Namespace, now: datetime, stdin) -> None:
     plan = load_rotation_plan(a.plan, stdin)
+    if set(plan["openbao_stacks"]) != switched_stacks():
+        # One list too short rotates a key file that nothing reads; one too
+        # long leaves a stack on a key that rotation never changes.
+        die("openbao_stacks in the rotation plan and the gateway's switched stacks differ; nothing changed")
     is_root = os.geteuid() == 0
     tokens = [t for t in api.tokens() if t.get("name", "").startswith("platform-")]
     homes, problems = find_homes(api, tokens, plan["env_dir"], is_root, plan["openbao_stacks"])

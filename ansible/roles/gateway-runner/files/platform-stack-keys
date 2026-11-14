@@ -14,6 +14,7 @@ The token is the one of the gateway's own OpenBao Agent
 (prod-forge-gateway-stacks, policy stack-key-reader): it reads stack keys
 and nothing else. docs/stack-keys.md has the design.
 """
+import http.client
 import json
 import os
 import pwd
@@ -40,16 +41,25 @@ class Refused(Exception):
 
 def trusted_file(path: str, owner: int, mode: int | None = None) -> str:
     """The text of a regular file that only root or its owner can change."""
-    for item in (os.path.dirname(path), path):
-        s = os.lstat(item)
-        if stat.S_ISLNK(s.st_mode) or s.st_uid not in (0, owner) or s.st_mode & 0o022:
-            raise Refused(f"{item} is a link, or another user can change it")
-    s = os.lstat(path)
-    if not stat.S_ISREG(s.st_mode):
-        raise Refused(f"{path} is not a regular file")
-    if mode is not None and stat.S_IMODE(s.st_mode) != mode:
-        raise Refused(f"{path} does not have mode {mode:04o}")
-    with open(path, encoding="utf-8") as f:
+    def changeable(s: os.stat_result) -> bool:
+        return s.st_uid not in (0, owner) or bool(s.st_mode & 0o022)
+
+    folder = os.lstat(os.path.dirname(path))
+    if stat.S_ISLNK(folder.st_mode) or changeable(folder):
+        raise Refused(f"{os.path.dirname(path)} is a link, or another user can change it")
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError as error:
+        if os.path.islink(path):
+            raise Refused(f"{path} is a link") from None
+        raise
+    # The checks are on the file that is open, not on its name.
+    with os.fdopen(fd, encoding="utf-8") as f:
+        s = os.fstat(fd)
+        if not stat.S_ISREG(s.st_mode) or changeable(s):
+            raise Refused(f"{path} is not a regular file, or another user can change it")
+        if mode is not None and stat.S_IMODE(s.st_mode) != mode:
+            raise Refused(f"{path} does not have mode {mode:04o}")
         text = f.read(LIMIT + 1)
     if len(text) > LIMIT:
         raise Refused(f"{path} is too long")
@@ -101,7 +111,7 @@ def read_keys(address: str, token: str, mode: str, stack: str) -> object:
             last = f"HTTP {error.code}"
         except (ValueError, KeyError, TypeError):
             raise Refused("the OpenBao answer is not a KV v2 object") from None
-        except OSError as error:
+        except (OSError, http.client.HTTPException) as error:
             last = type(error).__name__
         if attempt + 1 < TRIES:
             time.sleep(WAIT)
@@ -158,3 +168,5 @@ if __name__ == "__main__":
     except (OSError, KeyError) as error:
         # A missing file or user. The type and the path only, never a value.
         sys.exit(f"platform-stack-keys: refused: {type(error).__name__} {getattr(error, 'filename', '') or ''}".rstrip())
+    except Exception as error:  # an answer of an unknown shape can hold a value: the type only
+        sys.exit(f"platform-stack-keys: refused: {type(error).__name__}")

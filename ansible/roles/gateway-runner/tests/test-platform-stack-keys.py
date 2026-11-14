@@ -12,6 +12,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -146,14 +147,14 @@ class Transport(unittest.TestCase):
                 k.read_keys("https://bao.example", "token", "plan", "logging")
             self.assertEqual(opener.return_value.open.call_count, 1)
             self.assertNotIn("secret", str(refused.exception))
-            for fault in (http(503), OSError("secret-server-body")):
+            for fault in (http(503), OSError("secret-server-body"), k.http.client.IncompleteRead(b"secret-part")):
                 opener.return_value.open.reset_mock()
                 opener.return_value.open.side_effect = fault
                 with self.assertRaises(k.Refused) as refused:
                     k.read_keys("https://bao.example", "token", "plan", "logging")
                 self.assertEqual(opener.return_value.open.call_count, k.TRIES)
                 self.assertNotIn("secret", str(refused.exception))
-            self.assertEqual(sleep.call_count, 2 * (k.TRIES - 1))
+            self.assertEqual(sleep.call_count, 3 * (k.TRIES - 1))
             request = opener.return_value.open.call_args.args[0]
             self.assertEqual(request.full_url, "https://bao.example/v1/kv-platform/data/stacks/logging/plan")
             self.assertEqual(request.get_method(), "GET")
@@ -253,17 +254,77 @@ class RoleSettings(unittest.TestCase):
                 except UnicodeDecodeError:
                     continue
                 named.update(re.findall(r"\b(?:plan|apply)/([a-z0-9][a-z0-9-]*)\.env\b", text))
+                # The same file, with the mode from a loop: root / mode / "<stack>.env".
+                named.update(re.findall(r'\b(?:mode|kind) / "([a-z0-9][a-z0-9-]*)\.env"', text))
         defaults = (ROLE / "defaults/main.yml").read_text()
         listed = re.search(r"^platform_stack_keys_file_only: \[([a-z0-9, -]*)\]$", defaults, re.M).group(1)
         self.assertEqual(sorted(named), sorted(listed.replace(" ", "").split(",")))
         # A key file migrates only with names that platform-tofu takes.
         allowed = re.search(r"^ALLOWED='\^\((.+)\)\$'$", (ROLE / "files/platform-tofu").read_text(), re.M).group(1)
-        migrated = re.search(r'^STACK_NAME_RE = re\.compile\(r"(.+)"\)$',
-                             (REPO / "scripts/gateway/place-key").read_text(), re.M).group(1)
-        self.assertEqual(migrated, allowed)
+        for script in ("scripts/gateway/place-key", "scripts/cloudflare/mint-token"):
+            taken = re.search(r'^STACK_NAME_RE = re\.compile\(r"(.+)"\)$', (REPO / script).read_text(), re.M).group(1)
+            self.assertEqual(taken, allowed, script)
         # All off in source: a switch is its own reviewed change.
         self.assertRegex(defaults, r"(?m)^platform_stack_key_sources: \{\}$")
         self.assertRegex(defaults, r"(?m)^platform_stack_keys_agent_enabled: false$")
+
+
+class RoleMap(unittest.TestCase):
+    """The role's own tasks for the cutover map, run by ansible-playbook in a
+    throwaway folder (no host change)."""
+
+    def setUp(self):
+        self.ansible = shutil.which("ansible-playbook")
+        if self.ansible is None:
+            if os.environ.get("PLATFORM_TEST_NO_SKIP") == "1":
+                self.fail("would skip: ansible-playbook is required")
+            self.skipTest("ansible-playbook is required")
+        text = (ROLE / "tasks/scripts.yml").read_text()
+        start = text.index("- name: Refuse a stack key switch that the gateway cannot follow\n")
+        self.tasks = text[start:text.index("# The repo and the credentials folder", start)]
+        self.assertIn("- name: Keep no cutover map while no stack is switched\n", self.tasks)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        (self.root / "play.yml").write_text(
+            "- hosts: localhost\n  connection: local\n  gather_facts: false\n  become: false\n  tasks:\n"
+            "    - ansible.builtin.include_tasks: tasks.yml\n")
+        self.map = self.root / "stack-key-sources.json"
+
+    def run_role(self, sources, agent=True, address="https://bao.example:8200"):
+        extra = {"platform_stack_key_sources": sources, "platform_stack_keys_agent_enabled": agent,
+                 "platform_stack_keys_address": address, "platform_config_dir": str(self.root),
+                 "platform_stack_keys_file_only": ["console"]}
+        # Not root here: the same tasks, without the owner lines.
+        (self.root / "tasks.yml").write_text(re.sub(r"(?m)^ +(owner|group): root\n", "", self.tasks))
+        return subprocess.run([self.ansible, "-i", "localhost,", str(self.root / "play.yml"), "-e", json.dumps(extra)],
+                              capture_output=True, text=True, cwd=self.root,
+                              env=dict(os.environ, ANSIBLE_LOCALHOST_WARNING="false", HOME=str(self.root))).returncode
+
+    def test_the_role_writes_only_a_map_that_the_helper_reads(self):
+        self.assertEqual(self.run_role({"logging": "openbao"}), 0)
+        self.assertEqual(stat_mode(self.map), 0o600)
+        self.assertEqual(k.sources(self.map.read_text()), ("https://bao.example:8200", {"logging": "openbao"}))
+        for sources, agent, address in (
+                ({"logging": "file"}, True, "https://bao.example"),
+                ({"tofu/logging": "openbao"}, True, "https://bao.example"),  # a path, not a stack name
+                ({"logging\n": "openbao"}, True, "https://bao.example"),
+                ({"console": "openbao"}, True, "https://bao.example"),  # a file-only stack
+                ({"logging": "openbao"}, False, "https://bao.example"),  # no Agent, no reader
+                ({"logging": "openbao"}, True, "http://bao.example"),
+                ({"logging": "openbao"}, True, "https://bao.example\n"),
+                (["logging"], True, "https://bao.example")):
+            with self.subTest(sources=sources, agent=agent, address=address):
+                self.assertNotEqual(self.run_role(sources, agent, address), 0)
+                # A refused change leaves the map of the last good run.
+                self.assertEqual(json.loads(self.map.read_text())["stacks"], {"logging": "openbao"})
+        # No switched stack: no map, so platform-tofu never calls the helper.
+        self.assertEqual(self.run_role({}, agent=False), 0)
+        self.assertFalse(self.map.exists())
+
+
+def stat_mode(path):
+    return path.stat().st_mode & 0o777
 
 
 if __name__ == "__main__":

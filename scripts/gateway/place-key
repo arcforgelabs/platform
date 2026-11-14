@@ -322,12 +322,11 @@ def switched(target: str) -> bool:
     docs/stack-keys.md): platform-tofu no longer reads its key file."""
     try:
         with open(SOURCES) as f:
-            stacks = json.load(f)["stacks"]
+            return target.split("/", 1)[1].removesuffix(".env") in json.load(f)["stacks"]
     except FileNotFoundError:
         return False
     except (OSError, ValueError, KeyError, TypeError):
         die(f"{SOURCES} is not a valid cutover map; nothing placed")
-    return target.split("/", 1)[1].removesuffix(".env") in stacks
 
 
 def check_name(target: str, name: str) -> None:
@@ -660,6 +659,8 @@ def main(argv: list[str], stdin: str | None = None, secrets: str = SECRETS) -> N
         source, target, name = argv[1:]
         if source.startswith("apply/") and target.startswith("plan/"):
             die("a write key never goes into a plan file")
+        if ENV_FILE_RE.match(source) and switched(source):
+            die(f"{source} is a switched stack: its keys are in OpenBao, and its old file can be out of date")
         action = place_env(secrets, target, name, read_env_value(secrets, source, name), False)
         print(f"place-key: {name} {action} in {target}, copied from {source}")
         return

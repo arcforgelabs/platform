@@ -38,11 +38,14 @@
     that:
       - platform_stack_key_sources is mapping
       - platform_stack_key_sources.values() | reject('equalto', 'openbao') | list | length == 0
+      # The helper refuses the whole map for one name of another form, and
+      # then no stack can run.
+      - platform_stack_key_sources.keys() | reject('regex', '[a-z0-9][a-z0-9-]*', match_type='fullmatch') | list | length == 0
       - platform_stack_key_sources.keys() | select('in', platform_stack_keys_file_only) | list | length == 0
       - platform_stack_key_sources | length == 0 or platform_stack_keys_agent_enabled | bool
-      - platform_stack_keys_address is match('^https://[a-z0-9.-]+(:[0-9]+)?$')
+      - platform_stack_keys_address is regex('https://[a-z0-9.-]+(:[0-9]+)?', match_type='fullmatch')
     fail_msg: >-
-      platform_stack_key_sources takes <stack>: openbao only, needs the
+      platform_stack_key_sources takes <stack name>: openbao only, needs the
       stack-key Agent on, and takes no stack of platform_stack_keys_file_only
 
 - name: Write the stack key cutover map
