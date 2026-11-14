@@ -17,6 +17,7 @@ A secret is written and a stray root token made. Then:
 
 No secret may reach the output of either script.
 """
+import re
 import json
 import os
 from pathlib import Path
@@ -259,6 +260,7 @@ sys.exit(9)
             for s in secrets:
                 assert s not in text, "a secret reached the output"
             assert "stray root tokens revoked: 1" in text, text
+            assert re.search(r"revoked a stray root token: \S+ issued 20\d\d-\d\d-\d\dT", text), text
             assert "root token revoked; no other root token is left" in text, text
             assert call([BAO, "token", "lookup"], extra={"BAO_ADDR": addr[active], "BAO_TOKEN": stray}).returncode != 0
             listed = json.loads(checked([BAO, "list", "-format=json", "auth/token/accessors"],

@@ -7,11 +7,26 @@ upstream ci.yml does. A manual run, a change to CI itself, or a push whose
 previous commit is missing or unknown (a new branch, a force push) turns every
 lane on. Prints one `lane=true|false` line per
 lane for $GITHUB_OUTPUT.
+
+Unchanged-input reuse (the upstream adaptive-testing pattern, unchanged inputs
+only, no prediction): each lane in REUSE_LANES gets a fingerprint of the blobs
+its globs match, plus the CI files. The lane job saves an empty cache entry
+named for that fingerprint when it passes. On a pull request, a lane whose
+entry already exists for main or for this pull request is turned off, so a
+later push that does not change its inputs does not run it again. Main pushes
+and manual runs never reuse, as upstream keeps full coverage there. Any error
+reading the cache list runs the lane. Repository variable PLATFORM_CI_REUSE=off
+turns reuse off. Prints `fingerprints=<json>` and `reused=<lanes>` too.
 """
+import hashlib
 import json
 import os
 import re
 import subprocess
+import sys
+import urllib.request
+
+KEY_PREFIX = "ci-lane-pass-v1"
 
 CI_FILES = {".github/workflows/ci.yml", ".github/scripts/ci-scope.py", ".github/scripts/test-ci-scope.py"}
 
@@ -49,14 +64,66 @@ def changed(event, base, head):
         check=True, capture_output=True, text=True).stdout.split()
 
 
+def tracked():
+    """(blob, path) for every tracked file in the checkout."""
+    out = subprocess.run(["git", "ls-files", "-s", "-z"], check=True, capture_output=True, text=True).stdout
+    rows = []
+    for row in out.split("\0"):
+        if row:
+            meta, path = row.split("\t", 1)
+            rows.append((meta.split()[1], path))
+    return rows
+
+
+def fingerprint(globs, files):
+    """One hash for a lane's inputs: the blobs its globs match, and the CI files."""
+    pats = [regex(g) for g in globs]
+    h = hashlib.sha256(KEY_PREFIX.encode())
+    for blob, path in sorted(files, key=lambda r: r[1]):
+        if path in CI_FILES or any(p.match(path) for p in pats):
+            h.update(f"{blob} {path}\n".encode())
+    return h.hexdigest()[:40]
+
+
+def cache_refs(repo, token, key):
+    """The refs that hold a cache entry with exactly this key."""
+    req = urllib.request.Request(
+        f"https://api.github.com/repos/{repo}/actions/caches?per_page=100&key={key}",
+        headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        data = json.load(r)
+    return {c["ref"] for c in data.get("actions_caches", []) if c.get("key") == key}
+
+
+def reusable(lane, fp, refs_for, allowed):
+    try:
+        return bool(refs_for(f"{KEY_PREFIX}-{lane}-{fp}") & allowed)
+    except Exception as e:  # never skip on doubt
+        print(f"reuse lookup failed for {lane}, running it: {e}", file=sys.stderr)
+        return False
+
+
 def main():
     scopes = json.loads(os.environ["SCOPES"])
-    diff = changed(os.environ.get("EVENT"), os.environ.get("BASE", ""), os.environ.get("HEAD", ""))
+    event = os.environ.get("EVENT")
+    diff = changed(event, os.environ.get("BASE", ""), os.environ.get("HEAD", ""))
     every = diff is None or bool(CI_FILES & set(diff))
+    reuse_lanes = [x for x in os.environ.get("REUSE_LANES", "").split(",") if x]
+    files = tracked() if reuse_lanes else []
+    prints = {lane: fingerprint(scopes[lane], files) for lane in reuse_lanes}
+    reuse_on = event == "pull_request" and os.environ.get("REUSE", "") != "off" and os.environ.get("GH_TOKEN")
+    allowed = {"refs/heads/main", os.environ.get("PR_REF", "")} - {""}
+    refs_for = lambda key: cache_refs(os.environ["REPO"], os.environ["GH_TOKEN"], key)
+    reused = []
     for lane, globs in scopes.items():
         pats = [regex(g) for g in globs]
         on = every or any(p.match(f) for f in diff for p in pats)
+        if on and reuse_on and lane in prints and reusable(lane, prints[lane], refs_for, allowed):
+            on = False
+            reused.append(lane)
         print(f"{lane.replace('-', '_')}={'true' if on else 'false'}")
+    print("fingerprints=" + json.dumps(prints, separators=(",", ":")))
+    print("reused=" + ",".join(reused))
 
 
 if __name__ == "__main__":

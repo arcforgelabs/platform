@@ -68,9 +68,12 @@ step serves sign-in by an account's own identity provider, found by email
 domain. We link none, and with the step the sign-in turns into two pages as
 soon as one account exists.
 
-The client secret goes from encrypted state to OpenBao
+The client secret goes from encrypted state (sensitive output
+`console_accounts_client`) to OpenBao
 `secret/keycloak-customer/console-accounts-client` (fields `client_id`,
-`client_secret`) and from there to the console Worker as a Worker secret.
+`client_secret`) through `platform-keycloak console-handoff <main SHA>` (Arc:
+`1212 keycloak-console-handoff SHA`, named go, check-and-set 0), and from
+there to the console Worker as a Worker secret.
 Register row `keycloak-console-accounts-client`.
 
 Keycloak cannot push removals to Access (no outbound SCIM), so the console
@@ -186,11 +189,14 @@ prod-forge-gateway under `/etc/arcforge/secrets/platform/`.
   and apply routes (`platform-reviewed-plan`, `platform-reviewed-apply`) read
   only `plan/keycloak.env` and `apply/keycloak.env`, so
   `platform-keycloak mail-delivery <main SHA>` (Arc: `1191
-  keycloak-mail-delivery SHA`) copies it there, beside the management client
-  secret. OpenBao stays the source. The token works only from the Keycloak
+  keycloak-mail-delivery SHA`) copies it there, together with the durable
+  management client (the same fields `migrate-management` merges). OpenBao
+  stays the source. The token works only from the Keycloak
   box's addresses, so the copy cannot send mail from the gateway.
   Rotate through the reviewed mint/realm procedure, run `mail-delivery`
-  again, then revoke the old token.
+  again, then revoke the old token. The plan route also needs the planned
+  read-only Cloudflare token (`keycloak-provider-plan`, below); until it is
+  minted, only the apply route can plan this stack.
   Register row: `keycloak-mail-token`.
 
 ### Restoring missing provider/backend deliveries

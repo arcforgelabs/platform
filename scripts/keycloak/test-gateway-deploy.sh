@@ -27,14 +27,15 @@ case "$1" in
   token) [ "$2 $3" = "revoke -self" ] && echo revoked >>"$LOG/revoked" ;;
   kv)
     shift; op="$1"; shift; mount="" fieldname="" cas=""
-    while [ $# -gt 1 ]; do case "$1" in -mount=*) mount="${1#-mount=}" ;; -field=*) fieldname="${1#-field=}" ;; -cas=*) cas="${1#-cas=}" ;; *) break ;; esac; shift; done
+    while [ $# -gt 1 ]; do case "$1" in -mount=*) mount="${1#-mount=}" ;; -field=*) fieldname="${1#-field=}" ;; -cas=*) cas="${1#-cas=}" ;; -format=json) fmt=json ;; *) break ;; esac; shift; done
     path="$1"; shift; f="$kv/${path//\//_}"
     [ "$mount" = secret ] || { echo "wrong mount" >&2; exit 2; }
     case "$op" in
-      get) if [ "$path" = keycloak-customer/management-client ] && [ -f "$LOG/fail-management-lookup" ]; then exit 2; fi; [ -f "$f" ] || exit 2; if [ -n "$fieldname" ]; then jq -r --arg k "$fieldname" '.[$k]' "$f"; else cat "$f"; fi ;;
+      get) if [ "$path" = keycloak-customer/management-client ] && [ -f "$LOG/fail-management-lookup" ]; then exit 2; fi; [ -f "$f" ] || exit 2; if [ -n "$fieldname" ]; then jq -r --arg k "$fieldname" '.[$k]' "$f"; elif [ "${fmt:-}" = json ]; then jq '{data: {data: .}}' "$f"; else cat "$f"; fi ;;
       put)
         if [ "$cas" = 0 ] && [ -f "$f" ]; then echo "check-and-set failed" >&2; exit 2; fi
         obj='{}'
+        if [ "$*" = - ]; then cat >"$f"; exit 0; fi
         for kvp in "$@"; do k="${kvp%%=*}"; v="${kvp#*=}"; [ "$v" = - ] && v="$(cat)"; obj="$(jq -c --arg k "$k" --arg v "$v" '.[$k]=$v' <<<"$obj")"; done
         echo "$obj" >"$f" ;;
     esac ;;
@@ -45,6 +46,8 @@ cat >"$work/bin/platform-tofu" <<'T'
 echo "$* TF_VAR_management_client_secret=${TF_VAR_management_client_secret:+set}" >>"$LOG/tofu.argv"
 echo "${TF_VAR_management_client_id:-unset} ${TF_VAR_management_auth_realm:-unset}" >"$LOG/realm-identity"
 [ "$*" = "tofu tofu/keycloak output -raw management_client_secret" ] && printf management-SECRET
+[ "$*" = "output tofu/keycloak" ] && [ -f "$LOG/out-keycloak.json" ] && cat "$LOG/out-keycloak.json"
+[ "$*" = "output tofu/keycloak-host" ] && [ -f "$LOG/out-host.json" ] && cat "$LOG/out-host.json"
 # Like OpenTofu in a freshly fetched tree: no output before init.
 [ "$*" = "tofu tofu/keycloak-host init -input=false -lockfile=readonly" ] && : >"$LOG/tofu-init"
 if [ "$*" = "tofu tofu/keycloak-host output -json host_secrets" ]; then
@@ -125,7 +128,7 @@ out="$(run realm)" && ok "realm step runs" || bad "realm failed: $out"
 # the plan and apply routes read; every other line stays; no value printed.
 mkdir -p "$work/secrets/plan" "$work/secrets/apply"
 for m in plan apply; do
-  printf 'CLOUDFLARE_API_TOKEN=cf-%s\nTF_VAR_mail_token=OLD-MAIL\nTF_VAR_management_client_secret=management-SECRET\n' "$m" >"$work/secrets/$m/keycloak.env"
+  printf 'CLOUDFLARE_API_TOKEN=cf-%s\nTF_VAR_mail_token=OLD-MAIL\nKEYCLOAK_CLIENT_ID=platform-tofu\nKEYCLOAK_CLIENT_SECRET=OLD-BOOTSTRAP\n' "$m" >"$work/secrets/$m/keycloak.env"
 done
 chmod 0600 "$work/secrets/plan/keycloak.env"; chmod 0644 "$work/secrets/apply/keycloak.env"
 if out="$(run mail-delivery)"; then bad "delivery wrote to a file open to others: $out"; else ok "delivery refuses a key file that is not 0600"; fi
@@ -135,16 +138,37 @@ out="$(run mail-delivery)" && ok "mail-delivery runs" || bad "mail-delivery fail
 for m in plan apply; do
   f="$work/secrets/$m/keycloak.env"
   [ "$(grep -c '^TF_VAR_mail_token=' "$f")" = 1 ] && grep -qx 'TF_VAR_mail_token=MAIL-SECRET' "$f" && ok "$m file holds the one current mail token" || bad "$m file: $(cut -d= -f1 "$f" | tr '\n' ' ')"
-  grep -qx "CLOUDFLARE_API_TOKEN=cf-$m" "$f" && grep -qx 'TF_VAR_management_client_secret=management-SECRET' "$f" && ok "$m file keeps its other keys" || bad "$m file lost a key"
+  grep -qx "CLOUDFLARE_API_TOKEN=cf-$m" "$f" && ok "$m file keeps its provider key" || bad "$m file lost a key"
+  grep -qx 'TF_VAR_management_client_secret=management-SECRET' "$f" && grep -qx 'TF_VAR_management_client_id=platform-management' "$f" &&
+    grep -qx 'TF_VAR_management_auth_realm=arcforge' "$f" && ok "$m file holds the durable management client" || bad "$m file: no management client"
+  grep -q '^KEYCLOAK_CLIENT_' "$f" && bad "$m file keeps the legacy master client" || ok "$m file drops the legacy master client"
   [ "$(stat -c %a "$f")" = 600 ] && ok "$m file stays 0600" || bad "$m file mode $(stat -c %a "$f")"
 done
-grep -q MAIL-SECRET <<<"$out" && bad "mail-delivery printed the token" || ok "mail-delivery prints names only"
-grep -q 'delivered TF_VAR_mail_token' <<<"$out" && ok "mail-delivery names what it delivered" || bad "no delivery receipt: $out"
+grep -qE "MAIL-SECRET|management-SECRET" <<<"$out" && bad "mail-delivery printed a secret" || ok "mail-delivery prints names only"
+grep -q 'delivered TF_VAR_management_auth_realm TF_VAR_management_client_id TF_VAR_management_client_secret TF_VAR_mail_token' <<<"$out" && ok "mail-delivery names what it delivered" || bad "no delivery receipt: $out"
 mv "$work/kv/keycloak-customer_mail" "$work/kv/mail.aside"
 if out="$(run mail-delivery)"; then bad "delivery ran with no mail token in OpenBao"; else ok "delivery stops when OpenBao has no mail token"; fi
 mv "$work/kv/mail.aside" "$work/kv/keycloak-customer_mail"
 
 [ "$(cat "$work/log/realm-identity")" = 'platform-management arcforge' ] && ok "normal realm uses only arcforge durable principal" || bad "wrong normal principal"
+# console-handoff: the console's two admin keys from state outputs into
+# OpenBao, once, check-and-set 0; same values kept; other values never
+# overwritten; nothing written when an output is missing.
+echo '{"console_accounts_client":{"sensitive":true,"value":null}}' >"$work/log/out-keycloak.json"
+echo '{"admin_api_service_token":{"sensitive":true,"value":{"client_id":"ACCESS-ID.access","client_secret":"ACCESS-SECRET"}}}' >"$work/log/out-host.json"
+if out="$(run console-handoff)"; then bad "handoff ran with no console_accounts_client output"; else ok "handoff stops when tofu/keycloak has no client output"; fi
+[ -f "$work/kv/keycloak-customer_admin-api-token" ] && bad "handoff wrote one path before checking both" || ok "a stopped handoff writes nothing"
+echo '{"console_accounts_client":{"sensitive":true,"value":{"client_id":"console-accounts","client_secret":"CONSOLE-SECRET"}}}' >"$work/log/out-keycloak.json"
+out="$(run console-handoff)" && ok "console-handoff runs" || bad "console-handoff failed: $out"
+[ "$(jq -cS . "$work/kv/keycloak-customer_console-accounts-client")" = '{"client_id":"console-accounts","client_secret":"CONSOLE-SECRET"}' ] && ok "console-accounts-client holds exactly client_id and client_secret" || bad "console-accounts-client: $(jq -c keys "$work/kv/keycloak-customer_console-accounts-client")"
+[ "$(jq -cS . "$work/kv/keycloak-customer_admin-api-token")" = '{"client_id":"ACCESS-ID.access","client_secret":"ACCESS-SECRET"}' ] && ok "admin-api-token holds exactly client_id and client_secret" || bad "admin-api-token wrong"
+grep -qE "CONSOLE-SECRET|ACCESS-SECRET|ACCESS-ID" <<<"$out" && bad "handoff printed a value" || ok "handoff prints names only"
+grep -q -- "-cas=0 keycloak-customer/console-accounts-client -" "$work/log/bao.argv" && ok "handoff writes with check-and-set 0, values on stdin" || bad "handoff write form"
+out="$(run console-handoff)" && grep -q "already in OpenBao with the same values, kept" <<<"$out" && ok "a second handoff keeps the same values" || bad "second handoff: $out"
+echo '{"admin_api_service_token":{"sensitive":true,"value":{"client_id":"ACCESS-ID.access","client_secret":"ROTATED-SECRET"}}}' >"$work/log/out-host.json"
+if out="$(run console-handoff)"; then bad "handoff accepted other values"; else ok "handoff stops when OpenBao holds other values"; fi
+grep -q ACCESS-SECRET "$work/kv/keycloak-customer_admin-api-token" && ok "other values are never overwritten" || bad "handoff overwrote a stored key"
+grep -q ROTATED-SECRET <<<"$out" && bad "handoff printed a value on refusal" || ok "nothing printed on refusal"
 # Read-only capture must stop at transport failure, never enter apply or GET
 # user records. The real filesystem publisher has its own focused regression.
 before_tofu="$(wc -l <"$work/log/tofu.argv")"
@@ -164,13 +188,13 @@ grep -q '/realms/master/protocol/openid-connect/token' "$work/log/curl.argv" && 
 cat "$work/log/curl.before-capture" >>"$work/log/curl.argv"
 
 # 6. No value ever in argv or output; the token is revoked on every run.
-if grep -qE "tunnel-SECRET|AKID-SECRET|SAK-SECRET|MAIL-SECRET|management-SECRET|$adm" "$work/log/bao.argv" "$work/log/tofu.argv" "$work/log/ansible.argv" "$work/log/curl.argv"; then
+if grep -qE "tunnel-SECRET|AKID-SECRET|SAK-SECRET|MAIL-SECRET|management-SECRET|CONSOLE-SECRET|ACCESS-SECRET|$adm" "$work/log/bao.argv" "$work/log/tofu.argv" "$work/log/ansible.argv" "$work/log/curl.argv"; then
   bad "a secret value reached argv"
 else
   ok "no secret value in any argv"
 fi
 grep -qE "tunnel-SECRET|AKID-SECRET|SAK-SECRET|MAIL-SECRET|management-SECRET|$adm" <<<"$out" && bad "a secret value was printed" || ok "nothing secret printed"
-[ "$(wc -l <"$work/log/revoked")" -ge 8 ] && ok "the OpenBao token is revoked on every run, failures too" || bad "revokes: $(wc -l <"$work/log/revoked")"
+[ "$(wc -l <"$work/log/revoked")" -ge 12 ] && ok "the OpenBao token is revoked on every run, failures too" || bad "revokes: $(wc -l <"$work/log/revoked")"
 
 echo "$pass passed, $fail failed"
 [ "$fail" = 0 ]
