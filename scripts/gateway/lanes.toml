@@ -265,7 +265,7 @@ why = "makes the state key of one named stack once; prints ciphertext only"
 
 [job."stack-setup.keys"]
 lane = "one-sitting"
-why = "mints the plan and apply keys of one named stack; two device approvals"
+why = "mints the plan and apply keys of one named stack; one device approval for the listed steps (for each missing file: revoke a leftover token of that name, then mint)"
 
 [job."reviewed-apply.apply-clawrouter-access"]
 lane = "named-go"
