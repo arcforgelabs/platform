@@ -534,6 +534,172 @@ class MintTokenTest(unittest.TestCase):
         self.assertEqual(report["rotated"], [])
         self.assertEqual([r["name"] for r in report["not_due"]], ["platform-console-plan-20261027"])
 
+    def run_rotate(self, argv):
+        """rotate with its stderr: (stdout or None when it stopped, stderr)."""
+        err = io.StringIO()
+        with redirect_stderr(err):
+            try:
+                out = self.run_cli(["rotate", "--plan", self.plan, *argv])
+            except SystemExit:
+                out = None
+        return out, err.getvalue()
+
+    def test_rotate_only_file_takes_the_token_behind_the_file_whatever_its_name(self):
+        # The console keys (#1166): a root job knows the env file, not the token's name.
+        self.rotation_setup()
+        with open(self.plan, "a") as f:
+            f.write('[add_perms_file]\n"plan/console.env" = ["Access: Service Tokens Write"]\n'
+                    '"plan/tailscale.env" = ["Workers R2 Storage Read"]\n"apply/none.env" = ["Workers R2 Storage Read"]\n')
+        out, err = self.run_rotate(["--only-file", "plan/console.env", "--dry-run"])
+        dry = json.loads(out)
+        self.assertEqual([(r["new"], r["added"]) for r in dry["rotated"]],
+                         [("platform-console-plan-20261015", ["Access: Service Tokens Write"])])
+        self.assertEqual(dry["problems"], [])
+        self.assertIn("platform-tailscale-plan-20261027", dry["not_selected"])
+        self.assertNotIn("checks passed", err)
+        out, err = self.run_rotate(["--only-file", "plan/console.env"])
+        self.assert_no_secret_leak(out + err)
+        self.assertIn("mint-token: rotate: checks passed; 1 token(s) to change\n", err)
+        report = json.loads(out)
+        self.assertEqual([(r["old"], r["new"], r["added"], r["env_files"]) for r in report["rotated"]],
+                         [("platform-console-plan-20261027", "platform-console-plan-20261015",
+                           ["Access: Service Tokens Write"], [self.console])])
+        body = json.loads(read(os.path.join(self.state, "post.json")))
+        self.assertEqual(body["policies"][1]["permission_groups"], [{"id": "g-svc-write"}])
+        self.assertEqual(read(self.console).splitlines()[0], f"CLOUDFLARE_API_TOKEN={MINTED}")
+        self.assertEqual(read(self.env).splitlines()[0], "AWS_ACCESS_KEY_ID=tok-old")
+        self.assertEqual(self.deleted(), ["tok-cf"])
+
+    def test_rotate_add_perms_file_is_for_the_cf_line_only_and_a_full_run_passes_over_a_file_with_none(self):
+        self.rotation_setup()
+        with open(self.plan, "a") as f:
+            f.write('[add_perms_file]\n"plan/tailscale.env" = ["Workers R2 Storage Read"]\n"apply/none.env" = ["Workers R2 Storage Read"]\n')
+        dry = json.loads(self.run_rotate(["--dry-run"])[0])
+        self.assertEqual(dry["problems"], [])
+        self.assertEqual({r["new"]: r["added"] for r in dry["rotated"]},
+                         {"platform-console-plan-20261015": [], "platform-tailscale-plan-20261015": []})
+
+    def test_rotate_only_file_and_only_select_together(self):
+        self.rotation_setup()
+        dry = json.loads(self.run_rotate(["--only-file", "plan/console.env", "--only", "platform-tailscale-plan", "--dry-run"])[0])
+        self.assertEqual([r["new"] for r in dry["rotated"]], ["platform-console-plan-20261015", "platform-tailscale-plan-20261015"])
+        self.assertEqual(sorted(dry["not_selected"]), ["platform-docs-site-plan-20261001", "platform-master-20261103", "platform-stray-plan"])
+
+    def test_rotate_only_file_with_no_live_token_line_changes_nothing(self):
+        self.rotation_setup()
+        for file in ("plan/tailscale.env", "plan/absent.env"):
+            dry = json.loads(self.run_rotate(["--only-file", file, "--dry-run"])[0])
+            self.assertEqual(dry["problems"], [{"env_file": os.path.join(self.secrets, file),
+                                                "problem": "--only-file names a file with no live CLOUDFLARE_API_TOKEN line"}])
+            self.assertEqual(dry["rotated"], [])
+            out, err = self.run_rotate(["--only-file", file, "--only-file", "plan/console.env"])
+            self.assertIsNone(out)
+            self.assertTrue(err.endswith(file + ": --only-file names a file with no live CLOUDFLARE_API_TOKEN line; nothing changed\n"), err)
+            self.assertNotIn("checks passed", err)
+        self.assertFalse(os.path.exists(os.path.join(self.state, "post.json")))
+        self.assertEqual(self.deleted(), [])
+
+    def test_rotate_only_file_leaves_a_token_that_holds_the_groups(self):
+        self.rotation_setup()
+        tokens = json.loads(read(os.path.join(self.state, "existing.json")))
+        for t in tokens:
+            if t["id"] == "tok-cf":
+                t["expires_on"] = "2027-02-01T00:00:00Z"
+                t["policies"] = t["policies"] + [{"id": "p2", "effect": "allow", "resources": {},
+                                                  "permission_groups": [{"id": "g-svc-write", "name": "Access: Service Tokens Write"}]}]
+        self.existing(tokens)
+        with open(self.plan, "a") as f:
+            f.write('[add_perms_file]\n"plan/console.env" = ["Access: Service Tokens Write"]\n')
+        out, err = self.run_rotate(["--only-file", "plan/console.env"])
+        report = json.loads(out)
+        self.assertEqual(report["rotated"], [])
+        self.assertEqual([r["name"] for r in report["not_due"]], ["platform-console-plan-20261027"])
+        self.assertIn("checks passed; 0 token(s) to change", err)
+        self.assertFalse(os.path.exists(os.path.join(self.state, "post.json")))
+        self.assertEqual(self.deleted(), [])
+
+    def test_rotate_a_group_can_name_alternatives_and_the_first_account_group_wins(self):
+        self.rotation_setup()
+        with open(self.plan, "a") as f:
+            f.write('[add_perms]\n"platform-tailscale-plan" = ["Old Name Read|Workers R2 Storage Read|Workers R2 Storage Write"]\n'
+                    '[add_perms_file]\n"plan/console.env" = ["DNS Write|Access: Service Tokens Write", "Access: Service Tokens Write"]\n')
+        dry = json.loads(self.run_rotate(["--dry-run"])[0])
+        self.assertEqual({r["new"]: r["added"] for r in dry["rotated"]},
+                         {"platform-console-plan-20261015": ["Access: Service Tokens Write"],
+                          "platform-tailscale-plan-20261015": ["Workers R2 Storage Read"]})
+
+    def test_rotate_refuses_alternatives_with_no_account_group_and_a_bad_file_name(self):
+        self.rotation_setup()
+        base = read(self.plan)
+        for table, argv, said in (
+                ('[add_perms_file]\n"plan/console.env" = ["Old Name Read|DNS Write"]\n', [],
+                 "add_perms plan/console.env: 'Old Name Read|DNS Write' is not an account permission group; nothing changed"),
+                ('[add_perms_file]\n"../plan/console.env" = ["Workers R2 Storage Read"]\n', [], "bad add_perms_file name"),
+                ('[add_perms_file]\n"/etc/console.env" = ["Workers R2 Storage Read"]\n', [], "bad add_perms_file name"),
+                ('[add_perms_file]\n"plan/console.env" = []\n', [], "needs a list of permission group names"),
+                ("", ["--only-file", "../plan/console.env"], "bad --only-file"),
+                ("", ["--only-file", self.console], "bad --only-file")):
+            with self.subTest(table=table, argv=argv):
+                with open(self.plan, "w") as f:
+                    f.write(base + table)
+                out, err = self.run_rotate(argv)
+                self.assertIsNone(out)
+                self.assertIn(said, err)
+                self.assertNotIn("checks passed", err)
+        self.assertFalse(os.path.exists(os.path.join(self.state, "post.json")))
+        self.assertEqual(self.deleted(), [])
+
+    def preflight(self, argv=()):
+        """rotate --preflight with a stdin that must not be read and no master: (stdout or None, stderr)."""
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err), unittest.mock.patch.object(mt, "master_from_openbao", side_effect=AssertionError("master read")):
+            try:
+                mt.main(["rotate", "--plan", self.plan, "--preflight", *argv], stdin=None, curl=self.curl)
+            except SystemExit:
+                return None, err.getvalue()
+        return out.getvalue(), err.getvalue()
+
+    def test_rotate_preflight_needs_no_master_and_finds_a_stale_env_file(self):
+        self.rotation_setup()
+        out, err = self.preflight(["--only-file", "plan/console.env"])
+        self.assertEqual(json.loads(out), {"preflight": "ok", "env_files": 3, "live_token_lines": 1})
+        self.assertNotIn("checks passed", err)
+        self.assertNotIn("Bearer " + MASTER, self.argv_log())
+        # A job folder with a dead token (a bootstrap.env that a stopped run left), and a line that is no token.
+        os.mkdir(os.path.join(self.secrets, "some-job"), 0o700)
+        for name, text in (("some-job/bootstrap.env", "CLOUDFLARE_API_TOKEN=" + "D" * 40 + "\n"), ("plan/odd.env", "CLOUDFLARE_API_TOKEN=not a token\n")):
+            with open(os.open(os.path.join(self.secrets, name), os.O_WRONLY | os.O_CREAT, 0o600), "w") as f:
+                f.write(text)
+        write_json(os.path.join(self.state, "verify.json"),
+                   {"C" * 40: {"id": "tok-cf", "status": "active"}, "D" * 40: {"id": "tok-dead", "status": "disabled"}})
+        out, err = self.preflight(["--only-file", "plan/console.env", "--only-file", "plan/tailscale.env"])
+        self.assertIsNone(out)
+        self.assertEqual(err.splitlines()[-1], "mint-token: " + "; ".join([
+            os.path.join(self.secrets, "plan/odd.env") + ": CLOUDFLARE_API_TOKEN did not verify as a live token",
+            os.path.join(self.secrets, "some-job/bootstrap.env") + ": CLOUDFLARE_API_TOKEN did not verify as a live token",
+            os.path.join(self.secrets, "plan/tailscale.env") + ": --only-file names a file with no live CLOUDFLARE_API_TOKEN line"])
+            + "; nothing changed")
+        self.assert_no_secret_leak(err)
+        self.assertNotIn("D" * 40, err)
+        self.assertFalse(os.path.exists(os.path.join(self.state, "post.json")))
+        self.assertEqual(self.deleted(), [])
+        # The real run stops at the same files, and a line that is no token is a problem there, not a crash.
+        out, err = self.run_rotate(["--only-file", "plan/console.env"])
+        self.assertIsNone(out)
+        self.assertIn("plan/odd.env: CLOUDFLARE_API_TOKEN did not verify as a live token; ", err)
+        self.assertIn("; nothing changed", err)
+
+    def test_rotate_preflight_refuses_a_bad_file_name_an_open_env_file_and_a_dry_run(self):
+        self.rotation_setup()
+        for argv, said in ((["--only-file", "../x.env"], "bad --only-file"), (["--dry-run"], "--dry-run and --preflight do not go together")):
+            out, err = self.preflight(argv)
+            self.assertIsNone(out)
+            self.assertIn(said, err)
+        os.chmod(self.console, 0o644)
+        out, err = self.preflight()
+        self.assertIsNone(out)
+        self.assertTrue(err.endswith(self.console + ": failed the env-file check (see stderr); nothing changed\n"), err)
+
     def test_rotate_add_perms_refuses_an_unknown_or_zone_group(self):
         self.rotation_setup()
         with open(self.plan, "a") as f:

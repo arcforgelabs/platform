@@ -86,14 +86,22 @@ The state holds staff addresses, so only reviewed code is planned with this
 stack's keys.
 
 `order_runner_api = true` (runner.tf, platform#1078) needs Access Service
-Tokens Read on the plan key and Write on the apply key, appended by
-`mint-token --append` under the Deploy record that turns it on.
+Tokens Read on the plan key and Write on the apply key.
 
 `order_db = true` (d1.tf) needs D1 Read on the plan key and D1 Write on the
-apply key, appended the same way. The migrate job uses the apply key.
+apply key. The migrate job uses the apply key.
 
 `checkout_open = true` (checkout.tf) needs Turnstile Sites Read on the plan
-key and Write on the apply key, appended the same way. The apply env also
+key and Write on the apply key (Cloudflare's own list also names these
+groups Turnstile Read and Write).
+
+One job adds all of these, with one device approval, before the first of the
+three switches is turned on: `1166 order-console-key-scopes SHA`
+(`platform-order-setup console-key-scopes`). It replaces each of the two
+tokens with a copy that also holds its groups, from the `[add_perms_file]`
+rows of `docs/secrets/cloudflare-rotation.toml`, and deletes the old token.
+`mint-token --append` cannot do this: it adds a line to a file, not a
+permission to a token. The apply env also
 holds `TF_VAR_stripe_secret_key` (register row
 `stripe-live-checkout-key`), `TF_VAR_stripe_webhook_secret`
 (`stripe-live-webhook-secret`), `TF_VAR_checkout_price_ids` and
