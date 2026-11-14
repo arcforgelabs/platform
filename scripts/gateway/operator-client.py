@@ -115,7 +115,8 @@ def send_key(argv, env, data):
 
 
 # The one stderr line of the key input job that the caller sees (platform-order-setup main).
-REFUSAL = re.compile(r"platform-order-setup refused: [A-Za-z0-9 ,;:./_()-]{1,300}")
+# "stopped:" names an error type only, for example a lock that was not free in time.
+REFUSAL = re.compile(r"platform-order-setup (refused: [A-Za-z0-9 ,;:./_()-]{1,300}|stopped: [A-Za-z]{1,60})")
 
 
 JOB_ID = r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}"

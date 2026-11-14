@@ -713,10 +713,14 @@ class IntegrationTests(unittest.TestCase):
         # any other stderr, and a line that holds the key, are not.
         line = "platform-order-setup refused: place-key refused the vultr-owner key; apply/vultr-identities.env already holds VULTR_API_KEY; pass --replace to change it"
         for err, shown in ((line, True), ("sudo: some other text\n" + line + "\nmore", True), ("platform-order-setup refused: x " + key.decode(), False),
-                           ("platform-order-setup refused: x\x1b[2J", False), ("place-key: " + key.decode(), False)):
+                           ("platform-order-setup refused: x\x1b[2J", False), ("place-key: " + key.decode(), False),
+                           ("platform-order-setup stopped: Refused", "platform-order-setup stopped: Refused"),
+                           ("platform-order-setup stopped: Refused " + key.decode(), False)):
             with self.subTest(err=err), self.assertRaises(client.Refused) as refused:
                 client.send_key(["/bin/sh", "-c", "cat >/dev/null; printf '%s\\n' \"$0\" >&2; exit 1", err], env, key + b"\n")
-            self.assertEqual(line + ". " in str(refused.exception), shown)
+            expected = shown if isinstance(shown, str) else line
+            shown = bool(shown)
+            self.assertEqual(expected + ". " in str(refused.exception), shown)
             self.assertEqual("A slot that holds a key" in str(refused.exception), not shown)
             self.assertNotIn("SSSS", str(refused.exception))
 
