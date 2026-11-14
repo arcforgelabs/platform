@@ -92,7 +92,20 @@ class Job(unittest.TestCase):
         for error, text in ((ValueError("synthetic-private"), "platform-order-setup stopped: ValueError"),
                             (json.JSONDecodeError("synthetic-private", "synthetic-private", 0), "platform-order-setup stopped: JSONDecodeError"),
                             (m.Refused("tofu plan stopped"), "platform-order-setup refused: tofu plan stopped"),
-                            (m.Stopped(3), "platform-order-setup refused: an attended mint or revoke stopped; reconcile before a new run")):
+                            (m.Stopped(3), "platform-order-setup refused: an attended mint or revoke stopped with exit 3: "
+                                            "the result of the token request is not known; a token can exist with no key file; reconcile before a new run"),
+                            (m.Stopped(2), "platform-order-setup refused: an attended mint or revoke stopped with exit 2: "
+                                            "its arguments were refused; no new token is left; reconcile before a new run"),
+                            (m.Stopped(None), "platform-order-setup refused: an attended mint or revoke stopped with exit None: "
+                                               "the cause is not known; a token can exist with no key file; reconcile before a new run"),
+                            (m.Stopped(1, " at step 2 of 4 (revoke)", "revoke"),
+                             "platform-order-setup refused: an attended mint or revoke stopped at step 2 of 4 (revoke) with exit 1: "
+                             "a refusal, no approval in time, or an OpenBao, network or file error; the token can still exist; reconcile before a new run"),
+                            (m.Stopped(-9, " (revoke)", "revoke"), "platform-order-setup refused: an attended mint or revoke stopped (revoke) with exit -9: "
+                                                                  "the cause is not known; the token can still exist; reconcile before a new run"),
+                            (m.Stopped(1, " at the approval, before step 1"),
+                             "platform-order-setup refused: an attended mint or revoke stopped at the approval, before step 1 with exit 1: "
+                             "a refusal, no approval in time, or an OpenBao, network or file error; no new token is left; reconcile before a new run")):
             with self.subTest(error=type(error).__name__), patch.object(m, "main", side_effect=error), \
                  self.assertRaises(SystemExit) as stop:
                 m.guarded(["state-buckets", SHA])
@@ -422,6 +435,8 @@ class Custody(unittest.TestCase):
             p = patch.object(m, name, value); p.start(); self.addCleanup(p.stop)
         self.minted, self.runs, self.stop, self.plans, self.pid = [], [], set(), [], 4000
         self.tokens, self.codes = set(), {}  # the names that exist at the provider; a set exit code per action
+        # No test waits for real: an init that stops with a 403 waits 15 s before each new try.
+        p = patch.object(m.time, "sleep"); p.start(); self.addCleanup(p.stop)
 
     def popen(self, argv, **kwargs):
         """mint-token --job-approval: writes its env file or fails, as the real one does."""
@@ -548,7 +563,7 @@ class Custody(unittest.TestCase):
 
     def test_a_mint_that_was_not_approved_leaves_nothing_and_asks_no_revoke(self):
         self.stop = {"mint"}
-        with self.assertRaises(m.Refused):
+        with self.assertRaisesRegex(m.Refused, r"stopped \(mint\) with exit 1: a refusal, no approval in time, or an OpenBao, network or file error; no new token is left"):
             self.job(m.state_buckets, self.root / "tree")
         self.assertEqual([c[0] for c in self.minted], ["mint"])
         self.assertEqual((self.runs, list(m.JOB.iterdir())), ([], []))
@@ -624,7 +639,7 @@ class Custody(unittest.TestCase):
 
     def test_a_revoke_that_fails_keeps_the_marker_and_the_next_run_does_only_the_revoke(self):
         self.plans, self.stop = [plan(bucket("stripe")), plan()], {"revoke"}
-        with self.assertRaises(m.Refused):
+        with self.assertRaisesRegex(m.Refused, r"stopped \(revoke\) with exit 1: .* error; the token can still exist; "):
             self.job(m.state_buckets, self.root / "tree")
         name = self.minted[0][1]
         self.assertEqual([p.name for p in m.JOB.iterdir()], ["state-buckets.pending"])  # the key file is gone
@@ -747,6 +762,8 @@ os.environ["FAKE_POST"] = open(mode).read() if os.path.exists(mode) else ""
 def read(**kwargs):
     with open(os.path.join(%r, "reads.log"), "a") as log:
         log.write(json.dumps(kwargs) + "\\n")
+    if os.path.exists(os.path.join(os.environ["FAKE_STATE"], "no-approval")):
+        mt.die("the approval was not given in time")
     return "M" * 40
 mt.master_from_openbao = read
 mt.main(sys.argv[1:], curl=%r)
@@ -825,12 +842,14 @@ mt.main(sys.argv[1:], curl=%r)
         with self.assertRaises(m.Stopped) as stop:
             self.job()
         self.assertEqual((stop.exception.maybe_made, list(m.JOB.iterdir()), self.runs), (False, [], []))
+        self.assertIn("stopped at step 1 of 4 (mint) with exit 1: a refusal, no approval in time, or an OpenBao, network or file error; no new token is left", str(stop.exception))
         self.assertEqual(len(self.log("reads.log").splitlines()), 1)
         # The reply was lost: the token can exist with no file. The marker stays; no listed later step runs.
         (self.state / "post-mode").write_text("drop")
         with self.assertRaises(m.Stopped) as stop:
             self.job()
         self.assertTrue(stop.exception.maybe_made)
+        self.assertIn("stopped at step 1 of 4 (mint) with exit 3: the result of the token request is not known; a token can exist with no key file", str(stop.exception))
         self.assertEqual(([p.name for p in m.JOB.iterdir()], self.runs), (["state-buckets.pending"], []))
         self.assertIn("may exist with no key file; the next run ends it", self.err)
         name = json.loads((m.JOB / "state-buckets.pending").read_text())["token"]
@@ -860,12 +879,22 @@ mt.main(sys.argv[1:], curl=%r)
         self.assertIn("state keys minted for plan, apply", self.out)
         self.assertEqual(sorted(p.name for p in m.JOB.iterdir()), [])
 
+    def test_an_approval_that_never_comes_says_so_and_leaves_nothing(self):
+        # Run 1 of Deploy #1219: the stop gave no place and no exit code.
+        (self.state / "no-approval").write_text("")
+        with self.assertRaises(m.Stopped) as stop:
+            self.job()
+        self.assertEqual(str(stop.exception), "an attended mint or revoke stopped at the approval, before step 1 with exit 1: "
+                         "a refusal, no approval in time, or an OpenBao, network or file error; no new token is left; reconcile before a new run")
+        self.assertEqual((stop.exception.maybe_made, list(m.JOB.iterdir()), self.runs, self.log("argv.log").count('"POST"')), (False, [], [], 0))
+
     def test_a_revoke_step_that_fails_keeps_the_marker_and_mints_no_state_key(self):
         # The token at Cloudflare does not hold this job's one address: the revoke refuses it.
         self.token_ip = "203.0.113.9/32"
         self.plans = [plan(bucket("stripe")), plan()]
-        with self.assertRaises(m.Stopped):
+        with self.assertRaises(m.Stopped) as stop:
             self.job()
+        self.assertIn("stopped at step 2 of 4 (revoke) with exit 1: a refusal, no approval in time, or an OpenBao, network or file error; the token can still exist", str(stop.exception))
         self.assertEqual(self.log("deleted.log"), "")
         self.assertEqual([p.name for p in m.JOB.iterdir()], ["state-buckets.pending"])  # the key file is gone, the marker stays
         self.assertIn('"applied": true', self.out)                                      # the receipt still shows what was made
@@ -906,15 +935,18 @@ mt.main(sys.argv[1:], curl=%r)
                     batch.step(args)
             popen.assert_not_called()  # no sign-in is asked for a step that is not listed
             batch.close()
-            # A wrong or missing step line from mint-token stops the job.
+            # A wrong or missing line from mint-token stops the job: at the approval, or at the step.
             popen.return_value.returncode = 1  # where a child ended, it ended before its token request
+            ready = json.dumps({"batch_ready": 2}).encode() + b"\n"
             for line in (b"", b"not json\n", json.dumps({"batch_step": 2, "of": 2, "done": "mint"}).encode() + b"\n"):
-                popen.return_value.stdout.readline.return_value = line
-                with self.subTest(line=line), self.assertRaisesRegex(m.Stopped, "stopped") as stop:
-                    batch.step(["mint", "a", "--env-file", "/x"])
-                # A line we do not know is no proof that no token was made.
-                self.assertEqual(stop.exception.maybe_made, bool(line))
-            self.assertEqual(batch.done, 0)
+                code = "None: the cause is not known; a token can exist with no key file" if line else "1: a refusal"
+                for lines, place in (([line], "the approval, before step 1"), ([ready, line], r"step 1 of 2 \(mint\)")):
+                    batch = m.Batch([["mint", "a", "--env-file", "/x"], ["revoke", "a"]])  # a new child for each case
+                    popen.return_value.stdout.readline.side_effect = lines
+                    with self.subTest(lines=lines), self.assertRaisesRegex(m.Stopped, f"stopped at {place} with exit {code}") as stop:
+                        batch.step(["mint", "a", "--env-file", "/x"])
+                    # A line we do not know is no proof that no token was made.
+                    self.assertEqual((stop.exception.maybe_made, batch.done), (bool(line), 0))
 
 
 if __name__ == "__main__":
