@@ -50,21 +50,24 @@ esac
                     self.assertEqual(len(result.stdout.splitlines()), 4)
             # --addresses (the Raft playbook guard): any voter count, but every
             # listed voter at its own tailnet name.
-            for nodes, success in ((servers, True), (servers[:1], True),
-                                   ([{**n, "leader": False} for n in servers], True),
-                                   ([], False),
-                                   ([{**servers[0], "address": "127.0.0.1:8201"}, *servers[1:]], False),
-                                   ([{**servers[0], "address": "127.0.0.1:8201"}], False)):
+            for nodes, reason in ((servers, None), (servers[:1], None),
+                                  ([{**n, "leader": False} for n in servers], None),
+                                  ([], "no Raft voter listed"),
+                                  ([{**servers[0], "address": "127.0.0.1:8201"}, *servers[1:]], "#1168"),
+                                  ([{**servers[0], "address": "127.0.0.1:8201"}], "#1168")):
                 peers = root / "peers.json"
                 peers.write_text(json.dumps({"data": {"config": {"servers": nodes}}}))
                 result = subprocess.run(["bash", str(HERE / "raft-check.sh"), "--addresses"], text=True,
                                         capture_output=True,
                                         env={**os.environ, "PATH": str(root) + ":" + os.environ["PATH"], "PEERS": str(peers)})
-                self.assertEqual(result.returncode == 0, success, (nodes, result.stderr))
+                self.assertEqual(result.returncode == 0, reason is None, (nodes, result.stderr))
+                if reason:
+                    self.assertIn(reason, result.stderr)
                 self.assertNotIn("synthetic-sensitive-token", result.stdout + result.stderr)
             result = subprocess.run(["bash", str(HERE / "raft-check.sh"), "--other"], text=True, capture_output=True,
                                     env={**os.environ, "PATH": str(root) + ":" + os.environ["PATH"], "PEERS": str(peers)})
             self.assertNotEqual(result.returncode, 0)
+            self.assertIn("only --addresses", result.stderr)
 
 
 class CeremonyTest(unittest.TestCase):

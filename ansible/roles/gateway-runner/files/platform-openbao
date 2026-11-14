@@ -19,7 +19,9 @@ Steps (tofu/prod-forge-openbao/README.md, "Install day", platform#219):
                 the throwaway restore-drill host only
     raft-playbook
                 configure the three production voters serially; main must
-                already use transit (#734). Never includes unseal/drill.
+                already use transit (#734), and every listed voter must be
+                at its own tailnet name (raft-check --addresses, #1216).
+                Never includes unseal/drill.
     raft-staff  staff setup plus snapshot cert registration; recovery key
                 on stdin through staff-ceremony.sh --raft
     raft-check  read-only list-peers; requires exactly three named voters,
