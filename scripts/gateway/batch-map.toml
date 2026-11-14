@@ -1,0 +1,110 @@
+# Which gateway jobs a merged change needs (the batch run, piece E).
+#
+# platform-batch reads this file at the commit it deploys. It lists the files
+# changed since the last good run (GitHub's compare), and gives each file the
+# first rule whose `paths` match it:
+#
+#   jobs     batch jobs this file needs. platform-batch runs each one once,
+#            in its own fixed order, at the commit, with no go: every batch
+#            job is in the no-stop lane (scripts/gateway/lanes.toml).
+#   outside  this file also (or only) deploys through its own Deploy record.
+#            The batch names it in the receipt and runs nothing for it.
+#
+# A file with no rule stops the run, with nothing done (fail closed).
+# test-platform-batch checks that every file in the repo has a rule, and that
+# every file the gateway-runner role reads from the repo needs "role-run".
+#
+# A path ending in "/**" matches everything under that folder. A pattern with
+# a "/" is a shell-style pattern (fnmatch) for the whole path. A pattern with
+# no "/" (for example "*.md") matches only files at the top of the repo.
+
+# The gateway's own tools: the gateway-runner role and every repo file it
+# copies to the host.
+[[rule]]
+paths = [
+  "ansible/roles/gateway-runner/**",
+  "ansible/playbooks/gateway-runner.yml",
+  "versions.yaml",
+  "secrets/tofu-state/**",
+  "scripts/install-ansible",
+  "scripts/secrets/expiry-watch",
+  "docs/secrets/register.toml",
+  "scripts/cloudflare/mint-token",
+  "scripts/linode/mint-token",
+  "scripts/vultr/place-keys",
+  "scripts/gateway/place-key",
+  "scripts/staff-keycloak/**",
+]
+jobs = ["role-run"]
+
+[[rule]]
+paths = ["scripts/openbao/**"]
+jobs = ["role-run"]
+outside = "OpenBao install steps (platform-openbao) run through their own Deploy record"
+
+# Every playbook reads the inventory: the gateway's activation switches live
+# here, and so do the other hosts.
+[[rule]]
+paths = ["ansible/inventory/**", "ansible/ansible.cfg"]
+jobs = ["role-run", "wazuh-manager"]
+outside = "the other hosts in the inventory deploy through their own Deploy records"
+
+# The security manager (wazuh-1). It also runs the security agent role.
+[[rule]]
+paths = ["ansible/roles/wazuh-manager/**", "secrets/wazuh/**"]
+jobs = ["wazuh-manager"]
+
+[[rule]]
+paths = ["secrets/age-recipients/**"]
+jobs = ["wazuh-manager"]
+outside = "other owners that encrypt to these recipients (backups, state keys) take them at their own commit"
+
+[[rule]]
+paths = ["ansible/roles/security-agent/**", "ansible/playbooks/security-monitoring.yml"]
+jobs = ["wazuh-manager"]
+outside = "the security agent on each other host (wazuh-agent-<host>) has its own Deploy record"
+
+# Deployed by their own jobs and Deploy records, not by the batch (version 1).
+[[rule]]
+paths = ["tofu/**"]
+outside = "an OpenTofu stack: a plan, then an apply with its own Deploy record"
+
+[[rule]]
+paths = ["ansible/**"]
+outside = "a host playbook with its own fixed job and Deploy record"
+
+[[rule]]
+paths = ["customers/**", "catalogue/**", "testboxes/**"]
+outside = "customer, catalogue or test box data: the order runner, the console or a test box sweep"
+
+[[rule]]
+paths = ["ui/**", "extensions/**"]
+outside = "the console or an extension: its own release"
+
+[[rule]]
+paths = ["hosts/**", "configs/**", "workstations/**"]
+outside = "another host (Haven, a maintenance host, a workstation): its own owner"
+
+[[rule]]
+paths = ["secrets/**"]
+outside = "an encrypted secret that its owner's job reads at its own commit"
+
+[[rule]]
+paths = ["scripts/**"]
+outside = "a script that a job fetches at its own commit, or that runs off the gateway"
+
+# Nothing to deploy.
+[[rule]]
+paths = [
+  "docs/**",
+  ".github/**",
+  ".agents/**",
+  ".claude/**",
+  "vendor/**",
+  "*.md",
+  ".gitignore",
+  ".gitmodules",
+  ".ansible-lint",
+  ".sops.yaml",
+  "trivy-secret.yaml",
+]

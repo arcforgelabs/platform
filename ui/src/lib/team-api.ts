@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { demo, sendJson } from './api'
-import { type Team } from './console-api'
+import { type SigninRule, type Team } from './console-api'
 
 export type { Team } from './console-api'
 
@@ -102,6 +102,30 @@ export function useSetRole() {
       )
       await client.invalidateQueries({ queryKey: ['team'] })
       return input.role
+    },
+  })
+}
+
+// The account's sign-in rule. Owner only; the Worker checks, then gives
+// every member the rule in Keycloak. Demo: the cache holds the choice.
+export function useSetSigninRule() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: async (rule: SigninRule) => {
+      const team = client.getQueryData<Team>(['team'])
+      if (!team)
+        throw new Error('The team list is unavailable. Reload and try again.')
+      if (!demo) {
+        if (!team.account)
+          throw new Error('The team list is unavailable. Reload and try again.')
+        await sendJson('PUT', `/api/accounts/${team.account.id}/signin-rule`, {
+          rule,
+        })
+        await client.invalidateQueries({ queryKey: ['team'] })
+        return rule
+      }
+      client.setQueryData(['team'], { ...team, signinRule: rule })
+      return rule
     },
   })
 }

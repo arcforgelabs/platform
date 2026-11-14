@@ -16,6 +16,10 @@ import {
 
 export type Role = 'owner' | 'admin' | 'member'
 
+// The account's sign-in rule, which the Owner picks and Keycloak enforces
+// for every member (ui/worker/keycloak.ts).
+export type SigninRule = 'none' | 'second-step' | 'security-key'
+
 export type TeamMember = {
   // Null for an open invite. The demo has no IDs.
   uid?: string | null
@@ -36,6 +40,7 @@ export type Team = {
   members: TeamMember[]
   // Null until billing gives a seat count.
   seatsIncluded: number | null
+  signinRule?: SigninRule
 }
 
 // What GET /api/accounts/:id/team returns (ui/worker/routes/team.ts).
@@ -52,6 +57,7 @@ type TeamWire = {
   }[]
   boxes: { id: string; label: string }[]
   seatsIncluded: number | null
+  signinRule?: SigninRule
 }
 
 // The first account on /api/me. No account: the page says "not connected".
@@ -65,6 +71,7 @@ async function liveTeam(): Promise<Team> {
     account: { ...account, role: wire.role },
     claws: wire.boxes.map((b) => ({ name: b.id, label: b.label })),
     seatsIncluded: wire.seatsIncluded,
+    signinRule: wire.signinRule,
     members: wire.members.map((m) => ({
       uid: m.uid,
       inviteId: m.inviteId,

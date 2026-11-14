@@ -4,6 +4,8 @@ export type Me = {
   email: string
   name: string
   accountsUrl: string | null
+  // This sign-in used a second step. Null or absent: not known.
+  secondStep?: boolean | null
   // A member of the Arc Forge account (STAFF_ACCOUNT_ID), read live.
   staff?: boolean
   // The customer accounts the person is in, with their live role.

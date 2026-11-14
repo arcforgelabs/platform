@@ -128,6 +128,24 @@
     mode: "0644"
   notify: Restart the OpenBao Agent
 
+- name: Install the voter picker
+  ansible.builtin.template:
+    src: openbao-agent-pick.sh.j2
+    dest: /usr/local/sbin/openbao-agent-pick
+    owner: root
+    group: root
+    mode: "0755"
+  notify: Restart the OpenBao Agent
+
+- name: Install the voter check timer
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [openbao-agent-failover.service, openbao-agent-failover.timer]
+
 - name: Start the OpenBao Agent
   ansible.builtin.systemd_service:
     name: openbao-agent.service
@@ -147,7 +165,7 @@
 - name: Check that the token works and holds only this machine's policy
   ansible.builtin.shell: >-
     set -o pipefail;
-    BAO_ADDR={{ openbao_agent_addr | quote }} BAO_TOKEN="$(cat {{ openbao_agent_token_file | quote }})"
+    . {{ openbao_agent_addr_file | quote }}; export BAO_ADDR; BAO_TOKEN="$(cat {{ openbao_agent_token_file | quote }})"
     bao token lookup -format=json |
     jq -e --argjson expected {{ openbao_agent_authorized_policies | to_json | quote }}
     '(.data.policies + (.data.identity_policies // []) | unique | sort) == $expected'
@@ -157,3 +175,12 @@
   changed_when: false
   failed_when: openbao_agent_policies.rc != 0
   when: not ansible_check_mode
+
+# After the check: the Agent now runs from the unit with the picker, so the
+# first timer run finds its address file.
+- name: Start the voter check timer
+  ansible.builtin.systemd_service:
+    name: openbao-agent-failover.timer
+    state: started
+    enabled: true
+    daemon_reload: true

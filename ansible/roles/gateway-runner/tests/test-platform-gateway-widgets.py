@@ -199,9 +199,11 @@ class CustodyAndEffects(unittest.TestCase):
                 self.assertEqual(w.reconcile(), want)
             argv, kwargs = popen.call_args.args[0], popen.call_args.kwargs
             self.assertEqual(argv[1:], ["--job-approval", "list", "--prefix", "platform-1184-bootstrap"])
-            self.assertEqual((kwargs["stdin"], kwargs["stderr"]), (subprocess.DEVNULL, subprocess.DEVNULL))
+            self.assertEqual((kwargs["stdin"], kwargs["stderr"]), (subprocess.DEVNULL, subprocess.PIPE))
             report = json.loads(printed.getvalue())
             self.assertEqual(report["token_list"], listed)
+            self.assertEqual(report["token_list_failure"], {"ok": None, "failed": "exit 1: no stderr line" if code else
+                                                            "the list was not in the expected shape"}[listed])
             self.assertEqual(report["job_files"], ["bootstrap.pending"])
             self.assertEqual(report["unsafe_names"], 1)
             self.assertEqual(report["bootstrap_pending"], {"tokens": [name, name + "-state"], "ttl": "1h"})
@@ -227,6 +229,70 @@ class CustodyAndEffects(unittest.TestCase):
         for mode in ("state-key", "bootstrap-plan", "bootstrap", "mint", "plan", "apply"):
             with self.assertRaises(w.Refused):
                 w.run(mode, str(self.root))
+
+    def test_a_stopped_child_gives_a_safe_reason_and_never_a_key_or_an_id(self):
+        key = "cfut_" + "S" * 40
+        for code, stderr, want in ((1, b"mint-token: waiting\nmint-token: no approval within the time limit\n",
+                                    "exit 1: mint-token: no approval within the time limit"),
+                                   (2, ("mint-token: bad <token> " + key + "\n\n").encode(), "exit 2: mint-token: bad token (removed)"),
+                                   (1, ("x" * 500 + " y").encode(), "exit 1: (removed) y"), (3, b"", "exit 3: no stderr line"),
+                                   (1, None, "exit 1: no stderr line"), (1, b"a\xff b " + b"c " * 300, None)):
+            got = w.failure_reason(code, stderr)
+            if want:
+                self.assertEqual(got, want)
+            self.assertLessEqual(len(got), 210)
+            self.assertNotIn(key, got)
+            self.assertRegex(got, r"\Aexit [0-9]+: [A-Za-z0-9 .,:'()_-]+\Z")
+        # attended() prints that reason and still stops the job.
+        child = types.SimpleNamespace(pid=7, returncode=1, communicate=lambda: (None, b"mint-token: no approval within the time limit\n"))
+        errors = io.StringIO()
+        with patch.object(w.subprocess, "Popen", return_value=child), redirect_stderr(errors), self.assertRaises(w.Refused):
+            w.attended(["revoke", "platform-1184-bootstrap-x", "--only-ip", w.IP])
+        self.assertIn("attended revoke stopped (exit 1: mint-token: no approval within the time limit)", errors.getvalue())
+
+    def test_clear_bootstrap_marker_clears_only_when_neither_token_can_work(self):
+        name = "platform-1184-bootstrap-" + "a" * 32
+        marker = w.JOB / "bootstrap.pending"
+        body = json.dumps({"tokens": [name, name + "-state"], "ttl": "1h"}).encode()
+        now = w.datetime(2026, 11, 14, 7, 0, tzinfo=w.timezone.utc)
+        def row(n, status="active", expires="2026-11-14T03:45:00Z"):
+            return {"name": n, "id": "c" * 32, "status": status, "expires_on": expires, "allow_ip": ["194.195.127.214/32"]}
+        def clear(rows, code=0, extra=None, marker_body=body):
+            for old in w.JOB.iterdir(): old.unlink()
+            if marker_body is not None: w.exclusive(marker, marker_body)
+            if extra: w.exclusive(w.JOB / extra, b"UNKNOWN=retained\n")
+            child = types.SimpleNamespace(pid=9, returncode=code, communicate=lambda: (json.dumps(rows).encode(), b"mint-token: stop\n"))
+            printed = io.StringIO()
+            with patch.object(w.subprocess, "Popen", return_value=child) as popen, patch("sys.stdout", printed), redirect_stderr(io.StringIO()):
+                result = w.clear_bootstrap_marker(now)
+            # One read, the same as reconcile: never a revoke, a mint or a second child.
+            self.assertEqual(popen.call_count, 1)
+            self.assertEqual(popen.call_args.args[0][1:], ["--job-approval", "list", "--prefix", "platform-1184-bootstrap"])
+            report = json.loads(printed.getvalue())
+            self.assertEqual((result == 0, report["cleared"]), (not marker.exists() and marker_body is not None,) * 2)
+            if extra: self.assertEqual((w.JOB / extra).read_bytes(), b"UNKNOWN=retained\n")
+            return report["cleared"], report["why"]
+        # Cleared: no token left, both past their expiry, or not active; a strange name is not this marker's.
+        for rows in ([], [row(name), row(name + "-state")], [row(name, "disabled", "2099-01-01T00:00:00Z")],
+                     [row(name), row("platform-1184-bootstrap-strange", expires="2099-01-01T00:00:00Z")]):
+            self.assertEqual(clear(rows), (True, "neither token of the marker can still work"))
+        # Kept: a token that can work, or any doubt about its expiry or status.
+        for rows in ([row(name, expires="2026-11-14T07:00:01Z")], [row(name), row(name + "-state", expires="2099-01-01T00:00:00Z")],
+                     [row(name, expires=None)], [row(name, status=None)], [row(name, expires="2026-11-14T03:45:00")]):
+            cleared, why = clear(rows)
+            self.assertFalse(cleared); self.assertIn("can still work", why)
+        self.assertEqual(clear([], code=1), (False, "the token list failed"))
+        self.assertEqual(clear([{"name": name}]), (False, "the token list failed"))
+        self.assertEqual(clear([], marker_body=b'{"tokens": ["synthetic-private-token"], "ttl": "1h"}'),
+                         (False, "bootstrap.pending is not in its one shape"))
+        self.assertEqual(clear([], marker_body=None), (False, "no bootstrap.pending file"))
+        for extra in ("bootstrap.env", "bootstrap-state.env", "Odd Name"):
+            self.assertFalse(clear([], extra=extra)[0])
+        # Another pending file is never removed, and it still blocks every other mode.
+        self.assertTrue(clear([], extra="bootstrap-apply.pending")[0])
+        self.assertTrue((w.JOB / "bootstrap-apply.pending").exists())
+        with self.assertRaises(w.Refused):
+            w.run("plan", str(self.root))
 
     def test_partial_mint_and_unknown_bootstrap_files_never_get_overwritten_or_retried(self):
         with patch.object(w, "attended", side_effect=w.Refused("uncertain")) as mint:
@@ -313,10 +379,11 @@ class IndependentGates(unittest.TestCase):
         for account in ("arc-operator", "aegis-operator"):
             text = template.render(ansible_managed="fixture", platform_cert_operator={"account": account})
             rules = [line.split("platform-gateway-widgets ", 1)[1] for line in text.splitlines() if "NOPASSWD: /usr/local/sbin/platform-gateway-widgets " in line]
-            for args in ("plan " + SHA, "apply " + SHA, "reconcile " + SHA, "plan main", "reconcile main", "reconcile " + SHA + " clear",
+            for args in ("plan " + SHA, "apply " + SHA, "reconcile " + SHA, "clear-bootstrap-marker " + SHA, "plan main", "reconcile main", "reconcile " + SHA + " clear",
+                         "clear-bootstrap-marker " + SHA + " --force", "clear-apply-marker " + SHA,
                          "mint " + SHA + " /tmp/key", "apply " + SHA + " 1 0"):
                 got = any(re.fullmatch(rule.strip("^$"), args) for rule in rules)
-                self.assertEqual(bool(got), account == "arc-operator" and args in ("plan " + SHA, "apply " + SHA, "reconcile " + SHA))
+                self.assertEqual(bool(got), account == "arc-operator" and args in ("plan " + SHA, "apply " + SHA, "reconcile " + SHA, "clear-bootstrap-marker " + SHA))
 
 
 if __name__ == "__main__":

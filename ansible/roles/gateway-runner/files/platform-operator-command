@@ -40,7 +40,7 @@ def commands(original):
     if plan:
         return [("/usr/local/sbin/platform-reviewed-plan", "tofu/" + plan[1], plan[2])]
     # #1118: apply at the Deploy record's exact add and change counts; no delete.
-    apply = re.fullmatch(r"1118 tofu-apply-(prod-forge-openbao|grafana|stripe|console|clawrouter-access|vultr-identities) ([0-9a-f]{40}) (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})", original)
+    apply = re.fullmatch(r"1118 tofu-apply-(prod-forge-openbao|grafana|stripe|console|clawrouter-access|keycloak|keycloak-host|vultr-identities) ([0-9a-f]{40}) (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})", original)
     if apply:
         return [("/usr/local/sbin/platform-reviewed-apply", "tofu/" + apply[1], apply[2], apply[3], apply[4])]
     # #1196: first set-up of one named stack; the owner holds the scopes and the files.
@@ -51,7 +51,7 @@ def commands(original):
     tools = re.fullmatch(r"tools-run ([0-9a-f]{40})", original)
     if tools:
         return [("/usr/local/sbin/platform-role-self", "tools", tools[1])]
-    widgets = re.fullmatch(r"1184 widgets-(state-key|bootstrap-plan|bootstrap|mint|plan|apply|reconcile) ([0-9a-f]{40})", original)
+    widgets = re.fullmatch(r"1184 widgets-(state-key|bootstrap-plan|bootstrap|mint|plan|apply|reconcile|clear-bootstrap-marker) ([0-9a-f]{40})", original)
     if widgets:
         return [("/usr/local/sbin/platform-gateway-widgets", *widgets.groups())]
     retire = re.fullmatch(r"1047 retire-worker-(hooks|connect) ([0-9a-f]{40})", original)
@@ -99,6 +99,20 @@ def commands(original):
     team = re.fullmatch(r"846 team-(check|layout|apply|sandbox-test|restore-test|tunnel-proof|tunnel-proof-cleanup) ([0-9a-f]{40})", original)
     if team:
         return [("/usr/local/sbin/platform-team-gateway", *team.groups())]
+
+    # Piece E: one batch run for every change merged since the last good run.
+    # Both accounts; the owner checks the map, the lanes and the commit itself.
+    # timer-on takes the Deploy record that holds Samuel's go (named-go lane); code
+    # cannot check the go itself, so the record is the check.
+    if original in ("batch-status", "batch-timer-off"):
+        return [("/usr/local/sbin/platform-batch", *original[len("batch-"):].split("-"))]
+    batch = re.fullmatch(r"batch-plan ([0-9a-f]{40})|batch-run ([1-9][0-9]{0,6}) ([0-9a-f]{40})|batch-timer-on ([1-9][0-9]{0,6})", original)
+    if batch and batch[1]:
+        return [("/usr/local/sbin/platform-batch", "plan", batch[1])]
+    if batch and batch[2]:
+        return [("/usr/local/sbin/platform-batch", "run", batch[2], batch[3])]
+    if batch:
+        return [("/usr/local/sbin/platform-batch", "timer", "on", batch[4])]
 
     pickup = re.fullmatch(r"781 device-pickup ([1-9][0-9]{0,6})", original)
     if pickup and int(pickup[1]) <= 4194304:

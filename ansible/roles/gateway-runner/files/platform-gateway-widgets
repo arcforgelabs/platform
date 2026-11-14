@@ -1,13 +1,17 @@
 #!/usr/bin/python3 -I
 """Fixed Arc #1184 route for Gandalf #1164. Root only; no live authority implied.
 
-platform-gateway-widgets state-key|bootstrap-plan|bootstrap|mint|plan|apply|reconcile FULL_MAIN_SHA
+platform-gateway-widgets state-key|bootstrap-plan|bootstrap|mint|plan|apply|reconcile|clear-bootstrap-marker FULL_MAIN_SHA
 Only state-key returns SOPS ciphertext. All other output is names/status only.
-reconcile is the one mode that runs while a pending file is there. It reads
-names and token metadata only, and writes, clears and revokes nothing.
+reconcile and clear-bootstrap-marker are the two modes that run while a pending
+file is there. reconcile reads names and token metadata only, and writes, clears
+and revokes nothing. clear-bootstrap-marker makes the same read, then removes
+bootstrap.pending only if neither token of the marker can still work; it
+revokes nothing, retries nothing and touches no other file.
 Pending files deliberately block retries after unknown effects. Never remove them
 until the Deploy owner reconciles the original operation and any provider keys.
 """
+from datetime import datetime, timezone
 import importlib.machinery
 import importlib.util
 import json
@@ -109,13 +113,34 @@ def state_key(dest):
     return data
 
 
-def attended(args):
+def failure_reason(code, stderr):
+    """A safe line for why a mint-token child stopped: its exit code and last stderr line.
+
+    mint-token's own stop lines are fixed texts. The line is still cut to plain
+    characters and 200, and any long run that could be a key or an id is taken out.
+    """
+    lines = [line for line in (stderr or b"").decode("utf-8", "replace").splitlines() if line.strip()]
+    last = re.sub(r"[^A-Za-z0-9 .,:'()_-]", "", lines[-1]) if lines else ""
+    last = re.sub(r"[A-Za-z0-9_-]{20,}", "(removed)", last)[:200].strip()
+    return f"exit {code}: {last or 'no stderr line'}"
+
+
+def attended_child(args, stdout=subprocess.DEVNULL):
+    """(exit code, stdout, safe failure reason or None) of one attended mint-token child."""
     # Device-pickup is bound to the actual mint child PID, never a caller path.
+    # The approval link goes to the root pickup file, never to stderr.
     child = subprocess.Popen([MINT, "--job-approval", *args], stdin=subprocess.DEVNULL,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             stdout=stdout, stderr=subprocess.PIPE,
                              env={"PATH": RS.PATH, "LANG": "C.UTF-8"})
     print(f"platform-gateway-widgets: approval process {child.pid}", file=sys.stderr, flush=True)
-    if child.wait():
+    out, err = child.communicate()
+    return child.returncode, out, failure_reason(child.returncode, err) if child.returncode else None
+
+
+def attended(args):
+    code, _, reason = attended_child(args)
+    if code:
+        print(f"platform-gateway-widgets: attended {args[0]} stopped ({reason})", file=sys.stderr, flush=True)
         raise Refused("attended mint/revoke stopped; reconcile before retry")
 
 
@@ -259,11 +284,9 @@ def bootstrap(dest, apply=True):
         marker.unlink()
 
 
-def reconcile():
-    """Report what a stopped job left. Read only: no write, no clear, no revoke, no retry."""
-    report = {"mode": "reconcile", "job_files": [], "unsafe_names": 0, "bootstrap_pending": None,
-              "tokens": None, "token_list": "not run",
-              "mint_failure_reason": "not recorded: the job discards the mint output"}
+def pending_report():
+    """The names a stopped job left, and the bootstrap marker if it has its one shape."""
+    report = {"job_files": [], "unsafe_names": 0, "bootstrap_pending": None}
     if JOB.is_dir() and not JOB.is_symlink():
         for name in sorted(os.listdir(JOB)):
             if re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,63}", name):
@@ -283,35 +306,83 @@ def reconcile():
                 report["bootstrap_pending"] = body
         except Exception:
             pass
-    # One attended parent read. mint-token list prints metadata only, never a token value.
-    child = subprocess.Popen([MINT, "--job-approval", "list", "--prefix", BOOTSTRAP_TOKEN], stdin=subprocess.DEVNULL,
-                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                             env={"PATH": RS.PATH, "LANG": "C.UTF-8"})
-    print(f"platform-gateway-widgets: approval process {child.pid}", file=sys.stderr, flush=True)
-    out = child.communicate()[0]
-    report["token_list"] = "failed"
-    if child.returncode == 0:
-        try:
-            rows = json.loads(out)
-            tokens = []
-            for row in rows:
-                ips = row.get("allow_ip")
-                kept = {"name": row["name"], "id": row["id"], "status": row.get("status"),
-                        "expires_on": row.get("expires_on"), "allow_ip": ips}
-                # Every name with the prefix is shown, also one that is not this route's shape.
-                if (not isinstance(kept["name"], str) or not re.fullmatch(re.escape(BOOTSTRAP_TOKEN) + r"[A-Za-z0-9._-]{0,80}", kept["name"])
-                        or not isinstance(kept["id"], str) or not re.fullmatch(r"[0-9a-f]{32}", kept["id"])
-                        or not (kept["status"] is None or isinstance(kept["status"], str) and re.fullmatch(r"[a-z]{1,16}", kept["status"]))
-                        or not (kept["expires_on"] is None or isinstance(kept["expires_on"], str) and re.fullmatch(r"[0-9TZ:.+-]{10,35}", kept["expires_on"]))
-                        or not (ips is None or isinstance(ips, list) and all(isinstance(i, str) and re.fullmatch(r"[0-9a-f:./]{3,49}", i) for i in ips))):
-                    raise ValueError
-                kept["expected_shape"] = bool(re.fullmatch(BOOTSTRAP_TOKEN + r"-[0-9a-f]{32}(-state)?", kept["name"]))
-                tokens.append(kept)
-            report["tokens"], report["token_list"] = tokens, "ok"
-        except Exception:
-            report["tokens"] = None
+    return report
+
+
+def token_list():
+    """(tokens or None, "ok" or "failed", safe failure reason or None): one attended parent read."""
+    # mint-token list prints metadata only, never a token value.
+    code, out, reason = attended_child(["list", "--prefix", BOOTSTRAP_TOKEN], stdout=subprocess.PIPE)
+    if code:
+        return None, "failed", reason
+    try:
+        tokens = []
+        for row in json.loads(out):
+            ips = row.get("allow_ip")
+            kept = {"name": row["name"], "id": row["id"], "status": row.get("status"),
+                    "expires_on": row.get("expires_on"), "allow_ip": ips}
+            # Every name with the prefix is shown, also one that is not this route's shape.
+            if (not isinstance(kept["name"], str) or not re.fullmatch(re.escape(BOOTSTRAP_TOKEN) + r"[A-Za-z0-9._-]{0,80}", kept["name"])
+                    or not isinstance(kept["id"], str) or not re.fullmatch(r"[0-9a-f]{32}", kept["id"])
+                    or not (kept["status"] is None or isinstance(kept["status"], str) and re.fullmatch(r"[a-z]{1,16}", kept["status"]))
+                    or not (kept["expires_on"] is None or isinstance(kept["expires_on"], str) and re.fullmatch(r"[0-9TZ:.+-]{10,35}", kept["expires_on"]))
+                    or not (ips is None or isinstance(ips, list) and all(isinstance(i, str) and re.fullmatch(r"[0-9a-f:./]{3,49}", i) for i in ips))):
+                raise ValueError
+            kept["expected_shape"] = bool(re.fullmatch(BOOTSTRAP_TOKEN + r"-[0-9a-f]{32}(-state)?", kept["name"]))
+            tokens.append(kept)
+        return tokens, "ok", None
+    except Exception:
+        return None, "failed", "the list was not in the expected shape"
+
+
+def reconcile():
+    """Report what a stopped job left. Read only: no write, no clear, no revoke, no retry."""
+    report = {"mode": "reconcile", **pending_report()}
+    report["tokens"], report["token_list"], report["token_list_failure"] = token_list()
     print(json.dumps(report, sort_keys=True))
     return 0 if report["token_list"] == "ok" else 1
+
+
+def expired(token, now):
+    """True only for a token that cannot work: not active, or past its expiry."""
+    if token["status"] != "active":
+        return token["status"] is not None
+    try:
+        text = token["expires_on"]
+        when = datetime.fromisoformat(text[:-1] + "+00:00" if text.endswith("Z") else text)
+        return when.tzinfo is not None and when <= now
+    except Exception:
+        return False  # no expiry, or one we cannot read: it may still work
+
+
+def clear_bootstrap_marker(now=None):
+    """Remove bootstrap.pending only if neither token of the marker can still work.
+
+    It makes the same one attended read as reconcile. It revokes nothing,
+    retries nothing and removes no other file. Any doubt keeps the marker.
+    """
+    report = {"mode": "clear-bootstrap-marker", "cleared": False, **pending_report()}
+    report["tokens"], report["token_list"], report["token_list_failure"] = token_list()
+    marker = report["bootstrap_pending"]
+    kept = [name for name in ("bootstrap.env", "bootstrap-state.env") if name in report["job_files"]]
+    if marker is None:
+        report["why"] = "no bootstrap.pending file"
+    elif not isinstance(marker, dict):
+        report["why"] = "bootstrap.pending is not in its one shape"
+    elif report["unsafe_names"] or kept:
+        report["why"] = "the job folder holds a key file or an unsafe name; a person reconciles it"
+    elif report["token_list"] != "ok":
+        report["why"] = "the token list failed"
+    else:
+        live = [t["name"] for t in report["tokens"]
+                if t["name"] in marker["tokens"] and not expired(t, now or datetime.now(timezone.utc))]
+        if live:
+            report["why"] = "a token of the marker can still work: " + ", ".join(sorted(live))
+        else:
+            (JOB / "bootstrap.pending").unlink()
+            report["cleared"], report["why"] = True, "neither token of the marker can still work"
+    print(json.dumps(report, sort_keys=True))
+    return 0 if report["cleared"] else 1
 
 
 def run(mode, dest):
@@ -334,7 +405,7 @@ def run(mode, dest):
 
 def main(argv):
     global RS
-    if (len(argv) != 2 or argv[0] not in ("state-key", "bootstrap-plan", "bootstrap", "mint", "plan", "apply", "reconcile")
+    if (len(argv) != 2 or argv[0] not in ("state-key", "bootstrap-plan", "bootstrap", "mint", "plan", "apply", "reconcile", "clear-bootstrap-marker")
             or not re.fullmatch(r"[0-9a-f]{40}", argv[1])):
         raise SystemExit(__doc__)
     if os.geteuid() != 0:
@@ -349,9 +420,9 @@ def main(argv):
         with open(RS.CONFIG) as source:
             if json.load(source)["repo"] != REPO:
                 raise Refused("unexpected repository")
-        if argv[0] == "reconcile":
-            # No source checkout and no GitHub read: it must work when all else is stopped.
-            return reconcile()
+        if argv[0] in ("reconcile", "clear-bootstrap-marker"):
+            # No source checkout and no GitHub read: they must work when all else is stopped.
+            return reconcile() if argv[0] == "reconcile" else clear_bootstrap_marker()
         token_tool = RS.load("platform_github_token", f"{RS.LIBEXEC}/platform-github-token")
         plan_source = RS.load("platform_plan_source", f"{RS.LIBEXEC}/platform-plan-source")
         token = token_tool.installation_token({"contents": "read"})

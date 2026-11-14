@@ -1,0 +1,11 @@
+# Writes the last good run, the timer state and what a run at main would do
+# to the journal. Reads GitHub; changes nothing.
+[Unit]
+Description=Report the gateway batch state (read only)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/platform-batch status
+TimeoutStartSec=10min

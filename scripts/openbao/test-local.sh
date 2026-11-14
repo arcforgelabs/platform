@@ -268,6 +268,12 @@ result "Agent: writes the environment file from Arc's keys" env_file
 bao kv put -mount=secret arc/flow-cloudflare value=synthetic >/dev/null
 check allowed "Arc: read its own key" agent_token bao kv get -mount=secret arc/flow-cloudflare
 check denied "Arc: read outside secret/arc/" agent_token bao kv get -mount=secret gate/test
+# Apps on the machine call the Agent's loopback proxy, which follows the Agent
+# to a healthy voter. The app's own token goes with the request.
+proxy_read() { BAO_ADDR=http://127.0.0.1:8100 agent_token bao kv get -mount=secret arc/flow-cloudflare >/dev/null; }
+result "Agent: the loopback proxy passes the app's own token" proxy_read
+proxy_no_token() { [ "$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8100/v1/secret/data/arc/flow-cloudflare)" = 403 ]; }
+result "Agent: the loopback proxy never adds the Agent's token" proxy_no_token
 check denied "Arc: read the Claude link hand-off" agent_token bao kv get -mount=secret handoff/claude-link
 check denied "Arc: write its keys" agent_token bao kv put -mount=secret arc/flow-cloudflare value=x
 check denied "Arc: issue a certificate for another machine" \

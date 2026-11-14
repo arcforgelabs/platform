@@ -185,6 +185,47 @@ class IntegrationTests(unittest.TestCase):
             self.assertEqual(len(seen), 1)
             self.assertFalse(keydirs[0].exists())
 
+    def test_signing_moves_to_the_next_voter_only_when_one_is_down_or_sealed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            known, token = Path(directory) / "known", Path(directory) / "token"
+            known.write_text("synthetic public host trust")
+            known.chmod(0o644)
+            token.write_text("synthetic-machine-token")
+            token.chmod(0o600)
+            voters = ["https://bao-1.example", "https://bao-2.example", "https://bao-3.example"]
+            cfg = {"gateway_host": "gateway.example", "openbao_addr": voters, "known_hosts": str(known), "machine_token_file": str(token)}
+            def boundary(argv, env):
+                if argv[0].endswith("ssh-keygen"):
+                    key = Path(argv[-1])
+                    key.write_text("synthetic private fixture")
+                    key.with_suffix(".pub").write_text("ssh-ed25519 SYNTHETIC")
+                return b"synthetic-result"
+            signed = json.dumps({"data": {"signed_key": "ssh-ed25519-cert-v01@openssh.com SYNTHETIC"}}).encode()
+            def opener(answers):
+                class Opener:
+                    tried = []
+                    def open(self, req, timeout):
+                        self.tried.append(req.full_url.split("/v1/")[0])
+                        answer = answers[len(self.tried) - 1]
+                        if isinstance(answer, Exception):
+                            raise answer
+                        return contextlib.closing(io.BytesIO(answer))
+                return Opener()
+            sealed = client.urllib.error.HTTPError(voters[1], 503, "sealed", {}, None)
+            down = client.urllib.error.URLError("connection refused")
+            used = opener([down, sealed, signed])
+            with patch.object(client, "capture", side_effect=boundary), patch.object(client.urllib.request, "build_opener", return_value=used):
+                self.assertEqual(client.request("role-run " + "a" * 40, cfg), b"synthetic-result")
+            self.assertEqual(used.tried, voters)
+            refused = opener([client.urllib.error.HTTPError(voters[0], 403, "permission denied", {}, None), signed])
+            with patch.object(client, "capture", side_effect=boundary), patch.object(client.urllib.request, "build_opener", return_value=refused):
+                with self.assertRaises(client.urllib.error.HTTPError):
+                    client.request("role-run " + "a" * 40, cfg)
+            self.assertEqual(refused.tried, voters[:1])
+            for bad in ([], ["http://bao.example"], ["https://bao.example", 7], {"a": 1}):
+                with self.assertRaises(client.Refused):
+                    client.request("role-run " + "a" * 40, dict(cfg, openbao_addr=bad))
+
     def test_wazuh_checks_keep_only_the_existing_queue_targets(self):
         sha = "a" * 40
         for job, args in (("wazuh-manager-check", ["manager", sha, "--check"]),
@@ -349,7 +390,7 @@ class IntegrationTests(unittest.TestCase):
                "known_hosts": "/unused-fixture", "machine_token_file": "/unused-token"}
         class CredentialBoundary(Exception):
             pass
-        for stack in ("prod-forge-openbao", "grafana", "stripe", "console", "clawrouter-access", "vultr-identities"):
+        for stack in ("prod-forge-openbao", "grafana", "stripe", "console", "clawrouter-access", "keycloak", "keycloak-host", "vultr-identities"):
             wire = "1118 tofu-apply-" + stack + " " + sha + " 6 0"
             with patch.object(client, "trusted_file", side_effect=CredentialBoundary):
                 with self.assertRaises(CredentialBoundary):
@@ -366,7 +407,7 @@ class IntegrationTests(unittest.TestCase):
                     else:
                         run.assert_not_called()
         bad = ["tofu-apply-grafana " + sha + " 6 0", "1118 tofu-apply-customers " + sha + " 6 0",
-               "1118 tofu-apply-keycloak " + sha + " 6 0", "1118 tofu-apply-grafana main 6 0",
+               "1118 tofu-apply-estate " + sha + " 6 0", "1118 tofu-apply-grafana main 6 0",
                "1118 tofu-apply-grafana " + sha + " 6", "1118 tofu-apply-grafana " + sha + " 6 0 0",
                "1118 tofu-apply-grafana " + sha + " 06 0", "1118 tofu-apply-grafana " + sha + " 1000 0",
                "1118 tofu-apply-grafana " + sha + " 6 0 -destroy", "1118 tofu-apply-grafana " + sha + " 6 0\n",
@@ -418,7 +459,7 @@ class IntegrationTests(unittest.TestCase):
 
     def test_gandalf_widgets_are_fixed_and_arc_only_before_credentials_or_sudo(self):
         sha = "b" * 40
-        for mode in ("state-key", "bootstrap-plan", "bootstrap", "mint", "plan", "apply", "reconcile"):
+        for mode in ("state-key", "bootstrap-plan", "bootstrap", "mint", "plan", "apply", "reconcile", "clear-bootstrap-marker"):
             wire = "1184 widgets-" + mode + " " + sha
             self.assertEqual(forced.commands(wire), [("/usr/local/sbin/platform-gateway-widgets", mode, sha)])
             for account, machine, allowed in (("arc-operator", "prod-arc-haven", True),
@@ -436,7 +477,8 @@ class IntegrationTests(unittest.TestCase):
                     self.assertEqual(forced.main(), 0 if allowed else 2)
                     self.assertEqual(sudo.called, allowed)
         for tail in ("apply main", "apply " + sha + " 1 0", "apply " + sha + " --target=x",
-                     "mint " + sha + " /tmp/key", "wit " + sha, "reconcile main", "reconcile " + sha + " clear", "../apply " + sha, "plan " + sha + "\n"):
+                     "mint " + sha + " /tmp/key", "wit " + sha, "reconcile main", "reconcile " + sha + " clear", "clear-bootstrap-marker main",
+                     "clear-bootstrap-marker " + sha + " --force", "clear-marker " + sha, "clear-apply-marker " + sha, "../apply " + sha, "plan " + sha + "\n"):
             wire = "1184 widgets-" + tail
             with self.subTest(wire=wire), self.assertRaises(ValueError):
                 forced.commands(wire)
@@ -548,6 +590,8 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(lanes["stack-setup.state-key"]["lane"], "no-stop")
         self.assertEqual(lanes["stack-setup.keys"]["lane"], "one-sitting")
         self.assertEqual(lanes["reviewed-apply.apply-clawrouter-access"]["lane"], "named-go")
+        for stack in ("keycloak", "keycloak-host"):  # the customer sign-in never rides the no-stop default
+            self.assertEqual(lanes["reviewed-apply.apply-" + stack]["lane"], "named-go")
         self.assertEqual(lanes["role-self.tools"]["lane"], "no-stop")
 
     def test_key_input_job_is_one_fixed_slot_arc_only_and_never_a_detached_job(self):

@@ -92,7 +92,20 @@ class Job(unittest.TestCase):
         for error, text in ((ValueError("synthetic-private"), "platform-order-setup stopped: ValueError"),
                             (json.JSONDecodeError("synthetic-private", "synthetic-private", 0), "platform-order-setup stopped: JSONDecodeError"),
                             (m.Refused("tofu plan stopped"), "platform-order-setup refused: tofu plan stopped"),
-                            (m.Stopped(3), "platform-order-setup refused: an attended mint or revoke stopped; reconcile before a new run")):
+                            (m.Stopped(3), "platform-order-setup refused: an attended mint or revoke stopped with exit 3: "
+                                            "the result of the token request is not known; a token can exist with no key file; reconcile before a new run"),
+                            (m.Stopped(2), "platform-order-setup refused: an attended mint or revoke stopped with exit 2: "
+                                            "its arguments were refused; no new token is left; reconcile before a new run"),
+                            (m.Stopped(None), "platform-order-setup refused: an attended mint or revoke stopped with exit None: "
+                                               "the cause is not known; a token can exist with no key file; reconcile before a new run"),
+                            (m.Stopped(1, " at step 2 of 4 (revoke)", "revoke"),
+                             "platform-order-setup refused: an attended mint or revoke stopped at step 2 of 4 (revoke) with exit 1: "
+                             "a refusal, no approval in time, or an OpenBao, network or file error; the token can still exist; reconcile before a new run"),
+                            (m.Stopped(-9, " (revoke)", "revoke"), "platform-order-setup refused: an attended mint or revoke stopped (revoke) with exit -9: "
+                                                                  "the cause is not known; the token can still exist; reconcile before a new run"),
+                            (m.Stopped(1, " at the approval, before step 1"),
+                             "platform-order-setup refused: an attended mint or revoke stopped at the approval, before step 1 with exit 1: "
+                             "a refusal, no approval in time, or an OpenBao, network or file error; no new token is left; reconcile before a new run")):
             with self.subTest(error=type(error).__name__), patch.object(m, "main", side_effect=error), \
                  self.assertRaises(SystemExit) as stop:
                 m.guarded(["state-buckets", SHA])
@@ -338,6 +351,75 @@ class PlanGate(unittest.TestCase):
 CIPHER = b"passphrase: ENC[AES256_GCM,data:synthetic,type:str]\nsops:\n    age:\n        - recipient: age1synthetic\n    mac: ENC[AES256_GCM,data:synthetic,type:str]\n"
 
 
+# What tofu init prints when R2 refuses a key, with provider text that must not reach the log.
+TOFU_ERROR = ("\u2577\n\u2502 Error: Failed to get existing workspaces: operation error S3: ListObjectsV2, "
+              "https response error StatusCode: 403, RequestID: synthetic-request, api error AccessDenied: Access Denied\n"
+              "\u2502 key synthetic-key-id\n\u2575\n").encode()
+
+
+class StopCause(unittest.TestCase):
+    """tofu's error output becomes one fixed text of ours; its provider detail never shows."""
+
+    def test_each_known_error_gets_its_cause_and_only_the_letters_of_the_headline(self):
+        cases = (
+            (TOFU_ERROR, "network", "the state bucket refused the new key (403) (OpenTofu: Failed to get existing workspaces)"),
+            (b"Error: Failed to get existing workspaces: InvalidAccessKeyId", "network",
+             "the state bucket did not accept the new key (401) (OpenTofu: Failed to get existing workspaces)"),
+            (b"\xe2\x94\x82 Error: Failed to query available provider packages\n\xe2\x94\x82 dial tcp: i/o timeout", "network",
+             "the provider download failed (OpenTofu: Failed to query available provider packages)"),
+            (b"Error: Unsupported OpenTofu Core version", "tofu",
+             "the installed OpenTofu is not the version tofu/bootstrap needs (OpenTofu: Unsupported OpenTofu Core version)"),
+            (b"Error: NoSuchBucket: The specified bucket does not exist", "tofu",
+             "the state bucket of tofu/bootstrap was not found (OpenTofu: NoSuchBucket)"),
+            (b"Failed to get the data key required to decrypt the SOPS file.", "tofu",
+             "the gateway did not decrypt the state passphrase file"),
+            (b"platform-tofu: /x/order-setup-job/bootstrap.env: SECRETLINE is not an allowed name\n", "platform-tofu",
+             "platform-tofu refused a line of the key file"),
+            (b"platform-tofu: another run on this stack still holds /run/platform-tofu/bootstrap.lock after 3600 s", "platform-tofu",
+             "a lock wait ran out; nothing ran"),
+            (b"refused AccessDenied", "network", "the state bucket refused the new key (403)"),  # not platform-tofu's own text
+            (b"", "unknown", "no known cause in the output"),
+        )
+        for stderr, kind, says in cases:
+            with self.subTest(stderr=stderr):
+                got = m.stop_cause(stderr)
+                self.assertEqual(got, (kind, says))
+                for secret in ("synthetic", "SECRETLINE", "RequestID", "/x/"):
+                    self.assertNotIn(secret, got[1])
+
+    def test_init_waits_for_a_new_key_and_other_steps_never_try_twice(self):
+        for verb, codes, runs, ok in (("init", [1, 1, 0], 3, True), ("init", [1] * 6, 6, False), ("plan", [1, 0], 1, False)):
+            calls = []
+
+            def run(argv, **kwargs):
+                calls.append(argv)
+                code = codes[len(calls) - 1]
+                return subprocess.CompletedProcess(argv, code, stdout=b"", stderr=TOFU_ERROR if code else b"")
+            with self.subTest(verb=verb, codes=codes), patch.object(m.subprocess, "run", side_effect=run), \
+                 patch.object(m.time, "sleep") as sleep, patch.object(m, "RS", types.SimpleNamespace(PATH="/fixed/bin")), \
+                 contextlib.redirect_stderr(io.StringIO()) as err:
+                if ok:
+                    self.assertIsNone(m.tofu("/dest", verb))
+                else:
+                    with self.assertRaises(m.Refused) as stop:
+                        m.tofu("/dest", verb)
+                    self.assertEqual(str(stop.exception), f"tofu {verb} stopped: the state bucket refused the new key (403) "
+                                                          "(OpenTofu: Failed to get existing workspaces)")
+                self.assertEqual((len(calls), sleep.call_count), (runs, runs - 1))
+                self.assertNotIn("synthetic", err.getvalue())
+
+    def test_a_cause_that_is_not_a_key_or_network_error_stops_init_at_once(self):
+        calls = []
+
+        def run(argv, **kwargs):
+            calls.append(argv)
+            return subprocess.CompletedProcess(argv, 1, stdout=b"", stderr=b"Error: Unsupported OpenTofu Core version")
+        with patch.object(m.subprocess, "run", side_effect=run), patch.object(m.time, "sleep") as sleep, \
+             patch.object(m, "RS", types.SimpleNamespace(PATH="/fixed/bin")), self.assertRaises(m.Refused):
+            m.tofu("/dest", "init")
+        self.assertEqual((len(calls), sleep.call_count), (1, 0))
+
+
 class Custody(unittest.TestCase):
     """Real files in a private folder; mint-token and platform-tofu are the replaced boundary."""
 
@@ -353,6 +435,8 @@ class Custody(unittest.TestCase):
             p = patch.object(m, name, value); p.start(); self.addCleanup(p.stop)
         self.minted, self.runs, self.stop, self.plans, self.pid = [], [], set(), [], 4000
         self.tokens, self.codes = set(), {}  # the names that exist at the provider; a set exit code per action
+        # No test waits for real: an init that stops with a 403 waits 15 s before each new try.
+        p = patch.object(m.time, "sleep"); p.start(); self.addCleanup(p.stop)
 
     def popen(self, argv, **kwargs):
         """mint-token --job-approval: writes its env file or fails, as the real one does."""
@@ -382,8 +466,9 @@ class Custody(unittest.TestCase):
     def run_tofu(self, argv, **kwargs):
         self.runs.append(argv[1:])
         self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
-        # tofu prints provider text; it must never reach the job log.
-        self.assertEqual((kwargs["stdout"], kwargs["stderr"]), (subprocess.PIPE, subprocess.DEVNULL))
+        # tofu prints provider text; the job reads it, and only our cause text reaches the job log.
+        stderr = subprocess.PIPE if argv[1] == "tofu" else subprocess.DEVNULL
+        self.assertEqual((kwargs["stdout"], kwargs["stderr"]), (subprocess.PIPE, stderr))
         self.assertNotIn("TF_CLI_ARGS", kwargs["env"])
         if argv[1] == "new-state-key":
             return subprocess.CompletedProcess(argv, 0, stdout=CIPHER)
@@ -394,7 +479,8 @@ class Custody(unittest.TestCase):
         if argv[3] == "apply":
             self.assertTrue((m.JOB / "bootstrap.env").exists())  # the key is there only while the job runs
         out = json.dumps(self.plans.pop(0)).encode() if argv[3] == "show" else b""
-        return subprocess.CompletedProcess(argv, 1 if argv[3] in self.stop else 0, stdout=out)
+        stopped = argv[3] in self.stop
+        return subprocess.CompletedProcess(argv, 1 if stopped else 0, stdout=out, stderr=TOFU_ERROR if stopped else b"")
 
     def job(self, fn, *args):
         with patch.object(m.subprocess, "Popen", side_effect=self.popen), patch.object(m.subprocess, "run", side_effect=self.run_tofu), \
@@ -477,7 +563,7 @@ class Custody(unittest.TestCase):
 
     def test_a_mint_that_was_not_approved_leaves_nothing_and_asks_no_revoke(self):
         self.stop = {"mint"}
-        with self.assertRaises(m.Refused):
+        with self.assertRaisesRegex(m.Refused, r"stopped \(mint\) with exit 1: a refusal, no approval in time, or an OpenBao, network or file error; no new token is left"):
             self.job(m.state_buckets, self.root / "tree")
         self.assertEqual([c[0] for c in self.minted], ["mint"])
         self.assertEqual((self.runs, list(m.JOB.iterdir())), ([], []))
@@ -553,7 +639,7 @@ class Custody(unittest.TestCase):
 
     def test_a_revoke_that_fails_keeps_the_marker_and_the_next_run_does_only_the_revoke(self):
         self.plans, self.stop = [plan(bucket("stripe")), plan()], {"revoke"}
-        with self.assertRaises(m.Refused):
+        with self.assertRaisesRegex(m.Refused, r"stopped \(revoke\) with exit 1: .* error; the token can still exist; "):
             self.job(m.state_buckets, self.root / "tree")
         name = self.minted[0][1]
         self.assertEqual([p.name for p in m.JOB.iterdir()], ["state-buckets.pending"])  # the key file is gone
@@ -676,6 +762,8 @@ os.environ["FAKE_POST"] = open(mode).read() if os.path.exists(mode) else ""
 def read(**kwargs):
     with open(os.path.join(%r, "reads.log"), "a") as log:
         log.write(json.dumps(kwargs) + "\\n")
+    if os.path.exists(os.path.join(os.environ["FAKE_STATE"], "no-approval")):
+        mt.die("the approval was not given in time")
     return "M" * 40
 mt.master_from_openbao = read
 mt.main(sys.argv[1:], curl=%r)
@@ -695,7 +783,7 @@ mt.main(sys.argv[1:], curl=%r)
             (self.state / "existing.json").write_text(json.dumps([
                 {"id": "tok-temp", "name": name, "condition": {"request_ip": {"in": [self.token_ip]}}}]))
         out = json.dumps(self.plans.pop(0)).encode() if argv[3] == "show" else b""
-        return subprocess.CompletedProcess(argv, 1 if argv[3] in self.stop else 0, stdout=out)
+        return subprocess.CompletedProcess(argv, 1 if argv[3] in self.stop else 0, stdout=out, stderr=b"")
 
     def job(self):
         with patch.object(m.subprocess, "run", side_effect=self.run_tofu), \
@@ -754,12 +842,14 @@ mt.main(sys.argv[1:], curl=%r)
         with self.assertRaises(m.Stopped) as stop:
             self.job()
         self.assertEqual((stop.exception.maybe_made, list(m.JOB.iterdir()), self.runs), (False, [], []))
+        self.assertIn("stopped at step 1 of 4 (mint) with exit 1: a refusal, no approval in time, or an OpenBao, network or file error; no new token is left", str(stop.exception))
         self.assertEqual(len(self.log("reads.log").splitlines()), 1)
         # The reply was lost: the token can exist with no file. The marker stays; no listed later step runs.
         (self.state / "post-mode").write_text("drop")
         with self.assertRaises(m.Stopped) as stop:
             self.job()
         self.assertTrue(stop.exception.maybe_made)
+        self.assertIn("stopped at step 1 of 4 (mint) with exit 3: the result of the token request is not known; a token can exist with no key file", str(stop.exception))
         self.assertEqual(([p.name for p in m.JOB.iterdir()], self.runs), (["state-buckets.pending"], []))
         self.assertIn("may exist with no key file; the next run ends it", self.err)
         name = json.loads((m.JOB / "state-buckets.pending").read_text())["token"]
@@ -789,12 +879,22 @@ mt.main(sys.argv[1:], curl=%r)
         self.assertIn("state keys minted for plan, apply", self.out)
         self.assertEqual(sorted(p.name for p in m.JOB.iterdir()), [])
 
+    def test_an_approval_that_never_comes_says_so_and_leaves_nothing(self):
+        # Run 1 of Deploy #1219: the stop gave no place and no exit code.
+        (self.state / "no-approval").write_text("")
+        with self.assertRaises(m.Stopped) as stop:
+            self.job()
+        self.assertEqual(str(stop.exception), "an attended mint or revoke stopped at the approval, before step 1 with exit 1: "
+                         "a refusal, no approval in time, or an OpenBao, network or file error; no new token is left; reconcile before a new run")
+        self.assertEqual((stop.exception.maybe_made, list(m.JOB.iterdir()), self.runs, self.log("argv.log").count('"POST"')), (False, [], [], 0))
+
     def test_a_revoke_step_that_fails_keeps_the_marker_and_mints_no_state_key(self):
         # The token at Cloudflare does not hold this job's one address: the revoke refuses it.
         self.token_ip = "203.0.113.9/32"
         self.plans = [plan(bucket("stripe")), plan()]
-        with self.assertRaises(m.Stopped):
+        with self.assertRaises(m.Stopped) as stop:
             self.job()
+        self.assertIn("stopped at step 2 of 4 (revoke) with exit 1: a refusal, no approval in time, or an OpenBao, network or file error; the token can still exist", str(stop.exception))
         self.assertEqual(self.log("deleted.log"), "")
         self.assertEqual([p.name for p in m.JOB.iterdir()], ["state-buckets.pending"])  # the key file is gone, the marker stays
         self.assertIn('"applied": true', self.out)                                      # the receipt still shows what was made
@@ -835,15 +935,18 @@ mt.main(sys.argv[1:], curl=%r)
                     batch.step(args)
             popen.assert_not_called()  # no sign-in is asked for a step that is not listed
             batch.close()
-            # A wrong or missing step line from mint-token stops the job.
+            # A wrong or missing line from mint-token stops the job: at the approval, or at the step.
             popen.return_value.returncode = 1  # where a child ended, it ended before its token request
+            ready = json.dumps({"batch_ready": 2}).encode() + b"\n"
             for line in (b"", b"not json\n", json.dumps({"batch_step": 2, "of": 2, "done": "mint"}).encode() + b"\n"):
-                popen.return_value.stdout.readline.return_value = line
-                with self.subTest(line=line), self.assertRaisesRegex(m.Stopped, "stopped") as stop:
-                    batch.step(["mint", "a", "--env-file", "/x"])
-                # A line we do not know is no proof that no token was made.
-                self.assertEqual(stop.exception.maybe_made, bool(line))
-            self.assertEqual(batch.done, 0)
+                code = "None: the cause is not known; a token can exist with no key file" if line else "1: a refusal"
+                for lines, place in (([line], "the approval, before step 1"), ([ready, line], r"step 1 of 2 \(mint\)")):
+                    batch = m.Batch([["mint", "a", "--env-file", "/x"], ["revoke", "a"]])  # a new child for each case
+                    popen.return_value.stdout.readline.side_effect = lines
+                    with self.subTest(lines=lines), self.assertRaisesRegex(m.Stopped, f"stopped at {place} with exit {code}") as stop:
+                        batch.step(["mint", "a", "--env-file", "/x"])
+                    # A line we do not know is no proof that no token was made.
+                    self.assertEqual((stop.exception.maybe_made, batch.done), (bool(line), 0))
 
 
 if __name__ == "__main__":

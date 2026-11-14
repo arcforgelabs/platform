@@ -8,6 +8,20 @@ vault {
   address = "{{ openbao_agent_addr }}"
 }
 
+{% if openbao_agent_proxy_port | int > 0 %}
+# Apps on this machine call http://127.0.0.1:{{ openbao_agent_proxy_port }}, not one voter, so they
+# follow the Agent to a healthy voter. Loopback only. The app's own token
+# goes with each request: the proxy never adds the Agent's token.
+listener "tcp" {
+  address     = "127.0.0.1:{{ openbao_agent_proxy_port }}"
+  tls_disable = true
+}
+
+api_proxy {
+  use_auto_auth_token = false
+}
+
+{% endif %}
 auto_auth {
   method "cert" {
     config = {

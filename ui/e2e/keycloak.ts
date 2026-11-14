@@ -401,14 +401,15 @@ export async function withCode(page: Page, user: TestUser) {
 }
 
 // Keycloak refuses a code twice and accepts the one before and after the
-// current one, so each step takes a code not used yet, and waits for the
-// next 30 seconds when all three are used.
+// current one. Each step takes the current code or the next one, if not
+// used yet, and else waits for the next 30 seconds. Never the code before:
+// when the clock passes a 30-second line while the page sends it, that code
+// is two windows old and Keycloak refuses it (main 7d15fdf, the reset test's
+// third code).
 const used = new Set<string>()
 export async function nextCode(key: string) {
   for (;;) {
-    // The current code first: a code from the window before fails when
-    // the clock passes a 30-second line while the page sends it.
-    for (const k of [0, 1, -1]) {
+    for (const k of [0, 1]) {
       const code = totp(key, Date.now() + k * 30_000)
       if (!used.has(`${key}:${code}`)) {
         used.add(`${key}:${code}`)

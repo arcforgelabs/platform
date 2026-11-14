@@ -147,6 +147,11 @@ async function builtIn(url: URL, env: Env, ctx: RouteContext) {
         email: identity.email,
         name: identity.name,
         uid: identity.uid,
+        // Whether this sign-in used a second step. Null when the sign-in
+        // did not say how it was made.
+        secondStep: identity.amr?.length
+          ? identity.amr.some((m) => m === 'otp' || m === 'hwk')
+          : null,
         accountsUrl: env.ACCOUNTS_URL || null,
         staff,
         accounts,

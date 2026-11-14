@@ -12,6 +12,7 @@ import stat
 import subprocess
 import tempfile
 import time
+import urllib.error
 import urllib.request
 from urllib.parse import urlsplit, parse_qs
 
@@ -144,11 +145,11 @@ def request(command, config, data=None):
     # #1196: first set-up of one named stack, Haven only. #1193: tools only, both machines.
     setup = re.fullmatch(r"1196 stack-(state-key|keys)-(clawrouter-access) [0-9a-f]{40}", command_checked)
     tools = re.fullmatch(r"tools-run [0-9a-f]{40}", command_checked)
-    widgets = re.fullmatch(r"1184 widgets-(state-key|bootstrap-plan|bootstrap|mint|plan|apply|reconcile) [0-9a-f]{40}", command_checked)
+    widgets = re.fullmatch(r"1184 widgets-(state-key|bootstrap-plan|bootstrap|mint|plan|apply|reconcile|clear-bootstrap-marker) [0-9a-f]{40}", command_checked)
     # #1047: the fixed retired-Worker delete, Haven only like the plan route.
     retire = re.fullmatch(r"1047 retire-worker-(hooks|connect) [0-9a-f]{40}", command_checked)
     # #1118: the bounded apply at the Deploy record's exact counts, Haven only.
-    apply = re.fullmatch(r"1118 tofu-apply-(prod-forge-openbao|grafana|stripe|console|clawrouter-access|vultr-identities) [0-9a-f]{40} (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})", command_checked)
+    apply = re.fullmatch(r"1118 tofu-apply-(prod-forge-openbao|grafana|stripe|console|clawrouter-access|keycloak|keycloak-host|vultr-identities) [0-9a-f]{40} (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})", command_checked)
     # #1066: the read-only check run of the test box, Haven only.
     check = re.fullmatch(r"1066 customer-check-c0test [0-9a-f]{40}", command_checked)
     # #1166: the fixed jobs of the first team server order, Haven only.
@@ -159,7 +160,9 @@ def request(command, config, data=None):
         raise Refused("the key input job cannot run as a detached job")
     order = order or keyed or (command_checked == "1166 order-remove-key-vultr-owner")
     status = command_checked in ("wazuh-status", "wazuh-alloy-pause")
-    if not reads and not setup and not tools and not widgets and not plan and not lane and not apply and not retire and not check and not order and not job and not team and not status and not (pickup and int(pickup[1]) <= 4194304):
+    # Piece E: the batch run, its dry run, its status and the timer switch; both machines.
+    batch = re.fullmatch(r"batch-(status|timer-off)|batch-timer-on [1-9][0-9]{0,6}|batch-plan [0-9a-f]{40}|batch-run [1-9][0-9]{0,6} [0-9a-f]{40}", command_checked)
+    if not batch and not reads and not setup and not tools and not widgets and not plan and not lane and not apply and not retire and not check and not order and not job and not team and not status and not (pickup and int(pickup[1]) <= 4194304):
         raise Refused("invalid command")
     # Owner-installed selection only: role, principal and account are inseparable.
     identities = {
@@ -175,9 +178,16 @@ def request(command, config, data=None):
     host = config["gateway_host"]
     if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,252}", host):
         raise Refused("invalid fixed gateway host")
-    addr = urlsplit(config["openbao_addr"])
-    if addr.scheme != "https" or not addr.hostname or addr.username or addr.password or addr.query or addr.fragment or addr.path not in ("", "/"):
+    # One origin, or a list of every Raft voter: a standby forwards the signing
+    # request to the leader, so the next voter is tried when one is down or sealed.
+    origins = config["openbao_addr"]
+    origins = [origins] if isinstance(origins, str) else origins
+    if not isinstance(origins, list) or not 1 <= len(origins) <= 7:
         raise Refused("invalid fixed OpenBao origin")
+    for origin in origins:
+        addr = urlsplit(origin) if isinstance(origin, str) else None
+        if not addr or addr.scheme != "https" or not addr.hostname or addr.username or addr.password or addr.query or addr.fragment or addr.path not in ("", "/"):
+            raise Refused("invalid fixed OpenBao origin")
     known = str(Path(config["known_hosts"]).absolute())
     trusted_file(known)
     token = trusted_file(config["machine_token_file"], private=True).decode().strip()
@@ -191,12 +201,23 @@ def request(command, config, data=None):
         key = str(Path(directory) / "key")
         capture(["/usr/bin/ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key], env)
         body = {"public_key": Path(key + ".pub").read_text(), "valid_principals": principal, "ttl": "5m"}
-        req = urllib.request.Request(config["openbao_addr"].rstrip("/") + "/v1/ssh-operators/sign/" + signing_role, data=json.dumps(body).encode(), headers={"X-Vault-Token": token, "Content-Type": "application/json"})
-        with opener.open(req, timeout=10) as reply:
-            raw = reply.read(65537)
-            if len(raw) > 65536:
-                raise Refused("issuer response too large")
-            certificate = json.loads(raw)["data"]["signed_key"]
+        raw = None
+        for i, origin in enumerate(origins):
+            req = urllib.request.Request(origin.rstrip("/") + "/v1/ssh-operators/sign/" + signing_role, data=json.dumps(body).encode(), headers={"X-Vault-Token": token, "Content-Type": "application/json"})
+            try:
+                with opener.open(req, timeout=10) as reply:
+                    raw = reply.read(65537)
+                break
+            except urllib.error.HTTPError as error:
+                # 5xx: this voter is sealed or has no leader. Any 4xx is the answer.
+                if error.code < 500 or i == len(origins) - 1:
+                    raise
+            except (urllib.error.URLError, OSError):
+                if i == len(origins) - 1:
+                    raise
+        if len(raw) > 65536:
+            raise Refused("issuer response too large")
+        certificate = json.loads(raw)["data"]["signed_key"]
         if not certificate.startswith("ssh-ed25519-cert-v01@openssh.com ") or len(certificate) > 16384:
             raise Refused("unexpected certificate")
         Path(key + "-cert.pub").write_text(certificate)

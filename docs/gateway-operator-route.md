@@ -185,7 +185,8 @@ then needs a full `role-run SHA`.
 
 `1118 tofu-apply-<stack> SHA <add> <change>` lets Haven/Arc apply one named
 stack: `tofu/prod-forge-openbao`, `tofu/grafana`, `tofu/stripe`,
-`tofu/console`, `tofu/clawrouter-access` or `tofu/vultr-identities` (#1166; it has an apply key only
+`tofu/console`, `tofu/clawrouter-access`, `tofu/keycloak`, `tofu/keycloak-host` (#1191; the customer
+sign-in and its box, lane named-go) or `tofu/vultr-identities` (#1166; it has an apply key only
 while the one-time Vultr owner key is placed, its README steps 2 and 6). The Deploy record names the stack, the SHA and the counts, and
 Samuel's go on that record is the approval. Aegis and ordinary requests are
 refused on this certificate route (ordinary operators already have
@@ -267,6 +268,21 @@ nothing is minted until he approves on his own device. Start them with
   made is cleared by one approved read and never blocks the job. The receipt
   (`made`, `applied`) prints before the revoke, so a stop after the apply
   still shows what was made.
+  A tofu step that stops names its cause in a fixed text of the job
+  (`tofu init stopped: the state bucket refused the new key (403)`, for
+  example), with OpenTofu's headline in letters only; tofu's own output, which
+  can hold provider text, never reaches the job log. init alone tries again,
+  up to 6 times 15 s apart, on a 401, a 403 or a network error, because R2
+  can take some seconds to take the S3 keys of a new token (Deploy #1219).
+  A mint or revoke that stops names its action (`mint` or `revoke`) and
+  mint-token's exit code. 1 is every stop of mint-token's own: a refusal,
+  no approval in time, or an OpenBao, network or file error. 2 is refused
+  arguments. A mint with 1 or 2 left no new token. 3 is a mint whose token
+  can exist with no key file. Any other code (a kill, for example) has no
+  known cause, and a token can exist. After a revoke that stops, the token
+  can still exist. `order-state-setup` also names the place: the approval,
+  or the step of its list. mint-token's own output never shows: it can
+  hold the approval link.
 - `order-state-setup` is `order-state-buckets`, then
   `order-stripe-state-keys`, with one approval (Samuel chose "Yes, one
   approval for a list" on 14 November 2026). It uses
@@ -468,6 +484,32 @@ job to `done` from a new connection. Check that logind does not kill the
 detached job when the SSH session closes (`KillUserProcesses=no`, the Debian
 default).
 
+### Batch run (piece E)
+
+Many agents merge; one batch run deploys what they merged
+([gateway access](gateway-access.md), The batch run). Samuel approved these
+menu rows on 14 November 2026, 02:53 UTC. Both accounts (arc-operator and
+aegis-operator) have them; none is Haven only.
+
+| Wire form | Runs | Lane |
+|---|---|---|
+| `batch-plan SHA` | `platform-batch plan SHA`: the dry run, changes nothing | no-stop |
+| `batch-run RECORD SHA` | `platform-batch run RECORD SHA`: the role run, the security manager check and the security manager, as the batch map asks | no-stop |
+| `batch-status` | `platform-batch status`: last good run, timer, what a run at main would do | no-stop |
+| `batch-timer-off` | `platform-batch timer off` | no-stop |
+| `batch-timer-on RECORD` | `platform-batch timer on RECORD`: unattended runs every 6 hours, each under RECORD | named-go |
+
+- `RECORD` is the Deploy record number (1 to 7 digits); the receipt keeps it.
+  `SHA` is a full commit on main. No `main`, no option.
+- `batch-timer-on` is named-go: Samuel's go must be on the Deploy record it
+  names. The code cannot check a go; it checks only that a record number is
+  given, and every timer run names that record in its receipt.
+- Start a run as a job, so it outlives the connection:
+  `job-start-as <caller> batch-run RECORD SHA`, then `job-read`.
+- A run refuses with nothing done when a changed file has no rule in
+  `scripts/gateway/batch-map.toml`, or when a step is not no-stop or deletes
+  at that commit.
+
 ### Final Wazuh status
 
 The separate literal request is `wazuh-status`.
@@ -551,7 +593,7 @@ from a successful SSH login.
 ephemeral Ed25519 key/cert on /dev/shm, five-minute OpenBao signing with the existing explicit machine
 token file, strict pinned known_hosts, no SSH agent/config/forwarding/multiplexing/password fallback,
 and bounded private capture. It is a library, not a raw-output CLI. Owner-installed config supplies
-gateway_host, openbao_addr, openbao_ca (if private trust), known_hosts, machine_token_file, staff_issuer
+gateway_host, openbao_addr (one origin, or a list of every Raft voter: the next voter is tried only when one is down, times out or answers 5xx; after a timeout the next voter may sign a second five-minute certificate), openbao_ca (if private trust), known_hosts, machine_token_file, staff_issuer
 and samuel_private_audience. These are trusted deployment settings, never chat overrides.
 The stock token sink is /run/openbao-agent/token, owned by openbao-agent:openbao-token mode 0640;
 the client accepts only that exact service owner/group/mode or a root/current-user owner-only file.

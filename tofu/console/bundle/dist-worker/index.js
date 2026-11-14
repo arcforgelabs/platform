@@ -813,6 +813,7 @@ function createRemoteJWKSet(url, options) {
 __name(createRemoteJWKSet, "createRemoteJWKSet");
 
 // worker/access.ts
+var AMR = ["pwd", "otp", "hwk"];
 var ACCOUNT_ID = /^c[0-9a-hjkmnp-tv-z]{5}$/;
 var UID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 function claim(payload, name) {
@@ -862,11 +863,15 @@ async function verifyAccess(request, options) {
   if (!email) throw new AccessError("Access token has no email");
   const uid = claim(payload, "uid");
   const orgs = claim(payload, "organization");
+  const amr = claim(payload, "amr");
   return {
     email,
     name: email.split("@")[0],
     uid: typeof uid === "string" && UID.test(uid) ? uid : "",
-    orgs: (Array.isArray(orgs) ? orgs : typeof orgs === "string" ? [orgs] : []).filter((o) => typeof o === "string" && ACCOUNT_ID.test(o)).sort()
+    orgs: (Array.isArray(orgs) ? orgs : typeof orgs === "string" ? [orgs] : []).filter((o) => typeof o === "string" && ACCOUNT_ID.test(o)).sort(),
+    amr: (Array.isArray(amr) ? amr : []).filter(
+      (m) => typeof m === "string" && AMR.includes(m)
+    )
   };
 }
 __name(verifyAccess, "verifyAccess");
@@ -907,7 +912,9 @@ var MATRIX = {
   "owners.manage": ["owner"],
   "boxes.read": ["owner", "admin", "member"],
   "boxes.users.manage": ["owner", "admin"],
-  "boxes.buy": ["owner"]
+  "boxes.buy": ["owner"],
+  // The account's sign-in rule (keycloak.ts): the Owner's choice.
+  "signin.manage": ["owner"]
 };
 function allowed(role, permission) {
   return MATRIX[permission].includes(role);
@@ -21546,6 +21553,15 @@ function clawsFor(email, records, on = []) {
 __name(clawsFor, "clawsFor");
 
 // worker/keycloak.ts
+var SIGNIN_RULES = [
+  "none",
+  "second-step",
+  "security-key"
+];
+var RULE_ROLES = {
+  "second-step": "signin-second-step",
+  "security-key": "signin-security-key"
+};
 var KeycloakError = class extends Error {
   constructor(status2, message2) {
     super(message2);
@@ -21562,6 +21578,7 @@ var ConflictError = class extends Error {
   }
 };
 var ACCOUNT_ID2 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
+var USER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var BOX_ID = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
 var ID_LETTERS = "0123456789abcdefghjkmnpqrstvwxyz";
 function directoryFrom(env, fetcher = fetch) {
@@ -21628,6 +21645,25 @@ var KeycloakDirectory = class _KeycloakDirectory {
     return this.fetcher(
       `${this.env.KEYCLOAK_ADMIN_ORIGIN}/admin/realms/arcforge/organizations${path}`,
       { method, headers: headers2, body: payload }
+    );
+  }
+  // The second path family: one person's realm role mappings, for the
+  // sign-in rule. The edge routes only .../role-mappings/realm and
+  // .../role-mappings/realm/available for a user ID.
+  async roleMappings(method, uid, available = false, body4) {
+    if (!USER_ID.test(uid)) throw new KeycloakError(404, "no such person");
+    return this.fetcher(
+      `${this.env.KEYCLOAK_ADMIN_ORIGIN}/admin/realms/arcforge/users/${uid}/role-mappings/realm${available ? "/available" : ""}`,
+      {
+        method,
+        headers: {
+          authorization: `Bearer ${await this.accessToken()}`,
+          "cf-access-client-id": this.env.KEYCLOAK_ACCESS_CLIENT_ID,
+          "cf-access-client-secret": this.env.KEYCLOAK_ACCESS_CLIENT_SECRET,
+          ...body4 ? { "content-type": "application/json" } : {}
+        },
+        body: body4 ? JSON.stringify(body4) : void 0
+      }
     );
   }
   async ok(res, what) {
@@ -21746,7 +21782,77 @@ var KeycloakDirectory = class _KeycloakDirectory {
       const role = await this.roleIn(org, uid);
       if (role) out.push({ id: org.alias, name: org.name, role });
     }
+    try {
+      await this.applyRule(uid, orgs);
+    } catch (e) {
+      console.error("sign-in rule not applied", uid, e);
+    }
     return out.sort((a, b) => a.name.localeCompare(b.name));
+  }
+  async signinRule(accountId) {
+    return ruleOf(await this.mustOrg(accountId));
+  }
+  async setSigninRule(accountId, rule) {
+    if (!SIGNIN_RULES.includes(rule)) throw new ConflictError("unknown rule");
+    const org = await this.mustOrg(accountId);
+    if (ruleOf(org) !== rule) {
+      await this.ok(
+        await this.call("PUT", `/${org.id}`, {
+          ...org,
+          attributes: { ...org.attributes, signin_rule: [rule] }
+        }),
+        "save sign-in rule"
+      );
+    }
+    const members = await this.json(
+      await this.call(
+        "GET",
+        `/${org.id}/members?first=0&max=1000&briefRepresentation=true`
+      ),
+      "members"
+    );
+    for (const m of members) {
+      const res = await this.call(
+        "GET",
+        `/members/${encodeURIComponent(m.id)}/organizations?briefRepresentation=false`
+      );
+      await this.applyRule(m.id, await this.json(res, "accounts of"));
+    }
+  }
+  // Gives the person the role of the strictest rule among their accounts,
+  // and takes away the other rule role.
+  async applyRule(uid, orgs) {
+    const rules = orgs.filter((o) => ACCOUNT_ID2.test(o.alias)).map(ruleOf);
+    const want = rules.includes("security-key") ? RULE_ROLES["security-key"] : rules.includes("second-step") ? RULE_ROLES["second-step"] : null;
+    const ruleNames = Object.values(RULE_ROLES);
+    const held = (await this.json(
+      await this.roleMappings("GET", uid),
+      "rule roles"
+    )).filter((r) => ruleNames.includes(r.name));
+    const drop = held.filter((r) => r.name !== want);
+    if (want && !held.some((r) => r.name === want)) {
+      const role = (await this.json(
+        await this.roleMappings("GET", uid, true),
+        "rule roles available"
+      )).find((r) => r.name === want);
+      if (!role) throw new KeycloakError(500, "rule role missing");
+      await this.ok(
+        await this.roleMappings("POST", uid, false, [
+          { id: role.id, name: role.name }
+        ]),
+        "give rule"
+      );
+    }
+    if (drop.length)
+      await this.ok(
+        await this.roleMappings(
+          "DELETE",
+          uid,
+          false,
+          drop.map((r) => ({ id: r.id, name: r.name }))
+        ),
+        "take rule"
+      );
   }
   async createAccount(uid, name) {
     const clean = name.trim().replace(/\s+/g, " ").slice(0, 80);
@@ -21935,6 +22041,11 @@ var KeycloakDirectory = class _KeycloakDirectory {
     }
   }
 };
+function ruleOf(org) {
+  const v = org.attributes?.signin_rule?.[0];
+  return SIGNIN_RULES.includes(v) ? v : "none";
+}
+__name(ruleOf, "ruleOf");
 function newAccountId(random = randomBytes) {
   return "c" + [...random(5)].map((b) => ID_LETTERS[b % ID_LETTERS.length]).join("");
 }
@@ -22319,7 +22430,8 @@ var PATHS = {
   invite: new RegExp(`^/api/accounts/([a-z0-9]{6})/invites/(${UID3})$`),
   resend: new RegExp(`^/api/accounts/([a-z0-9]{6})/invites/(${UID3})/resend$`),
   role: new RegExp(`^/api/accounts/([a-z0-9]{6})/members/(${UID3})/role$`),
-  member: new RegExp(`^/api/accounts/([a-z0-9]{6})/members/(${UID3})$`)
+  member: new RegExp(`^/api/accounts/([a-z0-9]{6})/members/(${UID3})$`),
+  signin: new RegExp("^/api/accounts/([a-z0-9]{6})/signin-rule$")
 };
 var EMAIL = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,63}$/;
 var ROLES = ["owner", "admin", "member"];
@@ -22342,9 +22454,11 @@ async function team(ctx, id) {
   const dir = ctx.dir;
   const role = await authorize(dir, ctx.identity, id, "members.read");
   const members = await dir.members(id);
+  const signinRule = await dir.signinRule(id);
   if (role === "member") {
     return json2({
       role,
+      signinRule,
       members: members.map((m) => ({ uid: m.uid, name: m.name, role: m.role })),
       boxes: [],
       seatsIncluded: null
@@ -22358,6 +22472,7 @@ async function team(ctx, id) {
   const invites = await dir.invitations(id);
   return json2({
     role,
+    signinRule,
     members: [
       ...members.map((m) => ({ ...m, boxes: onBox.get(m.uid) ?? [] })),
       ...invites.map((i) => ({
@@ -22433,6 +22548,15 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
       if (!mayRemove(caller, target)) throw new HttpError(403, "forbidden");
       await dir.removeMember(id, m[2]);
       await audit(ctx, id, "member.remove", m[2]);
+      return json2({ ok: true });
+    }
+    case "PUT signin": {
+      await authorize(dir, me, id, "signin.manage");
+      const rule = (await body2(request)).rule;
+      if (!SIGNIN_RULES.includes(rule))
+        throw new HttpError(400, "unknown rule");
+      await dir.setSigninRule(id, rule);
+      await audit(ctx, id, "signin.rule.set", String(rule));
       return json2({ ok: true });
     }
     default:
@@ -22651,6 +22775,9 @@ async function builtIn(url, env, ctx) {
         email: identity.email,
         name: identity.name,
         uid: identity.uid,
+        // Whether this sign-in used a second step. Null when the sign-in
+        // did not say how it was made.
+        secondStep: identity.amr?.length ? identity.amr.some((m) => m === "otp" || m === "hwk") : null,
         accountsUrl: env.ACCOUNTS_URL || null,
         staff,
         accounts

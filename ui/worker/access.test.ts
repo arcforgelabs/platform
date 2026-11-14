@@ -40,6 +40,7 @@ describe('verifyAccess', () => {
       name: 'jordan',
       uid: '',
       orgs: [],
+      amr: [],
     })
   })
 
@@ -124,5 +125,19 @@ describe('verifyAccess', () => {
       { teamDomain, audience, keys }
     )
     expect(id.uid).toBe('')
+  })
+
+  it('reads the sign-in methods and drops unknown ones', async () => {
+    const { keys, sign } = await setup()
+    const id = await verifyAccess(
+      req(
+        await sign({
+          email: 'a@b.example',
+          custom: { amr: ['pwd', 'hwk', 'mfa', 7] },
+        })
+      ),
+      { teamDomain, audience, keys }
+    )
+    expect(id.amr).toEqual(['pwd', 'hwk'])
   })
 })
