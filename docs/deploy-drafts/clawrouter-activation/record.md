@@ -41,7 +41,7 @@ Facts that set this shape (14 Nov 2026):
    the thread "Get ClawRouter working for the team server").
 2. Deploy #1196 applied (Access lock on /v1/admin; the job reads its token).
 3. Read-only router report (Arc): version, template policy, grants, admin API
-   for grants and prices. Its issue: ROUTER_READ_ISSUE.
+   for grants and prices. Its issue: #1260.
 4. Code for the router-side steps 2 and 3 below as gateway jobs (no
    console hand step), from the router report.
 
