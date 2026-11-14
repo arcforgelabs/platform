@@ -157,6 +157,9 @@ stopped OpenBao on 14 Nov 2026 (#1216); it is retired. The repair is
 copies each Raft folder aside, writes each voter at its tailnet name and
 starts them again. `scripts/openbao/test-raft-recover.py` proves it on a
 real local cluster.
+A voter restart can also move leadership, so `openbao-raft.yml` runs
+`raft-check.sh --addresses` first and refuses while any voter is at a
+loopback address.
 
 Clients use any healthy voter, as the OpenBao docs allow: a standby sends a
 write on to the leader (request forwarding, on by default). `bao_any_addr` in
