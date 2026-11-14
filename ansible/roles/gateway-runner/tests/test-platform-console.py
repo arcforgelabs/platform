@@ -55,6 +55,12 @@ class Job(unittest.TestCase):
                 self.assertEqual(m.main(["migrate", "main"]), 0)
                 self.assertIn(("console", False), seen)
                 self.assertIn(("gateway-role", True), seen)
+                # runner-token reads tofu/console: platform-tofu output takes that lock, not this job.
+                seen.clear()
+                with patch.object(m, "runner_token", return_value=0) as placed:
+                    self.assertEqual(m.main(["runner-token", "main"]), 0)
+                self.assertEqual(seen, [("gateway-role", True)])
+                self.assertEqual(placed.call_args.args[1], {"PATH": "/fixed/bin", "HOME": "/root", "LANG": "C.UTF-8"})
                 with patch.object(m.subprocess, "run", return_value=types.SimpleNamespace(stdout="platform-apply-console-1700000000-42.service loaded active running x")), self.assertRaises(ValueError):
                     m.main(["migrate", "main"])
                 rs.resolve = lambda *args: (_ for _ in ()).throw(ValueError("off-main"))
@@ -64,8 +70,10 @@ class Job(unittest.TestCase):
 
 
 class StripeValues(unittest.TestCase):
-    def outputs(self, secret="whsec_" + "a1" * 20, prices=None, packs=None):
-        return json.dumps({"webhook_secret": {"sensitive": True, "value": secret},
+    COUPONS = {"arcforge-team-server": {"coupon": "Zk3_xY-9", "products": ["team-server"]}}
+
+    def outputs(self, secret="whsec_" + "a1" * 20, prices=None, packs=None, coupons=COUPONS):
+        return json.dumps({"promotion_coupons": {"value": coupons}, "webhook_secret": {"sensitive": True, "value": secret},
                            "box_price_ids": {"value": prices if prices is not None else {"team-server": "price_2AbCdEfGh", "personal": "price_1AbCdEfGh"}},
                            "credit_packs": {"value": packs if packs is not None else [{"sku": "credits-20", "label": "A$20 credits", "price_id": "price_3AbCdEfGh", "price_cents": 2000, "commit_cents": 1818}]}}).encode()
 
@@ -82,23 +90,60 @@ class StripeValues(unittest.TestCase):
         with patch.object(m.subprocess, "run", side_effect=run), contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(m.stripe_values("/trusted", {}), 0)
         self.assertNotIn("whsec_", out.getvalue())
-        self.assertEqual([(t, n) for t, n, _ in calls], [("apply/console.env", "TF_VAR_stripe_test_webhook_secret"),
+        self.assertEqual([(t, n) for t, n, _ in calls], [("apply/console.env", "TF_VAR_stripe_webhook_secret"),
                                                          ("apply/console.env", "TF_VAR_checkout_price_ids"),
                                                          ("plan/console.env", "TF_VAR_checkout_price_ids"),
                                                          ("apply/console.env", "TF_VAR_credit_packs"),
-                                                         ("plan/console.env", "TF_VAR_credit_packs")])
+                                                         ("plan/console.env", "TF_VAR_credit_packs"),
+                                                         ("apply/console.env", "TF_VAR_checkout_coupons"),
+                                                         ("plan/console.env", "TF_VAR_checkout_coupons")])
+        self.assertEqual(calls[5][2], '{"arcforge-team-server":{"coupon":"Zk3_xY-9","products":["team-server"]}}')
         self.assertEqual(json.loads(calls[3][2])[0]["commit_cents"], 1818)
         self.assertEqual(calls[1][2], '{"personal":"price_1AbCdEfGh","team-server":"price_2AbCdEfGh"}')
 
     def test_refuses_missing_or_malformed_outputs_before_any_write(self):
         for data in (self.outputs(secret=None), self.outputs(secret="sk_test_x"), self.outputs(prices={}),
-                     self.outputs(prices={"personal": "prod_1AbCdEfGh"}), self.outputs(prices={"Bad Key": "price_1AbCdEfGh"}), self.outputs(packs=[])):
+                     self.outputs(prices={"personal": "prod_1AbCdEfGh"}), self.outputs(prices={"Bad Key": "price_1AbCdEfGh"}), self.outputs(packs=[]),
+                     self.outputs(coupons=None), self.outputs(coupons={"deal": {"coupon": "a b", "products": ["x"]}}),
+                     self.outputs(coupons={"deal": {"coupon": "co_1", "products": []}}),
+                     self.outputs(coupons={"deal": {"coupon": "co_1", "products": ["x"], "code": "GUESS"}})):
             def run(cmd, data=data, **kw):
                 if cmd[0] == m.PLATFORM_TOFU:
                     return types.SimpleNamespace(returncode=0, stdout=data)
                 raise AssertionError("no write on a bad output")
             with patch.object(m.subprocess, "run", side_effect=run), self.assertRaises(ValueError):
                 m.stripe_values("/trusted", {})
+
+
+class RunnerToken(unittest.TestCase):
+    TOKEN = {"client_id": "0123456789abcdef0123456789abcdef.access", "client_secret": "5ec" * 20}
+
+    def test_places_the_token_on_stdin_only_and_never_prints_it(self):
+        calls = []
+        def run(cmd, **kw):
+            if cmd[0] == m.PLATFORM_TOFU:
+                self.assertEqual(cmd[1:], ["output", "tofu/console"])
+                return types.SimpleNamespace(returncode=0, stdout=json.dumps(
+                    {"order_runner_api_token": {"sensitive": True, "value": self.TOKEN}, "other": {"value": 1}}).encode())
+            self.assertNotIn("5ec", " ".join(cmd))
+            calls.append((cmd, json.loads(kw["input"])))
+            return types.SimpleNamespace(returncode=0)
+        with patch.object(m.subprocess, "run", side_effect=run), contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(m.runner_token("/trusted", {}), 0)
+        self.assertNotIn("5ec", out.getvalue())
+        self.assertEqual(calls, [([m.PLACE_KEY, "order-runner/runner-api-token.json", "--replace"], self.TOKEN)])
+
+    def test_refuses_a_stack_with_no_runner_token_before_any_write(self):
+        for value in (None, {}, {"client_id": "x"}, {**TOKEN_EXTRA, "more": "x"}, "text"):
+            def run(cmd, value=value, **kw):
+                if cmd[0] == m.PLATFORM_TOFU:
+                    return types.SimpleNamespace(returncode=0, stdout=json.dumps({"order_runner_api_token": {"value": value}}).encode())
+                raise AssertionError("no write on a bad output")
+            with patch.object(m.subprocess, "run", side_effect=run), self.assertRaises(ValueError):
+                m.runner_token("/trusted", {})
+
+
+TOKEN_EXTRA = RunnerToken.TOKEN
 
 
 if __name__ == "__main__":

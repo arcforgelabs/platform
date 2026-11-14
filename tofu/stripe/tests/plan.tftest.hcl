@@ -62,7 +62,7 @@ run "webhook_only_the_handled_events" {
   }
 }
 
-run "no_live_or_unrestricted_key" {
+run "no_unrestricted_key" {
   command = plan
   variables {
     stripe_api_key = "sk_live_fixture"
@@ -70,21 +70,29 @@ run "no_live_or_unrestricted_key" {
   expect_failures = [var.stripe_api_key]
 }
 
-run "the_team_server_code_waives_only_the_team_server" {
+run "no_sandbox_key_in_the_live_state" {
+  command = plan
+  variables {
+    stripe_api_key = "rk_test_fixture"
+  }
+  expect_failures = [var.stripe_api_key]
+}
+
+run "the_team_server_coupon_waives_only_the_team_server" {
   command = apply
 
   assert {
     condition     = stripe_coupon.promo["arcforge-team-server"].percent_off == 100 && stripe_coupon.promo["arcforge-team-server"].duration == "forever" && length(stripe_coupon.promo["arcforge-team-server"].applies_to[0].products) == 1 && stripe_coupon.promo["arcforge-team-server"].applies_to[0].products[0] == stripe_product.box["team-server"].id
-    error_message = "Our team server code is 100% off, for good, on the team server product only."
+    error_message = "Our team server coupon is 100% off, for good, on the team server product only."
   }
 
   assert {
-    condition     = alltrue([for k, p in stripe_promotion_code.promo : p.promotion[0].type == "coupon" && p.max_redemptions == stripe_coupon.promo[k].max_redemptions])
-    error_message = "Each code is one coupon, with the same redemption limit."
+    condition     = stripe_coupon.promo["arcforge-team-server"].max_redemptions == 5 && stripe_coupon.promo["arcforge-team-server"].metadata["promotion"] == "arcforge-team-server" && stripe_coupon.promo["arcforge-team-server"].metadata["catalogue"] == "promotions"
+    error_message = "The coupon has a use limit and the metadata the order runner checks."
   }
 
   assert {
-    condition     = output.promotion_codes["arcforge-team-server"].code == "ARCFORGE-TEAM-100"
-    error_message = "The output gives the code the checkout takes."
+    condition     = output.promotion_coupons["arcforge-team-server"].products == ["team-server"] && output.promotion_coupons["arcforge-team-server"].coupon == stripe_coupon.promo["arcforge-team-server"].id
+    error_message = "The output gives the console the coupon and the products it covers."
   }
 }

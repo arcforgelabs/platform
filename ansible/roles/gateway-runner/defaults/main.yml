@@ -101,17 +101,37 @@ platform_operators: []
 # stops and disables it at the next role run.
 platform_box_users_sync_enabled: true
 
-# The order runner timer (tasks/order-runner.yml, platform#1078). Off: only
-# the activation Deploy record turns it on, with the enabled marker.
+# The order runner (tasks/order-runner.yml, platform#1078). Off: only the
+# activation Deploy record turns it on, with a reviewed pull request that
+# sets this to true for the gateway (ansible/inventory/hosts.yml, group
+# gateway; this default stays false). The role run then starts the worker
+# timers, writes /etc/arcforge/platform/order-runner.enabled and shows the
+# runner's gates.
+# false stops the timers and removes the marker at the next role run.
 platform_order_runner_enabled: false
 
-# The halt latch tag (an order ID, "console" or "manual") that the next role
-# run may remove (tasks/order-runner.yml). Empty: never. Set it in a reviewed
-# pull request after the fix, and set it back to empty after the run.
+# How many orders build at the same time: one worker timer for each
+# (platform-order-runner@<n>). Each box has its own OpenTofu state and lock,
+# so the builds do not wait for each other. The max is only how many timers
+# a role run turns off again when the size goes down.
+platform_order_runner_workers: 3
+platform_order_runner_workers_max: 8
+
+# What the next role run may resume (tasks/order-runner.yml): the ID of one
+# stopped order, or the halt latch tag ("console", "orders" or "manual").
+# Empty: nothing. Set it for the gateway (ansible/inventory/hosts.yml, group
+# gateway) in a reviewed pull request after the fix, and remove it there
+# after the run. This default stays empty.
 platform_order_runner_resume: ""
 
-# The ClawRouter usage meter timer (tasks/clawrouter.yml). Off: only its
-# activation Deploy record turns it on, with /etc/arcforge/platform/clawrouter.enabled.
+# ClawRouter for paid boxes (tasks/clawrouter.yml). Off: only its activation
+# Deploy record turns it on, with a reviewed pull request that sets these for
+# the gateway (ansible/inventory/hosts.yml, group gateway).
+# platform_clawrouter_enabled writes /etc/arcforge/platform/clawrouter.enabled:
+# the order runner then gives each box its router policy, budget and key.
+# platform_clawrouter_meter_enabled starts the usage meter timer; the meter
+# service also needs the marker.
+platform_clawrouter_enabled: false
 platform_clawrouter_meter_enabled: false
 
 # The secret register timer (tasks/secret-register.yml). false stops and
@@ -186,6 +206,9 @@ platform_mint_scripts:
   # Fixed internal team lifecycle; reuses the shared deployment owner.
   - src: ansible/roles/gateway-runner/files/platform-team-gateway
     dest: platform-team-gateway
+  # Fixed Gandalf widget state/bootstrap/mint/DNS job (Deploy #1184).
+  - src: ansible/roles/gateway-runner/files/platform-gateway-widgets
+    dest: platform-gateway-widgets
   # Fixed delete of one retired Cloudflare Worker through tofu/retire
   # (hooks.arcforge.au, connect.arcforge.au; Deploy #1047).
   - src: ansible/roles/gateway-runner/files/platform-retire-worker

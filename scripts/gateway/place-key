@@ -6,6 +6,10 @@
               sudo place-key --copy <plan|apply>/<from>.env <plan|apply>/<stack>.env <NAME>
     <pem>   | sudo place-key github-app.pem [--replace]
     <json>  | sudo place-key github-app.json [--replace]
+    <value> | sudo place-key order-runner/stripe-restricted-key [--replace]
+    <value> | sudo place-key clawrouter/admin-token [--replace]
+    <value> | sudo place-key clawrouter/metronome-key [--replace]
+    <json>  | sudo place-key order-runner/runner-api-token.json [--replace]
 
 For keys that only a person can make in a vendor console (a Tailscale OAuth
 client, a Linode token, a Vultr owner key, the GitHub App key; #215 step 2.1;
@@ -16,6 +20,12 @@ kept out of git.
 another, so an operator with no root shell can lend a stack a key for one
 run (tofu/retire borrows the svc-work-gateway key to delete prod-forge-work,
 #511). A write key never goes into a plan file.
+The last four are the key files of two root jobs (KEY_FILES): the order
+runner's read-only Stripe key and its console API token, and ClawRouter's
+admin token and Metronome key for platform-clawrouter. Each is one file in
+the job's own folder, which this script makes (root, 0700) when it is
+missing. platform-console runner-token places the console API token from
+tofu/console's outputs as root, so no operator sees it.
 The operator's workstation reads the key from the clipboard and sends it on
 stdin over SSH. Operators run this through sudo, so they can place a key
 without a root shell; they still cannot read any key back.
@@ -87,14 +97,15 @@ NAMES = (
     # Dedicated Octopool custody; only apply/octopool.env accepts these.
     "TF_VAR_worker_secrets", "TF_VAR_oauth_client_id",
     "TF_VAR_schema_ready", "TF_VAR_serve_hostname",
-    # tofu/console test checkout (checkout.tf, #1078): the Stripe sandbox
-    # values only in apply/console.env; the price list in both console files.
-    "TF_VAR_stripe_test_secret_key", "TF_VAR_stripe_test_webhook_secret",
-    "TF_VAR_checkout_price_ids",
+    # tofu/console checkout (checkout.tf, #1078): the restricted Stripe key
+    # (live, or a sandbox key) and the webhook secret only in
+    # apply/console.env; the price list in both console files.
+    "TF_VAR_stripe_secret_key", "TF_VAR_stripe_webhook_secret",
+    "TF_VAR_checkout_price_ids", "TF_VAR_checkout_coupons",
     # tofu/console credits (credits.tf): the Metronome key only in
     # apply/console.env; the Metronome IDs in both console files.
     "TF_VAR_metronome_api_key", "TF_VAR_metronome_config",
-    # tofu/stripe: its restricted sandbox key, plan (read) and apply (write).
+    # tofu/stripe: its restricted live key, plan (read) and apply (write).
     "TF_VAR_stripe_api_key",
     # tofu/console credit packs (CREDIT_PACKS), from tofu/stripe's output by
     # platform-console stripe-values; both console files.
@@ -127,20 +138,41 @@ for _name in RETIRE_CLOUDFLARE_NAMES:
     VALUE_RES[_name] = (re.compile(r"^[A-Za-z0-9-]{16,64}$") if _name.endswith("_custom_domain_id")
                         else re.compile(r"^[0-9a-f]{32}$"))
 RETIRE_ENV_FILES = ("plan/retire.env", "apply/retire.env")
-VALUE_RES["TF_VAR_stripe_test_secret_key"] = re.compile(r"^rk_test_[A-Za-z0-9]{20,200}$")
-VALUE_RES["TF_VAR_stripe_test_webhook_secret"] = re.compile(r"^whsec_[A-Za-z0-9]{20,200}$")
+# Restricted keys only: rk_live_ (live, Samuel 13 Nov 2026) or rk_test_.
+VALUE_RES["TF_VAR_stripe_secret_key"] = re.compile(r"^rk_(live|test)_[A-Za-z0-9]{20,200}$")
+VALUE_RES["TF_VAR_stripe_webhook_secret"] = re.compile(r"^whsec_[A-Za-z0-9]{20,200}$")
 # One JSON object, catalogue product name -> Stripe price ID.
 VALUE_RES["TF_VAR_checkout_price_ids"] = re.compile(r'^\{"[a-z][a-z0-9-]{0,39}":"price_[A-Za-z0-9]{8,64}"(,"[a-z][a-z0-9-]{0,39}":"price_[A-Za-z0-9]{8,64}"){0,19}\}$')
+# One JSON object, promotion name -> {"coupon": Stripe coupon ID, "products":
+# [catalogue product names]} (tofu/stripe output promotion_coupons).
+_SKU = r'"[a-z][a-z0-9-]{0,39}"'
+_COUPON = _SKU + r':\{"coupon":"[A-Za-z0-9_-]{1,64}","products":\[' + _SKU + r'(,' + _SKU + r'){0,19}\]\}'
+VALUE_RES["TF_VAR_checkout_coupons"] = re.compile(r'^\{(' + _COUPON + r'(,' + _COUPON + r'){0,19})?\}$')
 # One JSON object: the three Metronome IDs, lowercase UUIDs, in this order.
 _UUID = r'"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"'
 VALUE_RES["TF_VAR_metronome_config"] = re.compile(
     r'^\{"rate_card_id":' + _UUID + r',"credit_product_id":' + _UUID + r',"credit_type_id":' + _UUID + r'\}$')
-CONSOLE_STRIPE_NAMES = ("TF_VAR_stripe_test_secret_key", "TF_VAR_stripe_test_webhook_secret", "TF_VAR_metronome_api_key")
+CONSOLE_STRIPE_NAMES = ("TF_VAR_stripe_secret_key", "TF_VAR_stripe_webhook_secret", "TF_VAR_metronome_api_key")
 CONSOLE_ENV_FILES = ("plan/console.env", "apply/console.env")
-VALUE_RES["TF_VAR_stripe_api_key"] = re.compile(r"^rk_test_[A-Za-z0-9]{20,200}$")
+# tofu/stripe is the live stack: a restricted live key only.
+VALUE_RES["TF_VAR_stripe_api_key"] = re.compile(r"^rk_live_[A-Za-z0-9]{20,200}$")
 STRIPE_ENV_FILES = ("plan/stripe.env", "apply/stripe.env")
 GRAFANA_ONLY_NAMES = ("TF_VAR_irm_username",)
 GRAFANA_ENV_FILES = ("plan/grafana.env", "apply/grafana.env")
+# Key files of root jobs, each in the job's own folder under SECRETS: target ->
+# the form of its one value. A fixed list: no other folder or file is made.
+HEADER_VALUE = r"[\x21-\x7e]{16,512}"  # no space, no control character
+KEY_FILES = {
+    # platform-order-runner STRIPE_KEY: Subscriptions, Invoices, Coupons read.
+    "order-runner/stripe-restricted-key": re.compile(r"^rk_(live|test)_[A-Za-z0-9]{20,200}$"),
+    # platform-clawrouter ADMIN_TOKEN and METRONOME_KEY.
+    "clawrouter/admin-token": re.compile(f"^{HEADER_VALUE}$"),
+    "clawrouter/metronome-key": re.compile(f"^{HEADER_VALUE}$"),
+}
+# platform-order-runner RUNNER_API_TOKEN: the two Access headers of the
+# console's runner API (tofu/console output order_runner_api_token).
+RUNNER_TOKEN = "order-runner/runner-api-token.json"
+RUNNER_TOKEN_RES = {"client_id": re.compile(r"^[0-9A-Za-z._-]{8,128}$"), "client_secret": re.compile(f"^{HEADER_VALUE}$")}
 PEM_RE = re.compile(r"^-----BEGIN (RSA )?PRIVATE KEY-----\n[A-Za-z0-9+/=\n]+-----END (RSA )?PRIVATE KEY-----\n?$")
 MAX_INPUT = 8192
 # Root. The tests set their own uid here.
@@ -190,6 +222,7 @@ def write(path: str, text: str) -> None:
 ACTIVATION_NAMES = {"TF_VAR_hostname", "TF_VAR_widget_hostname", "TF_VAR_staff",
                     "TF_VAR_support_email", "TF_VAR_staff_identity_provider_id",
                     "TF_VAR_application_staff", "TF_VAR_internal_account_owner"}
+KEYCLOAK_INPUTS = ("TF_VAR_application_staff", "TF_VAR_internal_account_owner")
 STAFF_EMAIL = re.compile(r"[a-z0-9][a-z0-9._+-]*@arcforge[.]au")
 
 
@@ -214,7 +247,7 @@ def activation_value(target: str, name: str, value: str) -> bool:
         return True
     if name not in ACTIVATION_NAMES:
         return False
-    stacks = ("keycloak",) if name in ("TF_VAR_application_staff", "TF_VAR_internal_account_owner") else ("maintenance-gateway", "work-gateway")
+    stacks = ("keycloak",) if name in KEYCLOAK_INPUTS else ("maintenance-gateway", "work-gateway")
     if target.split("/", 1)[1] not in tuple(stack + ".env" for stack in stacks):
         die("this activation input belongs only to its internal stack")
     # Match every separator used by later env-file splitlines() reads.
@@ -289,7 +322,7 @@ def place_env(secrets: str, target: str, name: str, value: str, replace: bool) -
         die(f"{name} goes only in apply/console.env")
     if name == "TF_VAR_stripe_api_key" and target not in STRIPE_ENV_FILES:
         die(f"{name} goes only in {' or '.join(STRIPE_ENV_FILES)}")
-    if name in ("TF_VAR_checkout_price_ids", "TF_VAR_metronome_config") and target not in CONSOLE_ENV_FILES:
+    if name in ("TF_VAR_checkout_price_ids", "TF_VAR_checkout_coupons", "TF_VAR_metronome_config") and target not in CONSOLE_ENV_FILES:
         die(f"{name} goes only in {' or '.join(CONSOLE_ENV_FILES)}")
     if name == "TF_VAR_credit_packs":
         if target not in CONSOLE_ENV_FILES:
@@ -393,6 +426,45 @@ def place_app_file(secrets: str, target: str, text: str, replace: bool) -> str:
     return action
 
 
+def place_key_file(secrets: str, target: str, text: str, replace: bool) -> str:
+    """One key file of a root job (KEY_FILES, RUNNER_TOKEN), never printed."""
+    if target == RUNNER_TOKEN:
+        try:
+            token = json.loads(text)
+        except ValueError:
+            die("stdin did not hold JSON")
+        if not isinstance(token, dict) or set(token) != set(RUNNER_TOKEN_RES) or not all(
+                isinstance(token[k], str) and form.match(token[k]) for k, form in RUNNER_TOKEN_RES.items()):
+            die(f'{target} must be {{"client_id": <text>, "client_secret": <text>}}')
+        text = json.dumps(token) + "\n"
+    else:
+        value = text.strip("\n")
+        if not KEY_FILES[target].match(value):
+            die(f"stdin did not hold one value of the form of {target}")
+        text = value + "\n"
+    check_folder(secrets)
+    folder = os.path.join(secrets, os.path.dirname(target))
+    try:
+        os.mkdir(folder, 0o700)
+    except FileExistsError:
+        pass
+    check_folder(folder)
+    path = os.path.join(secrets, target)
+    held = lock(folder)
+    try:
+        try:
+            check_file(path)
+            if not replace:
+                die(f"{path} exists; pass --replace to change it")
+            action = "replaced"
+        except FileNotFoundError:
+            action = "added"
+        write(path, text)
+    finally:
+        os.close(held)
+    return action
+
+
 def main(argv: list[str], stdin: str | None = None, secrets: str = SECRETS) -> None:
     if argv[:1] == ["--remove"]:
         if len(argv) != 3:
@@ -419,6 +491,9 @@ def main(argv: list[str], stdin: str | None = None, secrets: str = SECRETS) -> N
     target = args[0]
     if target in ("github-app.pem", "github-app.json") and len(args) == 1:
         action = place_app_file(secrets, target, data, replace)
+        print(f"place-key: {target} {action}")
+    elif (target in KEY_FILES or target == RUNNER_TOKEN) and len(args) == 1:
+        action = place_key_file(secrets, target, data, replace)
         print(f"place-key: {target} {action}")
     elif len(args) == 2:
         action = place_env(secrets, target, args[1], data.strip("\n"), replace)

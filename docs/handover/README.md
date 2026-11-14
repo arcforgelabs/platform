@@ -53,12 +53,12 @@ code PR ──merge──▶ main
  ask only per the framework: go queue <n> [with deletes <a> <b>]
                     │  queue-check go → approval JSON on the issue
                     ▼
- queue-check job <id> --head <newest main>
+ git fetch; queue-check job <id> --head <newest main>
                     │  then the job's code locks: a taken lock refuses it
           exit 0 ───┼─── exit 3: files changed → check the scope; ask only if outside
                     │    exit 4: stop, nothing runs
                     ▼
- run the job on prod-forge-gateway (sudo -n ...)
+ run the job at that commit on prod-forge-gateway (sudo -n ... <commit>)
                     │
                     ▼
  result table on the queue issue and the Deploy record; close when verified
@@ -73,9 +73,9 @@ Details and exact commands: [gateway-access.md, "One go for a queue"](../gateway
 
 ### Merges to platform main during a queue
 
-- A merge moves main. When it changes a path in a job's `files`, the next `queue-check job` stops that job (exit 3). Check the change against the approved scope, and ask Samuel again only if it goes outside it.
+- A merge moves main. A checked or running job keeps its pinned commit, so the merge cannot change it. When the merge changes a path in a later job's `files`, the next `queue-check job` lists it as an in-scope fix; a plan that adds a resource, or a changed job table on the record, pauses the job (exit 3). In window mode merges still wait for the queue owner.
 - Merge does not deploy. The workflow validates and plans only. Every deployment needs an explicit [manual cut](../gateway-access.md#manual-deployment-cuts); gateway plans still share the role lock and must not overlap an exclusive role run.
-- So: open PRs at any time. Before a merge, ask the queue owner which paths are held, and merge in queue order.
+- So: open PRs at any time. In queue mode, merge at any time, and tell the queue owner before you merge a change to a queued job's `files`. In window mode, merge only what the queue owner allows until the queue issue closes.
 
 ## 5. Samuel's hand steps
 

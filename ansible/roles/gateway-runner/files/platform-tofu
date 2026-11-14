@@ -18,6 +18,11 @@
 #                                             root: print a new encrypted
 #                                             secrets/tofu-state/<stack>.sops.yaml
 #
+# tofu/customers@box-<box id> in place of tofu/<stack> is the own state of one
+# customer box (an OpenTofu workspace of tofu/customers; its README, One
+# state for each box). It has its own host lock, so boxes build side by side.
+# Every mode but new-state-key takes it: the stack has one state passphrase.
+#
 # plan treats the checkout as untrusted: a pull request can change any file,
 # and `tofu plan` runs provider code from it. So OpenTofu runs in a throwaway
 # systemd unit as a dynamic user that owns nothing on this host. The checkout
@@ -50,14 +55,23 @@ export PATH=/opt/platform-tools/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/us
 SECRETS=/etc/arcforge/secrets/platform
 SOPS_KEY=/etc/arcforge/secrets/sops/platform.agekey
 CONFIG=/etc/arcforge/platform
-LIBEXEC=/usr/local/libexec/platform-runner
+# The tool shelf this file runs from (/opt/platform-tools/releases/<commit>),
+# else /usr/local: a run calls only the tools of its own shelf, so a role run
+# that fills a new shelf never changes the tools of a run that is running.
+TOOLS=/usr/local
+case "$(readlink -f "${BASH_SOURCE[0]}")" in
+  /opt/platform-tools/releases/*/sbin/platform-tofu)
+    shelf="$(readlink -f "${BASH_SOURCE[0]}")"; shelf="${shelf%/sbin/platform-tofu}"
+    [[ "${shelf#/opt/platform-tools/releases/}" =~ ^[0-9a-f]{40}$ ]] && TOOLS="$shelf" ;;
+esac
+LIBEXEC="$TOOLS/libexec/platform-runner"
 # Root-only (0700, made by tmpfiles.d): no job can pre-create a lock or plant
 # a link that root then writes through.
 LOCK_DIR=/run/platform-tofu
 ALLOWED='^(CLOUDFLARE_API_TOKEN|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|GITHUB_TOKEN|GITHUB_OWNER|TAILSCALE_OAUTH_CLIENT_ID|TAILSCALE_OAUTH_CLIENT_SECRET|VULTR_API_KEY|KEYCLOAK_CLIENT_ID|KEYCLOAK_CLIENT_SECRET|KEYCLOAK_ACCESS_TOKEN|GRAFANA_AUTH|GRAFANA_CLOUD_ACCESS_POLICY_TOKEN|TF_VAR_[a-z0-9_]+)$'
 
 die() { echo "platform-tofu: $*" >&2; exit 1; }
-usage() { sed -n '2,19p' "$0" >&2; exit 2; }
+usage() { sed -n '2,24p' "$0" >&2; exit 2; }
 
 [ "$(id -u)" = 0 ] || die "run as root"
 
@@ -105,6 +119,9 @@ state_passphrase() { # <stack name> <out file>
 # The stack's credentials, as an env file with allowlisted names only.
 credentials() { # <plan|apply> <stack name> <out file>
   local file="$SECRETS/$1/$2.env" key value
+  if [ "${PLATFORM_TOFU_JOB:-}" = gateway-widgets ] && [ "$2" = bootstrap ]; then
+    file="$SECRETS/gateway-widgets-job/bootstrap.env"
+  fi
   [ -f "$file" ] || die "no $file; the stack has no $1 keys on this host"
   : >"$3"
   while IFS='=' read -r key value; do
@@ -193,7 +210,7 @@ sandbox() { # <plan> <stack> <stack name> <checkout>
     -p IPAddressAllow=127.0.0.53/32 \
     -p IPAddressDeny="$deny" \
     -p MemoryMax=1G -p CPUWeight=50 -p TasksMax=256 -p RuntimeMaxSec=1200 \
-    "$LIBEXEC/platform-tofu-sandbox" "$what" "$stack"
+    "$LIBEXEC/platform-tofu-sandbox" "$what" "$stack" ${workspace:+"$workspace"}
 }
 
 plan() {
@@ -209,16 +226,22 @@ plan() {
 
 # The order runner (platform-order-runner, platform#1078) runs root mode
 # "tofu" with no terminal, as PLATFORM_TOFU_JOB=order-runner, but only for
-# tofu/customers and tofu/console and only these four commands: init, a plan
-# saved to its own state folder, show -json of that file, and apply of that
-# saved file. Its own checks read the saved plan before it applies it, so no
-# other tofu command and no other stack is open to it.
+# the own state of one box (tofu/customers@box-<box id>) and tofu/console,
+# and only these four commands: init, a plan saved to its own state folder,
+# show -json of that file, and apply of that saved file. Its own checks read
+# the saved plan before it applies it, so no other tofu command and no other
+# stack is open to it. The shared state of tofu/customers (the support group,
+# the build token, the boxes built before) is never open to it.
 order_runner_ok=0
 # >>> order-runner-args
 order_runner_args() { # <stack> <tofu args...>: return 0 only for an allowed command
   local stack="$1" plan='/var/lib/platform-order-runner/[a-z0-9-]+\.tfplan'
   shift
-  case "$stack" in tofu/customers | tofu/console) ;; *) return 1 ;; esac
+  case "$stack" in
+    tofu/customers) [ -n "${workspace:-}" ] || return 1 ;;
+    tofu/console) [ -z "${workspace:-}" ] || return 1 ;;
+    *) return 1 ;;
+  esac
   local a IFS=' '
   for a in "$@"; do [[ "$a" =~ [[:space:]] ]] && return 1; done
   [[ "$*" =~ ^init\ -input=false\ -lockfile=readonly(\ -no-color)?$ ]] && return 0
@@ -250,6 +273,26 @@ reviewed_apply_args() { # <stack> <tofu args...>: return 0 only for an allowed c
 }
 # <<< reviewed-apply-args
 
+widgets_ok=0
+# >>> widgets-args
+widgets_args() {
+  local stack="$1"
+  shift
+  case "$stack" in tofu/bootstrap | tofu/gateway-widgets) ;; *) return 1 ;; esac
+  [ -z "${workspace:-}" ] || return 1
+  local a IFS=' '
+  for a in "$@"; do [[ "$a" =~ [[:space:]] ]] && return 1; done
+  [[ "$*" == 'init -input=false -lockfile=readonly -no-color' ]] && return 0
+  [[ "$*" == 'plan -input=false -no-color -out=widgets.tfplan' ]] && return 0
+  if [ "$stack" = tofu/gateway-widgets ] && [ "${PLATFORM_WIDGETS_PLAN:-}" = 1 ]; then
+    [[ "$*" == 'plan -input=false -no-color -lock=false -out=widgets.tfplan' ]] && return 0
+  fi
+  [[ "$*" == 'show -json widgets.tfplan' ]] && return 0
+  [[ "$*" == 'apply -input=false -no-color widgets.tfplan' ]] && return 0
+  return 1
+}
+# <<< widgets-args
+
 # Root or an operator, interactive, in a copy of merged main.
 root_only() {
   # A reviewed root job with its own plan checks (platform-retire-worker,
@@ -262,6 +305,9 @@ root_only() {
     return 0
   fi
   if [ "${PLATFORM_TOFU_JOB:-}" = reviewed-apply ] && [ "$(id -u)" = 0 ] && [ "$reviewed_apply_ok" = 1 ]; then
+    return 0
+  fi
+  if [ "${PLATFORM_TOFU_JOB:-}" = gateway-widgets ] && [ "$(id -u)" = 0 ] && [ "$widgets_ok" = 1 ]; then
     return 0
   fi
   [ -t 0 ] || die "$mode is interactive: run it from a root shell on the gateway"
@@ -320,22 +366,63 @@ wait_lock() { # <fd> <flock mode flag> <lock file> <who holds it>
   echo "got $3; starting" >&2 || true
 }
 
+parent_holds_a_lock() { # a parent process holds a flock on a lock in $LOCK_DIR (/proc/locks)
+  # A wrong "yes" only skips the marker (fairness), never a lock. This run's
+  # own flocks show the short-lived flock helper's pid, so they are not seen:
+  # marker_wait runs once, before this run's first lock, instead.
+  local inodes holders pid=$PPID
+  inodes=" $(find "$LOCK_DIR" -maxdepth 1 -name '*.lock' -printf '%i ') " || return 1
+  holders=" $(awk -v i="$inodes" '$2 == "FLOCK" { n = split($6, a, ":"); if (index(i, " " a[n] " ")) printf "%s ", $5 }' /proc/locks) "
+  while [ "${pid:-0}" -ge 1 ]; do
+    case "$holders" in *" $pid "*) return 0 ;; esac
+    [ "$pid" -eq 1 ] && break
+    pid=$(sed 's/.*) //' "/proc/$pid/stat" 2>/dev/null | cut -d' ' -f2) || return 1
+  done
+  return 1
+}
+
+marker_passed=
+marker_wait() { # once per run, before its first lock, while it holds nothing
+  # A role run that waits for the role lock holds the marker alone: a new run
+  # waits behind it, so new runs cannot keep it out (platform-role-self
+  # host_lock). Only checked. A run started by a job that holds a lock (a box
+  # job, an order runner tick) skips it: the role run already waits for that
+  # job. Never checked while this run holds a lock, so no cycle with a child.
+  [ -z "$marker_passed" ] || return 0
+  marker_passed=1
+  parent_holds_a_lock && return 0
+  exec 7>"$LOCK_DIR/gateway-role.intent"
+  wait_lock 7 -s "$LOCK_DIR/gateway-role.intent" "a waiting gateway role run"
+  exec 7>&-
+}
+
 role_shared() { # a gateway role run (platform-role-self) holds it alone (#527)
   root_dir "$LOCK_DIR"
+  marker_wait
   exec 8>"$LOCK_DIR/gateway-role.lock"
   wait_lock 8 -s "$LOCK_DIR/gateway-role.lock" "a gateway role run"
 }
 
-lock() { # one OpenTofu run per stack on this host
+lock() { # one OpenTofu run per state on this host: a stack, or one box's own state
+  local key="$1${workspace:+@$workspace}"
   root_dir "$LOCK_DIR"
   # The stack first, then the role lock shared: a run that waits in line
   # for its stack does not hold the role lock, so a role run waits only for
   # runs that really run. A role run takes no stack lock, so no deadlock.
-  exec 9>"$LOCK_DIR/$1.lock"
-  wait_lock 9 -x "$LOCK_DIR/$1.lock" "another run on this stack"
+  # The own state of a box (customers@box-<box id>) has its own lock: it and
+  # the stack's shared state share no resource, so they run side by side.
+  marker_wait
+  exec 9>"$LOCK_DIR/$key.lock"
+  wait_lock 9 -x "$LOCK_DIR/$key.lock" "another run on this ${workspace:+box of the }stack"
   role_shared
   # Checked with the stack lock held, so the run we waited for has ended.
   no_apply_running "$1"
+}
+
+# After init, never before: init refuses a workspace that does not exist yet,
+# and the first plan of a new box makes it.
+box_state() {
+  if [ -n "$workspace" ]; then export TF_WORKSPACE="$workspace"; fi
 }
 
 apply() {
@@ -347,8 +434,9 @@ apply() {
   load_env apply "$name"
   cd "$stack"
   tofu init -input=false -lockfile=readonly
+  box_state
   tofu plan -input=false -out="$tmp/tfplan"
-  read -r -p "Apply this plan to $stack? Type yes: " answer
+  read -r -p "Apply this plan to $stack${workspace:+@$workspace}? Type yes: " answer
   [ "$answer" = yes ] || die "not applied"
   tofu apply -input=false "$tmp/tfplan"
 }
@@ -373,6 +461,7 @@ destroy_target() {
   load_env apply "$name"
   cd "$stack"
   tofu init -input=false -lockfile=readonly
+  box_state
   tofu plan -input=false -destroy -target="$address" -out="$tmp/tfplan"
   tofu show -json "$tmp/tfplan" | python3 -I -c '
 import json, sys
@@ -382,7 +471,7 @@ changes = [(c["address"], c["change"]["actions"]) for c in plan.get("resource_ch
 if changes != [(sys.argv[1], ["delete"])]:
     sys.exit(f"platform-tofu: the plan is not exactly one delete of {sys.argv[1]}: {changes}; nothing destroyed")
 ' "$address" || exit 1
-  read -r -p "Destroy $address in $stack? Type yes: " answer
+  read -r -p "Destroy $address in $stack${workspace:+@$workspace}? Type yes: " answer
   [ "$answer" = yes ] || die "not destroyed"
   tofu apply -input=false "$tmp/tfplan"
 }
@@ -404,11 +493,23 @@ raw() {
     unset TF_DATA_DIR TF_WORKSPACE TF_CLI_CONFIG_FILE TF_PLUGIN_CACHE_DIR
     reviewed_apply_ok=1
   fi
+  if [ "${PLATFORM_TOFU_JOB:-}" = gateway-widgets ]; then
+    widgets_args "$@" || die "fixed widget job command refused"
+    while IFS= read -r v; do unset "$v"; done < <(compgen -e | grep -E '^TF_CLI_ARGS' || true)
+    unset TF_DATA_DIR TF_WORKSPACE TF_CLI_CONFIG_FILE TF_PLUGIN_CACHE_DIR
+    widgets_ok=1
+  fi
   shift
   root_only
   lock "$name"
-  load_env apply "$name"
+  if [ "${PLATFORM_TOFU_JOB:-}" = gateway-widgets ] && [ "${PLATFORM_WIDGETS_PLAN:-}" = 1 ]; then
+    [ "$stack" = tofu/gateway-widgets ] && [ "$1" != apply ] || die "widget read-only job refused"
+    load_env plan "$name"
+  else
+    load_env apply "$name"
+  fi
   cd "$stack"
+  if [ "$1" != init ]; then box_state; fi
   tofu "$@"
 }
 
@@ -424,6 +525,7 @@ output() {
   load_env apply "$name"
   cd "$stack"
   tofu init -input=false -lockfile=readonly -no-color >&2
+  box_state
   tofu output -json
 }
 
@@ -446,6 +548,7 @@ list_outputs() {
   # (Deploy #640): the data folder is in $tmp, which the EXIT trap removes.
   export TF_DATA_DIR="$tmp/tf-data"
   tofu init -input=false -lockfile=readonly -no-color >&2
+  box_state
   tofu output -no-color
 }
 
@@ -458,6 +561,7 @@ list_outputs() {
 new_state_key() {
   local name config placeholders
   [ $# -eq 1 ] || usage
+  [ -z "$workspace" ] || die "a box state has no key of its own: the stack has one state passphrase"
   name="$(stack_name "$1")"
   role_shared
   config="$(pwd -P)/.sops.yaml"
@@ -472,6 +576,20 @@ new_state_key() {
 }
 
 shift || true
+# tofu/customers@box-<box id>: the own state of one box. The name is checked
+# here, once, before any mode reads it: it becomes a lock file name and
+# TF_WORKSPACE. Nothing else names a workspace: a TF_WORKSPACE from the
+# caller is dropped, so the lock always is the lock of the state that runs.
+# >>> box-state-arg
+workspace=""
+unset TF_WORKSPACE
+if [[ "${1:-}" == *@* ]]; then
+  [[ "$1" =~ ^tofu/customers@(box-[bc][0-9a-hjkmnp-tv-z]{5})$ ]] ||
+    die "a state for one box is tofu/customers@box-<box id>, not '$1'"
+  workspace="${BASH_REMATCH[1]}"
+  set -- tofu/customers "${@:2}"
+fi
+# <<< box-state-arg
 case "$mode" in
   plan) plan "$@" ;;
   apply) apply "$@" ;;

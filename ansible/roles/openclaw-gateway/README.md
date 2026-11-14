@@ -80,12 +80,23 @@ that its source updates.
   `-e customer=<client id>`).
 - `openclaw_gateway_controller_secrets`: a JSON file on the gateway, root
   only, with `tunnel_token`, `r2_access_key_id`, `r2_secret_access_key`.
-  `sudo -n platform-customer-gateway check|apply|sandbox-test|backup-now|restore-test|model-login <client id> <commit>`
+  `sudo -n platform-customer-gateway check|apply|users|sandbox-test|backup-now|restore-test|model-login <client id> <commit>`
   (gateway-runner role) writes it for one run and deletes it after: the
   tunnel token from the customers stack's sensitive `host_secrets` output,
   the R2 key pair from `/etc/arcforge/secrets/customers/<client id>-backup.env`
   (tofu/customers README, Backup key). Run the playbook that way; the
   operator account has no root shell and no key to a customer host.
+
+## Short jobs
+
+Each part of `tasks/main.yml` has a tag for its area: `preflight`, `base`,
+`openclaw`, `config`, `backups`, `tunnel` and `checks`. The service user and
+host list tasks are `always`. On a customer box, `platform-customer-gateway
+users` runs `preflight,config,checks` and `backup-now` runs
+`preflight,config,backups,checks`; every other mode runs every tag.
+`tests/test-short-jobs.py` lists the tasks of each set. A short job does not
+run `no-tailnet.yml`, so its listener check allows tailscaled on a customer
+host built before platform#986, as a check run does.
 
 ## Check mode
 
@@ -163,9 +174,25 @@ install. `openclaw_gateway_team_storage` adds the team storage rules to it:
 preflight refuses any host change until root is ext4 and
 `/srv/openclaw-worktrees` is a separate noatime Btrfs mount, the service
 guard and memory limits are installed, and stock `worktreeRoot` points
-there. Nothing in the role makes that mount yet: the disk layout of a Vultr
-`raid1` install is not proven, so a team server build stops at preflight
-until a layout step exists. An unknown `build` value is refused.
+there. An unknown `build` value is refused.
+
+The role makes that mount for a catalogue team server (`tasks/team-layout.yml`),
+before the storage check. `files/team-layout-plan.py` reads the disks and gives
+one plan. The run log shows the disks (`tasks/team-disks.yml`) and the plan.
+
+| Layout the plan finds | What the role does |
+| --- | --- |
+| The Btrfs mount exists | Nothing |
+| Our filesystem exists, not mounted | Adds the fstab line and mounts it |
+| Two or more empty disks of one size | Btrfs raid1 on them, label `openclaw-worktrees` |
+| Mirrored root uses the whole disks | A Btrfs image file on root (`/var/lib/openclaw-worktrees.img`), only when `openclaw_gateway_team_worktrees_image_gib` is above 0 and root keeps 32 GiB free |
+| Root disks have unpartitioned space | Refuses: no partition step is written |
+| Root is not on raid1, or anything else | Refuses |
+
+A refusal changes nothing on the host. `mkfs.btrfs` runs without force, so it
+refuses a device that holds a filesystem. The layout of a Vultr `raid1`
+install is not proven on a real host: the first order shows it, and the
+image size stays 0 (refuse) until Samuel approves that layout.
 
 ## Internal team profile (source only)
 

@@ -277,20 +277,21 @@ run "no_public_checkout_by_default" {
 
   assert {
     condition     = length(cloudflare_zero_trust_access_application.checkout_public) == 0 && length(cloudflare_turnstile_widget.checkout) == 0 && !contains([for b in cloudflare_workers_script.console["console"].bindings : b.name], "STRIPE_SECRET_KEY") && cloudflare_workers_script.console["console"].assets.config.run_worker_first == ["/api/*"]
-    error_message = "No public path, Turnstile widget or Stripe value until test_checkout is true."
+    error_message = "No public path, Turnstile widget or Stripe value until checkout_open is true."
   }
 }
 
 run "public_checkout_with_every_value" {
   command = plan
   variables {
-    console_bundle_dir         = "tests/fixtures/bundle"
-    order_db                   = true
-    order_db_bound             = true
-    test_checkout              = true
-    checkout_price_ids         = { personal = "price_test1" }
-    stripe_test_secret_key     = "rk_test_fixture"
-    stripe_test_webhook_secret = "whsec_fixture"
+    console_bundle_dir    = "tests/fixtures/bundle"
+    order_db              = true
+    order_db_bound        = true
+    checkout_open         = true
+    checkout_price_ids    = { personal = "price_test1" }
+    stripe_secret_key     = "rk_test_fixture"
+    stripe_webhook_secret = "whsec_fixture"
+    checkout_coupons      = { arcforge-team-server = { coupon = "co_fixture1", products = ["team-server"] } }
   }
 
   assert {
@@ -299,8 +300,8 @@ run "public_checkout_with_every_value" {
   }
 
   assert {
-    condition     = jsondecode(one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "CHECKOUT_CATALOGUE"])) == [{ sku = "personal", label = "Personal claw", price_id = "price_test1" }]
-    error_message = "The catalogue binding lists each priced product with its catalogue label."
+    condition     = jsondecode(one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "CHECKOUT_CATALOGUE"])) == [{ sku = "personal", label = "Personal claw", price_id = "price_test1", price_state = "draft" }]
+    error_message = "The catalogue binding lists each priced product with its catalogue label and price state."
   }
 
   assert {
@@ -312,6 +313,26 @@ run "public_checkout_with_every_value" {
     condition     = contains(cloudflare_workers_script.console["console"].assets.config.run_worker_first, "/checkout/*") && contains(cloudflare_workers_script.console["console"].assets.config.run_worker_first, "/buy")
     error_message = "The Worker answers the checkout routes and the buy pages before the static files."
   }
+
+  # Go-live drips in (Samuel, 13 Nov 2026): the Worker gets each product's
+  # price state and the coupons a staff grant may apply.
+  assert {
+    condition     = jsondecode(one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "CHECKOUT_COUPONS"])) == { arcforge-team-server = { coupon = "co_fixture1", products = ["team-server"] } }
+    error_message = "The coupons binding is tofu/stripe's promotion_coupons output."
+  }
+}
+
+run "a_restricted_live_key_is_accepted" {
+  command = plan
+  variables {
+    console_bundle_dir    = "tests/fixtures/bundle"
+    order_db              = true
+    order_db_bound        = true
+    checkout_open         = true
+    checkout_price_ids    = { personal = "price_live1" }
+    stripe_secret_key     = "rk_live_fixture"
+    stripe_webhook_secret = "whsec_fixture"
+  }
 }
 
 run "no_checkout_without_its_values" {
@@ -319,28 +340,28 @@ run "no_checkout_without_its_values" {
   variables {
     order_db       = true
     order_db_bound = true
-    test_checkout  = true
+    checkout_open  = true
   }
-  expect_failures = [var.test_checkout]
+  expect_failures = [var.checkout_open]
 }
 
 run "no_live_or_unrestricted_stripe_key" {
   command = plan
   variables {
-    stripe_test_secret_key = "sk_live_fixture"
+    stripe_secret_key = "sk_live_fixture"
   }
-  expect_failures = [var.stripe_test_secret_key]
+  expect_failures = [var.stripe_secret_key]
 }
 
 run "only_catalogue_products_on_sale" {
   command = plan
   variables {
-    order_db                   = true
-    order_db_bound             = true
-    test_checkout              = true
-    checkout_price_ids         = { unknown = "price_test1" }
-    stripe_test_secret_key     = "rk_test_fixture"
-    stripe_test_webhook_secret = "whsec_fixture"
+    order_db              = true
+    order_db_bound        = true
+    checkout_open         = true
+    checkout_price_ids    = { unknown = "price_test1" }
+    stripe_secret_key     = "rk_test_fixture"
+    stripe_webhook_secret = "whsec_fixture"
   }
   expect_failures = [terraform_data.catalogue_check]
 }
@@ -360,17 +381,17 @@ run "no_credits_by_default" {
 run "credits_with_every_value" {
   command = plan
   variables {
-    console_bundle_dir         = "tests/fixtures/bundle"
-    order_db                   = true
-    order_db_bound             = true
-    test_checkout              = true
-    checkout_price_ids         = { personal = "price_test1" }
-    stripe_test_secret_key     = "rk_test_fixture"
-    stripe_test_webhook_secret = "whsec_fixture"
-    credits                    = true
-    credit_packs               = [{ sku = "credits-50", label = "A$50 of credit", price_id = "price_test50", price_cents = 5000, commit_cents = 4545 }]
-    metronome_config           = { rate_card_id = "00000000-0000-4000-8000-000000000001", credit_product_id = "00000000-0000-4000-8000-000000000002", credit_type_id = "00000000-0000-4000-8000-000000000003" }
-    metronome_api_key          = "fixture-metronome-key"
+    console_bundle_dir    = "tests/fixtures/bundle"
+    order_db              = true
+    order_db_bound        = true
+    checkout_open         = true
+    checkout_price_ids    = { personal = "price_test1" }
+    stripe_secret_key     = "rk_test_fixture"
+    stripe_webhook_secret = "whsec_fixture"
+    credits               = true
+    credit_packs          = [{ sku = "credits-50", label = "A$50 of credit", price_id = "price_test50", price_cents = 5000, commit_cents = 4545 }]
+    metronome_config      = { rate_card_id = "00000000-0000-4000-8000-000000000001", credit_product_id = "00000000-0000-4000-8000-000000000002", credit_type_id = "00000000-0000-4000-8000-000000000003" }
+    metronome_api_key     = "fixture-metronome-key"
   }
 
   assert {

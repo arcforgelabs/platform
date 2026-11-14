@@ -136,10 +136,101 @@ class Meter(unittest.TestCase):
         self.assertEqual(calls[0][0], "https://api.metronome.com/v1/ingest")
 
 
+class Done:
+    def __init__(self, code, out):
+        self.returncode, self.stdout = code, out
+
+
+def outputs(client_id="0123456789abcdef0123456789abcdef.access", secret="a" * 64):
+    return json.dumps({"gateway_access_client_id": {"value": client_id},
+                       "gateway_access_client_secret": {"value": secret, "sensitive": True},
+                       "admin_aud": {"value": "x"}}).encode()
+
+
+class AccessToken(unittest.TestCase):
+    def test_reads_the_two_values_from_the_stack_outputs(self):
+        calls = []
+
+        def run(cmd, **kw):
+            calls.append((cmd, kw))
+            return Done(0, outputs())
+
+        self.assertEqual(c.access_token("/tree", run=run, tofu="/t/platform-tofu"),
+                         {"access_client_id": "0123456789abcdef0123456789abcdef.access", "access_client_secret": "a" * 64})
+        cmd, kw = calls[0]
+        self.assertEqual(cmd, ["/t/platform-tofu", "output", "tofu/clawrouter-access"])
+        self.assertEqual(kw["cwd"], "/tree")
+        # The JSON holds the secret: a pipe, never the job's own output.
+        self.assertEqual(kw["stdout"], c.subprocess.PIPE)
+        self.assertNotIn("PLATFORM_TOFU_JOB", kw["env"])
+
+    def test_refusals_name_no_value(self):
+        cases = [Done(1, b""), Done(0, b"not json"), Done(0, b"{}"),
+                 Done(0, outputs(secret="short")), Done(0, outputs(secret="a" * 30 + " b" + "a" * 30)),
+                 Done(0, outputs(secret="a" * 40 + "\r\nX-Other: 1")), Done(0, outputs(client_id="id with space")),
+                 Done(0, outputs(client_id=7))]
+        for done in cases:
+            with self.assertRaises(c.Refused) as refused:
+                c.access_token("/tree", run=lambda *a, **k: done)
+            self.assertNotIn("aaaa", str(refused.exception))
+
+    def test_the_admin_token_file_is_one_token(self):
+        self.assertEqual(c.admin_token("t" * 32 + "\n"), "t" * 32)
+        old_form = json.dumps({"admin_token": "t" * 32, "access_client_id": "i", "access_client_secret": "s"})
+        for bad in ("", "short\n", "t" * 20 + " " + "t" * 20, "t" * 32 + "\nsecond line", old_form):
+            with self.assertRaises(c.Refused):
+                c.admin_token(bad)
+
+    def run_main(self, argv, tree):
+        seen = {}
+
+        def access(root):
+            seen["tree"] = root
+            return {"access_client_id": "id.access", "access_client_secret": "s" * 32}
+
+        def ensure(router, *args):
+            seen["router"] = router
+            return "done"
+
+        with tempfile.TemporaryDirectory() as d:
+            enabled, admin = os.path.join(d, "enabled"), os.path.join(d, "admin-token")
+            Path(enabled).write_text("")
+            Path(admin).write_text("t" * 32 + "\n")
+            old = (c.ENABLED, c.ADMIN_TOKEN, c.access_token, c.ensure_box, c.os.geteuid)
+            c.ENABLED, c.ADMIN_TOKEN, c.access_token, c.ensure_box, c.os.geteuid = enabled, admin, access, ensure, lambda: 0
+            os.environ["PLATFORM_CHECKOUT"] = tree
+            try:
+                code = c.main(argv)
+            finally:
+                c.ENABLED, c.ADMIN_TOKEN, c.access_token, c.ensure_box, c.os.geteuid = old
+                del os.environ["PLATFORM_CHECKOUT"]
+        return code, seen
+
+    def test_ensure_box_sends_the_token_of_the_stack_and_the_admin_token(self):
+        code, seen = self.run_main(["platform-clawrouter", "ensure-box", "bx4k9t", "c7k2mq", "team-server"], str(REPO))
+        self.assertEqual(code, 0)
+        self.assertEqual(seen["tree"], str(REPO))
+        self.assertEqual(seen["router"].headers, {"Authorization": "Bearer " + "t" * 32, "CF-Access-Client-Id": "id.access",
+                                                  "CF-Access-Client-Secret": "s" * 32})
+
+    def test_a_product_with_no_allowance_reads_no_token(self):
+        code, seen = self.run_main(["platform-clawrouter", "ensure-box", "bx4k9t", "c7k2mq", "personal"], str(REPO))
+        self.assertEqual((code, seen), (0, {"router": None}))
+
+
 class Install(unittest.TestCase):
     def test_off_until_activation(self):
         defaults = (FILES.parent / "defaults" / "main.yml").read_text()
         self.assertIn("platform_clawrouter_meter_enabled: false", defaults)
+        self.assertIn("platform_clawrouter_enabled: false", defaults)
+        # The role writes the marker from the reviewed switch; no person does.
+        tasks = (FILES.parent / "tasks" / "clawrouter.yml").read_text()
+        write = tasks.split("- name: Write the ClawRouter enabled marker\n")[1].split("\n- name:")[0]
+        self.assertIn("dest: " + c.ENABLED + "\n", write)
+        self.assertTrue(write.rstrip().endswith("when: platform_clawrouter_enabled"))
+        remove = tasks.split("- name: Remove the ClawRouter enabled marker\n")[1].split("\n- name:")[0]
+        self.assertIn("path: " + c.ENABLED + "\n", remove)
+        self.assertTrue(remove.rstrip().endswith("when: not platform_clawrouter_enabled"))
         self.assertIn("ConditionPathExists=" + c.ENABLED, (FILES / "platform-clawrouter-meter.service").read_text())
         self.assertNotIn("platform-clawrouter", defaults.split("platform_mint_scripts:")[1].split("\n\n")[0])
 
