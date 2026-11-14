@@ -198,7 +198,7 @@ At the time of writing (check the owner files above):
 | `sudo -n platform-tofu list-outputs tofu/<stack>` | Read the stack's outputs (addresses, IDs). Each sensitive output shows as `<sensitive>` |
 | `sudo -n platform-tofu plan\|apply\|destroy-target\|list-outputs tofu/customers@box-<box id>` | The same forms on the own state of one customer box ([tofu/customers](../tofu/customers/README.md#one-state-for-each-box)). It has its own lock, so it runs beside other boxes |
 | `sudo -n platform-testbox plan main` / `sweep <deploy record> main [<plan id> ...]` / `show <run id>` | Internal test boxes (platform#804): `plan` shows the plans, cost and Crabbox commands and calls no provider; `sweep` makes, tests and deletes one cloud box per enabled plan from main's code; `show` prints one run's manifests and the Crabbox machine lists taken after each plan |
-| `sudo -n <script> ...` for each `platform_mint_scripts` entry | Mint or place a key (`mint-token`, `linode-mint-token`, `place-key`, ...), run a role or job (`platform-role-self`, `platform-openbao`, `platform-wazuh`, `platform-workstation`, `platform-customer-gateway`, `platform-staff-keycloak`, `platform-console migrate|stripe-values|runner-token`, `platform-order-setup vultr-keys|stripe-state-key|state-buckets|stripe-state-keys|state-setup <main SHA>`, `backup-key <box id> <main SHA>`, `place-key|replace-key <slot>` and `remove-key vultr-owner`), staff Keycloak jobs |
+| `sudo -n <script> ...` for each `platform_mint_scripts` entry | Mint or place a key (`mint-token`, `linode-mint-token`, `place-key`, ...), run a role or job (`platform-role-self`, `platform-openbao`, `platform-wazuh`, `platform-workstation`, `platform-customer-gateway`, `platform-staff-keycloak`, `platform-console migrate|stripe-values|runner-token`, `platform-order-setup vultr-keys|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes <main SHA>`, `backup-key <box id> <main SHA>`, `place-key|replace-key <slot>` and `remove-key vultr-owner`), staff Keycloak jobs |
 
 
 These forms are root only, and **no operator can run them**:
@@ -301,7 +301,7 @@ nothing; a revoke is a later reviewed step.
 Source support is NOT a live go. See the [ordered setup and uncertainty
 contract](../tofu/gateway-widgets/README.md#first-setup).
 The separate Arc-only `1166 console-migrate|console-stripe-values|console-runner-token SHA`
-and `1166 order-vultr-keys|order-stripe-state-key|order-state-buckets|order-stripe-state-keys|order-state-setup SHA`
+and `1166 order-vultr-keys|order-stripe-state-key|order-state-buckets|order-stripe-state-keys|order-state-setup|order-console-key-scopes SHA`
 and `1166 order-backup-key-<box id> SHA` run root-owned platform-console and
 platform-order-setup for the first team server order: fixed modes at a full
 main SHA. Root copies a value from OpenTofu state to its fixed file, or mints

@@ -498,6 +498,8 @@ class IntegrationTests(unittest.TestCase):
                  "order-stripe-state-keys": ("/usr/local/sbin/platform-order-setup", "stripe-state-keys"),
                  # One device approval for the listed steps of the two jobs above.
                  "order-state-setup": ("/usr/local/sbin/platform-order-setup", "state-setup"),
+                 # More permission groups for the two console tokens; the files are fixed in the job.
+                 "order-console-key-scopes": ("/usr/local/sbin/platform-order-setup", "console-key-scopes"),
                  # Stage 7: the box ID is the only caller value; it becomes its own argument.
                  "order-backup-key-c235hc": ("/usr/local/sbin/platform-order-setup", "backup-key", "c235hc")}
         for name, (owner, *mode) in fixed.items():
@@ -531,7 +533,10 @@ class IntegrationTests(unittest.TestCase):
                      "order-backup-key-c235hc " + sha + " --any-ip", "order-backup-key c235hc " + sha,
                      "order-state-buckets " + sha + " stripe", "order-state-buckets-console " + sha,
                      "order-stripe-state-key tofu/console " + sha, "order-bootstrap " + sha,
-                     "order-state-setup main", "order-state-setup " + sha + " 4", "order-batch " + sha):
+                     "order-state-setup main", "order-state-setup " + sha + " 4", "order-batch " + sha,
+                     "order-console-key-scopes main", "order-console-key-scopes " + sha + " --only-file plan/stripe.env",
+                     "order-console-key-scopes-apply " + sha, "order-console-key-scopes plan/console.env " + sha,
+                     "order-rotate " + sha, "order-key-scopes " + sha):
             wire = "1166 " + tail
             with self.subTest(wire=wire), self.assertRaises(ValueError):
                 forced.commands(wire)
@@ -845,6 +850,8 @@ class IntegrationTests(unittest.TestCase):
                    "staff-keycloak." + name[len("staff-keycloak-"):] if name.startswith("staff-keycloak-") else
                    "openbao." + name[len("openbao-"):])
             self.assertEqual(lanes[key]["lane"], "no-stop", key)
+        # A job that changes a live key is never a no-stop row.
+        self.assertEqual(lanes["order-setup.console-key-scopes"]["lane"], "named-go")
         plan = load("reviewed_plan", ROOT / "ansible/roles/gateway-runner/files/platform-reviewed-plan")
         stacks = sorted("tofu/" + d.name for d in (ROOT / "tofu").iterdir() if d.is_dir() and d.name not in ("modules", "bootstrap"))
         self.assertEqual(sorted(plan.STACKS), stacks)

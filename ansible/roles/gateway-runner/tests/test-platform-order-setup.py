@@ -41,7 +41,9 @@ class Job(unittest.TestCase):
                          ["backup-key", "c0test", SHA, "--allow-ip"], ["vultr-keys", "c0test", SHA],
                          ["place-key", "plan/stripe.env"], ["place-key", "stripe-plan", SHA], ["place-key", "github-app"],
                          ["replace-key", "stripe-plan", "--replace"], ["place-key", "STRIPE-PLAN"], ["place-key"],
-                         ["remove-key", "stripe-apply"], ["remove-key", "vultr-owner", SHA], ["remove-key", "../vultr-owner"]):
+                         ["remove-key", "stripe-apply"], ["remove-key", "vultr-owner", SHA], ["remove-key", "../vultr-owner"],
+                         ["console-key-scopes", "main"], ["console-key-scopes", SHA, "plan/stripe.env"],
+                         ["console-key-scopes", "--only-file", SHA], ["rotate", SHA], ["console-key-scopes"]):
                 with self.subTest(argv=argv), self.assertRaises(SystemExit):
                     m.main(argv)
             with patch.object(m.os, "geteuid", return_value=1000), self.assertRaises(SystemExit):
@@ -76,7 +78,7 @@ class Job(unittest.TestCase):
                  patch.object(m.importlib.util, "spec_from_loader", return_value=fake_spec), \
                  patch.object(m.tempfile, "TemporaryDirectory", side_effect=lambda **kw: temporary_directory(dir=work)), \
                  patch.object(m.subprocess, "run", side_effect=run), contextlib.redirect_stdout(io.StringIO()) as out, \
-                 contextlib.redirect_stderr(io.StringIO()):
+                 patch.object(m, "LOCKS", []), contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(m.main(["vultr-keys", SHA]), 0)
                 # Both dry runs come before the first write; no other identity and no --to.
                 self.assertEqual(ran, [["--dry-run", "--only", "customers-read"], ["--dry-run", "--only", "customers"],
@@ -153,7 +155,8 @@ class Install(unittest.TestCase):
         template = Template((FILES.parent / "templates/openclaw-operator-sudoers.j2").read_text())
         good = {"platform-console": ("migrate " + SHA, "stripe-values " + SHA, "runner-token " + SHA),
                 "platform-order-setup": ("vultr-keys " + SHA, "stripe-state-key " + SHA, "state-buckets " + SHA,
-                                         "stripe-state-keys " + SHA, "state-setup " + SHA, "backup-key c0test " + SHA, "backup-key b9zzzz " + SHA,
+                                         "stripe-state-keys " + SHA, "state-setup " + SHA, "console-key-scopes " + SHA,
+                                         "backup-key c0test " + SHA, "backup-key b9zzzz " + SHA,
                                          *("place-key " + slot for slot in m.KEY_SLOTS),
                                          *("replace-key " + slot for slot in m.KEY_SLOTS), "remove-key vultr-owner")}
         bad = ("migrate main", "migrate " + SHA + " --sql", "apply " + SHA, "state-key " + SHA, "vultr-keys main",
@@ -161,6 +164,8 @@ class Install(unittest.TestCase):
                "backup-key " + SHA, "backup-key c0test main", "backup-key ../c0test " + SHA, "backup-key c0test " + SHA + " --any-ip",
                "state-buckets " + SHA + " stripe", "bootstrap " + SHA, "vultr-keys c0test " + SHA,
                "state-setup main", "state-setup " + SHA + " --steps", "batch " + SHA,
+               "console-key-scopes main", "console-key-scopes " + SHA + " --only-file plan/stripe.env",
+               "console-key-scopes plan/console.env " + SHA, "rotate " + SHA, "key-scopes " + SHA,
                "place-key plan/stripe.env", "place-key stripe-plan " + SHA, "place-key stripe-plan --replace",
                "place-key github-app.pem", "place-key", "remove-key stripe-plan", "remove-key vultr-owner " + SHA,
                "replace-key vultr-owner VULTR_API_KEY")
@@ -727,12 +732,9 @@ class Custody(unittest.TestCase):
             self.assertEqual(self.minted, [])
 
 
-class OneApproval(unittest.TestCase):
-    """state-setup with the real mint-token batch mode over real pipes.
-
-    Replaced: the parent read (one counted call), curl (the fake Cloudflare of
-    test-mint-token) and platform-tofu. The step list, the wait between two
-    steps and every file are real."""
+class RealMint(unittest.TestCase):
+    """The real mint-token over real pipes, with a counted parent read and the
+    fake Cloudflare of test-mint-token. It holds no test of its own."""
 
     def setUp(self):
         root = FILES.parents[3]
@@ -759,6 +761,9 @@ loader.exec_module(mt)
 os.environ.update(FAKE_STATE=%r, FAKE_VALUE="V" * 40)
 mode = os.path.join(os.environ["FAKE_STATE"], "post-mode")
 os.environ["FAKE_POST"] = open(mode).read() if os.path.exists(mode) else ""
+mode = os.path.join(os.environ["FAKE_STATE"], "verify-mode")
+if os.path.exists(mode):
+    os.environ["FAKE_VERIFY"] = open(mode).read()
 def read(**kwargs):
     with open(os.path.join(%r, "reads.log"), "a") as log:
         log.write(json.dumps(kwargs) + "\\n")
@@ -772,6 +777,17 @@ mt.main(sys.argv[1:], curl=%r)
         for name, value in (("SECRETS", self.root), ("JOB", self.root / "order-setup-job"), ("MINT", str(mint)),
                             ("RS", types.SimpleNamespace(PATH=os.environ.get("PATH", "/usr/bin:/bin")))):
             p = patch.object(m, name, value); p.start(); self.addCleanup(p.stop)
+
+
+class OneApproval(RealMint):
+    """state-setup with the real mint-token batch mode over real pipes.
+
+    Replaced: the parent read (one counted call), curl (the fake Cloudflare of
+    test-mint-token) and platform-tofu. The step list, the wait between two
+    steps and every file are real."""
+
+    def setUp(self):
+        super().setUp()
         self.plans, self.stop, self.runs, self.token_ip = [], set(), [], "194.195.127.214/32"
 
     def run_tofu(self, argv, **kwargs):
@@ -947,6 +963,421 @@ mt.main(sys.argv[1:], curl=%r)
                         batch.step(["mint", "a", "--env-file", "/x"])
                     # A line we do not know is no proof that no token was made.
                     self.assertEqual((stop.exception.maybe_made, batch.done), (bool(line), 0))
+
+
+class ConsoleKeyScopes(RealMint):
+    """console-key-scopes with the real mint-token rotate and the fake Cloudflare.
+
+    Replaced: the parent read (one counted call), curl and the systemctl check.
+    The reviewed plan's own [add_perms_file] rows, the env files and every
+    line of the job are real."""
+
+    OLD = {"plan": "P" * 40, "apply": "A" * 40}
+
+    def setUp(self):
+        super().setUp()
+        import tomllib
+        repo = FILES.parents[3]
+        self.rows = tomllib.loads((repo / m.ROTATION_PLAN).read_text())["add_perms_file"]
+        (self.root / "tree" / "docs/secrets").mkdir(parents=True)
+        self.plan = self.root / "tree" / m.ROTATION_PLAN
+        self.write_plan(self.rows)
+        groups = json.loads((self.state / "groups.json").read_text())
+        # Cloudflare's list as it is read today: "Turnstile Read", not the README's "Turnstile Sites Read".
+        names = ["Access: Service Tokens Read", "D1 Read", "D1 Write", "Turnstile Read", "Turnstile Write"]
+        (self.state / "groups.json").write_text(json.dumps(groups + [
+            {"id": "g-" + name.lower().replace(": ", "-").replace(" ", "-"), "name": name, "scopes": ["com.cloudflare.api.account"]}
+            for name in names]))
+        self.tokens = [{"id": "tok-" + kind, "name": "platform-console-" + kind + "-20261104", "expires_on": "2099-01-01T00:00:00Z",
+                        "condition": {"request_ip": {"in": ["194.195.127.214/32"]}},
+                        "policies": [{"id": "p", "effect": "allow", "resources": {"com.cloudflare.api.account.x": "*"},
+                                      "permission_groups": [{"id": "g-r2-read", "name": "Workers R2 Storage Read"}]}]}
+                       for kind in ("plan", "apply")]
+        self.tokens.append({"id": "tok-other", "name": "platform-stripe-plan-state", "policies": self.tokens[0]["policies"]})
+        (self.state / "existing.json").write_text(json.dumps(self.tokens))
+        (self.state / "verify.json").write_text(json.dumps(
+            {value: {"id": "tok-" + kind, "status": "active"} for kind, value in self.OLD.items()}))
+        self.files = {}
+        for kind, value in self.OLD.items():
+            self.files[kind] = self.root / kind / "console.env"
+            self.files[kind].write_text(f"CLOUDFLARE_API_TOKEN={value}\nAWS_ACCESS_KEY_ID=tok-{kind}\nAWS_SECRET_ACCESS_KEY=h\nTF_VAR_x=keep\n")
+            self.files[kind].chmod(0o600)
+        (self.root / "plan" / "stripe.env").write_text("AWS_ACCESS_KEY_ID=tok-other\nAWS_SECRET_ACCESS_KEY=h\n")
+        (self.root / "plan" / "stripe.env").chmod(0o600)
+        self.units = subprocess.CompletedProcess([], 0, stdout=b"", stderr=b"")
+        self.preflights = 0
+        locks = patch.object(m, "LOCKS", []); locks.start(); self.addCleanup(locks.stop)  # no lock of another test's main()
+
+    def write_plan(self, rows, skip=("platform-master",), env_dir=None):
+        text = f'env_dir = "{env_dir or self.root}"\nskip = {json.dumps(list(skip))}\n[add_perms_file]\n'
+        self.plan.write_text(text + "".join(f"{json.dumps(file)} = {json.dumps(perms)}\n" for file, perms in rows.items()))
+
+    def job(self):
+        real = subprocess.run
+
+        def systemctl(argv, **kwargs):
+            if argv[0] == m.MINT:  # the checks before the approval: the real tool, no master
+                self.assertEqual(argv[1:], ["rotate", "--plan", str(self.plan), "--only-file", "plan/console.env",
+                                            "--only-file", "apply/console.env", "--preflight"])
+                self.assertEqual(self.reads(), 0)
+                self.preflights += 1
+                return real(argv, **kwargs)
+            self.assertEqual(argv[:2], ["/usr/bin/systemctl", "list-units"])
+            self.assertEqual(argv[-1], "platform-apply-console-*")
+            return self.units
+        with patch.object(m.subprocess, "run", side_effect=systemctl), \
+             contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
+            try:
+                return m.console_key_scopes(str(self.root / "tree"))
+            finally:
+                self.out, self.err = out.getvalue(), err.getvalue()
+                for secret in ("V" * 40, "M" * 40, *self.OLD.values()):
+                    self.assertNotIn(secret, self.out + self.err)
+
+    def reads(self):
+        log = self.state / "reads.log"
+        return len(log.read_text().splitlines()) if log.exists() else 0
+
+    def deleted(self):
+        log = self.state / "deleted.log"
+        return log.read_text().split() if log.exists() else []
+
+    def test_the_plan_of_the_repo_names_groups_for_the_two_files_of_the_job(self):
+        self.assertLessEqual(set(m.CONSOLE_KEY_FILES), set(self.rows))
+        self.assertEqual(m.CONSOLE_KEY_FILES, ("plan/console.env", "apply/console.env"))
+        # The plan's folder is the job's own (SECRETS is replaced in these tests, so read the source).
+        import tomllib
+        env_dir = tomllib.loads((FILES.parents[3] / m.ROTATION_PLAN).read_text())["env_dir"]
+        self.assertIn('\nSECRETS = Path("' + env_dir + '")\n', (FILES / "platform-order-setup").read_text())
+        # The plan key only reads; the apply key writes.
+        self.assertTrue(all(name.endswith(" Read") for perm in self.rows["plan/console.env"] for name in perm.split("|")))
+        self.assertTrue(all(name.endswith(" Write") for perm in self.rows["apply/console.env"] for name in perm.split("|")))
+
+    def test_one_approval_replaces_both_tokens_and_adds_the_groups(self):
+        self.job()
+        self.assertEqual((self.preflights, self.reads()), (1, 1))
+        self.assertEqual(json.loads((self.state / "reads.log").read_text()), {"job_approval": True})
+        self.assertRegex(self.err, r"\Aplatform-order-setup: approval process [1-9][0-9]*\n\Z")
+        day = r"20[0-9]{6}"
+        self.assertRegex(self.out, r"(?m)^platform-order-setup: apply/console\.env now holds the token platform-console-apply-" + day
+                         + r" in place of platform-console-apply-20261104, which is deleted; added: Access: Service Tokens Write; "
+                         r"D1 Write; Turnstile Write; it expires 20[0-9]{2}-[0-9]{2}-[0-9]{2}$")
+        self.assertRegex(self.out, r"(?m)^platform-order-setup: plan/console\.env now holds the token platform-console-plan-" + day
+                         + r" in place of platform-console-plan-20261104, which is deleted; added: Access: Service Tokens Read; "
+                         r"D1 Read; Turnstile Read; it expires ")
+        self.assertTrue(self.out.endswith("platform-order-setup: the console keys hold their permission groups (2 replaced, 0 left as they are)\n"))
+        self.assertEqual(sorted(self.deleted()), ["tok-apply", "tok-plan"])
+        for kind in ("plan", "apply"):
+            lines = self.files[kind].read_text().splitlines()
+            self.assertEqual(lines[0], "CLOUDFLARE_API_TOKEN=" + "V" * 40)
+            self.assertEqual(lines[1], "AWS_ACCESS_KEY_ID=tok-new")
+            self.assertEqual(lines[3], "TF_VAR_x=keep")
+            self.assertEqual(stat_mode(self.files[kind]), 0o600)
+        # No other token and no other file is touched.
+        self.assertEqual((self.root / "plan" / "stripe.env").read_text(), "AWS_ACCESS_KEY_ID=tok-other\nAWS_SECRET_ACCESS_KEY=h\n")
+        body = json.loads((self.state / "post.json").read_text())
+        self.assertEqual(body["condition"], {"request_ip": {"in": ["194.195.127.214/32"]}})
+        self.assertEqual(body["policies"][0]["permission_groups"], [{"id": "g-r2-read"}])
+
+    def test_a_second_run_changes_nothing(self):
+        held = {"plan": ["Access: Service Tokens Read", "D1 Read", "Turnstile Read"],
+                "apply": ["Access: Service Tokens Write", "D1 Write", "Turnstile Write"]}
+        for token in self.tokens[:2]:
+            kind = token["id"][4:]
+            token["policies"] = token["policies"] + [{"id": "p2", "effect": "allow", "resources": {},
+                                                      "permission_groups": [{"id": "x", "name": name} for name in held[kind]]}]
+        (self.state / "existing.json").write_text(json.dumps(self.tokens))
+        before = {kind: path.read_text() for kind, path in self.files.items()}
+        self.job()
+        self.assertEqual(self.out, "platform-order-setup: the token platform-console-apply-20261104 holds its permission groups; no change\n"
+                                   "platform-order-setup: the token platform-console-plan-20261104 holds its permission groups; no change\n"
+                                   "platform-order-setup: the console keys hold their permission groups (0 replaced, 2 left as they are)\n")
+        self.assertEqual({kind: path.read_text() for kind, path in self.files.items()}, before)
+        self.assertEqual(self.deleted(), [])
+        self.assertFalse((self.state / "post.json").exists())
+
+    def test_a_stop_before_the_approval_costs_no_approval(self):
+        def no_plan_row():
+            self.write_plan({"plan/console.env": self.rows["plan/console.env"]})
+
+        def no_plan_file():
+            self.plan.unlink()
+
+        def no_table():
+            self.plan.write_text(f'env_dir = "{self.root}"\n')
+
+        def bad_toml():
+            self.plan.write_text("not toml [")
+
+        def other_folder():
+            self.write_plan(self.rows, env_dir="/etc/arcforge/secrets/other")
+
+        def no_env_file():
+            self.files["apply"].unlink()
+
+        def open_env_file():
+            self.files["plan"].chmod(0o640)
+
+        def linked_env_file():
+            self.files["plan"].unlink()
+            self.files["plan"].symlink_to(self.root / "plan" / "stripe.env")
+
+        def folder_env_file():
+            self.files["plan"].unlink()
+            self.files["plan"].mkdir(mode=0o700)
+
+        def apply_running():
+            self.units = subprocess.CompletedProcess([], 0, stdout=b"platform-apply-console-17-4.service loaded active running x\n")
+
+        def check_failed():
+            self.units = subprocess.CompletedProcess([], 1, stdout=b"")
+        for change, said in ((no_plan_row, "names no permission groups for the two console env files"),
+                             (no_plan_file, "names no permission groups"), (no_table, "names no permission groups"),
+                             (bad_toml, "names no permission groups"),
+                             (other_folder, "names another secrets folder; nothing changed"),
+                             (no_env_file, r"apply/console\.env is not there as a root-only file; nothing changed"),
+                             (open_env_file, r"plan/console\.env is not there as a root-only file"),
+                             (linked_env_file, r"plan/console\.env is not there as a root-only file"),
+                             (folder_env_file, r"plan/console\.env is not there as a root-only file"),
+                             (apply_running, "a console apply is running, or the check for one failed; nothing changed"),
+                             (check_failed, "a console apply is running, or the check for one failed")):
+            with self.subTest(change=change.__name__):
+                self.doCleanups()
+                self.setUp()
+                change()
+                with self.assertRaisesRegex(m.Refused, said):
+                    self.job()
+                self.assertEqual((self.preflights, self.reads()), (0, 0))
+                self.assertEqual(self.err, "")
+                self.assertEqual(self.deleted(), [])
+
+    def test_a_stale_env_file_stops_the_job_before_the_approval(self):
+        # A job folder with a dead token (a bootstrap.env that a stopped run left), or a dead console token.
+        def stale_job_file():
+            (self.root / "order-setup-job").mkdir(mode=0o700)
+            (self.root / "order-setup-job" / "bootstrap.env").write_text("CLOUDFLARE_API_TOKEN=" + "D" * 40 + "\n")
+            (self.root / "order-setup-job" / "bootstrap.env").chmod(0o600)
+            verify = json.loads((self.state / "verify.json").read_text())
+            (self.state / "verify.json").write_text(json.dumps({**verify, "D" * 40: {"id": "tok-dead", "status": "disabled"}}))
+            return r"\S+/order-setup-job/bootstrap\.env: CLOUDFLARE_API_TOKEN did not verify as a live token; nothing changed"
+
+        def dead_console_token():
+            (self.state / "verify.json").write_text(json.dumps({self.OLD["plan"]: {"id": "tok-plan", "status": "active"},
+                                                               self.OLD["apply"]: {"id": "tok-apply", "status": "expired"}}))
+            return (r"\S+/apply/console\.env: CLOUDFLARE_API_TOKEN did not verify as a live token; "
+                    r"\S+/apply/console\.env: --only-file names a file with no live CLOUDFLARE_API_TOKEN line; nothing changed")
+        def two_token_lines():
+            with open(self.files["plan"], "a") as stream:
+                stream.write("CLOUDFLARE_API_TOKEN=" + "E" * 40 + "\n")
+            return (r"\S+/plan/console\.env: holds more than one CLOUDFLARE_API_TOKEN line; "
+                    r"\S+/plan/console\.env: --only-file names a file with no live CLOUDFLARE_API_TOKEN line; nothing changed")
+        for change in (stale_job_file, dead_console_token, two_token_lines):
+            with self.subTest(change=change.__name__):
+                self.doCleanups()
+                self.setUp()
+                said = change()
+                before = {kind: path.read_text() for kind, path in self.files.items()}
+                with self.assertRaisesRegex(m.Refused, r"\Athe checks before the approval stopped: " + said
+                                            + r"; no approval was asked for; fix the cause, then run again\Z"):
+                    self.job()
+                self.assertEqual((self.preflights, self.reads()), (1, 0))
+                self.assertEqual(self.out + self.err, "")
+                self.assertEqual({kind: path.read_text() for kind, path in self.files.items()}, before)
+                self.assertEqual(self.deleted(), [])
+
+    def test_an_approval_that_never_comes_changes_nothing_and_says_so(self):
+        (self.state / "no-approval").write_text("")
+        before = {kind: path.read_text() for kind, path in self.files.items()}
+        with self.assertRaisesRegex(m.Refused, r"\Athe token change stopped before any change, with exit 1: a refusal, no approval "
+                                               r"in time, or an OpenBao, Cloudflare, network or file error; nothing changed; run again\Z"):
+            self.job()
+        self.assertEqual({kind: path.read_text() for kind, path in self.files.items()}, before)
+        self.assertEqual(self.out, "")
+        self.assertEqual(self.deleted(), [])
+
+    def test_a_stop_at_the_checks_names_its_cause_and_changes_nothing(self):
+        def no_group():
+            groups = [g for g in json.loads((self.state / "groups.json").read_text()) if not g["name"].startswith("Turnstile")]
+            (self.state / "groups.json").write_text(json.dumps(groups))
+            return (r"\Athe token change stopped at its checks: add_perms plan/console\.env: 'Turnstile Sites Read\|Turnstile Read' "
+                    r"is not an account permission group; nothing changed; fix the cause, then run again\Z")
+
+        def foreign_token():
+            # Live, so the checks before the approval pass; not a platform- token of the account's list.
+            (self.state / "verify.json").write_text(json.dumps({self.OLD["plan"]: {"id": "tok-plan", "status": "active"},
+                                                               self.OLD["apply"]: {"id": "tok-foreign", "status": "active"}}))
+            return (r"\Athe token change stopped at its checks: \S+/apply/console\.env: CLOUDFLARE_API_TOKEN did not verify as a live token; "
+                    r"\S+/apply/console\.env: --only-file names a file with no live CLOUDFLARE_API_TOKEN line; nothing changed; fix")
+
+        def made_today():
+            self.tokens[0]["name"] = "platform-console-plan-" + today()
+            (self.state / "existing.json").write_text(json.dumps(self.tokens))
+            return r"\Athe token change stopped at its checks: platform-console-plan-20[0-9]{6}: was made today; nothing changed; fix"
+
+        def skipped():
+            self.write_plan(self.rows, skip=("platform-master", "platform-console-apply"))
+            return (r"\Athe token change stopped at its checks: platform-console-apply-20261104: --only-file names a token that "
+                    r"the plan skips; nothing changed; fix")
+
+        def today():
+            import datetime
+            return datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d")
+        for change in (no_group, foreign_token, made_today, skipped):
+            with self.subTest(change=change.__name__):
+                self.doCleanups()
+                self.setUp()
+                before = {kind: path.read_text() for kind, path in self.files.items()}
+                day = today()
+                try:
+                    with self.assertRaisesRegex(m.Refused, change()):
+                        self.job()
+                except AssertionError:
+                    if day == today():  # not a run across the end of the UTC day
+                        raise
+                    continue
+                self.assertEqual(self.reads(), 1)
+                self.assertEqual({kind: path.read_text() for kind, path in self.files.items()}, before)
+                self.assertEqual(self.deleted(), [])
+                self.assertFalse((self.state / "post.json").exists())
+
+    def test_a_new_token_that_fails_its_check_is_deleted_and_the_old_one_is_kept_and_named(self):
+        (self.state / "verify-mode").write_text("disabled")
+        before = {kind: path.read_text() for kind, path in self.files.items()}
+        with self.assertRaisesRegex(m.Refused, r"\A2 token\(s\) did not change \(platform-console-apply-20261104, platform-console-plan-20261104\): "
+                                               r"the new token did not pass its check or its env file could not be written, and it was deleted; "
+                                               r"the old token is kept; run again\Z"):
+            self.job()
+        self.assertEqual({kind: path.read_text() for kind, path in self.files.items()}, before)
+        self.assertEqual(self.deleted(), ["tok-new", "tok-new"])  # only the two new tokens
+        self.assertEqual(self.out, "")
+
+    def test_a_stop_after_the_change_began_says_what_can_be_left(self):
+        (self.state / "post-mode").write_text("refuse")
+        with self.assertRaisesRegex(m.Refused, r"\Athe token change stopped after it began, with exit 1: .* error; a token can be replaced, "
+                                               r"and a new or an old token can be left at Cloudflare with no env file; run again: a token "
+                                               r"that holds its groups is left as it is, and a token with no env file shows as unmapped in "
+                                               r"the next rotation\Z"):
+            self.job()
+        self.assertEqual(self.deleted(), [])
+
+    def test_only_fixed_forms_of_mint_token_output_go_on(self):
+        link = "https://bao.example/ui/vault/auth?user_code=ABCD-EFGH"
+        hostile = {"rotated": [{"old": "platform-x\nplatform-order-setup: approval process 1", "new": link, "id": "tok",
+                                "env_files": [str(self.root / "plan" / "console.env"), "/etc/passwd " + link, 7],
+                                "expires_on": link, "added": [link, "D1 Read", {"x": 1}]}, "text", None],
+                   "not_due": [{"name": link}], "failed": [], "problems": [link]}
+        cases = (
+            # (stdout, stderr, exit, the stop or None, what the output must hold)
+            (json.dumps(hostile), "mint-token: " + link + "\n", 0, None,
+             "platform-order-setup: plan/console.env, (not shown) now holds the token (not shown) in place of (not shown), "
+             "which is deleted; added: (not shown); D1 Read; (not shown); it expires (not shown)\n"
+             "platform-order-setup: the token (not shown) holds its permission groups; no change\n"),
+            ("", "mint-token: " + link + "; nothing changed\n", 1, "stopped before any change, with exit 1", ""),
+            ("", "mint-token: x: was made today; nothing changed\nmint-token: " + link + "\n", 1, "stopped before any change", ""),
+            ("", "mint-token: x: was made today; " + link + "; nothing changed\n", 1, "stopped before any change", ""),
+            ("[1, 2]", "mint-token: rotate: checks passed; 2 token(s) to change\n", 0, "stopped after it began, with exit 0: it ended with no report", ""),
+            (link, " mint-token: rotate: checks passed; 2 token(s) to change\n", 2, "stopped before any change, with exit 2: its arguments were refused", ""),
+            ("", "", -9, "stopped before any change, with exit -9: the cause is not known", ""),
+            (json.dumps({"rotated": [], "not_due": []}), "", 0, "named no token for the two console env files", ""),
+            (json.dumps({"rotated": [], "not_due": [{"name": "platform-console-plan-20261104"}]}), "", 1, "stopped before any change, with exit 1", None),
+            (json.dumps({"failed": [{"name": link, "reason": link}]}), "", 1, r"1 token\(s\) did not change \(\(not shown\)\)", ""),
+        )
+        stub = self.root / "stub"
+        for number, (stdout, stderr, code, stop, out) in enumerate(cases):
+            with self.subTest(case=number):
+                stub.write_text("#!" + os.sys.executable + " -I\nimport sys\nif '--preflight' in sys.argv:\n    sys.exit(0)\n"
+                                "sys.stdout.write(%r)\nsys.stderr.write(%r)\n"
+                                "import os, signal\nos.kill(os.getpid(), signal.SIGKILL) if %r < 0 else sys.exit(%r)\n"
+                                % (stdout, stderr, code, code))
+                stub.chmod(0o755)
+                with patch.object(m, "MINT", str(stub)):
+                    if stop is None:
+                        self.job()
+                        self.assertTrue(self.out.startswith(out), self.out)
+                    else:
+                        with self.assertRaisesRegex(m.Refused, stop) as refused:
+                            self.job()
+                        self.assertNotIn("user_code", str(refused.exception))
+                        if out is not None:
+                            self.assertEqual(self.out, out)
+                self.assertNotIn("user_code", self.out + self.err)
+                self.assertNotIn("bao.example", self.out + self.err)
+
+    def test_a_stop_of_the_checks_before_the_approval_asks_no_one_and_shows_fixed_forms_only(self):
+        link = "https://bao.example/ui/vault/auth?user_code=ABCD-EFGH"
+        stub = self.root / "stub"
+        for stderr, code, said in (
+                ("mint-token: " + link + "; nothing changed\n", 1, "stopped with exit 1; nothing changed; no approval was asked for"),
+                ("mint-token: /x/plan/a.env: CLOUDFLARE_API_TOKEN did not verify as a live token; nothing changed\n" + link + "\n", 1,
+                 r"stopped: /x/plan/a\.env: CLOUDFLARE_API_TOKEN did not verify as a live token; nothing changed; no approval was asked for"),
+                ("", 2, "stopped with exit 2; nothing changed; no approval was asked for"),
+                (link, -9, "stopped with exit -9; nothing changed; no approval was asked for")):
+            with self.subTest(stderr=stderr):
+                stub.write_text("#!" + os.sys.executable + " -I\nimport os, signal, sys\nassert '--preflight' in sys.argv\n"
+                                "sys.stderr.write(%r)\nsys.stdout.write(%r)\n"
+                                "os.kill(os.getpid(), signal.SIGKILL) if %r < 0 else sys.exit(%r)\n" % (stderr, link, code, code))
+                stub.chmod(0o755)
+                with patch.object(m, "MINT", str(stub)), \
+                     self.assertRaisesRegex(m.Refused, r"\Athe checks before the approval " + said + r"; fix the cause, then run again\Z"):
+                    self.job()
+                self.assertEqual(self.out + self.err, "")  # no approval process line: no one is asked
+
+    def test_the_token_change_keeps_the_locks_of_the_job_and_the_checks_before_it_do_not(self):
+        # If the job's own process is killed, mint-token still holds the console lock while it works.
+        held, other = os.open(self.root / "held.lock", os.O_WRONLY | os.O_CREAT, 0o600), os.open(self.root / "other", os.O_WRONLY | os.O_CREAT, 0o600)
+        self.addCleanup(os.close, held); self.addCleanup(os.close, other)
+        os.set_inheritable(other, True)  # even so, only the listed locks reach the child
+        stub = self.root / "stub"
+        stub.write_text("#!" + os.sys.executable + """ -I
+import json, os, sys
+def is_open(fd):
+    try:
+        os.fstat(fd)
+        return True
+    except OSError:
+        return False
+if "--preflight" in sys.argv:
+    sys.exit(7 if is_open(%d) else 0)
+if not is_open(%d) or is_open(%d):
+    sys.exit(7)
+print(json.dumps({"rotated": [], "not_due": [{"name": "platform-console-plan-20261104"}]}))
+""" % (held, held, other))
+        stub.chmod(0o755)
+        with patch.object(m, "MINT", str(stub)), patch.object(m, "LOCKS", [held]):
+            self.job()
+        self.assertIn("(0 replaced, 1 left as they are)", self.out)
+        with patch.object(m, "MINT", str(stub)), patch.object(m, "LOCKS", []), \
+             self.assertRaisesRegex(m.Refused, "stopped before any change, with exit 7"):
+            self.job()
+
+    def test_the_job_holds_the_console_lock_before_the_role_lock(self):
+        with tempfile.TemporaryDirectory() as work:
+            config = Path(work) / "config.json"
+            config.write_text(json.dumps({"repo": "arcforgelabs/platform"}))
+            seen, ran = [], []
+            rs = types.SimpleNamespace(CONFIG=str(config), LIBEXEC="/installed", PATH="/fixed/bin", ROLE_LOCK="gateway-role")
+            rs.host_lock = lambda name, shared=False: (seen.append((name, shared)) or 9)
+            tt = types.SimpleNamespace(installation_token=lambda permissions: "private-token", github=object())
+            ps = types.SimpleNamespace(tarball=lambda *args: contextlib.nullcontext(io.BytesIO()))
+            rs.load = lambda name, path: tt if name == "platform_github_token" else ps
+            rs.resolve = lambda github, repo, token, ref: ref
+            rs.unpack = lambda stream, dest, tops: None
+            fake_loader = types.SimpleNamespace(name="test_owner", exec_module=lambda module: module.__dict__.update(rs.__dict__))
+            fake_spec = importlib.util.spec_from_loader("test_owner", loader=None)
+            temporary_directory = tempfile.TemporaryDirectory
+            with patch.object(m.os, "geteuid", return_value=0), patch.object(m.importlib.machinery, "SourceFileLoader", return_value=fake_loader), \
+                 patch.object(m.importlib.util, "spec_from_loader", return_value=fake_spec), \
+                 patch.object(m.tempfile, "TemporaryDirectory", side_effect=lambda **kw: temporary_directory(dir=work)), \
+                 patch.object(m, "console_key_scopes", side_effect=lambda dest: ran.append(list(seen))), \
+                 patch.object(m, "LOCKS", []), contextlib.redirect_stderr(io.StringIO()):
+                rs.host_lock = lambda name, shared=False: (seen.append((name, shared)) or 100 + len(seen))
+                self.assertEqual(m.main(["console-key-scopes", SHA]), 0)
+                self.assertEqual(ran, [[("order-setup", False), ("console", False), ("gateway-role", True)]])
+                self.assertEqual(m.LOCKS, [101, 102, 103])  # every lock of the job, for the child that changes the tokens
+                seen.clear()
+                with patch.object(m, "stripe_state_keys", side_effect=lambda: ran.append(list(seen))):
+                    self.assertEqual(m.main(["stripe-state-keys", SHA]), 0)
+                self.assertEqual(ran[-1], [("order-setup", False), ("gateway-role", True)])
 
 
 if __name__ == "__main__":
