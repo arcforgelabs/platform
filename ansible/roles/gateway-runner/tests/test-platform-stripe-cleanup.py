@@ -45,7 +45,7 @@ def fixture():
     targets += [row("product", "prod_inactive" + str(n), name="Archived legacy " + str(n)) for n in range(9)]
     targets += [row("coupon", "legacy-" + str(n), name="Legacy coupon " + str(n)) for n in range(4)]
     targets += [row("webhook_endpoint", "we_legacy", url=sc.OLD_URL)]
-    return {"deploy": 1266, "ready": True, "account": "acct_fixture", "targets": targets, "protected": protected}
+    return {"deploy": 1266, "ready": True, "account": "acct_fixture", "targets": targets, "protected": protected, "protected_price_ids": ["price_new" + str(n) for n in range(6)]}
 
 
 class StripeFixture:
@@ -272,6 +272,14 @@ class Owner(unittest.TestCase):
         self.assertEqual(actual["account"], "acct_14bXQqG07jWG2NIf")
         self.assertEqual(len(actual["targets"]), 15)
         self.assertEqual(len(actual["protected"]), 5)
+
+    def test_protected_price_replacement_is_refused_even_with_six_active_prices(self):
+        obj = self.api.objects.pop("prices/price_new0")
+        obj["id"] = "price_replacement"
+        self.api.objects["prices/price_replacement"] = obj
+        with self.assertRaises(sc.Refused):
+            self.run_owner()
+        self.assertEqual(self.api.writes, [])
 
     def test_missing_protected_object_stops_before_any_write(self):
         self.api.objects["coupons/own-team"] = None

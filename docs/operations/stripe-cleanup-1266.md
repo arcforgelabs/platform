@@ -24,7 +24,8 @@ old endpoint delete. Source support is not installation or live acceptance.
   the three exact new product IDs, own-team coupon ID and console endpoint ID.
   Product names must be exactly Personal claw, Team server and Arc Forge credits
   as a set. Their independently retrieved, complete price inventories must
-  contain exactly six active live prices. All eleven full objects are kept
+  match the six exact source-defined `protected_price_ids` extracted from
+  the existing #1238 evidence, all active and live. All eleven full objects are kept
   only in memory for post-write equality; no price, name or attribute is guessed.
 - Row schema is `{"kind": "product", "id": "prod_…", "expect": {"name": "exact name"}}`.
   Target products/coupons require exact names; endpoint requires exact URL.
@@ -108,7 +109,7 @@ review consumers, install reviewed source, rehearse
 check/admit and record live result. No live provider call or role install was
 performed by this source task.
 
-Local focused evidence at the final source task: cleanup **15 pass**, existing
+Local focused evidence at the final source task: cleanup **16 pass**, existing
 operator client **22 pass**, detached jobs **17 pass**, batch **31 pass**; Python
 compilation and diff whitespace checks passed. Provider, sudo/sshd admission,
 role installation, independent review and required remote CI were not run here.

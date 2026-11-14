@@ -137,5 +137,13 @@
         "url": "https://platform.arcforge.au/webhooks/stripe"
       }
     }
+  ],
+  "protected_price_ids": [
+    "price_1UbgwxG07jWG2NIf7KjonZ8n",
+    "price_1UbgwxG07jWG2NIfD5nkEkzi",
+    "price_1UbgwxG07jWG2NIfJbphhZlf",
+    "price_1UbgwxG07jWG2NIfkomPCHOM",
+    "price_1UbgwxG07jWG2NIflshyJPOA",
+    "price_1UbgwxG07jWG2NIfxmRS5vCF"
   ]
 }

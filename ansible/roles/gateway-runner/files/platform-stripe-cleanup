@@ -67,14 +67,18 @@ def credential():
 
 def manifest(dest):
     data = json.loads((Path(dest) / MANIFEST).read_bytes())
-    if set(data) != {"deploy", "ready", "account", "targets", "protected"} or data["deploy"] != 1266 or data["ready"] is not True:
+    if set(data) != {"deploy", "ready", "account", "targets", "protected", "protected_price_ids"} or data["deploy"] != 1266 or data["ready"] is not True:
         raise Refused("the exact reviewed manifest is not complete")
     if not isinstance(data["account"], str) or not re.fullmatch(r"acct_[A-Za-z0-9]+", data["account"]):
         raise Refused("the reviewed dashboard account provenance is missing")
     targets, protected = data["targets"], data["protected"]
     if not isinstance(targets, list) or not isinstance(protected, list) or len(protected) != 5:
         raise Refused("the manifest must name the five protected roots of the eleven new objects")
-    seen = set()
+    ids = data["protected_price_ids"]
+    if (not isinstance(ids, list) or len(ids) != 6 or len(set(ids)) != 6
+            or any(not isinstance(ident, str) or not re.fullmatch(r"price_[A-Za-z0-9]+", ident) for ident in ids)):
+        raise Refused("the six exact protected price IDs are missing or repeated")
+    seen = set(ids)
     for rows in (targets, protected):
         for row in rows:
             if not isinstance(row, dict) or set(row) != {"kind", "id", "expect"} or row["kind"] not in KINDS:
@@ -221,8 +225,9 @@ def preflight(api, data):
             if detail != obj or path_of(price) in protected:
                 raise Refused("protected price inventory changed or repeated")
             protected[path_of(price)] = detail
-    if len(protected) != 11:
-        raise Refused("protected catalogue does not contain exactly six active prices")
+    if (len(protected) != 11 or {obj["id"] for obj in protected.values() if obj["object"] == "price"}
+            != set(data["protected_price_ids"])):
+        raise Refused("protected catalogue differs from the six exact active price IDs")
     work = []
     for row in data["targets"]:
         if checked(row, api.call("GET", path_of(row))):
