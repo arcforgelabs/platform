@@ -174,10 +174,10 @@ class AccessToken(unittest.TestCase):
                 c.access_token("/tree", run=lambda *a, **k: done)
             self.assertNotIn("aaaa", str(refused.exception))
 
-    def test_the_admin_file_holds_the_admin_token_only(self):
-        self.assertEqual(c.admin_token({"admin_token": "t" * 32}), "t" * 32)
-        for bad in ({"admin_token": "t" * 32, "access_client_id": "i", "access_client_secret": "s"},
-                    {}, [], {"admin_token": 5}, {"admin_token": "short"}, {"admin_token": "t" * 20 + "\n"}):
+    def test_the_admin_token_file_is_one_token(self):
+        self.assertEqual(c.admin_token("t" * 32 + "\n"), "t" * 32)
+        old_form = json.dumps({"admin_token": "t" * 32, "access_client_id": "i", "access_client_secret": "s"})
+        for bad in ("", "short\n", "t" * 20 + " " + "t" * 20, "t" * 32 + "\nsecond line", old_form):
             with self.assertRaises(c.Refused):
                 c.admin_token(bad)
 
@@ -193,16 +193,16 @@ class AccessToken(unittest.TestCase):
             return "done"
 
         with tempfile.TemporaryDirectory() as d:
-            enabled, admin = os.path.join(d, "enabled"), os.path.join(d, "admin.json")
+            enabled, admin = os.path.join(d, "enabled"), os.path.join(d, "admin-token")
             Path(enabled).write_text("")
-            Path(admin).write_text(json.dumps({"admin_token": "t" * 32}))
-            old = (c.ENABLED, c.ADMIN, c.access_token, c.ensure_box, c.os.geteuid)
-            c.ENABLED, c.ADMIN, c.access_token, c.ensure_box, c.os.geteuid = enabled, admin, access, ensure, lambda: 0
+            Path(admin).write_text("t" * 32 + "\n")
+            old = (c.ENABLED, c.ADMIN_TOKEN, c.access_token, c.ensure_box, c.os.geteuid)
+            c.ENABLED, c.ADMIN_TOKEN, c.access_token, c.ensure_box, c.os.geteuid = enabled, admin, access, ensure, lambda: 0
             os.environ["PLATFORM_CHECKOUT"] = tree
             try:
                 code = c.main(argv)
             finally:
-                c.ENABLED, c.ADMIN, c.access_token, c.ensure_box, c.os.geteuid = old
+                c.ENABLED, c.ADMIN_TOKEN, c.access_token, c.ensure_box, c.os.geteuid = old
                 del os.environ["PLATFORM_CHECKOUT"]
         return code, seen
 

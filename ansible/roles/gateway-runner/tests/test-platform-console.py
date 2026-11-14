@@ -55,6 +55,12 @@ class Job(unittest.TestCase):
                 self.assertEqual(m.main(["migrate", "main"]), 0)
                 self.assertIn(("console", False), seen)
                 self.assertIn(("gateway-role", True), seen)
+                # runner-token reads tofu/console: platform-tofu output takes that lock, not this job.
+                seen.clear()
+                with patch.object(m, "runner_token", return_value=0) as placed:
+                    self.assertEqual(m.main(["runner-token", "main"]), 0)
+                self.assertEqual(seen, [("gateway-role", True)])
+                self.assertEqual(placed.call_args.args[1], {"PATH": "/fixed/bin", "HOME": "/root", "LANG": "C.UTF-8"})
                 with patch.object(m.subprocess, "run", return_value=types.SimpleNamespace(stdout="platform-apply-console-1700000000-42.service loaded active running x")), self.assertRaises(ValueError):
                     m.main(["migrate", "main"])
                 rs.resolve = lambda *args: (_ for _ in ()).throw(ValueError("off-main"))
@@ -107,6 +113,37 @@ class StripeValues(unittest.TestCase):
                 raise AssertionError("no write on a bad output")
             with patch.object(m.subprocess, "run", side_effect=run), self.assertRaises(ValueError):
                 m.stripe_values("/trusted", {})
+
+
+class RunnerToken(unittest.TestCase):
+    TOKEN = {"client_id": "0123456789abcdef0123456789abcdef.access", "client_secret": "5ec" * 20}
+
+    def test_places_the_token_on_stdin_only_and_never_prints_it(self):
+        calls = []
+        def run(cmd, **kw):
+            if cmd[0] == m.PLATFORM_TOFU:
+                self.assertEqual(cmd[1:], ["output", "tofu/console"])
+                return types.SimpleNamespace(returncode=0, stdout=json.dumps(
+                    {"order_runner_api_token": {"sensitive": True, "value": self.TOKEN}, "other": {"value": 1}}).encode())
+            self.assertNotIn("5ec", " ".join(cmd))
+            calls.append((cmd, json.loads(kw["input"])))
+            return types.SimpleNamespace(returncode=0)
+        with patch.object(m.subprocess, "run", side_effect=run), contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(m.runner_token("/trusted", {}), 0)
+        self.assertNotIn("5ec", out.getvalue())
+        self.assertEqual(calls, [([m.PLACE_KEY, "order-runner/runner-api-token.json", "--replace"], self.TOKEN)])
+
+    def test_refuses_a_stack_with_no_runner_token_before_any_write(self):
+        for value in (None, {}, {"client_id": "x"}, {**TOKEN_EXTRA, "more": "x"}, "text"):
+            def run(cmd, value=value, **kw):
+                if cmd[0] == m.PLATFORM_TOFU:
+                    return types.SimpleNamespace(returncode=0, stdout=json.dumps({"order_runner_api_token": {"value": value}}).encode())
+                raise AssertionError("no write on a bad output")
+            with patch.object(m.subprocess, "run", side_effect=run), self.assertRaises(ValueError):
+                m.runner_token("/trusted", {})
+
+
+TOKEN_EXTRA = RunnerToken.TOKEN
 
 
 if __name__ == "__main__":

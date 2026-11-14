@@ -6,6 +6,10 @@
               sudo place-key --copy <plan|apply>/<from>.env <plan|apply>/<stack>.env <NAME>
     <pem>   | sudo place-key github-app.pem [--replace]
     <json>  | sudo place-key github-app.json [--replace]
+    <value> | sudo place-key order-runner/stripe-restricted-key [--replace]
+    <value> | sudo place-key clawrouter/admin-token [--replace]
+    <value> | sudo place-key clawrouter/metronome-key [--replace]
+    <json>  | sudo place-key order-runner/runner-api-token.json [--replace]
 
 For keys that only a person can make in a vendor console (a Tailscale OAuth
 client, a Linode token, a Vultr owner key, the GitHub App key; #215 step 2.1;
@@ -16,6 +20,12 @@ kept out of git.
 another, so an operator with no root shell can lend a stack a key for one
 run (tofu/retire borrows the svc-work-gateway key to delete prod-forge-work,
 #511). A write key never goes into a plan file.
+The last four are the key files of two root jobs (KEY_FILES): the order
+runner's read-only Stripe key and its console API token, and ClawRouter's
+admin token and Metronome key for platform-clawrouter. Each is one file in
+the job's own folder, which this script makes (root, 0700) when it is
+missing. platform-console runner-token places the console API token from
+tofu/console's outputs as root, so no operator sees it.
 The operator's workstation reads the key from the clipboard and sends it on
 stdin over SSH. Operators run this through sudo, so they can place a key
 without a root shell; they still cannot read any key back.
@@ -149,6 +159,20 @@ VALUE_RES["TF_VAR_stripe_api_key"] = re.compile(r"^rk_live_[A-Za-z0-9]{20,200}$"
 STRIPE_ENV_FILES = ("plan/stripe.env", "apply/stripe.env")
 GRAFANA_ONLY_NAMES = ("TF_VAR_irm_username",)
 GRAFANA_ENV_FILES = ("plan/grafana.env", "apply/grafana.env")
+# Key files of root jobs, each in the job's own folder under SECRETS: target ->
+# the form of its one value. A fixed list: no other folder or file is made.
+HEADER_VALUE = r"[\x21-\x7e]{16,512}"  # no space, no control character
+KEY_FILES = {
+    # platform-order-runner STRIPE_KEY: Subscriptions, Invoices, Coupons read.
+    "order-runner/stripe-restricted-key": re.compile(r"^rk_(live|test)_[A-Za-z0-9]{20,200}$"),
+    # platform-clawrouter ADMIN_TOKEN and METRONOME_KEY.
+    "clawrouter/admin-token": re.compile(f"^{HEADER_VALUE}$"),
+    "clawrouter/metronome-key": re.compile(f"^{HEADER_VALUE}$"),
+}
+# platform-order-runner RUNNER_API_TOKEN: the two Access headers of the
+# console's runner API (tofu/console output order_runner_api_token).
+RUNNER_TOKEN = "order-runner/runner-api-token.json"
+RUNNER_TOKEN_RES = {"client_id": re.compile(r"^[0-9A-Za-z._-]{8,128}$"), "client_secret": re.compile(f"^{HEADER_VALUE}$")}
 PEM_RE = re.compile(r"^-----BEGIN (RSA )?PRIVATE KEY-----\n[A-Za-z0-9+/=\n]+-----END (RSA )?PRIVATE KEY-----\n?$")
 MAX_INPUT = 8192
 # Root. The tests set their own uid here.
@@ -402,6 +426,45 @@ def place_app_file(secrets: str, target: str, text: str, replace: bool) -> str:
     return action
 
 
+def place_key_file(secrets: str, target: str, text: str, replace: bool) -> str:
+    """One key file of a root job (KEY_FILES, RUNNER_TOKEN), never printed."""
+    if target == RUNNER_TOKEN:
+        try:
+            token = json.loads(text)
+        except ValueError:
+            die("stdin did not hold JSON")
+        if not isinstance(token, dict) or set(token) != set(RUNNER_TOKEN_RES) or not all(
+                isinstance(token[k], str) and form.match(token[k]) for k, form in RUNNER_TOKEN_RES.items()):
+            die(f'{target} must be {{"client_id": <text>, "client_secret": <text>}}')
+        text = json.dumps(token) + "\n"
+    else:
+        value = text.strip("\n")
+        if not KEY_FILES[target].match(value):
+            die(f"stdin did not hold one value of the form of {target}")
+        text = value + "\n"
+    check_folder(secrets)
+    folder = os.path.join(secrets, os.path.dirname(target))
+    try:
+        os.mkdir(folder, 0o700)
+    except FileExistsError:
+        pass
+    check_folder(folder)
+    path = os.path.join(secrets, target)
+    held = lock(folder)
+    try:
+        try:
+            check_file(path)
+            if not replace:
+                die(f"{path} exists; pass --replace to change it")
+            action = "replaced"
+        except FileNotFoundError:
+            action = "added"
+        write(path, text)
+    finally:
+        os.close(held)
+    return action
+
+
 def main(argv: list[str], stdin: str | None = None, secrets: str = SECRETS) -> None:
     if argv[:1] == ["--remove"]:
         if len(argv) != 3:
@@ -428,6 +491,9 @@ def main(argv: list[str], stdin: str | None = None, secrets: str = SECRETS) -> N
     target = args[0]
     if target in ("github-app.pem", "github-app.json") and len(args) == 1:
         action = place_app_file(secrets, target, data, replace)
+        print(f"place-key: {target} {action}")
+    elif (target in KEY_FILES or target == RUNNER_TOKEN) and len(args) == 1:
+        action = place_key_file(secrets, target, data, replace)
         print(f"place-key: {target} {action}")
     elif len(args) == 2:
         action = place_env(secrets, target, args[1], data.strip("\n"), replace)
