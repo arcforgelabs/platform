@@ -43,6 +43,9 @@ git -C "$work/src" -c advice.detachedHead=false checkout --quiet "$commit"
 mkdir -p "$out"
 cp "$work/out/index.js" "$out/index.js"
 cp -R "$work/src/admin/dist" "$out/assets"
+# Upstream's own Worker config, for review of the bindings, assets and
+# compatibility settings that tofu/clawrouter-router writes. Not uploaded.
+cp "$work/src/wrangler.toml" "$out/upstream-wrangler.toml"
 (cd "$out" && find . -type f ! -name SHA256SUMS | LC_ALL=C sort | xargs sha256sum > SHA256SUMS)
 echo "built $repo $tag ($commit) into $out"
 
