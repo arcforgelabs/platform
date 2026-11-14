@@ -447,6 +447,35 @@ dropped the job's stderr (so the lock `waiting:` and `got` lines never
 showed), and Arc saw the output only when the job ended. A dropped connection
 made the outcome UNKNOWN. So one Arc session ran one job at a time.
 
+That was a limit of the old client, not a rule. Arc can run in many sessions
+at the same time. The [code locks](gateway-access.md) are the only rule for
+which jobs run together: jobs with different locks run side by side, a job on
+the same box or stack waits in line, and a role run takes the gateway alone.
+A line for Arc says if it can start now or must wait.
+
+#### One bundle for each package of work
+
+Samuel, 14 November 2026: Arc can start child sessions or subagents that work
+in parallel. So a thread gives Arc one prompt for a whole package of work,
+not one line for each job. The bundle has this shape:
+
+1. **Go.** One line: the Deploy record or records, each with its full commit.
+   Samuel's paste of the bundle is his go for exactly the parts it names.
+2. **Parts.** Each part is small and has one scope, so one child session can
+   do it in its own context: the record, the commit, the exact wires in
+   order, the check numbers, and where to post the result.
+3. **Order.** Each part says `parallel` (different locks; start it now) or
+   `after <part>` (it needs that part's result, the same box or stack, or a
+   role run, which takes the gateway alone).
+4. **Approvals.** One list of every hardware-key approval in the bundle, in
+   the order they show, so Samuel does them in one sitting. A child session
+   starts `781 device-pickup <pid>` as soon as its approval line shows.
+5. **Stop rule.** A part that fails stops only the parts that are `after` it.
+   The parent session posts one summary with the result of each part.
+
+A bundle gives no new authority. Each part still needs its Deploy record, its
+lane and the code locks, and a part that the bundle does not name does not run.
+
 Three more wire forms on the same certificate route. None adds a sudo rule:
 
 | Wire form | What it does |
