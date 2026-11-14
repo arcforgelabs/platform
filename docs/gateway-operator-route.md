@@ -479,6 +479,25 @@ not one line for each job. The bundle has this shape:
 A bundle gives no new authority. Each part still needs its Deploy record, its
 lane and the code locks, and a part that the bundle does not name does not run.
 
+#### Sign-in and browser steps go through `/desktop`
+
+Samuel, 14 November 2026: every sign-in step and every browser task in a
+handover to Arc uses Arc's `/desktop` skill. `/desktop` is a skill on Arc's
+gateway, not in this repository. It works on Samuel's virtual desktops on his
+own machine, where Samuel can sign in and touch his YubiKey.
+
+- A handover or bundle part with a sign-in or browser step says
+  `/desktop` at that step. Examples: a provider console click, a permission
+  click, making or copying a key in a provider page, and a sign-in to a
+  provider account.
+- Arc does the browser work. Samuel only signs in and touches his YubiKey
+  when the page asks. He does not do the clicks by hand.
+- The rule changes no gate. The step still needs its Deploy record, its lane
+  and Samuel's go. A key that a page shows still goes to its vault or key
+  input job only, never to chat, a log or model input.
+- The gateway jobs on this route (the SSH wires) are not browser work. They
+  do not change.
+
 Three more wire forms on the same certificate route. None adds a sudo rule:
 
 | Wire form | What it does |
