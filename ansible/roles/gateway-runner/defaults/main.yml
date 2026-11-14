@@ -239,6 +239,9 @@ platform_mint_scripts:
   # Fixed Gandalf widget state/bootstrap/mint/DNS job (Deploy #1184).
   - src: ansible/roles/gateway-runner/files/platform-gateway-widgets
     dest: platform-gateway-widgets
+  # Fixed set-up jobs of the first team server order (handover #1166).
+  - src: ansible/roles/gateway-runner/files/platform-order-setup
+    dest: platform-order-setup
   # Fixed delete of one retired Cloudflare Worker through tofu/retire
   # (hooks.arcforge.au, connect.arcforge.au; Deploy #1047).
   - src: ansible/roles/gateway-runner/files/platform-retire-worker

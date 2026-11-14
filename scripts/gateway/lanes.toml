@@ -39,6 +39,10 @@ why = "installs reviewed gateway tools only, beside other jobs; refuses if the r
 lane = "no-stop"
 why = "apply at the record's exact add and change counts, with no delete; an add with a cost goes to named-go"
 
+[job."reviewed-apply.apply-vultr-identities"]
+lane = "named-go"
+why = "makes Vultr API users and their keys with the one-time owner key (first team server order, #1166)"
+
 [job."tofu.apply"]
 lane = "named-go"
 why = "a hand apply has no count check in code"
@@ -262,6 +266,38 @@ why = "read-only report of a stopped widgets job; one device approval for the to
 [job."place-key.place"]
 lane = "one-sitting"
 why = "a copied key placed from Samuel's session"
+
+[job."console.migrate"]
+lane = "no-stop"
+why = "adds the reviewed order database tables in their pinned order; a migration that deletes goes to named-go"
+
+[job."console.stripe-values"]
+lane = "named-go"
+why = "root copies the Stripe webhook secret and price IDs from state to the console env files; no person sees the secret"
+
+[job."console.runner-token"]
+lane = "named-go"
+why = "root copies the order runner's console API token from state to its key file; no person sees it"
+
+[job."order-setup.vultr-keys"]
+lane = "named-go"
+why = "root copies the two tofu/customers Vultr keys from state to their env files; no person sees them"
+
+[job."order-setup.stripe-state-key"]
+lane = "no-stop"
+why = "makes the encryption key of the new tofu/stripe state once and prints its ciphertext only; no provider change"
+
+[job."order-setup.state-buckets"]
+lane = "named-go"
+why = "makes the stripe and clawrouter-access state buckets with an account R2 write token that lives 1 hour; Samuel approves its mint and its revoke on his device"
+
+[job."order-setup.stripe-state-keys"]
+lane = "one-sitting"
+why = "two R2 state keys for tofu/stripe, each minted with Samuel's device approval"
+
+[job."order-setup.backup-key"]
+lane = "one-sitting"
+why = "stage 7 backup key of one ordered box, minted with Samuel's device approval; bucket and host address come from the box's own state"
 
 [job."retire-worker.delete"]
 lane = "named-go"

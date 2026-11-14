@@ -148,7 +148,7 @@ At the time of writing (check the owner files above):
 | `sudo -n platform-tofu list-outputs tofu/<stack>` | Read the stack's outputs (addresses, IDs). Each sensitive output shows as `<sensitive>` |
 | `sudo -n platform-tofu plan\|apply\|destroy-target\|list-outputs tofu/customers@box-<box id>` | The same forms on the own state of one customer box ([tofu/customers](../tofu/customers/README.md#one-state-for-each-box)). It has its own lock, so it runs beside other boxes |
 | `sudo -n platform-testbox plan main` / `sweep <deploy record> main [<plan id> ...]` / `show <run id>` | Internal test boxes (platform#804): `plan` shows the plans, cost and Crabbox commands and calls no provider; `sweep` makes, tests and deletes one cloud box per enabled plan from main's code; `show` prints one run's manifests and the Crabbox machine lists taken after each plan |
-| `sudo -n <script> ...` for each `platform_mint_scripts` entry | Mint or place a key (`mint-token`, `linode-mint-token`, `place-key`, ...), run a role or job (`platform-role-self`, `platform-openbao`, `platform-wazuh`, `platform-workstation`, `platform-customer-gateway`, `platform-staff-keycloak`, `platform-console migrate|stripe-values|runner-token`), staff Keycloak jobs |
+| `sudo -n <script> ...` for each `platform_mint_scripts` entry | Mint or place a key (`mint-token`, `linode-mint-token`, `place-key`, ...), run a role or job (`platform-role-self`, `platform-openbao`, `platform-wazuh`, `platform-workstation`, `platform-customer-gateway`, `platform-staff-keycloak`, `platform-console migrate|stripe-values|runner-token`, `platform-order-setup vultr-keys|stripe-state-key|state-buckets|stripe-state-keys <main SHA>` and `backup-key <box id> <main SHA>`), staff Keycloak jobs |
 
 
 These forms are root only, and **no operator can run them**:
@@ -211,7 +211,7 @@ read-only checks (`openbao-playbook-check`, `-raft-playbook-check`,
 with a person. A Deploy record and the code locks still apply.
 The separate Arc-only `1118 tofu-apply-<stack> SHA <add> <change>` runs
 root-owned platform-reviewed-apply for `tofu/prod-forge-openbao`,
-`tofu/grafana`, `tofu/stripe`, `tofu/console` or `tofu/clawrouter-access` only. It applies the saved plan
+`tofu/grafana`, `tofu/stripe`, `tofu/console`, `tofu/clawrouter-access` or `tofu/vultr-identities` only. It applies the saved plan
 only when it is exactly the Deploy record's creates and updates, with no
 delete, replace, import or move, then checks that a second plan is empty; see
 [bounded reviewed apply](gateway-operator-route.md#bounded-reviewed-apply-1118).
@@ -239,6 +239,16 @@ parent read). It writes, clears and revokes nothing; a clear or a revoke is a
 later reviewed step.
 Source support is NOT a live go. See the [ordered setup and uncertainty
 contract](../tofu/gateway-widgets/README.md#first-setup).
+The separate Arc-only `1166 console-migrate|console-stripe-values|console-runner-token SHA`
+and `1166 order-vultr-keys|order-stripe-state-key|order-state-buckets|order-stripe-state-keys SHA`
+and `1166 order-backup-key-<box id> SHA` run root-owned platform-console and
+platform-order-setup for the first team server order: fixed modes at a full
+main SHA. Root copies a value from OpenTofu state to its fixed file, or mints
+a key with a person's device approval, and prints names only. The state
+bucket job admits only creates of the `stripe` and `clawrouter-access`
+buckets, and its 1 hour token is revoked when it ends. They grant no general
+platform-tofu, place-key or mint script; see
+[first team server order jobs](gateway-operator-route.md#first-team-server-order-jobs-1166).
 The separate Arc-only `1047 retire-worker-hooks SHA` and
 `1047 retire-worker-connect SHA` run root-owned platform-retire-worker for
 that one retired Worker and its custom domain in `tofu/retire`: three

@@ -1168,6 +1168,8 @@ def mint_ask(box: str) -> str:
         f"  --env-file {BACKUP_ENV.format(box=box)}",
         "```",
         "",
+        f"On Arc's route the fixed job `1166 order-backup-key-{box} <full main SHA>` does both steps"
+        " (platform-order-setup backup-key), with the same approval.",
         "The runner goes on at its next tick. Never paste the key here.",
     ])
 
