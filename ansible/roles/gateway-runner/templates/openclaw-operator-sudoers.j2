@@ -9,6 +9,8 @@ Defaults:{{ platform_cert_operator.account }} env_reset, !requiretty
 # Read-only plans of every stack (#1020, #1066, deploy gate step 4); never expose platform-tofu itself to this account.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-plan ^tofu/(arc-a2a|clawrouter-access|clawsweeper-worker|console|crabbox-coordinator|customers|docs-site|edge-logs|edge-rules|estate|gateway-widgets|github|grafana|keycloak|keycloak-host|maintenance-gateway|oce-canary|octopool|prod-forge-gateway|prod-forge-openbao|retire|staff-keycloak|staff-keycloak-host|stripe|tailscale|vultr-identities|wazuh-host|work-gateway|xforge-p4-backup|zone-security) [0-9a-f]{40}$
 # Bounded apply at the Deploy record's exact counts, no delete (#1118); never platform-tofu itself.
+# #1191: the counts of a plan with the apply keys, for a stack with no read-only plan key yet; never applies.
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^count tofu/(keycloak|keycloak-host) [0-9a-f]{40}$
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^tofu/(prod-forge-openbao|grafana|stripe|console|clawrouter-access|keycloak|keycloak-host|vultr-identities) [0-9a-f]{40} (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})$
 # First set-up of one named stack (#1196): state key ciphertext, and the attended mint of its two key files.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-stack-setup ^(state-key|keys) clawrouter-access [0-9a-f]{40}$
@@ -20,14 +22,16 @@ arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-customer-gateway ^(ch
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-staff-keycloak ^(check|apply) [0-9a-f]{40}$
 # #1191: the mail token from OpenBao into plan/ and apply/keycloak.env, the files of the plan and apply routes.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-keycloak ^mail-delivery [0-9a-f]{40}$
+# #1212/#1166: the console's two Keycloak admin keys from state outputs into OpenBao, check-and-set 0.
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-keycloak ^console-handoff [0-9a-f]{40}$
 # OpenBao: dry runs and read-only checks only. The real playbooks and every key step stay with a person.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-openbao ^(playbook-check|raft-playbook-check|unseal-playbook-check|agent-check|agent|raft-check|snapshot-check|transit-check|gate) [0-9a-f]{40}$
 # Fixed retired-Worker delete (#1047); the Deploy record and Samuel's go still apply.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-retire-worker ^(hooks|connect) [0-9a-f]{40}$
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-gateway-widgets ^(state-key|bootstrap-plan|bootstrap|mint|plan|apply|reconcile|clear-bootstrap-marker) [0-9a-f]{40}$
-# First team server order (#1166): the three fixed console jobs and the fixed
+# First team server order (#1166): the four fixed console jobs and the fixed
 # order set-up jobs, each at a full reviewed main SHA. No main alias, no option.
-arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-console ^(migrate|stripe-values|runner-token) [0-9a-f]{40}$
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-console ^(migrate|stripe-values|runner-token|account-values) [0-9a-f]{40}$
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-order-setup ^(vultr-keys|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes) [0-9a-f]{40}$
 # Stage 7 backup key of one box: the box ID only, then the SHA.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-order-setup ^backup-key [bc][0-9a-hjkmnp-tv-z]{5} [0-9a-f]{40}$

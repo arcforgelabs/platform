@@ -41,15 +41,25 @@ Customer accounts (platform#821, `accounts.tf`) add, all or none:
 
 | `STAFF_ACCOUNT_ID` | plain var | `staff_account_id` (default `c235hc`, the same as `tofu/keycloak` output `internal_account_id`): the Arc Forge account. Only with the account values. Its live members get `staff: true` on `/api/me`, and that account comes first. Invites and removals on it answer 409: the staff roster owns its members. |
 
-The three secrets go into `apply/console.env` by the existing place step and
-live in this stack's encrypted state. Until all are set, the Worker gets
-none, and its account routes answer 404.
+The three secrets and the admin API address go into `apply/console.env` by
+two fixed jobs, and live in this stack's encrypted state:
+`platform-keycloak console-handoff` writes the two OpenBao paths from the
+Keycloak stacks' outputs, then `platform-console account-values` (wire
+`1166 console-account-values SHA`) copies them and the address to the file.
+No person sees a value. Until all are set and `order_db_bound` is true, the
+Worker gets none, and its account routes answer 404: the Worker writes its
+audit log of account changes to the order database, so no account write runs
+without it.
 
 ## Deploy the Worker
 
 `cloudflare_workers_script.console` (`arcforge-console`) and
 `cloudflare_workers_custom_domain.console` exist only when
 `console_bundle_dir` is set; the address also needs `serve_hostname = true`.
+Both are the default since the first deployment (platform#1166):
+`console_bundle_dir = "bundle"` and `serve_hostname = true`. Before 14 Nov
+2026 this stack was never applied. The Access app is made before the
+address, so the address is never open.
 
 ```text
 pull request that changes ui/
@@ -58,8 +68,8 @@ pull request that changes ui/
      tofu/console/bundle/ (dist/ + dist-worker/index.js and its map)
   -> CI lane checks-ui rebuilds ui/ at the same commit on a GitHub-hosted
      runner and requires the same files
-  -> merge, then a separate Deploy record: the gateway applies with
-     console_bundle_dir = "bundle"
+  -> merge, then a separate Deploy record: the gateway applies the commit
+     (console_bundle_dir = "bundle" is the default)
 ```
 
 The bundle comes in by pull request, like any other change, so the gateway
@@ -79,8 +89,8 @@ Names only, `root:root 0600` on prod-forge-gateway in
 
 | File | Contents |
 |---|---|
-| `plan/console.env` | `CLOUDFLARE_API_TOKEN`: Access Apps and Policies Read, Access Identity Providers Read, Workers KV Storage Read, Workers Scripts Read, Zone Read for arcforge.au. `AWS_*`: Item Read on `arcforge-platform-tfstate-console` only. |
-| `apply/console.env` | `CLOUDFLARE_API_TOKEN`: Access Apps and Policies Write, Access Identity Providers Read, Workers KV Storage Write, Workers Scripts Write, Zone Read, Workers Routes Write and DNS Write for arcforge.au. `AWS_*`: Item Write on the state bucket only. |
+| `plan/console.env` | `CLOUDFLARE_API_TOKEN`: Access: Apps and Policies Read, Access: Organizations, Identity Providers, and Groups Read, Workers KV Storage Read, Workers Scripts Read; Zone Read for arcforge.au. `AWS_*`: Item Read on `arcforge-platform-tfstate-console` only. |
+| `apply/console.env` | `CLOUDFLARE_API_TOKEN`: Access: Apps and Policies Write, Access: Organizations, Identity Providers, and Groups Read, Workers KV Storage Write, Workers Scripts Write; Zone Read, Workers Routes Write and DNS Write for arcforge.au. `AWS_*`: Item Write on the state bucket only. |
 
 The state holds staff addresses, so only reviewed code is planned with this
 stack's keys.
@@ -95,13 +105,19 @@ apply key. The migrate job uses the apply key.
 key and Write on the apply key (Cloudflare's own list also names these
 groups Turnstile Read and Write).
 
-One job adds all of these, with one device approval, before the first of the
-three switches is turned on: `1166 order-console-key-scopes SHA`
-(`platform-order-setup console-key-scopes`). It replaces each of the two
-tokens with a copy that also holds its groups, from the `[add_perms_file]`
-rows of `docs/secrets/cloudflare-rotation.toml`, and deletes the old token.
-`mint-token --append` cannot do this: it adds a line to a file, not a
-permission to a token. The apply env also
+One job makes the two key files, with one device approval:
+`1166 order-console-key-scopes SHA`
+(`platform-order-setup console-key-scopes`). First set-up (a file is not
+there): it mints the token of that file with the groups of the table above
+and the groups of the three switches, from the `[add_perms_file]` rows of
+`docs/secrets/cloudflare-rotation.toml`, and the state key. The groups for
+arcforge.au (Zone Read, Workers Routes Write, DNS Write) go on that zone
+only; every other group goes on the account only, also one that Cloudflare
+lets take a zone. A token of that name that an earlier run left with no file
+is revoked first, from the gateway's address only. With both files
+there, it replaces each of the two tokens with a copy that also holds the
+groups of those rows, and deletes the old token. `mint-token --append`
+cannot do this: it adds a line to a file, not a permission to a token. The apply env also
 holds `TF_VAR_stripe_secret_key` (register row
 `stripe-live-checkout-key`), `TF_VAR_stripe_webhook_secret`
 (`stripe-live-webhook-secret`), `TF_VAR_checkout_price_ids` and
@@ -120,10 +136,11 @@ prod-forge-gateway: platform-order-runner (calls out only)
   -> D1 CHECKOUT_DB: paid orders (checkout_orders) and runner_orders
 ```
 
-Off by default. With `order_runner_api = true` the stack makes the app, the
-policy and the token, gives the Worker the two values, and outputs the
-token as `order_runner_api_token` (sensitive) for the install pull request
-to place on the gateway. The routes answer 404 until the Worker also has the
+`order_runner_api = true` is the default since step 9 of platform#1166, and
+`false` makes none of it. The stack makes the app, the policy and the
+token, gives the Worker the two values, and outputs the token as
+`order_runner_api_token` (sensitive). The job `platform-console
+runner-token` places it on the gateway. The routes answer 404 until the Worker also has the
 D1 order database (`order_db_bound`, below).
 
 ## Order database
@@ -136,8 +153,10 @@ sudo -n platform-console migrate main
 order_db_bound = true    -> Worker binding CHECKOUT_DB
 ```
 
-Off by default, in two applies, so the Worker never sees a database without
-its tables (the account audit writes to it). The migrate job
+Two switches, in two applies, so the Worker never sees a database without
+its tables (the account audit writes to it). `order_db = true` is the default
+since step 9 of platform#1166. `order_db_bound` stays `false` until the
+migrate job has run (step 12). The migrate job
 (`ansible/roles/gateway-runner/files/platform-console`) takes a copy of merged
 main, holds this stack's lock, reads `order_database_id` with
 `platform-tofu list-outputs` and refuses a history that is not the pinned
