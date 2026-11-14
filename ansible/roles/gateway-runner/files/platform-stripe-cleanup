@@ -172,28 +172,35 @@ def checked(row, obj, protected=False):
 
 def prices(api, product):
     """Complete bounded inventory under one source-defined product only."""
-    cursor, seen = None, set()
-    result = []
-    for _ in range(20):
-        query = {"product": product, "limit": 100}
-        if cursor:
-            query["starting_after"] = cursor
-        page = api.call("GET", "prices?" + urllib.parse.urlencode(query))
-        if (not isinstance(page, dict) or not isinstance(page.get("data"), list)
-                or type(page.get("has_more")) is not bool or len(page["data"]) > 100):
-            raise Refused("the product price inventory is incomplete")
-        for obj in page["data"]:
-            ident = obj.get("id") if isinstance(obj, dict) else None
-            if not isinstance(ident, str) or ident in seen or obj.get("product") != product:
-                raise Refused("price inventory repeats or crosses products")
-            seen.add(ident)
-            result.append(obj)
-        if not page["has_more"]:
-            return result
-        if not page["data"]:
-            raise Refused("price inventory did not advance")
-        cursor = page["data"][-1]["id"]
-    raise Refused("price inventory exceeded its bound")
+    seen, result, pages = set(), [], 0
+    # Stripe's default list excludes inactive prices; each state needs its
+    # own cursor, but shares the duplicate and total request bounds.
+    for active in (True, False):
+        cursor = None
+        while True:
+            if pages >= 20:
+                raise Refused("price inventory exceeded its bound")
+            pages += 1
+            query = {"product": product, "limit": 100, "active": str(active).lower()}
+            if cursor:
+                query["starting_after"] = cursor
+            page = api.call("GET", "prices?" + urllib.parse.urlencode(query))
+            if (not isinstance(page, dict) or not isinstance(page.get("data"), list)
+                    or type(page.get("has_more")) is not bool or len(page["data"]) > 100):
+                raise Refused("the product price inventory is incomplete")
+            for obj in page["data"]:
+                ident = obj.get("id") if isinstance(obj, dict) else None
+                if (not isinstance(ident, str) or ident in seen or obj.get("product") != product
+                        or obj.get("active") is not active):
+                    raise Refused("price inventory repeats or crosses products/states")
+                seen.add(ident)
+                result.append(obj)
+            if not page["has_more"]:
+                break
+            if not page["data"]:
+                raise Refused("price inventory did not advance")
+            cursor = page["data"][-1]["id"]
+    return result
 
 
 def preflight(api, data):

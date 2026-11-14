@@ -23,8 +23,11 @@ Preflight checks every target and all eleven protected live identities. Only
 the exact three protected products are queried for their price inventories;
 these must match the six exact active price IDs. Product names must be Personal
 claw, Team server and Arc Forge credits. Only the exact ten legacy products are
-queried for cleanup prices. All inventories are paginated and bounded; every
-price is independently retrieved and checked for its exact product relation.
+queried for cleanup prices. Every inventory explicitly queries both active and
+inactive prices with separate cursors and one shared 20-page bound; each price
+must match its queried state and independently retrieved product relation.
+Inactive legacy prices count toward totals but are never rewritten; any inactive
+protected price refuses cleanup.
 Wrong-product, protected or repeated IDs and incomplete inventories stop all
 writes. No all-products query or name-based discovery occurs.
 

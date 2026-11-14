@@ -77,16 +77,18 @@ class StripeFixture:
         self.calls.append((method, path))
         if method == "GET":
             if path.startswith("prices?"):
-                product = sc.urllib.parse.parse_qs(sc.urllib.parse.urlsplit("/" + path).query)["product"][0]
-                matches = [o for o in self.objects.values() if o and o.get("product") == product]
+                query = sc.urllib.parse.parse_qs(sc.urllib.parse.urlsplit("/" + path).query)
+                product = query["product"][0]
+                active = query.get("active", ["true"])[0] == "true"
+                matches = [o for o in self.objects.values() if o and o.get("product") == product and o.get("active") is active]
                 if self.paginate:
-                    cursor = sc.urllib.parse.parse_qs(sc.urllib.parse.urlsplit("/" + path).query).get("starting_after", [None])[0]
+                    cursor = query.get("starting_after", [None])[0]
                     start = next((i + 1 for i, o in enumerate(matches) if o["id"] == cursor), 0)
                     obj = {"data": matches[start:start + 1], "has_more": len(matches) > start + 1}
                 else:
                     obj = {"data": matches, "has_more": False}
                 if self.extra_price and product == "prod_legacy":
-                    obj["data"].append({"id": "price_unreviewed", "product": "prod_wrong"})
+                    obj["data"].append({"id": "price_unreviewed", "product": "prod_wrong", "active": active})
             else:
                 obj = self.objects[path]
         else:
@@ -277,11 +279,49 @@ class Owner(unittest.TestCase):
         self.assertTrue({"prices/price_new" + str(n) for n in range(6)} <= reads)
         self.assertTrue(any("starting_after=" in path for path in reads))
 
+    def test_both_price_states_paginate_and_remain_in_totals_after_apply(self):
+        self.api.paginate = True
+        for ident, active in (("price_second", True), ("price_old1", False), ("price_old2", False)):
+            self.api.objects["prices/" + ident] = dict(self.api.objects["prices/price_legacy"], id=ident, active=active)
+        self.run_owner("check")
+        report = json.loads(self.output.getvalue().splitlines()[-1])
+        self.assertEqual((report["prices_total"], report["prices_active"]), (4, 2))
+        queries = [sc.urllib.parse.parse_qs(sc.urllib.parse.urlsplit("/" + p).query)
+                   for _, p in self.api.calls if p.startswith("prices?") and "prod_legacy" in p]
+        self.assertEqual([(q["active"][0], "starting_after" in q) for q in queries],
+                         [("true", False), ("true", True), ("false", False), ("false", True)])
+        self.run_owner()
+        self.assertFalse(any("price_old" in path for _, path, _ in self.api.writes))
+        self.run_owner("check")
+        report = json.loads(self.output.getvalue().splitlines()[-1])
+        self.assertEqual((report["prices_total"], report["prices_active"]), (4, 0))
+
+    def test_price_list_must_match_requested_state(self):
+        original = self.api.open
+        def wrong(request, timeout):
+            response = original(request, timeout)
+            if request.method == "GET" and "prices?" in request.full_url and "prod_legacy" in request.full_url:
+                with response as stream:
+                    obj = json.load(stream)
+                obj["data"][0]["active"] = False
+                return contextlib.closing(io.BytesIO(json.dumps(obj).encode()))
+            return response
+        self.api.open = wrong
+        with self.assertRaises(sc.Refused):
+            self.run_owner()
+        self.assertEqual(self.api.writes, [])
+
     def test_six_price_preservation_count_and_active_status_fail_closed(self):
         self.api.objects["prices/price_new0"]["active"] = False
         with self.assertRaises(sc.Refused):
             self.run_owner()
         self.assertEqual(self.api.writes, [])
+        self.api.objects["prices/price_new0"]["active"] = True
+        self.api.objects["prices/price_extra"] = dict(self.api.objects["prices/price_new0"], id="price_extra", active=False)
+        with self.assertRaises(sc.Refused):
+            self.run_owner()
+        self.assertEqual(self.api.writes, [])
+        del self.api.objects["prices/price_extra"]
         del self.api.objects["prices/price_new0"]
         with self.assertRaises(sc.Refused):
             self.run_owner()
