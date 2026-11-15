@@ -10,10 +10,18 @@ registration, email check and password reset. `src/login/Template.tsx` gives
 the frame, and `src/login/KcPage.tsx` maps Keycloak's class names to
 Tailwind classes. Keycloak's default CSS is off.
 
+The card sits at the optical centre (free space 2:3 above and below). On
+the sign-in page (`src/login/pages/Login.tsx`) every identity provider of
+the realm is a neutral "Continue with ..." button above an "or" line. Email
+and password stay the main action and passkey stays under it: a provider is
+an extra, never required. With no provider in the realm the page starts at
+the email form.
+
 ## Run it
 
 ```sh
 pnpm dev                    # mock data: open /?page=login.ftl
+                            # add &sso=google,microsoft,github for provider buttons
 pnpm build:jar              # dist_keycloak/arcforge-keycloak-theme.jar
 ```
 

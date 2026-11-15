@@ -7,7 +7,7 @@ const { useI18n, ofTypeI18n } = i18nBuilder
   .withThemeName<ThemeName>()
   .withCustomTranslations({
     en: {
-      loginAccountTitle: 'Sign in to Arc Forge',
+      loginAccountTitle: 'Sign in',
       loginTitle: 'Arc Forge sign-in',
       loginTitleHtml: 'Arc Forge',
       doLogIn: 'Sign in',

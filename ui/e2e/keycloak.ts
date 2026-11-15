@@ -375,7 +375,7 @@ export async function password(
 ) {
   await page.goto(signInUrl(kcAction))
   await expect(
-    page.getByRole('heading', { name: 'Sign in to Arc Forge' })
+    page.getByRole('heading', { name: 'Sign in', exact: true })
   ).toBeVisible()
   await page.getByLabel('Username or email').fill(username)
   await page.getByLabel('Password', { exact: true }).fill(pw)
