@@ -47,6 +47,30 @@ why = "makes Vultr API users and their keys with the one-time owner key (first t
 lane = "one-sitting"
 why = "copies the customer Keycloak mail token from OpenBao into its plan and apply key files (#1191)"
 
+[job."reviewed-apply.count"]
+lane = "one-sitting"
+why = "plans tofu/keycloak or tofu/keycloak-host with their apply keys and prints only addresses and counts; never applies (#1191)"
+
+[job."order-setup.bootstrap-apply-revoke"]
+lane = "named-go"
+why = "tofu/bootstrap README step 6, which no run did: deletes the platform-bootstrap-apply token and removes apply/bootstrap.env; its dead token stopped the keycloak-host key rotation at its checks (#1212)"
+
+[job."order-setup.keycloak-host-key-scopes"]
+lane = "named-go"
+why = "replaces the two Cloudflare tokens of tofu/keycloak-host with copies that also hold the Access groups of the console's admin route (admin-api.tf), with one device approval; the old tokens are deleted (#1212). Samuel, card in this thread, 15 Nov 2026 00:28 UTC: Yes, add the job (named go)"
+
+[job."keycloak.bootstrap-delivery"]
+lane = "named-go"
+why = "puts the master bootstrap client in apply/keycloak.env only, for the count and the reviewed apply that make the durable management client (#1191). Samuel, card in the sign-in thread, 15 Nov 2026 01:13 UTC: Yes, one-off relay. One-off; no key step"
+
+[job."keycloak.management-handoff"]
+lane = "named-go"
+why = "stores the new durable management client in OpenBao (check-and-set 0), checks it, and puts it in both key files in place of the bootstrap client (#1191). Samuel, card in the sign-in thread, 15 Nov 2026 01:13 UTC: Yes, one-off relay. One-off; no key step"
+
+[job."keycloak.console-handoff"]
+lane = "named-go"
+why = "root copies the console's two Keycloak admin keys from state into OpenBao; no person sees a key (#1212, #1166). Samuel, card in the order thread, 14 Nov 2026 12:47 UTC: Yes, all three (named go)"
+
 [job."tofu.apply"]
 lane = "named-go"
 why = "a hand apply has no count check in code"
@@ -257,11 +281,31 @@ why = "makes the state key of one named stack once; prints ciphertext only"
 
 [job."stack-setup.keys"]
 lane = "one-sitting"
-why = "mints the plan and apply keys of one named stack; two device approvals"
+why = "mints the plan and apply keys of one named stack; one device approval for the listed steps (for each missing file: revoke a leftover token of that name, then mint)"
+
+[job."clawrouter.snapshot"]
+lane = "no-stop"
+why = "read-only record of the router's policies, tenants and sanitized grants, root-only on the gateway, before a router upgrade (Deploy #1287 part E); Samuel chose \"Yes, as everyday infra\" on 15 Nov 2026 00:40 UTC"
+
+[job."clawrouter.rotate-admin-token"]
+lane = "named-go"
+why = "changes the live router Worker's admin token hash (a new Worker version, same code) and writes the gateway's admin token; one device approval for a 1 hour Workers Scripts Write token's mint and revoke; Samuel's go names it on its Deploy record; Samuel chose \"Yes, as everyday infra\" on 15 Nov 2026 00:40 UTC"
+
+[job."mint-token.window"]
+lane = "one-sitting"
+why = "one device approval of the Cloudflare parent for a list of named key jobs (each runs in its own lane, with its own go); the window hands the parent to each listed job once, for 30 minutes at most, and changes nothing itself; Samuel chose \"Yes, 30-minute window\" on 15 Nov 2026"
 
 [job."reviewed-apply.apply-clawrouter-access"]
 lane = "named-go"
 why = "puts the ClawRouter dashboard and admin interface behind Access; Samuel's go names it on the Deploy record"
+
+[job."reviewed-apply.apply-clawrouter-router"]
+lane = "named-go"
+why = "adopts and upgrades the live router Worker clawrouter-edge (release upgrade, forward-only); Samuel chose \"Yes, as everyday infra\" on 14 Nov 2026 21:32 UTC; his go names each apply on its Deploy record; the wire moves to the infra agent later (his 14 Nov 12:00 UTC role rule)"
+
+[job."reviewed-apply.apply-ci-runner"]
+lane = "named-go"
+why = "makes the own CI runner box ci-runner-1 (about US$96 a month, Samuel 15 Nov 2026: \"lets get the own private box now\"); his go names the apply on its Deploy record"
 
 [job."reviewed-apply.apply-keycloak"]
 lane = "named-go"
@@ -279,6 +323,26 @@ why = "read-only report of a stopped widgets job; one device approval for the to
 lane = "one-sitting"
 why = "removes the bootstrap marker of a stopped widgets job only if its two tokens cannot work; one device approval for the token list"
 
+[job."gateway-widgets.setup"]
+lane = "named-go"
+why = "first run: makes the Gandalf widgets state bucket and its four 90 day keys, with one device approval for the eight listed steps; Samuel chose \"One code first (small route PR)\" on 14 Nov 2026"
+
+[job."gateway-widgets.finish-mint"]
+lane = "named-go"
+why = "makes the long-lived widgets keys that a stopped mint left out (revoke --missing-ok of each missing name, then its mint), with one device approval for the listed steps; keeps each key already made; Samuel chose \"Yes, add finish-mint\" (one-off recovery) on 14 Nov 2026"
+
+[job."gateway-widgets.box-check"]
+lane = "no-stop"
+why = "read only: the host keys Gandalf offers, which user takes the gateway key, the tunnel rules and the listener ports; changes nothing; Samuel chose \"Yes, fixed gateway route\" on 15 Nov 2026"
+
+[job."gateway-widgets.tunnel-cut"]
+lane = "named-go"
+why = "changes a customer box: the reviewed Gandalf playbook (--check, then live) gives cloudflared its three rules and restarts it once; refuses until the host key is pinned; Samuel chose \"Yes, fixed gateway route\" on 15 Nov 2026"
+
+[job."gateway-widgets.openclaw-cut"]
+lane = "named-go"
+why = "changes a customer box: OpenClaw's native config batch for the widget sandbox (dry run, then real), a restart only on OpenClaw's own hint, then /readyz 200; refuses until the tunnel has its three rules; Samuel chose \"Yes, fixed gateway route\" on 15 Nov 2026"
+
 [job."place-key.place"]
 lane = "one-sitting"
 why = "a copied key placed from Samuel's session"
@@ -295,6 +359,10 @@ why = "root copies the Stripe webhook secret and price IDs from state to the con
 lane = "named-go"
 why = "root copies the order runner's console API token from state to its key file; no person sees it"
 
+[job."console.account-values"]
+lane = "named-go"
+why = "root copies the console-accounts client secret and the Keycloak admin API service token from OpenBao, and the admin API address from state, to the console apply key file; no person sees them. Samuel, 14 Nov 2026: \"Yes, all three (named go)\""
+
 [job."order-setup.vultr-keys"]
 lane = "named-go"
 why = "root copies the two tofu/customers Vultr keys from state to their env files; no person sees them"
@@ -305,7 +373,7 @@ why = "makes the encryption key of the new tofu/stripe state once and prints its
 
 [job."order-setup.state-buckets"]
 lane = "named-go"
-why = "makes the stripe and clawrouter-access state buckets with an account R2 write token that lives 1 hour; Samuel approves its mint and its revoke on his device"
+why = "makes the stripe, clawrouter-access, clawrouter-router and ci-runner state buckets with an account R2 write token that lives 1 hour; Samuel approves its mint and its revoke on his device"
 
 [job."order-setup.stripe-state-keys"]
 lane = "one-sitting"
@@ -317,7 +385,7 @@ why = "state-buckets and stripe-state-keys in one job with one device approval f
 
 [job."order-setup.console-key-scopes"]
 lane = "named-go"
-why = "replaces the two Cloudflare tokens of tofu/console with copies that also hold the permission groups of the order database, the order runner API and the checkout, with one device approval; the old tokens are deleted. Samuel, 14 Nov 2026: \"Yes, add the job (named go)\""
+why = "first set-up: makes the two Cloudflare tokens of tofu/console with all their permission groups and state keys, with one device approval for the two. Later: replaces the two tokens with copies that also hold the permission groups of the order database, the order runner API and the checkout, with one device approval; the old tokens are deleted. Samuel, 14 Nov 2026: \"Yes, add the job (named go)\", and for the first set-up \"Yes, all three (named go)\""
 
 [job."order-setup.backup-key"]
 lane = "one-sitting"

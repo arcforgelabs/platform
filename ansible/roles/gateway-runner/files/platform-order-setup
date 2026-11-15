@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -I
 """Fixed set-up jobs of the first team server order (handover #1166). Root only.
 
-    platform-order-setup vultr-keys|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes <full main SHA>
+    platform-order-setup vultr-keys|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes|keycloak-host-key-scopes|bootstrap-apply-revoke <full main SHA>
     platform-order-setup backup-key <box id> <full main SHA>
     <key> | platform-order-setup place-key|replace-key <slot>
             platform-order-setup remove-key vultr-owner
@@ -16,8 +16,9 @@ stripe-state-key: makes the state passphrase of tofu/stripe once
 pull request (secrets/tofu-state/stripe.sops.yaml). A second run prints the
 same ciphertext; it never makes a second key.
 
-state-buckets: makes the R2 state buckets of tofu/stripe and
-tofu/clawrouter-access through tofu/bootstrap, and nothing else. One token
+state-buckets: makes the R2 state buckets of tofu/stripe,
+tofu/clawrouter-access, tofu/clawrouter-router (#1279) and tofu/ci-runner
+(#1316) through tofu/bootstrap, and nothing else. One token
 with R2 write on the account, for 1 hour, is minted with a person's approval
 and revoked with a second approval when the job ends. The saved plan may hold
 only creates of those buckets with their exact names; a second plan must be
@@ -34,9 +35,32 @@ sign-in, and each step must be the next listed one. Samuel chose this on 14
 November 2026 ("Yes, one approval for a list"). The two single jobs stay for
 a run that must go step by step.
 
+bootstrap-apply-revoke (#1212): tofu/bootstrap README step 6, which no run
+did: mint-token revoke platform-bootstrap-apply --env-file
+apply/bootstrap.env --missing-ok. It deletes that token at Cloudflare if it is
+still listed and removes the file. A dead token in that file stops every
+rotate at its checks (they read every env file). One approval; it can share
+a key window with keycloak-host-key-scopes. Samuel, card, 15 Nov 2026.
+
+keycloak-host-key-scopes (#1212): the same rotate for the two Cloudflare
+tokens of tofu/keycloak-host (plan/ and apply/keycloak-host.env, both there
+since Deploy #677), with their [add_perms_file] rows: the Access groups of
+the console's admin route (tofu/keycloak-host admin-api.tf). One approval;
+no first set-up.
+
 console-key-scopes: gives the two Cloudflare tokens of tofu/console the
 permission groups that the order database, the order runner API and the
-checkout need. One person's approval. mint-token rotate does the work: it
+checkout need. One person's approval. First set-up: a key file that is not
+there (tofu/console was never applied before 14 November 2026) gets a new
+token with all its groups, the stack's own (CONSOLE_FIRST_PERMS; the zone
+groups on arcforge.au only, the others on the account) and the added ones,
+and the state key of the stack's bucket. A key file that is there with
+only its state key (the gateway swap of 27 October 2026 made
+apply/console.env so) gets a token line added (mint-token --append --fields
+cf, name platform-console-<kind>-cf, the same groups, no bucket group); its
+state key stays. A token of that name that an earlier run left with no file
+is revoked first. One approval covers the list
+(mint-token --job-approval batch), and the run ends there. With both files there, mint-token rotate does the work: it
 finds the token behind the CLOUDFLARE_API_TOKEN line of plan/console.env and
 of apply/console.env, mints a copy of each with the missing groups added,
 proves it, swaps its lines in the env file and deletes the old token. The
@@ -115,11 +139,32 @@ PLACE_KEY = f"{TOOLS}/sbin/place-key"
 # The only identities vultr-keys places: the plan key and the apply key of
 # tofu/customers (tofu/vultr-identities variables.tf).
 VULTR_IDENTITIES = ("customers-read", "customers")
-MODES = ("vultr-keys", "stripe-state-key", "state-buckets", "stripe-state-keys", "state-setup", "console-key-scopes")
+MODES = ("vultr-keys", "stripe-state-key", "state-buckets", "stripe-state-keys", "state-setup", "console-key-scopes",
+         "keycloak-host-key-scopes", "bootstrap-apply-revoke")
+# bootstrap-apply-revoke: the apply key file of tofu/bootstrap and its token name (tofu/bootstrap README).
+BOOTSTRAP_APPLY = ("apply/bootstrap.env", "platform-bootstrap-apply")
+# keycloak-host-key-scopes (#1212): the two env files of tofu/keycloak-host.
+KEYCLOAK_HOST_KEY_FILES = ("plan/keycloak-host.env", "apply/keycloak-host.env")
 # console-key-scopes: the two env files whose Cloudflare token gets more
 # permission groups, and the reviewed plan that names the groups.
 CONSOLE_KEY_FILES = ("plan/console.env", "apply/console.env")
 ROTATION_PLAN = "docs/secrets/cloudflare-rotation.toml"
+# console-key-scopes, first set-up: tofu/console has no key file yet (the
+# stack was never applied). The groups of each new token: these (tofu/console
+# README, "Credentials"), then the [add_perms_file] row of its file. A group
+# of CONSOLE_ZONE_PERMS goes on CONSOLE_ZONE only (mint-token --zone-name).
+# Every other group goes on the account (--account-perm), also when
+# Cloudflare lets it take a zone too ("Access: Apps and Policies" can), as
+# mint-token rotate does with a row. The state key is the item right on the
+# stack's own bucket.
+CONSOLE_ZONE = "arcforge.au"
+CONSOLE_ZONE_PERMS = ("Zone Read", "Workers Routes Write", "DNS Write")
+CONSOLE_FIRST_PERMS = {
+    "plan": ("Access: Apps and Policies Read", "Access: Organizations, Identity Providers, and Groups Read",
+             "Workers KV Storage Read", "Workers Scripts Read", "Zone Read"),
+    "apply": ("Access: Apps and Policies Write", "Access: Organizations, Identity Providers, and Groups Read",
+              "Workers KV Storage Write", "Workers Scripts Write", "Zone Read", "Workers Routes Write", "DNS Write"),
+}
 # Console-made keys of the order: slot -> the one place-key target (and env
 # name) the job may write. A fixed list; the caller gives the slot only.
 KEY_SLOTS = {
@@ -128,6 +173,11 @@ KEY_SLOTS = {
     "console-checkout": ("apply/console.env", "TF_VAR_stripe_secret_key"),
     "runner-stripe": ("order-runner/stripe-restricted-key",),
     "vultr-owner": ("apply/vultr-identities.env", "VULTR_API_KEY"),
+    # The Metronome live keys (#1257; Samuel's card, 14 Nov 2026: "Add the two
+    # slots"). Each is placed once, in the Deploy record that uses it, over the
+    # sandbox key (replace-key): live credits, then ClawRouter activation.
+    "metronome-console": ("apply/console.env", "TF_VAR_metronome_api_key"),
+    "metronome-gateway": ("clawrouter/metronome-key",),
 }
 # The only key a job takes out again: it is deleted at Vultr the same day.
 REMOVE_SLOTS = ("vultr-owner",)
@@ -142,7 +192,7 @@ BACKUP_ENV = "/etc/arcforge/secrets/customers/{box}-backup.env"  # platform-orde
 ACCOUNT = "fdc03af65091401927c0557d895df743"
 GATEWAY_IP = "194.195.127.214/32"  # the gateway's egress (defaults/main.yml platform_ip_deny)
 # The state buckets this job may make, and the one it leaves out of its plan.
-STATE_BUCKETS = ("clawrouter-access", "stripe")
+STATE_BUCKETS = ("ci-runner", "clawrouter-access", "clawrouter-router", "stripe")
 EXCLUDE = 'cloudflare_r2_bucket.state["gateway-widgets"]'
 PLAN = "order-setup.tfplan"
 RS = None
@@ -195,20 +245,39 @@ class Stopped(Refused):
     maybe_made: for a mint, mint-token did not stop before it asked for the
     token (its exit codes 1 and 2), so a token can exist with no key file."""
 
-    def __init__(self, code, step="", action="mint"):
+    def __init__(self, code, step="", action="mint", said=""):
         # The step and mint-token's exit code say where it stopped (run 1 of
-        # Deploy #1219 gave no cause). mint-token's own output is never
-        # shown: it can hold the approval link. Exit 1 is every stop of
-        # mint-token's own, so its text names the kinds, not one cause.
+        # Deploy #1219 gave no cause). Of mint-token's own output only its
+        # last stderr line is shown, through last_line: the approval link
+        # goes to the root pickup file, never to stderr (Deploy #1237 B gave
+        # only the exit code twice). Exit 1 is every stop of mint-token's own.
         cause = {1: "a refusal, no approval in time, or an OpenBao, network or file error",
                  2: "its arguments were refused",
                  3: "the result of the token request is not known"}.get(code, "the cause is not known")
+        if said:
+            cause += f" (mint-token said: {said})"
         self.maybe_made = code not in (1, 2)
+        if step == BEFORE_STEP_1 and code is not None:
+            # mint-token's batch runs a step only after its ready line and our "next".
+            super().__init__(f"an attended mint or revoke stopped{step} with exit {code}: {cause}; "
+                             "no listed step ran, so no token was made or revoked; a new run can start")
+            return
         if action == "revoke":
             left = "the token can still exist"
         else:
             left = "a token can exist with no key file" if self.maybe_made else "no new token is left"
         super().__init__(f"an attended mint or revoke stopped{step} with exit {code}: {cause}; {left}; reconcile before a new run")
+
+
+BEFORE_STEP_1 = " at the approval, before step 1"
+
+
+def last_line(stderr):
+    """mint-token's last stderr line, safe to show: plain characters, 200 at most,
+    and any long run that could be a key or an id taken out (as platform-gateway-widgets)."""
+    lines = [line for line in (stderr or b"").decode("utf-8", "replace").splitlines() if line.strip()]
+    last = re.sub(r"[^A-Za-z0-9 .,:'()/_-]", "", lines[-1]) if lines else ""
+    return re.sub(r"[A-Za-z0-9_-]{20,}", "(removed)", last)[:200].strip()
 
 
 class Batch:
@@ -224,11 +293,15 @@ class Batch:
     def __init__(self, steps):
         self.steps, self.done, self.child = [list(step) for step in steps], 0, None
         self.where, self.action = "", "mint"  # the place and the action a stop names
+        self.errors, self.tail = None, b""
 
     def start(self):
         # Started at the first step, so the job has written its marker before a token can exist.
+        # stderr goes to a private temporary file, not a pipe: a pipe could fill while
+        # this job waits on stdout. Only its last line is read, through last_line.
+        self.errors = tempfile.TemporaryFile()
         self.child = subprocess.Popen([MINT, "--job-approval", "batch"], stdin=subprocess.PIPE,
-                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                      stdout=subprocess.PIPE, stderr=self.errors,
                                       env={"PATH": RS.PATH, "LANG": "C.UTF-8"})
         print(f"platform-order-setup: approval process {self.child.pid}", file=sys.stderr, flush=True)
         for number, step in enumerate(self.steps, 1):
@@ -249,14 +322,14 @@ class Batch:
         A child that is still there gave a line we do not know: no code, so
         a mint counts as one that may have made its token."""
         self.close()
-        return Stopped(self.child.returncode if ended else None, self.where, self.action)
+        return Stopped(self.child.returncode if ended else None, self.where, self.action, last_line(self.tail))
 
     def step(self, args):
         if self.done >= len(self.steps) or list(args) != self.steps[self.done]:
             raise Refused("a step is not the next step of the approved list; nothing ran for it")
         self.action = args[0]
         if self.child is None:
-            self.where = " at the approval, before step 1"
+            self.where = BEFORE_STEP_1
             self.start()
             self.expect({"batch_ready": len(self.steps)})  # the person has approved
         self.where = f" at step {self.done + 1} of {len(self.steps)} ({args[0]})"
@@ -283,6 +356,14 @@ class Batch:
             except (OSError, ValueError):
                 pass
         self.child.wait()
+        if self.errors is not None:
+            try:
+                self.errors.seek(0)
+                self.tail = self.errors.read()[-4096:]
+            except (OSError, ValueError):
+                pass
+            self.errors.close()
+            self.errors = None
 
 
 def attended(*args):
@@ -640,6 +721,67 @@ def shown(pattern, value):
     return value if isinstance(value, str) and pattern.fullmatch(value) else "(not shown)"
 
 
+def console_first_keys(rows, absent, tokenless=()):
+    """First set-up of tofu/console: mint the token of each key file that is
+    not there, with all its groups, with one approval for the list. A file
+    that is there with no CLOUDFLARE_API_TOKEN line (tokenless: only the
+    state key of the gateway swap) gets that line added, from a token of its
+    own name (-cf); its state key is left as it is.
+
+    Before each mint, a revoke of that name from the gateway's address only
+    (--missing-ok): a token of that name with no key file is one that an
+    earlier run made and could not write (a lost reply, for example). Nobody
+    holds its value, and mint-token makes no second token with a name in use,
+    so without the revoke every later run would stop there. A file that is
+    there is left as it is: a later run, with both files there, checks its
+    groups."""
+    steps = []
+    for file in CONSOLE_KEY_FILES:
+        if file not in absent and file not in tokenless:
+            continue
+        kind = file.split("/")[0]
+        right = "Read" if kind == "plan" else "Write"
+        row = rows[file]
+        perms = [*CONSOLE_FIRST_PERMS[kind], *row] if isinstance(row, list) else None
+        if not perms or not all(isinstance(perm, str) and all(GROUPS.fullmatch(name) for name in perm.split("|")) for perm in perms):
+            raise Refused("the rotation plan of this commit names a permission group in a form this job does not take; nothing changed")
+        groups = [arg for perm in perms for arg in
+                  (("--perm", perm) if perm in CONSOLE_ZONE_PERMS else ("--account-perm", perm))]
+        target = ["--ttl", "90d", "--allow-ip", GATEWAY_IP, "--env-file", str(SECRETS / file)]
+        if file in absent:
+            name = f"platform-console-{kind}"
+            mint = ["mint", name, *groups, "--zone-name", CONSOLE_ZONE, "--perm", f"Workers R2 Storage Bucket Item {right}",
+                    "--bucket", "arcforge-platform-tfstate-console", *target, "--fields", "cf,s3"]
+        else:
+            # Its state key is the file's own (a token of another name): only the token line is added.
+            name = f"platform-console-{kind}-cf"
+            mint = ["mint", name, *groups, "--zone-name", CONSOLE_ZONE, *target, "--append", "--fields", "cf"]
+        steps.append(["revoke", name, "--only-ip", GATEWAY_IP, "--missing-ok"])
+        steps.append(mint)
+    # The checks that need no master (the target file and folder, the address
+    # rule, the life), so a bad input does not use up the approval.
+    for step in steps[1::2]:
+        checks = subprocess.run([MINT, *step, "--preflight"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, env={"PATH": RS.PATH, "LANG": "C.UTF-8"})
+        if checks.returncode:
+            raise Refused(f"the checks before the approval stopped for {step[1]} with exit {checks.returncode}; "
+                          "nothing changed; no approval was asked for")
+    batch = Batch(steps)
+    try:
+        for step in steps:
+            batch.step(step)
+            if step[0] == "mint":
+                print(f"platform-order-setup: {os.path.relpath(step[step.index('--env-file') + 1], SECRETS)} now holds the new token "
+                      f"{step[1]}" + ("; its state key was there and is kept" if "--append" in step else " and its state key")
+                      + "; it ends after 90 days", flush=True)
+    finally:
+        batch.close()
+    left = [file for file in CONSOLE_KEY_FILES if file not in absent and file not in tokenless]
+    said = ([", ".join(absent) + " made"] if absent else []) + ([", ".join(tokenless) + " given its token line"] if tokenless else []) \
+        + ([", ".join(left) + " was there and is left as it is"] if left else [])
+    print("platform-order-setup: first set-up of the console keys: " + "; ".join(said), flush=True)
+
+
 def console_key_scopes(dest):
     plan = os.path.join(dest, ROTATION_PLAN)
     # Checked before the approval: a run that can add nothing must not cost one.
@@ -654,20 +796,111 @@ def console_key_scopes(dest):
     # mint-token finds the two files under the plan's env_dir: it must be the folder this job checks.
     if reviewed.get("env_dir") != str(SECRETS):
         raise Refused("the rotation plan of this commit names another secrets folder; nothing changed")
-    for file in CONSOLE_KEY_FILES:  # looked at, never read: this job needs no key
+    absent = [file for file in CONSOLE_KEY_FILES if not os.path.lexists(SECRETS / file)]
+    tokenless = []
+    for file in CONSOLE_KEY_FILES:  # only the names of its lines are read: this job needs no key
+        if file in absent:
+            continue
+        info = os.lstat(SECRETS / file)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+            raise Refused(file + " is there, but not as a root-only file; nothing changed")
+        with open(SECRETS / file, "rb") as stream:
+            names = {line.partition(b"=")[0] for line in stream.read().splitlines()}
+        if b"CLOUDFLARE_API_TOKEN" not in names:
+            # Only the token line is added: the state key must be there already.
+            if not {b"AWS_ACCESS_KEY_ID", b"AWS_SECRET_ACCESS_KEY"} <= names:
+                raise Refused(file + " is there with no Cloudflare token and no state key; nothing changed; "
+                              "no approval was asked for")
+            tokenless.append(file)
+        names = None
+    if absent or tokenless:
+        # First set-up: a file with no token has nothing to give groups to.
+        return console_first_keys(rows, absent, tokenless)
+    rotate_scopes(plan, CONSOLE_KEY_FILES, "console")
+
+
+def keycloak_host_key_scopes(dest):
+    """#1212 step 2: the two Cloudflare tokens of tofu/keycloak-host get the
+    Access groups of the console's admin route (admin-api.tf). Both files are
+    there with their tokens (Deploy #677); there is no first set-up here.
+    Samuel approved this job on 15 Nov 2026, 00:28 UTC: "Yes, add the job
+    (named go)"."""
+    plan = os.path.join(dest, ROTATION_PLAN)
+    try:
+        with open(plan, "rb") as stream:
+            reviewed = tomllib.load(stream)
+    except (OSError, ValueError):
+        reviewed = {}
+    rows = reviewed.get("add_perms_file")
+    if not isinstance(rows, dict) or not all(rows.get(file) for file in KEYCLOAK_HOST_KEY_FILES):
+        raise Refused("the rotation plan of this commit names no permission groups for the two keycloak-host env files")
+    if reviewed.get("env_dir") != str(SECRETS):
+        raise Refused("the rotation plan of this commit names another secrets folder; nothing changed")
+    for file in KEYCLOAK_HOST_KEY_FILES:  # only the names of its lines are read
         try:
             info = os.lstat(SECRETS / file)
-        except OSError:
-            info = None
-        if info is None or not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
-            raise Refused(file + " is not there as a root-only file; nothing changed")
-    # A crashed transient apply can outlive its lock (#527): its token must not go while it runs.
+        except FileNotFoundError:
+            raise Refused(file + " is not there; nothing changed; no approval was asked for") from None
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+            raise Refused(file + " is there, but not as a root-only file; nothing changed")
+        with open(SECRETS / file, "rb") as stream:
+            names = {line.partition(b"=")[0] for line in stream.read().splitlines()}
+        if b"CLOUDFLARE_API_TOKEN" not in names:
+            raise Refused(file + " has no Cloudflare token; nothing changed; no approval was asked for")
+    rotate_scopes(plan, KEYCLOAK_HOST_KEY_FILES, "keycloak-host")
+
+
+def bootstrap_apply_revoke():
+    """tofu/bootstrap README step 6: delete platform-bootstrap-apply and its
+    key file. One approval (or a key window entry). Prints names only."""
+    file, name = BOOTSTRAP_APPLY
+    path = SECRETS / file
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        print(f"platform-order-setup: {file} is not there; nothing to do", flush=True)
+        return
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+        raise Refused(file + " is there, but not as a root-only file; nothing changed")
+    if apply_running("bootstrap"):
+        raise Refused("a bootstrap apply is running, or the check for one failed; nothing changed")
+    child = subprocess.Popen([MINT, "--job-approval", "revoke", name, "--env-file", str(path), "--missing-ok"],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             env={"PATH": RS.PATH, "LANG": "C.UTF-8"}, pass_fds=LOCKS)
+    print(f"platform-order-setup: approval process {child.pid}", file=sys.stderr, flush=True)
+    out, err = child.communicate()
+    try:
+        report = json.loads(out)
+    except ValueError:
+        report = None
+    if child.returncode or not isinstance(report, dict) or report.get("env_file_removed") is not True:
+        said = [line[len("mint-token: "):] for line in err.decode("utf-8", "replace").splitlines()
+                if line.startswith("mint-token: ")]
+        raise Refused(f"the revoke stopped with exit {child.returncode}"
+                      + ("; " + said[-1] if said and UNCHANGED.fullmatch(said[-1]) else "")
+                      + f"; {file} is kept if it is still there; run again")
+    deleted = report.get("deleted") or {}
+    count = sum(len(ids) for ids in deleted.values() if isinstance(ids, list)) if isinstance(deleted, dict) else 0
+    print(f"platform-order-setup: {file} removed; {count} token(s) named {name} deleted at Cloudflare", flush=True)
+
+
+def apply_running(stack):
+    """True when a platform-apply unit of the stack runs, or the check failed.
+    A crashed transient apply can outlive its lock (#527)."""
     units = subprocess.run(["/usr/bin/systemctl", "list-units", "--plain", "--no-legend", "--type=service",
-                            "--state=active,activating,deactivating,reloading", "platform-apply-console-*"],
+                            "--state=active,activating,deactivating,reloading", f"platform-apply-{stack}-*"],
                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    if units.returncode or re.search(rb"^platform-apply-console-[0-9]+-[0-9]+\.service", units.stdout, re.MULTILINE):
-        raise Refused("a console apply is running, or the check for one failed; nothing changed")
-    rotate = ["rotate", "--plan", plan] + [part for file in CONSOLE_KEY_FILES for part in ("--only-file", file)]
+    return bool(units.returncode or re.search(rb"^platform-apply-" + re.escape(stack.encode()) + rb"-[0-9]+-[0-9]+\.service",
+                                              units.stdout, re.MULTILINE))
+
+
+def rotate_scopes(plan, files, stack):
+    """mint-token rotate of the token behind each file's CLOUDFLARE_API_TOKEN
+    line, with the plan's [add_perms_file] groups added. One approval."""
+    # A crashed transient apply can outlive its lock (#527): its token must not go while it runs.
+    if apply_running(stack):
+        raise Refused(f"a {stack} apply is running, or the check for one failed; nothing changed")
+    rotate = ["rotate", "--plan", plan] + [part for file in files for part in ("--only-file", file)]
     # mint-token's output is read here and never passed on whole: only lines
     # of the fixed forms above go on.
     # First the checks that need no master (every env file under the secrets
@@ -718,8 +951,8 @@ def console_key_scopes(dest):
     if code:
         raise rotate_stopped(code, err)
     if not rows_of("rotated") and not rows_of("not_due"):
-        raise Refused("mint-token named no token for the two console env files; reconcile before a new run")
-    print(f"platform-order-setup: the console keys hold their permission groups ({len(rows_of('rotated'))} replaced, "
+        raise Refused(f"mint-token named no token for the two {stack} env files; reconcile before a new run")
+    print(f"platform-order-setup: the {stack} keys hold their permission groups ({len(rows_of('rotated'))} replaced, "
           f"{len(rows_of('not_due'))} left as they are)", flush=True)
 
 
@@ -778,6 +1011,10 @@ def run(mode, box, dest):
         state_setup(dest)
     elif mode == "console-key-scopes":
         console_key_scopes(dest)
+    elif mode == "keycloak-host-key-scopes":
+        keycloak_host_key_scopes(dest)
+    elif mode == "bootstrap-apply-revoke":
+        bootstrap_apply_revoke()
     else:
         backup_key(dest, box)
 
@@ -803,10 +1040,11 @@ def main(argv):
     # changes the tools while keys move. Each lock is held until this
     # process ends.
     LOCKS[:] = [RS.host_lock("order-setup")]
-    if mode == "console-key-scopes":
+    if mode in ("console-key-scopes", "keycloak-host-key-scopes", "bootstrap-apply-revoke"):
         # The same stack lock as platform-tofu, before the role lock as there:
-        # no console plan or apply holds a token while this job replaces it.
-        LOCKS.append(RS.host_lock("console"))
+        # no plan or apply of the stack holds a token while this job replaces it.
+        LOCKS.append(RS.host_lock({"console-key-scopes": "console", "keycloak-host-key-scopes": "keycloak-host",
+                                   "bootstrap-apply-revoke": "bootstrap"}[mode]))
     LOCKS.append(RS.host_lock(RS.ROLE_LOCK, shared=True))
     if keyed:
         key_slot(mode, box)

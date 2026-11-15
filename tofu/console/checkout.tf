@@ -23,7 +23,9 @@
 variable "checkout_open" {
   type        = bool
   description = "Open the console checkout: bindings, Turnstile, rate limiter and the public paths."
-  default     = false
+  # true since Deploy #1294 (#1166 step 12). The price IDs, coupons and the
+  # webhook secret come from the env files (platform-console stripe-values).
+  default = true
 
   # The Stripe values are in the apply env only (a plan key holds no write
   # key), so a hand plan cannot check them: without them the Worker's
@@ -71,6 +73,24 @@ variable "checkout_coupons" {
   }
 }
 
+# tofu/stripe output gst_tax_rates, placed by platform-console
+# stripe-values: GST 10% on each Checkout line. Null until placed; the
+# Worker then refuses a live sale that takes money (only a coupon 100% off
+# forever still sells).
+variable "gst_tax_rates" {
+  type = object({
+    exclusive = string
+    inclusive = string
+  })
+  description = "The GST tax rate IDs: {exclusive (box prices), inclusive (credit packs)}."
+  default     = null
+
+  validation {
+    condition     = var.gst_tax_rates == null || alltrue([for id in values(var.gst_tax_rates) : can(regex("^txr_[A-Za-z0-9]{1,64}$", id))])
+    error_message = "Each GST tax rate is a Stripe tax rate ID (txr_...)."
+  }
+}
+
 variable "stripe_secret_key" {
   type        = string
   sensitive   = true
@@ -106,9 +126,8 @@ locals {
   }]
   # The SPA shell the buy pages load, plus the Worker's public routes.
   checkout_public_paths = ["buy", "checkout", "webhooks/stripe", "assets", "fonts", "themes", "theme-boot.js", "favicon.svg", "manifest.webmanifest"]
-  # Paths the Worker answers before the static files: its routes and the
-  # buy pages' Turnstile CSP (ui/worker/index.ts).
-  checkout_worker_first = var.checkout_open ? ["/checkout/*", "/webhooks/stripe", "/buy", "/buy/*"] : []
+  # main.tf runs every document through the Worker: an SPA can enter
+  # embedded payment from any authenticated shell. No Access bypass is added.
 }
 
 resource "terraform_data" "catalogue_check" {
@@ -166,7 +185,9 @@ locals {
     { type = "ratelimit", name = "CHECKOUT_LIMITER", namespace_id = "1078", simple = { limit = 10, period = 60 } },
     { type = "plain_text", name = "CHECKOUT_ORIGIN", text = "https://${var.hostname}" },
     { type = "plain_text", name = "CHECKOUT_CATALOGUE", text = jsonencode(local.checkout_catalogue) },
+    { type = "plain_text", name = "STRIPE_PUBLISHABLE_KEY", text = var.stripe_publishable_key, set = var.stripe_publishable_key != "" },
     { type = "plain_text", name = "CHECKOUT_COUPONS", text = jsonencode(var.checkout_coupons) },
+    { type = "plain_text", name = "GST_TAX_RATES", text = jsonencode(var.gst_tax_rates), set = var.gst_tax_rates != null },
     { type = "plain_text", name = "TURNSTILE_SITE_KEY", text = one(cloudflare_turnstile_widget.checkout[*].sitekey) },
     { type = "secret_text", name = "TURNSTILE_SECRET_KEY", text = one(cloudflare_turnstile_widget.checkout[*].secret) },
     { type = "secret_text", name = "STRIPE_SECRET_KEY", text = var.stripe_secret_key, set = nonsensitive(var.stripe_secret_key != "") },
@@ -174,4 +195,20 @@ locals {
     # An empty Stripe value (a hand plan: the values are in the apply env
     # only) gives no binding, never an empty one.
   ] : { for k, v in b : k => v if k != "set" } if var.checkout_open && try(b.set, true)]
+}
+
+# Public, non-secret Stripe.js key. An empty or wrong-mode key fails closed
+# in the Worker; activation must verify that it belongs to the same account.
+variable "stripe_publishable_key" {
+  type = string
+  # The live publishable key of the Arc Forge Stripe account
+  # (acct_14bXQqG07jWG2NIf), read in its Dashboard next to the restricted key
+  # platform console checkout (Deploy #1294 part B, 15 Nov 2026). Not secret:
+  # Stripe.js sends it from every buyer's browser.
+  default     = "pk_live_514bXQqG07jWG2NIf3Y2OgvXnvOqRunnLdN9tjwShyDTdexmFfX9yKjpD998NF70hipjvOm5mbx1TbpSQcpbj127K00v3rGHUtk"
+  description = "Stripe publishable key for embedded claw checkout; same account/mode as the restricted server key."
+  validation {
+    condition     = var.stripe_publishable_key == "" || can(regex("^pk_(test|live)_[A-Za-z0-9]+$", var.stripe_publishable_key))
+    error_message = "Use an empty value or a Stripe pk_test_/pk_live_ publishable key."
+  }
 }

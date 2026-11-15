@@ -1,9 +1,10 @@
 # CI: every pull request check, in the upstream openclaw/openclaw ci.yml shape.
 # The preflight job reads the changed paths and turns each lane on or off
 # (.github/scripts/ci-scope.py). platform/ci-gate is the one required check: it
-# passes when every selected lane passed or was skipped. Push to main and a
-# manual run select every lane. Nothing here deploys: a deploy is a separate
-# manual gateway cut with a Deploy record (docs/tracking.md).
+# passes when every selected lane passed or was skipped. A push to main selects
+# the lanes its commits changed, as upstream does; a manual run selects every
+# lane. Nothing here deploys: a deploy is a separate manual gateway cut with a
+# Deploy record (docs/tracking.md).
 # Lane steps are copied unchanged from the per-area workflows they replace.
 name: CI
 on:
@@ -26,14 +27,23 @@ jobs:
   preflight:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read  # list lane-pass cache entries (unchanged-input reuse)
+      pull-requests: read  # a main push finds the pull request it merged (reuse of its passes)
     outputs:
+      box: ${{ steps.runner.outputs.box }}
+      fingerprints: ${{ steps.scope.outputs.fingerprints }}
+      reused: ${{ steps.scope.outputs.reused }}
       check_shard: ${{ steps.scope.outputs.check_shard }}
       security_fast: ${{ steps.scope.outputs.security_fast }}
       checks_box_policy: ${{ steps.scope.outputs.checks_box_policy }}
       checks_roles: ${{ steps.scope.outputs.checks_roles }}
+      roles_openbao: ${{ steps.scope.outputs.roles_openbao }}
       check_docs: ${{ steps.scope.outputs.check_docs }}
       checks_arc_a2a: ${{ steps.scope.outputs.checks_arc_a2a }}
       checks_clawrouter_access: ${{ steps.scope.outputs.checks_clawrouter_access }}
+      checks_clawrouter_router: ${{ steps.scope.outputs.checks_clawrouter_router }}
       checks_console: ${{ steps.scope.outputs.checks_console }}
       checks_ui: ${{ steps.scope.outputs.checks_ui }}
       checks_extensions: ${{ steps.scope.outputs.checks_extensions }}
@@ -56,28 +66,61 @@ jobs:
       with:
         persist-credentials: false
         fetch-depth: 0
+    - name: Pick the runner of the heavy lanes
+      id: runner
+      # The own box ci-runner-1 (tofu/ci-runner) when the repository variable
+      # PLATFORM_CI_BOX is on, for the first attempt of a run from this
+      # repository. A re-run (attempt 2 or more) and a fork pull request go to
+      # GitHub's runners: a stuck or broken box never blocks a merge, as in
+      # upstream's hybrid mode. This is routing, not a wall: a fork pull
+      # request runs its own ci.yml. The fork wall is on the box (ci-slot
+      # starts no runner while the repository allows forks).
+      env:
+        BOX: ${{ vars.PLATFORM_CI_BOX }}
+        ATTEMPT: ${{ github.run_attempt }}
+        EVENT: ${{ github.event_name }}
+        HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        REPO: ${{ github.repository }}
+      run: |
+        box=false
+        if [ "$BOX" = on ] && [ "$ATTEMPT" = 1 ]; then
+          case "$EVENT" in
+            push | workflow_dispatch) box=true ;;
+            pull_request) [ "$HEAD_REPO" = "$REPO" ] && box=true ;;
+          esac
+        fi
+        echo "box=$box" >> "$GITHUB_OUTPUT"
+        echo "heavy lanes on the own box: $box"
     - name: Select lanes from changed paths
       id: scope
       env:
+        REUSE_LANES: checks-roles,checks-ui,checks-extensions,checks-ui-sign-in,checks-customers-recommended-setup,checks-security-monitoring,checks-workstation
+        REUSE: ${{ vars.PLATFORM_CI_REUSE }}
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        PR_REF: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/merge', github.event.pull_request.number) || '' }}
+        HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         EVENT: ${{ github.event_name }}
-        BASE: ${{ github.event.pull_request.base.sha }}
-        HEAD: ${{ github.event.pull_request.head.sha }}
+        BASE: ${{ github.event_name == 'push' && github.event.before || github.event.pull_request.base.sha }}
+        HEAD: ${{ github.event_name == 'push' && github.sha || github.event.pull_request.head.sha }}
         SCOPES: '{"check-shard": ["tofu/**", "versions.yaml", "docs/ssh-exceptions.md", "docs/tag-exceptions.md"], "security-fast": ["**"], "checks-box-policy": ["tofu/**", "ansible/**", "scripts/policy/**",
-          "docs/box-exceptions.md"], "checks-roles": ["ansible/**", "scripts/**", "versions.yaml", "catalogue/**", "docs/secrets/cloudflare-rotation.toml"], "check-docs": ["docs/**"], "checks-arc-a2a": ["tofu/arc-a2a/**"], "checks-clawrouter-access": ["tofu/clawrouter-access/**"], "checks-console":
+          "docs/box-exceptions.md"], "checks-roles": ["ansible/**", "scripts/**", "versions.yaml", "catalogue/**", "docs/secrets/cloudflare-rotation.toml", "secrets/age-recipients/**", ".sops.yaml"], "roles-openbao": ["scripts/openbao/**", "ansible/roles/openbao/**", "ansible/roles/openbao-agent/**", "versions.yaml", "secrets/age-recipients/**", ".sops.yaml"], "check-docs": ["docs/**"], "checks-arc-a2a": ["tofu/arc-a2a/**"], "checks-clawrouter-access": ["tofu/clawrouter-access/**"], "checks-clawrouter-router": ["tofu/clawrouter-router/**"], "checks-console":
           ["tofu/console/**", "tofu/stripe/**", "customers/**", "scripts/console/**", "catalogue/**", "ui/worker/migrations/**", "ansible/roles/gateway-runner/files/platform-console", "ansible/roles/gateway-runner/tests/test-platform-console.py"], "checks-ui": ["ui/**", "tofu/console/bundle/**", "scripts/console/**"], "checks-extensions": ["extensions/**"], "checks-ui-sign-in": ["ui/theme/**", "ui/e2e/**", "ui/pnpm-lock.yaml", "tofu/keycloak/**", "ansible/roles/keycloak/**"], "checks-clawsweeper-worker": ["tofu/clawsweeper-worker/**", "scripts/clawsweeper/**"], "checks-crabbox-coordinator": ["tofu/crabbox-coordinator/**", "scripts/crabbox/**"], "checks-customers-tofu-test": ["versions.yaml",
           "scripts/install-ansible", "customers/**", "tofu/customers/**", "tofu/bootstrap/**", "tofu/modules/customer-gateway/**", "tofu/modules/team-server/**", "tofu/modules/gateway-host/**", "tofu/modules/gateway-edge/**", "tofu/maintenance-gateway/**",
           "scripts/customers/**", "ansible/roles/openclaw-gateway/**", "hosts/prod-arc-haven/memory/**", "hosts/prod-arc-maint-01/**", "hosts/prod-arc-haven-02/**", "ansible/playbooks/team-gateway.yml",
           "ansible/playbooks/maintenance-gateway.yml"], "checks-customers-recommended-setup": ["versions.yaml", "scripts/install-ansible", "customers/**", "tofu/customers/**", "tofu/bootstrap/**", "tofu/modules/customer-gateway/**", "tofu/modules/team-server/**",
           "tofu/modules/gateway-host/**", "tofu/modules/gateway-edge/**", "tofu/maintenance-gateway/**", "scripts/customers/**", "ansible/roles/openclaw-gateway/**", "hosts/prod-arc-haven/memory/**", "hosts/prod-arc-maint-01/**",
           "hosts/prod-arc-haven-02/**", "ansible/playbooks/team-gateway.yml", "ansible/playbooks/maintenance-gateway.yml", "ansible/playbooks/openclaw-gateway.yml"], "checks-docs-site": ["tofu/docs-site/**"], "checks-edge-logs": ["tofu/edge-logs/**"],
-          "checks-edge-rules": ["tofu/edge-rules/**"], "checks-estate-tofu-test": ["customers/**", "tofu/estate/**", "tofu/prod-forge-gateway/**", "tofu/prod-forge-openbao/**", "tofu/work-gateway/**", "tofu/vultr-identities/**",
+          "checks-edge-rules": ["tofu/edge-rules/**"], "checks-estate-tofu-test": ["customers/**", "tofu/estate/**", "tofu/ci-runner/**", "tofu/prod-forge-gateway/**", "tofu/prod-forge-openbao/**", "tofu/work-gateway/**", "tofu/vultr-identities/**",
           "tofu/retire/**", "scripts/vultr/**", "scripts/linode/**", "scripts/cloudflare/**", "scripts/gateway/**", "scripts/yubikey-roundtrip", "scripts/test-yubikey-roundtrip", "scripts/wazuh/**", "scripts/yubikey-pin-window",
           "scripts/test-yubikey-pin-window"], "checks-keycloak": ["tofu/keycloak/**", "tofu/keycloak-host/**", "scripts/keycloak/**", "ansible/roles/gateway-runner/files/platform-keycloak", "ansible/roles/gateway-runner/tests/test-platform-keycloak.py"],
           "checks-octopool": ["tofu/octopool/**", "scripts/octopool/**", "scripts/gateway/place-key", "ansible/roles/gateway-runner/files/platform-octopool"], "checks-security-monitoring": ["versions.yaml",
           "scripts/install-ansible", "ansible/roles/security-agent/**", "ansible/roles/wazuh-manager/**", "ansible/playbooks/security-monitoring.yml", "ansible/inventory/hosts.yml", "tofu/wazuh-host/**",
           "tofu/grafana/**"], "checks-workstation": ["versions.yaml", "scripts/install-ansible", "tofu/tailscale/devices.*", "tofu/tailscale/policy.hujson", "tofu/tailscale/test-devices.py", "ansible/inventory/hosts.yml",
           "ansible/playbooks/workstation.yml", "ansible/roles/workstation/**", "ansible/playbooks/workstation-audit.yml", "scripts/workstation/**", "workstations/**"], "checks-zone-security": ["tofu/zone-security/**"]}'
-      run: python3 -I .github/scripts/ci-scope.py >> "$GITHUB_OUTPUT"
+      run: |
+        python3 -I .github/scripts/test-ci-scope.py >&2
+        python3 -I .github/scripts/ci-scope.py >> "$GITHUB_OUTPUT"
     - name: An order runner pull request changes only one customer file
       env:
         EVENT: ${{ github.event_name }}
@@ -87,16 +130,26 @@ jobs:
       run: |
         python3 -I .github/scripts/test-order-runner-scope.py
         python3 -I .github/scripts/order-runner-scope.py
-  check-shard:
+  check-additional:
+    # Upstream check-additional shape: the short lanes share one runner, so
+    # GitHub rounds one job up to a whole minute, not sixteen. Each step keeps
+    # its lane's preflight switch, and every selected lane runs after a failure.
     needs: preflight
-    if: needs.preflight.outputs.check_shard == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    if: needs.preflight.outputs.check_shard == 'true' || needs.preflight.outputs.checks_box_policy == 'true' || needs.preflight.outputs.check_docs == 'true' || needs.preflight.outputs.checks_arc_a2a == 'true' || needs.preflight.outputs.checks_clawrouter_access == 'true' || needs.preflight.outputs.checks_clawrouter_router == 'true' || needs.preflight.outputs.checks_console == 'true' || needs.preflight.outputs.checks_clawsweeper_worker == 'true' || needs.preflight.outputs.checks_crabbox_coordinator == 'true' || needs.preflight.outputs.checks_docs_site == 'true' || needs.preflight.outputs.checks_edge_logs == 'true' || needs.preflight.outputs.checks_edge_rules == 'true' || needs.preflight.outputs.checks_zone_security == 'true' || needs.preflight.outputs.checks_octopool == 'true' || needs.preflight.outputs.checks_keycloak == 'true' || needs.preflight.outputs.checks_customers_tofu_test == 'true' || needs.preflight.outputs.checks_estate_tofu_test == 'true'
+    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || 'ubuntu-latest' }}
+    timeout-minutes: 30
     steps:
-    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+    # check-shard (lane, scope in preflight)
+    - if: ${{ !cancelled() && needs.preflight.outputs.check_shard == 'true' }}
+      env:
+        STACKS: tofu/bootstrap tofu/customers tofu/docs-site tofu/github tofu/tailscale
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       with:
         persist-credentials: false
-    - name: Install OpenTofu from versions.yaml, by checksum
+    - if: ${{ !cancelled() && needs.preflight.outputs.check_shard == 'true' }}
+      env:
+        STACKS: tofu/bootstrap tofu/customers tofu/docs-site tofu/github tofu/tailscale
+      name: Install OpenTofu from versions.yaml, by checksum
       run: |
         url="$(yq -r '.tools.tofu.url' versions.yaml)"
         sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
@@ -105,11 +158,20 @@ jobs:
         mkdir -p "$RUNNER_TEMP/bin"
         tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
         echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-    - name: Format
+    - if: ${{ !cancelled() && needs.preflight.outputs.check_shard == 'true' }}
+      env:
+        STACKS: tofu/bootstrap tofu/customers tofu/docs-site tofu/github tofu/tailscale
+      name: Format
       run: tofu fmt -check -recursive -diff tofu/
-    - name: Tailscale policy checks
+    - if: ${{ !cancelled() && needs.preflight.outputs.check_shard == 'true' }}
+      env:
+        STACKS: tofu/bootstrap tofu/customers tofu/docs-site tofu/github tofu/tailscale
+      name: Tailscale policy checks
       run: python3 -I tofu/tailscale/test-policy.py
-    - name: Validate each stack
+    - if: ${{ !cancelled() && needs.preflight.outputs.check_shard == 'true' }}
+      env:
+        STACKS: tofu/bootstrap tofu/customers tofu/docs-site tofu/github tofu/tailscale
+      name: Validate each stack
       run: |
         for stack in $STACKS; do
           echo "::group::$stack"
@@ -117,8 +179,482 @@ jobs:
           tofu -chdir="$stack" validate
           echo "::endgroup::"
         done
-    env:
-      STACKS: tofu/bootstrap tofu/customers tofu/docs-site tofu/github tofu/tailscale
+    # checks-box-policy (lane, scope in preflight)
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_box_policy == 'true' }}
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_box_policy == 'true' }}
+      name: The gate stops each kind of bad box
+      run: python3 -I scripts/policy/test-box-policy.py
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_box_policy == 'true' }}
+      name: Every box in this branch passes the gate
+      run: python3 -I scripts/policy/box-policy.py
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_box_policy == 'true' }}
+      name: No retired prod-forge-gateway public IPv4
+      run: python3 -I scripts/policy/test-retired-gateway-ip.py
+    # check-docs (lane, scope in preflight)
+    - if: ${{ !cancelled() && needs.preflight.outputs.check_docs == 'true' }}
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
+    - if: ${{ !cancelled() && needs.preflight.outputs.check_docs == 'true' }}
+      name: Committed map HTML matches a fresh build
+      run: node docs/architecture/maps/build.js --check
+    - if: ${{ !cancelled() && needs.preflight.outputs.check_docs == 'true' }}
+      name: Secret register rows are complete, names and dates only
+      run: python3 -I scripts/secrets/expiry-watch --check
+    # checks-arc-a2a (lane, scope in preflight)
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_arc_a2a == 'true' }}
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_arc_a2a == 'true' }}
+      name: Install OpenTofu from versions.yaml, by checksum
+      run: |
+        url="$(yq -r '.tools.tofu.url' versions.yaml)"
+        sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
+        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/tofu.tar.gz" "$url"
+        echo "$sum  $RUNNER_TEMP/tofu.tar.gz" | sha256sum -c --quiet -
+        mkdir -p "$RUNNER_TEMP/bin"
+        tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
+        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_arc_a2a == 'true' }}
+      name: Validate and test
+      run: |
+        tofu -chdir=tofu/arc-a2a init -backend=false -input=false -lockfile=readonly
+        tofu -chdir=tofu/arc-a2a validate
+        tofu -chdir=tofu/arc-a2a test
+    # checks-clawrouter-access (lane, scope in preflight)
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_clawrouter_access == 'true' }}
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_clawrouter_access == 'true' }}
+      name: Install OpenTofu from versions.yaml, by checksum
+      run: |
+        url="$(yq -r '.tools.tofu.url' versions.yaml)"
+        sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
+        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/tofu.tar.gz" "$url"
+        echo "$sum  $RUNNER_TEMP/tofu.tar.gz" | sha256sum -c --quiet -
+        mkdir -p "$RUNNER_TEMP/bin"
+        tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
+        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_clawrouter_access == 'true' }}
+      name: Validate and test
+      run: |
+        tofu -chdir=tofu/clawrouter-access init -backend=false -input=false -lockfile=readonly
+        tofu -chdir=tofu/clawrouter-access validate
+        tofu -chdir=tofu/clawrouter-access test
+    # checks-clawrouter-router (lane, scope in preflight)
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_clawrouter_router == 'true' }}
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_clawrouter_router == 'true' }}
+      name: Install OpenTofu from versions.yaml, by checksum
+      run: |
+        url="$(yq -r '.tools.tofu.url' versions.yaml)"
+        sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
+        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/tofu.tar.gz" "$url"
+        echo "$sum  $RUNNER_TEMP/tofu.tar.gz" | sha256sum -c --quiet -
+        mkdir -p "$RUNNER_TEMP/bin"
+        tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
+        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_clawrouter_router == 'true' }}
+      name: Validate (an import block cannot run under tofu test's mock provider)
+      run: |
+        tofu -chdir=tofu/clawrouter-router init -backend=false -input=false -lockfile=readonly
+        tofu -chdir=tofu/clawrouter-router validate
+    # checks-console (lane, scope in preflight)
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_console == 'true' }}
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_console == 'true' }}
+      name: Install OpenTofu from versions.yaml, by checksum
+      run: |
+        url="$(yq -r '.tools.tofu.url' versions.yaml)"
+        sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
+        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/tofu.tar.gz" "$url"
+        echo "$sum  $RUNNER_TEMP/tofu.tar.gz" | sha256sum -c --quiet -
+        mkdir -p "$RUNNER_TEMP/bin"
+        tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
+        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_console == 'true' }}
+      name: Validate and test
+      run: |
+        tofu -chdir=tofu/console init -backend=false -input=false -lockfile=readonly
+        tofu -chdir=tofu/console validate
+        tofu -chdir=tofu/console test
+        tofu -chdir=tofu/stripe init -backend=false -input=false -lockfile=readonly
+        tofu -chdir=tofu/stripe validate
+        tofu -chdir=tofu/stripe test
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_console == 'true' }}
+      name: The order database migrations apply in their pinned order, and only from main
+      run: |
+        python3 -I scripts/console/test-migrations.py
+        python3 -I ansible/roles/gateway-runner/tests/test-platform-console.py
+    # checks-clawsweeper-worker (lane, scope in preflight)
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_clawsweeper_worker == 'true' }}
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_clawsweeper_worker == 'true' }}
+      name: Install OpenTofu from versions.yaml, by checksum
+      run: |
+        url="$(yq -r '.tools.tofu.url' versions.yaml)"
+        sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
+        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/tofu.tar.gz" "$url"
+        echo "$sum  $RUNNER_TEMP/tofu.tar.gz" | sha256sum -c --quiet -
+        mkdir -p "$RUNNER_TEMP/bin"
+        tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
+        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_clawsweeper_worker == 'true' }}
+      run: corepack enable
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_clawsweeper_worker == 'true' }}
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: 24
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_clawsweeper_worker == 'true' }}
+      name: The bundle is the fork build that RELEASE names
+      run: scripts/clawsweeper/check-bundle.sh tofu/clawsweeper-worker/bundle
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_clawsweeper_worker == 'true' }}
+      name: Validate
+      run: |
+        tofu -chdir=tofu/clawsweeper-worker init -backend=false -input=false -lockfile=readonly
+        tofu -chdir=tofu/clawsweeper-worker validate
+    # checks-crabbox-coordinator (lane, scope in preflight)
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_crabbox_coordinator == 'true' }}
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_crabbox_coordinator == 'true' }}
+      name: Install OpenTofu from versions.yaml, by checksum
+      run: |
+        url="$(yq -r '.tools.tofu.url' versions.yaml)"
+        sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
+        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/tofu.tar.gz" "$url"
+        echo "$sum  $RUNNER_TEMP/tofu.tar.gz" | sha256sum -c --quiet -
+        mkdir -p "$RUNNER_TEMP/bin"
+        tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
+        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_crabbox_coordinator == 'true' }}
+      name: The bundle is the upstream build that RELEASE names
+      run: scripts/crabbox/check-bundle.sh tofu/crabbox-coordinator/bundle
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_crabbox_coordinator == 'true' }}
+      name: Validate and test
+      run: |
+        tofu -chdir=tofu/crabbox-coordinator init -backend=false -input=false -lockfile=readonly
+        tofu -chdir=tofu/crabbox-coordinator validate
+        tofu -chdir=tofu/crabbox-coordinator test
+    # checks-docs-site (lane, scope in preflight)
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_docs_site == 'true' }}
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_docs_site == 'true' }}
+      name: Worker tests
+      run: node --test tofu/docs-site/worker/router.test.mjs
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_docs_site == 'true' }}
+      name: Install OpenTofu from versions.yaml, by checksum
+      run: |
+        url="$(yq -r '.tools.tofu.url' versions.yaml)"
+        sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
+        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/tofu.tar.gz" "$url"
+        echo "$sum  $RUNNER_TEMP/tofu.tar.gz" | sha256sum -c --quiet -
+        mkdir -p "$RUNNER_TEMP/bin"
+        tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
+        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_docs_site == 'true' }}
+      name: Validate and test
+      run: |
+        tofu -chdir=tofu/docs-site init -backend=false -input=false -lockfile=readonly
+        tofu -chdir=tofu/docs-site validate
+        tofu -chdir=tofu/docs-site test
+    # checks-edge-logs (lane, scope in preflight)
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_edge_logs == 'true' }}
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_edge_logs == 'true' }}
+      name: Install OpenTofu from versions.yaml, by checksum
+      run: |
+        url="$(yq -r '.tools.tofu.url' versions.yaml)"
+        sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
+        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/tofu.tar.gz" "$url"
+        echo "$sum  $RUNNER_TEMP/tofu.tar.gz" | sha256sum -c --quiet -
+        mkdir -p "$RUNNER_TEMP/bin"
+        tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
+        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_edge_logs == 'true' }}
+      name: Validate and test
+      run: |
+        tofu -chdir=tofu/edge-logs init -backend=false -input=false -lockfile=readonly
+        tofu -chdir=tofu/edge-logs validate
+        tofu -chdir=tofu/edge-logs fmt -check
+        tofu -chdir=tofu/edge-logs test
+    # checks-edge-rules (lane, scope in preflight)
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_edge_rules == 'true' }}
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_edge_rules == 'true' }}
+      name: Install OpenTofu from versions.yaml, by checksum
+      run: |
+        url="$(yq -r '.tools.tofu.url' versions.yaml)"
+        sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
+        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/tofu.tar.gz" "$url"
+        echo "$sum  $RUNNER_TEMP/tofu.tar.gz" | sha256sum -c --quiet -
+        mkdir -p "$RUNNER_TEMP/bin"
+        tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
+        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_edge_rules == 'true' }}
+      name: Validate and test
+      run: |
+        tofu -chdir=tofu/edge-rules init -backend=false -input=false -lockfile=readonly
+        tofu -chdir=tofu/edge-rules validate
+        tofu -chdir=tofu/edge-rules fmt -check
+        tofu -chdir=tofu/edge-rules test
+    # checks-zone-security (lane, scope in preflight)
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_zone_security == 'true' }}
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_zone_security == 'true' }}
+      name: Install OpenTofu from versions.yaml, by checksum
+      run: |
+        url="$(yq -r '.tools.tofu.url' versions.yaml)"
+        sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
+        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/tofu.tar.gz" "$url"
+        echo "$sum  $RUNNER_TEMP/tofu.tar.gz" | sha256sum -c --quiet -
+        mkdir -p "$RUNNER_TEMP/bin"
+        tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
+        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_zone_security == 'true' }}
+      name: Validate and test
+      run: |
+        tofu -chdir=tofu/zone-security init -backend=false -input=false -lockfile=readonly
+        tofu -chdir=tofu/zone-security validate
+        tofu -chdir=tofu/zone-security fmt -check
+        tofu -chdir=tofu/zone-security test
+  # Upstream pr-failure-report: classify each failed PR job against the newest
+  # main run. Informational; platform/ci-gate stays the only merge gate.
+    # checks-octopool (lane, scope in preflight)
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_octopool == 'true' }}
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_octopool == 'true' }}
+      uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+      with:
+        node-version: '24'
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_octopool == 'true' }}
+      name: Install pinned build tools
+      run: |
+        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/pnpm.tgz" https://registry.npmjs.org/pnpm/-/pnpm-11.28.2.tgz
+        echo "30d4099fa03b9ba1124d81527808b1e4d8e719aeb0ddfe169426df3c4a038a5f  $RUNNER_TEMP/pnpm.tgz" | sha256sum -c --quiet -
+        mkdir -p "$RUNNER_TEMP/pnpm"
+        tar -xzf "$RUNNER_TEMP/pnpm.tgz" -C "$RUNNER_TEMP/pnpm" --strip-components=1
+        ln -s pnpm.cjs "$RUNNER_TEMP/pnpm/bin/pnpm"
+        echo "$RUNNER_TEMP/pnpm/bin" >> "$GITHUB_PATH"
+        url="$(yq -r '.tools.tofu.url' versions.yaml)"
+        sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
+        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/tofu.tar.gz" "$url"
+        echo "$sum  $RUNNER_TEMP/tofu.tar.gz" | sha256sum -c --quiet -
+        mkdir -p "$RUNNER_TEMP/bin"
+        tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
+        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_octopool == 'true' }}
+      name: Reproduce unchanged upstream bundle and migrations
+      run: scripts/octopool/check-bundle.sh
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_octopool == 'true' }}
+      name: Deployment and real schema behavior
+      run: |
+        tofu -chdir=tofu/octopool init -backend=false -input=false -lockfile=readonly
+        tofu -chdir=tofu/octopool validate
+        tofu -chdir=tofu/octopool test
+        python3 -I scripts/octopool/test-migrations.py
+        python3 -I scripts/gateway/test-place-key
+        python3 -I ansible/roles/gateway-runner/tests/test-platform-octopool.py
+    # checks-keycloak (lane, scope in preflight)
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_keycloak == 'true' }}
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_keycloak == 'true' }}
+      name: Install OpenTofu from versions.yaml, by checksum
+      run: |
+        url="$(yq -r '.tools.tofu.url' versions.yaml)"
+        sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
+        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/tofu.tar.gz" "$url"
+        echo "$sum  $RUNNER_TEMP/tofu.tar.gz" | sha256sum -c --quiet -
+        mkdir -p "$RUNNER_TEMP/bin"
+        tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
+        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_keycloak == 'true' }}
+      name: Fixed Keycloak operations
+      run: |
+        python3 scripts/keycloak/test-store-profile-schema.py
+        python3 scripts/keycloak/test-adopt-profile-schema.py
+        python3 ansible/roles/gateway-runner/tests/test-platform-keycloak.py
+        bash scripts/keycloak/test-gateway-deploy.sh
+        python3 scripts/keycloak/test-staff-enrollment.py
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_keycloak == 'true' }}
+      name: Validate and test
+      run: |
+        for stack in tofu/keycloak-host tofu/keycloak; do
+          echo "::group::$stack"
+          tofu -chdir="$stack" init -backend=false -input=false -lockfile=readonly
+          tofu -chdir="$stack" validate
+          tofu -chdir="$stack" test
+          echo "::endgroup::"
+        done
+        python3 scripts/keycloak/test-profile-provider.py
+    # checks-customers-tofu-test (lane, scope in preflight)
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_customers_tofu_test == 'true' }}
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_customers_tofu_test == 'true' }}
+      name: Install OpenTofu from versions.yaml, by checksum
+      run: |
+        url="$(yq -r '.tools.tofu.url' versions.yaml)"
+        sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
+        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/tofu.tar.gz" "$url"
+        echo "$sum  $RUNNER_TEMP/tofu.tar.gz" | sha256sum -c --quiet -
+        mkdir -p "$RUNNER_TEMP/bin"
+        tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
+        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_customers_tofu_test == 'true' }}
+      name: Client IDs (platform#514)
+      run: python3 -I scripts/customers/test-client-id
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_customers_tofu_test == 'true' }}
+      name: Restore gate cleans up and points the throwaway Gateway only at restored data (platform#747)
+      run: python3 -I ansible/roles/openclaw-gateway/tests/test-restore-test.py
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_customers_tofu_test == 'true' }}
+      name: Validate and test
+      run: |
+        for stack in tofu/bootstrap tofu/modules/gateway-host tofu/modules/gateway-edge tofu/maintenance-gateway tofu/customers; do
+          tofu -chdir="$stack" init -backend=false -input=false -lockfile=readonly
+          tofu -chdir="$stack" validate
+          if ! tofu -chdir="$stack" test -json -verbose > "$RUNNER_TEMP/$(basename "$stack")-mock-plan.jsonl"; then
+            cat "$RUNNER_TEMP/$(basename "$stack")-mock-plan.jsonl"
+            exit 1
+          fi
+        done
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_customers_tofu_test == 'true' }}
+      name: One state for each box (tofu/customers in the workspace of each tests/state folder)
+      run: |
+        for dir in tofu/customers/tests/state/*/; do
+          TF_WORKSPACE="$(basename "$dir")" tofu -chdir=tofu/customers test -test-directory="tests/state/$(basename "$dir")"
+        done
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_customers_tofu_test == 'true' }}
+      name: Internal edge assembly and retained customer state moves
+      run: |
+        python3 -I tofu/maintenance-gateway/tests/edge-contract.py \
+          "$RUNNER_TEMP/maintenance-gateway-mock-plan.jsonl" \
+          "$RUNNER_TEMP/customers-mock-plan.jsonl"
+    # checks-estate-tofu-test (lane, scope in preflight)
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
+      name: Install OpenTofu from versions.yaml, by checksum
+      run: |
+        url="$(yq -r '.tools.tofu.url' versions.yaml)"
+        sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
+        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/tofu.tar.gz" "$url"
+        echo "$sum  $RUNNER_TEMP/tofu.tar.gz" | sha256sum -c --quiet -
+        mkdir -p "$RUNNER_TEMP/bin"
+        tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
+        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
+      name: Test the classify module
+      run: |
+        tofu -chdir=tofu/estate/classify init -backend=false -input=false
+        tofu -chdir=tofu/estate/classify test
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
+      name: Validate the stack
+      run: |
+        tofu -chdir=tofu/estate init -backend=false -input=false -lockfile=readonly
+        tofu -chdir=tofu/estate validate
+        tofu fmt -check -recursive tofu/estate
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
+      name: Test the prod-forge-gateway host stack
+      run: |
+        tofu -chdir=tofu/prod-forge-gateway init -backend=false -input=false -lockfile=readonly
+        tofu -chdir=tofu/prod-forge-gateway validate
+        tofu -chdir=tofu/prod-forge-gateway test
+        tofu fmt -check -recursive tofu/prod-forge-gateway
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
+      name: Test the prod-forge-openbao host stack
+      run: |
+        tofu -chdir=tofu/prod-forge-openbao init -backend=false -input=false -lockfile=readonly
+        tofu -chdir=tofu/prod-forge-openbao validate
+        tofu -chdir=tofu/prod-forge-openbao test
+        tofu fmt -check -recursive tofu/prod-forge-openbao
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
+      name: Test the work Gateway scaffold
+      run: |
+        tofu -chdir=tofu/work-gateway init -backend=false -input=false -lockfile=readonly
+        tofu -chdir=tofu/work-gateway validate
+        if ! tofu -chdir=tofu/work-gateway test -json -verbose > "$RUNNER_TEMP/work-gateway-mock-plan.jsonl"; then
+          cat "$RUNNER_TEMP/work-gateway-mock-plan.jsonl"
+          exit 1
+        fi
+        python3 -I tofu/work-gateway/tests/edge-contract.py "$RUNNER_TEMP/work-gateway-mock-plan.jsonl"
+        tofu fmt -check -recursive tofu/work-gateway
+        python3 -I tofu/work-gateway/tests/test-collect-layout.py
+        python3 -I tofu/work-gateway/tests/test-vultr-credentials.py
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
+      name: Test the Vultr identities stack and place-keys
+      run: |
+        tofu -chdir=tofu/vultr-identities init -backend=false -input=false -lockfile=readonly
+        tofu -chdir=tofu/vultr-identities validate
+        tofu -chdir=tofu/vultr-identities test
+        tofu fmt -check -recursive tofu/vultr-identities
+        python3 scripts/vultr/test-place-keys
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
+      name: Test the CI runner box stack
+      run: |
+        tofu -chdir=tofu/ci-runner init -backend=false -input=false -lockfile=readonly
+        tofu -chdir=tofu/ci-runner validate
+        tofu -chdir=tofu/ci-runner test
+        tofu fmt -check -recursive tofu/ci-runner
+        python3 -I tofu/ci-runner/tests/test-ci-slot.py
+        bash -n tofu/ci-runner/files/entrypoint.sh
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
+      name: Validate the retire stack
+      run: |
+        tofu -chdir=tofu/retire init -backend=false -input=false -lockfile=readonly
+        tofu -chdir=tofu/retire validate
+        tofu fmt -check -recursive tofu/retire
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
+      name: Test the token mint scripts
+      run: |
+        python3 scripts/cloudflare/test-mint-token
+        python3 scripts/linode/test-mint-token
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
+      name: Test the Amazon Bedrock Australia scripts
+      run: |
+        shellcheck scripts/aws/bedrock-au-account scripts/aws/bedrock-au-key scripts/aws/bedrock-au-check
+        python3 scripts/aws/test-bedrock-au
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
+      name: Test the SOPS recipient checks of the clipboard scripts
+      run: |
+        bash scripts/test-yubikey-roundtrip
+        bash scripts/wazuh/test-encrypt-tailscale-audit-client
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
+      name: Test the gateway key placement and queue check scripts
+      run: |
+        python3 scripts/gateway/test-place-key
+        python3 scripts/gateway/test-queue-check
+        bash scripts/gateway/test-place-copied
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
+      name: Test the YubiKey PIN window
+      run: bash scripts/test-yubikey-pin-window
   security-fast:
     needs: preflight
     if: needs.preflight.outputs.security_fast == 'true'
@@ -141,25 +677,69 @@ jobs:
       run: |
         trivy fs --scanners secret --exit-code 1 --no-progress \
           --cache-dir "$RUNNER_TEMP/trivy-cache" --skip-dirs .git .
-  checks-box-policy:
-    needs: preflight
-    if: needs.preflight.outputs.checks_box_policy == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
+    # Upstream security-fast also audits workflows with zizmor, using the
+    # zizmor policy from the exact base commit so a pull request cannot
+    # weaken its own audit. workflow-sanity.yml keeps its own run.
+    - name: Audit workflows with zizmor and the trusted base policy
+      env:
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        python3 -m venv "$RUNNER_TEMP/z"
+        "$RUNNER_TEMP/z/bin/pip" install -q --require-hashes -r .github/workflow-lint-requirements.txt
+        policy="$RUNNER_TEMP/zizmor.yml"
+        if [ -n "$BASE_SHA" ]; then
+          gh api -H 'Accept: application/vnd.github.raw' \
+            "repos/$GITHUB_REPOSITORY/contents/.github/zizmor.yml?ref=$BASE_SHA" > "$policy"
+        else
+          cp .github/zizmor.yml "$policy"
+        fi
+        "$RUNNER_TEMP/z/bin/zizmor" --offline --config "$policy" .github/workflows
+    # security-review.yml runs upstream scripts from the vendor/openclaw
+    # commit on main. Prove here, on the pull request, that this commit still
+    # stages with Platform status names and loads this policy.
+    - name: Read the vendor/openclaw commit
+      id: upstream
+      run: echo "sha=$(git ls-tree HEAD vendor/openclaw | awk '{print $3}')" >> "$GITHUB_OUTPUT"
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       with:
+        repository: openclaw/openclaw
+        ref: ${{ steps.upstream.outputs.sha }}
+        path: .security-review-upstream
         persist-credentials: false
-    - name: The gate stops each kind of bad box
-      run: python3 -I scripts/policy/test-box-policy.py
-    - name: Every box in this branch passes the gate
-      run: python3 -I scripts/policy/box-policy.py
-    - name: No retired prod-forge-gateway public IPv4
-      run: python3 -I scripts/policy/test-retired-gateway-ip.py
+        sparse-checkout: |
+          /scripts/github/
+          /scripts/lib/bounded-response.mjs
+          /.github/actions/setup-security-review/
+        sparse-checkout-cone-mode: false
+    - name: Security review scripts stage and load this policy
+      run: |
+        work="$RUNNER_TEMP/security-review-stage"
+        mkdir -p "$work/.github"
+        cp .github/security-review-policy.yml "$work/.github/"
+        upstream="$PWD/.security-review-upstream"
+        stage="$PWD/.github/scripts/stage-security-review.sh"
+        cd "$work"
+        bash "$stage" "$upstream" --with-runtime
+        runtime="$(mktemp -d)"
+        cp .github/actions/setup-security-review/package.json .github/actions/setup-security-review/package-lock.json "$runtime/"
+        (cd "$runtime" && npm ci --ignore-scripts --no-audit --no-fund)
+        mkdir -p scripts/github/node_modules
+        for dependency in yaml minimatch; do ln -s "$runtime/node_modules/$dependency" "scripts/github/node_modules/$dependency"; done
+        for f in scripts/github/security-review*.mjs; do node --check "$f"; done
+        node --input-type=module -e '
+          import { loadSecurityReviewPolicy } from "./scripts/github/security-review-policy.mjs";
+          const p = loadSecurityReviewPolicy();
+          for (const f of ["vendor/openclaw", "secrets/openbao/x.sops.yaml", ".github/workflows/ci.yml"]) {
+            if (p.collectSecuritySensitiveChanges([f]).length === 0) throw new Error(`policy misses ${f}`);
+          }
+          if (p.collectSecuritySensitiveChanges(["docs/handover/README.md"]).length !== 0) throw new Error("policy flags docs");
+          console.log("Security review policy loads and matches.");
+        '
   checks-roles:
     needs: preflight
     if: needs.preflight.outputs.checks_roles == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -186,13 +766,16 @@ jobs:
         python3 -I scripts/gateway/test-operator-client.py
         python3 -I scripts/gateway/test-operator-jobs.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-batch.py
+        python3 -I ansible/roles/gateway-runner/tests/test-platform-stripe-cleanup.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-retire-worker.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-gateway-widgets.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-order-setup.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-stack-setup.py
+        python3 -I ansible/roles/gateway-runner/tests/test-platform-key-window.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-order-runner.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-box-users-sync.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-clawrouter.py
+        python3 -I ansible/roles/gateway-runner/tests/test-platform-billing-watch.py
     - name: The secret register reader writes label-safe Alloy metrics, and no file watch covers them
       run: |
         python3 -I scripts/secrets/test-expiry-watch
@@ -203,7 +786,13 @@ jobs:
       run: python3 -I scripts/openbao/test-transit-check.py
     - name: OpenBao audit upload uses its own R2 credentials
       run: python3 -I ansible/roles/openbao/tests/test-r2-audit.py
+    - name: Pinned Jinja and PyYAML environment (OpenBao Agent and customer gateway tests)
+      run: |
+        python3 -m venv "$RUNNER_TEMP/agent-venv"
+        "$RUNNER_TEMP/agent-venv/bin/pip" install -q jinja2==3.1.6 pyyaml==6.0.2
     - name: OpenBao policies, staff sign-in and machine sign-in (Agent), on a throwaway loopback server
+      # About 5.5 minutes. Runs only when its own inputs change (upstream declared inputs).
+      if: needs.preflight.outputs.roles_openbao == 'true'
       run: |
         read -r url sha < <(awk '/^  bao:/{f=1;next} f&&/url:/{u=$2} f&&/sha256:/{print u, $2; exit}' versions.yaml)
         curl -fsSLo "$RUNNER_TEMP/bao.tgz" "$url"
@@ -219,9 +808,6 @@ jobs:
         echo "$sha  $RUNNER_TEMP/age.tgz" | sha256sum -c -
         tar -xzf "$RUNNER_TEMP/age.tgz" -C "$RUNNER_TEMP" age/age age/age-keygen
         PATH="$RUNNER_TEMP:$RUNNER_TEMP/age:$PATH" python3 -I scripts/openbao/test-drill-token.py
-        # The Agent test renders the role's template with Jinja.
-        python3 -m venv "$RUNNER_TEMP/agent-venv"
-        "$RUNNER_TEMP/agent-venv/bin/pip" install -q jinja2==3.1.6 pyyaml==6.0.2
         PATH="$RUNNER_TEMP:$RUNNER_TEMP/agent-venv/bin:$PATH" scripts/openbao/test-local.sh
         # The transit unseal box seals a second throwaway server (#675).
         PATH="$RUNNER_TEMP:$PATH" scripts/openbao/test-unseal-local.sh
@@ -286,101 +872,21 @@ jobs:
           --mount type=bind,src=/etc/ssl/certs/ca-certificates.crt,dst=/run/fixture-ca.pem,readonly \
           ubuntu@sha256:c4a8d5503dfb2a3eb8ab5f807da5bc69a85730fb49b5cfca2330194ebcc41c7b \
           /role/tests/symlink-attack.sh
-  check-docs:
-    needs: preflight
-    if: needs.preflight.outputs.check_docs == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+    - name: Mark these lane inputs as passed (unchanged-input reuse)
+      if: ${{ success() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
+      working-directory: .
+      run: ': > "$RUNNER_TEMP/lane-pass"'
+    - if: ${{ success() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        persist-credentials: false
-    - name: Committed map HTML matches a fresh build
-      run: node docs/architecture/maps/build.js --check
-    - name: Secret register rows are complete, names and dates only
-      run: python3 -I scripts/secrets/expiry-watch --check
-  checks-arc-a2a:
-    needs: preflight
-    if: needs.preflight.outputs.checks_arc_a2a == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      with:
-        persist-credentials: false
-    - name: Install OpenTofu from versions.yaml, by checksum
-      run: |
-        url="$(yq -r '.tools.tofu.url' versions.yaml)"
-        sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
-        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/tofu.tar.gz" "$url"
-        echo "$sum  $RUNNER_TEMP/tofu.tar.gz" | sha256sum -c --quiet -
-        mkdir -p "$RUNNER_TEMP/bin"
-        tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
-        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-    - name: Validate and test
-      run: |
-        tofu -chdir=tofu/arc-a2a init -backend=false -input=false -lockfile=readonly
-        tofu -chdir=tofu/arc-a2a validate
-        tofu -chdir=tofu/arc-a2a test
-  checks-clawrouter-access:
-    needs: preflight
-    if: needs.preflight.outputs.checks_clawrouter_access == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      with:
-        persist-credentials: false
-    - name: Install OpenTofu from versions.yaml, by checksum
-      run: |
-        url="$(yq -r '.tools.tofu.url' versions.yaml)"
-        sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
-        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/tofu.tar.gz" "$url"
-        echo "$sum  $RUNNER_TEMP/tofu.tar.gz" | sha256sum -c --quiet -
-        mkdir -p "$RUNNER_TEMP/bin"
-        tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
-        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-    - name: Validate and test
-      run: |
-        tofu -chdir=tofu/clawrouter-access init -backend=false -input=false -lockfile=readonly
-        tofu -chdir=tofu/clawrouter-access validate
-        tofu -chdir=tofu/clawrouter-access test
-  checks-console:
-    needs: preflight
-    if: needs.preflight.outputs.checks_console == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      with:
-        persist-credentials: false
-    - name: Install OpenTofu from versions.yaml, by checksum
-      run: |
-        url="$(yq -r '.tools.tofu.url' versions.yaml)"
-        sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
-        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/tofu.tar.gz" "$url"
-        echo "$sum  $RUNNER_TEMP/tofu.tar.gz" | sha256sum -c --quiet -
-        mkdir -p "$RUNNER_TEMP/bin"
-        tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
-        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-    - name: Validate and test
-      run: |
-        tofu -chdir=tofu/console init -backend=false -input=false -lockfile=readonly
-        tofu -chdir=tofu/console validate
-        tofu -chdir=tofu/console test
-        tofu -chdir=tofu/stripe init -backend=false -input=false -lockfile=readonly
-        tofu -chdir=tofu/stripe validate
-        tofu -chdir=tofu/stripe test
-    - name: The order database migrations apply in their pinned order, and only from main
-      run: |
-        python3 -I scripts/console/test-migrations.py
-        python3 -I ansible/roles/gateway-runner/tests/test-platform-console.py
+        path: ${{ runner.temp }}/lane-pass
+        key: ci-lane-pass-v1-checks-roles-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-roles'] }}
   checks-ui:
     # The Platform console front end (ui/, moved from arcforgelabs/console).
     # Steps copied from that repo's ci.yml, run in ui/.
     needs: preflight
     if: needs.preflight.outputs.checks_ui == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     defaults:
       run:
@@ -408,19 +914,23 @@ jobs:
     - name: The tofu/console bundle is a build of ui/
       working-directory: .
       run: scripts/console/check-bundle.sh tofu/console/bundle
+    - name: Mark these lane inputs as passed (unchanged-input reuse)
+      if: ${{ success() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
+      working-directory: .
+      run: ': > "$RUNNER_TEMP/lane-pass"'
+    - if: ${{ success() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/lane-pass
+        key: ci-lane-pass-v1-checks-ui-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-ui'] }}
   checks-extensions:
     # Arc Forge OpenClaw plugins (extensions/<name>, moved from arcforgelabs/tools).
+    # One job for all plugins: each plugin takes about 30 seconds, and GitHub
+    # rounds each job up to a whole minute.
     needs: preflight
     if: needs.preflight.outputs.checks_extensions == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        plugin: [deputy, fergus, field, flow, hubspot, xero]
-    defaults:
-      run:
-        working-directory: extensions/${{ matrix.plugin }}
+    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || 'ubuntu-latest' }}
+    timeout-minutes: 20
     steps:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       with:
@@ -428,17 +938,33 @@ jobs:
     - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
       with:
         node-version: 24
-    - run: npm ci --no-audit --no-fund
-    - run: npm test
-    - run: npm run build --if-present
+    - name: npm ci, test and build each plugin
+      run: |
+        failed=
+        for plugin in deputy fergus field flow hubspot xero; do
+          echo "::group::$plugin"
+          (cd "extensions/$plugin" && npm ci --no-audit --no-fund && npm test && npm run build --if-present) || failed="$failed $plugin"
+          echo "::endgroup::"
+        done
+        [ -z "$failed" ] || { echo "::error::plugins failed:$failed"; exit 1; }
     - name: Xero connector tests
-      if: matrix.plugin == 'xero'
+      if: ${{ !cancelled() }}
+      working-directory: extensions/xero
       run: |
         python3 -m venv "$RUNNER_TEMP/venv"
         "$RUNNER_TEMP/venv/bin/pip" install --quiet cryptography==46.0.3
         for test in connector/tests/test_*.py; do
           "$RUNNER_TEMP/venv/bin/python" "$test"
         done
+    - name: Mark these lane inputs as passed (unchanged-input reuse)
+      if: ${{ success() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
+      working-directory: .
+      run: ': > "$RUNNER_TEMP/lane-pass"'
+    - if: ${{ success() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/lane-pass
+        key: ci-lane-pass-v1-checks-extensions-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-extensions'] }}
   checks-ui-sign-in:
     # The real sign-in test (moved from arcforgelabs/console sign-in-test.yml):
     # Keycloak with the arcforge theme built from this commit, the realm in
@@ -447,7 +973,7 @@ jobs:
     # admin password is a throwaway value for this runner only.
     needs: preflight
     if: needs.preflight.outputs.checks_ui_sign_in == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     defaults:
       run:
@@ -492,105 +1018,19 @@ jobs:
     - run: pnpm test:sign-in
     - if: failure()
       run: docker logs keycloak
-  checks-clawsweeper-worker:
-    needs: preflight
-    if: needs.preflight.outputs.checks_clawsweeper_worker == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+    - name: Mark these lane inputs as passed (unchanged-input reuse)
+      if: ${{ success() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
+      working-directory: .
+      run: ': > "$RUNNER_TEMP/lane-pass"'
+    - if: ${{ success() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        persist-credentials: false
-    - name: Install OpenTofu from versions.yaml, by checksum
-      run: |
-        url="$(yq -r '.tools.tofu.url' versions.yaml)"
-        sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
-        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/tofu.tar.gz" "$url"
-        echo "$sum  $RUNNER_TEMP/tofu.tar.gz" | sha256sum -c --quiet -
-        mkdir -p "$RUNNER_TEMP/bin"
-        tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
-        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-    - run: corepack enable
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-      with:
-        node-version: 24
-    - name: The bundle is the fork build that RELEASE names
-      run: scripts/clawsweeper/check-bundle.sh tofu/clawsweeper-worker/bundle
-    - name: Validate
-      run: |
-        tofu -chdir=tofu/clawsweeper-worker init -backend=false -input=false -lockfile=readonly
-        tofu -chdir=tofu/clawsweeper-worker validate
-  checks-crabbox-coordinator:
-    needs: preflight
-    if: needs.preflight.outputs.checks_crabbox_coordinator == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      with:
-        persist-credentials: false
-    - name: Install OpenTofu from versions.yaml, by checksum
-      run: |
-        url="$(yq -r '.tools.tofu.url' versions.yaml)"
-        sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
-        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/tofu.tar.gz" "$url"
-        echo "$sum  $RUNNER_TEMP/tofu.tar.gz" | sha256sum -c --quiet -
-        mkdir -p "$RUNNER_TEMP/bin"
-        tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
-        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-    - name: The bundle is the upstream build that RELEASE names
-      run: scripts/crabbox/check-bundle.sh tofu/crabbox-coordinator/bundle
-    - name: Validate and test
-      run: |
-        tofu -chdir=tofu/crabbox-coordinator init -backend=false -input=false -lockfile=readonly
-        tofu -chdir=tofu/crabbox-coordinator validate
-        tofu -chdir=tofu/crabbox-coordinator test
-  checks-customers-tofu-test:
-    needs: preflight
-    if: needs.preflight.outputs.checks_customers_tofu_test == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      with:
-        persist-credentials: false
-    - name: Install OpenTofu from versions.yaml, by checksum
-      run: |
-        url="$(yq -r '.tools.tofu.url' versions.yaml)"
-        sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
-        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/tofu.tar.gz" "$url"
-        echo "$sum  $RUNNER_TEMP/tofu.tar.gz" | sha256sum -c --quiet -
-        mkdir -p "$RUNNER_TEMP/bin"
-        tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
-        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-    - name: Client IDs (platform#514)
-      run: python3 -I scripts/customers/test-client-id
-    - name: Restore gate cleans up and points the throwaway Gateway only at restored data (platform#747)
-      run: python3 -I ansible/roles/openclaw-gateway/tests/test-restore-test.py
-    - name: Validate and test
-      run: |
-        for stack in tofu/bootstrap tofu/modules/gateway-host tofu/modules/gateway-edge tofu/maintenance-gateway tofu/customers; do
-          tofu -chdir="$stack" init -backend=false -input=false -lockfile=readonly
-          tofu -chdir="$stack" validate
-          if ! tofu -chdir="$stack" test -json -verbose > "$RUNNER_TEMP/$(basename "$stack")-mock-plan.jsonl"; then
-            cat "$RUNNER_TEMP/$(basename "$stack")-mock-plan.jsonl"
-            exit 1
-          fi
-        done
-    - name: One state for each box (tofu/customers in the workspace of each tests/state folder)
-      run: |
-        for dir in tofu/customers/tests/state/*/; do
-          TF_WORKSPACE="$(basename "$dir")" tofu -chdir=tofu/customers test -test-directory="tests/state/$(basename "$dir")"
-        done
-    - name: Internal edge assembly and retained customer state moves
-      run: |
-        python3 -I tofu/maintenance-gateway/tests/edge-contract.py \
-          "$RUNNER_TEMP/maintenance-gateway-mock-plan.jsonl" \
-          "$RUNNER_TEMP/customers-mock-plan.jsonl"
+        path: ${{ runner.temp }}/lane-pass
+        key: ci-lane-pass-v1-checks-ui-sign-in-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-ui-sign-in'] }}
   checks-customers-recommended-setup:
     needs: preflight
     if: needs.preflight.outputs.checks_customers_recommended_setup == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -615,237 +1055,19 @@ jobs:
         python3 -I ansible/roles/openclaw-gateway/tests/test-box-profile.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-short-jobs.py
         bash ansible/roles/openclaw-gateway/tests/test-beta-config.sh
-  checks-docs-site:
-    needs: preflight
-    if: needs.preflight.outputs.checks_docs_site == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+    - name: Mark these lane inputs as passed (unchanged-input reuse)
+      if: ${{ success() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
+      working-directory: .
+      run: ': > "$RUNNER_TEMP/lane-pass"'
+    - if: ${{ success() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        persist-credentials: false
-    - name: Worker tests
-      run: node --test tofu/docs-site/worker/router.test.mjs
-    - name: Install OpenTofu from versions.yaml, by checksum
-      run: |
-        url="$(yq -r '.tools.tofu.url' versions.yaml)"
-        sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
-        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/tofu.tar.gz" "$url"
-        echo "$sum  $RUNNER_TEMP/tofu.tar.gz" | sha256sum -c --quiet -
-        mkdir -p "$RUNNER_TEMP/bin"
-        tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
-        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-    - name: Validate and test
-      run: |
-        tofu -chdir=tofu/docs-site init -backend=false -input=false -lockfile=readonly
-        tofu -chdir=tofu/docs-site validate
-        tofu -chdir=tofu/docs-site test
-  checks-edge-logs:
-    needs: preflight
-    if: needs.preflight.outputs.checks_edge_logs == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      with:
-        persist-credentials: false
-    - name: Install OpenTofu from versions.yaml, by checksum
-      run: |
-        url="$(yq -r '.tools.tofu.url' versions.yaml)"
-        sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
-        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/tofu.tar.gz" "$url"
-        echo "$sum  $RUNNER_TEMP/tofu.tar.gz" | sha256sum -c --quiet -
-        mkdir -p "$RUNNER_TEMP/bin"
-        tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
-        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-    - name: Validate and test
-      run: |
-        tofu -chdir=tofu/edge-logs init -backend=false -input=false -lockfile=readonly
-        tofu -chdir=tofu/edge-logs validate
-        tofu -chdir=tofu/edge-logs fmt -check
-        tofu -chdir=tofu/edge-logs test
-  checks-edge-rules:
-    needs: preflight
-    if: needs.preflight.outputs.checks_edge_rules == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      with:
-        persist-credentials: false
-    - name: Install OpenTofu from versions.yaml, by checksum
-      run: |
-        url="$(yq -r '.tools.tofu.url' versions.yaml)"
-        sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
-        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/tofu.tar.gz" "$url"
-        echo "$sum  $RUNNER_TEMP/tofu.tar.gz" | sha256sum -c --quiet -
-        mkdir -p "$RUNNER_TEMP/bin"
-        tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
-        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-    - name: Validate and test
-      run: |
-        tofu -chdir=tofu/edge-rules init -backend=false -input=false -lockfile=readonly
-        tofu -chdir=tofu/edge-rules validate
-        tofu -chdir=tofu/edge-rules fmt -check
-        tofu -chdir=tofu/edge-rules test
-  checks-estate-tofu-test:
-    needs: preflight
-    if: needs.preflight.outputs.checks_estate_tofu_test == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      with:
-        persist-credentials: false
-    - name: Install OpenTofu from versions.yaml, by checksum
-      run: |
-        url="$(yq -r '.tools.tofu.url' versions.yaml)"
-        sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
-        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/tofu.tar.gz" "$url"
-        echo "$sum  $RUNNER_TEMP/tofu.tar.gz" | sha256sum -c --quiet -
-        mkdir -p "$RUNNER_TEMP/bin"
-        tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
-        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-    - name: Test the classify module
-      run: |
-        tofu -chdir=tofu/estate/classify init -backend=false -input=false
-        tofu -chdir=tofu/estate/classify test
-    - name: Validate the stack
-      run: |
-        tofu -chdir=tofu/estate init -backend=false -input=false -lockfile=readonly
-        tofu -chdir=tofu/estate validate
-        tofu fmt -check -recursive tofu/estate
-    - name: Test the prod-forge-gateway host stack
-      run: |
-        tofu -chdir=tofu/prod-forge-gateway init -backend=false -input=false -lockfile=readonly
-        tofu -chdir=tofu/prod-forge-gateway validate
-        tofu -chdir=tofu/prod-forge-gateway test
-        tofu fmt -check -recursive tofu/prod-forge-gateway
-    - name: Test the prod-forge-openbao host stack
-      run: |
-        tofu -chdir=tofu/prod-forge-openbao init -backend=false -input=false -lockfile=readonly
-        tofu -chdir=tofu/prod-forge-openbao validate
-        tofu -chdir=tofu/prod-forge-openbao test
-        tofu fmt -check -recursive tofu/prod-forge-openbao
-    - name: Test the work Gateway scaffold
-      run: |
-        tofu -chdir=tofu/work-gateway init -backend=false -input=false -lockfile=readonly
-        tofu -chdir=tofu/work-gateway validate
-        if ! tofu -chdir=tofu/work-gateway test -json -verbose > "$RUNNER_TEMP/work-gateway-mock-plan.jsonl"; then
-          cat "$RUNNER_TEMP/work-gateway-mock-plan.jsonl"
-          exit 1
-        fi
-        python3 -I tofu/work-gateway/tests/edge-contract.py "$RUNNER_TEMP/work-gateway-mock-plan.jsonl"
-        tofu fmt -check -recursive tofu/work-gateway
-        python3 -I tofu/work-gateway/tests/test-collect-layout.py
-        python3 -I tofu/work-gateway/tests/test-vultr-credentials.py
-    - name: Test the Vultr identities stack and place-keys
-      run: |
-        tofu -chdir=tofu/vultr-identities init -backend=false -input=false -lockfile=readonly
-        tofu -chdir=tofu/vultr-identities validate
-        tofu -chdir=tofu/vultr-identities test
-        tofu fmt -check -recursive tofu/vultr-identities
-        python3 scripts/vultr/test-place-keys
-    - name: Validate the retire stack
-      run: |
-        tofu -chdir=tofu/retire init -backend=false -input=false -lockfile=readonly
-        tofu -chdir=tofu/retire validate
-        tofu fmt -check -recursive tofu/retire
-    - name: Test the token mint scripts
-      run: |
-        python3 scripts/cloudflare/test-mint-token
-        python3 scripts/linode/test-mint-token
-    - name: Test the Amazon Bedrock Australia scripts
-      run: |
-        shellcheck scripts/aws/bedrock-au-account scripts/aws/bedrock-au-key scripts/aws/bedrock-au-check
-        python3 scripts/aws/test-bedrock-au
-    - name: Test the SOPS recipient checks of the clipboard scripts
-      run: |
-        bash scripts/test-yubikey-roundtrip
-        bash scripts/wazuh/test-encrypt-tailscale-audit-client
-    - name: Test the gateway key placement and queue check scripts
-      run: |
-        python3 scripts/gateway/test-place-key
-        python3 scripts/gateway/test-queue-check
-        bash scripts/gateway/test-place-copied
-    - name: Test the YubiKey PIN window
-      run: bash scripts/test-yubikey-pin-window
-  checks-keycloak:
-    needs: preflight
-    if: needs.preflight.outputs.checks_keycloak == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      with:
-        persist-credentials: false
-    - name: Install OpenTofu from versions.yaml, by checksum
-      run: |
-        url="$(yq -r '.tools.tofu.url' versions.yaml)"
-        sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
-        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/tofu.tar.gz" "$url"
-        echo "$sum  $RUNNER_TEMP/tofu.tar.gz" | sha256sum -c --quiet -
-        mkdir -p "$RUNNER_TEMP/bin"
-        tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
-        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-    - name: Fixed Keycloak operations
-      run: |
-        python3 scripts/keycloak/test-store-profile-schema.py
-        python3 scripts/keycloak/test-adopt-profile-schema.py
-        python3 ansible/roles/gateway-runner/tests/test-platform-keycloak.py
-        bash scripts/keycloak/test-gateway-deploy.sh
-        python3 scripts/keycloak/test-staff-enrollment.py
-    - name: Validate and test
-      run: |
-        for stack in tofu/keycloak-host tofu/keycloak; do
-          echo "::group::$stack"
-          tofu -chdir="$stack" init -backend=false -input=false -lockfile=readonly
-          tofu -chdir="$stack" validate
-          tofu -chdir="$stack" test
-          echo "::endgroup::"
-        done
-        python3 scripts/keycloak/test-profile-provider.py
-  checks-octopool:
-    needs: preflight
-    if: needs.preflight.outputs.checks_octopool == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      with:
-        persist-credentials: false
-    - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
-      with:
-        node-version: '24'
-    - name: Install pinned build tools
-      run: |
-        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/pnpm.tgz" https://registry.npmjs.org/pnpm/-/pnpm-11.28.2.tgz
-        echo "30d4099fa03b9ba1124d81527808b1e4d8e719aeb0ddfe169426df3c4a038a5f  $RUNNER_TEMP/pnpm.tgz" | sha256sum -c --quiet -
-        mkdir -p "$RUNNER_TEMP/pnpm"
-        tar -xzf "$RUNNER_TEMP/pnpm.tgz" -C "$RUNNER_TEMP/pnpm" --strip-components=1
-        ln -s pnpm.cjs "$RUNNER_TEMP/pnpm/bin/pnpm"
-        echo "$RUNNER_TEMP/pnpm/bin" >> "$GITHUB_PATH"
-        url="$(yq -r '.tools.tofu.url' versions.yaml)"
-        sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
-        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/tofu.tar.gz" "$url"
-        echo "$sum  $RUNNER_TEMP/tofu.tar.gz" | sha256sum -c --quiet -
-        mkdir -p "$RUNNER_TEMP/bin"
-        tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
-        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-    - name: Reproduce unchanged upstream bundle and migrations
-      run: scripts/octopool/check-bundle.sh
-    - name: Deployment and real schema behavior
-      run: |
-        tofu -chdir=tofu/octopool init -backend=false -input=false -lockfile=readonly
-        tofu -chdir=tofu/octopool validate
-        tofu -chdir=tofu/octopool test
-        python3 -I scripts/octopool/test-migrations.py
-        python3 -I scripts/gateway/test-place-key
-        python3 -I ansible/roles/gateway-runner/tests/test-platform-octopool.py
+        path: ${{ runner.temp }}/lane-pass
+        key: ci-lane-pass-v1-checks-customers-recommended-setup-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-customers-recommended-setup'] }}
   checks-security-monitoring:
     needs: preflight
     if: needs.preflight.outputs.checks_security_monitoring == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || 'ubuntu-24.04' }}
     timeout-minutes: 20
     env:
       WAZUH_KEY_FPR: 0DCFCA5547B19D2A6099506096B3EE5F29111145
@@ -854,10 +1076,14 @@ jobs:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       with:
         persist-credentials: false
-    - name: Free runner disk
+    - name: Free runner disk, only when it is low
+      # The delete takes about 115 seconds, so it runs only below 20 GB free.
       run: |
-        sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
         df -h /
+        if [ "$(df -BG --output=avail / | tail -n 1 | tr -dc 0-9)" -lt 20 ]; then
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h /
+        fi
     - name: Add the Wazuh and Grafana apt sources (keys checked by fingerprint)
       run: |
         add() {
@@ -870,11 +1096,27 @@ jobs:
         add wazuh https://packages.wazuh.com/key/GPG-KEY-WAZUH "$WAZUH_KEY_FPR" "https://packages.wazuh.com/4.x/apt/ stable main"
         add grafana https://apt.grafana.com/gpg.key "$GRAFANA_KEY_FPR" "https://apt.grafana.com stable main"
         sudo apt-get update -qq
+    # The package files are cached. apt checks each cached file against the
+    # signed package index before it uses it, and downloads it again on a mismatch.
+    - id: debs
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/ci-apt-archives
+        key: ci-apt-wazuh-alloy-v1-${{ hashFiles('ansible/roles/security-agent/defaults/main.yml') }}
     - name: Install the pinned Wazuh manager and Alloy
       run: |
         wazuh="$(yq -r '.security_agent_wazuh_package' ansible/roles/security-agent/defaults/main.yml)"
         alloy="$(yq -r '.security_agent_alloy_package' ansible/roles/security-agent/defaults/main.yml)"
-        sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "wazuh-manager=$wazuh" "alloy=$alloy"
+        archives="$HOME/.cache/ci-apt-archives"
+        sudo mkdir -p "$archives/partial"
+        sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq -o "Dir::Cache::Archives=$archives" "wazuh-manager=$wazuh" "alloy=$alloy"
+        sudo rm -rf "$archives/partial" "$archives/lock"
+        sudo chown -R "$(id -u):$(id -g)" "$archives"
+    - if: steps.debs.outputs.cache-hit != 'true' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main')
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/ci-apt-archives
+        key: ${{ steps.debs.outputs.cache-primary-key }}
     - name: Load the Arc Forge rules and start the manager
       run: |
         set -euo pipefail
@@ -951,6 +1193,15 @@ jobs:
         PATH="$RUNNER_TEMP/venv/bin:$PATH" "$RUNNER_TEMP/venv/bin/python3" -I roles/security-agent/tests/test-check.py
         PATH="$RUNNER_TEMP/venv/bin:$PATH" ansible-playbook --syntax-check playbooks/security-monitoring.yml
         PATH="$RUNNER_TEMP/venv/bin:$PATH" ansible-lint roles/security-agent roles/wazuh-manager playbooks/security-monitoring.yml
+    - name: Mark these lane inputs as passed (unchanged-input reuse)
+      if: ${{ success() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
+      working-directory: .
+      run: ': > "$RUNNER_TEMP/lane-pass"'
+    - if: ${{ success() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/lane-pass
+        key: ci-lane-pass-v1-checks-security-monitoring-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-security-monitoring'] }}
   checks-workstation:
     needs: preflight
     if: needs.preflight.outputs.checks_workstation == 'true'
@@ -1000,8 +1251,9 @@ jobs:
     - name: Scripts parse
       run: |
         bash -n scripts/workstation/bootstrap-linux
+        bash -n scripts/workstation/clear-clipboard
         bash -n ansible/roles/workstation/files/rustdesk-options.sh
-        shellcheck scripts/workstation/bootstrap-linux scripts/workstation/enrol-disk-keys \
+        shellcheck scripts/workstation/bootstrap-linux scripts/workstation/enrol-disk-keys scripts/workstation/clear-clipboard \
           ansible/roles/workstation/files/rustdesk-options.sh ansible/roles/workstation/tests/test-local.sh \
           scripts/staff-keycloak/restore-drill-r2
         python3 -I -m py_compile scripts/workstation/audit-linux scripts/workstation/make-autoinstall
@@ -1029,32 +1281,15 @@ jobs:
         [ "$(wc -l < "$stub/restarts")" -eq 1 ]
         [ -z "$(run --apply a=1 b=2)" ]
         [ "$(wc -l < "$stub/restarts")" -eq 1 ]
-  checks-zone-security:
-    needs: preflight
-    if: needs.preflight.outputs.checks_zone_security == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+    - name: Mark these lane inputs as passed (unchanged-input reuse)
+      if: ${{ success() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
+      working-directory: .
+      run: ': > "$RUNNER_TEMP/lane-pass"'
+    - if: ${{ success() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        persist-credentials: false
-    - name: Install OpenTofu from versions.yaml, by checksum
-      run: |
-        url="$(yq -r '.tools.tofu.url' versions.yaml)"
-        sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
-        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/tofu.tar.gz" "$url"
-        echo "$sum  $RUNNER_TEMP/tofu.tar.gz" | sha256sum -c --quiet -
-        mkdir -p "$RUNNER_TEMP/bin"
-        tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
-        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-    - name: Validate and test
-      run: |
-        tofu -chdir=tofu/zone-security init -backend=false -input=false -lockfile=readonly
-        tofu -chdir=tofu/zone-security validate
-        tofu -chdir=tofu/zone-security fmt -check
-        tofu -chdir=tofu/zone-security test
-  # Upstream pr-failure-report: classify each failed PR job against the newest
-  # main run. Informational; platform/ci-gate stays the only merge gate.
+        path: ${{ runner.temp }}/lane-pass
+        key: ci-lane-pass-v1-checks-workstation-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-workstation'] }}
   pr-failure-report:
     permissions:
       contents: read
@@ -1062,30 +1297,15 @@ jobs:
       pull-requests: read
     needs:
     - preflight
-    - check-shard
+    - check-additional
     - security-fast
-    - checks-box-policy
     - checks-roles
-    - check-docs
-    - checks-arc-a2a
-    - checks-clawrouter-access
-    - checks-console
     - checks-ui
     - checks-extensions
     - checks-ui-sign-in
-    - checks-clawsweeper-worker
-    - checks-crabbox-coordinator
-    - checks-customers-tofu-test
     - checks-customers-recommended-setup
-    - checks-docs-site
-    - checks-edge-logs
-    - checks-edge-rules
-    - checks-estate-tofu-test
-    - checks-keycloak
-    - checks-octopool
     - checks-security-monitoring
     - checks-workstation
-    - checks-zone-security
     if: ${{ always() && !cancelled() && github.event_name == 'pull_request' && github.repository == 'arcforgelabs/platform' && !github.event.pull_request.draft && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -1122,29 +1342,15 @@ jobs:
     name: platform/ci-gate
     needs:
     - preflight
-    - check-shard
+    - check-additional
     - security-fast
-    - checks-box-policy
     - checks-roles
-    - check-docs
-    - checks-arc-a2a
-    - checks-clawrouter-access
-    - checks-console
     - checks-ui
+    - checks-extensions
     - checks-ui-sign-in
-    - checks-clawsweeper-worker
-    - checks-crabbox-coordinator
-    - checks-customers-tofu-test
     - checks-customers-recommended-setup
-    - checks-docs-site
-    - checks-edge-logs
-    - checks-edge-rules
-    - checks-estate-tofu-test
-    - checks-keycloak
-    - checks-octopool
     - checks-security-monitoring
     - checks-workstation
-    - checks-zone-security
     - pr-failure-report
     if: ${{ always() }}
     runs-on: ubuntu-latest

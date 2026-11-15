@@ -1,0 +1,1 @@
+import{a as e}from"./index-CUB2gUMV.js";var t=e;export{t as component};

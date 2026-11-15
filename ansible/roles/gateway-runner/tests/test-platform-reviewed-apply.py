@@ -2,7 +2,8 @@
 """Offline tests for platform-reviewed-apply (#1118). No credentials, sudo or provider.
 
 Gate: the job applies only the saved plan whose counts are exactly the Deploy
-record's add/change/0, refuses any delete, replace, import or move, and
+record's add/change, refuses any replace and any delete, forget, import or
+move off the stack's fixed lists, and
 reports a second plan that is not empty. platform-tofu's gate admits only its
 four commands on its named stacks. Only the platform-tofu boundary is replaced.
 """
@@ -19,7 +20,7 @@ from jinja2 import Template
 
 FILES = Path(__file__).resolve().parent.parent / "files"
 SHA = "d" * 40
-STACKS = ("prod-forge-openbao", "grafana", "stripe", "console", "clawrouter-access", "keycloak", "keycloak-host", "vultr-identities")
+STACKS = ("prod-forge-openbao", "grafana", "stripe", "console", "clawrouter-access", "clawrouter-router", "keycloak", "keycloak-host", "vultr-identities", "ci-runner")
 
 
 def load(name, path):
@@ -72,6 +73,60 @@ class Counts(unittest.TestCase):
         for one in bad:
             with self.subTest(row=one), self.assertRaises(ra.Refused):
                 ra.counts(plan(*SIX["resource_changes"], one))
+
+    def test_only_a_listed_import_of_its_own_stack_is_allowed(self):
+        # #1196: the hand-built ClawRouter Console app comes into code once, maybe with an update.
+        app = "cloudflare_zero_trust_access_application.console"
+        rows = [row("cloudflare_zero_trust_access_policy.gateway", ["create"]), row("cloudflare_zero_trust_access_policy.router", ["create"])]
+        for actions, want in ((["no-op"], (2, 0)), (["update"], (2, 1))):
+            shown = plan(*rows, row(app, actions, importing={"id": "x"}))
+            self.assertEqual(ra.counts(shown, "tofu/clawrouter-access"), want)
+            # The same import on another stack, or with no stack, is refused.
+            for stack in ("tofu/console", ""):
+                with self.subTest(stack=stack), self.assertRaisesRegex(ra.Refused, "imports"):
+                    ra.counts(shown, stack)
+        # Another address, or the listed one with a delete, replace or forget, is refused.
+        for bad in (row("cloudflare_zero_trust_access_application.other", ["no-op"], importing={"id": "x"}),
+                    row(app, ["delete", "create"], importing={"id": "x"}), row(app, ["forget"], importing={"id": "x"}),
+                    row(app, ["no-op"], importing={"id": "x"}, previous_address="a.old")):
+            with self.subTest(row=bad), self.assertRaises(ra.Refused):
+                ra.counts(plan(*rows, bad), "tofu/clawrouter-access")
+        # After the apply, the import block is a no-op: a plan with no import still passes.
+        self.assertEqual(ra.counts(plan(row(app, ["no-op"])), "tofu/clawrouter-access"), (0, 0))
+        self.assertEqual(set(ra.IMPORTS), {"tofu/clawrouter-access", "tofu/clawrouter-router"})
+        self.assertTrue(set(ra.IMPORTS) <= set(ra.STACKS))
+
+    def test_only_the_listed_deletes_forgets_and_moves_of_its_own_stack_are_allowed(self):
+        # #1191: the old organization step, the master realm events and the arcforge events rename.
+        kc = "tofu/keycloak"
+        listed = [row(address, [action]) for address, action in ra.RETIRED[kc]]
+        move = row('keycloak_realm_events.application["arcforge"]', ["no-op"], previous_address='keycloak_realm_events.realm["arcforge"]')
+        shown = plan(*SIX["resource_changes"], row("keycloak_realm.arcforge", ["update"]), *listed, move)
+        self.assertEqual(ra.counts(shown, kc), (6, 1))
+        self.assertEqual(len(listed), 5)
+        # The same rows on another stack, or with no stack, are refused.
+        for stack in ("tofu/keycloak-host", ""):
+            for one in (*listed, move):
+                with self.subTest(stack=stack, row=one), self.assertRaises(ra.Refused):
+                    ra.counts(plan(one), stack)
+        # A listed address with another action, a replace, an import, an
+        # unlisted address, or a move with an update or another target, is refused.
+        bad = [row("keycloak_authentication_subflow.browser_organization", ["delete", "create"]),
+               row("keycloak_authentication_subflow.browser_organization", ["create", "delete"]),
+               row("keycloak_authentication_subflow.browser_organization", ["forget"]),
+               row('keycloak_realm_events.realm["master"]', ["delete"]),
+               row('keycloak_realm_events.realm["master"]', ["forget"], importing={"id": "x"}),
+               row("keycloak_authentication_flow.browser", ["delete"]),
+               row('keycloak_realm_events.realm["other"]', ["forget"]),
+               row('keycloak_realm_events.application["arcforge"]', ["update"], previous_address='keycloak_realm_events.realm["arcforge"]'),
+               row('keycloak_realm_events.application["x"]', ["no-op"], previous_address='keycloak_realm_events.realm["arcforge"]')]
+        for one in bad:
+            with self.subTest(row=one), self.assertRaises(ra.Refused):
+                ra.counts(plan(one), kc)
+        # After the apply the rows are gone: a plan without them still passes.
+        self.assertEqual(ra.counts(plan(row("keycloak_realm.arcforge", ["no-op"])), kc), (0, 0))
+        self.assertEqual(set(ra.RETIRED) | set(ra.MOVES), {kc})
+        self.assertTrue(all(action in ("delete", "forget") for _, action in ra.RETIRED[kc]))
 
     def test_arguments_are_fixed(self):
         for argv in ([], ["tofu/grafana", SHA, "1"], ["tofu/other", SHA, "1", "0"],
@@ -146,6 +201,52 @@ class Run(unittest.TestCase):
         self.assertEqual([c[0] for c in self.calls], ["init", "plan"])
 
 
+class Count(unittest.TestCase):
+    """#1191: count mode plans with the apply keys and prints addresses only; it never applies."""
+
+    def setUp(self):
+        ra.RS = types.SimpleNamespace(PATH="/usr/bin:/bin")
+        self.calls = []
+
+    def boundary(self, shown):
+        def run(argv, cwd, env, stdin, stdout):
+            self.assertEqual(argv[:3], ["/usr/local/sbin/platform-tofu", "tofu", "tofu/keycloak"])
+            self.assertEqual(env["PLATFORM_TOFU_JOB"], "reviewed-apply")
+            self.calls.append((argv[3:], stdout))
+            out = json.dumps(shown) if argv[3] == "show" else ""
+            return subprocess.CompletedProcess(argv, 0, stdout=out)
+        return run
+
+    def test_count_prints_addresses_and_counts_and_never_applies(self):
+        shown = plan(row("keycloak_role.rule", ["create"]), row("keycloak_role.key", ["create"]),
+                     row("cloudflare_zero_trust_access_identity_provider.arcforge", ["update"]),
+                     row("keycloak_group.old", ["delete"]), row("data.cloudflare_zone.site", ["read"]),
+                     row("keycloak_realm.arcforge", ["no-op"]))
+        shown["resource_changes"][0]["change"]["after"] = {"secret": "VALUE-SECRET"}
+        with patch.object(ra.subprocess, "run", side_effect=self.boundary(shown)), \
+                patch.object(ra.sys, "stderr", new_callable=__import__("io").StringIO) as err:
+            self.assertEqual(ra.count("tofu/keycloak", "/unused"), 0)
+        self.assertEqual([c[0][0] for c in self.calls], ["init", "plan", "show"])
+        # The init and plan text goes nowhere.
+        self.assertEqual([c[1] for c in self.calls][:2], [subprocess.DEVNULL, subprocess.DEVNULL])
+        text = err.getvalue()
+        self.assertIn("count: create: keycloak_role.rule", text)
+        self.assertIn("count: update: cloudflare_zero_trust_access_identity_provider.arcforge", text)
+        self.assertIn("count: delete: keycloak_group.old", text)
+        self.assertIn("count: 2 add, 1 change, 1 other; nothing was applied", text)
+        self.assertNotIn("VALUE-SECRET", text)
+        self.assertNotIn("data.cloudflare_zone.site", text)
+        self.assertNotIn("keycloak_realm.arcforge", text)
+
+    def test_count_arguments_are_fixed(self):
+        for argv in (["count", "tofu/grafana", SHA], ["count", "tofu/keycloak", "main"], ["count", "tofu/keycloak"],
+                     ["count", "tofu/keycloak", SHA, "0"], ["count", "keycloak", SHA], ["count", "tofu/keycloak/../stripe", SHA],
+                     ["tofu/keycloak", "count", SHA]):
+            with self.subTest(argv=argv), patch.object(ra.subprocess, "run") as run, self.assertRaises(SystemExit):
+                ra.main(argv)
+            run.assert_not_called()
+
+
 class PlatformTofuGate(unittest.TestCase):
     """platform-tofu's reviewed-apply gate: four commands, named stacks."""
 
@@ -212,6 +313,11 @@ class SudoGrant(unittest.TestCase):
                     good = account == "arc-operator" and stack in STACKS and tail in (SHA + " 6 0", SHA + " 0 3")
                     with self.subTest(account=account, stack=stack, tail=tail):
                         self.assertEqual(allowed("tofu/" + stack + " " + tail), good)
+            for stack in ("keycloak", "keycloak-host", "grafana", "stripe", "../keycloak"):
+                for tail in (SHA, "main", SHA + " 0", SHA + " --x"):
+                    good = account == "arc-operator" and stack in ("keycloak", "keycloak-host") and tail == SHA
+                    with self.subTest(account=account, count=stack, tail=tail):
+                        self.assertEqual(allowed("count tofu/" + stack + " " + tail), good)
             self.assertFalse(any(path == "/usr/local/sbin/platform-tofu" for path, args in grants))
 
 

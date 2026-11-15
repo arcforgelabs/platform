@@ -90,7 +90,7 @@ run "each_severity_has_its_own_route" {
   }
 
   assert {
-    condition     = [for p in grafana_notification_policy.root.policy : p.repeat_interval if one(p.matcher[*].value) == "warning"] == ["24h"]
+    condition     = [for p in grafana_notification_policy.root.policy : p.repeat_interval if one(p.matcher[*].value) == "warning"] == ["1d"]
     error_message = "Warnings repeat once a day."
   }
 }

@@ -16,9 +16,19 @@ mock_provider "cloudflare" {
   }
 }
 
+# Every switch is off here, whatever its default is: each run turns on what
+# it tests. tests/live.tftest.hcl plans the defaults, as the gateway does.
 variables {
   state_passphrase = "test-passphrase-that-is-long-enough-000"
   customers_dir    = "tests/fixtures/customers"
+  order_db         = false
+  order_db_bound   = false
+  order_runner_api = false
+  checkout_open    = false
+  credits          = false
+  # No Worker and no address, as before the first deployment.
+  console_bundle_dir = ""
+  serve_hostname     = false
 }
 
 run "console_behind_arc_forge_sign_in" {
@@ -130,10 +140,29 @@ run "account_routes_only_with_every_value" {
   }
 }
 
+run "no_account_routes_without_the_audit_log" {
+  command = plan
+
+  variables {
+    console_bundle_dir            = "tests/fixtures/bundle"
+    keycloak_admin_origin         = "https://accounts-admin.arcforge.au"
+    keycloak_client_secret        = "test-client-secret"
+    keycloak_access_client_id     = "test-id.access"
+    keycloak_access_client_secret = "test-access-secret"
+  }
+
+  assert {
+    condition     = !contains([for b in cloudflare_workers_script.console["console"].bindings : b.name], "KEYCLOAK_ADMIN_ORIGIN")
+    error_message = "Every account value but no bound order database: no account bindings, so no account write runs without its audit log."
+  }
+}
+
 run "account_routes_with_their_bindings" {
   command = plan
 
   variables {
+    order_db                      = true
+    order_db_bound                = true
     console_bundle_dir            = "tests/fixtures/bundle"
     keycloak_admin_origin         = "https://accounts-admin.arcforge.au"
     keycloak_client_secret        = "test-client-secret"
@@ -155,6 +184,8 @@ run "account_routes_with_their_bindings" {
 run "staff_account_only_with_the_account_routes" {
   command = plan
   variables {
+    order_db                      = true
+    order_db_bound                = true
     console_bundle_dir            = "tests/fixtures/bundle"
     keycloak_admin_origin         = "https://accounts-admin.arcforge.au"
     keycloak_client_secret        = "synthetic"
@@ -184,7 +215,7 @@ run "no_internal_boxes_without_the_arc_forge_account" {
   }
 }
 
-run "no_runner_api_by_default" {
+run "no_runner_api_when_off" {
   command = plan
   variables { console_bundle_dir = "tests/fixtures/bundle" }
 
@@ -217,7 +248,7 @@ run "runner_api_behind_its_own_service_token" {
   }
 }
 
-run "no_order_database_by_default" {
+run "no_order_database_when_off" {
   command = plan
   variables {
     console_bundle_dir = "tests/fixtures/bundle"
@@ -269,14 +300,14 @@ run "no_binding_without_a_database" {
   expect_failures = [var.order_db_bound]
 }
 
-run "no_public_checkout_by_default" {
+run "no_public_checkout_when_off" {
   command = plan
   variables {
     console_bundle_dir = "tests/fixtures/bundle"
   }
 
   assert {
-    condition     = length(cloudflare_zero_trust_access_application.checkout_public) == 0 && length(cloudflare_turnstile_widget.checkout) == 0 && !contains([for b in cloudflare_workers_script.console["console"].bindings : b.name], "STRIPE_SECRET_KEY") && cloudflare_workers_script.console["console"].assets.config.run_worker_first == ["/api/*"]
+    condition     = length(cloudflare_zero_trust_access_application.checkout_public) == 0 && length(cloudflare_turnstile_widget.checkout) == 0 && !contains([for b in cloudflare_workers_script.console["console"].bindings : b.name], "STRIPE_SECRET_KEY") && cloudflare_workers_script.console["console"].assets.config.run_worker_first == ["/*"]
     error_message = "No public path, Turnstile widget or Stripe value until checkout_open is true."
   }
 }
@@ -284,14 +315,21 @@ run "no_public_checkout_by_default" {
 run "public_checkout_with_every_value" {
   command = plan
   variables {
-    console_bundle_dir    = "tests/fixtures/bundle"
-    order_db              = true
-    order_db_bound        = true
-    checkout_open         = true
-    checkout_price_ids    = { personal = "price_test1" }
-    stripe_secret_key     = "rk_test_fixture"
-    stripe_webhook_secret = "whsec_fixture"
-    checkout_coupons      = { arcforge-team-server = { coupon = "co_fixture1", products = ["team-server"] } }
+    console_bundle_dir     = "tests/fixtures/bundle"
+    order_db               = true
+    order_db_bound         = true
+    checkout_open          = true
+    checkout_price_ids     = { personal = "price_test1" }
+    stripe_secret_key      = "rk_test_fixture"
+    stripe_publishable_key = "pk_test_synthetic"
+    stripe_webhook_secret  = "whsec_fixture"
+    checkout_coupons       = { arcforge-team-server = { coupon = "co_fixture1", products = ["team-server"] } }
+    gst_tax_rates          = { exclusive = "txr_fixtureex", inclusive = "txr_fixtureinc" }
+  }
+
+  assert {
+    condition     = jsondecode(one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "GST_TAX_RATES"])) == { exclusive = "txr_fixtureex", inclusive = "txr_fixtureinc" }
+    error_message = "The GST binding is tofu/stripe's gst_tax_rates output."
   }
 
   assert {
@@ -310,8 +348,13 @@ run "public_checkout_with_every_value" {
   }
 
   assert {
-    condition     = contains(cloudflare_workers_script.console["console"].assets.config.run_worker_first, "/checkout/*") && contains(cloudflare_workers_script.console["console"].assets.config.run_worker_first, "/buy")
+    condition     = cloudflare_workers_script.console["console"].assets.config.run_worker_first == ["/*"]
     error_message = "The Worker answers the checkout routes and the buy pages before the static files."
+  }
+
+  assert {
+    condition     = one([for b in cloudflare_workers_script.console["console"].bindings : b.type if b.name == "STRIPE_PUBLISHABLE_KEY"]) == "plain_text" && one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "STRIPE_PUBLISHABLE_KEY"]) == "pk_test_synthetic"
+    error_message = "The public Stripe.js key is an explicit non-secret binding, never a secret lookup."
   }
 
   # Go-live drips in (Samuel, 13 Nov 2026): the Worker gets each product's
@@ -333,6 +376,21 @@ run "a_restricted_live_key_is_accepted" {
     stripe_secret_key     = "rk_live_fixture"
     stripe_webhook_secret = "whsec_fixture"
   }
+
+  # Before stripe-values places the tax rates there is no GST binding, and
+  # the Worker sells live only a fully waived order.
+  assert {
+    condition     = length([for b in cloudflare_workers_script.console["console"].bindings : b if b.name == "GST_TAX_RATES"]) == 0
+    error_message = "No GST binding until tofu/stripe's tax rates are placed."
+  }
+}
+
+run "gst_tax_rates_must_be_stripe_ids" {
+  command = plan
+  variables {
+    gst_tax_rates = { exclusive = "10", inclusive = "txr_ok" }
+  }
+  expect_failures = [var.gst_tax_rates]
 }
 
 run "no_checkout_without_its_values" {
@@ -366,7 +424,7 @@ run "only_catalogue_products_on_sale" {
   expect_failures = [terraform_data.catalogue_check]
 }
 
-run "no_credits_by_default" {
+run "no_credits_when_off" {
   command = plan
   variables {
     console_bundle_dir = "tests/fixtures/bundle"
@@ -421,4 +479,43 @@ run "no_pack_with_gst_in_the_commit" {
     credit_packs = [{ sku = "credits-50", label = "A$50 of credit", price_id = "price_test50", price_cents = 5000, commit_cents = 5000 }]
   }
   expect_failures = [var.credit_packs]
+}
+
+run "credits_mode_is_sandbox_or_live" {
+  command = plan
+  variables {
+    credits_mode = "production"
+  }
+  expect_failures = [var.credits_mode]
+}
+
+run "embedded_payment_documents_are_worker_first" {
+  command = plan
+  variables {
+    console_bundle_dir = "tests/fixtures/bundle"
+  }
+  assert {
+    condition     = cloudflare_workers_script.console["console"].assets.config.run_worker_first == ["/*"]
+    error_message = "Every initial document and SPA shell must carry the Worker's exact-origin Stripe CSP."
+  }
+}
+
+run "embedded_public_key_is_plain_text_and_activation_stays_closed" {
+  command = plan
+  variables {
+    console_bundle_dir     = "tests/fixtures/bundle"
+    stripe_publishable_key = "pk_test_synthetic"
+  }
+  assert {
+    condition     = !contains([for b in cloudflare_workers_script.console["console"].bindings : b.name], "STRIPE_PUBLISHABLE_KEY") && !var.checkout_open && !var.credits
+    error_message = "A public key alone must not activate checkout or credits."
+  }
+}
+
+run "invalid_embedded_public_key_refused" {
+  command = plan
+  variables {
+    stripe_publishable_key = "sk_test_not_a_public_key"
+  }
+  expect_failures = [var.stripe_publishable_key]
 }

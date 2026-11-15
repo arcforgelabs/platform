@@ -9,6 +9,12 @@ locals {
   packs  = jsondecode(file("${var.catalogue_dir}/credit-packs.json"))
   promos = jsondecode(file("${var.catalogue_dir}/promotions.json"))
 
+  # Customer-facing copy only, not catalogue fields or price-release decisions.
+  box_descriptions = {
+    personal    = "Your own managed AI agent."
+    team-server = "A dedicated AI agent server for your team."
+  }
+
   # The events ui/worker/checkout.ts handles, and nothing else.
   webhook_events = [
     "checkout.session.completed",
@@ -24,8 +30,9 @@ locals {
 resource "stripe_product" "box" {
   for_each = local.boxes
 
-  name     = each.value.label
-  metadata = { sku = each.key, catalogue = "boxes" }
+  name        = each.value.label
+  description = local.box_descriptions[each.key]
+  metadata    = { sku = each.key, catalogue = "boxes" }
 }
 
 # Monthly, per server, ex GST. The runner checks lookup_key == sku.
@@ -51,8 +58,9 @@ resource "stripe_price" "box" {
 }
 
 resource "stripe_product" "credits" {
-  name     = "Arc Forge credits"
-  metadata = { catalogue = "credit-packs" }
+  name        = "Arc Forge credits"
+  description = "Prepaid credit for Arc Forge usage."
+  metadata    = { catalogue = "credit-packs" }
 }
 
 # One-time, GST inclusive. The commit (credits.ts) is the price ex GST.
@@ -99,5 +107,46 @@ resource "stripe_coupon" "promo" {
 
   applies_to {
     products = [for sku in each.value.products : stripe_product.box[sku].id]
+  }
+}
+
+# GST 10%, Australia (platform#815). Box prices are ex GST, so their line
+# carries the exclusive rate; credit packs include GST, so theirs carries
+# the inclusive rate and the total stays the pack price. The console puts
+# the rate on each Checkout line (ui/worker/checkout.ts, credits.ts); a
+# subscription keeps it on every later invoice. A tax rate can not change
+# its percentage: a new rate is a new object.
+resource "stripe_tax_rate" "gst" {
+  for_each = var.tax_and_portal ? { exclusive = false, inclusive = true } : {}
+
+  display_name = "GST"
+  description  = "Australian GST 10%, ${each.key} (tofu/stripe)"
+  percentage   = 10
+  inclusive    = each.value
+  country      = "AU"
+  tax_type     = "gst"
+  active       = true
+  metadata     = { catalogue = "tax", behaviour = each.key }
+}
+
+# The customer portal (platform#815): card change and invoice history
+# only. Cancel and plan change stay off, so every cancel and resize goes
+# through the console. A buyer may add the address and the tax ID (ABN)
+# that a tax invoice shows.
+resource "stripe_billing_portal_configuration" "console" {
+  count = var.tax_and_portal ? 1 : 0
+
+  name               = "Platform console"
+  default_return_url = "https://${var.console_hostname}/"
+
+  features = {
+    invoice_history       = { enabled = true }
+    payment_method_update = { enabled = true }
+    customer_update = {
+      enabled         = true
+      allowed_updates = ["address", "tax_id"]
+    }
+    subscription_cancel = { enabled = false }
+    subscription_update = { enabled = false }
   }
 }

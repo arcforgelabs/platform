@@ -1,0 +1,43 @@
+---
+# The missed payment lock (platform#819): a box whose subscription is not
+# paid is locked (empty user lists, router policy off); paid again, it is
+# opened. Root only, not in any sudo rule. It stays off until the go-live
+# Deploy record: a reviewed pull request sets platform_billing_watch_enabled
+# for the gateway (ansible/inventory/hosts.yml, group gateway; this default
+# stays false), and this role run then writes the marker and starts the
+# timer. It reads Stripe with the order runner's read key only.
+# platform-billing-watch is on the tool shelf (shelf.yml).
+
+- name: Install the billing watch units
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [platform-billing-watch.service, platform-billing-watch.timer]
+  register: platform_billing_watch_units
+
+- name: Write the billing watch enabled marker
+  ansible.builtin.copy:
+    content: "platform_billing_watch_enabled\n"
+    dest: /etc/arcforge/platform/billing-watch.enabled
+    owner: root
+    group: root
+    mode: "0644"
+  when: platform_billing_watch_enabled
+
+- name: Remove the billing watch enabled marker
+  ansible.builtin.file:
+    path: /etc/arcforge/platform/billing-watch.enabled
+    state: absent
+  when: not platform_billing_watch_enabled
+
+- name: Start (or stop) the billing watch timer
+  ansible.builtin.systemd_service:
+    name: platform-billing-watch.timer
+    enabled: "{{ platform_billing_watch_enabled }}"
+    state: "{{ 'started' if platform_billing_watch_enabled else 'stopped' }}"
+    daemon_reload: "{{ platform_billing_watch_units is changed }}"
+  # In check mode a new unit is not on disk yet, so systemd would not know it.
+  when: not (ansible_check_mode and platform_billing_watch_units is changed)

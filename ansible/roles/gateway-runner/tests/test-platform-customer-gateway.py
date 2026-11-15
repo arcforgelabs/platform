@@ -66,6 +66,32 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
             with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run", side_effect=run):
                 self.assertEqual(pcg.main(["apply", "c0test", SHA]), 1, backup)
 
+    def test_the_box_router_key_goes_to_the_secrets_file_only_when_the_router_made_one(self):
+        for router, expect in ((None, None), ("CLAWROUTER_API_KEY=cr_synthetic-box-key\n", "cr_synthetic-box-key"),
+                               ("CLAWROUTER_API_KEY=\n", "refused"), ("OTHER=x\n", "refused")):
+            rs, work, secrets = self.fake()
+            if router is not None:
+                with open(os.path.join(secrets, "c0test-router.env"), "w") as f:
+                    f.write(router)
+            seen = {}
+
+            def run(cmd, **kw):
+                if cmd[0] == pcg.PLATFORM_TOFU:
+                    return types.SimpleNamespace(returncode=0, stdout=json.dumps(OUTPUTS).encode())
+                with open(json.loads(cmd[3])["openclaw_gateway_controller_secrets"]) as f:
+                    seen["secrets"] = json.load(f)
+                self.assertNotIn("cr_synthetic", " ".join(cmd))
+                return types.SimpleNamespace(returncode=0)
+
+            with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run", side_effect=run):
+                code = pcg.main(["check", "c0test", SHA])
+            if expect == "refused":
+                self.assertEqual(code, 1, router)
+                self.assertNotIn("secrets", seen)
+            else:
+                self.assertEqual(code, 0, router)
+                self.assertEqual(seen["secrets"].get("clawrouter_api_key"), expect)
+
     def test_runs_the_fixed_playbook_for_one_customer_with_secrets_in_a_file_never_in_argv(self):
         rs, work, secrets = self.fake()
         seen = {}
@@ -826,6 +852,17 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
         asked, bao, https = self.keycloak(self.replies(operate=[], admins=[]))
         with bao, https:
             self.assertEqual(pcg.keycloak_box_users("cqrs00", "b4x9tz"), {"users": [], "administrators": []})
+
+    def test_a_billing_lock_empties_the_lists_without_asking_keycloak(self):
+        asked, bao, https = self.keycloak(self.replies())
+        with tempfile.TemporaryDirectory() as locks, bao, https, mock.patch.object(pcg, "BILLING_LOCKS", locks):
+            marker = os.path.join(locks, "b4x9tz")
+            with open(marker, "w") as f:
+                f.write('{"since": 1}')
+            self.assertEqual(pcg.keycloak_box_users("cqrs00", "b4x9tz"), {"users": [], "administrators": []})
+            self.assertEqual(asked, [])
+            os.unlink(marker)
+            self.assertEqual(pcg.keycloak_box_users("cqrs00", "b4x9tz")["administrators"], ["bob@quarry.example"])
 
     def test_keycloak_box_users_fails_closed(self):
         for name, replies in [

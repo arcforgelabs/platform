@@ -57,10 +57,25 @@ variable "metronome_config" {
   }
 }
 
+# "sandbox" (a test Stripe key and the Metronome sandbox) or "live" (a
+# restricted live key, the GST tax rates and the Metronome live account,
+# approved by Samuel 14 Nov 2026). The Worker refuses a mode that does not
+# match its key.
+variable "credits_mode" {
+  type        = string
+  description = "Credits mode: sandbox or live."
+  default     = "sandbox"
+
+  validation {
+    condition     = contains(["sandbox", "live"], var.credits_mode)
+    error_message = "Set credits_mode to sandbox or live."
+  }
+}
+
 variable "metronome_api_key" {
   type        = string
   sensitive   = true
-  description = "The console's Metronome sandbox API token (row metronome-sandbox-console-key). From the apply env; never typed."
+  description = "The console's Metronome API token (rows metronome-sandbox-console-key, metronome-live-console-key). From the apply env; never typed."
   default     = ""
 }
 
@@ -68,7 +83,7 @@ locals {
   # An empty key (a hand plan: it is in the apply env only) gives no
   # binding, never an empty one. The Worker then answers 503.
   credit_bindings = [for b in [
-    { type = "plain_text", name = "CREDITS_MODE", text = "sandbox" },
+    { type = "plain_text", name = "CREDITS_MODE", text = var.credits_mode },
     { type = "plain_text", name = "CREDIT_PACKS", text = jsonencode(var.credit_packs) },
     { type = "plain_text", name = "METRONOME_CONFIG", text = jsonencode(var.metronome_config) },
     { type = "secret_text", name = "METRONOME_API_KEY", text = var.metronome_api_key, set = nonsensitive(var.metronome_api_key != "") },

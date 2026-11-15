@@ -1,13 +1,24 @@
 #!/usr/bin/python3 -I
 """Fixed Arc #1184 route for Gandalf #1164. Root only; no live authority implied.
 
-platform-gateway-widgets state-key|bootstrap-plan|bootstrap|mint|plan|apply|reconcile|clear-bootstrap-marker FULL_MAIN_SHA
+platform-gateway-widgets state-key|bootstrap-plan|bootstrap|mint|setup|finish-mint|plan|apply|reconcile|clear-bootstrap-marker|box-check|tunnel-cut|openclaw-cut FULL_MAIN_SHA
 Only state-key returns SOPS ciphertext. All other output is names/status only.
+setup runs bootstrap, then mint, under one device approval for the listed
+steps (the two 1 hour tokens, their two revokes, the four 90 day keys).
+When the only pending file is bootstrap.pending in its one shape, setup ends
+the two tokens it names (one approval, revoke --missing-ok), removes it, and
+runs nothing else.
+finish-mint ends a mint that stopped part way (the only pending file is
+mint.pending). Under one approval it keeps each key whose piece file is there,
+ends any token of a missing piece's name (revoke --missing-ok) and mints it
+again, then writes the two env files and removes mint.pending.
 reconcile and clear-bootstrap-marker are the two modes that run while a pending
 file is there. reconcile reads names and token metadata only, and writes, clears
 and revokes nothing. clear-bootstrap-marker makes the same read, then removes
 bootstrap.pending only if neither token of the marker can still work; it
 revokes nothing, retries nothing and touches no other file.
+box-check, tunnel-cut and openclaw-cut are the Gandalf cut over the gateway's
+tailnet SSH (see "The Gandalf cut" below). box-check reads only.
 Pending files deliberately block retries after unknown effects. Never remove them
 until the Deploy owner reconciles the original operation and any provider keys.
 """
@@ -49,6 +60,7 @@ BOOTSTRAP_TOKEN = "platform-1184-bootstrap"
 BOOTSTRAP_ADDRESS = 'cloudflare_r2_bucket.state["gateway-widgets"]'
 DNS_ADDRESS = "cloudflare_dns_record.gandalf_widgets"
 RS = None
+BATCH = None  # setup: the one approved batch that attended() takes its steps from
 
 
 class Refused(Exception):
@@ -137,16 +149,104 @@ def attended_child(args, stdout=subprocess.DEVNULL):
     return child.returncode, out, failure_reason(child.returncode, err) if child.returncode else None
 
 
+class Batch:
+    """One device approval for a listed batch of mint and revoke steps (#1184).
+
+    The same protocol as platform-order-setup. The whole list goes to
+    mint-token first; it checks and prints every step before the sign-in, and
+    says when the person has approved. step() then asks for the next listed
+    step and waits for its end, so the job can work between two steps. A step
+    that is not the next listed one is refused here: what runs is what was
+    listed. A listed step that did not start never runs."""
+
+    def __init__(self, steps):
+        self.steps, self.done, self.child, self.where = [list(step) for step in steps], 0, None, ""
+        self.errors, self.tail = None, b""
+
+    def start(self):
+        # Started at the first step, so the job has written its marker before a token can exist.
+        # stderr goes to a private temporary file, not a pipe: a pipe could fill while
+        # this job waits on stdout. Only its last line is read, through failure_reason.
+        self.errors = tempfile.TemporaryFile()
+        self.child = subprocess.Popen([MINT, "--job-approval", "batch"], stdin=subprocess.PIPE,
+                                      stdout=subprocess.PIPE, stderr=self.errors,
+                                      env={"PATH": RS.PATH, "LANG": "C.UTF-8"})
+        print(f"platform-gateway-widgets: approval process {self.child.pid}", file=sys.stderr, flush=True)
+        for number, step in enumerate(self.steps, 1):
+            print(f"platform-gateway-widgets: this one approval covers step {number} of {len(self.steps)}: {step[0]} {step[1]}",
+                  file=sys.stderr, flush=True)
+        self.send(json.dumps(self.steps).encode() + b"\n")
+
+    def send(self, line):
+        try:
+            self.child.stdin.write(line)
+            self.child.stdin.flush()
+        except (OSError, ValueError):  # the child is gone, or this batch was closed
+            raise self.stopped() from None
+
+    def stopped(self):
+        # mint-token's batch ends with the exit code of the step that stopped it.
+        self.close()
+        print(f"platform-gateway-widgets: the approved batch stopped{self.where} "
+              f"({failure_reason(self.child.returncode, self.stderr())})", file=sys.stderr, flush=True)
+        return Refused("attended batch stopped; reconcile before retry")
+
+    def step(self, args):
+        if self.done >= len(self.steps) or list(args) != self.steps[self.done]:
+            raise Refused("a step is not the next step of the approved list; nothing ran for it")
+        if self.child is None:
+            self.where = " at the approval, before step 1"
+            self.start()
+            self.expect({"batch_ready": len(self.steps)})  # the person has approved
+        self.where = f" at step {self.done + 1} of {len(self.steps)} ({args[0]})"
+        self.send(b"next\n")
+        self.expect({"batch_step": self.done + 1, "of": len(self.steps), "done": args[0]})
+        self.done += 1
+
+    def expect(self, answer):
+        line = self.child.stdout.readline()
+        try:
+            given = json.loads(line)
+        except ValueError:
+            given = None
+        if given != answer:
+            raise self.stopped()
+
+    def stderr(self):
+        """mint-token's stderr: fixed stop lines and metadata, never a value. Read only for its last line."""
+        return self.tail
+
+    def close(self):
+        if self.child is None:
+            return
+        for stream in (self.child.stdin, self.child.stdout):
+            try:
+                stream.close()
+            except (OSError, ValueError):
+                pass
+        self.child.wait()
+        if self.errors is not None:
+            try:
+                self.errors.seek(0)
+                self.tail = self.errors.read()[-4096:]
+            except (OSError, ValueError):
+                pass
+            self.errors.close()
+            self.errors = None
+
+
 def attended(args):
+    if BATCH is not None:
+        BATCH.step(args)
+        return
     code, _, reason = attended_child(args)
     if code:
         print(f"platform-gateway-widgets: attended {args[0]} stopped ({reason})", file=sys.stderr, flush=True)
         raise Refused("attended mint/revoke stopped; reconcile before retry")
 
 
-def mint(name, path, perms, fields, ttl="90d"):
-    attended(["mint", name, *perms, "--ttl", ttl, "--allow-ip", IP,
-              "--env-file", str(path), "--fields", fields])
+def mint_args(name, path, perms, fields, ttl="90d"):
+    return ["mint", name, *perms, "--ttl", ttl, "--allow-ip", IP, "--env-file", str(path), "--fields", fields]
 
 
 def env_values(path):
@@ -158,25 +258,87 @@ def env_bytes(values):
     return "".join(f"{k}={v}\n" for k, v in values.items()).encode()
 
 
-def mint_stack():
+def stack_paths():
     paths = [SECRETS / kind / "gateway-widgets.env" for kind in ("plan", "apply")]
     if any(os.path.lexists(p) for p in paths):
         raise Refused("existing widget credentials retained; no automatic overwrite or rotation")
+    return paths
+
+
+def stack_mints():
+    """The four 90 day mints, in order: plan state, plan DNS, apply state, apply DNS."""
+    steps = []
+    for kind, dns, item in (("plan", "Read", "Read"), ("apply", "Write", "Write")):
+        steps.append(mint_args(f"platform-gateway-widgets-{kind}-state", JOB / f"{kind}-state.env",
+                               ["--perm", f"Workers R2 Storage Bucket Item {item}", "--bucket", BUCKET], "s3"))
+        steps.append(mint_args(f"platform-gateway-widgets-{kind}", JOB / f"{kind}-dns.env",
+                               ["--perm", f"DNS {dns}", "--perm", "Zone Read", "--zone-name", "arcforge.au"], "cf"))
+    return steps
+
+
+def mint_stack():
+    paths = stack_paths()
     # Kept on failure (including partial mint/install), not silently retried.
     exclusive(JOB / "mint.pending", b"Deploy #1184: reconcile token names and partial custody before retry\n")
-    for kind, dns, item in (("plan", "Read", "Read"), ("apply", "Write", "Write")):
-        state = JOB / f"{kind}-state.env"
-        provider = JOB / f"{kind}-dns.env"
-        mint(f"platform-gateway-widgets-{kind}-state", state,
-             ["--perm", f"Workers R2 Storage Bucket Item {item}", "--bucket", BUCKET], "s3")
-        mint(f"platform-gateway-widgets-{kind}", provider,
-             ["--perm", f"DNS {dns}", "--perm", "Zone Read", "--zone-name", "arcforge.au"], "cf")
-        exclusive(paths[0 if kind == "plan" else 1], env_bytes({**env_values(state), **env_values(provider)}))
+    steps = stack_mints()
+    for number, kind in enumerate(("plan", "apply")):
+        attended(steps[2 * number])
+        attended(steps[2 * number + 1])
+        exclusive(paths[number], env_bytes({**env_values(JOB / f"{kind}-state.env"), **env_values(JOB / f"{kind}-dns.env")}))
     # Source pieces retain the exact keys after a partial install; remove only on success.
     for kind in ("plan", "apply"):
         for suffix in ("state", "dns"):
             (JOB / f"{kind}-{suffix}.env").unlink()
     (JOB / "mint.pending").unlink()
+
+
+def finish_mint():
+    """End a mint_stack that stopped part way, under one approval (#1184 run 2).
+
+    The only pending file is mint.pending (run() checks). A piece file in JOB is
+    written by mint-token only after Cloudflare made its token, so a piece that
+    is there is a whole key: it is kept. For each missing piece, the batch first
+    ends any token with its fixed name (revoke --missing-ok: a token that was made
+    but whose file was not written), then mints it again. An env file that is
+    there already keeps its kind: mint_stack wrote it only after both pieces.
+    """
+    global BATCH
+    report = pending_report()
+    if report["unsafe_names"] or report["bootstrap_pending"] is not None or any(
+            name not in ("mint.pending", "plan-state.env", "plan-dns.env", "apply-state.env", "apply-dns.env")
+            for name in report["job_files"]):
+        raise Refused("the job folder holds a file finish-mint does not know; reconcile on Deploy #1184")
+    steps = stack_mints()
+    todo, kinds = [], []
+    for number, kind in enumerate(("plan", "apply")):
+        if os.path.lexists(SECRETS / kind / "gateway-widgets.env"):
+            continue
+        kinds.append(kind)
+        for step, suffix in ((steps[2 * number], "state"), (steps[2 * number + 1], "dns")):
+            piece = JOB / f"{kind}-{suffix}.env"
+            if os.path.lexists(piece):
+                env_values(piece)  # a piece that is not private or not whole stops the job here
+            else:
+                todo += [["revoke", step[1], "--only-ip", IP, "--missing-ok"], step]
+    if todo:
+        BATCH = Batch(todo)
+        try:
+            for step in todo:
+                attended(step)
+        finally:
+            BATCH.close()
+            BATCH = None
+    for kind in kinds:
+        exclusive(SECRETS / kind / "gateway-widgets.env",
+                  env_bytes({**env_values(JOB / f"{kind}-state.env"), **env_values(JOB / f"{kind}-dns.env")}))
+    for kind in ("plan", "apply"):
+        for suffix in ("state", "dns"):
+            piece = JOB / f"{kind}-{suffix}.env"
+            if piece.exists():
+                piece.unlink()
+    (JOB / "mint.pending").unlink()
+    print(json.dumps({"mode": "finish-mint", "kept": sorted(set(report["job_files"]) - {"mint.pending"}),
+                      "minted": [step[1] for step in todo if step[0] == "mint"], "written": kinds}))
 
 
 def tofu(dest, stack, *args, read_only=False):
@@ -243,23 +405,40 @@ def stack_run(dest, bootstrap=False, apply=False):
     print(json.dumps(receipt))
 
 
-def bootstrap(dest, apply=True):
-    # Account-wide R2 administration is unavoidable for bucket creation. It is
-    # short-lived, never a retained credential, separate from bootstrap S3.
-    marker = JOB / "bootstrap.pending"
-    path = JOB / "bootstrap.env"
-    state = JOB / "bootstrap-state.env"
+def bootstrap_files():
+    path, state = JOB / "bootstrap.env", JOB / "bootstrap-state.env"
     if any(os.path.lexists(p) for p in (path, state)):
         raise Refused("unknown bootstrap job credentials preserved; reconcile before mint")
+    return path, state
+
+
+def bootstrap_mints(name):
+    # Account-wide R2 administration is unavoidable for bucket creation. It is
+    # short-lived, never a retained credential, separate from bootstrap S3.
+    return [mint_args(name, JOB / "bootstrap.env", ["--perm", "Workers R2 Storage Write"], "cf", "1h"),
+            mint_args(name + "-state", JOB / "bootstrap-state.env",
+                      ["--perm", "Workers R2 Storage Bucket Item Write", "--bucket", "arcforge-platform-tfstate-bootstrap"],
+                      "s3", "1h")]
+
+
+def bootstrap_revoke(token_name):
+    # --missing-ok: the name is this job's own random one. A run that stopped
+    # before its mint, or after its revoke, left no token; the approved read
+    # shows that, and the marker can go (the platform-order-setup pattern).
+    return ["revoke", token_name, "--only-ip", IP, "--missing-ok"]
+
+
+def bootstrap(dest, apply=True, name=None):
+    marker = JOB / "bootstrap.pending"
+    path, state = bootstrap_files()
     # A new random suffix cannot revoke another job's or an unknown preexisting token.
-    name = BOOTSTRAP_TOKEN + "-" + uuid.uuid4().hex
+    name = name or BOOTSTRAP_TOKEN + "-" + uuid.uuid4().hex
     exclusive(marker, json.dumps({"tokens": [name, name + "-state"], "ttl": "1h"}).encode())
+    first, second = bootstrap_mints(name)
     try:
-        mint(name, path, ["--perm", "Workers R2 Storage Write"], "cf", "1h")
+        attended(first)
         values = env_values(path)
-        mint(name + "-state", state,
-             ["--perm", "Workers R2 Storage Bucket Item Write", "--bucket", "arcforge-platform-tfstate-bootstrap"],
-             "s3", "1h")
+        attended(second)
         values.update(env_values(state))
         # This file is ours, never the existing bootstrap environment.
         with open(path, "wb") as f:
@@ -271,7 +450,7 @@ def bootstrap(dest, apply=True):
         revoke_failed = False
         for token_name in (name, name + "-state"):
             try:
-                attended(["revoke", token_name, "--only-ip", IP])
+                attended(bootstrap_revoke(token_name))
             except Exception:
                 revoke_failed = True
         # Never retain the broad token locally, even when revocation is uncertain.
@@ -385,14 +564,296 @@ def clear_bootstrap_marker(now=None):
     return 0 if report["cleared"] else 1
 
 
+def setup(dest):
+    """bootstrap, then mint, under one device approval for the eight listed steps."""
+    global BATCH
+    # Every refusal that needs no approval comes first, so a bad state never uses one up.
+    stack_paths()
+    bootstrap_files()
+    name = BOOTSTRAP_TOKEN + "-" + uuid.uuid4().hex
+    BATCH = Batch(bootstrap_mints(name) + [bootstrap_revoke(name), bootstrap_revoke(name + "-state")] + stack_mints())
+    try:
+        bootstrap(dest, apply=True, name=name)
+        mint_stack()
+    finally:
+        BATCH.close()
+        BATCH = None
+
+
+def end_earlier_bootstrap():
+    """End the two 1 hour tokens of an earlier run that bootstrap.pending names.
+
+    Only when the marker has its one shape and the job folder holds no key
+    file and no unsafe name. One approval for the two revokes (--missing-ok).
+    The marker goes only after both revokes; nothing else runs."""
+    global BATCH
+    report = pending_report()
+    marker = report["bootstrap_pending"]
+    if (not isinstance(marker, dict) or report["unsafe_names"]
+            or any(name in report["job_files"] for name in ("bootstrap.env", "bootstrap-state.env"))):
+        raise Refused("pending operation: reconcile on Deploy #1184 before retry")
+    BATCH = Batch([bootstrap_revoke(token) for token in marker["tokens"]])
+    try:
+        for token in marker["tokens"]:
+            attended(bootstrap_revoke(token))
+    finally:
+        BATCH.close()
+        BATCH = None
+    (JOB / "bootstrap.pending").unlink()
+    print(json.dumps({"mode": "setup", "ended": marker["tokens"], "next": "nothing else ran; run setup again"}))
+    raise Refused("the tokens of an earlier run are ended; run setup again")
+
+
+# ---- The Gandalf cut (#1184, #1164): three fixed modes over the gateway's tailnet SSH ----
+# Samuel chose "Yes, fixed gateway route" on 15 Nov 2026: Arc's own machine has
+# no path to Gandalf, and the tailnet lets only operators and tag:gateway reach
+# tag:customer on tcp:2222. Nothing here takes caller input.
+# box-check reads only (no-stop). tunnel-cut and openclaw-cut change the box
+# (named-go) and refuse until a reviewed pull request pins the host key and the
+# two users that box-check reports.
+TAILNET = "tail652898.ts.net"
+SSH_PORT = "2222"
+SSH_KEY = "/root/.ssh/gandalf-deploy"  # made by the role (platform_deploy_keys); added on Gandalf by hand
+HOST_KEY = ""       # "ssh-ed25519 AAAA...": pinned by a reviewed PR from box-check's scan
+TUNNEL_USER = ""    # the login with passwordless sudo for cloudflared, from box-check
+OPENCLAW_USER = ""  # the login that owns the OpenClaw user unit, from box-check
+CANDIDATE_USERS = ("arcforge", "deploy")
+TUNNEL_ID = "6597e99e-3abb-4856-a430-f5b984eabc82"
+CHAT_PORT, SANDBOX_PORT, METRICS_PORT = 19189, 19190, 20241
+CUT_RULES = (["gandalf.arcforge.au", "gandalf-widgets.arcforge.au", ""],
+             [f"http://127.0.0.1:{CHAT_PORT}", f"http://127.0.0.1:{SANDBOX_PORT}", "http_status:404"])
+OLD_RULES = ([""], [f"http://127.0.0.1:{CHAT_PORT}"])
+OPENCLAW_BATCH = json.dumps([{"path": "mcp.apps.sandboxOrigin", "value": "https://gandalf-widgets.arcforge.au"},
+                             {"path": "mcp.apps.sandboxPort", "value": SANDBOX_PORT}], separators=(",", ":"))
+RESTART_HINT = "Restart the gateway to apply."
+PLAYBOOK = "ansible/playbooks/gandalf-widgets.yml"
+SSH_OPTIONS = ("BatchMode=yes", "IdentitiesOnly=yes", "IdentityAgent=none", "StrictHostKeyChecking=yes",
+               "GlobalKnownHostsFile=/dev/null", "KnownHostsCommand=none", "ForwardAgent=no",
+               "ClearAllForwardings=yes", "PermitLocalCommand=no", "ControlMaster=no", "ControlPath=none",
+               "ControlPersist=no", "ConnectTimeout=15", "ServerAliveInterval=15", "ServerAliveCountMax=2",
+               "PreferredAuthentications=publickey", "PasswordAuthentication=no", "KbdInteractiveAuthentication=no")
+
+
+def gandalf_name(dest):
+    """The box's own hostname, from the reviewed playbook's host check (its one source)."""
+    play = yaml.safe_load((Path(dest) / PLAYBOOK).read_text())[0]
+    task = next(t for t in play["tasks"] if t.get("name") == "Refuse another customer host")
+    found = re.fullmatch(r"gandalf_hostname\.stdout == '([a-z0-9-]{3,63})'", task["ansible.builtin.assert"]["that"])
+    if not found:
+        raise Refused("the playbook's host check is not in its known shape")
+    return found[1]
+
+
+def known_hosts(directory, address, keys):
+    path = Path(directory) / "known_hosts"
+    path.write_text("".join(f"[{address}]:{SSH_PORT} {key}\n" for key in keys))
+    return path
+
+
+def ssh_argv(address, user, known, command):
+    options = [part for option in SSH_OPTIONS + ("UserKnownHostsFile=" + str(known),) for part in ("-o", option)]
+    return ["ssh", "-F", "/dev/null", "-p", SSH_PORT, "-i", SSH_KEY, "-T", *options, f"{user}@{address}", command]
+
+
+def remote(address, user, known, command, timeout=60):
+    """(exit code, stdout) of one fixed command on Gandalf. stderr is never shown."""
+    try:
+        done = subprocess.run(ssh_argv(address, user, known, command), stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout,
+                              env={"PATH": RS.PATH, "HOME": "/root", "LANG": "C.UTF-8"})
+    except subprocess.TimeoutExpired:
+        return 124, b""
+    return done.returncode, done.stdout
+
+
+def scan(address):
+    """The host keys Gandalf offers now: (key lines, SHA256 fingerprints). Public data only."""
+    done = subprocess.run(["ssh-keyscan", "-T", "10", "-p", SSH_PORT, "-t", "ed25519,ecdsa,rsa", address],
+                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                          timeout=60, env={"PATH": RS.PATH, "LANG": "C.UTF-8"})
+    keys = sorted({" ".join(line.split()[1:3]) for line in done.stdout.decode("ascii", "replace").splitlines()
+                   if len(line.split()) >= 3 and not line.startswith("#")
+                   and re.fullmatch(r"(ssh-ed25519|ecdsa-sha2-nistp256|ssh-rsa) [A-Za-z0-9+/=]{40,1200}", " ".join(line.split()[1:3]))})
+    prints = []
+    for key in keys:
+        got = subprocess.run(["ssh-keygen", "-l", "-f", "-"], input=(key + "\n").encode(), stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, env={"PATH": RS.PATH, "LANG": "C.UTF-8"})
+        prints.append(" ".join(got.stdout.decode().split()[1:2] + [key.split()[0]]))
+    return keys, prints
+
+
+def tunnel_state(address, user, known):
+    """(tunnel id, version, ingress hostnames, ingress services) from cloudflared's local metrics."""
+    code, out = remote(address, user, known, f"curl -fsS --max-time 10 http://127.0.0.1:{METRICS_PORT}/diag/tunnel"
+                       f" && echo && curl -fsS --max-time 10 http://127.0.0.1:{METRICS_PORT}/config")
+    lines = out.decode("utf-8", "replace").splitlines()
+    if code or len(lines) < 2:
+        raise Refused("cloudflared's local metrics did not answer")
+    identity, config = json.loads(lines[0]), json.loads(lines[1])
+    ingress = config.get("config", {}).get("ingress", [])
+    return (identity.get("tunnelID"), config.get("version"),
+            [r.get("hostname", "") for r in ingress], [r.get("service", "") for r in ingress])
+
+
+def listeners(address, user, known):
+    code, out = remote(address, user, known, "ss -ltnH")
+    ports = {CHAT_PORT, SANDBOX_PORT, METRICS_PORT}
+    found = set()
+    for line in out.decode("utf-8", "replace").splitlines():
+        fields = line.split()
+        if len(fields) >= 4 and re.fullmatch(r".*:(\d{1,5})", fields[3]):
+            port = int(fields[3].rsplit(":", 1)[1])
+            if port in ports:
+                found.add(f"{fields[3]}")
+    return sorted(found) if not code else None
+
+
+def box_check(dest):
+    """Read only. Prints the host keys Gandalf offers, which candidate user takes the
+    gateway's key, its sudo and OpenClaw facts, the tunnel and the listeners."""
+    name = gandalf_name(dest)
+    address = f"{name}.{TAILNET}"
+    keys, prints = scan(address)
+    report = {"mode": "box-check", "host": "Gandalf", "offered_host_keys": prints,
+              "pinned_host_key": "not set" if not HOST_KEY else ("matches" if HOST_KEY in keys else "MISMATCH")}
+    if not keys:
+        print(json.dumps(report))
+        raise Refused("Gandalf offered no SSH host key on the tailnet; stopped")
+    if HOST_KEY and HOST_KEY not in keys:
+        print(json.dumps(report))
+        raise Refused("Gandalf's host key is not the pinned one; stopped before any login")
+    report["scanned_key_lines"] = keys if not HOST_KEY else []
+    if not Path(SSH_KEY).exists():
+        report["gateway_key"] = "missing: a role run makes /root/.ssh/gandalf-deploy"
+        print(json.dumps(report))
+        raise Refused("the gateway has no gandalf-deploy key yet; stopped")
+    with tempfile.TemporaryDirectory(prefix="gandalf-check-", dir=RS.LOCK_DIR) as work:
+        # Before a pin, only this read-only check trusts the key it just scanned. The cuts never do.
+        known = known_hosts(work, address, [HOST_KEY] if HOST_KEY else keys)
+        users = {}
+        for user in CANDIDATE_USERS:
+            code, out = remote(address, user, known, "hostname; sudo -n true >/dev/null 2>&1 && echo sudo-yes || echo sudo-no;"
+                               " systemctl --user is-active openclaw-gateway.service 2>/dev/null || true;"
+                               " bash -lc 'command -v openclaw >/dev/null && echo openclaw-yes || echo openclaw-no'")
+            lines = out.decode("utf-8", "replace").split()
+            if code or not lines:
+                users[user] = "key not accepted"
+                continue
+            if lines[0] != name:
+                print(json.dumps(report))
+                raise Refused("the box answered with another hostname; stopped")
+            users[user] = {"login": "ok", "passwordless_sudo": "sudo-yes" in lines,
+                           "openclaw_cli": "openclaw-yes" in lines,
+                           "openclaw_user_unit": "active" if "active" in lines else "not active"}
+        report["users"] = users
+        login = next((u for u, facts in users.items() if isinstance(facts, dict)), None)
+        if login is None:
+            report["next"] = "no candidate user accepts the gateway key: add its public half on Gandalf (a separate decision)"
+            print(json.dumps(report))
+            raise Refused("no user on Gandalf accepts the gateway key; stopped")
+        try:
+            tunnel, version, hosts, services = tunnel_state(address, login, known)
+            report["tunnel"] = {"id_matches": tunnel == TUNNEL_ID, "version": version,
+                                "ingress": [f"{h or '*'} -> {s}" for h, s in zip(hosts, services)]}
+        except (Refused, ValueError):
+            report["tunnel"] = "cloudflared's local metrics did not answer"
+        report["listeners"] = listeners(address, login, known)
+    print(json.dumps(report))
+
+
+def pinned():
+    if not (HOST_KEY and TUNNEL_USER and OPENCLAW_USER):
+        raise Refused("the host key and the two users are not pinned yet; a reviewed PR sets them from box-check")
+
+
+def tunnel_cut(dest):
+    """The reviewed playbook, with --check first, then live, as TUNNEL_USER."""
+    pinned()
+    name = gandalf_name(dest)
+    address = f"{name}.{TAILNET}"
+    with tempfile.TemporaryDirectory(prefix="gandalf-cut-", dir=RS.LOCK_DIR) as work:
+        known = known_hosts(work, address, [HOST_KEY])
+        config = Path(work) / "ansible.cfg"
+        config.write_text("[defaults]\n")  # not the checkout's accept-new and ControlMaster settings
+        inventory = Path(work) / "inventory.yml"
+        inventory.write_text(yaml.safe_dump({"all": {"children": {"gandalf_widgets": {"hosts": {name: {
+            "ansible_host": address, "ansible_port": int(SSH_PORT), "ansible_user": TUNNEL_USER,
+            "ansible_ssh_private_key_file": SSH_KEY}}}}}}))
+        options = " ".join(f"-o {o}" for o in SSH_OPTIONS + ("UserKnownHostsFile=" + str(known),))
+        env = {"PATH": RS.PATH, "HOME": work, "LANG": "C.UTF-8", "ANSIBLE_CONFIG": str(config),
+               "ANSIBLE_SSH_ARGS": "-F /dev/null " + options, "ANSIBLE_HOST_KEY_CHECKING": "True",
+               "ANSIBLE_NOCOLOR": "1", "ANSIBLE_RETRY_FILES_ENABLED": "False"}
+        for check in (True, False):
+            argv = ["ansible-playbook", "-i", str(inventory), str(Path(dest) / PLAYBOOK)] + (["--check"] if check else [])
+            done = subprocess.run(argv, cwd=work, env=env, stdin=subprocess.DEVNULL)
+            print(json.dumps({"mode": "tunnel-cut", "step": "check" if check else "live", "exit": done.returncode}))
+            if done.returncode:
+                raise Refused("the Gandalf playbook stopped; nothing after it ran")
+
+
+def openclaw_cut(dest):
+    """The native config batch: dry run, then real; restart only on OpenClaw's own hint; /readyz 200."""
+    pinned()
+    name = gandalf_name(dest)
+    address = f"{name}.{TAILNET}"
+    batch = "openclaw config set --batch-json '" + OPENCLAW_BATCH + "'"
+    with tempfile.TemporaryDirectory(prefix="gandalf-cut-", dir=RS.LOCK_DIR) as work:
+        known = known_hosts(work, address, [HOST_KEY])
+        tunnel, version, hosts, services = tunnel_state(address, OPENCLAW_USER, known)
+        if tunnel != TUNNEL_ID or version != -1 or (hosts, services) != CUT_RULES:
+            raise Refused("the tunnel does not have its three cut rules; run tunnel-cut and the DNS apply first")
+        for dry in (True, False):
+            code, out = remote(address, OPENCLAW_USER, known, "bash -lc " + shell_quote(batch + (" --dry-run" if dry else "")))
+            print(json.dumps({"mode": "openclaw-cut", "step": "dry-run" if dry else "set", "exit": code}))
+            if code:
+                raise Refused("the OpenClaw config batch stopped; nothing after it ran")
+        restart = RESTART_HINT in out.decode("utf-8", "replace")
+        if restart:
+            code, _ = remote(address, OPENCLAW_USER, known, "bash -lc 'openclaw gateway restart'", timeout=300)
+            print(json.dumps({"mode": "openclaw-cut", "step": "restart", "exit": code}))
+            if code:
+                raise Refused("openclaw gateway restart stopped; check /readyz before anything else")
+        code, out = remote(address, OPENCLAW_USER, known,
+                           f"for i in $(seq 30); do s=$(curl -s -o /dev/null -w '%{{http_code}}' --max-time 5 "
+                           f"http://127.0.0.1:{CHAT_PORT}/readyz); [ \"$s\" = 200 ] && break; sleep 2; done; echo \"$s\"", timeout=120)
+        ready = out.decode("utf-8", "replace").strip()
+        print(json.dumps({"mode": "openclaw-cut", "restarted": restart, "readyz": ready}))
+        if ready != "200":
+            raise Refused("the OpenClaw Gateway is not ready (/readyz)")
+
+
+def shell_quote(text):
+    return "'" + text.replace("'", "'\"'\"'") + "'"
+
+
+CUTS = {"box-check": box_check, "tunnel-cut": tunnel_cut, "openclaw-cut": openclaw_cut}
+
+
 def run(mode, dest):
     JOB.mkdir(mode=0o700, exist_ok=True)
     info = JOB.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077:
         raise Refused("job custody directory is not root-private")
-    if any(JOB.glob("*.pending")):
+    pending = sorted(p.name for p in JOB.glob("*.pending"))
+    if mode in CUTS:  # they touch no file of the job folder
+        try:
+            CUTS[mode](dest)
+        except Refused as refused:  # our own fixed texts: safe to show
+            print(f"platform-gateway-widgets: {mode} refused: {refused}", file=sys.stderr)
+            raise
+        return 0
+    if mode == "setup" and pending == ["bootstrap.pending"]:
+        end_earlier_bootstrap()
+    if mode == "finish-mint":
+        if pending != ["mint.pending"]:
+            raise Refused("finish-mint runs only when the one pending file is mint.pending")
+        finish_mint()
+        return 0
+    if pending:
         raise Refused("pending operation: reconcile on Deploy #1184 before retry")
-    if mode == "state-key":
+    if mode == "setup":
+        setup(dest)
+    elif mode == "state-key":
         sys.stdout.buffer.write(state_key(dest))
     elif mode in ("bootstrap-plan", "bootstrap"):
         bootstrap(dest, apply=mode == "bootstrap")
@@ -405,7 +866,7 @@ def run(mode, dest):
 
 def main(argv):
     global RS
-    if (len(argv) != 2 or argv[0] not in ("state-key", "bootstrap-plan", "bootstrap", "mint", "plan", "apply", "reconcile", "clear-bootstrap-marker")
+    if (len(argv) != 2 or argv[0] not in ("state-key", "bootstrap-plan", "bootstrap", "mint", "setup", "finish-mint", "plan", "apply", "reconcile", "clear-bootstrap-marker", *CUTS)
             or not re.fullmatch(r"[0-9a-f]{40}", argv[1])):
         raise SystemExit(__doc__)
     if os.geteuid() != 0:

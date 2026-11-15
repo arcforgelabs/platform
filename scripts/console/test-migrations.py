@@ -37,6 +37,21 @@ class Migrations(unittest.TestCase):
         tables = {r[0] for r in self.db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         self.assertTrue({"checkout_orders", "stripe_events", "runner_orders"} <= tables)
 
+    def test_legacy_identity_and_immutable_versioned_request(self):
+        m.apply(self.query, self.entries[:7])
+        self.db.execute("INSERT INTO checkout_orders(id,capability_hash,sku,price_id,created_at,origin) VALUES ('legacy','hash','personal','price_old',1,'https://example.test')")
+        self.db.commit()
+        m.apply(self.query, self.entries)
+        old = self.db.execute("SELECT request_version,request_params,session_id FROM checkout_orders WHERE id='legacy'").fetchone()
+        self.assertEqual(tuple(old), (1, None, None))
+        self.db.execute("INSERT INTO checkout_orders(id,capability_hash,sku,price_id,created_at,origin,created_by,request_version,request_params,request_id,selection,request_livemode) VALUES ('new','hash','personal','price_new',2,'https://example.test','buyer',2,'{}','uuid','selection',0)")
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "immutable"):
+            self.db.execute("UPDATE checkout_orders SET request_params='changed' WHERE id='new'")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("INSERT INTO checkout_orders(id,capability_hash,sku,price_id,created_at,origin,created_by,request_id) VALUES ('duplicate','hash','personal','price_new',2,'https://example.test','buyer','uuid')")
+        self.db.execute("UPDATE checkout_orders SET account_id='c7k2mq',session_id='cs_existing',paid_at=3 WHERE id='new'")
+        self.assertEqual(self.db.execute("SELECT request_params FROM checkout_orders WHERE id='new'").fetchone()[0], '{}')
+
     def test_the_manifest_lists_every_migration_file(self):
         on_disk = sorted(p.name for p in (ROOT / m.FOLDER).glob("*.sql"))
         self.assertEqual([n for n, _ in self.entries], on_disk)

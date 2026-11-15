@@ -27,6 +27,8 @@ operator, gateway -> tailnet (tag:keycloak, 443 and 2222 only)
 This stack makes no bucket and no API token. It makes one Access service
 token (above); output `admin_api_service_token` (sensitive) is the only way
 it leaves the state, to OpenBao `secret/keycloak-customer/admin-api-token`
+through `platform-keycloak console-handoff <main SHA>` (Arc: `1212
+keycloak-console-handoff SHA`)
 (fields `client_id`, `client_secret`) and then to the console Worker secrets
 `KEYCLOAK_ACCESS_CLIENT_ID` and `KEYCLOAK_ACCESS_CLIENT_SECRET`. Register
 row `keycloak-admin-api-service-token`. Output `admin_api_origin` is the
@@ -34,9 +36,13 @@ console's plain `KEYCLOAK_ADMIN_ORIGIN`.
 
 The admin route needs two more Cloudflare permissions in this stack's keys:
 Access: Apps and Policies, and Access: Service Tokens (Read in
-`plan/keycloak-host.env`, Write in `apply/keycloak-host.env`). Mint them
-with the installed `mint-token --append` before the first plan with the
-route, by Deploy record. Until then the plan fails at the first Access read.
+`plan/keycloak-host.env`, Write in `apply/keycloak-host.env`). The fixed job
+`platform-order-setup keycloak-host-key-scopes <main SHA>` (Arc:
+`1212 keycloak-host-key-scopes SHA`, named go) adds them before the first
+plan with the route, by Deploy record: `mint-token rotate` with the
+`[add_perms_file]` rows of `docs/secrets/cloudflare-rotation.toml` replaces
+both tokens with one device approval and deletes the old ones. Until then
+the plan fails at the first Access read.
 
 The backup bucket
 `arcforge-keycloak-backups` comes from the one bootstrap apply

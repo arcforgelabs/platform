@@ -74,6 +74,11 @@ platform_deploy_keys:
   - name: haven-deploy
     host: prod-arc-haven
     hostname: prod-arc-haven.tail652898.ts.net
+  # Gandalf's widget cut (#1184, #1164): platform-gateway-widgets box-check,
+  # tunnel-cut and openclaw-cut sign in with it over the tailnet, with their own
+  # pinned host key and no SSH config block. Gandalf is hand-built (#117), so
+  # its public half is added there by hand with a Deploy record.
+  - name: gandalf-deploy
   # The customer Keycloak (platform#170, #215 step 5.1): the only SSH key on
   # prod-keycloak, for user arcforge on port 2222 over the tailnet.
   - name: keycloak-deploy
@@ -103,6 +108,12 @@ platform_operators: []
 # The box user sync timer (tasks/box-users-sync.yml, platform#1078). false
 # stops and disables it at the next role run.
 platform_box_users_sync_enabled: true
+
+# The missed payment lock (tasks/billing-watch.yml, platform#819). Off: only
+# the go-live Deploy record turns it on, with a reviewed pull request that
+# sets this to true for the gateway (ansible/inventory/hosts.yml, group
+# gateway; this default stays false).
+platform_billing_watch_enabled: false
 
 # The order runner (tasks/order-runner.yml, platform#1078). Off: only the
 # activation Deploy record turns it on, with a reviewed pull request that
@@ -168,6 +179,7 @@ platform_shelf_tools:
   - {src: ansible/roles/gateway-runner/files/platform-box-users-sync, dir: libexec, dest: platform-box-users-sync, mode: "0700"}
   - {src: ansible/roles/gateway-runner/files/platform-clawrouter, dir: libexec, dest: platform-clawrouter, mode: "0700"}
   - {src: ansible/roles/gateway-runner/files/platform-order-runner, dir: libexec, dest: platform-order-runner, mode: "0700"}
+  - {src: ansible/roles/gateway-runner/files/platform-billing-watch, dir: libexec, dest: platform-billing-watch, mode: "0700"}
   # The job-owned staff device flow and its public issuer pins (mint-token).
   - {src: scripts/openbao/staff-login.py, dir: libexec, dest: staff-login.py, mode: "0644"}
   - {src: scripts/openbao/staff-jwt.json, dir: libexec, dest: staff-jwt.json, mode: "0644"}
@@ -247,6 +259,9 @@ platform_mint_scripts:
   # Fixed Gandalf widget state/bootstrap/mint/DNS job (Deploy #1184).
   - src: ansible/roles/gateway-runner/files/platform-gateway-widgets
     dest: platform-gateway-widgets
+  # One-shot legacy Stripe cleanup; exact manifest from selected main source (#1266).
+  - src: ansible/roles/gateway-runner/files/platform-stripe-cleanup
+    dest: platform-stripe-cleanup
   # Fixed set-up jobs of the first team server order (handover #1166).
   - src: ansible/roles/gateway-runner/files/platform-order-setup
     dest: platform-order-setup
@@ -258,6 +273,10 @@ platform_mint_scripts:
   # mint of its plan and apply key files (Deploy #1196).
   - src: ansible/roles/gateway-runner/files/platform-stack-setup
     dest: platform-stack-setup
+  # One YubiKey approval for a listed chain of key jobs: Arc's fixed route to
+  # mint-token --job-approval window (30 minutes; Samuel, 15 Nov 2026).
+  - src: ansible/roles/gateway-runner/files/platform-key-window
+    dest: platform-key-window
   # Applies one named stack at a reviewed main SHA only on the Deploy
   # record's exact counts, with no delete (Arc's bounded apply, #1118).
   - src: ansible/roles/gateway-runner/files/platform-reviewed-apply

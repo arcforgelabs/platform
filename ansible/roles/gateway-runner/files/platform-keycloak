@@ -14,8 +14,17 @@ Steps (tofu/keycloak-host/README.md, "Apply", platform#170, #215 step 5.1):
     staff-status  read managed public staff enrollment state
     staff-invite  send stock required-action mail to one managed email on stdin
     realm       apply with the durable arcforge-only management client
-    mail-delivery  copy the mail token from OpenBao into plan/ and
+    mail-delivery  copy the management client and the mail token from OpenBao into plan/ and
                 apply/keycloak.env, for Arc's plan and apply routes (#1191)
+    bootstrap-delivery  before the durable management client exists: the
+                master bootstrap client into apply/keycloak.env only, the mail
+                token into both files, for the count and reviewed apply (#1191)
+    management-handoff  after that apply: the durable client from the state
+                output to OpenBao (check-and-set 0), checked, then in both
+                files in place of the bootstrap client
+    console-handoff  the console's two Keycloak admin keys (console-accounts
+                client, admin route service token) from state outputs into
+                OpenBao, check-and-set 0 (#1212, #1166)
     migrate-management  bootstrap apply, custody handoff, durable validation
     check-management    validate durable credential and read-only full plan
     retire-bootstrap    separately confirmed bootstrap disablement
@@ -54,7 +63,7 @@ TOOLS = tools_root(__file__)
 ROLE_SELF = f"{TOOLS}/sbin/platform-role-self"
 WORK = "/var/lib/platform-keycloak"
 REF = re.compile(r"main|[0-9a-f]{40}")
-STEPS = ("keys", "playbook", "realm", "mail-delivery", "migrate-management", "check-management", "retire-bootstrap", "master-events", "profile-schema", "profile-schema-bootstrap", "profile-review", "profile-adopt", "staff-status", "staff-invite")
+STEPS = ("keys", "playbook", "realm", "mail-delivery", "bootstrap-delivery", "management-handoff", "console-handoff", "migrate-management", "check-management", "retire-bootstrap", "master-events", "profile-schema", "profile-schema-bootstrap", "profile-review", "profile-adopt", "staff-status", "staff-invite")
 SCRIPT = "scripts/keycloak/gateway-deploy.sh"
 
 

@@ -4,16 +4,30 @@
 // GST included in the price). The signed checkout event then adds one
 // prepaid commit in Metronome that lasts 2 years. Metronome holds the
 // balance and counts use; the ClawRouter budget and the claw day check stop
-// use at zero (Metronome never blocks). Sandbox only until Samuel's go.
+// use at zero (Metronome never blocks). Samuel approved the Metronome live
+// plan on 14 Nov 2026; live waits for its key and the GST tax rates.
 //
 // Contract with the deploy (all or none; missing bindings fail closed):
-//   CREDITS_MODE = "sandbox"
+//   CREDITS_MODE = "sandbox" (a rk_test_/sk_test_ key) or "live" (a
+//     restricted rk_live_ key and GST_TAX_RATES); the mode and the key agree"
 //   CREDIT_PACKS = JSON [{sku, label, price_id, price_cents, commit_cents}]
 //   METRONOME_CONFIG = JSON {rate_card_id, credit_product_id, credit_type_id}
 //   secret METRONOME_API_KEY
 // plus the checkout bindings (CHECKOUT_DB, STRIPE_*), shared with checkout.ts.
 import Stripe from 'stripe'
-import { Rejection, type CheckoutEnv } from './checkout'
+import { Rejection, gstRates, type CheckoutEnv } from './checkout'
+
+// The Stripe mode the credits run in, or null when the mode, the key and
+// the tax rates do not agree. A live top-up takes real money, so it needs
+// the GST tax rate for its tax invoice.
+export function creditsMode(env: CreditsEnv): boolean | null {
+  const key = env.STRIPE_SECRET_KEY || ''
+  if (env.CREDITS_MODE === 'sandbox' && /^(?:sk|rk)_test_.+/.test(key))
+    return false
+  if (env.CREDITS_MODE === 'live' && /^rk_live_.+/.test(key) && gstRates(env))
+    return true
+  return null
+}
 
 export interface CreditsEnv extends CheckoutEnv {
   CREDITS_MODE?: string
@@ -87,9 +101,9 @@ function configured(env: CreditsEnv) {
   } catch {
     mc = null
   }
+  const live = creditsMode(env)
   if (
-    env.CREDITS_MODE !== 'sandbox' ||
-    !/^(?:sk|rk)_test_.+/.test(env.STRIPE_SECRET_KEY || '') ||
+    live === null ||
     !env.CHECKOUT_DB ||
     !env.STRIPE_WEBHOOK_SECRET ||
     !env.METRONOME_API_KEY ||
@@ -101,6 +115,7 @@ function configured(env: CreditsEnv) {
   )
     reject(503, 'Credits are not configured')
   return {
+    live: live!,
     db: env.CHECKOUT_DB!,
     mc: mc!,
     stripe: new Stripe(env.STRIPE_SECRET_KEY!, {
@@ -233,24 +248,55 @@ export async function ensureContract(
   return { customer: customer!, contract: contract! }
 }
 
+// A paid plan order gives its account a Metronome customer and contract at once,
+// not only at the first top-up: the ClawRouter meter names the account by
+// its ingest alias, so a plan-only account needs a customer for its use.
+// Not configured (no Metronome, or a Stripe key of the other mode): nothing.
+// A Metronome failure never fails the plan's webhook; the next paid invoice
+// or the first top-up makes them. Safe to repeat (ensureContract).
+// An order with no account yet is skipped. Nothing here throws.
+export async function meterOrder(
+  env: CreditsEnv,
+  orderId: string,
+  now = Date.now()
+): Promise<'made' | 'skipped' | 'failed'> {
+  let c: ReturnType<typeof configured>
+  try {
+    c = configured(env)
+  } catch {
+    return 'skipped'
+  }
+  try {
+    const owner = await c.db
+      .prepare('SELECT account_id FROM checkout_orders WHERE id = ?')
+      .bind(orderId)
+      .first<{ account_id: string | null }>()
+    if (!owner?.account_id) return 'skipped'
+    await ensureContract(c.db, c.metronome, c.mc, owner.account_id, now)
+    return 'made'
+  } catch {
+    return 'failed'
+  }
+}
+
 // The Owner starts a top-up. The row comes first, so a lost Stripe answer
 // replays the same session (Stripe idempotency key) and never a second one.
 export async function createTopUp(
   env: CreditsEnv,
   input: { accountId: string; uid: string; sku: string }
 ): Promise<{ topup_id: string; url: string }> {
-  const { db, stripe } = configured(env)
+  const { db, stripe, live } = configured(env)
   const pack = packs(env).find((p) => p.sku === input.sku)
   if (!pack) reject(400, 'Select an available credit pack')
   const price = await stripe.prices.retrieve(pack!.price_id)
   if (
-    price.livemode ||
+    price.livemode !== live ||
     !price.active ||
     price.type !== 'one_time' ||
     price.currency !== 'aud' ||
     price.unit_amount !== pack!.price_cents
   )
-    reject(503, 'Test credit price unavailable')
+    reject(503, 'Credit price unavailable')
   const id = crypto.randomUUID()
   await db
     .prepare(
@@ -267,10 +313,18 @@ export async function createTopUp(
       Date.now()
     )
     .run()
+  // The pack price includes GST; the tax rate shows it on the tax invoice.
+  const gst = gstRates(env)
   const session = await stripe.checkout.sessions.create(
     {
       mode: 'payment',
-      line_items: [{ price: pack!.price_id, quantity: 1 }],
+      line_items: [
+        {
+          price: pack!.price_id,
+          quantity: 1,
+          ...(gst ? { tax_rates: [gst.inclusive] } : {}),
+        },
+      ],
       client_reference_id: id,
       metadata: { topup_id: id, account_id: input.accountId },
       payment_intent_data: {
@@ -286,7 +340,7 @@ export async function createTopUp(
     { idempotencyKey: 'topup-v1-' + id }
   )
   if (
-    session.livemode ||
+    session.livemode !== live ||
     !session.url ||
     new URL(session.url).origin !== 'https://checkout.stripe.com'
   )
@@ -304,7 +358,7 @@ export async function creditEvent(
   env: CreditsEnv,
   event: Stripe.Event
 ): Promise<void> {
-  const { db, stripe, metronome, mc } = configured(env)
+  const { db, stripe, metronome, mc, live: mode } = configured(env)
   const session = event.data.object as Stripe.Checkout.Session
   const topupId = session.metadata?.topup_id
   if (!topupId || !UUID.test(topupId)) reject(400, 'Missing top-up reference')
@@ -322,7 +376,7 @@ export async function creditEvent(
   if (row!.commit_id) return
   const live = await stripe.checkout.sessions.retrieve(row!.session_id!)
   if (
-    live.livemode ||
+    live.livemode !== mode ||
     live.mode !== 'payment' ||
     live.metadata?.topup_id !== row!.id ||
     live.currency !== 'aud' ||

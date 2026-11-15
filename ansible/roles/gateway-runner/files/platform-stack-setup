@@ -11,11 +11,15 @@ new-state-key) and prints its SOPS ciphertext for a reviewed pull request
 (secrets/tofu-state/<stack>.sops.yaml). A second run prints the same
 ciphertext; it never makes a second key.
 
-keys: mints the plan token and the apply token of the stack, each with a
-person's approval on their own device, into plan/<stack>.env (read) and
-apply/<stack>.env (write). Each works only from the gateway's address and
-ends after 90 days. It never writes over a file and never adds to one, so a
-run that stopped after the first token goes on at the second.
+keys: mints the plan token and the apply token of the stack into
+plan/<stack>.env (read) and apply/<stack>.env (write), under ONE approval on
+a person's device for the listed steps (mint-token --job-approval batch).
+For each missing file the list is: revoke the token of that name (only one
+bound to the gateway's address, --missing-ok), then mint it. A token whose
+file is missing has no key that anyone holds, and its name would block the
+new mint. Each token works only from the gateway's address and ends after
+90 days. It never writes over a file and never adds to one, so a run that
+stopped after the first token goes on at the second.
 
 Output names files and tokens only. Only state-key prints ciphertext. A key
 is never printed and never in argv. The state bucket, the plan and the apply
@@ -66,6 +70,20 @@ STACKS = {
         "plan": ("Access: Apps and Policies Read", "Access: Service Tokens Read"),
         "apply": ("Access: Apps and Policies Write", "Access: Service Tokens Write"),
     },
+    # Router upgrade Deploy record (#1279), register row clawrouter-router-stack.
+    # The stack manages the clawrouter-edge script only.
+    "clawrouter-router": {
+        "plan": ("Workers Scripts Read",),
+        "apply": ("Workers Scripts Write",),
+    },
+    # The own CI runner box (#1316), register row ci-runner-stack. No
+    # Cloudflare group: its tokens are the state bucket's keys only. The Vultr
+    # keys come from tofu/vultr-identities (vultr-place-keys), the App from
+    # place-key.
+    "ci-runner": {
+        "plan": (),
+        "apply": (),
+    },
 }
 ENV_NAMES = {"CLOUDFLARE_API_TOKEN", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"}
 RS = None
@@ -73,6 +91,92 @@ RS = None
 
 class Refused(Exception):
     """A stop with a fixed text of ours: it holds no key and no provider text."""
+
+
+class Stopped(Refused):
+    """An attended mint or revoke ended with an error (the #1225 stop text of platform-order-setup)."""
+
+    def __init__(self, code, step="", action="mint"):
+        # mint-token's own output is never shown: it can hold the approval link.
+        # Its exit code says which kind of stop it was. Exit 1 is every stop of
+        # mint-token's own, so its text names the kinds, not one cause.
+        cause = {1: "a refusal, no approval in time, or an OpenBao, network or file error",
+                 2: "its arguments were refused",
+                 3: "the result of the token request is not known"}.get(code, "the cause is not known")
+        if action == "revoke":
+            left = "the token can still exist"
+        else:
+            left = "a token can exist with no key file" if code not in (1, 2) else "no new token is left"
+        super().__init__(f"an attended mint or revoke stopped{step} with exit {code}: {cause}; {left}; reconcile before a new run")
+
+
+class Batch:
+    """One device approval for a listed batch of mint and revoke steps.
+
+    The protocol of platform-order-setup. The whole list goes to mint-token
+    first; it checks and prints every step before the sign-in, and says when
+    the person has approved. step() then asks for the next listed step and
+    waits for its end. A step that is not the next listed one is refused
+    here, and a listed step that did not start never runs."""
+
+    def __init__(self, steps):
+        self.steps, self.done, self.child = [list(step) for step in steps], 0, None
+        self.where, self.action = "", "mint"  # the place and the action a stop names
+
+    def start(self):
+        self.child = subprocess.Popen([MINT, "--job-approval", "batch"], stdin=subprocess.PIPE,
+                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                      env={"PATH": RS.PATH, "LANG": "C.UTF-8"})
+        print(f"platform-stack-setup: approval process {self.child.pid}", file=sys.stderr, flush=True)
+        for number, step in enumerate(self.steps, 1):
+            print(f"platform-stack-setup: this one approval covers step {number} of {len(self.steps)}: {step[0]} {step[1]}",
+                  file=sys.stderr, flush=True)
+        self.send(json.dumps(self.steps).encode() + b"\n")
+
+    def send(self, line):
+        try:
+            self.child.stdin.write(line)
+            self.child.stdin.flush()
+        except (OSError, ValueError):  # the child is gone, or this batch was closed
+            raise self.stopped() from None
+
+    def stopped(self, ended=True):
+        # mint-token's batch ends with the exit code of the step that stopped it.
+        # A child that is still there gave a line we do not know: no code.
+        self.close()
+        return Stopped(self.child.returncode if ended else None, self.where, self.action)
+
+    def step(self, args):
+        if self.done >= len(self.steps) or list(args) != self.steps[self.done]:
+            raise Refused("a step is not the next step of the approved list; nothing ran for it")
+        self.action = args[0]
+        if self.child is None:
+            self.where = " at the approval, before step 1"
+            self.start()
+            self.expect({"batch_ready": len(self.steps)})  # the person has approved
+        self.where = f" at step {self.done + 1} of {len(self.steps)} ({args[0]})"
+        self.send(b"next\n")
+        self.expect({"batch_step": self.done + 1, "of": len(self.steps), "done": args[0]})
+        self.done += 1
+
+    def expect(self, answer):
+        line = self.child.stdout.readline()
+        try:
+            given = json.loads(line)
+        except ValueError:
+            given = None
+        if given != answer:
+            raise self.stopped(ended=not line)
+
+    def close(self):
+        if self.child is None:
+            return
+        for stream in (self.child.stdin, self.child.stdout):
+            try:
+                stream.close()
+            except (OSError, ValueError):
+                pass
+        self.child.wait()
 
 
 def env():
@@ -108,17 +212,6 @@ def custody():
     info = JOB.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
         raise Refused("the job folder is not a root-only folder")
-
-
-def attended(*args):
-    # A person approves each call on their own device. The pickup helper is
-    # bound to this child's PID, never to a caller path.
-    child = subprocess.Popen([MINT, "--job-approval", *args], stdin=subprocess.DEVNULL,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                             env={"PATH": RS.PATH, "LANG": "C.UTF-8"})
-    print(f"platform-stack-setup: approval process {child.pid}", file=sys.stderr, flush=True)
-    if child.wait():
-        raise Refused("an attended mint stopped; reconcile before a new run")
 
 
 def ciphertext(data):
@@ -162,7 +255,8 @@ def state_key(stack, dest):
 def keys(stack):
     # mint-token never writes over a file and never makes a second token with
     # a name in use, so a run that stopped after the first key goes on here.
-    done = []
+    # Every check that needs no approval comes before the batch starts.
+    done, steps = [], []
     for kind, right in (("plan", "Read"), ("apply", "Write")):
         target = SECRETS / kind / f"{stack}.env"
         if os.path.lexists(target):
@@ -171,11 +265,21 @@ def keys(stack):
                 raise Refused(f"{kind}/{stack}.env is there with other names; this job never adds to a file")
             continue
         perms = [arg for perm in STACKS[stack][kind] for arg in ("--perm", perm)]
-        attended("mint", f"platform-{stack}-{kind}", *perms,
-                 "--perm", f"Workers R2 Storage Bucket Item {right}",
-                 "--bucket", f"arcforge-platform-tfstate-{stack}", "--ttl", "90d", "--allow-ip", GATEWAY_IP,
-                 "--env-file", str(target), "--fields", "cf,s3")
+        # The file is missing, so no one holds a key of a token with this name:
+        # end it (only one bound to the gateway's address), then mint it again.
+        steps.append(["revoke", f"platform-{stack}-{kind}", "--only-ip", GATEWAY_IP, "--missing-ok"])
+        steps.append(["mint", f"platform-{stack}-{kind}", *perms,
+                      "--perm", f"Workers R2 Storage Bucket Item {right}",
+                      "--bucket", f"arcforge-platform-tfstate-{stack}", "--ttl", "90d", "--allow-ip", GATEWAY_IP,
+                      "--env-file", str(target), "--fields", "cf,s3"])
         done.append(kind)
+    if steps:
+        batch = Batch(steps)
+        try:
+            for step in steps:
+                batch.step(step)
+        finally:
+            batch.close()
     print(f"platform-stack-setup: tofu/{stack} keys minted for " + (", ".join(done) or "no file (both are there)"), flush=True)
 
 

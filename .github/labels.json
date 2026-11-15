@@ -162,6 +162,11 @@
       "description": "OpenTofu stack tofu/clawrouter-access"
     },
     {
+      "name": "stack: clawrouter-router",
+      "color": "c2e0c6",
+      "description": "OpenTofu stack tofu/clawrouter-router"
+    },
+    {
       "name": "stack: crabbox-coordinator",
       "color": "c2e0c6",
       "description": "OpenTofu stack tofu/crabbox-coordinator"

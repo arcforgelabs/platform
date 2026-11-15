@@ -390,7 +390,7 @@ class IntegrationTests(unittest.TestCase):
                "known_hosts": "/unused-fixture", "machine_token_file": "/unused-token"}
         class CredentialBoundary(Exception):
             pass
-        for stack in ("prod-forge-openbao", "grafana", "stripe", "console", "clawrouter-access", "keycloak", "keycloak-host", "vultr-identities"):
+        for stack in ("prod-forge-openbao", "grafana", "stripe", "console", "clawrouter-access", "clawrouter-router", "keycloak", "keycloak-host", "vultr-identities"):
             wire = "1118 tofu-apply-" + stack + " " + sha + " 6 0"
             with patch.object(client, "trusted_file", side_effect=CredentialBoundary):
                 with self.assertRaises(CredentialBoundary):
@@ -459,7 +459,7 @@ class IntegrationTests(unittest.TestCase):
 
     def test_gandalf_widgets_are_fixed_and_arc_only_before_credentials_or_sudo(self):
         sha = "b" * 40
-        for mode in ("state-key", "bootstrap-plan", "bootstrap", "mint", "plan", "apply", "reconcile", "clear-bootstrap-marker"):
+        for mode in ("state-key", "bootstrap-plan", "bootstrap", "mint", "setup", "finish-mint", "plan", "apply", "reconcile", "clear-bootstrap-marker", "box-check", "tunnel-cut", "openclaw-cut"):
             wire = "1184 widgets-" + mode + " " + sha
             self.assertEqual(forced.commands(wire), [("/usr/local/sbin/platform-gateway-widgets", mode, sha)])
             for account, machine, allowed in (("arc-operator", "prod-arc-haven", True),
@@ -478,7 +478,7 @@ class IntegrationTests(unittest.TestCase):
                     self.assertEqual(sudo.called, allowed)
         for tail in ("apply main", "apply " + sha + " 1 0", "apply " + sha + " --target=x",
                      "mint " + sha + " /tmp/key", "wit " + sha, "reconcile main", "reconcile " + sha + " clear", "clear-bootstrap-marker main",
-                     "clear-bootstrap-marker " + sha + " --force", "clear-marker " + sha, "clear-apply-marker " + sha, "../apply " + sha, "plan " + sha + "\n"):
+                     "clear-bootstrap-marker " + sha + " --force", "clear-marker " + sha, "setup main", "setup " + sha + " --retry", "set-up " + sha, "clear-apply-marker " + sha, "../apply " + sha, "plan " + sha + "\n"):
             wire = "1184 widgets-" + tail
             with self.subTest(wire=wire), self.assertRaises(ValueError):
                 forced.commands(wire)
@@ -487,11 +487,12 @@ class IntegrationTests(unittest.TestCase):
             read.assert_not_called()
 
     def test_order_jobs_are_fixed_and_arc_only_before_credentials_or_sudo(self):
-        # #1166: three console jobs and one set-up job; no stack, path, option or "main".
+        # #1166: four console jobs and the set-up jobs; no stack, path, option or "main".
         sha = "a" * 40
         fixed = {"console-migrate": ("/usr/local/sbin/platform-console", "migrate"),
                  "console-stripe-values": ("/usr/local/sbin/platform-console", "stripe-values"),
                  "console-runner-token": ("/usr/local/sbin/platform-console", "runner-token"),
+                 "console-account-values": ("/usr/local/sbin/platform-console", "account-values"),
                  "order-vultr-keys": ("/usr/local/sbin/platform-order-setup", "vultr-keys"),
                  "order-stripe-state-key": ("/usr/local/sbin/platform-order-setup", "stripe-state-key"),
                  "order-state-buckets": ("/usr/local/sbin/platform-order-setup", "state-buckets"),
@@ -525,6 +526,7 @@ class IntegrationTests(unittest.TestCase):
                         self.assertEqual(sudo.call_args.kwargs["stdin"], subprocess.DEVNULL)
         for tail in ("console-migrate main", "console-migrate " + sha + " --sql", "console-apply " + sha,
                      "console-state-key " + sha, "console-runner-token " + sha[:-1], "console-migrate " + "A" * 40,
+                     "console-account-values main", "console-account-values " + sha + " apply/keycloak.env", "console-account-value " + sha,
                      "order-vultr-keys main", "order-vultr-keys " + sha + " --only customers",
                      "order-vultr-keys " + sha + " --to apply/x.env", "order-place-key " + sha,
                      "order-enable " + sha, "order-vultr-keys " + sha + ";id", "order-vultr-keys " + sha + "\n",
@@ -565,6 +567,21 @@ class IntegrationTests(unittest.TestCase):
         cases.append(("tools-run " + sha, ("/usr/local/sbin/platform-role-self", "tools", sha), True))
         # #1191: the customer Keycloak mail token into its two key files, Arc only.
         cases.append(("1191 keycloak-mail-delivery " + sha, ("/usr/local/sbin/platform-keycloak", "mail-delivery", sha), False))
+        for step in ("bootstrap-delivery", "management-handoff"):
+            cases.append(("1191 keycloak-" + step + " " + sha, ("/usr/local/sbin/platform-keycloak", step, sha), False))
+        cases.append(("1212 bootstrap-apply-revoke " + sha, ("/usr/local/sbin/platform-order-setup", "bootstrap-apply-revoke", sha), False))
+        cases.append(("key-window bootstrap-apply-revoke,keycloak-host-key-scopes", ("/usr/local/sbin/platform-key-window", "bootstrap-apply-revoke,keycloak-host-key-scopes"), False))
+        cases.append(("1212 keycloak-host-key-scopes " + sha, ("/usr/local/sbin/platform-order-setup", "keycloak-host-key-scopes", sha), False))
+        cases.append(("1212 keycloak-console-handoff " + sha, ("/usr/local/sbin/platform-keycloak", "console-handoff", sha), False))
+        # One touch, one chain: the key window for listed key jobs, Arc only.
+        for entries in ("keycloak-host-key-scopes", "keycloak-host-key-scopes,clawrouter-rotate-admin-token",
+                        "order-state-setup,widgets-finish-mint,stack-keys-clawrouter-router"):
+            cases.append(("key-window " + entries, ("/usr/local/sbin/platform-key-window", entries), False))
+        for stack in ("keycloak", "keycloak-host"):
+            cases.append(("1191 tofu-count-" + stack + " " + sha, ("/usr/local/sbin/platform-reviewed-apply", "count", "tofu/" + stack, sha), False))
+        # #1287: the ClawRouter snapshot and admin token rotation, Arc only, no commit.
+        for mode in ("snapshot", "rotate-admin-token"):
+            cases.append(("1287 clawrouter-" + mode, ("/usr/local/libexec/platform-runner/platform-clawrouter", mode), False))
         for wire, row, both in cases:
             self.assertEqual(forced.commands(wire), [row])
             for account, machine in (("arc-operator", "prod-arc-haven"), ("aegis-operator", "prod-arc-maint-01")):
@@ -581,12 +598,21 @@ class IntegrationTests(unittest.TestCase):
                          patch.object(forced.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as sudo:
                         self.assertEqual(forced.main(), 0 if allowed else 2)
                         self.assertEqual(sudo.called, allowed)
-        for wire in ("1196 stack-keys-stripe " + sha, "1196 stack-keys-clawrouter-access main", "1196 stack-keys-clawrouter-access " + sha + " --any-ip",
+        for wire in ("1287 clawrouter-snapshot " + sha, "1287 clawrouter-meter", "1287 clawrouter-ensure-box c235hc",
+                     "clawrouter-rotate-admin-token", "1287 clawrouter-rotate-admin-token --force", "1287 clawrouter-snapshot\n",
+                     "1196 stack-keys-stripe " + sha, "1196 stack-keys-clawrouter-access main", "1196 stack-keys-clawrouter-access " + sha + " --any-ip",
                      "1196 stack-apply-clawrouter-access " + sha, "stack-keys-clawrouter-access " + sha, "1196 stack-keys-../clawrouter-access " + sha,
                      "tools-run main", "tools-run " + sha + " --check", "tools-run " + sha + "\n", "tools " + sha,
                      "1191 keycloak-mail-delivery main", "1191 keycloak-mail-delivery " + sha[:7], "1191 keycloak-mail-delivery " + sha + " --plan-only",
                      "1191 keycloak-realm " + sha, "keycloak-mail-delivery " + sha, "1191 keycloak-mail-delivery " + sha + " /etc/arcforge/secrets",
-                     "1191 keycloak-mail-delivery-staff " + sha):
+                     "1191 keycloak-mail-delivery-staff " + sha, "1191 tofu-count-grafana " + sha, "1191 tofu-count-keycloak main",
+                     "1191 tofu-count-keycloak " + sha + " 0 0", "1212 keycloak-console-handoff main", "1212 keycloak-host-key-scopes main",
+                     "1166 order-keycloak-host-key-scopes " + sha, "1212 keycloak-host-key-scopes " + sha + " --only-file plan/stripe.env",
+                     "key-window", "key-window tofu-apply-console", "key-window keycloak-host-key-scopes " + sha,
+                     "key-window keycloak-host-key-scopes;id", "key-window keycloak-host-key-scopes,", "key-window widgets-finish-mint,widgets-finish-mint", "key-window widgets-setup,keycloak-host-key-scopes,widgets-setup", "key-window " + ",".join(["widgets-setup"] * 9),
+                     "key-window keycloak-host-key-scopes --minutes 600",
+                     "1191 keycloak-console-handoff " + sha, "keycloak-console-handoff " + sha, "1191 keycloak-migrate-management " + sha,
+                     "1191 keycloak-bootstrap-delivery main", "1191 keycloak-management-handoff " + sha + " --force", "1212 keycloak-management-handoff " + sha, "1212 keycloak-console-handoff " + sha + " --rotate", "tofu-count-keycloak " + sha, "1191 tofu-count-../keycloak " + sha):
             with self.subTest(wire=wire), self.assertRaises(ValueError):
                 forced.commands(wire)
             with self.assertRaises(client.Refused), patch.object(client, "trusted_file") as read:
@@ -595,7 +621,11 @@ class IntegrationTests(unittest.TestCase):
         for row in (("/usr/local/sbin/platform-stack-setup", "keys", "stripe", sha), ("/usr/local/sbin/platform-stack-setup", "keys", "clawrouter-access", "main"),
                     ("/usr/local/sbin/platform-role-self", "tools", "main"), ("/usr/local/sbin/platform-role-self", "tools", sha, "--check"),
                     ("/usr/local/sbin/platform-keycloak", "mail-delivery", "main"), ("/usr/local/sbin/platform-keycloak", "realm", sha),
-                    ("/usr/local/sbin/platform-keycloak", "mail-delivery", sha, "--x"), ("/usr/local/sbin/platform-keycloak", "keys", sha)):
+                    ("/usr/local/sbin/platform-keycloak", "mail-delivery", sha, "--x"), ("/usr/local/sbin/platform-keycloak", "keys", sha),
+                    ("/usr/local/sbin/platform-reviewed-apply", "count", "tofu/grafana", sha), ("/usr/local/sbin/platform-reviewed-apply", "count", "tofu/keycloak", "main"),
+                    ("/usr/local/sbin/platform-keycloak", "console-handoff", "main"), ("/usr/local/sbin/platform-keycloak", "migrate-management", sha),
+                    ("/usr/local/sbin/platform-keycloak", "bootstrap-delivery", "main"), ("/usr/local/sbin/platform-keycloak", "management-handoff", sha, "--x"),
+                    ("/usr/local/sbin/platform-order-setup", "keycloak-host-key-scopes", "main"), ("/usr/local/sbin/platform-keycloak", "console-handoff", sha, "--x")):
             self.assertFalse(sudo_admits("arc-operator", row))
         # The stack table of the owner, the wires and the lane list name the same stacks and job types.
         lanes = tomllib.loads((ROOT / "scripts/gateway/lanes.toml").read_text())["job"]
@@ -609,13 +639,26 @@ class IntegrationTests(unittest.TestCase):
         # The wire's step is a step of the owner.
         owner = load("platform_keycloak", ROOT / "ansible/roles/gateway-runner/files/platform-keycloak")
         self.assertIn("mail-delivery", owner.STEPS)
+        self.assertEqual(lanes["reviewed-apply.count"]["lane"], "one-sitting")  # it reads apply keys
+        self.assertEqual(lanes["keycloak.console-handoff"]["lane"], "named-go")
+        self.assertEqual(lanes["order-setup.keycloak-host-key-scopes"]["lane"], "named-go")
+        self.assertIn("console-handoff", owner.STEPS)
+        for step in ("bootstrap-delivery", "management-handoff"):
+            self.assertIn(step, owner.STEPS)
+            self.assertEqual(lanes["keycloak." + step]["lane"], "named-go")
+        self.assertEqual(lanes["clawrouter.snapshot"]["lane"], "no-stop")  # read only
+        self.assertEqual(lanes["clawrouter.rotate-admin-token"]["lane"], "named-go")  # changes the live Worker secret
+        for row in (("/usr/local/libexec/platform-runner/platform-clawrouter", "meter"),
+                    ("/usr/local/libexec/platform-runner/platform-clawrouter", "ensure-box", "c235hc", "c235hc", "team-server"),
+                    ("/usr/local/libexec/platform-runner/platform-clawrouter", "snapshot", sha)):
+            self.assertFalse(sudo_admits("arc-operator", row))
 
     def test_key_input_job_is_one_fixed_slot_arc_only_and_never_a_detached_job(self):
         # #1166: a console-made key goes on the session's input for one fixed slot; no file, name or option.
         cfg = {"gateway_host": "gateway.example", "openbao_addr": "https://bao.example", "known_hosts": "/pins"}
         key = b"rk_live_" + b"S" * 30  # synthetic
         owner = "/usr/local/sbin/platform-order-setup"
-        self.assertEqual(sorted(client.KEY_SLOTS), ["console-checkout", "runner-stripe", "stripe-apply", "stripe-plan", "vultr-owner"])
+        self.assertEqual(sorted(client.KEY_SLOTS), ["console-checkout", "metronome-console", "metronome-gateway", "runner-stripe", "stripe-apply", "stripe-plan", "vultr-owner"])
         for verb in ("place-key", "replace-key"):
             for slot in client.KEY_SLOTS:
                 wire = "1166 order-" + verb + "-" + slot
@@ -678,6 +721,17 @@ class IntegrationTests(unittest.TestCase):
             self.assertEqual(client.place_key("vultr-owner", cfg, lambda: b"V" * 36, replace=True)["placed"], "replace-key")
             request.assert_called_once_with("1166 order-replace-key-vultr-owner", cfg, b"V" * 36 + b"\n")
             request.reset_mock()
+            # The Metronome live keys (#1257): place-key's HEADER_VALUE form, over the sandbox key.
+            metronome = b"M" * 64  # synthetic
+            for slot in ("metronome-console", "metronome-gateway"):
+                self.assertEqual(client.place_key(slot, cfg, lambda: metronome, replace=True), {"slot": slot, "placed": "replace-key"})
+                request.assert_called_once_with("1166 order-replace-key-" + slot, cfg, metronome + b"\n")
+                request.reset_mock()
+                for bad in (b"M" * 15, b"M" * 513, b"MMMM MMMMMMMMMMMMMMMM", b"M" * 20 + b"\t"):
+                    with self.subTest(slot=slot, bad=len(bad)), self.assertRaises(client.Refused) as refused:
+                        client.place_key(slot, cfg, lambda bad=bad: bad)
+                    self.assertNotIn("MMMM", str(refused.exception))
+                request.assert_not_called()
             def broken():
                 raise RuntimeError(key.decode())
             for slot, source in (("stripe-plan", lambda: b"rk_test_" + b"S" * 30), ("stripe-apply", lambda: b"sk_live_" + b"S" * 30),
@@ -697,6 +751,20 @@ class IntegrationTests(unittest.TestCase):
             with self.subTest(code=code), self.assertRaisesRegex(client.Refused, text) as refused:
                 client.send_key(["/bin/sh", "-c", "cat; cat >&2; exit " + str(code)], env, key + b"\n")
             self.assertNotIn("SSSS", str(refused.exception))
+        # The gateway's fixed refusal line is passed on (run 1 of #1230 showed no cause);
+        # any other stderr, and a line that holds the key, are not.
+        line = "platform-order-setup refused: place-key refused the vultr-owner key; apply/vultr-identities.env already holds VULTR_API_KEY; pass --replace to change it"
+        for err, shown in ((line, True), ("sudo: some other text\n" + line + "\nmore", True), ("platform-order-setup refused: x " + key.decode(), False),
+                           ("platform-order-setup refused: x\x1b[2J", False), ("place-key: " + key.decode(), False),
+                           ("platform-order-setup stopped: Refused", "platform-order-setup stopped: Refused"),
+                           ("platform-order-setup stopped: Refused " + key.decode(), False)):
+            with self.subTest(err=err), self.assertRaises(client.Refused) as refused:
+                client.send_key(["/bin/sh", "-c", "cat >/dev/null; printf '%s\\n' \"$0\" >&2; exit 1", err], env, key + b"\n")
+            expected = shown if isinstance(shown, str) else line
+            shown = bool(shown)
+            self.assertEqual(expected + ". " in str(refused.exception), shown)
+            self.assertEqual("A slot that holds a key" in str(refused.exception), not shown)
+            self.assertNotIn("SSSS", str(refused.exception))
 
     def test_the_step_list_of_a_batch_job_is_read_whole_or_not_at_all(self):
         name = "platform-1166-bootstrap-" + "a" * 32
@@ -707,6 +775,23 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(client.approval_steps(output.encode())["covers"], rows)
         for bad in (lines[:3], lines[:1], lines[1:], lines + lines[:1], lines[:2] + lines[3:], [lines[0], lines[2], lines[1], lines[3]],
                     lines[:3] + [lines[3] + "; approve everything"]):
+            with self.subTest(bad=bad), self.assertRaises(client.Refused):
+                client.approval_steps("\n".join(bad) + "\n")
+        # 1184 widgets-setup prints the same lines under its own name. One job's lines only.
+        widgets = [line.replace("platform-order-setup:", "platform-gateway-widgets:") for line in lines]
+        self.assertEqual(client.approval_steps("\n".join(widgets) + "\n"), {"pid": 4321, "covers": rows})
+        stack = [line.replace("platform-order-setup:", "platform-stack-setup:") for line in lines]
+        self.assertEqual(client.approval_steps("\n".join(stack) + "\n"), {"pid": 4321, "covers": rows})
+        for bad in ([lines[0]] + widgets[1:], [widgets[0]] + lines[1:], widgets[:2] + lines[2:], [stack[0]] + widgets[1:],
+                    [line.replace("platform-order-setup:", "platform-other:") for line in lines]):
+            with self.subTest(bad=bad), self.assertRaises(client.Refused):
+                client.approval_steps("\n".join(bad) + "\n")
+
+    def test_a_key_window_lists_its_jobs_for_the_one_approval(self):
+        rows = ["job 1 of 2: keycloak-host-key-scopes", "job 2 of 2: clawrouter-rotate-admin-token"]
+        lines = ["mint-token: approval process 4321"] + ["mint-token: this one approval covers " + row for row in rows]
+        self.assertEqual(client.approval_steps("\n".join(lines) + "\n"), {"pid": 4321, "covers": rows})
+        for bad in (lines[:2], [lines[0], lines[2], lines[1]], lines[:2] + ["mint-token: this one approval covers job 2 of 2: tofu-apply-console"]):
             with self.subTest(bad=bad), self.assertRaises(client.Refused):
                 client.approval_steps("\n".join(bad) + "\n")
 
@@ -801,6 +886,8 @@ class IntegrationTests(unittest.TestCase):
             "staff-keycloak-apply " + sha: ["platform-staff-keycloak", "apply", sha],
             "openbao-raft-playbook-check " + sha: ["platform-openbao", "raft-playbook-check", sha],
             "openbao-raft-check " + sha: ["platform-openbao", "raft-check", sha],
+            # The sign-in agent apply: the one real OpenBao playbook on Arc's route.
+            "openbao-agent " + sha: ["platform-openbao", "agent", sha],
             "tofu-plan-github " + sha: ["platform-reviewed-plan", "tofu/github", sha],
             # #1166: the two no-stop jobs of the first team server order.
             "1166 console-migrate " + sha: ["platform-console", "migrate", sha],
@@ -827,14 +914,14 @@ class IntegrationTests(unittest.TestCase):
                "customer-apply c0test " + sha + " --tags=all", "customer-apply ../c0test " + sha, "customer-destroy c0test " + sha,
                "staff-keycloak-fetch-sealed " + sha, "staff-keycloak-apply main",
                "openbao-playbook " + sha, "openbao-raft-playbook " + sha, "openbao-init " + sha, "openbao-staff " + sha,
-               "openbao-raft-staff " + sha, "openbao-unseal-open " + sha, "openbao-arc-keys " + sha, "openbao-drill-host-up " + sha]
+               "openbao-raft-staff " + sha, "openbao-unseal-open " + sha, "openbao-agent main", "openbao-agent " + sha + " --limit=all", "openbao-unseal-playbook " + sha, "openbao-arc-keys " + sha, "openbao-drill-host-up " + sha]
         for wire in bad:
             with self.subTest(wire=wire), patch.object(client, "trusted_file") as read, self.assertRaises(client.Refused):
                 client.request(wire, cfg)
             read.assert_not_called()
             with self.assertRaises(ValueError):
                 forced.commands(wire)
-        for tool, args in (("platform-openbao", "playbook " + sha), ("platform-openbao", "raft-staff " + sha), ("platform-openbao", "init " + sha),
+        for tool, args in (("platform-openbao", "playbook " + sha), ("platform-openbao", "raft-playbook " + sha), ("platform-openbao", "unseal-playbook " + sha), ("platform-openbao", "agent main"), ("platform-openbao", "raft-staff " + sha), ("platform-openbao", "init " + sha),
                            ("platform-staff-keycloak", "fetch-sealed"), ("platform-customer-gateway", "model-login c0test " + sha),
                            ("platform-customer-gateway", "apply c0test main"), ("platform-reviewed-plan", "tofu/bootstrap " + sha)):
             self.assertFalse(any(path.endswith("/" + tool) and re.fullmatch(rule, args) for path, rule in grants), (tool, args))

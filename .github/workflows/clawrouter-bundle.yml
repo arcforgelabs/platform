@@ -1,0 +1,42 @@
+# Builds the ClawRouter edge Worker bundle (tofu/clawrouter-router/bundle,
+# release in RELEASE) from upstream source on a GitHub-hosted runner with no
+# secrets, and proves a committed bundle is that build. Outside source never
+# builds on the gateway or a workstation with keys (arcforge-proof). The
+# build is uploaded as the artifact clawrouter-edge-bundle, from which the
+# bundle is committed. Only pull requests that touch these paths run it.
+name: ClawRouter bundle
+
+on:
+  pull_request:
+    paths:
+      - tofu/clawrouter-router/**
+      - scripts/clawrouter/**
+      - .github/workflows/clawrouter-bundle.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: clawrouter-bundle-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
+    - run: corepack enable
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: 24
+    - name: Build the release that RELEASE names and compare
+      run: scripts/clawrouter/check-bundle.sh tofu/clawrouter-router/bundle "$RUNNER_TEMP/clawrouter-edge"
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: clawrouter-edge-bundle
+        path: ${{ runner.temp }}/clawrouter-edge
+        if-no-files-found: error
+        retention-days: 7

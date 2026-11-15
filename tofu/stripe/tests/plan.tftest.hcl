@@ -5,6 +5,9 @@ mock_provider "stripe" {
   mock_resource "stripe_price" {
     defaults = { id = "price_mock" }
   }
+  mock_resource "stripe_tax_rate" {
+    defaults = { id = "txr_mock" }
+  }
   mock_resource "stripe_product" {
     defaults = { id = "prod_mock" }
   }
@@ -94,5 +97,60 @@ run "the_team_server_coupon_waives_only_the_team_server" {
   assert {
     condition     = output.promotion_coupons["arcforge-team-server"].products == ["team-server"] && output.promotion_coupons["arcforge-team-server"].coupon == stripe_coupon.promo["arcforge-team-server"].id
     error_message = "The output gives the console the coupon and the products it covers."
+  }
+}
+
+run "no_tax_or_portal_until_turned_on" {
+  command = apply
+
+  assert {
+    condition     = length(stripe_tax_rate.gst) == 0 && length(stripe_billing_portal_configuration.console) == 0 && output.gst_tax_rates == null
+    error_message = "The tax rates and the portal wait for tax_and_portal."
+  }
+}
+
+run "gst_ten_percent_both_ways" {
+  command = apply
+  variables {
+    tax_and_portal = true
+  }
+
+  assert {
+    condition     = alltrue([for k, r in stripe_tax_rate.gst : r.percentage == 10 && r.country == "AU" && r.tax_type == "gst" && r.inclusive == (k == "inclusive")]) && length(stripe_tax_rate.gst) == 2
+    error_message = "Two GST 10% Australia rates: exclusive for box prices, inclusive for credit packs."
+  }
+
+  assert {
+    condition     = toset(keys(output.gst_tax_rates)) == toset(["exclusive", "inclusive"])
+    error_message = "The console gets both rate IDs by name."
+  }
+}
+
+run "portal_card_and_invoices_only" {
+  command = plan
+  variables {
+    tax_and_portal = true
+  }
+
+  assert {
+    condition = (
+      stripe_billing_portal_configuration.console[0].features.invoice_history.enabled &&
+      stripe_billing_portal_configuration.console[0].features.payment_method_update.enabled &&
+      !stripe_billing_portal_configuration.console[0].features.subscription_cancel.enabled &&
+      !stripe_billing_portal_configuration.console[0].features.subscription_update.enabled
+    )
+    error_message = "The portal changes the card and shows invoices; cancel and resize go through the console."
+  }
+}
+
+run "short_managed_product_descriptions_leave_draft_prices_unchanged" {
+  command = plan
+  assert {
+    condition     = stripe_product.box["personal"].description == "Your own managed AI agent." && stripe_product.box["team-server"].description == "A dedicated AI agent server for your team." && stripe_product.credits.description == "Prepaid credit for Arc Forge usage."
+    error_message = "Managed products have one short factual description, without changing the strict catalogue schema."
+  }
+  assert {
+    condition     = alltrue([for sku, p in stripe_price.box : p.metadata["price_state"] == "draft"])
+    error_message = "Presentation changes do not release draft prices."
   }
 }

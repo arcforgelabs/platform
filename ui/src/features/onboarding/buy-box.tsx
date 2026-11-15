@@ -1,16 +1,18 @@
 import { useState } from 'react'
+import { useNavigate } from '@tanstack/react-router'
 import { AccountError, startOrder, useProducts } from '@/lib/accounts-api'
 import { ApiError } from '@/lib/api'
-import { leave } from '@/lib/leave'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { readPurchaseIntent } from './purchase-intent'
 
 // The Owner buys a box for one account. With no account, this is the first
 // box, and the person names the account too: the account is made when the
-// first payment lands (an account is never made on its own). Payment is
-// Stripe's own page; the order names the account and the buyer.
+// first payment lands (an account is never made on its own). Payment stays
+// inside the console; the order names the account and the buyer.
 export function BuyBox({ account }: { account?: string }) {
+  const navigate = useNavigate()
   const products = useProducts(account)
   const [sku, setSku] = useState('')
   const [agent, setAgent] = useState('')
@@ -23,13 +25,40 @@ export function BuyBox({ account }: { account?: string }) {
     setError('')
     setBusy(true)
     try {
-      const { url } = await startOrder(
-        account,
-        account
-          ? { sku, agent_name: agent }
-          : { sku, agent_name: agent, account_name: name }
-      )
-      leave.to(url)
+      // Store only the purchase intent/UUID, never a Stripe client secret.
+      // A lost admission response and a reload reuse this same request.
+      const selection = JSON.stringify([
+        account ?? null,
+        sku,
+        agent.trim(),
+        account ? null : name.trim(),
+      ])
+      const saved = readPurchaseIntent()
+      const intent =
+        saved?.selection === selection
+          ? saved
+          : { selection, request: crypto.randomUUID() }
+      sessionStorage.setItem('purchase-intent', JSON.stringify(intent))
+      const { order_id } = intent.order_id
+        ? { order_id: intent.order_id }
+        : await startOrder(account, {
+            sku,
+            agent_name: agent,
+            ...(!account ? { account_name: name } : {}),
+            request_id: intent.request,
+          })
+      // Acknowledged admission survives a failed navigation. Do not replace a
+      // different purchase started while this response was in flight.
+      if (readPurchaseIntent()?.request === intent.request)
+        sessionStorage.setItem(
+          'purchase-intent',
+          JSON.stringify({ ...intent, order_id })
+        )
+      await navigate({
+        to: '/purchase/$order',
+        params: { order: order_id },
+        search: { account },
+      })
     } catch (err) {
       setError(
         err instanceof AccountError
@@ -47,7 +76,7 @@ export function BuyBox({ account }: { account?: string }) {
   return (
     <main id='content' className='flex flex-1 justify-center p-4 sm:p-8'>
       <form className='flex w-full max-w-sm flex-col gap-4' onSubmit={pay}>
-        <h1 className='text-xl font-semibold'>Buy a box</h1>
+        <h1 className='text-xl font-semibold'>Create an agent</h1>
         {notConnected ? (
           <p className='text-sm text-muted-foreground'>
             Buying is not connected yet.

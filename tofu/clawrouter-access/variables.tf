@@ -21,18 +21,30 @@ variable "hostname" {
   default     = "clawrouter.arcforge.au"
 }
 
-variable "people_paths" {
+variable "console_paths" {
   type        = list(string)
-  description = "The paths upstream ClawRouter puts behind a person's Access session (not /v1/admin, which has its own app)."
-  default     = ["/dashboard", "/v1/session", "/v1/playground", "/v1/oauth/callback"]
+  description = "The paths of the one Access app, as the hand-built app had them (#1196): the upstream ClawRouter dashboard and admin paths."
+  default     = ["/dashboard/*", "/v1/session*", "/v1/playground/*", "/v1/admin/*", "/v1/oauth/callback"]
 
   validation {
-    condition     = length(var.people_paths) > 0 && alltrue([for p in var.people_paths : startswith(p, "/") && !startswith(p, "/v1/admin")])
-    error_message = "Each people path starts with / and is not under /v1/admin."
+    condition     = length(var.console_paths) > 0 && alltrue([for p in var.console_paths : startswith(p, "/")])
+    error_message = "Each path starts with /."
   }
 
   validation {
-    condition     = !contains(var.people_paths, "/") && !contains(var.people_paths, "/v1")
-    error_message = "Never put the whole host or all of /v1 behind the people door: boxes call models there with their router key."
+    condition     = length(setintersection(toset(var.console_paths), toset(["/", "/*", "/v1", "/v1/*", "/v1*"]))) == 0
+    error_message = "Never put the whole host or all of /v1 behind this app: boxes call models there with their router key."
   }
+}
+
+variable "console_app_id" {
+  type        = string
+  description = "ID of the hand-built Access app \"ClawRouter Console\" that this stack adopts (#1196 plan, 14 Nov 2026)."
+  default     = "5a041ac0-421f-42cb-9051-800d1ac097b8"
+}
+
+variable "adopt_console" {
+  type        = bool
+  description = "Import the hand-built app on the first apply. Only the tests set it to false (OpenTofu tests cannot import). After the first apply the import is a no-op."
+  default     = true
 }

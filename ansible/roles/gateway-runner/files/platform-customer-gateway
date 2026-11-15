@@ -98,6 +98,7 @@ REF = re.compile(r"main|[0-9a-f]{40}")
 CLIENT_ID = re.compile(r"c[a-z0-9]{5}")
 # A box: the account's client ID (version 1, or the first box) or b + 5.
 BOX_ID = re.compile(r"[bc][0-9abcdefghjkmnpqrstvwxyz]{5}")
+BILLING_LOCKS = "/var/lib/arcforge/billing-locks"
 MODES = ("check", "apply", "users", "sandbox-test", "backup-now", "restore-test", "model-login")
 DEPLOY_KEY = "/root/.ssh/customers-deploy"
 # Fixed: no argument of the operator reaches the host's shell.
@@ -234,6 +235,26 @@ def backup_keys(client: str) -> dict:
     if set(keys) != set(BACKUP_NAMES):
         raise ValueError(f"{path} lacks {' or '.join(BACKUP_NAMES)}")
     return keys
+
+
+def router_key(client: str) -> dict:
+    """The box's ClawRouter key from <box id>-router.env, or nothing.
+
+    platform-clawrouter ensure-box writes the file at order stage 8 when the
+    router is on and the product has a router allowance. No file: the box has
+    no router binding (an older box, or a product with no allowance).
+    """
+    path = os.path.join(SECRETS, f"{client}-router.env")
+    try:
+        with open(path) as f:
+            lines = f.read().splitlines()
+    except FileNotFoundError:
+        return {}
+    for line in lines:
+        name, _, value = line.partition("=")
+        if name == "CLAWROUTER_API_KEY" and VALUE.fullmatch(value):
+            return {"clawrouter_api_key": value}
+    raise ValueError(f"{path} has no valid CLAWROUTER_API_KEY line")
 
 
 def internal_backup(client: str, initialize: bool = False) -> dict:
@@ -453,6 +474,11 @@ def keycloak_box_users(account: str, box: str) -> dict:
     """
     if not CLIENT_ID.fullmatch(account) or not BOX_ID.fullmatch(box):
         raise ValueError("invalid account or box id")
+    # A missed payment (platform-billing-watch, platform#819): the box is
+    # locked, so its lists are empty and the role closes allowUsers. Paid
+    # again, the marker goes and the people come back.
+    if os.path.lexists(os.path.join(BILLING_LOCKS, box)):
+        return {"users": [], "administrators": []}
     call, _ = keycloak_org(account)
     lists = {}
     for level in BOX_LEVELS:
@@ -740,7 +766,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
             if login == "arcforge":
                 box_users = keycloak_box_users(account, client)
             secrets = {"tunnel_token": tunnel_token(outputs, client), **backup_keys(client),
-                       **customer_backup(client, initialize=mode != "check")}
+                       **customer_backup(client, initialize=mode != "check"), **router_key(client)}
             run_env = ssh_env(outputs, env)
             ssh_ca = ssh_ca_key(outputs, client)
             expiry = support_expiry(outputs, client)

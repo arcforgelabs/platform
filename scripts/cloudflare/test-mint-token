@@ -20,6 +20,7 @@ import unittest
 import unittest.mock
 from contextlib import redirect_stderr, redirect_stdout
 import shutil
+import socket
 from datetime import datetime, timezone
 
 def read(path):
@@ -86,6 +87,8 @@ elif method == "POST":
 elif method == "DELETE":
     with open(os.path.join(state, "deleted.log"), "a") as f:
         f.write(url.rsplit("/", 1)[1] + "\n")
+    # A deleted token is gone from the list, as at Cloudflare.
+    json.dump([t for t in existing if t.get("id") != url.rsplit("/", 1)[1]], open(os.path.join(state, "existing.json"), "w"))
     print(json.dumps({"success": True, "result": {}}))
 else:
     print(json.dumps({"success": False, "errors": [{"code": 1, "message": "unexpected"}]}))
@@ -111,22 +114,25 @@ class MintTokenTest(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def test_named_zone_resolution_is_exact_before_any_token_create(self):
-        zone = {"id": "a" * 32, "name": "arcforge.au", "account": {"id": mt.ACCOUNT_ID}}
+    def test_named_zone_comes_from_the_fixed_table_with_no_lookup(self):
         path = os.path.join(self.secrets, "named.env")
         argv = ["mint", "named", "--perm", "DNS Write", "--zone-name", "arcforge.au",
                 "--allow-ip", "194.195.127.214/32", "--env-file", path, "--fields", "cf"]
-        for rows in ([], [zone, zone], [{**zone, "name": "other.au"}],
-                     [{**zone, "account": {"id": "wrong"}}], [{**zone, "id": "bad"}]):
-            write_json(os.path.join(self.state, "zones.json"), rows)
-            with self.subTest(rows=rows), self.assertRaises(SystemExit):
-                self.run_cli(argv)
+        # The master cannot read zones: a lookup would come back empty. None is made.
+        write_json(os.path.join(self.state, "zones.json"), [])
+        for name in ("other.au", "arcforge.au.", "ARCFORGE.AU", "*"):
+            with self.subTest(name=name), self.assertRaises(SystemExit):
+                self.run_cli([*argv[:5], name, *argv[6:]])
             self.assertFalse(os.path.exists(os.path.join(self.state, "post.json")))
             self.assertFalse(os.path.exists(path))
-        write_json(os.path.join(self.state, "zones.json"), [zone])
+        with self.assertRaises(SystemExit):
+            self.run_cli([*argv, "--zone", "a" * 32])
         self.run_cli(argv)
         body = json.loads(read(os.path.join(self.state, "post.json")))
-        self.assertEqual(body["policies"][0]["resources"], {"com.cloudflare.api.account.zone." + "a" * 32: "*"})
+        self.assertEqual(body["policies"][0]["resources"],
+                         {"com.cloudflare.api.account.zone.1af9a25123ee826ec7cada8aa2016376": "*"})
+        self.assertEqual(mt.ZONES, {"arcforge.au": "1af9a25123ee826ec7cada8aa2016376",
+                                    "arcforge.space": "12fe42498f29eb06c3eefc6a147e5625"})
 
     def existing(self, tokens):
         write_json(os.path.join(self.state, "existing.json"), tokens)
@@ -262,6 +268,22 @@ class MintTokenTest(unittest.TestCase):
                          {"effect": "allow", "resources": {f"com.cloudflare.api.account.zone.{zone}": "*"},
                           "permission_groups": [{"id": "g-dns-write"}]})
 
+    def test_a_perm_with_two_names_takes_the_first_name_that_cloudflare_lists(self):
+        env = os.path.join(self.secrets, "two-names.env")
+        self.run_cli(["mint", "two-names", "--perm", "Workers R2 Storage Reader|Workers R2 Storage Read",
+                      "--perm", "Workers R2 Storage Write|Workers R2 Storage Read",
+                      "--allow-ip", "194.195.127.214/32", "--env-file", env])
+        body = json.loads(read(os.path.join(self.state, "post.json")))
+        self.assertEqual(body["policies"][0]["permission_groups"], [{"id": "g-r2-read"}, {"id": "g-r2-write"}])
+        # No listed name: the mint stops before any token.
+        os.remove(os.path.join(self.state, "post.json"))
+        with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()) as err:
+            self.run_cli(["mint", "no-name", "--perm", "Turnstile Sites Read|Turnstile Read",
+                          "--allow-ip", "194.195.127.214/32", "--env-file", os.path.join(self.secrets, "no-name.env")])
+        self.assertIn("no permission group named 'Turnstile Sites Read|Turnstile Read'", err.getvalue())
+        self.assertFalse(os.path.exists(os.path.join(self.state, "post.json")))
+        self.assertFalse(os.path.exists(os.path.join(self.secrets, "no-name.env")))
+
     def test_group_with_account_and_zone_scopes_stays_on_the_zone(self):
         zone = "b" * 32
         self.run_cli(["mint", "both", "--perm", "Account and Zone Read", "--zone", zone,
@@ -279,6 +301,16 @@ class MintTokenTest(unittest.TestCase):
         self.assertEqual([(list(p["resources"]), p["permission_groups"]) for p in body["policies"]],
                          [(["com.cloudflare.api.account.fdc03af65091401927c0557d895df743"], [{"id": "g-both"}]),
                           ([f"com.cloudflare.api.account.zone.{zone}"], [{"id": "g-both"}])])
+
+    def test_a_two_scope_group_named_with_account_perm_only_goes_on_the_account_only(self):
+        zone = "e" * 32
+        self.run_cli(["mint", "access", "--perm", "DNS Write", "--zone", zone,
+                      "--account-perm", "No Such Group|Account and Zone Read",
+                      "--allow-ip", "194.195.127.214/32", "--env-file", os.path.join(self.secrets, "access.env")])
+        body = json.loads(read(os.path.join(self.state, "post.json")))
+        self.assertEqual([(list(p["resources"]), p["permission_groups"]) for p in body["policies"]],
+                         [(["com.cloudflare.api.account.fdc03af65091401927c0557d895df743"], [{"id": "g-both"}]),
+                          ([f"com.cloudflare.api.account.zone.{zone}"], [{"id": "g-dns-write"}])])
 
     def test_account_perm_refuses_a_zone_only_group(self):
         with self.assertRaises(SystemExit):
@@ -986,6 +1018,215 @@ class OpenBaoClientTest(unittest.TestCase):
         with redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
             run({"prod-forge-openbao": "000", "prod-forge-openbao-2": "503", "prod-forge-openbao-3": "503"})
         self.assertIn("no OpenBao voter answers as unsealed", err.getvalue())
+
+
+class KeyWindowTest(unittest.TestCase):
+    """--job-approval window: one approval, the master once to each listed job, then closed."""
+    MASTER = "synthetic-master-" + "a" * 24
+    SHA = "c" * 40
+
+    def setUp(self):
+        # The window serves only root; in a test the asker is this test process.
+        patcher = unittest.mock.patch.object(mt, "WINDOW_PEER_UID", os.getuid())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def tree(self, chain):
+        # pid -> (argv, parent); the asker is pid 10.
+        return (lambda pid: chain[pid][0]), (lambda pid: chain[pid][1])
+
+    def test_entries_come_from_the_fixed_table(self):
+        self.assertEqual(mt.window_entries("keycloak-host-key-scopes,clawrouter-rotate-admin-token"),
+                         ["keycloak-host-key-scopes", "clawrouter-rotate-admin-token"])
+        for bad in ("", "tofu-apply-console", "widgets-setup,widgets-setup", ",".join(["widgets-setup"] * 9), "widgets-setup;id"):
+            with self.subTest(bad=bad), self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+                mt.window_entries(bad)
+
+    def test_the_caller_is_the_listed_job_tool_with_its_exact_arguments(self):
+        tool = "/opt/platform-tools/releases/" + "d" * 40 + "/sbin/platform-order-setup"
+        mint = ["/usr/bin/python3", "-I", "/opt/platform-tools/releases/" + "d" * 40 + "/sbin/mint-token", "--job-approval", "rotate"]
+        unused = ["keycloak-host-key-scopes", "widgets-setup"]
+        for job, parent_argv, want in (
+                ("listed", ["/usr/bin/python3", "-I", tool, "keycloak-host-key-scopes", self.SHA], "keycloak-host-key-scopes"),
+                ("another mode", ["/usr/bin/python3", "-I", tool, "console-key-scopes", self.SHA], None),
+                ("extra argument", ["/usr/bin/python3", "-I", tool, "keycloak-host-key-scopes", self.SHA, "--x"], None),
+                ("not a sha", ["/usr/bin/python3", "-I", tool, "keycloak-host-key-scopes", "main"], None),
+                ("other tool", ["/usr/bin/python3", "-I", "/tmp/platform-order-setup", "keycloak-host-key-scopes", self.SHA], None)):
+            chain = {10: (mint, 20), 20: (["/usr/bin/sudo", "-n"], 30), 30: (parent_argv, 1)}
+            cmd, parent = self.tree(chain)
+            trusted = lambda path: path.startswith(mt.WINDOW_TOOL_ROOTS)
+            with self.subTest(job=job):
+                self.assertEqual(mt.window_caller(10, unused, cmd, parent, trusted, lambda pid: True, lambda pid: False), want)
+        # The asker itself must be mint-token with --job-approval.
+        chain = {10: (["/usr/bin/curl"], 30), 30: (["/usr/bin/python3", "-I", tool, "keycloak-host-key-scopes", self.SHA], 1)}
+        cmd, parent = self.tree(chain)
+        self.assertIsNone(mt.window_caller(10, unused, cmd, parent, lambda path: True, lambda pid: True, lambda pid: False))
+        # An entry that already had its turn is not in unused.
+        chain = {10: (mint, 30), 30: (["/usr/bin/python3", "-I", tool, "keycloak-host-key-scopes", self.SHA], 1)}
+        cmd, parent = self.tree(chain)
+        self.assertIsNone(mt.window_caller(10, ["widgets-setup"], cmd, parent, lambda path: True, lambda pid: True, lambda pid: False))
+
+    def test_a_person_process_that_only_names_a_listed_tool_gets_nothing(self):
+        # Review of #1299: a person's shell runs "python3 x.py <tool> state-setup", and x.py runs
+        # sudo mint-token --job-approval mint .... The cmdline matches; the uids and sudo's variables do not.
+        tool = "/opt/platform-tools/releases/" + "d" * 40 + "/sbin/platform-order-setup"
+        mint = ["/usr/bin/python3", "-I", "/opt/platform-tools/releases/" + "d" * 40 + "/sbin/mint-token", "--job-approval", "mint"]
+        chain = {10: (mint, 20), 20: (["/usr/bin/sudo", "-n"], 30), 30: (["/usr/bin/python3", "x.py", tool, "state-setup"], 1)}
+        cmd, parent = self.tree(chain)
+        trusted = lambda path: True
+        self.assertEqual(mt.window_caller(10, ["order-state-setup"], cmd, parent, trusted, lambda pid: True, lambda pid: False),
+                         "order-state-setup")  # the same tree from a root job matches
+        self.assertIsNone(mt.window_caller(10, ["order-state-setup"], cmd, parent, trusted, lambda pid: pid != 30, lambda pid: False))
+        self.assertIsNone(mt.window_caller(10, ["order-state-setup"], cmd, parent, trusted, lambda pid: pid != 20, lambda pid: False))
+        self.assertIsNone(mt.window_caller(10, ["order-state-setup"], cmd, parent, trusted, lambda pid: True, lambda pid: pid == 10))
+        # The real /proc reads, on this test process.
+        self.assertEqual(mt.root_process(os.getpid()), os.getuid() == 0 and os.geteuid() == 0)
+        self.assertEqual(mt.sudo_environment(os.getpid()), bool({"SUDO_USER", "SUDO_UID", "SUDO_COMMAND"} & set(os.environ)))
+
+    def test_a_slow_asker_has_one_total_deadline(self):
+        class Drip:
+            def settimeout(self, left): pass
+            def recv(self, n): return b"{"
+        now = iter(range(100))
+        with self.assertRaisesRegex(ValueError, "too slow"):
+            mt.read_line(Drip(), 256, 10, lambda: next(now))
+        class Line:
+            def settimeout(self, left): pass
+            def recv(self, n): return b'{"path": "x"}\nmore'
+        self.assertEqual(mt.read_line(Line(), 256, 10, lambda: 0), b'{"path": "x"}')
+
+    def run_window(self, entries, minutes=1, asks=0):
+        import threading
+        directory = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, directory, True)
+        os.chmod(directory, 0o700)
+        out, err = io.StringIO(), io.StringIO()
+        reads = []
+        given = []
+
+        def caller(pid, unused):
+            return unused[0] if pid == os.getpid() else None
+
+        def serve():
+            with redirect_stdout(out), redirect_stderr(err):
+                mt.cmd_window(entries, datetime(2026, 11, 15, tzinfo=timezone.utc), minutes=minutes, directory=directory,
+                              caller=caller, read_master=lambda: reads.append(1) or self.MASTER)
+        thread = threading.Thread(target=serve)
+        thread.start()
+        path = os.path.join(directory, "socket")
+        for _ in range(200):
+            if os.path.exists(path) or not thread.is_alive():
+                break
+            import time as t
+            t.sleep(0.01)
+        for _ in range(asks):
+            with redirect_stderr(io.StringIO()):
+                given.append(mt.master_from_window(path))
+        thread.join(timeout=5 if minutes else 70)
+        self.assertFalse(thread.is_alive())
+        return reads, given, out.getvalue(), err.getvalue(), path
+
+    def test_one_approval_gives_the_master_once_to_each_listed_job_then_closes(self):
+        reads, given, out, err, path = self.run_window("keycloak-host-key-scopes,clawrouter-rotate-admin-token", asks=2)
+        self.assertEqual(reads, [1])  # one approval
+        self.assertEqual(given, [self.MASTER, self.MASTER])
+        self.assertIn("approval process", err)
+        self.assertIn("this one approval covers job 1 of 2: keycloak-host-key-scopes", err)
+        self.assertIn("this one approval covers job 2 of 2: clawrouter-rotate-admin-token", err)
+        lines = [json.loads(line) for line in out.splitlines()]
+        self.assertEqual([l.get("window_granted") for l in lines if "window_granted" in l],
+                         ["keycloak-host-key-scopes", "clawrouter-rotate-admin-token"])
+        self.assertEqual(lines[-1]["used"], ["keycloak-host-key-scopes", "clawrouter-rotate-admin-token"])
+        self.assertEqual(lines[-1]["unused"], [])
+        self.assertNotIn(self.MASTER, out + err)
+        self.assertFalse(os.path.exists(path))  # closed: a later job asks for its own approval
+        with redirect_stderr(io.StringIO()) as later:
+            self.assertIsNone(mt.master_from_window(path))
+
+    def test_an_unlisted_asker_gets_nothing_and_the_time_limit_closes_the_window(self):
+        import time as t
+        real = mt.cmd_window
+        def caller(pid, unused):
+            return None
+        directory = tempfile.mkdtemp(); os.chmod(directory, 0o700)
+        self.addCleanup(shutil.rmtree, directory, True)
+        clock = iter([0.0] * 5 + [999.0] * 3)  # deadline, loop, accept wait, read deadline, read wait; then past the end
+        out = io.StringIO()
+        import threading
+        def serve():
+            with redirect_stdout(out), redirect_stderr(io.StringIO()):
+                real("widgets-setup", datetime(2026, 11, 15, tzinfo=timezone.utc), minutes=1, directory=directory,
+                     caller=caller, read_master=lambda: self.MASTER, clock=lambda: next(clock, 999.0))
+        thread = threading.Thread(target=serve); thread.start()
+        path = os.path.join(directory, "socket")
+        for _ in range(200):
+            if os.path.exists(path):
+                break
+            t.sleep(0.01)
+        with redirect_stderr(io.StringIO()) as err:
+            self.assertIsNone(mt.master_from_window(path))
+        self.assertIn("does not cover this job", err.getvalue())
+        thread.join(timeout=5)
+        self.assertFalse(thread.is_alive())
+        lines = [json.loads(line) for line in out.getvalue().splitlines()]
+        self.assertIn("not a listed job", lines[1]["window_refused"])
+        self.assertEqual((lines[-1]["used"], lines[-1]["unused"]), ([], ["widgets-setup"]))
+        self.assertNotIn(self.MASTER, out.getvalue())
+
+    def test_an_open_window_or_an_odd_file_stops_a_new_window_before_any_approval(self):
+        import fcntl
+        directory = tempfile.mkdtemp(); os.chmod(directory, 0o700)
+        self.addCleanup(shutil.rmtree, directory, True)
+        path = os.path.join(directory, "socket")
+        open(path, "w").close()  # not a socket: it stays
+        reads = []
+        with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+            mt.cmd_window("widgets-setup", datetime(2026, 11, 15, tzinfo=timezone.utc), directory=directory,
+                          read_master=lambda: reads.append(1) or self.MASTER)
+        self.assertTrue(os.path.exists(path))
+        os.unlink(path)
+        # Another window holds the lock (it may still wait for its approval, with no socket yet).
+        held = os.open(os.path.join(directory, "lock"), os.O_RDWR | os.O_CREAT, 0o600)
+        self.addCleanup(os.close, held)
+        fcntl.flock(held, fcntl.LOCK_EX)
+        with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()) as err:
+            mt.cmd_window("widgets-setup", datetime(2026, 11, 15, tzinfo=timezone.utc), directory=directory,
+                          read_master=lambda: reads.append(1) or self.MASTER)
+        self.assertIn("another key window is open", err.getvalue())
+        self.assertEqual(reads, [])
+
+    def test_a_peer_that_is_not_root_gets_nothing(self):
+        with unittest.mock.patch.object(mt, "WINDOW_PEER_UID", os.getuid() + 1):
+            reads, given, out, _, _ = self.run_window("widgets-setup", minutes=0.02, asks=1)
+        self.assertEqual(given, [None])
+        self.assertIn("window_refused", out)
+        self.assertNotIn(self.MASTER, out)
+
+    def test_a_dead_window_socket_is_removed_and_the_new_window_opens(self):
+        directory = tempfile.mkdtemp(); os.chmod(directory, 0o700)
+        self.addCleanup(shutil.rmtree, directory, True)
+        path = os.path.join(directory, "socket")
+        dead = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        dead.bind(path); dead.close()  # a killed window: the socket file, no listener
+        out = io.StringIO()
+        with redirect_stdout(out), redirect_stderr(io.StringIO()):
+            mt.cmd_window("widgets-setup", datetime(2026, 11, 15, tzinfo=timezone.utc), minutes=0, directory=directory,
+                          read_master=lambda: self.MASTER)
+        lines = [json.loads(line) for line in out.getvalue().splitlines()]
+        self.assertEqual((lines[0]["window_ready"], lines[-1]["unused"]), (1, ["widgets-setup"]))
+        self.assertFalse(os.path.lexists(path))
+
+    def test_a_job_read_uses_an_open_window_first_and_falls_back_to_its_own_approval(self):
+        with unittest.mock.patch.object(mt, "master_from_window", return_value=self.MASTER), \
+             unittest.mock.patch.object(mt, "job_staff_login", side_effect=AssertionError("device flow")):
+            self.assertEqual(mt.master_from_openbao(job_approval=True), self.MASTER)
+        # The Linode parent never comes from the window.
+        with unittest.mock.patch.object(mt, "master_from_window", side_effect=AssertionError("window")), \
+             unittest.mock.patch.object(mt, "job_staff_login", side_effect=RuntimeError("own approval")):
+            with self.assertRaisesRegex(RuntimeError, "own approval"):
+                mt.master_from_openbao(job_approval=True, path="kv-admin/data/linode/parent")
+        # No socket: no window, and the job asks as before.
+        self.assertIsNone(mt.master_from_window(os.path.join(tempfile.gettempdir(), "no-window-here", "socket")))
 
 
 if __name__ == "__main__":

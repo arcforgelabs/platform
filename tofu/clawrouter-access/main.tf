@@ -2,8 +2,9 @@
 # one shared model router (plan: thread "Secure ClawRouter behind YubiKey";
 # read-only check of the live rules: platform#1173).
 #
-#   admin door   /v1/admin, and the people paths /dashboard, /v1/session,
-#                /v1/playground, /v1/oauth/callback
+#   admin door   one Access app, "ClawRouter Console", on the five upstream
+#                paths (/dashboard/*, /v1/session*, /v1/playground/*,
+#                /v1/admin/*, /v1/oauth/callback)
 #                -> only the staff gateway's service token (#1167). No person
 #                   signs in here from the internet.
 #   model door   every other /v1 path: no Access app. The router checks the
@@ -15,11 +16,7 @@
 # Every owner role, and every admin role on a serious server, needs a
 # YubiKey: staff reach the gateway through the staff Keycloak with one.
 
-locals {
-  people_paths = [for p in var.people_paths : "${var.hostname}${p}"]
-}
-
-# The one service token of prod-forge-gateway. No file there holds a copy:
+# The service token of prod-forge-gateway. No file there holds a copy:
 # platform-clawrouter (#1167) reads it from this stack's outputs at run time.
 resource "cloudflare_zero_trust_access_service_token" "gateway" {
   account_id = var.account_id
@@ -34,33 +31,26 @@ resource "cloudflare_zero_trust_access_policy" "gateway" {
   include    = [{ service_token = { token_id = cloudflare_zero_trust_access_service_token.gateway.id } }]
 }
 
-# The dashboard paths: a browser on the internet gets no sign-in page, only
-# a refusal. The router itself still wants its own Access session there.
-resource "cloudflare_zero_trust_access_application" "people" {
-  account_id   = var.account_id
-  type         = "self_hosted"
-  name         = "ClawRouter dashboard"
-  domain       = local.people_paths[0]
-  destinations = [for u in local.people_paths : { type = "public", uri = u }]
-
-  app_launcher_visible       = false
-  http_only_cookie_attribute = true
-  session_duration           = "1h"
-
-  policies = [
-    { id = cloudflare_zero_trust_access_policy.gateway.id, precedence = 1 },
-  ]
+# The hand-built app on the router (#1196 plan, 14 Nov 2026) comes into this
+# stack with its ID, so its audience tag stays the same and the router (which
+# checks that tag) needs no change. The apply changes only its policies: the
+# three hand-made ones (people, service tokens, Samuel's security key) are
+# taken off, and only the gateway token is left. The three policies stay in
+# the account, unattached, until a later delete (no hard delete here).
+# OpenTofu tests cannot import (mock providers), so they set adopt_console to
+# false; every real plan and apply has it true.
+import {
+  for_each = var.adopt_console ? toset([var.console_app_id]) : toset([])
+  to       = cloudflare_zero_trust_access_application.console
+  id       = "accounts/${var.account_id}/${each.value}"
 }
 
-resource "cloudflare_zero_trust_access_application" "admin" {
-  account_id = var.account_id
-  type       = "self_hosted"
-  name       = "ClawRouter admin interface"
-  domain     = "${var.hostname}/v1/admin"
-  destinations = [{
-    type = "public"
-    uri  = "${var.hostname}/v1/admin"
-  }]
+resource "cloudflare_zero_trust_access_application" "console" {
+  account_id   = var.account_id
+  type         = "self_hosted"
+  name         = "ClawRouter Console"
+  domain       = "${var.hostname}${var.console_paths[0]}"
+  destinations = [for p in var.console_paths : { type = "public", uri = "${var.hostname}${p}" }]
 
   app_launcher_visible       = false
   http_only_cookie_attribute = true
@@ -82,7 +72,8 @@ data "cloudflare_zero_trust_access_applications" "all" {
 }
 
 locals {
-  managed_app_names = ["ClawRouter dashboard", "ClawRouter admin interface"]
+  # By ID, not by name: a second app with the same name is still a stop.
+  managed_app_ids = [var.console_app_id]
 
   apps_on_host = [
     for a in data.cloudflare_zero_trust_access_applications.all.result : {
@@ -94,7 +85,7 @@ locals {
     if anytrue([for u in concat([coalesce(a.domain, "")], [for d in coalesce(a.destinations, []) : coalesce(try(d.uri, null), "")]) : startswith(u, var.hostname)])
   ]
 
-  unmanaged_apps = [for a in local.apps_on_host : a if !contains(local.managed_app_names, a.name)]
+  unmanaged_apps = [for a in local.apps_on_host : a if !contains(local.managed_app_ids, a.id)]
 }
 
 check "no_hand_built_app_on_host" {

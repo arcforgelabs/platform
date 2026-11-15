@@ -198,7 +198,7 @@ At the time of writing (check the owner files above):
 | `sudo -n platform-tofu list-outputs tofu/<stack>` | Read the stack's outputs (addresses, IDs). Each sensitive output shows as `<sensitive>` |
 | `sudo -n platform-tofu plan\|apply\|destroy-target\|list-outputs tofu/customers@box-<box id>` | The same forms on the own state of one customer box ([tofu/customers](../tofu/customers/README.md#one-state-for-each-box)). It has its own lock, so it runs beside other boxes |
 | `sudo -n platform-testbox plan main` / `sweep <deploy record> main [<plan id> ...]` / `show <run id>` | Internal test boxes (platform#804): `plan` shows the plans, cost and Crabbox commands and calls no provider; `sweep` makes, tests and deletes one cloud box per enabled plan from main's code; `show` prints one run's manifests and the Crabbox machine lists taken after each plan |
-| `sudo -n <script> ...` for each `platform_mint_scripts` entry | Mint or place a key (`mint-token`, `linode-mint-token`, `place-key`, ...), run a role or job (`platform-role-self`, `platform-openbao`, `platform-wazuh`, `platform-workstation`, `platform-customer-gateway`, `platform-staff-keycloak`, `platform-console migrate|stripe-values|runner-token`, `platform-order-setup vultr-keys|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes <main SHA>`, `backup-key <box id> <main SHA>`, `place-key|replace-key <slot>` and `remove-key vultr-owner`), staff Keycloak jobs |
+| `sudo -n <script> ...` for each `platform_mint_scripts` entry | Mint or place a key (`mint-token`, `linode-mint-token`, `place-key`, ...), run a role or job (`platform-role-self`, `platform-openbao`, `platform-wazuh`, `platform-workstation`, `platform-customer-gateway`, `platform-staff-keycloak`, `platform-console migrate|stripe-values|runner-token`, `platform-order-setup vultr-keys|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes|keycloak-host-key-scopes <main SHA>`, `backup-key <box id> <main SHA>`, `place-key|replace-key <slot>` and `remove-key vultr-owner`), staff Keycloak jobs |
 
 
 These forms are root only, and **no operator can run them**:
@@ -257,7 +257,11 @@ apply, users, sandbox-test, backup-now and restore-test (never `model-login`);
 `staff-keycloak-check|apply SHA`; and for OpenBao only the dry runs and
 read-only checks (`openbao-playbook-check`, `-raft-playbook-check`,
 `-unseal-playbook-check`, `-agent-check`, `-raft-check`, `-snapshot-check`,
-`-transit-check`, `-gate`). The real OpenBao playbooks and every key step stay
+`-transit-check`, `-gate`) and one apply, `openbao-agent SHA`
+(`platform-openbao agent SHA`: the certificate sign-in agent on each machine in
+`openbao_agents`). Run `openbao-agent-check` at the same SHA first. If the
+agent apply stops Arc's own certificate, a staff operator repairs it on the
+attended route. The other real OpenBao playbooks and every key step stay
 with a person. A Deploy record and the code locks still apply.
 The separate Arc-only `1118 tofu-apply-<stack> SHA <add> <change>` runs
 root-owned platform-reviewed-apply for `tofu/prod-forge-openbao`,
@@ -268,16 +272,38 @@ delete, replace, import or move, then checks that a second plan is empty; see
 `1196 stack-state-key-clawrouter-access SHA` and
 `1196 stack-keys-clawrouter-access SHA` run the first set-up of that stack
 (platform-stack-setup): its state key as ciphertext, and its plan and apply
-key files with one device approval each; see
+key files under one device approval for the listed steps; see
 [first set-up of a stack](gateway-operator-route.md#first-set-up-of-a-stack-1196).
 `tools-run SHA` fills the tool shelf of a commit beside other jobs
 (`platform-role-self tools`).
 `1191 keycloak-mail-delivery SHA` runs `platform-keycloak mail-delivery`: it
-copies the customer Keycloak mail token from OpenBao into
+copies the customer Keycloak management client and mail token from OpenBao into
 `plan/keycloak.env` and `apply/keycloak.env`, which are the only key files the
 plan and apply routes give `tofu/keycloak`. This is a bridge: at the switch of
 `tofu/keycloak` to OpenBao stack keys (#756) these copies go. Lane one-sitting.
-The separate Arc-only 1184 widgets-state-key|bootstrap-plan|bootstrap|mint|plan|apply SHA
+`1191 keycloak-bootstrap-delivery SHA` and `1191 keycloak-management-handoff
+SHA` (both named go) make the first durable management client under the
+count gate: the master bootstrap client goes into `apply/keycloak.env` only
+for the count and the reviewed apply, then the handoff stores the new client
+in OpenBao and puts it in both files in its place (tofu/keycloak README).
+`1212 keycloak-host-key-scopes SHA` runs `platform-order-setup
+keycloak-host-key-scopes`: the console's key job for the two tofu/keycloak-host
+Cloudflare tokens, which adds the Access groups of the admin route (named go,
+one device approval; the old tokens are deleted).
+`1212 keycloak-console-handoff SHA` runs `platform-keycloak console-handoff`:
+root copies the console's two Keycloak admin keys (the `console-accounts`
+client, output of `tofu/keycloak`, and the admin route's Access service token,
+output of `tofu/keycloak-host`) into OpenBao `secret/keycloak-customer/
+console-accounts-client` and `admin-api-token`, each `client_id` and
+`client_secret`, with check-and-set 0. A second run keeps the same values and
+stops on other values. Lane named-go.
+`1191 tofu-count-keycloak|keycloak-host SHA` runs `platform-reviewed-apply
+count`: steps 1 to 3 of the bounded apply (source, init, a saved plan with the
+apply keys, show -json), then it prints each change's address and action and
+the counts. It never applies and prints no plan text or value. It exists
+because `tofu/keycloak` has no read-only Cloudflare plan key yet
+(`keycloak-provider-plan`). Lane one-sitting.
+The separate Arc-only 1184 widgets-state-key|bootstrap-plan|bootstrap|mint|setup|plan|apply SHA
 route runs only platform-gateway-widgets for Gandalf #1164. The bootstrap-plan
 mode shows its full refreshed plan without apply before the live go. Bootstrap admits
 ONLY the exact gateway-widgets bucket create in the full refreshed plan;
@@ -286,6 +312,34 @@ flags, path, counts, shared samuel login, Aegis or Wit operation. State-key
 returns encrypted-only, repeat-stable custody for a later reviewed ciphertext
 PR and role install. Four separately scoped state/DNS tokens retain attended
 secret approvals; bootstrap's broad one-hour token is revoked after every run.
+`1184 widgets-setup SHA` runs bootstrap (with apply), then mint, under one
+device approval for the eight listed steps (the batch protocol of
+`1166 order-state-setup`); its revokes use `--missing-ok`. When the only
+pending file is a whole `bootstrap.pending`, setup ends its two tokens (one
+approval) and runs nothing else. Lane named-go.
+`1184 widgets-box-check|widgets-tunnel-cut|widgets-openclaw-cut SHA` is the
+Gandalf cut over the gateway's tailnet SSH (port 2222, key
+`/root/.ssh/gandalf-deploy`, `-F /dev/null`, `StrictHostKeyChecking=yes`,
+`ControlPath=none`). The host name comes from the reviewed
+`ansible/playbooks/gandalf-widgets.yml`. box-check reads only: the host keys
+Gandalf offers, which candidate user takes the gateway key (with its sudo and
+OpenClaw facts), the tunnel rules and the listener ports; until a pin, only
+box-check trusts the key it just scanned. Lane no-stop. tunnel-cut runs that
+playbook with `--check`, then live; openclaw-cut runs OpenClaw's native config
+batch (dry run, then real), restarts only on OpenClaw's own "Restart the
+gateway to apply." hint and requires `/readyz` 200. Both refuse until a
+reviewed pull request pins `HOST_KEY`, `TUNNEL_USER` and `OPENCLAW_USER` from
+box-check, and openclaw-cut refuses until the tunnel has its three rules.
+Lanes named-go.
+`1184 widgets-finish-mint SHA` ends a mint that stopped part way: it runs only
+when the one pending file is `mint.pending` and the job folder holds only the
+four known piece files. Under one device approval it keeps each piece that is
+there (a whole key: mint-token writes it only after Cloudflare made it), and
+for each missing piece ends any token of its fixed name (`revoke --missing-ok`)
+and mints it again. Then it writes the two env files and removes `mint.pending`.
+An env file that is there already keeps its kind. Lane named-go.
+A stopped batch prints `mint-token`'s last plain line (the same safe reason
+as the token list).
 `1184 widgets-reconcile SHA` is the one mode that runs while a pending file
 blocks the route. It prints the names in the job folder, the token names and
 ttl of the bootstrap marker, and the name, id, status, expiry and allowed
@@ -300,11 +354,12 @@ case it changes nothing and prints why. It revokes nothing and retries
 nothing; a revoke is a later reviewed step.
 Source support is NOT a live go. See the [ordered setup and uncertainty
 contract](../tofu/gateway-widgets/README.md#first-setup).
-The separate Arc-only `1166 console-migrate|console-stripe-values|console-runner-token SHA`
+The separate Arc-only `1166 console-migrate|console-stripe-values|console-runner-token|console-account-values SHA`
 and `1166 order-vultr-keys|order-stripe-state-key|order-state-buckets|order-stripe-state-keys|order-state-setup|order-console-key-scopes SHA`
 and `1166 order-backup-key-<box id> SHA` run root-owned platform-console and
 platform-order-setup for the first team server order: fixed modes at a full
-main SHA. Root copies a value from OpenTofu state to its fixed file, or mints
+main SHA. Root copies a value from OpenTofu state (or, for
+`console-account-values`, from OpenBao) to its fixed file, or mints
 a key with a person's device approval, and prints names only. The state
 bucket job admits only creates of the `stripe` and `clawrouter-access`
 buckets, and its 1 hour token is revoked when it ends. The key input job
@@ -475,6 +530,12 @@ Send one value on stdin through the authenticated operator connection.
 This extends no provider-secret read, public route or private infrastructure grant.
 Use the source-owned profile-adoption operation for the captured profile JSON.
 Never copy an apply credential into a plan file.
+
+## Legacy Stripe retirement (#1266)
+
+Haven-only `1266 stripe-cleanup-check|apply SHA` retires only the source-defined
+legacy inventory and protects all eleven #1238 objects. See the
+[scope, custody, admission and no-repeat recovery contract](operations/stripe-cleanup-1266.md).
 
 ## What Samuel does by hand
 
@@ -729,6 +790,45 @@ script has printed every path and waits at `Approve these N reads? Type yes:`,
 or the job has printed its code. A `yes` typed before that goes to the wrong
 prompt and does not count, and a device code expires while it waits. Post such
 an ask at once, as a live-timer ask, with the time it expires.
+
+### One touch for a chain of key jobs (key window)
+
+Samuel chose a 30-minute key window on 15 Nov 2026. One YubiKey approval then
+covers a listed chain of named key jobs, so he does not sit through one
+approval for each job.
+
+1. Arc sends `key-window <ENTRY>[,<ENTRY>...]` (1 to 8 different entries).
+   The forced command runs `platform-key-window`. It checks the list and
+   becomes its shelf's `mint-token --job-approval window <list>` (same
+   process id). It prints `mint-token: approval process <pid>` and
+   `mint-token: this one approval covers job N of M: <entry>`, so the approval
+   message lists every job. Lane one-sitting.
+2. Samuel approves once. The window reads the Cloudflare master once and holds
+   it in memory only. It opens the root-only socket
+   `/run/platform-key-window/socket` and prints `{"window_ready": ...}`.
+3. Arc starts each listed job with its own route, its own lane and its own go.
+   The job's `mint-token --job-approval` child asks the window first. The
+   window gives the master only to a root caller (`SO_PEERCRED`) that is a
+   `mint-token --job-approval` child of the entry's own tool, run from a
+   root-owned tool path with the entry's exact arguments (a full SHA may
+   follow). The asker must have no sudo variables (a person's
+   `sudo mint-token` never qualifies), and the asker and every process up to
+   the tool must run with all uids 0. Each entry gets the master once. The child prints
+   `the open key window covers this job; no new approval`.
+4. The window closes when every entry had its turn, or after 30 minutes. It
+   prints `{"window_closed": ..., "used": [...], "unused": [...]}`, removes the
+   socket and drops the master. A job that is not listed, or that comes after
+   the close, asks for its own approval as before.
+
+The entries are the table `WINDOW_JOBS` in `scripts/cloudflare/mint-token`:
+`order-state-setup`, `order-console-key-scopes`, `keycloak-host-key-scopes`,
+`widgets-setup`, `widgets-finish-mint`, `stack-keys-clawrouter-access`,
+`stack-keys-clawrouter-router` and `clawrouter-rotate-admin-token`. The window
+mints and changes nothing itself. It adds no job and no scope: each job keeps
+its own fixed steps and its Deploy record. Only one window can be open: it holds
+`/run/platform-key-window/lock` from before its approval to its close. A new
+window removes a socket that a killed window left. The Linode parent and OpenBao's own sign-ins are not in
+the window.
 
 ### OpenBao Raft commands (#743)
 

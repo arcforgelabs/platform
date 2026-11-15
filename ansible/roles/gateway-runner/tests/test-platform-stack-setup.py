@@ -72,7 +72,7 @@ class Inputs(unittest.TestCase):
             self.assertNotIn("private-token", err.getvalue())
 
     def test_the_table_holds_only_account_groups_and_the_register_row_exists(self):
-        self.assertEqual(sorted(m.STACKS), [STACK])
+        self.assertEqual(sorted(m.STACKS), sorted([STACK, "clawrouter-router", "ci-runner"]))
         for stack, kinds in m.STACKS.items():
             self.assertEqual(sorted(kinds), ["apply", "plan"])
             self.assertTrue(all(p.endswith(" Read") for p in kinds["plan"]))
@@ -129,52 +129,109 @@ class Effects(unittest.TestCase):
             m.state_key(STACK, source)
         never.assert_not_called()
 
-    def test_keys_mints_the_fixed_scopes_only_for_a_missing_file_and_never_adds_to_one(self):
-        minted = []
-        def popen(argv, **kwargs):
-            self.assertEqual(argv[:3], [m.MINT, "--job-approval", "mint"])
-            self.assertEqual((kwargs["stdin"], kwargs["stdout"], kwargs["stderr"]), (subprocess.DEVNULL,) * 3)
-            self.assertEqual(kwargs["env"], {"PATH": "/fixed/bin", "LANG": "C.UTF-8"})
-            minted.append(argv[3:])
-            return types.SimpleNamespace(pid=77, wait=lambda: 0)
+    def batch(self, approve=True, stop_at=None, code=1):
+        """A stand-in for `mint-token --job-approval batch`: its protocol, and the file a mint writes."""
+        test = self
+        class Child:
+            pid = 77
+            def __init__(self, argv, **kwargs):
+                test.assertEqual(argv, [m.MINT, "--job-approval", "batch"])
+                test.assertEqual((kwargs["stdin"], kwargs["stdout"], kwargs["stderr"]),
+                                 (subprocess.PIPE, subprocess.PIPE, subprocess.DEVNULL))
+                test.assertEqual(kwargs["env"], {"PATH": "/fixed/bin", "LANG": "C.UTF-8"})
+                test.children.append(self)
+                self.steps, self.ran, self.out, self.closed, self.returncode = None, [], [], False, None
+                self.stdin = self.stdout = self
+            def write(self, data):
+                if self.closed:
+                    raise ValueError("closed")
+                if self.steps is None:
+                    self.steps = json.loads(data)
+                    self.out.append(json.dumps({"batch_ready": len(self.steps)}) if approve else "")
+                    return
+                test.assertEqual(data, b"next\n")
+                step = self.steps[len(self.ran)]
+                if len(self.ran) + 1 == stop_at:
+                    self.out.append("")
+                    return
+                self.ran.append(step)
+                if step[0] == "mint":
+                    m.exclusive(Path(step[step.index("--env-file") + 1]),
+                                b"CLOUDFLARE_API_TOKEN=synthetic-a\nAWS_ACCESS_KEY_ID=synthetic-b\nAWS_SECRET_ACCESS_KEY=synthetic-c\n")
+                self.out.append(json.dumps({"batch_step": len(self.ran), "of": len(self.steps), "done": step[0]}))
+            def flush(self):
+                pass
+            def readline(self):
+                return (self.out.pop(0) + "\n").encode() if self.out and self.out[0] else b""
+            def close(self):
+                self.closed = True
+            def wait(self):
+                self.returncode = 0 if approve and stop_at is None else code
+                return self.returncode
+        self.children = []
+        return Child
+
+    def test_keys_mints_the_fixed_scopes_only_for_a_missing_file_under_one_approval(self):
         bucket = "arcforge-platform-tfstate-" + STACK
         want = {
-            "plan": ["platform-clawrouter-access-plan", "--perm", "Access: Apps and Policies Read", "--perm", "Access: Service Tokens Read",
+            "plan": ["mint", "platform-clawrouter-access-plan", "--perm", "Access: Apps and Policies Read", "--perm", "Access: Service Tokens Read",
                      "--perm", "Workers R2 Storage Bucket Item Read", "--bucket", bucket, "--ttl", "90d",
                      "--allow-ip", "194.195.127.214/32", "--env-file", str(self.root / "plan" / (STACK + ".env")), "--fields", "cf,s3"],
-            "apply": ["platform-clawrouter-access-apply", "--perm", "Access: Apps and Policies Write", "--perm", "Access: Service Tokens Write",
+            "apply": ["mint", "platform-clawrouter-access-apply", "--perm", "Access: Apps and Policies Write", "--perm", "Access: Service Tokens Write",
                       "--perm", "Workers R2 Storage Bucket Item Write", "--bucket", bucket, "--ttl", "90d",
                       "--allow-ip", "194.195.127.214/32", "--env-file", str(self.root / "apply" / (STACK + ".env")), "--fields", "cf,s3"],
         }
-        with patch.object(m.subprocess, "Popen", side_effect=popen), contextlib.redirect_stdout(io.StringIO()), \
+        def revoke(kind):
+            return ["revoke", f"platform-clawrouter-access-{kind}", "--only-ip", "194.195.127.214/32", "--missing-ok"]
+        with patch.object(m.subprocess, "Popen", self.batch()), contextlib.redirect_stdout(io.StringIO()), \
              contextlib.redirect_stderr(io.StringIO()) as err:
             m.keys(STACK)
-        self.assertEqual(minted, [want["plan"], want["apply"]])
-        self.assertIn("approval process 77", err.getvalue())
-        self.assertNotIn("--any-ip", str(minted))
+        self.assertEqual(len(self.children), 1)
+        self.assertEqual(self.children[0].ran, [revoke("plan"), want["plan"], revoke("apply"), want["apply"]])
+        lines = [l for l in err.getvalue().splitlines() if "approval" in l]
+        self.assertEqual(lines[0], "platform-stack-setup: approval process 77")
+        self.assertEqual(lines[1:], ["platform-stack-setup: this one approval covers step 1 of 4: revoke platform-clawrouter-access-plan",
+                                     "platform-stack-setup: this one approval covers step 2 of 4: mint platform-clawrouter-access-plan",
+                                     "platform-stack-setup: this one approval covers step 3 of 4: revoke platform-clawrouter-access-apply",
+                                     "platform-stack-setup: this one approval covers step 4 of 4: mint platform-clawrouter-access-apply"])
+        self.assertNotIn("--any-ip", str(self.children[0].steps))
         # A run that stopped after the plan key goes on at the apply key only.
-        del minted[:]
-        full = b"CLOUDFLARE_API_TOKEN=synthetic-a\nAWS_ACCESS_KEY_ID=synthetic-b\nAWS_SECRET_ACCESS_KEY=synthetic-c\n"
-        m.exclusive(self.root / "plan" / (STACK + ".env"), full)
-        with patch.object(m.subprocess, "Popen", side_effect=popen), contextlib.redirect_stdout(io.StringIO()) as out, \
+        (self.root / "apply" / (STACK + ".env")).unlink()
+        with patch.object(m.subprocess, "Popen", self.batch()), contextlib.redirect_stdout(io.StringIO()) as out, \
              contextlib.redirect_stderr(io.StringIO()):
             m.keys(STACK)
-        self.assertEqual(minted, [want["apply"]])
+        self.assertEqual(self.children[0].ran, [revoke("apply"), want["apply"]])
         self.assertNotIn("synthetic-", out.getvalue())
-        # A file with other names is never added to, and nothing is minted.
-        del minted[:]
+        # Both files there: no approval at all.
+        with patch.object(m.subprocess, "Popen", self.batch()), contextlib.redirect_stdout(io.StringIO()):
+            m.keys(STACK)
+        self.assertEqual(self.children, [])
+        # A file with other names is never added to, and nothing asks for an approval.
+        (self.root / "apply" / (STACK + ".env")).unlink()
         m.exclusive(self.root / "apply" / (STACK + ".env"), b"CLOUDFLARE_API_TOKEN=synthetic-a\n")
-        with patch.object(m.subprocess, "Popen", side_effect=popen), self.assertRaises(m.Refused):
+        with patch.object(m.subprocess, "Popen", self.batch()), self.assertRaises(m.Refused):
             m.keys(STACK)
-        self.assertEqual(minted, [])
+        self.assertEqual(self.children, [])
 
-    def test_a_mint_that_was_not_approved_stops_the_job(self):
-        child = types.SimpleNamespace(pid=5, wait=lambda: 1)
-        with patch.object(m.subprocess, "Popen", return_value=child) as popen, contextlib.redirect_stderr(io.StringIO()), \
-             self.assertRaises(m.Refused):
-            m.keys(STACK)
-        self.assertEqual(popen.call_count, 1)
-        self.assertFalse((self.root / "apply" / (STACK + ".env")).exists())
+    def test_a_stop_names_its_step_and_exit_code_and_runs_no_later_step(self):
+        for approve, stop_at, code, where, left in (
+                (False, None, 1, "at the approval, before step 1", "the token can still exist"),  # step 1 is a revoke
+                (True, 2, 3, "at step 2 of 4 (mint)", "a token can exist with no key file"),
+                (True, 1, 1, "at step 1 of 4 (revoke)", "the token can still exist")):
+            with self.subTest(stop_at=stop_at), patch.object(m.subprocess, "Popen", self.batch(approve, stop_at, code)), \
+                 contextlib.redirect_stderr(io.StringIO()), self.assertRaises(m.Stopped) as stopped:
+                m.keys(STACK)
+            text = str(stopped.exception)
+            self.assertIn(where, text); self.assertIn(f"exit {code}", text); self.assertIn(left, text)
+            child = self.children[0]
+            self.assertTrue(child.closed)
+            self.assertFalse(any(step[0] == "mint" for step in child.ran))
+            self.assertFalse((self.root / "plan" / (STACK + ".env")).exists())
+            self.assertFalse((self.root / "apply" / (STACK + ".env")).exists())
+        batch = m.Batch([["revoke", "a"], ["mint", "a"]])
+        with self.assertRaises(m.Refused):
+            batch.step(["mint", "a"])
+        self.assertIsNone(batch.child)
 
 
 if __name__ == "__main__":

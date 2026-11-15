@@ -1,0 +1,72 @@
+name = "clawrouter-edge"
+main = "worker/index.ts"
+compatibility_date = "2026-06-05"
+compatibility_flags = ["enable_request_signal"]
+keep_vars = true
+
+[build]
+command = "pnpm provider:compile -- --output worker/generated/provider-snapshot.json && pnpm --dir admin build"
+
+[assets]
+directory = "./admin/dist"
+binding = "ASSETS"
+run_worker_first = true
+
+[[queues.producers]]
+binding = "USAGE_QUEUE"
+queue = "clawrouter-usage"
+
+[[queues.consumers]]
+queue = "clawrouter-usage"
+dead_letter_queue = "clawrouter-usage-dead-letter"
+max_batch_size = 50
+max_batch_timeout = 5
+max_retries = 5
+
+[[r2_buckets]]
+binding = "CONTENT_ARCHIVE"
+bucket_name = "clawrouter-content"
+
+[[durable_objects.bindings]]
+name = "BUDGET_LEDGER"
+class_name = "BudgetLedgerObject"
+
+[[durable_objects.bindings]]
+name = "USAGE_LEDGER"
+class_name = "UsageLedgerObject"
+
+[[durable_objects.bindings]]
+name = "ACCESS_CONTROL"
+class_name = "PolicyBindingIndexObject"
+
+[[durable_objects.bindings]]
+name = "GRANT_CREDENTIALS"
+class_name = "GrantCredentialObject"
+
+[[durable_objects.bindings]]
+name = "CONTENT_CLEANUP"
+class_name = "ContentArchiveCleanupObject"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["BudgetLedgerObject"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["UsageLedgerObject"]
+
+[[migrations]]
+tag = "v3"
+new_sqlite_classes = ["PolicyBindingIndexObject"]
+
+[[migrations]]
+tag = "v4"
+new_sqlite_classes = ["GrantCredentialObject"]
+
+[[migrations]]
+tag = "v5"
+new_sqlite_classes = ["ContentArchiveCleanupObject"]
+
+[[routes]]
+pattern = "clawrouter.openclaw.ai"
+custom_domain = true
