@@ -166,7 +166,7 @@ def request(command, config, data=None):
     # One touch, one chain: the key window, Haven only.
     setup = setup or re.fullmatch(r"key-window (order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|widgets-setup|widgets-finish-mint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|clawrouter-rotate-admin-token)(,(order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|widgets-setup|widgets-finish-mint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|clawrouter-rotate-admin-token)){0,7}", command_checked)
     # #1191: the customer Keycloak mail token into its plan and apply key files, Haven only.
-    mail = re.fullmatch(r"1191 keycloak-mail-delivery [0-9a-f]{40}", command_checked)
+    mail = re.fullmatch(r"1191 keycloak-(mail-delivery|bootstrap-delivery|management-handoff) [0-9a-f]{40}", command_checked)
     # #1212/#1166: the console's two Keycloak admin keys into OpenBao, Haven only.
     mail = mail or re.fullmatch(r"1212 keycloak-(console-handoff|host-key-scopes) [0-9a-f]{40}", command_checked)
     widgets = re.fullmatch(r"1184 widgets-(state-key|bootstrap-plan|bootstrap|mint|setup|finish-mint|plan|apply|reconcile|clear-bootstrap-marker|box-check|tunnel-cut|openclaw-cut) [0-9a-f]{40}", command_checked)

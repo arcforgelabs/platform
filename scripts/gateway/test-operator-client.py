@@ -567,6 +567,8 @@ class IntegrationTests(unittest.TestCase):
         cases.append(("tools-run " + sha, ("/usr/local/sbin/platform-role-self", "tools", sha), True))
         # #1191: the customer Keycloak mail token into its two key files, Arc only.
         cases.append(("1191 keycloak-mail-delivery " + sha, ("/usr/local/sbin/platform-keycloak", "mail-delivery", sha), False))
+        for step in ("bootstrap-delivery", "management-handoff"):
+            cases.append(("1191 keycloak-" + step + " " + sha, ("/usr/local/sbin/platform-keycloak", step, sha), False))
         cases.append(("1212 keycloak-host-key-scopes " + sha, ("/usr/local/sbin/platform-order-setup", "keycloak-host-key-scopes", sha), False))
         cases.append(("1212 keycloak-console-handoff " + sha, ("/usr/local/sbin/platform-keycloak", "console-handoff", sha), False))
         # One touch, one chain: the key window for listed key jobs, Arc only.
@@ -607,7 +609,8 @@ class IntegrationTests(unittest.TestCase):
                      "key-window", "key-window tofu-apply-console", "key-window keycloak-host-key-scopes " + sha,
                      "key-window keycloak-host-key-scopes;id", "key-window keycloak-host-key-scopes,", "key-window " + ",".join(["widgets-setup"] * 9),
                      "key-window keycloak-host-key-scopes --minutes 600",
-                     "1191 keycloak-console-handoff " + sha, "keycloak-console-handoff " + sha, "1212 keycloak-console-handoff " + sha + " --rotate", "tofu-count-keycloak " + sha, "1191 tofu-count-../keycloak " + sha):
+                     "1191 keycloak-console-handoff " + sha, "keycloak-console-handoff " + sha, "1191 keycloak-migrate-management " + sha,
+                     "1191 keycloak-bootstrap-delivery main", "1191 keycloak-management-handoff " + sha + " --force", "1212 keycloak-management-handoff " + sha, "1212 keycloak-console-handoff " + sha + " --rotate", "tofu-count-keycloak " + sha, "1191 tofu-count-../keycloak " + sha):
             with self.subTest(wire=wire), self.assertRaises(ValueError):
                 forced.commands(wire)
             with self.assertRaises(client.Refused), patch.object(client, "trusted_file") as read:
@@ -618,7 +621,8 @@ class IntegrationTests(unittest.TestCase):
                     ("/usr/local/sbin/platform-keycloak", "mail-delivery", "main"), ("/usr/local/sbin/platform-keycloak", "realm", sha),
                     ("/usr/local/sbin/platform-keycloak", "mail-delivery", sha, "--x"), ("/usr/local/sbin/platform-keycloak", "keys", sha),
                     ("/usr/local/sbin/platform-reviewed-apply", "count", "tofu/grafana", sha), ("/usr/local/sbin/platform-reviewed-apply", "count", "tofu/keycloak", "main"),
-                    ("/usr/local/sbin/platform-keycloak", "console-handoff", "main"),
+                    ("/usr/local/sbin/platform-keycloak", "console-handoff", "main"), ("/usr/local/sbin/platform-keycloak", "migrate-management", sha),
+                    ("/usr/local/sbin/platform-keycloak", "bootstrap-delivery", "main"), ("/usr/local/sbin/platform-keycloak", "management-handoff", sha, "--x"),
                     ("/usr/local/sbin/platform-order-setup", "keycloak-host-key-scopes", "main"), ("/usr/local/sbin/platform-keycloak", "console-handoff", sha, "--x")):
             self.assertFalse(sudo_admits("arc-operator", row))
         # The stack table of the owner, the wires and the lane list name the same stacks and job types.
@@ -637,6 +641,9 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(lanes["keycloak.console-handoff"]["lane"], "named-go")
         self.assertEqual(lanes["order-setup.keycloak-host-key-scopes"]["lane"], "named-go")
         self.assertIn("console-handoff", owner.STEPS)
+        for step in ("bootstrap-delivery", "management-handoff"):
+            self.assertIn(step, owner.STEPS)
+            self.assertEqual(lanes["keycloak." + step]["lane"], "named-go")
         self.assertEqual(lanes["clawrouter.snapshot"]["lane"], "no-stop")  # read only
         self.assertEqual(lanes["clawrouter.rotate-admin-token"]["lane"], "named-go")  # changes the live Worker secret
         for row in (("/usr/local/libexec/platform-runner/platform-clawrouter", "meter"),
