@@ -54,45 +54,33 @@ References:
 - [Connector configuration owner](https://github.com/cloudflare/cloudflared/blob/2026.10.3/orchestration/orchestrator.go)
 - [Connector registration](https://github.com/cloudflare/cloudflared/blob/2026.10.3/connection/control.go)
 
-## Routing cut
+## Routing cut (the bridge, 15 Nov 2026)
 
-Use ansible/playbooks/gandalf-widgets.yml from reviewed merged source.
-Supply the existing support inventory and saved customer host key.
-Set StrictHostKeyChecking=yes and ControlPath=none for the support hop.
-Do not use the repository's accept-new default.
-Do not open a root shell or change the gateway sudo policy.
+Samuel chose the bridge: Gandalf's tunnel takes its rules from code, the
+gateway-edge way, and nothing logs in to the box for routing. Customer boxes
+are not on the tailnet (#986), so the earlier tailnet SSH cut is gone.
 
-Run a check before the live play.
-The live play changes only the connector config and its service override.
-It does not write OpenClaw, DNS, Access or credentials.
-It restarts cloudflared once when its source files change.
-This brief connector interruption can disconnect a browser.
-Give Samuel the actual cut time before this step.
+1. `1184 widgets-remint SHA` gives the plan and apply keys the tunnel right.
+   One device approval for four steps.
+2. `1184 widgets-plan SHA` must show exactly two creates: the tunnel rules
+   (`source = "cloudflare"`: gandalf.arcforge.au to 127.0.0.1:19189,
+   gandalf-widgets.arcforge.au to 127.0.0.1:19190, then a 404) and the CNAME.
+   The plan stops if another name in arcforge.au points to the tunnel.
+3. `1184 widgets-apply SHA` with Samuel's go and the cut time told first.
+   The connector on the box takes the new rules without a restart; a browser
+   can reconnect once.
 
-Apply DNS only after the connected three-rule check passes.
-Do not accept a plan with a chat change, replacement, import or delete.
-Use the fixed #1184 widgets-plan and widgets-apply route after its
-[ordered custody/bootstrap setup](../../tofu/gateway-widgets/README.md#first-setup).
-Source approval is not Samuel's live go.
-Record the source, command, exact plan and result on the Deploy issue.
+Before the apply, read the connector's local `/config` if a route exists. After
+it, chat must still need its Access identity, and the widget name must answer.
 
-## OpenClaw cut
+## OpenClaw value
 
-Announce the Gateway interruption time before this batch writes the configuration.
-Use Gandalf's existing native support CLI as deploy:
-
-    openclaw config set --batch-json '[{"path":"mcp.apps.sandboxOrigin","value":"https://gandalf-widgets.arcforge.au"},{"path":"mcp.apps.sandboxPort","value":19190}]' --dry-run
-    openclaw config set --batch-json '[{"path":"mcp.apps.sandboxOrigin","value":"https://gandalf-widgets.arcforge.au"},{"path":"mcp.apps.sandboxPort","value":19190}]'
-
-The batch keeps unrelated settings.
-Inspect the native reload result before another activation command.
-Use openclaw gateway restart only if this change still needs a process restart.
-That native path drains active work before its supervisor restarts the user unit.
-Do not add a second restart after a completed native config restart.
-
-Require loopback /readyz on 19189 to return 200 with no failing checks.
-Confirm that the intended browser identity reconnects.
-No package update, plugin change or database operation belongs to this cut.
+The sandbox already listens on 19190 (Gateway + 1, OpenClaw's default port),
+so only `mcp.apps.sandboxOrigin = https://gandalf-widgets.arcforge.au` is
+missing. Customer boxes have no tailnet SSH. The route for this one value is a
+separate decision for Samuel, made after the routing cut passes. Use OpenClaw's
+native config path, keep unrelated settings, and restart only if OpenClaw says so.
+Require loopback /readyz 200 after it.
 
 ## Acceptance
 
@@ -109,8 +97,6 @@ Keep #1164 open until this proof passes.
 
 ## Recovery
 
-Keep both source-owned files and the Ansible backup references on the Deploy record.
-Do not remove the catch-all while the widget DNS name exists.
-That could send the public widget hostname to chat.
-A rollback needs its own reviewed cut and safe routing order.
+To go back, a reviewed change sets the rules to one catch-all to chat and
+removes the CNAME in the same apply. The tunnel stays remotely managed.
 Retain all credentials, customer data and encrypted state on a stop.

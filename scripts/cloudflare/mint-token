@@ -227,6 +227,7 @@ WINDOW_JOBS = {
     "bootstrap-apply-revoke": ("platform-order-setup", ("bootstrap-apply-revoke",)),
     "widgets-setup": ("platform-gateway-widgets", ("setup",)),
     "widgets-finish-mint": ("platform-gateway-widgets", ("finish-mint",)),
+    "widgets-remint": ("platform-gateway-widgets", ("remint",)),
     "stack-keys-clawrouter-access": ("platform-stack-setup", ("keys", "clawrouter-access")),
     "stack-keys-clawrouter-router": ("platform-stack-setup", ("keys", "clawrouter-router")),
     "clawrouter-rotate-admin-token": ("platform-clawrouter", ("rotate-admin-token",)),

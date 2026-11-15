@@ -1,7 +1,0 @@
-# platform#1164. Keep the chat and sandbox listeners separate.
-ingress:
-  - hostname: gandalf.arcforge.au
-    service: http://127.0.0.1:19189
-  - hostname: gandalf-widgets.arcforge.au
-    service: http://127.0.0.1:19190
-  - service: http_status:404

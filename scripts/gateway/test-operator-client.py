@@ -473,7 +473,7 @@ class IntegrationTests(unittest.TestCase):
 
     def test_gandalf_widgets_are_fixed_and_arc_only_before_credentials_or_sudo(self):
         sha = "b" * 40
-        for mode in ("state-key", "bootstrap-plan", "bootstrap", "mint", "setup", "finish-mint", "plan", "apply", "reconcile", "clear-bootstrap-marker", "box-check", "tunnel-cut", "openclaw-cut"):
+        for mode in ("state-key", "bootstrap-plan", "bootstrap", "mint", "setup", "finish-mint", "remint", "plan", "apply", "reconcile", "clear-bootstrap-marker"):
             wire = "1184 widgets-" + mode + " " + sha
             self.assertEqual(forced.commands(wire), [("/usr/local/sbin/platform-gateway-widgets", mode, sha)])
             for account, machine, allowed in (("arc-operator", "prod-arc-haven", True),
@@ -492,7 +492,8 @@ class IntegrationTests(unittest.TestCase):
                     self.assertEqual(sudo.called, allowed)
         for tail in ("apply main", "apply " + sha + " 1 0", "apply " + sha + " --target=x",
                      "mint " + sha + " /tmp/key", "wit " + sha, "reconcile main", "reconcile " + sha + " clear", "clear-bootstrap-marker main",
-                     "clear-bootstrap-marker " + sha + " --force", "clear-marker " + sha, "setup main", "setup " + sha + " --retry", "set-up " + sha, "clear-apply-marker " + sha, "../apply " + sha, "plan " + sha + "\n"):
+                     "clear-bootstrap-marker " + sha + " --force", "clear-marker " + sha, "setup main", "setup " + sha + " --retry", "set-up " + sha, "clear-apply-marker " + sha, "../apply " + sha, "plan " + sha + "\n",
+                     "box-check " + sha, "tunnel-cut " + sha, "openclaw-cut " + sha, "remint main", "remint " + sha + " --force"):
             wire = "1184 widgets-" + tail
             with self.subTest(wire=wire), self.assertRaises(ValueError):
                 forced.commands(wire)
@@ -1006,8 +1007,8 @@ class GoGate(unittest.TestCase):
             "1118 tofu-apply-vultr-identities " + sha + " 0 1": True, "1191 tofu-count-keycloak " + sha: False,
             "1196 stack-keys-clawrouter-access " + sha: False, "1196 stack-state-key-clawrouter-router " + sha: False,
             "1287 clawrouter-snapshot": False, "1287 clawrouter-rotate-admin-token": True,
-            "1184 widgets-box-check " + sha: False, "1184 widgets-setup " + sha: True,
-            "1184 widgets-finish-mint " + sha: True, "1184 widgets-tunnel-cut " + sha: True, "1184 widgets-reconcile " + sha: False,
+            "1184 widgets-setup " + sha: True, "1184 widgets-remint " + sha: True,
+            "1184 widgets-finish-mint " + sha: True, "1184 widgets-reconcile " + sha: False,
             # No lanes row: gated (they wait for a sitting that lists them).
             **{"1184 widgets-" + mode + " " + sha: True for mode in ("bootstrap", "state-key", "bootstrap-plan", "mint", "plan", "apply")},
             "1266 stripe-cleanup-apply " + sha: True, "1266 stripe-cleanup-check " + sha: True, "1047 retire-worker-hooks " + sha: True,
@@ -1073,7 +1074,8 @@ class GoGate(unittest.TestCase):
                     "sitting widgets-setup,widgets-setup - | " + wires[0], "sitting - D | " + wires[0],
                     "sitting - - | 1287 clawrouter-rotate-admin-token --force", "sitting - - | admit " + wires[0],
                     "sitting - - | " + " | ".join("1166 order-place-key-" + slot for slot in client.KEY_SLOTS) + " | " +
-                    " | ".join("1184 widgets-" + m + " " + sha for m in ("setup", "finish-mint", "tunnel-cut", "openclaw-cut", "bootstrap", "mint", "plan", "apply", "state-key", "bootstrap-plan"))):
+                    " | ".join("1184 widgets-" + m + " " + sha for m in ("setup", "finish-mint", "remint", "bootstrap", "mint", "plan", "apply", "state-key", "bootstrap-plan")) +
+                    " | 1118 tofu-apply-keycloak " + sha + " 0 0"):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 forced.commands(bad)
         # The client sends a sitting only from Haven, and checks only its form.
