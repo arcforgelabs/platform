@@ -559,6 +559,11 @@ the expected result, not a stuck state. Do not retry it.
 - The seat's Chrome must be version 144 or later, with remote debugging on
   at `chrome://inspect/#remote-debugging`. The seat's node must have the
   approved `browser.proxy` command.
+- When the seat node sets `nodeHost.browserProxy.allowProfiles`, the node
+  refuses any other profile with `browser profile not allowed`. That list is
+  a least-privilege rule on the seat. Use a profile that is on the list
+  first. Add a profile to the list only through a Deploy record and
+  Samuel's go, because it widens what Arc can reach on that seat.
 - Chrome's own prompt is the consent control. Arc never clicks it, and never
   uses desktop pointer actions to get past a `browser_consent_required`
   refusal.
