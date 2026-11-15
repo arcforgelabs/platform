@@ -1,7 +1,7 @@
 # Build the Arc Forge sign-in theme JAR (ui/theme: Keycloak login and email
 # theme "arcforge") and attach it, with its SHA-256, to a platform release
-# accounts-theme-v<version>. The Keycloak roles (ansible/roles/keycloak and
-# staff-keycloak) download that file and check the hash from their pin.
+# accounts-theme-v<version>. The gateway fetches that file for the
+# ansible/roles/keycloak run and checks the hash from its pin.
 # Replaces the releases of the archived arcforgelabs/console repository
 # (Samuel, 15 Nov 2026). Manual only, from main only. dry_run defaults to
 # true: it builds and uploads the JAR as a workflow artifact and releases
@@ -93,4 +93,4 @@ jobs:
         cd "$RUNNER_TEMP/release"
         sha256sum -c ./*.sha256
         gh release create "$tag" ./* --target "$GITHUB_SHA" --title "Sign-in theme $VERSION" \
-          --notes "Keycloak theme arcforge (ui/theme) built from $GITHUB_SHA. Pin it in ansible/roles/keycloak and ansible/roles/staff-keycloak with the SHA-256 in the .sha256 file."
+          --notes "Keycloak theme arcforge (ui/theme) built from $GITHUB_SHA. Pin it in ansible/roles/keycloak (keycloak_theme_version, keycloak_theme_sha256) with the SHA-256 in the .sha256 file."

@@ -58,13 +58,17 @@ release `accounts-theme-v<version>`. Run it with `dry_run` first; a real run
 is a release and needs Samuel's go. Releases up to v0.3.0 are on the archived
 `arcforgelabs/console` repository.
 
-The Keycloak roles (`ansible/roles/keycloak`, `ansible/roles/staff-keycloak`)
-download the pinned JAR, check the hash, mount it in `/opt/keycloak/providers`
-and set the realm's login theme to `arcforge`. A new release goes live by a
-pull request that changes the pin (release, URL and SHA-256), then the role
-run on its Deploy record.
+The customer Keycloak role (`ansible/roles/keycloak`) installs the pinned
+JAR in `/opt/keycloak/providers`, and `tofu/keycloak` sets the realm's login
+and email theme to `arcforge`. This repository is private, so the box cannot
+download a platform release. `platform-keycloak playbook` fetches the JAR on
+the gateway with a short-lived `contents=read` App token
+(`scripts/keycloak/fetch-theme.py`), checks its SHA-256 against the pin and
+the role copies it to the box. A new release goes live by a pull request that
+sets `keycloak_theme_version` and `keycloak_theme_sha256` (from the release's
+`.sha256` file), then the role run on its Deploy record. Until that first pin
+bump the role downloads v0.3.0 from the public console release.
 
-While this repository is private, a box cannot download a platform release
-without a credential. The pin bump that first uses a platform release must
-also fetch the JAR on the gateway with a read-only token and copy it to the
-box, or wait until the repository is public.
+The staff realm uses only the email theme, which this change does not alter;
+`ansible/roles/staff-keycloak` keeps v0.3.0 until a staff page needs a newer
+JAR.

@@ -94,7 +94,7 @@ commit:
 
 1. `tofu/edge-rules` apply: the challenge is live before the page exists.
 2. A theme JAR release with the Register page, and the Keycloak host role
-   run that installs it (`keycloak_theme_release`, role `keycloak`).
+   run that installs it (`keycloak_theme_version`, role `keycloak`).
 3. `tofu/console` apply: the console with "Buy a box". Buying needs the
    checkout bindings (D1 `CHECKOUT_DB` with `ui/worker/migrations`, Stripe
    test keys), which this stack does not bind yet (platform#814); until then
