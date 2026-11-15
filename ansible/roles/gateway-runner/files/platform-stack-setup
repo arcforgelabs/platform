@@ -76,6 +76,14 @@ STACKS = {
         "plan": ("Workers Scripts Read",),
         "apply": ("Workers Scripts Write",),
     },
+    # The own CI runner box (#1316), register row ci-runner-stack. No
+    # Cloudflare group: its tokens are the state bucket's keys only. The Vultr
+    # keys come from tofu/vultr-identities (vultr-place-keys), the App from
+    # place-key.
+    "ci-runner": {
+        "plan": (),
+        "apply": (),
+    },
 }
 ENV_NAMES = {"CLOUDFLARE_API_TOKEN", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"}
 RS = None
