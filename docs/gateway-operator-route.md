@@ -538,6 +538,34 @@ own machine, where Samuel can sign in and touch his YubiKey.
 - The gateway jobs on this route (the SSH wires) are not browser work. They
   do not change.
 
+##### Which OpenClaw tool drives the browser on a seat
+
+Found 15 November 2026 (#1166, Seat 2 stop). The `computer` tool (provider
+`cua-computer`) cannot attach to the seat's own signed-in Chrome. Upstream
+keeps this closed on purpose: its `browser_prepare` makes only isolated
+profiles, and the CUA Driver refuses an existing profile with
+`browser_consent_required` until the runtime has an existing-profile grant
+that OpenClaw does not give. A chat approval does not change this. When the
+seat's Chrome has remote debugging on, `browser_prepare` says
+`already_prepared` and the next `get_browser_state` refuses again. That is
+the expected result, not a stuck state. Do not retry it.
+
+| The page needs | Use | Samuel's hand step |
+|---|---|---|
+| The seat's signed-in Chrome (staff console, GitHub, provider consoles) | The `browser` tool, `profile="user"` (existing session through Chrome DevTools MCP), sent to the seat's node | Click **Allow** once in Chrome's own "Allow remote debugging?" prompt, then the usual sign-in or YubiKey touch |
+| No sign-in, or a fresh sign-in is fine | The `computer` tool with `browser_prepare` and an `isolated_named` profile, then `list_windows` and bind the new window | Sign in once in the new window |
+| A native window that is not a web page | The `computer` tool, window actions | None |
+
+- The seat's Chrome must be version 144 or later, with remote debugging on
+  at `chrome://inspect/#remote-debugging`. The seat's node must have the
+  approved `browser.proxy` command.
+- Chrome's own prompt is the consent control. Arc never clicks it, and never
+  uses desktop pointer actions to get past a `browser_consent_required`
+  refusal.
+- Sources: upstream `docs/nodes/computer-use.md` ("Browser profiles"),
+  `docs/tools/browser/existing-session.md` and `docs/tools/browser/remote.md`,
+  and the CUA Driver 0.37.0 browser guide ("Recovery rules").
+
 Three more wire forms on the same certificate route. None adds a sudo rule:
 
 | Wire form | What it does |
