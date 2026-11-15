@@ -12,6 +12,11 @@ const { useI18n, ofTypeI18n } = i18nBuilder
       loginTitleHtml: 'Arc Forge',
       doLogIn: 'Sign in',
       'identity-provider-login-label': 'Or sign in with',
+      // Google, Microsoft or GitHub with no account: while self sign-up is
+      // off, a provider only joins an account that exists.
+      errorTitle: 'We could not sign you in',
+      federatedIdentityUnavailableMessage:
+        'There is no Arc Forge account for {0}. Sign in with your email and password instead.',
       loginTotpTitle: 'Set up two-step verification',
       'webauthn-passwordless-login-title': 'Sign in with a passkey',
       'webauthn-registration-title': 'Add a passkey',

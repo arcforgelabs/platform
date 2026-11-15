@@ -164,6 +164,38 @@ class PlaceKeyTests(unittest.TestCase):
             code, _, _ = self.run_main([destination, "TF_VAR_irm_username", "--replace"], value)
             self.assertEqual(code, 1, (destination, value))
 
+    def test_sign_in_provider_apps_go_only_in_the_keycloak_env_files(self):
+        # tofu/keycloak identity-providers.tf: one OAuth app per provider.
+        good = {
+            "TF_VAR_google_client_id": "123456789012-abcdefghijklmnop.apps.googleusercontent.com",
+            "TF_VAR_google_client_secret": "GOCSPX-" + "a1" * 14,
+            "TF_VAR_microsoft_client_id": "0123abcd-0000-4000-8000-00000000000a",
+            "TF_VAR_microsoft_client_secret": "abc8Q~" + "x1" * 17,
+            "TF_VAR_github_client_id": "Ov23li" + "A1" * 7,
+            "TF_VAR_github_client_secret": "0f" * 20,
+        }
+        for env in ("plan", "apply"):
+            target = os.path.join(self.dir, env, "keycloak.env")
+            os.makedirs(os.path.dirname(target), 0o700, exist_ok=True)
+            with open(target, "w") as stream:
+                stream.write("AWS_ACCESS_KEY_ID=preserved\n")
+            os.chmod(target, 0o600)
+            for name, value in good.items():
+                code, out, err = self.run_main([f"{env}/keycloak.env", name], value + "\n")
+                self.assertEqual(code, 0, (name, err))
+                self.assertNotIn(value, out + err)
+                self.assertIn(f"{name}={value}\n", self.read(target))
+            self.assertIn("AWS_ACCESS_KEY_ID=preserved\n", self.read(target))
+        for name, value in good.items():
+            code, _, _ = self.run_main(["apply/tailscale.env", name], value)
+            self.assertEqual(code, 1, name)
+        for name, value in (("TF_VAR_google_client_secret", "not-a-google-secret"),
+                            ("TF_VAR_microsoft_client_id", "not-a-guid"),
+                            ("TF_VAR_github_client_secret", "0f" * 20 + "\nX=1"),
+                            ("TF_VAR_google_client_id", "evil.example.com")):
+            code, _, _ = self.run_main(["apply/keycloak.env", name, "--replace"], value)
+            self.assertEqual(code, 1, (name, value))
+
     def test_internal_activation_inputs_keep_provider_keys_private(self):
         path = os.path.join(self.dir, "apply", "maintenance-gateway.env")
         original = self.read(self.env)

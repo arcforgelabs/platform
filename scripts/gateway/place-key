@@ -117,6 +117,12 @@ NAMES = (
     # tofu/console credit packs (CREDIT_PACKS), from tofu/stripe's output by
     # platform-console stripe-values; both console files.
     "TF_VAR_credit_packs",
+    # tofu/keycloak sign-in providers (identity-providers.tf): the OAuth app
+    # that a person makes in the Google, Microsoft or GitHub console. Only
+    # plan/keycloak.env and apply/keycloak.env accept these.
+    "TF_VAR_google_client_id", "TF_VAR_google_client_secret",
+    "TF_VAR_microsoft_client_id", "TF_VAR_microsoft_client_secret",
+    "TF_VAR_github_client_id", "TF_VAR_github_client_secret",
 )
 VALUE_RE = re.compile(r"^[A-Za-z0-9._-]{8,200}$")
 # Names whose values have their own form. A Grafana service account token is
@@ -173,6 +179,18 @@ CONSOLE_ENV_FILES = ("plan/console.env", "apply/console.env")
 # tofu/stripe is the live stack: a restricted live key only.
 VALUE_RES["TF_VAR_stripe_api_key"] = re.compile(r"^rk_live_[A-Za-z0-9]{20,200}$")
 STRIPE_ENV_FILES = ("plan/stripe.env", "apply/stripe.env")
+# Sign-in provider OAuth apps, in the forms each vendor issues.
+KEYCLOAK_IDP_RES = {
+    "TF_VAR_google_client_id": re.compile(r"^[0-9]{6,30}-[a-z0-9]{10,64}\.apps\.googleusercontent\.com$"),
+    "TF_VAR_google_client_secret": re.compile(r"^GOCSPX-[A-Za-z0-9_-]{20,64}$"),
+    "TF_VAR_microsoft_client_id": re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"),
+    # An Entra client secret value: letters, digits and . _ ~ -.
+    "TF_VAR_microsoft_client_secret": re.compile(r"^[A-Za-z0-9._~-]{30,64}$"),
+    "TF_VAR_github_client_id": re.compile(r"^(Ov23li[A-Za-z0-9]{14}|[0-9a-f]{20})$"),
+    "TF_VAR_github_client_secret": re.compile(r"^[0-9a-f]{40}$"),
+}
+VALUE_RES.update(KEYCLOAK_IDP_RES)
+KEYCLOAK_ENV_FILES = ("plan/keycloak.env", "apply/keycloak.env")
 GRAFANA_ONLY_NAMES = ("TF_VAR_irm_username",)
 GRAFANA_ENV_FILES = ("plan/grafana.env", "apply/grafana.env")
 # Key files of root jobs, each in the job's own folder under SECRETS: target ->
@@ -332,6 +350,8 @@ def place_env(secrets: str, target: str, name: str, value: str, replace: bool) -
         die(f"{name} is not a name this script places: {', '.join(NAMES)}")
     if name in RETIRE_CLOUDFLARE_NAMES and target not in RETIRE_ENV_FILES:
         die(f"{name} goes only in {' or '.join(RETIRE_ENV_FILES)}")
+    if name in KEYCLOAK_IDP_RES and target not in KEYCLOAK_ENV_FILES:
+        die(f"{name} goes only in {' or '.join(KEYCLOAK_ENV_FILES)}")
     if name in GRAFANA_ONLY_NAMES and target not in GRAFANA_ENV_FILES:
         die(f"{name} goes only in {' or '.join(GRAFANA_ENV_FILES)}")
     if name in CONSOLE_STRIPE_NAMES + CONSOLE_ACCOUNT_NAMES and target != "apply/console.env":

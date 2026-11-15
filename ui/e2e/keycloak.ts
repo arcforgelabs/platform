@@ -26,7 +26,13 @@ async function adminToken() {
 }
 
 export async function admin(path: string, init: RequestInit = {}) {
-  const res = await fetch(`${KC}/admin/realms/arcforge${path}`, {
+  return adminAt('arcforge', path, init)
+}
+
+// The admin API of any realm of the test Keycloak ('' for the realm list).
+export async function adminAt(realm: string, path: string, init: RequestInit = {}) {
+  const base = realm ? `${KC}/admin/realms/${realm}` : `${KC}/admin/realms`
+  const res = await fetch(`${base}${path}`, {
     ...init,
     headers: {
       authorization: `Bearer ${await adminToken()}`,
@@ -112,18 +118,18 @@ export async function useArcforgeBrowserFlow() {
 // Run after useArcforgeBrowserFlow.
 export const SECOND_STEP_ROLE = 'signin-second-step'
 export const SECURITY_KEY_ROLE = 'signin-security-key'
-const AMR = 'default.reference.value'
+export const AMR = 'default.reference.value'
 // How long a step counts in the amr claim: the realm's longest session (10
 // hours). With no age, Keycloak 26.8.1 drops a step done more than a moment
 // before the token (proved), so the claim came out empty.
-const AMR_AGE = { 'default.reference.maxAge': '36000' }
+export const AMR_AGE = { 'default.reference.maxAge': '36000' }
 
 async function flowExecutions(flow: string) {
   return (await (
     await admin(`/authentication/flows/${encodeURIComponent(flow)}/executions`)
   ).json()) as (Execution & { index: number; flowId?: string; authenticationFlow?: boolean })[]
 }
-async function addExecution(
+export async function addExecution(
   flow: string,
   provider: string,
   requirement: string,
@@ -137,14 +143,14 @@ async function addExecution(
   await admin(path, { method: 'PUT', body: JSON.stringify({ ...e, requirement }) })
   return id
 }
-async function addSubflow(parent: string, alias: string) {
+export async function addSubflow(parent: string, alias: string, requirement = 'CONDITIONAL') {
   const path = `/authentication/flows/${encodeURIComponent(parent)}/executions`
   await admin(`${path}/flow`, {
     method: 'POST',
     body: JSON.stringify({ alias, type: 'basic-flow', provider: 'basic-flow', description: alias }),
   })
   const e = (await flowExecutions(parent)).find((x) => x.displayName === alias) as Execution
-  await admin(path, { method: 'PUT', body: JSON.stringify({ ...e, requirement: 'CONDITIONAL' }) })
+  await admin(path, { method: 'PUT', body: JSON.stringify({ ...e, requirement }) })
 }
 async function configure(id: string, alias: string, config: Record<string, string>) {
   await admin(`/authentication/executions/${id}/config`, {
@@ -152,7 +158,7 @@ async function configure(id: string, alias: string, config: Record<string, strin
     body: JSON.stringify({ alias, config }),
   })
 }
-async function roleCondition(flow: string, role: string, negate: boolean, alias: string) {
+export async function roleCondition(flow: string, role: string, negate: boolean, alias: string) {
   return addExecution(flow, 'conditional-user-role', 'REQUIRED', [alias, { condUserRole: role, negate: String(negate) }])
 }
 async function toTop(id: string, times: number) {

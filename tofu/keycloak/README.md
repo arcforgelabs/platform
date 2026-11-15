@@ -107,6 +107,35 @@ commit:
 Undo: a pull request back to `false`, then the same realm apply. People who
 already signed up keep their sign-in.
 
+### Sign-in with Google, Microsoft or GitHub (identity-providers.tf)
+
+Each provider is an optional "Continue with ..." button above the email form
+(Samuel, 15 Nov 2026). It is never required: email, password and passkey stay
+first. Keycloak brokers the provider, so Cloudflare Access and every claw see
+only this realm's OpenID Connect issuer, whatever button the person used. No
+claw needs a GitHub account.
+
+- A provider is made only when its client ID is set
+  (`TF_VAR_<google|microsoft|github>_client_id` and `_client_secret` in both
+  `plan/` and `apply/keycloak.env`, by `place-copied`; register rows
+  `keycloak-idp-*`). With no client ID there is no button.
+- First sign-in, while self sign-up is off: the provider joins an account that
+  exists only after the person proves it is theirs (the email link to the
+  account address, or the account password). No account is ever made from a
+  button; a person with no account sees "There is no Arc Forge account for
+  ...". With self sign-up on, Keycloak's own "first broker login" flow makes
+  the account.
+- Every sign-in: "arcforge after provider" runs the person's own second step
+  and the account's sign-in rules (signin-rules.tf) after the provider, with
+  the same amr names. A provider sign-in does not skip them.
+- Only Google's email is taken as checked. Microsoft (any tenant admin can set
+  an unchecked address) and GitHub addresses are checked by Keycloak.
+
+The redirect address for each vendor app is
+`https://accounts.arcforge.au/realms/arcforge/broker/<google|microsoft|github>/endpoint`.
+Proof: `ui/e2e/identity-providers.spec.ts` on Keycloak 26.8.1, with a second
+realm as the provider.
+
 ## Recovery
 
 Two-step sign-in is the person's choice. Once set up, no path skips it (the
