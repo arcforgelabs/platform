@@ -158,6 +158,7 @@ class Install(unittest.TestCase):
         good = {"platform-console": ("migrate " + SHA, "stripe-values " + SHA, "runner-token " + SHA, "account-values " + SHA),
                 "platform-order-setup": ("vultr-keys " + SHA, "stripe-state-key " + SHA, "state-buckets " + SHA,
                                          "stripe-state-keys " + SHA, "state-setup " + SHA, "console-key-scopes " + SHA,
+                                         "keycloak-host-key-scopes " + SHA,
                                          "backup-key c0test " + SHA, "backup-key b9zzzz " + SHA,
                                          *("place-key " + slot for slot in m.KEY_SLOTS),
                                          *("replace-key " + slot for slot in m.KEY_SLOTS), "remove-key vultr-owner")}
@@ -167,7 +168,8 @@ class Install(unittest.TestCase):
                "state-buckets " + SHA + " stripe", "bootstrap " + SHA, "vultr-keys c0test " + SHA,
                "state-setup main", "state-setup " + SHA + " --steps", "batch " + SHA,
                "console-key-scopes main", "console-key-scopes " + SHA + " --only-file plan/stripe.env",
-               "console-key-scopes plan/console.env " + SHA, "rotate " + SHA, "key-scopes " + SHA,
+               "console-key-scopes plan/console.env " + SHA, "keycloak-host-key-scopes main",
+               "keycloak-host-key-scopes " + SHA + " --only-file plan/console.env", "keycloak-key-scopes " + SHA, "rotate " + SHA, "key-scopes " + SHA,
                "place-key plan/stripe.env", "place-key stripe-plan " + SHA, "place-key stripe-plan --replace",
                "place-key github-app.pem", "place-key", "remove-key stripe-plan", "remove-key vultr-owner " + SHA,
                "replace-key vultr-owner VULTR_API_KEY")
@@ -177,7 +179,7 @@ class Install(unittest.TestCase):
                 rules = [line.split(owner + " ", 1)[1] for line in text.splitlines() if "NOPASSWD: /usr/local/sbin/" + owner + " " in line]
                 for rule in rules:  # sudo reads a rule as a pattern only with both anchors
                     self.assertRegex(rule, r"^\^[^^$]+\$$")
-                self.assertEqual(len(rules), {"platform-console": 1, "platform-order-setup": 4}[owner] if account == "arc-operator" else 0)
+                self.assertEqual(len(rules), {"platform-console": 1, "platform-order-setup": 5}[owner] if account == "arc-operator" else 0)
                 for args in (*good["platform-console"], *good["platform-order-setup"], *bad):
                     got = any(re.fullmatch(rule.strip("^$"), args) for rule in rules)
                     with self.subTest(account=account, owner=owner, args=args):
@@ -1209,8 +1211,8 @@ class ConsoleFirstKeys(RealMint):
         self.assertFalse((self.root / "plan" / "console.env").exists() or (self.root / "apply" / "console.env").exists())
 
 
-class ConsoleKeyScopes(RealMint):
-    """console-key-scopes with the real mint-token rotate and the fake Cloudflare.
+class KeyScopes(RealMint):
+    """The fixture of the key-scopes jobs: console-key-scopes with the real mint-token rotate and the fake Cloudflare.
 
     Replaced: the parent read (one counted call), curl and the systemctl check.
     The reviewed plan's own [add_perms_file] rows, the env files and every
@@ -1228,7 +1230,8 @@ class ConsoleKeyScopes(RealMint):
         self.write_plan(self.rows)
         groups = json.loads((self.state / "groups.json").read_text())
         # Cloudflare's list as it is read today: "Turnstile Read", not the README's "Turnstile Sites Read".
-        names = ["Access: Service Tokens Read", "D1 Read", "D1 Write", "Turnstile Read", "Turnstile Write"]
+        names = ["Access: Service Tokens Read", "D1 Read", "D1 Write", "Turnstile Read", "Turnstile Write",
+                 "Access: Apps and Policies Read", "Access: Apps and Policies Write"]  # the keycloak-host rows of the same plan
         (self.state / "groups.json").write_text(json.dumps(groups + [
             {"id": "g-" + name.lower().replace(": ", "-").replace(" ", "-"), "name": name, "scopes": ["com.cloudflare.api.account"]}
             for name in names]))
@@ -1256,6 +1259,18 @@ class ConsoleKeyScopes(RealMint):
         text = f'env_dir = "{env_dir or self.root}"\nskip = {json.dumps(list(skip))}\n[add_perms_file]\n'
         self.plan.write_text(text + "".join(f"{json.dumps(file)} = {json.dumps(perms)}\n" for file, perms in rows.items()))
 
+    def reads(self):
+        log = self.state / "reads.log"
+        return len(log.read_text().splitlines()) if log.exists() else 0
+
+    def deleted(self):
+        log = self.state / "deleted.log"
+        return log.read_text().split() if log.exists() else []
+
+
+class ConsoleKeyScopes(KeyScopes):
+    """console-key-scopes on the KeyScopes fixture."""
+
     def job(self):
         real = subprocess.run
 
@@ -1277,14 +1292,6 @@ class ConsoleKeyScopes(RealMint):
                 self.out, self.err = out.getvalue(), err.getvalue()
                 for secret in ("V" * 40, "M" * 40, *self.OLD.values()):
                     self.assertNotIn(secret, self.out + self.err)
-
-    def reads(self):
-        log = self.state / "reads.log"
-        return len(log.read_text().splitlines()) if log.exists() else 0
-
-    def deleted(self):
-        log = self.state / "deleted.log"
-        return log.read_text().split() if log.exists() else []
 
     def test_the_plan_of_the_repo_names_groups_for_the_two_files_of_the_job(self):
         self.assertLessEqual(set(m.CONSOLE_KEY_FILES), set(self.rows))
@@ -1615,9 +1622,86 @@ print(json.dumps({"rotated": [], "not_due": [{"name": "platform-console-plan-202
                 self.assertEqual(ran, [[("order-setup", False), ("console", False), ("gateway-role", True)]])
                 self.assertEqual(m.LOCKS, [101, 102, 103])  # every lock of the job, for the child that changes the tokens
                 seen.clear()
+                with patch.object(m, "keycloak_host_key_scopes", side_effect=lambda dest: ran.append(list(seen))):
+                    self.assertEqual(m.main(["keycloak-host-key-scopes", SHA]), 0)
+                self.assertEqual(ran[-1], [("order-setup", False), ("keycloak-host", False), ("gateway-role", True)])
+                seen.clear()
                 with patch.object(m, "stripe_state_keys", side_effect=lambda: ran.append(list(seen))):
                     self.assertEqual(m.main(["stripe-state-keys", SHA]), 0)
                 self.assertEqual(ran[-1], [("order-setup", False), ("gateway-role", True)])
+
+
+class KeycloakHostKeyScopes(KeyScopes):
+    """keycloak-host-key-scopes (#1212): the console job's rotate for the two
+    keycloak-host env files, with the real mint-token and the fake Cloudflare."""
+
+    def setUp(self):
+        super().setUp()
+        for kind, path in list(self.files.items()):  # the same tokens, now behind the keycloak-host files
+            self.files[kind] = path.with_name("keycloak-host.env")
+            path.rename(self.files[kind])
+        for token in self.tokens[:2]:
+            token["name"] = token["name"].replace("console", "keycloak-host")
+        (self.state / "existing.json").write_text(json.dumps(self.tokens))
+
+    def job(self):
+        real = subprocess.run
+
+        def systemctl(argv, **kwargs):
+            if argv[0] == m.MINT:
+                self.assertEqual(argv[1:], ["rotate", "--plan", str(self.plan), "--only-file", "plan/keycloak-host.env",
+                                            "--only-file", "apply/keycloak-host.env", "--preflight"])
+                return real(argv, **kwargs)
+            self.assertEqual(argv[-1], "platform-apply-keycloak-host-*")
+            return self.units
+        with patch.object(m.subprocess, "run", side_effect=systemctl), \
+             contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+            try:
+                return m.keycloak_host_key_scopes(str(self.root / "tree"))
+            finally:
+                self.out = out.getvalue()
+                for secret in ("V" * 40, "M" * 40, *self.OLD.values()):
+                    self.assertNotIn(secret, self.out)
+
+    def test_the_plan_of_the_repo_adds_only_the_access_groups_of_the_admin_route(self):
+        self.assertEqual(m.KEYCLOAK_HOST_KEY_FILES, ("plan/keycloak-host.env", "apply/keycloak-host.env"))
+        self.assertEqual(self.rows["plan/keycloak-host.env"], ["Access: Apps and Policies Read", "Access: Service Tokens Read"])
+        self.assertEqual(self.rows["apply/keycloak-host.env"], ["Access: Apps and Policies Write", "Access: Service Tokens Write"])
+
+    def test_one_approval_replaces_both_tokens_and_adds_the_access_groups(self):
+        self.job()
+        self.assertEqual(self.reads(), 1)
+        self.assertRegex(self.out, r"(?m)^platform-order-setup: apply/keycloak-host\.env now holds the token platform-keycloak-host-apply-"
+                         r"20[0-9]{6} in place of platform-keycloak-host-apply-20261104, which is deleted; added: "
+                         r"Access: Apps and Policies Write; Access: Service Tokens Write; it expires ")
+        self.assertTrue(self.out.endswith("platform-order-setup: the keycloak-host keys hold their permission groups (2 replaced, 0 left as they are)\n"))
+        self.assertEqual(sorted(self.deleted()), ["tok-apply", "tok-plan"])
+        for kind in ("plan", "apply"):
+            self.assertEqual(self.files[kind].read_text().splitlines()[0], "CLOUDFLARE_API_TOKEN=" + "V" * 40)
+            self.assertEqual(stat_mode(self.files[kind]), 0o600)
+        self.assertFalse((self.root / "plan" / "console.env").exists())
+
+    def test_a_missing_or_tokenless_file_stops_before_any_approval(self):
+        def missing():
+            self.files["apply"].unlink()
+
+        def tokenless():
+            self.files["plan"].write_text("TF_VAR_x=keep\n")
+
+        def other_folder():
+            self.write_plan(self.rows, env_dir="/etc/arcforge/secrets/other")
+
+        def no_row():
+            self.write_plan({k: v for k, v in self.rows.items() if k != "apply/keycloak-host.env"})
+        for change, cause in ((missing, r"apply/keycloak-host\.env is not there"), (tokenless, r"plan/keycloak-host\.env has no Cloudflare token"),
+                              (other_folder, r"another secrets folder"), (no_row, r"no permission groups for the two keycloak-host")):
+            with self.subTest(change=change.__name__):
+                self.setUp()
+                change()
+                with patch.object(m.subprocess, "run", side_effect=lambda *a, **k: self.fail("nothing runs")), \
+                     self.assertRaisesRegex(m.Refused, cause):
+                    m.keycloak_host_key_scopes(str(self.root / "tree"))
+                self.assertEqual((self.reads(), self.deleted()), (0, []))
 
 
 if __name__ == "__main__":
