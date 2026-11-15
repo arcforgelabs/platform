@@ -1,4 +1,9 @@
 {
   "router_aud_per_usd": 1.53,
-  "note": "Draft A$ per US$ for router budgets (Samuel 12 Nov 2026: draft prices, lock last)."
+  "note": "Draft A$ per US$ for router budgets (Samuel 12 Nov 2026: draft prices, lock last).",
+  "box_template": {
+    "providers": ["openai"],
+    "models": ["openai/gpt-4o-transcribe"],
+    "note": "What every box policy may call (platform-clawrouter ensure-box). Start: audio transcription only, through the OpenAI project arcforge boxes (US$20 a month cap, Samuel 14 Nov 2026). Chat keeps the box's own default model. A new provider or model is a reviewed change here; each id must be in the router's catalogue (test-platform-clawrouter)."
+  }
 }

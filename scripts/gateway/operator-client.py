@@ -132,6 +132,8 @@ KEY_SLOTS = {
     # place-key HEADER_VALUE: printable, no space.
     "metronome-console": r"[\x21-\x7e]{16,512}",
     "metronome-gateway": r"[\x21-\x7e]{16,512}",
+    # An OpenAI API key (project or service account key).
+    "openai-boxes": r"sk-[A-Za-z0-9_-]{20,400}",
 }
 KEYED = r"1166 order-(place-key|replace-key)-(" + "|".join(KEY_SLOTS) + r")"
 

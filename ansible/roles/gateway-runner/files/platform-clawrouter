@@ -14,13 +14,22 @@ ensure-box (the order runner calls it at stage 8, before the box's role run):
   1. the box's monthly model allowance comes from catalogue/boxes.json on main
      (router_budget_aud_month, a draft price) at the catalogue's draft rate
      router_aud_per_usd; a product with no allowance gets no policy;
-  2. PUT /v1/admin/policies/box_<box id>: the providers and models of the
-     template policy staff keep in the router console (TEMPLATE), tenant = the
+  2. the account's OpenAI grant, when the template allows provider openai:
+     PUT /v1/admin/upstream-grants/tenants/<account id>/openai, an api_key
+     grant with the key of the OpenAI project "arcforge boxes" (OPENAI_KEY).
+     The router keeps a grant per policy or per tenant only (upstream
+     resolveGrantPool, release v0.5.0), so each account gets its own copy and
+     every box of the account uses it. A usable grant that is there is kept.
+     It is set before the policy: a box policy with no grant of its own could
+     fall back to a Worker environment key;
+  3. PUT /v1/admin/policies/box_<box id>: the providers and models of the
+     reviewed template in catalogue/router.json (box_template; no policy in
+     the router console), tenant = the
      account, a monthly budget in microUSD, budgetMode reserve (a hard stop;
      soft fails open), no retained request content;
      An existing box policy keeps every other field (daily and weekly caps,
      fixed tariff, token role, routing): a full PUT clears what it omits.
-  3. one proxy key box_<box id>_key for that policy. The router reads a key
+  4. one proxy key box_<box id>_key for that policy. The router reads a key
      as clawrouter-live-<credential id>-<secret> and stores the SHA-256 of
      the secret part only (upstream worker/utils.ts and proxy-auth.ts,
      release v0.5.0). The secret is made here and only its SHA-256 goes to the
@@ -71,6 +80,7 @@ Files (names only; never printed; each is one line, placed with place-key,
 but the admin token, which rotate-admin-token writes):
   /etc/arcforge/secrets/platform/clawrouter/admin-token     the router's admin token
   /etc/arcforge/secrets/platform/clawrouter/metronome-key   (sandbox)
+  /etc/arcforge/secrets/platform/clawrouter/openai-boxes-key the OpenAI project "arcforge boxes" key
   /etc/arcforge/platform/clawrouter.enabled                  (activation)
 Errors print their type or HTTP status only: provider bodies can echo secrets.
 """
@@ -114,10 +124,12 @@ METRONOME = "https://api.metronome.com"
 SECRETS = "/etc/arcforge/secrets/platform/clawrouter"
 ADMIN_TOKEN = SECRETS + "/admin-token"
 METRONOME_KEY = SECRETS + "/metronome-key"
+OPENAI_KEY = SECRETS + "/openai-boxes-key"
+OPENAI_KEY_FORM = re.compile(r"sk-[A-Za-z0-9_-]{20,400}")  # place-key clawrouter/openai-boxes-key
+GRANT_LABEL = "Arc Forge boxes (OpenAI project arcforge boxes)"
 ENABLED = "/etc/arcforge/platform/clawrouter.enabled"
 KEY_ENV = "/etc/arcforge/secrets/customers/{box}-router.env"
 STATE = "/var/lib/platform-clawrouter"
-TEMPLATE = "arcforge_box_template"
 POLICY_PREFIX = "box_"
 EVENT_TYPE = "router_usage"
 DAYS = 3  # re-read the last days: late usage still settles
@@ -178,6 +190,15 @@ def budget_micros(sku: str, catalogue: dict) -> int | None:
     if isinstance(rate, bool) or not isinstance(rate, (int, float)) or not 0.5 <= rate <= 5:
         raise Refused("router_aud_per_usd is missing or out of range")
     return int(round(aud / rate * 1_000_000))
+
+
+def box_template(catalogue: dict) -> dict:
+    """The reviewed providers and models every box policy gets (catalogue/router.json)."""
+    router = catalogue.get("_router")
+    template = router.get("box_template") if isinstance(router, dict) else None
+    if not isinstance(template, dict):
+        raise Refused("catalogue/router.json has no box_template")
+    return template
 
 
 def box_policy(template: dict, box: str, account: str, budget: int, old: dict | None = None) -> dict:
@@ -255,25 +276,56 @@ def write_key(path: str, key: str) -> None:
     os.replace(tmp, path)
 
 
+def openai_key_text(path: str) -> str:
+    """The OpenAI boxes key: the one line of its file, never printed."""
+    try:
+        text = private_text(path)
+    except FileNotFoundError:
+        raise Refused("no OpenAI boxes key (activation record step 1 places it)") from None
+    value = text.strip("\n")
+    if not OPENAI_KEY_FORM.fullmatch(value):
+        raise Refused("the OpenAI boxes key file is not one key")
+    return value
+
+
+def ensure_grant(router: Router, account: str, key_path: str = OPENAI_KEY) -> str:
+    """The account's OpenAI grant on the router: kept when usable, else set."""
+    key = f"oauth/tenants/{account}/openai"
+    reply = router.get("/v1/admin/upstream-grants")
+    rows = reply.get("grants") if isinstance(reply, dict) else None
+    if not isinstance(rows, list):
+        raise Refused("the router gave no grant list")
+    row = next((g for g in rows if isinstance(g, dict) and g.get("key") == key), None)
+    if row is not None and row.get("usable") is True and row.get("provider") == "openai":
+        return "OpenAI grant kept"
+    # replace: a fresh credential over a revoked or broken grant, no merge.
+    router.put(f"/v1/admin/upstream-grants/tenants/{account}/openai?mode=replace",
+               {"provider": "openai", "kind": "api_key", "credential": openai_key_text(key_path),
+                "label": GRANT_LABEL, "enabled": True})
+    return "OpenAI grant set"
+
+
 def ensure_box(router: Router, box: str, account: str, sku: str, catalogue: dict,
-               key_env: str = KEY_ENV, new_secret=lambda: secrets.token_hex(32)) -> str:
+               key_env: str = KEY_ENV, new_secret=lambda: secrets.token_hex(32),
+               openai_key: str = OPENAI_KEY) -> str:
     """Make or update the box's policy and key. Returns what it did."""
     if not BOX_ID.fullmatch(box) or not ACCOUNT_ID.fullmatch(account) or not SKU.fullmatch(sku):
         raise Refused("invalid box, account or product")
     budget = budget_micros(sku, catalogue)
     if budget is None:
         return "no router allowance for this product"
+    template = box_template(catalogue)
     rows = {p["policyId"]: p for p in router.policies()}
-    if TEMPLATE not in rows:
-        raise Refused(f"the router has no template policy {TEMPLATE}")
     policy_id = POLICY_PREFIX + box
     old = rows.get(policy_id)
     if old is not None and old.get("tenantId") not in (None, account):
         raise Refused("the box policy belongs to another account")
-    router.put(f"/v1/admin/policies/{policy_id}", box_policy(rows[TEMPLATE], box, account, budget, old))
+    body = box_policy(template, box, account, budget, old)
+    grant = ensure_grant(router, account, openai_key) if "openai" in body["providers"] else "no OpenAI grant"
+    router.put(f"/v1/admin/policies/{policy_id}", body)
     path = key_env.format(box=box)
     if os.path.isfile(path):
-        return f"policy {policy_id} set ({budget} microUSD a month); key kept"
+        return f"{grant}; policy {policy_id} set ({budget} microUSD a month); key kept"
     secret = new_secret()
     if not SECRET.fullmatch(secret):
         raise Refused("the new key secret is not of the expected form")
@@ -295,7 +347,7 @@ def ensure_box(router: Router, box: str, account: str, sku: str, catalogue: dict
                 raise Refused(f"key {credential} exists but is not active; staff must check it") from None
             raise
     write_key(path, wire_key(credential, secret))
-    return f"policy {policy_id} set ({budget} microUSD a month); key made"
+    return f"{grant}; policy {policy_id} set ({budget} microUSD a month); key made"
 
 
 def set_box_enabled(router: Router, box: str, enabled: bool) -> str:
