@@ -88,10 +88,10 @@ class Reuse(Repo):
         self.assertFalse(s.reusable("x", "f", lambda k: {"refs/pull/8/merge"}, allowed))
         self.assertFalse(s.reusable("x", "f", lambda k: set(), allowed))
 
-    def run_main(self, head_repo, refs):
+    def run_main(self, head_repo, refs, reuse="", repo="o/r"):
         env = {"SCOPES": '{"checks-roles": ["ansible/**"]}', "REUSE_LANES": "checks-roles",
                "EVENT": "pull_request", "BASE": self.two, "HEAD": git("rev-parse", "HEAD"),
-               "GH_TOKEN": "t", "REPO": "o/r", "PR_REF": "refs/pull/7/merge", "HEAD_REPO": head_repo}
+               "GH_TOKEN": "t", "REPO": repo, "PR_REF": "refs/pull/7/merge", "HEAD_REPO": head_repo, "REUSE": reuse}
         out = io.StringIO()
         with mock.patch.dict(os.environ, env), mock.patch.object(s, "cache_refs", lambda *a: refs), \
                 contextlib.redirect_stdout(out):
@@ -110,6 +110,10 @@ class Reuse(Repo):
         self.assertIn("checks_roles=true\n", self.run_main("", own))
         self.assertIn("checks_roles=false\n", self.run_main("o/r", own))
         self.assertIn("checks_roles=false\n", self.run_main("stranger/r", {"refs/heads/main"}))
+        # An empty repository name on both sides is not "the same repository".
+        self.assertIn("checks_roles=true\n", self.run_main("", own, repo=""))
+        # The kill switch wins over a good entry.
+        self.assertIn("checks_roles=true\n", self.run_main("o/r", own, reuse="off"))
 
     def test_mode_change_changes_the_fingerprint(self):
         Path("ansible").mkdir()
@@ -142,6 +146,10 @@ class Globs(unittest.TestCase):
         self.assertTrue(s.regex("docs/**").match("docs/a/b.md"))
         self.assertFalse(s.regex("docs/*").match("docs/a/b.md"))
         self.assertTrue(s.regex("**").match("x/y"))
+        # A newline in a name must not hide a file from its lane.
+        self.assertTrue(s.regex("**").match("x/ev\nil.yaml"))
+        self.assertTrue(s.regex("ansible/**").match("ansible/t\n.yml"))
+        self.assertTrue(s.regex("docs/*").match("docs/a\nb.md"))
 
 
 if __name__ == "__main__":

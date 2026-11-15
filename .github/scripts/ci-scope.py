@@ -16,8 +16,8 @@ entry already exists is turned off. An entry on main always counts. An entry
 on the pull request's own ref counts only when the pull request branch is in
 this repository: a pull request run can save an entry with any name under its
 own ref, so for a pull request from a fork such an entry proves nothing. A
-pull request from a fork reuses main entries only. Main pushes and manual runs never reuse, as upstream
-keeps full coverage there. Any error reading the cache list runs the lane.
+pull request from a fork reuses main entries only. Main pushes and manual
+runs never reuse, as upstream keeps full coverage there. Any error reading the cache list runs the lane.
 Repository variable PLATFORM_CI_REUSE=off turns reuse off. Prints
 `fingerprints=<json>` and `reused=<lanes>` too.
 """
@@ -51,7 +51,8 @@ def regex(glob):
             out, i = out + "[^/]", i + 1
         else:
             out, i = out + re.escape(glob[i]), i + 1
-    return re.compile(out + r"\Z")
+    # re.S: a newline in a file name must not hide the file from "**".
+    return re.compile(out + r"\Z", re.S)
 
 
 def changed(event, base, head):
@@ -120,7 +121,8 @@ def main():
     prints = {lane: fingerprint(scopes[lane], files) for lane in reuse_lanes}
     reuse_on = event == "pull_request" and os.environ.get("REUSE", "") != "off" and os.environ.get("GH_TOKEN")
     # The pull request's own ref counts only for a branch in this repository.
-    same_repo = os.environ.get("HEAD_REPO", "") == os.environ.get("REPO", "\0")
+    repo = os.environ.get("REPO", "")
+    same_repo = bool(repo) and os.environ.get("HEAD_REPO", "") == repo
     allowed = {TRUSTED_REF} | ({os.environ.get("PR_REF", "")} - {""} if same_repo else set())
     refs_for = lambda key: cache_refs(os.environ["REPO"], os.environ["GH_TOKEN"], key)
     reused = []
