@@ -163,6 +163,8 @@ def request(command, config, data=None):
     tools = re.fullmatch(r"tools-run [0-9a-f]{40}", command_checked)
     # #1287: the ClawRouter snapshot and admin token rotation, Haven only.
     setup = setup or re.fullmatch(r"1287 clawrouter-(snapshot|rotate-admin-token)", command_checked)
+    # One touch, one chain: the key window, Haven only.
+    setup = setup or re.fullmatch(r"key-window (order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|widgets-setup|widgets-finish-mint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|clawrouter-rotate-admin-token)(,(order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|widgets-setup|widgets-finish-mint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|clawrouter-rotate-admin-token)){0,7}", command_checked)
     # #1191: the customer Keycloak mail token into its plan and apply key files, Haven only.
     mail = re.fullmatch(r"1191 keycloak-mail-delivery [0-9a-f]{40}", command_checked)
     # #1212/#1166: the console's two Keycloak admin keys into OpenBao, Haven only.
@@ -337,9 +339,10 @@ def approval_steps(output):
     order, all from one job, so a list that was read only in part never goes
     into a message."""
     text = output.decode("utf-8", "replace") if isinstance(output, bytes) else output
-    job = r"(platform-order-setup|platform-gateway-widgets|platform-stack-setup)"
+    job = r"(platform-order-setup|platform-gateway-widgets|platform-stack-setup|mint-token)"
     pids = re.findall(r"^" + job + r": approval process ([1-9][0-9]{0,6})$", text, re.M)
-    rows = re.findall(r"^" + job + r": this one approval covers (step ([1-8]) of ([1-8]): (?:mint|revoke) [a-z0-9][a-z0-9-]{0,99})$", text, re.M)
+    # A key window lists jobs, not steps: "job n of m: <entry>".
+    rows = re.findall(r"^" + job + r": this one approval covers ((?:step|job) ([1-8]) of ([1-8]): (?:(?:mint|revoke) [a-z0-9][a-z0-9-]{0,99}|(?:order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|widgets-setup|widgets-finish-mint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|clawrouter-rotate-admin-token)))$", text, re.M)
     if (len(pids) != 1 or not rows or {row[0] for row in rows} != {pids[0][0]}
             or [(int(n), int(m)) for _, _, n, m in rows] != [(n, len(rows)) for n in range(1, len(rows) + 1)]):
         raise Refused("the job output does not hold one approval process and its whole step list")
@@ -359,7 +362,7 @@ def deliver_approval(pid, config, send_private, *, audience, expected_path, cove
     """
     covers = list(covers)
     if len(covers) > 8 or not all(isinstance(line, str) and re.fullmatch(
-            "step " + str(number) + " of " + str(len(covers)) + r": (mint|revoke) [a-z0-9][a-z0-9-]{0,99}", line)
+            "(step|job) " + str(number) + " of " + str(len(covers)) + r": ((mint|revoke) [a-z0-9][a-z0-9-]{0,99}|(order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|widgets-setup|widgets-finish-mint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|clawrouter-rotate-admin-token))", line)
             for number, line in enumerate(covers, 1)):
         raise Refused("unverified batch step list")
     if not audience or audience != config.get("samuel_private_audience"):

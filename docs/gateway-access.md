@@ -786,6 +786,42 @@ or the job has printed its code. A `yes` typed before that goes to the wrong
 prompt and does not count, and a device code expires while it waits. Post such
 an ask at once, as a live-timer ask, with the time it expires.
 
+### One touch for a chain of key jobs (key window)
+
+Samuel chose a 30-minute key window on 15 Nov 2026. One YubiKey approval then
+covers a listed chain of named key jobs, so he does not sit through one
+approval for each job.
+
+1. Arc sends `key-window <ENTRY>[,<ENTRY>...]` (1 to 8 different entries).
+   The forced command runs `platform-key-window`. It checks the list and
+   becomes its shelf's `mint-token --job-approval window <list>` (same
+   process id). It prints `mint-token: approval process <pid>` and
+   `mint-token: this one approval covers job N of M: <entry>`, so the approval
+   message lists every job. Lane one-sitting.
+2. Samuel approves once. The window reads the Cloudflare master once and holds
+   it in memory only. It opens the root-only socket
+   `/run/platform-key-window/socket` and prints `{"window_ready": ...}`.
+3. Arc starts each listed job with its own route, its own lane and its own go.
+   The job's `mint-token --job-approval` child asks the window first. The
+   window gives the master only to a root caller (`SO_PEERCRED`) that is a
+   `mint-token --job-approval` child of the entry's own tool, run from a
+   root-owned tool path with the entry's exact arguments (a full SHA may
+   follow). Each entry gets the master once. The child prints
+   `the open key window covers this job; no new approval`.
+4. The window closes when every entry had its turn, or after 30 minutes. It
+   prints `{"window_closed": ..., "used": [...], "unused": [...]}`, removes the
+   socket and drops the master. A job that is not listed, or that comes after
+   the close, asks for its own approval as before.
+
+The entries are the table `WINDOW_JOBS` in `scripts/cloudflare/mint-token`:
+`order-state-setup`, `order-console-key-scopes`, `keycloak-host-key-scopes`,
+`widgets-setup`, `widgets-finish-mint`, `stack-keys-clawrouter-access`,
+`stack-keys-clawrouter-router` and `clawrouter-rotate-admin-token`. The window
+mints and changes nothing itself. It adds no job and no scope: each job keeps
+its own fixed steps and its Deploy record. Only one window can be open. A new
+window removes a socket that nothing listens on (a window that was killed). The Linode parent and OpenBao's own sign-ins are not in
+the window.
+
 ### OpenBao Raft commands (#743)
 
 OpenBao-only additions to the existing fixed platform-openbao dispatcher:

@@ -13,6 +13,7 @@ that the platform stacks need, with plain `curl`.
     sudo mint-token rotate --plan <file or -> [--only <stem> ...] [--only-file <plan|apply>/<stack>.env ...] [--due-days 30] [--ttl 90d] [--dry-run | --preflight]
     sudo mint-token --job-approval approval-test [--parent cloudflare|linode]
     <steps> | sudo mint-token --job-approval batch
+    sudo mint-token --job-approval window <entry>[,<entry> ...]
 
 The master token comes from OpenBao kv-admin/cloudflare/master (field
 token, platform#221), its only home since 3 Nov 2026. That read
@@ -132,6 +133,17 @@ tool prints one JSON line ("batch_ready") on stdout. It waits for the line
 "next" on stdin before each step, the first one too, and prints one JSON line
 after each step; anything else, or a step that fails, stops the batch with
 that step and the later steps not run.
+
+--job-approval window is one touch for a chain of named jobs (Samuel chose
+"Yes, 30-minute window" on 15 Nov 2026). It takes 1 to 8 entries of the
+fixed WINDOW_JOBS table, prints them, and asks for one device approval of the
+master read. Then, for at most WINDOW_MINUTES, it hands the master over a
+root-only socket to the mint-token child of each listed job, once per entry:
+the child's own job tool (found up its process tree) must be the entry's tool
+with the entry's arguments. A job that is not listed, a second ask of an
+entry, or an ask after the time gets nothing, and its mint-token asks for its
+own approval as before. The window calls no API itself. It prints one JSON
+line per hand-over and a closing line with the used and unused entries.
 """
 import argparse
 import contextlib
@@ -141,7 +153,9 @@ import os
 import pathlib
 import re
 import shutil
+import socket
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -191,6 +205,24 @@ APPROVAL_WAIT = 300  # seconds: the control group's ttl (policies/platform-gatew
 # An accessor is not a secret: it cannot unwrap, only staff-approve can approve it.
 # One file per job, so a batch of waiting jobs shows every accessor (platform#693).
 ACCESSOR_DIR = "/run/arcforge-mint"
+# One touch, one chain (--job-approval window).
+WINDOW_DIR = "/run/platform-key-window"
+WINDOW_SOCKET = WINDOW_DIR + "/socket"
+WINDOW_MINUTES = 30  # Samuel's pick on 15 Nov 2026
+# A window entry: the job tool (file name) and the arguments that follow it.
+WINDOW_JOBS = {
+    "order-state-setup": ("platform-order-setup", ("state-setup",)),
+    "order-console-key-scopes": ("platform-order-setup", ("console-key-scopes",)),
+    "keycloak-host-key-scopes": ("platform-order-setup", ("keycloak-host-key-scopes",)),
+    "widgets-setup": ("platform-gateway-widgets", ("setup",)),
+    "widgets-finish-mint": ("platform-gateway-widgets", ("finish-mint",)),
+    "stack-keys-clawrouter-access": ("platform-stack-setup", ("keys", "clawrouter-access")),
+    "stack-keys-clawrouter-router": ("platform-stack-setup", ("keys", "clawrouter-router")),
+    "clawrouter-rotate-admin-token": ("platform-clawrouter", ("rotate-admin-token",)),
+}
+# Where a job tool may run from: a tool shelf, or this file's own tool folders
+# (root-owned). On the gateway the fixed paths are links into the shelf.
+WINDOW_TOOL_ROOTS = ("/opt/platform-tools/releases/", TOOLS + "/sbin/", TOOLS + "/libexec/platform-runner/")
 TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{20,200}$")
 ENV_NAME_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
 S3_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -397,6 +429,10 @@ def master_from_openbao(show=None, wait: int = APPROVAL_WAIT, poll: float = 3, p
     # Only an explicit job opts into the isolated, restricted device client.
     if job_approval and (show is not None or path not in (MASTER_PATH, "kv-admin/data/linode/parent")):
         die("job approval requires one admitted parent and no outside adapter")
+    if job_approval and path == MASTER_PATH:
+        held = master_from_window()
+        if held:
+            return held
     staff = job_staff_login(path) if job_approval else None
     gateway = ""
     accessor_file = None
@@ -447,6 +483,160 @@ def master_from_openbao(show=None, wait: int = APPROVAL_WAIT, poll: float = 3, p
             bao(["token", "revoke", "-self"], staff)
         if accessor_file:
             pathlib.Path(accessor_file).unlink(missing_ok=True)
+
+
+def master_from_window(path: str = WINDOW_SOCKET) -> str | None:
+    """The master from an open key window that lists this job, else None (the job asks as before)."""
+    if not os.path.exists(path):
+        return None
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+            conn.settimeout(10)
+            conn.connect(path)
+            conn.sendall(json.dumps({"path": MASTER_PATH}).encode() + b"\n")
+            reply = json.loads(conn.makefile("rb").readline(8192) or b"{}")
+    except (OSError, ValueError):
+        reply = {}
+    value = reply.get("master") if isinstance(reply, dict) else None
+    if isinstance(value, str) and TOKEN_RE.match(value):
+        print("mint-token: the open key window covers this job; no new approval", file=sys.stderr, flush=True)
+        return value
+    why = reply.get("refused") if isinstance(reply, dict) and isinstance(reply.get("refused"), str) else "no answer"
+    print(f"mint-token: the key window does not cover this job ({why[:120]}); it asks for its own approval",
+          file=sys.stderr, flush=True)
+    return None
+
+
+def window_entries(text: str) -> list[str]:
+    entries = text.split(",")
+    if not 1 <= len(entries) <= 8 or len(set(entries)) != len(entries) or not all(e in WINDOW_JOBS for e in entries):
+        die(f"a key window takes 1 to 8 different entries of: {', '.join(sorted(WINDOW_JOBS))}")
+    return entries
+
+
+def cmdline(pid: int) -> list[str]:
+    with open(f"/proc/{pid}/cmdline", "rb") as f:
+        return [part.decode("utf-8", "replace") for part in f.read().split(b"\0") if part]
+
+
+def parent_of(pid: int) -> int:
+    with open(f"/proc/{pid}/status") as f:
+        for line in f:
+            if line.startswith("PPid:"):
+                return int(line.split()[1])
+    return 0
+
+
+def trusted_tool(path: str) -> bool:
+    real = os.path.realpath(path)
+    try:
+        info = os.stat(real)
+    except OSError:
+        return False
+    return (real.startswith(WINDOW_TOOL_ROOTS) and stat.S_ISREG(info.st_mode)
+            and info.st_uid == 0 and not info.st_mode & 0o022)
+
+
+def window_caller(pid: int, unused: list[str], cmdline=cmdline, parent_of=parent_of, trusted=trusted_tool) -> str | None:
+    """The unused entry whose job tool started this mint-token child, if any.
+
+    The asking process must be mint-token with --job-approval. Its ancestors
+    (up to 8) are searched for the entry's tool, run from a root-owned tool
+    path, with exactly the entry's arguments next (a full SHA may follow)."""
+    try:
+        argv = cmdline(pid)
+        if not any(os.path.basename(arg) == "mint-token" for arg in argv[:3]) or "--job-approval" not in argv:
+            return None
+        for _ in range(8):
+            pid = parent_of(pid)
+            if pid <= 1:
+                return None
+            argv = cmdline(pid)
+            for index, arg in enumerate(argv[:3]):
+                for entry in unused:
+                    tool, args = WINDOW_JOBS[entry]
+                    rest = argv[index + 1:]
+                    if (os.path.basename(arg) == tool and trusted(arg) and tuple(rest[:len(args)]) == args
+                            and all(re.fullmatch(r"[0-9a-f]{40}", extra) for extra in rest[len(args):])
+                            and len(rest) <= len(args) + 1):
+                        return entry
+    except (OSError, ValueError):
+        return None
+    return None
+
+
+def cmd_window(text: str, now: datetime, minutes: int = WINDOW_MINUTES, directory: str = WINDOW_DIR,
+               caller=window_caller, read_master=None, clock=time.monotonic) -> None:
+    """One device approval, then the master for each listed job's mint-token child, once each."""
+    entries = window_entries(text)
+    print(f"mint-token: approval process {os.getpid()}", file=sys.stderr, flush=True)
+    for number, entry in enumerate(entries, 1):
+        print(f"mint-token: this one approval covers job {number} of {len(entries)}: {entry}", file=sys.stderr, flush=True)
+    os.makedirs(directory, mode=0o700, exist_ok=True)
+    info = os.lstat(directory)
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+        die("the key window folder is not a private folder")
+    path = os.path.join(directory, "socket")
+    if os.path.lexists(path):
+        # A window killed before its close leaves a socket that nothing listens on.
+        if not stat.S_ISSOCK(os.lstat(path).st_mode):
+            die("the key window socket is not usable; nothing approved")
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
+                probe.settimeout(2)
+                probe.connect(path)
+            die("another key window is open; nothing approved")
+        except ConnectionRefusedError:
+            os.unlink(path)
+        except OSError:
+            die("the key window socket is not usable; nothing approved")
+    # The window's own read never goes to a window: the socket is made after it.
+    master = (read_master or (lambda: master_from_openbao(job_approval=True)))()
+    unused, used = list(entries), []
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        old = os.umask(0o177)
+        try:
+            server.bind(path)
+        finally:
+            os.umask(old)
+        server.listen(4)
+        deadline = clock() + minutes * 60
+        print(json.dumps({"window_ready": len(entries), "minutes": minutes,
+                          "until": (now + timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")}), flush=True)
+        while unused and clock() < deadline:
+            server.settimeout(max(1.0, deadline - clock()))
+            try:
+                conn, _ = server.accept()
+            except socket.timeout:
+                break
+            with conn:
+                conn.settimeout(10)
+                try:
+                    pid, uid, _ = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")))
+                    ask = json.loads(conn.makefile("rb").readline(256) or b"{}")
+                except (OSError, ValueError):
+                    continue
+                entry = caller(pid, unused) if uid == 0 and ask == {"path": MASTER_PATH} else None
+                stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                if entry is None:
+                    reason = "not a listed job, or that job already had its turn"
+                    print(json.dumps({"window_refused": reason, "at": stamp}), flush=True)
+                    with contextlib.suppress(OSError):
+                        conn.sendall(json.dumps({"refused": reason}).encode() + b"\n")
+                    continue
+                with contextlib.suppress(OSError):
+                    conn.sendall(json.dumps({"master": master}).encode() + b"\n")
+                unused.remove(entry)
+                used.append(entry)
+                print(json.dumps({"window_granted": entry, "at": stamp}), flush=True)
+    finally:
+        server.close()
+        with contextlib.suppress(OSError):
+            os.unlink(path)
+        master = None
+        print(json.dumps({"window_closed": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                          "used": used, "unused": unused}), flush=True)
 
 
 def approval_test(path: str) -> None:
@@ -1110,6 +1300,8 @@ def parser() -> argparse.ArgumentParser:
     t = sub.add_parser("approval-test", help="with --job-approval: device flow and private pickup only; no parent read")
     t.add_argument("--parent", choices=["cloudflare", "linode"], default="cloudflare")
     sub.add_parser("batch", help="with --job-approval: one approval for a listed batch of mint and revoke steps (one JSON line on stdin)")
+    win = sub.add_parser("window", help="with --job-approval: one approval for a chain of listed jobs, for at most WINDOW_MINUTES")
+    win.add_argument("entries", help="1 to 8 WINDOW_JOBS entries, joined with commas")
     ls = sub.add_parser("list")
     ls.add_argument("--prefix", default="")
     ls.add_argument("--perm", action="append", default=[],
@@ -1135,6 +1327,11 @@ def main(argv: list[str], stdin=sys.stdin, curl: str = CURL, now: datetime | Non
         if not a.job_approval:
             die("approval-test needs --job-approval")
         approval_test(MASTER_PATH if a.parent == "cloudflare" else "kv-admin/data/linode/parent")
+        return
+    if a.cmd == "window":
+        if not a.job_approval:
+            die("window needs --job-approval")
+        cmd_window(a.entries, now)
         return
     if a.cmd == "batch":
         if not a.job_approval:
