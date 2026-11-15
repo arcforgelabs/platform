@@ -60,7 +60,8 @@ def commands(original):
         return [("/usr/local/libexec/platform-runner/platform-clawrouter", router[1])]
     # One touch, one chain: the key window for a list of named key jobs (Samuel, 15 Nov 2026).
     window = re.fullmatch(r"key-window ((order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|widgets-setup|widgets-finish-mint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|clawrouter-rotate-admin-token)(,(order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|widgets-setup|widgets-finish-mint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|clawrouter-rotate-admin-token)){0,7})", original)
-    if window:
+    # Each job once: the window gives each entry the key once (Deploy #1301 check 4).
+    if window and len(set(window[1].split(","))) == len(window[1].split(",")):
         return [("/usr/local/sbin/platform-key-window", window[1])]
     # Tools only, beside other jobs (#1193): platform-role-self refuses if the rest of the role would change.
     tools = re.fullmatch(r"tools-run ([0-9a-f]{40})", original)

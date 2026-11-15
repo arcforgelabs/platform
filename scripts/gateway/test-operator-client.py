@@ -607,7 +607,7 @@ class IntegrationTests(unittest.TestCase):
                      "1191 tofu-count-keycloak " + sha + " 0 0", "1212 keycloak-console-handoff main", "1212 keycloak-host-key-scopes main",
                      "1166 order-keycloak-host-key-scopes " + sha, "1212 keycloak-host-key-scopes " + sha + " --only-file plan/stripe.env",
                      "key-window", "key-window tofu-apply-console", "key-window keycloak-host-key-scopes " + sha,
-                     "key-window keycloak-host-key-scopes;id", "key-window keycloak-host-key-scopes,", "key-window " + ",".join(["widgets-setup"] * 9),
+                     "key-window keycloak-host-key-scopes;id", "key-window keycloak-host-key-scopes,", "key-window widgets-finish-mint,widgets-finish-mint", "key-window widgets-setup,keycloak-host-key-scopes,widgets-setup", "key-window " + ",".join(["widgets-setup"] * 9),
                      "key-window keycloak-host-key-scopes --minutes 600",
                      "1191 keycloak-console-handoff " + sha, "keycloak-console-handoff " + sha, "1191 keycloak-migrate-management " + sha,
                      "1191 keycloak-bootstrap-delivery main", "1191 keycloak-management-handoff " + sha + " --force", "1212 keycloak-management-handoff " + sha, "1212 keycloak-console-handoff " + sha + " --rotate", "tofu-count-keycloak " + sha, "1191 tofu-count-../keycloak " + sha):
