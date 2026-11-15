@@ -22,6 +22,8 @@ arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-customer-gateway ^(ch
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-staff-keycloak ^(check|apply) [0-9a-f]{40}$
 # #1191: the mail token from OpenBao into plan/ and apply/keycloak.env, the files of the plan and apply routes.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-keycloak ^mail-delivery [0-9a-f]{40}$
+# #1191: the first durable management client: the bootstrap client into apply/keycloak.env only, then its handoff.
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-keycloak ^(bootstrap-delivery|management-handoff) [0-9a-f]{40}$
 # #1212/#1166: the console's two Keycloak admin keys from state outputs into OpenBao, check-and-set 0.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-keycloak ^console-handoff [0-9a-f]{40}$
 # #1212 step 2: the Access groups of the console's admin route on the two tofu/keycloak-host Cloudflare keys.

@@ -281,6 +281,11 @@ copies the customer Keycloak management client and mail token from OpenBao into
 `plan/keycloak.env` and `apply/keycloak.env`, which are the only key files the
 plan and apply routes give `tofu/keycloak`. This is a bridge: at the switch of
 `tofu/keycloak` to OpenBao stack keys (#756) these copies go. Lane one-sitting.
+`1191 keycloak-bootstrap-delivery SHA` and `1191 keycloak-management-handoff
+SHA` (both named go) make the first durable management client under the
+count gate: the master bootstrap client goes into `apply/keycloak.env` only
+for the count and the reviewed apply, then the handoff stores the new client
+in OpenBao and puts it in both files in its place (tofu/keycloak README).
 `1212 keycloak-host-key-scopes SHA` runs `platform-order-setup
 keycloak-host-key-scopes`: the console's key job for the two tofu/keycloak-host
 Cloudflare tokens, which adds the Access groups of the admin route (named go,

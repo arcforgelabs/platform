@@ -55,6 +55,14 @@ why = "plans tofu/keycloak or tofu/keycloak-host with their apply keys and print
 lane = "named-go"
 why = "replaces the two Cloudflare tokens of tofu/keycloak-host with copies that also hold the Access groups of the console's admin route (admin-api.tf), with one device approval; the old tokens are deleted (#1212). Samuel, card in this thread, 15 Nov 2026 00:28 UTC: Yes, add the job (named go)"
 
+[job."keycloak.bootstrap-delivery"]
+lane = "named-go"
+why = "puts the master bootstrap client in apply/keycloak.env only, for the count and the reviewed apply that make the durable management client (#1191)"
+
+[job."keycloak.management-handoff"]
+lane = "named-go"
+why = "stores the new durable management client in OpenBao (check-and-set 0), checks it, and puts it in both key files in place of the bootstrap client (#1191)"
+
 [job."keycloak.console-handoff"]
 lane = "named-go"
 why = "root copies the console's two Keycloak admin keys from state into OpenBao; no person sees a key (#1212, #1166). Samuel, card in the order thread, 14 Nov 2026 12:47 UTC: Yes, all three (named go)"

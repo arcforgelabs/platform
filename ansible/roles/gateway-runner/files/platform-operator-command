@@ -96,6 +96,10 @@ def commands(original):
     mail = re.fullmatch(r"1191 keycloak-mail-delivery ([0-9a-f]{40})", original)
     if mail:
         return [("/usr/local/sbin/platform-keycloak", "mail-delivery", mail[1])]
+    # #1191: the first durable management client: bootstrap client to apply/ only, then the handoff.
+    first = re.fullmatch(r"1191 keycloak-(bootstrap-delivery|management-handoff) ([0-9a-f]{40})", original)
+    if first:
+        return [("/usr/local/sbin/platform-keycloak", *first.groups())]
     # #1212/#1166: the console's two Keycloak admin keys from state outputs into OpenBao.
     # #1212 step 2: the Access groups of the console's admin route on the two keycloak-host keys.
     host_keys = re.fullmatch(r"1212 keycloak-host-key-scopes ([0-9a-f]{40})", original)
