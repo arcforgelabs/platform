@@ -12,11 +12,32 @@ root.dataset.themeMode = light ? 'light' : 'dark'
 root.style.colorScheme = light ? 'light' : 'dark'
 
 // `pnpm dev` shows a page with mock data, for example /?page=login.ftl.
+// Add &sso=google,microsoft to show identity provider buttons.
 // The mock code is only in the dev build.
 if (import.meta.env.DEV && !window.kcContext) {
   const { getKcContextMock } = await import('./login/KcPageStory')
-  const page = new URLSearchParams(location.search).get('page') ?? 'login.ftl'
-  window.kcContext = getKcContextMock({ pageId: page as never })
+  const query = new URLSearchParams(location.search)
+  const page = query.get('page') ?? 'login.ftl'
+  const sso = query.get('sso')?.split(',').filter(Boolean) ?? []
+  const names: Record<string, string> = {
+    google: 'Google',
+    microsoft: 'Microsoft',
+    github: 'GitHub',
+  }
+  window.kcContext = getKcContextMock({
+    pageId: page as never,
+    overrides: {
+      social: {
+        displayInfo: true,
+        providers: sso.map((id) => ({
+          alias: id,
+          providerId: id,
+          displayName: names[id] ?? id,
+          loginUrl: '#',
+        })),
+      },
+    } as never,
+  })
 }
 
 createRoot(document.getElementById('root')!).render(

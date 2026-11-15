@@ -72,14 +72,19 @@ def parse_key(line):
 
 def operator_keys():
     """Checks the gateway operator keys in the inventory against sshd's
-    format and against rule 100305. Returns (errors, samuel fingerprint)."""
+    format and against rule 100305 (every samuel key, backups included).
+    Returns (errors, the fingerprint of samuel's first key)."""
     errors, samuel = [], None
     with open(INVENTORY) as f:
         block = re.search(r"^( +)platform_operators:\n((?:\1  .*\n)+)", f.read(), re.M)
-    rows = re.findall(r"- name: (\S+)\n +ssh_public_key: (.+)\n", block.group(2)) if block else []
-    if "samuel" not in dict(rows):
+    rows = re.findall(r"- name: (\S+)\n +ssh_public_key: (.+)\n((?: +ssh_backup_keys:\n(?: +- .+\n)+)?)",
+                      block.group(2)) if block else []
+    if "samuel" not in {name for name, _, _ in rows}:
         errors.append("platform_operators has no samuel row")
-    for name, line in rows:
+    keys = [(name, line) for name, first, backups in rows
+            for line in [first] + re.findall(r"^ +- (.+)$", backups, re.M)]
+    samuel_fps = []
+    for name, line in keys:
         if "__" in line:
             errors.append(f"operator {name}: the key is still a placeholder")
             continue
@@ -94,13 +99,17 @@ def operator_keys():
             if kind != SK_ED25519:
                 errors.append(f"operator samuel: the key type is {kind}, not {SK_ED25519}")
                 continue
-            samuel = fingerprint
-            want = ": ED25519-SK SHA256:" + fingerprint.replace("+", "\\+") + "$"
-            with open(HOSTS_RULES) as f:
-                rule = re.search(r'<rule id="100305".*?</rule>', f.read(), re.S)
-            got = re.search(r"<match[^>]*>(.*?)</match>", rule.group(0)) if rule else None
-            if not got or got.group(1) != want:
-                errors.append(f"rule 100305 does not pin the samuel key in the inventory; its match must be: {want}")
+            samuel = samuel or fingerprint
+            samuel_fps.append(fingerprint.replace("+", "\\+"))
+    if samuel_fps:
+        # One key: the plain fingerprint. With backup keys: (?:first|backup|...).
+        want = ": ED25519-SK SHA256:" + (samuel_fps[0] if len(samuel_fps) == 1
+                                         else "(?:" + "|".join(samuel_fps) + ")") + "$"
+        with open(HOSTS_RULES) as f:
+            rule = re.search(r'<rule id="100305".*?</rule>', f.read(), re.S)
+        got = re.search(r"<match[^>]*>(.*?)</match>", rule.group(0)) if rule else None
+        if not got or got.group(1) != want:
+            errors.append(f"rule 100305 does not pin the samuel key in the inventory; its match must be: {want}")
     return errors, samuel
 
 

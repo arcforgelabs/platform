@@ -1,8 +1,10 @@
 # {{ ansible_managed }}
 Defaults:{{ platform_cert_operator.account }} env_reset, !requiretty
 # Forced entrypoint validates the fixed job and full SHA before these owners run.
-{{ platform_cert_operator.account }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-self ^[0-9a-f]{40}$, /usr/local/sbin/platform-role-self ^tools [0-9a-f]{40}$, /usr/local/sbin/platform-wazuh ^manager [0-9a-f]{40}( --check)?$, /usr/local/sbin/platform-wazuh ^agents prod-forge-gateway [0-9a-f]{40}( --check)?$, /usr/local/sbin/platform-wazuh ^agents prod-keycloak [0-9a-f]{40}( --check)?$, /usr/local/sbin/platform-wazuh ^agents prod-forge-openbao(-2|-3|-unseal)? [0-9a-f]{40}( --check)?$, /usr/local/sbin/platform-wazuh status, /usr/local/sbin/platform-wazuh alloy-pause
+{{ platform_cert_operator.account }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-self ^[0-9a-f]{40}$, /usr/local/sbin/platform-role-self ^tools [0-9a-f]{40}$, /usr/local/sbin/platform-wazuh ^manager [0-9a-f]{40}( --check)?$, /usr/local/sbin/platform-wazuh ^agents prod-forge-gateway [0-9a-f]{40}( --check)?$, /usr/local/sbin/platform-wazuh ^agents prod-keycloak [0-9a-f]{40}( --check)?$, /usr/local/sbin/platform-wazuh ^agents prod-forge-openbao(-2|-3|-4|-5|-unseal)? [0-9a-f]{40}( --check)?$, /usr/local/sbin/platform-wazuh status, /usr/local/sbin/platform-wazuh alloy-pause
 {{ platform_cert_operator.account }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-device-pickup ^[1-9][0-9]*$
+# The go gate (#1306 step 1): a named-go job runs only after the open window gives its exact wire one turn.
+{{ platform_cert_operator.account }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-go-claim ^(--check )?[0-9a-f]{64}$
 # Piece E batch run: dry run, run at a full SHA under a record number, status, timer switch.
 {{ platform_cert_operator.account }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-batch ^(status|timer off|timer on [1-9][0-9]{0,6}|plan [0-9a-f]{40}|run [1-9][0-9]{0,6} [0-9a-f]{40})$
 {% if platform_cert_operator.account == 'arc-operator' %}
@@ -12,8 +14,8 @@ arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-plan ^tofu/(
 # #1191: the counts of a plan with the apply keys, for a stack with no read-only plan key yet; never applies.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^count tofu/(keycloak|keycloak-host) [0-9a-f]{40}$
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^tofu/(prod-forge-openbao|grafana|stripe|console|clawrouter-access|clawrouter-router|keycloak|keycloak-host|vultr-identities|ci-runner) [0-9a-f]{40} (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})$
-# One touch, one chain: one device approval of the Cloudflare parent for a list of named key jobs, 30 minutes at most.
-arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-key-window ^(order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|bootstrap-apply-revoke|widgets-setup|widgets-finish-mint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|clawrouter-rotate-admin-token)(,(order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|bootstrap-apply-revoke|widgets-setup|widgets-finish-mint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|clawrouter-rotate-admin-token)){0,7}$
+# One touch for a sitting (30 minutes at most; #1299, #1306 step 1): the key entries or -, the queue go's digest or -, the named-go wires.
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-key-window ^(-|(order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|bootstrap-apply-revoke|widgets-setup|widgets-finish-mint|widgets-remint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|clawrouter-rotate-admin-token)(,(order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|bootstrap-apply-revoke|widgets-setup|widgets-finish-mint|widgets-remint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|clawrouter-rotate-admin-token)){0,7}) (-|[0-9a-f]{64})( [A-Za-z0-9][A-Za-z0-9_-]{3,255}[A-Za-z0-9_-]{0,144}){0,16}$
 # First set-up of one named stack (#1196): state key ciphertext, and the attended mint of its two key files.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-stack-setup ^(state-key|keys) (clawrouter-access|clawrouter-router) [0-9a-f]{40}$
 # ClawRouter (#1287): the read-only snapshot before an upgrade, and the attended admin token rotation.
@@ -28,6 +30,8 @@ arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-staff-keycloak ^(chec
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-keycloak ^mail-delivery [0-9a-f]{40}$
 # #1191: the first durable management client: the bootstrap client into apply/keycloak.env only, then its handoff.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-keycloak ^(bootstrap-delivery|management-handoff) [0-9a-f]{40}$
+# #1333: the customer Keycloak role run (playbooks/keycloak.yml), like staff-keycloak apply.
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-keycloak ^playbook [0-9a-f]{40}$
 # #1212/#1166: the console's two Keycloak admin keys from state outputs into OpenBao, check-and-set 0.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-keycloak ^console-handoff [0-9a-f]{40}$
 # #1212 step 2: the Access groups of the console's admin route on the two tofu/keycloak-host Cloudflare keys.
@@ -39,7 +43,7 @@ arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-stripe-cleanup ^(chec
 
 # Fixed retired-Worker delete (#1047); the Deploy record and Samuel's go still apply.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-retire-worker ^(hooks|connect) [0-9a-f]{40}$
-arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-gateway-widgets ^(state-key|bootstrap-plan|bootstrap|mint|setup|finish-mint|plan|apply|reconcile|clear-bootstrap-marker|box-check|tunnel-cut|openclaw-cut) [0-9a-f]{40}$
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-gateway-widgets ^(state-key|bootstrap-plan|bootstrap|mint|setup|finish-mint|remint|plan|apply|reconcile|clear-bootstrap-marker) [0-9a-f]{40}$
 # First team server order (#1166): the four fixed console jobs and the fixed
 # order set-up jobs, each at a full reviewed main SHA. No main alias, no option.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-console ^(migrate|stripe-values|runner-token|account-values) [0-9a-f]{40}$

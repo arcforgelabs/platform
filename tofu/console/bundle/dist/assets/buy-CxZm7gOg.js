@@ -1,0 +1,1 @@
+import{S as e}from"./index-BiNFy_B8.js";var t=e;export{t as component};

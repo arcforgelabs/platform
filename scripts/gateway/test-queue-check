@@ -245,5 +245,27 @@ class QueueCheckTests(unittest.TestCase):
             qc.reads(rec, ["delete-monitoring"], approval)
 
 
+    def test_the_go_digest_and_the_sitting_line(self):
+        rec = record()
+        rec["job"][0].update(type="tofu.destroy-target", wire="1118 tofu-destroy x " + MAIN)
+        rec["job"][1].update(type="openbao.unseal-playbook", key_window="widgets-setup")
+        approval = qc.go(rec, "go queue 700 with deletes prod-monitoring-93464052", MAIN, NOW)
+        self.assertEqual(approval["digest"], qc.digest(approval))
+        other = qc.go(rec, "go queue 700 with deletes prod-monitoring-93464052", NEW, NOW)
+        self.assertNotEqual(other["digest"], approval["digest"])  # another base: another digest
+        self.assertEqual(qc.sitting(rec, approval),
+                         "sitting widgets-setup " + approval["digest"] + " | 1118 tofu-destroy x " + MAIN)
+        for change in (lambda a, r: a.update(line="go queue 700"), lambda a, r: r["job"][0].update(wire="role-run " + MAIN)):
+            a, r = json.loads(json.dumps(approval)), record()
+            r["job"][0].update(type="tofu.destroy-target", wire="1118 tofu-destroy x " + MAIN)
+            r["job"][1].update(type="openbao.unseal-playbook", key_window="widgets-setup")
+            change(a, r)
+            with self.assertRaises(qc.Refused):
+                qc.sitting(r, a)
+        rec["job"][0].pop("wire")
+        approval = qc.go(rec, "go queue 700 with deletes prod-monitoring-93464052", MAIN, NOW)
+        with self.assertRaisesRegex(qc.Refused, "needs wire"):
+            qc.sitting(rec, approval)
+
 if __name__ == "__main__":
     unittest.main()

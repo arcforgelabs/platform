@@ -327,6 +327,10 @@ key files under one device approval for the listed steps; see
 [first set-up of a stack](gateway-operator-route.md#first-set-up-of-a-stack-1196).
 `tools-run SHA` fills the tool shelf of a commit beside other jobs
 (`platform-role-self tools`).
+`keycloak-playbook SHA` runs `platform-keycloak playbook`: the customer
+Keycloak role run at reviewed main. The gateway fetches the pinned theme JAR
+with a read-only token and checks its SHA-256 (#1333). Lane no-stop, like
+`staff-keycloak-apply`.
 `1191 keycloak-mail-delivery SHA` runs `platform-keycloak mail-delivery`: it
 copies the customer Keycloak management client and mail token from OpenBao into
 `plan/keycloak.env` and `apply/keycloak.env`, which are the only key files the
@@ -358,7 +362,7 @@ The separate Arc-only 1184 widgets-state-key|bootstrap-plan|bootstrap|mint|setup
 route runs only platform-gateway-widgets for Gandalf #1164. The bootstrap-plan
 mode shows its full refreshed plan without apply before the live go. Bootstrap admits
 ONLY the exact gateway-widgets bucket create in the full refreshed plan;
-DNS admits ONLY its fixed CNAME create. It grants no arbitrary stack, target,
+The stack admits ONLY its fixed tunnel rules and CNAME creates. It grants no arbitrary stack, target,
 flags, path, counts, shared samuel login, Aegis or Wit operation. State-key
 returns encrypted-only, repeat-stable custody for a later reviewed ciphertext
 PR and role install. Four separately scoped state/DNS tokens retain attended
@@ -368,20 +372,18 @@ device approval for the eight listed steps (the batch protocol of
 `1166 order-state-setup`); its revokes use `--missing-ok`. When the only
 pending file is a whole `bootstrap.pending`, setup ends its two tokens (one
 approval) and runs nothing else. Lane named-go.
-`1184 widgets-box-check|widgets-tunnel-cut|widgets-openclaw-cut SHA` is the
-Gandalf cut over the gateway's tailnet SSH (port 2222, key
-`/root/.ssh/gandalf-deploy`, `-F /dev/null`, `StrictHostKeyChecking=yes`,
-`ControlPath=none`). The host name comes from the reviewed
-`ansible/playbooks/gandalf-widgets.yml`. box-check reads only: the host keys
-Gandalf offers, which candidate user takes the gateway key (with its sudo and
-OpenClaw facts), the tunnel rules and the listener ports; until a pin, only
-box-check trusts the key it just scanned. Lane no-stop. tunnel-cut runs that
-playbook with `--check`, then live; openclaw-cut runs OpenClaw's native config
-batch (dry run, then real), restarts only on OpenClaw's own "Restart the
-gateway to apply." hint and requires `/readyz` 200. Both refuse until a
-reviewed pull request pins `HOST_KEY`, `TUNNEL_USER` and `OPENCLAW_USER` from
-box-check, and openclaw-cut refuses until the tunnel has its three rules.
-Lanes named-go.
+`1184 widgets-remint SHA` (the bridge, 15 Nov 2026) gives the plan and apply
+Cloudflare keys the account's tunnel right (Read for plan, Write for apply):
+under one device approval it ends each old key by its fixed name
+(`revoke --missing-ok`) and mints the new one, then writes each env file again
+with its kept R2 state fields. It runs only when both env files are there and
+no pending file is; `remint.pending` stays if it stops part way. Lane named-go.
+Cloudflare cannot scope Tunnel Write to one tunnel, so the apply key could change
+every tunnel in the account; the 90 day expiry and the gateway address limit are
+its guard. Samuel's go for remint must name that.
+`widgets-plan` and `widgets-apply` then admit ONLY two creates: Gandalf's tunnel
+rules in code (`source = "cloudflare"`; chat, the sandbox, then a 404) and the
+widget CNAME. Nothing logs in to Gandalf.
 `1184 widgets-finish-mint SHA` ends a mint that stopped part way: it runs only
 when the one pending file is `mint.pending` and the job folder holds only the
 four known piece files. Under one device approval it keeps each piece that is
@@ -480,7 +482,7 @@ After the reviewed role run, the certificate route accepts these fixed checks:
 - wazuh-manager-check SHA
 - wazuh-agent-gateway-check SHA
 - wazuh-agent-keycloak-check SHA
-- wazuh-agent-openbao-check SHA, and the same for openbao-2, openbao-3 and openbao-unseal
+- wazuh-agent-openbao-check SHA, and the same for openbao-2, openbao-3, openbao-4, openbao-5 and openbao-unseal
 
 Each check uses the same host, source validation and locks as its live job.
 It adds only --check --diff to the existing playbook command.
@@ -852,16 +854,19 @@ Samuel chose a 30-minute key window on 15 Nov 2026. One YubiKey approval then
 covers a listed chain of named key jobs, so he does not sit through one
 approval for each job.
 
-1. Arc sends `key-window <ENTRY>[,<ENTRY>...]` (1 to 8 different entries).
-   The forced command runs `platform-key-window`. It checks the list and
-   becomes its shelf's `mint-token --job-approval window <list>` (same
-   process id). It prints `mint-token: approval process <pid>` and
+1. Arc opens the window with a `sitting` line (see the go gate below), with
+   1 to 8 different entries. The plain `key-window <ENTRY>,...` line is gone:
+   a window without the sitting's named-go wires would spend the approval and
+   still leave each named-go job unable to run. The forced command runs
+   `platform-key-window`. It checks the list and becomes its shelf's
+   `mint-token --job-approval window <list>` (same process id). It prints `mint-token: approval process <pid>` and
    `mint-token: this one approval covers job N of M: <entry>`, so the approval
    message lists every job. Lane one-sitting.
 2. Samuel approves once. The window reads the Cloudflare master once and holds
    it in memory only. It opens the root-only socket
    `/run/platform-key-window/socket` and prints `{"window_ready": ...}`.
-3. Arc starts each listed job with its own route, its own lane and its own go.
+3. Arc starts each listed job with its own route and its own lane. A named-go
+   job also needs its wire in the sitting.
    The job's `mint-token --job-approval` child asks the window first. The
    window gives the master only to a root caller (`SO_PEERCRED`) that is a
    `mint-token --job-approval` child of the entry's own tool, run from a
@@ -877,13 +882,68 @@ approval for each job.
 
 The entries are the table `WINDOW_JOBS` in `scripts/cloudflare/mint-token`:
 `order-state-setup`, `order-console-key-scopes`, `keycloak-host-key-scopes`,
-`widgets-setup`, `widgets-finish-mint`, `stack-keys-clawrouter-access`,
+`bootstrap-apply-revoke`, `widgets-setup`, `widgets-finish-mint`, `widgets-remint`, `stack-keys-clawrouter-access`,
 `stack-keys-clawrouter-router` and `clawrouter-rotate-admin-token`. The window
 mints and changes nothing itself. It adds no job and no scope: each job keeps
 its own fixed steps and its Deploy record. Only one window can be open: it holds
 `/run/platform-key-window/lock` from before its approval to its close. A new
 window removes a socket that a killed window left. The Linode parent and OpenBao's own sign-ins are not in
 the window.
+
+### The go gate: a typed go becomes a checked approval (#1306 step 1)
+
+Samuel chose "Yes, everyday infra" on 15 Nov 2026. A typed go is a sentence that code
+cannot check. So the gateway runs a **named-go** job only when the open window lists that
+job's exact wire command. The window opens after Samuel's one device approval for the
+sitting. A sitting that has key jobs too still has one touch.
+
+1. The go. `queue-check go` (or `auto`) adds `digest` to the approval JSON. The digest is
+   SHA-256 over the queue, mode, line, base, until and job fingerprints. In the record, each
+   named-go job names its exact gateway command (`wire`), and a key job can name its
+   `key_window` entry. `queue-check sitting <record> --approval <go output>` prints the one
+   gateway line that opens the sitting:
+   `sitting <entries>|- <digest>|- | <wire> | <wire> ...` (at most 8 entries and 16 wires).
+2. The sitting. The forced command checks that each wire is a named-go route, and that no
+   wire is listed twice. `platform-key-window` passes them to
+   `mint-token --job-approval window`. The window prints the digest line and every job as
+   "this one approval covers job N of M: ...". Arc's approval message lists all of them and
+   names the first 12 characters of the digest. With key entries, the approval is the
+   master read. With none (`-`), it is the device approval alone, and no key is read; the
+   message then says so. Lane one-sitting.
+3. The jobs. Arc runs each job with its usual line, within 30 minutes. For a named-go
+   job, the forced command first runs `platform-go-claim <hash>` (sudo). The hash is
+   SHA-256 of `go:` and the wire. The window gives each listed wire one turn. It gives a
+   turn only to a root `platform-go-claim` with exactly that hash, which sudo started for
+   `arc-operator` (`SUDO_USER`). Only Arc opens a sitting, so only Arc uses its turns. Exit 5
+   means the wire is not listed or had its turn. The tool then does not run.
+4. Which jobs are gated. Each job type that is not a no-stop or one-sitting row of
+   `scripts/gateway/lanes.toml` is gated, and so is a job type with no row. Two are not:
+   the device pickup, which delivers approvals, and the 846 team routes, the
+   coordinator's protocol scope. A test keeps the forced command's list the same as
+   `lanes.toml`. The routes with no row today, all gated: `1266 stripe-cleanup-check`
+   and `-apply`, `1184 widgets-state-key`, `-bootstrap-plan`, `-bootstrap`, `-mint`,
+   `-plan` and `-apply`, and `wazuh-alloy-pause`. Aegis's gated jobs (`batch-timer-on`,
+   `wazuh-alloy-pause`) wait for a sitting of their own: an Aegis claim is refused.
+5. `admit <job>` reports "named-go: the open window lists this job" or "no open window
+   lists this job". It does not refuse on that: an agent admits a job before it asks for
+   the sitting.
+6. Admit first, one try. The claim uses the wire's turn before the tool starts. A job that
+   then stops (a bad SHA, a lock, a check) has used its turn and needs a new sitting. So
+   admit every job of the sitting before Arc asks for the approval.
+
+7. No way back past the gate. `platform-role-self` records the commit of each role run
+   (`/var/lib/platform-role/installed`). Until its first run writes that file, it reads the
+   role's own pin of the last run (`box-users-sync.ref`). It refuses a commit that is not
+   that one or ahead of it, so an older commit cannot put back a selector or tool without
+   the gate. With tools installed but no record, it refuses and a person checks the host.
+   Only a new or rebuilt box, with no tool shelf, runs with no floor. The way back is a
+   revert on main. What this does not cover: a newer, reviewed main commit can
+   still change or remove the gate. The installer does not judge source. Independent
+   review of each gate change is that control (#1306 step 1f).
+
+The approval message comes from the window's own lines. Arc carries the message, so
+Samuel reads the list before he approves. One approval can open only listed routes, each
+once, for 30 minutes at most.
 
 ### OpenBao Raft commands (#743)
 

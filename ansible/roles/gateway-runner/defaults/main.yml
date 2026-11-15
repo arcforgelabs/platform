@@ -103,6 +103,8 @@ platform_repo_root: "{{ playbook_dir }}/../.."
 # each sign-in); an agent has its own account and key (#1106).
 #   - name: samuel
 #     ssh_public_key: verify-required sk-ssh-ed25519@openssh.com AAAA... arc-keychain-yk
+#     ssh_backup_keys:          # optional: backup YubiKeys, same rules
+#       - verify-required sk-ssh-ed25519@openssh.com AAAA... arc-backup-1-yk
 #     comment: YubiKey "keychain", PIN and touch each sign-in
 #   - name: forge-agent
 #     ssh_public_key: ssh-ed25519 AAAA... workstation-01 agents
@@ -285,6 +287,10 @@ platform_mint_scripts:
   # mint-token --job-approval window (30 minutes; Samuel, 15 Nov 2026).
   - src: ansible/roles/gateway-runner/files/platform-key-window
     dest: platform-key-window
+  # The go gate (#1306 step 1; Samuel, 15 Nov 2026: "Yes, everyday infra"):
+  # a named-go job runs only when the open window lists its exact wire.
+  - src: ansible/roles/gateway-runner/files/platform-go-claim
+    dest: platform-go-claim
   # Applies one named stack at a reviewed main SHA only on the Deploy
   # record's exact counts, with no delete (Arc's bounded apply, #1118).
   - src: ansible/roles/gateway-runner/files/platform-reviewed-apply

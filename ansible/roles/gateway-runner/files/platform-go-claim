@@ -1,0 +1,71 @@
+#!/usr/bin/python3 -I
+"""Claim one named-go job from the open window: the go gate (#1306 step 1).
+
+platform-go-claim <go hash>
+platform-go-claim --check <go hash>
+
+The forced command (platform-operator-command) runs this, through sudo,
+before the tool of each named-go job. The go hash names the job's exact wire
+command (sha256 of "go:" and the wire). The open window, mint-token
+--job-approval window, gives each wire it lists once, after Samuel's one
+device approval of the sitting. Exit 0: this job's turn; the job runs. Exit 5:
+no open window lists it, or it already had its turn; nothing runs.
+
+--check asks only whether the open window lists the wire and leaves its turn
+(admit uses it). The window checks that the asker is this tool, run as root by
+sudo for an operator account, with exactly this hash."""
+import json
+import os
+import re
+import socket
+import stat
+import sys
+
+WINDOW_DIR = "/run/platform-key-window"
+SOCKET = WINDOW_DIR + "/socket"
+GO_HASH = re.compile(r"[0-9a-f]{64}")
+REFUSED = 5
+
+
+def ask(body, path=SOCKET):
+    """The window's one-line answer, or None when no usable window is open."""
+    try:
+        folder = os.lstat(os.path.dirname(path))
+        if not stat.S_ISDIR(folder.st_mode) or folder.st_uid != os.geteuid() or folder.st_mode & 0o077:
+            return None
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+            conn.settimeout(10)
+            conn.connect(path)
+            conn.sendall(json.dumps(body).encode() + b"\n")
+            reply = json.loads(conn.makefile("rb").readline(4096) or b"{}")
+    except (OSError, ValueError):
+        return None
+    return reply if isinstance(reply, dict) else None
+
+
+def main(argv, path=SOCKET):
+    check = argv[:1] == ["--check"]
+    name = argv[1:] if check else argv
+    if len(name) != 1 or not GO_HASH.fullmatch(name[0]):
+        print("platform-go-claim: refused: give one go hash", file=sys.stderr)
+        return 2
+    if os.geteuid() != 0:
+        print("platform-go-claim: refused: run it as root, through sudo", file=sys.stderr)
+        return 2
+    if check:
+        reply = ask({"go_check": name[0]}, path)
+        listed = bool(reply and reply.get("listed") is True)
+        print("platform-go-claim: the open window " + ("lists" if listed else "does not list") + " this named-go job",
+              file=sys.stderr)
+        return 0 if listed else REFUSED
+    reply = ask({"go": name[0]}, path)
+    if reply and reply.get("go_granted") == name[0]:
+        print("platform-go-claim: the open window covers this named-go job; it runs", file=sys.stderr, flush=True)
+        return 0
+    print("platform-go-claim: refused: no open window lists this named-go job, or it already ran in it; "
+          "nothing ran. Ask Samuel for a sitting that lists it.", file=sys.stderr)
+    return REFUSED
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

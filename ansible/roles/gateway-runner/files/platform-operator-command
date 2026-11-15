@@ -3,9 +3,11 @@
 
 "admit <job>" runs nothing: it checks that the route and the account admit
 <job>, and that sudo would allow each of its commands (sudo -n -l). Exit 0:
-admitted; 3: sudo refuses a command (a route is missing); 2: refused.
+admitted; 3: sudo refuses a command (a route is missing); 2: refused. For a
+named-go job it also says whether the open window lists it (the go gate).
 An agent runs it before it asks for a go, so a missing route shows first."""
 import base64
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -36,8 +38,101 @@ HAVEN_ONLY = ("/usr/local/sbin/platform-stripe-cleanup", "/usr/local/sbin/platfo
               "/usr/local/sbin/platform-key-window")
 ENV = {"PATH": "/opt/platform-tools/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"}
 
+# The go gate (#1306 step 1; Samuel, 15 Nov 2026: "Yes, everyday infra"). A typed go
+# is a sentence that code cannot check, so a named-go job runs only when the open
+# window (one device approval for the sitting) lists its exact wire: platform-go-claim
+# asks the window first, and each listed wire runs once. Every job type that is not a
+# no-stop or one-sitting row of scripts/gateway/lanes.toml is gated, a job type with no
+# row too. The pickup delivers approvals; 846 is the coordinator's protocol scope.
+# Routes with no row, so gated: 1266 stripe-cleanup-check|apply, 1184 widgets-state-key|
+# bootstrap-plan|bootstrap|mint|plan|apply and wazuh-alloy-pause. Only Arc opens a sitting,
+# so a gated job is Arc's: Aegis's batch-timer-on and wazuh-alloy-pause wait for one of its own.
+# The claim spends the turn before the tool runs: admit first, and a job that stops after
+# its claim needs a new sitting.
+GO_CLAIM = "/usr/local/sbin/platform-go-claim"
+NO_GO = ("/usr/local/sbin/platform-device-pickup", "/usr/local/sbin/platform-team-gateway")
+# The no-stop and one-sitting rows of lanes.toml (a test keeps the two the same).
+UNGATED = frozenset((
+    "batch.plan", "batch.run", "batch.status", "batch.timer-off", "clawrouter.snapshot", "console.migrate",
+    "customer-gateway.apply", "customer-gateway.backup-now", "customer-gateway.check", "customer-gateway.model-login",
+    "customer-gateway.restore-test", "customer-gateway.sandbox-test", "customer-gateway.users",
+    "gateway-widgets.clear-bootstrap-marker", "gateway-widgets.reconcile",
+    "keycloak.mail-delivery", "keycloak.playbook", "maintenance-gateway.apply", "maintenance-gateway.check", "maintenance-gateway.keys",
+    "mint-token.batch", "mint-token.window", "openbao.agent", "openbao.agent-check", "openbao.arc-keys",
+    "openbao.drill", "openbao.gate", "openbao.playbook", "openbao.playbook-check", "openbao.raft-check",
+    "openbao.raft-playbook", "openbao.raft-playbook-check", "openbao.raft-staff", "openbao.seal-migrate",
+    "openbao.snapshot-check", "openbao.staff", "openbao.transit-check", "openbao.unseal-open",
+    "openbao.unseal-playbook", "openbao.unseal-playbook-check", "order-setup.backup-key",
+    "order-setup.stripe-state-key", "order-setup.stripe-state-keys", "place-key.place", "reviewed-apply.apply",
+    "reviewed-apply.count", "reviewed-plan.plan", "role-self.run", "role-self.tools", "stack-setup.keys",
+    "stack-setup.state-key", "staff-keycloak.apply", "staff-keycloak.check", "team-gateway.apply",
+    "team-gateway.check", "team-gateway.layout", "tofu.list-outputs", "tofu.new-state-key", "tofu.plan",
+    "wazuh.agents", "wazuh.agents-check", "wazuh.manager", "wazuh.manager-check", "wazuh.status", "workstation.apply",
+    "workstation.check",
+))
+# 1118 tofu-apply-<stack>: these stacks have a named-go row of their own (reviewed-apply.apply-<stack>).
+NAMED_GO_APPLY = frozenset(("ci-runner", "clawrouter-access", "clawrouter-router", "keycloak", "keycloak-host", "vultr-identities"))
+SITTING_GOS = 16
+WINDOW_ENTRY = r"(order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|bootstrap-apply-revoke|widgets-setup|widgets-finish-mint|widgets-remint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|clawrouter-rotate-admin-token)"
+WINDOW_LIST = WINDOW_ENTRY + r"(," + WINDOW_ENTRY + r"){0,7}"
+
 
 def commands(original):
+    """The rows of one wire command, with the sitting route; refused: ValueError."""
+    sitting = sitting_rows(original)
+    return sitting if sitting else route(original)
+
+
+def go_hash(wire):
+    """A named-go wire's name at the window (mint-token go_hash)."""
+    return hashlib.sha256(("go:" + wire).encode()).hexdigest()
+
+
+def lane_key(rows):
+    """The lanes.toml row of one route."""
+    tool, *args = rows[0]
+    name = os.path.basename(tool).removeprefix("platform-")
+    if name == "reviewed-plan":
+        return "reviewed-plan.plan"
+    if name == "reviewed-apply":
+        return "reviewed-apply.count" if args[0] == "count" else (
+            "reviewed-apply.apply-" + args[0][5:] if args[0][5:] in NAMED_GO_APPLY else "reviewed-apply.apply")
+    if name == "role-self":
+        return "role-self.tools" if args[0] == "tools" else "role-self.run"
+    if name == "retire-worker":
+        return "retire-worker.delete"
+    if name == "key-window":
+        return "mint-token.window"
+    if name == "wazuh":
+        return "wazuh." + args[0] + ("-check" if "--check" in args else "")
+    if name == "batch" and args[0] == "timer":
+        return "batch.timer-" + args[1]
+    return name + "." + args[0]
+
+
+def needs_go(rows):
+    return rows[0][0] not in NO_GO and lane_key(rows) not in UNGATED
+
+
+def sitting_rows(original):
+    """sitting <keys>|- <digest>|- | <wire> | <wire> ...: one approval for the key entries and the named-go wires."""
+    head, *wires = original.split(" | ")
+    opened = re.fullmatch(r"sitting (?P<keys>-|" + WINDOW_LIST + r") (?P<digest>-|[0-9a-f]{64})", head)
+    if not opened:
+        return None
+    keys, digest = opened["keys"], opened["digest"]
+    entries = [] if keys == "-" else keys.split(",")
+    if (len(set(entries)) != len(entries) or not entries and not wires or len(wires) > SITTING_GOS
+            or len(set(wires)) != len(wires)):
+        raise ValueError("a sitting takes different key entries and at most 16 different named-go wires")
+    for wire in wires:
+        if wire.startswith(("sitting", "key-window", "admit", "job-")) or not needs_go(route(wire)):
+            raise ValueError("a sitting lists only named-go wire commands")
+    encoded = [base64.urlsafe_b64encode(wire.encode()).decode().rstrip("=") for wire in wires]
+    return [("/usr/local/sbin/platform-key-window", keys, digest, *encoded)]
+
+
+def route(original):
     plan = re.fullmatch(r"tofu-plan-(arc-a2a|ci-runner|clawrouter-access|clawrouter-router|clawsweeper-worker|console|crabbox-coordinator|customers|docs-site|edge-logs|edge-rules|estate|gateway-widgets|github|grafana|keycloak|keycloak-host|maintenance-gateway|oce-canary|octopool|prod-forge-gateway|prod-forge-openbao|retire|staff-keycloak|staff-keycloak-host|stripe|tailscale|vultr-identities|wazuh-host|work-gateway|xforge-p4-backup|zone-security) ([0-9a-f]{40})", original)
     if plan:
         return [("/usr/local/sbin/platform-reviewed-plan", "tofu/" + plan[1], plan[2])]
@@ -58,16 +153,14 @@ def commands(original):
     router = re.fullmatch(r"1287 clawrouter-(snapshot|rotate-admin-token)", original)
     if router:
         return [("/usr/local/libexec/platform-runner/platform-clawrouter", router[1])]
-    # One touch, one chain: the key window for a list of named key jobs (Samuel, 15 Nov 2026).
-    window = re.fullmatch(r"key-window ((order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|bootstrap-apply-revoke|widgets-setup|widgets-finish-mint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|clawrouter-rotate-admin-token)(,(order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|bootstrap-apply-revoke|widgets-setup|widgets-finish-mint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|clawrouter-rotate-admin-token)){0,7})", original)
-    # Each job once: the window gives each entry the key once (Deploy #1301 check 4).
-    if window and len(set(window[1].split(","))) == len(window[1].split(",")):
-        return [("/usr/local/sbin/platform-key-window", window[1])]
+    # The key window opens only as a sitting (sitting_rows): its key jobs are named-go
+    # jobs too, and a plain key window would spend Samuel's approval on jobs that the
+    # go gate then refuses (#1306 step 1 review).
     # Tools only, beside other jobs (#1193): platform-role-self refuses if the rest of the role would change.
     tools = re.fullmatch(r"tools-run ([0-9a-f]{40})", original)
     if tools:
         return [("/usr/local/sbin/platform-role-self", "tools", tools[1])]
-    widgets = re.fullmatch(r"1184 widgets-(state-key|bootstrap-plan|bootstrap|mint|setup|finish-mint|plan|apply|reconcile|clear-bootstrap-marker|box-check|tunnel-cut|openclaw-cut) ([0-9a-f]{40})", original)
+    widgets = re.fullmatch(r"1184 widgets-(state-key|bootstrap-plan|bootstrap|mint|setup|finish-mint|remint|plan|apply|reconcile|clear-bootstrap-marker) ([0-9a-f]{40})", original)
     if widgets:
         return [("/usr/local/sbin/platform-gateway-widgets", *widgets.groups())]
     cleanup = re.fullmatch(r"1266 stripe-cleanup-(check|apply) ([0-9a-f]{40})", original)
@@ -111,6 +204,10 @@ def commands(original):
     first = re.fullmatch(r"1191 keycloak-(bootstrap-delivery|management-handoff) ([0-9a-f]{40})", original)
     if first:
         return [("/usr/local/sbin/platform-keycloak", *first.groups())]
+    # #1333: the customer Keycloak role run (playbooks/keycloak.yml), with the theme JAR fetched on the gateway.
+    playbook = re.fullmatch(r"keycloak-playbook ([0-9a-f]{40})", original)
+    if playbook:
+        return [("/usr/local/sbin/platform-keycloak", "playbook", playbook[1])]
     # #1212/#1166: the console's two Keycloak admin keys from state outputs into OpenBao.
     # #1212 step 2: the Access groups of the console's admin route on the two keycloak-host keys.
     host_keys = re.fullmatch(r"1212 (keycloak-host-key-scopes|bootstrap-apply-revoke) ([0-9a-f]{40})", original)
@@ -137,8 +234,8 @@ def commands(original):
 
     # Piece E: one batch run for every change merged since the last good run.
     # Both accounts; the owner checks the map, the lanes and the commit itself.
-    # timer-on takes the Deploy record that holds Samuel's go (named-go lane); code
-    # cannot check the go itself, so the record is the check.
+    # timer-on takes the Deploy record that holds Samuel's go (named-go lane); the go
+    # gate (GO_CLAIM) runs it only in a sitting that lists it.
     if original in ("batch-status", "batch-timer-off"):
         return [("/usr/local/sbin/platform-batch", *original[len("batch-"):].split("-"))]
     batch = re.fullmatch(r"batch-plan ([0-9a-f]{40})|batch-run ([1-9][0-9]{0,6}) ([0-9a-f]{40})|batch-timer-on ([1-9][0-9]{0,6})", original)
@@ -152,7 +249,7 @@ def commands(original):
     pickup = re.fullmatch(r"781 device-pickup ([1-9][0-9]{0,6})", original)
     if pickup and int(pickup[1]) <= 4194304:
         return [("/usr/local/sbin/platform-device-pickup", pickup[1])]
-    match = re.fullmatch(r"(role-run|wazuh-manager|wazuh-agent-(?:gateway|keycloak|openbao|openbao-2|openbao-3|openbao-unseal)|wazuh-manager-check|wazuh-agent-(?:gateway|keycloak|openbao|openbao-2|openbao-3|openbao-unseal)-check) ([0-9a-f]{40})", original)
+    match = re.fullmatch(r"(role-run|wazuh-manager|wazuh-agent-(?:gateway|keycloak|openbao|openbao-2|openbao-3|openbao-4|openbao-5|openbao-unseal)|wazuh-manager-check|wazuh-agent-(?:gateway|keycloak|openbao|openbao-2|openbao-3|openbao-4|openbao-5|openbao-unseal)-check) ([0-9a-f]{40})", original)
     if not match:
         raise ValueError("expected a fixed job and full reviewed main SHA")
     job, sha = match.groups()
@@ -166,6 +263,8 @@ def commands(original):
         "wazuh-agent-openbao": [(root + "platform-wazuh", "agents", "prod-forge-openbao", sha)],
         "wazuh-agent-openbao-2": [(root + "platform-wazuh", "agents", "prod-forge-openbao-2", sha)],
         "wazuh-agent-openbao-3": [(root + "platform-wazuh", "agents", "prod-forge-openbao-3", sha)],
+        "wazuh-agent-openbao-4": [(root + "platform-wazuh", "agents", "prod-forge-openbao-4", sha)],
+        "wazuh-agent-openbao-5": [(root + "platform-wazuh", "agents", "prod-forge-openbao-5", sha)],
         "wazuh-agent-openbao-unseal": [(root + "platform-wazuh", "agents", "prod-forge-openbao-unseal", sha)],
     }
     if job.endswith("-check"):
@@ -184,19 +283,25 @@ def takes_input(rows):
                                              ("/usr/local/sbin/platform-order-setup", "replace-key"))
 
 
-def run_rows(rows, sink=None):
+def gate(wire, rows):
+    """The go claim row that must pass before a named-go job's rows, or None."""
+    return (GO_CLAIM, go_hash(wire)) if needs_go(rows) else None
+
+
+def run_rows(rows, sink=None, claim=None):
     """Run each owner in order; stop at the first nonzero. Same exit codes for both forms.
 
     Without a sink the owner inherits the SSH pipe (plain form). With a sink, stdout
     and stderr go through one pipe to sink(bytes), so a job's file keeps both in order.
     The input is empty for every job but the key input job in its plain form: its
     owner reads one key from this session, and this process never reads it.
+    A named-go job's claim row runs first, with no input: a refusal runs nothing.
     """
-    for row in rows:
+    for row in ([claim] if claim else []) + list(rows):
         try:
             if sink is None:
                 code = subprocess.run(["/usr/bin/sudo", "-n", *row], env=ENV,
-                                      stdin=None if takes_input(rows) else subprocess.DEVNULL).returncode
+                                      stdin=None if takes_input(rows) and row != claim else subprocess.DEVNULL).returncode
             else:
                 with subprocess.Popen(["/usr/bin/sudo", "-n", *row], env=ENV, stdin=subprocess.DEVNULL,
                                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as child:
@@ -275,7 +380,7 @@ def prune(root):
             continue
 
 
-def run_job(directory, rows):
+def run_job(directory, rows, claim=None):
     """The detached child: all output to the job's file, then the exit code."""
     out = os.open(directory / "output", os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
     with os.fdopen(out, "ab", buffering=0) as stream:
@@ -289,12 +394,12 @@ def run_job(directory, rows):
                 kept[0] += len(part)
                 if kept[0] >= JOB_OUTPUT_LIMIT:
                     stream.write(b"\n[job output limit reached; the job runs on, later output is not kept]\n")
-        code = run_rows(rows, sink)
+        code = run_rows(rows, sink, claim)
     write_file(directory / "exit", str(code))
     return code
 
 
-def detach(directory, rows):
+def detach(directory, rows, claim=None):
     """Double fork and a new session, so the job outlives the SSH connection."""
     first = os.fork()
     if first:
@@ -307,7 +412,7 @@ def detach(directory, rows):
         null = os.open(os.devnull, os.O_RDWR)
         for fd in (0, 1, 2):
             os.dup2(null, fd)
-        run_job(directory, rows)
+        run_job(directory, rows, claim)
     finally:
         os._exit(0)
 
@@ -368,7 +473,7 @@ def start_job(inner, account, caller=None):
     try:
         write_file(directory / "command", inner)
         write_file(directory / "caller", json.dumps({"caller": caller, **(certificate_identity() or {"key_id": None, "serial": None})}))
-        detach(directory, rows)
+        detach(directory, rows, gate(inner, rows))
     except OSError:
         shutil.rmtree(directory)  # Nothing started: leave no job that reads as lost.
         raise
@@ -459,8 +564,21 @@ def main():
                 print("admit: sudo refuses " + " ".join(row), file=sys.stderr)
                 return 3
             print("admit: allowed " + " ".join(row), file=sys.stderr)
+        claim = gate(original[len("admit "):], rows)
+        if claim:
+            listed = subprocess.run(["/usr/bin/sudo", "-n", "-l", *claim], env=ENV, stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if listed.returncode:
+                print("admit: sudo refuses " + " ".join(claim), file=sys.stderr)
+                return 3
+            # The route is there; whether a window lists it now is reported, not refused:
+            # an agent admits a job before it asks for the sitting.
+            listed = subprocess.run(["/usr/bin/sudo", "-n", claim[0], "--check", claim[1]], env=ENV,
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            print("admit: named-go: " + ("the open window lists this job" if listed.returncode == 0 else
+                  "no open window lists this job; it runs only in a sitting that lists it"), file=sys.stderr)
         return 0
-    return run_rows(rows)
+    return run_rows(rows, claim=gate(original, rows))
 
 
 if __name__ == "__main__":

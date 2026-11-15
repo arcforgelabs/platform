@@ -5,6 +5,7 @@ import importlib.machinery
 import importlib.util
 import io
 import os
+import stat
 import re
 import subprocess
 import sys
@@ -412,6 +413,54 @@ class RoleSelfTests(unittest.TestCase):
             rs.resolve(github, "o/r", "t", "b" * 40)
         with self.assertRaises(rs.Refused):
             rs.resolve(lambda *a: {"sha": "main"}, "o/r", "t", "main")
+
+    def test_a_role_run_never_goes_back_to_an_older_commit(self):
+        path = os.path.join(self.dest, "installed")
+        ref, shelves = os.path.join(self.dest, "box-users-sync.ref"), os.path.join(self.dest, "releases")
+        calls = []
+        def github(status):
+            return lambda method, url, token: calls.append(url) or {"status": status}
+        older = lambda status: rs.not_older(github(status), "o/r", "t", SHA, path, ref, shelves)
+        older("behind")  # a new box: no record, no pin, no shelf
+        os.mkdir(shelves)
+        os.mkdir(os.path.join(shelves, "c" * 40))
+        with self.assertRaisesRegex(rs.Refused, "a person must check"):
+            older("ahead")  # tools but no record: never fail open
+        with open(ref, "w") as f:
+            f.write("\n")  # the role's empty pin counts as none
+        os.chmod(ref, 0o644)  # as the role writes it, whatever the test's umask
+        with self.assertRaisesRegex(rs.Refused, "a person must check"):
+            older("ahead")
+        with open(ref, "w") as f:
+            f.write("d" * 40 + "\n")  # before this tool's first run: the role's own pin
+        os.chmod(ref, 0o644)
+        with self.assertRaisesRegex(rs.Refused, "never goes back"):
+            older("behind")
+        older("ahead")
+        self.assertEqual(calls[-1], "/repos/o/r/compare/" + "d" * 40 + "..." + SHA + "?per_page=1")
+        calls.clear()
+        rs.record("b" * 40, path)
+        self.assertEqual(open(path).read(), "b" * 40 + "\n")
+        self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
+        rs.not_older(github("behind"), "o/r", "t", "b" * 40, path, ref, shelves)  # the same commit again; the record wins
+        self.assertEqual(calls, [])
+        rs.not_older(github("ahead"), "o/r", "t", SHA, path, ref, shelves)
+        self.assertEqual(calls, ["/repos/o/r/compare/" + "b" * 40 + "..." + SHA + "?per_page=1"])
+        for status in ("behind", "diverged", "identical", None):
+            with self.subTest(status=status), self.assertRaisesRegex(rs.Refused, "never goes back"):
+                rs.not_older(github(status), "o/r", "t", SHA, path, ref, shelves)
+        os.chmod(path, 0o666)
+        with self.assertRaisesRegex(rs.Refused, "root-only"):
+            rs.not_older(github("ahead"), "o/r", "t", SHA, path, ref, shelves)
+        os.chmod(path, 0o600)
+        with open(path, "w") as f:
+            f.write("main\n")
+        with self.assertRaisesRegex(rs.Refused, "does not hold a commit"):
+            rs.not_older(github("ahead"), "o/r", "t", SHA, path, ref, shelves)
+        os.remove(path)
+        os.symlink(os.path.join(self.dest, "elsewhere"), path)
+        with self.assertRaises(OSError):
+            rs.not_older(github("ahead"), "o/r", "t", SHA, path, ref, shelves)
 
     def test_root_only(self):
         with mock.patch.object(rs.os, "geteuid", return_value=1000):

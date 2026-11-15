@@ -6,7 +6,8 @@
 #   gateway-deploy.sh keys       put the tunnel token (tofu/keycloak-host
 #                                output) and a new admin client secret in
 #                                OpenBao, each once; check the R2 key is there
-#   gateway-deploy.sh playbook   run playbooks/keycloak.yml with the keys
+#   gateway-deploy.sh playbook   fetch the pinned theme JAR, then run
+#                                playbooks/keycloak.yml with the keys
 #   gateway-deploy.sh realm      apply with durable arcforge management
 #   gateway-deploy.sh mail-delivery  copy the management client and the mail
 #                                token from OpenBao into plan/ and
@@ -38,6 +39,7 @@ tofu_apply() { # <stack>
   [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || die "this tree is not in a folder named by its commit; run it through platform-keycloak; nothing applied"
   "$PLATFORM_TOFU" apply "$1" "$COMMIT"
 }
+FETCH_THEME="${KEYCLOAK_FETCH_THEME:-$REPO/scripts/keycloak/fetch-theme.py}"
 
 usage() { die "usage: gateway-deploy.sh keys|playbook|realm|mail-delivery|bootstrap-delivery|management-handoff|console-handoff|migrate-management|check-management|retire-bootstrap|master-events|profile-schema|profile-schema-bootstrap|profile-review|profile-adopt|staff-status|staff-invite"; }
 [ $# -eq 1 ] || usage
@@ -111,7 +113,12 @@ playbook() {
         r2_access_key_id: ($k | rtrimstr("\n")), r2_secret_access_key: ($s | rtrimstr("\n"))}' \
       >"$run/host.json"
   )
+  # The theme JAR is on a release of the private repo: fetched here with a
+  # read-only token, checked against the role's pin, copied to the box.
+  "$FETCH_THEME" "$REPO/ansible/roles/keycloak/defaults/main.yml" "$run/theme.jar" ||
+    die "could not fetch the pinned theme JAR; nothing changed on the box"
   (cd "$REPO/ansible" && ansible-playbook playbooks/keycloak.yml --diff \
+    -e "keycloak_theme_jar=$run/theme.jar" \
     -e "keycloak_controller_secrets=$run/host.json")
 }
 
