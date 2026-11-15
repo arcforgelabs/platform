@@ -1,0 +1,109 @@
+# Upstream openclaw/openclaw .github/security-review-policy.yml, read by the
+# upstream scripts in .github/workflows/security-review.yml. Same format and
+# rules as upstream. Platform differences: the category paths below name
+# Platform files, and dependency files list our manifests and tool pins.
+#
+# Maintainer-review tier. A change to these paths needs a maintainer comment
+# `/allow-security-sensitive-change` on the current PR revision, unless the
+# author has Maintain or Admin access (then the notice is informational).
+# All paths are repository-relative globs, including hidden files/directories.
+# * matches within a path segment; ** crosses directories; {a,b} means either.
+# Matching is case-sensitive unless an exclusion says otherwise. Exclusions
+# apply only to product categories, never to dependency files. For overlapping
+# categories, the first matching category supplies the review guidance.
+
+exclude:
+  test-directories:
+    case-insensitive: true
+    paths:
+      - "**/{__tests__,test,tests,fixture,fixtures,test-support,test-helpers}"
+      - "**/{__tests__,test,tests,fixture,fixtures,test-support,test-helpers}/**"
+  test-files-and-support:
+    paths:
+      - "**/*.{test,spec,suite}.*"
+      - "**/test-*"
+  documentation:
+    case-insensitive: true
+    paths:
+      - "**/*.{md,mdx}"
+
+categories:
+  version-control:
+    description: Controls which local files and secrets can accidentally enter version control.
+    review: Check that local credentials and generated secret files stay ignored and SOPS recipients stay correct.
+    paths:
+      - ".gitignore"
+      - ".sops.yaml"
+      - "secrets/age-recipients/**"
+
+  credentials:
+    description: Controls stored secrets, secret custody, or the secret register.
+    review: Check storage, recipients, credential scope, and exposure in logs or outputs.
+    paths:
+      - "secrets/**"
+      - "docs/secrets/register.toml"
+      - "scripts/openbao/**"
+      - "ansible/roles/openbao/**"
+      - "ansible/roles/openbao-agent/**"
+      - "tofu/prod-forge-openbao/**"
+
+  gateway-access:
+    description: Controls who can run privileged provider writes from the gateway.
+    review: Check the operator sudo list, mint scripts, approval gates, and key placement.
+    paths:
+      - "ansible/roles/gateway-runner/**"
+      - "scripts/gateway/**"
+      - "tofu/prod-forge-gateway/**"
+
+  identity:
+    description: Controls sign-in, repository rules, or service access.
+    review: Check identity validation, roles, scopes, bypass actors, and revocation.
+    paths:
+      - "tofu/github/**"
+      - "tofu/keycloak/**"
+      - "tofu/keycloak-host/**"
+      - "tofu/staff-keycloak/**"
+      - "tofu/staff-keycloak-host/**"
+      - "ansible/roles/keycloak/**"
+      - "tofu/clawrouter-access/**"
+      - "tofu/tailscale/**"
+
+  network-edge:
+    description: Controls public edge rules or zone security.
+    review: Check what becomes reachable from the internet and who can reach it.
+    paths:
+      - "tofu/edge-rules/**"
+      - "tofu/zone-security/**"
+      - "tofu/modules/gateway-edge/**"
+
+  automation:
+    description: Controls CI, review rules, and the code that gates merges.
+    review: Check token permissions, untrusted input, triggers, and whether a gate gets weaker.
+    paths:
+      - ".github/workflows/**"
+      - ".github/actions/**"
+      - ".github/CODEOWNERS"
+      - ".github/security-review-policy.yml"
+      - ".github/zizmor.yml"
+      - ".github/actionlint.yaml"
+
+  security-checks:
+    description: Controls box policy, exceptions, or security monitoring.
+    review: Check whether the change weakens detection, protection, or remediation.
+    paths:
+      - "scripts/policy/**"
+      - "ansible/roles/wazuh-manager/**"
+      - "tofu/wazuh-host/**"
+
+# Manifests are analyzed for dependency-field changes. Lockfiles can be
+# autoscrubbed under the existing guard rules; other dependency files cannot.
+dependencies:
+  manifests:
+    - "**/*package.json"
+  lockfiles:
+    - "**/*package-lock.json"
+    - "**/*pnpm-lock.yaml"
+  other:
+    - "versions.yaml"
+    - ".gitmodules"
+    - ".github/workflow-lint-requirements.txt"
