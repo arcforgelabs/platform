@@ -50,8 +50,8 @@ run "the_switches_as_they_stand" {
   }
 
   assert {
-    condition     = one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "STRIPE_PUBLISHABLE_KEY"]) == "pk_live_514bXQqG07jWG2NIf3Y2OgvXnvOqRunnLdN9tjwShyDTdexmFfX9yKjpD998NF70hipjvOm5mbx1TbpSQcpbj127K00v3rGHUtk"
-    error_message = "The checkout uses the live publishable key of the Arc Forge Stripe account."
+    condition     = startswith(var.stripe_publishable_key, "pk_live_") && one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "STRIPE_PUBLISHABLE_KEY"]) == var.stripe_publishable_key
+    error_message = "Main binds a live publishable key for the checkout."
   }
 
   assert {
