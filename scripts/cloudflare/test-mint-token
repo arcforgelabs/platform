@@ -1310,13 +1310,15 @@ class KeyWindowTest(unittest.TestCase):
     def test_the_sudo_user_comes_from_the_process_environment(self):
         # A live process of our own, with and without SUDO_USER: the real /proc read.
         for env, want in (({"SUDO_USER": "arc-operator"}, "arc-operator"), ({}, None)):
-            child = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE,
-                                     env={"PATH": "/usr/bin:/bin", **env})
+            child = subprocess.Popen([sys.executable, "-c", "import sys; print('ready', flush=True); sys.stdin.read()"],
+                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, env={"PATH": "/usr/bin:/bin", **env})
             try:
+                self.assertEqual(child.stdout.readline(), b"ready\n")  # the child runs: its environment is its own
                 with self.subTest(env=env):
                     self.assertEqual(mt.environment_user(child.pid), want)
             finally:
                 child.communicate(b"")
+                child.stdout.close()
 
     def test_a_job_read_uses_an_open_window_first_and_falls_back_to_its_own_approval(self):
         with unittest.mock.patch.object(mt, "master_from_window", return_value=self.MASTER), \
