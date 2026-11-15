@@ -48,10 +48,14 @@ resource "keycloak_generic_protocol_mapper" "cloudflare_access_amr" {
   name            = "amr"
   protocol        = "openid-connect"
   protocol_mapper = "oidc-amr-mapper"
+  # Keycloak 26.8.1 adds introspection.token.claim = "true" to a new mapper
+  # and keeps it on every update, so the config names it. Without it each
+  # plan shows an update that changes nothing (proved 15 Nov 2026, Deploy #1301).
   config = {
-    "id.token.claim"       = "true"
-    "access.token.claim"   = "true"
-    "userinfo.token.claim" = "true"
+    "id.token.claim"            = "true"
+    "access.token.claim"        = "true"
+    "userinfo.token.claim"      = "true"
+    "introspection.token.claim" = "true"
   }
 }
 
