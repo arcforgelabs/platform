@@ -433,12 +433,13 @@ for form in "apply tofu/bootstrap $old" "destroy-target tofu/bootstrap test.item
 done
 rm -f /tmp/fake-sops-ran-as-root /tmp/tofu-source-proof
 (cd /tmp && printf 'no\n' | script -qec "platform-tofu apply tofu/bootstrap $newest" /dev/null) >/dev/null 2>&1 || true
-[ "$(cat /tmp/tofu-source-proof 2>/dev/null)" = main-b ] && pass "the floor commit itself runs again" || fail "the floor commit was refused"
-rm -f /tmp/tofu-source-proof
+# The stand-in OpenTofu adds one proof line for each call (init, plan).
+[ -s /tmp/tofu-source-proof ] && ! grep -qvx main-b /tmp/tofu-source-proof && pass "the floor commit itself runs again" || fail "the floor commit was refused"
+rm -f /tmp/fake-sops-ran-as-root /tmp/tofu-source-proof
 out="$(cd /tmp && printf 'no\n' | env PLATFORM_TOFU_OLDER_COMMIT="$old" script -qec "platform-tofu apply tofu/bootstrap $old" /dev/null 2>&1)" || true
-[ "$(cat /tmp/tofu-source-proof 2>/dev/null)" = main-a ] && grep -q 'PLATFORM_TOFU_OLDER_COMMIT' <<<"$out" &&
+[ -s /tmp/tofu-source-proof ] && ! grep -qvx main-a /tmp/tofu-source-proof && grep -q 'PLATFORM_TOFU_OLDER_COMMIT' <<<"$out" &&
   pass "root may go back for one named commit, and it is printed" || fail "root override: $out"
-rm -f /tmp/tofu-source-proof
+rm -f /tmp/fake-sops-ran-as-root /tmp/tofu-source-proof
 out="$(cd /tmp && printf 'no\n' | env PLATFORM_TOFU_OLDER_COMMIT="$newest" script -qec "platform-tofu apply tofu/bootstrap $old" /dev/null 2>&1)" || true
 grep -q 'not ahead of' <<<"$out" && [ ! -e /tmp/tofu-source-proof ] && pass "the override names one commit; another commit is still refused" || fail "override for another commit: $out"
 [ "$(cat /var/lib/platform-tofu-applied/bootstrap)" = "$newest" ] && pass "a run that was not applied leaves the floor" || fail "floor moved: $(cat /var/lib/platform-tofu-applied/bootstrap)"
