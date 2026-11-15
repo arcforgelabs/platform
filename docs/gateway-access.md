@@ -339,7 +339,7 @@ The separate Arc-only 1184 widgets-state-key|bootstrap-plan|bootstrap|mint|setup
 route runs only platform-gateway-widgets for Gandalf #1164. The bootstrap-plan
 mode shows its full refreshed plan without apply before the live go. Bootstrap admits
 ONLY the exact gateway-widgets bucket create in the full refreshed plan;
-DNS admits ONLY its fixed CNAME create. It grants no arbitrary stack, target,
+The stack admits ONLY its fixed tunnel rules and CNAME creates. It grants no arbitrary stack, target,
 flags, path, counts, shared samuel login, Aegis or Wit operation. State-key
 returns encrypted-only, repeat-stable custody for a later reviewed ciphertext
 PR and role install. Four separately scoped state/DNS tokens retain attended
@@ -349,20 +349,15 @@ device approval for the eight listed steps (the batch protocol of
 `1166 order-state-setup`); its revokes use `--missing-ok`. When the only
 pending file is a whole `bootstrap.pending`, setup ends its two tokens (one
 approval) and runs nothing else. Lane named-go.
-`1184 widgets-box-check|widgets-tunnel-cut|widgets-openclaw-cut SHA` is the
-Gandalf cut over the gateway's tailnet SSH (port 2222, key
-`/root/.ssh/gandalf-deploy`, `-F /dev/null`, `StrictHostKeyChecking=yes`,
-`ControlPath=none`). The host name comes from the reviewed
-`ansible/playbooks/gandalf-widgets.yml`. box-check reads only: the host keys
-Gandalf offers, which candidate user takes the gateway key (with its sudo and
-OpenClaw facts), the tunnel rules and the listener ports; until a pin, only
-box-check trusts the key it just scanned. Lane no-stop. tunnel-cut runs that
-playbook with `--check`, then live; openclaw-cut runs OpenClaw's native config
-batch (dry run, then real), restarts only on OpenClaw's own "Restart the
-gateway to apply." hint and requires `/readyz` 200. Both refuse until a
-reviewed pull request pins `HOST_KEY`, `TUNNEL_USER` and `OPENCLAW_USER` from
-box-check, and openclaw-cut refuses until the tunnel has its three rules.
-Lanes named-go.
+`1184 widgets-remint SHA` (the bridge, 15 Nov 2026) gives the plan and apply
+Cloudflare keys the account's tunnel right (Read for plan, Write for apply):
+under one device approval it ends each old key by its fixed name
+(`revoke --missing-ok`) and mints the new one, then writes each env file again
+with its kept R2 state fields. It runs only when both env files are there and
+no pending file is; `remint.pending` stays if it stops part way. Lane named-go.
+`widgets-plan` and `widgets-apply` then admit ONLY two creates: Gandalf's tunnel
+rules in code (`source = "cloudflare"`; chat, the sandbox, then a 404) and the
+widget CNAME. Nothing logs in to Gandalf.
 `1184 widgets-finish-mint SHA` ends a mint that stopped part way: it runs only
 when the one pending file is `mint.pending` and the job folder holds only the
 four known piece files. Under one device approval it keeps each piece that is

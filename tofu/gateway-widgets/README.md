@@ -2,12 +2,15 @@
 
 Platform #1164 repairs widget origins on hand-built Gateways.
 Gandalf goes first. Wit needs a later window.
-This stack creates only Gandalf's proxied sandbox CNAME.
-It does not own the existing tunnel, chat record, Access application or customer data.
+This stack creates Gandalf's tunnel rules in code and its proxied sandbox CNAME.
+This is the bridge Samuel chose on 15 Nov 2026: the rules move from a file on
+the box to Cloudflare, the gateway-edge way (chat, the sandbox, then a 404).
+It does not own the tunnel itself, the chat record, the Access application or
+customer data. The plan stops if another name in arcforge.au points to the tunnel.
 The rebuild remains #117.
 
 Use [the cut runbook](../../docs/plans/gandalf-widgets-1164.md).
-Install and verify ingress before DNS. Otherwise the widget name could reach chat.
+The rules are made before the CNAME (depends_on). Otherwise the widget name could reach chat.
 Use reviewed merged source, a Deploy record and the admitted gateway commands.
 
 ## First setup
@@ -24,13 +27,10 @@ existing admit prefix), with a full 40-character lowercase reviewed main SHA:
     1184 widgets-finish-mint SHA
     1184 widgets-plan SHA
     1184 widgets-apply SHA
-    1184 widgets-box-check SHA
-    1184 widgets-tunnel-cut SHA
-    1184 widgets-openclaw-cut SHA
+    1184 widgets-remint SHA
 
-The last three are the Gandalf cut over the gateway's tailnet SSH
-(docs/gateway-access.md): box-check reads only; the two cuts refuse until a
-reviewed pull request pins Gandalf's host key and its two users.
+widgets-remint gives the plan and apply keys the tunnel right
+(docs/gateway-access.md).
 
 No path, stack, target, count, flags, Wit or Aegis variant is admitted. Merge
 installs or activates nothing. Independent review/CI, an admitted role run,
