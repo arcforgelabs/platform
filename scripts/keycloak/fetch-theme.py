@@ -8,8 +8,7 @@ accounts-theme-v<version> of the private platform repo, so the Keycloak box
 cannot download it. The gateway fetches it here with a short-lived
 contents=read App token (platform-github-token), checks the SHA-256 against
 the role's pin and writes it root-only to <dest>; the keycloak role copies it
-to the box. With no keycloak_theme_version it writes nothing: the pin is
-still the public console release, which the box downloads. The token goes only to api.github.com: the asset API answers with
+to the box. The token goes only to api.github.com: the asset API answers with
 a redirect to GitHub's release-asset host, which is followed without it.
 """
 import hashlib
@@ -108,9 +107,6 @@ def main() -> None:
 
     with open(sys.argv[1]) as f:
         defaults = yaml.safe_load(f)
-    if not defaults.get("keycloak_theme_version"):
-        print("theme: pinned to the public console release; the box downloads it", file=sys.stderr)
-        return
     repo, tag, name, sha = pin(defaults)
     try:
         token = load_token_tool().installation_token({"contents": "read"}, repo.split("/", 1)[1])

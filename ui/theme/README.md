@@ -66,8 +66,7 @@ the gateway with a short-lived `contents=read` App token
 (`scripts/keycloak/fetch-theme.py`), checks its SHA-256 against the pin and
 the role copies it to the box. A new release goes live by a pull request that
 sets `keycloak_theme_version` and `keycloak_theme_sha256` (from the release's
-`.sha256` file), then the role run on its Deploy record. Until that first pin
-bump the role downloads v0.3.0 from the public console release.
+`.sha256` file), then the role run on its Deploy record.
 
 The staff realm uses only the email theme, which this change does not alter;
 `ansible/roles/staff-keycloak` keeps v0.3.0 until a staff page needs a newer
