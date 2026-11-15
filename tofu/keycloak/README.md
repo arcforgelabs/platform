@@ -193,6 +193,15 @@ prod-forge-gateway under `/etc/arcforge/secrets/platform/`.
   management client (the same fields `migrate-management` merges). OpenBao
   stays the source. The token works only from the Keycloak
   box's addresses, so the copy cannot send mail from the gateway.
+  The durable client is first made by a reviewed apply (#1191): until it
+  is in OpenBao, `bootstrap-delivery` (Arc: `1191 keycloak-bootstrap-delivery
+  SHA`, named go) puts the master bootstrap client in `apply/keycloak.env`
+  only, and the mail token in both files. Then the count, the reviewed apply
+  with Samuel's go, and `management-handoff` (Arc: `1191
+  keycloak-management-handoff SHA`, named go): it stores the new client in
+  OpenBao with check-and-set 0, checks that it reads arcforge and gets 403
+  for master, and puts it in both files in place of the bootstrap client.
+  This is `migrate-management` with every live change behind exact counts.
   Rotate through the reviewed mint/realm procedure, run `mail-delivery`
   again, then revoke the old token. The plan route also needs the planned
   read-only Cloudflare token (`keycloak-provider-plan`, below); until it is
