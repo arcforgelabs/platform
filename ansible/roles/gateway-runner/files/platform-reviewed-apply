@@ -88,22 +88,11 @@ IMPORTS = {
 # adds it. The Deploy record names them beside the counts. Anything else of that
 # kind still stops the run, and a delete never comes with a create (replace).
 # Once applied, the rows leave the plan, so the list does not block a later plan.
-RETIRED = {
-    # #1191: the arcforge sign-in flow's organization step, out of code since
-    # #1069 (it made sign-in two pages); the master realm events, which the
-    # private master-events operation owns (a removed block, destroy = false).
-    "tofu/keycloak": (
-        ('keycloak_authentication_execution.browser_organization_condition', "delete"),
-        ('keycloak_authentication_execution.browser_organization_login', "delete"),
-        ('keycloak_authentication_subflow.browser_organization_conditional', "delete"),
-        ('keycloak_authentication_subflow.browser_organization', "delete"),
-        ('keycloak_realm_events.realm["master"]', "forget"),
-    ),
+RETIRED: dict = {
+    # Empty. #1315 listed the six tofu/keycloak rows of #1191 for one apply;
+    # that apply ran (Deploy #1301), so the rows are gone and so is the list.
 }
-MOVES = {
-    # #1191: the arcforge realm events, renamed with no change in Keycloak.
-    "tofu/keycloak": (('keycloak_realm_events.realm["arcforge"]', 'keycloak_realm_events.application["arcforge"]'),),
-}
+MOVES: dict = {}
 
 
 class Refused(Exception):
