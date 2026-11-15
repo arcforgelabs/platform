@@ -102,6 +102,8 @@ platform_repo_root: "{{ playbook_dir }}/../.."
 # each sign-in); an agent has its own account and key (#1106).
 #   - name: samuel
 #     ssh_public_key: verify-required sk-ssh-ed25519@openssh.com AAAA... arc-keychain-yk
+#     ssh_backup_keys:          # optional: backup YubiKeys, same rules
+#       - verify-required sk-ssh-ed25519@openssh.com AAAA... arc-backup-1-yk
 #     comment: YubiKey "keychain", PIN and touch each sign-in
 #   - name: forge-agent
 #     ssh_public_key: ssh-ed25519 AAAA... workstation-01 agents

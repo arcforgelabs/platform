@@ -92,9 +92,11 @@
     label: "{{ item.name }}"
 
 # Exactly one key, owned by root, so the operator cannot add another.
-- name: Set each operator's one SSH key
+# A person may add backup YubiKeys (ssh_backup_keys): each is one more
+# verify-required key line for the same account.
+- name: Set each operator's SSH keys
   ansible.builtin.copy:
-    content: "{{ item.ssh_public_key }}\n"
+    content: "{{ ([item.ssh_public_key] + (item.ssh_backup_keys | default([]))) | join('\n') }}\n"
     dest: "/home/{{ item.name }}/.ssh/authorized_keys"
     owner: root
     group: root
