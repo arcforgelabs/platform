@@ -17,7 +17,8 @@ pull request (secrets/tofu-state/stripe.sops.yaml). A second run prints the
 same ciphertext; it never makes a second key.
 
 state-buckets: makes the R2 state buckets of tofu/stripe,
-tofu/clawrouter-access and tofu/clawrouter-router (#1279) through tofu/bootstrap, and nothing else. One token
+tofu/clawrouter-access, tofu/clawrouter-router (#1279) and tofu/ci-runner
+(#1316) through tofu/bootstrap, and nothing else. One token
 with R2 write on the account, for 1 hour, is minted with a person's approval
 and revoked with a second approval when the job ends. The saved plan may hold
 only creates of those buckets with their exact names; a second plan must be
@@ -177,6 +178,11 @@ KEY_SLOTS = {
     # sandbox key (replace-key): live credits, then ClawRouter activation.
     "metronome-console": ("apply/console.env", "TF_VAR_metronome_api_key"),
     "metronome-gateway": ("clawrouter/metronome-key",),
+    # The OpenAI API key of the project "arcforge boxes" (US$20 a month cap,
+    # Samuel's card 14 Nov 2026): platform-clawrouter ensure-box copies it into
+    # each account's router grant. Placed in the ClawRouter activation record;
+    # replace-key at a rotation (Samuel's card 15 Nov 2026: everyday infra).
+    "openai-boxes": ("clawrouter/openai-boxes-key",),
 }
 # The only key a job takes out again: it is deleted at Vultr the same day.
 REMOVE_SLOTS = ("vultr-owner",)
@@ -191,7 +197,7 @@ BACKUP_ENV = "/etc/arcforge/secrets/customers/{box}-backup.env"  # platform-orde
 ACCOUNT = "fdc03af65091401927c0557d895df743"
 GATEWAY_IP = "194.195.127.214/32"  # the gateway's egress (defaults/main.yml platform_ip_deny)
 # The state buckets this job may make, and the one it leaves out of its plan.
-STATE_BUCKETS = ("clawrouter-access", "clawrouter-router", "stripe")
+STATE_BUCKETS = ("ci-runner", "clawrouter-access", "clawrouter-router", "stripe")
 EXCLUDE = 'cloudflare_r2_bucket.state["gateway-widgets"]'
 PLAN = "order-setup.tfplan"
 RS = None

@@ -1,0 +1,96 @@
+# Build the Arc Forge sign-in theme JAR (ui/theme: Keycloak login and email
+# theme "arcforge") and attach it, with its SHA-256, to a platform release
+# accounts-theme-v<version>. The gateway fetches that file for the
+# ansible/roles/keycloak run and checks the hash from its pin.
+# Replaces the releases of the archived arcforgelabs/console repository
+# (Samuel, 15 Nov 2026). Manual only, from main only. dry_run defaults to
+# true: it builds and uploads the JAR as a workflow artifact and releases
+# nothing. A real run is a release and needs Samuel's go each time. The
+# build holds no secret; only the release job can write, and only a release.
+name: Accounts Theme Release
+run-name: "accounts-theme-release.yml v${{ inputs.version }} ${{ inputs.dry_run && 'build' || 'release' }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Theme version, for example 0.4.0 (tag accounts-theme-v<version>)
+        required: true
+        type: string
+      dry_run:
+        description: Build and check only; make no release
+        required: false
+        default: true
+        type: boolean
+
+permissions: {}
+
+concurrency:
+  group: accounts-theme-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: ui
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+    - name: Check the version and the branch
+      working-directory: .
+      run: |
+        [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "version must be X.Y.Z"; exit 1; }
+        [ "$GITHUB_REF" = refs/heads/main ] || { echo "run this from main only"; exit 1; }
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
+    - run: corepack enable
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: 22
+    - run: pnpm install --frozen-lockfile
+    - run: pnpm --filter @arcforgelabs/accounts-theme build:jar
+    - name: Name the JAR and write its SHA-256
+      run: |
+        out="$RUNNER_TEMP/release"
+        mkdir -p "$out"
+        jar="arcforge-keycloak-theme-$VERSION.jar"
+        cp theme/dist_keycloak/arcforge-keycloak-theme.jar "$out/$jar"
+        (cd "$out" && sha256sum "$jar" > "$jar.sha256" && cat "$jar.sha256")
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: accounts-theme
+        path: ${{ runner.temp }}/release/
+        if-no-files-found: error
+        retention-days: 7
+
+  release:
+    needs: build
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    env:
+      VERSION: ${{ inputs.version }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+    # The release job checks out nothing and runs no package: it takes the
+    # build job's artifact with the gh CLI that the runner image has.
+    - name: Fetch the build
+      run: gh run download "$GITHUB_RUN_ID" -n accounts-theme -D "$RUNNER_TEMP/release"
+    - name: Make the release (a tag that exists is refused)
+      run: |
+        tag="accounts-theme-v$VERSION"
+        if gh release view "$tag" >/dev/null 2>&1; then echo "$tag exists already"; exit 1; fi
+        cd "$RUNNER_TEMP/release"
+        sha256sum -c ./*.sha256
+        gh release create "$tag" ./* --target "$GITHUB_SHA" --title "Sign-in theme $VERSION" \
+          --notes "Keycloak theme arcforge (ui/theme) built from $GITHUB_SHA. Pin it in ansible/roles/keycloak (keycloak_theme_version, keycloak_theme_sha256) with the SHA-256 in the .sha256 file."

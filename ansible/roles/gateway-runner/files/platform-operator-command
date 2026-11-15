@@ -71,7 +71,7 @@ UNGATED = frozenset((
     "workstation.check",
 ))
 # 1118 tofu-apply-<stack>: these stacks have a named-go row of their own (reviewed-apply.apply-<stack>).
-NAMED_GO_APPLY = frozenset(("clawrouter-access", "clawrouter-router", "keycloak", "keycloak-host", "vultr-identities"))
+NAMED_GO_APPLY = frozenset(("ci-runner", "clawrouter-access", "clawrouter-router", "keycloak", "keycloak-host", "vultr-identities"))
 SITTING_GOS = 16
 WINDOW_ENTRY = r"(order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|bootstrap-apply-revoke|widgets-setup|widgets-finish-mint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|clawrouter-rotate-admin-token)"
 WINDOW_LIST = WINDOW_ENTRY + r"(," + WINDOW_ENTRY + r"){0,7}"
@@ -133,11 +133,11 @@ def sitting_rows(original):
 
 
 def route(original):
-    plan = re.fullmatch(r"tofu-plan-(arc-a2a|clawrouter-access|clawrouter-router|clawsweeper-worker|console|crabbox-coordinator|customers|docs-site|edge-logs|edge-rules|estate|gateway-widgets|github|grafana|keycloak|keycloak-host|maintenance-gateway|oce-canary|octopool|prod-forge-gateway|prod-forge-openbao|retire|staff-keycloak|staff-keycloak-host|stripe|tailscale|vultr-identities|wazuh-host|work-gateway|xforge-p4-backup|zone-security) ([0-9a-f]{40})", original)
+    plan = re.fullmatch(r"tofu-plan-(arc-a2a|ci-runner|clawrouter-access|clawrouter-router|clawsweeper-worker|console|crabbox-coordinator|customers|docs-site|edge-logs|edge-rules|estate|gateway-widgets|github|grafana|keycloak|keycloak-host|maintenance-gateway|oce-canary|octopool|prod-forge-gateway|prod-forge-openbao|retire|staff-keycloak|staff-keycloak-host|stripe|tailscale|vultr-identities|wazuh-host|work-gateway|xforge-p4-backup|zone-security) ([0-9a-f]{40})", original)
     if plan:
         return [("/usr/local/sbin/platform-reviewed-plan", "tofu/" + plan[1], plan[2])]
     # #1118: apply at the Deploy record's exact add and change counts; no delete.
-    apply = re.fullmatch(r"1118 tofu-apply-(prod-forge-openbao|grafana|stripe|console|clawrouter-access|clawrouter-router|keycloak|keycloak-host|vultr-identities) ([0-9a-f]{40}) (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})", original)
+    apply = re.fullmatch(r"1118 tofu-apply-(prod-forge-openbao|grafana|stripe|console|clawrouter-access|clawrouter-router|keycloak|keycloak-host|vultr-identities|ci-runner) ([0-9a-f]{40}) (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})", original)
     if apply:
         return [("/usr/local/sbin/platform-reviewed-apply", "tofu/" + apply[1], apply[2], apply[3], apply[4])]
     # #1191: the counts of a plan with the apply keys (no read-only plan key yet); never applies.
@@ -179,7 +179,7 @@ def route(original):
         return [("/usr/local/sbin/platform-order-setup", order[1], order[2])]
     # A console-made key of the order, on this session's input, for one fixed slot. No commit:
     # the installed place-key writes it. remove-key takes the one-time Vultr owner key out again.
-    keyed = re.fullmatch(r"1166 order-(place-key|replace-key)-(stripe-plan|stripe-apply|console-checkout|runner-stripe|vultr-owner|metronome-console|metronome-gateway)", original)
+    keyed = re.fullmatch(r"1166 order-(place-key|replace-key)-(stripe-plan|stripe-apply|console-checkout|runner-stripe|vultr-owner|metronome-console|metronome-gateway|openai-boxes)", original)
     if keyed:
         return [("/usr/local/sbin/platform-order-setup", keyed[1], keyed[2])]
     if original == "1166 order-remove-key-vultr-owner":

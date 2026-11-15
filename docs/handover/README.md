@@ -86,7 +86,7 @@ Ask for all of them in one message, with a link, and only when everything is rea
 | Typed go line | The thread that runs the step | `go queue <n>`, or `go window <n> for <h>h`, plus `with deletes ...`. Send the line as its own plain message so he can copy it on a phone. |
 | YubiKey sign-in (staff Keycloak) | Window that `scripts/openbao/staff-approve.sh` opens on workstation-01 | One sign-in covers up to 8 key reads (`--count N`). With `--expect`, his queue go stands for the typed `yes`. Ask for a `yes` only when the window waits for it. Admin steps need his admin passkey. |
 | identity@ Google sign-in with YubiKey | workstation-01 | For a one-hour Google token (`scripts/gcp/place-token`). |
-| Bitwarden unlock | Bitwarden desktop on workstation-01 | Two uses: the Bitwarden SSH agent holds the key for gateway SSH from workstation-01, and `bitwarden-guard` reads a human-held item that is not in OpenBao yet. Bitwarden Secrets Manager is empty and retired (#30); Password Manager stays. |
+| Bitwarden unlock | Bitwarden desktop on workstation-01 | Two uses: the Bitwarden SSH agent holds the `forge-agent` key that the workstation-01 agents use for gateway SSH (`forge-agent@prod-forge-gateway`; Samuel's own `samuel` account uses a key on his YubiKey, #1106), and `bitwarden-guard` reads a human-held item that is not in OpenBao yet. Bitwarden Secrets Manager is empty and retired (#30); Password Manager stays. |
 | Console click | Provider console | Only where the provider has no API; `scripts/gateway/place-copied` moves the value with no paste. |
 
 Never ask him to copy a value, paste at a prompt, or run a command.

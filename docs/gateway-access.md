@@ -7,9 +7,37 @@ Samuel for anything there.
 
 There is no sudo password on the gateway, and there is no root shell.
 
-- Each ordinary key-based operator account (today only `samuel`, `ansible/inventory/hosts.yml`)
+- Each ordinary key-based operator account (`samuel` and `forge-agent`, `ansible/inventory/hosts.yml`)
   has a locked password (`password: "!"`, `tasks/operators.yml`) and one SSH
   key.
+- Agents on workstation-01 sign in as `forge-agent@prod-forge-gateway`. The
+  key is in the Bitwarden SSH agent on workstation-01. Each sign-in sends the
+  high email (Wazuh rule 100304).
+- The repo scripts call `ssh prod-forge-gateway` with no user
+  (`scripts/gateway`, `scripts/gcp`, `scripts/openbao`, `scripts/tailscale`),
+  and the repo does not manage the SSH client config. So `~/.ssh/config` on
+  workstation-01 must set `User forge-agent` for `Host prod-forge-gateway`.
+  Without it the scripts try another user, and sshd refuses them. At the
+  #1106 cut-over, change this right after the gateway role run, and prove
+  both sign-ins before the old `samuel` session closes.
+- `forge-agent` has its own home on the gateway. `platform-tofu` runs the
+  caller's checkout, so make a clean checkout there before the first plan.
+- `samuel` is Samuel's own account. Its key is held on his YubiKey, and each
+  new sign-in needs his PIN and a touch (#1106). The key is resident and
+  made with `-O verify-required`, as `scripts/yubikey-setup.sh` makes it;
+  without that option the client does not ask for the PIN and sshd refuses
+  the sign-in. A sign-in with this key is record only (Wazuh rule 100305,
+  which pins the key's fingerprint); with any other key it sends the high
+  email (100302).
+- Samuel's client uses its own `Host` entry (for example `gateway-samuel`):
+  `HostName prod-forge-gateway`, `User samuel`, `IdentityFile
+  ~/.ssh/arc-keychain-yk`, `IdentitiesOnly yes`, `IdentityAgent none`,
+  `ControlMaster no`, `ControlPath none` and `ForwardAgent no`. A shared
+  connection would let any process of the same local user open a session as
+  `samuel` with no PIN, no touch and no sign-in line for Wazuh. With these
+  settings an agent cannot sign in as `samuel`. It is better that Samuel
+  signs in as `samuel` from his laptop, not from workstation-01, where the
+  agents run.
 - sudo lets an operator run a fixed list of commands, with `NOPASSWD`, and
   nothing else. The owner of that list is
   [`sudoers-operators.j2`](../ansible/roles/gateway-runner/templates/sudoers-operators.j2)
@@ -547,7 +575,7 @@ typed yes when the task authority already covers the step: the
 | Step | When |
 |---|---|
 | identity@ Google sign-in with his YubiKey on workstation-01 | A one-hour Google token for a GCP stack (`scripts/gcp/place-token`) |
-| Bitwarden unlock on workstation-01 | A key read by `bitwarden-guard` that is not in OpenBao yet |
+| Bitwarden unlock on workstation-01 | The `forge-agent` key for gateway SSH (Bitwarden SSH agent), and a key read by `bitwarden-guard` that is not in OpenBao yet |
 | YubiKey sign-in in the window that `scripts/openbao/staff-approve.sh` opens (with `--expect`, no typed `yes`) | One batch of `mint-token` and `linode-mint-token` runs, at most 8: each run reads the Cloudflare master or the Linode parent from OpenBao once (platform#221, #690) |
 | A provider console click (for example **Copy** on a new Tailscale OAuth client) | Only where the provider has no API; `scripts/gateway/place-copied` then moves it with no paste |
 

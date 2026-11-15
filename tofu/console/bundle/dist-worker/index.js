@@ -1100,7 +1100,7 @@ function normalizeHeaders(obj) {
 }
 __name(normalizeHeaders, "normalizeHeaders");
 function normalizeHeader(header) {
-  return header.split("-").map((text2) => text2.charAt(0).toUpperCase() + text2.substr(1).toLowerCase()).join("-");
+  return header.split("-").map((text3) => text3.charAt(0).toUpperCase() + text3.substr(1).toLowerCase()).join("-");
 }
 __name(normalizeHeader, "normalizeHeader");
 function pascalToCamelCase(name) {
@@ -1476,15 +1476,15 @@ var FetchHttpClientResponse = class _FetchHttpClientResponse extends HttpClientR
     return this._res.body;
   }
   async toJSON() {
-    let text2;
+    let text3;
     try {
-      text2 = await this._requestTimeout.guard(this._res.text());
+      text3 = await this._requestTimeout.guard(this._res.text());
     } catch (e) {
       throw HttpClient.makeResponseBodyError(e);
     } finally {
       this._requestTimeout.release();
     }
-    return this._parseResponseBody(text2);
+    return this._parseResponseBody(text3);
   }
   static _transformHeadersToObject(headers2) {
     const headersObj = {};
@@ -20620,8 +20620,8 @@ var Stripe = class _Stripe {
       return {};
     }
     const isString = typeof config === "string";
-    const isObject3 = config === Object(config) && !Array.isArray(config);
-    if (!isObject3 && !isString) {
+    const isObject4 = config === Object(config) && !Array.isArray(config);
+    if (!isObject4 && !isString) {
       throw new Error("Config must either be an object or a string");
     }
     if (isString) {
@@ -20848,10 +20848,10 @@ function metronomeClient(key) {
       body: body4 === void 0 ? void 0 : JSON.stringify(body4),
       signal: AbortSignal.timeout(1e4)
     });
-    const text2 = await res.text();
+    const text3 = await res.text();
     let data;
     try {
-      data = text2 ? JSON.parse(text2) : null;
+      data = text3 ? JSON.parse(text3) : null;
     } catch {
       data = null;
     }
@@ -21738,6 +21738,275 @@ function clawsFor(email, records, on = []) {
   })).sort((a, b) => a.label.localeCompare(b.label));
 }
 __name(clawsFor, "clawsFor");
+
+// worker/errors.ts
+var PLACEHOLDER_DSN = "https://console@platform.arcforge.au/1";
+var MAX_REPORT = 64 * 1024;
+function parseDsn(value) {
+  if (!value) return null;
+  try {
+    const u = new URL(value);
+    const projectId = u.pathname.replace(/^\/+/, "");
+    if (u.protocol !== "https:" || !u.username || !/^\d+$/.test(projectId))
+      return null;
+    return { dsn: value, host: u.host, projectId };
+  } catch {
+    return null;
+  }
+}
+__name(parseDsn, "parseDsn");
+var EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+function redact(text3) {
+  return text3.replace(EMAIL, "[email]");
+}
+__name(redact, "redact");
+function pathOnly(url) {
+  if (typeof url !== "string") return void 0;
+  try {
+    const u = new URL(url, "https://platform.invalid");
+    return u.pathname;
+  } catch {
+    return void 0;
+  }
+}
+__name(pathOnly, "pathOnly");
+function isObject3(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+__name(isObject3, "isObject");
+var text2 = /* @__PURE__ */ __name((value, max = 200) => typeof value === "string" ? redact(value).slice(0, max) : void 0, "text");
+var num = /* @__PURE__ */ __name((value) => typeof value === "number" && Number.isFinite(value) ? value : void 0, "num");
+function scrubFrame(frame) {
+  if (!isObject3(frame)) return null;
+  const path = /* @__PURE__ */ __name((v) => {
+    if (typeof v !== "string") return void 0;
+    const p = v.startsWith("http") ? pathOnly(v) : v.split(/[?#]/)[0];
+    return p === void 0 ? void 0 : redact(p).slice(0, 500);
+  }, "path");
+  return {
+    filename: path(frame.filename),
+    abs_path: path(frame.abs_path),
+    function: text2(frame.function),
+    module: text2(frame.module),
+    lineno: num(frame.lineno),
+    colno: num(frame.colno),
+    in_app: typeof frame.in_app === "boolean" ? frame.in_app : void 0
+  };
+}
+__name(scrubFrame, "scrubFrame");
+function scrubStack(stack) {
+  if (!isObject3(stack) || !Array.isArray(stack.frames)) return void 0;
+  return {
+    frames: stack.frames.slice(-50).map(scrubFrame).filter((f) => f !== null)
+  };
+}
+__name(scrubStack, "scrubStack");
+function scrubMechanism(mechanism) {
+  if (!isObject3(mechanism)) return void 0;
+  return {
+    type: text2(mechanism.type, 50),
+    handled: typeof mechanism.handled === "boolean" ? mechanism.handled : void 0
+  };
+}
+__name(scrubMechanism, "scrubMechanism");
+function scrubTags(tags) {
+  if (!isObject3(tags)) return void 0;
+  const out = {};
+  for (const [k, v] of Object.entries(tags).slice(0, 20))
+    if (typeof v === "string") out[redact(k).slice(0, 32)] = text2(v);
+  return out;
+}
+__name(scrubTags, "scrubTags");
+function scrubEvent(event) {
+  const out = {};
+  for (const k of [
+    "event_id",
+    "timestamp",
+    "platform",
+    "level",
+    "logger",
+    "release",
+    "environment"
+  ])
+    if (typeof event[k] === "string" || typeof event[k] === "number")
+      out[k] = event[k];
+  const tags = scrubTags(event.tags);
+  if (tags) out.tags = tags;
+  if (isObject3(event.sdk))
+    out.sdk = {
+      name: text2(event.sdk.name, 64),
+      version: text2(event.sdk.version, 32)
+    };
+  if (typeof event.message === "string") out.message = text2(event.message, 2e3);
+  const exception = event.exception;
+  if (isObject3(exception) && Array.isArray(exception.values))
+    out.exception = {
+      values: exception.values.slice(0, 5).filter(isObject3).map((v) => ({
+        type: text2(v.type),
+        value: text2(v.value, 2e3),
+        mechanism: scrubMechanism(v.mechanism),
+        stacktrace: scrubStack(v.stacktrace)
+      }))
+    };
+  const path = isObject3(event.request) ? pathOnly(event.request.url) : void 0;
+  if (path) out.request = { url: path };
+  const contexts = event.contexts;
+  if (isObject3(contexts)) {
+    const keep = {};
+    for (const k of ["browser", "os", "device", "runtime"]) {
+      const c = contexts[k];
+      if (isObject3(c))
+        keep[k] = Object.fromEntries(
+          ["name", "version", "family", "model"].filter((f) => typeof c[f] === "string").map((f) => [f, text2(c[f], 64)])
+        );
+    }
+    out.contexts = keep;
+  }
+  const crumbs = event.breadcrumbs;
+  const list = Array.isArray(crumbs) ? crumbs : isObject3(crumbs) ? crumbs.values : void 0;
+  if (Array.isArray(list))
+    out.breadcrumbs = list.filter(isObject3).filter((b) => b.category === "navigation").slice(-20).map((b) => {
+      const data = isObject3(b.data) ? b.data : {};
+      return {
+        category: "navigation",
+        timestamp: num(b.timestamp),
+        data: { from: pathOnly(data.from), to: pathOnly(data.to) }
+      };
+    });
+  return out;
+}
+__name(scrubEvent, "scrubEvent");
+function rewriteEnvelope(body4, dsn) {
+  const lines = body4.split("\n");
+  let header;
+  try {
+    header = JSON.parse(lines[0]);
+  } catch {
+    return null;
+  }
+  if (!isObject3(header) || header.dsn !== PLACEHOLDER_DSN) return null;
+  const items = [];
+  for (let i = 1; i + 1 < lines.length; i += 2) {
+    let item;
+    let payload;
+    try {
+      item = JSON.parse(lines[i]);
+      if (!isObject3(item) || item.type !== "event") continue;
+      payload = JSON.parse(lines[i + 1]);
+    } catch {
+      return null;
+    }
+    if (!isObject3(payload)) return null;
+    const clean = JSON.stringify(scrubEvent(payload));
+    items.push(
+      JSON.stringify({
+        type: "event",
+        length: new TextEncoder().encode(clean).length
+      }),
+      clean
+    );
+  }
+  if (!items.length) return null;
+  const head = {
+    event_id: text2(header.event_id, 64),
+    sent_at: text2(header.sent_at, 64),
+    dsn
+  };
+  return [JSON.stringify(head), ...items].join("\n") + "\n";
+}
+__name(rewriteEnvelope, "rewriteEnvelope");
+async function readCapped(request, max) {
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const chunks = [];
+  let size = 0;
+  for (; ; ) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  const all = new Uint8Array(size);
+  let at2 = 0;
+  for (const c of chunks) {
+    all.set(c, at2);
+    at2 += c.byteLength;
+  }
+  return new TextDecoder().decode(all);
+}
+__name(readCapped, "readCapped");
+async function forward(target, envelope, fetcher) {
+  return fetcher(`https://${target.host}/api/${target.projectId}/envelope/`, {
+    method: "POST",
+    headers: { "content-type": "application/x-sentry-envelope" },
+    body: envelope
+  });
+}
+__name(forward, "forward");
+async function handleErrorReport(request, env, fetcher = fetch) {
+  if (request.method !== "POST") return new Response(null, { status: 405 });
+  if (!env.CONSOLE_ORIGIN || request.headers.get("origin") !== env.CONSOLE_ORIGIN)
+    return new Response(null, { status: 403 });
+  const length = Number(request.headers.get("content-length") ?? "0");
+  if (!Number.isFinite(length) || length > MAX_REPORT)
+    return new Response(null, { status: 413 });
+  const target = parseDsn(env.SENTRY_DSN);
+  if (!target) return new Response(null, { status: 204 });
+  const body4 = await readCapped(request, MAX_REPORT);
+  if (body4 === null) return new Response(null, { status: 413 });
+  const envelope = rewriteEnvelope(body4, target.dsn);
+  if (!envelope) return new Response(null, { status: 400 });
+  const res = await forward(target, envelope, fetcher);
+  return new Response(null, { status: res.ok ? 200 : 502 });
+}
+__name(handleErrorReport, "handleErrorReport");
+function workerEvent(error, path, now = Date.now()) {
+  const e = error instanceof Error ? error : new Error(String(error));
+  return {
+    event_id: crypto.randomUUID().replace(/-/g, ""),
+    timestamp: now / 1e3,
+    platform: "javascript",
+    level: "error",
+    logger: "worker",
+    environment: "production",
+    tags: { side: "worker" },
+    exception: {
+      values: [
+        {
+          type: redact(e.name),
+          value: redact(e.message),
+          stacktrace: e.stack ? {
+            frames: e.stack.split("\n").slice(1, 30).reverse().map((l) => ({ function: redact(l.trim()) }))
+          } : void 0
+        }
+      ]
+    },
+    request: { url: path }
+  };
+}
+__name(workerEvent, "workerEvent");
+async function reportWorkerError(error, path, env, fetcher = fetch) {
+  const target = parseDsn(env.SENTRY_DSN);
+  if (!target) return;
+  const event = JSON.stringify(scrubEvent(workerEvent(error, path)));
+  const envelope = [
+    JSON.stringify({ dsn: target.dsn, sent_at: (/* @__PURE__ */ new Date()).toISOString() }),
+    JSON.stringify({
+      type: "event",
+      length: new TextEncoder().encode(event).length
+    }),
+    event
+  ].join("\n") + "\n";
+  try {
+    await forward(target, envelope, fetcher);
+  } catch {
+  }
+}
+__name(reportWorkerError, "reportWorkerError");
 
 // worker/keycloak.ts
 var SIGNIN_RULES = [
@@ -22651,7 +22920,7 @@ var PATHS = {
   member: new RegExp(`^/api/accounts/([a-z0-9]{6})/members/(${UID3})$`),
   signin: new RegExp("^/api/accounts/([a-z0-9]{6})/signin-rule$")
 };
-var EMAIL = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,63}$/;
+var EMAIL2 = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,63}$/;
 var ROLES = ["owner", "admin", "member"];
 async function body2(request) {
   try {
@@ -22732,7 +23001,7 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
       await authorize(dir, me, id, "members.invite");
       staffRoster(ctx, id);
       const email = String((await body2(request)).email ?? "").trim().toLowerCase();
-      if (!EMAIL.test(email)) throw new HttpError(400, "enter a valid email");
+      if (!EMAIL2.test(email)) throw new HttpError(400, "enter a valid email");
       await dir.invite(id, email);
       await audit(ctx, id, "member.invite", email);
       return json2({ ok: true }, 202);
@@ -22937,7 +23206,8 @@ function writeRefused(request, env) {
 __name(writeRefused, "writeRefused");
 async function handleApi(request, env, deps = {}) {
   const url = new URL(request.url);
-  const refused = writeRefused(request, env);
+  const report = url.pathname === "/api/errors";
+  const refused = report ? null : writeRefused(request, env);
   if (refused) return refused;
   let identity;
   try {
@@ -22949,6 +23219,7 @@ async function handleApi(request, env, deps = {}) {
     if (e instanceof AccessError) return json2({ error: "not signed in" }, 401);
     throw e;
   }
+  if (report) return handleErrorReport(request, env, deps.fetcher);
   const dir = deps.directory === void 0 ? directoryFrom(env) : deps.directory;
   const ctx = {
     url,
@@ -23030,9 +23301,21 @@ var security = {
   "x-content-type-options": "nosniff"
 };
 var index_default = {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
-    const res = url.pathname.startsWith("/api/runner/") ? await handleRunner(request, env) : url.pathname.startsWith("/api/") ? await handleApi(request, env) : url.pathname.startsWith("/checkout/") || url.pathname === "/webhooks/stripe" ? await handleCheckout(request, env, directoryFrom(env) ?? void 0) : await env.ASSETS.fetch(request);
+    let res;
+    try {
+      res = url.pathname.startsWith("/api/runner/") ? await handleRunner(request, env) : url.pathname.startsWith("/api/") ? await handleApi(request, env) : url.pathname.startsWith("/checkout/") || url.pathname === "/webhooks/stripe" ? await handleCheckout(
+        request,
+        env,
+        directoryFrom(env) ?? void 0
+      ) : await env.ASSETS.fetch(request);
+    } catch (e) {
+      const sent = reportWorkerError(e, url.pathname, env);
+      if (ctx) ctx.waitUntil(sent);
+      else await sent;
+      res = json2({ error: "internal error" }, 500);
+    }
     const out = new Response(res.body, res);
     for (const [k, v] of Object.entries(security)) out.headers.set(k, v);
     if (url.pathname === "/buy" || url.pathname === "/buy/" || url.pathname === "/buy/status") {

@@ -65,6 +65,13 @@ f="${*: -1}"; f="${f#keycloak_controller_secrets=}"
 stat -c %a "$f" >"$LOG/hostjson.mode"; stat -c %a "$(dirname "$f")" >"$LOG/rundir.mode"
 cp "$f" "$LOG/hostjson.copy"
 A
+# fetch-theme.py: writes a stand-in JAR root-only, or fails when told to.
+cat >"$work/bin/fetch-theme" <<'F'
+#!/usr/bin/env bash
+echo "$*" >>"$LOG/fetch.argv"
+[ -f "$LOG/fail-fetch" ] && exit 1
+(umask 077; echo jar >"$2")
+F
 # Transport failure only: this is not a fake Keycloak HTTP model.
 cat >"$work/bin/curl" <<'C'
 #!/usr/bin/env bash
@@ -85,7 +92,7 @@ touch "$work/log/bao.argv"
 
 run() {
   env PATH="$work/bin:$PATH" LOG="$work/log" KVDIR="$work/kv" BAO_ADDR=https://openbao.test:8200 \
-    PLATFORM_TOFU="$work/bin/platform-tofu" KEYCLOAK_RUN_DIR="$work/run" KEYCLOAK_SECRETS_DIR="$work/secrets" "$deploy" "$@" 2>&1
+    PLATFORM_TOFU="$work/bin/platform-tofu" KEYCLOAK_FETCH_THEME="$work/bin/fetch-theme" KEYCLOAK_RUN_DIR="$work/run" KEYCLOAK_SECRETS_DIR="$work/secrets" "$deploy" "$@" 2>&1
 }
 
 # 1. Bad step: refused before any sign-in.
@@ -109,8 +116,15 @@ out="$(run playbook)" && ok "playbook step runs" || bad "playbook failed: $out"
 [ "$(cat "$work/log/hostjson.mode")" = 600 ] && ok "host.json is 0600" || bad "host.json mode $(cat "$work/log/hostjson.mode")"
 [ "$(cat "$work/log/rundir.mode")" = 700 ] && ok "its folder is 0700" || bad "folder mode $(cat "$work/log/rundir.mode")"
 [ -z "$(ls -A "$work/run")" ] && ok "host.json and its folder are removed after" || bad "left in /run: $(ls -A "$work/run")"
+grep -q -- "-e keycloak_theme_jar=$work/run/platform-keycloak\.[^/]*/theme\.jar -e keycloak_controller_secrets=" "$work/log/ansible.argv" && ok "the fetched theme JAR goes to the playbook" || bad "no theme JAR in: $(tail -1 "$work/log/ansible.argv")"
+grep -q "ansible/roles/keycloak/defaults/main.yml" "$work/log/fetch.argv" && ok "the fetch reads the role's pin" || bad "fetch argv: $(cat "$work/log/fetch.argv")"
 want='{"admin_client_secret":"'"$adm"'","r2_access_key_id":"AKID-SECRET","r2_secret_access_key":"SAK-SECRET","tunnel_token":"tunnel-SECRET-1"}'
 [ "$(jq -cS . "$work/log/hostjson.copy")" = "$want" ] && ok "host.json holds the four fields, no stray newline" || bad "host.json: $(jq -cS . "$work/log/hostjson.copy")"
+: >"$work/log/fail-fetch"; : >"$work/log/ansible.argv"
+if out="$(run playbook)"; then bad "playbook ran with no theme JAR: $out"; else ok "a failed theme fetch stops the playbook step"; fi
+[ -s "$work/log/ansible.argv" ] && bad "ansible ran after a failed fetch" || ok "no playbook run after a failed fetch"
+[ -z "$(ls -A "$work/run")" ] && ok "nothing left in /run after a failed fetch" || bad "left in /run: $(ls -A "$work/run")"
+rm "$work/log/fail-fetch"
 
 # 5. All other prerequisites exist: refusal must be the missing durable key.
 echo '{"CLOUDFLARE_API_TOKEN":"MAIL-SECRET"}' >"$work/kv/keycloak-customer_mail"

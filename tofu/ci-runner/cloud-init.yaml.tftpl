@@ -1,0 +1,144 @@
+#cloud-config
+# First boot only. Installs Docker (Ubuntu's package) and Sysbox (pinned,
+# checked by SHA-256), builds the job image, and starts one ci-slot service
+# per slot. Nothing secret is in this file except the runner App's private
+# key, which goes to a root-only file and is removed from /run. No SSH, no
+# tailnet, no inbound port: to change the box, change the code and rebuild.
+hostname: ${hostname}
+preserve_hostname: false
+package_update: true
+packages:
+  - jq
+  - nftables
+  - unattended-upgrades
+  - python3
+  - openssl
+  - docker.io
+  - rsync
+  - fuse3
+write_files:
+  - path: /etc/ssh/sshd_config.d/10-ci-runner.conf
+    permissions: "0644"
+    content: |
+      # SSH is masked on this box (runcmd). If it ever starts: keys only.
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PermitRootLogin prohibit-password
+  - path: /etc/apt/apt.conf.d/20auto-upgrades
+    permissions: "0644"
+    content: |
+      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Unattended-Upgrade "1";
+  - path: /etc/apt/apt.conf.d/51ci-runner-hold
+    permissions: "0644"
+    content: |
+      // Security upgrades only. Sysbox moves by pull request (variables.tf).
+      Unattended-Upgrade::Package-Blacklist { "sysbox-ce"; };
+  - path: /etc/nftables.conf
+    permissions: "0644"
+    content: |
+      #!/usr/sbin/nft -f
+      # Inbound: loopback and replies only. No port is open. The Vultr
+      # firewall group already drops all internet traffic; this is the
+      # second wall. Docker keeps its own tables beside this one.
+      flush ruleset
+      table inet ci_guard {
+        chain input {
+          type filter hook input priority 0; policy drop;
+          iif lo accept
+          ct state established,related accept
+          ct state invalid drop
+        }
+        # A job container may reach the internet only: not the cloud
+        # metadata service (it holds the user data) and no private network.
+        chain forward {
+          type filter hook forward priority -10; policy accept;
+          ip daddr { 169.254.0.0/16, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10 } ct state new drop
+        }
+        # On the host, only root may read the metadata service.
+        chain output {
+          type filter hook output priority 0; policy accept;
+          ip daddr 169.254.169.254 meta skuid != 0 drop
+        }
+      }
+  - path: /run/ci-app-key.b64
+    permissions: "0600"
+    content: "${app_key}"
+  - path: /etc/ci-runner/config.json
+    permissions: "0644"
+    content: |
+      ${config}
+  - path: /usr/local/sbin/ci-slot
+    permissions: "0755"
+    content: |
+      ${indent(6, ci_slot)}
+  - path: /etc/ci-runner/image/Dockerfile
+    permissions: "0644"
+    content: |
+      ${indent(6, dockerfile)}
+  - path: /etc/ci-runner/image/entrypoint.sh
+    permissions: "0755"
+    content: |
+      ${indent(6, entrypoint)}
+  - path: /etc/systemd/system/ci-image.service
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=Build the CI job image (new base packages)
+      After=docker.service
+      Requires=docker.service
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/bin/docker build --pull --no-cache ${image_args} -t ci-runner-job:current /etc/ci-runner/image
+      ExecStartPost=/usr/bin/docker image prune -f
+  - path: /etc/systemd/system/ci-image.timer
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=Rebuild the CI job image each week
+      [Timer]
+      OnCalendar=Sun 16:00 UTC
+      RandomizedDelaySec=30m
+      Persistent=true
+      [Install]
+      WantedBy=timers.target
+  - path: /etc/systemd/system/ci-slot@.service
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=CI job slot %i: one job, one new container, then again
+      After=docker.service sysbox.service network-online.target
+      Requires=docker.service sysbox.service
+      Wants=network-online.target
+      [Service]
+      ExecStart=/usr/local/sbin/ci-slot run %i
+      Restart=always
+      RestartSec=30
+      [Install]
+      WantedBy=multi-user.target
+runcmd:
+  - [systemctl, mask, --now, ssh.service, ssh.socket]
+  - [sh, -c, "nft -f /etc/nftables.conf && systemctl enable nftables"]
+  - |
+    set -eu
+    umask 077
+    install -d -m 0700 /etc/ci-runner/secret
+    if [ "$(wc -c < /run/ci-app-key.b64)" -lt 100 ]; then
+      echo "ci-runner first boot: no App key (an apply with no apply keys); stop" >&2
+      rm -f /run/ci-app-key.b64
+      exit 1
+    fi
+    base64 -d /run/ci-app-key.b64 > /etc/ci-runner/secret/app.pem
+    rm -f /run/ci-app-key.b64
+    openssl pkey -in /etc/ci-runner/secret/app.pem -noout
+  - |
+    set -eu
+    deb=/root/sysbox-ce_${sysbox_version}.linux_amd64.deb
+    curl -fsSL --proto '=https' -o "$deb" "https://github.com/nestybox/sysbox/releases/download/v${sysbox_version}/sysbox-ce_${sysbox_version}.linux_amd64.deb"
+    echo "${sysbox_sha256}  $deb" | sha256sum -c --quiet -
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$deb"
+    rm -f "$deb"
+    systemctl is-active --quiet sysbox
+  - [systemctl, start, ci-image.service]
+  - [systemctl, enable, --now, ci-image.timer]
+  - [sh, -c, "for n in $(seq 1 ${slots}); do systemctl enable --now ci-slot@$n.service; done"]

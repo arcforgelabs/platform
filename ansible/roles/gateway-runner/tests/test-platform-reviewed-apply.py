@@ -2,7 +2,8 @@
 """Offline tests for platform-reviewed-apply (#1118). No credentials, sudo or provider.
 
 Gate: the job applies only the saved plan whose counts are exactly the Deploy
-record's add/change/0, refuses any delete, replace, import or move, and
+record's add/change, refuses any replace and any delete, forget, import or
+move off the stack's fixed lists, and
 reports a second plan that is not empty. platform-tofu's gate admits only its
 four commands on its named stacks. Only the platform-tofu boundary is replaced.
 """
@@ -19,7 +20,7 @@ from jinja2 import Template
 
 FILES = Path(__file__).resolve().parent.parent / "files"
 SHA = "d" * 40
-STACKS = ("prod-forge-openbao", "grafana", "stripe", "console", "clawrouter-access", "clawrouter-router", "keycloak", "keycloak-host", "vultr-identities")
+STACKS = ("prod-forge-openbao", "grafana", "stripe", "console", "clawrouter-access", "clawrouter-router", "keycloak", "keycloak-host", "vultr-identities", "ci-runner")
 
 
 def load(name, path):
@@ -94,6 +95,26 @@ class Counts(unittest.TestCase):
         self.assertEqual(ra.counts(plan(row(app, ["no-op"])), "tofu/clawrouter-access"), (0, 0))
         self.assertEqual(set(ra.IMPORTS), {"tofu/clawrouter-access", "tofu/clawrouter-router"})
         self.assertTrue(set(ra.IMPORTS) <= set(ra.STACKS))
+
+    def test_a_listed_delete_forget_or_move_passes_only_on_its_own_stack(self):
+        retired = {"tofu/keycloak": (("a.gone", "delete"), ("a.kept", "forget"))}
+        moves = {"tofu/keycloak": (("a.old", "a.new"),)}
+        listed = [row("a.gone", ["delete"]), row("a.kept", ["forget"]), row("a.new", ["no-op"], previous_address="a.old")]
+        with patch.object(ra, "RETIRED", retired), patch.object(ra, "MOVES", moves):
+            self.assertEqual(ra.counts(plan(row("a.b", ["update"]), *listed), "tofu/keycloak"), (0, 1))
+            for one in listed:
+                with self.subTest(row=one), self.assertRaises(ra.Refused):
+                    ra.counts(plan(one), "tofu/keycloak-host")
+            for bad in (row("a.gone", ["delete", "create"]), row("a.gone", ["forget"]), row("a.kept", ["delete"]),
+                        row("a.kept", ["forget"], importing={"id": "x"}), row("a.other", ["delete"]),
+                        row("a.new", ["update"], previous_address="a.old"), row("a.x", ["no-op"], previous_address="a.old")):
+                with self.subTest(row=bad), self.assertRaises(ra.Refused):
+                    ra.counts(plan(bad), "tofu/keycloak")
+
+    def test_no_delete_forget_or_move_is_listed_today(self):
+        # The #1191 rows were for one apply (Deploy #1301); a row that comes back must not be deleted silently.
+        self.assertEqual(ra.RETIRED, {})
+        self.assertEqual(ra.MOVES, {})
 
     def test_arguments_are_fixed(self):
         for argv in ([], ["tofu/grafana", SHA, "1"], ["tofu/other", SHA, "1", "0"],

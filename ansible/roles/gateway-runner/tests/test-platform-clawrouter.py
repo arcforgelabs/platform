@@ -22,9 +22,13 @@ def load(name, path):
 
 c = load("platform_clawrouter", FILES / "platform-clawrouter")
 CREDS = {"admin_token": "t", "access_client_id": "i", "access_client_secret": "s"}
-TEMPLATE = {"policyId": c.TEMPLATE, "providers": ["bedrock-au", "openai"], "models": None, "monthlyBudgetMicros": 9}
+# A staff policy that is not a box policy (the meter and the switch leave it alone).
+TEMPLATE = {"policyId": "staff", "providers": ["bedrock-au", "openai"], "models": None, "monthlyBudgetMicros": 9}
 SECRET = "ab" * 32
-CATALOGUE = {"team-server": {"router_budget_aud_month": 153}, "personal": {}, "_router": {"router_aud_per_usd": 1.53}}
+OPENAI = "sk-proj-" + "Q" * 40  # synthetic
+BOX_TEMPLATE = {"providers": ["bedrock-au", "openai"], "models": ["openai/gpt-4o-transcribe"]}
+CATALOGUE = {"team-server": {"router_budget_aud_month": 153}, "personal": {},
+             "_router": {"router_aud_per_usd": 1.53, "box_template": BOX_TEMPLATE}}
 
 
 class FakeRouter:
@@ -52,23 +56,30 @@ class FakeRouter:
 
 
 class EnsureBox(unittest.TestCase):
-    def run_ensure(self, fake, sku="team-server", keyfile=None):
+    def run_ensure(self, fake, sku="team-server", keyfile=None, openai=OPENAI, catalogue=CATALOGUE):
         with tempfile.TemporaryDirectory() as d:
             env = os.path.join(d, "{box}-router.env")
             if keyfile is not None:
                 Path(env.format(box="c235hc")).write_text(keyfile)
-            note = c.ensure_box(c.Router(CREDS, fake), "c235hc", "c235hc", sku, CATALOGUE, env, lambda: SECRET)
+            key = os.path.join(d, "openai-boxes-key")
+            if openai is not None:
+                os.close(os.open(key, os.O_WRONLY | os.O_CREAT, 0o600))
+                Path(key).write_text(openai + "\n")
+            note = c.ensure_box(c.Router(CREDS, fake), "c235hc", "c235hc", sku, catalogue, env, lambda: SECRET, key)
             path = Path(env.format(box="c235hc"))
             return note, (path.read_text() if path.exists() else None), (path.stat().st_mode & 0o777 if path.exists() else None)
 
     def test_policy_budget_and_key(self):
         fake = FakeRouter([TEMPLATE])
         note, key, mode = self.run_ensure(fake)
-        put = [x for x in fake.calls if x[0] == "PUT"][0]
+        grant, put = [x for x in fake.calls if x[0] == "PUT"]
+        # The account's own OpenAI grant comes first: the policy never runs without it.
+        self.assertEqual(grant[1], "/v1/admin/upstream-grants/tenants/c235hc/openai?mode=replace")
+        self.assertEqual((grant[2]["provider"], grant[2]["kind"], grant[2]["credential"]), ("openai", "api_key", OPENAI))
         self.assertEqual(put[1], "/v1/admin/policies/box_c235hc")
         body = put[2]
         self.assertEqual((body["tenantId"], body["monthlyBudgetMicros"], body["budgetMode"]), ("c235hc", 100_000_000, "reserve"))
-        self.assertEqual(body["providers"], TEMPLATE["providers"])
+        self.assertEqual((body["providers"], body["models"]), (BOX_TEMPLATE["providers"], BOX_TEMPLATE["models"]))
         self.assertFalse(body["retainRequestContent"])
         post = [x for x in fake.calls if x[0] == "POST"][0]
         # The router stores the hash of the secret part, and reads the key as
@@ -77,6 +88,7 @@ class EnsureBox(unittest.TestCase):
         self.assertNotIn(SECRET, json.dumps(fake.calls))
         self.assertEqual((key, mode), (f"CLAWROUTER_API_KEY=clawrouter-live-box_c235hc_key-{SECRET}\n", 0o600))
         self.assertIn("key made", note)
+        self.assertIn("OpenAI grant set", note)
 
     def test_the_default_secret_is_64_hex(self):
         self.assertRegex(c.secrets.token_hex(32), c.SECRET)
@@ -88,7 +100,7 @@ class EnsureBox(unittest.TestCase):
                "weeklyBudgetMicros": 30, "requestCostMicros": 5000, "tokenRole": "service", "monthlyBudgetMicros": 1}
         fake = FakeRouter([TEMPLATE, old])
         self.run_ensure(fake, keyfile="CLAWROUTER_API_KEY=old\n")
-        body = [x for x in fake.calls if x[0] == "PUT"][0][2]
+        body = [x for x in fake.calls if x[0] == "PUT"][-1][2]
         self.assertEqual((body["dailyBudgetMicros"], body["weeklyBudgetMicros"], body["requestCostMicros"], body["tokenRole"]),
                          (7, 30, 5000, "service"))
         self.assertEqual((body["monthlyBudgetMicros"], body["enabled"]), (100_000_000, True))
@@ -115,9 +127,35 @@ class EnsureBox(unittest.TestCase):
         self.assertEqual(fake.calls, [])
         self.assertIsNone(key)
 
+    def test_a_usable_grant_of_the_account_is_kept(self):
+        row = {"key": "oauth/tenants/c235hc/openai", "provider": "openai", "usable": True}
+        fake = FakeRouter([TEMPLATE], grants=[row])
+        note, _, _ = self.run_ensure(fake, openai=None)  # the key file is not even read
+        self.assertEqual([x[1] for x in fake.calls if x[0] == "PUT"], ["/v1/admin/policies/box_c235hc"])
+        self.assertIn("OpenAI grant kept", note)
+        for broken in ({**row, "usable": False}, {**row, "key": "oauth/tenants/c7k2mq/openai"}):
+            fake = FakeRouter([TEMPLATE], grants=[broken])
+            self.run_ensure(fake)
+            self.assertEqual([x[1] for x in fake.calls if x[0] == "PUT"][0], "/v1/admin/upstream-grants/tenants/c235hc/openai?mode=replace")
+
+    def test_no_openai_in_the_template_no_grant(self):
+        catalogue = {**CATALOGUE, "_router": {**CATALOGUE["_router"], "box_template": {"providers": ["bedrock-au"], "models": None}}}
+        fake = FakeRouter([TEMPLATE])
+        note, _, _ = self.run_ensure(fake, openai=None, catalogue=catalogue)
+        self.assertFalse(any("upstream-grants" in x[1] for x in fake.calls))
+        self.assertIn("no OpenAI grant", note)
+
+    def test_a_missing_or_bad_openai_key_stops_before_the_policy(self):
+        for openai in (None, "sk-short", OPENAI + "\n" + OPENAI):
+            fake = FakeRouter([TEMPLATE])
+            with self.subTest(openai=openai), self.assertRaises(c.Refused) as refused:
+                self.run_ensure(fake, openai=openai)
+            self.assertNotIn("QQQQ", str(refused.exception))
+            self.assertFalse(any(x[0] == "PUT" for x in fake.calls))
+
     def test_refusals(self):
-        with self.assertRaises(c.Refused):
-            self.run_ensure(FakeRouter([]))  # no template
+        with self.assertRaises(c.Refused):  # no reviewed template
+            self.run_ensure(FakeRouter([TEMPLATE]), catalogue={**CATALOGUE, "_router": {"router_aud_per_usd": 1.53}})
         other = {"policyId": "box_c235hc", "tenantId": "c7k2mq"}
         with self.assertRaises(c.Refused):
             self.run_ensure(FakeRouter([TEMPLATE, other]))
@@ -286,6 +324,16 @@ class Install(unittest.TestCase):
         self.assertGreater(c.budget_micros("team-server", catalogue), 0)
         self.assertGreater(c.budget_micros("personal", catalogue), 0)
         self.assertLess(c.budget_micros("personal", catalogue), c.budget_micros("team-server", catalogue))
+
+    def test_the_reviewed_box_template_names_only_models_of_the_router(self):
+        # The router refuses a policy with an unknown provider or model; check against the pinned bundle.
+        template = c.box_template(c.load_catalogue(str(REPO)))
+        bundle = (REPO / "tofu" / "clawrouter-router" / "bundle" / "index.js").read_text()
+        self.assertTrue(template["providers"])
+        for model in template["models"]:
+            provider = model.split("/")[0]
+            self.assertIn(provider, template["providers"])
+            self.assertIn(f'"{model}": {{ provider: "{provider}"', bundle)
 
 
 class SetBoxEnabled(unittest.TestCase):

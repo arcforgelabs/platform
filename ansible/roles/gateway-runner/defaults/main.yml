@@ -98,6 +98,11 @@ platform_repo_root: "{{ playbook_dir }}/../.."
 # new-state-key and list-outputs and the key mint scripts only. A root plan runs the code in the caller's
 # checkout with the stack's keys, so an operator is trusted like root for
 # those keys: add only people and agents Samuel names. Set in the inventory.
+# A person's key is held on a YubiKey (verify-required: PIN and touch for
+# each sign-in); an agent has its own account and key (#1106).
+#   - name: samuel
+#     ssh_public_key: verify-required sk-ssh-ed25519@openssh.com AAAA... arc-keychain-yk
+#     comment: YubiKey "keychain", PIN and touch each sign-in
 #   - name: forge-agent
 #     ssh_public_key: ssh-ed25519 AAAA... workstation-01 agents
 #     comment: workstation-01 agents

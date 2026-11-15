@@ -66,7 +66,9 @@ with one SSH key and sudo for `platform-tofu plan`, `apply`,
 scripts, and nothing else
 (`templates/sudoers-operators.j2`). A root plan runs the code in the caller's
 checkout with that stack's keys, so an operator is trusted like root for those
-keys. Samuel names the operators.
+keys. Samuel names the operators. Today (#1106): `samuel`, with a key held on
+his YubiKey (PIN and touch for each sign-in), and `forge-agent`, for the
+workstation-01 agents.
 
 ## Tests
 

@@ -1,0 +1,212 @@
+#!/usr/bin/python3 -I
+"""One CI job slot on ci-runner-1: one job, one new container, then again.
+
+    ci-slot run <slot>    the loop that systemd runs (ci-slot@<slot>.service)
+    ci-slot group         check the runner group, make it if it is missing
+
+For each job: get a one-job (just-in-time) runner config from GitHub with
+the runner App's key, start a NEW container from the job image with the
+Sysbox runtime, give it the config, wait for it to end, and delete it. The
+job is root inside its container and can run Docker there; it never sees
+the App key (root-only on the host) and its config is spent after one job.
+
+The runner group must serve only the one repository in config.json and no
+public repository. If it is anything else, no runner starts: a group that
+someone widened would let other code onto this box.
+
+Output names slots, runner ids and HTTP codes only, never a key or a config.
+"""
+import base64
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+CONFIG = "/etc/ci-runner/config.json"
+KEY = "/etc/ci-runner/secret/app.pem"
+RUN = "/run/ci-runner"
+API = "https://api.github.com"
+
+
+class Stop(Exception):
+    """A stop with a fixed text of ours."""
+
+
+def log(text):
+    print(f"ci-slot: {text}", file=sys.stderr, flush=True)
+
+
+def b64url(data):
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+
+def app_jwt(app_id):
+    now = int(time.time())
+    head = b64url(json.dumps({"alg": "RS256", "typ": "JWT"}).encode())
+    body = b64url(json.dumps({"iat": now - 60, "exp": now + 540, "iss": app_id}).encode())
+    signed = f"{head}.{body}".encode()
+    sig = subprocess.run(["openssl", "dgst", "-sha256", "-sign", KEY], input=signed,
+                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True).stdout
+    return f"{head}.{body}.{b64url(sig)}"
+
+
+def call(method, path, token, body=None, scheme="Bearer"):
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(API + path, data=data, method=method, headers={
+        "Authorization": f"{scheme} {token}",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "ci-runner",
+    })
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            raw = resp.read()
+            return resp.status, (json.loads(raw) if raw else None)
+    except urllib.error.HTTPError as error:
+        return error.code, None
+
+
+class GitHub:
+    def __init__(self, cfg):
+        self.cfg, self.token, self.until = cfg, None, 0
+
+    def installation_token(self):
+        if self.token and time.time() < self.until:
+            return self.token
+        jwt = app_jwt(self.cfg["app_id"])
+        code, inst = call("GET", f"/orgs/{self.cfg['org']}/installation", jwt)
+        if code != 200:
+            raise Stop(f"the App has no installation on the organization (HTTP {code})")
+        code, tok = call("POST", f"/app/installations/{inst['id']}/access_tokens", jwt, {})
+        if code != 201:
+            raise Stop(f"no installation token (HTTP {code})")
+        # Tokens last one hour; take a new one after 45 minutes.
+        self.token, self.until = tok["token"], time.time() + 45 * 60
+        return self.token
+
+    def api(self, method, path, body=None):
+        return call(method, path, self.installation_token(), body)
+
+    def group(self):
+        """The runner group's id, made if missing; refuse a group that is wider."""
+        org, name, repo = self.cfg["org"], self.cfg["group"], self.cfg["repository"]
+        code, found = self.api("GET", f"/repos/{org}/{repo}")
+        if code != 200:
+            raise Stop(f"cannot read {org}/{repo} (HTTP {code})")
+        if found.get("visibility") != "private" or found.get("private") is not True:
+            # Fork pull requests of a public repository must never reach this
+            # box (README, Public repository). Stop until the code says so.
+            raise Stop(f"{org}/{repo} is not private; this box serves a private repository only")
+        if found.get("allow_forking") is not False:
+            # A fork pull request runs its own ci.yml, so the ci.yml routing
+            # step is no wall against a fork. This check on the box is.
+            raise Stop(f"{org}/{repo} allows forks; fork code could reach this box; no runner starts")
+        repo_id = found["id"]
+        code, groups = self.api("GET", f"/orgs/{org}/actions/runner-groups?per_page=100")
+        if code != 200:
+            raise Stop(f"cannot list runner groups (HTTP {code})")
+        mine = [g for g in groups.get("runner_groups", []) if g.get("name") == name]
+        if not mine:
+            code, made = self.api("POST", f"/orgs/{org}/actions/runner-groups", {
+                "name": name, "visibility": "selected", "selected_repository_ids": [repo_id],
+                "allows_public_repositories": False,
+            })
+            if code != 201:
+                raise Stop(f"cannot make runner group {name} (HTTP {code})")
+            log(f"made runner group {name} for {org}/{repo} only")
+            mine = [made]
+        g = mine[0]
+        if g.get("visibility") != "selected" or g.get("allows_public_repositories") is not False:
+            raise Stop(f"runner group {name} is open to more than {org}/{repo}; no runner starts")
+        code, repos = self.api("GET", f"/orgs/{org}/actions/runner-groups/{g['id']}/repositories?per_page=100")
+        ids = {r.get("id") for r in (repos or {}).get("repositories", [])}
+        if code != 200 or ids != {repo_id}:
+            raise Stop(f"runner group {name} must hold {org}/{repo} and nothing else; no runner starts")
+        return g["id"]
+
+    def jit(self, slot, group_id):
+        name = f"{self.cfg['host']}-s{slot}-{int(time.time())}"
+        code, got = self.api("POST", f"/orgs/{self.cfg['org']}/actions/runners/generate-jitconfig", {
+            "name": name, "runner_group_id": group_id, "labels": self.cfg["labels"], "work_folder": "_work",
+        })
+        if code != 201:
+            raise Stop(f"no runner config (HTTP {code})")
+        return got["runner"]["id"], got["encoded_jit_config"]
+
+    def remove(self, runner_id):
+        # A runner that took its job removes itself; one that never got a
+        # job (the container stopped) is removed here. 404 is fine.
+        code, _ = self.api("DELETE", f"/orgs/{self.cfg['org']}/actions/runners/{runner_id}")
+        if code not in (204, 404):
+            log(f"runner {runner_id} not removed (HTTP {code})")
+
+
+def docker(*args, check=True):
+    return subprocess.run(["docker", *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, text=True, check=check)
+
+
+def one_job(gh, cfg, slot, group_id):
+    name = f"ci-slot-{slot}"
+    docker("rm", "-f", name, check=False)  # left by a crash
+    runner_id, config = gh.jit(slot, group_id)
+    try:
+        os.makedirs(RUN, mode=0o700, exist_ok=True)
+        env_file = os.path.join(RUN, f"slot-{slot}.env")
+        fd = os.open(env_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(f"CI_JIT_CONFIG={config}\n")
+        try:
+            docker("create", "--name", name, "--runtime", "sysbox-runc", "--hostname", name,
+                   "--cpus", str(cfg["cpus"]), "--memory", cfg["memory"], "--pids-limit", "16384",
+                   "--env-file", env_file, "--label", "ci-runner=job", cfg["image"])
+        finally:
+            os.unlink(env_file)  # the container holds it now; it is spent after one job
+        log(f"slot {slot}: runner {runner_id} waiting for a job")
+        started = docker("start", name, check=False)
+        if started.returncode:
+            raise Stop("the job container did not start")
+        try:
+            subprocess.run(["docker", "wait", name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           timeout=cfg["job_hours"] * 3600)
+        except subprocess.TimeoutExpired:
+            log(f"slot {slot}: longer than {cfg['job_hours']} hours; stopped")
+    finally:
+        docker("rm", "-f", name, check=False)  # its Docker data and files go with it
+        gh.remove(runner_id)
+    log(f"slot {slot}: runner {runner_id} done; container deleted")
+
+
+def main(argv):
+    if os.geteuid() != 0:
+        raise SystemExit("run as root")
+    with open(CONFIG) as f:
+        cfg = json.load(f)
+    gh = GitHub(cfg)
+    if argv == ["group"]:
+        gh.group()
+        print("ci-slot: runner group checked")
+        return 0
+    if len(argv) != 2 or argv[0] != "run" or not argv[1].isdigit():
+        raise SystemExit(__doc__)
+    slot, wait = int(argv[1]), 30
+    while True:
+        try:
+            one_job(gh, cfg, slot, gh.group())
+            wait = 30
+        except Stop as stop:
+            log(f"slot {slot}: {stop}; again in {wait} s")
+            time.sleep(wait)
+            wait = min(wait * 2, 900)
+        except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+            # A transport or parser error can hold text we do not show. Type only.
+            log(f"slot {slot}: stopped with {type(error).__name__}; again in {wait} s")
+            time.sleep(wait)
+            wait = min(wait * 2, 900)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -9,11 +9,11 @@ Defaults:{{ platform_cert_operator.account }} env_reset, !requiretty
 {{ platform_cert_operator.account }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-batch ^(status|timer off|timer on [1-9][0-9]{0,6}|plan [0-9a-f]{40}|run [1-9][0-9]{0,6} [0-9a-f]{40})$
 {% if platform_cert_operator.account == 'arc-operator' %}
 # Read-only plans of every stack (#1020, #1066, deploy gate step 4); never expose platform-tofu itself to this account.
-arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-plan ^tofu/(arc-a2a|clawrouter-access|clawrouter-router|clawsweeper-worker|console|crabbox-coordinator|customers|docs-site|edge-logs|edge-rules|estate|gateway-widgets|github|grafana|keycloak|keycloak-host|maintenance-gateway|oce-canary|octopool|prod-forge-gateway|prod-forge-openbao|retire|staff-keycloak|staff-keycloak-host|stripe|tailscale|vultr-identities|wazuh-host|work-gateway|xforge-p4-backup|zone-security) [0-9a-f]{40}$
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-plan ^tofu/(arc-a2a|ci-runner|clawrouter-access|clawrouter-router|clawsweeper-worker|console|crabbox-coordinator|customers|docs-site|edge-logs|edge-rules|estate|gateway-widgets|github|grafana|keycloak|keycloak-host|maintenance-gateway|oce-canary|octopool|prod-forge-gateway|prod-forge-openbao|retire|staff-keycloak|staff-keycloak-host|stripe|tailscale|vultr-identities|wazuh-host|work-gateway|xforge-p4-backup|zone-security) [0-9a-f]{40}$
 # Bounded apply at the Deploy record's exact counts, no delete (#1118); never platform-tofu itself.
 # #1191: the counts of a plan with the apply keys, for a stack with no read-only plan key yet; never applies.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^count tofu/(keycloak|keycloak-host) [0-9a-f]{40}$
-arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^tofu/(prod-forge-openbao|grafana|stripe|console|clawrouter-access|clawrouter-router|keycloak|keycloak-host|vultr-identities) [0-9a-f]{40} (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})$
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^tofu/(prod-forge-openbao|grafana|stripe|console|clawrouter-access|clawrouter-router|keycloak|keycloak-host|vultr-identities|ci-runner) [0-9a-f]{40} (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})$
 # One touch for a sitting (30 minutes at most; #1299, #1306 step 1): the key entries or -, the queue go's digest or -, the named-go wires.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-key-window ^(-|(order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|bootstrap-apply-revoke|widgets-setup|widgets-finish-mint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|clawrouter-rotate-admin-token)(,(order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|bootstrap-apply-revoke|widgets-setup|widgets-finish-mint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|clawrouter-rotate-admin-token)){0,7}) (-|[0-9a-f]{64})( [A-Za-z0-9][A-Za-z0-9_-]{3,399}){0,16}$
 # First set-up of one named stack (#1196): state key ciphertext, and the attended mint of its two key files.
@@ -51,7 +51,7 @@ arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-order-setup ^backup-k
 # Console-made keys of the order: one key on the job's input for one fixed
 # slot, written by the installed place-key; and the remove of the one-time
 # Vultr owner key. No file, name, commit or option from the caller.
-arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-order-setup ^(place-key|replace-key) (stripe-plan|stripe-apply|console-checkout|runner-stripe|vultr-owner|metronome-console|metronome-gateway)$
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-order-setup ^(place-key|replace-key) (stripe-plan|stripe-apply|console-checkout|runner-stripe|vultr-owner|metronome-console|metronome-gateway|openai-boxes)$
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-order-setup ^remove-key vultr-owner$
 {% endif %}
 {% if platform_cert_operator.account in ('arc-operator', 'aegis-operator') %}

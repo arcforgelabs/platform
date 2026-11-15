@@ -590,6 +590,9 @@ class GandalfCut(unittest.TestCase):
         p = patch.object(w, "SSH_KEY", str(key)); p.start(); self.addCleanup(p.stop)
         self.calls, self.accepts, self.offered, self.rules, self.hint = [], {"deploy"}, [self.KEY], w.OLD_RULES, ""
         self.ready = "200"
+        self.peers = [{"DNSName": f"synthetic-box.{w.TAILNET}.", "HostName": "synthetic-box", "Online": True,
+                       "LastSeen": "2026-11-15T09:00:00Z", "Tags": ["tag:customer"], "TailscaleIPs": ["100.64.0.9"]}]
+        self.status_code = 0
 
     def pin(self):
         for name, value in (("HOST_KEY", self.KEY), ("TUNNEL_USER", "deploy"), ("OPENCLAW_USER", "deploy")):
@@ -598,8 +601,11 @@ class GandalfCut(unittest.TestCase):
     def fake(self, argv, **kwargs):
         self.calls.append((argv, kwargs))
         out, code = b"", 0
-        if argv[0] == "ssh-keyscan":
-            out = "".join(f"[synthetic-box.{w.TAILNET}]:2222 {k}\n" for k in self.offered).encode()
+        if argv[0] == "tailscale":
+            out = json.dumps({"Peer": {f"key{i}": p for i, p in enumerate(self.peers)}}).encode()
+            code = self.status_code
+        elif argv[0] == "ssh-keyscan":
+            out = "".join(f"[{argv[-1]}]:2222 {k}\n" for k in self.offered).encode()
         elif argv[0] == "ssh-keygen":
             out = b"256 SHA256:synthetic no comment (ED25519)\n"
         elif argv[0] == "ssh":
@@ -662,6 +668,37 @@ class GandalfCut(unittest.TestCase):
         for user, command in self.ssh_commands():
             self.assertNotRegex(command, r"config set|restart|systemctl --user (start|stop|restart)|tee|> */etc|ansible")
         self.assertFalse(any(a[0] == "ansible-playbook" for a, _ in self.calls))
+
+    def test_every_gandalf_mode_reads_the_tailnet_peer_first_and_stops_with_its_reason(self):
+        renamed = dict(self.peers[0], DNSName=f"synthetic-box-1.{w.TAILNET}.")
+        cases = (([], "no tailnet peer named synthetic-box"),
+                 ([self.peers[0], dict(self.peers[0], DNSName=f"synthetic-box.{w.TAILNET}.", HostName="other")], "more than one"),
+                 ([dict(self.peers[0], Tags=["tag:workstation"])], "lacks tag:customer"),
+                 ([dict(self.peers[0], Online=False)], "offline \\(last seen 2026-11-15T09:00:00Z\\)"),
+                 ([dict(self.peers[0], DNSName="synthetic-box.evil.example.")], "known shape"))
+        self.pin()
+        for mode in ("box-check", "tunnel-cut", "openclaw-cut"):
+            for peers, reason in cases:
+                with self.subTest(mode=mode, reason=reason):
+                    self.peers, self.calls = peers, []
+                    with self.assertRaisesRegex(w.Refused, reason):
+                        self.run_mode(mode)
+                    self.assertEqual([a[0] for a, _ in self.calls], ["tailscale"])
+                    report = json.loads(self.out.splitlines()[-1])
+                    self.assertNotIn("100.64", self.out)  # names, state and tags only
+                    self.assertEqual(report["mode"], mode)
+            self.peers, self.status_code, self.calls = [renamed], 1, []
+            with self.assertRaisesRegex(w.Refused, "tailscale status failed"):
+                self.run_mode(mode)
+            self.status_code = 0
+        # A MagicDNS name that differs from the OS hostname is the one scanned and used.
+        self.peers, self.calls = [renamed], []
+        self.run_mode("box-check")
+        report = json.loads(self.out.splitlines()[-1])
+        self.assertEqual(report["tailnet"]["customer_peers"], 1)
+        self.assertEqual(report["tailnet"]["matching_peers"][0]["DNSName"], f"synthetic-box-1.{w.TAILNET}.")
+        self.assertEqual(next(a for a, _ in self.calls if a[0] == "ssh-keyscan")[-1], f"synthetic-box-1.{w.TAILNET}")
+        self.assertTrue(all(a[-2].endswith(f"@synthetic-box-1.{w.TAILNET}") for a, _ in self.calls if a[0] == "ssh"))
 
     def test_box_check_stops_before_a_login_on_a_wrong_pin_or_no_key(self):
         self.pin()

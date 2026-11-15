@@ -41,6 +41,12 @@ Customer accounts (platform#821, `accounts.tf`) add, all or none:
 
 | `STAFF_ACCOUNT_ID` | plain var | `staff_account_id` (default `c235hc`, the same as `tofu/keycloak` output `internal_account_id`): the Arc Forge account. Only with the account values. Its live members get `staff: true` on `/api/me`, and that account comes first. Invites and removals on it answer 409: the staff roster owns its members. |
 
+Error reports (optional):
+
+| Name | Kind | Value |
+|---|---|---|
+| `SENTRY_DSN` | plain var | `sentry_dsn`: the Sentry project address for the console. Not a secret (it only lets a sender add events). Empty by default: no binding, no report leaves the Worker. Set it by pull request once the Sentry project exists. The route also needs `CONSOLE_ORIGIN`. |
+
 The three secrets and the admin API address go into `apply/console.env` by
 two fixed jobs, and live in this stack's encrypted state:
 `platform-keycloak console-handoff` writes the two OpenBao paths from the
