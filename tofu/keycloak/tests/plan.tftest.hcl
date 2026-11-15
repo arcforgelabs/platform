@@ -373,3 +373,22 @@ run "a_provider_needs_its_secret" {
 
   expect_failures = [check.identity_provider_secrets]
 }
+
+# Keycloak refuses a comma in a flow alias (HTTP 400, Deploy #1301), and a
+# plan cannot see it: only the apply fails, part way.
+run "sign_in_rule_flow_names_have_no_comma" {
+  command = plan
+
+  assert {
+    condition = alltrue([for a in [
+      keycloak_authentication_subflow.browser_rule.alias,
+      keycloak_authentication_subflow.browser_rule_set_up.alias,
+      keycloak_authentication_subflow.browser_rule_none_yet.alias,
+      keycloak_authentication_subflow.browser_key.alias,
+      keycloak_authentication_subflow.first_provider_prove.alias,
+      keycloak_authentication_subflow.after_provider_rule_set_up.alias,
+      keycloak_authentication_subflow.after_provider_rule_none_yet.alias,
+    ] : !strcontains(a, ",")])
+    error_message = "A flow alias has a comma; Keycloak refuses it."
+  }
+}

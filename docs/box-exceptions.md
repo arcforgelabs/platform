@@ -27,6 +27,7 @@ problem needs any more. Remove the row in the pull request that ends it.
 
 | Rule | Where | Why it is an exception | Fix | Ends | Record |
 |---|---|---|---|---|---|
+| `BOX-OS-1` | `tofu/ci-runner` | Sysbox 0.7.1, the runtime that gives each CI job its own root container, supports Ubuntu up to 24.04 (its distro list, read 15 Nov 2026). | Move ci-runner-1 to 26.04 when Sysbox lists it: change `os_id` and `local.build`, then rebuild. | 2027-05-15 | #1316 |
 | `BOX-OS-1` | `tofu/wazuh-host` | Wazuh 4.14 supports Ubuntu up to 24.04 (vendor need, Samuel's Ubuntu rule). | Move wazuh-1 to 26.04 when Wazuh supports it. | 2027-04-30 | #185 |
 | `BOX-FW-1` | `tofu/retire` | Its servers are hand builds imported only to be destroyed (rule 2). `ignore_changes = all`, so the stack never builds or changes a box. | Destroy each one; the rows go when tofu/retire holds no server. | 2026-11-30 | #199 |
 | `BOX-OS-1` | `tofu/retire` | The same: import-only servers, never built from this code. | The same. | 2026-11-30 | #199 |

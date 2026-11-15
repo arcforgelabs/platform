@@ -23,7 +23,9 @@
 variable "checkout_open" {
   type        = bool
   description = "Open the console checkout: bindings, Turnstile, rate limiter and the public paths."
-  default     = false
+  # true since Deploy #1294 (#1166 step 12). The price IDs, coupons and the
+  # webhook secret come from the env files (platform-console stripe-values).
+  default = true
 
   # The Stripe values are in the apply env only (a plan key holds no write
   # key), so a hand plan cannot check them: without them the Worker's
@@ -198,8 +200,12 @@ locals {
 # Public, non-secret Stripe.js key. An empty or wrong-mode key fails closed
 # in the Worker; activation must verify that it belongs to the same account.
 variable "stripe_publishable_key" {
-  type        = string
-  default     = ""
+  type = string
+  # The live publishable key of the Arc Forge Stripe account
+  # (acct_14bXQqG07jWG2NIf), read in its Dashboard next to the restricted key
+  # platform console checkout (Deploy #1294 part B, 15 Nov 2026). Not secret:
+  # Stripe.js sends it from every buyer's browser.
+  default     = "pk_live_514bXQqG07jWG2NIf3Y2OgvXnvOqRunnLdN9tjwShyDTdexmFfX9yKjpD998NF70hipjvOm5mbx1TbpSQcpbj127K00v3rGHUtk"
   description = "Stripe publishable key for embedded claw checkout; same account/mode as the restricted server key."
   validation {
     condition     = var.stripe_publishable_key == "" || can(regex("^pk_(test|live)_[A-Za-z0-9]+$", var.stripe_publishable_key))

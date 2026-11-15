@@ -19,13 +19,18 @@ mock_provider "cloudflare" {
 variables {
   state_passphrase = "test-passphrase-that-is-long-enough-000"
   customers_dir    = "tests/fixtures/customers"
+  # Placed in plan/ and apply/console.env by platform-console stripe-values
+  # (Deploy #1294 part A: 2 box prices, 1 coupon). Synthetic IDs here.
+  checkout_price_ids = { "personal" = "price_synthetic0personal", "team-server" = "price_synthetic0teamserver" }
+  checkout_coupons   = { "arcforge-team-server" = { coupon = "coupon_synthetic", products = ["team-server"] } }
 }
 
-# The first deployment of the console (platform#1166): the Worker from the
-# bundle of this commit at its address, the order database and the runner
-# API. The database is not bound and the checkout is shut until the migrate
-# job has run (step 12). No account value is in the test, as in a plan with
-# the plan key.
+# The console with its checkout open (platform#1166 step 12, Deploy #1294):
+# the Worker from the bundle of this commit at its address, the order
+# database bound (migrations 0001 to 0008 run before the apply), the runner
+# API and the checkout with the live publishable key. No account value and no
+# Stripe secret is in the test, as in a plan with the plan key: those come
+# from the apply env.
 run "the_switches_as_they_stand" {
   command = plan
 
@@ -40,12 +45,17 @@ run "the_switches_as_they_stand" {
   }
 
   assert {
-    condition     = toset([for b in cloudflare_workers_script.console["console"].bindings : b.name]) == toset(["ASSETS", "CLAWS", "ACCESS_TEAM_DOMAIN", "ACCESS_AUD", "ACCOUNTS_URL", "RUNNER_ACCESS_AUD", "RUNNER_CLIENT_ID"])
-    error_message = "The Worker gets the runner API's two values and nothing more: no order database, checkout or credits binding before the migrate job has run."
+    condition     = toset([for b in cloudflare_workers_script.console["console"].bindings : b.name]) == toset(["ASSETS", "CLAWS", "ACCESS_TEAM_DOMAIN", "ACCESS_AUD", "ACCOUNTS_URL", "RUNNER_ACCESS_AUD", "RUNNER_CLIENT_ID", "CHECKOUT_DB", "CHECKOUT_LIMITER", "CHECKOUT_ORIGIN", "CHECKOUT_CATALOGUE", "STRIPE_PUBLISHABLE_KEY", "CHECKOUT_COUPONS", "TURNSTILE_SITE_KEY", "TURNSTILE_SECRET_KEY"])
+    error_message = "With no apply-env values, the Worker gets the runner API, the order database and the checkout bindings, and no credits or GST binding."
   }
 
   assert {
-    condition     = length(cloudflare_zero_trust_access_application.checkout_public) == 0 && length(cloudflare_turnstile_widget.checkout) == 0
-    error_message = "Main does not open the checkout before the migrate job has run."
+    condition     = startswith(var.stripe_publishable_key, "pk_live_") && one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "STRIPE_PUBLISHABLE_KEY"]) == var.stripe_publishable_key
+    error_message = "Main binds a live publishable key for the checkout."
+  }
+
+  assert {
+    condition     = length(cloudflare_zero_trust_access_application.checkout_public) == 1 && length(cloudflare_turnstile_widget.checkout) == 1 && length(terraform_data.catalogue_check) == 1
+    error_message = "Main opens the checkout: its public paths, Turnstile and the catalogue check."
   }
 }

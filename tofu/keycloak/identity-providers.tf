@@ -181,7 +181,7 @@ resource "keycloak_authentication_execution" "first_provider_existing" {
 resource "keycloak_authentication_subflow" "first_provider_prove" {
   realm_id          = keycloak_realm.arcforge.id
   parent_flow_alias = keycloak_authentication_flow.first_provider.alias
-  alias             = "arcforge first provider sign-in, prove"
+  alias             = "arcforge first provider sign-in prove"
   requirement       = "REQUIRED"
   priority          = 20
 }
@@ -304,7 +304,7 @@ resource "keycloak_authentication_execution_config" "after_provider_rule_conditi
 resource "keycloak_authentication_subflow" "after_provider_rule_set_up" {
   realm_id          = keycloak_realm.arcforge.id
   parent_flow_alias = keycloak_authentication_subflow.after_provider_rule.alias
-  alias             = "arcforge after provider second step rule, set up"
+  alias             = "arcforge after provider second step rule set up"
   requirement       = "CONDITIONAL"
   priority          = 20
 }
@@ -330,7 +330,7 @@ resource "keycloak_authentication_execution" "after_provider_rule_set_up" {
 resource "keycloak_authentication_subflow" "after_provider_rule_none_yet" {
   realm_id          = keycloak_realm.arcforge.id
   parent_flow_alias = keycloak_authentication_subflow.after_provider_rule.alias
-  alias             = "arcforge after provider second step rule, none yet"
+  alias             = "arcforge after provider second step rule none yet"
   requirement       = "CONDITIONAL"
   priority          = 30
 }

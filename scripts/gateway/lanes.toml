@@ -51,9 +51,21 @@ why = "copies the customer Keycloak mail token from OpenBao into its plan and ap
 lane = "one-sitting"
 why = "plans tofu/keycloak or tofu/keycloak-host with their apply keys and prints only addresses and counts; never applies (#1191)"
 
+[job."order-setup.bootstrap-apply-revoke"]
+lane = "named-go"
+why = "tofu/bootstrap README step 6, which no run did: deletes the platform-bootstrap-apply token and removes apply/bootstrap.env; its dead token stopped the keycloak-host key rotation at its checks (#1212)"
+
 [job."order-setup.keycloak-host-key-scopes"]
 lane = "named-go"
 why = "replaces the two Cloudflare tokens of tofu/keycloak-host with copies that also hold the Access groups of the console's admin route (admin-api.tf), with one device approval; the old tokens are deleted (#1212). Samuel, card in this thread, 15 Nov 2026 00:28 UTC: Yes, add the job (named go)"
+
+[job."keycloak.bootstrap-delivery"]
+lane = "named-go"
+why = "puts the master bootstrap client in apply/keycloak.env only, for the count and the reviewed apply that make the durable management client (#1191). Samuel, card in the sign-in thread, 15 Nov 2026 01:13 UTC: Yes, one-off relay. One-off; no key step"
+
+[job."keycloak.management-handoff"]
+lane = "named-go"
+why = "stores the new durable management client in OpenBao (check-and-set 0), checks it, and puts it in both key files in place of the bootstrap client (#1191). Samuel, card in the sign-in thread, 15 Nov 2026 01:13 UTC: Yes, one-off relay. One-off; no key step"
 
 [job."keycloak.console-handoff"]
 lane = "named-go"
@@ -279,6 +291,10 @@ why = "read-only record of the router's policies, tenants and sanitized grants, 
 lane = "named-go"
 why = "changes the live router Worker's admin token hash (a new Worker version, same code) and writes the gateway's admin token; one device approval for a 1 hour Workers Scripts Write token's mint and revoke; Samuel's go names it on its Deploy record; Samuel chose \"Yes, as everyday infra\" on 15 Nov 2026 00:40 UTC"
 
+[job."mint-token.window"]
+lane = "one-sitting"
+why = "one device approval of the Cloudflare parent for a list of named key jobs (each runs in its own lane, with its own go); the window hands the parent to each listed job once, for 30 minutes at most, and changes nothing itself; Samuel chose \"Yes, 30-minute window\" on 15 Nov 2026"
+
 [job."reviewed-apply.apply-clawrouter-access"]
 lane = "named-go"
 why = "puts the ClawRouter dashboard and admin interface behind Access; Samuel's go names it on the Deploy record"
@@ -286,6 +302,10 @@ why = "puts the ClawRouter dashboard and admin interface behind Access; Samuel's
 [job."reviewed-apply.apply-clawrouter-router"]
 lane = "named-go"
 why = "adopts and upgrades the live router Worker clawrouter-edge (release upgrade, forward-only); Samuel chose \"Yes, as everyday infra\" on 14 Nov 2026 21:32 UTC; his go names each apply on its Deploy record; the wire moves to the infra agent later (his 14 Nov 12:00 UTC role rule)"
+
+[job."reviewed-apply.apply-ci-runner"]
+lane = "named-go"
+why = "makes the own CI runner box ci-runner-1 (about US$96 a month, Samuel 15 Nov 2026: \"lets get the own private box now\"); his go names the apply on its Deploy record"
 
 [job."reviewed-apply.apply-keycloak"]
 lane = "named-go"
@@ -353,7 +373,7 @@ why = "makes the encryption key of the new tofu/stripe state once and prints its
 
 [job."order-setup.state-buckets"]
 lane = "named-go"
-why = "makes the stripe, clawrouter-access and clawrouter-router state buckets with an account R2 write token that lives 1 hour; Samuel approves its mint and its revoke on his device"
+why = "makes the stripe, clawrouter-access, clawrouter-router and ci-runner state buckets with an account R2 write token that lives 1 hour; Samuel approves its mint and its revoke on his device"
 
 [job."order-setup.stripe-state-keys"]
 lane = "one-sitting"

@@ -7,11 +7,13 @@ Defaults:{{ platform_cert_operator.account }} env_reset, !requiretty
 {{ platform_cert_operator.account }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-batch ^(status|timer off|timer on [1-9][0-9]{0,6}|plan [0-9a-f]{40}|run [1-9][0-9]{0,6} [0-9a-f]{40})$
 {% if platform_cert_operator.account == 'arc-operator' %}
 # Read-only plans of every stack (#1020, #1066, deploy gate step 4); never expose platform-tofu itself to this account.
-arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-plan ^tofu/(arc-a2a|clawrouter-access|clawrouter-router|clawsweeper-worker|console|crabbox-coordinator|customers|docs-site|edge-logs|edge-rules|estate|gateway-widgets|github|grafana|keycloak|keycloak-host|maintenance-gateway|oce-canary|octopool|prod-forge-gateway|prod-forge-openbao|retire|staff-keycloak|staff-keycloak-host|stripe|tailscale|vultr-identities|wazuh-host|work-gateway|xforge-p4-backup|zone-security) [0-9a-f]{40}$
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-plan ^tofu/(arc-a2a|ci-runner|clawrouter-access|clawrouter-router|clawsweeper-worker|console|crabbox-coordinator|customers|docs-site|edge-logs|edge-rules|estate|gateway-widgets|github|grafana|keycloak|keycloak-host|maintenance-gateway|oce-canary|octopool|prod-forge-gateway|prod-forge-openbao|retire|staff-keycloak|staff-keycloak-host|stripe|tailscale|vultr-identities|wazuh-host|work-gateway|xforge-p4-backup|zone-security) [0-9a-f]{40}$
 # Bounded apply at the Deploy record's exact counts, no delete (#1118); never platform-tofu itself.
 # #1191: the counts of a plan with the apply keys, for a stack with no read-only plan key yet; never applies.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^count tofu/(keycloak|keycloak-host) [0-9a-f]{40}$
-arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^tofu/(prod-forge-openbao|grafana|stripe|console|clawrouter-access|clawrouter-router|keycloak|keycloak-host|vultr-identities) [0-9a-f]{40} (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})$
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^tofu/(prod-forge-openbao|grafana|stripe|console|clawrouter-access|clawrouter-router|keycloak|keycloak-host|vultr-identities|ci-runner) [0-9a-f]{40} (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})$
+# One touch, one chain: one device approval of the Cloudflare parent for a list of named key jobs, 30 minutes at most.
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-key-window ^(order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|bootstrap-apply-revoke|widgets-setup|widgets-finish-mint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|clawrouter-rotate-admin-token)(,(order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|bootstrap-apply-revoke|widgets-setup|widgets-finish-mint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|clawrouter-rotate-admin-token)){0,7}$
 # First set-up of one named stack (#1196): state key ciphertext, and the attended mint of its two key files.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-stack-setup ^(state-key|keys) (clawrouter-access|clawrouter-router) [0-9a-f]{40}$
 # ClawRouter (#1287): the read-only snapshot before an upgrade, and the attended admin token rotation.
@@ -24,10 +26,12 @@ arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-customer-gateway ^(ch
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-staff-keycloak ^(check|apply) [0-9a-f]{40}$
 # #1191: the mail token from OpenBao into plan/ and apply/keycloak.env, the files of the plan and apply routes.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-keycloak ^mail-delivery [0-9a-f]{40}$
+# #1191: the first durable management client: the bootstrap client into apply/keycloak.env only, then its handoff.
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-keycloak ^(bootstrap-delivery|management-handoff) [0-9a-f]{40}$
 # #1212/#1166: the console's two Keycloak admin keys from state outputs into OpenBao, check-and-set 0.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-keycloak ^console-handoff [0-9a-f]{40}$
 # #1212 step 2: the Access groups of the console's admin route on the two tofu/keycloak-host Cloudflare keys.
-arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-order-setup ^keycloak-host-key-scopes [0-9a-f]{40}$
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-order-setup ^(keycloak-host-key-scopes|bootstrap-apply-revoke) [0-9a-f]{40}$
 # OpenBao: dry runs and read-only checks only. The real playbooks and every key step stay with a person.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-openbao ^(playbook-check|raft-playbook-check|unseal-playbook-check|agent-check|agent|raft-check|snapshot-check|transit-check|gate) [0-9a-f]{40}$
 # Deploy #1266: source-defined exact legacy Stripe targets only.

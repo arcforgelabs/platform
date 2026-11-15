@@ -76,6 +76,14 @@ F
 cat >"$work/bin/curl" <<'C'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$LOG/curl.argv"
+# With curl-ok: the durable client gets a token, reads arcforge, and master says 403.
+if [ -f "$LOG/curl-ok" ]; then
+  case "$*" in
+    *"/realms/arcforge/protocol/openid-connect/token"*) echo '{"access_token":"TOKEN-SECRET"}'; exit 0 ;;
+    *"/admin/realms/master"*) echo 403; exit 0 ;;
+    *"/admin/realms/arcforge"*) echo '{"realm":"arcforge"}'; exit 0 ;;
+  esac
+fi
 exit 97
 C
 printf '#!/bin/sh\necho 0\n' >"$work/bin/id"
@@ -183,6 +191,39 @@ echo '{"admin_api_service_token":{"sensitive":true,"value":{"client_id":"ACCESS-
 if out="$(run console-handoff)"; then bad "handoff accepted other values"; else ok "handoff stops when OpenBao holds other values"; fi
 grep -q ACCESS-SECRET "$work/kv/keycloak-customer_admin-api-token" && ok "other values are never overwritten" || bad "handoff overwrote a stored key"
 grep -q ROTATED-SECRET <<<"$out" && bad "handoff printed a value on refusal" || ok "nothing printed on refusal"
+# bootstrap-delivery and management-handoff: the first durable client (#1191).
+if out="$(run bootstrap-delivery)"; then bad "bootstrap delivery ran while the durable client is in OpenBao"; else ok "bootstrap delivery refused once the durable client exists"; fi
+grep -q 'use mail-delivery' <<<"$out" && ok "the refusal names mail-delivery" || bad "refusal: $out"
+mv "$work/kv/keycloak-customer_management-client" "$work/kv/management.aside"
+out="$(run bootstrap-delivery)" && ok "bootstrap-delivery runs" || bad "bootstrap-delivery failed: $out"
+a="$work/secrets/apply/keycloak.env" p="$work/secrets/plan/keycloak.env"
+grep -qx 'TF_VAR_management_client_id=platform-tofu' "$a" && grep -qx 'TF_VAR_management_auth_realm=master' "$a" &&
+  grep -qx "TF_VAR_management_client_secret=$adm" "$a" && ok "apply file holds the bootstrap client" || bad "apply file: $(cut -d= -f1 "$a" | tr '\n' ' ')"
+grep -q '^TF_VAR_management_' "$p" && bad "plan file holds a management client in bootstrap" || ok "plan file holds no management client"
+for f in "$a" "$p"; do grep -qx 'TF_VAR_mail_token=MAIL-SECRET' "$f" && [ "$(stat -c %a "$f")" = 600 ] || bad "mail token or mode: $f"; done
+ok "both files hold the mail token and stay 0600"
+grep -q "$adm" <<<"$out" && bad "bootstrap-delivery printed a secret" || ok "bootstrap-delivery prints names only"
+echo '{"management_client_secret":{"sensitive":true,"value":null}}' >"$work/log/out-keycloak.json"
+if out="$(run management-handoff)"; then bad "handoff ran with no durable output"; else ok "management-handoff stops before the reviewed apply"; fi
+[ -f "$work/kv/keycloak-customer_management-client" ] && bad "handoff stored with no output" || ok "nothing stored without the output"
+echo '{"management_client_secret":{"sensitive":true,"value":"DURABLE-SECRET"}}' >"$work/log/out-keycloak.json"
+if out="$(run management-handoff)"; then bad "handoff accepted a transport failure"; else ok "management-handoff stops when the durable client cannot sign in"; fi
+[ "$(jq -r .secret "$work/kv/keycloak-customer_management-client")" = DURABLE-SECRET ] && ok "durable secret stored with check-and-set 0" || bad "durable secret not stored"
+grep -qx 'TF_VAR_management_client_id=platform-tofu' "$a" && ok "a stopped handoff keeps the bootstrap client in place" || bad "apply file changed on a stop"
+touch "$work/log/curl-ok"
+out="$(run management-handoff)" && ok "management-handoff runs" || bad "management-handoff failed: $out"
+grep -q "already in OpenBao with the same value, kept" <<<"$out" && ok "a second handoff keeps the same value" || bad "second handoff: $out"
+for f in "$a" "$p"; do
+  grep -qx 'TF_VAR_management_client_id=platform-management' "$f" && grep -qx 'TF_VAR_management_auth_realm=arcforge' "$f" &&
+    grep -qx 'TF_VAR_management_client_secret=DURABLE-SECRET' "$f" && ! grep -q 'platform-tofu\|=master$' "$f" &&
+    ok "$(basename "$(dirname "$f")") file holds the durable client, no bootstrap" || bad "$f: $(cut -d= -f1 "$f" | tr '\n' ' ')"
+done
+grep -qE "DURABLE-SECRET|TOKEN-SECRET|$adm" <<<"$out" && bad "management-handoff printed a secret" || ok "management-handoff prints names only"
+echo '{"management_client_secret":{"sensitive":true,"value":"OTHER-SECRET"}}' >"$work/log/out-keycloak.json"
+if out="$(run management-handoff)"; then bad "handoff accepted another value"; else ok "handoff stops when OpenBao holds another value"; fi
+grep -q DURABLE-SECRET "$work/kv/keycloak-customer_management-client" && ok "the stored client is never overwritten" || bad "overwritten"
+rm "$work/log/curl-ok" "$work/kv/keycloak-customer_management-client"
+mv "$work/kv/management.aside" "$work/kv/keycloak-customer_management-client"
 # Read-only capture must stop at transport failure, never enter apply or GET
 # user records. The real filesystem publisher has its own focused regression.
 before_tofu="$(wc -l <"$work/log/tofu.argv")"
@@ -202,7 +243,7 @@ grep -q '/realms/master/protocol/openid-connect/token' "$work/log/curl.argv" && 
 cat "$work/log/curl.before-capture" >>"$work/log/curl.argv"
 
 # 6. No value ever in argv or output; the token is revoked on every run.
-if grep -qE "tunnel-SECRET|AKID-SECRET|SAK-SECRET|MAIL-SECRET|management-SECRET|CONSOLE-SECRET|ACCESS-SECRET|$adm" "$work/log/bao.argv" "$work/log/tofu.argv" "$work/log/ansible.argv" "$work/log/curl.argv"; then
+if grep -qE "tunnel-SECRET|AKID-SECRET|SAK-SECRET|MAIL-SECRET|management-SECRET|CONSOLE-SECRET|ACCESS-SECRET|DURABLE-SECRET|TOKEN-SECRET|$adm" "$work/log/bao.argv" "$work/log/tofu.argv" "$work/log/ansible.argv" "$work/log/curl.argv"; then
   bad "a secret value reached argv"
 else
   ok "no secret value in any argv"

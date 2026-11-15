@@ -32,16 +32,17 @@ HAVEN_ONLY = ("/usr/local/sbin/platform-stripe-cleanup", "/usr/local/sbin/platfo
               "/usr/local/sbin/platform-staff-keycloak", "/usr/local/sbin/platform-openbao",
               "/usr/local/sbin/platform-keycloak",
               "/usr/local/sbin/platform-console", "/usr/local/sbin/platform-order-setup",
-              "/usr/local/sbin/platform-stack-setup", "/usr/local/libexec/platform-runner/platform-clawrouter")
+              "/usr/local/sbin/platform-stack-setup", "/usr/local/libexec/platform-runner/platform-clawrouter",
+              "/usr/local/sbin/platform-key-window")
 ENV = {"PATH": "/opt/platform-tools/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"}
 
 
 def commands(original):
-    plan = re.fullmatch(r"tofu-plan-(arc-a2a|clawrouter-access|clawrouter-router|clawsweeper-worker|console|crabbox-coordinator|customers|docs-site|edge-logs|edge-rules|estate|gateway-widgets|github|grafana|keycloak|keycloak-host|maintenance-gateway|oce-canary|octopool|prod-forge-gateway|prod-forge-openbao|retire|staff-keycloak|staff-keycloak-host|stripe|tailscale|vultr-identities|wazuh-host|work-gateway|xforge-p4-backup|zone-security) ([0-9a-f]{40})", original)
+    plan = re.fullmatch(r"tofu-plan-(arc-a2a|ci-runner|clawrouter-access|clawrouter-router|clawsweeper-worker|console|crabbox-coordinator|customers|docs-site|edge-logs|edge-rules|estate|gateway-widgets|github|grafana|keycloak|keycloak-host|maintenance-gateway|oce-canary|octopool|prod-forge-gateway|prod-forge-openbao|retire|staff-keycloak|staff-keycloak-host|stripe|tailscale|vultr-identities|wazuh-host|work-gateway|xforge-p4-backup|zone-security) ([0-9a-f]{40})", original)
     if plan:
         return [("/usr/local/sbin/platform-reviewed-plan", "tofu/" + plan[1], plan[2])]
     # #1118: apply at the Deploy record's exact add and change counts; no delete.
-    apply = re.fullmatch(r"1118 tofu-apply-(prod-forge-openbao|grafana|stripe|console|clawrouter-access|clawrouter-router|keycloak|keycloak-host|vultr-identities) ([0-9a-f]{40}) (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})", original)
+    apply = re.fullmatch(r"1118 tofu-apply-(prod-forge-openbao|grafana|stripe|console|clawrouter-access|clawrouter-router|keycloak|keycloak-host|vultr-identities|ci-runner) ([0-9a-f]{40}) (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})", original)
     if apply:
         return [("/usr/local/sbin/platform-reviewed-apply", "tofu/" + apply[1], apply[2], apply[3], apply[4])]
     # #1191: the counts of a plan with the apply keys (no read-only plan key yet); never applies.
@@ -57,6 +58,11 @@ def commands(original):
     router = re.fullmatch(r"1287 clawrouter-(snapshot|rotate-admin-token)", original)
     if router:
         return [("/usr/local/libexec/platform-runner/platform-clawrouter", router[1])]
+    # One touch, one chain: the key window for a list of named key jobs (Samuel, 15 Nov 2026).
+    window = re.fullmatch(r"key-window ((order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|bootstrap-apply-revoke|widgets-setup|widgets-finish-mint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|clawrouter-rotate-admin-token)(,(order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|bootstrap-apply-revoke|widgets-setup|widgets-finish-mint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|clawrouter-rotate-admin-token)){0,7})", original)
+    # Each job once: the window gives each entry the key once (Deploy #1301 check 4).
+    if window and len(set(window[1].split(","))) == len(window[1].split(",")):
+        return [("/usr/local/sbin/platform-key-window", window[1])]
     # Tools only, beside other jobs (#1193): platform-role-self refuses if the rest of the role would change.
     tools = re.fullmatch(r"tools-run ([0-9a-f]{40})", original)
     if tools:
@@ -101,11 +107,15 @@ def commands(original):
     mail = re.fullmatch(r"1191 keycloak-mail-delivery ([0-9a-f]{40})", original)
     if mail:
         return [("/usr/local/sbin/platform-keycloak", "mail-delivery", mail[1])]
+    # #1191: the first durable management client: bootstrap client to apply/ only, then the handoff.
+    first = re.fullmatch(r"1191 keycloak-(bootstrap-delivery|management-handoff) ([0-9a-f]{40})", original)
+    if first:
+        return [("/usr/local/sbin/platform-keycloak", *first.groups())]
     # #1212/#1166: the console's two Keycloak admin keys from state outputs into OpenBao.
     # #1212 step 2: the Access groups of the console's admin route on the two keycloak-host keys.
-    host_keys = re.fullmatch(r"1212 keycloak-host-key-scopes ([0-9a-f]{40})", original)
+    host_keys = re.fullmatch(r"1212 (keycloak-host-key-scopes|bootstrap-apply-revoke) ([0-9a-f]{40})", original)
     if host_keys:
-        return [("/usr/local/sbin/platform-order-setup", "keycloak-host-key-scopes", host_keys[1])]
+        return [("/usr/local/sbin/platform-order-setup", *host_keys.groups())]
     handoff = re.fullmatch(r"1212 keycloak-console-handoff ([0-9a-f]{40})", original)
     if handoff:
         return [("/usr/local/sbin/platform-keycloak", "console-handoff", handoff[1])]

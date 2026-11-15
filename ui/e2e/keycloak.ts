@@ -197,13 +197,13 @@ export async function useSigninRules() {
   await roleCondition(rule, SECOND_STEP_ROLE, false, 'arcforge-rule-second-step')
   await roleCondition(rule, SECURITY_KEY_ROLE, true, 'arcforge-rule-not-key')
   await addExecution(rule, 'conditional-credential', 'REQUIRED', ['arcforge-rule-not-passkey', { credentials: 'webauthn-passwordless', included: 'false' }])
-  const has = 'arcforge browser second step rule, set up'
+  const has = 'arcforge browser second step rule set up'
   await addSubflow(rule, has)
   await addExecution(has, 'conditional-user-configured', 'REQUIRED')
   await addExecution(has, 'auth-otp-form', 'ALTERNATIVE', ['arcforge-amr-rule-otp', { [AMR]: 'otp', ...AMR_AGE }])
   await addExecution(has, 'webauthn-authenticator', 'ALTERNATIVE', ['arcforge-amr-rule-hwk', { [AMR]: 'hwk', ...AMR_AGE }])
   await addExecution(has, 'auth-recovery-authn-code-form', 'ALTERNATIVE')
-  const none = 'arcforge browser second step rule, none yet'
+  const none = 'arcforge browser second step rule none yet'
   await addSubflow(rule, none)
   // "No second step used yet" (Keycloak's sub-flow-executed condition would
   // also work, but with it the amr claim comes out empty: 26.8.1, proved).

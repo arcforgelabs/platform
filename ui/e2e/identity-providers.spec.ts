@@ -57,7 +57,7 @@ async function useProviderFlows() {
   if (!(await flowExists(FIRST))) {
     await topFlow(FIRST)
     await addExecution(FIRST, 'idp-detect-existing-broker-user', 'REQUIRED')
-    const prove = `${FIRST}, prove`
+    const prove = `${FIRST} prove`
     await addSubflow(FIRST, prove, 'REQUIRED')
     await addExecution(prove, 'idp-email-verification', 'ALTERNATIVE')
     await addExecution(prove, 'idp-username-password-form', 'ALTERNATIVE')
@@ -79,13 +79,13 @@ async function useProviderFlows() {
     await addSubflow(AFTER, rule)
     await roleCondition(rule, SECOND_STEP_ROLE, false, 'arcforge-provider-rule-role')
     await roleCondition(rule, SECURITY_KEY_ROLE, true, 'arcforge-provider-rule-not-key')
-    const has = `${rule}, set up`
+    const has = `${rule} set up`
     await addSubflow(rule, has)
     await addExecution(has, 'conditional-user-configured', 'REQUIRED')
     await addExecution(has, 'auth-otp-form', 'ALTERNATIVE', ['arcforge-provider-amr-rule-otp', { [AMR]: 'otp', ...AMR_AGE }])
     await addExecution(has, 'webauthn-authenticator', 'ALTERNATIVE', ['arcforge-provider-amr-rule-webauthn', { [AMR]: 'hwk', ...AMR_AGE }])
     await addExecution(has, 'auth-recovery-authn-code-form', 'ALTERNATIVE')
-    const none = `${rule}, none yet`
+    const none = `${rule} none yet`
     await addSubflow(rule, none)
     await addExecution(none, 'conditional-credential', 'REQUIRED', ['arcforge-provider-rule-none-yet', { credentials: 'otp##webauthn##recovery-authn-codes', included: 'false' }])
     await addExecution(none, 'auth-otp-form', 'REQUIRED', ['arcforge-provider-amr-rule-new-otp', { [AMR]: 'otp', ...AMR_AGE }])
