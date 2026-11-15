@@ -35,6 +35,10 @@ const UPSTREAM = 'upstream'
 const UPSTREAM_SECRET = 'local-test-only-upstream-secret'
 const FIRST = 'arcforge first provider sign-in'
 const AFTER = 'arcforge after provider'
+// Keycloak calls the provider's token and userinfo endpoints itself. In CI it
+// runs in a container, where the host's port is not reachable, so CI names
+// its own address (KC_BACKCHANNEL_URL); a local Keycloak uses KC.
+const BACKCHANNEL = process.env.KC_BACKCHANNEL_URL ?? KC
 
 async function flowExists(alias: string) {
   const flows = (await (await admin('/authentication/flows')).json()) as { alias: string }[]
@@ -113,6 +117,7 @@ async function useUpstream() {
   const existing = (await (await admin('/identity-provider/instances')).json()) as { alias: string }[]
   if (!existing.some((p) => p.alias === UPSTREAM)) {
     const oidc = `${KC}/realms/${UPSTREAM}/protocol/openid-connect`
+    const back = `${BACKCHANNEL}/realms/${UPSTREAM}/protocol/openid-connect`
     await admin('/identity-provider/instances', {
       method: 'POST',
       body: JSON.stringify({
@@ -120,7 +125,7 @@ async function useUpstream() {
         trustEmail: true, storeToken: false,
         firstBrokerLoginFlowAlias: FIRST, postBrokerLoginFlowAlias: AFTER,
         config: {
-          authorizationUrl: `${oidc}/auth`, tokenUrl: `${oidc}/token`, userInfoUrl: `${oidc}/userinfo`,
+          authorizationUrl: `${oidc}/auth`, tokenUrl: `${back}/token`, userInfoUrl: `${back}/userinfo`,
           clientId: 'arcforge', clientSecret: UPSTREAM_SECRET, clientAuthMethod: 'client_secret_post',
           defaultScope: 'openid email profile', syncMode: 'IMPORT', guiOrder: '1',
         },
