@@ -177,7 +177,7 @@ def request(command, config, data=None):
     # #1047: the fixed retired-Worker delete, Haven only like the plan route.
     retire = re.fullmatch(r"1047 retire-worker-(hooks|connect) [0-9a-f]{40}", command_checked)
     # #1118: the bounded apply at the Deploy record's exact counts, Haven only.
-    apply = re.fullmatch(r"1118 tofu-apply-(prod-forge-openbao|grafana|stripe|console|clawrouter-access|clawrouter-router|keycloak|keycloak-host|vultr-identities|ci-runner) [0-9a-f]{40} (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})", command_checked)
+    apply = re.fullmatch(r"1118 tofu-apply-(prod-forge-openbao|grafana|stripe|console|clawrouter-access|clawrouter-router|keycloak|keycloak-host|vultr-identities) [0-9a-f]{40} (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})", command_checked)
     # #1191: the counts of a plan with the apply keys, never an apply, Haven only.
     apply = apply or re.fullmatch(r"1191 tofu-count-(keycloak|keycloak-host) [0-9a-f]{40}", command_checked)
     # #1066: the read-only check run of the test box, Haven only.

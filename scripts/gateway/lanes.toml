@@ -303,10 +303,6 @@ why = "puts the ClawRouter dashboard and admin interface behind Access; Samuel's
 lane = "named-go"
 why = "adopts and upgrades the live router Worker clawrouter-edge (release upgrade, forward-only); Samuel chose \"Yes, as everyday infra\" on 14 Nov 2026 21:32 UTC; his go names each apply on its Deploy record; the wire moves to the infra agent later (his 14 Nov 12:00 UTC role rule)"
 
-[job."reviewed-apply.apply-ci-runner"]
-lane = "named-go"
-why = "makes the own CI runner box ci-runner-1 (about US$96 a month, Samuel 15 Nov 2026: \"lets get the own private box now\"); his go names the apply on its Deploy record"
-
 [job."reviewed-apply.apply-keycloak"]
 lane = "named-go"
 why = "changes the customer sign-in realm; an in-place update can lock people out, so Samuel's go names it on the Deploy record"
@@ -373,7 +369,7 @@ why = "makes the encryption key of the new tofu/stripe state once and prints its
 
 [job."order-setup.state-buckets"]
 lane = "named-go"
-why = "makes the stripe, clawrouter-access, clawrouter-router and ci-runner state buckets with an account R2 write token that lives 1 hour; Samuel approves its mint and its revoke on his device"
+why = "makes the stripe, clawrouter-access and clawrouter-router state buckets with an account R2 write token that lives 1 hour; Samuel approves its mint and its revoke on his device"
 
 [job."order-setup.stripe-state-keys"]
 lane = "one-sitting"
