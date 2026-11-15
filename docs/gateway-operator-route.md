@@ -232,11 +232,9 @@ the fixed `IMPORTS` list of that stack in the helper (today only
 #1196, and `cloudflare_workers_script.edge` of tofu/clawrouter-router, #1279). A listed import counts in `<change>` when it also updates, and the job
 prints its address. In the same way, a delete, forget or move passes only when
 its exact address and action are on the fixed `RETIRED` or `MOVES` list of that
-stack (today only tofu/keycloak, #1191: the four resources of the old
-organization sign-in step that #1069 took out of code, the forget of
-`keycloak_realm_events.realm["master"]`, and the no-op move of the arcforge
-realm events). They do not count in `<add>` or `<change>`; the Deploy record
-names them and the job prints each one. A replace never passes. Other deletes
+stack (today none: the six tofu/keycloak rows of #1191 were listed for one
+apply, Deploy #1301, and taken off after it). They do not count in `<add>` or
+`<change>`; the Deploy record names them and the job prints each one. A replace never passes. Other deletes
 stay with a person (`platform-tofu destroy-target`). An in-place update can still
 lose data (a resize, a rule removed, a price made inactive), and any SHA on
 main is accepted, so an older SHA is a rollback: the Deploy record must name
@@ -405,6 +403,7 @@ sitting.
 | `vultr-owner` | `apply/vultr-identities.env` `VULTR_API_KEY` (one-time; removed after `order-vultr-keys`) |
 | `metronome-console` | `apply/console.env` `TF_VAR_metronome_api_key` (live; `replace-key` over the sandbox key, in the record that turns live credits on) |
 | `metronome-gateway` | `clawrouter/metronome-key` (live; `replace-key` over the sandbox key, in the ClawRouter activation record) |
+| `openai-boxes` | `clawrouter/openai-boxes-key` (the OpenAI project "arcforge boxes" API key; `place-key` in the ClawRouter activation record, `replace-key` at a rotation; Samuel's card 15 Nov 2026 09:04 UTC: everyday infra, no key step) |
 
 - The caller names a slot only. The file and the env name are fixed in
   `platform-order-setup`; `place-key` checks the form of the key and writes

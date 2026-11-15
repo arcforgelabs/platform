@@ -111,11 +111,12 @@
     insertafter: "<list>etc/lists/arcforge-deploy-sources</list>"
   notify: Check and restart wazuh-manager
 
-# The gateway operator path (rule 100302): Samuel's untagged devices and
-# the tag:workstation nodes (workstation-01 holds the operator key). A new
+# The gateway operator path (rules 100302, 100304 and 100305): Samuel's
+# untagged devices and the tag:workstation nodes (workstation-01 holds the
+# forge-agent key; Samuel signs in from one of these with his YubiKey). A new
 # device needs approval in the tailnet, and a new workstation tag needs a
 # Tailscale policy change, which the Tailscale audit rules page on.
-- name: Operator-device list (gateway rule 100302)
+- name: Operator-device list (gateway rules 100302, 100304, 100305)
   vars:
     wazuh_manager_peers: "{{ (wazuh_manager_tailnet_status.stdout | from_json).Peer | default({}) | dict2items | map(attribute='value') }}"
   ansible.builtin.copy:

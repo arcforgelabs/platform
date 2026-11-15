@@ -225,6 +225,31 @@ class PlaceKeyTests(unittest.TestCase):
             code, _, _ = self.run_main([destination, name, "--replace"], value)
             self.assertEqual(code, 1, (destination, name))
 
+    def test_sentry_read_token_goes_only_in_the_grafana_env_files(self):
+        # tofu/grafana sentry.tf var.sentry_read_token: a Sentry internal
+        # integration token, 64 lower-case hex (sntryi_ is Sentry's reserved
+        # prefix for them), never printed.
+        token = "0123456789abcdef" * 4
+        prefixed = os.path.join(self.dir, "apply", "grafana.env")
+        for env in ("plan", "apply"):
+            target = os.path.join(self.dir, env, "grafana.env")
+            os.makedirs(os.path.dirname(target), 0o700, exist_ok=True)
+            with open(target, "w") as stream:
+                stream.write("AWS_ACCESS_KEY_ID=preserved\n")
+            os.chmod(target, 0o600)
+            code, out, err = self.run_main([f"{env}/grafana.env", "TF_VAR_sentry_read_token"], token + "\n")
+            self.assertEqual(code, 0, err)
+            self.assertNotIn(token, out + err)
+            self.assertIn(f"TF_VAR_sentry_read_token={token}\n", self.read(target))
+        for destination, value in (("apply/tailscale.env", token), ("apply/grafana.env", token[:-1]),
+                                   ("apply/grafana.env", token.upper()), ("apply/grafana.env", "sntrys_" + token),
+                                   ("apply/grafana.env", token + "\nX=1")):
+            code, _, _ = self.run_main([destination, "TF_VAR_sentry_read_token", "--replace"], value)
+            self.assertEqual(code, 1, (destination, value))
+        code, _, err = self.run_main(["apply/grafana.env", "TF_VAR_sentry_read_token", "--replace"], "sntryi_" + token + "\n")
+        self.assertEqual(code, 0, err)
+        self.assertIn(f"TF_VAR_sentry_read_token=sntryi_{token}\n", self.read(prefixed))
+
     def test_internal_activation_inputs_keep_provider_keys_private(self):
         path = os.path.join(self.dir, "apply", "maintenance-gateway.env")
         original = self.read(self.env)
@@ -613,6 +638,14 @@ class PlaceKeyTests(unittest.TestCase):
             self.assertEqual(self.read(os.path.join(self.dir, target)), "t0ken-" * 6 + "\n")
             for bad in ("short", "has a space in the middle of it", "line one of the token\nline two of the token"):
                 self.assertEqual(self.run_main([target, "--replace"], bad)[0], 1)
+        # The OpenAI boxes key: an OpenAI API key form only (synthetic values).
+        openai = "sk-proj-" + "A1b2_-" * 6
+        self.assertEqual(self.run_main(["clawrouter/openai-boxes-key"], openai)[0], 0)
+        self.assertEqual(self.read(os.path.join(self.dir, "clawrouter/openai-boxes-key")), openai + "\n")
+        for bad in ("t0ken-" * 6, "sk-short", "sk-proj-" + "A" * 30 + " x", openai + "\nsk-proj-" + "B" * 30):
+            code, out, err = self.run_main(["clawrouter/openai-boxes-key", "--replace"], bad)
+            self.assertEqual(code, 1)
+            self.assertNotIn("A1b2", out + err)
         token = {"client_id": "0123456789abcdef0123456789abcdef.access", "client_secret": "5ec" * 20}
         self.assertEqual(self.run_main(["order-runner/runner-api-token.json"], json.dumps(token))[0], 0)
         self.assertEqual(json.loads(self.read(os.path.join(folder, "runner-api-token.json"))), token)

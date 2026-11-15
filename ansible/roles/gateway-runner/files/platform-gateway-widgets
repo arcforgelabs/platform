@@ -644,6 +644,49 @@ def gandalf_name(dest):
     return found[1]
 
 
+def gandalf_address(dest, report):
+    """(name, tailnet DNS name) of Gandalf. Reads the gateway's own tailscale status first and
+    adds only names, state and tags of the matching peer to report (no addresses or keys)."""
+    name = gandalf_name(dest)
+    try:
+        done = subprocess.run(["tailscale", "status", "--json"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, timeout=30, env={"PATH": RS.PATH, "LANG": "C.UTF-8"})
+    except subprocess.TimeoutExpired:
+        raise Refused("tailscale status did not answer on the gateway; stopped")
+    if done.returncode:
+        raise Refused("tailscale status failed on the gateway; stopped")
+    try:
+        peers = [p for p in (json.loads(done.stdout or b"{}").get("Peer") or {}).values() if isinstance(p, dict)]
+    except (ValueError, AttributeError):
+        raise Refused("tailscale status is not in its known shape; stopped")
+    found = [p for p in peers if p.get("HostName") == name or str(p.get("DNSName") or "").split(".")[0] == name]
+    report["tailnet"] = {"customer_peers": sum("tag:customer" in (p.get("Tags") or []) for p in peers),
+                         "matching_peers": [{k: p.get(k) for k in ("DNSName", "HostName", "Online", "LastSeen", "Tags")}
+                                            for p in found]}
+    if not found:
+        raise Refused(f"no tailnet peer named {name}; stopped")
+    if len(found) > 1:
+        raise Refused(f"more than one tailnet peer is named {name}; stopped")
+    peer = found[0]
+    if "tag:customer" not in (peer.get("Tags") or []):
+        raise Refused("Gandalf's tailnet peer lacks tag:customer, so the gateway's SSH grant does not cover it; stopped")
+    if peer.get("Online") is not True:
+        raise Refused(f"Gandalf's tailnet peer is offline (last seen {peer.get('LastSeen')}); stopped")
+    address = str(peer.get("DNSName") or "").rstrip(".")
+    if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\." + re.escape(TAILNET), address):
+        raise Refused("Gandalf's tailnet DNS name is not in the known shape; stopped")
+    return name, address
+
+
+def located(dest, report):
+    """gandalf_address, printing the report before a stop."""
+    try:
+        return gandalf_address(dest, report)
+    except Refused:
+        print(json.dumps(report))
+        raise
+
+
 def known_hosts(directory, address, keys):
     path = Path(directory) / "known_hosts"
     path.write_text("".join(f"[{address}]:{SSH_PORT} {key}\n" for key in keys))
@@ -711,11 +754,11 @@ def listeners(address, user, known):
 def box_check(dest):
     """Read only. Prints the host keys Gandalf offers, which candidate user takes the
     gateway's key, its sudo and OpenClaw facts, the tunnel and the listeners."""
-    name = gandalf_name(dest)
-    address = f"{name}.{TAILNET}"
+    report = {"mode": "box-check", "host": "Gandalf"}
+    name, address = located(dest, report)
     keys, prints = scan(address)
-    report = {"mode": "box-check", "host": "Gandalf", "offered_host_keys": prints,
-              "pinned_host_key": "not set" if not HOST_KEY else ("matches" if HOST_KEY in keys else "MISMATCH")}
+    report.update({"offered_host_keys": prints,
+                   "pinned_host_key": "not set" if not HOST_KEY else ("matches" if HOST_KEY in keys else "MISMATCH")})
     if not keys:
         print(json.dumps(report))
         raise Refused("Gandalf offered no SSH host key on the tailnet; stopped")
@@ -769,8 +812,7 @@ def pinned():
 def tunnel_cut(dest):
     """The reviewed playbook, with --check first, then live, as TUNNEL_USER."""
     pinned()
-    name = gandalf_name(dest)
-    address = f"{name}.{TAILNET}"
+    name, address = located(dest, {"mode": "tunnel-cut", "host": "Gandalf"})
     with tempfile.TemporaryDirectory(prefix="gandalf-cut-", dir=RS.LOCK_DIR) as work:
         known = known_hosts(work, address, [HOST_KEY])
         config = Path(work) / "ansible.cfg"
@@ -794,8 +836,7 @@ def tunnel_cut(dest):
 def openclaw_cut(dest):
     """The native config batch: dry run, then real; restart only on OpenClaw's own hint; /readyz 200."""
     pinned()
-    name = gandalf_name(dest)
-    address = f"{name}.{TAILNET}"
+    name, address = located(dest, {"mode": "openclaw-cut", "host": "Gandalf"})
     batch = "openclaw config set --batch-json '" + OPENCLAW_BATCH + "'"
     with tempfile.TemporaryDirectory(prefix="gandalf-cut-", dir=RS.LOCK_DIR) as work:
         known = known_hosts(work, address, [HOST_KEY])
