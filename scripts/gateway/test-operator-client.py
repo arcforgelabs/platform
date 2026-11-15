@@ -247,12 +247,12 @@ class IntegrationTests(unittest.TestCase):
                           ("wazuh-agent-keycloak-check", ["agents", "prod-keycloak", sha, "--check"])):
             self.assertEqual([list(row) for row in forced.commands(job + " " + sha)],
                              [["/usr/local/sbin/platform-wazuh", *args]])
-        for host in ("openbao", "openbao-2", "openbao-3", "openbao-unseal"):
+        for host in ("openbao", "openbao-2", "openbao-3", "openbao-4", "openbao-5", "openbao-unseal"):
             for suffix, extra in (("", []), ("-check", ["--check"])):
                 self.assertEqual([list(row) for row in forced.commands("wazuh-agent-" + host + suffix + " " + sha)],
                                  [["/usr/local/sbin/platform-wazuh", "agents", "prod-forge-" + host, sha, *extra]])
         for wire in ("role-run-check " + sha, "wazuh-agent-other-check " + sha, "775 wazuh-manager-check " + sha,
-                     "wazuh-agent-openbao-4 " + sha, "wazuh-agent-openbao-drill " + sha, "wazuh-agent-prod-forge-openbao " + sha,
+                     "wazuh-agent-openbao-6 " + sha, "wazuh-agent-openbao-drill " + sha, "wazuh-agent-prod-forge-openbao " + sha,
                      "wazuh-agent-openbao " + sha + " --check", "wazuh-agent-openbao main",
                      "wazuh-manager-check main", "wazuh-manager-check " + sha + " --limit all"):
             with self.assertRaises(ValueError):
