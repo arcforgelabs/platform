@@ -311,10 +311,19 @@ class Install(unittest.TestCase):
         tasks = (FILES.parent / "tasks" / "clawrouter.yml").read_text()
         write = tasks.split("- name: Write the ClawRouter enabled marker\n")[1].split("\n- name:")[0]
         self.assertIn("dest: " + c.ENABLED + "\n", write)
-        self.assertTrue(write.rstrip().endswith("when: platform_clawrouter_enabled"))
+        self.assertTrue(write.rstrip().endswith("when: platform_clawrouter_ready | bool"))
         remove = tasks.split("- name: Remove the ClawRouter enabled marker\n")[1].split("\n- name:")[0]
         self.assertIn("path: " + c.ENABLED + "\n", remove)
-        self.assertTrue(remove.rstrip().endswith("when: not platform_clawrouter_enabled"))
+        self.assertTrue(remove.rstrip().endswith("when: not (platform_clawrouter_ready | bool)"))
+        # Ready = the switch AND both key files placed root-only; never a failed role run.
+        ready = tasks.split("- name: Decide whether the ClawRouter router step can be on\n")[1].split("\n- name:")[0]
+        self.assertIn("platform_clawrouter_enabled and", ready)
+        check = tasks.split("- name: Check the ClawRouter key files before the marker\n")[1].split("\n- name:")[0]
+        self.assertIn("loop: [admin-token, openai-boxes-key]", check)
+        self.assertEqual(os.path.dirname(c.ADMIN_TOKEN), os.path.dirname(c.OPENAI_KEY))
+        self.assertIn("path: \"" + os.path.dirname(c.OPENAI_KEY) + "/{{ item }}\"", check)
+        self.assertNotIn("ansible.builtin.assert", tasks)
+        self.assertNotIn("ansible.builtin.fail", tasks)
         self.assertIn("ConditionPathExists=" + c.ENABLED, (FILES / "platform-clawrouter-meter.service").read_text())
         self.assertNotIn("platform-clawrouter", defaults.split("platform_mint_scripts:")[1].split("\n\n")[0])
 

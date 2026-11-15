@@ -95,8 +95,11 @@ NOT RUN. Each step needs the one before it.
    YUBIKEY: one approval for its 1 hour key's mint and revoke.
 4. Pull request: `platform_clawrouter_enabled: true` for group gateway in
    ansible/inventory/hosts.yml (the meter stays off: Metronome is sandbox).
-   Merge, then `role-run SHA`. Check: `platform-order-runner preflight` shows
-   the ClawRouter gate on.
+   The role writes the marker only when `admin-token` and `openai-boxes-key`
+   are both root-only files; else it prints why the router step stays off
+   and the run goes on. Merge after step 1, then `role-run SHA`. Check: the
+   run shows "Write the ClawRouter enabled marker" changed, and no
+   "router step stays off" line.
 5. The order reaches stage 8: `platform-clawrouter ensure-box` comments
    "OpenAI grant set; policy box_BOX set (...); key made" on the order's record.
 6. When the team server runs a release with the adapter: pull request that
