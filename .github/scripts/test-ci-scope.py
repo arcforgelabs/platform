@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Offline tests for ci-scope.py: which pushes and pull requests pick which lanes."""
+import contextlib
 import importlib.machinery
 import importlib.util
+import io
 import os
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 
@@ -25,7 +28,7 @@ def git(*args):
     return subprocess.run(["git", *args], check=True, capture_output=True, text=True).stdout.strip()
 
 
-class Changed(unittest.TestCase):
+class Repo(unittest.TestCase):
     def setUp(self):
         self.old = os.getcwd()
         self.tmp = tempfile.TemporaryDirectory()
@@ -47,6 +50,8 @@ class Changed(unittest.TestCase):
         os.chdir(self.old)
         self.tmp.cleanup()
 
+
+class Changed(Repo):
     def test_push_selects_only_the_changed_paths(self):
         self.assertEqual(s.changed("push", self.one, self.two), ["docs/b.md"])
 
@@ -64,7 +69,7 @@ class Changed(unittest.TestCase):
         self.assertIsNone(s.changed("workflow_dispatch", self.one, self.two))
 
 
-class Reuse(unittest.TestCase):
+class Reuse(Repo):
     FILES = [("a1", "ansible/x.yml"), ("d1", "docs/a.md"), ("c1", ".github/workflows/ci.yml")]
 
     def test_fingerprint_follows_only_lane_inputs_and_ci_files(self):
@@ -76,12 +81,55 @@ class Reuse(unittest.TestCase):
         ci = [r if r[1] != ".github/workflows/ci.yml" else ("c2", r[1]) for r in self.FILES]
         self.assertNotEqual(s.fingerprint(["ansible/**"], ci), base)
 
-    def test_only_main_or_this_pull_request_counts(self):
+    def test_only_an_allowed_ref_counts(self):
         allowed = {"refs/heads/main", "refs/pull/7/merge"}
-        self.assertTrue(s.reusable("x", "f", lambda k: {"refs/pull/7/merge"}, allowed))
         self.assertTrue(s.reusable("x", "f", lambda k: {"refs/heads/main"}, allowed))
+        self.assertTrue(s.reusable("x", "f", lambda k: {"refs/pull/7/merge"}, allowed))
         self.assertFalse(s.reusable("x", "f", lambda k: {"refs/pull/8/merge"}, allowed))
         self.assertFalse(s.reusable("x", "f", lambda k: set(), allowed))
+
+    def run_main(self, head_repo, refs):
+        env = {"SCOPES": '{"checks-roles": ["ansible/**"]}', "REUSE_LANES": "checks-roles",
+               "EVENT": "pull_request", "BASE": self.two, "HEAD": git("rev-parse", "HEAD"),
+               "GH_TOKEN": "t", "REPO": "o/r", "PR_REF": "refs/pull/7/merge", "HEAD_REPO": head_repo}
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, env), mock.patch.object(s, "cache_refs", lambda *a: refs), \
+                contextlib.redirect_stdout(out):
+            s.main()
+        return out.getvalue()
+
+    def test_fork_entry_on_its_own_ref_runs_the_lane(self):
+        # A pull request run can save any key under its own ref. For a branch
+        # in this repository the author is trusted; for a fork it proves nothing.
+        Path("ansible").mkdir()
+        Path("ansible/x.yml").write_text("x\n")
+        git("add", ".")
+        git("commit", "-q", "-m", "three")
+        own = {"refs/pull/7/merge"}
+        self.assertIn("checks_roles=true\n", self.run_main("stranger/r", own))
+        self.assertIn("checks_roles=true\n", self.run_main("", own))
+        self.assertIn("checks_roles=false\n", self.run_main("o/r", own))
+        self.assertIn("checks_roles=false\n", self.run_main("stranger/r", {"refs/heads/main"}))
+
+    def test_mode_change_changes_the_fingerprint(self):
+        Path("ansible").mkdir()
+        Path("ansible/run").write_text("x\n")
+        git("add", ".")
+        before = s.fingerprint(["ansible/**"], s.tracked())
+        git("update-index", "--chmod=+x", "ansible/run")
+        self.assertNotEqual(s.fingerprint(["ansible/**"], s.tracked()), before)
+
+    def test_rename_and_odd_names_still_select_the_lane(self):
+        Path("ansible").mkdir()
+        Path("ansible/x.yml").write_text("one long line of content to rename\n")
+        Path("ansible/é b.yml").write_text("y\n")
+        git("add", ".")
+        git("commit", "-q", "-m", "three")
+        three = git("rev-parse", "HEAD")
+        git("mv", "ansible/x.yml", "moved.yml")
+        git("commit", "-q", "-m", "four")
+        self.assertIn("ansible/x.yml", s.changed("pull_request", three, git("rev-parse", "HEAD")))
+        self.assertIn("ansible/é b.yml", s.changed("pull_request", self.two, three))
 
     def test_lookup_error_runs_the_lane(self):
         def boom(key):

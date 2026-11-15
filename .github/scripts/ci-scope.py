@@ -12,11 +12,14 @@ Unchanged-input reuse (the upstream adaptive-testing pattern, unchanged inputs
 only, no prediction): each lane in REUSE_LANES gets a fingerprint of the blobs
 its globs match, plus the CI files. The lane job saves an empty cache entry
 named for that fingerprint when it passes. On a pull request, a lane whose
-entry already exists for main or for this pull request is turned off, so a
-later push that does not change its inputs does not run it again. Main pushes
-and manual runs never reuse, as upstream keeps full coverage there. Any error
-reading the cache list runs the lane. Repository variable PLATFORM_CI_REUSE=off
-turns reuse off. Prints `fingerprints=<json>` and `reused=<lanes>` too.
+entry already exists is turned off. An entry on main always counts. An entry
+on the pull request's own ref counts only when the pull request branch is in
+this repository: a pull request run can save an entry with any name under its
+own ref, so for a pull request from a fork such an entry proves nothing. A
+pull request from a fork reuses main entries only. Main pushes and manual runs never reuse, as upstream
+keeps full coverage there. Any error reading the cache list runs the lane.
+Repository variable PLATFORM_CI_REUSE=off turns reuse off. Prints
+`fingerprints=<json>` and `reused=<lanes>` too.
 """
 import hashlib
 import json
@@ -27,6 +30,10 @@ import sys
 import urllib.request
 
 KEY_PREFIX = "ci-lane-pass-v1"
+
+# Cache entries on this ref always count as proof. A pull request run saves
+# under refs/pull/<n>/merge and can never save here.
+TRUSTED_REF = "refs/heads/main"
 
 CI_FILES = {".github/workflows/ci.yml", ".github/scripts/ci-scope.py", ".github/scripts/test-ci-scope.py"}
 
@@ -51,8 +58,8 @@ def changed(event, base, head):
     """The changed paths, or None when every lane must run."""
     if event == "pull_request":
         return subprocess.run(
-            ["git", "diff", "--name-only", f"{base}...{head}"],
-            check=True, capture_output=True, text=True).stdout.split()
+            ["git", "diff", "--name-only", "--no-renames", "-z", f"{base}...{head}"],
+            check=True, capture_output=True, text=True).stdout.split("\0")[:-1]
     if event != "push" or not base or not head or set(base) == {"0"}:
         return None
     # A force push can leave the old main commit unknown: then run every lane.
@@ -60,18 +67,18 @@ def changed(event, base, head):
     if known.returncode:
         return None
     return subprocess.run(
-        ["git", "diff", "--name-only", f"{base}...{head}"],
-        check=True, capture_output=True, text=True).stdout.split()
+        ["git", "diff", "--name-only", "--no-renames", "-z", f"{base}...{head}"],
+        check=True, capture_output=True, text=True).stdout.split("\0")[:-1]
 
 
 def tracked():
-    """(blob, path) for every tracked file in the checkout."""
+    """(mode and blob, path) for every tracked file in the checkout."""
     out = subprocess.run(["git", "ls-files", "-s", "-z"], check=True, capture_output=True, text=True).stdout
     rows = []
     for row in out.split("\0"):
         if row:
             meta, path = row.split("\t", 1)
-            rows.append((meta.split()[1], path))
+            rows.append((" ".join(meta.split()[:2]), path))
     return rows
 
 
@@ -112,7 +119,9 @@ def main():
     files = tracked() if reuse_lanes else []
     prints = {lane: fingerprint(scopes[lane], files) for lane in reuse_lanes}
     reuse_on = event == "pull_request" and os.environ.get("REUSE", "") != "off" and os.environ.get("GH_TOKEN")
-    allowed = {"refs/heads/main", os.environ.get("PR_REF", "")} - {""}
+    # The pull request's own ref counts only for a branch in this repository.
+    same_repo = os.environ.get("HEAD_REPO", "") == os.environ.get("REPO", "\0")
+    allowed = {TRUSTED_REF} | ({os.environ.get("PR_REF", "")} - {""} if same_repo else set())
     refs_for = lambda key: cache_refs(os.environ["REPO"], os.environ["GH_TOKEN"], key)
     reused = []
     for lane, globs in scopes.items():
