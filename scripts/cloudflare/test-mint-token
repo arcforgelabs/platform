@@ -1095,7 +1095,7 @@ class KeyWindowTest(unittest.TestCase):
             def recv(self, n): return b'{"path": "x"}\nmore'
         self.assertEqual(mt.read_line(Line(), 256, 10, lambda: 0), b'{"path": "x"}')
 
-    def run_window(self, entries, minutes=1, asks=0):
+    def run_window(self, entries, minutes=1, asks=0, ask_window=None, **window):
         import threading
         directory = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, directory, True)
@@ -1108,21 +1108,22 @@ class KeyWindowTest(unittest.TestCase):
             return unused[0] if pid == os.getpid() else None
 
         def serve():
-            with redirect_stdout(out), redirect_stderr(err):
+            with redirect_stdout(out):
                 mt.cmd_window(entries, datetime(2026, 11, 15, tzinfo=timezone.utc), minutes=minutes, directory=directory,
-                              caller=caller, read_master=lambda: reads.append(1) or self.MASTER)
-        thread = threading.Thread(target=serve)
-        thread.start()
-        path = os.path.join(directory, "socket")
-        for _ in range(200):
-            if os.path.exists(path) or not thread.is_alive():
-                break
-            import time as t
-            t.sleep(0.01)
-        for _ in range(asks):
-            with redirect_stderr(io.StringIO()):
-                given.append(mt.master_from_window(path))
-        thread.join(timeout=5 if minutes else 70)
+                              caller=caller, read_master=lambda: reads.append(1) or self.MASTER, **window)
+        # sys.stderr is one for both threads: one capture from the start to the join.
+        with redirect_stderr(err):
+            thread = threading.Thread(target=serve)
+            thread.start()
+            path = os.path.join(directory, "socket")
+            for _ in range(200):
+                if os.path.exists(path) or not thread.is_alive():
+                    break
+                import time as t
+                t.sleep(0.01)
+            for ask in range(asks):
+                given.append(ask_window(path) if ask_window else mt.master_from_window(path))
+            thread.join(timeout=5 if minutes else 70)
         self.assertFalse(thread.is_alive())
         return reads, given, out.getvalue(), err.getvalue(), path
 
@@ -1154,19 +1155,20 @@ class KeyWindowTest(unittest.TestCase):
         out = io.StringIO()
         import threading
         def serve():
-            with redirect_stdout(out), redirect_stderr(io.StringIO()):
+            with redirect_stdout(out):
                 real("widgets-setup", datetime(2026, 11, 15, tzinfo=timezone.utc), minutes=1, directory=directory,
                      caller=caller, read_master=lambda: self.MASTER, clock=lambda: next(clock, 999.0))
-        thread = threading.Thread(target=serve); thread.start()
-        path = os.path.join(directory, "socket")
-        for _ in range(200):
-            if os.path.exists(path):
-                break
-            t.sleep(0.01)
+        # sys.stderr is one for both threads: one capture from the start to the join.
         with redirect_stderr(io.StringIO()) as err:
+            thread = threading.Thread(target=serve); thread.start()
+            path = os.path.join(directory, "socket")
+            for _ in range(200):
+                if os.path.exists(path):
+                    break
+                t.sleep(0.01)
             self.assertIsNone(mt.master_from_window(path))
+            thread.join(timeout=5)
         self.assertIn("does not cover this job", err.getvalue())
-        thread.join(timeout=5)
         self.assertFalse(thread.is_alive())
         lines = [json.loads(line) for line in out.getvalue().splitlines()]
         self.assertIn("not a listed job", lines[1]["window_refused"])
@@ -1215,6 +1217,85 @@ class KeyWindowTest(unittest.TestCase):
         lines = [json.loads(line) for line in out.getvalue().splitlines()]
         self.assertEqual((lines[0]["window_ready"], lines[-1]["unused"]), (1, ["widgets-setup"]))
         self.assertFalse(os.path.lexists(path))
+
+    WIRE = "1212 keycloak-host-key-scopes " + "c" * 40
+
+    @staticmethod
+    def ask(path, body):
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+            conn.settimeout(5)
+            conn.connect(path)
+            conn.sendall(json.dumps(body).encode() + b"\n")
+            return json.loads(conn.makefile("rb").readline() or b"{}")
+
+    def test_a_go_window_gives_each_listed_wire_once_and_reads_no_key(self):
+        name = mt.go_hash(self.WIRE)
+        approvals, asked = [], []
+        def asks(path):
+            asked.append(self.ask(path, {"go_check": name}))
+            asked.append(self.ask(path, {"go_check": "0" * 64}))
+            return self.ask(path, {"go": name})
+        reads, given, out, err, path = self.run_window(
+            "-", asks=1, ask_window=asks, gos=[self.WIRE], digest="d" * 64,
+            go_caller=lambda pid, wanted: pid == os.getpid() and wanted == name, approve=lambda: approvals.append(1))
+        self.assertEqual((reads, approvals), ([], [1]))  # one approval, no master read
+        self.assertEqual(given, [{"go_granted": name}])
+        self.assertEqual(asked, [{"listed": True}, {"listed": False}])
+        self.assertIn("this one approval is for the queue go with digest " + "d" * 64, err)
+        self.assertIn("this one approval covers job 1 of 1: go " + self.WIRE, err)
+        lines = [json.loads(line) for line in out.splitlines()]
+        self.assertEqual(lines[0]["window_ready"], 1)
+        self.assertEqual([l["window_granted"] for l in lines if "window_granted" in l], ["go " + self.WIRE])
+        self.assertEqual((lines[-1]["used"], lines[-1]["unused"]), (["go " + self.WIRE], []))
+        self.assertFalse(os.path.exists(path))  # every entry had its turn: closed
+
+    def test_a_go_ask_from_another_process_or_for_another_wire_gets_nothing(self):
+        name = mt.go_hash(self.WIRE)
+        def asks(path):
+            return [self.ask(path, {"go": "0" * 64}), self.ask(path, {"go": name}), self.ask(path, {"path": mt.MASTER_PATH})]
+        reads, given, out, _, _ = self.run_window(
+            "-", minutes=0.02, asks=1, ask_window=asks, gos=[self.WIRE], go_caller=lambda pid, wanted: False,
+            approve=lambda: None)
+        self.assertEqual([list(a) for a in given[0]], [["refused"], ["refused"], ["refused"]])
+        lines = [json.loads(line) for line in out.splitlines()]
+        self.assertEqual(lines[-1]["unused"], ["go " + self.WIRE])
+        self.assertEqual(reads, [])
+
+    def test_keys_and_go_wires_share_the_one_approval(self):
+        reads, given, out, err, _ = self.run_window(
+            "widgets-setup", minutes=0.02, asks=1, gos=[self.WIRE], go_caller=lambda pid, wanted: False,
+            approve=lambda: self.fail("a key window reads the master, which is its approval"))
+        self.assertEqual(reads, [1])
+        self.assertIn("covers job 1 of 2: widgets-setup", err)
+        self.assertIn("covers job 2 of 2: go " + self.WIRE, err)
+
+    def test_the_go_caller_is_a_root_go_claim_for_that_wire_started_by_sudo_for_an_operator(self):
+        name = mt.go_hash(self.WIRE)
+        claim = "/opt/platform-tools/releases/" + "d" * 40 + "/sbin/platform-go-claim"
+        def check(argv, root=True, user="arc-operator", trusted=True):
+            return mt.window_go_caller(10, name, cmdline=lambda pid: argv, trusted=lambda path: trusted,
+                                       root=lambda pid: root, user=lambda pid: user)
+        self.assertTrue(check(["/usr/bin/python3", "-I", claim, name]))
+        self.assertTrue(check(["/usr/bin/python3", "-I", claim, name], user="aegis-operator"))
+        self.assertFalse(check(["/usr/bin/python3", "-I", claim, "0" * 64]))
+        self.assertFalse(check(["/usr/bin/python3", "-I", claim, "--check", name]))
+        self.assertFalse(check(["/usr/bin/python3", "-I", claim, name], root=False))
+        self.assertFalse(check(["/usr/bin/python3", "-I", claim, name], user="samuel"))
+        self.assertFalse(check(["/usr/bin/python3", "-I", claim, name], user=None))
+        self.assertFalse(check(["/usr/bin/python3", "-I", claim, name], trusted=False))
+        self.assertFalse(check(["/usr/bin/python3", "x.py", claim, name], trusted=False))
+
+    def test_go_wires_are_checked_text(self):
+        import base64
+        enc = lambda text: base64.urlsafe_b64encode(text.encode()).decode().rstrip("=")
+        self.assertEqual(mt.go_wires([enc(self.WIRE)]), [self.WIRE])
+        for bad in ([enc("1212 x;id")], [enc("A")], ["!!"], [enc(self.WIRE)] * 2, [enc("w" + str(n)) for n in range(17)]):
+            with self.subTest(bad=bad), self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+                mt.go_wires(bad)
+        with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+            mt.cmd_window("-", datetime(2026, 11, 15, tzinfo=timezone.utc))  # no key and no go entry
+        with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+            mt.cmd_window("-", datetime(2026, 11, 15, tzinfo=timezone.utc), gos=[self.WIRE], digest="D" * 64)
 
     def test_a_job_read_uses_an_open_window_first_and_falls_back_to_its_own_approval(self):
         with unittest.mock.patch.object(mt, "master_from_window", return_value=self.MASTER), \

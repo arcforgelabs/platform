@@ -830,6 +830,44 @@ its own fixed steps and its Deploy record. Only one window can be open: it holds
 window removes a socket that a killed window left. The Linode parent and OpenBao's own sign-ins are not in
 the window.
 
+### The go gate: a typed go becomes a checked approval (#1306 step 1)
+
+Samuel chose "Yes, everyday infra" on 15 Nov 2026. A typed go is a sentence that code
+cannot check. So the gateway runs a **named-go** job only when the open window lists that
+job's exact wire command. The window opens after Samuel's one device approval for the
+sitting. A sitting that has key jobs too still has one touch.
+
+1. The go. `queue-check go` (or `auto`) adds `digest` to the approval JSON. The digest is
+   SHA-256 over the queue, mode, line, base, until and job fingerprints. In the record, each
+   named-go job names its exact gateway command (`wire`), and a key job can name its
+   `key_window` entry. `queue-check sitting <record> --approval <go output>` prints the one
+   gateway line that opens the sitting:
+   `sitting <entries>|- <digest> | <wire> | <wire> ...` (at most 8 entries and 16 wires).
+2. The sitting. The forced command checks that each wire is a named-go route, and that no
+   wire is listed twice. `platform-key-window` passes them to
+   `mint-token --job-approval window`. The window prints the digest and every job as
+   "this one approval covers job N of M: ...", so the approval message lists all of them.
+   With key entries, the approval is the master read. With none (`-`), it is the device
+   approval alone, and no key is read. Lane one-sitting.
+3. The jobs. Arc runs each job with its usual line, within 30 minutes. For a named-go
+   job, the forced command first runs `platform-go-claim <hash>` (sudo). The hash is
+   SHA-256 of `go:` and the wire. The window gives each listed wire one turn. It gives a
+   turn only to a root `platform-go-claim` with exactly that hash, which sudo started for
+   an operator account (`SUDO_USER`). Exit 5 means the wire is not listed or had its
+   turn. The tool then does not run.
+4. Which jobs are gated. Each job type that is not a no-stop or one-sitting row of
+   `scripts/gateway/lanes.toml` is gated, and so is a job type with no row. Two are not:
+   the device pickup, which delivers approvals, and the 846 team routes, the
+   coordinator's protocol scope. A test keeps the forced command's list the same as
+   `lanes.toml`.
+5. `admit <job>` reports "named-go: the open window lists this job" or "no open window
+   lists this job". It does not refuse on that: an agent admits a job before it asks for
+   the sitting.
+
+The approval message comes from the window's own lines. Arc carries the message, so
+Samuel reads the list before he approves. One approval can open only listed routes, each
+once, for 30 minutes at most.
+
 ### OpenBao Raft commands (#743)
 
 OpenBao-only additions to the existing fixed platform-openbao dispatcher:

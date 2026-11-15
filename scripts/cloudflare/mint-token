@@ -144,6 +144,14 @@ with the entry's arguments. A job that is not listed, a second ask of an
 entry, or an ask after the time gets nothing, and its mint-token asks for its
 own approval as before. The window calls no API itself. It prints one JSON
 line per hand-over and a closing line with the used and unused entries.
+
+The same window is the go gate (#1306 step 1). It can also list up to 16
+named-go wire commands (--go, base64url), with the queue go's digest
+(--digest). The forced command runs each named-go job only after
+platform-go-claim has asked the window for that exact wire; the window gives
+each listed wire once, to a root platform-go-claim that sudo started for an
+operator account. With key entries, the one approval is the master read; with
+none ("-"), it is the device approval alone and no key is read.
 """
 import argparse
 import contextlib
@@ -513,11 +521,62 @@ def master_from_window(path: str = WINDOW_SOCKET) -> str | None:
     return None
 
 
-def window_entries(text: str) -> list[str]:
+def window_entries(text: str, none_ok: bool = False) -> list[str]:
+    if text == "-" and none_ok:
+        return []
     entries = text.split(",")
     if not 1 <= len(entries) <= 8 or len(set(entries)) != len(entries) or not all(e in WINDOW_JOBS for e in entries):
         die(f"a key window takes 1 to 8 different entries of: {', '.join(sorted(WINDOW_JOBS))}")
     return entries
+
+
+GO_WIRE_RE = re.compile(r"[a-z0-9][a-z0-9 ./-]{0,199}")
+GO_HASH_RE = re.compile(r"[0-9a-f]{64}")
+GO_ACCOUNTS = ("arc-operator", "aegis-operator")
+
+
+def go_hash(wire: str) -> str:
+    """The name of a named-go wire command at the window (platform-operator-command go_hash)."""
+    return hashlib.sha256(("go:" + wire).encode()).hexdigest()
+
+
+def go_wires(encoded: list[str]) -> list[str]:
+    """The named-go wires of a window, from base64url (the forced command checked each route)."""
+    import base64
+    wires = []
+    for item in encoded:
+        try:
+            wire = base64.urlsafe_b64decode(item + "=" * (-len(item) % 4)).decode("ascii")
+        except (ValueError, UnicodeDecodeError):
+            die("a go entry is not base64url text")
+        if not GO_WIRE_RE.fullmatch(wire):
+            die("a go entry is not one wire command")
+        wires.append(wire)
+    if len(wires) > 16 or len(set(wires)) != len(wires):
+        die("a window takes at most 16 different go entries")
+    return wires
+
+
+def environment_user(pid: int) -> str | None:
+    with open(f"/proc/{pid}/environ", "rb") as f:
+        for part in f.read().split(b"\0"):
+            if part.startswith(b"SUDO_USER="):
+                return part[len(b"SUDO_USER="):].decode("ascii", "replace")
+    return None
+
+
+def window_go_caller(pid: int, wanted: str, cmdline=None, trusted=None, root=None, user=None) -> bool:
+    """True when the asker is a root platform-go-claim for exactly this wire, started by sudo for an operator."""
+    cmdline, trusted = cmdline or globals()["cmdline"], trusted or trusted_tool
+    root, user = root or root_process, user or environment_user
+    try:
+        argv = cmdline(pid)
+        for index, arg in enumerate(argv[:3]):
+            if os.path.basename(arg) == "platform-go-claim" and trusted(arg):
+                return argv[index + 1:] == [wanted] and root(pid) and user(pid) in GO_ACCOUNTS
+    except (OSError, ValueError):
+        return False
+    return False
 
 
 def cmdline(pid: int) -> list[str]:
@@ -609,12 +668,19 @@ def read_line(conn, limit: int, until: float, clock) -> bytes:
 
 
 def cmd_window(text: str, now: datetime, minutes: int = WINDOW_MINUTES, directory: str = WINDOW_DIR,
-               caller=window_caller, read_master=None, clock=time.monotonic) -> None:
-    """One device approval, then the master for each listed job's mint-token child, once each."""
-    entries = window_entries(text)
+               caller=window_caller, read_master=None, clock=time.monotonic, gos=(), digest: str | None = None,
+               go_caller=window_go_caller, approve=None) -> None:
+    """One device approval, then the master for each listed job's mint-token child and each
+    listed named-go wire for its platform-go-claim, once each."""
+    entries, gos = window_entries(text, none_ok=bool(gos)), list(gos)
+    if digest is not None and not GO_HASH_RE.fullmatch(digest):
+        die("--digest must be 64 lowercase hex characters")
+    total = len(entries) + len(gos)
     print(f"mint-token: approval process {os.getpid()}", file=sys.stderr, flush=True)
-    for number, entry in enumerate(entries, 1):
-        print(f"mint-token: this one approval covers job {number} of {len(entries)}: {entry}", file=sys.stderr, flush=True)
+    if digest:
+        print(f"mint-token: this one approval is for the queue go with digest {digest}", file=sys.stderr, flush=True)
+    for number, entry in enumerate(entries + ["go " + wire for wire in gos], 1):
+        print(f"mint-token: this one approval covers job {number} of {total}: {entry}", file=sys.stderr, flush=True)
     os.makedirs(directory, mode=0o700, exist_ok=True)
     info = os.lstat(directory)
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
@@ -627,12 +693,20 @@ def cmd_window(text: str, now: datetime, minutes: int = WINDOW_MINUTES, director
         os.close(lock)
         die("another key window is open; nothing approved")
     try:
-        window_held(entries, now, minutes, os.path.join(directory, "socket"), caller, read_master, clock)
+        window_held(entries, now, minutes, os.path.join(directory, "socket"), caller, read_master, clock,
+                    gos, go_caller, approve)
     finally:
         os.close(lock)
 
 
-def window_held(entries, now, minutes, path, caller, read_master, clock) -> None:
+def approve_only() -> None:
+    """The device approval of a window with no key entry: approval-test's flow, no parent read."""
+    staff = job_staff_login(MASTER_PATH)
+    bao(["token", "revoke", "-self"], staff)
+
+
+def window_held(entries, now, minutes, path, caller, read_master, clock, gos=(), go_caller=window_go_caller,
+                approve=None) -> None:
     """The window while this process holds the lock."""
     if os.path.lexists(path):
         # With the lock held, a socket here is from a window that was killed.
@@ -640,8 +714,13 @@ def window_held(entries, now, minutes, path, caller, read_master, clock) -> None
             die("the key window socket is not usable; nothing approved")
         os.unlink(path)
     # The window's own read never goes to a window: the socket is made after it.
-    master = (read_master or (lambda: master_from_openbao(job_approval=True)))()
+    if entries:
+        master = (read_master or (lambda: master_from_openbao(job_approval=True)))()
+    else:
+        (approve or approve_only)()
+        master = None
     unused, used, bound = list(entries), [], False
+    open_gos = {go_hash(wire): wire for wire in gos}
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
         old = os.umask(0o177)
@@ -652,9 +731,9 @@ def window_held(entries, now, minutes, path, caller, read_master, clock) -> None
             os.umask(old)
         server.listen(4)
         deadline = clock() + minutes * 60
-        print(json.dumps({"window_ready": len(entries), "minutes": minutes,
+        print(json.dumps({"window_ready": len(entries) + len(open_gos), "minutes": minutes,
                           "until": (now + timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")}), flush=True)
-        while unused and clock() < deadline:
+        while (unused or open_gos) and clock() < deadline:
             server.settimeout(max(1.0, deadline - clock()))
             try:
                 conn, _ = server.accept()
@@ -666,8 +745,28 @@ def window_held(entries, now, minutes, path, caller, read_master, clock) -> None
                     ask = json.loads(read_line(conn, 256, clock() + 10, clock) or b"{}")
                 except (OSError, ValueError):
                     continue
-                entry = caller(pid, unused) if uid == WINDOW_PEER_UID and ask == {"path": MASTER_PATH} else None
                 stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                if uid == WINDOW_PEER_UID and isinstance(ask, dict) and set(ask) == {"go_check"}:
+                    listed = isinstance(ask["go_check"], str) and ask["go_check"] in open_gos
+                    with contextlib.suppress(OSError):
+                        conn.sendall(json.dumps({"listed": listed}).encode() + b"\n")
+                    continue
+                if isinstance(ask, dict) and set(ask) == {"go"}:
+                    wanted = ask["go"] if isinstance(ask["go"], str) else ""
+                    if uid == WINDOW_PEER_UID and wanted in open_gos and go_caller(pid, wanted):
+                        wire = open_gos.pop(wanted)
+                        with contextlib.suppress(OSError):
+                            conn.sendall(json.dumps({"go_granted": wanted}).encode() + b"\n")
+                        used.append("go " + wire)
+                        print(json.dumps({"window_granted": "go " + wire, "at": stamp}), flush=True)
+                    else:
+                        reason = "not a listed named-go command, or it already had its turn"
+                        print(json.dumps({"window_refused": reason, "at": stamp}), flush=True)
+                        with contextlib.suppress(OSError):
+                            conn.sendall(json.dumps({"refused": reason}).encode() + b"\n")
+                    continue
+                entry = (caller(pid, unused) if uid == WINDOW_PEER_UID and ask == {"path": MASTER_PATH}
+                         and master is not None else None)
                 if entry is None:
                     reason = "not a listed job, or that job already had its turn"
                     print(json.dumps({"window_refused": reason, "at": stamp}), flush=True)
@@ -686,7 +785,7 @@ def window_held(entries, now, minutes, path, caller, read_master, clock) -> None
                 os.unlink(path)
         master = None
         print(json.dumps({"window_closed": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                          "used": used, "unused": unused}), flush=True)
+                          "used": used, "unused": unused + ["go " + wire for wire in open_gos.values()]}), flush=True)
 
 
 def approval_test(path: str) -> None:
@@ -1351,7 +1450,9 @@ def parser() -> argparse.ArgumentParser:
     t.add_argument("--parent", choices=["cloudflare", "linode"], default="cloudflare")
     sub.add_parser("batch", help="with --job-approval: one approval for a listed batch of mint and revoke steps (one JSON line on stdin)")
     win = sub.add_parser("window", help="with --job-approval: one approval for a chain of listed jobs, for at most WINDOW_MINUTES")
-    win.add_argument("entries", help="1 to 8 WINDOW_JOBS entries, joined with commas")
+    win.add_argument("entries", help="1 to 8 WINDOW_JOBS entries, joined with commas, or - with --go")
+    win.add_argument("--digest", help="the queue go's digest (64 hex), printed with the jobs")
+    win.add_argument("--go", action="append", default=[], help="a named-go wire command, base64url (at most 16)")
     ls = sub.add_parser("list")
     ls.add_argument("--prefix", default="")
     ls.add_argument("--perm", action="append", default=[],
@@ -1381,7 +1482,7 @@ def main(argv: list[str], stdin=sys.stdin, curl: str = CURL, now: datetime | Non
     if a.cmd == "window":
         if not a.job_approval:
             die("window needs --job-approval")
-        cmd_window(a.entries, now)
+        cmd_window(a.entries, now, gos=go_wires(a.go), digest=a.digest)
         return
     if a.cmd == "batch":
         if not a.job_approval:

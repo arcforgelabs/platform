@@ -167,6 +167,17 @@ def request(command, config, data=None):
     setup = setup or re.fullmatch(r"key-window (order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|widgets-setup|widgets-finish-mint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|clawrouter-rotate-admin-token)(,(order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|widgets-setup|widgets-finish-mint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|clawrouter-rotate-admin-token)){0,7}", command_checked)
     if setup and command_checked.startswith("key-window ") and len(set(command_checked[11:].split(","))) != command_checked.count(",") + 1:
         setup = None  # each job once (Deploy #1301 check 4)
+    # The go gate (#1306 step 1): one approval for key entries and named-go wires, Haven only.
+    # The gateway checks that each wire is a named-go route; here only its form.
+    head, *wires = command_checked.split(" | ")
+    entry = r"(order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|widgets-setup|widgets-finish-mint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|clawrouter-rotate-admin-token)"
+    sitting = re.fullmatch(r"sitting (?P<keys>-|" + entry + r"(," + entry + r"){0,7}) (-|[0-9a-f]{64})", head)
+    if sitting:
+        keys = [] if sitting["keys"] == "-" else sitting["keys"].split(",")
+        if (len(set(keys)) == len(keys) and (keys or wires) and len(wires) <= 16 and len(set(wires)) == len(wires)
+                and all(re.fullmatch(r"[a-z0-9][a-z0-9 ./-]{0,199}", wire)
+                        and not wire.startswith(("sitting", "key-window", "admit", "job-")) for wire in wires)):
+            setup = sitting
     # #1191: the customer Keycloak mail token into its plan and apply key files, Haven only.
     mail = re.fullmatch(r"1191 keycloak-(mail-delivery|bootstrap-delivery|management-handoff) [0-9a-f]{40}", command_checked)
     # #1212/#1166: the console's two Keycloak admin keys into OpenBao, Haven only.
@@ -344,7 +355,7 @@ def approval_steps(output):
     job = r"(platform-order-setup|platform-gateway-widgets|platform-stack-setup|mint-token)"
     pids = re.findall(r"^" + job + r": approval process ([1-9][0-9]{0,6})$", text, re.M)
     # A key window lists jobs, not steps: "job n of m: <entry>".
-    rows = re.findall(r"^" + job + r": this one approval covers ((?:step|job) ([1-8]) of ([1-8]): (?:(?:mint|revoke) [a-z0-9][a-z0-9-]{0,99}|(?:order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|widgets-setup|widgets-finish-mint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|clawrouter-rotate-admin-token)))$", text, re.M)
+    rows = re.findall(r"^" + job + r": this one approval covers ((?:step|job) ([1-9]|1[0-9]|2[0-4]) of ([1-9]|1[0-9]|2[0-4]): (?:(?:mint|revoke) [a-z0-9][a-z0-9-]{0,99}|(?:order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|widgets-setup|widgets-finish-mint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|clawrouter-rotate-admin-token)|go [a-z0-9][a-z0-9 ./-]{0,199}))$", text, re.M)
     if (len(pids) != 1 or not rows or {row[0] for row in rows} != {pids[0][0]}
             or [(int(n), int(m)) for _, _, n, m in rows] != [(n, len(rows)) for n in range(1, len(rows) + 1)]):
         raise Refused("the job output does not hold one approval process and its whole step list")
@@ -363,8 +374,8 @@ def deliver_approval(pid, config, send_private, *, audience, expected_path, cove
     can do is fixed by the job's code.
     """
     covers = list(covers)
-    if len(covers) > 8 or not all(isinstance(line, str) and re.fullmatch(
-            "(step|job) " + str(number) + " of " + str(len(covers)) + r": ((mint|revoke) [a-z0-9][a-z0-9-]{0,99}|(order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|widgets-setup|widgets-finish-mint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|clawrouter-rotate-admin-token))", line)
+    if len(covers) > 24 or not all(isinstance(line, str) and re.fullmatch(
+            "(step|job) " + str(number) + " of " + str(len(covers)) + r": ((mint|revoke) [a-z0-9][a-z0-9-]{0,99}|(order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|widgets-setup|widgets-finish-mint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|clawrouter-rotate-admin-token)|go [a-z0-9][a-z0-9 ./-]{0,199})", line)
             for number, line in enumerate(covers, 1)):
         raise Refused("unverified batch step list")
     if not audience or audience != config.get("samuel_private_audience"):

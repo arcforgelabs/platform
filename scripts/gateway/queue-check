@@ -6,6 +6,7 @@
     queue-check auto <record> --main <40-character main commit>
     queue-check job <record> <job id> --approval <go output> --head <newest main> [--plan ADD,CHANGE,DESTROY]
     queue-check reads <record> <job id> [<job id> ...] --approval <go output>
+    queue-check sitting <record> --approval <go output>
 
 <record> is a TOML file, or the body of a "Deploy queue" issue with one ```toml block
 (.github/ISSUE_TEMPLATE/deploy_queue.yml). It runs on a workstation or in a session,
@@ -45,6 +46,13 @@ A run under the go after a fix prints the changed files: write them on the Deplo
 reads prints the `key_reads` of the listed jobs (OpenBao paths, one per line) for
 scripts/openbao/staff-approve.sh --expect, so the queue go stands for the window's
 typed yes. It refuses a job that changed on the record after the go.
+
+The go gate (#1306 step 1). go and auto add `digest`: SHA-256 over the queue,
+mode, line, base, until and job fingerprints. A job may name its exact gateway
+wire command (`wire`) and its key window entry (`key_window`). sitting prints
+the one gateway line that opens the sitting: `sitting <entries>|- <digest> | <wire> | ...`,
+with the wires of the named-go jobs. The gateway's window prints the digest beside
+every job it covers, and runs each named-go wire once after Samuel's one approval.
 """
 import datetime
 import hashlib
@@ -186,8 +194,43 @@ def go(rec: dict, line: str, main: str, now: datetime.datetime) -> dict:
             until = (now + datetime.timedelta(hours=hours)).isoformat()
     if sorted(named) != deletes(rec):
         raise Refused(f"the line must name every delete on the record, and no other: {' '.join(deletes(rec)) or 'none'}")
-    return {"queue": rec["queue"], "mode": rec["mode"], "line": line, "base": main, "at": now.isoformat(),
-            "until": until, "jobs": {j["id"]: fingerprint(j) for j in rec["job"]}}
+    return signed({"queue": rec["queue"], "mode": rec["mode"], "line": line, "base": main, "at": now.isoformat(),
+                   "until": until, "jobs": {j["id"]: fingerprint(j) for j in rec["job"]}})
+
+
+def digest(approval: dict) -> str:
+    """The go's digest: what Samuel approved, in the order of the approval JSON."""
+    body = {k: approval[k] for k in ("queue", "mode", "line", "base", "until", "jobs")}
+    return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
+
+
+def signed(approval: dict) -> dict:
+    return {**approval, "digest": digest(approval)}
+
+
+WIRE = re.compile(r"[a-z0-9][a-z0-9 ./-]{0,199}")
+
+
+def sitting(rec: dict, approval: dict, lanes=None) -> str:
+    """The gateway line that opens this go's sitting: key entries, the digest and the named-go wires."""
+    lanes = load_lanes() if lanes is None else lanes
+    if approval.get("queue") != rec["queue"] or approval.get("digest") != digest(approval):
+        raise Refused("the approval is for another queue, or it changed after the go")
+    entries, wires = [], []
+    for j in rec["job"]:
+        if approval["jobs"].get(j["id"]) != fingerprint(j):
+            raise Refused(f"job {j['id']} is not on the approved record as it was at the go")
+        if j.get("key_window"):
+            entries.append(j["key_window"])
+        if lane(j, lanes) == "named-go":
+            if not isinstance(j.get("wire"), str) or not WIRE.fullmatch(j["wire"]):
+                raise Refused(f"job {j['id']}: a named-go job needs wire = its exact gateway command")
+            wires.append(j["wire"])
+    if len(entries) > 8 or len(set(entries)) != len(entries) or len(wires) > 16 or len(set(wires)) != len(wires):
+        raise Refused("a sitting takes at most 8 different key entries and 16 different named-go wires")
+    if not entries and not wires:
+        raise Refused("this go has no key entry and no named-go job: it needs no sitting")
+    return " | ".join(["sitting " + (",".join(entries) or "-") + " " + approval["digest"], *wires])
 
 
 def auto(rec: dict, main: str, now: datetime.datetime, lanes=None) -> dict:
@@ -200,8 +243,8 @@ def auto(rec: dict, main: str, now: datetime.datetime, lanes=None) -> dict:
         raise Refused("these jobs need Samuel's go: " + ", ".join(held))
     if rec["mode"] != "queue":
         raise Refused("a no-stop record uses queue mode, so each job has its files check")
-    return {"queue": rec["queue"], "mode": rec["mode"], "line": "no-stop lane (lanes.toml)", "base": main,
-            "at": now.isoformat(), "until": None, "jobs": {j["id"]: fingerprint(j) for j in rec["job"]}}
+    return signed({"queue": rec["queue"], "mode": rec["mode"], "line": "no-stop lane (lanes.toml)", "base": main,
+                   "at": now.isoformat(), "until": None, "jobs": {j["id"]: fingerprint(j) for j in rec["job"]}})
 
 
 def changed_files(base: str, head: str, paths: list) -> list:
@@ -304,6 +347,10 @@ def main(argv: list, now=None) -> int:
         if len(argv) >= 5 and argv[0] == "reads" and argv[-2] == "--approval":
             with open(argv[-1], encoding="utf-8") as f:
                 print("\n".join(reads(load(argv[1]), argv[2:-2], json.load(f))))
+            return 0
+        if len(argv) == 4 and argv[0] == "sitting" and argv[2] == "--approval":
+            with open(argv[3], encoding="utf-8") as f:
+                print(sitting(load(argv[1]), json.load(f)))
             return 0
         if len(argv) in (7, 9) and argv[0] == "job" and argv[3] == "--approval" and argv[5] == "--head":
             plan = None
