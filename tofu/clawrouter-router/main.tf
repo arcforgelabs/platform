@@ -29,6 +29,13 @@ resource "cloudflare_workers_script" "edge" {
   compatibility_date  = "2026-06-05"
   compatibility_flags = ["enable_request_signal"]
 
+  # The live Worker has a 30 s CPU limit that upstream's wrangler.toml does
+  # not set (set by hand before this stack; first plan, Deploy #1287 part D).
+  # Keep it: without it the upload would drop it.
+  limits = {
+    cpu_ms = 30000
+  }
+
   # The admin dashboard (upstream admin/dist), with the Worker first so its
   # Access and admin checks run before any asset is served (upstream
   # wrangler.toml [assets] run_worker_first = true).
@@ -63,14 +70,17 @@ resource "cloudflare_workers_script" "edge" {
   # into this stack is a follow-up.
   keep_bindings = ["secret_text", "plain_text"]
 
-  # Cloudflare fills in the Durable Object namespace ids (bindings 1 to 5),
-  # and the provider then plans them as unknown on every run (as in
-  # tofu/clawsweeper-worker, Deploy #517).
+  # The bindings are kept exactly as live on each upload: the upload sends
+  # the bindings in state. The first plan (Deploy #1287 part D) showed why.
+  # The import reads the live list in another order, with the hand-set
+  # plain_text vars in it, so the list above diffs by position and would
+  # drop the vars from state. Cloudflare also fills in the Durable Object
+  # namespace ids, which the provider then plans as unknown (as in
+  # tofu/clawsweeper-worker, Deploy #517). The list above is the set that
+  # live has besides the vars. Moving the vars into this stack (in name
+  # order, then this ignore removed) is a follow-up.
   lifecycle {
-    ignore_changes = [
-      bindings[1].namespace_id, bindings[2].namespace_id, bindings[3].namespace_id,
-      bindings[4].namespace_id, bindings[5].namespace_id,
-    ]
+    ignore_changes = [bindings]
   }
 }
 
