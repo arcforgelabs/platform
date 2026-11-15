@@ -77,11 +77,12 @@
   </rule>
 
   <!-- Record only: level 10 and no arcforge_high group, so no email.
-       The match ends with the fingerprint of the samuel key in the
-       inventory, with each + escaped, as in 100303. -->
+       The match ends with the fingerprint of a samuel key in the
+       inventory (the main key, then each backup key), with each + escaped,
+       as in 100303. -->
   <rule id="100305" level="10">
     <if_sid>100302</if_sid>
-    <match type="pcre2">: ED25519-SK SHA256:g4lT4Aogk9\+u1C0efVIMgBN2e7eB\+QjcsbAZP3Mt\+oE$</match>
+    <match type="pcre2">: ED25519-SK SHA256:(?:g4lT4Aogk9\+u1C0efVIMgBN2e7eB\+QjcsbAZP3Mt\+oE|IDSQSzb8Z9aLn7e/WmXI68\+QIbI9TQO7dS1VdlRJowk|pXGHLQ6em9/5qZWHenPkw9tufBdBiBxDcf\+4lsRndko)$</match>
     <description>Operator sign-in as $(dstuser) from $(srcip) on prod-forge-gateway (operator device, YubiKey key)</description>
     <group>arcforge_operator,authentication_success,</group>
   </rule>
