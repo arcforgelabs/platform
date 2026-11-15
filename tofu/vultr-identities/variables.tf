@@ -77,6 +77,20 @@ variable "identities" {
       env_file = "apply/customers.env"
       env_name = "TF_VAR_vultr_api_key"
     }
+    # tofu/ci-runner (platform#1316): the own CI runner box ci-runner-1 and
+    # its firewall group.
+    ci-runner-read = {
+      purpose  = "tofu/ci-runner plan: read ci-runner-1"
+      acl      = ["subscriptions_view"]
+      env_file = "plan/ci-runner.env"
+      env_name = "VULTR_API_KEY"
+    }
+    ci-runner = {
+      purpose  = "tofu/ci-runner apply: ci-runner-1 and its firewall"
+      acl      = ["provisioning", "subscriptions", "subscriptions_view", "firewall"]
+      env_file = "apply/ci-runner.env"
+      env_name = "VULTR_API_KEY"
+    }
   }
 
   validation {
