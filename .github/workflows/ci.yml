@@ -72,6 +72,7 @@ jobs:
         GH_TOKEN: ${{ github.token }}
         REPO: ${{ github.repository }}
         PR_REF: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/merge', github.event.pull_request.number) || '' }}
+        HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         EVENT: ${{ github.event_name }}
         BASE: ${{ github.event_name == 'push' && github.event.before || github.event.pull_request.base.sha }}
         HEAD: ${{ github.event_name == 'push' && github.sha || github.event.pull_request.head.sha }}
@@ -1156,8 +1157,9 @@ jobs:
     - name: Scripts parse
       run: |
         bash -n scripts/workstation/bootstrap-linux
+        bash -n scripts/workstation/clear-clipboard
         bash -n ansible/roles/workstation/files/rustdesk-options.sh
-        shellcheck scripts/workstation/bootstrap-linux scripts/workstation/enrol-disk-keys \
+        shellcheck scripts/workstation/bootstrap-linux scripts/workstation/enrol-disk-keys scripts/workstation/clear-clipboard \
           ansible/roles/workstation/files/rustdesk-options.sh ansible/roles/workstation/tests/test-local.sh \
           scripts/staff-keycloak/restore-drill-r2
         python3 -I -m py_compile scripts/workstation/audit-linux scripts/workstation/make-autoinstall

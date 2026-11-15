@@ -583,6 +583,7 @@ class IntegrationTests(unittest.TestCase):
         cases.append(("1191 keycloak-mail-delivery " + sha, ("/usr/local/sbin/platform-keycloak", "mail-delivery", sha), False))
         for step in ("bootstrap-delivery", "management-handoff"):
             cases.append(("1191 keycloak-" + step + " " + sha, ("/usr/local/sbin/platform-keycloak", step, sha), False))
+        cases.append(("1212 bootstrap-apply-revoke " + sha, ("/usr/local/sbin/platform-order-setup", "bootstrap-apply-revoke", sha), False))
         cases.append(("1212 keycloak-host-key-scopes " + sha, ("/usr/local/sbin/platform-order-setup", "keycloak-host-key-scopes", sha), False))
         cases.append(("1212 keycloak-console-handoff " + sha, ("/usr/local/sbin/platform-keycloak", "console-handoff", sha), False))
         # The go gate (#1306 step 1): a sitting of key entries and named-go wires, Arc only.
@@ -592,6 +593,9 @@ class IntegrationTests(unittest.TestCase):
         cases.append(("sitting clawrouter-rotate-admin-token,keycloak-host-key-scopes " + "d" * 64 + " | " + " | ".join(wires),
                       ("/usr/local/sbin/platform-key-window", "clawrouter-rotate-admin-token,keycloak-host-key-scopes", "d" * 64,
                        *map(enc, wires)), False))
+        cases.append(("sitting bootstrap-apply-revoke,keycloak-host-key-scopes - | 1212 bootstrap-apply-revoke " + sha + " | " + wires[1],
+                      ("/usr/local/sbin/platform-key-window", "bootstrap-apply-revoke,keycloak-host-key-scopes", "-",
+                       enc("1212 bootstrap-apply-revoke " + sha), enc(wires[1])), False))
         cases.append(("sitting - - | " + wires[1], ("/usr/local/sbin/platform-key-window", "-", "-", enc(wires[1])), False))
         for stack in ("keycloak", "keycloak-host"):
             cases.append(("1191 tofu-count-" + stack + " " + sha, ("/usr/local/sbin/platform-reviewed-apply", "count", "tofu/" + stack, sha), False))
@@ -629,6 +633,7 @@ class IntegrationTests(unittest.TestCase):
                      "key-window keycloak-host-key-scopes --minutes 600",
                      # The plain key window is gone: a window opens only as a sitting (#1306 step 1).
                      "key-window keycloak-host-key-scopes", "key-window keycloak-host-key-scopes,clawrouter-rotate-admin-token",
+                     "key-window bootstrap-apply-revoke,keycloak-host-key-scopes",
                      "1191 keycloak-console-handoff " + sha, "keycloak-console-handoff " + sha, "1191 keycloak-migrate-management " + sha,
                      "1191 keycloak-bootstrap-delivery main", "1191 keycloak-management-handoff " + sha + " --force", "1212 keycloak-management-handoff " + sha, "1212 keycloak-console-handoff " + sha + " --rotate", "tofu-count-keycloak " + sha, "1191 tofu-count-../keycloak " + sha):
             with self.subTest(wire=wire), self.assertRaises(ValueError):
@@ -998,6 +1003,7 @@ class GoGate(unittest.TestCase):
             "1166 order-backup-key-c0test " + sha: False, "1066 customer-check-c0test " + sha: False,
             "customer-apply c0test " + sha: False, "1191 keycloak-mail-delivery " + sha: False,
             "1191 keycloak-bootstrap-delivery " + sha: True, "1212 keycloak-host-key-scopes " + sha: True,
+            "1212 bootstrap-apply-revoke " + sha: True,
             "1212 keycloak-console-handoff " + sha: True, "staff-keycloak-apply " + sha: False,
             "openbao-agent " + sha: False, "wazuh-status": False, "wazuh-alloy-pause": True,
             "wazuh-manager-check " + sha: False, "wazuh-agent-gateway " + sha: False,

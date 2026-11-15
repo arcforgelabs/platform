@@ -51,6 +51,10 @@ why = "copies the customer Keycloak mail token from OpenBao into its plan and ap
 lane = "one-sitting"
 why = "plans tofu/keycloak or tofu/keycloak-host with their apply keys and prints only addresses and counts; never applies (#1191)"
 
+[job."order-setup.bootstrap-apply-revoke"]
+lane = "named-go"
+why = "tofu/bootstrap README step 6, which no run did: deletes the platform-bootstrap-apply token and removes apply/bootstrap.env; its dead token stopped the keycloak-host key rotation at its checks (#1212)"
+
 [job."order-setup.keycloak-host-key-scopes"]
 lane = "named-go"
 why = "replaces the two Cloudflare tokens of tofu/keycloak-host with copies that also hold the Access groups of the console's admin route (admin-api.tf), with one device approval; the old tokens are deleted (#1212). Samuel, card in this thread, 15 Nov 2026 00:28 UTC: Yes, add the job (named go)"
