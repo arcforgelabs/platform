@@ -677,6 +677,65 @@ jobs:
       run: |
         trivy fs --scanners secret --exit-code 1 --no-progress \
           --cache-dir "$RUNNER_TEMP/trivy-cache" --skip-dirs .git .
+    # Upstream security-fast also audits workflows with zizmor, using the
+    # zizmor policy from the exact base commit so a pull request cannot
+    # weaken its own audit. workflow-sanity.yml keeps its own run.
+    - name: Audit workflows with zizmor and the trusted base policy
+      env:
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        python3 -m venv "$RUNNER_TEMP/z"
+        "$RUNNER_TEMP/z/bin/pip" install -q --require-hashes -r .github/workflow-lint-requirements.txt
+        policy="$RUNNER_TEMP/zizmor.yml"
+        if [ -n "$BASE_SHA" ]; then
+          gh api -H 'Accept: application/vnd.github.raw' \
+            "repos/$GITHUB_REPOSITORY/contents/.github/zizmor.yml?ref=$BASE_SHA" > "$policy"
+        else
+          cp .github/zizmor.yml "$policy"
+        fi
+        "$RUNNER_TEMP/z/bin/zizmor" --offline --config "$policy" .github/workflows
+    # security-review.yml runs upstream scripts from the vendor/openclaw
+    # commit on main. Prove here, on the pull request, that this commit still
+    # stages with Platform status names and loads this policy.
+    - name: Read the vendor/openclaw commit
+      id: upstream
+      run: echo "sha=$(git ls-tree HEAD vendor/openclaw | awk '{print $3}')" >> "$GITHUB_OUTPUT"
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        repository: openclaw/openclaw
+        ref: ${{ steps.upstream.outputs.sha }}
+        path: .security-review-upstream
+        persist-credentials: false
+        sparse-checkout: |
+          /scripts/github/
+          /scripts/lib/bounded-response.mjs
+          /.github/actions/setup-security-review/
+        sparse-checkout-cone-mode: false
+    - name: Security review scripts stage and load this policy
+      run: |
+        work="$RUNNER_TEMP/security-review-stage"
+        mkdir -p "$work/.github"
+        cp .github/security-review-policy.yml "$work/.github/"
+        upstream="$PWD/.security-review-upstream"
+        stage="$PWD/.github/scripts/stage-security-review.sh"
+        cd "$work"
+        bash "$stage" "$upstream" --with-runtime
+        runtime="$(mktemp -d)"
+        cp .github/actions/setup-security-review/package.json .github/actions/setup-security-review/package-lock.json "$runtime/"
+        (cd "$runtime" && npm ci --ignore-scripts --no-audit --no-fund)
+        mkdir -p scripts/github/node_modules
+        for dependency in yaml minimatch; do ln -s "$runtime/node_modules/$dependency" "scripts/github/node_modules/$dependency"; done
+        for f in scripts/github/security-review*.mjs; do node --check "$f"; done
+        node --input-type=module -e '
+          import { loadSecurityReviewPolicy } from "./scripts/github/security-review-policy.mjs";
+          const p = loadSecurityReviewPolicy();
+          for (const f of ["vendor/openclaw", "secrets/openbao/x.sops.yaml", ".github/workflows/ci.yml"]) {
+            if (p.collectSecuritySensitiveChanges([f]).length === 0) throw new Error(`policy misses ${f}`);
+          }
+          if (p.collectSecuritySensitiveChanges(["docs/handover/README.md"]).length !== 0) throw new Error("policy flags docs");
+          console.log("Security review policy loads and matches.");
+        '
   checks-roles:
     needs: preflight
     if: needs.preflight.outputs.checks_roles == 'true'
