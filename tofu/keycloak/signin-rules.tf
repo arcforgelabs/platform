@@ -113,11 +113,12 @@ resource "keycloak_authentication_execution_config" "browser_rule_condition" {
   }[each.key]
 }
 
-# A person who has a second step uses it.
+# A person who has a second step uses it. No comma in a flow alias: the
+# Keycloak admin API refuses it with "Character ',' not allowed" (Deploy #1301).
 resource "keycloak_authentication_subflow" "browser_rule_set_up" {
   realm_id          = keycloak_realm.arcforge.id
   parent_flow_alias = keycloak_authentication_subflow.browser_rule.alias
-  alias             = "arcforge browser second step rule, set up"
+  alias             = "arcforge browser second step rule set up"
   requirement       = "CONDITIONAL"
   priority          = 20
 }
@@ -147,7 +148,7 @@ resource "keycloak_authentication_execution" "browser_rule_set_up" {
 resource "keycloak_authentication_subflow" "browser_rule_none_yet" {
   realm_id          = keycloak_realm.arcforge.id
   parent_flow_alias = keycloak_authentication_subflow.browser_rule.alias
-  alias             = "arcforge browser second step rule, none yet"
+  alias             = "arcforge browser second step rule none yet"
   requirement       = "CONDITIONAL"
   priority          = 30
 }
