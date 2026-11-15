@@ -81,8 +81,8 @@ variable "public_signin_check" {
 # folder or rule.
 variable "sentry_enabled" {
   type        = bool
-  description = "Install the Sentry data source and the console rules. Needs sentry_read_token, sentry_console_project_id and the plugin scope on the Cloud token."
-  default     = false
+  description = "Install the Sentry data source and the console rules. Needs sentry_read_token, sentry_console_project_id and the plugin scope on the Cloud token. On since the Sentry gate (#1329); set false to turn it off."
+  default     = true
 }
 
 variable "sentry_read_token" {
