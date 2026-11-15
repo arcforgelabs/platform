@@ -586,6 +586,7 @@ class IntegrationTests(unittest.TestCase):
         cases.append(("1212 bootstrap-apply-revoke " + sha, ("/usr/local/sbin/platform-order-setup", "bootstrap-apply-revoke", sha), False))
         cases.append(("1212 keycloak-host-key-scopes " + sha, ("/usr/local/sbin/platform-order-setup", "keycloak-host-key-scopes", sha), False))
         cases.append(("1212 keycloak-console-handoff " + sha, ("/usr/local/sbin/platform-keycloak", "console-handoff", sha), False))
+        cases.append(("keycloak-playbook " + sha, ("/usr/local/sbin/platform-keycloak", "playbook", sha), False))
         # The go gate (#1306 step 1): a sitting of key entries and named-go wires, Arc only.
         import base64
         enc = lambda wire: base64.urlsafe_b64encode(wire.encode()).decode().rstrip("=")
@@ -635,7 +636,8 @@ class IntegrationTests(unittest.TestCase):
                      "key-window keycloak-host-key-scopes", "key-window keycloak-host-key-scopes,clawrouter-rotate-admin-token",
                      "key-window bootstrap-apply-revoke,keycloak-host-key-scopes",
                      "1191 keycloak-console-handoff " + sha, "keycloak-console-handoff " + sha, "1191 keycloak-migrate-management " + sha,
-                     "1191 keycloak-bootstrap-delivery main", "1191 keycloak-management-handoff " + sha + " --force", "1212 keycloak-management-handoff " + sha, "1212 keycloak-console-handoff " + sha + " --rotate", "tofu-count-keycloak " + sha, "1191 tofu-count-../keycloak " + sha):
+                     "1191 keycloak-bootstrap-delivery main", "1191 keycloak-management-handoff " + sha + " --force", "1212 keycloak-management-handoff " + sha, "1212 keycloak-console-handoff " + sha + " --rotate", "tofu-count-keycloak " + sha, "1191 tofu-count-../keycloak " + sha,
+                     "keycloak-playbook main", "keycloak-playbook " + sha + " --check", "1333 keycloak-playbook " + sha, "keycloak-realm " + sha):
             with self.subTest(wire=wire), self.assertRaises(ValueError):
                 forced.commands(wire)
             with self.assertRaises(client.Refused), patch.object(client, "trusted_file") as read:
@@ -662,6 +664,8 @@ class IntegrationTests(unittest.TestCase):
         # The wire's step is a step of the owner.
         owner = load("platform_keycloak", ROOT / "ansible/roles/gateway-runner/files/platform-keycloak")
         self.assertIn("mail-delivery", owner.STEPS)
+        self.assertEqual(lanes["keycloak.playbook"]["lane"], "no-stop")
+        self.assertIn("playbook", owner.STEPS)
         self.assertEqual(lanes["reviewed-apply.count"]["lane"], "one-sitting")  # it reads apply keys
         self.assertEqual(lanes["keycloak.console-handoff"]["lane"], "named-go")
         self.assertEqual(lanes["order-setup.keycloak-host-key-scopes"]["lane"], "named-go")
@@ -1015,6 +1019,7 @@ class GoGate(unittest.TestCase):
             "1191 keycloak-bootstrap-delivery " + sha: True, "1212 keycloak-host-key-scopes " + sha: True,
             "1212 bootstrap-apply-revoke " + sha: True,
             "1212 keycloak-console-handoff " + sha: True, "staff-keycloak-apply " + sha: False,
+            "keycloak-playbook " + sha: False,
             "openbao-agent " + sha: False, "wazuh-status": False, "wazuh-alloy-pause": True,
             "wazuh-manager-check " + sha: False, "wazuh-agent-gateway " + sha: False,
             "846 team-apply " + sha: False, "846 team-tunnel-proof " + sha: False,
