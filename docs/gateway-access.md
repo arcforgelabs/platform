@@ -304,6 +304,10 @@ key files under one device approval for the listed steps; see
 [first set-up of a stack](gateway-operator-route.md#first-set-up-of-a-stack-1196).
 `tools-run SHA` fills the tool shelf of a commit beside other jobs
 (`platform-role-self tools`).
+`keycloak-playbook SHA` runs `platform-keycloak playbook`: the customer
+Keycloak role run at reviewed main. The gateway fetches the pinned theme JAR
+with a read-only token and checks its SHA-256 (#1333). Lane no-stop, like
+`staff-keycloak-apply`.
 `1191 keycloak-mail-delivery SHA` runs `platform-keycloak mail-delivery`: it
 copies the customer Keycloak management client and mail token from OpenBao into
 `plan/keycloak.env` and `apply/keycloak.env`, which are the only key files the
