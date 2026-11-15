@@ -125,7 +125,9 @@ async function useUpstream() {
         trustEmail: true, storeToken: false,
         firstBrokerLoginFlowAlias: FIRST, postBrokerLoginFlowAlias: AFTER,
         config: {
-          authorizationUrl: `${oidc}/auth`, tokenUrl: `${back}/token`, userInfoUrl: `${back}/userinfo`,
+          // The access token names the browser's address as its issuer, which
+          // the back-channel userinfo call refuses; the ID token has the claims.
+          authorizationUrl: `${oidc}/auth`, tokenUrl: `${back}/token`, disableUserInfo: 'true',
           clientId: 'arcforge', clientSecret: UPSTREAM_SECRET, clientAuthMethod: 'client_secret_post',
           defaultScope: 'openid email profile', syncMode: 'IMPORT', guiOrder: '1',
         },
