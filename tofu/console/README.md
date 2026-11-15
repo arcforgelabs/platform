@@ -160,8 +160,8 @@ order_db_bound = true    -> Worker binding CHECKOUT_DB
 
 Two switches, in two applies, so the Worker never sees a database without
 its tables (the account audit writes to it). `order_db = true` is the default
-since step 9 of platform#1166. `order_db_bound` stays `false` until the
-migrate job has run (step 12). The migrate job
+since step 9 of platform#1166. `order_db_bound` is `true` since step 12
+(Deploy #1294), after the migrate job verified the pinned history. The migrate job
 (`ansible/roles/gateway-runner/files/platform-console`) takes a copy of merged
 main, holds this stack's lock, reads `order_database_id` with
 `platform-tofu list-outputs` and refuses a history that is not the pinned
@@ -182,7 +182,9 @@ buyer (no sign-in) -> Access app "Platform console checkout (public)", bypass:
 everyone else      -> the console Access app (every /api/* route)
 ```
 
-Off by default. `checkout_open = true` needs `order_db_bound`, at least one
+On since step 12 of platform#1166 (Deploy #1294), with the live
+`stripe_publishable_key` of the Arc Forge Stripe account as its default.
+`checkout_open = true` needs `order_db_bound`, at least one
 `checkout_price_ids` entry (catalogue product name to its Stripe price,
 whose `lookup_key` is that name); else the plan stops. The two Stripe values
 are in the apply env only. So a hand plan with the plan env shows the two

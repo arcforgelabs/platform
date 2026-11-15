@@ -17,7 +17,9 @@ variable "order_db" {
 variable "order_db_bound" {
   type        = bool
   description = "Bind the order database to the Worker as CHECKOUT_DB. Set only after the migrate job verified every migration."
-  default     = false
+  # true since Deploy #1294 (#1166 step 12): the migrate job verified 0001 to
+  # 0007 on Deploy #1265; that record runs 0008 before its apply.
+  default = true
 
   validation {
     condition     = !var.order_db_bound || var.order_db
