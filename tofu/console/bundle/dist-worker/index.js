@@ -21739,6 +21739,190 @@ function clawsFor(email, records, on = []) {
 }
 __name(clawsFor, "clawsFor");
 
+// worker/errors.ts
+var PLACEHOLDER_DSN = "https://console@platform.arcforge.au/1";
+var MAX_REPORT = 64 * 1024;
+function parseDsn(value) {
+  if (!value) return null;
+  try {
+    const u = new URL(value);
+    const projectId = u.pathname.replace(/^\/+/, "");
+    if (u.protocol !== "https:" || !u.username || !/^\d+$/.test(projectId))
+      return null;
+    return { dsn: value, host: u.host, projectId };
+  } catch {
+    return null;
+  }
+}
+__name(parseDsn, "parseDsn");
+var EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+function redact(text2) {
+  return text2.replace(EMAIL, "[email]");
+}
+__name(redact, "redact");
+function pathOnly(url) {
+  if (typeof url !== "string") return void 0;
+  try {
+    const u = new URL(url, "https://platform.invalid");
+    return u.pathname;
+  } catch {
+    return void 0;
+  }
+}
+__name(pathOnly, "pathOnly");
+function scrubEvent(event) {
+  const out = {};
+  for (const k of [
+    "event_id",
+    "timestamp",
+    "platform",
+    "level",
+    "logger",
+    "release",
+    "environment",
+    "tags",
+    "sdk",
+    "fingerprint"
+  ])
+    if (k in event) out[k] = event[k];
+  if (typeof event.message === "string") out.message = redact(event.message);
+  const exception = event.exception;
+  if (Array.isArray(exception?.values))
+    out.exception = {
+      values: exception.values.slice(0, 5).map((v) => ({
+        type: typeof v.type === "string" ? redact(v.type) : void 0,
+        value: typeof v.value === "string" ? redact(v.value) : void 0,
+        mechanism: v.mechanism,
+        stacktrace: v.stacktrace
+      }))
+    };
+  const request = event.request;
+  const path = pathOnly(request?.url);
+  if (path) out.request = { url: path };
+  const contexts = event.contexts;
+  if (contexts) {
+    const keep = {};
+    for (const k of ["browser", "os", "device", "runtime"])
+      if (contexts[k]) keep[k] = contexts[k];
+    out.contexts = keep;
+  }
+  const crumbs = event.breadcrumbs;
+  const list = Array.isArray(crumbs) ? crumbs : crumbs?.values;
+  if (Array.isArray(list))
+    out.breadcrumbs = list.filter((b) => b.category === "navigation").slice(-20).map((b) => {
+      const data = b.data ?? {};
+      return {
+        category: "navigation",
+        timestamp: b.timestamp,
+        data: { from: pathOnly(data.from), to: pathOnly(data.to) }
+      };
+    });
+  return out;
+}
+__name(scrubEvent, "scrubEvent");
+function rewriteEnvelope(body4, dsn) {
+  const lines = body4.split("\n");
+  let header;
+  try {
+    header = JSON.parse(lines[0]);
+  } catch {
+    return null;
+  }
+  if (header.dsn !== PLACEHOLDER_DSN) return null;
+  const items = [];
+  for (let i = 1; i + 1 < lines.length; i += 2) {
+    let item;
+    let payload;
+    try {
+      item = JSON.parse(lines[i]);
+      if (item.type !== "event") continue;
+      payload = JSON.parse(lines[i + 1]);
+    } catch {
+      return null;
+    }
+    const clean = JSON.stringify(scrubEvent(payload));
+    items.push(
+      JSON.stringify({
+        type: "event",
+        length: new TextEncoder().encode(clean).length
+      }),
+      clean
+    );
+  }
+  if (!items.length) return null;
+  const head = { event_id: header.event_id, sent_at: header.sent_at, dsn };
+  return [JSON.stringify(head), ...items].join("\n") + "\n";
+}
+__name(rewriteEnvelope, "rewriteEnvelope");
+async function forward(target, envelope, fetcher) {
+  return fetcher(`https://${target.host}/api/${target.projectId}/envelope/`, {
+    method: "POST",
+    headers: { "content-type": "application/x-sentry-envelope" },
+    body: envelope
+  });
+}
+__name(forward, "forward");
+async function handleErrorReport(request, env, fetcher = fetch) {
+  if (request.method !== "POST") return new Response(null, { status: 405 });
+  if (!env.CONSOLE_ORIGIN || request.headers.get("origin") !== env.CONSOLE_ORIGIN)
+    return new Response(null, { status: 403 });
+  const length = Number(request.headers.get("content-length") ?? "0");
+  if (!Number.isFinite(length) || length > MAX_REPORT)
+    return new Response(null, { status: 413 });
+  const target = parseDsn(env.SENTRY_DSN);
+  if (!target) return new Response(null, { status: 204 });
+  const body4 = await request.text();
+  if (body4.length > MAX_REPORT) return new Response(null, { status: 413 });
+  const envelope = rewriteEnvelope(body4, target.dsn);
+  if (!envelope) return new Response(null, { status: 400 });
+  const res = await forward(target, envelope, fetcher);
+  return new Response(null, { status: res.ok ? 200 : 502 });
+}
+__name(handleErrorReport, "handleErrorReport");
+function workerEvent(error, path, now = Date.now()) {
+  const e = error instanceof Error ? error : new Error(String(error));
+  return {
+    event_id: crypto.randomUUID().replace(/-/g, ""),
+    timestamp: now / 1e3,
+    platform: "javascript",
+    level: "error",
+    logger: "worker",
+    environment: "production",
+    tags: { side: "worker" },
+    exception: {
+      values: [
+        {
+          type: redact(e.name),
+          value: redact(e.message),
+          stacktrace: e.stack ? {
+            frames: e.stack.split("\n").slice(1, 30).reverse().map((l) => ({ function: redact(l.trim()) }))
+          } : void 0
+        }
+      ]
+    },
+    request: { url: path }
+  };
+}
+__name(workerEvent, "workerEvent");
+async function reportWorkerError(error, path, env, fetcher = fetch) {
+  const target = parseDsn(env.SENTRY_DSN);
+  if (!target) return;
+  const event = JSON.stringify(scrubEvent(workerEvent(error, path)));
+  const envelope = [
+    JSON.stringify({ dsn: target.dsn, sent_at: (/* @__PURE__ */ new Date()).toISOString() }),
+    JSON.stringify({
+      type: "event",
+      length: new TextEncoder().encode(event).length
+    }),
+    event
+  ].join("\n") + "\n";
+  try {
+    await forward(target, envelope, fetcher);
+  } catch {
+  }
+}
+__name(reportWorkerError, "reportWorkerError");
+
 // worker/keycloak.ts
 var SIGNIN_RULES = [
   "none",
@@ -22651,7 +22835,7 @@ var PATHS = {
   member: new RegExp(`^/api/accounts/([a-z0-9]{6})/members/(${UID3})$`),
   signin: new RegExp("^/api/accounts/([a-z0-9]{6})/signin-rule$")
 };
-var EMAIL = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,63}$/;
+var EMAIL2 = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,63}$/;
 var ROLES = ["owner", "admin", "member"];
 async function body2(request) {
   try {
@@ -22732,7 +22916,7 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
       await authorize(dir, me, id, "members.invite");
       staffRoster(ctx, id);
       const email = String((await body2(request)).email ?? "").trim().toLowerCase();
-      if (!EMAIL.test(email)) throw new HttpError(400, "enter a valid email");
+      if (!EMAIL2.test(email)) throw new HttpError(400, "enter a valid email");
       await dir.invite(id, email);
       await audit(ctx, id, "member.invite", email);
       return json2({ ok: true }, 202);
@@ -22937,7 +23121,8 @@ function writeRefused(request, env) {
 __name(writeRefused, "writeRefused");
 async function handleApi(request, env, deps = {}) {
   const url = new URL(request.url);
-  const refused = writeRefused(request, env);
+  const report = url.pathname === "/api/errors";
+  const refused = report ? null : writeRefused(request, env);
   if (refused) return refused;
   let identity;
   try {
@@ -22949,6 +23134,7 @@ async function handleApi(request, env, deps = {}) {
     if (e instanceof AccessError) return json2({ error: "not signed in" }, 401);
     throw e;
   }
+  if (report) return handleErrorReport(request, env, deps.fetcher);
   const dir = deps.directory === void 0 ? directoryFrom(env) : deps.directory;
   const ctx = {
     url,
@@ -23030,9 +23216,21 @@ var security = {
   "x-content-type-options": "nosniff"
 };
 var index_default = {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
-    const res = url.pathname.startsWith("/api/runner/") ? await handleRunner(request, env) : url.pathname.startsWith("/api/") ? await handleApi(request, env) : url.pathname.startsWith("/checkout/") || url.pathname === "/webhooks/stripe" ? await handleCheckout(request, env, directoryFrom(env) ?? void 0) : await env.ASSETS.fetch(request);
+    let res;
+    try {
+      res = url.pathname.startsWith("/api/runner/") ? await handleRunner(request, env) : url.pathname.startsWith("/api/") ? await handleApi(request, env) : url.pathname.startsWith("/checkout/") || url.pathname === "/webhooks/stripe" ? await handleCheckout(
+        request,
+        env,
+        directoryFrom(env) ?? void 0
+      ) : await env.ASSETS.fetch(request);
+    } catch (e) {
+      const sent = reportWorkerError(e, url.pathname, env);
+      if (ctx) ctx.waitUntil(sent);
+      else await sent;
+      res = json2({ error: "internal error" }, 500);
+    }
     const out = new Response(res.body, res);
     for (const [k, v] of Object.entries(security)) out.headers.set(k, v);
     if (url.pathname === "/buy" || url.pathname === "/buy/" || url.pathname === "/buy/status") {
