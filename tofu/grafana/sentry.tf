@@ -42,6 +42,14 @@ resource "grafana_data_source" "sentry" {
   })
 
   depends_on = [grafana_cloud_plugin_installation.sentry]
+
+  lifecycle {
+    # Stop the plan, not only warn: a data source without a token reads nothing.
+    precondition {
+      condition     = can(regex("^(sntryi_)?[0-9a-f]{64}$", var.sentry_read_token)) && can(regex("^[0-9]+$", var.sentry_console_project_id))
+      error_message = "sentry_enabled needs sentry_read_token (Sentry internal integration token: 64 hex) and a numeric sentry_console_project_id."
+    }
+  }
 }
 
 resource "grafana_folder" "console" {
@@ -60,6 +68,8 @@ resource "grafana_rule_group" "console" {
 
   # A console issue Sentry first saw in the last 15 minutes. One email per
   # new issue group; Sentry groups repeats of one error into one issue.
+  # The issues query returns a table: Grafana may make one series per issue,
+  # so one alert per issue. Gate step 7 previews the rule before it counts.
   rule {
     name           = "Console error"
     condition      = "C"

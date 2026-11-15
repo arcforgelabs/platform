@@ -37,8 +37,28 @@ const event = {
     headers: { Cookie: 'CF_Authorization=token' },
   },
   exception: {
-    values: [{ type: 'Error', value: 'no account for jo@acme.example' }],
+    values: [
+      {
+        type: 'Error',
+        value: 'no account for jo@acme.example',
+        mechanism: { type: 'onerror', handled: false, data: { x: 'jo' } },
+        stacktrace: {
+          frames: [
+            {
+              filename: 'https://platform.example/buy/status?session_id=cs_9#x',
+              function: 'pay',
+              lineno: 3,
+              colno: 7,
+              vars: { card: '4242' },
+              context_line: 'const card = 4242',
+            },
+          ],
+        },
+      },
+    ],
   },
+  tags: { plan: 'team', who: 'jo@acme.example', bad: { x: 1 } },
+  sdk: { name: 'sentry.javascript.react', version: '11.10.0', packages: [1] },
   breadcrumbs: {
     values: [
       { category: 'console', message: 'jo@acme.example' },
@@ -97,6 +117,18 @@ describe('error reports', () => {
     expect(out.extra).toBeUndefined()
     expect(out.request).toEqual({ url: '/accounts/a1' })
     expect(out.exception.values[0].value).toBe('no account for [email]')
+    expect(out.exception.values[0].mechanism).toEqual({
+      type: 'onerror',
+      handled: false,
+    })
+    expect(out.exception.values[0].stacktrace.frames).toEqual([
+      { filename: '/buy/status', function: 'pay', lineno: 3, colno: 7 },
+    ])
+    expect(out.tags).toEqual({ plan: 'team', who: '[email]' })
+    expect(out.sdk).toEqual({
+      name: 'sentry.javascript.react',
+      version: '11.10.0',
+    })
     expect(out.breadcrumbs).toEqual([
       { category: 'navigation', data: { from: '/a', to: '/b' } },
     ])
@@ -104,6 +136,46 @@ describe('error reports', () => {
     expect(sent[0].body).not.toContain('acme.example')
     expect(sent[0].body).not.toContain('secret')
     expect(sent[0].body).not.toContain('4242')
+    expect(sent[0].body).not.toContain('cs_9')
+  })
+
+  it('answers 400, not 500, for a malformed report', async () => {
+    const { sent, fetcher } = recorder()
+    const head = JSON.stringify({ dsn: PLACEHOLDER_DSN })
+    for (const body of [
+      'null',
+      [head, '{"type":"event"}', 'null'].join('\n'),
+      [head, '{"type":"event"}', '5'].join('\n'),
+    ]) {
+      const res = await handleApi(post(body), env(DSN), {
+        verify: signedIn,
+        fetcher,
+      })
+      expect(res.status).toBe(400)
+    }
+    const odd = JSON.stringify({
+      exception: { values: [null, 3] },
+      breadcrumbs: [null],
+      contexts: { browser: 'x' },
+      request: null,
+    })
+    const res = await handleApi(
+      post([head, '{"type":"event"}', odd].join('\n')),
+      env(DSN),
+      { verify: signedIn, fetcher }
+    )
+    expect(res.status).toBe(200)
+    expect(sent).toHaveLength(1)
+  })
+
+  it('stops reading a report past 64 KB', async () => {
+    const { sent, fetcher } = recorder()
+    const res = await handleApi(post('x'.repeat(65 * 1024)), env(DSN), {
+      verify: signedIn,
+      fetcher,
+    })
+    expect(res.status).toBe(413)
+    expect(sent).toHaveLength(0)
   })
 
   it('sends nothing without SENTRY_DSN', async () => {

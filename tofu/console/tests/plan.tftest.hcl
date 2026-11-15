@@ -545,6 +545,31 @@ run "error_reports_with_the_sentry_address" {
     condition     = one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "SENTRY_DSN"]) == "https://0123abcd@o1.ingest.us.sentry.io/4512"
     error_message = "sentry_dsn becomes the Worker's plain SENTRY_DSN."
   }
+
+  assert {
+    condition     = one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "CONSOLE_ORIGIN"]) == "https://platform.arcforge.au"
+    error_message = "Without the account routes, the error route still gets CONSOLE_ORIGIN, or every page report is refused."
+  }
+}
+
+run "error_reports_with_the_account_routes_bind_one_origin" {
+  command = plan
+
+  variables {
+    order_db                      = true
+    order_db_bound                = true
+    console_bundle_dir            = "tests/fixtures/bundle"
+    keycloak_admin_origin         = "https://accounts-admin.arcforge.au"
+    keycloak_client_secret        = "test-client-secret"
+    keycloak_access_client_id     = "test-id.access"
+    keycloak_access_client_secret = "test-access-secret"
+    sentry_dsn                    = "https://0123abcd@o1.ingest.us.sentry.io/4512"
+  }
+
+  assert {
+    condition     = length([for b in cloudflare_workers_script.console["console"].bindings : b if b.name == "CONSOLE_ORIGIN"]) == 1
+    error_message = "The account routes and the error route share one CONSOLE_ORIGIN binding."
+  }
 }
 
 run "sentry_address_must_be_sentry" {

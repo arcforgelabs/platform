@@ -63,5 +63,5 @@ run "sentry_gate_needs_its_inputs" {
     sentry_enabled = true
   }
 
-  expect_failures = [check.sentry_gate_inputs]
+  expect_failures = [grafana_data_source.sentry]
 }

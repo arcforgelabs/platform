@@ -6,7 +6,8 @@
 //   - removes anything that can name a person, then forwards to Sentry.
 // Its own unhandled errors go the same way (reportWorkerError).
 // Without SENTRY_DSN nothing leaves the Worker: the route answers 204.
-// Grafana reads the Sentry project and sends the alerts (tofu/sentry).
+// Grafana reads the Sentry project and sends the alerts
+// (tofu/grafana/sentry.tf).
 
 export interface ErrorsEnv {
   SENTRY_DSN?: string
@@ -57,6 +58,63 @@ function pathOnly(url: unknown): string | undefined {
 
 type Json = Record<string, unknown>
 
+function isObject(value: unknown): value is Json {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+const text = (value: unknown, max = 200) =>
+  typeof value === 'string' ? redact(value).slice(0, max) : undefined
+const num = (value: unknown) =>
+  typeof value === 'number' && Number.isFinite(value) ? value : undefined
+
+// A stack frame, rebuilt: file paths without query or hash, no local
+// variables, no source lines.
+function scrubFrame(frame: unknown): Json | null {
+  if (!isObject(frame)) return null
+  const path = (v: unknown) => {
+    if (typeof v !== 'string') return undefined
+    const p = v.startsWith('http') ? pathOnly(v) : v.split(/[?#]/)[0]
+    return p === undefined ? undefined : redact(p).slice(0, 500)
+  }
+  return {
+    filename: path(frame.filename),
+    abs_path: path(frame.abs_path),
+    function: text(frame.function),
+    module: text(frame.module),
+    lineno: num(frame.lineno),
+    colno: num(frame.colno),
+    in_app: typeof frame.in_app === 'boolean' ? frame.in_app : undefined,
+  }
+}
+
+function scrubStack(stack: unknown): Json | undefined {
+  if (!isObject(stack) || !Array.isArray(stack.frames)) return undefined
+  return {
+    frames: stack.frames
+      .slice(-50)
+      .map(scrubFrame)
+      .filter((f) => f !== null),
+  }
+}
+
+function scrubMechanism(mechanism: unknown): Json | undefined {
+  if (!isObject(mechanism)) return undefined
+  return {
+    type: text(mechanism.type, 50),
+    handled:
+      typeof mechanism.handled === 'boolean' ? mechanism.handled : undefined,
+  }
+}
+
+// Tags: short strings only, both sides redacted.
+function scrubTags(tags: unknown): Json | undefined {
+  if (!isObject(tags)) return undefined
+  const out: Json = {}
+  for (const [k, v] of Object.entries(tags).slice(0, 20))
+    if (typeof v === 'string') out[redact(k).slice(0, 32)] = text(v)
+  return out
+}
+
 // Keep only what helps fix the bug: the error, its stack, the page path,
 // the browser and the release. No user, no headers, no cookies, no query
 // strings, no request bodies, no console lines, no extra data.
@@ -70,49 +128,69 @@ function scrubEvent(event: Json): Json {
     'logger',
     'release',
     'environment',
-    'tags',
-    'sdk',
-    'fingerprint',
   ])
-    if (k in event) out[k] = event[k]
-
-  if (typeof event.message === 'string') out.message = redact(event.message)
-
-  const exception = event.exception as { values?: Json[] } | undefined
-  if (Array.isArray(exception?.values))
-    out.exception = {
-      values: exception.values.slice(0, 5).map((v) => ({
-        type: typeof v.type === 'string' ? redact(v.type) : undefined,
-        value: typeof v.value === 'string' ? redact(v.value) : undefined,
-        mechanism: v.mechanism,
-        stacktrace: v.stacktrace,
-      })),
+    if (typeof event[k] === 'string' || typeof event[k] === 'number')
+      out[k] = event[k]
+  const tags = scrubTags(event.tags)
+  if (tags) out.tags = tags
+  if (isObject(event.sdk))
+    out.sdk = {
+      name: text(event.sdk.name, 64),
+      version: text(event.sdk.version, 32),
     }
 
-  const request = event.request as Json | undefined
-  const path = pathOnly(request?.url)
+  if (typeof event.message === 'string') out.message = text(event.message, 2000)
+
+  const exception = event.exception
+  if (isObject(exception) && Array.isArray(exception.values))
+    out.exception = {
+      values: exception.values
+        .slice(0, 5)
+        .filter(isObject)
+        .map((v) => ({
+          type: text(v.type),
+          value: text(v.value, 2000),
+          mechanism: scrubMechanism(v.mechanism),
+          stacktrace: scrubStack(v.stacktrace),
+        })),
+    }
+
+  const path = isObject(event.request) ? pathOnly(event.request.url) : undefined
   if (path) out.request = { url: path }
 
-  const contexts = event.contexts as Json | undefined
-  if (contexts) {
+  // Browser, system and runtime: name and version only.
+  const contexts = event.contexts
+  if (isObject(contexts)) {
     const keep: Json = {}
-    for (const k of ['browser', 'os', 'device', 'runtime'])
-      if (contexts[k]) keep[k] = contexts[k]
+    for (const k of ['browser', 'os', 'device', 'runtime']) {
+      const c = contexts[k]
+      if (isObject(c))
+        keep[k] = Object.fromEntries(
+          (['name', 'version', 'family', 'model'] as const)
+            .filter((f) => typeof c[f] === 'string')
+            .map((f) => [f, text(c[f], 64)])
+        )
+    }
     out.contexts = keep
   }
 
   // Page moves only, as paths: they show the steps before the error.
-  const crumbs = event.breadcrumbs as { values?: Json[] } | Json[] | undefined
-  const list = Array.isArray(crumbs) ? crumbs : crumbs?.values
+  const crumbs = event.breadcrumbs
+  const list = Array.isArray(crumbs)
+    ? crumbs
+    : isObject(crumbs)
+      ? crumbs.values
+      : undefined
   if (Array.isArray(list))
     out.breadcrumbs = list
+      .filter(isObject)
       .filter((b) => b.category === 'navigation')
       .slice(-20)
       .map((b) => {
-        const data = (b.data ?? {}) as Json
+        const data = isObject(b.data) ? b.data : {}
         return {
           category: 'navigation',
-          timestamp: b.timestamp,
+          timestamp: num(b.timestamp),
           data: { from: pathOnly(data.from), to: pathOnly(data.to) },
         }
       })
@@ -124,24 +202,25 @@ function scrubEvent(event: Json): Json {
 // Only "event" items pass; the header gets the real address.
 export function rewriteEnvelope(body: string, dsn: string): string | null {
   const lines = body.split('\n')
-  let header: Json
+  let header: unknown
   try {
     header = JSON.parse(lines[0])
   } catch {
     return null
   }
-  if (header.dsn !== PLACEHOLDER_DSN) return null
+  if (!isObject(header) || header.dsn !== PLACEHOLDER_DSN) return null
   const items: string[] = []
   for (let i = 1; i + 1 < lines.length; i += 2) {
-    let item: Json
-    let payload: Json
+    let item: unknown
+    let payload: unknown
     try {
       item = JSON.parse(lines[i])
-      if (item.type !== 'event') continue
+      if (!isObject(item) || item.type !== 'event') continue
       payload = JSON.parse(lines[i + 1])
     } catch {
       return null
     }
+    if (!isObject(payload)) return null
     const clean = JSON.stringify(scrubEvent(payload))
     items.push(
       JSON.stringify({
@@ -152,8 +231,41 @@ export function rewriteEnvelope(body: string, dsn: string): string | null {
     )
   }
   if (!items.length) return null
-  const head = { event_id: header.event_id, sent_at: header.sent_at, dsn }
+  const head = {
+    event_id: text(header.event_id, 64),
+    sent_at: text(header.sent_at, 64),
+    dsn,
+  }
   return [JSON.stringify(head), ...items].join('\n') + '\n'
+}
+
+// The body as text, or null past max bytes. Stops reading at the cap, so a
+// report without content-length cannot make the Worker read a large body.
+async function readCapped(
+  request: Request,
+  max: number
+): Promise<string | null> {
+  if (!request.body) return ''
+  const reader = request.body.getReader()
+  const chunks: Uint8Array[] = []
+  let size = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    size += value.byteLength
+    if (size > max) {
+      await reader.cancel()
+      return null
+    }
+    chunks.push(value)
+  }
+  const all = new Uint8Array(size)
+  let at = 0
+  for (const c of chunks) {
+    all.set(c, at)
+    at += c.byteLength
+  }
+  return new TextDecoder().decode(all)
 }
 
 async function forward(target: Dsn, envelope: string, fetcher: typeof fetch) {
@@ -181,8 +293,8 @@ export async function handleErrorReport(
     return new Response(null, { status: 413 })
   const target = parseDsn(env.SENTRY_DSN)
   if (!target) return new Response(null, { status: 204 })
-  const body = await request.text()
-  if (body.length > MAX_REPORT) return new Response(null, { status: 413 })
+  const body = await readCapped(request, MAX_REPORT)
+  if (body === null) return new Response(null, { status: 413 })
   const envelope = rewriteEnvelope(body, target.dsn)
   if (!envelope) return new Response(null, { status: 400 })
   const res = await forward(target, envelope, fetcher)

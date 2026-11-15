@@ -147,12 +147,15 @@ resource "cloudflare_workers_script" "console" {
 # Error reports: the page and the Worker send errors to Sentry through the
 # Worker's /api/errors route (ui/worker/errors.ts), which strips anything
 # that can name a person. Grafana reads the Sentry project and alerts. The
-# route also needs CONSOLE_ORIGIN (the account routes). Empty: no binding,
+# route also needs CONSOLE_ORIGIN: the account routes bind it, and without
+# them it is bound here, so page reports are not refused. Empty: no binding,
 # and nothing leaves the Worker.
 locals {
-  error_bindings = var.sentry_dsn == "" ? [] : [
+  error_bindings = var.sentry_dsn == "" ? [] : concat([
     { type = "plain_text", name = "SENTRY_DSN", text = var.sentry_dsn },
-  ]
+    ], local.accounts_on ? [] : [
+    { type = "plain_text", name = "CONSOLE_ORIGIN", text = "https://${var.hostname}" },
+  ])
 }
 
 data "cloudflare_zone" "site" {

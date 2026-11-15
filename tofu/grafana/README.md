@@ -280,7 +280,7 @@ Order (one Deploy record, after this change merges):
 | # | Who | Step |
 |---|---|---|
 | 1 | Arc (browser) | In Sentry, make project `console` (platform JavaScript React, team `arc-forge-labs`). Copy its numeric id and its address (Settings, Client Keys). Neither is secret |
-| 2 | Arc (browser) | In Sentry: Settings, Developer Settings, Custom Integrations, new internal integration `Grafana`, Read on Project, Issue & Event and Organization only. Make a token. Place it with `place-key plan/grafana.env TF_VAR_sentry_read_token` and the same for `apply/grafana.env` (64 hex; needs a gateway-runner role run on the merge commit for the new `place-key`). Record row `sentry-grafana-read` |
+| 2 | Arc (browser) | In Sentry: Settings, Developer Settings, Custom Integrations, new internal integration `Grafana`, Read on Project, Issue & Event and Organization only. Make a token. Place it with `place-key plan/grafana.env TF_VAR_sentry_read_token` and the same for `apply/grafana.env` (64 hex, or with the `sntryi_` prefix; needs a gateway-runner role run on the merge commit for the new `place-key`). Record row `sentry-grafana-read` |
 | 3 | Samuel (console click) | Grafana Cloud portal: the access policy of `GRAFANA_CLOUD_ACCESS_POLICY_TOKEN` adds `stack-plugins:read` and `stack-plugins:write`. Same token, no new key |
 | 4 | Samuel (console click) | Grafana: service account `tofu-grafana-apply` adds the role Data sources Writer. No new key |
 | 5 | Agent | A pull request sets `sentry_enabled = true` and `sentry_console_project_id`, and `tofu/console` `sentry_dsn`. Plan here: expected 4 add (plugin, data source, folder, rule group), nothing else |

@@ -115,10 +115,3 @@ variable "sentry_upgrade_line" {
   description = "Errors in 30 days above which the Team plan ask starts (half the free 5,000)."
   default     = 2500
 }
-
-check "sentry_gate_inputs" {
-  assert {
-    condition     = !var.sentry_enabled || (can(regex("^[0-9a-f]{64}$", var.sentry_read_token)) && can(regex("^[0-9]+$", var.sentry_console_project_id)))
-    error_message = "sentry_enabled needs sentry_read_token (64 hex) and a numeric sentry_console_project_id."
-  }
-}
