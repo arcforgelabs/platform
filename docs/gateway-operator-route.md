@@ -230,8 +230,14 @@ run with nothing applied. An import also stops it, unless its address is on
 the fixed `IMPORTS` list of that stack in the helper (today only
 `cloudflare_zero_trust_access_application.console` of tofu/clawrouter-access,
 #1196, and `cloudflare_workers_script.edge` of tofu/clawrouter-router, #1279). A listed import counts in `<change>` when it also updates, and the job
-prints its address. Deletes stay
-with a person (`platform-tofu destroy-target`). An in-place update can still
+prints its address. In the same way, a delete, forget or move passes only when
+its exact address and action are on the fixed `RETIRED` or `MOVES` list of that
+stack (today only tofu/keycloak, #1191: the four resources of the old
+organization sign-in step that #1069 took out of code, the forget of
+`keycloak_realm_events.realm["master"]`, and the no-op move of the arcforge
+realm events). They do not count in `<add>` or `<change>`; the Deploy record
+names them and the job prints each one. A replace never passes. Other deletes
+stay with a person (`platform-tofu destroy-target`). An in-place update can still
 lose data (a resize, a rule removed, a price made inactive), and any SHA on
 main is accepted, so an older SHA is a rollback: the Deploy record must name
 each update and the SHA. After the apply, a second plan must show no changes. Values are never printed; errors print their type.
