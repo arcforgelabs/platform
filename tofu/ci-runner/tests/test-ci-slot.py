@@ -18,7 +18,7 @@ loader.exec_module(cs)
 CFG = {"org": "arcforgelabs", "repository": "platform", "group": "platform-ci", "host": "ci-runner-1",
        "labels": ["self-hosted", "linux", "x64", "arcforge-ci"], "app_id": "1", "image": "img",
        "cpus": 4, "memory": "6g", "job_hours": 6}
-REPO = {"id": 42, "private": True, "visibility": "private"}
+REPO = {"id": 42, "private": True, "visibility": "private", "allow_forking": False}
 GROUP = {"id": 7, "name": "platform-ci", "visibility": "selected", "allows_public_repositories": False}
 
 
@@ -71,6 +71,16 @@ class Group(unittest.TestCase):
         with self.assertRaises(cs.Stop):
             FakeGitHub(answers(repo={**REPO, "private": False, "visibility": "public"})).group()
 
+    def test_a_repository_that_allows_forks_starts_no_runner(self):
+        # A fork pull request runs its own ci.yml, so only the box can refuse it.
+        no_field = {k: v for k, v in REPO.items() if k != "allow_forking"}
+        for repo in ({**REPO, "allow_forking": True}, no_field, {**REPO, "allow_forking": None}):
+            with self.subTest(repo=repo):
+                gh = FakeGitHub(answers(repo=repo))
+                with self.assertRaises(cs.Stop):
+                    gh.group()
+                self.assertEqual(gh.calls, [("GET", "/repos/arcforgelabs/platform", None)])
+
 
 class OneJob(unittest.TestCase):
     def test_each_job_gets_a_new_sysbox_container_and_the_config_file_is_gone(self):
@@ -102,6 +112,22 @@ class OneJob(unittest.TestCase):
         self.assertEqual(jit["runner_group_id"], 7)
         self.assertEqual(jit["labels"], CFG["labels"])
         self.assertIn(("DELETE", "/orgs/arcforgelabs/actions/runners/99", None), gh.calls)
+
+    def test_a_runner_is_removed_when_its_container_cannot_be_made(self):
+        gh = FakeGitHub(answers())
+
+        def docker(*args, check=True):
+            if args[0] == "create":
+                raise cs.subprocess.CalledProcessError(1, "docker create")
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        with mock.patch.object(cs, "docker", side_effect=docker), \
+             mock.patch.object(cs, "RUN", os.path.join(self.tmp, "run")), \
+             mock.patch.object(cs, "log"):
+            with self.assertRaises(cs.subprocess.CalledProcessError):
+                cs.one_job(gh, CFG, 1, 7)
+        self.assertIn(("DELETE", "/orgs/arcforgelabs/actions/runners/99", None), gh.calls)
+        self.assertEqual(os.listdir(os.path.join(self.tmp, "run")), [])
 
     def setUp(self):
         import tempfile

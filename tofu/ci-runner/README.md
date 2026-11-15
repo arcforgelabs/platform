@@ -35,8 +35,9 @@ too.
 
 | Wall | Where |
 |---|---|
-| Fork pull requests and re-runs go to GitHub's runners | `ci.yml` preflight step "Pick the runner of the heavy lanes" |
-| The box is used only when the repository variable `PLATFORM_CI_BOX` is `on` | the same step |
+| No runner starts while the repository allows forks (`allow_forking` must be `false`) | `ci-slot`, before every job. This is the fork wall: a fork pull request runs its own `ci.yml`, so a `ci.yml` step cannot keep fork code off the box |
+| Workflows from fork pull requests stay off (org setting "Run workflows from fork pull requests") | GitHub organization settings; a second wall behind `ci-slot` |
+| This repository's own runs use the box only on attempt 1 and only when the repository variable `PLATFORM_CI_BOX` is `on`; a re-run goes to GitHub's runners | `ci.yml` preflight step "Pick the runner of the heavy lanes" (routing for this repository's own runs, not a wall) |
 | The runner group `platform-ci` serves `arcforgelabs/platform` only, and never a public repository | `ci-slot` makes the group so and refuses to start a runner if it is wider |
 | No runner starts if the repository is not private | `ci-slot` (see Public repository) |
 | One config per job, spent when the job ends | GitHub just-in-time runners |

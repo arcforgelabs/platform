@@ -100,6 +100,10 @@ class GitHub:
             # Fork pull requests of a public repository must never reach this
             # box (README, Public repository). Stop until the code says so.
             raise Stop(f"{org}/{repo} is not private; this box serves a private repository only")
+        if found.get("allow_forking") is not False:
+            # A fork pull request runs its own ci.yml, so the ci.yml routing
+            # step is no wall against a fork. This check on the box is.
+            raise Stop(f"{org}/{repo} allows forks; fork code could reach this box; no runner starts")
         repo_id = found["id"]
         code, groups = self.api("GET", f"/orgs/{org}/actions/runner-groups?per_page=100")
         if code != 200:
@@ -149,19 +153,19 @@ def one_job(gh, cfg, slot, group_id):
     name = f"ci-slot-{slot}"
     docker("rm", "-f", name, check=False)  # left by a crash
     runner_id, config = gh.jit(slot, group_id)
-    os.makedirs(RUN, mode=0o700, exist_ok=True)
-    env_file = os.path.join(RUN, f"slot-{slot}.env")
-    fd = os.open(env_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        f.write(f"CI_JIT_CONFIG={config}\n")
     try:
-        docker("create", "--name", name, "--runtime", "sysbox-runc", "--hostname", name,
-               "--cpus", str(cfg["cpus"]), "--memory", cfg["memory"], "--pids-limit", "16384",
-               "--env-file", env_file, "--label", "ci-runner=job", cfg["image"])
-    finally:
-        os.unlink(env_file)  # the container holds it now; it is spent after one job
-    log(f"slot {slot}: runner {runner_id} waiting for a job")
-    try:
+        os.makedirs(RUN, mode=0o700, exist_ok=True)
+        env_file = os.path.join(RUN, f"slot-{slot}.env")
+        fd = os.open(env_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(f"CI_JIT_CONFIG={config}\n")
+        try:
+            docker("create", "--name", name, "--runtime", "sysbox-runc", "--hostname", name,
+                   "--cpus", str(cfg["cpus"]), "--memory", cfg["memory"], "--pids-limit", "16384",
+                   "--env-file", env_file, "--label", "ci-runner=job", cfg["image"])
+        finally:
+            os.unlink(env_file)  # the container holds it now; it is spent after one job
+        log(f"slot {slot}: runner {runner_id} waiting for a job")
         started = docker("start", name, check=False)
         if started.returncode:
             raise Stop("the job container did not start")

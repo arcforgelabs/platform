@@ -71,7 +71,9 @@ jobs:
       # PLATFORM_CI_BOX is on, for the first attempt of a run from this
       # repository. A re-run (attempt 2 or more) and a fork pull request go to
       # GitHub's runners: a stuck or broken box never blocks a merge, as in
-      # upstream's hybrid mode, and code from outside never reaches the box.
+      # upstream's hybrid mode. This is routing, not a wall: a fork pull
+      # request runs its own ci.yml. The fork wall is on the box (ci-slot
+      # starts no runner while the repository allows forks).
       env:
         BOX: ${{ vars.PLATFORM_CI_BOX }}
         ATTEMPT: ${{ github.run_attempt }}
