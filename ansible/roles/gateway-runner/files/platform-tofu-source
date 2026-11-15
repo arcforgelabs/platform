@@ -1,0 +1,88 @@
+#!/usr/bin/python3 -I
+"""One commit on main, from GitHub, into a new root-only folder. Root only.
+
+    platform-tofu-source <40-character commit on main> <new absolute folder>
+
+Only platform-tofu calls this, for apply and destroy-target, before it reads
+any credential of the stack. There is no sudo rule for it. It uses the role
+run's own source steps (platform-role-self: the commit must be on main, the
+tar's top folder must name this repo and that commit) and the same download
+(platform-plan-source). It takes no lock: platform-tofu already holds the
+stack's lock and the role lock.
+
+The folder must not exist yet. It is made 0700. The caller's checkout, options
+and environment are not read. Errors print only their type, or the reason of
+a refusal; never a response from GitHub.
+
+The idea is from PR #484 (platform-tofu-source), made new for the tool shelf.
+"""
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import sys
+
+
+# The tool shelf this file runs from (/opt/platform-tools/releases/<id>),
+# else /usr/local. A job calls only the tools of its own shelf, so a role run
+# that fills a new shelf never changes the tools of a job that is running.
+def tools_root(path: str) -> str:
+    parts = os.path.realpath(path).split("/")
+    shelf = (len(parts) > 5 and parts[1:4] == ["opt", "platform-tools", "releases"]
+             and len(parts[4]) == 40 and set(parts[4]) <= set("0123456789abcdef"))
+    return "/".join(parts[:5]) if shelf else "/usr/local"
+
+
+TOOLS = tools_root(__file__)
+
+ROLE_SELF = f"{TOOLS}/sbin/platform-role-self"
+REPO = "arcforgelabs/platform"
+SHA = re.compile(r"[0-9a-f]{40}")
+
+
+def load_role_self(path: str = ROLE_SELF):
+    loader = importlib.machinery.SourceFileLoader("platform_role_self", path)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return module
+
+
+def fetch(rs, sha: str, dest: str) -> None:
+    """The tree of `sha` in the new folder `dest`. Refuses a commit that is not on main."""
+    with open(rs.CONFIG) as source:
+        if json.load(source)["repo"] != REPO:
+            raise rs.Refused("unexpected source repository")
+    token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
+    plan_source = rs.load("platform_plan_source", f"{rs.LIBEXEC}/platform-plan-source")
+    token = token_tool.installation_token({"contents": "read"})
+    # main is the same as the commit or ahead of it; an old commit on main is allowed.
+    rs.resolve(token_tool.github, REPO, token, sha)
+    os.mkdir(dest, 0o700)  # new: a folder that exists is never reused
+    with plan_source.tarball(REPO, token, sha) as stream:
+        base = REPO.replace("/", "-")
+        rs.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) != 2 or not SHA.fullmatch(argv[0]) or not os.path.isabs(argv[1]):
+        raise SystemExit(__doc__.split("\n\n")[1])
+    if os.geteuid() != 0:
+        raise SystemExit("run as root")
+    sha, dest = argv
+    rs = load_role_self()
+    try:
+        fetch(rs, sha, dest)
+    except rs.Refused as reason:
+        print(f"platform-tofu-source: refused: {reason}", file=sys.stderr)
+        return 1
+    except Exception as error:
+        # A transport error can carry a URL or a response. Type only.
+        print(f"platform-tofu-source: refused ({type(error).__name__})", file=sys.stderr)
+        return 1
+    print(f"platform-tofu-source: main's code at {sha}", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

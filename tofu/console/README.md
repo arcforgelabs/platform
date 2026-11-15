@@ -232,7 +232,7 @@ After `tofu/keycloak` is applied (the plan fails until `Arc Forge sign-in`
 exists), by Deploy record from the gateway: apply `tofu/bootstrap` for the
 `console` state bucket, `platform-tofu new-state-key tofu/console`, mint the
 two tokens, then
-`platform-tofu apply tofu/console`.
+`platform-tofu apply tofu/console <main commit>`.
 
 ## Tests
 

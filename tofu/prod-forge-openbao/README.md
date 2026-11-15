@@ -33,12 +33,12 @@ It is applied by an operator only.
 
 ## Running it
 
-On the gateway (the new prod-forge-gateway, platform#215 step 4.1), as root,
-from a copy of merged main:
+On the gateway (the new prod-forge-gateway, platform#215 step 4.1), as root.
+The plan runs a copy of merged main; the apply fetches `<main commit>` itself:
 
 ```bash
 platform-tofu plan  tofu/prod-forge-openbao
-platform-tofu apply tofu/prod-forge-openbao
+platform-tofu apply tofu/prod-forge-openbao <main commit>
 ```
 
 `platform-tofu` reads the write keys from
@@ -80,7 +80,7 @@ parent in OpenBao) and the Tailscale join client (`place-copied`).
 | 0 | Agent | `sudo platform-role-self <commit>`: the role makes `/root/.ssh/openbao-deploy` once, its SSH config block, and puts its public half in the plan and apply env files (`platform_deploy_keys`) |
 | 1 | Agent | `sudo platform-openbao bootstrap <commit>` reuses the gateway's SOPS key (gateway-runner README). It makes the seal key (encrypted only) and the gateway's client certificate. It encrypts two R2 files: `secrets/openbao/r2-writer.sops.yaml` for snapshots and `secrets/openbao/audit-writer.sops.yaml` for audit logs. Mint the audit key on the gateway after Samuel types go (#219). The agent then opens a pull request with the SOPS files from the output folder. `sudo platform-openbao publish <commit>` makes an earlier step's output readable again without a re-run. The state passphrase is already on main (`secrets/tofu-state/prod-forge-openbao.sops.yaml`, re-keyed to the gateway in #237), so `new-state-key` is not run |
 | 2 | Agent | Merge that pull request when CI is green |
-| 3 | Agent | `sudo platform-tofu apply tofu/prod-forge-openbao` (Deploy record, Samuel's typed go) |
+| 3 | Agent | `sudo platform-tofu apply tofu/prod-forge-openbao <main commit>` (Deploy record, Samuel's typed go) |
 | 4 | Agent | `sudo platform-openbao playbook <commit>` |
 | 5 | Agent | `sudo platform-openbao init <commit>`: init, recovery kit file, policies, cert auth, checks, root token revoked. The agent opens a pull request with the kit file |
 | 6 | **Samuel** | One PIN and touch for `sops --decrypt secrets/recovery/openbao-init-<UTC>.sops.json >/dev/null` on the workstation (proves the kit opens; prints nothing). The agent then merges the kit pull request |
@@ -197,7 +197,7 @@ The unseal box itself has a Shamir seal whose one share only a YubiKey opens.
 | # | Who | What |
 |---|---|---|
 | 1 | Agent | The tailnet grants: gateway to `tag:openbao-unseal` on 22 and 8200, `tag:openbao` to it on 8200 (`tofu/tailscale`, live on merge, Samuel's go) |
-| 2 | Agent | `sudo platform-tofu apply tofu/prod-forge-openbao` makes the box (Deploy record, Samuel's typed go) |
+| 2 | Agent | `sudo platform-tofu apply tofu/prod-forge-openbao <main commit>` makes the box (Deploy record, Samuel's typed go) |
 | 3 | Agent | Mint the box's own R2 key `openbao-unseal-r2-writer` into `/etc/arcforge/secrets/openbao/unseal-r2-writer.env` (`mint-token`, Item Write on `arcforge-openbao-snapshots` and `arcforge-platform-deploy-log`, the box's public addresses only, 90 days, one staff-approve YubiKey approval). Then `sudo platform-openbao bootstrap <commit>` makes `secrets/openbao/unseal-r2-writer.sops.yaml`, and the agent opens and merges its pull request. The main host's keys stay as they are |
 | 4 | Agent | `sudo platform-openbao unseal-playbook <commit>` |
 | 5 | Agent | `sudo platform-openbao unseal-init <commit>`: init with one share, the kit file (YubiKeys only), unseal, snapshot role, the transit key, its policy, one orphan periodic token in `secrets/openbao/transit-token.sops.yaml`, checks, root token revoked, both files handed over, then the snapshot job's first upload. The agent opens a pull request with both files. If it stops before the revoke, `sudo platform-openbao unseal-reset <commit>` moves the box's Raft data aside (no delete; it refuses once anything uses the box), and step 5 runs again |
@@ -236,7 +236,7 @@ Nothing reads OpenBao yet. `platform-tofu tofu tofu/prod-forge-openbao destroy` 
 host, the firewall and the join key. The snapshots and audit logs stay in R2.
 
 The unseal box alone, before the seal migration (nothing depends on it yet):
-`sudo platform-tofu destroy-target tofu/prod-forge-openbao <address>` for
+`sudo platform-tofu destroy-target tofu/prod-forge-openbao <address> <main commit>` for
 `linode_instance.unseal["prod-forge-openbao-unseal"]`, then its firewall and
 join key, with a Deploy record and Samuel's go for each. After the migration, the way back is a migration to the static seal
 (`seal "transit"` marked `disabled = "true"` and `bao operator unseal

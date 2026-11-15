@@ -96,8 +96,9 @@ platform_repo_root: "{{ playbook_dir }}/../.."
 # Gateway operators (tasks/operators.yml, platform#150): one account and one
 # SSH key each, with sudo for platform-tofu plan, apply, destroy-target,
 # new-state-key and list-outputs and the key mint scripts only. A root plan runs the code in the caller's
-# checkout with the stack's keys, so an operator is trusted like root for
-# those keys: add only people and agents Samuel names. Set in the inventory.
+# checkout with the stack's plan keys, so an operator is trusted like root for
+# those keys. apply and destroy-target run a named commit of main, never the
+# checkout (#1306 step 1b). Add only people and agents Samuel names. Set in the inventory.
 # A person's key is held on a YubiKey (verify-required: PIN and touch for
 # each sign-in); an agent has its own account and key (#1106).
 #   - name: samuel
@@ -180,6 +181,8 @@ platform_shelf_tools:
   - {src: ansible/roles/gateway-runner/files/platform-reviewed-plan, dir: sbin, dest: platform-reviewed-plan, mode: "0755"}
   - {src: ansible/roles/gateway-runner/files/platform-github-token, dir: libexec, dest: platform-github-token, mode: "0700"}
   - {src: ansible/roles/gateway-runner/files/platform-plan-source, dir: libexec, dest: platform-plan-source, mode: "0700"}
+  # apply and destroy-target fetch their commit of main with it (#1306 step 1b).
+  - {src: ansible/roles/gateway-runner/files/platform-tofu-source, dir: libexec, dest: platform-tofu-source, mode: "0700"}
   - {src: ansible/roles/gateway-runner/files/platform-tofu-sandbox, dir: libexec, dest: platform-tofu-sandbox, mode: "0755"}
   - {src: ansible/roles/gateway-runner/files/platform-box-users-sync, dir: libexec, dest: platform-box-users-sync, mode: "0700"}
   - {src: ansible/roles/gateway-runner/files/platform-clawrouter, dir: libexec, dest: platform-clawrouter, mode: "0700"}

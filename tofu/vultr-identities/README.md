@@ -10,7 +10,7 @@ the ACLs its job needs, its own key in its own env file on the gateway.
 ```text
 Samuel (YubiKey, console)                         prod-forge-gateway (root)
   owner API key, one apply only ──place──> apply/vultr-identities.env
-                                              │ platform-tofu apply tofu/vultr-identities
+                                              │ platform-tofu apply tofu/vultr-identities <main commit>
                                               v
                               Vultr service users  svc-estate-read   subscriptions_view
                                                    svc-work-gateway  provisioning, subscriptions(+_view), firewall
@@ -63,7 +63,7 @@ the new host and none is copied. Each live step has a Deploy record.
 |---|---|---|
 | 1 | Agent | This pull request merges. Apply `tofu/bootstrap` (the bucket `arcforge-platform-tfstate-vultr-identities`). `platform-tofu new-state-key tofu/vultr-identities`, merge the SOPS file. Mint its R2 keys into `apply/vultr-identities.env` |
 | 2 | **Samuel** | Vultr console, YubiKey: turn on the owner API key, API access = the gateway's IPv4 /32 and IPv6 /128 only. Click Copy. The agent places it in `apply/vultr-identities.env` as `VULTR_API_KEY` over SSH stdin, never pasted or printed (the `scripts/tailscale/place-oauth-client` pattern) |
-| 3 | Agent | `sudo platform-tofu apply tofu/vultr-identities`. The plan must add three users and nothing else |
+| 3 | Agent | `sudo platform-tofu apply tofu/vultr-identities <main commit>`. The plan must add three users and nothing else |
 | 4 | Agent | `sudo vultr-place-keys`. It prints names, user ids, ACLs and files only |
 | 5 | **Samuel** | Vultr console, Users: for each `svc-*` user, API access = the same two addresses. (Or the agent does it in Samuel's signed-in browser, with his yes.) Check each shows as a service user |
 | 6 | **Samuel** | Delete the owner API key (or turn owner API off). The agent removes the `VULTR_API_KEY` line from `apply/vultr-identities.env` |

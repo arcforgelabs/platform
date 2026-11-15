@@ -173,7 +173,7 @@ Keep independent review, required checks and gateway admission separate.
 For organization activation, first satisfy the admission prerequisites above.
 Apply only the new reviewed change from merged main:
 
-    sudo -n platform-tofu apply tofu/github
+    sudo -n platform-tofu apply tofu/github <main commit>
 
 No root shell, workstation apply, arbitrary flags or settings UI writes.
 Inspect the full plan: stop for unrelated changes or deletion. With the flag

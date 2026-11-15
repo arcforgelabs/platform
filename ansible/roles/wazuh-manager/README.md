@@ -28,7 +28,7 @@ Wazuh detects. Grafana Cloud is the one pager. Everything is code in this repo.
 | Rules, inputs, retention, poller, archive | this role | `ansible-playbook playbooks/security-monitoring.yml` on the gateway |
 | Wazuh agent + Alloy on each server | `ansible/roles/security-agent` | same playbook |
 | Agent keys | made on `wazuh-1` by `manage_agents`, moved in memory by the security-agent role | same playbook |
-| Grafana Alloy tokens (one per host, metrics and logs write only) | `tofu/grafana/alloy.tf` | `platform-tofu apply tofu/grafana` |
+| Grafana Alloy tokens (one per host, metrics and logs write only) | `tofu/grafana/alloy.tf` | `platform-tofu apply tofu/grafana <main commit>` |
 | Alert rules, contact points, notification tree | `tofu/grafana/security.tf` (routing tree and gate test: `tofu/grafana/README.md`) | same |
 | Grafana IRM phone pager (off until `irm_enabled`) | `tofu/grafana/irm.tf` | same, after Samuel's phone steps |
 | Archive bucket and lock | `tofu/bootstrap` | bootstrap apply (its token is revoked after) |

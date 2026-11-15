@@ -5,7 +5,8 @@
 # of platform#53). Run it as root in a throwaway container, never on a real
 # host:
 #
-#   docker run --rm -v "$PWD/ansible/roles/gateway-runner:/role:ro" \
+#   docker run --rm --tmpfs /run:rw,noexec,nosuid,nodev \
+#     -v "$PWD/ansible/roles/gateway-runner:/role:ro" \
 #     --mount type=bind,src=/etc/ssl/certs/ca-certificates.crt,dst=/run/fixture-ca.pem,readonly \
 #     ubuntu@sha256:c4a8d5503dfb2a3eb8ab5f807da5bc69a85730fb49b5cfca2330194ebcc41c7b /role/tests/symlink-attack.sh
 #
@@ -218,7 +219,7 @@ grep -q 'passphrase: ENC\[test\]' <<<"$out" && ! grep -q WARNING <<<"$out" && pa
 cmp -s /tmp/sops-config-used /root/sk/.sops.yaml && pass "sops got the checkout's rules unchanged" || fail "rules given to sops differ"
 
 echo "== destroy-target address check (#996)"
-addr() { (cd /tmp && platform-tofu destroy-target tofu/customers "$1" </dev/null 2>&1); }
+addr() { (cd /tmp && platform-tofu destroy-target tofu/customers "$1" aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa </dev/null 2>&1); }
 for a in 'linode_instance.monitoring' 'module.gateway["c0test"].module.host.linode_instance.gateway' 'module.edge.cloudflare_dns_record.gateway["x.arcforge.space"]'; do
   out="$(addr "$a")"
   grep -q 'the address must look like' <<<"$out" && fail "valid address refused: $a" || pass "address accepted: $a"
@@ -227,6 +228,167 @@ for a in 'module.gateway[*].linode_instance.gateway' 'module..x.y' 'linode_insta
   out="$(addr "$a")"
   grep -q 'the address must look like' <<<"$out" && pass "address refused: $a" || fail "bad address passed the check: $a ($out)"
 done
+
+echo "== 9. apply and destroy-target run a named commit of main, never the caller's checkout (#1306 step 1b)"
+# The real platform-tofu, platform-tofu-source and platform-role-self (commit
+# check, unpack). GitHub and OpenTofu are stand-ins; no key or provider is
+# real. main's newest commit is b...; a... is an older commit on main; c...
+# is a commit that is not on main. The idea and the first form of these checks
+# are from PR #484.
+install -o root -g root -m 0700 /role/files/platform-tofu-source /usr/local/libexec/platform-runner/
+install -o root -g root -m 0755 /role/files/platform-role-self /usr/local/sbin/
+install -o root -g root -m 0755 /tmp/fake-sops /opt/platform-tools/bin/sops
+cat >/usr/local/libexec/platform-runner/platform-github-token <<'PY3'
+from pathlib import Path
+
+API = "https://api.github.invalid"
+
+
+def installation_token(permissions):
+    # The stand-in sops leaves this file when a state passphrase is decrypted.
+    if Path("/tmp/fake-sops-ran-as-root").exists():
+        raise RuntimeError("the source was fetched after a credential was read")
+    return "synthetic"
+
+
+def github(method, path, token):
+    if "/compare/" in path:
+        sha = path.split("/compare/")[1].split("...")[0]
+        return {"status": {"a" * 40: "ahead", "b" * 40: "identical"}.get(sha, "diverged")}
+    raise RuntimeError("unexpected request")
+PY3
+cat >/usr/local/libexec/platform-runner/platform-plan-source <<'PY4'
+import io
+import tarfile
+
+
+def tarball(repo, token, sha):
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        top = "arcforgelabs-platform-" + sha
+        for name in (top, top + "/tofu", top + "/tofu/bootstrap"):
+            folder = tarfile.TarInfo(name)
+            folder.type = tarfile.DIRTYPE
+            folder.mode = 0o755
+            tar.addfile(folder)
+        value = ("echo main-" + sha[0] + " >>/tmp/tofu-source-proof\n").encode()
+        marker = tarfile.TarInfo(top + "/tofu/bootstrap/marker")
+        marker.size = len(value)
+        tar.addfile(marker, io.BytesIO(value))
+    buf.seek(0)
+    return buf
+PY4
+chmod 0700 /usr/local/libexec/platform-runner/platform-github-token /usr/local/libexec/platform-runner/platform-plan-source
+# The stand-in OpenTofu runs the marker of the folder it is started in, so the
+# proof file names the tree that ran. It also records its folder, its files
+# and the names of its TF_ variables. Like OpenTofu, init puts a provider (a program) in the
+# tree and plan starts it: that fails if the tree is on a noexec mount, as
+# the host's /run may be.
+cat >/tmp/fake-tofu <<'SH9'
+#!/bin/sh
+. ./marker
+pwd >>/tmp/tofu-source-cwd
+ls >>/tmp/tofu-source-files
+env | sed -n 's/^\(TF_[A-Za-z0-9_]*\)=.*/\1/p' >>/tmp/tofu-source-env
+case "$1" in
+  init)
+    mkdir -p .terraform/providers
+    printf '#!/bin/sh\necho started >>/tmp/tofu-source-provider\n' >.terraform/providers/provider
+    chmod 0755 .terraform/providers/provider
+    ;;
+  plan) ./.terraform/providers/provider || exit 1 ;;
+esac
+if [ "$1" = show ]; then
+  echo '{"resource_changes":[{"address":"test.item","change":{"actions":["delete"]}}]}'
+fi
+SH9
+install -o root -g root -m 0755 /tmp/fake-tofu /usr/local/bin/tofu
+# A hostile checkout: its own code and an override file that is not in git.
+mkdir -p /tmp/operator-copy/tofu/bootstrap
+echo 'echo unsafe-checkout >>/tmp/tofu-source-proof' >/tmp/operator-copy/tofu/bootstrap/marker
+printf 'terraform {\n  backend "local" {}\n}\n' >/tmp/operator-copy/tofu/bootstrap/backend_override.tf
+old=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+newest=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+off_main=cccccccccccccccccccccccccccccccccccccccc
+for form in 'apply tofu/bootstrap' 'destroy-target tofu/bootstrap test.item'; do
+  for sha in missing main codex/some-branch aaaaaaa "$off_main" "$old" "$newest"; do
+    rm -f /tmp/fake-sops-ran-as-root /tmp/tofu-source-proof /tmp/tofu-source-cwd /tmp/tofu-source-files /tmp/tofu-source-provider
+    args="$form"
+    [ "$sha" = missing ] || args="$args $sha"
+    (cd /tmp/operator-copy && printf 'no\n' | script -qec "platform-tofu $args" /dev/null) >/tmp/operator-write.out 2>&1 || true
+    if [ "$sha" = "$old" ] || [ "$sha" = "$newest" ]; then
+      want="main-${sha:0:1}"
+      if [ -s /tmp/tofu-source-proof ] && ! grep -qvx "$want" /tmp/tofu-source-proof; then
+        pass "$form $sha ran only the code of that commit of main"
+      else
+        fail "$form $sha did not run that commit only: $(cat /tmp/tofu-source-proof 2>/dev/null) $(cat /tmp/operator-write.out)"
+      fi
+      ! grep -q '^/tmp/operator-copy' /tmp/tofu-source-cwd && ! grep -qv '^/var/lib/platform-tofu-source/bootstrap\.[A-Za-z0-9]*/tree/tofu/bootstrap$' /tmp/tofu-source-cwd &&
+        pass "$form $sha: OpenTofu ran in the fetched root-only tree, on disk and not in /run" || fail "$form $sha ran in: $(sort -u /tmp/tofu-source-cwd 2>/dev/null)"
+      [ -s /tmp/tofu-source-provider ] && pass "$form $sha: a provider program in the fetched tree starts" || fail "$form $sha: the provider did not start: $(cat /tmp/operator-write.out)"
+      grep -q backend_override /tmp/tofu-source-files && fail "$form $sha used the checkout's override file" || pass "$form $sha: the checkout's override file is not used"
+      # The stand-in token refuses once a passphrase was decrypted, so a run
+      # that got here fetched first; the passphrase was read only after.
+      [ -e /tmp/fake-sops-ran-as-root ] && pass "$form $sha: the source was fetched before any credential was read" || fail "$form $sha read no credential: $(cat /tmp/operator-write.out)"
+      grep -q "runs main's code at $sha, not the caller's checkout" /tmp/operator-write.out && pass "$form $sha prints the commit it uses" || fail "$form $sha did not print its commit: $(cat /tmp/operator-write.out)"
+    elif [ ! -e /tmp/fake-sops-ran-as-root ] && [ ! -e /tmp/tofu-source-proof ]; then
+      pass "$form refuses '$sha' before any credential or OpenTofu"
+    else
+      fail "$form accepted '$sha': $(cat /tmp/tofu-source-proof 2>/dev/null)"
+    fi
+  done
+done
+[ -z "$(find /run -maxdepth 1 -name 'platform-tofu.*' -print -quit)" ] && [ -z "$(ls -A /var/lib/platform-tofu-source)" ] &&
+  pass "no fetched tree or credential folder is left behind" || fail "left behind: $(ls -d /run/platform-tofu.* /var/lib/platform-tofu-source/* 2>/dev/null)"
+[ "$(owner_mode /var/lib/platform-tofu-source)" = "0 700" ] && pass "the source folder is root:root 0700" || fail "source folder: $(owner_mode /var/lib/platform-tofu-source)"
+# A tree that a killed run left is removed by the next run on the same state,
+# and the tree of another state stays.
+mkdir -p /var/lib/platform-tofu-source/bootstrap.killed/tree /var/lib/platform-tofu-source/bootstrap-other.kept
+(cd /tmp && printf 'no\n' | script -qec "platform-tofu apply tofu/bootstrap $newest" /dev/null) >/dev/null 2>&1 || true
+[ ! -e /var/lib/platform-tofu-source/bootstrap.killed ] && [ -d /var/lib/platform-tofu-source/bootstrap-other.kept ] &&
+  pass "a tree left by a killed run is removed by the next run on that state only" || fail "left trees: $(ls /var/lib/platform-tofu-source)"
+rmdir /var/lib/platform-tofu-source/bootstrap-other.kept
+# The source folder must be the role's kind of folder: a link or an open one stops the run.
+chmod 0755 /var/lib/platform-tofu-source
+rm -f /tmp/fake-sops-ran-as-root /tmp/tofu-source-proof
+out="$(cd /tmp && printf 'no\n' | script -qec "platform-tofu apply tofu/bootstrap $newest" /dev/null 2>&1)" || true
+grep -q 'must be root:root 0700' <<<"$out" && [ ! -e /tmp/fake-sops-ran-as-root ] && [ ! -e /tmp/tofu-source-proof ] &&
+  pass "an open source folder stops the run before any credential" || fail "open source folder: $out"
+chmod 0700 /var/lib/platform-tofu-source
+# A root caller's environment cannot point OpenTofu outside the commit. (sudo
+# already drops these names for an operator.) TF_VAR_* stays, for root wrappers.
+for form in "apply tofu/bootstrap $newest" "destroy-target tofu/bootstrap test.item $newest"; do
+  rm -f /tmp/tofu-source-env /tmp/fake-sops-ran-as-root
+  (cd /tmp/operator-copy && printf 'no\n' | env TF_DATA_DIR=/tmp/operator-copy/.terraform TF_CLI_ARGS=-no-color \
+    TF_CLI_ARGS_plan=-var-file=/tmp/operator-copy/evil.tfvars TF_CLI_CONFIG_FILE=/tmp/operator-copy/tofurc \
+    TF_PLUGIN_CACHE_DIR=/tmp/operator-copy/cache TF_WORKSPACE=other TF_VAR_kept=1 \
+    script -qec "platform-tofu $form" /dev/null) >/tmp/operator-write.out 2>&1 || true
+  [ "$(sort -u /tmp/tofu-source-env | tr '\n' ' ')" = "TF_IN_AUTOMATION TF_VAR_kept TF_VAR_state_passphrase " ] &&
+    pass "${form%% *}: the caller's TF_ names do not reach OpenTofu (TF_VAR_ stays)" || fail "${form%% *} passed: $(sort -u /tmp/tofu-source-env 2>/dev/null | tr '\n' ' ') $(cat /tmp/operator-write.out)"
+done
+[ "$(find /tmp/operator-copy | sort | tr '\n' ' ')" = "/tmp/operator-copy /tmp/operator-copy/tofu /tmp/operator-copy/tofu/bootstrap /tmp/operator-copy/tofu/bootstrap/backend_override.tf /tmp/operator-copy/tofu/bootstrap/marker " ] &&
+  pass "nothing was written in the caller's checkout" || fail "the checkout changed: $(find /tmp/operator-copy | tr '\n' ' ')"
+# A stack that the commit does not have stops before any credential.
+rm -f /tmp/fake-sops-ran-as-root /tmp/tofu-source-proof
+printf 'AWS_ACCESS_KEY_ID=apply-id\n' >/etc/arcforge/secrets/platform/apply/absent.env
+echo 'passphrase: ENC[test]' >/etc/arcforge/platform/tofu-state/absent.sops.yaml
+mkdir -p /tmp/operator-copy/tofu/absent && cp /tmp/operator-copy/tofu/bootstrap/marker /tmp/operator-copy/tofu/absent/
+out="$(cd /tmp/operator-copy && printf 'no\n' | script -qec "platform-tofu apply tofu/absent $newest" /dev/null 2>&1)" || true
+grep -q "has no tofu/absent" <<<"$out" && [ ! -e /tmp/fake-sops-ran-as-root ] && [ ! -e /tmp/tofu-source-proof ] &&
+  pass "a stack that is only in the checkout stops before any credential" || fail "checkout-only stack: $out"
+# The operator sudo rule already lets the commit through (apply tofu/*): sudo
+# starts platform-tofu, which then asks for a terminal. No sudoers change.
+for form in "apply tofu/bootstrap $newest" "destroy-target tofu/bootstrap test.item $newest"; do
+  # Word splitting is the point: each word is one argument.
+  # shellcheck disable=SC2086
+  out="$(op_sudo platform-tofu $form 2>&1)" || true
+  grep -q 'is interactive' <<<"$out" && pass "the operator sudo rule accepts: ${form%% *} ... <main commit>" || fail "sudo and ${form%% *} with a commit: $out"
+done
+# The box state form keeps working: the commit is still the last argument.
+out="$(cd /tmp && platform-tofu apply tofu/customers@box-b12345 "$newest" </dev/null 2>&1)" || true
+grep -q 'is interactive' <<<"$out" && pass "tofu/customers@box-<id> takes the commit too" || fail "box state with a commit: $out"
+out="$(cd /tmp && platform-tofu apply tofu/customers@box-b12345 </dev/null 2>&1)" && fail "a box apply ran with no commit" || pass "tofu/customers@box-<id> with no commit is refused"
+rm -f /usr/local/bin/tofu
 
 echo
 [ "$fails" = 0 ] && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

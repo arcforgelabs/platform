@@ -137,7 +137,7 @@ file was shredded.
 | Gate step 5: a later pull request plans `No changes.` | passed after the R2 state keys were minted again | #145 |
 
 If the state is ever lost, rebuild it by import: run `platform-tofu apply
-tofu/tailscale`. The plan must show `3 to import` and no change. Then plan
+tofu/tailscale <main commit>`. The plan must show `3 to import` and no change. Then plan
 again: `No changes.`
 
 ## Historical automatic gate proof (25 October 2026)

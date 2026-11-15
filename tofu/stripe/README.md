@@ -85,7 +85,7 @@ keys in the Stripe dashboard (browser work is Arc's) and places them.
 
 By Deploy record from the gateway: apply `tofu/bootstrap` for the `stripe`
 state bucket, `platform-tofu new-state-key tofu/stripe`, mint the R2 keys,
-place the two Stripe keys, then `platform-tofu apply tofu/stripe`. Then
+place the two Stripe keys, then `platform-tofu apply tofu/stripe <main commit>`. Then
 `sudo -n platform-console stripe-values main` reads this stack's outputs as
 root and places the webhook secret (apply/console.env), the box price IDs,
 the credit packs and the coupons (plan and apply) with `place-key`; the
