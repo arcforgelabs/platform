@@ -428,6 +428,7 @@ class RoleSelfTests(unittest.TestCase):
             older("ahead")  # tools but no record: never fail open
         with open(ref, "w") as f:
             f.write("\n")  # the role's empty pin counts as none
+        os.chmod(ref, 0o644)  # as the role writes it, whatever the test's umask
         with self.assertRaisesRegex(rs.Refused, "a person must check"):
             older("ahead")
         with open(ref, "w") as f:
