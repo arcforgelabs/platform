@@ -19,7 +19,7 @@ from jinja2 import Template
 
 FILES = Path(__file__).resolve().parent.parent / "files"
 SHA = "d" * 40
-STACKS = ("prod-forge-openbao", "grafana", "stripe", "console", "clawrouter-access", "clawrouter-router", "keycloak", "keycloak-host", "vultr-identities")
+STACKS = ("prod-forge-openbao", "grafana", "stripe", "console", "clawrouter-access", "clawrouter-router", "keycloak", "keycloak-host", "vultr-identities", "ci-runner")
 
 
 def load(name, path):

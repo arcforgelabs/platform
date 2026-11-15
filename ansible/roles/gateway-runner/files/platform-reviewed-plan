@@ -34,6 +34,7 @@ REPO = "arcforgelabs/platform"
 # list the same as the sudoers file and both operator command checks.
 STACKS = tuple("tofu/" + s for s in (
     "arc-a2a",
+    "ci-runner",
     "clawrouter-access",
     "clawrouter-router",
     "clawsweeper-worker",
