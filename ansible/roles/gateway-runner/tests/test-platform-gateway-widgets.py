@@ -691,14 +691,17 @@ class GandalfCut(unittest.TestCase):
             with self.assertRaisesRegex(w.Refused, "tailscale status failed"):
                 self.run_mode(mode)
             self.status_code = 0
-        # With no match, the customer peers' names and state (never addresses) are listed.
-        self.peers = [dict(self.peers[0], DNSName=f"other-box.{w.TAILNET}.", HostName="other-box"),
+        # With no match, a similar-named customer peer is listed; any other customer is only counted.
+        self.peers = [dict(self.peers[0], DNSName=f"synthetic-box-2.{w.TAILNET}.", HostName="synthetic-box-2", Online=False),
+                      dict(self.peers[0], DNSName=f"other-box.{w.TAILNET}.", HostName="other-box"),
                       dict(self.peers[0], DNSName=f"staff-box.{w.TAILNET}.", HostName="staff-box", Tags=["tag:gateway"])]
         with self.assertRaisesRegex(w.Refused, "no tailnet peer named"):
             self.run_mode("box-check")
         report = json.loads(self.out.splitlines()[-1])
-        self.assertEqual(report["tailnet"]["customer_peer_names"],
-                         [{"DNSName": f"other-box.{w.TAILNET}.", "HostName": "other-box", "Online": True}])
+        self.assertEqual(report["tailnet"]["similar_peers"],
+                         [{"DNSName": f"synthetic-box-2.{w.TAILNET}.", "HostName": "synthetic-box-2", "Online": False}])
+        self.assertEqual((report["tailnet"]["customer_peers"], report["tailnet"]["customer_peers_online"]), (2, 1))
+        self.assertNotIn("other-box", self.out)
         self.assertNotIn("100.64", self.out)
         # A MagicDNS name that differs from the OS hostname is the one scanned and used.
         self.peers, self.calls = [renamed], []

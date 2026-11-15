@@ -665,9 +665,12 @@ def gandalf_address(dest, report):
                          "matching_peers": [{k: p.get(k) for k in ("DNSName", "HostName", "Online", "LastSeen", "Tags")}
                                             for p in found]}
     if not found:
-        # Names and state only, so a renamed or missing Gandalf can be told apart.
-        report["tailnet"]["customer_peer_names"] = sorted(
-            ({"DNSName": p.get("DNSName"), "HostName": p.get("HostName"), "Online": p.get("Online")} for p in customers),
+        # A renamed Gandalf (such as a "-1" duplicate suffix) is named; other customers are only counted.
+        near = [p for p in customers if str(p.get("HostName") or "").startswith(name)
+                or str(p.get("DNSName") or "").split(".")[0].startswith(name)]
+        report["tailnet"]["customer_peers_online"] = sum(p.get("Online") is True for p in customers)
+        report["tailnet"]["similar_peers"] = sorted(
+            ({"DNSName": p.get("DNSName"), "HostName": p.get("HostName"), "Online": p.get("Online")} for p in near),
             key=lambda p: str(p["DNSName"]))
         raise Refused(f"no tailnet peer named {name}; stopped")
     if len(found) > 1:
