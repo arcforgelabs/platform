@@ -27,8 +27,8 @@ the audio transcription route. Vars and the admin token hash are kept
    to a build of upstream #269 to #271 (3e31abb to 9a68cf6), which is after
    both the grant attachment boundary and the usage receipt producer
    8c25f81. Queue backlog was 0 in 3 samples. The step 6 queue check stays.
-3. Deploy #1196 applied, and the router admin token placed on the gateway
-   (ClawRouter activation record, step 3), so the snapshot job can read.
+3. Deploy #1196 applied (done 14 Nov 23:28 UTC). The admin token is made in
+   step 5, so the snapshot job can read.
 4. No other job holds the Cloudflare account's Workers lane.
 5. Durable Object classes: release v0.5.0 binds the same 5 classes as live
    (BudgetLedgerObject, UsageLedgerObject, PolicyBindingIndexObject,
@@ -57,8 +57,11 @@ NOT RUN. Run the steps in this order; each step needs the one before it:
    `clawrouter-edge` updated in place (content hash, assets), no binding
    removed, 0 add, 0 destroy. Any other changed field: stop (README, Plan
    proof).
-5. `platform-clawrouter snapshot` on the gateway: the record of policies,
-   tenants and grants. Copy the counts (not the rows) into this record.
+5. Arc: `1287 clawrouter-rotate-admin-token` (named-go: Samuel's go names
+   it), the gateway's admin token with only its hash on the Worker. YUBIKEY:
+   one approval for its 1 hour key's mint and revoke. Then Arc:
+   `1287 clawrouter-snapshot`, the record of policies, tenants and grants.
+   Copy the counts (not the rows) into this record.
 6. Read the `clawrouter-usage` queue and its dead-letter queue: backlog 0.
 7. Arc: `1118 tofu-apply-clawrouter-router SHA 0 1` (the import with its
    update counts as 1 change; lane named-go: Samuel's go on this record
@@ -66,7 +69,7 @@ NOT RUN. Run the steps in this order; each step needs the one before it:
 
 ### Proof
 - `GET /health` (public): version 0.5.0 and the new Worker version id.
-- `platform-clawrouter snapshot` again: the same policies, tenants and
+- `1287 clawrouter-snapshot` again: the same policies, tenants and
   grants as step 5.
 - ClawSweeper's router calls keep working (its policy and grant unchanged).
 - `GET /v1/admin/policies` shows `budgetMode` where set; `PUT

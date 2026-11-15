@@ -32,7 +32,7 @@ HAVEN_ONLY = ("/usr/local/sbin/platform-stripe-cleanup", "/usr/local/sbin/platfo
               "/usr/local/sbin/platform-staff-keycloak", "/usr/local/sbin/platform-openbao",
               "/usr/local/sbin/platform-keycloak",
               "/usr/local/sbin/platform-console", "/usr/local/sbin/platform-order-setup",
-              "/usr/local/sbin/platform-stack-setup")
+              "/usr/local/sbin/platform-stack-setup", "/usr/local/libexec/platform-runner/platform-clawrouter")
 ENV = {"PATH": "/opt/platform-tools/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"}
 
 
@@ -52,6 +52,11 @@ def commands(original):
     setup = re.fullmatch(r"1196 stack-(state-key|keys)-(clawrouter-access|clawrouter-router) ([0-9a-f]{40})", original)
     if setup:
         return [("/usr/local/sbin/platform-stack-setup", *setup.groups())]
+    # #1287: the ClawRouter snapshot (read only) and the attended admin token
+    # rotation. No commit: platform-clawrouter reads main itself.
+    router = re.fullmatch(r"1287 clawrouter-(snapshot|rotate-admin-token)", original)
+    if router:
+        return [("/usr/local/libexec/platform-runner/platform-clawrouter", router[1])]
     # Tools only, beside other jobs (#1193): platform-role-self refuses if the rest of the role would change.
     tools = re.fullmatch(r"tools-run ([0-9a-f]{40})", original)
     if tools:

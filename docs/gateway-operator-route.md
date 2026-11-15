@@ -153,6 +153,26 @@ below: a Deploy record, `role-run SHA`, then the three read-only requests.
 They change nothing; a plan that shows a change for `c0test` is reported, not
 applied.
 
+### ClawRouter snapshot and admin token (#1287)
+
+`1287 clawrouter-snapshot` and `1287 clawrouter-rotate-admin-token` let
+Haven/Arc run `platform-clawrouter` (on the tool shelf in
+`/usr/local/libexec/platform-runner`) with no commit, option or target.
+The tool reads main itself.
+
+- `snapshot` (no-stop) reads the router's policies, tenants and sanitized
+  grants through Access and the admin token, and writes them root-only under
+  `/var/lib/platform-clawrouter/snapshots/`. It prints counts only. Run it
+  before a router upgrade.
+- `rotate-admin-token` (named-go) makes a new admin token and sends only its
+  SHA-256 to the Worker secret `CLAWROUTER_ADMIN_TOKEN_SHA256`. It writes
+  the token to `clawrouter/admin-token`, and then an admin read through
+  Access must answer. One approval on Samuel's device covers the listed steps:
+  the mint and the revoke of a 1 hour Workers Scripts Write token, bound to
+  the gateway's address. If an earlier run left a token name, its revoke
+  comes first. A run that stops leaves the token name or `admin-token.new`,
+  and the next run deals with it (`platform-clawrouter`, docstring).
+
 ### First set-up of a stack (#1196)
 
 `1196 stack-state-key-<stack> SHA` and `1196 stack-keys-<stack> SHA` let

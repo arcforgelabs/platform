@@ -271,6 +271,14 @@ why = "makes the state key of one named stack once; prints ciphertext only"
 lane = "one-sitting"
 why = "mints the plan and apply keys of one named stack; one device approval for the listed steps (for each missing file: revoke a leftover token of that name, then mint)"
 
+[job."clawrouter.snapshot"]
+lane = "no-stop"
+why = "read-only record of the router's policies, tenants and sanitized grants, root-only on the gateway, before a router upgrade (Deploy #1287 part E); Samuel chose \"Yes, as everyday infra\" on 15 Nov 2026 00:40 UTC"
+
+[job."clawrouter.rotate-admin-token"]
+lane = "named-go"
+why = "changes the live router Worker's admin token hash (a new Worker version, same code) and writes the gateway's admin token; one device approval for a 1 hour Workers Scripts Write token's mint and revoke; Samuel's go names it on its Deploy record; Samuel chose \"Yes, as everyday infra\" on 15 Nov 2026 00:40 UTC"
+
 [job."reviewed-apply.apply-clawrouter-access"]
 lane = "named-go"
 why = "puts the ClawRouter dashboard and admin interface behind Access; Samuel's go names it on the Deploy record"
