@@ -94,7 +94,7 @@ All of these run from a merged main commit, with a Deploy record
    Delete the downloaded file.
 7. `sudo -n platform-tofu plan tofu/ci-runner`: the plan must create 1
    firewall group, 1 instance and 1 `terraform_data`, and destroy nothing.
-   Then `sudo -n platform-tofu apply tofu/ci-runner`.
+   Then `sudo -n platform-tofu apply tofu/ci-runner <main commit>`.
 8. Prove it: four runners show in the organization's `platform-ci` group. Set
    `PLATFORM_CI_BOX=on`, then run one pull request. Each heavy lane must pass
    on the box, and a re-run must go to GitHub.
@@ -110,7 +110,7 @@ All of these run from a merged main commit, with a Deploy record
   (`ci-image.timer`), so Ubuntu's security fixes come in. Host security
   updates are unattended.
 - **Remove**: set `PLATFORM_CI_BOX` to off, then run
-  `sudo -n platform-tofu destroy-target tofu/ci-runner vultr_instance.ci`
+  `sudo -n platform-tofu destroy-target tofu/ci-runner vultr_instance.ci <main commit>`
   with a Deploy record. Delete the App in the GitHub console.
 
 ## Tests
