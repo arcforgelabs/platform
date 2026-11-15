@@ -43,17 +43,21 @@ export default function Template(props: TemplateProps<KcContext, I18n>) {
     auth !== undefined && auth.showUsername && !auth.showResetCredentials
 
   return (
-    <div className='flex min-h-svh flex-col items-center bg-background px-4 py-10 text-foreground'>
-      <a
-        href={url.loginRestartFlowUrl}
-        className='mb-8 flex items-center gap-2.5 font-semibold tracking-tight'
-        aria-label='Arc Forge'
-      >
-        <ArcForgeMark aria-hidden className='size-8' />
-        Arc Forge
-      </a>
+    // Optical centre: the free space splits 2:3 above and below, so the
+    // card sits a little above the middle, where the eye puts the centre.
+    <div className='flex min-h-svh flex-col items-center bg-background px-4 text-foreground'>
+      <div aria-hidden className='min-h-8 flex-[2]' />
 
       <main className='w-full max-w-sm rounded-xl border bg-card p-6 text-card-foreground shadow-sm sm:p-8'>
+        <a
+          href={url.loginRestartFlowUrl}
+          className='mb-6 flex w-fit items-center gap-2 text-sm font-semibold tracking-tight'
+          aria-label='Arc Forge'
+        >
+          <ArcForgeMark aria-hidden className='size-6' />
+          Arc Forge
+        </a>
+
         <header className='mb-6'>
           {showUsername ? (
             <div className='flex items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm'>
@@ -114,14 +118,14 @@ export default function Template(props: TemplateProps<KcContext, I18n>) {
         )}
       </main>
 
-      <footer className='mt-8 flex flex-col items-center gap-3 text-xs text-muted-foreground'>
+      <footer className='mt-6 flex flex-col items-center gap-3 text-xs text-muted-foreground'>
         <div className='flex gap-4'>
-        <a href='https://arcforge.au/privacy' className='hover:text-foreground'>
-          Privacy
-        </a>
-        <a href='https://status.arcforge.au' className='hover:text-foreground'>
-          Service status
-        </a>
+          <a href='https://arcforge.au/privacy' className='hover:text-foreground'>
+            Privacy
+          </a>
+          <a href='https://status.arcforge.au' className='hover:text-foreground'>
+            Service status
+          </a>
         </div>
         {enabledLanguages.length > 1 && (
           <nav
@@ -141,6 +145,8 @@ export default function Template(props: TemplateProps<KcContext, I18n>) {
           </nav>
         )}
       </footer>
+
+      <div aria-hidden className='min-h-8 flex-[3]' />
     </div>
   )
 }

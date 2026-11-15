@@ -17,7 +17,7 @@ test('the sign-in page has no sign-up link while sign-up is off', async ({
 }) => {
   await page.goto(signInUrl())
   await expect(
-    page.getByRole('heading', { name: 'Sign in to Arc Forge' })
+    page.getByRole('heading', { name: 'Sign in', exact: true })
   ).toBeVisible()
   await expect(
     page.getByRole('link', { name: 'Buy a box' })

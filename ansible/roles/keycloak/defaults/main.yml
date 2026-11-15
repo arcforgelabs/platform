@@ -22,8 +22,20 @@ keycloak_secrets_dir: /etc/arcforge/secrets/keycloak
 keycloak_swap_size_mb: 2048
 
 # The Arc Forge theme ("arcforge": sign-in pages and sign-in emails,
-# platform#575), from the public console release. The box downloads it and checks the SHA-256; a new
-# release is a pull request that changes these lines.
+# platform#575, #1300). A new release is a pull request that changes these
+# lines.
+#
+# From a platform release accounts-theme-v<version> (Accounts Theme Release
+# workflow), once keycloak_theme_version is set: the repo is private, so the
+# gateway fetches the JAR with a contents=read App token and checks
+# keycloak_theme_sha256 (scripts/keycloak/fetch-theme.py); the role copies it
+# to the box and checks it again. The SHA-256 is in the release's .sha256 file.
+keycloak_theme_repo: arcforgelabs/platform
+keycloak_theme_version: ""
+# The fetched JAR on the gateway, set by `platform-keycloak playbook`.
+keycloak_theme_jar: ""
+# Until then, from the public release of the archived console repo: the box
+# downloads it. The pin bump to a platform release removes these two lines.
 keycloak_theme_release: v0.3.0
 keycloak_theme_url: >-
   https://github.com/arcforgelabs/console/releases/download/{{ keycloak_theme_release

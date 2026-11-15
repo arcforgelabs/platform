@@ -1,1 +1,0 @@
-import{t as e}from"./unauthorized-error-BSIS_B-7.js";var t=e;export{t as component};

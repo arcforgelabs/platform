@@ -497,6 +497,7 @@ jobs:
       run: |
         python3 scripts/keycloak/test-store-profile-schema.py
         python3 scripts/keycloak/test-adopt-profile-schema.py
+        python3 scripts/keycloak/test-fetch-theme.py
         python3 ansible/roles/gateway-runner/tests/test-platform-keycloak.py
         bash scripts/keycloak/test-gateway-deploy.sh
         python3 scripts/keycloak/test-staff-enrollment.py
@@ -1016,6 +1017,10 @@ jobs:
     # fails the job whenever the Ubuntu mirrors do not resolve.
     - run: pnpm test:browser:install
     - run: pnpm test:sign-in
+      env:
+        # Keycloak's own address inside its container, for the provider
+        # test's token and userinfo calls (e2e/identity-providers.spec.ts).
+        KC_BACKCHANNEL_URL: http://localhost:8080
     - if: failure()
       run: docker logs keycloak
     - name: Mark these lane inputs as passed (unchanged-input reuse)

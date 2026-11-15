@@ -1,1 +1,0 @@
-import{t as e}from"./forbidden-CR3H-pmp.js";var t=e;export{t as component};
