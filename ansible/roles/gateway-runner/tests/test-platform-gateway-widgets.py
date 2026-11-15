@@ -570,6 +570,168 @@ class CustodyAndEffects(unittest.TestCase):
         self.assertEqual(self.children, [])
 
 
+class GandalfCut(unittest.TestCase):
+    """box-check, tunnel-cut and openclaw-cut (#1184): fixed commands, pinned host key, no caller input."""
+    KEY = "ssh-ed25519 " + "A" * 68
+
+    def setUp(self):
+        self.dest = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dest.cleanup)
+        play = Path(self.dest.name) / w.PLAYBOOK
+        play.parent.mkdir(parents=True)
+        # The real playbook's shape, with a synthetic hostname.
+        real = (FILES.parents[3] / w.PLAYBOOK).read_text()
+        play.write_text(re.sub(r"gandalf_hostname\.stdout == '[a-z0-9-]+'", "gandalf_hostname.stdout == 'synthetic-box'", real))
+        self.lock = tempfile.TemporaryDirectory()
+        self.addCleanup(self.lock.cleanup)
+        p = patch.object(w, "RS", types.SimpleNamespace(PATH="/fixed/bin", LOCK_DIR=self.lock.name)); p.start(); self.addCleanup(p.stop)
+        key = Path(self.lock.name) / "gandalf-deploy"
+        key.write_text("synthetic")
+        p = patch.object(w, "SSH_KEY", str(key)); p.start(); self.addCleanup(p.stop)
+        self.calls, self.accepts, self.offered, self.rules, self.hint = [], {"deploy"}, [self.KEY], w.OLD_RULES, ""
+        self.ready = "200"
+
+    def pin(self):
+        for name, value in (("HOST_KEY", self.KEY), ("TUNNEL_USER", "deploy"), ("OPENCLAW_USER", "deploy")):
+            p = patch.object(w, name, value); p.start(); self.addCleanup(p.stop)
+
+    def fake(self, argv, **kwargs):
+        self.calls.append((argv, kwargs))
+        out, code = b"", 0
+        if argv[0] == "ssh-keyscan":
+            out = "".join(f"[synthetic-box.{w.TAILNET}]:2222 {k}\n" for k in self.offered).encode()
+        elif argv[0] == "ssh-keygen":
+            out = b"256 SHA256:synthetic no comment (ED25519)\n"
+        elif argv[0] == "ssh":
+            user, command = argv[-2].split("@")[0], argv[-1]
+            known = Path(next(o for o in argv if o.startswith("UserKnownHostsFile=")).split("=", 1)[1]).read_text()
+            if user not in self.accepts or not known:
+                return types.SimpleNamespace(returncode=255, stdout=b"")
+            if command.startswith("hostname;"):
+                out = b"synthetic-box\nsudo-yes\nactive\nopenclaw-yes\n"
+            elif "/diag/tunnel" in command:
+                hosts, services = self.rules
+                out = (json.dumps({"tunnelID": w.TUNNEL_ID}) + "\n" + json.dumps({"version": -1, "config": {"ingress": [
+                    dict({"service": sv}, **({"hostname": h} if h else {})) for h, sv in zip(hosts, services)]}}) + "\n").encode()
+            elif command == "ss -ltnH":
+                out = b"LISTEN 0 511 127.0.0.1:19189 0.0.0.0:*\nLISTEN 0 511 127.0.0.1:19190 0.0.0.0:*\nLISTEN 0 4096 127.0.0.1:5432 0.0.0.0:*\n"
+            elif "config set" in command:
+                out = ("Updated 2 config paths. " + self.hint).encode()
+            elif "readyz" in command:
+                out = (self.ready + "\n").encode()
+        elif argv[0] == "ansible-playbook":
+            code = self.codes.pop(0) if getattr(self, "codes", None) else 0
+        return types.SimpleNamespace(returncode=code, stdout=out)
+
+    def run_mode(self, mode):
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(w.subprocess, "run", side_effect=self.fake), patch("sys.stdout", out), redirect_stderr(err):
+            try:
+                w.CUTS[mode](self.dest.name)
+            finally:
+                self.out, self.err = out.getvalue(), err.getvalue()
+
+    def ssh_commands(self):
+        return [(a[-2].split("@")[0], a[-1]) for a, _ in self.calls if a[0] == "ssh"]
+
+    def test_the_host_name_comes_from_the_reviewed_playbook_only(self):
+        self.assertEqual(w.gandalf_name(self.dest.name), "synthetic-box")
+        play = Path(self.dest.name) / w.PLAYBOOK
+        play.write_text(play.read_text().replace("gandalf_hostname.stdout == 'synthetic-box'", "gandalf_hostname.stdout in boxes"))
+        with self.assertRaisesRegex(w.Refused, "known shape"):
+            w.gandalf_name(self.dest.name)
+
+    def test_every_ssh_call_pins_its_host_key_and_shares_no_connection(self):
+        argv = w.ssh_argv("box.example", "deploy", "/tmp/known", "hostname")
+        joined = " ".join(argv)
+        for option in ("-F /dev/null", "StrictHostKeyChecking=yes", "ControlPath=none", "ControlMaster=no",
+                       "UserKnownHostsFile=/tmp/known", "GlobalKnownHostsFile=/dev/null", "IdentitiesOnly=yes", "BatchMode=yes"):
+            self.assertIn(option, joined)
+        self.assertNotIn("accept-new", joined)
+        self.assertEqual(argv[-2:], ["deploy@box.example", "hostname"])
+
+    def test_box_check_reads_only_and_reports_users_tunnel_and_listeners(self):
+        self.run_mode("box-check")
+        report = json.loads(self.out.splitlines()[-1])
+        self.assertEqual(report["pinned_host_key"], "not set")
+        self.assertEqual(report["scanned_key_lines"], [self.KEY])
+        self.assertEqual(report["users"]["arcforge"], "key not accepted")
+        self.assertEqual(report["users"]["deploy"], {"login": "ok", "passwordless_sudo": True, "openclaw_cli": True, "openclaw_user_unit": "active"})
+        self.assertEqual(report["tunnel"], {"id_matches": True, "version": -1, "ingress": ["* -> http://127.0.0.1:19189"]})
+        self.assertEqual(report["listeners"], ["127.0.0.1:19189", "127.0.0.1:19190"])  # no other port is shown
+        for user, command in self.ssh_commands():
+            self.assertNotRegex(command, r"config set|restart|systemctl --user (start|stop|restart)|tee|> */etc|ansible")
+        self.assertFalse(any(a[0] == "ansible-playbook" for a, _ in self.calls))
+
+    def test_box_check_stops_before_a_login_on_a_wrong_pin_or_no_key(self):
+        self.pin()
+        self.offered = ["ssh-ed25519 " + "B" * 68]
+        with self.assertRaisesRegex(w.Refused, "not the pinned one"):
+            self.run_mode("box-check")
+        self.assertEqual(self.ssh_commands(), [])
+        self.assertIn("MISMATCH", self.out)
+        self.offered = []
+        with self.assertRaisesRegex(w.Refused, "no SSH host key"):
+            self.run_mode("box-check")
+        self.assertEqual(self.ssh_commands(), [])
+
+    def test_box_check_says_when_no_user_takes_the_gateway_key(self):
+        self.accepts = set()
+        with self.assertRaisesRegex(w.Refused, "no user on Gandalf accepts the gateway key"):
+            self.run_mode("box-check")
+        self.assertIn("a separate decision", self.out)
+        Path(w.SSH_KEY).unlink()
+        self.calls.clear()
+        with self.assertRaisesRegex(w.Refused, "no gandalf-deploy key"):
+            self.run_mode("box-check")
+        self.assertEqual(self.ssh_commands(), [])
+
+    def test_the_cuts_refuse_until_the_host_key_and_users_are_pinned(self):
+        for mode in ("tunnel-cut", "openclaw-cut"):
+            with self.subTest(mode=mode), self.assertRaisesRegex(w.Refused, "not pinned"):
+                self.run_mode(mode)
+        self.assertEqual(self.calls, [])
+
+    def test_tunnel_cut_runs_the_playbook_check_first_with_the_pin_and_stops_on_a_failed_check(self):
+        self.pin()
+        self.run_mode("tunnel-cut")
+        plays = [(a, k) for a, k in self.calls if a[0] == "ansible-playbook"]
+        self.assertEqual([a[-1] == "--check" for a, _ in plays], [True, False])
+        for argv, kwargs in plays:
+            env = kwargs["env"]
+            self.assertIn("StrictHostKeyChecking=yes", env["ANSIBLE_SSH_ARGS"])
+            self.assertIn("ControlPath=none", env["ANSIBLE_SSH_ARGS"])
+            self.assertEqual(Path(env["ANSIBLE_CONFIG"]).name, "ansible.cfg")
+            self.assertTrue(argv[3].endswith(w.PLAYBOOK))
+        self.calls.clear()
+        self.codes = [2]
+        with self.assertRaisesRegex(w.Refused, "playbook stopped"):
+            self.run_mode("tunnel-cut")
+        self.assertEqual(len([a for a, _ in self.calls if a[0] == "ansible-playbook"]), 1)
+
+    def test_openclaw_cut_needs_the_cut_rules_and_restarts_only_on_openclaws_hint(self):
+        self.pin()
+        with self.assertRaisesRegex(w.Refused, "three cut rules"):
+            self.run_mode("openclaw-cut")
+        self.assertFalse(any("config set" in c for _, c in self.ssh_commands()))
+        self.rules = w.CUT_RULES
+        for hint, restarted in (("Change will apply without restarting the gateway.", False), (w.RESTART_HINT, True)):
+            self.calls.clear()
+            self.hint = hint
+            self.run_mode("openclaw-cut")
+            commands = [c for _, c in self.ssh_commands()]
+            sets = [c for c in commands if "config set" in c]
+            self.assertEqual(len(sets), 2)
+            self.assertIn("--dry-run", sets[0])
+            self.assertNotIn("--dry-run", sets[1])
+            self.assertIn(w.OPENCLAW_BATCH.replace("'", ""), sets[1].replace("'\"'\"'", ""))
+            self.assertEqual(any("gateway restart" in c for c in commands), restarted)
+            self.assertEqual(json.loads(self.out.splitlines()[-1]), {"mode": "openclaw-cut", "restarted": restarted, "readyz": "200"})
+        self.ready = "503"
+        with self.assertRaisesRegex(w.Refused, "not ready"):
+            self.run_mode("openclaw-cut")
+
+
 class IndependentGates(unittest.TestCase):
     def test_tofu_gate_admits_only_fixed_saved_plan_calls_and_no_workspace(self):
         source = (FILES / "platform-tofu").read_text()
@@ -599,9 +761,11 @@ class IndependentGates(unittest.TestCase):
                          "finish-mint " + SHA, "finish-mint main", "finish-mint " + SHA + " --force",
                          "plan main", "reconcile main", "reconcile " + SHA + " clear",
                          "clear-bootstrap-marker " + SHA + " --force", "clear-apply-marker " + SHA,
-                         "mint " + SHA + " /tmp/key", "apply " + SHA + " 1 0"):
+                         "mint " + SHA + " /tmp/key", "apply " + SHA + " 1 0",
+                         "box-check " + SHA, "tunnel-cut " + SHA, "openclaw-cut " + SHA, "box-check main", "tunnel-cut " + SHA + " --force"):
                 got = any(re.fullmatch(rule.strip("^$"), args) for rule in rules)
-                self.assertEqual(bool(got), account == "arc-operator" and args in ("plan " + SHA, "apply " + SHA, "reconcile " + SHA, "clear-bootstrap-marker " + SHA, "setup " + SHA, "finish-mint " + SHA))
+                self.assertEqual(bool(got), account == "arc-operator" and args in ("plan " + SHA, "apply " + SHA, "reconcile " + SHA, "clear-bootstrap-marker " + SHA, "setup " + SHA, "finish-mint " + SHA,
+                                                                                 "box-check " + SHA, "tunnel-cut " + SHA, "openclaw-cut " + SHA))
 
 
 if __name__ == "__main__":

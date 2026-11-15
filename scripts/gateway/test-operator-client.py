@@ -459,7 +459,7 @@ class IntegrationTests(unittest.TestCase):
 
     def test_gandalf_widgets_are_fixed_and_arc_only_before_credentials_or_sudo(self):
         sha = "b" * 40
-        for mode in ("state-key", "bootstrap-plan", "bootstrap", "mint", "setup", "finish-mint", "plan", "apply", "reconcile", "clear-bootstrap-marker"):
+        for mode in ("state-key", "bootstrap-plan", "bootstrap", "mint", "setup", "finish-mint", "plan", "apply", "reconcile", "clear-bootstrap-marker", "box-check", "tunnel-cut", "openclaw-cut"):
             wire = "1184 widgets-" + mode + " " + sha
             self.assertEqual(forced.commands(wire), [("/usr/local/sbin/platform-gateway-widgets", mode, sha)])
             for account, machine, allowed in (("arc-operator", "prod-arc-haven", True),
