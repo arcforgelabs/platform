@@ -216,6 +216,7 @@ WINDOW_JOBS = {
     "order-state-setup": ("platform-order-setup", ("state-setup",)),
     "order-console-key-scopes": ("platform-order-setup", ("console-key-scopes",)),
     "keycloak-host-key-scopes": ("platform-order-setup", ("keycloak-host-key-scopes",)),
+    "bootstrap-apply-revoke": ("platform-order-setup", ("bootstrap-apply-revoke",)),
     "widgets-setup": ("platform-gateway-widgets", ("setup",)),
     "widgets-finish-mint": ("platform-gateway-widgets", ("finish-mint",)),
     "stack-keys-clawrouter-access": ("platform-stack-setup", ("keys", "clawrouter-access")),

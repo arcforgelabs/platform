@@ -138,7 +138,10 @@ Steps 1 to 3 make no Cloudflare change.
 
    Check that `terraform.tfstate` is in `arcforge-platform-tfstate-bootstrap`,
    then delete the local `terraform.tfstate`.
-6. Revoke `platform-bootstrap-apply` and delete `apply/bootstrap.env`.
+6. Revoke `platform-bootstrap-apply` and delete `apply/bootstrap.env`. The fixed job
+   `platform-order-setup bootstrap-apply-revoke <main SHA>` (Arc: `1212
+   bootstrap-apply-revoke SHA`, named go, one approval or a key window entry)
+   does both. A dead token left in that file stops every `mint-token rotate`.
 7. Open any pull request. The `plan` job must run on the gateway and show
    `No changes.` for `tofu/bootstrap`. That is the gate of platform#17.
 

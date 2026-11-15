@@ -158,7 +158,7 @@ class Install(unittest.TestCase):
         good = {"platform-console": ("migrate " + SHA, "stripe-values " + SHA, "runner-token " + SHA, "account-values " + SHA),
                 "platform-order-setup": ("vultr-keys " + SHA, "stripe-state-key " + SHA, "state-buckets " + SHA,
                                          "stripe-state-keys " + SHA, "state-setup " + SHA, "console-key-scopes " + SHA,
-                                         "keycloak-host-key-scopes " + SHA,
+                                         "keycloak-host-key-scopes " + SHA, "bootstrap-apply-revoke " + SHA,
                                          "backup-key c0test " + SHA, "backup-key b9zzzz " + SHA,
                                          *("place-key " + slot for slot in m.KEY_SLOTS),
                                          *("replace-key " + slot for slot in m.KEY_SLOTS), "remove-key vultr-owner")}
@@ -1702,6 +1702,50 @@ class KeycloakHostKeyScopes(KeyScopes):
                      self.assertRaisesRegex(m.Refused, cause):
                     m.keycloak_host_key_scopes(str(self.root / "tree"))
                 self.assertEqual((self.reads(), self.deleted()), (0, []))
+
+
+class BootstrapApplyRevoke(unittest.TestCase):
+    """tofu/bootstrap README step 6 as a fixed job: mint-token revoke with the file."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.root = Path(self.dir.name)
+        (self.root / "apply").mkdir()
+        for p in (patch.object(m, "SECRETS", self.root), patch.object(m, "RS", types.SimpleNamespace(PATH="/fixed/bin")),
+                  patch.object(m, "LOCKS", [])):
+            p.start(); self.addCleanup(p.stop)
+
+    def job(self, mint_out=b'{"deleted": {"platform-bootstrap-apply": ["t1"]}, "env_file_removed": true}', code=0):
+        ran = []
+
+        def popen(argv, **kw):
+            ran.append(argv)
+            return types.SimpleNamespace(pid=7, returncode=code, communicate=lambda: (mint_out, b"mint-token: x"))
+        units = subprocess.CompletedProcess([], 0, stdout=b"", stderr=b"")
+        with patch.object(m.subprocess, "Popen", side_effect=popen), patch.object(m.subprocess, "run", return_value=units), \
+             contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+            m.bootstrap_apply_revoke()
+        return ran, out.getvalue()
+
+    def test_no_file_is_nothing_to_do(self):
+        ran, out = self.job()
+        self.assertEqual((ran, out), ([], "platform-order-setup: apply/bootstrap.env is not there; nothing to do\n"))
+
+    def test_the_revoke_names_the_one_token_and_the_one_file(self):
+        f = self.root / "apply" / "bootstrap.env"
+        f.write_text("CLOUDFLARE_API_TOKEN=" + "D" * 40 + "\n"); f.chmod(0o600)
+        ran, out = self.job()
+        self.assertEqual(ran, [[m.MINT, "--job-approval", "revoke", "platform-bootstrap-apply", "--env-file", str(f), "--missing-ok"]])
+        self.assertEqual(out, "platform-order-setup: apply/bootstrap.env removed; 1 token(s) named platform-bootstrap-apply deleted at Cloudflare\n")
+        with self.assertRaisesRegex(m.Refused, "the revoke stopped with exit 1"):
+            self.job(mint_out=b"", code=1)
+
+    def test_a_file_open_to_others_stops_before_any_approval(self):
+        f = self.root / "apply" / "bootstrap.env"
+        f.write_text("x=1\n"); f.chmod(0o644)
+        with self.assertRaisesRegex(m.Refused, "not as a root-only file"):
+            self.job()
 
 
 if __name__ == "__main__":
