@@ -6,6 +6,7 @@ mode = "queue"
 
 [[job]]
 id = "openbao-agent-picker"
+type = "openbao.agent"
 record = 0
 commands = ["sudo -n platform-openbao agent-check main", "sudo -n platform-openbao agent main"]
 files = ["ansible/playbooks/openbao-agent.yml", "ansible/roles/openbao-agent"]
@@ -24,6 +25,7 @@ hand_steps = []
 
 [[job]]
 id = "gateway-openbao-tools"
+type = "role-self.run"
 record = 0
 commands = ["sudo -n platform-role-self main"]
 files = ["ansible/roles/gateway-runner", "versions.yaml", "scripts/openbao", "scripts/cloudflare/mint-token"]
@@ -45,6 +47,7 @@ hand_steps = []
 
 [[job]]
 id = "openbao-voter-writers-4-5"
+type = "mint-token.batch"
 record = 0
 commands = [
   "sudo -n mint-token --master openbao mint openbao-4-r2-writer --perm 'Workers R2 Storage Bucket Item Write' --bucket arcforge-openbao-snapshots --allow-ip NODE4_IPV4/32 --allow-ip NODE4_IPV6/128 --ttl 90d --fields s3 --s3-names R2_ACCESS_KEY_ID,R2_SECRET_ACCESS_KEY --set R2_ACCOUNT_ID=fdc03af65091401927c0557d895df743 --env-file /etc/arcforge/secrets/openbao/prod-forge-openbao-4-r2-writer.env",
@@ -60,6 +63,7 @@ hand_steps = ["one staff-approve --expect reads.txt --count 4 YubiKey sign-in"]
 
 [[job]]
 id = "openbao-voter-writers-seal-4-5"
+type = "openbao.bootstrap"
 record = 0
 commands = ["sudo -n platform-openbao bootstrap main", "merge the bootstrap pull request (four SOPS files) with the four register rows set live"]
 files = ["scripts/openbao/gateway-bootstrap.sh", "secrets/openbao", "docs/secrets/register.toml"]
@@ -69,6 +73,7 @@ hand_steps = []
 
 [[job]]
 id = "openbao-raft-role-5"
+type = "openbao.raft-playbook"
 record = 0
 commands = ["sudo -n platform-openbao raft-playbook main"]
 files = ["ansible/inventory/hosts.yml", "ansible/playbooks/openbao-raft.yml", "ansible/roles/openbao", "secrets/openbao", "scripts/openbao", "docs/deploy-drafts/openbao-voters-4-5"]
@@ -78,6 +83,7 @@ hand_steps = []
 
 [[job]]
 id = "openbao-raft-identities-and-check-5"
+type = "openbao.raft-staff"
 record = 0
 commands = ["scripts/openbao/staff-ceremony.sh --raft main", "sudo -n platform-openbao raft-check main", "sudo -n platform-openbao snapshot-check main"]
 files = ["scripts/openbao", "ansible/roles/gateway-runner/files/platform-openbao"]
