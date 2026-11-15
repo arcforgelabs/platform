@@ -1,7 +1,8 @@
 # Arc Forge sign-in theme
 
 The Keycloak login theme `arcforge` for `accounts.arcforge.au`. It uses
-[Keycloakify](https://www.keycloakify.dev) (MIT) and the same Arc Forge
+[Keycloakify](https://www.keycloakify.dev) (MIT), the passkey mark from
+[Primer Octicons](https://github.com/primer/octicons) (MIT) and the same Arc Forge
 tokens as the console (`../src/styles/theme.css`).
 
 Every page keeps Keycloakify's own page logic, so the realm features work:
