@@ -50,8 +50,21 @@ To use it, a realm sets `email_theme = "arcforge"` (platform `tofu/keycloak`).
 
 ## Deploy
 
-Each console release on the archived `arcforgelabs/console` repo attaches
-`arcforge-keycloak-theme-<version>.jar` and its `.sha256` file. The Keycloak
-roles (`ansible/roles/keycloak`, `ansible/roles/staff-keycloak`) download the pinned
-JAR, checks the hash, mounts it in `/opt/keycloak/providers` and sets the
-realm's login theme to `arcforge`.
+A theme release is the manual workflow **Accounts Theme Release**
+(`.github/workflows/accounts-theme-release.yml`, Samuel, 15 Nov 2026). It
+builds the JAR from `main` with no secret and attaches
+`arcforge-keycloak-theme-<version>.jar` and its `.sha256` to the platform
+release `accounts-theme-v<version>`. Run it with `dry_run` first; a real run
+is a release and needs Samuel's go. Releases up to v0.3.0 are on the archived
+`arcforgelabs/console` repository.
+
+The Keycloak roles (`ansible/roles/keycloak`, `ansible/roles/staff-keycloak`)
+download the pinned JAR, check the hash, mount it in `/opt/keycloak/providers`
+and set the realm's login theme to `arcforge`. A new release goes live by a
+pull request that changes the pin (release, URL and SHA-256), then the role
+run on its Deploy record.
+
+While this repository is private, a box cannot download a platform release
+without a credential. The pin bump that first uses a platform release must
+also fetch the JAR on the gateway with a read-only token and copy it to the
+box, or wait until the repository is public.
