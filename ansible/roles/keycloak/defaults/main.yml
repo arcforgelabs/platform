@@ -25,22 +25,16 @@ keycloak_swap_size_mb: 2048
 # platform#575, #1300). A new release is a pull request that changes these
 # lines.
 #
-# From a platform release accounts-theme-v<version> (Accounts Theme Release
-# workflow), once keycloak_theme_version is set: the repo is private, so the
-# gateway fetches the JAR with a contents=read App token and checks
-# keycloak_theme_sha256 (scripts/keycloak/fetch-theme.py); the role copies it
-# to the box and checks it again. The SHA-256 is in the release's .sha256 file.
+# From the platform release accounts-theme-v<version> (Accounts Theme Release
+# workflow): the repo is private, so the gateway fetches the JAR with a
+# contents=read App token and checks keycloak_theme_sha256
+# (scripts/keycloak/fetch-theme.py); the role copies it to the box and checks
+# it again. The SHA-256 is in the release's .sha256 file.
 keycloak_theme_repo: arcforgelabs/platform
-keycloak_theme_version: ""
+keycloak_theme_version: "0.4.0"
+keycloak_theme_sha256: b08e0dc50780deee032ccb97f0036acbce4017b983236d5be75baca2a74745ee
 # The fetched JAR on the gateway, set by `platform-keycloak playbook`.
 keycloak_theme_jar: ""
-# Until then, from the public release of the archived console repo: the box
-# downloads it. The pin bump to a platform release removes these two lines.
-keycloak_theme_release: v0.3.0
-keycloak_theme_url: >-
-  https://github.com/arcforgelabs/console/releases/download/{{ keycloak_theme_release
-  }}/arcforge-keycloak-theme-{{ keycloak_theme_release }}.jar
-keycloak_theme_sha256: c6fccfe491a3127dc8dac357593d8d57f05d3339bc4ecdce472e0143cf806380
 
 # The service client tofu/keycloak signs in with. Keycloak makes it in the
 # master realm at first start from the KC_BOOTSTRAP_ADMIN_CLIENT_* values.

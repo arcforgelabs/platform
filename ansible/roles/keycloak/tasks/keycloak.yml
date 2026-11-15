@@ -24,7 +24,6 @@
   delegate_to: localhost
   become: false
   register: keycloak_theme_local
-  when: keycloak_theme_version | length > 0
 
 - name: Refuse a theme JAR that is missing or does not match the pin
   ansible.builtin.assert:
@@ -35,7 +34,6 @@
     fail_msg: >-
       No theme JAR matching keycloak_theme_sha256 at keycloak_theme_jar. Run
       this playbook with `platform-keycloak playbook`, which fetches it.
-  when: keycloak_theme_version | length > 0
 
 - name: Install the login theme from the platform release
   ansible.builtin.copy:
@@ -44,18 +42,6 @@
     owner: root
     group: root
     mode: "0644"
-  when: keycloak_theme_version | length > 0
-  notify: Restart keycloak
-
-- name: Download the login theme from the console release and check its SHA-256
-  ansible.builtin.get_url:
-    url: "{{ keycloak_theme_url }}"
-    dest: "{{ keycloak_dir }}/providers/arcforge-keycloak-theme.jar"
-    checksum: "sha256:{{ keycloak_theme_sha256 }}"
-    owner: root
-    group: root
-    mode: "0644"
-  when: keycloak_theme_version | length == 0
   notify: Restart keycloak
 
 - name: Write the compose file
