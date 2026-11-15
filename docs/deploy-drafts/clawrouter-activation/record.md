@@ -78,9 +78,10 @@ NOT RUN. Each step needs the one before it.
 2. Gateway job: the router's upstream grant for that key, and the template
    policy `arcforge_box_template` (providers and models from a reviewed file,
    including `openai/gpt-4o-transcribe`).
-3. Rotate the router admin token (new token, its hash on the Worker), then
-   `place-key clawrouter/admin-token` (row `clawrouter-gateway-admin`).
-   YUBIKEY: Samuel's approval of the Worker secret change.
+3. DONE in Deploy #1287 part E (before the router upgrade): Arc's
+   `1287 clawrouter-rotate-admin-token` makes the admin token on the gateway
+   and sets only its hash on the Worker (row `clawrouter-gateway-admin`).
+   YUBIKEY: one approval for its 1 hour key's mint and revoke.
 4. Pull request: `platform_clawrouter_enabled: true` for group gateway in
    ansible/inventory/hosts.yml (the meter stays off: Metronome is sandbox).
    Merge, then `role-run SHA`. Check: `platform-order-runner preflight` shows

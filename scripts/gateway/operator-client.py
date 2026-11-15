@@ -161,6 +161,8 @@ def request(command, config, data=None):
     # #1196: first set-up of one named stack, Haven only. #1193: tools only, both machines.
     setup = re.fullmatch(r"1196 stack-(state-key|keys)-(clawrouter-access|clawrouter-router) [0-9a-f]{40}", command_checked)
     tools = re.fullmatch(r"tools-run [0-9a-f]{40}", command_checked)
+    # #1287: the ClawRouter snapshot and admin token rotation, Haven only.
+    setup = setup or re.fullmatch(r"1287 clawrouter-(snapshot|rotate-admin-token)", command_checked)
     # #1191: the customer Keycloak mail token into its plan and apply key files, Haven only.
     mail = re.fullmatch(r"1191 keycloak-mail-delivery [0-9a-f]{40}", command_checked)
     # #1212/#1166: the console's two Keycloak admin keys into OpenBao, Haven only.
