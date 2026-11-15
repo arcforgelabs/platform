@@ -56,8 +56,9 @@ forever, as Stripe reports it). Any other live sale, a part discount or a
 first-invoice waiver too, takes money and is refused (`ui/worker/checkout.ts`).
 
 It is off because the apply key needs Tax Rates and Customer portal write,
-and keys made before 14 November 2026 may lack them. To turn it on: Arc
-adds the two rights to the restricted key (register row
+and the live keys of 14 November 2026 do not have them. To turn it on: Arc
+adds the two rights to both restricted keys, read on the plan key and write
+on the apply key (register rows `stripe-tofu-live-plan` and
 `stripe-tofu-live-apply`), a one-line pull request sets the default to
 true, then one apply and one `stripe-values`.
 
