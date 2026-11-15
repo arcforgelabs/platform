@@ -57,11 +57,11 @@ why = "replaces the two Cloudflare tokens of tofu/keycloak-host with copies that
 
 [job."keycloak.bootstrap-delivery"]
 lane = "named-go"
-why = "puts the master bootstrap client in apply/keycloak.env only, for the count and the reviewed apply that make the durable management client (#1191)"
+why = "puts the master bootstrap client in apply/keycloak.env only, for the count and the reviewed apply that make the durable management client (#1191). Samuel, card in the sign-in thread, 15 Nov 2026 01:13 UTC: Yes, one-off relay. One-off; no key step"
 
 [job."keycloak.management-handoff"]
 lane = "named-go"
-why = "stores the new durable management client in OpenBao (check-and-set 0), checks it, and puts it in both key files in place of the bootstrap client (#1191)"
+why = "stores the new durable management client in OpenBao (check-and-set 0), checks it, and puts it in both key files in place of the bootstrap client (#1191). Samuel, card in the sign-in thread, 15 Nov 2026 01:13 UTC: Yes, one-off relay. One-off; no key step"
 
 [job."keycloak.console-handoff"]
 lane = "named-go"
