@@ -9,6 +9,7 @@
     <value> | sudo place-key order-runner/stripe-restricted-key [--replace]
     <value> | sudo place-key clawrouter/admin-token [--replace]
     <value> | sudo place-key clawrouter/metronome-key [--replace]
+    <value> | sudo place-key clawrouter/openai-boxes-key [--replace]
     <json>  | sudo place-key order-runner/runner-api-token.json [--replace]
 
 For keys that only a person can make in a vendor console (a Tailscale OAuth
@@ -20,9 +21,9 @@ kept out of git.
 another, so an operator with no root shell can lend a stack a key for one
 run (tofu/retire borrows the svc-work-gateway key to delete prod-forge-work,
 #511). A write key never goes into a plan file.
-The last four are the key files of two root jobs (KEY_FILES): the order
+The last five are the key files of two root jobs (KEY_FILES): the order
 runner's read-only Stripe key and its console API token, and ClawRouter's
-admin token and Metronome key for platform-clawrouter. Each is one file in
+admin token, Metronome key and OpenAI boxes key for platform-clawrouter. Each is one file in
 the job's own folder, which this script makes (root, 0700) when it is
 missing. platform-console runner-token places the console API token from
 tofu/console's outputs as root, so no operator sees it.
@@ -66,6 +67,10 @@ NAMES = (
     # alerts page. Not secret, but kept out of git. Only plan/grafana.env
     # and apply/grafana.env accept it.
     "TF_VAR_irm_username",
+    # tofu/grafana sentry.tf: the read-only token of the Sentry internal
+    # integration "Grafana" (Project, Issue & Event, Organization: read).
+    # Only plan/grafana.env and apply/grafana.env accept it.
+    "TF_VAR_sentry_read_token",
     # tofu/keycloak-host: the operator public key, the only SSH key on the
     # host. Not secret. (tofu/customers takes the gateway's deploy key from
     # the gateway-runner role instead.)
@@ -117,6 +122,12 @@ NAMES = (
     # tofu/console credit packs (CREDIT_PACKS), from tofu/stripe's output by
     # platform-console stripe-values; both console files.
     "TF_VAR_credit_packs",
+    # tofu/keycloak sign-in providers (identity-providers.tf): the OAuth app
+    # that a person makes in the Google, Microsoft or GitHub console. Only
+    # plan/keycloak.env and apply/keycloak.env accept these.
+    "TF_VAR_google_client_id", "TF_VAR_google_client_secret",
+    "TF_VAR_microsoft_client_id", "TF_VAR_microsoft_client_secret",
+    "TF_VAR_github_client_id", "TF_VAR_github_client_secret",
     # tofu/ci-runner (#1316): the runner App's id (not secret) and its
     # private key (base64 of the PEM, one line). Only apply/ci-runner.env
     # accepts them: a plan runs without them.
@@ -137,6 +148,8 @@ VALUE_RES = {
     "TF_VAR_samuel_email": re.compile(r"^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}$"),
     # A Grafana login: short names and email-form logins both occur.
     "TF_VAR_irm_username": re.compile(r"^[A-Za-z0-9._@+-]{1,100}$"),
+    # A Sentry internal integration token: 64 lower-case hex.
+    "TF_VAR_sentry_read_token": re.compile(r"^(sntryi_)?[0-9a-f]{64}$"),
     # One OpenSSH ed25519 public key line, with an optional comment.
     "TF_VAR_operator_ssh_public_key": re.compile(r"^ssh-ed25519 AAAAC3NzaC1lZDI1NTE5[A-Za-z0-9+/]{48,52}={0,2}( [A-Za-z0-9@._-]{1,64})?$"),
 }
@@ -177,7 +190,19 @@ CONSOLE_ENV_FILES = ("plan/console.env", "apply/console.env")
 # tofu/stripe is the live stack: a restricted live key only.
 VALUE_RES["TF_VAR_stripe_api_key"] = re.compile(r"^rk_live_[A-Za-z0-9]{20,200}$")
 STRIPE_ENV_FILES = ("plan/stripe.env", "apply/stripe.env")
-GRAFANA_ONLY_NAMES = ("TF_VAR_irm_username",)
+# Sign-in provider OAuth apps, in the forms each vendor issues.
+KEYCLOAK_IDP_RES = {
+    "TF_VAR_google_client_id": re.compile(r"^[0-9]{6,30}-[a-z0-9]{10,64}\.apps\.googleusercontent\.com$"),
+    "TF_VAR_google_client_secret": re.compile(r"^GOCSPX-[A-Za-z0-9_-]{20,64}$"),
+    "TF_VAR_microsoft_client_id": re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"),
+    # An Entra client secret value: letters, digits and . _ ~ -.
+    "TF_VAR_microsoft_client_secret": re.compile(r"^[A-Za-z0-9._~-]{30,64}$"),
+    "TF_VAR_github_client_id": re.compile(r"^(Ov23li[A-Za-z0-9]{14}|[0-9a-f]{20})$"),
+    "TF_VAR_github_client_secret": re.compile(r"^[0-9a-f]{40}$"),
+}
+VALUE_RES.update(KEYCLOAK_IDP_RES)
+KEYCLOAK_ENV_FILES = ("plan/keycloak.env", "apply/keycloak.env")
+GRAFANA_ONLY_NAMES = ("TF_VAR_irm_username", "TF_VAR_sentry_read_token")
 CI_RUNNER_NAMES = ("TF_VAR_ci_runner_app_id", "TF_VAR_ci_runner_app_key")
 VALUE_RES["TF_VAR_ci_runner_app_id"] = re.compile(r"^[0-9]{1,12}$")
 VALUE_RES["TF_VAR_ci_runner_app_key"] = re.compile(r"^[A-Za-z0-9+/=]{1200,6000}$")
@@ -191,6 +216,8 @@ KEY_FILES = {
     # platform-clawrouter ADMIN_TOKEN and METRONOME_KEY.
     "clawrouter/admin-token": re.compile(f"^{HEADER_VALUE}$"),
     "clawrouter/metronome-key": re.compile(f"^{HEADER_VALUE}$"),
+    # platform-clawrouter OPENAI_KEY: the OpenAI project "arcforge boxes" API key.
+    "clawrouter/openai-boxes-key": re.compile(r"^sk-[A-Za-z0-9_-]{20,400}$"),
 }
 # platform-order-runner RUNNER_API_TOKEN: the two Access headers of the
 # console's runner API (tofu/console output order_runner_api_token).
@@ -339,6 +366,8 @@ def place_env(secrets: str, target: str, name: str, value: str, replace: bool) -
         die(f"{name} is not a name this script places: {', '.join(NAMES)}")
     if name in RETIRE_CLOUDFLARE_NAMES and target not in RETIRE_ENV_FILES:
         die(f"{name} goes only in {' or '.join(RETIRE_ENV_FILES)}")
+    if name in KEYCLOAK_IDP_RES and target not in KEYCLOAK_ENV_FILES:
+        die(f"{name} goes only in {' or '.join(KEYCLOAK_ENV_FILES)}")
     if name in GRAFANA_ONLY_NAMES and target not in GRAFANA_ENV_FILES:
         die(f"{name} goes only in {' or '.join(GRAFANA_ENV_FILES)}")
     if name in CI_RUNNER_NAMES and target != "apply/ci-runner.env":

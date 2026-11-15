@@ -62,3 +62,14 @@ variable "accounts_url" {
   description = "Keycloak's account pages for the arcforge realm (tofu/keycloak). The console's Sign-in and security page links to Signing in there."
   default     = "https://accounts.arcforge.au/realms/arcforge/account"
 }
+
+variable "sentry_dsn" {
+  type        = string
+  description = "The Sentry project address (DSN) for console error reports (ui/worker/errors.ts). Not a secret: it only lets a sender add events. Empty: the Worker sends no report."
+  default     = ""
+
+  validation {
+    condition     = var.sentry_dsn == "" || can(regex("^https://[0-9a-f]+@[a-z0-9.-]+\\.sentry\\.io/[0-9]+$", var.sentry_dsn))
+    error_message = "sentry_dsn is empty or a Sentry address: https://<key>@<host>.sentry.io/<project id>."
+  }
+}

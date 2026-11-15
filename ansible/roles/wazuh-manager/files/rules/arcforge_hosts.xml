@@ -7,7 +7,8 @@
   prod-forge-gateway (the wazuh-manager role writes it): its root SSH over the tailnet
   is the deploy path, so it is not a page. Every other root sign-in is.
   etc/lists/arcforge-operator-devices (also written by the role) holds the
-  devices the gateway operator path may come from (rules 100302, 100303).
+  devices the gateway operator path may come from (rules 100302, 100304,
+  100305).
 -->
 <group name="arcforge,hosts,">
 
@@ -31,26 +32,66 @@
     <group>arcforge_critical,authentication_success,</group>
   </rule>
 
-  <!-- The operator path on prod-forge-gateway is high, not critical
-       (Samuel, 12 Nov 2026): each gateway job is an SSH sign-in, so a phone
-       page per job is noise. The operator key signs in with no YubiKey
-       touch, so each sign-in still sends the high email as a trail. Only two
-       shapes get this level:
-       - samuel (platform_operators in the inventory) from a device in
-         etc/lists/arcforge-operator-devices: the untagged (person) devices
-         the gateway can see and the tag:workstation nodes, which the
-         wazuh-manager role reads from the tailnet (IPv4 only: a sign-in over
-         the IPv6 tailnet address still fires 100300);
+  <!-- The operator path on prod-forge-gateway is not critical (Samuel,
+       12 Nov 2026): each gateway job is an SSH sign-in, so a phone page per
+       job is noise. Four shapes get a lower level (#1105, #1106):
+       - samuel with his YubiKey-held key from a device in
+         etc/lists/arcforge-operator-devices: record only (level 10, rule
+         100305). The rule pins the fingerprint of the samuel key in the
+         inventory, not only the key type ED25519-SK: the log line does not
+         show a PIN or a touch, and another security key could be put in
+         his authorized_keys. A new sign-in with this key needs his PIN and
+         a touch. A session that reuses an open connection writes no
+         sign-in line, so his SSH client must not share connections
+         (docs/gateway-access.md);
+       - samuel with any other key from an operator device: high email
+         (100302). The inventory holds only the YubiKey key for samuel, so
+         this means the key on the box is not the key in the inventory;
+       - forge-agent (the workstation-01 agents) from an operator device:
+         high email (100304). Its key signs in with no touch, so each
+         sign-in sends the email as a trail;
        - arc-operator with a certificate from the OpenBao ssh-operators CA
-         (fingerprint from the inventory, platform_openclaw_operator_ca).
+         (fingerprint from the inventory, platform_openclaw_operator_ca):
+         high email (100303).
+       The operator devices are the untagged (person) devices the gateway
+       can see and the tag:workstation nodes, which the wazuh-manager role
+       reads from the tailnet (IPv4 only: a sign-in over the IPv6 tailnet
+       address still fires 100300). samuel and forge-agent are the
+       platform_operators in the inventory.
        Any other user, address or key on the gateway still fires 100300.
-       Add a new operator here and in the inventory in one pull request. -->
+       Add a new operator here and in the inventory in one pull request.
+       A new samuel key changes the fingerprint in 100305 in the same pull
+       request: tests/test-rules.py reads the inventory and fails when the
+       two differ.
+       Order: 100302 and 100304 are children of 100300. 100305 is a child of
+       100302, so Wazuh tries it only after 100302 matches (user, host and
+       device), and it wins over its parent. As a sibling of 100302 it would
+       lose: Wazuh tries siblings from the highest level down. -->
   <rule id="100302" level="12">
     <if_sid>100300</if_sid>
     <hostname type="pcre2">^prod-forge-gateway$</hostname>
     <user type="pcre2">^samuel$</user>
     <list field="srcip" lookup="address_match_key">etc/lists/arcforge-operator-devices</list>
-    <description>Operator sign-in as $(dstuser) from $(srcip) on prod-forge-gateway (operator device)</description>
+    <description>Operator sign-in as $(dstuser) from $(srcip) on prod-forge-gateway (operator device, not the YubiKey key)</description>
+    <group>arcforge_high,arcforge_operator,authentication_success,</group>
+  </rule>
+
+  <!-- Record only: level 10 and no arcforge_high group, so no email.
+       The match ends with the fingerprint of the samuel key in the
+       inventory, with each + escaped, as in 100303. -->
+  <rule id="100305" level="10">
+    <if_sid>100302</if_sid>
+    <match type="pcre2">: ED25519-SK SHA256:g4lT4Aogk9\+u1C0efVIMgBN2e7eB\+QjcsbAZP3Mt\+oE$</match>
+    <description>Operator sign-in as $(dstuser) from $(srcip) on prod-forge-gateway (operator device, YubiKey key)</description>
+    <group>arcforge_operator,authentication_success,</group>
+  </rule>
+
+  <rule id="100304" level="12">
+    <if_sid>100300</if_sid>
+    <hostname type="pcre2">^prod-forge-gateway$</hostname>
+    <user type="pcre2">^forge-agent$</user>
+    <list field="srcip" lookup="address_match_key">etc/lists/arcforge-operator-devices</list>
+    <description>Agent operator sign-in as $(dstuser) from $(srcip) on prod-forge-gateway (operator device)</description>
     <group>arcforge_high,arcforge_operator,authentication_success,</group>
   </rule>
 

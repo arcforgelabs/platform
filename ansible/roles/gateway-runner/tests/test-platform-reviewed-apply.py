@@ -96,37 +96,25 @@ class Counts(unittest.TestCase):
         self.assertEqual(set(ra.IMPORTS), {"tofu/clawrouter-access", "tofu/clawrouter-router"})
         self.assertTrue(set(ra.IMPORTS) <= set(ra.STACKS))
 
-    def test_only_the_listed_deletes_forgets_and_moves_of_its_own_stack_are_allowed(self):
-        # #1191: the old organization step, the master realm events and the arcforge events rename.
-        kc = "tofu/keycloak"
-        listed = [row(address, [action]) for address, action in ra.RETIRED[kc]]
-        move = row('keycloak_realm_events.application["arcforge"]', ["no-op"], previous_address='keycloak_realm_events.realm["arcforge"]')
-        shown = plan(*SIX["resource_changes"], row("keycloak_realm.arcforge", ["update"]), *listed, move)
-        self.assertEqual(ra.counts(shown, kc), (6, 1))
-        self.assertEqual(len(listed), 5)
-        # The same rows on another stack, or with no stack, are refused.
-        for stack in ("tofu/keycloak-host", ""):
-            for one in (*listed, move):
-                with self.subTest(stack=stack, row=one), self.assertRaises(ra.Refused):
-                    ra.counts(plan(one), stack)
-        # A listed address with another action, a replace, an import, an
-        # unlisted address, or a move with an update or another target, is refused.
-        bad = [row("keycloak_authentication_subflow.browser_organization", ["delete", "create"]),
-               row("keycloak_authentication_subflow.browser_organization", ["create", "delete"]),
-               row("keycloak_authentication_subflow.browser_organization", ["forget"]),
-               row('keycloak_realm_events.realm["master"]', ["delete"]),
-               row('keycloak_realm_events.realm["master"]', ["forget"], importing={"id": "x"}),
-               row("keycloak_authentication_flow.browser", ["delete"]),
-               row('keycloak_realm_events.realm["other"]', ["forget"]),
-               row('keycloak_realm_events.application["arcforge"]', ["update"], previous_address='keycloak_realm_events.realm["arcforge"]'),
-               row('keycloak_realm_events.application["x"]', ["no-op"], previous_address='keycloak_realm_events.realm["arcforge"]')]
-        for one in bad:
-            with self.subTest(row=one), self.assertRaises(ra.Refused):
-                ra.counts(plan(one), kc)
-        # After the apply the rows are gone: a plan without them still passes.
-        self.assertEqual(ra.counts(plan(row("keycloak_realm.arcforge", ["no-op"])), kc), (0, 0))
-        self.assertEqual(set(ra.RETIRED) | set(ra.MOVES), {kc})
-        self.assertTrue(all(action in ("delete", "forget") for _, action in ra.RETIRED[kc]))
+    def test_a_listed_delete_forget_or_move_passes_only_on_its_own_stack(self):
+        retired = {"tofu/keycloak": (("a.gone", "delete"), ("a.kept", "forget"))}
+        moves = {"tofu/keycloak": (("a.old", "a.new"),)}
+        listed = [row("a.gone", ["delete"]), row("a.kept", ["forget"]), row("a.new", ["no-op"], previous_address="a.old")]
+        with patch.object(ra, "RETIRED", retired), patch.object(ra, "MOVES", moves):
+            self.assertEqual(ra.counts(plan(row("a.b", ["update"]), *listed), "tofu/keycloak"), (0, 1))
+            for one in listed:
+                with self.subTest(row=one), self.assertRaises(ra.Refused):
+                    ra.counts(plan(one), "tofu/keycloak-host")
+            for bad in (row("a.gone", ["delete", "create"]), row("a.gone", ["forget"]), row("a.kept", ["delete"]),
+                        row("a.kept", ["forget"], importing={"id": "x"}), row("a.other", ["delete"]),
+                        row("a.new", ["update"], previous_address="a.old"), row("a.x", ["no-op"], previous_address="a.old")):
+                with self.subTest(row=bad), self.assertRaises(ra.Refused):
+                    ra.counts(plan(bad), "tofu/keycloak")
+
+    def test_no_delete_forget_or_move_is_listed_today(self):
+        # The #1191 rows were for one apply (Deploy #1301); a row that comes back must not be deleted silently.
+        self.assertEqual(ra.RETIRED, {})
+        self.assertEqual(ra.MOVES, {})
 
     def test_arguments_are_fixed(self):
         for argv in ([], ["tofu/grafana", SHA, "1"], ["tofu/other", SHA, "1", "0"],

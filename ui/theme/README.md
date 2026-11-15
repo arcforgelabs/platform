@@ -10,10 +10,18 @@ registration, email check and password reset. `src/login/Template.tsx` gives
 the frame, and `src/login/KcPage.tsx` maps Keycloak's class names to
 Tailwind classes. Keycloak's default CSS is off.
 
+The card sits at the optical centre (free space 2:3 above and below). On
+the sign-in page (`src/login/pages/Login.tsx`) every identity provider of
+the realm is a neutral "Continue with ..." button above an "or" line. Email
+and password stay the main action and passkey stays under it: a provider is
+an extra, never required. With no provider in the realm the page starts at
+the email form.
+
 ## Run it
 
 ```sh
 pnpm dev                    # mock data: open /?page=login.ftl
+                            # add &sso=google,microsoft,github for provider buttons
 pnpm build:jar              # dist_keycloak/arcforge-keycloak-theme.jar
 ```
 
@@ -42,8 +50,24 @@ To use it, a realm sets `email_theme = "arcforge"` (platform `tofu/keycloak`).
 
 ## Deploy
 
-Each console release on the archived `arcforgelabs/console` repo attaches
-`arcforge-keycloak-theme-<version>.jar` and its `.sha256` file. The Keycloak
-roles (`ansible/roles/keycloak`, `ansible/roles/staff-keycloak`) download the pinned
-JAR, checks the hash, mounts it in `/opt/keycloak/providers` and sets the
-realm's login theme to `arcforge`.
+A theme release is the manual workflow **Accounts Theme Release**
+(`.github/workflows/accounts-theme-release.yml`, Samuel, 15 Nov 2026). It
+builds the JAR from `main` with no secret and attaches
+`arcforge-keycloak-theme-<version>.jar` and its `.sha256` to the platform
+release `accounts-theme-v<version>`. Run it with `dry_run` first; a real run
+is a release and needs Samuel's go. Releases up to v0.3.0 are on the archived
+`arcforgelabs/console` repository.
+
+The customer Keycloak role (`ansible/roles/keycloak`) installs the pinned
+JAR in `/opt/keycloak/providers`, and `tofu/keycloak` sets the realm's login
+and email theme to `arcforge`. This repository is private, so the box cannot
+download a platform release. `platform-keycloak playbook` fetches the JAR on
+the gateway with a short-lived `contents=read` App token
+(`scripts/keycloak/fetch-theme.py`), checks its SHA-256 against the pin and
+the role copies it to the box. A new release goes live by a pull request that
+sets `keycloak_theme_version` and `keycloak_theme_sha256` (from the release's
+`.sha256` file), then the role run on its Deploy record.
+
+The staff realm uses only the email theme, which this change does not alter;
+`ansible/roles/staff-keycloak` keeps v0.3.0 until a staff page needs a newer
+JAR.

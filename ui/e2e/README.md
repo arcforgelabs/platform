@@ -51,6 +51,10 @@ default, passkey, recovery codes) and passkey settings. Differences:
   sets it, with the `profile.tf` rule that only admins edit email and
   username, and puts the realm back after.
 
+- `identity-providers.spec.ts` makes a second realm, `upstream`, as a
+  stand-in for Google, Microsoft or GitHub, and the two provider flows of
+  `tofu/keycloak/identity-providers.tf` through the admin API.
+
 When `tofu/keycloak` changes, change this file in the same way.
 
 ## Run it locally

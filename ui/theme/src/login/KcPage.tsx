@@ -5,6 +5,7 @@ import type { KcContext } from './KcContext'
 import Template from './Template'
 import { useI18n } from './i18n'
 
+const Login = lazy(() => import('./pages/Login'))
 const LoginConfigTotp = lazy(() => import('./pages/LoginConfigTotp'))
 const LoginOtp = lazy(() => import('./pages/LoginOtp'))
 const LoginRecoveryAuthnCodeConfig = lazy(
@@ -40,6 +41,8 @@ export default function KcPage({ kcContext }: { kcContext: KcContext }) {
     <Suspense>
       {(() => {
         switch (kcContext.pageId) {
+          case 'login.ftl':
+            return <Login kcContext={kcContext} {...common} />
           case 'login-config-totp.ftl':
             return <LoginConfigTotp kcContext={kcContext} {...common} />
           case 'login-otp.ftl':

@@ -6,8 +6,9 @@ Replace every uppercase placeholder with observed values before preflight/go.
 
 ### Target
 prod-forge-gateway (role switches, two placed keys); the live router
-clawrouter.arcforge.au (one template policy, one upstream grant); the first
-team server box (its role run). No new supplier.
+clawrouter.arcforge.au (per account: one OpenAI grant; per box: one policy
+and one key, all made by `ensure-box`); the first team server box (its role
+run). No new supplier.
 
 ### Change
 Turn on the shared router for every account (Samuel, 11 and 14 Nov 2026: one
@@ -45,9 +46,10 @@ Facts that set this shape (14 Nov 2026):
    clawrouter-edge 0.4.0 (October 2026): one `default` tenant, no
    budget-limits API, no budgetMode, no price-row API, no transcription offer.
    No settings changed.
-4. Code for the router-side steps 2 and 3 below as gateway jobs (no
-   console hand step), written against the new router's API (gate 5).
-5. Router upgrade to the latest upstream release, its own Deploy record.
+4. DONE in the pull request "ClawRouter: box template in the catalogue, one
+   OpenAI grant per account": the router-side steps 2 and 3 below are gateway
+   job code (no console hand step), written against the v0.5.0 API.
+5. DONE 15 Nov 2026 03:57 UTC (Deploy #1287 closed): router upgrade to the latest upstream release, its own Deploy record.
    Route (Samuel left the choice to us, 14 Nov 2026 14:24 UTC; Arc's audit
    #1276): in-place upgrade of `clawrouter-edge` to release v0.5.0
    (`608050e`). A clean start on the same Workers has no upstream recipe:
@@ -73,11 +75,20 @@ Facts that set this shape (14 Nov 2026):
 NOT RUN. Each step needs the one before it.
 1. Arc, OpenAI Platform, with `/desktop` on Samuel's virtual desktop (he signs in and
    touches his YubiKey there): a new project "arcforge boxes" with a monthly project
-   budget of US$20 (Samuel's card, 14 Nov 2026 13:32 UTC); one API key in it, placed with `place-key`
-   (slot from step 4's code). Register row in the same pull request.
-2. Gateway job: the router's upstream grant for that key, and the template
-   policy `arcforge_box_template` (providers and models from a reviewed file,
-   including `openai/gpt-4o-transcribe`).
+   budget of US$20 (Samuel's card, 14 Nov 2026 13:32 UTC); one API key in it. In
+   the same sitting Arc sends it from the clipboard with
+   `1166 order-place-key-openai-boxes` (slot `openai-boxes`, file
+   `clawrouter/openai-boxes-key`; no YubiKey). Then set register row
+   `clawrouter-openai-boxes-key` live with its made date.
+2. No separate job (changed 15 Nov 2026). The router keeps an upstream grant
+   per policy or per tenant only (upstream `resolveGrantPool`, v0.5.0), so one
+   grant cannot serve every account. `ensure-box` sets the account's grant
+   `tenants/<account id>/openai` (an api_key grant with that key) before the
+   box policy, and keeps a usable one. The providers and models come from the
+   reviewed `box_template` in catalogue/router.json (start:
+   `openai/gpt-4o-transcribe` only), not from a policy in the router console.
+   A box policy with no grant of its own could fall back to a Worker
+   environment key; the grant first stops that.
 3. DONE in Deploy #1287 part E (before the router upgrade): Arc's
    `1287 clawrouter-rotate-admin-token` makes the admin token on the gateway
    and sets only its hash on the Worker (row `clawrouter-gateway-admin`).
@@ -87,7 +98,7 @@ NOT RUN. Each step needs the one before it.
    Merge, then `role-run SHA`. Check: `platform-order-runner preflight` shows
    the ClawRouter gate on.
 5. The order reaches stage 8: `platform-clawrouter ensure-box` comments
-   "policy box_BOX set (...); key made" on the order's record.
+   "OpenAI grant set; policy box_BOX set (...); key made" on the order's record.
 6. When the team server runs a release with the adapter: pull request that
    sets `openclaw_gateway_clawrouter_audio: true` for that box, then its role
    run.

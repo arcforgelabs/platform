@@ -164,6 +164,38 @@ class PlaceKeyTests(unittest.TestCase):
             code, _, _ = self.run_main([destination, "TF_VAR_irm_username", "--replace"], value)
             self.assertEqual(code, 1, (destination, value))
 
+    def test_sign_in_provider_apps_go_only_in_the_keycloak_env_files(self):
+        # tofu/keycloak identity-providers.tf: one OAuth app per provider.
+        good = {
+            "TF_VAR_google_client_id": "123456789012-abcdefghijklmnop.apps.googleusercontent.com",
+            "TF_VAR_google_client_secret": "GOCSPX-" + "a1" * 14,
+            "TF_VAR_microsoft_client_id": "0123abcd-0000-4000-8000-00000000000a",
+            "TF_VAR_microsoft_client_secret": "abc8Q~" + "x1" * 17,
+            "TF_VAR_github_client_id": "Ov23li" + "A1" * 7,
+            "TF_VAR_github_client_secret": "0f" * 20,
+        }
+        for env in ("plan", "apply"):
+            target = os.path.join(self.dir, env, "keycloak.env")
+            os.makedirs(os.path.dirname(target), 0o700, exist_ok=True)
+            with open(target, "w") as stream:
+                stream.write("AWS_ACCESS_KEY_ID=preserved\n")
+            os.chmod(target, 0o600)
+            for name, value in good.items():
+                code, out, err = self.run_main([f"{env}/keycloak.env", name], value + "\n")
+                self.assertEqual(code, 0, (name, err))
+                self.assertNotIn(value, out + err)
+                self.assertIn(f"{name}={value}\n", self.read(target))
+            self.assertIn("AWS_ACCESS_KEY_ID=preserved\n", self.read(target))
+        for name, value in good.items():
+            code, _, _ = self.run_main(["apply/tailscale.env", name], value)
+            self.assertEqual(code, 1, name)
+        for name, value in (("TF_VAR_google_client_secret", "not-a-google-secret"),
+                            ("TF_VAR_microsoft_client_id", "not-a-guid"),
+                            ("TF_VAR_github_client_secret", "0f" * 20 + "\nX=1"),
+                            ("TF_VAR_google_client_id", "evil.example.com")):
+            code, _, _ = self.run_main(["apply/keycloak.env", name, "--replace"], value)
+            self.assertEqual(code, 1, (name, value))
+
     def test_ci_runner_app_goes_only_in_its_apply_file(self):
         # tofu/ci-runner (#1316): the runner App id and its base64 PEM key.
         target = os.path.join(self.dir, "apply", "ci-runner.env")
@@ -192,6 +224,31 @@ class PlaceKeyTests(unittest.TestCase):
                                          ("apply/ci-runner.env", "TF_VAR_ci_runner_app_key", PEM)):
             code, _, _ = self.run_main([destination, name, "--replace"], value)
             self.assertEqual(code, 1, (destination, name))
+
+    def test_sentry_read_token_goes_only_in_the_grafana_env_files(self):
+        # tofu/grafana sentry.tf var.sentry_read_token: a Sentry internal
+        # integration token, 64 lower-case hex (sntryi_ is Sentry's reserved
+        # prefix for them), never printed.
+        token = "0123456789abcdef" * 4
+        prefixed = os.path.join(self.dir, "apply", "grafana.env")
+        for env in ("plan", "apply"):
+            target = os.path.join(self.dir, env, "grafana.env")
+            os.makedirs(os.path.dirname(target), 0o700, exist_ok=True)
+            with open(target, "w") as stream:
+                stream.write("AWS_ACCESS_KEY_ID=preserved\n")
+            os.chmod(target, 0o600)
+            code, out, err = self.run_main([f"{env}/grafana.env", "TF_VAR_sentry_read_token"], token + "\n")
+            self.assertEqual(code, 0, err)
+            self.assertNotIn(token, out + err)
+            self.assertIn(f"TF_VAR_sentry_read_token={token}\n", self.read(target))
+        for destination, value in (("apply/tailscale.env", token), ("apply/grafana.env", token[:-1]),
+                                   ("apply/grafana.env", token.upper()), ("apply/grafana.env", "sntrys_" + token),
+                                   ("apply/grafana.env", token + "\nX=1")):
+            code, _, _ = self.run_main([destination, "TF_VAR_sentry_read_token", "--replace"], value)
+            self.assertEqual(code, 1, (destination, value))
+        code, _, err = self.run_main(["apply/grafana.env", "TF_VAR_sentry_read_token", "--replace"], "sntryi_" + token + "\n")
+        self.assertEqual(code, 0, err)
+        self.assertIn(f"TF_VAR_sentry_read_token=sntryi_{token}\n", self.read(prefixed))
 
     def test_internal_activation_inputs_keep_provider_keys_private(self):
         path = os.path.join(self.dir, "apply", "maintenance-gateway.env")
@@ -581,6 +638,14 @@ class PlaceKeyTests(unittest.TestCase):
             self.assertEqual(self.read(os.path.join(self.dir, target)), "t0ken-" * 6 + "\n")
             for bad in ("short", "has a space in the middle of it", "line one of the token\nline two of the token"):
                 self.assertEqual(self.run_main([target, "--replace"], bad)[0], 1)
+        # The OpenAI boxes key: an OpenAI API key form only (synthetic values).
+        openai = "sk-proj-" + "A1b2_-" * 6
+        self.assertEqual(self.run_main(["clawrouter/openai-boxes-key"], openai)[0], 0)
+        self.assertEqual(self.read(os.path.join(self.dir, "clawrouter/openai-boxes-key")), openai + "\n")
+        for bad in ("t0ken-" * 6, "sk-short", "sk-proj-" + "A" * 30 + " x", openai + "\nsk-proj-" + "B" * 30):
+            code, out, err = self.run_main(["clawrouter/openai-boxes-key", "--replace"], bad)
+            self.assertEqual(code, 1)
+            self.assertNotIn("A1b2", out + err)
         token = {"client_id": "0123456789abcdef0123456789abcdef.access", "client_secret": "5ec" * 20}
         self.assertEqual(self.run_main(["order-runner/runner-api-token.json"], json.dumps(token))[0], 0)
         self.assertEqual(json.loads(self.read(os.path.join(folder, "runner-api-token.json"))), token)

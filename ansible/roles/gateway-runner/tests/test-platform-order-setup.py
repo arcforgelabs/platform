@@ -261,7 +261,7 @@ class KeyInput(unittest.TestCase):
         pk = importlib.util.module_from_spec(importlib.util.spec_from_loader(pk_loader.name, pk_loader))
         pk_loader.exec_module(pk)
         self.assertEqual(m.MAX_KEY_INPUT, pk.MAX_INPUT)
-        values = {"vultr-owner": "V" * 36}
+        values = {"vultr-owner": "V" * 36, "openai-boxes": "sk-proj-" + "O" * 40}
         with tempfile.TemporaryDirectory() as work, patch.object(pk, "OWNER", os.getuid()):
             os.chmod(work, 0o700)
             for folder in ("plan", "apply"):
@@ -281,7 +281,7 @@ class KeyInput(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 pk.main(["--remove", *m.KEY_SLOTS["vultr-owner"]], secrets=work)
             self.assertEqual(Path(work, "apply/vultr-identities.env").read_text(), "AWS_ACCESS_KEY_ID=synthetic\n")
-        self.assertEqual(sorted(m.KEY_SLOTS), ["console-checkout", "metronome-console", "metronome-gateway", "runner-stripe", "stripe-apply", "stripe-plan", "vultr-owner"])
+        self.assertEqual(sorted(m.KEY_SLOTS), ["console-checkout", "metronome-console", "metronome-gateway", "openai-boxes", "runner-stripe", "stripe-apply", "stripe-plan", "vultr-owner"])
 
 
 def stat_mode(path):

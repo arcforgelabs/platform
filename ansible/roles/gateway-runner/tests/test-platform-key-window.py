@@ -52,6 +52,21 @@ class KeyWindow(unittest.TestCase):
         execve.assert_not_called()
         self.assertIn("as root", err)
 
+    def test_a_sitting_passes_its_digest_and_go_wires_only(self):
+        go = "MTIxMiBrZXljbG9hay1ob3N0LWtleS1zY29wZXM"
+        _, execve, _ = self.run_main(["widgets-finish-mint", "d" * 64, go])
+        run = [m.TOOLS + "/sbin/mint-token", "--job-approval", "window", "widgets-finish-mint", "--digest", "d" * 64, "--go", go]
+        execve.assert_called_once_with(run[0], run, m.ENV)
+        _, execve, _ = self.run_main(["-", "-", go, go + "x"])
+        run = [m.TOOLS + "/sbin/mint-token", "--job-approval", "window", "-", "--go", go, "--go", go + "x"]
+        execve.assert_called_once_with(run[0], run, m.ENV)
+        for argv in (["-"], ["-", "-"], ["-", "D" * 64, go], ["-", "-", go, go], ["-", "-", "a b"], ["-", "-", "--go"],
+                     ["widgets-setup", "-", *[go + str(n) for n in range(17)]], ["-", "-", go + "="]):
+            with self.subTest(argv=argv):
+                code, execve, _ = self.run_main(argv)
+                self.assertEqual(2, code)
+                execve.assert_not_called()
+
     def test_the_list_matches_the_mint_token_window_table(self):
         loader = importlib.machinery.SourceFileLoader(
             "mint_cf", str(Path(__file__).resolve().parents[4] / "scripts/cloudflare/mint-token"))

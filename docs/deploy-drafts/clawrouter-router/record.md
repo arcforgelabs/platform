@@ -68,7 +68,9 @@ NOT RUN. Run the steps in this order; each step needs the one before it:
    names it).
 
 ### Proof
-- `GET /health` (public): version 0.5.0 and the new Worker version id.
+- `GET /v1/health` (public): version 0.5.0. Release v0.5.0 has no `/health`
+  route (it answers `route_not_found`). The new Worker version id is in the
+  apply output.
 - `1287 clawrouter-snapshot` again: the same policies, tenants and
   grants as step 5.
 - ClawSweeper's router calls keep working (its policy and grant unchanged).

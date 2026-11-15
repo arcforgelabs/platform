@@ -17,11 +17,28 @@
 
 # Keycloak builds itself again at start when a provider changes ("start",
 # not "start --optimized").
-- name: Download the login theme and check its SHA-256
-  ansible.builtin.get_url:
-    url: "{{ keycloak_theme_url }}"
+- name: Check the fetched theme JAR on the gateway against the pin
+  ansible.builtin.stat:
+    path: "{{ keycloak_theme_jar }}"
+    checksum_algorithm: sha256
+  delegate_to: localhost
+  become: false
+  register: keycloak_theme_local
+
+- name: Refuse a theme JAR that is missing or does not match the pin
+  ansible.builtin.assert:
+    that:
+      - keycloak_theme_sha256 | length == 64
+      - keycloak_theme_local.stat.exists
+      - keycloak_theme_local.stat.checksum == keycloak_theme_sha256
+    fail_msg: >-
+      No theme JAR matching keycloak_theme_sha256 at keycloak_theme_jar. Run
+      this playbook with `platform-keycloak playbook`, which fetches it.
+
+- name: Install the login theme from the platform release
+  ansible.builtin.copy:
+    src: "{{ keycloak_theme_jar }}"
     dest: "{{ keycloak_dir }}/providers/arcforge-keycloak-theme.jar"
-    checksum: "sha256:{{ keycloak_theme_sha256 }}"
     owner: root
     group: root
     mode: "0644"
