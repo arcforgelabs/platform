@@ -14,6 +14,8 @@ arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^count
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^tofu/(prod-forge-openbao|grafana|stripe|console|clawrouter-access|clawrouter-router|keycloak|keycloak-host|vultr-identities) [0-9a-f]{40} (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})$
 # First set-up of one named stack (#1196): state key ciphertext, and the attended mint of its two key files.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-stack-setup ^(state-key|keys) (clawrouter-access|clawrouter-router) [0-9a-f]{40}$
+# ClawRouter (#1287): the read-only snapshot before an upgrade, and the attended admin token rotation.
+arc-operator ALL=(root) NOPASSWD: /usr/local/libexec/platform-runner/platform-clawrouter ^(snapshot|rotate-admin-token)$
 # Read-only check run of the test box only (#1066); never apply or another box.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-customer-gateway ^check c0test [0-9a-f]{40}$
 # Deploy gate step 4: the no-stop job types of scripts/gateway/lanes.toml, at a full reviewed main SHA.
@@ -35,7 +37,7 @@ arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-stripe-cleanup ^(chec
 
 # Fixed retired-Worker delete (#1047); the Deploy record and Samuel's go still apply.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-retire-worker ^(hooks|connect) [0-9a-f]{40}$
-arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-gateway-widgets ^(state-key|bootstrap-plan|bootstrap|mint|setup|finish-mint|plan|apply|reconcile|clear-bootstrap-marker) [0-9a-f]{40}$
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-gateway-widgets ^(state-key|bootstrap-plan|bootstrap|mint|setup|finish-mint|plan|apply|reconcile|clear-bootstrap-marker|box-check|tunnel-cut|openclaw-cut) [0-9a-f]{40}$
 # First team server order (#1166): the four fixed console jobs and the fixed
 # order set-up jobs, each at a full reviewed main SHA. No main alias, no option.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-console ^(migrate|stripe-values|runner-token|account-values) [0-9a-f]{40}$

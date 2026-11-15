@@ -161,11 +161,13 @@ def request(command, config, data=None):
     # #1196: first set-up of one named stack, Haven only. #1193: tools only, both machines.
     setup = re.fullmatch(r"1196 stack-(state-key|keys)-(clawrouter-access|clawrouter-router) [0-9a-f]{40}", command_checked)
     tools = re.fullmatch(r"tools-run [0-9a-f]{40}", command_checked)
+    # #1287: the ClawRouter snapshot and admin token rotation, Haven only.
+    setup = setup or re.fullmatch(r"1287 clawrouter-(snapshot|rotate-admin-token)", command_checked)
     # #1191: the customer Keycloak mail token into its plan and apply key files, Haven only.
     mail = re.fullmatch(r"1191 keycloak-(mail-delivery|bootstrap-delivery|management-handoff) [0-9a-f]{40}", command_checked)
     # #1212/#1166: the console's two Keycloak admin keys into OpenBao, Haven only.
     mail = mail or re.fullmatch(r"1212 keycloak-(console-handoff|host-key-scopes) [0-9a-f]{40}", command_checked)
-    widgets = re.fullmatch(r"1184 widgets-(state-key|bootstrap-plan|bootstrap|mint|setup|finish-mint|plan|apply|reconcile|clear-bootstrap-marker) [0-9a-f]{40}", command_checked)
+    widgets = re.fullmatch(r"1184 widgets-(state-key|bootstrap-plan|bootstrap|mint|setup|finish-mint|plan|apply|reconcile|clear-bootstrap-marker|box-check|tunnel-cut|openclaw-cut) [0-9a-f]{40}", command_checked)
     # #1266: exact legacy Stripe cleanup; installed source manifest, Haven only.
     cleanup = re.fullmatch(r"1266 stripe-cleanup-(check|apply) [0-9a-f]{40}", command_checked)
     # #1047: the fixed retired-Worker delete, Haven only like the plan route.

@@ -459,7 +459,7 @@ class IntegrationTests(unittest.TestCase):
 
     def test_gandalf_widgets_are_fixed_and_arc_only_before_credentials_or_sudo(self):
         sha = "b" * 40
-        for mode in ("state-key", "bootstrap-plan", "bootstrap", "mint", "setup", "finish-mint", "plan", "apply", "reconcile", "clear-bootstrap-marker"):
+        for mode in ("state-key", "bootstrap-plan", "bootstrap", "mint", "setup", "finish-mint", "plan", "apply", "reconcile", "clear-bootstrap-marker", "box-check", "tunnel-cut", "openclaw-cut"):
             wire = "1184 widgets-" + mode + " " + sha
             self.assertEqual(forced.commands(wire), [("/usr/local/sbin/platform-gateway-widgets", mode, sha)])
             for account, machine, allowed in (("arc-operator", "prod-arc-haven", True),
@@ -573,6 +573,9 @@ class IntegrationTests(unittest.TestCase):
         cases.append(("1212 keycloak-console-handoff " + sha, ("/usr/local/sbin/platform-keycloak", "console-handoff", sha), False))
         for stack in ("keycloak", "keycloak-host"):
             cases.append(("1191 tofu-count-" + stack + " " + sha, ("/usr/local/sbin/platform-reviewed-apply", "count", "tofu/" + stack, sha), False))
+        # #1287: the ClawRouter snapshot and admin token rotation, Arc only, no commit.
+        for mode in ("snapshot", "rotate-admin-token"):
+            cases.append(("1287 clawrouter-" + mode, ("/usr/local/libexec/platform-runner/platform-clawrouter", mode), False))
         for wire, row, both in cases:
             self.assertEqual(forced.commands(wire), [row])
             for account, machine in (("arc-operator", "prod-arc-haven"), ("aegis-operator", "prod-arc-maint-01")):
@@ -589,7 +592,9 @@ class IntegrationTests(unittest.TestCase):
                          patch.object(forced.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as sudo:
                         self.assertEqual(forced.main(), 0 if allowed else 2)
                         self.assertEqual(sudo.called, allowed)
-        for wire in ("1196 stack-keys-stripe " + sha, "1196 stack-keys-clawrouter-access main", "1196 stack-keys-clawrouter-access " + sha + " --any-ip",
+        for wire in ("1287 clawrouter-snapshot " + sha, "1287 clawrouter-meter", "1287 clawrouter-ensure-box c235hc",
+                     "clawrouter-rotate-admin-token", "1287 clawrouter-rotate-admin-token --force", "1287 clawrouter-snapshot\n",
+                     "1196 stack-keys-stripe " + sha, "1196 stack-keys-clawrouter-access main", "1196 stack-keys-clawrouter-access " + sha + " --any-ip",
                      "1196 stack-apply-clawrouter-access " + sha, "stack-keys-clawrouter-access " + sha, "1196 stack-keys-../clawrouter-access " + sha,
                      "tools-run main", "tools-run " + sha + " --check", "tools-run " + sha + "\n", "tools " + sha,
                      "1191 keycloak-mail-delivery main", "1191 keycloak-mail-delivery " + sha[:7], "1191 keycloak-mail-delivery " + sha + " --plan-only",
@@ -632,6 +637,12 @@ class IntegrationTests(unittest.TestCase):
         for step in ("bootstrap-delivery", "management-handoff"):
             self.assertIn(step, owner.STEPS)
             self.assertEqual(lanes["keycloak." + step]["lane"], "named-go")
+        self.assertEqual(lanes["clawrouter.snapshot"]["lane"], "no-stop")  # read only
+        self.assertEqual(lanes["clawrouter.rotate-admin-token"]["lane"], "named-go")  # changes the live Worker secret
+        for row in (("/usr/local/libexec/platform-runner/platform-clawrouter", "meter"),
+                    ("/usr/local/libexec/platform-runner/platform-clawrouter", "ensure-box", "c235hc", "c235hc", "team-server"),
+                    ("/usr/local/libexec/platform-runner/platform-clawrouter", "snapshot", sha)):
+            self.assertFalse(sudo_admits("arc-operator", row))
 
     def test_key_input_job_is_one_fixed_slot_arc_only_and_never_a_detached_job(self):
         # #1166: a console-made key goes on the session's input for one fixed slot; no file, name or option.

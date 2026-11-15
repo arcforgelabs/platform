@@ -337,6 +337,166 @@ class Snapshot(unittest.TestCase):
                 c.snapshot(c.Router(CREDS, fake), d)
             self.assertEqual(os.listdir(d), [])
 
+class FakeBatch:
+    """Records the listed steps and the steps run; a mint writes the 1 hour key file."""
+
+    def __init__(self, steps, fail_at=None):
+        self.steps, self.ran, self.done, self.fail_at, self.closed = steps, [], 0, fail_at, False
+
+    def step(self, args):
+        assert list(args) == self.steps[self.done], (args, self.steps[self.done])
+        if self.fail_at == args[0]:
+            raise c.Stopped(1, f" at step {self.done + 1}", args[0])
+        if args[0] == "mint":
+            path = args[args.index("--env-file") + 1]
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w") as f:
+                f.write("CLOUDFLARE_API_TOKEN=cf-one-hour-token-value\n")
+        self.ran.append(args[0])
+        self.done += 1
+
+    def close(self):
+        self.closed = True
+
+
+class RotateAdminToken(unittest.TestCase):
+    TOKEN = "cd" * 32
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.root = self.dir.name
+        self.job = os.path.join(self.root, "rotate-job")
+        self.path = os.path.join(self.root, "admin-token")
+        self.puts, self.checked, self.batches = [], [], []
+        self.live, self.lag = None, False  # the hash on the Worker; lag: a new version not yet serving
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def check(self, token):
+        self.checked.append(token)
+        if self.lag or hashlib.sha256(token.encode()).hexdigest() != self.live:
+            raise c.HTTPError(401)
+
+    def batch(self, fail_at=None):
+        def make(steps):
+            b = FakeBatch(steps, fail_at)
+            self.batches.append(b)
+            return b
+        return make
+
+    def put(self, status=None):
+        def call(cf, digest):
+            assert cf == "cf-one-hour-token-value"
+            self.puts.append(digest)
+            if status is None or status >= 500:
+                self.live = digest  # a 5xx can still have landed
+            if status:
+                raise c.HTTPError(status)
+        return call
+
+    def rotate(self, fail_at=None, status=None, name="platform-clawrouter-admin-" + "0" * 32):
+        return c.rotate_admin_token(self.check, job=self.job, token_path=self.path, batch=self.batch(fail_at),
+                                    put=self.put(status), new_token=lambda: self.TOKEN, name=name,
+                                    sleep=lambda _: None)
+
+    def files(self):
+        return sorted(os.listdir(self.root)), sorted(os.listdir(self.job))
+
+    def test_sets_only_the_hash_and_writes_the_token_root_only(self):
+        said = self.rotate()
+        self.assertIn("rotated", said)
+        self.assertEqual(self.puts, [hashlib.sha256(self.TOKEN.encode()).hexdigest()])
+        with open(self.path) as f:
+            self.assertEqual(f.read(), self.TOKEN + "\n")
+        self.assertEqual(os.stat(self.path).st_mode & 0o777, 0o600)
+        b = self.batches[0]
+        self.assertEqual([step[0] for step in b.steps], ["mint", "revoke"])
+        self.assertEqual(b.ran, ["mint", "revoke"])
+        mint = b.steps[0]
+        self.assertEqual(mint[mint.index("--perm") + 1], "Workers Scripts Write")
+        self.assertEqual(mint[mint.index("--ttl") + 1], "1h")
+        self.assertEqual(mint[mint.index("--allow-ip") + 1], c.GATEWAY_IP)
+        self.assertEqual(b.steps[1], ["revoke", mint[1], "--only-ip", c.GATEWAY_IP, "--missing-ok"])
+        # No key file, no marker, no new-token file is left.
+        self.assertEqual(self.files(), (["admin-token", "rotate-job"], []))
+
+    def test_an_earlier_run_token_is_revoked_first_in_the_same_approval(self):
+        os.makedirs(self.job, mode=0o700)
+        earlier = "platform-clawrouter-admin-" + "1" * 32
+        c.exclusive(os.path.join(self.job, "token.pending"), json.dumps({"token": earlier}))
+        self.rotate()
+        b = self.batches[0]
+        self.assertEqual([(s[0], s[1]) for s in b.steps][0], ("revoke", earlier))
+        self.assertEqual(b.ran, ["revoke", "mint", "revoke"])
+
+    def test_a_refused_change_keeps_the_old_token_and_ends_the_key(self):
+        with open(os.open(self.path, os.O_WRONLY | os.O_CREAT, 0o600), "w") as f:
+            f.write("old-admin-token-value\n")
+        with self.assertRaisesRegex(c.Refused, "refused the secret change .HTTP 403.; nothing changed"):
+            self.rotate(status=403)
+        with open(self.path) as f:
+            self.assertEqual(f.read(), "old-admin-token-value\n")
+        self.assertEqual(self.batches[0].ran, ["mint", "revoke"])
+        self.assertEqual(self.files(), (["admin-token", "rotate-job"], []))
+
+    def test_an_unknown_result_keeps_the_new_token_for_the_next_run(self):
+        with self.assertRaisesRegex(c.Refused, "not known"):
+            self.rotate(status=502)
+        self.assertEqual(self.batches[0].ran, ["mint", "revoke"])
+        self.assertEqual(self.files(), (["admin-token.new", "rotate-job"], []))
+        # The next run finds that the router takes it: kept, with no approval.
+        said = self.rotate()
+        self.assertIn("no approval", said)
+        self.assertEqual(len(self.batches), 1)
+        self.assertEqual(self.files(), (["admin-token", "rotate-job"], []))
+
+    def test_a_new_token_the_router_does_not_take_is_dropped(self):
+        os.makedirs(self.job, mode=0o700)
+        c.exclusive(self.path + ".new", "ef" * 32 + "\n")  # its hash never reached the Worker
+        self.rotate()
+        self.assertEqual(self.checked[0], "ef" * 32)
+        self.assertEqual(len(self.batches), 1)
+        with open(self.path) as f:
+            self.assertEqual(f.read(), self.TOKEN + "\n")
+
+    def test_a_stopped_mint_leaves_the_name_for_the_next_revoke(self):
+        with self.assertRaises(c.Stopped):
+            self.rotate(fail_at="mint")
+        self.assertEqual(self.puts, [])
+        self.assertEqual(self.batches[0].ran, [])
+        _, job = self.files()
+        self.assertEqual(job, ["token.pending"])
+        self.batches.clear()
+        self.rotate(name="platform-clawrouter-admin-" + "2" * 32)
+        self.assertEqual([s[0] for s in self.batches[0].steps], ["revoke", "mint", "revoke"])
+        self.assertEqual(self.batches[0].steps[0][1], "platform-clawrouter-admin-" + "0" * 32)
+
+    def test_a_change_the_router_does_not_take_yet_says_so(self):
+        self.lag = True
+        with self.assertRaisesRegex(c.Refused, "does not take the new token yet"):
+            self.rotate()
+        self.assertEqual(self.batches[0].ran, ["mint", "revoke"])
+        self.assertTrue(os.path.exists(self.path))
+
+    def test_the_worker_secret_call(self):
+        calls = []
+
+        def call(method, url, headers, body=None):
+            calls.append((method, url, headers, body))
+            return {"success": True}
+        c.put_admin_secret("cf-one-hour-token-value", "a" * 64, call=call)
+        self.assertEqual(calls, [("PUT", f"{c.CLOUDFLARE}/accounts/{c.ACCOUNT}/workers/scripts/clawrouter-edge/secrets",
+                                  {"Authorization": "Bearer cf-one-hour-token-value"},
+                                  {"name": "CLAWROUTER_ADMIN_TOKEN_SHA256", "text": "a" * 64, "type": "secret_text"})])
+        with self.assertRaises(c.Refused):
+            c.put_admin_secret("cf-one-hour-token-value", "a" * 64, call=lambda *a, **k: {"success": False})
+
+    def test_the_bundle_compares_the_sha256_of_the_bearer(self):
+        bundle = (REPO / "tofu/clawrouter-router/bundle/index.js").read_text()
+        self.assertIn("safeEqual(await sha256Hex(token), expected2)", bundle)
+        self.assertIn("env.CLAWROUTER_ADMIN_TOKEN_SHA256", bundle)
+
 
 if __name__ == "__main__":
     unittest.main()

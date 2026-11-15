@@ -24,6 +24,13 @@ existing admit prefix), with a full 40-character lowercase reviewed main SHA:
     1184 widgets-finish-mint SHA
     1184 widgets-plan SHA
     1184 widgets-apply SHA
+    1184 widgets-box-check SHA
+    1184 widgets-tunnel-cut SHA
+    1184 widgets-openclaw-cut SHA
+
+The last three are the Gandalf cut over the gateway's tailnet SSH
+(docs/gateway-access.md): box-check reads only; the two cuts refuse until a
+reviewed pull request pins Gandalf's host key and its two users.
 
 No path, stack, target, count, flags, Wit or Aegis variant is admitted. Merge
 installs or activates nothing. Independent review/CI, an admitted role run,

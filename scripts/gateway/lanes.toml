@@ -279,6 +279,14 @@ why = "makes the state key of one named stack once; prints ciphertext only"
 lane = "one-sitting"
 why = "mints the plan and apply keys of one named stack; one device approval for the listed steps (for each missing file: revoke a leftover token of that name, then mint)"
 
+[job."clawrouter.snapshot"]
+lane = "no-stop"
+why = "read-only record of the router's policies, tenants and sanitized grants, root-only on the gateway, before a router upgrade (Deploy #1287 part E); Samuel chose \"Yes, as everyday infra\" on 15 Nov 2026 00:40 UTC"
+
+[job."clawrouter.rotate-admin-token"]
+lane = "named-go"
+why = "changes the live router Worker's admin token hash (a new Worker version, same code) and writes the gateway's admin token; one device approval for a 1 hour Workers Scripts Write token's mint and revoke; Samuel's go names it on its Deploy record; Samuel chose \"Yes, as everyday infra\" on 15 Nov 2026 00:40 UTC"
+
 [job."reviewed-apply.apply-clawrouter-access"]
 lane = "named-go"
 why = "puts the ClawRouter dashboard and admin interface behind Access; Samuel's go names it on the Deploy record"
@@ -310,6 +318,18 @@ why = "first run: makes the Gandalf widgets state bucket and its four 90 day key
 [job."gateway-widgets.finish-mint"]
 lane = "named-go"
 why = "makes the long-lived widgets keys that a stopped mint left out (revoke --missing-ok of each missing name, then its mint), with one device approval for the listed steps; keeps each key already made; Samuel chose \"Yes, add finish-mint\" (one-off recovery) on 14 Nov 2026"
+
+[job."gateway-widgets.box-check"]
+lane = "no-stop"
+why = "read only: the host keys Gandalf offers, which user takes the gateway key, the tunnel rules and the listener ports; changes nothing; Samuel chose \"Yes, fixed gateway route\" on 15 Nov 2026"
+
+[job."gateway-widgets.tunnel-cut"]
+lane = "named-go"
+why = "changes a customer box: the reviewed Gandalf playbook (--check, then live) gives cloudflared its three rules and restarts it once; refuses until the host key is pinned; Samuel chose \"Yes, fixed gateway route\" on 15 Nov 2026"
+
+[job."gateway-widgets.openclaw-cut"]
+lane = "named-go"
+why = "changes a customer box: OpenClaw's native config batch for the widget sandbox (dry run, then real), a restart only on OpenClaw's own hint, then /readyz 200; refuses until the tunnel has its three rules; Samuel chose \"Yes, fixed gateway route\" on 15 Nov 2026"
 
 [job."place-key.place"]
 lane = "one-sitting"
