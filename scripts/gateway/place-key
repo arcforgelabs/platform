@@ -117,10 +117,6 @@ NAMES = (
     # tofu/console credit packs (CREDIT_PACKS), from tofu/stripe's output by
     # platform-console stripe-values; both console files.
     "TF_VAR_credit_packs",
-    # tofu/ci-runner (#1316): the runner App's id (not secret) and its
-    # private key (base64 of the PEM, one line). Only apply/ci-runner.env
-    # accepts them: a plan runs without them.
-    "TF_VAR_ci_runner_app_id", "TF_VAR_ci_runner_app_key",
 )
 VALUE_RE = re.compile(r"^[A-Za-z0-9._-]{8,200}$")
 # Names whose values have their own form. A Grafana service account token is
@@ -178,9 +174,6 @@ CONSOLE_ENV_FILES = ("plan/console.env", "apply/console.env")
 VALUE_RES["TF_VAR_stripe_api_key"] = re.compile(r"^rk_live_[A-Za-z0-9]{20,200}$")
 STRIPE_ENV_FILES = ("plan/stripe.env", "apply/stripe.env")
 GRAFANA_ONLY_NAMES = ("TF_VAR_irm_username",)
-CI_RUNNER_NAMES = ("TF_VAR_ci_runner_app_id", "TF_VAR_ci_runner_app_key")
-VALUE_RES["TF_VAR_ci_runner_app_id"] = re.compile(r"^[0-9]{1,12}$")
-VALUE_RES["TF_VAR_ci_runner_app_key"] = re.compile(r"^[A-Za-z0-9+/=]{1200,6000}$")
 GRAFANA_ENV_FILES = ("plan/grafana.env", "apply/grafana.env")
 # Key files of root jobs, each in the job's own folder under SECRETS: target ->
 # the form of its one value. A fixed list: no other folder or file is made.
@@ -341,8 +334,6 @@ def place_env(secrets: str, target: str, name: str, value: str, replace: bool) -
         die(f"{name} goes only in {' or '.join(RETIRE_ENV_FILES)}")
     if name in GRAFANA_ONLY_NAMES and target not in GRAFANA_ENV_FILES:
         die(f"{name} goes only in {' or '.join(GRAFANA_ENV_FILES)}")
-    if name in CI_RUNNER_NAMES and target != "apply/ci-runner.env":
-        die(f"{name} goes only in apply/ci-runner.env")
     if name in CONSOLE_STRIPE_NAMES + CONSOLE_ACCOUNT_NAMES and target != "apply/console.env":
         die(f"{name} goes only in apply/console.env")
     if name == "TF_VAR_stripe_api_key" and target not in STRIPE_ENV_FILES:
