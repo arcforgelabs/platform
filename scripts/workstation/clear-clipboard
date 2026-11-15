@@ -11,12 +11,18 @@
 # capture, went from 15 bytes to 0 bytes, exit 0, in 1 s, twice; the old form
 # did not return.
 #
-# Output: "clipboard bytes: N". Exit 0 only when N is 0.
+# Output: "clipboard bytes: N". Exit 0 only when the read worked and N is 0.
+# A read that fails (no display, no text owner, a timeout) is exit 1, never
+# a false 0.
 set -uo pipefail
+[ -n "${DISPLAY:-}" ] || { echo "clear-clipboard: no DISPLAY" >&2; exit 1; }
 for sel in clipboard primary; do
 	setsid -f xclip -selection "$sel" -i -loops 2 </dev/null >/dev/null 2>&1
 done
 sleep 0.5
-n=$(timeout 3 xclip -selection clipboard -o 2>/dev/null | wc -c)
-echo "clipboard bytes: ${n:-0}"
-[ "${n:-0}" -eq 0 ]
+if ! n=$(timeout 3 xclip -selection clipboard -o 2>/dev/null | wc -c); then
+	echo "clear-clipboard: the clipboard could not be read back" >&2
+	exit 1
+fi
+echo "clipboard bytes: $n"
+[ "$n" -eq 0 ]
