@@ -14,6 +14,7 @@ import io
 import json
 import os
 import stat
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -1269,14 +1270,15 @@ class KeyWindowTest(unittest.TestCase):
         self.assertIn("covers job 1 of 2: widgets-setup", err)
         self.assertIn("covers job 2 of 2: go " + self.WIRE, err)
 
-    def test_the_go_caller_is_a_root_go_claim_for_that_wire_started_by_sudo_for_an_operator(self):
+    def test_the_go_caller_is_a_root_go_claim_for_that_wire_started_by_sudo_for_arc(self):
         name = mt.go_hash(self.WIRE)
         claim = "/opt/platform-tools/releases/" + "d" * 40 + "/sbin/platform-go-claim"
         def check(argv, root=True, user="arc-operator", trusted=True):
             return mt.window_go_caller(10, name, cmdline=lambda pid: argv, trusted=lambda path: trusted,
                                        root=lambda pid: root, user=lambda pid: user)
         self.assertTrue(check(["/usr/bin/python3", "-I", claim, name]))
-        self.assertTrue(check(["/usr/bin/python3", "-I", claim, name], user="aegis-operator"))
+        # Only Arc opens a sitting, so only Arc uses its turns.
+        self.assertFalse(check(["/usr/bin/python3", "-I", claim, name], user="aegis-operator"))
         self.assertFalse(check(["/usr/bin/python3", "-I", claim, "0" * 64]))
         self.assertFalse(check(["/usr/bin/python3", "-I", claim, "--check", name]))
         self.assertFalse(check(["/usr/bin/python3", "-I", claim, name], root=False))
@@ -1296,6 +1298,25 @@ class KeyWindowTest(unittest.TestCase):
             mt.cmd_window("-", datetime(2026, 11, 15, tzinfo=timezone.utc))  # no key and no go entry
         with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
             mt.cmd_window("-", datetime(2026, 11, 15, tzinfo=timezone.utc), gos=[self.WIRE], digest="D" * 64)
+
+    def test_a_go_only_window_approves_then_drops_the_staff_token_and_reads_no_parent(self):
+        calls = []
+        with unittest.mock.patch.object(mt, "job_staff_login", side_effect=lambda path: calls.append(("login", path)) or "STAFF"), \
+             unittest.mock.patch.object(mt, "bao", side_effect=lambda args, token, stdin=None: calls.append(("bao", args, token))), \
+             unittest.mock.patch.object(mt, "master_from_openbao", side_effect=AssertionError("parent read")):
+            mt.approve_only()
+        self.assertEqual(calls, [("login", mt.MASTER_PATH), ("bao", ["token", "revoke", "-self"], "STAFF")])
+
+    def test_the_sudo_user_comes_from_the_process_environment(self):
+        # A live process of our own, with and without SUDO_USER: the real /proc read.
+        for env, want in (({"SUDO_USER": "arc-operator"}, "arc-operator"), ({}, None)):
+            child = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE,
+                                     env={"PATH": "/usr/bin:/bin", **env})
+            try:
+                with self.subTest(env=env):
+                    self.assertEqual(mt.environment_user(child.pid), want)
+            finally:
+                child.communicate(b"")
 
     def test_a_job_read_uses_an_open_window_first_and_falls_back_to_its_own_approval(self):
         with unittest.mock.patch.object(mt, "master_from_window", return_value=self.MASTER), \

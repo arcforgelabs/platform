@@ -44,6 +44,11 @@ ENV = {"PATH": "/opt/platform-tools/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin
 # asks the window first, and each listed wire runs once. Every job type that is not a
 # no-stop or one-sitting row of scripts/gateway/lanes.toml is gated, a job type with no
 # row too. The pickup delivers approvals; 846 is the coordinator's protocol scope.
+# Routes with no row, so gated: 1266 stripe-cleanup-check|apply, 1184 widgets-state-key|
+# bootstrap-plan|bootstrap|mint|plan|apply and wazuh-alloy-pause. Only Arc opens a sitting,
+# so a gated job is Arc's: Aegis's batch-timer-on and wazuh-alloy-pause wait for one of its own.
+# The claim spends the turn before the tool runs: admit first, and a job that stops after
+# its claim needs a new sitting.
 GO_CLAIM = "/usr/local/sbin/platform-go-claim"
 NO_GO = ("/usr/local/sbin/platform-device-pickup", "/usr/local/sbin/platform-team-gateway")
 # The no-stop and one-sitting rows of lanes.toml (a test keeps the two the same).
@@ -148,11 +153,9 @@ def route(original):
     router = re.fullmatch(r"1287 clawrouter-(snapshot|rotate-admin-token)", original)
     if router:
         return [("/usr/local/libexec/platform-runner/platform-clawrouter", router[1])]
-    # One touch, one chain: the key window for a list of named key jobs (Samuel, 15 Nov 2026).
-    window = re.fullmatch(r"key-window (" + WINDOW_LIST + r")", original)
-    # Each job once: the window gives each entry the key once (Deploy #1301 check 4).
-    if window and len(set(window[1].split(","))) == len(window[1].split(",")):
-        return [("/usr/local/sbin/platform-key-window", window[1])]
+    # The key window opens only as a sitting (sitting_rows): its key jobs are named-go
+    # jobs too, and a plain key window would spend Samuel's approval on jobs that the
+    # go gate then refuses (#1306 step 1 review).
     # Tools only, beside other jobs (#1193): platform-role-self refuses if the rest of the role would change.
     tools = re.fullmatch(r"tools-run ([0-9a-f]{40})", original)
     if tools:

@@ -797,16 +797,19 @@ Samuel chose a 30-minute key window on 15 Nov 2026. One YubiKey approval then
 covers a listed chain of named key jobs, so he does not sit through one
 approval for each job.
 
-1. Arc sends `key-window <ENTRY>[,<ENTRY>...]` (1 to 8 different entries).
-   The forced command runs `platform-key-window`. It checks the list and
-   becomes its shelf's `mint-token --job-approval window <list>` (same
-   process id). It prints `mint-token: approval process <pid>` and
+1. Arc opens the window with a `sitting` line (see the go gate below), with
+   1 to 8 different entries. The plain `key-window <ENTRY>,...` line is gone:
+   a window without the sitting's named-go wires would spend the approval and
+   still leave each named-go job unable to run. The forced command runs
+   `platform-key-window`. It checks the list and becomes its shelf's
+   `mint-token --job-approval window <list>` (same process id). It prints `mint-token: approval process <pid>` and
    `mint-token: this one approval covers job N of M: <entry>`, so the approval
    message lists every job. Lane one-sitting.
 2. Samuel approves once. The window reads the Cloudflare master once and holds
    it in memory only. It opens the root-only socket
    `/run/platform-key-window/socket` and prints `{"window_ready": ...}`.
-3. Arc starts each listed job with its own route, its own lane and its own go.
+3. Arc starts each listed job with its own route and its own lane. A named-go
+   job also needs its wire in the sitting.
    The job's `mint-token --job-approval` child asks the window first. The
    window gives the master only to a root caller (`SO_PEERCRED`) that is a
    `mint-token --job-approval` child of the entry's own tool, run from a
@@ -842,27 +845,34 @@ sitting. A sitting that has key jobs too still has one touch.
    named-go job names its exact gateway command (`wire`), and a key job can name its
    `key_window` entry. `queue-check sitting <record> --approval <go output>` prints the one
    gateway line that opens the sitting:
-   `sitting <entries>|- <digest> | <wire> | <wire> ...` (at most 8 entries and 16 wires).
+   `sitting <entries>|- <digest>|- | <wire> | <wire> ...` (at most 8 entries and 16 wires).
 2. The sitting. The forced command checks that each wire is a named-go route, and that no
    wire is listed twice. `platform-key-window` passes them to
-   `mint-token --job-approval window`. The window prints the digest and every job as
-   "this one approval covers job N of M: ...", so the approval message lists all of them.
-   With key entries, the approval is the master read. With none (`-`), it is the device
-   approval alone, and no key is read. Lane one-sitting.
+   `mint-token --job-approval window`. The window prints the digest line and every job as
+   "this one approval covers job N of M: ...". Arc's approval message lists all of them and
+   names the first 12 characters of the digest. With key entries, the approval is the
+   master read. With none (`-`), it is the device approval alone, and no key is read; the
+   message then says so. Lane one-sitting.
 3. The jobs. Arc runs each job with its usual line, within 30 minutes. For a named-go
    job, the forced command first runs `platform-go-claim <hash>` (sudo). The hash is
    SHA-256 of `go:` and the wire. The window gives each listed wire one turn. It gives a
    turn only to a root `platform-go-claim` with exactly that hash, which sudo started for
-   an operator account (`SUDO_USER`). Exit 5 means the wire is not listed or had its
-   turn. The tool then does not run.
+   `arc-operator` (`SUDO_USER`). Only Arc opens a sitting, so only Arc uses its turns. Exit 5
+   means the wire is not listed or had its turn. The tool then does not run.
 4. Which jobs are gated. Each job type that is not a no-stop or one-sitting row of
    `scripts/gateway/lanes.toml` is gated, and so is a job type with no row. Two are not:
    the device pickup, which delivers approvals, and the 846 team routes, the
    coordinator's protocol scope. A test keeps the forced command's list the same as
-   `lanes.toml`.
+   `lanes.toml`. The routes with no row today, all gated: `1266 stripe-cleanup-check`
+   and `-apply`, `1184 widgets-state-key`, `-bootstrap-plan`, `-bootstrap`, `-mint`,
+   `-plan` and `-apply`, and `wazuh-alloy-pause`. Aegis's gated jobs (`batch-timer-on`,
+   `wazuh-alloy-pause`) wait for a sitting of their own: an Aegis claim is refused.
 5. `admit <job>` reports "named-go: the open window lists this job" or "no open window
    lists this job". It does not refuse on that: an agent admits a job before it asks for
    the sitting.
+6. Admit first, one try. The claim uses the wire's turn before the tool starts. A job that
+   then stops (a bad SHA, a lock, a check) has used its turn and needs a new sitting. So
+   admit every job of the sitting before Arc asks for the approval.
 
 The approval message comes from the window's own lines. Arc carries the message, so
 Samuel reads the list before he approves. One approval can open only listed routes, each
