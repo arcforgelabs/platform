@@ -312,6 +312,20 @@ device approval for the eight listed steps (the batch protocol of
 `1166 order-state-setup`); its revokes use `--missing-ok`. When the only
 pending file is a whole `bootstrap.pending`, setup ends its two tokens (one
 approval) and runs nothing else. Lane named-go.
+`1184 widgets-box-check|widgets-tunnel-cut|widgets-openclaw-cut SHA` is the
+Gandalf cut over the gateway's tailnet SSH (port 2222, key
+`/root/.ssh/gandalf-deploy`, `-F /dev/null`, `StrictHostKeyChecking=yes`,
+`ControlPath=none`). The host name comes from the reviewed
+`ansible/playbooks/gandalf-widgets.yml`. box-check reads only: the host keys
+Gandalf offers, which candidate user takes the gateway key (with its sudo and
+OpenClaw facts), the tunnel rules and the listener ports; until a pin, only
+box-check trusts the key it just scanned. Lane no-stop. tunnel-cut runs that
+playbook with `--check`, then live; openclaw-cut runs OpenClaw's native config
+batch (dry run, then real), restarts only on OpenClaw's own "Restart the
+gateway to apply." hint and requires `/readyz` 200. Both refuse until a
+reviewed pull request pins `HOST_KEY`, `TUNNEL_USER` and `OPENCLAW_USER` from
+box-check, and openclaw-cut refuses until the tunnel has its three rules.
+Lanes named-go.
 `1184 widgets-finish-mint SHA` ends a mint that stopped part way: it runs only
 when the one pending file is `mint.pending` and the job folder holds only the
 four known piece files. Under one device approval it keeps each piece that is
