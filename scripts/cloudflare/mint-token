@@ -147,6 +147,7 @@ line per hand-over and a closing line with the used and unused entries.
 """
 import argparse
 import contextlib
+import fcntl
 import hashlib
 import json
 import os
@@ -209,6 +210,7 @@ ACCESSOR_DIR = "/run/arcforge-mint"
 WINDOW_DIR = "/run/platform-key-window"
 WINDOW_SOCKET = WINDOW_DIR + "/socket"
 WINDOW_MINUTES = 30  # Samuel's pick on 15 Nov 2026
+WINDOW_PEER_UID = 0  # only a root process may ask the window
 # A window entry: the job tool (file name) and the arguments that follow it.
 WINDOW_JOBS = {
     "order-state-setup": ("platform-order-setup", ("state-setup",)),
@@ -489,6 +491,10 @@ def master_from_window(path: str = WINDOW_SOCKET) -> str | None:
     """The master from an open key window that lists this job, else None (the job asks as before)."""
     if not os.path.exists(path):
         return None
+    folder = os.lstat(os.path.dirname(path))
+    if not stat.S_ISDIR(folder.st_mode) or folder.st_uid != os.geteuid() or folder.st_mode & 0o077:
+        print("mint-token: the key window folder is not private; it asks for its own approval", file=sys.stderr, flush=True)
+        return None
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
             conn.settimeout(10)
@@ -527,6 +533,22 @@ def parent_of(pid: int) -> int:
     return 0
 
 
+def root_process(pid: int) -> bool:
+    """True when every uid of the process (real, effective, saved, file system) is 0."""
+    with open(f"/proc/{pid}/status") as f:
+        for line in f:
+            if line.startswith("Uid:"):
+                return line.split()[1:5] == ["0", "0", "0", "0"]
+    return False
+
+
+def sudo_environment(pid: int) -> bool:
+    """True when the process has sudo's variables: a person ran it, not a root job."""
+    with open(f"/proc/{pid}/environ", "rb") as f:
+        names = {part.split(b"=", 1)[0] for part in f.read().split(b"\0") if part}
+    return bool(names & {b"SUDO_USER", b"SUDO_UID", b"SUDO_COMMAND"})
+
+
 def trusted_tool(path: str) -> bool:
     real = os.path.realpath(path)
     try:
@@ -537,19 +559,25 @@ def trusted_tool(path: str) -> bool:
             and info.st_uid == 0 and not info.st_mode & 0o022)
 
 
-def window_caller(pid: int, unused: list[str], cmdline=cmdline, parent_of=parent_of, trusted=trusted_tool) -> str | None:
+def window_caller(pid: int, unused: list[str], cmdline=cmdline, parent_of=parent_of, trusted=trusted_tool,
+                  root=root_process, sudo=sudo_environment) -> str | None:
     """The unused entry whose job tool started this mint-token child, if any.
 
-    The asking process must be mint-token with --job-approval. Its ancestors
-    (up to 8) are searched for the entry's tool, run from a root-owned tool
-    path, with exactly the entry's arguments next (a full SHA may follow)."""
+    The asking process must be mint-token with --job-approval, with the fixed
+    environment a root job gives it (no sudo variables: a person's sudo run of
+    mint-token never asks). Its ancestors (up to 8) are searched for the
+    entry's tool, run from a root-owned tool path, with exactly the entry's
+    arguments next (a full SHA may follow). The asker and every process up to
+    the match must run with all uids 0, so a person's own process that only
+    names a tool in its arguments never matches."""
     try:
         argv = cmdline(pid)
-        if not any(os.path.basename(arg) == "mint-token" for arg in argv[:3]) or "--job-approval" not in argv:
+        if (not any(os.path.basename(arg) == "mint-token" for arg in argv[:3]) or "--job-approval" not in argv
+                or not root(pid) or sudo(pid)):
             return None
         for _ in range(8):
             pid = parent_of(pid)
-            if pid <= 1:
+            if pid <= 1 or not root(pid):
                 return None
             argv = cmdline(pid)
             for index, arg in enumerate(argv[:3]):
@@ -565,6 +593,21 @@ def window_caller(pid: int, unused: list[str], cmdline=cmdline, parent_of=parent
     return None
 
 
+def read_line(conn, limit: int, until: float, clock) -> bytes:
+    """One line of at most limit bytes, before one total deadline (not one per read)."""
+    data = b""
+    while b"\n" not in data and len(data) < limit:
+        left = until - clock()
+        if left <= 0:
+            raise ValueError("the asker was too slow")
+        conn.settimeout(left)
+        part = conn.recv(limit - len(data))
+        if not part:
+            break
+        data += part
+    return data.split(b"\n", 1)[0]
+
+
 def cmd_window(text: str, now: datetime, minutes: int = WINDOW_MINUTES, directory: str = WINDOW_DIR,
                caller=window_caller, read_master=None, clock=time.monotonic) -> None:
     """One device approval, then the master for each listed job's mint-token child, once each."""
@@ -576,28 +619,35 @@ def cmd_window(text: str, now: datetime, minutes: int = WINDOW_MINUTES, director
     info = os.lstat(directory)
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
         die("the key window folder is not a private folder")
-    path = os.path.join(directory, "socket")
+    # One window at a time: the lock is held from before the approval to the close.
+    lock = os.open(os.path.join(directory, "lock"), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(lock)
+        die("another key window is open; nothing approved")
+    try:
+        window_held(entries, now, minutes, os.path.join(directory, "socket"), caller, read_master, clock)
+    finally:
+        os.close(lock)
+
+
+def window_held(entries, now, minutes, path, caller, read_master, clock) -> None:
+    """The window while this process holds the lock."""
     if os.path.lexists(path):
-        # A window killed before its close leaves a socket that nothing listens on.
+        # With the lock held, a socket here is from a window that was killed.
         if not stat.S_ISSOCK(os.lstat(path).st_mode):
             die("the key window socket is not usable; nothing approved")
-        try:
-            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
-                probe.settimeout(2)
-                probe.connect(path)
-            die("another key window is open; nothing approved")
-        except ConnectionRefusedError:
-            os.unlink(path)
-        except OSError:
-            die("the key window socket is not usable; nothing approved")
+        os.unlink(path)
     # The window's own read never goes to a window: the socket is made after it.
     master = (read_master or (lambda: master_from_openbao(job_approval=True)))()
-    unused, used = list(entries), []
+    unused, used, bound = list(entries), [], False
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
         old = os.umask(0o177)
         try:
             server.bind(path)
+            bound = True
         finally:
             os.umask(old)
         server.listen(4)
@@ -611,13 +661,12 @@ def cmd_window(text: str, now: datetime, minutes: int = WINDOW_MINUTES, director
             except socket.timeout:
                 break
             with conn:
-                conn.settimeout(10)
                 try:
                     pid, uid, _ = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")))
-                    ask = json.loads(conn.makefile("rb").readline(256) or b"{}")
+                    ask = json.loads(read_line(conn, 256, clock() + 10, clock) or b"{}")
                 except (OSError, ValueError):
                     continue
-                entry = caller(pid, unused) if uid == 0 and ask == {"path": MASTER_PATH} else None
+                entry = caller(pid, unused) if uid == WINDOW_PEER_UID and ask == {"path": MASTER_PATH} else None
                 stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
                 if entry is None:
                     reason = "not a listed job, or that job already had its turn"
@@ -632,8 +681,9 @@ def cmd_window(text: str, now: datetime, minutes: int = WINDOW_MINUTES, director
                 print(json.dumps({"window_granted": entry, "at": stamp}), flush=True)
     finally:
         server.close()
-        with contextlib.suppress(OSError):
-            os.unlink(path)
+        if bound:
+            with contextlib.suppress(OSError):
+                os.unlink(path)
         master = None
         print(json.dumps({"window_closed": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                           "used": used, "unused": unused}), flush=True)

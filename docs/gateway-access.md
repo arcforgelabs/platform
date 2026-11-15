@@ -806,7 +806,9 @@ approval for each job.
    window gives the master only to a root caller (`SO_PEERCRED`) that is a
    `mint-token --job-approval` child of the entry's own tool, run from a
    root-owned tool path with the entry's exact arguments (a full SHA may
-   follow). Each entry gets the master once. The child prints
+   follow). The asker must have no sudo variables (a person's
+   `sudo mint-token` never qualifies), and the asker and every process up to
+   the tool must run with all uids 0. Each entry gets the master once. The child prints
    `the open key window covers this job; no new approval`.
 4. The window closes when every entry had its turn, or after 30 minutes. It
    prints `{"window_closed": ..., "used": [...], "unused": [...]}`, removes the
@@ -818,8 +820,9 @@ The entries are the table `WINDOW_JOBS` in `scripts/cloudflare/mint-token`:
 `widgets-setup`, `widgets-finish-mint`, `stack-keys-clawrouter-access`,
 `stack-keys-clawrouter-router` and `clawrouter-rotate-admin-token`. The window
 mints and changes nothing itself. It adds no job and no scope: each job keeps
-its own fixed steps and its Deploy record. Only one window can be open. A new
-window removes a socket that nothing listens on (a window that was killed). The Linode parent and OpenBao's own sign-ins are not in
+its own fixed steps and its Deploy record. Only one window can be open: it holds
+`/run/platform-key-window/lock` from before its approval to its close. A new
+window removes a socket that a killed window left. The Linode parent and OpenBao's own sign-ins are not in
 the window.
 
 ### OpenBao Raft commands (#743)
