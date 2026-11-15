@@ -86,8 +86,18 @@ Record the actual source and result; verify the post-apply plan. A revert also r
   Known hold: a file that is only in the checkout is not used. So a recipe
   with a hand-made override file or a local `.tfvars` file no longer works
   through `apply`; today that is only the first apply of `tofu/bootstrap`
-  with a local backend (its README, First run). `plan`, `new-state-key` and
-  `list-outputs` are not changed: they still run the checkout.
+  with a local backend (its README, First run). Each state has a floor:
+  `apply` and `destroy-target` refuse a commit behind the last commit applied
+  to that state (`/var/lib/platform-tofu-applied`), before any key is read.
+  Going back takes a root caller and `PLATFORM_TOFU_OLDER_COMMIT=<that
+  commit>`; sudo drops that name, so an operator cannot set it (#1312).
+- **Other modes (#1312):** `list-outputs` runs in the plan's throwaway unit,
+  with the plan keys only, like `plan`. The root mode `output` runs only in a
+  tree that only root can change (a root job's tree of main), never in an
+  operator's checkout. So `sudo -n vultr-place-keys` takes `--commit <main
+  commit>` and reads a fetched tree. `plan` and `new-state-key` still read
+  the checkout: `plan` in its sandbox, `new-state-key` only its
+  `.sops.yaml`.
 - **No runner route:** the GitHub Actions runner, its OIDC plan gate and
   `apply-merged` are removed. No workflow plans or applies on the gateway.
 

@@ -158,6 +158,18 @@ out="$(cd /root/copy && platform-tofu output tofu/bootstrap </dev/null 2>/dev/nu
 out="$(cd /root/copy && platform-tofu tofu tofu/bootstrap output -json </dev/null 2>&1)" && fail "tofu mode ran with no terminal" ||
   { grep -q 'is interactive' <<<"$out" && pass "the tofu mode still needs a terminal" || fail "tofu mode: $out"; }
 (cd /root/copy && platform-tofu output tofu/bootstrap extra </dev/null >/dev/null 2>&1) && fail "output with an extra argument ran" || pass "output refuses an extra argument"
+# output loads the write keys and init can run code from the tree, so it runs
+# only in a tree that only root can change: never in an operator's checkout,
+# also not through a mint script started with sudo there (#1312).
+rm -f /tmp/tofu.args
+out="$(cd "$co" && platform-tofu output tofu/bootstrap </dev/null 2>&1)" && fail "output ran in an operator's checkout" ||
+  { grep -q 'runs only in a root-only tree' <<<"$out" && [ ! -e /tmp/tofu.args ] &&
+    pass "output refuses an operator's checkout before OpenTofu" || fail "output in an operator's checkout: $out"; }
+touch /root/copy/tofu/bootstrap/open.tf && chmod 0666 /root/copy/tofu/bootstrap/open.tf
+out="$(cd /root/copy && platform-tofu output tofu/bootstrap </dev/null 2>&1)" && fail "output ran in a tree with a file others can write" ||
+  { grep -q 'runs only in a root-only tree' <<<"$out" && [ ! -e /tmp/tofu.args ] &&
+    pass "output refuses a tree with a file others can write" || fail "output with an open file: $out"; }
+rm -f /root/copy/tofu/bootstrap/open.tf
 # A run that meets a taken stack lock waits in line, says so, then runs.
 flock /run/platform-tofu/bootstrap.lock sleep 2 & holder=$!
 sleep 0.5
@@ -175,11 +187,30 @@ echo "== 7. list-outputs: an operator reads outputs with each sensitive one hidd
 printf '#!/bin/sh\nmkdir -p "${TF_DATA_DIR:-.terraform}"\necho "$* key=$AWS_ACCESS_KEY_ID" >>/tmp/tofu.args\n[ "$1" = output ] && printf "ipv4 = \\"203.0.113.5\\"\\nkey = <sensitive>\\n"\nexit 0\n' >/tmp/fake-tofu
 install -o root -g root -m 0755 /tmp/fake-tofu /usr/local/bin/tofu
 as_op mkdir -p /home/op/co/tofu/bootstrap
+rm -f /tmp/tofu.args /tmp/sdrun.args /tmp/sdrun.tar
+op_sudo platform-tofu list-outputs tofu/bootstrap >/dev/null 2>&1 || fail "operator list-outputs did not start"
+# The checkout is untrusted, as for plan: OpenTofu never runs as root in it (#1312).
+[ ! -e /tmp/tofu.args ] && pass "list-outputs runs no OpenTofu as root in the checkout" || fail "list-outputs ran tofu as root: $(cat /tmp/tofu.args)"
+grep -qx 'DynamicUser=yes' /tmp/sdrun.args && grep -qx '/usr/local/libexec/platform-runner/platform-tofu-sandbox' /tmp/sdrun.args &&
+  grep -qx 'outputs' /tmp/sdrun.args && pass "list-outputs runs in the plan's throwaway unit" || fail "list-outputs unit: $(tr '\n' ' ' </tmp/sdrun.args)"
+listing="$(tar -tf /tmp/sdrun.tar 2>&1 || true)"
+grep -q 'tofu/bootstrap/main.tf' <<<"$listing" && ! grep -aq 'plan-id' /tmp/sdrun.tar &&
+  pass "list-outputs sends the checkout as a stream, with no root-only content" || fail "list-outputs stream: ${listing//$'\n'/;}"
+# The unit side: platform-tofu-sandbox outputs, as an unprivileged user, gets
+# only init and plain output, the plan key, and puts only the outputs on stdout.
+install -o root -g root -m 0755 /tmp/fake-tofu /opt/platform-tools/bin/tofu
+install -d -o op -m 0700 /tmp/sandbox-creds
+printf 'AWS_ACCESS_KEY_ID=plan-id\n' >/tmp/sandbox-creds/provider && echo synthetic >/tmp/sandbox-creds/state-passphrase
+chown op /tmp/sandbox-creds/*
 rm -f /tmp/tofu.args
-out="$(op_sudo platform-tofu list-outputs tofu/bootstrap 2>/dev/null)"
-[ "$out" = $'ipv4 = "203.0.113.5"\nkey = <sensitive>' ] && pass "an operator gets the plain list" || fail "operator list-outputs: $out"
+# A clean stream: the unit's own tar filter refuses the planted links above.
+mkdir -p /tmp/sandbox-src/tofu/bootstrap && echo 'terraform {}' >/tmp/sandbox-src/tofu/bootstrap/main.tf
+tar -C /tmp/sandbox-src -cf /tmp/sandbox.tar .
+out="$(as_op env CREDENTIALS_DIRECTORY=/tmp/sandbox-creds /role/files/platform-tofu-sandbox outputs tofu/bootstrap </tmp/sandbox.tar 2>/dev/null)"
+[ "$out" = $'ipv4 = "203.0.113.5"\nkey = <sensitive>' ] && pass "an operator gets the plain list" || fail "sandbox outputs: $out"
 [ "$(cat /tmp/tofu.args 2>/dev/null)" = $'init -input=false -lockfile=readonly -no-color key=plan-id\noutput -no-color key=plan-id' ] &&
   pass "list-outputs runs only init and plain output, with the plan key" || fail "list-outputs ran: $(cat /tmp/tofu.args 2>/dev/null)"
+rm -rf /opt/platform-tools/bin/tofu /tmp/sandbox-creds /tmp/sandbox-src /tmp/sandbox.tar /tmp/sdrun.args /tmp/sdrun.tar
 [ -z "$(find /home/op/co -user 0 -print -quit)" ] && pass "list-outputs leaves nothing root-owned in the operator's checkout" || fail "root-owned files left: $(find /home/op/co -user 0)"
 rm -f /tmp/tofu.args
 for extra in key -json -raw "-json key"; do
@@ -290,6 +321,7 @@ cat >/tmp/fake-tofu <<'SH9'
 pwd >>/tmp/tofu-source-cwd
 ls >>/tmp/tofu-source-files
 env | sed -n 's/^\(TF_[A-Za-z0-9_]*\)=.*/\1/p' >>/tmp/tofu-source-env
+env | sed -n 's/^\(HOME\|XDG_[A-Za-z0-9_]*\)=/\1=/p' >>/tmp/tofu-source-home
 case "$1" in
   init)
     mkdir -p .terraform/providers
@@ -358,13 +390,16 @@ chmod 0700 /var/lib/platform-tofu-source
 # A root caller's environment cannot point OpenTofu outside the commit. (sudo
 # already drops these names for an operator.) TF_VAR_* stays, for root wrappers.
 for form in "apply tofu/bootstrap $newest" "destroy-target tofu/bootstrap test.item $newest"; do
-  rm -f /tmp/tofu-source-env /tmp/fake-sops-ran-as-root
-  (cd /tmp/operator-copy && printf 'no\n' | env TF_DATA_DIR=/tmp/operator-copy/.terraform TF_CLI_ARGS=-no-color \
+  rm -f /tmp/tofu-source-env /tmp/tofu-source-home /tmp/fake-sops-ran-as-root
+  (cd /tmp/operator-copy && printf 'no\n' | env HOME=/tmp/operator-copy XDG_CONFIG_HOME=/tmp/operator-copy/xdg \
+    XDG_DATA_HOME=/tmp/operator-copy/xdg TF_DATA_DIR=/tmp/operator-copy/.terraform TF_CLI_ARGS=-no-color \
     TF_CLI_ARGS_plan=-var-file=/tmp/operator-copy/evil.tfvars TF_CLI_CONFIG_FILE=/tmp/operator-copy/tofurc \
     TF_PLUGIN_CACHE_DIR=/tmp/operator-copy/cache TF_WORKSPACE=other TF_VAR_kept=1 \
     script -qec "platform-tofu $form" /dev/null) >/tmp/operator-write.out 2>&1 || true
   [ "$(sort -u /tmp/tofu-source-env | tr '\n' ' ')" = "TF_IN_AUTOMATION TF_VAR_kept TF_VAR_state_passphrase " ] &&
     pass "${form%% *}: the caller's TF_ names do not reach OpenTofu (TF_VAR_ stays)" || fail "${form%% *} passed: $(sort -u /tmp/tofu-source-env 2>/dev/null | tr '\n' ' ') $(cat /tmp/operator-write.out)"
+  [ "$(sort -u /tmp/tofu-source-home | tr '\n' ' ')" = "HOME=/root " ] &&
+    pass "${form%% *}: HOME is /root and no XDG_ name reaches OpenTofu (#1312)" || fail "${form%% *} home: $(sort -u /tmp/tofu-source-home 2>/dev/null | tr '\n' ' ')"
 done
 [ "$(find /tmp/operator-copy | sort | tr '\n' ' ')" = "/tmp/operator-copy /tmp/operator-copy/tofu /tmp/operator-copy/tofu/bootstrap /tmp/operator-copy/tofu/bootstrap/backend_override.tf /tmp/operator-copy/tofu/bootstrap/marker " ] &&
   pass "nothing was written in the caller's checkout" || fail "the checkout changed: $(find /tmp/operator-copy | tr '\n' ' ')"
@@ -384,6 +419,30 @@ for form in "apply tofu/bootstrap $newest" "destroy-target tofu/bootstrap test.i
   out="$(op_sudo platform-tofu $form 2>&1)" || true
   grep -q 'is interactive' <<<"$out" && pass "the operator sudo rule accepts: ${form%% *} ... <main commit>" || fail "sudo and ${form%% *} with a commit: $out"
 done
+# The floor (#1312): after an apply, an older commit of main is refused for
+# that state, before any credential. Root may go back for one named commit.
+rm -rf /var/lib/platform-tofu-applied
+(cd /tmp && printf 'yes\n' | script -qec "platform-tofu apply tofu/bootstrap $newest" /dev/null) >/tmp/operator-write.out 2>&1 || true
+[ "$(cat /var/lib/platform-tofu-applied/bootstrap 2>/dev/null)" = "$newest" ] && [ "$(owner_mode /var/lib/platform-tofu-applied)" = "0 700" ] &&
+  pass "an apply records its commit as the state's floor, in a root-only folder" || fail "floor not recorded: $(cat /tmp/operator-write.out)"
+for form in "apply tofu/bootstrap $old" "destroy-target tofu/bootstrap test.item $old"; do
+  rm -f /tmp/fake-sops-ran-as-root /tmp/tofu-source-proof
+  out="$(cd /tmp && printf 'no\n' | script -qec "platform-tofu $form" /dev/null 2>&1)" || true
+  grep -q 'not ahead of' <<<"$out" && [ ! -e /tmp/fake-sops-ran-as-root ] && [ ! -e /tmp/tofu-source-proof ] &&
+    pass "${form%% *}: a commit behind the last apply stops before any credential" || fail "${form%% *} behind the floor: $out"
+done
+rm -f /tmp/fake-sops-ran-as-root /tmp/tofu-source-proof
+(cd /tmp && printf 'no\n' | script -qec "platform-tofu apply tofu/bootstrap $newest" /dev/null) >/dev/null 2>&1 || true
+[ "$(cat /tmp/tofu-source-proof 2>/dev/null)" = main-b ] && pass "the floor commit itself runs again" || fail "the floor commit was refused"
+rm -f /tmp/tofu-source-proof
+out="$(cd /tmp && printf 'no\n' | env PLATFORM_TOFU_OLDER_COMMIT="$old" script -qec "platform-tofu apply tofu/bootstrap $old" /dev/null 2>&1)" || true
+[ "$(cat /tmp/tofu-source-proof 2>/dev/null)" = main-a ] && grep -q 'PLATFORM_TOFU_OLDER_COMMIT' <<<"$out" &&
+  pass "root may go back for one named commit, and it is printed" || fail "root override: $out"
+rm -f /tmp/tofu-source-proof
+out="$(cd /tmp && printf 'no\n' | env PLATFORM_TOFU_OLDER_COMMIT="$newest" script -qec "platform-tofu apply tofu/bootstrap $old" /dev/null 2>&1)" || true
+grep -q 'not ahead of' <<<"$out" && [ ! -e /tmp/tofu-source-proof ] && pass "the override names one commit; another commit is still refused" || fail "override for another commit: $out"
+[ "$(cat /var/lib/platform-tofu-applied/bootstrap)" = "$newest" ] && pass "a run that was not applied leaves the floor" || fail "floor moved: $(cat /var/lib/platform-tofu-applied/bootstrap)"
+rm -rf /var/lib/platform-tofu-applied
 # The box state form keeps working: the commit is still the last argument.
 out="$(cd /tmp && platform-tofu apply tofu/customers@box-b12345 "$newest" </dev/null 2>&1)" || true
 grep -q 'is interactive' <<<"$out" && pass "tofu/customers@box-<id> takes the commit too" || fail "box state with a commit: $out"

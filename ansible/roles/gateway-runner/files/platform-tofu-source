@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -I
 """One commit on main, from GitHub, into a new root-only folder. Root only.
 
-    platform-tofu-source <40-character commit on main> <new absolute folder>
+    platform-tofu-source <40-character commit on main> <new absolute folder> [<floor commit>]
 
 Only platform-tofu calls this, for apply and destroy-target, before it reads
 any credential of the stack. There is no sudo rule for it. It uses the role
@@ -9,6 +9,10 @@ run's own source steps (platform-role-self: the commit must be on main, the
 tar's top folder must name this repo and that commit) and the same download
 (platform-plan-source). It takes no lock: platform-tofu already holds the
 stack's lock and the role lock.
+
+With a floor commit (the last commit applied to that state), the commit must
+be the floor or ahead of it: an older commit would put older settings back
+(#1312).
 
 The folder must not exist yet, and its parent must not be on a noexec mount.
 It is made 0700. The caller's checkout, options
@@ -49,7 +53,7 @@ def load_role_self(path: str = ROLE_SELF):
     return module
 
 
-def fetch(rs, sha: str, dest: str) -> None:
+def fetch(rs, sha: str, dest: str, floor: str | None = None) -> None:
     """The tree of `sha` in the new folder `dest`. Refuses a commit that is not on main."""
     # OpenTofu starts the providers from this tree. On a noexec mount every
     # apply would fail after the plan; refuse here, before the token.
@@ -63,6 +67,13 @@ def fetch(rs, sha: str, dest: str) -> None:
     token = token_tool.installation_token({"contents": "read"})
     # main is the same as the commit or ahead of it; an old commit on main is allowed.
     rs.resolve(token_tool.github, REPO, token, sha)
+    if floor is not None and floor != sha:
+        # The floor is the same as the commit, or the commit is ahead of it.
+        status = token_tool.github("GET", f"/repos/{REPO}/compare/{floor}...{sha}?per_page=1", token).get("status")
+        if status != "ahead":
+            raise rs.Refused(f"{sha[:12]} is not ahead of {floor[:12]}, the last commit applied to this state "
+                             f"(compare status {status!r}); a root shell may go back with "
+                             f"PLATFORM_TOFU_OLDER_COMMIT={sha}")
     os.mkdir(dest, 0o700)  # new: a folder that exists is never reused
     with plan_source.tarball(REPO, token, sha) as stream:
         base = REPO.replace("/", "-")
@@ -70,14 +81,15 @@ def fetch(rs, sha: str, dest: str) -> None:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 2 or not SHA.fullmatch(argv[0]) or not os.path.isabs(argv[1]):
+    if (len(argv) not in (2, 3) or not SHA.fullmatch(argv[0]) or not os.path.isabs(argv[1])
+            or (len(argv) == 3 and not SHA.fullmatch(argv[2]))):
         raise SystemExit(__doc__.split("\n\n")[1])
     if os.geteuid() != 0:
         raise SystemExit("run as root")
-    sha, dest = argv
+    sha, dest, floor = argv[0], argv[1], (argv[2] if len(argv) == 3 else None)
     rs = load_role_self()
     try:
-        fetch(rs, sha, dest)
+        fetch(rs, sha, dest, floor)
     except rs.Refused as reason:
         print(f"platform-tofu-source: refused: {reason}", file=sys.stderr)
         return 1

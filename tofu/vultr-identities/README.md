@@ -17,7 +17,7 @@ Samuel (YubiKey, console)                         prod-forge-gateway (root)
                                                    svc-wazuh-host    provisioning, subscriptions(+_view), firewall
                                                    svc-testbox       provisioning, subscriptions(+_view)
                                               │ keys in the encrypted state
-                                              v sudo vultr-place-keys
+                                              v sudo vultr-place-keys --commit <main commit>
                  plan/estate.env  apply/work-gateway.env  apply/wazuh-host.env  apply/testbox.env
 Samuel (console): each user's API access = the gateway's two addresses; owner key deleted
 ```
@@ -64,7 +64,7 @@ the new host and none is copied. Each live step has a Deploy record.
 | 1 | Agent | This pull request merges. Apply `tofu/bootstrap` (the bucket `arcforge-platform-tfstate-vultr-identities`). `platform-tofu new-state-key tofu/vultr-identities`, merge the SOPS file. Mint its R2 keys into `apply/vultr-identities.env` |
 | 2 | **Samuel** | Vultr console, YubiKey: turn on the owner API key, API access = the gateway's IPv4 /32 and IPv6 /128 only. Click Copy. The agent places it in `apply/vultr-identities.env` as `VULTR_API_KEY` over SSH stdin, never pasted or printed (the `scripts/tailscale/place-oauth-client` pattern) |
 | 3 | Agent | `sudo platform-tofu apply tofu/vultr-identities <main commit>`. The plan must add three users and nothing else |
-| 4 | Agent | `sudo vultr-place-keys`. It prints names, user ids, ACLs and files only |
+| 4 | Agent | `sudo vultr-place-keys --commit <main commit>`, the commit of step 3. It reads the outputs in a fetched tree of that commit, never the checkout, and prints names, user ids, ACLs and files only |
 | 5 | **Samuel** | Vultr console, Users: for each `svc-*` user, API access = the same two addresses. (Or the agent does it in Samuel's signed-in browser, with his yes.) Check each shows as a service user |
 | 6 | **Samuel** | Delete the owner API key (or turn owner API off). The agent removes the `VULTR_API_KEY` line from `apply/vultr-identities.env` |
 | 7 | Agent | Prove each key: the estate plan lists the Vultr servers; a `tofu/wazuh-host` plan reads. Deploy record with user ids, never keys |
@@ -76,7 +76,7 @@ Between applies this stack has no key at all, so it has no plan keys.
 Any change (a new identity, a rotated key) repeats steps 2 to 6. To rotate one
 key: `sudo platform-tofu tofu tofu/vultr-identities apply
 -replace='vultr_user.service["wazuh-host"]'`, then `sudo vultr-place-keys
---only wazuh-host`, then step 5 for the new user. A new ACL needs Samuel's yes
+--commit <main commit> --only wazuh-host`, then step 5 for the new user. A new ACL needs Samuel's yes
 in the pull request.
 
 ## Email addresses

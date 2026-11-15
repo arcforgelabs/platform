@@ -8,11 +8,13 @@
 #                                             plan, ask, apply, from that commit
 #                                             of main, never from the checkout
 #   platform-tofu tofu  tofu/<stack> <args>   root: any tofu command, write keys
-#   platform-tofu output tofu/<stack>         root, from a script too: init, then
+#   platform-tofu output tofu/<stack>         root, from a script too, in a
+#                                             root-only tree only: init, then
 #                                             `tofu output -json` (mint scripts)
-#   platform-tofu list-outputs tofu/<stack>   root or an operator: init, then
-#                                             plain `tofu output`; a sensitive
-#                                             value shows as <sensitive>
+#   platform-tofu list-outputs tofu/<stack>   root or an operator, in the plan
+#                                             sandbox: init, then plain
+#                                             `tofu output`; a sensitive value
+#                                             shows as <sensitive>
 #   platform-tofu destroy-target tofu/<stack> <address> <main commit>
 #                                             root or an operator, interactive:
 #                                             destroy one resource only, from
@@ -36,7 +38,9 @@
 # /var/lib/platform-tofu-source), print the commit, and run OpenTofu there.
 # A file that is only in the checkout (an override file, a local .tfvars) is
 # not used. A branch name, "main", a short commit or a commit that is not on
-# main stops the run.
+# main stops the run. A commit behind the last one applied to that state
+# stops it too (the floor, /var/lib/platform-tofu-applied; #1312). Only a
+# root caller with PLATFORM_TOFU_OLDER_COMMIT=<that commit> may go back.
 #
 # plan treats the checkout as untrusted: a pull request can change any file,
 # and `tofu plan` runs provider code from it. So OpenTofu runs in a throwaway
@@ -52,8 +56,9 @@
 #
 # apply, destroy-target and tofu use the stack's write keys
 # (apply/<stack>.env). tofu runs only as root from a root shell or a root job,
-# in that job's own tree of main; plan, new-state-key, list-outputs and output
-# also run in the caller's tree.
+# in that job's own tree of main; output runs only in a root-only tree (a
+# root job's tree of main); plan and list-outputs send the caller's tree to
+# the sandbox; new-state-key reads only the checkout's .sops.yaml.
 #
 # Credentials, root:root 0600 in /etc/arcforge/secrets/platform/:
 #   plan/<stack>.env, apply/<stack>.env   KEY=value lines, names in the
@@ -86,10 +91,13 @@ LIBEXEC="$TOOLS/libexec/platform-runner"
 # a link that root then writes through.
 LOCK_DIR=/run/platform-tofu
 SOURCE_DIR=/var/lib/platform-tofu-source
+# The last commit applied to each state, one file each (main_source).
+APPLIED_DIR=/var/lib/platform-tofu-applied
+applied=""
 ALLOWED='^(CLOUDFLARE_API_TOKEN|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|GITHUB_TOKEN|GITHUB_OWNER|TAILSCALE_OAUTH_CLIENT_ID|TAILSCALE_OAUTH_CLIENT_SECRET|VULTR_API_KEY|KEYCLOAK_CLIENT_ID|KEYCLOAK_CLIENT_SECRET|KEYCLOAK_ACCESS_TOKEN|GRAFANA_AUTH|GRAFANA_CLOUD_ACCESS_POLICY_TOKEN|TF_VAR_[a-z0-9_]+)$'
 
 die() { echo "platform-tofu: $*" >&2; exit 1; }
-usage() { sed -n '2,39p' "$0" >&2; exit 2; }
+usage() { sed -n '2,43p' "$0" >&2; exit 2; }
 
 [ "$(id -u)" = 0 ] || die "run as root"
 
@@ -372,6 +380,26 @@ load_env() { # <plan|apply> <stack name>
   export TF_IN_AUTOMATION=1
 }
 
+# The working directory is a tree that only root can change: it and each
+# directory above it are root-owned and closed to others, and so is every
+# file and folder in it (a link only needs to be root's). A root job's
+# fetched tree of main passes; an operator's checkout does not.
+root_tree() {
+  local top p owner perm bad=""
+  top="$(pwd -P)"
+  p="$(dirname -- "$top")"
+  while [ -z "$bad" ]; do
+    read -r owner perm < <(stat -c '%u %a' -- "$p") || die "cannot stat $p"
+    if [ "$owner" != 0 ] || (((8#$perm & 8#022) != 0)); then bad="$p"; fi
+    [ "$p" = / ] && break
+    p="$(dirname -- "$p")"
+  done
+  [ -n "$bad" ] || bad="$(find "$top" \( ! -uid 0 -o \( ! -type l -perm /022 \) \) -print -quit)" ||
+    die "cannot read $top"
+  [ -z "$bad" ] ||
+    die "$mode runs only in a root-only tree (a root job's tree of main), not in $top: $bad is not root's or is open to others"
+}
+
 root_dir() { # <dir>: a real directory, root:root 0700
   local owner mode
   if [ -L "$1" ] || [ ! -d "$1" ]; then
@@ -491,7 +519,7 @@ main_commit() { # <commit>
 # plan stay in $tmp. A folder is named by its state, so a tree that a killed
 # run left is removed here, by the next run that holds the same lock.
 main_source() { # <commit> <stack>
-  local key="${2#tofu/}" v
+  local key="${2#tofu/}" v floor=()
   key="${key//\//-}${workspace:+@$workspace}"
   # Nothing of the caller's may add arguments, a var file, modules or
   # providers from outside the commit. sudo already drops these names; this
@@ -499,20 +527,47 @@ main_source() { # <commit> <stack>
   # values that way (scripts/keycloak/gateway-deploy.sh).
   while IFS= read -r v; do unset "$v"; done < <(compgen -e | grep -E '^TF_CLI_ARGS' || true)
   unset TF_DATA_DIR TF_CLI_CONFIG_FILE TF_PLUGIN_CACHE_DIR
+  # OpenTofu reads its CLI settings (provider mirrors, credentials helpers)
+  # from HOME and XDG_*; a root caller's own values must not reach it (#1312).
+  while IFS= read -r v; do unset "$v"; done < <(compgen -e | grep -E '^XDG_' || true)
+  export HOME=/root
   trusted "$LIBEXEC/platform-tofu-source"
   # -p: two stacks may get here at once. A link or an open folder is refused next.
-  mkdir -p -m 0700 "$SOURCE_DIR"
+  mkdir -p -m 0700 "$SOURCE_DIR" "$APPLIED_DIR"
   root_dir "$SOURCE_DIR"
+  root_dir "$APPLIED_DIR"
+  applied="$APPLIED_DIR/$key"
+  # The floor: never a commit behind the last one applied to this state
+  # (#1312). Root only, for one named commit, may go back:
+  # PLATFORM_TOFU_OLDER_COMMIT=<that commit>. sudo drops the name, so an
+  # operator cannot set it.
+  if [ -f "$applied" ] && [ ! -L "$applied" ]; then
+    read -r v <"$applied" || v=""
+    if [[ "$v" =~ ^[0-9a-f]{40}$ ]] && [ "$v" != "$1" ]; then
+      if [ "$(id -u)" = 0 ] && [ "${PLATFORM_TOFU_OLDER_COMMIT:-}" = "$1" ]; then
+        echo "platform-tofu: PLATFORM_TOFU_OLDER_COMMIT: $1 may be older than the last apply ($v)" >&2
+      else
+        floor=("$v")
+      fi
+    fi
+  fi
+  unset PLATFORM_TOFU_OLDER_COMMIT
   rm -rf -- "$SOURCE_DIR/$key."*
   src="$(mktemp -d "$SOURCE_DIR/$key.XXXXXX")"
   env -i PATH="$PATH" HOME=/root LANG=C.UTF-8 \
-    "$LIBEXEC/platform-tofu-source" "$1" "$src/tree" </dev/null ||
+    "$LIBEXEC/platform-tofu-source" "$1" "$src/tree" "${floor[@]}" </dev/null ||
     die "no source for $1; no credential was read and nothing ran"
   if [ -L "$src/tree/$2" ] || [ ! -d "$src/tree/$2" ]; then
     die "main at $1 has no $2; no credential was read and nothing ran"
   fi
   cd "$src/tree"
   echo "platform-tofu: $mode $2${workspace:+@$workspace} runs main's code at $1, not the caller's checkout" >&2
+}
+
+# After a good apply: the commit becomes this state's floor (main_source).
+applied_commit() { # <commit>
+  printf '%s\n' "$1" >"$applied.new"
+  mv -f -- "$applied.new" "$applied"
 }
 
 apply() {
@@ -531,6 +586,7 @@ apply() {
   read -r -p "Apply this plan to $stack${workspace:+@$workspace}? Type yes: " answer
   [ "$answer" = yes ] || die "not applied"
   tofu apply -input=false "$tmp/tfplan"
+  applied_commit "$sha"
 }
 
 # One resource, by address, and nothing else. The plan must hold exactly one
@@ -568,6 +624,7 @@ if changes != [(sys.argv[1], ["delete"])]:
   read -r -p "Destroy $address in $stack${workspace:+@$workspace}? Type yes: " answer
   [ "$answer" = yes ] || die "not destroyed"
   tofu apply -input=false "$tmp/tfplan"
+  applied_commit "$sha"
 }
 
 raw() {
@@ -616,11 +673,15 @@ raw() {
 # The stack's outputs as JSON, for the root scripts that copy minted keys to
 # their one destination (put-arc-keys.sh, place-keys, platform-workstation).
 # Those run with no terminal, so this mode does not ask for one. It runs only
-# init and output; nothing else reaches tofu (platform#592).
+# init and output; nothing else reaches tofu (platform#592). It loads the
+# write keys and `tofu init` can run code from the tree, so it runs only in
+# a root-only tree, such as a root job's fetched tree of main: never in an
+# operator's checkout, also not through a mint script run with sudo (#1312).
 output() {
   [ $# -eq 1 ] || usage
   local stack="$1" name
   name="$(stack_name "$stack")"
+  root_tree
   lock "$name"
   load_env apply "$name"
   cd "$stack"
@@ -635,21 +696,19 @@ output() {
 # that holds a sensitive value without the sensitive mark. So this mode takes
 # no other argument: -json, -raw or an output name would print the value. It
 # reads with the plan keys, never the write keys, and takes no stack lock, so
-# it runs beside a plan or an apply. It runs only init and output, and
-# writes nothing in the checkout.
+# it runs beside a plan or an apply. It runs only init and output, in the
+# plan's sandbox, and writes nothing in the checkout.
 list_outputs() {
   [ $# -eq 1 ] || usage
-  local stack="$1" name
+  local stack="$1" name src
   name="$(stack_name "$stack")"
+  src="$(pwd -P)"
   role_shared
-  load_env plan "$name"
-  cd "$stack"
-  # Root must not leave a root-owned .terraform in the operator's checkout
-  # (Deploy #640): the data folder is in $tmp, which the EXIT trap removes.
-  export TF_DATA_DIR="$tmp/tf-data"
-  tofu init -input=false -lockfile=readonly -no-color >&2
-  box_state
-  tofu output -no-color
+  # The checkout is untrusted, as for plan: init can run code from it. So it
+  # runs in the plan's throwaway unit, with the plan keys only (#1312).
+  state_passphrase "$name" "$tmp/state-passphrase"
+  credentials plan "$name" "$tmp/provider.env"
+  sandbox outputs "$stack" "$name" "$src"
 }
 
 # A new random state passphrase, encrypted to the recipients in the

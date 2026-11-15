@@ -84,8 +84,8 @@ All of these run from a merged main commit, with a Deploy record
 5. Vultr users: follow the `tofu/vultr-identities` README, Change or rotate
    (steps 2 to 6). Samuel turns the owner key on and off, and sets API access
    for `svc-ci-runner-read` and `svc-ci-runner`. Then run
-   `sudo -n vultr-place-keys --only ci-runner-read` and
-   `sudo -n vultr-place-keys --only ci-runner`.
+   `sudo -n vultr-place-keys --commit <main commit> --only ci-runner-read` and
+   `sudo -n vultr-place-keys --commit <main commit> --only ci-runner`.
 6. GitHub App, with Arc in the browser (/desktop): create `arcforge-ci-runners`
    with the one permission, no webhook, and install it on `platform`. Make a
    private key. Place it with

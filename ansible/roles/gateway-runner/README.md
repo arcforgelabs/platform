@@ -202,11 +202,18 @@ throwaway container, and checks that each one fails:
   An older commit on main runs, from the fetched tree only, and the source
   is fetched before any credential is read. A provider program in the tree
   starts (the container's `/run` is `noexec`), a tree left by a killed run
-  is removed, and the caller's `TF_` names do not reach OpenTofu.
+  is removed, and the caller's `TF_` names do not reach OpenTofu. `HOME` is
+  `/root` and no `XDG_` name reaches OpenTofu. After an apply, a commit
+  behind that state's last apply stops before any key, unless a root caller
+  names it in `PLATFORM_TOFU_OLDER_COMMIT` (#1312);
+- `list-outputs` runs no OpenTofu as root in the checkout (it goes to the
+  plan's unit), and `output` refuses a tree that anyone but root can change
+  (#1312).
 
 `tests/test-platform-tofu-source.py` checks `platform-tofu-source` offline:
-the commit shape, the main check, the repo, the new `0700` folder, a noexec
-source folder, a wrong tar, and that an error prints no GitHub response.
+the commit shape, the main check, the floor (the last applied commit), the
+repo, the new `0700` folder, a noexec source folder, a wrong tar, and that an
+error prints no GitHub response.
 
 `tests/test-tool-shelf.py` runs `tasks/shelf.yml` with Ansible into a
 temporary folder, as root: each run fills its own shelf before it moves

@@ -28,6 +28,7 @@ ROLE = Path(__file__).resolve().parent.parent
 FILES = ROLE / "files"
 LOADER = importlib.machinery.SourceFileLoader
 SHA = "a" * 40
+FLOOR = "f" * 40
 REPO = "arcforgelabs/platform"
 
 
@@ -69,6 +70,7 @@ class TofuSourceTests(unittest.TestCase):
         self.config = self.base / "runner.json"
         self.config.write_text(json.dumps({"repo": REPO}))
         self.status = "ahead"
+        self.floor_status = "ahead"
         self.source = lambda: archive()
         self.api = []
         self.fetches = []
@@ -81,6 +83,8 @@ class TofuSourceTests(unittest.TestCase):
 
         def github(method, path, token):
             owner.api.append((method, path))
+            if path.startswith(f"/repos/{REPO}/compare/{FLOOR}..."):
+                return {"status": owner.floor_status}
             return {"status": owner.status}
 
         def installation_token(permissions):
@@ -132,7 +136,8 @@ class TofuSourceTests(unittest.TestCase):
         bad = [[], [SHA], ["main", str(self.dest)], ["HEAD", str(self.dest)], ["codex/branch", str(self.dest)],
                [SHA[:7], str(self.dest)], [SHA[:-1], str(self.dest)], ["A" * 40, str(self.dest)],
                [SHA + "\n", str(self.dest)], [SHA + ";id", str(self.dest)], [SHA, "relative/source"],
-               [SHA, str(self.dest), "extra"]]
+               [SHA, str(self.dest), "extra"], [SHA, str(self.dest), FLOOR[:7]],
+               [SHA, str(self.dest), FLOOR, "extra"]]
         for argv in bad:
             with self.subTest(argv=argv), self.assertRaises(SystemExit):
                 source.main(argv)
@@ -160,6 +165,29 @@ class TofuSourceTests(unittest.TestCase):
         self.assertIn("noexec", said)
         self.assertEqual((self.api, self.fetches, self.permissions), ([], [], []))
         self.assertFalse(self.dest.exists())
+
+    def test_a_commit_behind_the_floor_is_never_fetched(self):
+        # The floor is the last commit applied to the state (#1312): the commit must be ahead of it.
+        for status in ("behind", "identical", "diverged", None):
+            with self.subTest(status=status):
+                self.floor_status = status
+                code, said = self.run_main([SHA, str(self.dest), FLOOR])
+                self.assertEqual(code, 1)
+                self.assertIn("not ahead of", said)
+                self.assertIn(f"PLATFORM_TOFU_OLDER_COMMIT={SHA}", said)
+        self.assertIn(("GET", f"/repos/{REPO}/compare/{FLOOR}...{SHA}?per_page=1"), self.api)
+        self.assertEqual(self.fetches, [])
+        self.assertFalse(self.dest.exists())
+
+    def test_a_commit_ahead_of_the_floor_or_the_floor_itself_runs(self):
+        code, said = self.run_main([SHA, str(self.base / "ahead"), FLOOR])
+        self.assertEqual(code, 0, said)
+        code, said = self.run_main([SHA, str(self.base / "same"), SHA])
+        self.assertEqual(code, 0, said)
+        # The floor itself needs no second compare.
+        self.assertEqual([p for _, p in self.api if "/compare/" + FLOOR in p or "/compare/" + SHA + "..." + SHA in p],
+                         [f"/repos/{REPO}/compare/{FLOOR}...{SHA}?per_page=1"])
+        self.assertEqual(len(self.fetches), 2)
 
     def test_another_repository_stops_before_the_token(self):
         self.config.write_text(json.dumps({"repo": "other/platform"}))
