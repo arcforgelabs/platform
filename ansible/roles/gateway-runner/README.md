@@ -205,8 +205,8 @@ throwaway container, and checks that each one fails:
   is removed, and the caller's `TF_` names do not reach OpenTofu.
 
 `tests/test-platform-tofu-source.py` checks `platform-tofu-source` offline:
-the commit shape, the main check, the repo, the new `0700` folder, a wrong
-tar, and that an error prints no GitHub response.
+the commit shape, the main check, the repo, the new `0700` folder, a noexec
+source folder, a wrong tar, and that an error prints no GitHub response.
 
 `tests/test-tool-shelf.py` runs `tasks/shelf.yml` with Ansible into a
 temporary folder, as root: each run fills its own shelf before it moves

@@ -151,6 +151,16 @@ class TofuSourceTests(unittest.TestCase):
         self.assertEqual(self.fetches, [])
         self.assertFalse(self.dest.exists())
 
+    def test_a_noexec_mount_stops_before_the_token(self):
+        # A provider is a program in the tree; on a noexec mount it cannot start.
+        flags = os.statvfs(self.base).f_flag | os.ST_NOEXEC
+        with patch.object(source.os, "statvfs", return_value=types.SimpleNamespace(f_flag=flags)):
+            code, said = self.run_main([SHA, str(self.dest)])
+        self.assertEqual(code, 1)
+        self.assertIn("noexec", said)
+        self.assertEqual((self.api, self.fetches, self.permissions), ([], [], []))
+        self.assertFalse(self.dest.exists())
+
     def test_another_repository_stops_before_the_token(self):
         self.config.write_text(json.dumps({"repo": "other/platform"}))
         code, _ = self.run_main([SHA, str(self.dest)])

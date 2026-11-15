@@ -10,7 +10,8 @@ tar's top folder must name this repo and that commit) and the same download
 (platform-plan-source). It takes no lock: platform-tofu already holds the
 stack's lock and the role lock.
 
-The folder must not exist yet. It is made 0700. The caller's checkout, options
+The folder must not exist yet, and its parent must not be on a noexec mount.
+It is made 0700. The caller's checkout, options
 and environment are not read. Errors print only their type, or the reason of
 a refusal; never a response from GitHub.
 
@@ -50,6 +51,10 @@ def load_role_self(path: str = ROLE_SELF):
 
 def fetch(rs, sha: str, dest: str) -> None:
     """The tree of `sha` in the new folder `dest`. Refuses a commit that is not on main."""
+    # OpenTofu starts the providers from this tree. On a noexec mount every
+    # apply would fail after the plan; refuse here, before the token.
+    if os.statvfs(os.path.dirname(dest)).f_flag & os.ST_NOEXEC:
+        raise rs.Refused("the source folder is on a noexec mount; providers cannot start there")
     with open(rs.CONFIG) as source:
         if json.load(source)["repo"] != REPO:
             raise rs.Refused("unexpected source repository")
