@@ -273,6 +273,10 @@ platform_mint_scripts:
   # mint of its plan and apply key files (Deploy #1196).
   - src: ansible/roles/gateway-runner/files/platform-stack-setup
     dest: platform-stack-setup
+  # One YubiKey approval for a listed chain of key jobs: Arc's fixed route to
+  # mint-token --job-approval window (30 minutes; Samuel, 15 Nov 2026).
+  - src: ansible/roles/gateway-runner/files/platform-key-window
+    dest: platform-key-window
   # Applies one named stack at a reviewed main SHA only on the Deploy
   # record's exact counts, with no delete (Arc's bounded apply, #1118).
   - src: ansible/roles/gateway-runner/files/platform-reviewed-apply
