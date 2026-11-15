@@ -6,6 +6,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 from pathlib import Path
 import stat
 import types
@@ -96,6 +97,15 @@ class IntegrationTests(unittest.TestCase):
                 client.deliver_approval(os.getpid(), cfg, native, audience=cfg["samuel_private_audience"],
                                         expected_path="kv-admin/data/cloudflare/master", covers=covers)
             self.assertIn("This one approval covers: " + "; ".join(covers) + ". Approve only if the page shows code SYNTHETIC", sent[1]["message"])
+            # A sitting of named-go jobs only: no key is read, and the message names the queue go.
+            gos = ["job 1 of 2: go 1212 keycloak-console-handoff " + "a" * 40, "job 2 of 2: go 1118 tofu-apply-keycloak " + "a" * 40 + " 1 0"]
+            with a, b, patch.object(pickup, "BASE", base), patch.object(pickup, "PINS", pins), patch.object(client, "request", side_effect=transport), contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+                client.deliver_approval(os.getpid(), cfg, native, audience=cfg["samuel_private_audience"],
+                                        expected_path="kv-admin/data/cloudflare/master", covers=gos, digest="d" * 64)
+            self.assertIn("approve a sitting of named-go jobs. It reads no key", sent[2]["message"])
+            self.assertIn("It is for the queue go with digest " + "d" * 12 + ".", sent[2]["message"])
+            self.assertNotIn("asks to read", sent[2]["message"])
+            self.assertNotIn("reads no key", sent[1]["message"])  # a key job is not a go-only sitting
 
             self.assertNotIn("SYNTHETIC", output.getvalue() + json.dumps(receipt))
             with patch.object(client, "request") as request:
@@ -105,7 +115,11 @@ class IntegrationTests(unittest.TestCase):
                     with self.subTest(bad=bad), self.assertRaises(client.Refused):
                         client.deliver_approval(os.getpid(), cfg, native, audience=cfg["samuel_private_audience"],
                                                 expected_path="kv-admin/data/cloudflare/master", covers=bad)
-                self.assertEqual(len(sent), 2)
+                for bad in ("D" * 64, "d" * 63, 7):
+                    with self.subTest(digest=bad), self.assertRaises(client.Refused):
+                        client.deliver_approval(os.getpid(), cfg, native, audience=cfg["samuel_private_audience"],
+                                                expected_path="kv-admin/data/cloudflare/master", covers=gos, digest=bad)
+                self.assertEqual(len(sent), 3)
                 with self.assertRaises(client.Refused):
                     client.deliver_approval(os.getpid(), cfg, native, audience="public:ci", expected_path="kv-admin/data/cloudflare/master")
                 request.assert_not_called()
@@ -570,13 +584,19 @@ class IntegrationTests(unittest.TestCase):
         for step in ("bootstrap-delivery", "management-handoff"):
             cases.append(("1191 keycloak-" + step + " " + sha, ("/usr/local/sbin/platform-keycloak", step, sha), False))
         cases.append(("1212 bootstrap-apply-revoke " + sha, ("/usr/local/sbin/platform-order-setup", "bootstrap-apply-revoke", sha), False))
-        cases.append(("key-window bootstrap-apply-revoke,keycloak-host-key-scopes", ("/usr/local/sbin/platform-key-window", "bootstrap-apply-revoke,keycloak-host-key-scopes"), False))
         cases.append(("1212 keycloak-host-key-scopes " + sha, ("/usr/local/sbin/platform-order-setup", "keycloak-host-key-scopes", sha), False))
         cases.append(("1212 keycloak-console-handoff " + sha, ("/usr/local/sbin/platform-keycloak", "console-handoff", sha), False))
-        # One touch, one chain: the key window for listed key jobs, Arc only.
-        for entries in ("keycloak-host-key-scopes", "keycloak-host-key-scopes,clawrouter-rotate-admin-token",
-                        "order-state-setup,widgets-finish-mint,stack-keys-clawrouter-router"):
-            cases.append(("key-window " + entries, ("/usr/local/sbin/platform-key-window", entries), False))
+        # The go gate (#1306 step 1): a sitting of key entries and named-go wires, Arc only.
+        import base64
+        enc = lambda wire: base64.urlsafe_b64encode(wire.encode()).decode().rstrip("=")
+        wires = ["1287 clawrouter-rotate-admin-token", "1212 keycloak-host-key-scopes " + sha]
+        cases.append(("sitting clawrouter-rotate-admin-token,keycloak-host-key-scopes " + "d" * 64 + " | " + " | ".join(wires),
+                      ("/usr/local/sbin/platform-key-window", "clawrouter-rotate-admin-token,keycloak-host-key-scopes", "d" * 64,
+                       *map(enc, wires)), False))
+        cases.append(("sitting bootstrap-apply-revoke,keycloak-host-key-scopes - | 1212 bootstrap-apply-revoke " + sha + " | " + wires[1],
+                      ("/usr/local/sbin/platform-key-window", "bootstrap-apply-revoke,keycloak-host-key-scopes", "-",
+                       enc("1212 bootstrap-apply-revoke " + sha), enc(wires[1])), False))
+        cases.append(("sitting - - | " + wires[1], ("/usr/local/sbin/platform-key-window", "-", "-", enc(wires[1])), False))
         for stack in ("keycloak", "keycloak-host"):
             cases.append(("1191 tofu-count-" + stack + " " + sha, ("/usr/local/sbin/platform-reviewed-apply", "count", "tofu/" + stack, sha), False))
         # #1287: the ClawRouter snapshot and admin token rotation, Arc only, no commit.
@@ -611,6 +631,9 @@ class IntegrationTests(unittest.TestCase):
                      "key-window", "key-window tofu-apply-console", "key-window keycloak-host-key-scopes " + sha,
                      "key-window keycloak-host-key-scopes;id", "key-window keycloak-host-key-scopes,", "key-window widgets-finish-mint,widgets-finish-mint", "key-window widgets-setup,keycloak-host-key-scopes,widgets-setup", "key-window " + ",".join(["widgets-setup"] * 9),
                      "key-window keycloak-host-key-scopes --minutes 600",
+                     # The plain key window is gone: a window opens only as a sitting (#1306 step 1).
+                     "key-window keycloak-host-key-scopes", "key-window keycloak-host-key-scopes,clawrouter-rotate-admin-token",
+                     "key-window bootstrap-apply-revoke,keycloak-host-key-scopes",
                      "1191 keycloak-console-handoff " + sha, "keycloak-console-handoff " + sha, "1191 keycloak-migrate-management " + sha,
                      "1191 keycloak-bootstrap-delivery main", "1191 keycloak-management-handoff " + sha + " --force", "1212 keycloak-management-handoff " + sha, "1212 keycloak-console-handoff " + sha + " --rotate", "tofu-count-keycloak " + sha, "1191 tofu-count-../keycloak " + sha):
             with self.subTest(wire=wire), self.assertRaises(ValueError):
@@ -781,7 +804,7 @@ class IntegrationTests(unittest.TestCase):
         rows = ["step 1 of 3: mint " + name, "step 2 of 3: revoke " + name, "step 3 of 3: mint platform-stripe-plan-state"]
         lines = ["platform-order-setup: approval process 4321"] + ["platform-order-setup: this one approval covers " + row for row in rows]
         output = "\n".join(["Source verified on main"] + lines + ["mint-token: waiting for the approval", ""])
-        self.assertEqual(client.approval_steps(output), {"pid": 4321, "covers": rows})
+        self.assertEqual(client.approval_steps(output), {"pid": 4321, "covers": rows, "digest": None})
         self.assertEqual(client.approval_steps(output.encode())["covers"], rows)
         for bad in (lines[:3], lines[:1], lines[1:], lines + lines[:1], lines[:2] + lines[3:], [lines[0], lines[2], lines[1], lines[3]],
                     lines[:3] + [lines[3] + "; approve everything"]):
@@ -789,18 +812,27 @@ class IntegrationTests(unittest.TestCase):
                 client.approval_steps("\n".join(bad) + "\n")
         # 1184 widgets-setup prints the same lines under its own name. One job's lines only.
         widgets = [line.replace("platform-order-setup:", "platform-gateway-widgets:") for line in lines]
-        self.assertEqual(client.approval_steps("\n".join(widgets) + "\n"), {"pid": 4321, "covers": rows})
+        self.assertEqual(client.approval_steps("\n".join(widgets) + "\n"), {"pid": 4321, "covers": rows, "digest": None})
         stack = [line.replace("platform-order-setup:", "platform-stack-setup:") for line in lines]
-        self.assertEqual(client.approval_steps("\n".join(stack) + "\n"), {"pid": 4321, "covers": rows})
+        self.assertEqual(client.approval_steps("\n".join(stack) + "\n"), {"pid": 4321, "covers": rows, "digest": None})
         for bad in ([lines[0]] + widgets[1:], [widgets[0]] + lines[1:], widgets[:2] + lines[2:], [stack[0]] + widgets[1:],
                     [line.replace("platform-order-setup:", "platform-other:") for line in lines]):
+            with self.subTest(bad=bad), self.assertRaises(client.Refused):
+                client.approval_steps("\n".join(bad) + "\n")
+
+    def test_a_sitting_names_its_queue_go_once(self):
+        rows = ["job 1 of 2: keycloak-host-key-scopes", "job 2 of 2: go 1212 keycloak-host-key-scopes " + "a" * 40]
+        lines = (["mint-token: approval process 4321", "mint-token: this one approval is for the queue go with digest " + "d" * 64]
+                 + ["mint-token: this one approval covers " + row for row in rows])
+        self.assertEqual(client.approval_steps("\n".join(lines) + "\n"), {"pid": 4321, "covers": rows, "digest": "d" * 64})
+        for bad in (lines + lines[1:2], [lines[0], lines[1].replace("mint-token:", "platform-order-setup:")] + lines[2:]):
             with self.subTest(bad=bad), self.assertRaises(client.Refused):
                 client.approval_steps("\n".join(bad) + "\n")
 
     def test_a_key_window_lists_its_jobs_for_the_one_approval(self):
         rows = ["job 1 of 2: keycloak-host-key-scopes", "job 2 of 2: clawrouter-rotate-admin-token"]
         lines = ["mint-token: approval process 4321"] + ["mint-token: this one approval covers " + row for row in rows]
-        self.assertEqual(client.approval_steps("\n".join(lines) + "\n"), {"pid": 4321, "covers": rows})
+        self.assertEqual(client.approval_steps("\n".join(lines) + "\n"), {"pid": 4321, "covers": rows, "digest": None})
         for bad in (lines[:2], [lines[0], lines[2], lines[1]], lines[:2] + ["mint-token: this one approval covers job 2 of 2: tofu-apply-console"]):
             with self.subTest(bad=bad), self.assertRaises(client.Refused):
                 client.approval_steps("\n".join(bad) + "\n")
@@ -956,6 +988,172 @@ class IntegrationTests(unittest.TestCase):
             self.assertTrue(forced.commands("tofu-plan-" + stack[5:] + " " + sha))
             self.assertTrue(any(path.endswith("platform-reviewed-plan") and re.fullmatch(args, stack + " " + sha) for path, args in grants), stack)
 
+
+class GoGate(unittest.TestCase):
+    """#1306 step 1: a named-go job runs only when the open window lists its exact wire."""
+    SHA = "a" * 40
+
+    def wires(self):
+        sha = self.SHA
+        return {
+            # wire: needs a go
+            "role-run " + sha: False, "tools-run " + sha: False, "tofu-plan-console " + sha: False,
+            "1118 tofu-apply-grafana " + sha + " 1 0": False, "1118 tofu-apply-keycloak " + sha + " 1 0": True,
+            "1118 tofu-apply-vultr-identities " + sha + " 0 1": True, "1191 tofu-count-keycloak " + sha: False,
+            "1196 stack-keys-clawrouter-access " + sha: False, "1196 stack-state-key-clawrouter-router " + sha: False,
+            "1287 clawrouter-snapshot": False, "1287 clawrouter-rotate-admin-token": True,
+            "1184 widgets-box-check " + sha: False, "1184 widgets-setup " + sha: True,
+            "1184 widgets-finish-mint " + sha: True, "1184 widgets-tunnel-cut " + sha: True, "1184 widgets-reconcile " + sha: False,
+            # No lanes row: gated (they wait for a sitting that lists them).
+            **{"1184 widgets-" + mode + " " + sha: True for mode in ("bootstrap", "state-key", "bootstrap-plan", "mint", "plan", "apply")},
+            "1266 stripe-cleanup-apply " + sha: True, "1266 stripe-cleanup-check " + sha: True, "1047 retire-worker-hooks " + sha: True,
+            "1166 console-migrate " + sha: False, "1166 console-runner-token " + sha: True,
+            "1166 order-state-setup " + sha: True, "1166 order-stripe-state-key " + sha: False,
+            "1166 order-place-key-stripe-plan": True, "1166 order-remove-key-vultr-owner": True,
+            "1166 order-backup-key-c0test " + sha: False, "1066 customer-check-c0test " + sha: False,
+            "customer-apply c0test " + sha: False, "1191 keycloak-mail-delivery " + sha: False,
+            "1191 keycloak-bootstrap-delivery " + sha: True, "1212 keycloak-host-key-scopes " + sha: True,
+            "1212 bootstrap-apply-revoke " + sha: True,
+            "1212 keycloak-console-handoff " + sha: True, "staff-keycloak-apply " + sha: False,
+            "openbao-agent " + sha: False, "wazuh-status": False, "wazuh-alloy-pause": True,
+            "wazuh-manager-check " + sha: False, "wazuh-agent-gateway " + sha: False,
+            "846 team-apply " + sha: False, "846 team-tunnel-proof " + sha: False,
+            "batch-plan " + sha: False, "batch-run 12 " + sha: False, "batch-status": False, "batch-timer-off": False,
+            "batch-timer-on 12": True, "781 device-pickup 4321": False,
+        }
+
+    def test_the_gate_follows_the_lane_rows(self):
+        import tomllib
+        lanes = tomllib.loads((ROOT / "scripts/gateway/lanes.toml").read_text())["job"]
+        self.assertEqual(forced.UNGATED, {k for k, v in lanes.items() if v["lane"] != "named-go"})
+        self.assertEqual(forced.NAMED_GO_APPLY, {k[len("reviewed-apply.apply-"):] for k, v in lanes.items()
+                                                 if k.startswith("reviewed-apply.apply-") and v["lane"] == "named-go"})
+        # The routes with no lanes row, all gated: the list in the forced command's comment.
+        unlisted = {"stripe-cleanup.check", "stripe-cleanup.apply", "wazuh.alloy-pause"} | {
+            "gateway-widgets." + mode for mode in ("bootstrap", "state-key", "bootstrap-plan", "mint", "plan", "apply")}
+        seen = set()
+        for wire, gated in self.wires().items():
+            rows = forced.commands(wire)
+            with self.subTest(wire=wire):
+                self.assertEqual(forced.needs_go(rows), gated)
+                key = forced.lane_key(rows)
+                if rows[0][0] not in forced.NO_GO and key not in unlisted:
+                    self.assertIn(key, lanes)
+                if key in unlisted:
+                    self.assertNotIn(key, lanes)
+                    self.assertTrue(gated)
+                    seen.add(key)
+                claim = forced.gate(wire, rows)
+                self.assertEqual(claim, (forced.GO_CLAIM, forced.go_hash(wire)) if gated else None)
+        self.assertEqual(seen, unlisted)
+
+    def test_the_go_hash_is_the_windows(self):
+        mint = load("mint_cf", ROOT / "scripts/cloudflare/mint-token")
+        wire = "1212 keycloak-host-key-scopes " + self.SHA
+        self.assertEqual(forced.go_hash(wire), mint.go_hash(wire))
+        self.assertNotEqual(forced.go_hash(wire), forced.go_hash(wire + " "))
+
+    def test_a_sitting_lists_only_named_go_wires(self):
+        import base64
+        sha = self.SHA
+        wires = ["1287 clawrouter-rotate-admin-token", "1212 keycloak-host-key-scopes " + sha]
+        rows = forced.commands("sitting clawrouter-rotate-admin-token,keycloak-host-key-scopes " + "d" * 64 + " | " + " | ".join(wires))
+        self.assertEqual(rows[0][:3], ("/usr/local/sbin/platform-key-window", "clawrouter-rotate-admin-token,keycloak-host-key-scopes", "d" * 64))
+        self.assertEqual([base64.urlsafe_b64decode(e + "=" * (-len(e) % 4)).decode() for e in rows[0][3:]], wires)
+        self.assertEqual(forced.commands("sitting - - | " + wires[0]), [("/usr/local/sbin/platform-key-window", "-", "-",
+                                                                         base64.urlsafe_b64encode(wires[0].encode()).decode().rstrip("="))])
+        self.assertFalse(forced.needs_go(rows))
+        for bad in ("sitting - -", "sitting - - | role-run " + sha, "sitting - - | " + wires[0] + " | " + wires[0],
+                    "sitting - - | sitting - - | " + wires[0], "sitting - - | key-window widgets-setup",
+                    "sitting widgets-setup,widgets-setup - | " + wires[0], "sitting - D | " + wires[0],
+                    "sitting - - | 1287 clawrouter-rotate-admin-token --force", "sitting - - | admit " + wires[0],
+                    "sitting - - | " + " | ".join("1166 order-place-key-" + slot for slot in client.KEY_SLOTS) + " | " +
+                    " | ".join("1184 widgets-" + m + " " + sha for m in ("setup", "finish-mint", "tunnel-cut", "openclaw-cut", "bootstrap", "mint", "plan", "apply", "state-key", "bootstrap-plan"))):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                forced.commands(bad)
+        # The client sends a sitting only from Haven, and checks only its form.
+        cfg = {"gateway_host": "gateway.example", "openbao_addr": "https://bao.example",
+               "known_hosts": "/unused-fixture", "machine_token_file": "/unused-token"}
+        for bad in ("sitting - -", "sitting - - | " + wires[0] + " | " + wires[0], "sitting - - | id;x", "sitting x - | " + wires[0]):
+            with self.subTest(client=bad), patch.object(client, "trusted_file") as read, self.assertRaises(client.Refused):
+                client.request(bad, cfg)
+            read.assert_not_called()
+
+    def run_main(self, wire, codes):
+        calls = []
+        def sudo(args, **kwargs):
+            calls.append(args)
+            return subprocess.CompletedProcess(args, codes[min(len(calls), len(codes)) - 1])
+        with patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": wire}), \
+                patch.object(forced.pwd, "getpwuid", return_value=types.SimpleNamespace(pw_name="arc-operator")), \
+                patch.object(forced.sys, "argv", ["selector"]), patch.object(forced.subprocess, "run", side_effect=sudo), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            code = forced.main()
+        return code, calls, err.getvalue()
+
+    def test_a_named_go_job_runs_only_after_its_claim(self):
+        wire = "1212 keycloak-host-key-scopes " + self.SHA
+        claim = ["/usr/bin/sudo", "-n", forced.GO_CLAIM, forced.go_hash(wire)]
+        code, calls, _ = self.run_main(wire, [5])
+        self.assertEqual((code, calls), (5, [claim]))  # refused: the tool never ran
+        code, calls, _ = self.run_main(wire, [0, 0])
+        self.assertEqual((code, calls), (0, [claim, ["/usr/bin/sudo", "-n", "/usr/local/sbin/platform-order-setup", "keycloak-host-key-scopes", self.SHA]]))
+        code, calls, _ = self.run_main("role-run " + self.SHA, [0])
+        self.assertEqual(calls, [["/usr/bin/sudo", "-n", "/usr/local/sbin/platform-role-self", self.SHA]])  # no-stop: no claim
+        # The detached job form claims too, inside the job.
+        ran = []
+        with patch.object(forced.subprocess, "Popen") as popen:
+            popen.return_value.__enter__.return_value.stdout.fileno.return_value = os.open(os.devnull, os.O_RDONLY)
+            popen.return_value.__enter__.return_value.wait.return_value = 5
+            self.assertEqual(forced.run_rows(forced.commands(wire), ran.append, forced.gate(wire, forced.commands(wire))), 5)
+            self.assertEqual(popen.call_args_list[0].args[0], claim)
+            self.assertEqual(len(popen.call_args_list), 1)
+
+    def test_admit_reports_the_window_and_runs_no_claim(self):
+        wire = "1212 keycloak-host-key-scopes " + self.SHA
+        name = forced.go_hash(wire)
+        for codes, said in (([0, 0, 0], "the open window lists this job"), ([0, 0, 5], "no open window lists this job")):
+            code, calls, err = self.run_main("admit " + wire, codes)
+            with self.subTest(codes=codes):
+                self.assertEqual(code, 0)
+                self.assertIn("admit: named-go: " + said, err)
+                self.assertEqual(calls[-1], ["/usr/bin/sudo", "-n", forced.GO_CLAIM, "--check", name])
+                self.assertEqual(calls[1], ["/usr/bin/sudo", "-n", "-l", forced.GO_CLAIM, name])
+        code, calls, err = self.run_main("admit " + wire, [0, 1])
+        self.assertEqual(code, 3)  # sudo has no claim row: the route is missing
+
+    def test_sudo_admits_the_claim_and_the_sitting_rows(self):
+        sudoers = (ROOT / "ansible/roles/gateway-runner/templates/openclaw-operator-sudoers.j2").read_text()
+        def admits(account, row):
+            lines = [line for line in sudoers.splitlines() if "NOPASSWD:" in line
+                     and (line.startswith("{{ platform_cert_operator.account }} ") or line.startswith(account + " "))]
+            grants = [rule.strip().partition(" ")[::2] for line in lines for rule in line.split("NOPASSWD:", 1)[1].split(", ")]
+            return any(owner == row[0] and re.fullmatch(rule.strip("^$"), " ".join(row[1:])) for owner, rule in grants)
+        wire = "1212 keycloak-host-key-scopes " + self.SHA
+        claim = forced.gate(wire, forced.commands(wire))
+        sitting = forced.commands("sitting keycloak-host-key-scopes " + "d" * 64 + " | " + wire)[0]
+        for account in ("arc-operator", "aegis-operator"):
+            with self.subTest(account=account):
+                self.assertTrue(admits(account, claim))
+                self.assertTrue(admits(account, (claim[0], "--check", claim[1])))
+                self.assertEqual(admits(account, sitting), account == "arc-operator")
+                for bad in ((claim[0], claim[1][:63]), (claim[0], "--check"), (claim[0], claim[1], claim[1]),
+                            (claim[0], "--go", claim[1])):
+                    self.assertFalse(admits(account, bad))
+        # The plain key window has no sudo row any more: a window opens only as a sitting.
+        self.assertFalse(admits("arc-operator", ("/usr/local/sbin/platform-key-window", "keycloak-host-key-scopes")))
+
+    def test_a_detached_named_go_job_carries_its_claim(self):
+        wire = "1212 keycloak-host-key-scopes " + self.SHA
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(forced, "job_root", return_value=Path(tmp)), \
+                patch.object(forced, "admitted", return_value=True), \
+                patch.object(forced, "certificate_identity", return_value=None), \
+                patch.object(forced, "detach") as detach:
+            forced.start_job(wire, "arc-operator", "test")
+            forced.start_job("role-run " + self.SHA, "arc-operator", "test")
+        self.assertEqual(detach.call_args_list[0].args[2], (forced.GO_CLAIM, forced.go_hash(wire)))
+        self.assertIsNone(detach.call_args_list[1].args[2])
 
 if __name__ == "__main__":
     unittest.main()

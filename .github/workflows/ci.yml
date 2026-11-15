@@ -773,6 +773,7 @@ jobs:
         python3 -I ansible/roles/gateway-runner/tests/test-platform-order-setup.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-stack-setup.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-key-window.py
+        python3 -I ansible/roles/gateway-runner/tests/test-platform-go-claim.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-order-runner.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-box-users-sync.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-clawrouter.py
