@@ -37,6 +37,10 @@ a taken lock waits for it, up to LOCK_WAIT seconds, and says what it waits
 for. Then it runs, or stops with nothing done. Jobs whose locks do not clash
 run side by side; nobody has to decide the order by hand.
 
+A run never goes back: the commit must be the one this host installed last
+(INSTALLED), or ahead of it on GitHub's compare. The way back is a revert on
+main, which is newer (#1306 step 1f).
+
 "tools" puts only that commit's gateway tools on their shelf (tasks/shelf.yml,
 tag shelf) while other jobs run. A running job keeps the shelf it started
 on, so this needs the role lock only shared, plus its own lock
@@ -45,6 +49,7 @@ rest of the role in check mode (--check --skip-tags shelf). If that fails or
 shows any change, it stops with nothing done: that commit needs a full role
 run. Then it runs only the shelf tasks (--tags shelf).
 """
+import contextlib
 import fcntl
 import json
 import os
@@ -109,6 +114,47 @@ def on_main(github, repo: str, token: str, sha: str) -> None:
     result = github("GET", f"/repos/{repo}/compare/{sha}...main?per_page=1", token)
     if result.get("status") not in ("identical", "ahead"):
         raise Refused(f"{sha[:12]} is not on main (compare status {result.get('status')!r})")
+
+
+# The commit this host's last role run (full or tools) took, written before its
+# Ansible run. A role run never goes back to an older commit: older source could
+# put back a selector or tool without the go gate (#1306 step 1f). The way back
+# is a revert on main, which is newer.
+INSTALLED = f"{WORK}/installed"
+
+
+def not_older(github, repo: str, token: str, sha: str, path: str = INSTALLED) -> None:
+    """The commit is the last installed one, or ahead of it on GitHub's compare."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return  # the first run of this tool on the host
+    with os.fdopen(fd) as f:
+        info = os.fstat(f.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
+            raise Refused(f"{path} is not a root-only file")
+        last = f.read().strip()
+    if not SHA.fullmatch(last):
+        raise Refused(f"{path} does not hold a commit")
+    if last == sha:
+        return
+    result = github("GET", f"/repos/{repo}/compare/{last}...{sha}?per_page=1", token)
+    if result.get("status") != "ahead":
+        raise Refused(f"{sha[:12]} is not newer than {last[:12]}, the commit this host installed last "
+                      f"(compare status {result.get('status')!r}); a role run never goes back: revert on main and run that commit")
+
+
+def record(sha: str, path: str = INSTALLED) -> None:
+    """Write the commit before the run, so a run that stops still sets the floor."""
+    temp = path + ".new"
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(temp)
+    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(sha + "\n")
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(temp, path)
 
 
 def resolve(github, repo: str, token: str, ref: str) -> str:
@@ -314,8 +360,9 @@ def main(argv: list[str]) -> int:
         plan_source = load("platform_plan_source", f"{LIBEXEC}/platform-plan-source")
         token = token_tool.installation_token({"contents": "read"})
         sha = resolve(token_tool.github, repo, token, sha)
-        dest = os.path.join(WORK, sha)
         os.makedirs(WORK, mode=0o700, exist_ok=True)
+        not_older(token_tool.github, repo, token, sha)
+        dest = os.path.join(WORK, sha)
         shutil.rmtree(dest, ignore_errors=True)
         os.mkdir(dest, 0o755)
         with plan_source.tarball(repo, token, sha) as stream:
@@ -326,6 +373,11 @@ def main(argv: list[str]) -> int:
         return 1
     except (ValueError, KeyError, OSError, tarfile.TarError) as error:
         print(f"platform-role-self: refused: {type(error).__name__}: {error}", file=sys.stderr)
+        return 1
+    try:
+        record(sha)
+    except OSError as error:
+        print(f"platform-role-self: refused: the installed commit could not be written: {type(error).__name__}", file=sys.stderr)
         return 1
     print(f"platform-role-self: main's code at {sha[:12]}, role on {target}, locally", file=sys.stderr)
     env = {"PATH": PATH, "HOME": "/root", "LANG": "C.UTF-8", "ANSIBLE_NOCOLOR": "1"}

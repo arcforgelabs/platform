@@ -874,6 +874,13 @@ sitting. A sitting that has key jobs too still has one touch.
    then stops (a bad SHA, a lock, a check) has used its turn and needs a new sitting. So
    admit every job of the sitting before Arc asks for the approval.
 
+7. No way back past the gate. `platform-role-self` records the commit of each role run
+   (`/var/lib/platform-role/installed`). It refuses a commit that is not that one or ahead
+   of it, so an older commit cannot put back a selector or tool without the gate. The way
+   back is a revert on main. What this does not cover: a newer, reviewed main commit can
+   still change or remove the gate. The installer does not judge source. Independent
+   review of each gate change is that control (#1306 step 1f).
+
 The approval message comes from the window's own lines. Arc carries the message, so
 Samuel reads the list before he approves. One approval can open only listed routes, each
 once, for 30 minutes at most.
