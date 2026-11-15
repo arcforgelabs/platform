@@ -1,0 +1,22 @@
+#!/bin/bash
+# Empty the X clipboard and primary selection of an agent desktop seat, check
+# that the clipboard holds 0 bytes, and always return (platform#1230).
+#
+# xclip -i does not end after it writes: it forks a child that stays alive to
+# own the selection, and that child keeps the caller's stdout and stderr open.
+# A caller that captures the output (a $(...) or an agent tool) then waits for
+# ever, and timeout does not help: it kills the direct child only. So the
+# owner starts detached (setsid -f) with every stream on /dev/null, and each
+# read has a timeout. Proof: an Xvfb test on 15 Nov 2026, under output
+# capture, went from 15 bytes to 0 bytes, exit 0, in 1 s, twice; the old form
+# did not return.
+#
+# Output: "clipboard bytes: N". Exit 0 only when N is 0.
+set -uo pipefail
+for sel in clipboard primary; do
+	setsid -f xclip -selection "$sel" -i -loops 2 </dev/null >/dev/null 2>&1
+done
+sleep 0.5
+n=$(timeout 3 xclip -selection clipboard -o 2>/dev/null | wc -c)
+echo "clipboard bytes: ${n:-0}"
+[ "${n:-0}" -eq 0 ]

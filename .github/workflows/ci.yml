@@ -1155,8 +1155,9 @@ jobs:
     - name: Scripts parse
       run: |
         bash -n scripts/workstation/bootstrap-linux
+        bash -n scripts/workstation/clear-clipboard
         bash -n ansible/roles/workstation/files/rustdesk-options.sh
-        shellcheck scripts/workstation/bootstrap-linux scripts/workstation/enrol-disk-keys \
+        shellcheck scripts/workstation/bootstrap-linux scripts/workstation/enrol-disk-keys scripts/workstation/clear-clipboard \
           ansible/roles/workstation/files/rustdesk-options.sh ansible/roles/workstation/tests/test-local.sh \
           scripts/staff-keycloak/restore-drill-r2
         python3 -I -m py_compile scripts/workstation/audit-linux scripts/workstation/make-autoinstall
