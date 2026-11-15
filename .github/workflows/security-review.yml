@@ -13,8 +13,12 @@ name: Security Review
 #   in the copied scripts and fails closed unless all 9 known uses change.
 #   platform/ci-gate is the required check (tofu/github/main.tf). Delete the
 #   step when upstream reads the context names from configuration.
-# - The autoscrub App ids come from the repository variables GH_APP_ID and
-#   GH_APP_ID_FALLBACK (the platform bot pair), as in auto-response.yml.
+# - The autoscrub App ids come from the variables GH_APP_ID and
+#   GH_APP_ID_FALLBACK, as in auto-response.yml. Without them the job skips
+#   autoscrub.
+# - CI (security-fast) runs the stage script against the vendor/openclaw
+#   commit of each pull request, so a submodule bump that breaks the rename
+#   fails in that PR, not after merge.
 # - No 10-minute reconcile schedule: on a private repository every run is
 #   billed. A lost CI-completion delivery is reconciled with
 #   workflow_dispatch. Add the upstream schedule back when the repository is

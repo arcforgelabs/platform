@@ -7,7 +7,7 @@
 # Copies upstream scripts/github and scripts/lib/bounded-response.mjs into the
 # workspace, then renames the three upstream status names to Platform's. The
 # names are the only change. It fails closed unless exactly the 9 known uses
-# change and no openclaw/ status name is left, so an upstream change that adds
+# change and no openclaw/ status name is left in any guard script, so an upstream change that adds
 # or moves a use stops the workflow instead of publishing the wrong status.
 # With --with-runtime it also copies upstream's setup-security-review action.
 # Delete the rename when upstream reads the context names from configuration.
@@ -37,7 +37,9 @@ for f in "${files[@]}"; do
   sed -i -E 's#"openclaw/(ci-gate|security-sensitive-review|dependency-review)"#"platform/\1"#g' "scripts/github/$f"
 done
 
-left="$({ grep -ohE "$pattern" "${files[@]/#/scripts/github/}" || true; } | wc -l)"
+# Any remaining upstream name in any script the guard loads, quoted or not.
+guard_files=(scripts/github/security-review*.mjs scripts/github/guard-*.mjs scripts/github/dependency-guard.mjs scripts/github/security-sensitive-guard.mjs)
+left="$({ grep -ohE 'openclaw/(ci-gate|security-sensitive-review|dependency-review)' "${guard_files[@]}" || true; } | wc -l)"
 after="$({ grep -ohE '"platform/(ci-gate|security-sensitive-review|dependency-review)"' "${files[@]/#/scripts/github/}" || true; } | wc -l)"
 if [ "$left" -ne 0 ] || [ "$after" -ne "$expected" ]; then
   echo "::error::Status rename incomplete: $left upstream names left, $after Platform names."
