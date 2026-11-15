@@ -30,6 +30,7 @@ jobs:
     permissions:
       contents: read
       actions: read  # list lane-pass cache entries (unchanged-input reuse)
+      pull-requests: read  # a main push finds the pull request it merged (reuse of its passes)
     outputs:
       fingerprints: ${{ steps.scope.outputs.fingerprints }}
       reused: ${{ steps.scope.outputs.reused }}
