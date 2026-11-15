@@ -3,8 +3,10 @@
 # (.github/scripts/ci-scope.py). platform/ci-gate is the one required check: it
 # passes when every selected lane passed or was skipped. A push to main selects
 # the lanes its commits changed, as upstream does; a manual run selects every
-# lane. Nothing here deploys: a deploy is a separate manual gateway cut with a
-# Deploy record (docs/tracking.md).
+# lane. A draft pull request runs the light lanes only; marking it ready for
+# review runs the heavy lanes, and platform/ci-gate fails until then. Nothing
+# here deploys: a deploy is a separate manual gateway cut with a Deploy record
+# (docs/tracking.md).
 # Lane steps are copied unchanged from the per-area workflows they replace.
 name: CI
 on:
@@ -35,6 +37,7 @@ jobs:
       box: ${{ steps.runner.outputs.box }}
       fingerprints: ${{ steps.scope.outputs.fingerprints }}
       reused: ${{ steps.scope.outputs.reused }}
+      deferred: ${{ steps.scope.outputs.deferred }}
       check_shard: ${{ steps.scope.outputs.check_shard }}
       security_fast: ${{ steps.scope.outputs.security_fast }}
       checks_box_policy: ${{ steps.scope.outputs.checks_box_policy }}
@@ -101,6 +104,7 @@ jobs:
         PR_REF: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/merge', github.event.pull_request.number) || '' }}
         HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         EVENT: ${{ github.event_name }}
+        DRAFT: ${{ github.event.pull_request.draft }}
         BASE: ${{ github.event_name == 'push' && github.event.before || github.event.pull_request.base.sha }}
         HEAD: ${{ github.event_name == 'push' && github.sha || github.event.pull_request.head.sha }}
         SCOPES: '{"check-shard": ["tofu/**", "versions.yaml", "docs/ssh-exceptions.md", "docs/tag-exceptions.md"], "security-fast": ["**"], "checks-box-policy": ["tofu/**", "ansible/**", "scripts/policy/**",
@@ -1388,3 +1392,12 @@ jobs:
         for k, v in sorted(needs.items()): print(k, v["result"])
         sys.exit("lanes not passed: " + ", ".join(sorted(bad)) if bad else 0)
         '
+    - name: A draft pull request runs its heavy lanes when it is marked ready
+      # A draft's run never passes while a heavy lane waits: GitHub would
+      # otherwise count this pass for the commit until the ready run ends.
+      if: ${{ always() && needs.preflight.outputs.deferred != '' }}
+      env:
+        DEFERRED: ${{ needs.preflight.outputs.deferred }}
+      run: |
+        echo "::error::Draft pull request: $DEFERRED run when it is marked ready for review."
+        exit 1
