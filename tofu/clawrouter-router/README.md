@@ -20,7 +20,7 @@ stays.
 
 | Resource | What it is |
 |---|---|
-| `cloudflare_workers_script.edge` | `clawrouter-edge`: `bundle/index.js`, the admin dashboard in `bundle/assets/` (Worker first), upstream's bindings, no migration. |
+| `cloudflare_workers_script.edge` | `clawrouter-edge`: `bundle/index.js`, the admin dashboard in `bundle/assets/` (Worker first), the live bindings and vars as they are, the 30 s CPU limit, no migration. |
 
 Not in this stack, and unchanged by it: the custom domain, the usage queue
 consumer and its dead-letter queue, the `workers.dev` address, the KV
@@ -51,10 +51,19 @@ stack is a follow-up.
 An import block cannot run under `tofu test`'s mock provider, so CI runs
 `tofu validate` only and the gateway plan is the proof. Before any apply the
 plan must show exactly: 1 to import, `clawrouter-edge` updated in place (new
-content hash and assets), no binding removed, and nothing to destroy. A
-change to a field this file does not set (placement, limits, tail
-consumers, observability) means the live Worker has a setting the stack
-does not know: stop and add it to `main.tf` first.
+content hash and assets), no change to `bindings` or `limits`, and nothing
+to destroy. Computed fields may show `(known after apply)`: `annotations`,
+`etag`, `migration_tag`, `modified_on`, `startup_time_ms`, `handlers` and
+the like. A value that goes from set to null or to another value, on a
+field this file does not set (placement, tail consumers, observability),
+means the live Worker has a setting the stack does not know: stop and add
+it to `main.tf` first.
+
+The first plan (Deploy #1287 part D, 15 Nov 2026) found two such things,
+now in `main.tf`: the hand-set 30 s CPU limit, and a `bindings` list that
+diffed by position against the imported one (other order, hand-set vars
+in it). The upload now sends the bindings in state (`ignore_changes`), so
+it keeps every live binding and var.
 
 ## Rollback
 
