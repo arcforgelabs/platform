@@ -30,7 +30,9 @@ jobs:
     permissions:
       contents: read
       actions: read  # list lane-pass cache entries (unchanged-input reuse)
+      pull-requests: read  # a main push finds the pull request it merged (reuse of its passes)
     outputs:
+      box: ${{ steps.runner.outputs.box }}
       fingerprints: ${{ steps.scope.outputs.fingerprints }}
       reused: ${{ steps.scope.outputs.reused }}
       check_shard: ${{ steps.scope.outputs.check_shard }}
@@ -64,6 +66,31 @@ jobs:
       with:
         persist-credentials: false
         fetch-depth: 0
+    - name: Pick the runner of the heavy lanes
+      id: runner
+      # The own box ci-runner-1 (tofu/ci-runner) when the repository variable
+      # PLATFORM_CI_BOX is on, for the first attempt of a run from this
+      # repository. A re-run (attempt 2 or more) and a fork pull request go to
+      # GitHub's runners: a stuck or broken box never blocks a merge, as in
+      # upstream's hybrid mode. This is routing, not a wall: a fork pull
+      # request runs its own ci.yml. The fork wall is on the box (ci-slot
+      # starts no runner while the repository allows forks).
+      env:
+        BOX: ${{ vars.PLATFORM_CI_BOX }}
+        ATTEMPT: ${{ github.run_attempt }}
+        EVENT: ${{ github.event_name }}
+        HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        REPO: ${{ github.repository }}
+      run: |
+        box=false
+        if [ "$BOX" = on ] && [ "$ATTEMPT" = 1 ]; then
+          case "$EVENT" in
+            push | workflow_dispatch) box=true ;;
+            pull_request) [ "$HEAD_REPO" = "$REPO" ] && box=true ;;
+          esac
+        fi
+        echo "box=$box" >> "$GITHUB_OUTPUT"
+        echo "heavy lanes on the own box: $box"
     - name: Select lanes from changed paths
       id: scope
       env:
@@ -84,7 +111,7 @@ jobs:
           "ansible/playbooks/maintenance-gateway.yml"], "checks-customers-recommended-setup": ["versions.yaml", "scripts/install-ansible", "customers/**", "tofu/customers/**", "tofu/bootstrap/**", "tofu/modules/customer-gateway/**", "tofu/modules/team-server/**",
           "tofu/modules/gateway-host/**", "tofu/modules/gateway-edge/**", "tofu/maintenance-gateway/**", "scripts/customers/**", "ansible/roles/openclaw-gateway/**", "hosts/prod-arc-haven/memory/**", "hosts/prod-arc-maint-01/**",
           "hosts/prod-arc-haven-02/**", "ansible/playbooks/team-gateway.yml", "ansible/playbooks/maintenance-gateway.yml", "ansible/playbooks/openclaw-gateway.yml"], "checks-docs-site": ["tofu/docs-site/**"], "checks-edge-logs": ["tofu/edge-logs/**"],
-          "checks-edge-rules": ["tofu/edge-rules/**"], "checks-estate-tofu-test": ["customers/**", "tofu/estate/**", "tofu/prod-forge-gateway/**", "tofu/prod-forge-openbao/**", "tofu/work-gateway/**", "tofu/vultr-identities/**",
+          "checks-edge-rules": ["tofu/edge-rules/**"], "checks-estate-tofu-test": ["customers/**", "tofu/estate/**", "tofu/ci-runner/**", "tofu/prod-forge-gateway/**", "tofu/prod-forge-openbao/**", "tofu/work-gateway/**", "tofu/vultr-identities/**",
           "tofu/retire/**", "scripts/vultr/**", "scripts/linode/**", "scripts/cloudflare/**", "scripts/gateway/**", "scripts/yubikey-roundtrip", "scripts/test-yubikey-roundtrip", "scripts/wazuh/**", "scripts/yubikey-pin-window",
           "scripts/test-yubikey-pin-window"], "checks-keycloak": ["tofu/keycloak/**", "tofu/keycloak-host/**", "scripts/keycloak/**", "ansible/roles/gateway-runner/files/platform-keycloak", "ansible/roles/gateway-runner/tests/test-platform-keycloak.py"],
           "checks-octopool": ["tofu/octopool/**", "scripts/octopool/**", "scripts/gateway/place-key", "ansible/roles/gateway-runner/files/platform-octopool"], "checks-security-monitoring": ["versions.yaml",
@@ -109,7 +136,7 @@ jobs:
     # its lane's preflight switch, and every selected lane runs after a failure.
     needs: preflight
     if: needs.preflight.outputs.check_shard == 'true' || needs.preflight.outputs.checks_box_policy == 'true' || needs.preflight.outputs.check_docs == 'true' || needs.preflight.outputs.checks_arc_a2a == 'true' || needs.preflight.outputs.checks_clawrouter_access == 'true' || needs.preflight.outputs.checks_clawrouter_router == 'true' || needs.preflight.outputs.checks_console == 'true' || needs.preflight.outputs.checks_clawsweeper_worker == 'true' || needs.preflight.outputs.checks_crabbox_coordinator == 'true' || needs.preflight.outputs.checks_docs_site == 'true' || needs.preflight.outputs.checks_edge_logs == 'true' || needs.preflight.outputs.checks_edge_rules == 'true' || needs.preflight.outputs.checks_zone_security == 'true' || needs.preflight.outputs.checks_octopool == 'true' || needs.preflight.outputs.checks_keycloak == 'true' || needs.preflight.outputs.checks_customers_tofu_test == 'true' || needs.preflight.outputs.checks_estate_tofu_test == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
     # check-shard (lane, scope in preflight)
@@ -590,6 +617,15 @@ jobs:
         tofu fmt -check -recursive tofu/vultr-identities
         python3 scripts/vultr/test-place-keys
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
+      name: Test the CI runner box stack
+      run: |
+        tofu -chdir=tofu/ci-runner init -backend=false -input=false -lockfile=readonly
+        tofu -chdir=tofu/ci-runner validate
+        tofu -chdir=tofu/ci-runner test
+        tofu fmt -check -recursive tofu/ci-runner
+        python3 -I tofu/ci-runner/tests/test-ci-slot.py
+        bash -n tofu/ci-runner/files/entrypoint.sh
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
       name: Validate the retire stack
       run: |
         tofu -chdir=tofu/retire init -backend=false -input=false -lockfile=readonly
@@ -641,10 +677,69 @@ jobs:
       run: |
         trivy fs --scanners secret --exit-code 1 --no-progress \
           --cache-dir "$RUNNER_TEMP/trivy-cache" --skip-dirs .git .
+    # Upstream security-fast also audits workflows with zizmor, using the
+    # zizmor policy from the exact base commit so a pull request cannot
+    # weaken its own audit. workflow-sanity.yml keeps its own run.
+    - name: Audit workflows with zizmor and the trusted base policy
+      env:
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        python3 -m venv "$RUNNER_TEMP/z"
+        "$RUNNER_TEMP/z/bin/pip" install -q --require-hashes -r .github/workflow-lint-requirements.txt
+        policy="$RUNNER_TEMP/zizmor.yml"
+        if [ -n "$BASE_SHA" ]; then
+          gh api -H 'Accept: application/vnd.github.raw' \
+            "repos/$GITHUB_REPOSITORY/contents/.github/zizmor.yml?ref=$BASE_SHA" > "$policy"
+        else
+          cp .github/zizmor.yml "$policy"
+        fi
+        "$RUNNER_TEMP/z/bin/zizmor" --offline --config "$policy" .github/workflows
+    # security-review.yml runs upstream scripts from the vendor/openclaw
+    # commit on main. Prove here, on the pull request, that this commit still
+    # stages with Platform status names and loads this policy.
+    - name: Read the vendor/openclaw commit
+      id: upstream
+      run: echo "sha=$(git ls-tree HEAD vendor/openclaw | awk '{print $3}')" >> "$GITHUB_OUTPUT"
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        repository: openclaw/openclaw
+        ref: ${{ steps.upstream.outputs.sha }}
+        path: .security-review-upstream
+        persist-credentials: false
+        sparse-checkout: |
+          /scripts/github/
+          /scripts/lib/bounded-response.mjs
+          /.github/actions/setup-security-review/
+        sparse-checkout-cone-mode: false
+    - name: Security review scripts stage and load this policy
+      run: |
+        work="$RUNNER_TEMP/security-review-stage"
+        mkdir -p "$work/.github"
+        cp .github/security-review-policy.yml "$work/.github/"
+        upstream="$PWD/.security-review-upstream"
+        stage="$PWD/.github/scripts/stage-security-review.sh"
+        cd "$work"
+        bash "$stage" "$upstream" --with-runtime
+        runtime="$(mktemp -d)"
+        cp .github/actions/setup-security-review/package.json .github/actions/setup-security-review/package-lock.json "$runtime/"
+        (cd "$runtime" && npm ci --ignore-scripts --no-audit --no-fund)
+        mkdir -p scripts/github/node_modules
+        for dependency in yaml minimatch; do ln -s "$runtime/node_modules/$dependency" "scripts/github/node_modules/$dependency"; done
+        for f in scripts/github/security-review*.mjs; do node --check "$f"; done
+        node --input-type=module -e '
+          import { loadSecurityReviewPolicy } from "./scripts/github/security-review-policy.mjs";
+          const p = loadSecurityReviewPolicy();
+          for (const f of ["vendor/openclaw", "secrets/openbao/x.sops.yaml", ".github/workflows/ci.yml"]) {
+            if (p.collectSecuritySensitiveChanges([f]).length === 0) throw new Error(`policy misses ${f}`);
+          }
+          if (p.collectSecuritySensitiveChanges(["docs/handover/README.md"]).length !== 0) throw new Error("policy flags docs");
+          console.log("Security review policy loads and matches.");
+        '
   checks-roles:
     needs: preflight
     if: needs.preflight.outputs.checks_roles == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -791,7 +886,7 @@ jobs:
     # Steps copied from that repo's ci.yml, run in ui/.
     needs: preflight
     if: needs.preflight.outputs.checks_ui == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     defaults:
       run:
@@ -834,7 +929,7 @@ jobs:
     # rounds each job up to a whole minute.
     needs: preflight
     if: needs.preflight.outputs.checks_extensions == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -878,7 +973,7 @@ jobs:
     # admin password is a throwaway value for this runner only.
     needs: preflight
     if: needs.preflight.outputs.checks_ui_sign_in == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     defaults:
       run:
@@ -935,7 +1030,7 @@ jobs:
   checks-customers-recommended-setup:
     needs: preflight
     if: needs.preflight.outputs.checks_customers_recommended_setup == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -972,7 +1067,7 @@ jobs:
   checks-security-monitoring:
     needs: preflight
     if: needs.preflight.outputs.checks_security_monitoring == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || 'ubuntu-24.04' }}
     timeout-minutes: 20
     env:
       WAZUH_KEY_FPR: 0DCFCA5547B19D2A6099506096B3EE5F29111145

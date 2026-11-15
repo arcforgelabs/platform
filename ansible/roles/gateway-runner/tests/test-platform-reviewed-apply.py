@@ -2,7 +2,8 @@
 """Offline tests for platform-reviewed-apply (#1118). No credentials, sudo or provider.
 
 Gate: the job applies only the saved plan whose counts are exactly the Deploy
-record's add/change/0, refuses any delete, replace, import or move, and
+record's add/change, refuses any replace and any delete, forget, import or
+move off the stack's fixed lists, and
 reports a second plan that is not empty. platform-tofu's gate admits only its
 four commands on its named stacks. Only the platform-tofu boundary is replaced.
 """
@@ -19,7 +20,7 @@ from jinja2 import Template
 
 FILES = Path(__file__).resolve().parent.parent / "files"
 SHA = "d" * 40
-STACKS = ("prod-forge-openbao", "grafana", "stripe", "console", "clawrouter-access", "clawrouter-router", "keycloak", "keycloak-host", "vultr-identities")
+STACKS = ("prod-forge-openbao", "grafana", "stripe", "console", "clawrouter-access", "clawrouter-router", "keycloak", "keycloak-host", "vultr-identities", "ci-runner")
 
 
 def load(name, path):
@@ -94,6 +95,38 @@ class Counts(unittest.TestCase):
         self.assertEqual(ra.counts(plan(row(app, ["no-op"])), "tofu/clawrouter-access"), (0, 0))
         self.assertEqual(set(ra.IMPORTS), {"tofu/clawrouter-access", "tofu/clawrouter-router"})
         self.assertTrue(set(ra.IMPORTS) <= set(ra.STACKS))
+
+    def test_only_the_listed_deletes_forgets_and_moves_of_its_own_stack_are_allowed(self):
+        # #1191: the old organization step, the master realm events and the arcforge events rename.
+        kc = "tofu/keycloak"
+        listed = [row(address, [action]) for address, action in ra.RETIRED[kc]]
+        move = row('keycloak_realm_events.application["arcforge"]', ["no-op"], previous_address='keycloak_realm_events.realm["arcforge"]')
+        shown = plan(*SIX["resource_changes"], row("keycloak_realm.arcforge", ["update"]), *listed, move)
+        self.assertEqual(ra.counts(shown, kc), (6, 1))
+        self.assertEqual(len(listed), 5)
+        # The same rows on another stack, or with no stack, are refused.
+        for stack in ("tofu/keycloak-host", ""):
+            for one in (*listed, move):
+                with self.subTest(stack=stack, row=one), self.assertRaises(ra.Refused):
+                    ra.counts(plan(one), stack)
+        # A listed address with another action, a replace, an import, an
+        # unlisted address, or a move with an update or another target, is refused.
+        bad = [row("keycloak_authentication_subflow.browser_organization", ["delete", "create"]),
+               row("keycloak_authentication_subflow.browser_organization", ["create", "delete"]),
+               row("keycloak_authentication_subflow.browser_organization", ["forget"]),
+               row('keycloak_realm_events.realm["master"]', ["delete"]),
+               row('keycloak_realm_events.realm["master"]', ["forget"], importing={"id": "x"}),
+               row("keycloak_authentication_flow.browser", ["delete"]),
+               row('keycloak_realm_events.realm["other"]', ["forget"]),
+               row('keycloak_realm_events.application["arcforge"]', ["update"], previous_address='keycloak_realm_events.realm["arcforge"]'),
+               row('keycloak_realm_events.application["x"]', ["no-op"], previous_address='keycloak_realm_events.realm["arcforge"]')]
+        for one in bad:
+            with self.subTest(row=one), self.assertRaises(ra.Refused):
+                ra.counts(plan(one), kc)
+        # After the apply the rows are gone: a plan without them still passes.
+        self.assertEqual(ra.counts(plan(row("keycloak_realm.arcforge", ["no-op"])), kc), (0, 0))
+        self.assertEqual(set(ra.RETIRED) | set(ra.MOVES), {kc})
+        self.assertTrue(all(action in ("delete", "forget") for _, action in ra.RETIRED[kc]))
 
     def test_arguments_are_fixed(self):
         for argv in ([], ["tofu/grafana", SHA, "1"], ["tofu/other", SHA, "1", "0"],

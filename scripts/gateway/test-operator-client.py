@@ -569,6 +569,8 @@ class IntegrationTests(unittest.TestCase):
         cases.append(("1191 keycloak-mail-delivery " + sha, ("/usr/local/sbin/platform-keycloak", "mail-delivery", sha), False))
         for step in ("bootstrap-delivery", "management-handoff"):
             cases.append(("1191 keycloak-" + step + " " + sha, ("/usr/local/sbin/platform-keycloak", step, sha), False))
+        cases.append(("1212 bootstrap-apply-revoke " + sha, ("/usr/local/sbin/platform-order-setup", "bootstrap-apply-revoke", sha), False))
+        cases.append(("key-window bootstrap-apply-revoke,keycloak-host-key-scopes", ("/usr/local/sbin/platform-key-window", "bootstrap-apply-revoke,keycloak-host-key-scopes"), False))
         cases.append(("1212 keycloak-host-key-scopes " + sha, ("/usr/local/sbin/platform-order-setup", "keycloak-host-key-scopes", sha), False))
         cases.append(("1212 keycloak-console-handoff " + sha, ("/usr/local/sbin/platform-keycloak", "console-handoff", sha), False))
         # One touch, one chain: the key window for listed key jobs, Arc only.

@@ -16,8 +16,12 @@ entry already exists is turned off. An entry on main always counts. An entry
 on the pull request's own ref counts only when the pull request branch is in
 this repository: a pull request run can save an entry with any name under its
 own ref, so for a pull request from a fork such an entry proves nothing. A
-pull request from a fork reuses main entries only. Main pushes and manual
-runs never reuse, as upstream keeps full coverage there. Any error reading the cache list runs the lane.
+pull request from a fork reuses main entries only. A push to main reuses
+main entries and the entries of the one pull request that GitHub names as
+the source of the pushed commit (its merge commit is that commit), only when
+that pull request's branch is in this repository: the merge then reruns no
+lane whose inputs already passed on the pull request. A manual run never
+reuses. Any error reading the cache list or the pull request runs the lane.
 Repository variable PLATFORM_CI_REUSE=off turns reuse off. Prints
 `fingerprints=<json>` and `reused=<lanes>` too.
 """
@@ -103,6 +107,23 @@ def cache_refs(repo, token, key):
     return {c["ref"] for c in data.get("actions_caches", []) if c.get("key") == key}
 
 
+def merged_pr_ref(repo, token, sha):
+    """refs/pull/<n>/merge of the same-repository pull request merged as sha, else ""."""
+    req = urllib.request.Request(
+        f"https://api.github.com/repos/{repo}/commits/{sha}/pulls",
+        headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            pulls = json.load(r)
+    except Exception as e:  # never reuse on doubt
+        print(f"pull request lookup failed, no pull request entries: {e}", file=sys.stderr)
+        return ""
+    found = [p for p in pulls if isinstance(p, dict) and p.get("merge_commit_sha") == sha
+             and p.get("merged_at") and ((p.get("head") or {}).get("repo") or {}).get("full_name") == repo
+             and (p.get("base") or {}).get("ref") == "main" and isinstance(p.get("number"), int)]
+    return f"refs/pull/{found[0]['number']}/merge" if len(found) == 1 else ""
+
+
 def reusable(lane, fp, refs_for, allowed):
     try:
         return bool(refs_for(f"{KEY_PREFIX}-{lane}-{fp}") & allowed)
@@ -119,11 +140,16 @@ def main():
     reuse_lanes = [x for x in os.environ.get("REUSE_LANES", "").split(",") if x]
     files = tracked() if reuse_lanes else []
     prints = {lane: fingerprint(scopes[lane], files) for lane in reuse_lanes}
-    reuse_on = event == "pull_request" and os.environ.get("REUSE", "") != "off" and os.environ.get("GH_TOKEN")
-    # The pull request's own ref counts only for a branch in this repository.
+    reuse_on = event in ("pull_request", "push") and os.environ.get("REUSE", "") != "off" and os.environ.get("GH_TOKEN")
     repo = os.environ.get("REPO", "")
-    same_repo = bool(repo) and os.environ.get("HEAD_REPO", "") == repo
-    allowed = {TRUSTED_REF} | ({os.environ.get("PR_REF", "")} - {""} if same_repo else set())
+    if event == "push":
+        # The merged pull request's own entries, found by the pushed commit.
+        pr_ref = merged_pr_ref(repo, os.environ["GH_TOKEN"], os.environ.get("HEAD", "")) if reuse_on and repo else ""
+        allowed = {TRUSTED_REF} | ({pr_ref} - {""})
+    else:
+        # The pull request's own ref counts only for a branch in this repository.
+        same_repo = bool(repo) and os.environ.get("HEAD_REPO", "") == repo
+        allowed = {TRUSTED_REF} | ({os.environ.get("PR_REF", "")} - {""} if same_repo else set())
     refs_for = lambda key: cache_refs(os.environ["REPO"], os.environ["GH_TOKEN"], key)
     reused = []
     for lane, globs in scopes.items():

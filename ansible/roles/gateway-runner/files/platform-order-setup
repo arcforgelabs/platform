@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -I
 """Fixed set-up jobs of the first team server order (handover #1166). Root only.
 
-    platform-order-setup vultr-keys|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes|keycloak-host-key-scopes <full main SHA>
+    platform-order-setup vultr-keys|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes|keycloak-host-key-scopes|bootstrap-apply-revoke <full main SHA>
     platform-order-setup backup-key <box id> <full main SHA>
     <key> | platform-order-setup place-key|replace-key <slot>
             platform-order-setup remove-key vultr-owner
@@ -17,7 +17,8 @@ pull request (secrets/tofu-state/stripe.sops.yaml). A second run prints the
 same ciphertext; it never makes a second key.
 
 state-buckets: makes the R2 state buckets of tofu/stripe,
-tofu/clawrouter-access and tofu/clawrouter-router (#1279) through tofu/bootstrap, and nothing else. One token
+tofu/clawrouter-access, tofu/clawrouter-router (#1279) and tofu/ci-runner
+(#1316) through tofu/bootstrap, and nothing else. One token
 with R2 write on the account, for 1 hour, is minted with a person's approval
 and revoked with a second approval when the job ends. The saved plan may hold
 only creates of those buckets with their exact names; a second plan must be
@@ -33,6 +34,13 @@ revoke and each missing state key. The list is fixed and printed before the
 sign-in, and each step must be the next listed one. Samuel chose this on 14
 November 2026 ("Yes, one approval for a list"). The two single jobs stay for
 a run that must go step by step.
+
+bootstrap-apply-revoke (#1212): tofu/bootstrap README step 6, which no run
+did: mint-token revoke platform-bootstrap-apply --env-file
+apply/bootstrap.env --missing-ok. It deletes that token at Cloudflare if it is
+still listed and removes the file. A dead token in that file stops every
+rotate at its checks (they read every env file). One approval; it can share
+a key window with keycloak-host-key-scopes. Samuel, card, 15 Nov 2026.
 
 keycloak-host-key-scopes (#1212): the same rotate for the two Cloudflare
 tokens of tofu/keycloak-host (plan/ and apply/keycloak-host.env, both there
@@ -132,7 +140,9 @@ PLACE_KEY = f"{TOOLS}/sbin/place-key"
 # tofu/customers (tofu/vultr-identities variables.tf).
 VULTR_IDENTITIES = ("customers-read", "customers")
 MODES = ("vultr-keys", "stripe-state-key", "state-buckets", "stripe-state-keys", "state-setup", "console-key-scopes",
-         "keycloak-host-key-scopes")
+         "keycloak-host-key-scopes", "bootstrap-apply-revoke")
+# bootstrap-apply-revoke: the apply key file of tofu/bootstrap and its token name (tofu/bootstrap README).
+BOOTSTRAP_APPLY = ("apply/bootstrap.env", "platform-bootstrap-apply")
 # keycloak-host-key-scopes (#1212): the two env files of tofu/keycloak-host.
 KEYCLOAK_HOST_KEY_FILES = ("plan/keycloak-host.env", "apply/keycloak-host.env")
 # console-key-scopes: the two env files whose Cloudflare token gets more
@@ -182,7 +192,7 @@ BACKUP_ENV = "/etc/arcforge/secrets/customers/{box}-backup.env"  # platform-orde
 ACCOUNT = "fdc03af65091401927c0557d895df743"
 GATEWAY_IP = "194.195.127.214/32"  # the gateway's egress (defaults/main.yml platform_ip_deny)
 # The state buckets this job may make, and the one it leaves out of its plan.
-STATE_BUCKETS = ("clawrouter-access", "clawrouter-router", "stripe")
+STATE_BUCKETS = ("ci-runner", "clawrouter-access", "clawrouter-router", "stripe")
 EXCLUDE = 'cloudflare_r2_bucket.state["gateway-widgets"]'
 PLAN = "order-setup.tfplan"
 RS = None
@@ -840,14 +850,55 @@ def keycloak_host_key_scopes(dest):
     rotate_scopes(plan, KEYCLOAK_HOST_KEY_FILES, "keycloak-host")
 
 
+def bootstrap_apply_revoke():
+    """tofu/bootstrap README step 6: delete platform-bootstrap-apply and its
+    key file. One approval (or a key window entry). Prints names only."""
+    file, name = BOOTSTRAP_APPLY
+    path = SECRETS / file
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        print(f"platform-order-setup: {file} is not there; nothing to do", flush=True)
+        return
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+        raise Refused(file + " is there, but not as a root-only file; nothing changed")
+    if apply_running("bootstrap"):
+        raise Refused("a bootstrap apply is running, or the check for one failed; nothing changed")
+    child = subprocess.Popen([MINT, "--job-approval", "revoke", name, "--env-file", str(path), "--missing-ok"],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             env={"PATH": RS.PATH, "LANG": "C.UTF-8"}, pass_fds=LOCKS)
+    print(f"platform-order-setup: approval process {child.pid}", file=sys.stderr, flush=True)
+    out, err = child.communicate()
+    try:
+        report = json.loads(out)
+    except ValueError:
+        report = None
+    if child.returncode or not isinstance(report, dict) or report.get("env_file_removed") is not True:
+        said = [line[len("mint-token: "):] for line in err.decode("utf-8", "replace").splitlines()
+                if line.startswith("mint-token: ")]
+        raise Refused(f"the revoke stopped with exit {child.returncode}"
+                      + ("; " + said[-1] if said and UNCHANGED.fullmatch(said[-1]) else "")
+                      + f"; {file} is kept if it is still there; run again")
+    deleted = report.get("deleted") or {}
+    count = sum(len(ids) for ids in deleted.values() if isinstance(ids, list)) if isinstance(deleted, dict) else 0
+    print(f"platform-order-setup: {file} removed; {count} token(s) named {name} deleted at Cloudflare", flush=True)
+
+
+def apply_running(stack):
+    """True when a platform-apply unit of the stack runs, or the check failed.
+    A crashed transient apply can outlive its lock (#527)."""
+    units = subprocess.run(["/usr/bin/systemctl", "list-units", "--plain", "--no-legend", "--type=service",
+                            "--state=active,activating,deactivating,reloading", f"platform-apply-{stack}-*"],
+                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    return bool(units.returncode or re.search(rb"^platform-apply-" + re.escape(stack.encode()) + rb"-[0-9]+-[0-9]+\.service",
+                                              units.stdout, re.MULTILINE))
+
+
 def rotate_scopes(plan, files, stack):
     """mint-token rotate of the token behind each file's CLOUDFLARE_API_TOKEN
     line, with the plan's [add_perms_file] groups added. One approval."""
     # A crashed transient apply can outlive its lock (#527): its token must not go while it runs.
-    units = subprocess.run(["/usr/bin/systemctl", "list-units", "--plain", "--no-legend", "--type=service",
-                            "--state=active,activating,deactivating,reloading", f"platform-apply-{stack}-*"],
-                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    if units.returncode or re.search(rb"^platform-apply-" + re.escape(stack.encode()) + rb"-[0-9]+-[0-9]+\.service", units.stdout, re.MULTILINE):
+    if apply_running(stack):
         raise Refused(f"a {stack} apply is running, or the check for one failed; nothing changed")
     rotate = ["rotate", "--plan", plan] + [part for file in files for part in ("--only-file", file)]
     # mint-token's output is read here and never passed on whole: only lines
@@ -962,6 +1013,8 @@ def run(mode, box, dest):
         console_key_scopes(dest)
     elif mode == "keycloak-host-key-scopes":
         keycloak_host_key_scopes(dest)
+    elif mode == "bootstrap-apply-revoke":
+        bootstrap_apply_revoke()
     else:
         backup_key(dest, box)
 
@@ -987,10 +1040,11 @@ def main(argv):
     # changes the tools while keys move. Each lock is held until this
     # process ends.
     LOCKS[:] = [RS.host_lock("order-setup")]
-    if mode in ("console-key-scopes", "keycloak-host-key-scopes"):
+    if mode in ("console-key-scopes", "keycloak-host-key-scopes", "bootstrap-apply-revoke"):
         # The same stack lock as platform-tofu, before the role lock as there:
         # no plan or apply of the stack holds a token while this job replaces it.
-        LOCKS.append(RS.host_lock("console" if mode == "console-key-scopes" else "keycloak-host"))
+        LOCKS.append(RS.host_lock({"console-key-scopes": "console", "keycloak-host-key-scopes": "keycloak-host",
+                                   "bootstrap-apply-revoke": "bootstrap"}[mode]))
     LOCKS.append(RS.host_lock(RS.ROLE_LOCK, shared=True))
     if keyed:
         key_slot(mode, box)
