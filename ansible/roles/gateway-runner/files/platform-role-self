@@ -123,20 +123,40 @@ def on_main(github, repo: str, token: str, sha: str) -> None:
 INSTALLED = f"{WORK}/installed"
 
 
-def not_older(github, repo: str, token: str, sha: str, path: str = INSTALLED) -> None:
+# Before this tool's first run, the role's own pin of the box user sync holds
+# the commit of the last role run (tasks/shelf.yml). Only a host with no tool
+# shelf yet (a new or rebuilt box) has neither.
+ROLE_REF = "/etc/arcforge/platform/box-users-sync.ref"
+SHELVES = "/opt/platform-tools/releases"
+
+
+def last_installed(path: str = INSTALLED, fallback: str = ROLE_REF, shelves: str = SHELVES) -> str | None:
+    """The commit of this host's last role run, or None on a host with no shelf yet."""
+    for name in (path, fallback):
+        try:
+            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW)
+        except FileNotFoundError:
+            continue
+        with os.fdopen(fd) as f:
+            info = os.fstat(f.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
+                raise Refused(f"{name} is not a root-only file")
+            last = f.read().strip()
+        if last == "" and name == fallback:
+            continue  # the role writes an empty pin for a source that is not a commit
+        if not SHA.fullmatch(last):
+            raise Refused(f"{name} does not hold a commit")
+        return last
+    if os.path.isdir(shelves) and os.listdir(shelves):
+        raise Refused(f"no installed commit is recorded ({path}, {fallback}), but {shelves} holds tools; a person must check this host")
+    return None  # a new or rebuilt box: its first role run
+
+
+def not_older(github, repo: str, token: str, sha: str, path: str = INSTALLED, fallback: str = ROLE_REF,
+              shelves: str = SHELVES) -> None:
     """The commit is the last installed one, or ahead of it on GitHub's compare."""
-    try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
-    except FileNotFoundError:
-        return  # the first run of this tool on the host
-    with os.fdopen(fd) as f:
-        info = os.fstat(f.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
-            raise Refused(f"{path} is not a root-only file")
-        last = f.read().strip()
-    if not SHA.fullmatch(last):
-        raise Refused(f"{path} does not hold a commit")
-    if last == sha:
+    last = last_installed(path, fallback, shelves)
+    if last is None or last == sha:
         return
     result = github("GET", f"/repos/{repo}/compare/{last}...{sha}?per_page=1", token)
     if result.get("status") != "ahead":

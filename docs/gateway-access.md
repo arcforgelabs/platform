@@ -875,9 +875,12 @@ sitting. A sitting that has key jobs too still has one touch.
    admit every job of the sitting before Arc asks for the approval.
 
 7. No way back past the gate. `platform-role-self` records the commit of each role run
-   (`/var/lib/platform-role/installed`). It refuses a commit that is not that one or ahead
-   of it, so an older commit cannot put back a selector or tool without the gate. The way
-   back is a revert on main. What this does not cover: a newer, reviewed main commit can
+   (`/var/lib/platform-role/installed`). Until its first run writes that file, it reads the
+   role's own pin of the last run (`box-users-sync.ref`). It refuses a commit that is not
+   that one or ahead of it, so an older commit cannot put back a selector or tool without
+   the gate. With tools installed but no record, it refuses and a person checks the host.
+   Only a new or rebuilt box, with no tool shelf, runs with no floor. The way back is a
+   revert on main. What this does not cover: a newer, reviewed main commit can
    still change or remove the gate. The installer does not judge source. Independent
    review of each gate change is that control (#1306 step 1f).
 
