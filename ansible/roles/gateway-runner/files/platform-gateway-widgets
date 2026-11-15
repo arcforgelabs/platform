@@ -660,10 +660,15 @@ def gandalf_address(dest, report):
     except (ValueError, AttributeError):
         raise Refused("tailscale status is not in its known shape; stopped")
     found = [p for p in peers if p.get("HostName") == name or str(p.get("DNSName") or "").split(".")[0] == name]
-    report["tailnet"] = {"customer_peers": sum("tag:customer" in (p.get("Tags") or []) for p in peers),
+    customers = [p for p in peers if "tag:customer" in (p.get("Tags") or [])]
+    report["tailnet"] = {"customer_peers": len(customers),
                          "matching_peers": [{k: p.get(k) for k in ("DNSName", "HostName", "Online", "LastSeen", "Tags")}
                                             for p in found]}
     if not found:
+        # Names and state only, so a renamed or missing Gandalf can be told apart.
+        report["tailnet"]["customer_peer_names"] = sorted(
+            ({"DNSName": p.get("DNSName"), "HostName": p.get("HostName"), "Online": p.get("Online")} for p in customers),
+            key=lambda p: str(p["DNSName"]))
         raise Refused(f"no tailnet peer named {name}; stopped")
     if len(found) > 1:
         raise Refused(f"more than one tailnet peer is named {name}; stopped")
