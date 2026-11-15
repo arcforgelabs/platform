@@ -32,7 +32,8 @@ HAVEN_ONLY = ("/usr/local/sbin/platform-stripe-cleanup", "/usr/local/sbin/platfo
               "/usr/local/sbin/platform-staff-keycloak", "/usr/local/sbin/platform-openbao",
               "/usr/local/sbin/platform-keycloak",
               "/usr/local/sbin/platform-console", "/usr/local/sbin/platform-order-setup",
-              "/usr/local/sbin/platform-stack-setup", "/usr/local/libexec/platform-runner/platform-clawrouter")
+              "/usr/local/sbin/platform-stack-setup", "/usr/local/libexec/platform-runner/platform-clawrouter",
+              "/usr/local/sbin/platform-key-window")
 ENV = {"PATH": "/opt/platform-tools/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"}
 
 
@@ -57,6 +58,10 @@ def commands(original):
     router = re.fullmatch(r"1287 clawrouter-(snapshot|rotate-admin-token)", original)
     if router:
         return [("/usr/local/libexec/platform-runner/platform-clawrouter", router[1])]
+    # One touch, one chain: the key window for a list of named key jobs (Samuel, 15 Nov 2026).
+    window = re.fullmatch(r"key-window ((order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|widgets-setup|widgets-finish-mint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|clawrouter-rotate-admin-token)(,(order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|widgets-setup|widgets-finish-mint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|clawrouter-rotate-admin-token)){0,7})", original)
+    if window:
+        return [("/usr/local/sbin/platform-key-window", window[1])]
     # Tools only, beside other jobs (#1193): platform-role-self refuses if the rest of the role would change.
     tools = re.fullmatch(r"tools-run ([0-9a-f]{40})", original)
     if tools:
