@@ -24,6 +24,8 @@ arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-staff-keycloak ^(chec
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-keycloak ^mail-delivery [0-9a-f]{40}$
 # #1212/#1166: the console's two Keycloak admin keys from state outputs into OpenBao, check-and-set 0.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-keycloak ^console-handoff [0-9a-f]{40}$
+# #1212 step 2: the Access groups of the console's admin route on the two tofu/keycloak-host Cloudflare keys.
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-order-setup ^keycloak-host-key-scopes [0-9a-f]{40}$
 # OpenBao: dry runs and read-only checks only. The real playbooks and every key step stay with a person.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-openbao ^(playbook-check|raft-playbook-check|unseal-playbook-check|agent-check|agent|raft-check|snapshot-check|transit-check|gate) [0-9a-f]{40}$
 # Deploy #1266: source-defined exact legacy Stripe targets only.
