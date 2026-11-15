@@ -160,8 +160,8 @@ order_db_bound = true    -> Worker binding CHECKOUT_DB
 
 Two switches, in two applies, so the Worker never sees a database without
 its tables (the account audit writes to it). `order_db = true` is the default
-since step 9 of platform#1166. `order_db_bound` stays `false` until the
-migrate job has run (step 12). The migrate job
+since step 9 of platform#1166. `order_db_bound` is `true` since step 12
+(Deploy #1294), after the migrate job verified the pinned history. The migrate job
 (`ansible/roles/gateway-runner/files/platform-console`) takes a copy of merged
 main, holds this stack's lock, reads `order_database_id` with
 `platform-tofu list-outputs` and refuses a history that is not the pinned
@@ -182,7 +182,9 @@ buyer (no sign-in) -> Access app "Platform console checkout (public)", bypass:
 everyone else      -> the console Access app (every /api/* route)
 ```
 
-Off by default. `checkout_open = true` needs `order_db_bound`, at least one
+On since step 12 of platform#1166 (Deploy #1294), with the live
+`stripe_publishable_key` of the Arc Forge Stripe account as its default.
+`checkout_open = true` needs `order_db_bound`, at least one
 `checkout_price_ids` entry (catalogue product name to its Stripe price,
 whose `lookup_key` is that name); else the plan stops. The two Stripe values
 are in the apply env only. So a hand plan with the plan env shows the two
@@ -190,8 +192,8 @@ Stripe bindings removed: that line is expected, and every other binding is
 shown as it is. Without them the checkout answers 503.
 `TF_VAR_checkout_price_ids` is compact JSON, no spaces:
 `{"personal":"price_..."}` (the form `place-key` takes). It makes the Turnstile widget, the bypass app, and the Worker's
-checkout bindings, and lets the Worker answer the checkout paths before the
-static files. The catalogue labels and price states come from
+checkout bindings. Every document already runs through the Worker first
+(#1285). The catalogue labels and price states come from
 `catalogue/boxes.json`; `TF_VAR_checkout_coupons` (tofu/stripe output
 `promotion_coupons`) gives the coupon of each promotion a grant can name
 (tofu/stripe README, Grants and coupons). Credits stay sandbox only: with a
@@ -245,9 +247,10 @@ python3 -I ansible/roles/gateway-runner/tests/test-platform-console.py
 stripe_publishable_key is an optional non-secret pk_test_/pk_live_ value
 bound as STRIPE_PUBLISHABLE_KEY when checkout is open. Without a matching-mode
 key, new embedded purchases fail closed. The deployment/configuration owner must
-verify the same Stripe account, run migration 0008 with console-migrate first,
-and prove sandbox payment under production CSP. Every document is Worker-first,
-so initial routes and SPA payment navigation receive that policy. No activation
-flags or prices are opened by this source change. See
+verify the same Stripe account and run migration 0008 with console-migrate
+first. Every document is Worker-first, so initial routes and SPA payment
+navigation receive that policy. The default is the live key of the Arc Forge
+Stripe account, read next to the restricted key `platform console checkout`
+(Deploy #1294); Samuel chose live with no sandbox step (13 Nov 2026). See
 [the authenticated checkout contract](../../ui/docs/checkout-test-mode.md#authenticated-embedded-claw-purchase-1280)
 for recovery, legacy reconciliation and the remaining activation gates.

@@ -27,8 +27,11 @@ code, so `allow_promotion_codes` is never set. A restricted live key also
 needs Coupons: Read.
 [Stripe recommends restricted keys](https://docs.stripe.com/keys) over unrestricted
 secret keys. The source requires Checkout Sessions: Write (create/retrieve),
-Prices: Read, Subscriptions: Read, Invoices: Read, Invoice Payments: Read and
-Payment Intents: Read (expanded payment-failure facts). No product/price creation,
+Prices: Read, Subscriptions: Read, Invoices: Read and Payment Intents: Read
+(expanded payment-failure facts). The live Dashboard form has no separate
+Invoice Payments row (Deploy #1294, 15 Nov 2026), so the invoice payments
+list of an open invoice is expected under Invoices: Read; not yet proven by
+a live call. No product/price creation,
 refund, payout, account administration or customer write API is called directly.
 Confirm the sandbox Dashboard permission dependencies and expanded-resource
 access with real acceptance before activation; this list grants no new access.
