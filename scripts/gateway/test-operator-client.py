@@ -1074,7 +1074,8 @@ class GoGate(unittest.TestCase):
                     "sitting widgets-setup,widgets-setup - | " + wires[0], "sitting - D | " + wires[0],
                     "sitting - - | 1287 clawrouter-rotate-admin-token --force", "sitting - - | admit " + wires[0],
                     "sitting - - | " + " | ".join("1166 order-place-key-" + slot for slot in client.KEY_SLOTS) + " | " +
-                    " | ".join("1184 widgets-" + m + " " + sha for m in ("setup", "finish-mint", "remint", "reconcile", "bootstrap", "mint", "plan", "apply", "state-key", "bootstrap-plan"))):
+                    " | ".join("1184 widgets-" + m + " " + sha for m in ("setup", "finish-mint", "remint", "bootstrap", "mint", "plan", "apply", "state-key", "bootstrap-plan")) +
+                    " | 1118 tofu-apply-keycloak " + sha + " 0 0"):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 forced.commands(bad)
         # The client sends a sitting only from Haven, and checks only its form.

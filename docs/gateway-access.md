@@ -355,6 +355,9 @@ under one device approval it ends each old key by its fixed name
 (`revoke --missing-ok`) and mints the new one, then writes each env file again
 with its kept R2 state fields. It runs only when both env files are there and
 no pending file is; `remint.pending` stays if it stops part way. Lane named-go.
+Cloudflare cannot scope Tunnel Write to one tunnel, so the apply key could change
+every tunnel in the account; the 90 day expiry and the gateway address limit are
+its guard. Samuel's go for remint must name that.
 `widgets-plan` and `widgets-apply` then admit ONLY two creates: Gandalf's tunnel
 rules in code (`source = "cloudflare"`; chat, the sandbox, then a 404) and the
 widget CNAME. Nothing logs in to Gandalf.

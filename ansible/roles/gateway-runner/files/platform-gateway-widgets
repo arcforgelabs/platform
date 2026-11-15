@@ -379,8 +379,17 @@ def remint():
     for kind, values in old.items():
         path = SECRETS / kind / "gateway-widgets.env"
         new = env_values(JOB / f"{kind}-dns.env")
-        path.unlink()
-        exclusive(path, env_bytes({**values, **new}))
+        # Never a moment with no env file: a private temp file beside it, then one rename.
+        temp = path.with_name(path.name + ".new")
+        if os.path.lexists(temp):
+            temp.unlink()
+        exclusive(temp, env_bytes({**values, **new}))
+        os.replace(temp, path)
+        directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
         (JOB / f"{kind}-dns.env").unlink()
     (JOB / "remint.pending").unlink()
     print(json.dumps({"mode": "remint", "minted": [step[1] for step in todo if step[0] == "mint"], "kept": "R2 state keys"}))
