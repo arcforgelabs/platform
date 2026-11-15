@@ -666,10 +666,10 @@ class IndependentGates(unittest.TestCase):
                          "plan main", "reconcile main", "reconcile " + SHA + " clear",
                          "clear-bootstrap-marker " + SHA + " --force", "clear-apply-marker " + SHA,
                          "mint " + SHA + " /tmp/key", "apply " + SHA + " 1 0",
-                         "box-check " + SHA, "tunnel-cut " + SHA, "openclaw-cut " + SHA, "box-check main", "tunnel-cut " + SHA + " --force"):
+                         "box-check " + SHA, "tunnel-cut " + SHA, "openclaw-cut " + SHA, "remint " + SHA, "remint main", "remint " + SHA + " --force"):
                 got = any(re.fullmatch(rule.strip("^$"), args) for rule in rules)
                 self.assertEqual(bool(got), account == "arc-operator" and args in ("plan " + SHA, "apply " + SHA, "reconcile " + SHA, "clear-bootstrap-marker " + SHA, "setup " + SHA, "finish-mint " + SHA,
-                                                                                 "box-check " + SHA, "tunnel-cut " + SHA, "openclaw-cut " + SHA))
+                                                                                 "remint " + SHA))
 
 
 if __name__ == "__main__":

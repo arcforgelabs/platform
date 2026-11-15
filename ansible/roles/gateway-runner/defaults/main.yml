@@ -74,6 +74,11 @@ platform_deploy_keys:
   - name: haven-deploy
     host: prod-arc-haven
     hostname: prod-arc-haven.tail652898.ts.net
+  # Gandalf's widget cut (#1184, #1164): platform-gateway-widgets box-check,
+  # tunnel-cut and openclaw-cut sign in with it over the tailnet, with their own
+  # pinned host key and no SSH config block. Gandalf is hand-built (#117), so
+  # its public half is added there by hand with a Deploy record.
+  - name: gandalf-deploy
   # The customer Keycloak (platform#170, #215 step 5.1): the only SSH key on
   # prod-keycloak, for user arcforge on port 2222 over the tailnet.
   - name: keycloak-deploy

@@ -56,7 +56,7 @@ UNGATED = frozenset((
     "batch.plan", "batch.run", "batch.status", "batch.timer-off", "clawrouter.snapshot", "console.migrate",
     "customer-gateway.apply", "customer-gateway.backup-now", "customer-gateway.check", "customer-gateway.model-login",
     "customer-gateway.restore-test", "customer-gateway.sandbox-test", "customer-gateway.users",
-    "gateway-widgets.box-check", "gateway-widgets.clear-bootstrap-marker", "gateway-widgets.reconcile",
+    "gateway-widgets.clear-bootstrap-marker", "gateway-widgets.reconcile",
     "keycloak.mail-delivery", "keycloak.playbook", "maintenance-gateway.apply", "maintenance-gateway.check", "maintenance-gateway.keys",
     "mint-token.batch", "mint-token.window", "openbao.agent", "openbao.agent-check", "openbao.arc-keys",
     "openbao.drill", "openbao.gate", "openbao.playbook", "openbao.playbook-check", "openbao.raft-check",
@@ -73,7 +73,7 @@ UNGATED = frozenset((
 # 1118 tofu-apply-<stack>: these stacks have a named-go row of their own (reviewed-apply.apply-<stack>).
 NAMED_GO_APPLY = frozenset(("ci-runner", "clawrouter-access", "clawrouter-router", "keycloak", "keycloak-host", "vultr-identities"))
 SITTING_GOS = 16
-WINDOW_ENTRY = r"(order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|bootstrap-apply-revoke|widgets-setup|widgets-finish-mint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|clawrouter-rotate-admin-token)"
+WINDOW_ENTRY = r"(order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|bootstrap-apply-revoke|widgets-setup|widgets-finish-mint|widgets-remint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|clawrouter-rotate-admin-token)"
 WINDOW_LIST = WINDOW_ENTRY + r"(," + WINDOW_ENTRY + r"){0,7}"
 
 
@@ -160,7 +160,7 @@ def route(original):
     tools = re.fullmatch(r"tools-run ([0-9a-f]{40})", original)
     if tools:
         return [("/usr/local/sbin/platform-role-self", "tools", tools[1])]
-    widgets = re.fullmatch(r"1184 widgets-(state-key|bootstrap-plan|bootstrap|mint|setup|finish-mint|plan|apply|reconcile|clear-bootstrap-marker|box-check|tunnel-cut|openclaw-cut) ([0-9a-f]{40})", original)
+    widgets = re.fullmatch(r"1184 widgets-(state-key|bootstrap-plan|bootstrap|mint|setup|finish-mint|remint|plan|apply|reconcile|clear-bootstrap-marker) ([0-9a-f]{40})", original)
     if widgets:
         return [("/usr/local/sbin/platform-gateway-widgets", *widgets.groups())]
     cleanup = re.fullmatch(r"1266 stripe-cleanup-(check|apply) ([0-9a-f]{40})", original)

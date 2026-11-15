@@ -335,17 +335,9 @@ why = "first run: makes the Gandalf widgets state bucket and its four 90 day key
 lane = "named-go"
 why = "makes the long-lived widgets keys that a stopped mint left out (revoke --missing-ok of each missing name, then its mint), with one device approval for the listed steps; keeps each key already made; Samuel chose \"Yes, add finish-mint\" (one-off recovery) on 14 Nov 2026"
 
-[job."gateway-widgets.box-check"]
-lane = "no-stop"
-why = "read only: the host keys Gandalf offers, which user takes the gateway key, the tunnel rules and the listener ports; changes nothing; Samuel chose \"Yes, fixed gateway route\" on 15 Nov 2026"
-
-[job."gateway-widgets.tunnel-cut"]
+[job."gateway-widgets.remint"]
 lane = "named-go"
-why = "changes a customer box: the reviewed Gandalf playbook (--check, then live) gives cloudflared its three rules and restarts it once; refuses until the host key is pinned; Samuel chose \"Yes, fixed gateway route\" on 15 Nov 2026"
-
-[job."gateway-widgets.openclaw-cut"]
-lane = "named-go"
-why = "changes a customer box: OpenClaw's native config batch for the widget sandbox (dry run, then real), a restart only on OpenClaw's own hint, then /readyz 200; refuses until the tunnel has its three rules; Samuel chose \"Yes, fixed gateway route\" on 15 Nov 2026"
+why = "gives the plan and apply Cloudflare keys of the widgets stack the account's tunnel right (revoke --missing-ok of each old key, then its mint), with one device approval for the four listed steps; keeps the R2 state keys; Samuel chose \"Bridge: tunnel into code now\" on 15 Nov 2026 at 13:02 UTC"
 
 [job."place-key.place"]
 lane = "one-sitting"
