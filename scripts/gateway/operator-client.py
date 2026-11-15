@@ -158,7 +158,7 @@ def request(command, config, data=None):
     team = re.fullmatch(r"846 team-(check|layout|apply|sandbox-test|restore-test|tunnel-proof|tunnel-proof-cleanup) [0-9a-f]{40}", command_checked)
     plan = re.fullmatch(r"tofu-plan-(arc-a2a|ci-runner|clawrouter-access|clawrouter-router|clawsweeper-worker|console|crabbox-coordinator|customers|docs-site|edge-logs|edge-rules|estate|gateway-widgets|github|grafana|keycloak|keycloak-host|maintenance-gateway|oce-canary|octopool|prod-forge-gateway|prod-forge-openbao|retire|staff-keycloak|staff-keycloak-host|stripe|tailscale|vultr-identities|wazuh-host|work-gateway|xforge-p4-backup|zone-security) [0-9a-f]{40}", command_checked)
     # Deploy gate step 4: no-stop job types (scripts/gateway/lanes.toml), Haven only.
-    lane = re.fullmatch(r"(customer-(check|apply|users|sandbox-test|backup-now|restore-test) [bc][0-9abcdefghjkmnpqrstvwxyz]{5}|staff-keycloak-(check|apply)|keycloak-playbook|openbao-(playbook-check|raft-playbook-check|unseal-playbook-check|agent-check|agent|raft-check|snapshot-check|transit-check|gate)) [0-9a-f]{40}", command_checked)
+    lane = re.fullmatch(r"(customer-(check|apply|users|sandbox-test|backup-now|restore-test) [bc][0-9abcdefghjkmnpqrstvwxyz]{5}|staff-keycloak-(check|apply)|keycloak-(playbook|staff-status)|openbao-(playbook-check|raft-playbook-check|unseal-playbook-check|agent-check|agent|raft-check|snapshot-check|transit-check|gate)) [0-9a-f]{40}", command_checked)
     # #1184: Gandalf only; no caller stack, path, target or counts.
     # #1196: first set-up of one named stack, Haven only. #1193: tools only, both machines.
     setup = re.fullmatch(r"1196 stack-(state-key|keys)-(clawrouter-access|clawrouter-router) [0-9a-f]{40}", command_checked)
