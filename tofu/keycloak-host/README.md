@@ -36,9 +36,13 @@ console's plain `KEYCLOAK_ADMIN_ORIGIN`.
 
 The admin route needs two more Cloudflare permissions in this stack's keys:
 Access: Apps and Policies, and Access: Service Tokens (Read in
-`plan/keycloak-host.env`, Write in `apply/keycloak-host.env`). Mint them
-with the installed `mint-token --append` before the first plan with the
-route, by Deploy record. Until then the plan fails at the first Access read.
+`plan/keycloak-host.env`, Write in `apply/keycloak-host.env`). The fixed job
+`platform-order-setup keycloak-host-key-scopes <main SHA>` (Arc:
+`1212 keycloak-host-key-scopes SHA`, named go) adds them before the first
+plan with the route, by Deploy record: `mint-token rotate` with the
+`[add_perms_file]` rows of `docs/secrets/cloudflare-rotation.toml` replaces
+both tokens with one device approval and deletes the old ones. Until then
+the plan fails at the first Access read.
 
 The backup bucket
 `arcforge-keycloak-backups` comes from the one bootstrap apply
