@@ -1147,8 +1147,21 @@ class GoGate(unittest.TestCase):
                 for bad in ((claim[0], claim[1][:63]), (claim[0], "--check"), (claim[0], claim[1], claim[1]),
                             (claim[0], "--go", claim[1])):
                     self.assertFalse(admits(account, bad))
+        # A go-only sitting with no digest (15 Nov 2026: sudo refused it, see below).
+        self.assertTrue(admits("arc-operator", forced.commands("sitting - - | 1166 order-place-key-openai-boxes")[0]))
         # The plain key window has no sudo row any more: a window opens only as a sitting.
         self.assertFalse(admits("arc-operator", ("/usr/local/sbin/platform-key-window", "keycloak-host-key-scopes")))
+
+    def test_sudo_regex_repeat_counts_stay_within_posix(self):
+        # sudo compiles each ^...$ rule with POSIX regcomp, which refuses a repeat count over
+        # RE_DUP_MAX (255); the rule then matches nothing and sudo asks for a password.
+        # Python's re accepts such counts, so the tests above cannot see it (a {3,399} in the
+        # sitting row stopped the first go-only sitting on 15 Nov 2026).
+        for name in ("openclaw-operator-sudoers.j2", "sudoers-operators.j2"):
+            text = (ROOT / "ansible/roles/gateway-runner/templates" / name).read_text()
+            for low, high in re.findall(r"\{([0-9]+)(?:,([0-9]*))?\}", text):
+                with self.subTest(template=name, count=(low, high)):
+                    self.assertLessEqual(max(int(low), int(high or 0)), 255)
 
     def test_a_detached_named_go_job_carries_its_claim(self):
         wire = "1212 keycloak-host-key-scopes " + self.SHA
