@@ -164,6 +164,35 @@ class PlaceKeyTests(unittest.TestCase):
             code, _, _ = self.run_main([destination, "TF_VAR_irm_username", "--replace"], value)
             self.assertEqual(code, 1, (destination, value))
 
+    def test_ci_runner_app_goes_only_in_its_apply_file(self):
+        # tofu/ci-runner (#1316): the runner App id and its base64 PEM key.
+        target = os.path.join(self.dir, "apply", "ci-runner.env")
+        with open(target, "w") as stream:
+            stream.write("AWS_ACCESS_KEY_ID=preserved\n")
+        os.chmod(target, 0o600)
+        key = "QUJD" * 400
+        code, out, err = self.run_main(["apply/ci-runner.env", "TF_VAR_ci_runner_app_key"], key + "\n")
+        self.assertEqual(code, 0, err)
+        self.assertNotIn(key, out + err)
+        code, _, err = self.run_main(["apply/ci-runner.env", "TF_VAR_ci_runner_app_id"], "123456\n")
+        self.assertEqual(code, 0, err)
+        text = self.read(target)
+        self.assertIn("AWS_ACCESS_KEY_ID=preserved\n", text)
+        self.assertIn(f"TF_VAR_ci_runner_app_key={key}\n", text)
+        self.assertIn("TF_VAR_ci_runner_app_id=123456\n", text)
+        os.makedirs(os.path.join(self.dir, "plan"), 0o700, exist_ok=True)
+        plan = os.path.join(self.dir, "plan", "ci-runner.env")
+        with open(plan, "w") as stream:
+            stream.write("AWS_ACCESS_KEY_ID=x\n")
+        os.chmod(plan, 0o600)
+        for destination, name, value in (("plan/ci-runner.env", "TF_VAR_ci_runner_app_key", key),
+                                         ("apply/tailscale.env", "TF_VAR_ci_runner_app_id", "123456"),
+                                         ("apply/ci-runner.env", "TF_VAR_ci_runner_app_id", "12a"),
+                                         ("apply/ci-runner.env", "TF_VAR_ci_runner_app_key", "QUJD"),
+                                         ("apply/ci-runner.env", "TF_VAR_ci_runner_app_key", PEM)):
+            code, _, _ = self.run_main([destination, name, "--replace"], value)
+            self.assertEqual(code, 1, (destination, name))
+
     def test_internal_activation_inputs_keep_provider_keys_private(self):
         path = os.path.join(self.dir, "apply", "maintenance-gateway.env")
         original = self.read(self.env)
