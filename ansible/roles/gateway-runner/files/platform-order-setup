@@ -178,6 +178,11 @@ KEY_SLOTS = {
     # sandbox key (replace-key): live credits, then ClawRouter activation.
     "metronome-console": ("apply/console.env", "TF_VAR_metronome_api_key"),
     "metronome-gateway": ("clawrouter/metronome-key",),
+    # The OpenAI API key of the project "arcforge boxes" (US$20 a month cap,
+    # Samuel's card 14 Nov 2026): platform-clawrouter ensure-box copies it into
+    # each account's router grant. Placed in the ClawRouter activation record;
+    # replace-key at a rotation (Samuel's card 15 Nov 2026: everyday infra).
+    "openai-boxes": ("clawrouter/openai-boxes-key",),
 }
 # The only key a job takes out again: it is deleted at Vultr the same day.
 REMOVE_SLOTS = ("vultr-owner",)

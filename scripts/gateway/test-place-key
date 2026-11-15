@@ -581,6 +581,14 @@ class PlaceKeyTests(unittest.TestCase):
             self.assertEqual(self.read(os.path.join(self.dir, target)), "t0ken-" * 6 + "\n")
             for bad in ("short", "has a space in the middle of it", "line one of the token\nline two of the token"):
                 self.assertEqual(self.run_main([target, "--replace"], bad)[0], 1)
+        # The OpenAI boxes key: an OpenAI API key form only (synthetic values).
+        openai = "sk-proj-" + "A1b2_-" * 6
+        self.assertEqual(self.run_main(["clawrouter/openai-boxes-key"], openai)[0], 0)
+        self.assertEqual(self.read(os.path.join(self.dir, "clawrouter/openai-boxes-key")), openai + "\n")
+        for bad in ("t0ken-" * 6, "sk-short", "sk-proj-" + "A" * 30 + " x", openai + "\nsk-proj-" + "B" * 30):
+            code, out, err = self.run_main(["clawrouter/openai-boxes-key", "--replace"], bad)
+            self.assertEqual(code, 1)
+            self.assertNotIn("A1b2", out + err)
         token = {"client_id": "0123456789abcdef0123456789abcdef.access", "client_secret": "5ec" * 20}
         self.assertEqual(self.run_main(["order-runner/runner-api-token.json"], json.dumps(token))[0], 0)
         self.assertEqual(json.loads(self.read(os.path.join(folder, "runner-api-token.json"))), token)
