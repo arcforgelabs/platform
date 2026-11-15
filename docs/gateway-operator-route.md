@@ -540,36 +540,31 @@ own machine, where Samuel can sign in and touch his YubiKey.
 
 ##### Which OpenClaw tool drives the browser on a seat
 
-Found 15 November 2026 (#1166, Seat 2 stop). The `computer` tool (provider
-`cua-computer`) cannot attach to the seat's own signed-in Chrome. Upstream
-keeps this closed on purpose: its `browser_prepare` makes only isolated
-profiles, and the CUA Driver refuses an existing profile with
-`browser_consent_required` until the runtime has an existing-profile grant
-that OpenClaw does not give. A chat approval does not change this. When the
-seat's Chrome has remote debugging on, `browser_prepare` says
-`already_prepared` and the next `get_browser_state` refuses again. That is
-the expected result, not a stuck state. Do not retry it.
+Samuel's rule, 15 November 2026: Arc never uses a Chrome user profile on a
+seat, not even the seat's own signed-in Chrome. Chrome with user profiles on
+the virtual desktops does not work well. Arc uses a separate, managed browser
+that OpenClaw starts with its own data folder.
 
 | The page needs | Use | Samuel's hand step |
 |---|---|---|
-| The seat's signed-in Chrome (staff console, GitHub, provider consoles) | The `browser` tool, `profile="user"` (existing session through Chrome DevTools MCP), sent to the seat's node | Click **Allow** once in Chrome's own "Allow remote debugging?" prompt, then the usual sign-in or YubiKey touch |
-| No sign-in, or a fresh sign-in is fine | The `computer` tool with `browser_prepare` and an `isolated_named` profile, then `list_windows` and bind the new window | Sign in once in the new window |
+| Any web page on a seat (staff console, GitHub, provider consoles) | The `browser` tool with the managed profile (`driver: "openclaw"`, built-in name `openclaw`), sent to the seat's node | Sign in once in that browser and touch the YubiKey when the page asks |
 | A native window that is not a web page | The `computer` tool, window actions | None |
 
-- The seat's Chrome must be version 144 or later, with remote debugging on
-  at `chrome://inspect/#remote-debugging`. The seat's node must have the
-  approved `browser.proxy` command.
-- When the seat node sets `nodeHost.browserProxy.allowProfiles`, the node
-  refuses any other profile with `browser profile not allowed`. That list is
-  a least-privilege rule on the seat. Use a profile that is on the list
-  first. Add a profile to the list only through a Deploy record and
-  Samuel's go, because it widens what Arc can reach on that seat.
-- Chrome's own prompt is the consent control. Arc never clicks it, and never
-  uses desktop pointer actions to get past a `browser_consent_required`
-  refusal.
-- Sources: upstream `docs/nodes/computer-use.md` ("Browser profiles"),
-  `docs/tools/browser/existing-session.md` and `docs/tools/browser/remote.md`,
-  and the CUA Driver 0.37.0 browser guide ("Recovery rules").
+- Do not use `profile="user"`, an `existing-session` profile, or an
+  attach-only CDP profile on a seat. Do not use the `computer` tool's
+  `get_browser_state` or `browser_prepare` on a seat's own Chrome. That route
+  refuses with `browser_consent_required` by upstream design (#1166, 15
+  November). Do not retry it.
+- The managed browser keeps its sign-ins in its own data folder, so one
+  sign-in lasts across sittings until it expires.
+- The seat's node must have the approved `browser.proxy` command. When the
+  node sets `nodeHost.browserProxy.allowProfiles`, the managed profile must
+  be on that list, or the node refuses with `browser profile not allowed`.
+  A change to that list or to the node's `browser.profiles` is a seat config
+  change: it needs a Deploy record and Samuel's go.
+- Sources: upstream `docs/tools/browser/profiles.md`,
+  `docs/tools/browser/remote.md` ("Node browser proxy") and
+  `docs/nodes/computer-use.md` ("Browser profiles").
 
 Three more wire forms on the same certificate route. None adds a sudo rule:
 
