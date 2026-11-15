@@ -770,6 +770,9 @@ def main(argv: list) -> int:
         with open(ADMIN_TOKEN) as f:
             token = admin_token(f.read())
         if argv[1] == "snapshot":
+            # No role run swaps the tools while the snapshot reads (Arc's route, #1287).
+            rs = load_module("platform_role_self", ROLE_SELF)
+            rs.host_lock(rs.ROLE_LOCK, shared=True)
             with tree_of_main() as root:
                 router = Router({"admin_token": token, **access_token(root)})
             print("platform-clawrouter: " + snapshot(router))
