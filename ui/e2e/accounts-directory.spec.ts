@@ -113,11 +113,14 @@ test('a new account, its Owner, an Admin and a box user', async ({
     await dir.invite(made.id, `${teammate.username}@example.test`)
     // The Arc Forge invite email: the account name, and a link for a day.
     const mail = await lastMail(`${teammate.username}@example.test`)
-    // The account name carries its ID: Keycloak keeps names unique.
-    expect(mail.Subject).toBe(`Join ${made.name} on Arc Forge`)
-    expect(mail.Text).toContain(`join the "${made.name}" account on Arc Forge`)
+    // The Keycloak name carries the ID, so names stay unique; the directory
+    // shows the name without it (accountName, #1414). The email uses the
+    // Keycloak name.
+    const kcName = `${made.name} (${made.id})`
+    expect(mail.Subject).toBe(`Join ${kcName} on Arc Forge`)
+    expect(mail.Text).toContain(`join the "${kcName}" account on Arc Forge`)
     expect(mail.Text).toContain('This link works for 1 day.')
-    expect(mail.HTML).toContain(`Join ${made.name}`)
+    expect(mail.HTML).toContain(`Join ${kcName}`)
     const page = await freshPage(browser)
     await accept(page, mail.link)
     expect(await dir.roleOf(made.id, teammateId)).toBe('member')
