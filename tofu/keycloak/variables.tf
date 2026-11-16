@@ -79,14 +79,19 @@ variable "recovery_codes_enabled" {
 }
 
 # ---- Amazon SES in Sydney (mail-ses.tf) ----
-# Two applies move sign-in mail: ses_enabled builds the SES side and its name
-# records; once SES reads the records back, mail_relay = "ses" points
-# Keycloak at it. Each is a pull request and a Deploy record.
+# scripts/aws/ses-mail builds the SES side in AWS (no AWS provider here, so
+# no Keycloak run needs an AWS sign-in). This stack adds only the name
+# records and, once SES reads them back, the switch.
 
-variable "ses_enabled" {
-  type        = bool
-  description = "Build the Amazon SES side: sending identity, seal keys, bounce subdomain, event alerts and the Keycloak mail user. Off: the stack makes no AWS call."
-  default     = false
+variable "ses_dkim_tokens" {
+  type        = list(string)
+  description = "The three Easy DKIM tokens that `scripts/aws/ses-mail setup` prints. Public (they are in DNS). Empty: no SES records."
+  default     = []
+
+  validation {
+    condition     = length(var.ses_dkim_tokens) == 0 || (length(var.ses_dkim_tokens) == 3 && alltrue([for t in var.ses_dkim_tokens : can(regex("^[a-z0-9]{32}$", t))]))
+    error_message = "Give all three DKIM tokens (32 lower-case letters and digits each), or none."
+  }
 }
 
 variable "mail_relay" {
@@ -100,43 +105,26 @@ variable "mail_relay" {
   }
 }
 
-variable "aws_mail_account_id" {
-  type        = string
-  description = "The Amazon Web Services account that runs SES for sign-in mail. Not secret. The provider refuses any other account."
-  default     = ""
-
-  validation {
-    condition     = var.aws_mail_account_id == "" || can(regex("^[0-9]{12}$", var.aws_mail_account_id))
-    error_message = "Give the 12-digit account id, or leave it empty while SES is off."
-  }
-}
-
-variable "aws_mail_session" {
+variable "ses_smtp_username" {
   type        = string
   sensitive   = true
-  description = "A one-hour AWS session for role keycloak-mail-plan (plan file) or keycloak-mail-apply (apply file): base64 of the session JSON with no padding. scripts/aws/ses-mail place puts it in plan/ or apply/keycloak.env. Empty while SES is off."
+  description = "The SES SMTP user name (the access key id of IAM user keycloak-ses-smtp). `scripts/aws/ses-mail smtp-key` places it in plan/ and apply/keycloak.env. Empty until then."
   default     = ""
 
   validation {
-    condition     = var.aws_mail_session == "" || (length(var.aws_mail_session) >= 200 && length(var.aws_mail_session) <= 6000 && can(regex("^[A-Za-z0-9+/]+$", var.aws_mail_session)))
-    error_message = "The session is base64 with no padding, as scripts/aws/ses-mail place writes it."
+    condition     = var.ses_smtp_username == "" || can(regex("^AKIA[A-Z0-9]{16}$", var.ses_smtp_username))
+    error_message = "The SES SMTP user name is an AKIA access key id."
   }
 }
 
-variable "keycloak_source_ips" {
-  type        = list(string)
-  description = "The public addresses of prod-keycloak (tofu/keycloak-host outputs), as CIDR. The SES mail user can send only from these."
-  default     = []
-}
-
-variable "samuel_email" {
+variable "ses_smtp_password" {
   type        = string
-  description = "Where SES bounce and complaint events go (an SNS email subscription; confirm it once). Not secret, but kept out of git: TF_VAR_samuel_email in plan/ and apply/keycloak.env. Empty: no subscription."
+  sensitive   = true
+  description = "The SES SMTP password for Sydney, made from that key by `scripts/aws/ses-mail smtp-key` and placed next to the user name. Register row keycloak-ses-smtp-key."
   default     = ""
-}
 
-variable "smtp_key_rotation" {
-  type        = number
-  description = "Raise by one to replace the Keycloak SES mail key (a new IAM access key and SMTP password). Register row keycloak-ses-smtp-key."
-  default     = 1
+  validation {
+    condition     = var.ses_smtp_password == "" || can(regex("^[A-Za-z0-9+/]{44}$", var.ses_smtp_password))
+    error_message = "The SES SMTP password is 44 base64 characters."
+  }
 }

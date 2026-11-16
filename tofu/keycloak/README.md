@@ -243,26 +243,23 @@ prod-forge-gateway under `/etc/arcforge/secrets/platform/`.
 
 Samuel chose Amazon SES in Sydney on 16 November 2026, because Linode closes
 SMTP ports 25, 465 and 587 and Cloudflare takes SMTP on 465 only. SES also
-listens on 2587, which host blocks do not cover.
+listens on 2587, which host blocks do not cover. `scripts/aws/ses-mail`
+builds the AWS side (README there); this stack has no AWS provider, so no
+run here needs an AWS sign-in.
 
-- `ses_enabled = true` builds the SES side and changes no mail yet: the
-  `accounts.arcforge.au` identity with Easy DKIM (three CNAME records), the
-  `bounce.accounts.arcforge.au` MAIL FROM domain (MX and SPF), the
-  `keycloak-signin` configuration set (TLS required, bounces and complaints
-  suppressed, events to SNS topic `keycloak-mail-events`), and IAM user
-  `keycloak-ses-smtp` (send only, only as `mail_from`, only from
-  `keycloak_source_ips`). It needs `aws_mail_account_id`,
-  `aws_mail_session` (`scripts/aws/ses-mail place`) and
-  `keycloak_source_ips`. The Cloudflare apply token needs DNS Write on the
-  zone (register row `keycloak-stack-tokens`).
+- `ses_dkim_tokens` (the three tokens `ses-mail setup` prints; public)
+  adds the Easy DKIM CNAMEs and the `bounce.accounts.arcforge.au` MX and SPF
+  records. Mail does not move yet. The Cloudflare apply token needs DNS
+  Write on the zone (register row `keycloak-stack-tokens`).
 - `mail_relay = "ses"` then moves Keycloak to
-  `email-smtp.ap-southeast-2.amazonaws.com:2587` (STARTTLS) with the SMTP
-  password made from that user's key. A plan-time guard refuses it while
-  `ses_enabled` is false. Move only after `scripts/aws/ses-mail check` says
-  the seal and bounce records read back: `_dmarc.accounts` is `p=reject`.
-- `smtp_key_rotation`: raise by one and apply to replace the SMTP key.
-- With `ses_enabled` false the AWS provider makes no call and the plan does
-  not change.
+  `email-smtp.ap-southeast-2.amazonaws.com:2587` (STARTTLS), with
+  `TF_VAR_ses_smtp_username` and `TF_VAR_ses_smtp_password` that
+  `ses-mail smtp-key` placed in `plan/` and `apply/keycloak.env`. A plan-time
+  guard refuses it without the records and the key. Move only after
+  `ses-mail check` says the records read back: `_dmarc.accounts` is
+  `p=reject`.
+- Key rotation every 90 days: `ses-mail smtp-key`, apply, `ses-mail
+  revoke-older`.
   Rotate through the reviewed mint/realm procedure, run `mail-delivery`
   again, then revoke the old token. The plan route also needs the planned
   read-only Cloudflare token (`keycloak-provider-plan`, below); until it is

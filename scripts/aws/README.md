@@ -38,8 +38,10 @@ ClawRouter --Bedrock API key--> Bedrock, Sydney --au.* profile--> Sydney or Melb
 Samuel chose Amazon SES in Sydney on 16 November 2026. Keycloak sends by
 SMTP to `email-smtp.ap-southeast-2.amazonaws.com:2587` (STARTTLS). Host mail
 blocks (Linode closes 25, 465 and 587) do not cover port 2587, so no port
-request is needed. `tofu/keycloak` (`mail-ses.tf`) builds the SES side; this
-script sets up the account around it.
+request is needed. As with Bedrock, `ses-mail` builds the AWS side once in
+Samuel's sign-in session; `tofu/keycloak` (`mail-ses.tf`) has no AWS
+provider and adds only the DNS records and the switch. So no Keycloak run,
+sign-up or mail needs an AWS sign-in.
 
 ```text
 Keycloak (prod-keycloak) --SMTP 2587, IAM user keycloak-ses-smtp--> SES Sydney --> inbox
@@ -48,9 +50,10 @@ Keycloak (prod-keycloak) --SMTP 2587, IAM user keycloak-ses-smtp--> SES Sydney -
 
 | Script | Who runs it | What it does |
 |---|---|---|
-| `ses-mail account` | An agent on workstation-01, in Samuel's short `aws login` session (YubiKey) | Once: AWS Organizations on (this account becomes the management account), member account `arcforge-mail` for SES only, central root access management on (the member has no root password). |
-| `ses-mail roles` | Same session | Once, safe again: roles `keycloak-mail-plan` (read only, `ses-mail-plan-policy.json`) and `keycloak-mail-apply` (`ses-mail-apply-policy.json`) in the mail account. Both trust only the admin and last one hour. A US$10 monthly budget alarm. |
-| `ses-mail place <plan\|apply>` | Same session, just before the gateway plan or apply | A one-hour role session to `prod-forge-gateway` `plan/` or `apply/keycloak.env` as `TF_VAR_aws_mail_session`, through `sudo -n place-key`, on stdin only. |
+| `ses-mail account` | An agent on workstation-01, in Samuel's short `aws login` session (YubiKey) | Once: AWS Organizations on (this account becomes the management account), member account `arcforge-mail` for SES only, central root access management on (the member has no root password). Prints its id. |
+| `ses-mail setup` | Same session | Once, safe again: SNS alerts, configuration set `keycloak-signin` (TLS required, bounces and complaints suppressed), identity `accounts.arcforge.au` with Easy DKIM, bounce subdomain, send-only IAM user `keycloak-ses-smtp`, US$10 budget alarm. Prints the three DKIM tokens (public). |
+| `ses-mail smtp-key` | Same session; every 90 days | A new access key, turned into its SMTP password on the workstation, straight into `prod-forge-gateway` `plan/` and `apply/keycloak.env` through `sudo -n place-key`, on stdin only. Refuses when two keys exist. |
+| `ses-mail revoke-older` | Same session, after the apply that uses the new key | Deletes every key but the newest. |
 | `ses-mail verify-recipient <address>` | Same session | In the SES test area (sandbox) only: lets one address receive test mail. |
 | `ses-mail production` | Same session, after SES reads the seal (DKIM) and bounce records back | Asks Amazon for normal sending (production access). Refused before the records read back. |
 | `ses-mail check` | Same session | Names and states only. |
@@ -59,15 +62,8 @@ Keycloak (prod-keycloak) --SMTP 2587, IAM user keycloak-ses-smtp--> SES Sydney -
 Rules:
 
 - `MAIL_ACCOUNT=self` keeps SES in the Bedrock account instead (no
-  organisation). The separate account is the recommendation.
-- The apply role cannot send mail, change account settings or give the mail
-  user a console password or wider policy. It manages IAM users only under
-  `/keycloak-mail/`.
-- The gateway session has its base64 padding removed, because
-  `platform-tofu` reads env lines with `IFS='='`. `tofu/keycloak` adds it back.
-- The only long-lived AWS key is the SMTP access key of `keycloak-ses-smtp`
-  (register row `keycloak-ses-smtp-key`). It can only send from the sign-in
-  sender, from prod-keycloak's addresses.
-- Once `ses_enabled` is true, every `tofu/keycloak` plan or apply needs a
-  fresh session in its env file, because OpenTofu reads the AWS side on each
-  run.
+  organisation). The separate account is the choice (16 Nov 2026).
+- The mail user can only `ses:SendRawEmail` as the sign-in sender, through
+  this identity and set, from prod-keycloak's addresses. It has no console
+  password. It is the only long-lived AWS key (register row
+  `keycloak-ses-smtp-key`); no AWS admin key exists outside Samuel's sign-in.

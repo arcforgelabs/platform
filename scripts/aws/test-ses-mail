@@ -3,14 +3,16 @@
 
     python3 scripts/aws/test-ses-mail
 
-Checks that a gateway session goes to SSH on stdin only, as unpadded base64
-of the role session, into the right keycloak.env; that no session value
-reaches any argv or output; that the roles trust only the admin and their
-policies name the mail account; that the apply role cannot send mail or
-change the account; that production access is refused until SES reads the
-seal and bounce records back; and that a long-lived key is refused.
+Checks that setup gives the mail user send-only rights, only as the sign-in
+sender, only from the box addresses, and prints the DKIM tokens; that
+smtp-key sends the SMTP user name and the derived password to SSH on stdin
+only, into both keycloak.env files, and refuses a third key; that no secret
+reaches any argv or output; that production access is refused until SES
+reads the seal and bounce records back; and that a long-lived key is refused.
 """
 import base64
+import hashlib
+import hmac
 import json
 import os
 import stat
@@ -21,8 +23,8 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 ADMIN = "111122223333"
 MAIL = "444455556666"
-SECRET = "synthetic-role-secret"
-TOKEN = "synthetic-role-token" * 12
+KEY_ID = "AKIASYNTHETIC0000000"
+SECRET = "synthetic/secret+access/key0000000000000"
 
 FAKE_AWS = r'''#!/usr/bin/env python3
 import json, os, sys
@@ -31,43 +33,51 @@ open(d + "/log", "a").write("aws " + " ".join(sys.argv[1:]) + "\n")
 a = sys.argv[1:]
 inside = os.environ.get("AWS_SESSION_TOKEN") == "setup-token"
 acct = os.environ["FAKE_MAIL"] if inside else os.environ["FAKE_ADMIN"]
+def arg(n): return a[a.index(n) + 1]
 if a[:2] == ["sts", "get-caller-identity"]:
-    if "--query" in a:
-        print(acct)
-    else:
-        print(json.dumps({"Account": acct, "Arn": "arn:aws:sts::%s:assumed-role/Admin/samuel" % acct}))
+    print(acct if "--query" in a else json.dumps({"Account": acct, "Arn": "arn:aws:sts::%s:assumed-role/Admin/samuel" % acct}))
 elif a[:2] == ["configure", "export-credentials"]:
     print("AWS_ACCESS_KEY_ID=ASIASYNTHETIC")
     if os.environ.get("FAKE_HAS_TOKEN"):
         print("AWS_SESSION_TOKEN=admin-token")
 elif a[:2] == ["sts", "assume-role"]:
-    role = a[a.index("--role-arn") + 1]
-    if role.endswith("/OrganizationAccountAccessRole"):
-        c = {"AccessKeyId": "ASIASETUP", "SecretAccessKey": "setup-secret", "SessionToken": "setup-token"}
-    else:
-        c = {"AccessKeyId": "ASIAROLE", "SecretAccessKey": os.environ["FAKE_SECRET"],
-             "SessionToken": os.environ["FAKE_TOKEN"], "Expiration": "2026-11-16T04:00:00Z"}
-    print(json.dumps({"Credentials": c}))
-elif a[:2] == ["iam", "get-role"] or a[:2] == ["budgets", "describe-budget"]:
+    print(json.dumps({"Credentials": {"AccessKeyId": "ASIASETUP", "SecretAccessKey": "setup-secret", "SessionToken": "setup-token"}}))
+elif a[:2] == ["sns", "create-topic"]:
+    print("arn:aws:sns:ap-southeast-2:%s:keycloak-mail-events" % acct)
+elif a[:2] == ["sns", "list-subscriptions-by-topic"]:
+    print(json.dumps({"Subscriptions": []}))
+elif a[:2] == ["sesv2", "get-configuration-set"] or a[:2] in (["iam", "get-user"], ["budgets", "describe-budget"]):
     sys.exit(1)
-elif a[:2] == ["iam", "create-role"]:
-    open(d + "/trust-" + a[a.index("--role-name") + 1], "w").write(a[a.index("--assume-role-policy-document") + 1])
-elif a[:2] == ["iam", "put-role-policy"]:
-    p = a[a.index("--policy-document") + 1][len("file://"):]
-    open(d + "/policy-" + a[a.index("--role-name") + 1], "w").write(open(p).read())
+elif a[:2] == ["sesv2", "get-configuration-set-event-destinations"]:
+    print(json.dumps({"EventDestinations": []}))
+elif a[:2] == ["iam", "put-user-policy"]:
+    open(d + "/policy.json", "w").write(arg("--policy-document"))
 elif a[:2] == ["sesv2", "get-email-identity"]:
-    print(json.dumps({"DkimAttributes": {"Status": os.environ.get("FAKE_DKIM", "PENDING")},
+    print(json.dumps({"DkimAttributes": {"Status": os.environ.get("FAKE_DKIM", "PENDING"), "Tokens": ["a" * 32, "b" * 32, "c" * 32]},
                       "MailFromAttributes": {"MailFromDomainStatus": os.environ.get("FAKE_MAILFROM", "PENDING")}}))
 elif a[:2] == ["sesv2", "get-account"]:
     print("False")
+elif a[:2] == ["iam", "list-access-keys"]:
+    print(os.environ.get("FAKE_KEYS", "1"))
+elif a[:2] == ["iam", "create-access-key"]:
+    print(json.dumps({"AccessKey": {"AccessKeyId": os.environ["FAKE_KEY_ID"], "SecretAccessKey": os.environ["FAKE_SECRET"]}}))
 '''
 
 FAKE_SSH = r'''#!/usr/bin/env python3
 import os, sys
 d = os.environ["FAKE_DIR"]
 open(d + "/log", "a").write("ssh " + " ".join(sys.argv[1:]) + "\n")
-open(d + "/ssh.stdin", "w").write(sys.stdin.read())
+open(d + "/ssh.stdin", "a").write(sys.argv[-1].split()[3] + " " + sys.argv[-1].split()[4] + " " + sys.stdin.read())
 '''
+
+
+def smtp_password(secret, region="ap-southeast-2"):
+    def sign(k, m):
+        return hmac.new(k, m.encode(), hashlib.sha256).digest()
+    k = sign(("AWS4" + secret).encode(), "11111111")
+    for m in (region, "ses", "aws4_request", "SendRawEmail"):
+        k = sign(k, m)
+    return base64.b64encode(b"\x04" + k).decode()
 
 
 class SesMail(unittest.TestCase):
@@ -78,7 +88,7 @@ class SesMail(unittest.TestCase):
             open(p, "w").write(body)
             os.chmod(p, stat.S_IRWXU)
         self.env = dict(os.environ, PATH=self.d + os.pathsep + os.environ["PATH"], FAKE_DIR=self.d,
-                        FAKE_ADMIN=ADMIN, FAKE_MAIL=MAIL, FAKE_SECRET=SECRET, FAKE_TOKEN=TOKEN,
+                        FAKE_ADMIN=ADMIN, FAKE_MAIL=MAIL, FAKE_KEY_ID=KEY_ID, FAKE_SECRET=SECRET,
                         FAKE_HAS_TOKEN="1", MAIL_ACCOUNT=MAIL)
         for k in ("AWS_SESSION_TOKEN", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_PROFILE"):
             self.env.pop(k, None)
@@ -90,50 +100,49 @@ class SesMail(unittest.TestCase):
     def log(self):
         return open(os.path.join(self.d, "log")).read()
 
-    def test_place_sends_unpadded_session_on_stdin_only(self):
-        r = self.run_script("place", "apply")
+    def test_setup_makes_a_send_only_user_and_prints_the_tokens(self):
+        r = self.run_script("setup", SOURCE_IPS="192.0.2.10/32,2001:db8::10/128", NOTIFY_EMAIL="ops@example.invalid")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("sudo -n /usr/local/sbin/place-key apply/keycloak.env TF_VAR_aws_mail_session --replace", self.log())
-        self.assertIn("role/keycloak-mail-apply", self.log())
-        sent = open(os.path.join(self.d, "ssh.stdin")).read()
-        self.assertRegex(sent, r"^[A-Za-z0-9+/]+$")
-        session = json.loads(base64.b64decode(sent + "=" * (-len(sent) % 4)))
-        self.assertEqual(session["SecretAccessKey"], SECRET)
-        self.assertEqual(session["SessionToken"], TOKEN)
-        for value in (SECRET, TOKEN, sent):
+        self.assertIn(json.dumps(["a" * 32, "b" * 32, "c" * 32]).replace(" ", ""), r.stdout)
+        st = json.load(open(os.path.join(self.d, "policy.json")))["Statement"]
+        self.assertEqual(len(st), 1)
+        self.assertEqual(st[0]["Action"], "ses:SendRawEmail")
+        self.assertEqual(st[0]["Condition"]["StringEquals"]["ses:FromAddress"], "noreply@accounts.arcforge.au")
+        self.assertEqual(st[0]["Condition"]["IpAddress"]["aws:SourceIp"], ["192.0.2.10/32", "2001:db8::10/128"])
+        self.assertTrue(all(":%s:" % MAIL in res for res in st[0]["Resource"]))
+        log = self.log()
+        self.assertIn("--suppression-options SuppressedReasons=BOUNCE,COMPLAINT", log)
+        self.assertIn("--delivery-options TlsPolicy=REQUIRE", log)
+        self.assertIn("--mail-from-domain bounce.accounts.arcforge.au", log)
+        self.assertIn("create-user --path /keycloak-mail/", log)
+        self.assertNotIn("login-profile", log)
+
+    def test_setup_needs_the_box_addresses(self):
+        r = self.run_script("setup", NOTIFY_EMAIL="ops@example.invalid")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("put-user-policy", self.log())
+
+    def test_smtp_key_goes_to_both_files_on_stdin_only(self):
+        r = self.run_script("smtp-key")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        pw = smtp_password(SECRET)
+        self.assertRegex(pw, r"^[A-Za-z0-9+/]{44}$")
+        sent = open(os.path.join(self.d, "ssh.stdin")).read().splitlines()
+        self.assertEqual(sent, [
+            "plan/keycloak.env TF_VAR_ses_smtp_username " + KEY_ID,
+            "plan/keycloak.env TF_VAR_ses_smtp_password " + pw,
+            "apply/keycloak.env TF_VAR_ses_smtp_username " + KEY_ID,
+            "apply/keycloak.env TF_VAR_ses_smtp_password " + pw,
+        ])
+        for value in (SECRET, pw, KEY_ID):
             self.assertNotIn(value, self.log())
             self.assertNotIn(value, r.stdout + r.stderr)
 
-    def test_place_refuses_an_unknown_mode(self):
-        self.assertNotEqual(self.run_script("place", "admin").returncode, 0)
-        self.assertFalse(os.path.exists(os.path.join(self.d, "ssh.stdin")))
-
-    def test_roles_trust_only_the_admin_and_name_the_mail_account(self):
-        r = self.run_script("roles", BUDGET_EMAIL="budget@example.invalid")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        for mode in ("plan", "apply"):
-            trust = json.load(open(os.path.join(self.d, "trust-keycloak-mail-" + mode)))
-            self.assertEqual(trust["Statement"][0]["Principal"], {"AWS": "arn:aws:iam::%s:role/Admin" % ADMIN})
-            policy = open(os.path.join(self.d, "policy-keycloak-mail-" + mode)).read()
-            self.assertNotIn("{ACCOUNT}", policy)
-            self.assertIn(MAIL, policy)
-        self.assertIn("--max-session-duration 3600", self.log())
-
-    def test_apply_role_cannot_send_or_change_the_account(self):
-        policy = json.load(open(os.path.join(HERE, "ses-mail-apply-policy.json")))
-        deny = [s for s in policy["Statement"] if s["Effect"] == "Deny"]
-        denied = [a for s in deny for a in s["Action"]]
-        for action in ("ses:Send*", "ses:PutAccount*", "iam:CreateLoginProfile", "iam:AttachUserPolicy"):
-            self.assertIn(action, denied)
-        iam = [s for s in policy["Statement"] if s["Effect"] == "Allow" and any(a.startswith("iam:") for a in s["Action"])]
-        self.assertTrue(all(s["Resource"].endswith(":user/keycloak-mail/*") for s in iam))
-
-    def test_plan_role_is_read_only(self):
-        policy = json.load(open(os.path.join(HERE, "ses-mail-plan-policy.json")))
-        verbs = ("Get", "List", "Describe")
-        for s in policy["Statement"]:
-            for a in [s["Action"]] if isinstance(s["Action"], str) else s["Action"]:
-                self.assertTrue(a.split(":")[1].startswith(verbs), a)
+    def test_smtp_key_refuses_a_third_key(self):
+        r = self.run_script("smtp-key", FAKE_KEYS="2")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("revoke-older", r.stderr)
+        self.assertNotIn("create-access-key", self.log())
 
     def test_production_waits_for_seal_and_bounce_records(self):
         r = self.run_script("production", CONTACT_EMAIL="ops@example.invalid", FAKE_DKIM="SUCCESS")

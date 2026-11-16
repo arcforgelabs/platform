@@ -5,27 +5,6 @@
 
 mock_provider "cloudflare" {}
 
-mock_provider "aws" {
-  mock_data "aws_caller_identity" {
-    defaults = { account_id = "111122223333" }
-  }
-  mock_resource "aws_sesv2_email_identity" {
-    defaults = {
-      arn                     = "arn:aws:ses:ap-southeast-2:111122223333:identity/accounts.arcforge.au"
-      dkim_signing_attributes = { tokens = ["tokena", "tokenb", "tokenc"] }
-    }
-  }
-  mock_resource "aws_sesv2_configuration_set" {
-    defaults = { arn = "arn:aws:ses:ap-southeast-2:111122223333:configuration-set/keycloak-signin" }
-  }
-  mock_resource "aws_sns_topic" {
-    defaults = { arn = "arn:aws:sns:ap-southeast-2:111122223333:keycloak-mail-events" }
-  }
-  mock_resource "aws_iam_access_key" {
-    defaults = { id = "AKIAFAKEFAKEFAKEFAKE", ses_smtp_password_v4 = "fake-smtp-password" }
-  }
-}
-
 mock_provider "keycloak" {
   mock_resource "keycloak_realm" {
     defaults = { id = "arcforge" }
@@ -414,59 +393,36 @@ run "sign_in_rule_flow_names_have_no_comma" {
   }
 }
 
-# A synthetic one-hour session in the form scripts/aws/ses-mail place writes:
-# base64 of the session JSON with the padding taken off.
-run "ses_off_by_default_makes_no_aws_resource" {
+# Synthetic DKIM tokens and SMTP key, in the forms scripts/aws/ses-mail gives.
+run "ses_off_by_default_adds_nothing" {
   command = plan
 
   assert {
-    condition     = length(aws_sesv2_email_identity.signin) == 0 && length(cloudflare_dns_record.ses_dkim) == 0 && length(aws_iam_access_key.keycloak_smtp) == 0
-    error_message = "With ses_enabled false the stack builds nothing in AWS and adds no name record."
+    condition     = length(cloudflare_dns_record.ses_dkim) == 0 && length(cloudflare_dns_record.ses_bounce_mx) == 0 && keycloak_realm.arcforge.smtp_server[0].host == "smtp.mx.cloudflare.net"
+    error_message = "With no DKIM tokens the stack adds no name record and mail stays on Cloudflare."
   }
 }
 
-run "ses_side_built_while_mail_stays_on_cloudflare" {
+run "ses_records_while_mail_stays_on_cloudflare" {
   command = plan
 
   variables {
-    ses_enabled         = true
-    aws_mail_account_id = "111122223333"
-    aws_mail_session    = replace(base64encode(jsonencode({ AccessKeyId = "ASIASYNTHETICSYNTHETIC", SecretAccessKey = "synthetic-secret-synthetic-secret-synthetic", SessionToken = "synthetic-session-token-synthetic-session-token-synthetic-session-token-synthetic-session-token-synthetic-session-token-synthetic", Expiration = "2026-11-16T03:00:00Z" })), "=", "")
-    keycloak_source_ips = ["203.0.113.10/32", "2001:db8::10/128"]
+    ses_dkim_tokens = ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "cccccccccccccccccccccccccccccccc"]
   }
 
   assert {
-    condition     = keycloak_realm.arcforge.smtp_server[0].host == "smtp.mx.cloudflare.net"
-    error_message = "Building the SES side does not move mail: mail_relay stays cloudflare until SES reads the records back."
-  }
-
-  assert {
-    condition     = aws_sesv2_email_identity.signin[0].email_identity == "accounts.arcforge.au" && aws_sesv2_email_identity_mail_from_attributes.signin[0].mail_from_domain == "bounce.accounts.arcforge.au"
-    error_message = "The identity is the sign-in host and bounces return to bounce.<sign-in host>."
-  }
-
-  assert {
-    condition     = length(cloudflare_dns_record.ses_dkim) == 3 && cloudflare_dns_record.ses_dkim[0].name == "tokena._domainkey.accounts.arcforge.au" && cloudflare_dns_record.ses_dkim[0].content == "tokena.dkim.amazonses.com" && !cloudflare_dns_record.ses_dkim[0].proxied
+    condition     = length(cloudflare_dns_record.ses_dkim) == 3 && cloudflare_dns_record.ses_dkim[0].name == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa._domainkey.accounts.arcforge.au" && cloudflare_dns_record.ses_dkim[0].content == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.dkim.amazonses.com" && !cloudflare_dns_record.ses_dkim[0].proxied
     error_message = "Three seal key aliases on child names of the sign-in host, not proxied."
   }
 
   assert {
-    condition     = cloudflare_dns_record.ses_bounce_mx[0].content == "feedback-smtp.ap-southeast-2.amazonses.com" && strcontains(cloudflare_dns_record.ses_bounce_spf[0].content, "include:amazonses.com")
-    error_message = "The bounce subdomain points at the Sydney feedback host and names SES as its sender."
+    condition     = cloudflare_dns_record.ses_bounce_mx[0].name == "bounce.accounts.arcforge.au" && cloudflare_dns_record.ses_bounce_mx[0].content == "feedback-smtp.ap-southeast-2.amazonses.com" && strcontains(cloudflare_dns_record.ses_bounce_spf[0].content, "include:amazonses.com")
+    error_message = "Bounces return to bounce.<sign-in host> in Sydney, with its own sender record."
   }
 
   assert {
-    condition = (
-      jsondecode(aws_iam_user_policy.keycloak_smtp[0].policy).Statement[0].Action == "ses:SendRawEmail" &&
-      jsondecode(aws_iam_user_policy.keycloak_smtp[0].policy).Statement[0].Condition.StringEquals["ses:FromAddress"] == "noreply@accounts.arcforge.au" &&
-      length(jsondecode(aws_iam_user_policy.keycloak_smtp[0].policy).Statement[0].Condition.IpAddress["aws:SourceIp"]) == 2
-    )
-    error_message = "The mail user can only send, only as noreply@ on the sign-in host, only from prod-keycloak."
-  }
-
-  assert {
-    condition     = contains(aws_sesv2_configuration_set.signin[0].suppression_options[0].suppressed_reasons, "COMPLAINT") && aws_sesv2_configuration_set.signin[0].delivery_options[0].tls_policy == "REQUIRE"
-    error_message = "Complaining and bouncing addresses are suppressed, and delivery needs TLS."
+    condition     = keycloak_realm.arcforge.smtp_server[0].host == "smtp.mx.cloudflare.net"
+    error_message = "The records alone do not move mail."
   }
 }
 
@@ -474,26 +430,24 @@ run "ses_relay_sends_on_port_2587" {
   command = plan
 
   variables {
-    ses_enabled         = true
-    mail_relay          = "ses"
-    aws_mail_account_id = "111122223333"
-    aws_mail_session    = replace(base64encode(jsonencode({ AccessKeyId = "ASIASYNTHETICSYNTHETIC", SecretAccessKey = "synthetic-secret-synthetic-secret-synthetic", SessionToken = "synthetic-session-token-synthetic-session-token-synthetic-session-token-synthetic-session-token-synthetic-session-token-synthetic", Expiration = "2026-11-16T03:00:00Z" })), "=", "")
-    keycloak_source_ips = ["203.0.113.10/32"]
+    ses_dkim_tokens   = ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "cccccccccccccccccccccccccccccccc"]
+    mail_relay        = "ses"
+    ses_smtp_username = "AKIASYNTHETIC0000000"
+    ses_smtp_password = "BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
   }
 
   assert {
-    condition = (
-      keycloak_realm.arcforge.smtp_server[0].host == "email-smtp.ap-southeast-2.amazonaws.com" &&
-      keycloak_realm.arcforge.smtp_server[0].port == "2587" &&
-      keycloak_realm.arcforge.smtp_server[0].starttls && !keycloak_realm.arcforge.smtp_server[0].ssl &&
-      keycloak_realm.arcforge.smtp_server[0].auth[0].username == "AKIAFAKEFAKEFAKEFAKE" &&
-      keycloak_realm.arcforge.smtp_server[0].from == "noreply@accounts.arcforge.au"
-    )
-    error_message = "With mail_relay ses, Keycloak sends to SES Sydney on 2587 with STARTTLS, as the SES mail user, from the same sender."
+    condition     = keycloak_realm.arcforge.smtp_server[0].host == "email-smtp.ap-southeast-2.amazonaws.com" && keycloak_realm.arcforge.smtp_server[0].port == "2587" && keycloak_realm.arcforge.smtp_server[0].starttls && !keycloak_realm.arcforge.smtp_server[0].ssl
+    error_message = "SES mail goes to Sydney on port 2587 with STARTTLS."
+  }
+
+  assert {
+    condition     = keycloak_realm.arcforge.smtp_server[0].from == "noreply@accounts.arcforge.au"
+    error_message = "The sender stays the same."
   }
 }
 
-run "ses_relay_refused_without_the_ses_side" {
+run "ses_relay_refused_without_records_or_key" {
   command = plan
 
   variables {
@@ -503,12 +457,12 @@ run "ses_relay_refused_without_the_ses_side" {
   expect_failures = [terraform_data.mail_relay_guard]
 }
 
-run "ses_side_refused_without_its_inputs" {
+run "dkim_tokens_are_all_three_or_none" {
   command = plan
 
   variables {
-    ses_enabled = true
+    ses_dkim_tokens = ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
   }
 
-  expect_failures = [terraform_data.mail_relay_guard]
+  expect_failures = [var.ses_dkim_tokens]
 }
