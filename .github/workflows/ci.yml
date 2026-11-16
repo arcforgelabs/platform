@@ -35,6 +35,7 @@ jobs:
       pull-requests: read  # a main push finds the pull request it merged (reuse of its passes)
     outputs:
       box: ${{ steps.runner.outputs.box }}
+      blacksmith: ${{ steps.runner.outputs.blacksmith }}
       fingerprints: ${{ steps.scope.outputs.fingerprints }}
       reused: ${{ steps.scope.outputs.reused }}
       deferred: ${{ steps.scope.outputs.deferred }}
@@ -80,22 +81,35 @@ jobs:
       # upstream's hybrid mode. This is routing, not a wall: a fork pull
       # request runs its own ci.yml. The fork wall is on the box (ci-slot
       # starts no runner while the repository allows forks).
+      #
+      # Bridge to go-public: when the repository variable PLATFORM_CI_RUNNER is
+      # blacksmith, the same first attempts run on Blacksmith's 2-vCPU runner
+      # (blacksmith-2vcpu-ubuntu-2404), as upstream openclaw/openclaw ran its
+      # heavy lanes. Re-runs and fork pull requests stay on GitHub's runners,
+      # so a Blacksmith fault never blocks a merge. The own box wins when both
+      # are on. Turn the variable off on go-public day.
       env:
         BOX: ${{ vars.PLATFORM_CI_BOX }}
+        RUNNER: ${{ vars.PLATFORM_CI_RUNNER }}
         ATTEMPT: ${{ github.run_attempt }}
         EVENT: ${{ github.event_name }}
         HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         REPO: ${{ github.repository }}
       run: |
-        box=false
-        if [ "$BOX" = on ] && [ "$ATTEMPT" = 1 ]; then
+        first=false
+        if [ "$ATTEMPT" = 1 ]; then
           case "$EVENT" in
-            push | workflow_dispatch) box=true ;;
-            pull_request) [ "$HEAD_REPO" = "$REPO" ] && box=true ;;
+            push | workflow_dispatch) first=true ;;
+            pull_request) [ "$HEAD_REPO" = "$REPO" ] && first=true ;;
           esac
         fi
+        box=false; blacksmith=false
+        if [ "$first" = true ] && [ "$BOX" = on ]; then box=true
+        elif [ "$first" = true ] && [ "$RUNNER" = blacksmith ]; then blacksmith=true
+        fi
         echo "box=$box" >> "$GITHUB_OUTPUT"
-        echo "heavy lanes on the own box: $box"
+        echo "blacksmith=$blacksmith" >> "$GITHUB_OUTPUT"
+        echo "heavy lanes on the own box: $box; on Blacksmith: $blacksmith"
     - name: Select lanes from changed paths
       id: scope
       env:
@@ -150,7 +164,7 @@ jobs:
     # its lane's preflight switch, and every selected lane runs after a failure.
     needs: preflight
     if: needs.preflight.outputs.check_shard == 'true' || needs.preflight.outputs.checks_box_policy == 'true' || needs.preflight.outputs.check_docs == 'true' || needs.preflight.outputs.checks_arc_a2a == 'true' || needs.preflight.outputs.checks_clawrouter_access == 'true' || needs.preflight.outputs.checks_clawrouter_router == 'true' || needs.preflight.outputs.checks_console == 'true' || needs.preflight.outputs.checks_clawsweeper_worker == 'true' || needs.preflight.outputs.checks_crabbox_coordinator == 'true' || needs.preflight.outputs.checks_docs_site == 'true' || needs.preflight.outputs.checks_edge_logs == 'true' || needs.preflight.outputs.checks_edge_rules == 'true' || needs.preflight.outputs.checks_zone_security == 'true' || needs.preflight.outputs.checks_website == 'true' || needs.preflight.outputs.checks_octopool == 'true' || needs.preflight.outputs.checks_keycloak == 'true' || needs.preflight.outputs.checks_customers_tofu_test == 'true' || needs.preflight.outputs.checks_estate_tofu_test == 'true'
-    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || 'ubuntu-latest' }}
+    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
     # check-shard (lane, scope in preflight)
@@ -706,7 +720,7 @@ jobs:
   security-fast:
     needs: preflight
     if: needs.preflight.outputs.security_fast == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -789,7 +803,7 @@ jobs:
   checks-roles:
     needs: preflight
     if: needs.preflight.outputs.checks_roles == 'true'
-    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || 'ubuntu-latest' }}
+    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -944,7 +958,7 @@ jobs:
     # Steps copied from that repo's ci.yml, run in ui/.
     needs: preflight
     if: needs.preflight.outputs.checks_ui == 'true'
-    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || 'ubuntu-latest' }}
+    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 20
     defaults:
       run:
@@ -987,7 +1001,7 @@ jobs:
     # rounds each job up to a whole minute.
     needs: preflight
     if: needs.preflight.outputs.checks_extensions == 'true'
-    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || 'ubuntu-latest' }}
+    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -1038,7 +1052,7 @@ jobs:
     # admin password is a throwaway value for this runner only.
     needs: preflight
     if: needs.preflight.outputs.checks_ui_sign_in == 'true'
-    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || 'ubuntu-latest' }}
+    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 20
     defaults:
       run:
@@ -1099,7 +1113,7 @@ jobs:
   checks-customers-recommended-setup:
     needs: preflight
     if: needs.preflight.outputs.checks_customers_recommended_setup == 'true'
-    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || 'ubuntu-latest' }}
+    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -1136,7 +1150,7 @@ jobs:
   checks-security-monitoring:
     needs: preflight
     if: needs.preflight.outputs.checks_security_monitoring == 'true'
-    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || 'ubuntu-24.04' }}
+    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     timeout-minutes: 20
     env:
       WAZUH_KEY_FPR: 0DCFCA5547B19D2A6099506096B3EE5F29111145
@@ -1279,7 +1293,7 @@ jobs:
   checks-workstation:
     needs: preflight
     if: needs.preflight.outputs.checks_workstation == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
