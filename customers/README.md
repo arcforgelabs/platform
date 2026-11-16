@@ -111,7 +111,7 @@ the Keycloak account roles (Part 2) follow. Do not add a version 2 file or a
 | `display_name` | Nothing outside this folder. The name we use for the client. Must be unique. Optional with `login: arcforge` |
 | `legal_name` | Nothing outside this folder. Optional: the registered company name, when it differs |
 | `instance` | The host name. Optional, two digits, default `01` |
-| `login` | The only login method on the Access app |
+| `login` | The only login method on the Access app. The Gateway role refuses `email_code` while the pinned OpenClaw cannot read Cloudflare's email-code identity (`openclaw_gateway_email_code_ready`) |
 | `staff.email_domain` or `staff.emails` | `email_code` only. The `<client id> staff` Access group. `staff.emails` is also OpenClaw's `allowUsers`. Refused with `login: arcforge` |
 | `support_email` | The shared `Arc Forge support (customers)` Access group (on the SSH app only while `support_access` is open), OpenClaw's `identityScopes` (admin), and the only certificate name sshd accepts as `arcforge` |
 | `agent_name` | `openclaw onboard --agent-name` |
