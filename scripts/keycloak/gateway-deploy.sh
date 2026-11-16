@@ -33,10 +33,10 @@ PLATFORM_TOFU="${PLATFORM_TOFU:-/usr/local/sbin/platform-tofu}"
 RUN_DIR="${KEYCLOAK_RUN_DIR:-/run}"
 FETCH_THEME="${KEYCLOAK_FETCH_THEME:-$REPO/scripts/keycloak/fetch-theme.py}"
 
-usage() { die "usage: gateway-deploy.sh keys|playbook|realm|mail-delivery|bootstrap-delivery|management-handoff|console-handoff|migrate-management|check-management|retire-bootstrap|master-events|profile-schema|profile-schema-bootstrap|profile-review|profile-adopt|staff-status|staff-invite"; }
+usage() { die "usage: gateway-deploy.sh keys|playbook|realm|mail-delivery|bootstrap-delivery|bootstrap-regrant|management-handoff|console-handoff|migrate-management|check-management|retire-bootstrap|master-events|profile-schema|profile-schema-bootstrap|profile-review|profile-adopt|staff-status|staff-invite"; }
 [ $# -eq 1 ] || usage
 step="$1"
-case "$step" in keys | playbook | realm | mail-delivery | bootstrap-delivery | management-handoff | console-handoff | migrate-management | check-management | retire-bootstrap | master-events | profile-schema | profile-schema-bootstrap | profile-review | profile-adopt | staff-status | staff-invite) ;; *) usage ;; esac
+case "$step" in keys | playbook | realm | mail-delivery | bootstrap-delivery | bootstrap-regrant | management-handoff | console-handoff | migrate-management | check-management | retire-bootstrap | master-events | profile-schema | profile-schema-bootstrap | profile-review | profile-adopt | staff-status | staff-invite) ;; *) usage ;; esac
 
 need_root
 # Local artifact operations neither read credentials nor contact a provider.
@@ -206,6 +206,22 @@ bootstrap_delivery() {
   bootstrap_env
   mail_env
   deliver_env "KEYCLOAK_CLIENT_ID KEYCLOAK_CLIENT_SECRET KEYCLOAK_ACCESS_TOKEN" TF_VAR_mail_token
+  KEYCLOAK_DELIVER_MODES=apply deliver_env "" \
+    TF_VAR_management_auth_realm TF_VAR_management_client_id TF_VAR_management_client_secret
+  say "bootstrap client in apply/keycloak.env only, until management-handoff"
+}
+
+# A new realm-management role for the durable client (#1357). Keycloak refuses
+# to let a client grant itself an admin role it does not hold, so the reviewed
+# apply that adds it runs once with the master bootstrap client, the same way
+# the first apply did: this puts that client in apply/keycloak.env ONLY (the
+# plan file gets none; the mail token stays). Run the count, the reviewed apply
+# with Samuel's go, then management-handoff, which keeps the stored durable
+# client and puts it back in both files. Refused before the durable client
+# exists: then bootstrap-delivery is the step.
+bootstrap_regrant() {
+  has management-client || die "no secret/$KV/management-client: use bootstrap-delivery; nothing delivered"
+  bootstrap_env
   KEYCLOAK_DELIVER_MODES=apply deliver_env "" \
     TF_VAR_management_auth_realm TF_VAR_management_client_id TF_VAR_management_client_secret
   say "bootstrap client in apply/keycloak.env only, until management-handoff"
@@ -503,6 +519,7 @@ case "$step" in
   retire-bootstrap) retire_bootstrap ;;
   mail-delivery) mail_delivery ;;
   bootstrap-delivery) bootstrap_delivery ;;
+  bootstrap-regrant) bootstrap_regrant ;;
   management-handoff) management_handoff ;;
   console-handoff) console_handoff ;;
   master-events) master_events ;;

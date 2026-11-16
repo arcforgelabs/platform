@@ -184,7 +184,7 @@ def request(command, config, data=None):
                         and not wire.startswith(("sitting", "key-window", "admit", "job-")) for wire in wires)):
             setup = sitting
     # #1191: the customer Keycloak mail token into its plan and apply key files, Haven only.
-    mail = re.fullmatch(r"1191 keycloak-(mail-delivery|bootstrap-delivery|management-handoff) [0-9a-f]{40}", command_checked)
+    mail = re.fullmatch(r"1191 keycloak-(mail-delivery|bootstrap-delivery|bootstrap-regrant|management-handoff) [0-9a-f]{40}", command_checked)
     # #1212/#1166: the console's two Keycloak admin keys into OpenBao, Haven only.
     mail = mail or re.fullmatch(r"1212 (keycloak-console-handoff|keycloak-host-key-scopes|bootstrap-apply-revoke) [0-9a-f]{40}", command_checked)
     widgets = re.fullmatch(r"1184 widgets-(state-key|bootstrap-plan|bootstrap|mint|setup|finish-mint|remint|plan|apply|reconcile|clear-bootstrap-marker) [0-9a-f]{40}", command_checked)
