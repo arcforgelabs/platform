@@ -133,3 +133,22 @@ run "url_as_host_is_refused" {
 
   expect_failures = [var.accounts_hostname]
 }
+
+run "accounts_front_door_goes_to_console" {
+  command = plan
+
+  assert {
+    condition     = cloudflare_ruleset.redirect.phase == "http_request_dynamic_redirect" && length(cloudflare_ruleset.redirect.rules) == 1
+    error_message = "One single-redirect rule for the accounts front door."
+  }
+
+  assert {
+    condition     = cloudflare_ruleset.redirect.rules[0].action_parameters.from_value.target_url.value == "https://platform.arcforge.au/" && cloudflare_ruleset.redirect.rules[0].action_parameters.from_value.status_code == 302
+    error_message = "The accounts front door goes to the console with a 302."
+  }
+
+  assert {
+    condition     = !strcontains(cloudflare_ruleset.redirect.rules[0].expression, "login-actions") && !strcontains(cloudflare_ruleset.redirect.rules[0].expression, "openid-connect")
+    error_message = "The redirect never touches the sign-in, reset or token paths."
+  }
+}

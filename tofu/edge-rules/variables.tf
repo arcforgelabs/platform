@@ -54,3 +54,14 @@ variable "login_rate_limit" {
     error_message = "requests_per_period must be 2 or more."
   }
 }
+
+variable "console_hostname" {
+  type        = string
+  description = "The customer console (tofu/console). A sign-in that starts on the accounts host with no app to return to ends here."
+  default     = "platform.arcforge.au"
+
+  validation {
+    condition     = endswith(var.console_hostname, ".${var.zone_name}") && !startswith(var.console_hostname, "http")
+    error_message = "Give a host name in the zone, with no https:// and no path."
+  }
+}

@@ -94,3 +94,35 @@ resource "cloudflare_ruleset" "rate_limit" {
     },
   ]
 }
+
+# A person who opens the sign-in host itself, or finishes "Forgot password?"
+# with no app to go back to, lands on Keycloak's account page. Send the bare
+# host and the account page's front door to the console; the console's own
+# sign-in brings them back signed in. Deeper account pages (passkeys,
+# password) still work (Samuel, 16 Nov 2026).
+resource "cloudflare_ruleset" "redirect" {
+  zone_id     = data.cloudflare_zone.site.zone_id
+  name        = "Arc Forge redirects"
+  description = "Single redirects for ${var.zone_name}, from tofu/edge-rules."
+  kind        = "zone"
+  phase       = "http_request_dynamic_redirect"
+
+  rules = [
+    {
+      ref         = "accounts_front_door_to_console"
+      description = "accounts: the bare host and the account page front door go to the console"
+      expression  = "${local.accounts} and http.request.uri.path in {\"/\" \"/realms/arcforge\" \"/realms/arcforge/\" \"/realms/arcforge/account\" \"/realms/arcforge/account/\"}"
+      action      = "redirect"
+      enabled     = true
+      action_parameters = {
+        from_value = {
+          status_code           = 302
+          preserve_query_string = false
+          target_url = {
+            value = "https://${var.console_hostname}/"
+          }
+        }
+      }
+    },
+  ]
+}
