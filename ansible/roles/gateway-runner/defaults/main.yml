@@ -148,8 +148,9 @@ platform_order_runner_resume: ""
 # ClawRouter for paid boxes (tasks/clawrouter.yml). Off: only its activation
 # Deploy record turns it on, with a reviewed pull request that sets these for
 # the gateway (ansible/inventory/hosts.yml, group gateway).
-# platform_clawrouter_enabled writes /etc/arcforge/platform/clawrouter.enabled:
-# the order runner then gives each box its router policy, budget and key.
+# platform_clawrouter_enabled writes /etc/arcforge/platform/clawrouter.enabled
+# once the admin token and the OpenAI boxes key are placed: the order runner
+# then gives each box its account's grant and its router policy, budget and key.
 # platform_clawrouter_meter_enabled starts the usage meter timer; the meter
 # service also needs the marker.
 platform_clawrouter_enabled: false

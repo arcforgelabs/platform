@@ -5,6 +5,7 @@
     platform-clawrouter meter
     platform-clawrouter snapshot
     platform-clawrouter rotate-admin-token
+    platform-clawrouter reset-grants
 
 Samuel, 11 Nov 2026 (ClawRouter as an account feature): day one is ONE shared
 router that Arc Forge runs (clawrouter.arcforge.au), one tenant per account and
@@ -75,6 +76,13 @@ rotate-admin-token (attended; the router upgrade record #1287 and the
   not finish leaves either the token's name (the next run's batch revokes it
   first) or admin-token.new (the next run keeps it if the router takes it,
   with no approval). It needs no activation marker.
+
+reset-grants (attended; after replace-key of the OpenAI boxes key): every
+  account with a box policy, or with a grant this job made (label
+  GRANT_LABEL), gets its grant tenants/<account id>/openai set again from
+  OPENAI_KEY (PUT ?mode=replace). The key file is read and checked before the
+  first write. A stop part way is safe to run again. Then the old key is
+  revoked at OpenAI (record step). Needs the activation marker.
 
 Files (names only; never printed; each is one line, placed with place-key,
 but the admin token, which rotate-admin-token writes):
@@ -303,6 +311,33 @@ def ensure_grant(router: Router, account: str, key_path: str = OPENAI_KEY) -> st
                {"provider": "openai", "kind": "api_key", "credential": openai_key_text(key_path),
                 "label": GRANT_LABEL, "enabled": True})
     return "OpenAI grant set"
+
+
+def reset_grants(router: Router, key_path: str = OPENAI_KEY) -> str:
+    """Set every account's OpenAI grant again from the placed key (a rotation)."""
+    value = openai_key_text(key_path)
+    accounts = {p.get("tenantId") for p in router.policies() if p["policyId"].startswith(POLICY_PREFIX)}
+    reply = router.get("/v1/admin/upstream-grants")
+    rows = reply.get("grants") if isinstance(reply, dict) else None
+    if not isinstance(rows, list):
+        raise Refused("the router gave no grant list")
+    for row in rows:
+        key = row.get("key") if isinstance(row, dict) else None
+        parts = key.split("/") if isinstance(key, str) else []
+        if len(parts) == 4 and parts[:2] == ["oauth", "tenants"] and parts[3] == "openai" \
+                and row.get("label") == GRANT_LABEL:
+            accounts.add(parts[2])
+    accounts = sorted(a for a in accounts if isinstance(a, str) and ACCOUNT_ID.fullmatch(a))
+    done = 0
+    for account in accounts:
+        try:
+            router.put(f"/v1/admin/upstream-grants/tenants/{account}/openai?mode=replace",
+                       {"provider": "openai", "kind": "api_key", "credential": value,
+                        "label": GRANT_LABEL, "enabled": True})
+        except HTTPError as error:
+            raise Refused(f"{error} at account {account}; {done} of {len(accounts)} set; run it again") from None
+        done += 1
+    return f"OpenAI grant set again for {done} accounts"
 
 
 def ensure_box(router: Router, box: str, account: str, sku: str, catalogue: dict,
@@ -795,9 +830,9 @@ def load_catalogue(root: str) -> dict:
 
 def main(argv: list) -> int:
     usage = __doc__.split("\n\n")[1]
-    if len(argv) < 2 or argv[1] not in ("ensure-box", "meter", "snapshot", "rotate-admin-token") \
+    if len(argv) < 2 or argv[1] not in ("ensure-box", "meter", "snapshot", "rotate-admin-token", "reset-grants") \
             or (argv[1] == "ensure-box") != (len(argv) == 5) \
-            or (argv[1] in ("meter", "snapshot", "rotate-admin-token") and len(argv) != 2):
+            or (argv[1] in ("meter", "snapshot", "rotate-admin-token", "reset-grants") and len(argv) != 2):
         print(usage, file=sys.stderr)
         return 2
     if os.geteuid() != 0:
@@ -821,6 +856,15 @@ def main(argv: list) -> int:
             return 0
         with open(ADMIN_TOKEN) as f:
             token = admin_token(f.read())
+        if argv[1] == "reset-grants":
+            # One admin change at a time, and no role run swaps the tools meanwhile.
+            rs = load_module("platform_role_self", ROLE_SELF)
+            rs.host_lock("clawrouter-admin")
+            rs.host_lock(rs.ROLE_LOCK, shared=True)
+            with tree_of_main() as root:
+                router = Router({"admin_token": token, **access_token(root)})
+            print("platform-clawrouter: " + reset_grants(router), flush=True)
+            return 0
         if argv[1] == "snapshot":
             # No role run swaps the tools while the snapshot reads (Arc's route, #1287).
             rs = load_module("platform_role_self", ROLE_SELF)

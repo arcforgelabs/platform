@@ -163,6 +163,47 @@ class EnsureBox(unittest.TestCase):
             c.budget_micros("team-server", {"team-server": {"router_budget_aud_month": 1}})
 
 
+class ResetGrants(unittest.TestCase):
+    def run_reset(self, fake, openai=OPENAI):
+        with tempfile.TemporaryDirectory() as d:
+            key = os.path.join(d, "openai-boxes-key")
+            if openai is not None:
+                os.close(os.open(key, os.O_WRONLY | os.O_CREAT, 0o600))
+                Path(key).write_text(openai + "\n")
+            return c.reset_grants(c.Router(CREDS, fake), key)
+
+    def test_every_box_account_and_every_grant_of_ours_is_set_again(self):
+        policies = [TEMPLATE, {"policyId": "box_bx4k9t", "tenantId": "c7k2mq"},
+                    {"policyId": "box_c235hc", "tenantId": "c235hc"}, {"policyId": "box_bx9k2m", "tenantId": "c7k2mq"}]
+        grants = [{"key": "oauth/tenants/c9q4wd/openai", "label": c.GRANT_LABEL},  # a box since removed
+                  {"key": "oauth/clawsweeper/openai", "label": "arcforge OpenAI API (clawsweeper project)"},
+                  {"key": "oauth/tenants/c5x8pz/openai", "label": "someone else's"}]
+        fake = FakeRouter(policies, grants=grants)
+        note = self.run_reset(fake)
+        puts = [x for x in fake.calls if x[0] == "PUT"]
+        self.assertEqual([x[1] for x in puts], [f"/v1/admin/upstream-grants/tenants/{a}/openai?mode=replace"
+                                                for a in ("c235hc", "c7k2mq", "c9q4wd")])
+        self.assertTrue(all(x[2]["credential"] == OPENAI for x in puts))
+        self.assertEqual(note, "OpenAI grant set again for 3 accounts")
+
+    def test_a_bad_key_stops_before_any_write_and_a_stop_says_how_far(self):
+        for openai in (None, "sk-short"):
+            fake = FakeRouter([{"policyId": "box_c235hc", "tenantId": "c235hc"}])
+            with self.assertRaises(c.Refused) as refused:
+                self.run_reset(fake, openai)
+            self.assertEqual(fake.calls, [])
+
+        class Failing(FakeRouter):
+            def __call__(self, method, url, headers, body=None):
+                if method == "PUT" and "c7k2mq" in url:
+                    raise c.HTTPError(503)
+                return super().__call__(method, url, headers, body)
+        fake = Failing([{"policyId": "box_c235hc", "tenantId": "c235hc"}, {"policyId": "box_bx4k9t", "tenantId": "c7k2mq"}])
+        with self.assertRaisesRegex(c.Refused, "HTTP 503 at account c7k2mq; 1 of 2 set") as refused:
+            self.run_reset(fake)
+        self.assertNotIn("QQQQ", str(refused.exception))
+
+
 class Meter(unittest.TestCase):
     NOW = 1_794_600_000  # 2026-11-13 UTC
 
@@ -311,10 +352,19 @@ class Install(unittest.TestCase):
         tasks = (FILES.parent / "tasks" / "clawrouter.yml").read_text()
         write = tasks.split("- name: Write the ClawRouter enabled marker\n")[1].split("\n- name:")[0]
         self.assertIn("dest: " + c.ENABLED + "\n", write)
-        self.assertTrue(write.rstrip().endswith("when: platform_clawrouter_enabled"))
+        self.assertTrue(write.rstrip().endswith("when: platform_clawrouter_ready | bool"))
         remove = tasks.split("- name: Remove the ClawRouter enabled marker\n")[1].split("\n- name:")[0]
         self.assertIn("path: " + c.ENABLED + "\n", remove)
-        self.assertTrue(remove.rstrip().endswith("when: not platform_clawrouter_enabled"))
+        self.assertTrue(remove.rstrip().endswith("when: not (platform_clawrouter_ready | bool)"))
+        # Ready = the switch AND both key files placed root-only; never a failed role run.
+        ready = tasks.split("- name: Decide whether the ClawRouter router step can be on\n")[1].split("\n- name:")[0]
+        self.assertIn("platform_clawrouter_enabled and", ready)
+        check = tasks.split("- name: Check the ClawRouter key files before the marker\n")[1].split("\n- name:")[0]
+        self.assertIn("loop: [admin-token, openai-boxes-key]", check)
+        self.assertEqual(os.path.dirname(c.ADMIN_TOKEN), os.path.dirname(c.OPENAI_KEY))
+        self.assertIn("path: \"" + os.path.dirname(c.OPENAI_KEY) + "/{{ item }}\"", check)
+        self.assertNotIn("ansible.builtin.assert", tasks)
+        self.assertNotIn("ansible.builtin.fail", tasks)
         self.assertIn("ConditionPathExists=" + c.ENABLED, (FILES / "platform-clawrouter-meter.service").read_text())
         self.assertNotIn("platform-clawrouter", defaults.split("platform_mint_scripts:")[1].split("\n\n")[0])
 
