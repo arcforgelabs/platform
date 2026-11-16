@@ -926,6 +926,25 @@ class IntegrationTests(unittest.TestCase):
                 client.deliver_approval(123, cfg, lambda **_: {"accepted": False}, audience=cfg["samuel_private_audience"], expected_path="kv-admin/data/cloudflare/master")
             self.assertNotIn(uri, str(error.exception))
 
+    def test_config_without_staff_issuer_uses_the_pinned_staff_realm(self):
+        # Deploy #1334 and #1357: Haven's config had no staff_issuer, and the pickup stopped on a bare KeyError.
+        cfg = {"samuel_private_audience": "private:samuel-fixture"}
+        def pickup(uri):
+            return json.dumps({"pid": 123, "verification_uri_complete": uri,
+                               "request_path": "kv-admin/data/cloudflare/master", "user_code": "SYNTHETIC"}).encode()
+        sent = []
+        good = client.STAFF_ISSUER + "/device?user_code=SYNTHETIC"
+        with patch.object(client, "request", return_value=pickup(good)):
+            receipt = client.deliver_approval(123, cfg, lambda **m: sent.append(m) or {"accepted": True, "id": "r1"},
+                                              audience=cfg["samuel_private_audience"], expected_path="kv-admin/data/cloudflare/master")
+        self.assertTrue(receipt["delivered"])
+        self.assertIn(good, sent[0]["message"])
+        for bad in (b'{"pid": 123}', b"[]", pickup("https://staff.example/realms/staff/device?user_code=SYNTHETIC")):
+            with self.subTest(bad=bad), patch.object(client, "request", return_value=bad), self.assertRaises(client.Refused):
+                client.deliver_approval(123, cfg, lambda **m: {"accepted": True, "id": "r2"},
+                                        audience=cfg["samuel_private_audience"], expected_path="kv-admin/data/cloudflare/master")
+        self.assertEqual(len(sent), 1)
+
     def test_admit_checks_the_route_and_sudo_and_runs_nothing(self):
         # Deploy gate step 2: an agent asks "would the gateway admit this job?" before the go.
         sha = "a" * 40

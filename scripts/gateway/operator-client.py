@@ -138,6 +138,9 @@ KEY_SLOTS = {
 KEYED = r"1166 order-(place-key|replace-key)-(" + "|".join(KEY_SLOTS) + r")"
 # #1166: the staff set-up email takes one managed staff email on the input.
 STAFF_INVITE = r"1166 keycloak-staff-invite [0-9a-f]{40}"
+# The staff Keycloak realm that signs every YubiKey approval link (tofu/staff-keycloak
+# output issuer). A config's staff_issuer wins; without one the client uses this.
+STAFF_ISSUER = "https://prod-staff-keycloak.tail652898.ts.net:8443/realms/staff"
 STAFF_EMAIL = r"(?!identity@)[a-z0-9][a-z0-9._+-]{0,63}@arcforge[.]au"
 
 
@@ -413,8 +416,10 @@ def deliver_approval(pid, config, send_private, *, audience, expected_path, cove
     if len(raw) > 8192:
         raise Refused("pickup too large")
     data = json.loads(raw)
-    uri = data["verification_uri_complete"]
-    target, issuer = urlsplit(uri), urlsplit(config["staff_issuer"])
+    uri = data.get("verification_uri_complete") if isinstance(data, dict) else None
+    if not isinstance(uri, str):
+        raise Refused("pickup has no approval link")
+    target, issuer = urlsplit(uri), urlsplit(config.get("staff_issuer") or STAFF_ISSUER)
     if data.get("pid") != int(pid) or target.scheme != "https" or target.netloc != issuer.netloc or target.username or target.password or len(uri) > 4096 or any(ord(c) < 32 for c in uri):
         raise Refused("pickup did not match live job and issuer")
     code = data.get("user_code", "")
