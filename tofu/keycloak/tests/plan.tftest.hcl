@@ -234,6 +234,38 @@ run "console_client_when_it_has_an_address" {
   }
 }
 
+run "console_account_page_acts_as_the_person" {
+  command = plan
+
+  variables {
+    console_hostname = "platform.arcforge.au"
+  }
+
+  assert {
+    condition     = keycloak_openid_client.me_account[0].access_type == "PUBLIC" && keycloak_openid_client.me_account[0].pkce_code_challenge_method == "S256" && !keycloak_openid_client.me_account[0].full_scope_allowed && !keycloak_openid_client.me_account[0].direct_access_grants_enabled && !keycloak_openid_client.me_account[0].implicit_flow_enabled
+    error_message = "The account page client has no secret, needs PKCE, and gets only the roles mapped to it."
+  }
+
+  assert {
+    condition     = keycloak_openid_client.me_account[0].valid_redirect_uris == toset(["https://platform.arcforge.au/api/me/account/done"])
+    error_message = "The account page client returns only to the console's account route."
+  }
+
+  assert {
+    condition     = toset(keys(keycloak_generic_role_mapper.me_account)) == toset(["view-profile", "manage-account", "manage-account-links"])
+    error_message = "The token holds only the stock account page roles: no admin role."
+  }
+}
+
+run "no_account_page_client_without_a_console" {
+  command = plan
+
+  assert {
+    condition     = length(keycloak_openid_client.me_account) == 0 && length(keycloak_generic_role_mapper.me_account) == 0
+    error_message = "No console address, no account page client."
+  }
+}
+
 run "issuer_is_a_host_name" {
   command = plan
 

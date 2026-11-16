@@ -49,7 +49,7 @@ export function NavUser() {
               align='end'
               sideOffset={4}
             >
-              <UserMenuItems me={me} onSignOut={() => setOpen(true)} />
+              <UserMenuItems onSignOut={() => setOpen(true)} />
             </DropdownMenuContent>
           </DropdownMenu>
         </SidebarMenuItem>
