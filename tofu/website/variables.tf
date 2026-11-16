@@ -57,7 +57,7 @@ variable "serve_preview" {
 variable "serve_apex" {
   type        = bool
   description = "Attach the Worker to arcforge.au itself: the address switch off Replit. Needs Samuel's go and the Replit A record gone first (README, Address switch). The custom domain cannot share the name with another record."
-  default     = true
+  default     = false
 }
 
 variable "website_repository" {

@@ -20,7 +20,7 @@ variables {
   upload_secret_access_key = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 }
 
-run "serves_the_test_address_and_arcforge_au" {
+run "first_apply_serves_only_the_test_address" {
   command = plan
 
   assert {
@@ -59,21 +59,21 @@ run "serves_the_test_address_and_arcforge_au" {
   }
 
   assert {
-    condition     = cloudflare_workers_custom_domain.apex[0].hostname == "arcforge.au" && cloudflare_workers_custom_domain.apex[0].service == "arcforge-website" && output.url == "https://arcforge.au/"
-    error_message = "arcforge.au goes to the site Worker (the address switch, Deploy #1365)."
+    condition     = length(cloudflare_workers_custom_domain.apex) == 0 && output.url == null
+    error_message = "arcforge.au stays on Replit until the address switch."
   }
 }
 
-run "way_back" {
+run "address_switch" {
   command = plan
 
   variables {
-    serve_apex = false
+    serve_apex = true
   }
 
   assert {
-    condition     = length(cloudflare_workers_custom_domain.apex) == 0 && output.url == null
-    error_message = "serve_apex = false takes arcforge.au off the Worker."
+    condition     = cloudflare_workers_custom_domain.apex[0].hostname == "arcforge.au" && output.url == "https://arcforge.au/"
+    error_message = "serve_apex = true puts arcforge.au on the Worker."
   }
 }
 
