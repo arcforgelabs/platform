@@ -388,6 +388,49 @@ class WorkflowRun(Repo):
         self.assertIn("check_shard=true\n", out)
 
 
+class ReuseAcrossJobs(Repo):
+    """A reused lane runs after all when its job also reads a lane that runs."""
+    def run_pr(self, workflow):
+        Path(".github/workflows").mkdir(parents=True, exist_ok=True)
+        Path(".github/workflows/ci.yml").write_text(workflow)
+        git("add", ".")
+        git("commit", "-q", "-m", "workflow")
+        base = git("rev-parse", "HEAD")
+        for path in ("ansible/x.yml", "tofu/x.tf"):
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+            Path(path).write_text("x\n")
+        git("add", ".")
+        git("commit", "-q", "-m", "change")
+        env = {"SCOPES": '{"checks-roles": ["ansible/**"], "check-shard": ["tofu/**"]}', "REUSE_LANES": "checks-roles",
+               "EVENT": "pull_request", "BASE": base, "HEAD": git("rev-parse", "HEAD"), "GH_TOKEN": "t", "REPO": "o/r",
+               "PR_REF": "refs/pull/7/merge", "HEAD_REPO": "o/r", "REUSE": ""}
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, env), mock.patch.object(s, "cache_refs", lambda *a: {"refs/heads/main"}), \
+                contextlib.redirect_stdout(out):
+            s.main()
+        return out.getvalue()
+
+    def test_a_chain_of_jobs_takes_back_each_linked_lane(self):
+        jobs = {"one": {"a", "b"}, "two": {"b", "c"}, "three": {"d"}}
+        self.assertEqual(s.unreuse(jobs, ["a", "b", "d"], {"c"}), {"a", "b"})
+        self.assertEqual(s.unreuse(jobs, ["a", "b", "d"], set()), set())
+        self.assertEqual(s.unreuse(None, ["a"], {"c"}), set())
+
+    def test_a_reused_lane_alone_in_its_job_stays_reused(self):
+        out = self.run_pr(WF)
+        self.assertIn("checks_roles=false\n", out)
+        self.assertIn("reused=checks-roles\n", out)
+        self.assertIn('selected_jobs=["check-additional"]\n', out)
+
+    def test_a_reused_lane_whose_job_reads_a_running_lane_runs(self):
+        # Like checks-roles, whose OpenBao step reads roles_openbao.
+        wf = WF.replace("    - run: roles\n", "    - run: roles\n    - if: needs.preflight.outputs.check_shard == 'true'\n      run: more\n")
+        out = self.run_pr(wf)
+        self.assertIn("checks_roles=true\n", out)
+        self.assertIn("reused=\n", out)
+        self.assertIn('selected_jobs=["check-additional","checks-roles"]\n', out)
+
+
 class SelectedJobs(unittest.TestCase):
     def test_lists_each_job_that_reads_a_selected_lane(self):
         lanes = {"checks-roles": [], "check-shard": []}

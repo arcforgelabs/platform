@@ -183,15 +183,35 @@ def job_lanes(text, lanes):
     return {names[m] for m in LANE_OUTPUT.findall(text) if m in names}
 
 
-def selected_jobs(text, lanes, on):
-    """The jobs that read a selected lane (they must run, not skip), or None when ci.yml does not read."""
+def lane_jobs(text, lanes):
+    """{job: the lanes it reads} for each job outside SHARED_JOBS, or None when ci.yml does not read."""
     head, sep, body = (text or "").partition("\njobs:\n")
     marks = list(JOB.finditer(body))
     if not sep or not marks:
         return None
-    jobs = {m.group(1): body[m.start():marks[i + 1].start() if i + 1 < len(marks) else len(body)]
-            for i, m in enumerate(marks)}
-    return sorted(j for j, t in jobs.items() if j not in SHARED_JOBS and job_lanes(t, lanes) & on)
+    return {m.group(1): job_lanes(body[m.start():marks[i + 1].start() if i + 1 < len(marks) else len(body)], lanes)
+            for i, m in enumerate(marks) if m.group(1) not in SHARED_JOBS}
+
+
+def selected_jobs(text, lanes, on):
+    """The jobs that read a selected lane (they must run, not skip), or None when ci.yml does not read."""
+    jobs = lane_jobs(text, lanes)
+    return None if jobs is None else sorted(j for j, read_ in jobs.items() if read_ & on)
+
+
+def unreuse(jobs, reused, on):
+    """The reused lanes that must run after all: a job that reads one also reads a lane that runs.
+
+    Such a job runs anyway (its other lane is on) and gates on its own lane
+    too, so its old pass would be skipped while the gate needs the job."""
+    back, changed = set(), True
+    while changed:
+        changed = False
+        for lane in set(reused) - back:
+            if any(lane in read_ and read_ & (on | back) for read_ in (jobs or {}).values()):
+                back.add(lane)
+                changed = True
+    return back
 
 
 def workflow_lanes(old, new):
@@ -359,16 +379,21 @@ def main():
     reused, selected = [], set()
     for lane, globs in scopes.items():
         pats = [regex(g) for g in globs]
-        on = every or lane in workflow_on or any(p.match(f) for f in diff for p in pats)
-        if on and reuse_on and lane in prints and reusable(lane, prints[lane], refs_for, allowed):
-            on = False
+        if not (every or lane in workflow_on or any(p.match(f) for f in diff for p in pats)):
+            continue
+        if reuse_on and lane in prints and reusable(lane, prints[lane], refs_for, allowed):
             reused.append(lane)
-        if on:
+        else:
             selected.add(lane)
-        print(f"{lane.replace('-', '_')}={'true' if on else 'false'}")
+    text = read(WORKFLOW)
+    back = unreuse(lane_jobs(text, scopes), reused, selected)
+    selected |= back
+    reused = [lane for lane in reused if lane not in back]
+    for lane in scopes:
+        print(f"{lane.replace('-', '_')}={'true' if lane in selected else 'false'}")
     # platform/ci-gate fails when one of these jobs is skipped: a broken
     # needs: or if: on a lane job must not pass as "skipped".
-    print("selected_jobs=" + json.dumps(selected_jobs(read(WORKFLOW), scopes, selected), separators=(",", ":")))
+    print("selected_jobs=" + json.dumps(selected_jobs(text, scopes, selected), separators=(",", ":")))
     print("fingerprints=" + json.dumps(prints, separators=(",", ":")))
     print("reused=" + ",".join(reused))
 
