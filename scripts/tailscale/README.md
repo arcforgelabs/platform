@@ -66,7 +66,7 @@ a red or empty plan against main-only stacks is expected; not a merge signal.
 
 Reviews of this PR are **Rig** reviews (not Samuel), unless Samuel writes them.
 
-## Tailworm check (arcforgelabs/security#11, P1)
+## Tailworm check (#1431, P1)
 
 Two read-only scripts. Neither needs root or a credential, and neither writes
 anything.

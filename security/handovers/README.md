@@ -1,5 +1,7 @@
 # Security handovers
 
+> History. Moved from `arcforgelabs/security` on 17 November 2026. Each open issue linked below now has a copy in this repository with the `Security:` title prefix (#1423 to #1438). Current state is on those issues, not in this table.
+
 One file per piece of security work that is in flight. Each file says what is done, what is open, what needs Samuel, and where to start. Start here.
 
 ## Rules for a handover file
@@ -19,7 +21,7 @@ One file per piece of security work that is in flight. Each file says what is do
 | OpenBao deployment | [plans/openbao-handover.md](../plans/openbao-handover.md) | [#15](https://github.com/arcforgelabs/security/pull/15) | Proposal only, nothing built. The five decisions go to a separate decision project with visuals. Step 6 depends on #14. |
 | Wazuh and Grafana Cloud monitoring | [plans/wazuh-grafana-monitoring.md](../plans/wazuh-grafana-monitoring.md) | [#16](https://github.com/arcforgelabs/security/pull/16) | Plan merged (#16), nothing built. Starts at "Where to pick up". Waits on Samuel's six step-1 decisions and the forge-server question. Depends on the OpenBao plan and #14. |
 | gateway.arcforge.au outage | In the issue | [#23](https://github.com/arcforgelabs/security/issues/23) | Open, not fixed. A Cloudflare DNS delete at about 03:36 UTC on 26 Oct has no known actor: treat it as a possible security event until someone confirms it. |
-| prod-forge-work audit | [prod-forge-work-audit.md](prod-forge-work-audit.md) (on #26 until it merges) | [#26](https://github.com/arcforgelabs/security/pull/26), [#25](https://github.com/arcforgelabs/security/issues/25) | All six fixes unapplied. Each waits on Samuel's yes. |
+| prod-forge-work audit | [prod-forge-work-audit.md](prod-forge-work-audit.md); [apply plan](prod-forge-work-six-fixes-plan.md) | [#26](https://github.com/arcforgelabs/security/pull/26), [#25](https://github.com/arcforgelabs/security/issues/25) | All six fixes unapplied. Each waits on Samuel's yes. |
 | Bitwarden vault timeout policy | [bitwarden-timeout-policy.md](bitwarden-timeout-policy.md) (on #24 until it merges) | [#24](https://github.com/arcforgelabs/security/pull/24), [#22](https://github.com/arcforgelabs/security/issues/22) | Open. Domain claim already done ([runbook](../runbooks/bitwarden-domain-claim.md), #20). |
 
 The thread that owns each row adds its own file and fills in its row.
