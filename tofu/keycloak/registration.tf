@@ -1,6 +1,6 @@
-# Self sign-up (account model Part 1, design review 11 Nov 2026). Off until
-# its own Deploy record turns it on, after tofu/edge-rules puts the managed
-# challenge on the sign-up pages.
+# Self sign-up (account model Part 1, design review 11 Nov 2026). On
+# (Samuel, 16 Nov 2026). Its Deploy record applies tofu/edge-rules (the
+# managed challenge on the sign-up pages) before the realm apply.
 #
 # On: the sign-in page shows "New to Arc Forge? Buy a box". Keycloak's stock
 # registration asks for email and name, then a password, then the email
@@ -10,6 +10,6 @@
 # on purchase of its first box, never on its own (Samuel, 11 Nov 2026).
 variable "self_registration_enabled" {
   type        = bool
-  default     = false
-  description = "Let a person register on the sign-in page. Turn on only by Deploy record, after tofu/edge-rules is applied."
+  default     = true
+  description = "Let a person register on the sign-in page. Change only by Deploy record; tofu/edge-rules is applied first."
 }
