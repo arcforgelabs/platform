@@ -86,8 +86,8 @@ variable "sendgrid_lists" {
   description = "SendGrid list id for each notify product and for news. Not secret: set in code after the SendGrid set-up."
 
   validation {
-    condition     = alltrue([for k, v in var.sendgrid_lists : contains(["personal", "team-server", "enterprise", "news"], k) && can(regex("^[0-9a-f-]{36}$", v))])
-    error_message = "Keys are personal, team-server, enterprise or news; values are SendGrid list ids (UUIDs)."
+    condition     = alltrue([for k, v in var.sendgrid_lists : contains(["personal", "team-server", "starter", "standard", "pro", "enterprise", "news"], k) && can(regex("^[0-9a-f-]{36}$", v))])
+    error_message = "Keys are a notify product (personal, team-server, starter, standard, pro, enterprise) or news; values are SendGrid list ids (UUIDs)."
   }
 }
 
