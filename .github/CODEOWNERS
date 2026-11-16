@@ -23,3 +23,6 @@
 /ansible/roles/gateway-runner/files/platform-tofu-sandbox @IAMSamuelRodda
 /scripts/gateway/lanes.toml @IAMSamuelRodda
 /scripts/gateway/queue-check @IAMSamuelRodda
+# Leak guards and their deny list (#1306 steps 5 and 6).
+/scripts/leak-guard/ @IAMSamuelRodda
+/scripts/public-guard/ @IAMSamuelRodda
