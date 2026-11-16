@@ -381,7 +381,7 @@ describe('durable integrated checkout', () => {
     )
     expect(requests).toHaveLength(0)
   })
-  it('shows each plan with its price, GST, AI limit and cancel terms', async () => {
+  it('shows each plan with its sub line, price, GST, AI allowance (never its cost) and cancel terms', async () => {
     const priced = (portal?: string): CheckoutEnv => ({
       ...env(),
       CHECKOUT_CATALOGUE: JSON.stringify([
@@ -392,6 +392,7 @@ describe('durable integrated checkout', () => {
           price_state: 'locked',
           price_aud_month: 865,
           router_budget_aud_month: 20,
+          summary: 'Your own managed AI agent.',
         },
         {
           sku: 'team-server',
@@ -407,9 +408,10 @@ describe('durable integrated checkout', () => {
       {
         sku: 'personal',
         label: 'Personal',
+        summary: 'Your own managed AI agent.',
         price_aud_month: 865,
         gst_percent: 10,
-        ai_limit_aud_month: 20,
+        ai_allowance: true,
         cancel_anytime: true,
         on_sale: true,
       },

@@ -132,6 +132,8 @@ variable "stripe_webhook_secret" {
 locals {
   checkout  = var.checkout_open ? 1 : 0
   catalogue = jsondecode(file(var.catalogue_file))
+  # The plan card's sub line (catalogue/plan-copy.json, beside boxes.json).
+  plan_copy = jsondecode(file("${dirname(var.catalogue_file)}/plan-copy.json"))
   checkout_catalogue = [for sku in sort(keys(var.checkout_price_ids)) : {
     sku         = sku
     label       = try(local.catalogue[sku].label, null)
@@ -141,6 +143,7 @@ locals {
     # an order when the Stripe price differs, so the shown price is the paid one.
     price_aud_month         = try(local.catalogue[sku].draft_price_aud_month, null)
     router_budget_aud_month = try(local.catalogue[sku].router_budget_aud_month, null)
+    summary                 = try(local.plan_copy[sku].summary, null)
   }]
   # The SPA shell the buy pages load, plus the Worker's public routes.
   checkout_public_paths = ["buy", "checkout", "webhooks/stripe", "assets", "fonts", "themes", "theme-boot.js", "favicon.svg", "manifest.webmanifest"]

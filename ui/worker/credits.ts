@@ -11,11 +11,18 @@
 //   CREDITS_MODE = "sandbox" (a rk_test_/sk_test_ key) or "live" (a
 //     restricted rk_live_ key and GST_TAX_RATES); the mode and the key agree"
 //   CREDIT_PACKS = JSON [{sku, label, price_id, price_cents, commit_cents}]
-//   METRONOME_CONFIG = JSON {rate_card_id, credit_product_id, credit_type_id}
+//   METRONOME_CONFIG = JSON {rate_card_id, credit_product_id, credit_type_id,
+//     and from platform-console metronome-values: ai_product_id,
+//     allowance_product_id}
 //   secret METRONOME_API_KEY
 // plus the checkout bindings (CHECKOUT_DB, STRIPE_*), shared with checkout.ts.
 import Stripe from 'stripe'
-import { Rejection, gstRates, type CheckoutEnv } from './checkout'
+import {
+  Rejection,
+  gstRates,
+  planAllowance,
+  type CheckoutEnv,
+} from './checkout'
 
 // The Stripe mode the credits run in, or null when the mode, the key and
 // the tax rates do not agree. A live top-up takes real money, so it needs
@@ -46,7 +53,13 @@ type MetronomeConfig = {
   rate_card_id: string
   credit_product_id: string
   credit_type_id: string
+  // AI use (ClawRouter's router_usage at our cost) and the plan's monthly
+  // AI allowance. Both or neither: with neither, no allowance is added.
+  ai_product_id?: string
+  allowance_product_id?: string
 }
+// One paid month of a plan: the Stripe invoice and its line's period (ms).
+export type PaidMonth = { invoice: string; start: number; end: number }
 type TopUp = {
   id: string
   account_id: string
@@ -111,7 +124,10 @@ function configured(env: CreditsEnv) {
     !mc ||
     !UUID.test(mc.rate_card_id) ||
     !UUID.test(mc.credit_product_id) ||
-    !UUID.test(mc.credit_type_id)
+    !UUID.test(mc.credit_type_id) ||
+    (mc.ai_product_id == null) !== (mc.allowance_product_id == null) ||
+    (mc.ai_product_id != null && !UUID.test(mc.ai_product_id)) ||
+    (mc.allowance_product_id != null && !UUID.test(mc.allowance_product_id))
   )
     reject(503, 'Credits are not configured')
   return {
@@ -252,12 +268,22 @@ export async function ensureContract(
 // not only at the first top-up: the ClawRouter meter names the account by
 // its ingest alias, so a plan-only account needs a customer for its use.
 // Not configured (no Metronome, or a Stripe key of the other mode): nothing.
-// A Metronome failure never fails the plan's webhook; the next paid invoice
-// or the first top-up makes them. Safe to repeat (ensureContract).
-// An order with no account yet is skipped. Nothing here throws.
+// A Metronome failure of the contract never fails the plan's webhook; the
+// next paid invoice or the first top-up makes them. Safe to repeat
+// (ensureContract). An order with no account yet is skipped.
+//
+// A paid month of a plan with an AI allowance (catalogue
+// router_budget_aud_month) also adds that month's allowance: one credit for
+// the invoice's period, used only by AI use, and used before any top-up
+// (priority 1; top-ups are 10). Metronome counts AI use at our cost, the
+// same unit as the ClawRouter stop, so the two agree (Samuel, 16 Nov 2026:
+// the customer sees only the share used). The invoice ID is the uniqueness
+// key, so a repeat adds nothing. A paid month must not lose its allowance:
+// if it cannot be added, this throws 503 and Stripe sends the event again.
 export async function meterOrder(
   env: CreditsEnv,
   orderId: string,
+  month?: PaidMonth,
   now = Date.now()
 ): Promise<'made' | 'skipped' | 'failed'> {
   let c: ReturnType<typeof configured>
@@ -266,17 +292,73 @@ export async function meterOrder(
   } catch {
     return 'skipped'
   }
+  let owner: { account_id: string | null; sku: string } | null = null
   try {
-    const owner = await c.db
-      .prepare('SELECT account_id FROM checkout_orders WHERE id = ?')
+    owner = await c.db
+      .prepare('SELECT account_id, sku FROM checkout_orders WHERE id = ?')
       .bind(orderId)
-      .first<{ account_id: string | null }>()
+      .first<{ account_id: string | null; sku: string }>()
     if (!owner?.account_id) return 'skipped'
-    await ensureContract(c.db, c.metronome, c.mc, owner.account_id, now)
+    const ids = await ensureContract(
+      c.db,
+      c.metronome,
+      c.mc,
+      owner.account_id,
+      now
+    )
+    const amount = allowanceDue(env, c.mc, owner.sku)
+    if (month && amount)
+      await addAllowance(c.metronome, c.mc, ids, month, amount)
     return 'made'
   } catch {
+    if (month && owner?.account_id && allowanceDue(env, c.mc, owner.sku))
+      reject(503, 'AI allowance not added yet')
     return 'failed'
   }
+}
+
+function allowanceDue(env: CreditsEnv, mc: MetronomeConfig, sku: string) {
+  return mc.ai_product_id && mc.allowance_product_id
+    ? planAllowance(env, sku)
+    : null
+}
+
+async function addAllowance(
+  metronome: Metronome,
+  mc: MetronomeConfig,
+  ids: { customer: string; contract: string },
+  month: PaidMonth,
+  amount: number
+) {
+  const start = hour(month.start)
+  const end = hour(month.end)
+  if (end <= start) reject(502, 'The paid month has no period')
+  const edit = await metronome('POST', '/v2/contracts/edit', {
+    customer_id: ids.customer,
+    contract_id: ids.contract,
+    uniqueness_key: 'allowance-' + month.invoice,
+    add_credits: [
+      {
+        product_id: mc.allowance_product_id,
+        name: 'AI allowance ' + month.invoice,
+        priority: 1,
+        applicable_product_ids: [mc.ai_product_id],
+        access_schedule: {
+          credit_type_id: mc.credit_type_id,
+          schedule_items: [
+            {
+              amount,
+              starting_at: start.toISOString(),
+              ending_before: end.toISOString(),
+            },
+          ],
+        },
+      },
+    ],
+  })
+  // 409: this invoice's allowance is already there.
+  if (edit.status !== 200 && edit.status !== 409)
+    reject(503, 'AI allowance not added yet')
 }
 
 // The Owner starts a top-up. The row comes first, so a lost Stripe answer

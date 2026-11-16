@@ -27,9 +27,10 @@ describe('Create an agent', () => {
               {
                 sku: 'personal',
                 label: 'Personal',
+                summary: 'Your own managed AI agent.',
                 price_aud_month: 865,
                 gst_percent: 10,
-                ai_limit_aud_month: 20,
+                ai_allowance: true,
                 cancel_anytime: true,
                 on_sale: true,
               },
@@ -51,12 +52,13 @@ describe('Create an agent', () => {
     const s = await renderRoute('/accounts/c7k2mq/buy', { me })
     const pay = s.getByRole('button', { name: 'Continue to payment' })
     await expect.element(pay).toBeDisabled()
-    // The offer and the spend before payment: price, GST total, AI limit,
+    // The offer and the spend before payment: price, GST total, the AI
+    // allowance (never its cost: a share used, Samuel 16 Nov 2026),
     // monthly billing and the way out.
     await expect
       .element(s.getByRole('radio', { name: 'Personal' }))
       .toHaveAccessibleDescription(
-        /^A\$865 a month \+ GST \(A\$951\.50 a month in total\)\s*AI use stops at A\$20 a month\.$/
+        /^Your own managed AI agent\.\s*A\$865 a month \+ GST \(A\$951\.50 a month in total\)\s*Includes a monthly AI allowance\. AI use stops when it is used up\. The console shows how much you used, as a percentage\.$/
       )
     await expect
       .element(s.getByText(/Billed each month until you cancel/))

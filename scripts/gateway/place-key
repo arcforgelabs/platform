@@ -185,10 +185,13 @@ VALUE_RES["TF_VAR_checkout_coupons"] = re.compile(r'^\{(' + _COUPON + r'(,' + _C
 VALUE_RES["TF_VAR_gst_tax_rates"] = re.compile(r'^\{"exclusive":"txr_[A-Za-z0-9]{1,64}","inclusive":"txr_[A-Za-z0-9]{1,64}"\}$')
 # The customer portal configuration ID (tofu/stripe output portal_configuration_id).
 VALUE_RES["TF_VAR_portal_configuration"] = re.compile(r'^bpc_[A-Za-z0-9]{1,64}$')
-# One JSON object: the three Metronome IDs, lowercase UUIDs, in this order.
+# One JSON object: the three Metronome IDs, lowercase UUIDs, in this order,
+# then (platform-console metronome-values) the AI use and plan AI allowance
+# products, both or neither.
 _UUID = r'"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"'
 VALUE_RES["TF_VAR_metronome_config"] = re.compile(
-    r'^\{"rate_card_id":' + _UUID + r',"credit_product_id":' + _UUID + r',"credit_type_id":' + _UUID + r'\}$')
+    r'^\{"rate_card_id":' + _UUID + r',"credit_product_id":' + _UUID + r',"credit_type_id":' + _UUID
+    + r'(,"ai_product_id":' + _UUID + r',"allowance_product_id":' + _UUID + r')?\}$')
 CONSOLE_STRIPE_NAMES = ("TF_VAR_stripe_secret_key", "TF_VAR_stripe_webhook_secret", "TF_VAR_metronome_api_key")
 # https:// and one arcforge.au host name, with no path (tofu/keycloak-host output admin_api_origin).
 VALUE_RES["TF_VAR_keycloak_admin_origin"] = re.compile(r"^https://[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.arcforge\.au$")

@@ -225,7 +225,19 @@ packs are draft prices until Samuel locks them: the list is the
 `credit_packs` output of `tofu/stripe`, as `TF_VAR_credit_packs` in both
 console env files. `TF_VAR_metronome_config` (both files) is compact JSON,
 no spaces:
-`{"rate_card_id":"<uuid>","credit_product_id":"<uuid>","credit_type_id":"<uuid>"}`.
+`{"rate_card_id":"<uuid>","credit_product_id":"<uuid>","credit_type_id":"<uuid>"}`,
+and from `platform-console metronome-values` (wire
+`1166 console-metronome-values SHA`) two more IDs at the end:
+`,"ai_product_id":"<uuid>","allowance_product_id":"<uuid>"`. That job finds
+or makes the live objects by fixed name: the `router_usage` metric
+(ClawRouter's `cost_micro_usd`), the products AI use, Prepaid credit and Plan
+AI allowance, and the rate card "Arc Forge AUD" with AI use at our cost
+(`router_aud_per_usd` A$ per US$). With the two IDs, each paid month of a
+plan with `router_budget_aud_month` adds one credit of that amount for the
+month, used only by AI use and before any top-up. It is the same number as
+the ClawRouter stop, in the same unit. The customer never sees the amount:
+the plan list says only that an AI allowance is included (Samuel, 16
+November 2026: AI use is shown as a percentage of the allowance).
 `TF_VAR_metronome_api_key` (register row `metronome-sandbox-console-key`) is
 in the apply env only, placed with `place-key`, so a hand plan shows that
 binding removed, as with the Stripe values. Without it the credits routes

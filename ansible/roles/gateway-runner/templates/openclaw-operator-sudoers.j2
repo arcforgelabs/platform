@@ -50,7 +50,7 @@ arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-retire-worker ^(hooks
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-gateway-widgets ^(state-key|bootstrap-plan|bootstrap|mint|setup|finish-mint|remint|plan|apply|reconcile|clear-bootstrap-marker) [0-9a-f]{40}$
 # First team server order (#1166): the four fixed console jobs and the fixed
 # order set-up jobs, each at a full reviewed main SHA. No main alias, no option.
-arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-console ^(migrate|stripe-values|runner-token|account-values) [0-9a-f]{40}$
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-console ^(migrate|stripe-values|runner-token|account-values|metronome-values) [0-9a-f]{40}$
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-order-setup ^(vultr-keys|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes) [0-9a-f]{40}$
 # Stage 7 backup key of one box: the box ID only, then the SHA.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-order-setup ^backup-key [bc][0-9a-hjkmnp-tv-z]{5} [0-9a-f]{40}$
