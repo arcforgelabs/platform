@@ -211,6 +211,21 @@ class QueueCheckTests(unittest.TestCase):
         self.assertEqual(lanes["tofu.destroy-target"]["lane"], "named-go")
         self.assertTrue(all(r["lane"] in qc.LANES for r in lanes.values()))
 
+    def test_an_exempt_lane_names_its_owner_and_control(self):
+        # #1306 step 1e: a row with no typed go is an exemption with an owner and a control.
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "lanes.toml")
+            for row, ok in (('lane = "named-go"', True), ('lane = "no-stop"\nowner = "Samuel"\ncontrol = "read-only"', True),
+                            ('lane = "no-stop"\nowner = "Samuel"', False), ('lane = "one-sitting"\ncontrol = "x"', False),
+                            ('lane = "no-stop"\nowner = " "\ncontrol = "x"', False)):
+                with open(path, "w") as f:
+                    f.write('[job."a.b"]\n' + row + "\n")
+                if ok:
+                    qc.load_lanes(path)
+                else:
+                    with self.assertRaisesRegex(qc.Refused, "needs an owner and a control"):
+                        qc.load_lanes(path)
+
     def test_auto_approves_only_a_record_of_no_stop_jobs(self):
         lanes = {"customer-gateway.users": {"lane": "no-stop"}, "mint-token.batch": {"lane": "one-sitting"}}
         rec = record()

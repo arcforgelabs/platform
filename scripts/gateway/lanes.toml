@@ -16,28 +16,42 @@
 #
 # A job that would do more than its lane allows (a plan that destroys, a new
 # resource with a cost) goes to named-go, whatever its row says.
+# Exemptions (#1306 step 1e): a no-stop or one-sitting row runs with no typed go,
+# so it names its `owner` (the person who answers for it; the security team of
+# #1306 1h joins later) and its `control`, the separate check that bounds it.
+# queue-check refuses such a row with no owner or control.
 # Each row is a table, so a later field (for example `footprint`) does not
 # change the parser. Keys are "<script>.<mode>".
 
 [job."role-self.run"]
 lane = "no-stop"
 why = "installs reviewed gateway tools; holds the role lock alone"
+owner = "Samuel"
+control = "source is main only, fetched at a named commit; the gate floor (#1308) refuses gate code older than the installed gate; gate files need the security team's review (#1306 1h)"
 
 [job."tofu.plan"]
 lane = "no-stop"
 why = "read-only plan"
+owner = "Samuel"
+control = "plan only, in the throwaway sandbox unit with the plan keys (#1312); no apply key is loaded"
 
 [job."reviewed-plan.plan"]
 lane = "no-stop"
 why = "read-only plan on Arc's route"
+owner = "Samuel"
+control = "plan only, in the throwaway sandbox unit with the plan keys; the commit is named"
 
 [job."role-self.tools"]
 lane = "no-stop"
 why = "installs reviewed gateway tools only, beside other jobs; refuses if the rest of the role would change"
+owner = "Samuel"
+control = "as role-self.run, and it refuses when the rest of the role would change"
 
 [job."reviewed-apply.apply"]
 lane = "no-stop"
 why = "apply at the record's exact add and change counts, with no delete; an add with a cost goes to named-go"
+owner = "Samuel"
+control = "the apply stops unless the plan has exactly the Deploy record's add and change counts and no delete; the commit is a named main commit above the state's floor (#1330)"
 
 [job."reviewed-apply.apply-vultr-identities"]
 lane = "named-go"
@@ -46,14 +60,20 @@ why = "makes Vultr API users and their keys with the one-time owner key (first t
 [job."keycloak.mail-delivery"]
 lane = "one-sitting"
 why = "copies the customer Keycloak mail token from OpenBao into its plan and apply key files (#1191)"
+owner = "Samuel"
+control = "Samuel's hardware-key device approval for this sitting; the approval names the job"
 
 [job."keycloak.playbook"]
 lane = "no-stop"
 why = "customer sign-in server role run at reviewed main, like staff-keycloak.apply; the gateway fetches the pinned theme JAR and checks its SHA-256 (#1333)"
+owner = "Samuel"
+control = "runs only reviewed main at a named commit; a Deploy record names the job"
 
 [job."keycloak.staff-status"]
 lane = "no-stop"
 why = "read-only: GETs only the managed application staff subjects in realm arcforge and prints enabled, email verified and required actions (tofu/keycloak README); sends nothing"
+owner = "Samuel"
+control = "GET requests only; prints status fields, no secret"
 
 [job."keycloak.staff-invite"]
 lane = "named-go"
@@ -62,6 +82,8 @@ why = "sends Keycloak's stock set-up email (15-minute link) to one managed staff
 [job."reviewed-apply.count"]
 lane = "one-sitting"
 why = "plans tofu/keycloak or tofu/keycloak-host with their apply keys and prints only addresses and counts; never applies (#1191)"
+owner = "Samuel"
+control = "Samuel's hardware-key device approval for this sitting; the approval names the job"
 
 [job."order-setup.bootstrap-apply-revoke"]
 lane = "named-go"
@@ -98,170 +120,254 @@ why = "delete"
 [job."tofu.new-state-key"]
 lane = "no-stop"
 why = "makes an encryption key for a new state; no provider change"
+owner = "Samuel"
+control = "makes a key file once and refuses an existing one; no provider call"
 
 [job."tofu.list-outputs"]
 lane = "no-stop"
 why = "read-only"
+owner = "Samuel"
+control = "runs in the plan sandbox with the plan keys only (#1312)"
 
 [job."customer-gateway.check"]
 lane = "no-stop"
 why = "dry run"
+owner = "Samuel"
+control = "no write path: the route runs the read-only or check mode only, with read keys"
 
 [job."customer-gateway.apply"]
 lane = "no-stop"
 why = "box set-up at reviewed main"
+owner = "Samuel"
+control = "runs only reviewed main at a named commit; a Deploy record names the job"
 
 [job."customer-gateway.users"]
 lane = "no-stop"
 why = "box user list from the sign-in server"
+owner = "Samuel"
+control = "reads the box user list only; the box set-up is at reviewed main"
 
 [job."customer-gateway.sandbox-test"]
 lane = "no-stop"
 why = "apply plus sandbox chat checks"
+owner = "Samuel"
+control = "runs only reviewed main at a named commit; a Deploy record names the job; the chat checks run in the sandbox"
 
 [job."customer-gateway.backup-now"]
 lane = "no-stop"
 why = "apply plus one verified offsite backup"
+owner = "Samuel"
+control = "runs only reviewed main at a named commit; a Deploy record names the job; the backup adds a copy and deletes nothing"
 
 [job."customer-gateway.restore-test"]
 lane = "no-stop"
 why = "restore into a throwaway gateway on the host, then removed"
+owner = "Samuel"
+control = "restores into a throwaway gateway that is removed after; the live gateway is not touched"
 
 [job."customer-gateway.model-login"]
 lane = "one-sitting"
 why = "a person types the provider's one-time code"
+owner = "Samuel"
+control = "Samuel's hardware-key device approval for this sitting; the approval names the job"
 
 [job."team-gateway.check"]
 lane = "no-stop"
 why = "dry run"
+owner = "Samuel"
+control = "no write path: the route runs the read-only or check mode only, with read keys"
 
 [job."team-gateway.apply"]
 lane = "no-stop"
 why = "team server set-up at reviewed main"
+owner = "Samuel"
+control = "runs only reviewed main at a named commit; a Deploy record names the job"
 
 [job."team-gateway.layout"]
 lane = "no-stop"
 why = "team storage layout at reviewed main"
+owner = "Samuel"
+control = "runs only reviewed main at a named commit; a Deploy record names the job"
 
 [job."maintenance-gateway.check"]
 lane = "no-stop"
 why = "dry run"
+owner = "Samuel"
+control = "no write path: the route runs the read-only or check mode only, with read keys"
 
 [job."maintenance-gateway.apply"]
 lane = "no-stop"
 why = "maintenance host set-up at reviewed main"
+owner = "Samuel"
+control = "runs only reviewed main at a named commit; a Deploy record names the job"
 
 [job."maintenance-gateway.keys"]
 lane = "one-sitting"
 why = "key placement for the maintenance host"
+owner = "Samuel"
+control = "Samuel's hardware-key device approval for this sitting; the approval names the job"
 
 [job."wazuh.status"]
 lane = "no-stop"
 why = "read-only"
+owner = "Samuel"
+control = "no write path: the route runs the read-only or check mode only, with read keys"
 
 [job."wazuh.manager-check"]
 lane = "no-stop"
 why = "dry run"
+owner = "Samuel"
+control = "no write path: the route runs the read-only or check mode only, with read keys"
 
 [job."wazuh.manager"]
 lane = "no-stop"
 why = "security manager set-up at reviewed main"
+owner = "Samuel"
+control = "runs only reviewed main at a named commit; a Deploy record names the job"
 
 [job."wazuh.agents-check"]
 lane = "no-stop"
 why = "dry run"
+owner = "Samuel"
+control = "no write path: the route runs the read-only or check mode only, with read keys"
 
 [job."wazuh.agents"]
 lane = "no-stop"
 why = "security agent on one fixed host"
+owner = "Samuel"
+control = "runs only reviewed main at a named commit; a Deploy record names the job"
 
 [job."staff-keycloak.check"]
 lane = "no-stop"
 why = "dry run"
+owner = "Samuel"
+control = "no write path: the route runs the read-only or check mode only, with read keys"
 
 [job."staff-keycloak.apply"]
 lane = "no-stop"
 why = "staff sign-in server set-up at reviewed main"
+owner = "Samuel"
+control = "runs only reviewed main at a named commit; a Deploy record names the job"
 
 [job."workstation.check"]
 lane = "no-stop"
 why = "dry run"
+owner = "Samuel"
+control = "no write path: the route runs the read-only or check mode only, with read keys"
 
 [job."workstation.apply"]
 lane = "no-stop"
 why = "workstation set-up at reviewed main"
+owner = "Samuel"
+control = "runs only reviewed main at a named commit; a Deploy record names the job"
 
 [job."openbao.playbook-check"]
 lane = "no-stop"
 why = "dry run"
+owner = "Samuel"
+control = "no write path: the route runs the read-only or check mode only, with read keys"
 
 [job."openbao.raft-playbook-check"]
 lane = "no-stop"
 why = "dry run"
+owner = "Samuel"
+control = "no write path: the route runs the read-only or check mode only, with read keys"
 
 [job."openbao.unseal-playbook-check"]
 lane = "no-stop"
 why = "dry run"
+owner = "Samuel"
+control = "no write path: the route runs the read-only or check mode only, with read keys"
 
 [job."openbao.agent-check"]
 lane = "no-stop"
 why = "dry run"
+owner = "Samuel"
+control = "no write path: the route runs the read-only or check mode only, with read keys"
 
 [job."openbao.playbook"]
 lane = "no-stop"
 why = "secret-store set-up at reviewed main"
+owner = "Samuel"
+control = "runs only reviewed main at a named commit; a Deploy record names the job"
 
 [job."openbao.raft-playbook"]
 lane = "no-stop"
 why = "secret-store cluster set-up, one voter at a time"
+owner = "Samuel"
+control = "runs only reviewed main at a named commit; a Deploy record names the job"
 
 [job."openbao.agent"]
 lane = "no-stop"
 why = "certificate sign-in agent on each machine"
+owner = "Samuel"
+control = "runs only reviewed main at a named commit; a Deploy record names the job"
 
 [job."openbao.unseal-playbook"]
 lane = "no-stop"
 why = "unseal box set-up at reviewed main"
+owner = "Samuel"
+control = "runs only reviewed main at a named commit; a Deploy record names the job"
 
 [job."openbao.raft-check"]
 lane = "no-stop"
 why = "read-only peer list"
+owner = "Samuel"
+control = "no write path: the route runs the read-only or check mode only, with read keys"
 
 [job."openbao.snapshot-check"]
 lane = "no-stop"
 why = "read-only"
+owner = "Samuel"
+control = "no write path: the route runs the read-only or check mode only, with read keys"
 
 [job."openbao.transit-check"]
 lane = "no-stop"
 why = "read-only"
+owner = "Samuel"
+control = "no write path: the route runs the read-only or check mode only, with read keys"
 
 [job."openbao.gate"]
 lane = "no-stop"
 why = "read-only audit"
+owner = "Samuel"
+control = "no write path: the route runs the read-only or check mode only, with read keys"
 
 [job."openbao.raft-staff"]
 lane = "one-sitting"
 why = "recovery key from the hardware key ceremony"
+owner = "Samuel"
+control = "Samuel's hardware-key device approval for this sitting; the approval names the job"
 
 [job."openbao.staff"]
 lane = "one-sitting"
 why = "recovery key from the hardware key ceremony"
+owner = "Samuel"
+control = "Samuel's hardware-key device approval for this sitting; the approval names the job"
 
 [job."openbao.unseal-open"]
 lane = "one-sitting"
 why = "unseal share from the hardware key ceremony"
+owner = "Samuel"
+control = "Samuel's hardware-key device approval for this sitting; the approval names the job"
 
 [job."openbao.seal-migrate"]
 lane = "one-sitting"
 why = "recovery key from the hardware key ceremony"
+owner = "Samuel"
+control = "Samuel's hardware-key device approval for this sitting; the approval names the job"
 
 [job."openbao.arc-keys"]
 lane = "one-sitting"
 why = "writes Arc's keys; staff sign-in"
+owner = "Samuel"
+control = "Samuel's hardware-key device approval for this sitting; the approval names the job"
 
 [job."openbao.drill"]
 lane = "no-stop"
 why = "restore drill on the throwaway host"
+owner = "Samuel"
+control = "runs on the throwaway drill host only"
 
 [job."openbao.drill-host-up"]
 lane = "named-go"
@@ -290,18 +396,26 @@ why = "first run; makes the seal key"
 [job."mint-token.batch"]
 lane = "one-sitting"
 why = "a provider key read with Samuel's staff sign-in"
+owner = "Samuel"
+control = "Samuel's hardware-key device approval for this sitting; the approval names the job"
 
 [job."stack-setup.state-key"]
 lane = "no-stop"
 why = "makes the state key of one named stack once; prints ciphertext only"
+owner = "Samuel"
+control = "makes the state key once, prints ciphertext only; no provider call"
 
 [job."stack-setup.keys"]
 lane = "one-sitting"
 why = "mints the plan and apply keys of one named stack; one device approval for the listed steps (for each missing file: revoke a leftover token of that name, then mint)"
+owner = "Samuel"
+control = "Samuel's hardware-key device approval for this sitting; the approval names the job"
 
 [job."clawrouter.snapshot"]
 lane = "no-stop"
 why = "read-only record of the router's policies, tenants and sanitized grants, root-only on the gateway, before a router upgrade (Deploy #1287 part E); Samuel chose \"Yes, as everyday infra\" on 15 Nov 2026 00:40 UTC"
+owner = "Samuel"
+control = "read-only; the record is root-only on the gateway"
 
 [job."clawrouter.rotate-admin-token"]
 lane = "named-go"
@@ -310,6 +424,8 @@ why = "changes the live router Worker's admin token hash (a new Worker version, 
 [job."mint-token.window"]
 lane = "one-sitting"
 why = "one device approval of the Cloudflare parent for a list of named key jobs (each runs in its own lane, with its own go); the window hands the parent to each listed job once, for 30 minutes at most, and changes nothing itself; Samuel chose \"Yes, 30-minute window\" on 15 Nov 2026"
+owner = "Samuel"
+control = "Samuel's hardware-key device approval for this sitting; the approval names the job"
 
 [job."reviewed-apply.apply-clawrouter-access"]
 lane = "named-go"
@@ -338,10 +454,14 @@ why = "changes the box and tunnel of the customer sign-in; Samuel's go names it 
 [job."gateway-widgets.reconcile"]
 lane = "one-sitting"
 why = "read-only report of a stopped widgets job; one device approval for the token list"
+owner = "Samuel"
+control = "Samuel's hardware-key device approval for this sitting; the approval names the job"
 
 [job."gateway-widgets.clear-bootstrap-marker"]
 lane = "one-sitting"
 why = "removes the bootstrap marker of a stopped widgets job only if its two tokens cannot work; one device approval for the token list"
+owner = "Samuel"
+control = "Samuel's hardware-key device approval for this sitting; the approval names the job"
 
 [job."gateway-widgets.setup"]
 lane = "named-go"
@@ -358,10 +478,14 @@ why = "gives the plan and apply Cloudflare keys of the widgets stack the account
 [job."place-key.place"]
 lane = "one-sitting"
 why = "a copied key placed from Samuel's session"
+owner = "Samuel"
+control = "Samuel's hardware-key device approval for this sitting; the approval names the job"
 
 [job."console.migrate"]
 lane = "no-stop"
 why = "adds the reviewed order database tables in their pinned order; a migration that deletes goes to named-go"
+owner = "Samuel"
+control = "applies only reviewed migrations in pinned order; a migration that deletes goes to named-go"
 
 [job."console.stripe-values"]
 lane = "named-go"
@@ -382,6 +506,8 @@ why = "root copies the two tofu/customers Vultr keys from state to their env fil
 [job."order-setup.stripe-state-key"]
 lane = "no-stop"
 why = "makes the encryption key of the new tofu/stripe state once and prints its ciphertext only; no provider change"
+owner = "Samuel"
+control = "makes the key once, prints ciphertext only; no provider call"
 
 [job."order-setup.state-buckets"]
 lane = "named-go"
@@ -390,6 +516,8 @@ why = "makes the stripe, clawrouter-access, clawrouter-router and ci-runner stat
 [job."order-setup.stripe-state-keys"]
 lane = "one-sitting"
 why = "two R2 state keys for tofu/stripe, each minted with Samuel's device approval"
+owner = "Samuel"
+control = "Samuel's hardware-key device approval for this sitting; the approval names the job"
 
 [job."order-setup.state-setup"]
 lane = "named-go"
@@ -402,6 +530,8 @@ why = "first set-up: makes the two Cloudflare tokens of tofu/console with all th
 [job."order-setup.backup-key"]
 lane = "one-sitting"
 why = "stage 7 backup key of one ordered box, minted with Samuel's device approval; bucket and host address come from the box's own state"
+owner = "Samuel"
+control = "Samuel's hardware-key device approval for this sitting; the approval names the job"
 
 [job."order-setup.place-key"]
 lane = "named-go"
@@ -433,18 +563,26 @@ why = "outside the fixed jobs"
 [job."batch.plan"]
 lane = "no-stop"
 why = "dry run of the batch: read-only"
+owner = "Samuel"
+control = "no write path: the route runs the read-only or check mode only, with read keys"
 
 [job."batch.status"]
 lane = "no-stop"
 why = "read-only"
+owner = "Samuel"
+control = "no write path: the route runs the read-only or check mode only, with read keys"
 
 [job."batch.run"]
 lane = "no-stop"
 why = "runs only no-stop steps that delete nothing, at reviewed main"
+owner = "Samuel"
+control = "runs only no-stop steps that delete nothing, each with its own control here, at reviewed main"
 
 [job."batch.timer-off"]
 lane = "no-stop"
 why = "stops unattended batch runs"
+owner = "Samuel"
+control = "can only stop the timer; turning it on is named-go"
 
 [job."batch.timer-on"]
 lane = "named-go"
