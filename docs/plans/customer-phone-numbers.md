@@ -1,0 +1,71 @@
+# Phone numbers for customer agents (V1)
+
+Status: plan, 16 November 2026. Nothing is built. Clean-up of the old account: #1389.
+
+Samuel, 16 November 2026: "prepare the entire environment for not v0 release but for v1 features
+like fully ready to go phone number systems for users agents".
+
+## Goal
+
+A customer adds a phone number to their agent from the console. The number rings their own box.
+Arc Forge never holds a call, a recording or a customer document after it is sent to Twilio.
+
+## Shape
+
+```text
+caller ── PSTN ──> Twilio (parent account "Arc Forge platform")
+                     └─ sub-account <box id>   one per box: number, regulatory bundle, box key
+                          │ signed webhook + media stream (HTTPS / WSS)
+                          v
+                   <box id>-voice.arcforge.space   Cloudflare Tunnel only (customer boxes stay off the tailnet)
+                          v
+                   customer box: OpenClaw voice-call plugin (provider "twilio") -> the box's agent
+```
+
+| Part | Decision | Why |
+|---|---|---|
+| Account split | One Twilio sub-account per box, named by the box id only | A leaked box key reaches one box's numbers, not every customer. Twilio advises sub-accounts for resold numbers. Usage reads per sub-account give the bill per box. |
+| Parent account | Holds no number. Primary business profile (Trust Hub) for Arc Forge. 2FA forced for every user. | The parent is the platform's control key, not a phone line. |
+| Regulatory bundle | One bundle per customer, in their sub-account; end user = the customer's business | Australian local numbers need the business's Australian street address, Australian Business Number or Australian Company Number, a long-form company extract and the representative's identity ([Twilio, Australia](https://www.twilio.com/en-us/guidelines/au/regulatory)). Twilio reviews each bundle. |
+| Customer documents | Console form posts them straight to Twilio's Supporting Documents API; we keep the bundle id and its state, never the file | No customer identity file in our store, repo, state or logs. |
+| Webhook route | New host `<box id>-voice.arcforge.space` on the box's own tunnel, path `/voice/*` only, no Access login | Twilio cannot sign in to Access. The plugin checks every request's `X-Twilio-Signature` with the sub-account token and refuses a bad one. A Cloudflare rule allows only POST and WebSocket upgrade on that host. |
+| Box key | A standard API key made in the box's sub-account, placed in the box's secret path, read by the plugin | Customer secrets are used, never read. A standard key cannot make sub-accounts or keys. |
+| Code route | `tofu/customers` box state gets the sub-account, key and number (OpenTofu `twilio/twilio` provider); the bundle is made by the console at the customer's request | Every resource we own is code. The bundle holds customer data, so it stays out of state. |
+| Billing | Twilio bills the parent. A daily job reads each sub-account's usage records and sends them to Metronome as usage events on the box's contract | One invoice to the customer, on the same Stripe route as the box. Prices are a catalogue draft (`catalogue/phone.json`, later). |
+| Spend guard | Per sub-account usage trigger at a cap; the trigger suspends the sub-account and alerts. Voice geographic permissions: Australia only by default | Stops toll fraud and runaway agents. A suspended sub-account keeps its number. |
+| Cancel | Box cancel releases the number and closes the sub-account after the cancel grace period | Rent stops. Same order runner stage as the box teardown. |
+
+## Number life
+
+```text
+asked -> details sent -> bundle in review -> approved -> number bought -> live
+                               |                                         |
+                               └─ rejected (reason shown, resend) ─┘     └─ cancel -> released, sub-account closed
+```
+
+## Build order
+
+1. This plan (pull request). Register rows for the Twilio keys.
+2. Arc, in the seat browser: primary business profile, force 2FA, voice geographic permissions,
+   make the parent Main API key `arcforge-platform` and send it with `place-key` to the
+   `customers` plan and apply files. Hand step: Samuel signs in and approves.
+3. `tofu/customers`: `twilio` per box (sub-account, box key into the box's secret path, number
+   with voice URL), off unless the box file has `phone:`. Tests with mock providers.
+4. `tofu/modules/customer-gateway`: the `-voice` host, tunnel route, Cloudflare rule.
+   Box role: voice-call plugin config.
+5. Console: "Add a phone number" form, bundle submit, state shown to the customer.
+6. Usage job to Metronome, usage triggers, cancel path in the order runner.
+7. Proof on `c0test`: one real Australian number, one call in, one call out, then release.
+
+## Keys
+
+| Register id | Kind | Where |
+|---|---|---|
+| `twilio-main-auth-token` | by-hand | Twilio console only. Rotate once the clean-up (#1389) is done. |
+| `twilio-platform-key` | by-hand | Parent Main API key, gateway `customers` plan/apply files only. |
+| `twilio-box-keys` | code-mint | One standard key per box sub-account, made by `tofu/customers`. |
+
+## Not in V1
+
+SMS (Australia needs extra sender registration), number porting in, toll-free and mobile numbers,
+call recording storage.
