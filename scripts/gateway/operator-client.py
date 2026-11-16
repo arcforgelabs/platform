@@ -136,13 +136,17 @@ KEY_SLOTS = {
     "openai-boxes": r"sk-[A-Za-z0-9_-]{20,400}",
 }
 KEYED = r"1166 order-(place-key|replace-key)-(" + "|".join(KEY_SLOTS) + r")"
+# #1166: the staff set-up email takes one managed staff email on the input.
+STAFF_INVITE = r"1166 keycloak-staff-invite [0-9a-f]{40}"
+STAFF_EMAIL = r"(?!identity@)[a-z0-9][a-z0-9._+-]{0,63}@arcforge[.]au"
 
 
 def request(command, config, data=None):
     # Config is an owner-installed, non-secret mapping, NOT chat-supplied overrides.
-    # data: only the key input job of #1166 sends input, and it always does (place_key).
-    if (data is not None) != bool(re.fullmatch(KEYED, command)):
-        raise Refused("only the key input job takes input, and it needs one key")
+    # data: only the key input job and the staff set-up email of #1166 send input,
+    # and they always do (place_key, staff_invite).
+    if (data is not None) != bool(re.fullmatch(KEYED, command) or re.fullmatch(STAFF_INVITE, command)):
+        raise Refused("only the key input job and the staff set-up email take input, and they need it")
     # #1170: job-start wraps one fixed command (never the private pickup);
     # job-read and job-list take only a job id and an offset, and run no owner.
     started = re.fullmatch(r"job-start(?:-as [a-z0-9][a-z0-9._-]{0,39})? (\S.*)", command)
@@ -158,7 +162,7 @@ def request(command, config, data=None):
     team = re.fullmatch(r"846 team-(check|layout|apply|sandbox-test|restore-test|tunnel-proof|tunnel-proof-cleanup) [0-9a-f]{40}", command_checked)
     plan = re.fullmatch(r"tofu-plan-(arc-a2a|ci-runner|clawrouter-access|clawrouter-router|clawsweeper-worker|console|crabbox-coordinator|customers|docs-site|edge-logs|edge-rules|estate|gateway-widgets|github|grafana|keycloak|keycloak-host|maintenance-gateway|oce-canary|octopool|prod-forge-gateway|prod-forge-openbao|retire|staff-keycloak|staff-keycloak-host|stripe|tailscale|vultr-identities|wazuh-host|work-gateway|xforge-p4-backup|zone-security) [0-9a-f]{40}", command_checked)
     # Deploy gate step 4: no-stop job types (scripts/gateway/lanes.toml), Haven only.
-    lane = re.fullmatch(r"(customer-(check|apply|users|sandbox-test|backup-now|restore-test) [bc][0-9abcdefghjkmnpqrstvwxyz]{5}|staff-keycloak-(check|apply)|keycloak-playbook|openbao-(playbook-check|raft-playbook-check|unseal-playbook-check|agent-check|agent|raft-check|snapshot-check|transit-check|gate)) [0-9a-f]{40}", command_checked)
+    lane = re.fullmatch(r"(customer-(check|apply|users|sandbox-test|backup-now|restore-test) [bc][0-9abcdefghjkmnpqrstvwxyz]{5}|staff-keycloak-(check|apply)|keycloak-(playbook|staff-status)|openbao-(playbook-check|raft-playbook-check|unseal-playbook-check|agent-check|agent|raft-check|snapshot-check|transit-check|gate)) [0-9a-f]{40}", command_checked)
     # #1184: Gandalf only; no caller stack, path, target or counts.
     # #1196: first set-up of one named stack, Haven only. #1193: tools only, both machines.
     setup = re.fullmatch(r"1196 stack-(state-key|keys)-(clawrouter-access|clawrouter-router) [0-9a-f]{40}", command_checked)
@@ -197,7 +201,10 @@ def request(command, config, data=None):
     keyed = re.fullmatch(KEYED, command_checked)
     if keyed and started:
         raise Refused("the key input job cannot run as a detached job")
-    order = order or keyed or (command_checked == "1166 order-remove-key-vultr-owner")
+    invite = re.fullmatch(STAFF_INVITE, command_checked)
+    if invite and started:
+        raise Refused("the staff set-up email cannot run as a detached job")
+    order = order or keyed or invite or (command_checked == "1166 order-remove-key-vultr-owner")
     status = command_checked in ("wazuh-status", "wazuh-alloy-pause")
     # Piece E: the batch run, its dry run, its status and the timer switch; both machines.
     batch = re.fullmatch(r"batch-(status|timer-off)|batch-timer-on [1-9][0-9]{0,6}|batch-plan [0-9a-f]{40}|batch-run [1-9][0-9]{0,6} [0-9a-f]{40}", command_checked)
@@ -290,6 +297,21 @@ def place_key(slot, config, read_secret, *, replace=False):
     verb = "replace-key" if replace else "place-key"
     request("1166 order-" + verb + "-" + slot, config, data + b"\n")
     return {"slot": slot, "placed": verb}
+
+
+def staff_invite(sha, email, config):
+    """Send the stock set-up email to one managed staff email (#1166).
+
+    The email goes on the input, never in argv. Its form is checked here; the
+    gateway owner refuses an email that is not in the managed roster output.
+    Never retried: a timeout may already have sent the mail. Returns the job only.
+    """
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise Refused("give the full main SHA")
+    if not isinstance(email, str) or not re.fullmatch(STAFF_EMAIL, email):
+        raise Refused("give one individual Arc Forge staff email")
+    request("1166 keycloak-staff-invite " + sha, config, email.encode() + b"\n")
+    return {"job": "keycloak-staff-invite", "sent": "once"}
 
 
 def start(command, config, caller=None):
