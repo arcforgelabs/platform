@@ -1,5 +1,5 @@
 ---
-# A team server from the catalogue (build: team-server, platform#1097) gets its
+# A team server from the catalogue (build: team-server) gets its
 # worktree filesystem here, before the storage check. Nobody runs a command by
 # hand on a customer box. files/team-layout-plan.py reads the disks and gives
 # one plan; a layout it does not know is refused and the host stays unchanged.

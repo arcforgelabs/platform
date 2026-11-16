@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Gate check 1 for platform#25: a snapshot restores on a throwaway host.
+# Gate check 1 of the OpenBao build: a snapshot restores on a throwaway host.
 # It takes the newest snapshot under today's (else yesterday's) UTC prefix,
 # refuses one older than 2 hours, and checks the file is a Raft snapshot
 # before it restores anything.

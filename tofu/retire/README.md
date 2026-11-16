@@ -1,6 +1,6 @@
 # retire
 
-Deletes by code, for hand builds with no known job (platform#199, rule 2:
+Deletes by code, for hand builds with no known job (rule 2:
 "delete it, shred it"). A hand build comes into this stack only to be
 destroyed. The state and the Deploy record then show what was deleted, when,
 and from which commit.
@@ -16,7 +16,7 @@ Samuel chose "Delete both now" on 26 Oct 2026 14:33:
 | prod-forge-work | Vultr | Deleted 2 Nov 2026 (#511, Deploy #513). Its Vultr code is removed from this stack |
 | prod-monitoring and its 100 GB volume | Linode | Deleted 4 Nov 2026 (#155, Deploy #654). Its code is removed from this stack |
 | hooks.arcforge.au (Worker `arcforge-sentry-clickup`, its custom domain and Durable Object records) | Cloudflare | Hand deploy from the retired Tools repo. No route is in an approved platform build (audit 11 Nov 2026). Samuel chose "Delete all now" on 11 Nov 2026. `destroy-target` on the domain, then the Worker, after its Deploy record. Cloudflare deletes the Durable Object data with the Worker |
-| connect.arcforge.au (Worker `arcforge-xero-connect`, its custom domain and Durable Object records) | Cloudflare | Hand deploy from the retired Tools repo. It served only the shared Arc Forge Xero app; each customer now uses their own Xero app (Samuel, 11 Nov 2026; platform#1049). `destroy-target` on the domain, then the Worker, after its Deploy record and Samuel's go |
+| connect.arcforge.au (Worker `arcforge-xero-connect`, its custom domain and Durable Object records) | Cloudflare | Hand deploy from the retired Tools repo. It served only the shared Arc Forge Xero app; each customer now uses their own Xero app (Samuel, 11 Nov 2026). `destroy-target` on the domain, then the Worker, after its Deploy record and Samuel's go |
 
 Not here: prod-golden's DNS records and Access app (Cloudflare, thread "Plan
 Cloudflare edge for accounts system", #191), and any Linode image or snapshot

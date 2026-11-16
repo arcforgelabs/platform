@@ -4,7 +4,7 @@
     python3 tofu/tailscale/test-policy.py
 
 First moved from arcforgelabs/infrastructure
-scripts/test-operator-agent-rotation.py (platform#18). The check-shard job in
+scripts/test-operator-agent-rotation.py. The check-shard job in
 .github/workflows/ci.yml runs it on every pull request.
 """
 import datetime
@@ -84,7 +84,7 @@ class PolicyTests(unittest.TestCase):
 
     def test_no_agent_tag_joins_the_tailnet(self) -> None:
         # Agents work through pull requests and the support jump host; they
-        # do not join the tailnet (platform#194). operator-agent-1 was removed
+        # do not join the tailnet. operator-agent-1 was removed
         # on 27 Oct 2026, so its tag must not come back.
         self.assertNotIn("tag:operator-agent", json.dumps(policy()))
 
@@ -156,7 +156,7 @@ def tags_in_code() -> set:
 
 
 class OneSshDoorTests(unittest.TestCase):
-    """One SSH door per box (Samuel, 26 Oct 2026, platform#194)."""
+    """One SSH door per box (Samuel, 26 Oct 2026)."""
 
     def test_every_exception_has_a_date_that_has_not_passed(self) -> None:
         today = datetime.date.today()
@@ -186,7 +186,7 @@ class OneSshDoorTests(unittest.TestCase):
 
 
 class OneTagPerBoxTests(unittest.TestCase):
-    """One role tag per box, plus the remote desktop add-on (platform#194)."""
+    """One role tag per box, plus the remote desktop add-on."""
 
     def test_every_exception_has_a_date_that_has_not_passed(self) -> None:
         today = datetime.date.today()

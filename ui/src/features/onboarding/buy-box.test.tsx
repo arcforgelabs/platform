@@ -23,7 +23,24 @@ describe('Create an agent', () => {
           return Response.json({ state: 'complete' })
         if (init?.method !== 'POST')
           return Response.json({
-            products: [{ sku: 'personal', label: 'Personal' }],
+            products: [
+              {
+                sku: 'personal',
+                label: 'Personal',
+                summary: 'Your own managed AI agent.',
+                price_aud_month: 865,
+                gst_percent: 10,
+                ai_allowance: true,
+                cancel_anytime: true,
+                on_sale: true,
+              },
+              {
+                sku: 'team-server',
+                label: 'Team server',
+                cancel_anytime: true,
+                on_sale: false,
+              },
+            ],
           })
         sent.push({ url, body: JSON.parse(String(init?.body)) })
         return Response.json(
@@ -35,6 +52,21 @@ describe('Create an agent', () => {
     const s = await renderRoute('/accounts/c7k2mq/buy', { me })
     const pay = s.getByRole('button', { name: 'Continue to payment' })
     await expect.element(pay).toBeDisabled()
+    // The offer and the spend before payment: price, GST total, the AI
+    // allowance (never its cost: a share used, Samuel 16 Nov 2026),
+    // monthly billing and the way out.
+    await expect
+      .element(s.getByRole('radio', { name: 'Personal' }))
+      .toHaveAccessibleDescription(
+        /^Your own managed AI agent\.\s*A\$865 a month \+ GST \(A\$951\.50 a month in total\)\s*Includes a monthly AI allowance\. AI use stops when it is used up\. The console shows how much you used, as a percentage\.$/
+      )
+    await expect
+      .element(s.getByText(/Billed each month until you cancel/))
+      .toHaveTextContent(
+        'You can cancel any time in Billing. The plan stops at the end of the paid month.'
+      )
+    // A plan whose buy button would be refused is not listed.
+    expect(s.getByRole('radio').elements()).toHaveLength(1)
     await s.getByRole('radio', { name: 'Personal' }).click()
     await s.getByLabelText('Agent name').fill('Acme helper')
     await pay.click()

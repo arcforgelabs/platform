@@ -6,7 +6,7 @@ resource "cloudflare_zero_trust_tunnel_cloudflared" "gateway" {
   name       = var.tunnel_name
   config_src = "cloudflare"
 
-  # Set by the caller (customer Gateways, platform#633): the token is then
+  # Set by the caller (customer Gateways): the token is then
   # built in code, so a read-only plan key never reads it from the API.
   tunnel_secret = var.tunnel_secret
 }
@@ -36,6 +36,14 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "gateway" {
         hostname = var.widget_hostname
         service  = "http://localhost:18790"
       },
+      ], var.voice_hostname == "" ? [] : [
+      {
+        # Twilio's signed webhooks and the media stream WebSocket, to the
+        # voice-call plugin on loopback. Any other path falls to the 404 rule.
+        hostname = var.voice_hostname
+        path     = "^/voice/"
+        service  = "http://localhost:3334"
+      },
       ], var.ssh_hostname == "" ? [] : [
       {
         # sshd on the host. Access (the SSH app) admits the request first.
@@ -56,7 +64,7 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "gateway" {
 # The token the connector runs with. It is in the encrypted state only, and
 # leaves it through the sensitive host_secrets output (outputs.tf).
 # Read from the API only when the caller does not set token_from_secret: that read
-# needs a write-level key, so a read-only plan gets 401 (platform#633).
+# needs a write-level key, so a read-only plan gets 401.
 data "cloudflare_zero_trust_tunnel_cloudflared_token" "gateway" {
   count = var.token_from_secret ? 0 : 1
 

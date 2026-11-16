@@ -1,4 +1,4 @@
-# Internal test box (platform#804). One plan, synthetic data only.
+# Internal test box. One plan, synthetic data only.
 # Samuel 6 Nov: dedicated 4 CPU on a newer AMD CPU (g6-dedicated-4 twice got an
 # EPYC 7642). Melbourne: Sydney does not sell it, and Linode sells no 2 CPU 8 GB in AU.
 id: linode-g7-premium-4

@@ -1,8 +1,8 @@
 # OpenClaw maintenance and recovery
 
 Platform owns reusable host operations and support procedures. Existing installed
-Gateways are not enrolled into automatic deployment by moving source here. Eli
-and Caleb use their own credentials; access is not a maintenance agreement.
+Gateways are not enrolled into automatic deployment by moving source here. The
+client admins of cjh3pa and cw81sz use their own credentials; access is not a maintenance agreement.
 
 ## Stock-only delivery
 
@@ -50,7 +50,7 @@ A failed readiness check means inspect first, not restart repeatedly.
   and its [tests](../../ansible/roles/openclaw-gateway/tests/test-restore-test.py).
   This is an explicit admitted test, not permission to run it on Haven or a brother's host.
 - Team and maintenance recovery remains with [team gateway](../plans/team-gateway.md)
-  and [maintenance issue #848](https://github.com/arcforgelabs/platform/issues/848); preserve their commissioned work.
+  and maintenance issue #848; preserve their commissioned work.
 - OpenBao snapshots/restore: [role](../../ansible/roles/openbao/README.md) and
   [restore drill](../../scripts/openbao/restore-drill.sh).
 - Workstations: [rebuild](../workstation-rebuild.md), [workstations](../workstations.md)

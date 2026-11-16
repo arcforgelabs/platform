@@ -1,7 +1,6 @@
 """Fail an order runner pull request that changes anything but one customer file.
 
-The order runner (ansible/roles/gateway-runner/files/platform-order-runner,
-platform#1078) opens each pull request from a branch named
+The order runner (ansible/roles/gateway-runner/files/platform-order-runner) opens each pull request from a branch named
 order-runner/<order id> and merges it when platform/ci-gate passes. Its only
 allowed change is one added or modified customers/c<5>.yaml. Any other path,
 a second file, a delete or a rename fails here, so the required check stops

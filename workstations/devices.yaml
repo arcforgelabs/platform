@@ -1,4 +1,4 @@
-# Recommended workstation fields per device (platform#201, workstations/recommended-setup.yaml).
+# Recommended workstation fields per device (workstations/recommended-setup.yaml).
 # The tailnet name, tags and pushed jobs stay in tofu/tailscale/devices.yaml;
 # this file holds only what the recommended setup and the rebuild need.
 #
@@ -49,7 +49,7 @@ workstations:
         owner: samuel
         until: 2026-12-18
   # workstation-02-framework. No tailnet tag: it acts as Samuel and nothing
-  # deploys to it (platform#194 tag plan, #256), so Samuel applies the role here.
+  # deploys to it (tag plan), so Samuel applies the role here.
   samuel-laptop:
     os: linux
     apply: local

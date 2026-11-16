@@ -53,6 +53,11 @@ run "sentry_gate_on_reads_the_console_project" {
   }
 
   assert {
+    condition     = [for r in grafana_rule_group.console[0].rule : r.data[0].query_type] == [for r in grafana_rule_group.console[0].rule : jsondecode(r.data[0].model).queryType]
+    error_message = "Each Sentry query must set query_type to its model queryType, as Grafana stores it."
+  }
+
+  assert {
     condition     = jsondecode(grafana_rule_group.console[0].rule[1].data[2].model).conditions[0].evaluator.params == [2500]
     error_message = "The upgrade line is 2,500 errors in 30 days."
   }

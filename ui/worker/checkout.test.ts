@@ -13,6 +13,7 @@ import Stripe from 'stripe'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import {
   Rejection,
+  accountProducts,
   createAccountOrder,
   gstRates,
   openAccount,
@@ -712,8 +713,8 @@ describe.sequential(
         expect((await getStatus()).status).toBe(503)
         expect(stripeRequests).toBe(before)
       }
-      // A restricted live key: a draft price is not on sale without a
-      // grant (refused before Turnstile or Stripe), and a sandbox event is
+      // A restricted live key: the anonymous order route is closed
+      // (refused before Turnstile or Stripe), and a sandbox event is
       // refused.
       {
         const before = stripeRequests
@@ -736,8 +737,34 @@ describe.sequential(
           sku: 'synthetic',
           turnstile_token: 'synthetic',
         })
-        expect(anonymous.status).toBe(403)
+        expect(anonymous.status).toBe(410)
         expect((await event('evt_sandbox_in_live')).status).toBe(400)
+        expect(stripeRequests).toBe(before)
+      }
+      // A locked price does not sell live here either: live plans sell
+      // only in the console, with the price and cancel terms on screen.
+      {
+        const before = stripeRequests
+        await reconfigure({
+          bindings: {
+            CHECKOUT_ORIGIN: origin,
+            STRIPE_SECRET_KEY: 'rk_live_synthetic',
+            STRIPE_WEBHOOK_SECRET: secret,
+            CHECKOUT_CATALOGUE: JSON.stringify([
+              {
+                sku: 'synthetic',
+                label: 'Synthetic',
+                price_id: 'price_synthetic',
+                price_state: 'locked',
+              },
+            ]),
+          },
+        })
+        const anonymous = await post('/checkout/orders', {
+          sku: 'synthetic',
+          turnstile_token: 'synthetic',
+        })
+        expect(anonymous.status).toBe(410)
         expect(stripeRequests).toBe(before)
       }
       await reconfigure({
@@ -812,6 +839,12 @@ describe('account order with a grant', () => {
             return sql.includes('account_grants') && promotion
               ? { promotion }
               : null
+          },
+          async all() {
+            const results = Object.entries(grants)
+              .filter(([k]) => k.startsWith(args[0] + '/'))
+              .map(([k, promotion]) => ({ sku: k.split('/')[1], promotion }))
+            return { results }
           },
           async run() {
             rows.push([sql, ...args])
@@ -897,9 +930,26 @@ describe('account order with a grant', () => {
         () => 200,
         (e) => (e instanceof Rejection ? e.status : -1)
       )
-    return { order, rows, sent }
+    return { order, rows, sent, env }
   }
   afterAll(() => vi.unstubAllGlobals())
+
+  it('shows a live draft plan for sale only to an account whose grant covers it', async () => {
+    const onSale = async (t: { env: CheckoutEnv }, account: string | null) =>
+      (await accountProducts(t.env, account))[0].on_sale
+    const t = setup(
+      true,
+      { 'c235hc/team-server': 'ours', 'other/team-server': 'other' },
+      'draft'
+    )
+    expect(await onSale(t, 'c235hc')).toBe(true)
+    // The grant's coupon covers another product only.
+    expect(await onSale(t, 'other')).toBe(false)
+    // A first box has no account, so no grant.
+    expect(await onSale(t, null)).toBe(false)
+    expect(await onSale(setup(true, {}, 'locked'), null)).toBe(true)
+    expect(await onSale(setup(false, {}, 'draft'), null)).toBe(true)
+  })
 
   it('puts the coupon of the grant on the session; no code is typed', async () => {
     const t = setup(true, { 'c235hc/team-server': 'ours' }, 'draft')

@@ -4,7 +4,7 @@ arcforge.au ([arcforgelabs/website](https://github.com/arcforgelabs/website))
 on Cloudflare Workers, the same way [`tofu/docs-site`](../docs-site/README.md)
 serves docs.arcforge.au. It replaces the Replit app (website `prod_server.py`
 and `form_intake.py`). Samuel chose this on 16 Nov 2026; Deploy record
-[#1365](https://github.com/arcforgelabs/platform/issues/1365).
+#1365.
 
 ```text
 push to arcforgelabs/website main
@@ -18,7 +18,7 @@ push to arcforgelabs/website main
 |---|---|
 | bucket `arcforge-website` | Oceania. Made by `tofu/bootstrap` (`cloudflare_r2_bucket.website`), not here, for the docs-site reason. Build output only. |
 | `github_actions_secret.*` | `WEBSITE_R2_ACCESS_KEY_ID`, `WEBSITE_R2_SECRET_ACCESS_KEY` (the upload key) and `WEBSITE_R2_ENDPOINT` in arcforgelabs/website. |
-| `cloudflare_d1_database.leads` | `arcforge-website-leads`, location hint `oc`. The form leads: `trial_requests`, `enquiries`, and `form_hits` for the rate limit. The Worker makes the tables on first use. `prevent_destroy`. |
+| `cloudflare_d1_database.leads` | `arcforge-website-leads`, location hint `oc`. The form leads: `trial_requests`, `enquiries`, `notify_requests` (notify me, with its consent record), and `form_hits` for the rate limit. The Worker makes the tables on first use. `prevent_destroy`. |
 | `cloudflare_workers_script.site` | `worker/site.mjs`: the bucket as `SITE_BUCKET` (read), the database as `DB`. |
 | `cloudflare_workers_custom_domain.preview` | `next.arcforge.au`, while `serve_preview = true` (default). |
 | `cloudflare_workers_custom_domain.apex` | `arcforge.au`, only when `serve_apex = true`: the address switch. |
@@ -40,6 +40,51 @@ The same as the Replit server, so no page or link changes:
 - `POST /trial` and `POST /enquiry`: a port of `form_intake.py` with the same
   fields, limits, honeypot and timer, and five sends an hour for each form and
   address. A log line holds the tag and the row id only, never a field.
+- `POST /notify`: "Notify me" for a product that is not on sale yet. Fields
+  `email`, `product` (one of `NOTIFY_PRODUCTS`: the `catalogue/boxes.json`
+  keys, the website plans `starter`, `standard` and `pro`, and `enterprise`), `consent` (the ticked box, required), `news` (a
+  second, optional box) and the tracking fields. One row for each address and
+  product. The row keeps the consent record the Spam Act 2003 asks for: the
+  wording version (`CONSENT` in the Worker), the time, page and address. A new
+  send can add news consent or sign up again; it never removes consent.
+  Same honeypot, timer and five-an-hour limit. Nothing is sent here: a
+  later send job reads these rows.
+- `/unsubscribe?t=<token>`: each row has a random token for the link and the
+  one-click `List-Unsubscribe` header (RFC 8058). GET shows one button and
+  changes nothing (mail scanners open links). POST sets `unsubscribed_at` on
+  every row of that address at once. A new tick on the form later signs up
+  again with the same token.
+
+## Marketing mail
+
+Twilio SendGrid sends offer and news mail from `news.arcforge.au`. Sign-in
+mail stays on Amazon SES under `accounts.arcforge.au` (tofu/keycloak-host), so
+a spam report about marketing mail cannot reach sign-in mail. Samuel chose
+SendGrid on 16 Nov 2026 (not HubSpot).
+
+```text
+POST /notify -> notify_requests (D1, the master list and the consent record)
+  -> copy job, every 15 min: new rows -> SendGrid lists (PUT /v3/marketing/contacts)
+                              our stops -> SendGrid global unsubscribes
+SendGrid signed event webhook -> POST /mail-events -> unsubscribed_at
+```
+
+- The key `arcforge-website-contacts` may write contacts and suppressions
+  only. It cannot send mail: a send is a person's step in SendGrid, after
+  Samuel says "send".
+- `sendgrid_lists`, `sendgrid_webhook_key` and `sendgrid_dns_records` are not
+  secret. They come from the SendGrid set-up and go in by pull request.
+- `/mail-events` checks SendGrid's ECDSA signature and refuses a timestamp
+  more than ten minutes away. Unsubscribe, group unsubscribe, spam report and
+  hard bounce stop the address; a blocked (soft) bounce does not.
+- Each mail uses SendGrid's unsubscribe group and footer, which name Arc
+  Forge and its address (Spam Act 2003, sections 17 and 18).
+- The privacy page must name SendGrid (United States) before the first send
+  (Australian Privacy Principle 8).
+
+Set-up order: SendGrid account and key (Arc, seat browser); `place-key` the
+key into `plan/website.env` and `apply/website.env`; a pull request with the
+lists, the webhook key and the records; plan; apply.
 
 ## Credentials
 
@@ -51,6 +96,7 @@ both files under one approval (Arc: `sitting stack-keys-website -`).
 |---|---|
 | `plan/website.env` | `platform-website-plan`: Workers Scripts Read, D1 Read; on arcforge.au Zone Read, Workers Routes Read, DNS Read; item read on `arcforge-platform-tfstate-website`. `GITHUB_APP_PERMISSIONS=website:secrets=read`. The upload key pair. |
 | `apply/website.env` | `platform-website-apply`: the Write forms, Zone Read, item write on the state bucket. `GITHUB_APP_PERMISSIONS=website:secrets=write`. The upload key pair. |
+| both files | `TF_VAR_sendgrid_api_key`, once SendGrid is set up: `<key> \| sudo -n place-key plan/website.env TF_VAR_sendgrid_api_key`, then the same for `apply/`. |
 
 The upload key, `arcforge-website-upload`: object write on `arcforge-website`
 only, any address (GitHub's hosted runners). The same job mints it into its
@@ -63,7 +109,7 @@ The gateway's GitHub App must be installed on arcforgelabs/website.
 
 ## Apply
 
-By Deploy record [#1365](https://github.com/arcforgelabs/platform/issues/1365),
+By Deploy record #1365,
 at the reviewed main SHA, with the existing Arc routes:
 
 1. Role run at main (installs the `website` wires and tables).

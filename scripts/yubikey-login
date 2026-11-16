@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run one YubiKey job like a login prompt (platform#244).
+"""Run one YubiKey job like a login prompt.
 
     yubikey-login --log <file> -- <command> [args...]
 

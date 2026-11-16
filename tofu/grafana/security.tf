@@ -1,4 +1,4 @@
-# Security alerts (platform#185, handover steps 7 and 8). Grafana Cloud is
+# Security alerts (handover steps 7 and 8). Grafana Cloud is
 # the one pager: Wazuh only detects. Which event is critical or high is
 # decided once, in the Wazuh rules (ansible/roles/wazuh-manager/files/rules): a
 # critical rule carries group arcforge_critical and level 15, a high one

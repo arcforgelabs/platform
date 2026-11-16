@@ -4,7 +4,7 @@
 #   gateway   the OLD gateway's SOPS key (made once by hand). That host was
 #             destroyed at swap step 7 (27 Oct 2026, Deploy record 292), and
 #             its key with it. Still listed below: remove it with
-#             `sops updatekeys` on every file (platform#150).
+#             `sops updatekeys` on every file.
 #   gateway-next  prod-forge-gateway's SOPS key (built as prod-forge-gateway-next),
 #             /etc/arcforge/secrets/sops/platform.agekey (made 27 Oct 2026,
 #             #215 step 2.2, ansible/roles/gateway-runner/README.md).
@@ -13,7 +13,7 @@
 #   offsite   secrets/age-recipients/yubikey-offsite.txt
 #   paper     secrets/age-recipients/paper.txt: not made yet. Allowed on the
 #             recovery-kit rule ONLY, because OpenBao is self-hosted (Samuel,
-#             26 Oct 2026, platform#193). Add it, with `sops updatekeys` on
+#             26 Oct 2026). Add it, with `sops updatekeys` on
 #             secrets/recovery/, once the offsite place for the printed copy
 #             is planned. Never add it to the bootstrap rule: those files hold
 #             cloud-app tokens, and cloud apps get no paper bypass.
@@ -28,7 +28,7 @@ creation_rules:
       age1yubikey1q2kcejhfvr8crf7d448ug58nv8e9ueaaxjyj8wuk33rt7vvmt6des3wnf36,
       age1yubikey1q08laufh5f2ednqkjju8nu5ef4fqdavaslxkdgd4huefd0f8yg4hcjs0ze5,
       age1yubikey1q2y8kw6536sthkszpjsgug2s8csyj6m8gjkk6mkyedy3yyujw9raqm8a6rr
-  # Vendor parent keys (platform#244, #193): people only. A parent mints
+  # Vendor parent keys: people only. A parent mints
   # per-stack keys. The Linode parent moved to OpenBao kv-admin/linode/parent
   # (#221); no file here now. The rule stays for a future vendor parent.
   - path_regex: secrets/vendor-parents/.*\.sops\.(yaml|json)$
@@ -36,7 +36,7 @@ creation_rules:
       age1yubikey1q2kcejhfvr8crf7d448ug58nv8e9ueaaxjyj8wuk33rt7vvmt6des3wnf36,
       age1yubikey1q08laufh5f2ednqkjju8nu5ef4fqdavaslxkdgd4huefd0f8yg4hcjs0ze5,
       age1yubikey1q2y8kw6536sthkszpjsgug2s8csyj6m8gjkk6mkyedy3yyujw9raqm8a6rr
-  # Wazuh break-glass logins (platform#185): people only. Sealed on the
+  # Wazuh break-glass logins: people only. Sealed on the
   # gateway by `platform-wazuh seal`, which cannot open them again. Kept out
   # of OpenBao, so Wazuh can be reached when OpenBao is down.
   - path_regex: secrets/wazuh/break-glass/.*\.sops\.(yaml|json)$

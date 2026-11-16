@@ -1,6 +1,6 @@
 #!/bin/bash
 # Empty the X clipboard and primary selection of an agent desktop seat, check
-# that the clipboard holds 0 bytes, and always return (platform#1230).
+# that the clipboard holds 0 bytes, and always return.
 #
 # xclip -i does not end after it writes: it forks a child that stays alive to
 # own the selection, and that child keeps the caller's stdout and stderr open.

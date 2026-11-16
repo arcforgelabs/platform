@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Bootstrap a Linux workstation once, so the forge server can manage it with
-# Ansible (platform#173, docs/workstations.md). Samuel runs it on the device,
+# Ansible (docs/workstations.md). Samuel runs it on the device,
 # as root, after the device has joined the tailnet:
 #
 #   sudo scripts/workstation/bootstrap-linux

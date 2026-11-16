@@ -67,7 +67,7 @@ run "two_customers" {
     error_message = "One shared support group, with the support address once."
   }
 
-  # No tailnet (platform#986): SSH through the tunnel, build token only.
+  # No tailnet: SSH through the tunnel, build token only.
   assert {
     condition     = module.gateway["cacme0"].ssh_hostname == "cacme0-ssh.arcforge.space" && output.gateways["cacme0"].ssh_hostname == "cacme0-ssh.arcforge.space"
     error_message = "Customer host: SSH through its tunnel at <client id>-ssh."
@@ -77,7 +77,7 @@ run "two_customers" {
     error_message = "One shared build service token, 90 days (code-mint limit)."
   }
 
-  # Support access only with the customer's grant (platform#986).
+  # Support access only with the customer's grant.
   assert {
     condition     = output.gateways["czed00"].support_open == true && output.gateways["cacme0"].support_open == false
     error_message = "Support opens only for a customer file with a running grant."
@@ -86,7 +86,32 @@ run "two_customers" {
   # Host
   assert {
     condition     = module.gateway["czed00"].host == "prod-gw-czed00-01" && module.gateway["cacme0"].host == "prod-gw-cacme0-02"
-    error_message = "Host label <env>-<role>-<client id>-<instance> (platform#514)."
+    error_message = "Host label <env>-<role>-<client id>-<instance>."
+  }
+}
+
+# A phone block adds the voice host on the box's own tunnel, and only then
+# (docs/plans/customer-phone-numbers.md).
+run "a_phone_block_adds_the_voice_host" {
+  command = plan
+
+  variables {
+    customers_dir      = "tests/fixtures/phone"
+    shared_state_boxes = ["cphn00"]
+  }
+
+  assert {
+    condition     = module.gateway["cphn00"].voice_hostname == "cphn00-voice.arcforge.space" && output.gateways["cphn00"].voice_hostname == "cphn00-voice.arcforge.space"
+    error_message = "A box with a phone block gets <box id>-voice."
+  }
+}
+
+run "no_phone_block_no_voice_host" {
+  command = plan
+
+  assert {
+    condition     = module.gateway["cacme0"].voice_hostname == "" && output.gateways["cacme0"].voice_hostname == ""
+    error_message = "A box without a phone block has no voice host."
   }
 }
 
@@ -206,7 +231,7 @@ run "client_name_as_id_is_refused" {
   }
 
   variables {
-    client_id              = "horizon"
+    client_id              = "acmedental"
     login                  = "email_code"
     staff_emails           = ["ann@acme.example"]
     agent_name             = "Acme"

@@ -1,5 +1,5 @@
 ---
-# wazuh-1 from git (platform#185). Every task that holds a secret has no_log.
+# wazuh-1 from git. Every task that holds a secret has no_log.
 
 - name: Check that this is wazuh-1
   ansible.builtin.assert:

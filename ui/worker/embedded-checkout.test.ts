@@ -11,6 +11,8 @@ import {
 } from 'vitest'
 import {
   accountOrderStatus,
+  accountProducts,
+  australiaRegistered,
   createAccountOrder,
   firstBoxStatus,
   resumeAccountOrder,
@@ -28,6 +30,7 @@ let lost = false
 let providerStatus = 'open'
 let mismatch = false
 let subscribed = false
+let priceAmount: number | undefined
 const env = (): CheckoutEnv => ({
   CHECKOUT_DB: db,
   CHECKOUT_ORIGIN: origin,
@@ -87,6 +90,7 @@ beforeEach(() => {
   lost = false
   mismatch = false
   subscribed = false
+  priceAmount = undefined
   providerStatus = 'open'
   requests.length = 0
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
@@ -97,6 +101,8 @@ beforeEach(() => {
         active: true,
         livemode: false,
         type: 'recurring',
+        currency: 'aud',
+        unit_amount: priceAmount,
       })
     if (path === '/v1/checkout/sessions' && init?.method === 'POST') {
       const body = String(init.body)
@@ -249,6 +255,48 @@ describe('durable integrated checkout', () => {
         .run()
     ).rejects.toThrow('immutable')
   })
+  it('lets Stripe Tax decide GST from the billing address when STRIPE_TAX is automatic', async () => {
+    const e = { ...env(), STRIPE_TAX: 'automatic' },
+      i = input()
+    const { order_id: id } = await createAccountOrder(e, i)
+    await resumeAccountOrder(e, i.uid, id)
+    const params = new URLSearchParams(requests[0].body)
+    expect(params.get('automatic_tax[enabled]')).toBe('true')
+    expect(params.get('billing_address_collection')).toBe('required')
+    expect(params.get('tax_id_collection[enabled]')).toBe('true')
+    // No fixed rate: a buyer abroad pays no GST.
+    expect(params.get('line_items[0][tax_rates][0]')).toBeNull()
+    await expect(
+      createAccountOrder({ ...env(), STRIPE_TAX: 'on' }, input())
+    ).rejects.toEqual(rejectStatus(503))
+  })
+  it('sees the Australian tax registration only when Stripe lists an active one', async () => {
+    const Stripe = (await import('stripe')).default
+    for (const [data, status, found] of [
+      [[{ country: 'AU', status: 'active' }], 200, true],
+      [[{ country: 'NZ', status: 'active' }], 200, false],
+      [[], 200, false],
+      [[], 403, false],
+    ] as const) {
+      vi.stubGlobal('fetch', async (url: string) => {
+        const u = new URL(url)
+        expect(u.pathname).toBe('/v1/tax/registrations')
+        expect(u.searchParams.get('status')).toBe('active')
+        return Response.json(
+          status === 200
+            ? { object: 'list', data, has_more: false }
+            : { error: { type: 'invalid_request_error', message: 'no right' } },
+          { status }
+        )
+      })
+      // The SDK keeps the fetch it is made with.
+      const stripe = new Stripe('rk_test_synthetic', {
+        httpClient: Stripe.createFetchHttpClient(),
+        maxNetworkRetries: 0,
+      })
+      expect(await australiaRegistered(stripe)).toBe(found)
+    }
+  })
   it('never discloses secrets in status; first buyer retains access after the webhook binds the new account', async () => {
     const e = env(),
       i = input()
@@ -375,5 +423,96 @@ describe('durable integrated checkout', () => {
       rejectStatus(409)
     )
     expect(requests).toHaveLength(0)
+  })
+  it('shows each plan with its sub line, price, GST, AI allowance (never its cost) and cancel terms', async () => {
+    const priced = (portal?: string): CheckoutEnv => ({
+      ...env(),
+      CHECKOUT_CATALOGUE: JSON.stringify([
+        {
+          sku: 'personal',
+          label: 'Personal',
+          price_id: 'price_original',
+          price_state: 'locked',
+          price_aud_month: 865,
+          router_budget_aud_month: 20,
+          summary: 'Your own managed AI agent.',
+        },
+        {
+          sku: 'team-server',
+          label: 'Team server',
+          price_id: 'price_team',
+          price_aud_month: null,
+          router_budget_aud_month: null,
+        },
+      ]),
+      ...(portal ? { PORTAL_CONFIGURATION: portal } : {}),
+    })
+    expect(await accountProducts(priced('bpc_synthetic'))).toEqual([
+      {
+        sku: 'personal',
+        label: 'Personal',
+        summary: 'Your own managed AI agent.',
+        price_aud_month: 865,
+        gst_percent: 10,
+        ai_allowance: true,
+        cancel_anytime: true,
+        on_sale: true,
+      },
+      {
+        sku: 'team-server',
+        label: 'Team server',
+        cancel_anytime: true,
+        on_sale: true,
+      },
+    ])
+    // No GST rates placed: the plan shows no GST; no portal: no cancel line.
+    const plain = { ...priced(), GST_TAX_RATES: undefined }
+    expect((await accountProducts(plain))[0]).toEqual(
+      expect.objectContaining({ gst_percent: 0, cancel_anytime: false })
+    )
+    // Stripe Tax: GST for buyers in Australia only, and the plan says so.
+    expect(
+      (await accountProducts({ ...plain, STRIPE_TAX: 'automatic' }))[0]
+    ).toEqual(
+      expect.objectContaining({ gst_percent: 10, gst_australia_only: true })
+    )
+    expect((await accountProducts(priced()))[0].gst_australia_only).toBe(
+      undefined
+    )
+    await expect(
+      accountProducts({
+        ...env(),
+        CHECKOUT_CATALOGUE: JSON.stringify([
+          {
+            sku: 'personal',
+            label: 'Personal',
+            price_id: 'price_original',
+            price_aud_month: -1,
+          },
+        ]),
+      })
+    ).rejects.toEqual(expect.objectContaining({ status: 503 }))
+  })
+  it('starts no order when the Stripe price differs from the shown price', async () => {
+    const e = {
+      ...env(),
+      CHECKOUT_CATALOGUE: JSON.stringify([
+        {
+          sku: 'personal',
+          label: 'Personal',
+          price_id: 'price_original',
+          price_state: 'draft',
+          price_aud_month: 865,
+        },
+      ]),
+    }
+    priceAmount = 90000
+    await expect(createAccountOrder(e, input())).rejects.toEqual(
+      rejectStatus(503)
+    )
+    priceAmount = 86500
+    await expect(createAccountOrder(e, input())).resolves.toEqual({
+      order_id: expect.any(String),
+    })
   })
 })

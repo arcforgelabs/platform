@@ -1,4 +1,4 @@
-# Internal test box (platform#804). One plan, synthetic data only.
+# Internal test box. One plan, synthetic data only.
 id: linode-g6-standard-4
 group: internal
 type: test

@@ -86,7 +86,7 @@ the event receipt and outbox atomically. A send precedes marking sent_at; crashe
 may duplicate delivery, never justify duplicate backend effects. No event ordering
 assumption is made. Unknown event types are acknowledged without provisioning.
 
-The order runner (platform-order-runner, platform#1078) is the backend. It reads
+The order runner (platform-order-runner) is the backend. It reads
 paid orders from D1 through the runner API and re-fetches every Stripe fact, so
 PROVISIONING_QUEUE is optional: with no queue bound, the webhook still commits
 the receipt and outbox row, and the row stays unsent as a record.

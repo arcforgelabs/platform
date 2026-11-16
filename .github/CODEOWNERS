@@ -6,3 +6,23 @@
 /.github/workflows/ @IAMSamuelRodda
 /.github/CODEOWNERS @IAMSamuelRodda
 /tofu/github/ @IAMSamuelRodda
+
+# Gate files (#1306 step 1h). Their owner becomes the security team
+# (@arcforgelabs/security, tofu/github/security-team.tf) when that team exists;
+# until then they name Samuel. Review here is requested, not required (7 Nov
+# 2026 rule); it becomes required for these paths only when the team has a
+# member who is not the author.
+/SECURITY.md @IAMSamuelRodda
+/ansible/roles/gateway-runner/files/platform-operator-command @IAMSamuelRodda
+/ansible/roles/gateway-runner/files/platform-go-claim @IAMSamuelRodda
+/ansible/roles/gateway-runner/files/platform-key-window @IAMSamuelRodda
+/ansible/roles/gateway-runner/files/platform-device-pickup @IAMSamuelRodda
+/ansible/roles/gateway-runner/files/platform-role-self @IAMSamuelRodda
+/ansible/roles/gateway-runner/files/platform-tofu @IAMSamuelRodda
+/ansible/roles/gateway-runner/files/platform-tofu-source @IAMSamuelRodda
+/ansible/roles/gateway-runner/files/platform-tofu-sandbox @IAMSamuelRodda
+/scripts/gateway/lanes.toml @IAMSamuelRodda
+/scripts/gateway/queue-check @IAMSamuelRodda
+# Leak guards and their deny list (#1306 steps 5 and 6).
+/scripts/leak-guard/ @IAMSamuelRodda
+/scripts/public-guard/ @IAMSamuelRodda

@@ -1,0 +1,28 @@
+# Private deny terms (scripts/public-guard/denylist.py). One term per line.
+# This file is the one home of these terms: it stays in the private repo with
+# the customer files and is never copied to public code. The guard folds each
+# term to letters and digits, so one spelling covers kebab, spaced and joined.
+# Names in customers/*.yaml (display_name, legal_name, staff mail) are read
+# from there; list here only what those files do not hold: former customers,
+# their old host and domain names, people, products and agent names that
+# point at a customer. After a change, rebuild the hash list with the key:
+#   denylist.py build --terms customers/deny-terms.txt --customers customers
+#
+# Moved here on 16 Nov 2026 from the plain regexes in extensions/*/scripts/
+# stage-release.py (public route step 5).
+Horizon Pro Dental
+Horizon Pro Health
+Horizon Pro
+horizonprodental
+accounts@horizon
+prod-horizon
+Embark Earthworks
+Embark Jobs
+embarkearthworks
+prod-embark
+Caleb
+Eli
+Seazona
+lab-flow
+gandalf
+gandalf.arcforge

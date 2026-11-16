@@ -327,5 +327,166 @@ class AccountValues(unittest.TestCase):
         self.assertTrue(callable(owner.openbao) and callable(owner.kv_data) and hasattr(owner.VALUE, "fullmatch"))
 
 
+class FakeMetronome:
+    """The Metronome calls the job makes, on an in-memory account."""
+    AUD = "876f700e-bb2a-48d4-85e6-aa30f23fa150"
+
+    def __init__(self):
+        self.n = 0
+        self.metrics, self.products, self.cards, self.rates, self.writes = [], [], [], [], []
+        self.types = [{"id": "2714e483-4ff1-48e4-9e25-ac732e8f24f2", "name": "USD (cents)", "is_currency": True},
+                      {"id": self.AUD, "name": "AUD", "is_currency": True}]
+
+    def uuid(self):
+        self.n += 1
+        return f"00000000-0000-4000-8000-{self.n:012d}"
+
+    def __call__(self, path, body=None):
+        base, _, query = path.partition("?")
+        if base == "/v1/credit-types/list":
+            # Two pages: the job must follow next_page.
+            return {"data": self.types[:1], "next_page": "p2"} if "next_page" not in query else {"data": self.types[1:]}
+        if base == "/v1/billable-metrics":
+            return {"data": self.metrics}
+        if base == "/v1/contract-pricing/products/list":
+            return {"data": self.products}
+        if base == "/v1/contract-pricing/rate-cards/list":
+            return {"data": self.cards}
+        if base == "/v1/contract-pricing/rate-cards/getRates":
+            held = [r for r in self.rates if r["rate_card_id"] == body["rate_card_id"] and r["starting_at"] <= body["at"]]
+            return {"data": [{"product_id": r["product_id"], "rate": {"price": r["price"]}} for r in held[-1:]]}
+        self.writes.append(base)
+        made = self.uuid()
+        if base == "/v1/billable-metrics/create":
+            self.metrics.append({"id": made, "name": body["name"], "event_type_filter": body["event_type_filter"],
+                                 "aggregation_type": body["aggregation_type"].lower(), "aggregation_key": body["aggregation_key"]})
+        elif base == "/v1/contract-pricing/products/create":
+            current = {k: v for k, v in body.items() if k != "type"}
+            if "quantity_conversion" in current:
+                current["quantity_conversion"] = {**current["quantity_conversion"], "operation": "divide"}
+            self.products.append({"id": made, "type": body["type"], "current": current})
+        elif base == "/v1/contract-pricing/rate-cards/create":
+            self.cards.append({"id": made, "name": body["name"], "fiat_credit_type": {"id": body["fiat_credit_type_id"], "name": "AUD"}})
+        elif base == "/v1/contract-pricing/rate-cards/addRate":
+            self.rates.append(body)
+        else:
+            raise AssertionError("unexpected Metronome call " + path)
+        return {"data": {"id": made}}
+
+
+class MetronomeValues(unittest.TestCase):
+    NOW = __import__("datetime").datetime(2026, 11, 16, 7, 42, 5, tzinfo=__import__("datetime").timezone.utc)
+
+    def setUp(self):
+        # The real place-key's forms: the job checks the line with them before any write.
+        p = patch.object(m, "PLACE_KEY", str(PATH.parents[4] / "scripts/gateway/place-key")); p.start(); self.addCleanup(p.stop)
+        self.dest = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, self.dest)
+        self.rate(1.53)
+        self.metronome, self.placed = FakeMetronome(), []
+
+    def rate(self, value):
+        os.makedirs(os.path.join(self.dest, "catalogue"), exist_ok=True)
+        Path(self.dest, "catalogue/router.json").write_text(json.dumps({"router_aud_per_usd": value, "box_template": {}}))
+
+    def job(self):
+        def run(cmd, **kw):
+            self.assertEqual((cmd[0], cmd[2:]), (m.PLACE_KEY, ["TF_VAR_metronome_config", "--replace"]))
+            self.placed.append((cmd[1], kw["input"].decode()))
+            return types.SimpleNamespace(returncode=0)
+        with patch.object(m.subprocess, "run", side_effect=run), contextlib.redirect_stdout(io.StringIO()) as out:
+            code = m.metronome_values(self.dest, {}, call=self.metronome, now=self.NOW)
+        self.out = out.getvalue()
+        return code
+
+    def test_makes_the_objects_once_and_places_the_five_ids_in_both_console_files(self):
+        self.assertEqual(self.job(), 0)
+        f = self.metronome
+        self.assertEqual(f.writes, ["/v1/billable-metrics/create"] + ["/v1/contract-pricing/products/create"] * 3
+                         + ["/v1/contract-pricing/rate-cards/create", "/v1/contract-pricing/rate-cards/addRate"])
+        self.assertEqual(f.metrics[0]["aggregation_key"], "cost_micro_usd")
+        ai = f.products[0]
+        self.assertEqual((ai["type"], ai["current"]["name"], ai["current"]["billable_metric_id"]), ("USAGE", "AI use", f.metrics[0]["id"]))
+        self.assertEqual(ai["current"]["quantity_conversion"]["conversion_factor"], 1000000)
+        self.assertEqual(f.rates, [{"rate_card_id": f.cards[0]["id"], "product_id": ai["id"], "starting_at": "2026-11-16T07:00:00.000Z",
+                                    "entitled": True, "rate_type": "FLAT", "price": 1.53, "credit_type_id": f.AUD}])
+        self.assertEqual([t for t, _ in self.placed], ["apply/console.env", "plan/console.env"])
+        ids = json.loads(self.placed[0][1])
+        self.assertEqual(list(ids), ["rate_card_id", "credit_product_id", "credit_type_id", "ai_product_id", "allowance_product_id"])
+        self.assertEqual((ids["credit_type_id"], ids["ai_product_id"], ids["rate_card_id"]), (f.AUD, ai["id"], f.cards[0]["id"]))
+        self.assertEqual(self.placed[0][1], self.placed[1][1])
+        self.assertIn("A$1.53 per US$ of cost", self.out)
+
+    def test_a_second_run_changes_nothing_in_metronome_and_places_the_same_ids(self):
+        self.job()
+        first, self.placed, self.metronome.writes = self.placed[0][1], [], []
+        self.job()
+        self.assertEqual(self.metronome.writes, [])
+        self.assertEqual(self.placed[0][1], first)
+
+    def test_a_new_catalogue_rate_adds_one_rate_from_this_hour(self):
+        self.job()
+        self.metronome.writes = []
+        self.rate(1.6)
+        self.job()
+        self.assertEqual(self.metronome.writes, ["/v1/contract-pricing/rate-cards/addRate"])
+        self.assertEqual(self.metronome.rates[-1]["price"], 1.6)
+
+    def test_stops_before_any_write_when_an_object_is_not_the_one_this_job_makes(self):
+        def no_aud(f):
+            f.types = f.types[:1]
+
+        def other_metric(f):
+            f.metrics.append({"id": f.uuid(), "name": "router_usage", "event_type_filter": {"in_values": ["claw_day"]},
+                              "aggregation_type": "count"})
+
+        def ai_is_fixed(f):
+            f.products.append({"id": f.uuid(), "type": "FIXED", "current": {"name": "AI use"}})
+
+        def card_in_usd(f):
+            f.cards.append({"id": f.uuid(), "name": "Arc Forge AUD", "fiat_credit_type": {"id": f.types[0]["id"]}})
+
+        def bad_rate(f):
+            self.rate(15)
+        for change, said in ((no_aud, "no AUD currency"), (other_metric, "metric router_usage counts something else"),
+                             (ai_is_fixed, "product AI use is not the one this job makes"),
+                             (card_in_usd, "rate card Arc Forge AUD is not one AUD card"),
+                             (bad_rate, "no router_aud_per_usd between 0.5 and 5")):
+            with self.subTest(change=change.__name__):
+                self.setUp()
+                change(self.metronome)
+                writes = list(self.metronome.writes)
+                with self.assertRaisesRegex(m.Refused, said):
+                    self.job()
+                self.assertEqual(self.placed, [])
+                if change in (no_aud, other_metric, bad_rate):
+                    self.assertEqual(self.metronome.writes, writes)
+
+    def test_the_https_call_names_the_path_and_status_never_the_key_or_the_body(self):
+        import urllib.error
+        error = urllib.error.HTTPError(m.METRONOME + "/v1/credit-types/list", 401, "no", {}, io.BytesIO(b"secret body"))
+        with patch.object(m.urllib.request, "urlopen", side_effect=error) as opened:
+            with self.assertRaises(m.Refused) as refused:
+                m.metronome_https("mtr-key-123456")("/v1/credit-types/list?next_page=x")
+        self.assertEqual(str(refused.exception), "Metronome answered 401 to /v1/credit-types/list")
+        self.assertEqual(opened.call_args.args[0].get_header("Authorization"), "Bearer mtr-key-123456")
+
+    def test_the_job_reads_the_key_from_the_apply_console_file_only(self):
+        seen = []
+
+        def read(secrets, source, name):
+            seen.append((secrets, source, name))
+            return "mtr-key-123456"
+        pk = m.place_key_forms()
+        pk.read_env_value = read
+        with patch.object(m, "place_key_forms", return_value=pk), \
+             patch.object(m, "metronome_https", return_value=self.metronome) as https, \
+             patch.object(m.subprocess, "run", return_value=types.SimpleNamespace(returncode=0)), contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(m.metronome_values(self.dest, {}, now=self.NOW), 0)
+        self.assertEqual(seen, [("/etc/arcforge/secrets/platform", "apply/console.env", "TF_VAR_metronome_api_key")])
+        https.assert_called_once_with("mtr-key-123456")
+        self.assertNotIn("mtr-key", out.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

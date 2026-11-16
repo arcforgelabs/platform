@@ -21,7 +21,7 @@ run "one_monthly_price_per_box_with_its_lookup_key" {
   command = plan
 
   assert {
-    condition     = toset(keys(stripe_price.box)) == toset(keys(jsondecode(file("../../catalogue/boxes.json")))) && alltrue([for sku, p in stripe_price.box : p.lookup_key == sku && p.currency == "aud" && p.tax_behavior == "exclusive" && p.recurring[0].interval == "month"])
+    condition     = toset(keys(stripe_price.box)) == toset(keys(jsondecode(file("../../catalogue/boxes.json")))) && alltrue([for sku, p in merge(stripe_price.box, stripe_price.locked) : p.currency == "aud" && p.tax_behavior == "exclusive" && p.recurring[0].interval == "month"]) && stripe_price.box["personal"].lookup_key == "personal" && stripe_price.locked["team-server"].lookup_key == "team-server"
     error_message = "Each catalogue box has one monthly A$ price, ex GST, whose lookup_key is its product name."
   }
 
@@ -100,20 +100,21 @@ run "the_team_server_coupon_waives_only_the_team_server" {
   }
 }
 
-run "no_tax_or_portal_until_turned_on" {
+run "no_tax_or_portal_when_turned_off" {
   command = apply
+  variables {
+    tax_and_portal = false
+  }
 
   assert {
     condition     = length(stripe_tax_rate.gst) == 0 && length(stripe_billing_portal_configuration.console) == 0 && output.gst_tax_rates == null
-    error_message = "The tax rates and the portal wait for tax_and_portal."
+    error_message = "tax_and_portal = false makes no tax rate and no portal."
   }
 }
 
+# The default: the price lock needs GST on every live sale that takes money.
 run "gst_ten_percent_both_ways" {
   command = apply
-  variables {
-    tax_and_portal = true
-  }
 
   assert {
     condition     = alltrue([for k, r in stripe_tax_rate.gst : r.percentage == 10 && r.country == "AU" && r.tax_type == "gst" && r.inclusive == (k == "inclusive")]) && length(stripe_tax_rate.gst) == 2
@@ -149,11 +150,37 @@ run "portal_card_invoices_and_cancel_with_reason" {
 run "short_managed_product_descriptions_leave_draft_prices_unchanged" {
   command = plan
   assert {
-    condition     = stripe_product.box["personal"].description == "Your own managed AI agent." && stripe_product.box["team-server"].description == "A dedicated AI agent server for your team." && stripe_product.credits.description == "Prepaid credit for Arc Forge usage."
+    condition     = stripe_product.box["personal"].description == "Your own managed AI agent." && stripe_product.box["team-server"].description == "An AI assistant for every person on your team." && stripe_product.box["team-server"].name == "Ultra" && stripe_product.credits.description == "Prepaid credit for Arc Forge usage."
     error_message = "Managed products have one short factual description, without changing the strict catalogue schema."
   }
   assert {
-    condition     = alltrue([for sku, p in stripe_price.box : p.metadata["price_state"] == "draft"])
+    condition     = stripe_price.box["personal"].metadata["price_state"] == "draft"
     error_message = "Presentation changes do not release draft prices."
+  }
+}
+
+run "team_server_price_locked_at_samuels_price" {
+  command = plan
+  assert {
+    condition = (
+      stripe_price.locked["team-server"].unit_amount == 1394000 &&
+      stripe_price.locked["team-server"].tax_behavior == "exclusive" &&
+      stripe_price.locked["team-server"].lookup_key == "team-server" &&
+      stripe_price.locked["team-server"].metadata["price_state"] == "locked" &&
+      toset(keys(stripe_price.locked)) == toset(["team-server"])
+    )
+    error_message = "The team server sells at the price Samuel locked on 16 November 2026: A$13,940 a month, ex GST, a new price that takes the lookup key."
+  }
+  assert {
+    condition = (
+      stripe_price.box["team-server"].unit_amount == 1146500 &&
+      !stripe_price.box["team-server"].active &&
+      stripe_price.box["team-server"].metadata["price_state"] == "archived"
+    )
+    error_message = "The old draft price keeps its amount (no replace) and is archived in place, so the lock is one create and one update."
+  }
+  assert {
+    condition     = output.box_price_ids["team-server"] == stripe_price.locked["team-server"].id
+    error_message = "The console sells the locked price."
   }
 }

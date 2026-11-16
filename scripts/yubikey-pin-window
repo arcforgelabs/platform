@@ -20,7 +20,7 @@
 #
 # One YubiKey job per window: a shell line (bash -c "a; b") is refused. On
 # 27 Oct a second decrypt in the same window failed after a good mint, and
-# the operator saw a failure (platform#244). Check a result another way, or
+# the operator saw a failure. Check a result another way, or
 # in a second window.
 set -euo pipefail
 

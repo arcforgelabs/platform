@@ -1,19 +1,29 @@
-# Stripe products, prices and the webhook endpoint, from catalogue/
-# (platform#815, #1078). Sandbox only. Draft prices (Samuel, 12 Nov 2026:
-# build with draft prices, lock them last): a changed amount is a new price
-# that takes the lookup key; Stripe never deletes a price, so the old one is
-# archived (active = false) when it leaves the state.
+# Stripe products, prices and the webhook endpoint, from catalogue/.
+# Draft prices (Samuel, 12 Nov 2026: build with draft prices, lock them
+# last). A Stripe price amount cannot change in place: a new amount is a new
+# price. The gateway's bounded apply admits only creates and updates (no
+# replace, no delete), so a price lock is one create and one update: the
+# locked price is a new object (stripe_price.locked) that takes the lookup
+# key, and the old draft price stays at its address, archived in place
+# (active = false) at its old amount (local.archived_box_prices).
 
 locals {
   boxes  = jsondecode(file("${var.catalogue_dir}/boxes.json"))
   packs  = jsondecode(file("${var.catalogue_dir}/credit-packs.json"))
   promos = jsondecode(file("${var.catalogue_dir}/promotions.json"))
 
-  # Customer-facing copy only, not catalogue fields or price-release decisions.
-  box_descriptions = {
-    personal    = "Your own managed AI agent."
-    team-server = "A dedicated AI agent server for your team."
+  # The plan card's sub line, customer-facing copy only. It is not in
+  # boxes.json, because the order runner admits no other field there.
+  plan_copy = jsondecode(file("${var.catalogue_dir}/plan-copy.json"))
+
+  # The draft amount (A$ a month) of each box whose draft price was
+  # replaced by a locked one. Its old price keeps this amount and is
+  # archived in place; stripe_price.locked sells the catalogue amount.
+  # Samuel locked the team server on 16 November 2026 (A$11,465 draft).
+  archived_box_prices = {
+    team-server = 11465
   }
+  locked_boxes = { for sku, b in local.boxes : sku => b if b.price_state == "locked" }
 
   # The events ui/worker/checkout.ts handles, and nothing else.
   webhook_events = [
@@ -31,22 +41,26 @@ resource "stripe_product" "box" {
   for_each = local.boxes
 
   name        = each.value.label
-  description = local.box_descriptions[each.key]
+  description = local.plan_copy[each.key].summary
   metadata    = { sku = each.key, catalogue = "boxes" }
 }
 
 # Monthly, per server, ex GST. The runner checks lookup_key == sku.
+# A box in archived_box_prices keeps its old amount here, archived: no new
+# sale uses it, and a subscription that holds it keeps working. Its lookup
+# key moved to the locked price (null here: Stripe's value is kept).
 resource "stripe_price" "box" {
   for_each = local.boxes
 
   product             = stripe_product.box[each.key].id
   currency            = "aud"
-  unit_amount         = each.value.draft_price_aud_month * 100
+  unit_amount         = lookup(local.archived_box_prices, each.key, each.value.draft_price_aud_month) * 100
   tax_behavior        = "exclusive"
-  lookup_key          = each.key
-  transfer_lookup_key = true
-  nickname            = "${each.value.label}, monthly (${each.value.price_state})"
-  metadata            = { sku = each.key, price_state = each.value.price_state }
+  active              = !contains(keys(local.archived_box_prices), each.key)
+  lookup_key          = contains(keys(local.archived_box_prices), each.key) ? null : each.key
+  transfer_lookup_key = !contains(keys(local.archived_box_prices), each.key)
+  nickname            = contains(keys(local.archived_box_prices), each.key) ? "${each.value.label}, monthly (archived draft)" : "${each.value.label}, monthly (${each.value.price_state})"
+  metadata            = { sku = each.key, price_state = contains(keys(local.archived_box_prices), each.key) ? "archived" : each.value.price_state }
 
   recurring {
     interval = "month"
@@ -54,6 +68,32 @@ resource "stripe_price" "box" {
 
   lifecycle {
     create_before_destroy = true
+  }
+}
+
+# The locked price of each box Samuel locked: a new price that takes the
+# lookup key from the archived draft price.
+resource "stripe_price" "locked" {
+  for_each = local.locked_boxes
+
+  product             = stripe_product.box[each.key].id
+  currency            = "aud"
+  unit_amount         = each.value.draft_price_aud_month * 100
+  tax_behavior        = "exclusive"
+  lookup_key          = each.key
+  transfer_lookup_key = true
+  nickname            = "${each.value.label}, monthly (locked)"
+  metadata            = { sku = each.key, price_state = "locked" }
+
+  recurring {
+    interval = "month"
+  }
+
+  lifecycle {
+    precondition {
+      condition     = contains(keys(local.archived_box_prices), each.key)
+      error_message = "A locked box needs its old draft amount in archived_box_prices, so that the lock is one create and one update."
+    }
   }
 }
 
@@ -110,7 +150,7 @@ resource "stripe_coupon" "promo" {
   }
 }
 
-# GST 10%, Australia (platform#815). Box prices are ex GST, so their line
+# GST 10%, Australia. Box prices are ex GST, so their line
 # carries the exclusive rate; credit packs include GST, so theirs carries
 # the inclusive rate and the total stays the pack price. The console puts
 # the rate on each Checkout line (ui/worker/checkout.ts, credits.ts); a
@@ -129,7 +169,7 @@ resource "stripe_tax_rate" "gst" {
   metadata     = { catalogue = "tax", behaviour = each.key }
 }
 
-# The customer portal (platform#815): card change, invoice history and
+# The customer portal: card change, invoice history and
 # cancel. Plan change stays off, so every resize goes through the console.
 # A cancel takes effect at the end of the paid month (no refund in v0) and
 # the customer can undo it until then. The portal asks why the customer

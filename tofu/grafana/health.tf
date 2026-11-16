@@ -1,4 +1,4 @@
-# Host health for every box with Alloy (platform#155): the few rules from the
+# Host health for every box with Alloy: the few rules from the
 # old prod-monitoring Prometheus that still have a box to watch. Alloy's
 # base.alloy sends node_* series with collector="alloy" and a host label, so
 # these rules cover customer gateways once their Alloy reports, and

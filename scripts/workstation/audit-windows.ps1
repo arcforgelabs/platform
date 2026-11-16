@@ -1,4 +1,4 @@
-# Read-only audit of a Windows workstation against the recommended setup (platform#201).
+# Read-only audit of a Windows workstation against the recommended setup.
 #
 #   powershell -NoProfile -File scripts\workstation\audit-windows.ps1 > audit.json
 #

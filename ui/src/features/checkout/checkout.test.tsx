@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { render } from 'vitest-browser-react'
-import { Buy } from './checkout'
+import { Buy, BuyMoved } from './checkout'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -92,5 +92,19 @@ describe('test checkout UI', () => {
     await expect
       .element(view.getByRole('status'))
       .toHaveTextContent('Payment failed or subscription ended')
+  })
+  it('sends a buyer from the old public page to the console plans', async () => {
+    const fetch = vi.fn()
+    vi.stubGlobal('fetch', fetch)
+    const view = await render(<BuyMoved />)
+    await expect
+      .element(view.getByRole('link', { name: 'Sign in and create an agent' }))
+      .toHaveAttribute('href', '/create-agent')
+    await expect
+      .element(view.getByRole('link', { name: 'Check an existing payment' }))
+      .toHaveAttribute('href', '/buy/status')
+    // No anonymous catalogue read and no purchase action on this page.
+    expect(fetch).not.toHaveBeenCalled()
+    await expect.element(view.getByRole('button')).not.toBeInTheDocument()
   })
 })

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Gate check 2 for platform#25: the audit log records a test read.
+# Gate check 2 of the OpenBao build: the audit log records a test read.
 #
 #   sudo scripts/openbao/gate-audit.sh
 #

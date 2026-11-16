@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Unseal the transit unseal box prod-forge-openbao-unseal after a restart
-# (platform#675). Runs on prod-forge-gateway:
+# Unseal the transit unseal box prod-forge-openbao-unseal after a restart.
+# Runs on prod-forge-gateway:
 #
 #   sudo platform-openbao unseal-open <commit on main>   (share on stdin)
 #

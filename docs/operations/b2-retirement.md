@@ -1,7 +1,7 @@
 # B2 source retirement
 
 Samuel requested retirement of the B2 stack and its checks on 10 November 2026.
-Related: #149 and [Deploy #959](https://github.com/arcforgelabs/platform/issues/959).
+Related: #149 and Deploy #959.
 
 The source change removes `tofu/xforge-b2`, its provider lock, `scripts/b2`, and its tests.
 It removes B2 from automatic plans, applies, runner admission lists and helper installation.

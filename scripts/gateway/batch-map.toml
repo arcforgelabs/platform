@@ -31,6 +31,7 @@ paths = [
   "docs/secrets/register.toml",
   "scripts/cloudflare/mint-token",
   "scripts/linode/mint-token",
+  "scripts/twilio/twilio-box",
   "scripts/vultr/place-keys",
   "scripts/gateway/place-key",
   "scripts/staff-keycloak/**",

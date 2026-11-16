@@ -4,7 +4,7 @@
 Samuel makes ONE parent token in the Linode console and puts it into OpenBao
 kv-admin/linode/parent (scripts/openbao/put-parent.sh linode/parent). This
 script makes every per-stack child token from it, so routine Linode keys need
-no console visit (platform#244, #221).
+no console visit.
 
     linode-mint-token mint <label> --scope linodes:read_only ...
         --expiry 6m --env-file <path> [--name TF_VAR_linode_token] [--dry-run | --preflight]
@@ -18,7 +18,7 @@ mint checks every input that needs no API call (label, scopes, expiry and
 the target file) before it asks for the parent, so a bad input never uses up
 an approval. --preflight stops after those checks: no parent read and no
 change. Run it for every step of a batch before the staff sign-in
-(scripts/openbao/staff-approve.sh, platform#690). A clash with an existing
+(scripts/openbao/staff-approve.sh). A clash with an existing
 label needs the API, so only the real run checks it.
 
 Each run except check and --preflight reads the parent once from OpenBao (field token), after
@@ -340,8 +340,8 @@ def remove_line(target: Target, name: str) -> bool:
 
 def check_mint(a: argparse.Namespace, now: datetime) -> tuple[str, str]:
     """Every check that needs no API call, the target file too. main runs it
-    before the parent read, so a bad input never uses up a staff approval
-    (platform#690). It lets go of the folder lock before the approval wait."""
+    before the parent read, so a bad input never uses up a staff approval.
+   It lets go of the folder lock before the approval wait."""
     if not LABEL_RE.match(a.label):
         die(f"the label takes lower-case letters, digits and dashes, not {a.label!r}")
     if not ENV_NAME_RE.match(a.name):

@@ -7,6 +7,7 @@ output "gateways" {
       account         = g.account
       hostname        = g.hostname
       widget_hostname = g.widget_hostname
+      voice_hostname  = try(g.voice_hostname, "")
       host            = g.host
       ssh_hostname    = g.ssh_hostname
       ssh_ca_key      = g.ssh_ca_public_key
@@ -29,7 +30,7 @@ output "host_secrets" {
 }
 
 # Never printed. platform-customer-gateway gives it to cloudflared through
-# the environment of one Ansible run (platform#986). Only the shared state
+# the environment of one Ansible run. Only the shared state
 # holds it; the own state of a box has no value here.
 output "build_service_token" {
   sensitive = true

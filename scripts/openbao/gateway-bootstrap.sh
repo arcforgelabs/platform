@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Make the OpenBao bootstrap material on prod-forge-gateway, once (platform#25).
+# Make the OpenBao bootstrap material on prod-forge-gateway, once.
 #
 #   sudo scripts/openbao/gateway-bootstrap.sh
 #
@@ -19,14 +19,14 @@
 #   4. secrets/openbao/r2-writer.sops.yaml           from the snapshot key
 #      at /etc/arcforge/secrets/openbao/r2-writer.env
 #   5. secrets/openbao/audit-writer.sops.yaml        from the audit key
-#      at /etc/arcforge/secrets/openbao/audit-writer.env (platform#219).
+#      at /etc/arcforge/secrets/openbao/audit-writer.env.
 #      Mint this separate key on the gateway after Samuel types go.
 #   6. secrets/openbao/unseal-r2-writer.sops.yaml    from the unseal box's own
-#      key at /etc/arcforge/secrets/openbao/unseal-r2-writer.env (platform#675):
+#      key at /etc/arcforge/secrets/openbao/unseal-r2-writer.env:
 #      one key for its snapshots and its audit logs, from its addresses only.
 #   7. secrets/openbao/prod-forge-openbao-{2,3}-{r2,audit}-writer.sops.yaml
 #      from each extra Raft voter's own keys at
-#      /etc/arcforge/secrets/openbao/<host>-{r2,audit}-writer.env (platform#743).
+#      /etc/arcforge/secrets/openbao/<host>-{r2,audit}-writer.env.
 # Each R2 env files hold R2_ACCOUNT_ID, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY.
 # See ansible/roles/openbao/README.md and docs/secrets/register.toml for scope.
 # Then it opens one pull request with the SOPS files. Merge it before the
@@ -111,7 +111,7 @@ if [ ! -f "$REPO/secrets/openbao/r2-writer.sops.yaml" ]; then
   fi
 fi
 
-# 5. The separate R2 writer key for audit logs only (platform#219).
+# 5. The separate R2 writer key for audit logs only.
 audit_r2=/etc/arcforge/secrets/openbao/audit-writer.env
 if [ ! -f "$REPO/secrets/openbao/audit-writer.sops.yaml" ]; then
   if [ -f "$audit_r2" ]; then
@@ -126,7 +126,7 @@ if [ ! -f "$REPO/secrets/openbao/audit-writer.sops.yaml" ]; then
   fi
 fi
 
-# 6. The transit unseal box's own R2 writer key (platform#675).
+# 6. The transit unseal box's own R2 writer key.
 unseal_r2=/etc/arcforge/secrets/openbao/unseal-r2-writer.env
 if [ ! -f "$REPO/secrets/openbao/unseal-r2-writer.sops.yaml" ]; then
   if [ -f "$unseal_r2" ]; then
@@ -141,7 +141,7 @@ if [ ! -f "$REPO/secrets/openbao/unseal-r2-writer.sops.yaml" ]; then
   fi
 fi
 
-# 7. Each extra Raft voter's own R2 writer keys (platform#743): one for
+# 7. Each extra Raft voter's own R2 writer keys: one for
 #    snapshots and one for audit logs, each from that box's addresses only.
 #    The inventory reads secrets/openbao/<host>-{r2,audit}-writer.sops.yaml.
 for host in prod-forge-openbao-2 prod-forge-openbao-3 prod-forge-openbao-4 prod-forge-openbao-5; do

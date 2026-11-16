@@ -8,12 +8,12 @@ check         ansible-playbook playbooks/openclaw-gateway.yml -e customer=<box i
 apply         the same without --check
 users         a short apply: only the preflight, config and checks tags, the run a
               box user list change needs (customers/README.md, version 2)
-sandbox-test  apply, plus the real chat turns of the sandbox checks (platform#569)
+sandbox-test  apply, plus the real chat turns of the sandbox checks
 backup-now    a short apply (preflight, backups and checks tags), plus one stock
               `openclaw backup create --verify --to offsite`: a fresh, verified
               archive in the box's backup folder.
-              The Platform console's Back up now (platform#1052) uses it.
-restore-test  apply, plus the restore gate (platform#486): a fresh offsite
+              The Platform console's Back up now uses it.
+restore-test  apply, plus the restore gate: a fresh offsite
               backup restores and answers as a throwaway Gateway on the host,
               which is then removed. It must pass before a customer goes live.
 model-login   stock `openclaw models auth login --provider openai --method
@@ -39,8 +39,8 @@ stack's account_access is on: gateway_config then names the box of the Arc
 Forge account, and its Keycloak groups are the whole staff list.
 
 Only root holds the customers-deploy key that signs
-in to customer hosts, and an operator on prod-forge-gateway has no root shell
-(platform#117). This fetches the commit the way platform-workstation does and
+in to customer hosts, and an operator on prod-forge-gateway has no root shell.
+This fetches the commit the way platform-workstation does and
 runs one fixed command. No other argument, option or path reaches Ansible.
 
 Customer provider secrets come from their two owners: the tunnel token from the
@@ -50,7 +50,7 @@ mint-token wrote (tofu/customers README, Backup key). They reach Ansible in
 a 0600 file that is deleted after the run. A secret is never in argv and
 never printed.
 
-Customer hosts are not on the tailnet (platform#986). SSH goes through each
+Customer hosts are not on the tailnet. SSH goes through each
 host's own Cloudflare tunnel (<client id>-ssh.arcforge.space) with
 `cloudflared access ssh`. The Access service token for that comes from the
 same stack's build_service_token output and reaches cloudflared only in the
@@ -255,6 +255,25 @@ def router_key(client: str) -> dict:
         if name == "CLAWROUTER_API_KEY" and VALUE.fullmatch(value):
             return {"clawrouter_api_key": value}
     raise ValueError(f"{path} has no valid CLAWROUTER_API_KEY line")
+
+
+def twilio_box(client: str) -> dict:
+    """The box's Twilio sub-account SID and auth token from <box id>-twilio.env, or nothing.
+
+    twilio-box apply writes the file when the box file has a phone block
+    (docs/plans/customer-phone-numbers.md). No file: the box has no voice set-up.
+    """
+    path = os.path.join(SECRETS, f"{client}-twilio.env")
+    try:
+        with open(path) as f:
+            lines = f.read().splitlines()
+    except FileNotFoundError:
+        return {}
+    values = dict(line.partition("=")[::2] for line in lines if "=" in line)
+    sid, token = values.get("TWILIO_ACCOUNT_SID", ""), values.get("TWILIO_AUTH_TOKEN", "")
+    if not re.fullmatch(r"AC[0-9a-f]{32}", sid) or not re.fullmatch(r"[0-9a-f]{32}", token):
+        raise ValueError(f"{path} has no valid TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN lines")
+    return {"twilio_account_sid": sid, "twilio_auth_token": token}
 
 
 def internal_backup(client: str, initialize: bool = False) -> dict:
@@ -474,7 +493,7 @@ def keycloak_box_users(account: str, box: str) -> dict:
     """
     if not CLIENT_ID.fullmatch(account) or not BOX_ID.fullmatch(box):
         raise ValueError("invalid account or box id")
-    # A missed payment (platform-billing-watch, platform#819): the box is
+    # A missed payment (platform-billing-watch): the box is
     # locked, so its lists are empty and the role closes allowUsers. Paid
     # again, the marker goes and the people come back.
     if os.path.lexists(os.path.join(BILLING_LOCKS, box)):
@@ -558,7 +577,7 @@ def model_login(dest: str, client: str, maintenance: bool = False, team: bool = 
     elif maintenance:
         host, key = MAINTENANCE_HOST, MAINTENANCE_DEPLOY_KEY
     else:
-        # Through the customer host's own tunnel (platform#986).
+        # Through the customer host's own tunnel.
         host, key, proxy = f"{client}-ssh.{SSH_ZONE}", DEPLOY_KEY, ["-o", PROXY]
     cmd = ["ssh", "-t", "-i", key, "-p", "2222", "-o", "BatchMode=yes", *proxy,
            "-o", "StrictHostKeyChecking=accept-new", f"arcforge@{host}", MODEL_LOGIN.replace('exec openclaw ',
@@ -694,7 +713,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
     rs = load_role_self()
     env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8", "ANSIBLE_NOCOLOR": "1"}
     try:
-        # A role run alone; one writing run per box (platform#527), read-only runs together.
+        # A role run alone; one writing run per box, read-only runs together.
         rs.host_lock(f"team-{client}" if team else f"maintenance-{client}" if maintenance else f"customer-{client}",
                      shared=mode in READ_MODES)  # target first: a waiter holds no role lock
         rs.host_lock(rs.ROLE_LOCK, shared=True)
@@ -766,7 +785,8 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
             if login == "arcforge":
                 box_users = keycloak_box_users(account, client)
             secrets = {"tunnel_token": tunnel_token(outputs, client), **backup_keys(client),
-                       **customer_backup(client, initialize=mode != "check"), **router_key(client)}
+                       **customer_backup(client, initialize=mode != "check"), **router_key(client),
+                       **twilio_box(client)}
             run_env = ssh_env(outputs, env)
             ssh_ca = ssh_ca_key(outputs, client)
             expiry = support_expiry(outputs, client)

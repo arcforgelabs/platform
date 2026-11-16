@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Staff sign-in checks with synthetic ES256 tokens (platform#220).
+"""Staff sign-in checks with synthetic ES256 tokens.
 
 Called by test-local.sh after staff-setup.sh has run against its throwaway
 OpenBao: python3 test-staff.py <work dir with staff.key>. BAO_ADDR,
@@ -108,7 +108,7 @@ check(got.returncode == 0 and json.loads(got.stdout)["data"]["data"]["token"] ==
       "gateway: reads the parent key after approval")
 check(denied(bao(["read", "kv-admin/data/cloudflare/master"], approver)), "staff-approve: cannot read a parent key")
 
-# mint-token --master openbao (platform#221): the real gateway sign-in, one
+# mint-token --master openbao: the real gateway sign-in, one
 # approved read, then neither the wrapping token nor the job's token works.
 loader = importlib.machinery.SourceFileLoader("mint_token", str(Path(__file__).parents[1] / "cloudflare/mint-token"))
 mt = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
@@ -184,7 +184,7 @@ finally:
     mt.job_staff_login = original_login
 mt.bao = real_bao
 
-# mint-token mint --openbao-path (platform#221, #390): the gateway writes a new
+# mint-token mint --openbao-path: the gateway writes a new
 # key once with cas=0, a second write to the same path is refused, and the
 # job's gateway token is revoked after the write.
 mt.bao = spy
@@ -203,7 +203,7 @@ check(not again and json.loads(got.stdout)["data"]["data"] == {"r2_access_key_id
       "mint-token: refuses to write over a key that is there (cas=0)")
 mt.bao = real_bao
 
-# linode-mint-token (platform#244): the Linode parent from
+# linode-mint-token: the Linode parent from
 # kv-admin/linode/parent, read through the Cloudflare mint's approved read.
 put = subprocess.run(["bao", "kv", "put", "-mount=kv-admin", "linode/parent", "token=-"], input=b"synthetic-linode",
                      env={**os.environ, "BAO_TOKEN": staff}, capture_output=True)
@@ -258,7 +258,7 @@ for path, admitted in [("kv-admin/data/cloudflare/master", True), ("kv-admin/dat
 check(bao(["token", "revoke", "-self"], mint_approver).returncode == 0,
       "restricted mint token can revoke itself without the default policy")
 
-# staff-approve.sh batch (platform#690): one staff sign-in approves a listed
+# staff-approve.sh batch: one staff sign-in approves a listed
 # batch of waiting reads, refuses the whole batch on one bad entry, and
 # revokes its token. A python3 shim stands in for the YubiKey sign-in only.
 shim = WORK / "shim"
@@ -321,7 +321,7 @@ check(run.returncode != 0 and not unwraps(fresh_wrap), "staff-approve.sh: no typ
 run, _ = approve_batch([str(i) * 8 for i in range(1, 10)], "")
 check(run.returncode == 2, "staff-approve.sh: refuses a batch of more than 8 reads")
 
-# The Claude link hand-off (platform#221): the gateway writes it, staff-approve
+# The Claude link hand-off: the gateway writes it, staff-approve
 # reads it once, nobody else reads it, and staff-approve reads no other key.
 check(bao(["kv", "put", "-mount=secret", "handoff/claude-link", "authorization=synthetic"], GATEWAY).returncode == 0,
       "gateway: write the Claude link hand-off")

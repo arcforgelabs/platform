@@ -1,7 +1,7 @@
 # recommended-setup-rebuild
 
 Rebuild the recommended OpenClaw Gateway setup on one warm test Linode and time
-it (platform#122). Each run removes the OpenClaw layer and installs it again
+it. Each run removes the OpenClaw layer and installs it again
 with the `openclaw-gateway` role, so no new Linode is made and no new Linode
 hour is billed.
 
@@ -16,7 +16,7 @@ nothing more per rebuild.
 | `wipe-openclaw.sh` | the test host, as root (piped by `rebuild.sh`) | Remove the OpenClaw user and data, Node, the sandbox image, the swap file. cloudflared stays: the run comes through its tunnel |
 
 The test host is client ID `c0test` (host `prod-gw-c0test-01`). The ID is
-reserved: `scripts/customers/client-id new` never hands it out (platform#514).
+reserved: `scripts/customers/client-id new` never hands it out.
 Both scripts refuse every other host. prod-golden is never touched.
 
 ## Before the first run
@@ -27,8 +27,8 @@ Both scripts refuse every other host. prod-golden is never touched.
 2. `/etc/arcforge/secrets/customers/c0test.json` on the gateway (see the
    role's README).
 3. The build service token in `TUNNEL_SERVICE_TOKEN_ID` and
-   `TUNNEL_SERVICE_TOKEN_SECRET`. The host is not on the tailnet
-   (platform#986): SSH and the playbook reach it through its own tunnel at
+   `TUNNEL_SERVICE_TOKEN_SECRET`. The host is not on the tailnet:
+  SSH and the playbook reach it through its own tunnel at
    `c0test-ssh.arcforge.space`.
 
 ## Run

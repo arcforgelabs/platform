@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The destroyed prod-forge-gateway public IPv4 must not return (platform#445).
+"""The destroyed prod-forge-gateway public IPv4 must not return.
 
 Linode 95292482's public IPv4 now belongs to someone else. Code that still
 names it trusts a stranger. The rebuilt gateway's public egress in code is
@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-# Destroyed Linode 95292482 public IPv4 (arcforgelabs/platform#445).
+# Destroyed Linode 95292482 public IPv4.
 RETIRED_GATEWAY_IPV4 = ".".join(("172", "105", "161", "15"))
 SKIP_DIRS = {".git", ".terraform", "__pycache__", "node_modules"}
 

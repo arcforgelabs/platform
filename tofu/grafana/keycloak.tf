@@ -1,4 +1,4 @@
-# Keycloak boxes (platform#185; the standard check set is in #185 comment
+# Keycloak boxes (the standard check set is in #185 comment
 # 6415054012): prod-staff-keycloak (staff sign-in) and prod-keycloak
 # (customer sign-in). Alloy on each box scrapes Keycloak's management port and
 # probes readiness and the certificate (ansible/roles/security-agent,

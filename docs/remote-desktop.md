@@ -1,6 +1,6 @@
 # Remote desktop (RustDesk)
 
-Decided by Samuel, 26 Oct 2026 (platform#155): RustDesk runs only over the tailnet, by direct IP access. There is no relay or ID server box and no public port. Each session needs a YubiKey touch and closes when idle.
+Decided by Samuel, 26 Oct 2026: RustDesk runs only over the tailnet, by direct IP access. There is no relay or ID server box and no public port. Each session needs a YubiKey touch and closes when idle.
 
 What it costs: when Tailscale is down, RustDesk is down too. For servers the break-glass path is the Linode console (Lish).
 
@@ -44,7 +44,7 @@ Set on each controlled device (the device you connect into) by the `workstation`
 
 ## Red shield on the session tab
 
-A session shows a red shield with an X. This is expected. RustDesk shows a green shield only when an ID server has signed the other device's key. We have no ID server, so RustDesk does not check the key or add its own encryption, and it marks the session as not secure. The tailnet protects the session instead: WireGuard encrypts all traffic, and only a device that has the tailnet grant reaches `tcp:21118`. A pinned key does not make the shield green without an ID server. To get a green shield we would need an ID server (`hbbs`) on the tailnet, which is a new box. Samuel saw the red shield on 27 Oct 2026 (platform#173).
+A session shows a red shield with an X. This is expected. RustDesk shows a green shield only when an ID server has signed the other device's key. We have no ID server, so RustDesk does not check the key or add its own encryption, and it marks the session as not secure. The tailnet protects the session instead: WireGuard encrypts all traffic, and only a device that has the tailnet grant reaches `tcp:21118`. A pinned key does not make the shield green without an ID server. To get a green shield we would need an ID server (`hbbs`) on the tailnet, which is a new box. Samuel saw the red shield on 27 Oct 2026.
 
 ## Not tested yet
 
@@ -54,7 +54,7 @@ A session shows a red shield with an X. This is expected. RustDesk shows a green
 
 ## Devices
 
-Samuel set the scope on 27 Oct 2026 (platform#173): RustDesk works only between devices on the tailnet. A device that is not on the tailnet is not supported. The first path is the laptop into workstation-01.
+Samuel set the scope on 27 Oct 2026: RustDesk works only between devices on the tailnet. A device that is not on the tailnet is not supported. The first path is the laptop into workstation-01.
 
 | Device | Role | On the tailnet | RustDesk |
 |---|---|---|---|

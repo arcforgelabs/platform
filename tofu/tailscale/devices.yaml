@@ -1,4 +1,4 @@
-# Operator workstations (platform#173). The one owner of each device's
+# Operator workstations. The one owner of each device's
 # tailnet name, OS, tags and jobs. devices.tf sets the tags on merge;
 # ansible/playbooks/workstation.yml reads the OS and jobs from here.
 # ansible/inventory/hosts.yml lists the joined devices by OS, and
@@ -14,7 +14,7 @@ manage_tags: true
 
 # One role tag per device: tag:workstation. tag:remote-desktop is the only
 # add-on (docs/tag-exceptions.md). samuel-laptop (workstation-02-framework) is
-# not here: it has no tag and acts as Samuel (platform#194 tag plan), so it is
+# not here: it has no tag and acts as Samuel (tag plan), so it is
 # a controlling device only and nothing deploys to it.
 devices:
   workstation-01-x-forge:

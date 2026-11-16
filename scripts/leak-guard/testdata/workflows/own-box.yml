@@ -1,0 +1,24 @@
+name: own-box
+on: [pull_request]
+jobs:
+  plain:
+    runs-on: self-hosted
+    steps:
+      - run: echo 1
+  picked:
+    runs-on: ${{ vars.BOX == 'on' && 'self-hosted' || 'ubuntu-latest' }}
+    steps:
+      - run: echo 2
+  group:
+    runs-on:
+      group: platform-ci
+    steps:
+      - run: echo 3
+  listed:
+    runs-on:
+      - self-hosted
+      - arcforge-ci
+    steps:
+      - run: echo 4
+  remote:
+    uses: example-org/example-repo/.github/workflows/build.yml@main

@@ -1,6 +1,6 @@
 # clawrouter-access: the Cloudflare Access locks in front of ClawRouter, the
 # one shared model router (plan: thread "Secure ClawRouter behind YubiKey";
-# read-only check of the live rules: platform#1173).
+# a read-only check of the live rules comes first).
 #
 #   admin door   one Access app, "ClawRouter Console", on the five upstream
 #                paths (/dashboard/*, /v1/session*, /v1/playground/*,
@@ -62,7 +62,7 @@ resource "cloudflare_zero_trust_access_application" "console" {
 }
 
 # Read only: every Access app on the router's host, so that the plan itself
-# lists hand-built apps (platform#1173). A hand-built app on a people or admin
+# lists hand-built apps. A hand-built app on a people or admin
 # path can open it more widely than this stack; one on a model path can lock
 # the boxes out. Each one must be imported here or deleted in the Deploy
 # record before the apply.
@@ -91,6 +91,6 @@ locals {
 check "no_hand_built_app_on_host" {
   assert {
     condition     = length(local.unmanaged_apps) == 0
-    error_message = "Hand-built Access apps on ${var.hostname}: ${jsonencode(local.unmanaged_apps)}. Import each one here or delete it in the Deploy record before the apply (platform#1173)."
+    error_message = "Hand-built Access apps on ${var.hostname}: ${jsonencode(local.unmanaged_apps)}. Import each one here or delete it in the Deploy record before the apply."
   }
 }

@@ -1,5 +1,5 @@
 ---
-# Wazuh agent and Grafana Alloy on one Arc Forge server (platform#185).
+# Wazuh agent and Grafana Alloy on one Arc Forge server.
 # Versions move only by pull request. The "renovate:" comments let Renovate
 # (planned in the vendor map) bump them once it runs.
 

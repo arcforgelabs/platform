@@ -26,7 +26,7 @@ The owner creates:
   worker or API bypass. Host runtime configuration must keep both services
   bound to loopback and set the matching public origins.
 - Private Oceania R2 backup bucket with prevent_destroy. No backup API key.
-- Optional SSH route (`ssh_hostname`, customer Gateways, platform#986): its
+- Optional SSH route (`ssh_hostname`, customer Gateways): its
   own self-hosted Access app whose only policy admits the caller's build
   service token (non-identity, 1 h), a tunnel ingress to `ssh://localhost:2222`
   before the catch-all 404, a third CNAME and an Access short-lived SSH

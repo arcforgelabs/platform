@@ -1,5 +1,5 @@
 ---
-# Operator workstations (platform#173). Run on prod-forge-gateway as root from
+# Operator workstations. Run on prod-forge-gateway as root from
 # a copy of a merged commit:
 #   cd ansible && ansible-playbook playbooks/workstation.yml --check --diff
 #   cd ansible && ansible-playbook playbooks/workstation.yml
@@ -7,7 +7,7 @@
 # (policy.hujson: tag:gateway -> tag:workstation), as the
 # platform-deploy user that the bootstrap made (docs/workstations.md).
 # Each device's OS and jobs come from tofu/tailscale/devices.yaml, its
-# login and device-only dotfiles from workstations/devices.yaml (platform#201).
+# login and device-only dotfiles from workstations/devices.yaml.
 # A device with `apply: local` there (the laptop) is not in the inventory:
 # Samuel runs playbooks/workstation-local.yml on it.
 - name: Linux workstations

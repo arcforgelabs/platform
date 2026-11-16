@@ -1,7 +1,6 @@
 # Team Gateway: initially RoboForge alone, deployed by Aegis through
-# prod-forge-gateway on approved Vultr bare metal (platform#846).
+# prod-forge-gateway on approved Vultr bare metal.
 # Haven migration and deletion are separate later stages; no change here.
-# Related: arcforgelabs/platform#176, #127, #791.
 
 # Haven's tailnet tag: the grants to OpenBao (tcp:8200), Crabbox lease SSH and
 # the gateway's OpenSSH (tcp:2222) already use it (tofu/tailscale/policy.hujson).

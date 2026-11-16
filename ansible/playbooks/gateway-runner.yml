@@ -4,7 +4,7 @@
 #   cd ansible
 #   ansible-playbook playbooks/gateway-runner.yml --check --diff
 #   ansible-playbook playbooks/gateway-runner.yml --diff
-# The fresh host (platform#150), from the old gateway, over the tailnet:
+# The fresh host, from the old gateway, over the tailnet:
 #   ansible-playbook playbooks/gateway-runner.yml -e target=prod-forge-gateway --check --diff
 - name: Install the platform runner on prod-forge-gateway
   hosts: "{{ target | default('prod-forge-gateway') }}"

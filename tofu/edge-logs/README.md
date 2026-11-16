@@ -1,6 +1,6 @@
 # edge-logs
 
-Cloudflare edge logs for Wazuh (platform#191, #185, #203). Cloudflare
+Cloudflare edge logs for Wazuh. Cloudflare
 Logpush writes three datasets into the R2 bucket `arcforge-edge-logs`;
 `wazuh-1` reads it with rclone and its own read-only key. Grafana Cloud does
 not read the bucket. Applied 27 Oct 2026 (#383).

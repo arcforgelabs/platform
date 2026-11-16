@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Put a new vendor parent key into OpenBao kv-admin/ from the clipboard
-# (platform#221, #244). Run on workstation-01, in the desktop session, right
+# Put a new vendor parent key into OpenBao kv-admin/ from the clipboard.
+# Run on workstation-01, in the desktop session, right
 # after you copy the new key in the vendor console:
 #
 #   BAO_ADDR=https://prod-forge-openbao.tail652898.ts.net:8200 scripts/openbao/put-parent.sh cloudflare/master
@@ -10,11 +10,13 @@
 # revokes the token. Staff cannot read the key back. The value goes from
 # xclip to bao on a pipe: never on the screen, in an argument or in a file.
 # Only the names below are allowed; each has a row in docs/secrets/register.toml.
+# twilio/parent is one line: <account SID>-<Main API key SID>-<key secret>
+# (scripts/twilio/twilio-box).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 case "${1:-}" in
-  cloudflare/master|linode/parent) ;;
-  *) echo "usage: put-parent.sh cloudflare/master|linode/parent" >&2; exit 2 ;;
+  cloudflare/master|linode/parent|twilio/parent) ;;
+  *) echo "usage: put-parent.sh cloudflare/master|linode/parent|twilio/parent" >&2; exit 2 ;;
 esac
 [ -n "${BAO_ADDR:-}" ] || { echo "error: set BAO_ADDR" >&2; exit 1; }
 for t in bao xclip python3; do

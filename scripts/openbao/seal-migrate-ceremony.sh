@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run on a staff workstation with one YubiKey plugged in, for the main
-# OpenBao's seal move to the transit unseal box (platform#675):
+# OpenBao's seal move to the transit unseal box:
 #
 #   scripts/openbao/seal-migrate-ceremony.sh main|<40-character commit on main>
 #
