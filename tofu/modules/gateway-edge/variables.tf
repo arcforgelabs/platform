@@ -63,6 +63,18 @@ variable "ssh_hostname" {
     error_message = "The SSH route needs its own hostname."
   }
 }
+# Twilio voice webhooks and media streams (docs/plans/customer-phone-numbers.md).
+# Empty: no voice route. Twilio cannot pass Access, so this host has no Access
+# app: only paths under /voice/ reach the box, and the OpenClaw voice-call
+# plugin checks each request's Twilio signature.
+variable "voice_hostname" {
+  type    = string
+  default = ""
+  validation {
+    condition     = var.voice_hostname == "" || !contains([var.hostname, var.widget_hostname, var.ssh_hostname], var.voice_hostname)
+    error_message = "The voice route needs its own hostname."
+  }
+}
 # The shared Access service token that lets the gateway's build runs in.
 variable "build_service_token_id" {
   type    = string
