@@ -16,6 +16,7 @@ run "off_until_the_step_8_go" {
     target = [
       github_repository.public,
       github_repository_dependabot_security_updates.public,
+      github_repository_vulnerability_alerts.public,
       github_actions_repository_permissions.public,
       github_workflow_repository_permissions.public,
       github_app_installation_repositories.public_app,
@@ -40,6 +41,7 @@ run "name_platform_is_refused" {
     target = [
       github_repository.public,
       github_repository_dependabot_security_updates.public,
+      github_repository_vulnerability_alerts.public,
       github_actions_repository_permissions.public,
       github_workflow_repository_permissions.public,
       github_app_installation_repositories.public_app,
@@ -60,6 +62,7 @@ run "public_repo_contract" {
     target = [
       github_repository.public,
       github_repository_dependabot_security_updates.public,
+      github_repository_vulnerability_alerts.public,
       github_actions_repository_permissions.public,
       github_workflow_repository_permissions.public,
       github_app_installation_repositories.public_app,
@@ -95,6 +98,10 @@ run "public_repo_contract" {
       github_repository.public[0].security_and_analysis[0].secret_scanning_push_protection[0].status == "enabled"
     )
     error_message = "Secret scanning and push protection must be on."
+  }
+  assert {
+    condition     = github_repository_vulnerability_alerts.public[0].enabled && github_repository_dependabot_security_updates.public[0].enabled
+    error_message = "Dependabot alerts and security updates must be on."
   }
   assert {
     condition = (
@@ -142,6 +149,7 @@ run "needs_name_and_app" {
     target = [
       github_repository.public,
       github_repository_dependabot_security_updates.public,
+      github_repository_vulnerability_alerts.public,
       github_actions_repository_permissions.public,
       github_workflow_repository_permissions.public,
       github_app_installation_repositories.public_app,

@@ -39,8 +39,8 @@ variable "public_app_installation_id" {
 
 variable "security_team_slug" {
   type        = string
-  default     = "security"
-  description = "The arcforgelabs security team of step 1h. It is the only code owner of the gate files in the public repo."
+  default     = "arcforgelabs-secops"
+  description = "The arcforgelabs security team of step 1h (arcforgelabs-secops, as upstream @openclaw/openclaw-secops; made by Samuel, brought under code in #1421). It is the only code owner of the gate files in the public repo."
 }
 
 locals {
@@ -77,9 +77,8 @@ resource "github_repository" "public" {
   allow_forking          = true # outside contributors send fork pull requests
 
   # One clean commit comes from the import manifest, never from a template.
-  auto_init            = false
-  archive_on_destroy   = true # a destroy never deletes public history
-  vulnerability_alerts = true
+  auto_init          = false
+  archive_on_destroy = true # a destroy never deletes public history
 
   security_and_analysis {
     secret_scanning {
@@ -98,6 +97,12 @@ resource "github_repository" "public" {
       error_message = "The public repo needs its name and the installation id of its own App before it is made."
     }
   }
+}
+
+resource "github_repository_vulnerability_alerts" "public" {
+  count      = local.public_repo
+  repository = github_repository.public[0].name
+  enabled    = true
 }
 
 resource "github_repository_dependabot_security_updates" "public" {

@@ -31,7 +31,7 @@ def good():
             {"id": 555, "app_slug": "pub-app", "repository_selection": "selected"},
             {"id": 556, "app_slug": "other", "repository_selection": "selected"}]}),
         ("GET", f"{R}/collaborators?affiliation=direct&per_page=100"): (200, []),
-        ("GET", f"{R}/teams?per_page=100"): (200, [{"slug": "security", "permission": "push"}]),
+        ("GET", f"{R}/teams?per_page=100"): (200, [{"slug": "arcforgelabs-secops", "permission": "push"}]),
     }
 
 
@@ -94,10 +94,10 @@ class Tests(unittest.TestCase):
     def test_roster(self):
         b = self.change(("GET", f"{R}/collaborators?affiliation=direct&per_page=100"), (200, [{"login": "bot"}]))
         self.assertTrue(any("direct collaborator bot" in x for x in b))
-        b = self.change(("GET", f"{R}/teams?per_page=100"), (200, [{"slug": "security", "permission": "admin"},
+        b = self.change(("GET", f"{R}/teams?per_page=100"), (200, [{"slug": "arcforgelabs-secops", "permission": "admin"},
                                                                    {"slug": "devs", "permission": "push"}]))
-        self.assertIn("team devs has access; only security may", b)
-        self.assertIn("team security has admin, not push", b)
+        self.assertIn("team devs has access; only arcforgelabs-secops may", b)
+        self.assertIn("team arcforgelabs-secops has admin, not push", b)
         b = self.change(("GET", f"{R}/teams?per_page=100"), (200, []))
         self.assertTrue(any("no code owner can review" in x for x in b))
 

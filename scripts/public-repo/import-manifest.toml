@@ -204,7 +204,7 @@ build = "openclaw/octopool at the commit in bundle/RELEASE; scripts/octopool/che
 # Step 1h: the security team is the only code owner of the gate files in the
 # public repo. CODEOWNERS has no catch-all line there, so the rest of the
 # repo keeps the rule of no required approvals.
-team = "@arcforgelabs/security"
+team = "@arcforgelabs/arcforgelabs-secops"
 gate_paths = [
   "/.github/CODEOWNERS",
   "/SECURITY.md",

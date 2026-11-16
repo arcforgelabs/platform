@@ -23,7 +23,7 @@ public repo can prove alone:
 - the public-only App (installation id in PUBLIC_APP_INSTALLATION_ID) is
   installed on selected repositories;
 - the writer roster is fresh: no direct collaborator, and the only team is
-  the security team (SECURITY_TEAM_SLUG, default `security`) with push.
+  the security team (SECURITY_TEAM_SLUG, default `arcforgelabs-secops`) with push.
   Organization owners keep admin by role.
 
 Token: GITHUB_TOKEN, read for `check`, Administration write on the public
@@ -60,7 +60,7 @@ def call(method: str, path: str, token: str, body: dict | None = None) -> tuple[
 
 
 class Check:
-    def __init__(self, repo: str, token: str, api=call, app_installation: str = "", team: str = "security"):
+    def __init__(self, repo: str, token: str, api=call, app_installation: str = "", team: str = "arcforgelabs-secops"):
         self.repo, self.token, self.api = repo, token, api
         self.app_installation, self.team = app_installation, team
         self.blockers: list[str] = []
@@ -152,7 +152,7 @@ def main(argv: list[str]) -> int:
         print("settings-check: GITHUB_TOKEN is not set", file=sys.stderr)
         return 2
     c = Check(argv[1], token, app_installation=os.environ.get("PUBLIC_APP_INSTALLATION_ID", ""),
-              team=os.environ.get("SECURITY_TEAM_SLUG", "security"))
+              team=os.environ.get("SECURITY_TEAM_SLUG", "arcforgelabs-secops"))
     problems = c.set() if argv[0] == "set" else []
     problems += c.run()
     for p in problems:

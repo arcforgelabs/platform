@@ -22,7 +22,7 @@ The settings, in short:
   check, a code owner review, last push approval. Bypass: the organisation
   owner only, by pull request (after 8z, the identity account).
 - CODEOWNERS in the export has no catch-all line. It names the security team
-  (1h) on the gate files only. The rest of the repo keeps no required approvals.
+  `@arcforgelabs/arcforgelabs-secops` (1h) on the gate files only. The rest of the repo keeps no required approvals.
 - Actions: GitHub-owned actions only, each pinned to a full commit. The
   workflow token reads only and never approves.
 - Outside contributors: every workflow run waits for a maintainer.

@@ -24,14 +24,14 @@ jobs:
     - uses: actions/checkout@{PIN}
     - uses: ./.github/actions/local
 """
-CODEOWNERS = "/.github/CODEOWNERS @arcforgelabs/security\n/tofu/github/ @arcforgelabs/security\n"
+CODEOWNERS = "/.github/CODEOWNERS @arcforgelabs/arcforgelabs-secops\n/tofu/github/ @arcforgelabs/arcforgelabs-secops\n"
 MANIFEST = {
     "form": 1,
     "include": [{"path": ".github/", "why": "w"}, {"path": "tofu/", "why": "w"},
                 {"path": "docs/", "why": "w"}, {"path": "customers/README.md", "why": "w"}],
     "exclude": [{"path": "docs/private.md", "why": "w"}, {"path": "tofu/web/bundle/", "why": "w"}],
     "bundle": [{"path": "tofu/web/bundle/", "keep": False, "build": "scripts/build-web"}],
-    "codeowners": {"team": "@arcforgelabs/security", "gate_paths": ["/.github/CODEOWNERS", "/tofu/github/"]},
+    "codeowners": {"team": "@arcforgelabs/arcforgelabs-secops", "gate_paths": ["/.github/CODEOWNERS", "/tofu/github/"]},
 }
 
 
@@ -121,8 +121,8 @@ class Build(unittest.TestCase):
     def test_codeowners_catch_all_and_wrong_owner_block(self):
         r = base(**{".github/CODEOWNERS": "* @someone\n" + CODEOWNERS}).build()
         self.assertTrue(any("catch-all" in b for b in r["blockers"]))
-        r = base(**{".github/CODEOWNERS": "/.github/CODEOWNERS @arcforgelabs/security\n"
-                                          "/tofu/github/ @arcforgelabs/security @someone\n"}).build()
+        r = base(**{".github/CODEOWNERS": "/.github/CODEOWNERS @arcforgelabs/arcforgelabs-secops\n"
+                                          "/tofu/github/ @arcforgelabs/arcforgelabs-secops @someone\n"}).build()
         self.assertTrue(any("/tofu/github/ must be owned" in b for b in r["blockers"]))
 
 
