@@ -1,8 +1,8 @@
 # staff-keycloak
 
 Realm `staff` on the staff Keycloak, as code: the YubiKey-only
-sign-in for Linode Cloud Manager. Runbook: arcforgelabs/security
-`runbooks/linode-sso-keycloak.md`. The host is `tofu/staff-keycloak-host`.
+sign-in for Linode Cloud Manager. Runbook:
+[`security/runbooks/linode-sso-keycloak.md`](../../security/runbooks/linode-sso-keycloak.md). The host is `tofu/staff-keycloak-host`.
 
 ```text
 Linode login (email) ──redirect──> Keycloak realm staff, flow linode-browser

@@ -1,6 +1,6 @@
 # Security monitoring: Wazuh and Grafana Cloud
 
-Source: Samuel's Security handover of 26 Oct 2026 (`arcforgelabs/security`, `plans/wazuh-grafana-monitoring.md`).
+Source: Samuel's Security handover of 26 Oct 2026 ([`security/plans/wazuh-grafana-monitoring.md`](../../../security/plans/wazuh-grafana-monitoring.md)).
 
 Wazuh detects. Grafana Cloud is the one pager. Everything is code in this repo.
 
