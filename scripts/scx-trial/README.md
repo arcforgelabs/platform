@@ -1,6 +1,6 @@
 # SCX.ai capped API trial
 
-This folder holds a small trial of the SCX.ai application programming interface (API). The API is OpenAI-compatible. Its base address is `https://api.scx.ai/v1`. Work and decisions for this trial are in issue [#176](https://github.com/arcforgelabs/platform/issues/176).
+This folder holds a small trial of the SCX.ai application programming interface (API). The API is OpenAI-compatible. Its base address is `https://api.scx.ai/v1`. Work and decisions for this trial are in issue #176.
 
 ## What the trial measured
 

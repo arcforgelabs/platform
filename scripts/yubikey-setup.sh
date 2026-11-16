@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Set up one Arc Forge YubiKey 5 on workstation-01-x-forge (Ubuntu 24.04):
-# an age recipient for SOPS and the OpenBao init (platform#25), and a FIDO2
+# an age recipient for SOPS and the OpenBao init, and a FIDO2
 # SSH key. Run it once per key, with only that key plugged in.
 #
 #   scripts/yubikey-setup.sh install          # full setup; uses sudo
@@ -219,9 +219,9 @@ cmd_key() {
   3. When all three are done, commit secrets/age-recipients/ in one pull request.
   4. Enrol arc-$name-yk.pub on hosts as infrastructure docs/security/ssh-keys.md says.
   5. Sign-in enrolment (Google, GitHub, Bitwarden, Cloudflare, Linode, Stripe)
-     happens from the live USB in Security 11 (platform#12), not here.
+     happens from the live USB in Security 11, not here.
   6. A paper key for the OpenBao recovery kit only (self-hosted) comes later,
-     once the offsite place for the printed copy is planned (platform#193).
+     once the offsite place for the printed copy is planned.
 EOF
 }
 

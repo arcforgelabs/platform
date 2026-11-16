@@ -16,7 +16,7 @@ export function AppSidebar() {
   return (
     <Sidebar collapsible={collapsible} variant={variant}>
       <SidebarHeader>
-        {/* One organisation for now; the switcher comes with seats (platform#172). */}
+        {/* One organisation for now; the switcher comes with seats. */}
         <AppTitle />
       </SidebarHeader>
       <SidebarContent>

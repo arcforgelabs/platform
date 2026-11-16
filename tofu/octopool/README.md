@@ -43,7 +43,7 @@ The encrypted file excludes short-lived verifier tokens.
 Live proof passed for two distinct one-hour installation tokens with only
 Members and Metadata read. The exact upstream GraphQL query found the allowed
 organization and numeric user ID. Public read passed; private read returned 404.
-The [Deploy record](https://github.com/arcforgelabs/platform/issues/893#issuecomment-6720375159)
+The Deploy record
 holds the App-token results. Those short-lived tokens are not the deployed verifier.
 
 Samuel then selected a scoped 90-day fine-grained verifier token.
@@ -101,7 +101,7 @@ Use only the existing admitted wrappers and retain their source/admission limits
    sudo -n platform-role-self main. It is installed root-owned through existing
    platform_mint_scripts/sudo ownership; no shell or generic controller is granted.
 3. Review a bootstrap plan: exactly the new Octopool state bucket and Actions-log
-   bucket, no deletes. Apply through sudo -n platform-tofu apply tofu/bootstrap.
+   bucket, no deletes. Apply through sudo -n platform-tofu apply tofu/bootstrap <main commit>.
 4. Run sudo -n platform-octopool state-key main. It creates the state key from
    trusted main source and installs only encrypted material. Save stdout as
    secrets/tofu-state/octopool.sops.yaml. Retain that file through the normal PR route.
@@ -110,8 +110,8 @@ Use only the existing admitted wrappers and retain their source/admission limits
    mint-token; first run each precise mint's --preflight. Apply needs Workers Scripts
    Write, D1 Write and the custom-domain permissions on arcforge.au; plan uses only
    read permissions. Validate exact permission group names at mint, no broad R2 grant.
-5. From the merged main checkout, apply tofu/octopool through platform-tofu with
-   defaults: no hostname, workers.dev/previews disabled, no cron before migrations.
+5. Apply tofu/octopool with sudo -n platform-tofu apply tofu/octopool <main commit>
+   and the defaults: no hostname, workers.dev/previews disabled, no cron before migrations.
 6. Run sudo -n platform-octopool migrate main. Only this fixed job accepts migration
    effects; it fetches main's reviewed SQL, resolves the database from encrypted state,
    uses root-only apply credentials, takes existing role/stack locks and refuses an

@@ -1,7 +1,6 @@
 # Console stack
 
-The Platform console at `platform.arcforge.au` (platform#170, design
-platform#172). The console code is in [`ui/`](../../ui/README.md); it moved
+The Platform console at `platform.arcforge.au`. The console code is in [`ui/`](../../ui/README.md); it moved
 from `arcforgelabs/console` on 11 Nov 2026. This stack holds the parts that
 need our keys or customer data.
 
@@ -16,7 +15,7 @@ person -> Cloudflare Access app "Platform console"
 | Resource | What it is |
 |---|---|
 | `cloudflare_zero_trust_access_policy.signed_in` | Allows anyone who signed in through `Arc Forge sign-in`. With self sign-up on (`tofu/keycloak`, `self_registration_enabled`) anyone can make a sign-in, so the Worker shows each person only their own claws and accounts, and a new person sees none. |
-| `cloudflare_zero_trust_access_application.console` | `platform.arcforge.au`, that login method only, no chooser, 8 h. Keycloak cannot push removals to Access (no outbound SCIM), so a short session makes a removed role take effect at the next sign-in (platform#175). It exists before the address, so the console is never open. |
+| `cloudflare_zero_trust_access_application.console` | `platform.arcforge.au`, that login method only, no chooser, 8 h. Keycloak cannot push removals to Access (no outbound SCIM), so a short session makes a removed role take effect at the next sign-in. It exists before the address, so the console is never open. |
 | `cloudflare_workers_kv_namespace.claws`, `cloudflare_workers_kv.claws` | Key `claws`: a JSON list of `{name, label, hostname, emails, email_domains, groups}`, one per `customers/*.yaml`, then Arc Forge's own boxes (`internal.tf`, `internal_boxes`): `{name, label, hostname, groups, account}` (the label is the address; no name is in code) under the Arc Forge account `staff_account_id`, so its Owner and Admins set each box's user list like a customer. Names and staff addresses only; no secret, and no Arc Forge support address. |
 
 ## The Worker contract (v1)
@@ -28,7 +27,7 @@ person -> Cloudflare Access app "Platform console"
 | `ACCESS_AUD` | plain var | Output `access_aud`. |
 | `CLAWS` | KV binding | Output `claws_namespace_id`. |
 
-Customer accounts (platform#821, `accounts.tf`) add, all or none:
+Customer accounts (`accounts.tf`) add, all or none:
 
 | Name | Kind | Value |
 |---|---|---|
@@ -62,7 +61,7 @@ without it.
 `cloudflare_workers_script.console` (`arcforge-console`) and
 `cloudflare_workers_custom_domain.console` exist only when
 `console_bundle_dir` is set; the address also needs `serve_hostname = true`.
-Both are the default since the first deployment (platform#1166):
+Both are the default since the first deployment:
 `console_bundle_dir = "bundle"` and `serve_hostname = true`. Before 14 Nov
 2026 this stack was never applied. The Access app is made before the
 address, so the address is never open.
@@ -101,7 +100,7 @@ Names only, `root:root 0600` on prod-forge-gateway in
 The state holds staff addresses, so only reviewed code is planned with this
 stack's keys.
 
-`order_runner_api = true` (runner.tf, platform#1078) needs Access Service
+`order_runner_api = true` (runner.tf) needs Access Service
 Tokens Read on the plan key and Write on the apply key.
 
 `order_db = true` (d1.tf) needs D1 Read on the plan key and D1 Write on the
@@ -147,7 +146,7 @@ prod-forge-gateway: platform-order-runner (calls out only)
   -> D1 CHECKOUT_DB: paid orders (checkout_orders) and runner_orders
 ```
 
-`order_runner_api = true` is the default since step 9 of platform#1166, and
+`order_runner_api = true` is the default since the order runner went live, and
 `false` makes none of it. The stack makes the app, the policy and the
 token, gives the Worker the two values, and outputs the token as
 `order_runner_api_token` (sensitive). The job `platform-console
@@ -166,8 +165,8 @@ order_db_bound = true    -> Worker binding CHECKOUT_DB
 
 Two switches, in two applies, so the Worker never sees a database without
 its tables (the account audit writes to it). `order_db = true` is the default
-since step 9 of platform#1166. `order_db_bound` is `true` since step 12
-(Deploy #1294), after the migrate job verified the pinned history. The migrate job
+since the order runner went live. `order_db_bound` is `true` since
+the migrate job verified the pinned history. The migrate job
 (`ansible/roles/gateway-runner/files/platform-console`) takes a copy of merged
 main, holds this stack's lock, reads `order_database_id` with
 `platform-tofu list-outputs` and refuses a history that is not the pinned
@@ -188,7 +187,7 @@ buyer (no sign-in) -> Access app "Platform console checkout (public)", bypass:
 everyone else      -> the console Access app (every /api/* route)
 ```
 
-On since step 12 of platform#1166 (Deploy #1294), with the live
+On since the order runner went live, with the live
 `stripe_publishable_key` of the Arc Forge Stripe account as its default.
 `checkout_open = true` needs `order_db_bound`, at least one
 `checkout_price_ids` entry (catalogue product name to its Stripe price,
@@ -226,11 +225,32 @@ packs are draft prices until Samuel locks them: the list is the
 `credit_packs` output of `tofu/stripe`, as `TF_VAR_credit_packs` in both
 console env files. `TF_VAR_metronome_config` (both files) is compact JSON,
 no spaces:
-`{"rate_card_id":"<uuid>","credit_product_id":"<uuid>","credit_type_id":"<uuid>"}`.
+`{"rate_card_id":"<uuid>","credit_product_id":"<uuid>","credit_type_id":"<uuid>"}`,
+and from `platform-console metronome-values` (wire
+`1166 console-metronome-values SHA`) two more IDs at the end:
+`,"ai_product_id":"<uuid>","allowance_product_id":"<uuid>"`. That job finds
+or makes the live objects by fixed name: the `router_usage` metric
+(ClawRouter's `cost_micro_usd`), the products AI use, Prepaid credit and Plan
+AI allowance, and the rate card "Arc Forge AUD" with AI use at our cost
+(`router_aud_per_usd` A$ per US$). With the two IDs, each paid month of a
+plan with `router_budget_aud_month` adds one credit of that amount for the
+month, used only by AI use and before any top-up. It is the same number as
+the ClawRouter stop, in the same unit. The customer never sees the amount:
+the plan list says only that an AI allowance is included (Samuel, 16
+November 2026: AI use is shown as a percentage of the allowance).
 `TF_VAR_metronome_api_key` (register row `metronome-sandbox-console-key`) is
 in the apply env only, placed with `place-key`, so a hand plan shows that
 binding removed, as with the Stripe values. Without it the credits routes
 answer 503. Sandbox only: live needs Samuel's go and its own change.
+
+## Stripe Tax
+
+`stripe_tax` (default true) gives the Worker `STRIPE_TAX = automatic`:
+Checkout sessions use Stripe Tax and the billing address, so GST is charged
+only to buyers in Australia (tofu/stripe README, "Stripe Tax"). The plan
+list then says "+ GST in Australia ... No GST outside Australia." A live
+sale that takes money needs the active Australian tax registration (the
+checkout key reads it). `false`: the fixed `gst_tax_rates` on every line.
 
 ## Apply
 
@@ -238,7 +258,7 @@ After `tofu/keycloak` is applied (the plan fails until `Arc Forge sign-in`
 exists), by Deploy record from the gateway: apply `tofu/bootstrap` for the
 `console` state bucket, `platform-tofu new-state-key tofu/console`, mint the
 two tokens, then
-`platform-tofu apply tofu/console`.
+`platform-tofu apply tofu/console <main commit>`.
 
 ## Tests
 

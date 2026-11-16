@@ -1,7 +1,7 @@
 # vultr-identities
 
 Machine identities on the **main** Vultr account (organisation "Arc Forge
-Labs"), platform#199. The staff identity box is in its own Google Cloud project,
+Labs"). The staff identity box is in its own Google Cloud project,
 not here (`tofu/staff-keycloak-host`).
 
 Each identity is a Vultr **service user**: API only, no console sign-in, only
@@ -10,14 +10,14 @@ the ACLs its job needs, its own key in its own env file on the gateway.
 ```text
 Samuel (YubiKey, console)                         prod-forge-gateway (root)
   owner API key, one apply only ──place──> apply/vultr-identities.env
-                                              │ platform-tofu apply tofu/vultr-identities
+                                              │ platform-tofu apply tofu/vultr-identities <main commit>
                                               v
                               Vultr service users  svc-estate-read   subscriptions_view
                                                    svc-work-gateway  provisioning, subscriptions(+_view), firewall
                                                    svc-wazuh-host    provisioning, subscriptions(+_view), firewall
                                                    svc-testbox       provisioning, subscriptions(+_view)
                                               │ keys in the encrypted state
-                                              v sudo vultr-place-keys
+                                              v sudo vultr-place-keys --commit <main commit>
                  plan/estate.env  apply/work-gateway.env  apply/wazuh-host.env  apply/testbox.env
 Samuel (console): each user's API access = the gateway's two addresses; owner key deleted
 ```
@@ -25,12 +25,12 @@ Samuel (console): each user's API access = the gateway's two addresses; owner ke
 | Identity | Vultr ACLs | Key goes to | Used by |
 |---|---|---|---|
 | `estate-read` | `subscriptions_view` | `plan/estate.env` as `TF_VAR_vultr_api_key` | `tofu/estate`, the plan that fails on unknown servers |
-| `work-gateway` | `provisioning`, `subscriptions`, `subscriptions_view`, `firewall` | `apply/work-gateway.env` as `VULTR_API_KEY` | [`tofu/work-gateway`](../work-gateway/README.md) (scaffold; not applied, arcforgelabs/platform#176) |
+| `work-gateway` | `provisioning`, `subscriptions`, `subscriptions_view`, `firewall` | `apply/work-gateway.env` as `VULTR_API_KEY` | [`tofu/work-gateway`](../work-gateway/README.md) (scaffold; not applied) |
 | `wazuh-host` | `provisioning`, `subscriptions`, `subscriptions_view`, `firewall` | `apply/wazuh-host.env` as `VULTR_API_KEY` | `tofu/wazuh-host` (PR #189) |
-| `testbox` | `provisioning`, `subscriptions`, `subscriptions_view` | `apply/testbox.env` as `VULTR_API_KEY` | [`scripts/testbox`](../../testboxes/README.md), the Internal test-box sweep (platform#804) |
-| `customers-read` | `subscriptions_view` | `plan/customers.env` as `TF_VAR_vultr_api_key` | `tofu/customers` plans that hold a team server (platform#1097) |
+| `testbox` | `provisioning`, `subscriptions`, `subscriptions_view` | `apply/testbox.env` as `VULTR_API_KEY` | [`scripts/testbox`](../../testboxes/README.md), the Internal test-box sweep |
+| `customers-read` | `subscriptions_view` | `plan/customers.env` as `TF_VAR_vultr_api_key` | `tofu/customers` plans that hold a team server |
 | `customers` | `provisioning`, `subscriptions`, `subscriptions_view` | `apply/customers.env` as `TF_VAR_vultr_api_key` | `tofu/customers` applies: team server bare metal hosts (`tofu/modules/team-server`). No firewall ACL: bare metal has no firewall group |
-| `ci-runner-read` | `subscriptions_view` | `plan/ci-runner.env` as `VULTR_API_KEY` | [`tofu/ci-runner`](../ci-runner/README.md) plans (platform#1316) |
+| `ci-runner-read` | `subscriptions_view` | `plan/ci-runner.env` as `VULTR_API_KEY` | [`tofu/ci-runner`](../ci-runner/README.md) plans |
 | `ci-runner` | `provisioning`, `subscriptions`, `subscriptions_view`, `firewall` | `apply/ci-runner.env` as `VULTR_API_KEY` | `tofu/ci-runner` applies: ci-runner-1 and its firewall group |
 
 ## What the code refuses
@@ -63,8 +63,8 @@ the new host and none is copied. Each live step has a Deploy record.
 |---|---|---|
 | 1 | Agent | This pull request merges. Apply `tofu/bootstrap` (the bucket `arcforge-platform-tfstate-vultr-identities`). `platform-tofu new-state-key tofu/vultr-identities`, merge the SOPS file. Mint its R2 keys into `apply/vultr-identities.env` |
 | 2 | **Samuel** | Vultr console, YubiKey: turn on the owner API key, API access = the gateway's IPv4 /32 and IPv6 /128 only. Click Copy. The agent places it in `apply/vultr-identities.env` as `VULTR_API_KEY` over SSH stdin, never pasted or printed (the `scripts/tailscale/place-oauth-client` pattern) |
-| 3 | Agent | `sudo platform-tofu apply tofu/vultr-identities`. The plan must add three users and nothing else |
-| 4 | Agent | `sudo vultr-place-keys`. It prints names, user ids, ACLs and files only |
+| 3 | Agent | `sudo platform-tofu apply tofu/vultr-identities <main commit>`. The plan must add three users and nothing else |
+| 4 | Agent | `sudo vultr-place-keys --commit <main commit>`, the commit of step 3. It reads the outputs in a fetched tree of that commit, never the checkout, and prints names, user ids, ACLs and files only |
 | 5 | **Samuel** | Vultr console, Users: for each `svc-*` user, API access = the same two addresses. (Or the agent does it in Samuel's signed-in browser, with his yes.) Check each shows as a service user |
 | 6 | **Samuel** | Delete the owner API key (or turn owner API off). The agent removes the `VULTR_API_KEY` line from `apply/vultr-identities.env` |
 | 7 | Agent | Prove each key: the estate plan lists the Vultr servers; a `tofu/wazuh-host` plan reads. Deploy record with user ids, never keys |
@@ -76,7 +76,7 @@ Between applies this stack has no key at all, so it has no plan keys.
 Any change (a new identity, a rotated key) repeats steps 2 to 6. To rotate one
 key: `sudo platform-tofu tofu tofu/vultr-identities apply
 -replace='vultr_user.service["wazuh-host"]'`, then `sudo vultr-place-keys
---only wazuh-host`, then step 5 for the new user. A new ACL needs Samuel's yes
+--commit <main commit> --only wazuh-host`, then step 5 for the new user. A new ACL needs Samuel's yes
 in the pull request.
 
 ## Email addresses

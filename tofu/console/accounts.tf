@@ -1,4 +1,4 @@
-# Customer accounts in the console Worker (platform#821). The Worker reads
+# Customer accounts in the console Worker. The Worker reads
 # and sets account roles in Keycloak through the narrow admin route
 # (tofu/keycloak-host admin-api.tf) with the console-accounts key
 # (tofu/keycloak accounts.tf). All or none: until every value is set and the

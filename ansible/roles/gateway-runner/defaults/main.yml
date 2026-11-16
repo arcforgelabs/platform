@@ -10,8 +10,7 @@ platform_config_dir: /etc/arcforge/platform
 platform_secrets_dir: /etc/arcforge/secrets/platform
 
 # Addresses that no plan may connect to. 194.195.127.214 is the
-# rebuilt gateway's public IPv4 (tofu/oce-canary operator_ip_ranges;
-# platform#445). Services bound to all addresses answer on it. The role adds
+# rebuilt gateway's public IPv4 (tofu/oce-canary operator_ip_ranges). Services bound to all addresses answer on it. The role adds
 # every other address the host has (IPv4 and IPv6, from facts).
 platform_ip_deny:
   - localhost
@@ -35,18 +34,17 @@ platform_deploy_keys:
     hostname: wazuh-1.tail652898.ts.net
     stack: wazuh-host
   # The staff Keycloak (#182). Its host accepts this key during the build
-  # window and while its door is open (tofu/staff-keycloak-host/door.tf,
-  # platform#599). staff-keycloak-lock-down shreds it after the build; the
+  # window and while its door is open (tofu/staff-keycloak-host/door.tf). staff-keycloak-lock-down shreds it after the build; the
   # next role run makes a new one for the door.
   - name: staff-keycloak-deploy
     host: prod-staff-keycloak
     hostname: prod-staff-keycloak.tail652898.ts.net
     stack: staff-keycloak-host
-  # The workstation pushes (platform#173). Several hosts, and no stack: the
+  # The workstation pushes. Several hosts, and no stack: the
   # inventory names the key, and its public half is
   # ansible/roles/workstation/files/workstation-deploy.pub.
   - name: workstation-deploy
-  # OpenBao (platform#219): the host and its restore-drill twin take the same
+  # OpenBao: the host and its restore-drill twin take the same
   # key (ansible/inventory). Only the live host gets an SSH config block.
   - name: openbao-deploy
     host: prod-forge-openbao
@@ -55,7 +53,7 @@ platform_deploy_keys:
     # The Raft voters take the same key (tofu/prod-forge-openbao). Their own
     # blocks let snapshot-check read each voter's journal (#1206 check 4).
     extra_hosts: [prod-forge-openbao-2, prod-forge-openbao-3, prod-forge-openbao-4, prod-forge-openbao-5]
-  # Customer Gateways (platform#117): tofu/customers puts this key on every
+  # Customer Gateways: tofu/customers puts this key on every
   # prod-gw-<client id>-<instance> host, and playbooks/openclaw-gateway.yml
   # signs in with it. Many hosts, so no SSH config block.
   - name: customers-deploy
@@ -68,7 +66,7 @@ platform_deploy_keys:
     host: prod-arc-maint-01
     hostname: prod-arc-maint-01.tail652898.ts.net
     stack: maintenance-gateway
-  # Arc's hand-built Gateway (platform#127, #220): no stack puts the key on
+  # Arc's hand-built Gateway: no stack puts the key on
   # the host, so its public half is added to deploy's authorized_keys by hand
   # with a Deploy record.
   - name: haven-deploy
@@ -79,7 +77,7 @@ platform_deploy_keys:
   # pinned host key and no SSH config block. Gandalf is hand-built (#117), so
   # its public half is added there by hand with a Deploy record.
   - name: gandalf-deploy
-  # The customer Keycloak (platform#170, #215 step 5.1): the only SSH key on
+  # The customer Keycloak: the only SSH key on
   # prod-keycloak, for user arcforge on port 2222 over the tailnet.
   - name: keycloak-deploy
     host: prod-keycloak
@@ -93,11 +91,12 @@ platform_deploy_key_group: root
 # The repo checkout that holds versions.yaml and secrets/.
 platform_repo_root: "{{ playbook_dir }}/../.."
 
-# Gateway operators (tasks/operators.yml, platform#150): one account and one
+# Gateway operators (tasks/operators.yml): one account and one
 # SSH key each, with sudo for platform-tofu plan, apply, destroy-target,
 # new-state-key and list-outputs and the key mint scripts only. A root plan runs the code in the caller's
-# checkout with the stack's keys, so an operator is trusted like root for
-# those keys: add only people and agents Samuel names. Set in the inventory.
+# checkout with the stack's plan keys, so an operator is trusted like root for
+# those keys. apply and destroy-target run a named commit of main, never the
+# checkout (#1306 step 1b). Add only people and agents Samuel names. Set in the inventory.
 # A person's key is held on a YubiKey (verify-required: PIN and touch for
 # each sign-in); an agent has its own account and key (#1106).
 #   - name: samuel
@@ -112,17 +111,17 @@ platform_operators: []
 
 # #781: dedicated certificate-only account; activation needs the verified PUBLIC CA.
 # False leaves existing trust untouched. Explicit revoke denies new logins and removes trust/sudo.
-# The box user sync timer (tasks/box-users-sync.yml, platform#1078). false
+# The box user sync timer (tasks/box-users-sync.yml). false
 # stops and disables it at the next role run.
 platform_box_users_sync_enabled: true
 
-# The missed payment lock (tasks/billing-watch.yml, platform#819). Off: only
+# The missed payment lock (tasks/billing-watch.yml). Off: only
 # the go-live Deploy record turns it on, with a reviewed pull request that
 # sets this to true for the gateway (ansible/inventory/hosts.yml, group
 # gateway; this default stays false).
 platform_billing_watch_enabled: false
 
-# The order runner (tasks/order-runner.yml, platform#1078). Off: only the
+# The order runner (tasks/order-runner.yml). Off: only the
 # activation Deploy record turns it on, with a reviewed pull request that
 # sets this to true for the gateway (ansible/inventory/hosts.yml, group
 # gateway; this default stays false). The role run then starts the worker
@@ -183,6 +182,8 @@ platform_shelf_tools:
   - {src: ansible/roles/gateway-runner/files/platform-reviewed-plan, dir: sbin, dest: platform-reviewed-plan, mode: "0755"}
   - {src: ansible/roles/gateway-runner/files/platform-github-token, dir: libexec, dest: platform-github-token, mode: "0700"}
   - {src: ansible/roles/gateway-runner/files/platform-plan-source, dir: libexec, dest: platform-plan-source, mode: "0700"}
+  # apply and destroy-target fetch their commit of main with it (#1306 step 1b).
+  - {src: ansible/roles/gateway-runner/files/platform-tofu-source, dir: libexec, dest: platform-tofu-source, mode: "0700"}
   - {src: ansible/roles/gateway-runner/files/platform-tofu-sandbox, dir: libexec, dest: platform-tofu-sandbox, mode: "0755"}
   - {src: ansible/roles/gateway-runner/files/platform-box-users-sync, dir: libexec, dest: platform-box-users-sync, mode: "0700"}
   - {src: ansible/roles/gateway-runner/files/platform-clawrouter, dir: libexec, dest: platform-clawrouter, mode: "0700"}
@@ -206,10 +207,14 @@ platform_mint_scripts:
     dest: platform-console
   - src: scripts/cloudflare/mint-token
     dest: mint-token
-  # Per-stack Linode tokens from the YubiKey-held parent (platform#244).
+  # Per-stack Linode tokens from the YubiKey-held parent.
   - src: scripts/linode/mint-token
     dest: linode-mint-token
-  # Puts tofu/vultr-identities' keys into their env files (platform#199).
+  # One customer box's Twilio voice sub-account, key and number, from the box
+  # file on main (docs/plans/customer-phone-numbers.md).
+  - src: scripts/twilio/twilio-box
+    dest: twilio-box
+  # Puts tofu/vultr-identities' keys into their env files.
   - src: scripts/vultr/place-keys
     dest: vultr-place-keys
   # Puts one console-made key (Tailscale client, Linode token, Vultr owner
@@ -232,8 +237,7 @@ platform_mint_scripts:
     dest: staff-keycloak-admin
   - src: scripts/staff-keycloak/linode_sso.py
     dest: staff-keycloak-linode-sso
-  # Runs this role on this host, locally, from a commit on main (platform#150:
-  # after swap step 7 no other host holds a root key to the gateway).
+  # Runs this role on this host, locally, from a commit on main (# after swap step 7 no other host holds a root key to the gateway).
   - src: ansible/roles/gateway-runner/files/platform-role-self
     dest: platform-role-self
   # One deploy for every change merged since the last good run: the role
@@ -242,21 +246,21 @@ platform_mint_scripts:
   - src: ansible/roles/gateway-runner/files/platform-batch
     dest: platform-batch
   # Runs one OpenBao install step (scripts/openbao) from a commit on main,
-  # as root, with no root shell (platform#219).
+  # as root, with no root shell.
   - src: ansible/roles/gateway-runner/files/platform-openbao
     dest: platform-openbao
   # Shows and shreds wazuh-1's first-boot passwords, and runs the Wazuh
   # manager playbook from a commit on main, over the root-only deploy key
-  # (platform#185, wazuh-manager README rows 7 and 9).
+  # (wazuh-manager README rows 7 and 9).
   - src: ansible/roles/gateway-runner/files/platform-wazuh
     dest: platform-wazuh
   # Runs playbooks/workstation.yml on one joined workstation from a commit on
-  # main, over the root-only workstation deploy key (platform#173).
+  # main, over the root-only workstation deploy key.
   - src: ansible/roles/gateway-runner/files/platform-workstation
     dest: platform-workstation
   # Runs playbooks/openclaw-gateway.yml on one customer host from a commit on
   # main, over the root-only customers-deploy key, with that host's secrets
-  # from their owners (platform#117).
+  # from their owners.
   - src: ansible/roles/gateway-runner/files/platform-customer-gateway
     dest: platform-customer-gateway
   - src: ansible/roles/gateway-runner/files/platform-maintenance-gateway
@@ -294,18 +298,16 @@ platform_mint_scripts:
   - src: ansible/roles/gateway-runner/files/platform-reviewed-apply
     dest: platform-reviewed-apply
   # Runs playbooks/staff-keycloak.yml on prod-staff-keycloak from a commit on
-  # main, over the root-only staff-keycloak-deploy key, while its door is open
-  # (platform#599 step 3).
+  # main, over the root-only staff-keycloak-deploy key, while its door is open.
   - src: ansible/roles/gateway-runner/files/platform-staff-keycloak
     dest: platform-staff-keycloak
   # Runs one customer Keycloak deploy step (scripts/keycloak/gateway-deploy.sh)
-  # from a commit on main, as root, with the keys read from OpenBao
-  # (platform#170, #215 step 5.1).
+  # from a commit on main, as root, with the keys read from OpenBao.
   - src: ansible/roles/gateway-runner/files/platform-keycloak
     dest: platform-keycloak
   # Runs one Internal test-box sweep (scripts/testbox) from a commit on
   # main: stock Crabbox makes each cloud box with the key in
-  # apply/testbox.env, runs the suite and deletes the box (platform#804).
+  # apply/testbox.env, runs the suite and deletes the box.
   - src: ansible/roles/gateway-runner/files/platform-testbox
     dest: platform-testbox
 

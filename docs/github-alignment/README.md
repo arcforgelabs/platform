@@ -1,10 +1,10 @@
 # GitHub alignment with upstream OpenClaw
 
-Samuel's goal (27 October 2026, platform#250): our GitHub org works in step
+Samuel's goal (27 October 2026): our GitHub org works in step
 with the public upstream openclaw org, as close as is practical. That covers
 bots, Actions, labels, issue and decision flows, and support run by OpenClaw
-tools. The master build order (platform#215) still decides when a live change
-happens. Plan page: [GitHub alignment](https://claude.ai/artifact/P47pdZwiomiXXqDugJoCsZ).
+tools. The master build order still decides when a live change
+happens. The plan page (GitHub alignment) is private.
 
 Upstream moves fast, so the target moves too. This folder is the living record.
 
@@ -91,7 +91,7 @@ decision card. The upstream-watch script and its snapshot were removed on
 | `budget` | The upstream part is a paid product or paid compute. |
 | `tokens` | The part calls a model for each item, so it costs per use. Model calls go through ClawRouter. |
 | `scale` | The part pays off only with more people or more items than we have. |
-| `order` | The part waits on a master build order step (platform#215). |
+| `order` | The part waits on a master build order step. |
 
 ## Related files
 

@@ -20,6 +20,7 @@ import {
   createAccountOrder,
   firstBoxStatus,
   resumeAccountOrder,
+  type Offer,
   type OrderSession,
   type CheckoutEnv,
 } from '../checkout'
@@ -48,7 +49,7 @@ export function accountName(raw: unknown): string | null {
 // checkout.ts, behind one seam so the route tests need no Stripe or D1.
 // Each throws a Rejection (status and message) that the route passes on.
 export interface OrdersPort {
-  products(): Promise<{ sku: string; label: string }[]>
+  products(accountId: string | null): Promise<Offer[]>
   create(input: {
     accountId: string | null
     accountName?: string
@@ -71,7 +72,7 @@ export interface OrdersPort {
 
 export function ordersFrom(env: CheckoutEnv): OrdersPort {
   return {
-    products: async () => accountProducts(env),
+    products: (accountId) => accountProducts(env, accountId),
     resume: (uid, orderId, accountId) =>
       resumeAccountOrder(env, uid, orderId, accountId),
     create: (input) => createAccountOrder(env, input),
@@ -149,7 +150,7 @@ async function firstBox(
     return json(await orders.firstStatus(uid, orderId))
   }
   if (request.method === 'GET')
-    return json({ products: await orders.products() })
+    return json({ products: await orders.products(null) })
   if (request.method !== 'POST')
     return json({ error: 'method not allowed' }, 405)
   const input = await body(request)
@@ -228,7 +229,7 @@ async function orderRoute(
   // Buying is the Owner's alone (the role table, authz.ts).
   await authorize(dir, ctx.identity, accountId, 'boxes.buy')
   if (request.method === 'GET')
-    return json({ products: await orders.products() })
+    return json({ products: await orders.products(accountId) })
   const input = await body(request)
   if (typeof input.request_id !== 'string' || !ORDER_ID.test(input.request_id))
     return json({ error: 'A purchase request ID is required' }, 400)

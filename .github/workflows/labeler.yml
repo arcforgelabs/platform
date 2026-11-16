@@ -1,7 +1,7 @@
 name: Labeler
 
 # Adds the path labels in .github/labeler.yml to each pull request
-# (platform#250, register row `labels`). Same shape as upstream openclaw's
+# (register row `labels`). Same shape as upstream openclaw's
 # labeler workflow: pull_request_target with a trusted base checkout of the
 # rules file only, so no pull request code runs. Like upstream, it labels
 # with a GitHub App token, so labels can start other workflows. Platform

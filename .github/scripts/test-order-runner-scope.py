@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline tests for order-runner-scope.py (platform#1078)."""
+"""Offline tests for order-runner-scope.py."""
 import importlib.machinery
 import importlib.util
 from pathlib import Path

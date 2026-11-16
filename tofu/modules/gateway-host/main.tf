@@ -1,7 +1,7 @@
 # Shared Linode bootstrap. Runtime configuration belongs to Ansible.
 
 # Only for hosts that join the tailnet. Customer Gateways do not: the gateway
-# reaches them through their own Cloudflare tunnel (platform#986).
+# reaches them through their own Cloudflare tunnel.
 resource "tailscale_tailnet_key" "join" {
   count               = var.tailnet_tag == null ? 0 : 1
   reusable            = false

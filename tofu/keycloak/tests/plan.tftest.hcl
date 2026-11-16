@@ -22,7 +22,7 @@ variables {
   mail_token                    = "fake-email-sending-token"
 }
 
-run "one_realm_with_organizations_and_no_self_sign_up" {
+run "one_realm_with_organizations_and_self_sign_up" {
   command = plan
 
   assert {
@@ -31,8 +31,8 @@ run "one_realm_with_organizations_and_no_self_sign_up" {
   }
 
   assert {
-    condition     = !keycloak_realm.arcforge.registration_allowed && !keycloak_realm.arcforge.registration_email_as_username && keycloak_realm.arcforge.verify_email && !keycloak_realm.arcforge.duplicate_emails_allowed
-    error_message = "Self sign-up is off by default: only a Deploy record turns it on."
+    condition     = keycloak_realm.arcforge.registration_allowed && keycloak_realm.arcforge.registration_email_as_username && keycloak_realm.arcforge.verify_email && !keycloak_realm.arcforge.duplicate_emails_allowed
+    error_message = "Self sign-up is on (Samuel, 16 Nov 2026), with a verified email and no duplicate email."
   }
 
   assert {
@@ -47,7 +47,7 @@ run "one_realm_with_organizations_and_no_self_sign_up" {
 
   assert {
     condition     = keycloak_realm.arcforge.smtp_server[0].host == "smtp.mx.cloudflare.net" && keycloak_realm.arcforge.smtp_server[0].port == "465" && keycloak_realm.arcforge.smtp_server[0].ssl && keycloak_realm.arcforge.smtp_server[0].auth[0].username == "api_token"
-    error_message = "Mail goes through Cloudflare Email Service: port 465 with implicit TLS, signed in with the Email Sending token (platform#549)."
+    error_message = "Mail goes through Cloudflare Email Service: port 465 with implicit TLS, signed in with the Email Sending token."
   }
 
   assert {
@@ -56,21 +56,21 @@ run "one_realm_with_organizations_and_no_self_sign_up" {
   }
 }
 
-run "self_sign_up_when_turned_on" {
+run "self_sign_up_when_turned_off" {
   command = plan
 
   variables {
-    self_registration_enabled = true
+    self_registration_enabled = false
   }
 
   assert {
-    condition     = keycloak_realm.arcforge.registration_allowed && keycloak_realm.arcforge.registration_email_as_username
-    error_message = "With the switch on, a person registers with their email as the username."
+    condition     = !keycloak_realm.arcforge.registration_allowed && !keycloak_realm.arcforge.registration_email_as_username
+    error_message = "The undo: with the switch off, no person can register."
   }
 
   assert {
     condition     = keycloak_realm.arcforge.verify_email && !keycloak_realm.arcforge.duplicate_emails_allowed && !keycloak_realm.arcforge.edit_username_allowed
-    error_message = "Sign-up keeps the email check and one person per email."
+    error_message = "The email check and one person per email stay on."
   }
 }
 
@@ -173,7 +173,7 @@ run "events_are_logged_for_monitoring" {
 
   assert {
     condition     = alltrue([for e in keycloak_realm_events.application : e.events_enabled && e.admin_events_enabled && e.admin_events_details_enabled && e.events_listeners == toset(["jboss-logging"]) && e.events_expiration == 7776000])
-    error_message = "Sign-in and admin events, with details, go to jboss-logging for 90 days (platform#185)."
+    error_message = "Sign-in and admin events, with details, go to jboss-logging for 90 days."
   }
 
   assert {
@@ -295,12 +295,13 @@ run "providers_are_extras_that_keep_the_rules" {
   command = plan
 
   variables {
-    google_client_id        = "123456789012-abcdefghijklmnop.apps.googleusercontent.com"
-    google_client_secret    = "GOCSPX-fake-google-secret-0000"
-    microsoft_client_id     = "00000000-0000-0000-0000-00000000000a"
-    microsoft_client_secret = "fake~microsoft.secret-000000000000"
-    github_client_id        = "Ov23liAAAAAAAAAAAAAA"
-    github_client_secret    = "0000000000000000000000000000000000000000"
+    self_registration_enabled = false
+    google_client_id          = "123456789012-abcdefghijklmnop.apps.googleusercontent.com"
+    google_client_secret      = "GOCSPX-fake-google-secret-0000"
+    microsoft_client_id       = "00000000-0000-0000-0000-00000000000a"
+    microsoft_client_secret   = "fake~microsoft.secret-000000000000"
+    github_client_id          = "Ov23liAAAAAAAAAAAAAA"
+    github_client_secret      = "0000000000000000000000000000000000000000"
   }
 
   assert {
@@ -393,36 +394,28 @@ run "sign_in_rule_flow_names_have_no_comma" {
   }
 }
 
-# Synthetic DKIM tokens and SMTP key, in the forms scripts/aws/ses-mail gives.
-run "ses_off_by_default_adds_nothing" {
+# A synthetic SMTP key, in the form scripts/aws/ses-mail smtp-key places.
+run "mail_stays_on_cloudflare_until_the_ses_key_is_placed" {
   command = plan
 
   assert {
-    condition     = length(cloudflare_dns_record.ses_dkim) == 0 && length(cloudflare_dns_record.ses_bounce_mx) == 0 && keycloak_realm.arcforge.smtp_server[0].host == "smtp.mx.cloudflare.net"
-    error_message = "With no DKIM tokens the stack adds no name record and mail stays on Cloudflare."
+    condition     = keycloak_realm.arcforge.smtp_server[0].host == "smtp.mx.cloudflare.net" && keycloak_realm.arcforge.smtp_server[0].port == "465"
+    error_message = "With no SES SMTP key, mail stays on Cloudflare."
   }
 }
 
-run "ses_records_while_mail_stays_on_cloudflare" {
+run "cloudflare_relay_keeps_cloudflare_with_a_key" {
   command = plan
 
   variables {
-    ses_dkim_tokens = ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "cccccccccccccccccccccccccccccccc"]
-  }
-
-  assert {
-    condition     = length(cloudflare_dns_record.ses_dkim) == 3 && cloudflare_dns_record.ses_dkim[0].name == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa._domainkey.accounts.arcforge.au" && cloudflare_dns_record.ses_dkim[0].content == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.dkim.amazonses.com" && !cloudflare_dns_record.ses_dkim[0].proxied
-    error_message = "Three seal key aliases on child names of the sign-in host, not proxied."
-  }
-
-  assert {
-    condition     = cloudflare_dns_record.ses_bounce_mx[0].name == "bounce.accounts.arcforge.au" && cloudflare_dns_record.ses_bounce_mx[0].content == "feedback-smtp.ap-southeast-2.amazonses.com" && strcontains(cloudflare_dns_record.ses_bounce_spf[0].content, "include:amazonses.com")
-    error_message = "Bounces return to bounce.<sign-in host> in Sydney, with its own sender record."
+    mail_relay        = "cloudflare"
+    ses_smtp_username = "AKIASYNTHETIC0000000"
+    ses_smtp_password = "BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
   }
 
   assert {
     condition     = keycloak_realm.arcforge.smtp_server[0].host == "smtp.mx.cloudflare.net"
-    error_message = "The records alone do not move mail."
+    error_message = "mail_relay = cloudflare moves mail back."
   }
 }
 
@@ -430,8 +423,6 @@ run "ses_relay_sends_on_port_2587" {
   command = plan
 
   variables {
-    ses_dkim_tokens   = ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "cccccccccccccccccccccccccccccccc"]
-    mail_relay        = "ses"
     ses_smtp_username = "AKIASYNTHETIC0000000"
     ses_smtp_password = "BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
   }
@@ -447,22 +438,12 @@ run "ses_relay_sends_on_port_2587" {
   }
 }
 
-run "ses_relay_refused_without_records_or_key" {
+run "half_an_smtp_key_is_refused" {
   command = plan
 
   variables {
-    mail_relay = "ses"
+    ses_smtp_username = "AKIASYNTHETIC0000000"
   }
 
   expect_failures = [terraform_data.mail_relay_guard]
-}
-
-run "dkim_tokens_are_all_three_or_none" {
-  command = plan
-
-  variables {
-    ses_dkim_tokens = ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
-  }
-
-  expect_failures = [var.ses_dkim_tokens]
 }

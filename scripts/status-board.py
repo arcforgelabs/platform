@@ -21,13 +21,15 @@ import argparse
 import datetime as dt
 import html
 import json
+import os
 import re
 import subprocess
 import sys
 import urllib.parse
 
 REPO = "arcforgelabs/platform"
-BOARD = "https://claude.ai/artifact/Ga4Uv5TaerEHsNmi2JsCLE"
+# The board is a private page; its address is a setting, not part of the code.
+BOARD = os.environ.get("PLATFORM_STATUS_BOARD_URL", "the private status board")
 TRACKS = [
     ("Security rollout", "Operator agent environment, workstation cleanup, rotation, lock-down, enrolment drill."),
     ("GitOps framework", "This repo, the gateway runner, OpenTofu stacks, Flux, Ansible, drift jobs."),

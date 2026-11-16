@@ -25,7 +25,7 @@
     // No grant uses it since prod-forge-postgres was deleted (27 Oct 2026,
     // Deploy record 327). Kept only while prod-arc-haven still holds it.
     "tag:database-client": ["autogroup:owner", "tag:tailscale-apply"],
-    // Arc Forge-managed customer OpenClaw hosts (Embark, Horizon, Haven).
+    // Arc Forge-managed OpenClaw hosts (the hand-built client boxes and Haven).
     // Reached by operators and the gateway; they reach nothing.
     "tag:customer": ["autogroup:owner"],
     // Aegis is a separate maintenance host, not a customer or an operator workstation.

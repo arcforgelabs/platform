@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Issue a machine's client certificate from pki-machines/ (platform#220).
+# Issue a machine's client certificate from pki-machines/.
 # Run as root on prod-forge-gateway by ansible/roles/openbao-agent, only when
 # the machine has no valid certificate:
 #

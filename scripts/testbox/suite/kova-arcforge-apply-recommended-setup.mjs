@@ -1,5 +1,5 @@
 // Merge the runtime part of the rendered Recommended setup into this OpenClaw
-// env's openclaw.json (platform#804). Runs inside `ocm env exec`, which sets
+// env's openclaw.json. Runs inside `ocm env exec`, which sets
 // OPENCLAW_HOME, as Kova's own support scripts expect.
 import fs from "node:fs";
 import path from "node:path";

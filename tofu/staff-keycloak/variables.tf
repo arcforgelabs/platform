@@ -35,7 +35,7 @@ variable "master_admins" {
 
 variable "openbao_groups" {
   type        = map(set(string))
-  description = "Staff usernames per OpenBao group (platform#220): staff-write puts keys, never reads them; staff-approve approves a read of a vendor parent key."
+  description = "Staff usernames per OpenBao group: staff-write puts keys, never reads them; staff-approve approves a read of a vendor parent key."
   default     = { staff-write = [], staff-approve = [] }
 
   validation {

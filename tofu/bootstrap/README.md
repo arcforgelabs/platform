@@ -1,6 +1,6 @@
 # Bootstrap stack
 
-The R2 buckets that every other stack depends on (GitOps 2, platform#17).
+The R2 buckets that every other stack depends on (GitOps 2).
 Cloudflare account `fdc03af65091401927c0557d895df743`, location hint `oc`.
 
 | Bucket | Holds | Protection |
@@ -31,9 +31,9 @@ download and decrypt every stack's state. So:
 The bootstrap stack's plan holds no Cloudflare API key at all. It plans with
 `PLAN_REFRESH=false`: it compares the code with its state and does not read
 the buckets' settings, because reading them needs account-wide R2 read, and
-a pull request's plan runs that pull request's code with its plan keys
-(platform#56). So a pull request's plan of this stack does not show drift
-made outside OpenTofu. The nightly drift check (GitOps 5, platform#20) and
+a pull request's plan runs that pull request's code with its plan keys.
+So a pull request's plan of this stack does not show drift
+made outside OpenTofu. The nightly drift check (GitOps 5) and
 every apply refresh with the apply key from a root shell.
 
 ## Add a stack
@@ -79,7 +79,7 @@ token's id and the SHA-256 of its value (Cloudflare R2 tokens).
 
 Allow the rebuilt gateway's public IPv4 as code defines it
 (`tofu/oce-canary` `operator_ip_ranges`): `--allow-ip 194.195.127.214/32`.
-The destroyed Linode 95292482 address must not appear (platform#445). This
+The destroyed Linode 95292482 address must not appear. This
 repo does not pin a public IPv6 for the rebuilt host. Linode still assigns
 one by default, and outbound is open (`tofu/prod-forge-gateway`), so if the
 gateway reaches Cloudflare over IPv6, also pass `--allow-ip <host
@@ -98,7 +98,7 @@ The state passphrases fall under the `secrets/` rule in `.sops.yaml`: the
 gateway's SOPS key and Samuel's keys. The gateway decrypts one at job time
 with `/etc/arcforge/secrets/sops/platform.agekey`.
 
-`scripts/openbao/gateway-bootstrap.sh` (platform#25) also keeps one shared
+`scripts/openbao/gateway-bootstrap.sh` also keeps one shared
 passphrase, `secrets/tofu/state-passphrase.sops.yaml`, for the OpenBao stack's
 local state. When that stack moves to R2, it gets its own bucket and its own
 passphrase here, like every other stack.
@@ -109,10 +109,9 @@ Order matters. Every live step gets a deploy record issue (docs/tracking.md).
 Steps 1 to 3 make no Cloudflare change.
 
 1. The gateway's SOPS key and the real recipients in `.sops.yaml`: the
-   OpenBao bootstrap (platform#25) and the YubiKey setup do this.
+   OpenBao bootstrap and the YubiKey setup do this.
    `new-state-key` stops while any `REPLACE_ME_` is left. State keys never
-   go to the paper key: it is for the OpenBao recovery kit only
-   (platform#193).
+   go to the paper key: it is for the OpenBao recovery kit only.
 2. Run the gateway role: `ansible/roles/gateway-runner/README.md`.
 3. Make the bootstrap stack's state passphrase on the gateway, from a copy of
    merged main. The plain value never leaves the host; only the encrypted
@@ -126,9 +125,10 @@ Steps 1 to 3 make no Cloudflare change.
    install it.
 4. Mint `platform-bootstrap-plan` and `platform-bootstrap-apply` at the
    gateway egress into `plan/bootstrap.env` and `apply/bootstrap.env`.
-5. First apply, from a root shell on the gateway in a copy of merged main. The
-   state bucket does not exist yet, so the first apply uses local state, then
-   moves it:
+5. First apply (done once; the state bucket is live and the other stacks
+   keep their state in it). The state bucket does not exist yet, so the first apply uses local
+   state, then moves it. It ran from a root shell on the gateway, in a copy of
+   merged main:
 
    ```bash
    printf 'terraform {\n  backend "local" {}\n}\n' > tofu/bootstrap/backend_override.tf
@@ -139,12 +139,21 @@ Steps 1 to 3 make no Cloudflare change.
 
    Check that `terraform.tfstate` is in `arcforge-platform-tfstate-bootstrap`,
    then delete the local `terraform.tfstate`.
+
+   **Known hold (#1306 step 1b):** this recipe no longer works as written.
+   `platform-tofu apply tofu/bootstrap <main commit>` runs that commit of
+   main from GitHub, not the checkout, so it never sees
+   `backend_override.tf`. Do not try to get around that. A rebuild of the
+   state bucket from nothing needs its own reviewed route first (a root job
+   in the gateway-runner role, as every other root job), with a Deploy
+   record. Every later apply of this stack is the plain
+   `sudo -n platform-tofu apply tofu/bootstrap <main commit>`.
 6. Revoke `platform-bootstrap-apply` and delete `apply/bootstrap.env`. The fixed job
    `platform-order-setup bootstrap-apply-revoke <main SHA>` (Arc: `1212
    bootstrap-apply-revoke SHA`, named go, one approval or a key window entry)
    does both. A dead token left in that file stops every `mint-token rotate`.
 7. Open any pull request. The `plan` job must run on the gateway and show
-   `No changes.` for `tofu/bootstrap`. That is the gate of platform#17.
+   `No changes.` for `tofu/bootstrap`. That is the gate of the bootstrap step.
 
 ## Way back
 

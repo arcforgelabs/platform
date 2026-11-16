@@ -74,7 +74,7 @@ if tool == "curl":
             print(json.dumps(f["user"]))
         elif path == expected + "/execute-actions-email":
             assert value("--request") == "PUT"
-            assert urlsplit(url).query == "lifespan=900"
+            assert urlsplit(url).query == "lifespan=3600"
             body = json.loads(private_file(value("--data-binary")[1:]))
             with (root / "effects.jsonl").open("a") as log:
                 log.write(json.dumps(body) + "\n")

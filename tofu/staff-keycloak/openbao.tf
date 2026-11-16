@@ -1,4 +1,4 @@
-# Staff sign-in to OpenBao (platform#193, approved 26 Oct 2026; build #220).
+# Staff sign-in to OpenBao (approved 26 Oct 2026; build #220).
 # OpenBao never calls Keycloak: its JWT mount auth/jwt-staff pins the public
 # half of the openbao-2026 key and the issuer below (no OIDC role, no
 # discovery). The CLI helper gets a 5-minute token by device sign-in; the

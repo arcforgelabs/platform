@@ -1,7 +1,7 @@
 # Internal test boxes
 
-One file here is one provider plan that we test the Recommended setup on
-(platform#804). Test boxes are group **Internal**, type **test**: synthetic
+One file here is one provider plan that we test the Recommended setup on.
+Test boxes are group **Internal**, type **test**: synthetic
 data only, no customer, no secret, no model key. Each box lives for one run
 and is deleted.
 

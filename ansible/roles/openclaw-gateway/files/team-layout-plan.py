@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Decide how a team server host gets its worktree filesystem (platform#1097).
+"""Decide how a team server host gets its worktree filesystem.
 
 Read-only: this file runs lsblk and findmnt, and prints one JSON plan. The
 role runs the plan (tasks/team-layout.yml). The target is the reviewed team

@@ -25,6 +25,9 @@ export interface CheckoutEnv {
   // tofu/stripe's customer portal configuration (tofu/console): card,
   // invoices and cancel with a reason step (routes/billing.ts).
   PORTAL_CONFIGURATION?: string
+  // "automatic" (tofu/console stripe_tax): Stripe Tax decides GST from the
+  // buyer's billing address, in place of the fixed GST_TAX_RATES.
+  STRIPE_TAX?: string
 }
 export interface ProvisioningReference {
   schema_version: 1
@@ -40,7 +43,40 @@ type Product = {
   // The catalogue's price state. Only a locked price is on sale to everyone
   // in live mode; a draft price sells only through a grant.
   price_state?: string
+  // A$ a month, ex GST (catalogue/boxes.json). The order is refused when the
+  // Stripe price differs, so the plan list never shows another amount.
+  price_aud_month?: number | null
+  // The box's monthly model spend limit on ClawRouter (a hard stop), at our
+  // cost. Never shown: the customer sees only the share used.
+  router_budget_aud_month?: number | null
+  // The plan card's sub line (catalogue/plan-copy.json).
+  summary?: string | null
 }
+// What the plan list shows before payment (Samuel, 16 Nov 2026: show the
+// offer and the spend fairly). gst_percent is 10 only when the GST rates are
+// placed, as Checkout then adds them; cancel_anytime only when the customer
+// portal (cancel at the end of the paid month) is configured.
+export type Offer = {
+  sku: string
+  label: string
+  price_aud_month?: number
+  gst_percent?: number
+  // Stripe Tax: GST only for a buyer in Australia; none abroad.
+  gst_australia_only?: boolean
+  summary?: string
+  // The plan holds a monthly AI allowance with a hard stop. Its amount is
+  // our cost, so the offer never names it (Samuel, 16 Nov 2026: the
+  // customer sees AI use as a percentage of the allowance).
+  ai_allowance?: boolean
+  cancel_anytime?: boolean
+  // false: the buy button would be refused (a live draft price and no
+  // grant of the account covers it). The console shows it, not for sale.
+  on_sale?: boolean
+}
+const amount = (v: unknown) =>
+  v === undefined ||
+  v === null ||
+  (typeof v === 'number' && Number.isFinite(v) && v > 0)
 type Order = {
   request_livemode?: number
   request_version?: number
@@ -82,12 +118,27 @@ function catalogue(env: CheckoutEnv): Product[] {
         typeof p.sku !== 'string' ||
         typeof p.label !== 'string' ||
         !['draft', 'locked', undefined].includes(p.price_state) ||
+        !amount(p.price_aud_month) ||
+        !amount(p.router_budget_aud_month) ||
+        (p.summary != null && typeof p.summary !== 'string') ||
         !/^price_[a-zA-Z0-9]+$/.test(p.price_id)
     ) ||
     new Set(rows.map((p) => p.sku)).size !== rows.length
   )
     reject(503, 'Catalogue unavailable')
   return rows as Product[]
+}
+// The plan's monthly AI allowance in A$ at our cost, or null (no plan, no
+// allowance, or no readable catalogue). credits.ts adds it to Metronome for
+// each paid month.
+export function planAllowance(env: CheckoutEnv, sku: string): number | null {
+  try {
+    return (
+      catalogue(env).find((p) => p.sku === sku)?.router_budget_aud_month ?? null
+    )
+  } catch {
+    return null
+  }
 }
 // The key's prefix sets the mode: a sandbox key (sk_test_ or rk_test_) or a
 // restricted live key (rk_live_). An unrestricted live key is refused.
@@ -141,6 +192,46 @@ export function gstRates(env: CheckoutEnv): GstRates | null {
     reject(503, 'Checkout is not configured')
   return r as GstRates
 }
+// Stripe Tax decides GST (Samuel, 16 Nov 2026: charge GST only to buyers in
+// Australia). It reads the billing address that Checkout asks for: GST 10%
+// for an address in Australia, where we are registered, and none for an
+// address abroad (an export). A subscription keeps automatic tax on each
+// later invoice. Without it, the fixed GST rate goes on every line,
+// wherever the buyer is.
+export function stripeTax(env: CheckoutEnv): boolean {
+  if (env.STRIPE_TAX === undefined) return false
+  if (env.STRIPE_TAX !== 'automatic') reject(503, 'Checkout is not configured')
+  return true
+}
+// The GST part of a Checkout session and of its one line. Box prices are
+// ex GST (exclusive); credit packs include GST (inclusive).
+export function checkoutTax(env: CheckoutEnv, behaviour: keyof GstRates) {
+  if (stripeTax(env))
+    return {
+      line: {},
+      session: {
+        automatic_tax: { enabled: true },
+        billing_address_collection: 'required' as const,
+        tax_id_collection: { enabled: true },
+      },
+    }
+  const gst = gstRates(env)
+  return { line: gst ? { tax_rates: [gst[behaviour]] } : {}, session: {} }
+}
+// Stripe Tax collects GST only where the account has a tax registration. A
+// live sale that takes money needs the active one for Australia, or no
+// buyer would pay GST.
+export async function australiaRegistered(stripe: Stripe): Promise<boolean> {
+  try {
+    const list = await stripe.tax.registrations.list({
+      status: 'active',
+      limit: 100,
+    })
+    return list.data.some((r) => r.country === 'AU')
+  } catch {
+    return false
+  }
+}
 // What the order may be sold as: the coupon of the account's grant for this
 // product, or none. In live mode a draft price sells only with a grant
 // (Samuel, 12 and 13 Nov 2026: draft prices are never sold; go-live drips
@@ -178,7 +269,8 @@ async function requireGst(
   live: boolean,
   coupon: string | null | undefined
 ) {
-  if (!live || gstRates(env)) return
+  if (!live) return
+  if (stripeTax(env) ? await australiaRegistered(stripe) : gstRates(env)) return
   if (coupon) {
     const c = await stripe.coupons.retrieve(coupon)
     if (
@@ -343,17 +435,12 @@ async function createSession(
   }
   // Box prices are ex GST. A live sale that takes money must add GST 10%.
   await requireGst(env, stripe, live, order.coupon)
-  const gst = gstRates(env)
+  const tax = checkoutTax(env, 'exclusive')
   const session = await stripe.checkout.sessions.create(
     {
       mode: 'subscription',
-      line_items: [
-        {
-          price: order.price_id,
-          quantity: 1,
-          ...(gst ? { tax_rates: [gst.exclusive] } : {}),
-        },
-      ],
+      line_items: [{ price: order.price_id, quantity: 1, ...tax.line }],
+      ...tax.session,
       client_reference_id: order.id,
       metadata: { order_id: order.id },
       subscription_data: { metadata: { order_id: order.id } },
@@ -617,10 +704,25 @@ async function webhook(
   if (event.type === 'invoice.paid') await openAccount(db, orderId!, accounts)
   // Failure after commit returns 503: Stripe retry or scheduled replay drains SAME queue.
   await flushCheckoutOutbox(env)
-  // A paid plan's account is metered from now on (credits.ts meterOrder).
-  // It never throws, so it never fails this webhook.
-  if (event.type === 'invoice.paid')
-    await meterOrder(env as CreditsEnv, orderId!)
+  // A paid plan's account is metered from now on, and each paid month adds
+  // its AI allowance (credits.ts meterOrder). Only a lost allowance fails
+  // this webhook (503), so Stripe sends it again; the writes above repeat
+  // safely.
+  if (event.type === 'invoice.paid') {
+    const invoice = event.data.object
+    const period = invoice.lines?.data?.[0]?.period
+    await meterOrder(
+      env as CreditsEnv,
+      orderId!,
+      invoice.id && period
+        ? {
+            invoice: invoice.id,
+            start: period.start * 1000,
+            end: period.end * 1000,
+          }
+        : undefined
+    )
+  }
   return json({ received: true })
 }
 export async function handleCheckout(
@@ -648,6 +750,12 @@ export async function handleCheckout(
     if (request.headers.get('origin') !== env.CHECKOUT_ORIGIN)
       reject(403, 'Origin not allowed')
     if (path === '/checkout/orders') {
+      // Live plans sell only in the console, where the buyer sees the
+      // price, GST, AI limit and cancel terms first (#1380). This
+      // anonymous route keeps only sandbox orders, so a locked price can
+      // never sell here without those terms.
+      if (live)
+        reject(410, 'Plans are in the console. Sign in and create an agent.')
       const body = await input(request)
       if (
         !body ||
@@ -656,9 +764,6 @@ export async function handleCheckout(
         reject(400, 'Only a catalogue selection is accepted')
       const product = catalogue(env).find((p) => p.sku === body.sku)
       if (!product) reject(400, 'Select an available product')
-      // No account yet, so no grant: in live mode only a locked price sells.
-      await admit(env, db, live, product!, null)
-      await requireGst(env, stripe, live, null)
       await verifyHuman(request, env, body.turnstile_token)
       // Admit a valid price once; recovery must replay the immutable order
       // even if the price is later archived after a successful, unseen effect.
@@ -666,7 +771,8 @@ export async function handleCheckout(
       if (
         price.livemode !== live ||
         !price.active ||
-        price.type !== 'recurring'
+        price.type !== 'recurring' ||
+        !shownPrice(product!, price)
       )
         reject(503, 'Subscription price unavailable')
       const id = crypto.randomUUID()
@@ -787,22 +893,22 @@ export async function createAccountOrder(
   const coupon = await admit(env, db, live, product!, input.accountId)
   await requireGst(env, stripe, live, coupon)
   const price = await stripe.prices.retrieve(product!.price_id)
-  if (price.livemode !== live || !price.active || price.type !== 'recurring')
+  if (
+    price.livemode !== live ||
+    !price.active ||
+    price.type !== 'recurring' ||
+    !shownPrice(product!, price)
+  )
     reject(503, 'Subscription price unavailable')
   const id = crypto.randomUUID()
-  const gst = gstRates(env)
+  const tax = checkoutTax(env, 'exclusive')
   // Every provider-create parameter is fixed BEFORE any subscription effect.
   // Retries do not read a changed catalogue, grant, origin or tax configuration.
   const params: Stripe.Checkout.SessionCreateParams = {
     mode: 'subscription',
     ui_mode: 'embedded_page',
-    line_items: [
-      {
-        price: product!.price_id,
-        quantity: 1,
-        ...(gst ? { tax_rates: [gst.exclusive] } : {}),
-      },
-    ],
+    line_items: [{ price: product!.price_id, quantity: 1, ...tax.line }],
+    ...tax.session,
     client_reference_id: id,
     metadata: { order_id: id },
     subscription_data: { metadata: { order_id: id } },
@@ -968,7 +1074,47 @@ export async function firstBoxStatus(
   }
 }
 
-export function accountProducts(env: CheckoutEnv) {
-  configured(env)
-  return catalogue(env).map(({ sku, label }) => ({ sku, label }))
+// The plan list amount is the amount Stripe charges, or no order starts.
+function shownPrice(product: Product, price: Stripe.Price) {
+  return (
+    product.price_aud_month == null ||
+    (price.currency === 'aud' &&
+      price.unit_amount === Math.round(product.price_aud_month * 100))
+  )
+}
+
+export async function accountProducts(
+  env: CheckoutEnv,
+  accountId: string | null = null
+): Promise<Offer[]> {
+  const { db, live } = configured(env)
+  const automatic = stripeTax(env)
+  const gst = automatic || gstRates(env) ? 10 : 0
+  const cancel = /^bpc_[A-Za-z0-9]{1,64}$/.test(env.PORTAL_CONFIGURATION || '')
+  // The same rule as admit(): live, a draft price sells only with a grant.
+  const granted = new Set<string>()
+  if (live && accountId) {
+    const known = coupons(env)
+    const { results } = await db
+      .prepare('SELECT sku, promotion FROM account_grants WHERE account_id = ?')
+      .bind(accountId)
+      .all<{ sku: string; promotion: string }>()
+    for (const g of results ?? [])
+      if (known[g.promotion]?.products.includes(g.sku)) granted.add(g.sku)
+  }
+  return catalogue(env).map((p) => ({
+    sku: p.sku,
+    label: p.label,
+    ...(p.price_aud_month != null
+      ? {
+          price_aud_month: p.price_aud_month,
+          gst_percent: gst,
+          ...(gst && automatic ? { gst_australia_only: true } : {}),
+        }
+      : {}),
+    ...(p.summary ? { summary: p.summary } : {}),
+    ...(p.router_budget_aud_month != null ? { ai_allowance: true } : {}),
+    cancel_anytime: cancel,
+    on_sale: !live || p.price_state === 'locked' || granted.has(p.sku),
+  }))
 }

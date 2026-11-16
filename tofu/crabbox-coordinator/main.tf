@@ -1,5 +1,5 @@
 # crabbox-coordinator: the stock Crabbox coordinator (broker) at
-# crabbox.arcforge.au (platform#504). It knows which test machines are online
+# crabbox.arcforge.au. It knows which test machines are online
 # and hands out leases; X Forge offers its spare capacity to it with
 # `crabbox serve`. It runs on Cloudflare, so it stays up when X Forge is down.
 #

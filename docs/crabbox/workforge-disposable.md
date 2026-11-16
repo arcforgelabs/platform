@@ -1,6 +1,5 @@
 # Disposable machines on Workforge
 
-Issue: [platform#504](https://github.com/arcforgelabs/platform/issues/504).
 
 Samuel approved disposable local machines on 1 November 2026.
 This change owns only the local stock Incus setup.

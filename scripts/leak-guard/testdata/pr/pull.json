@@ -1,0 +1,8 @@
+{
+  "number": 4242,
+  "title": "docs: add the made-up onboarding note",
+  "body": "Asked for by Zephyrine Quortlebaum after the Bramblecote Dental call.",
+  "user": {"login": "made-up-outside-person"},
+  "head": {"ref": "made-up/onboarding-note", "sha": "1111111111111111111111111111111111111111"},
+  "base": {"ref": "main", "sha": "2222222222222222222222222222222222222222"}
+}

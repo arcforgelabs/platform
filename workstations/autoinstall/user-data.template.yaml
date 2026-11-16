@@ -1,5 +1,5 @@
 #cloud-config
-# Ubuntu 26.04 Desktop autoinstall for a recommended workstation (platform#201).
+# Ubuntu 26.04 Desktop autoinstall for a recommended workstation.
 # Do not edit a copy by hand: scripts/workstation/make-autoinstall fills the
 # placeholder values for one device and writes the result to a USB drive, never
 # to git. Reference: canonical-subiquity.readthedocs-hosted.com, Autoinstall
@@ -28,7 +28,7 @@ autoinstall:
       sizing-policy: all
       password: "@@DISK_PASSPHRASE@@"
       match: @@DISK_MATCH@@
-  # OpenSSH is the one SSH door (platform#194). Keys only; the forge server's
+  # OpenSSH is the one SSH door. Keys only; the forge server's
   # key is added by scripts/workstation/bootstrap-linux after Tailscale joins.
   ssh:
     install-server: true
@@ -67,7 +67,7 @@ autoinstall:
         mkdir -p /var/lib/arc-forge
         cat > /etc/systemd/system/arc-forge-first-boot.service <<'UNIT'
         [Unit]
-        Description=Record the first boot after the install (platform#201)
+        Description=Record the first boot after the install
         ConditionPathExists=!/var/lib/arc-forge/first-boot-id
         [Service]
         Type=oneshot

@@ -1,6 +1,6 @@
 # prod-forge-gateway
 
-The admin hub, built from code (platform#150, #199). It replaces the
+The admin hub, built from code. It replaces the
 hand-built Linode 95292482 (made 8 Aug 2025, never rebuilt). Samuel chose a
 fresh build on 26 Oct 2026: no old data comes across, every key is made new,
 then the old host is destroyed.
@@ -43,7 +43,7 @@ Each live step has a Deploy record. Agents run them; Samuel approves.
 |---|---|---|
 | 1 | Agent | This pull request merges. Apply `tofu/bootstrap` on the old gateway for the new state bucket. `platform-tofu new-state-key tofu/prod-forge-gateway`, merge the SOPS file |
 | 2 | Agent | On the old gateway: `ssh-keygen -t ed25519 -N '' -f /root/.ssh/gateway-next-deploy`. Write `apply/prod-forge-gateway.env`: `TF_VAR_linode_token` (Linodes and firewalls write), `TAILSCALE_OAUTH_CLIENT_ID`/`_SECRET` (auth_keys for `tag:gateway`), `TF_VAR_gateway_ssh_public_key` |
-| 3 | Agent | `platform-tofu apply tofu/prod-forge-gateway` on the old gateway. The host is `prod-forge-gateway-next` |
+| 3 | Agent | `platform-tofu apply tofu/prod-forge-gateway <main commit>` on the old gateway. The host is `prod-forge-gateway-next` |
 | 3a | Agent (thread "Plan Cloudflare edge for accounts system", #191) | **Add** the new host's addresses to the IP filter on the Cloudflare `arc-forge-master` token, run from the old host. Keep the old host's addresses for now. Step 5 mints Cloudflare keys from the new host, so this must come first (master order, #215) |
 | 4 | Agent | `ansible-playbook playbooks/gateway-runner.yml -e target=prod-forge-gateway-next`, with `platform_operators` set (the role's defaults) |
 | 5 | Agent + **Samuel** | Make every key new on the new host, never copied: a new SOPS age key (new recipient PR), new state passphrases, Cloudflare keys by the mint script, new Linode and Vultr tokens. Samuel makes the two Tailscale clients and the GitHub App key in the consoles |

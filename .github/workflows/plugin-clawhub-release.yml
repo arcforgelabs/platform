@@ -29,7 +29,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  pack:
+  test:
+    # Runs the plugin's own npm code. It never sees the deny-list key.
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -47,8 +48,54 @@ jobs:
     - run: npm ci --no-audit --no-fund
     - run: npm test
     - run: npm run build --if-present
+    - name: Keep the build output (lib/) for the pack job
+      run: |
+        mkdir -p "$RUNNER_TEMP/build"
+        if [ -d lib ]; then cp -R lib "$RUNNER_TEMP/build/lib"; fi
+        git rev-parse HEAD > "$RUNNER_TEMP/build/source-commit"
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: build-${{ inputs.plugin }}
+        path: ${{ runner.temp }}/build
+        if-no-files-found: error
+        retention-days: 1
+
+  pack:
+    # The deny-list key lives in the leak-guard environment (main only,
+    # tofu/github). This job runs no npm install, test or build: it takes the
+    # test job's lib/ as data, and the stage step reads it with the repo's own
+    # Python only. lib/ is ignored by git, so the stage clean-tree check holds.
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: leak-guard
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: extensions/${{ inputs.plugin }}
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: build-${{ inputs.plugin }}
+        path: ${{ runner.temp }}/build
+    - name: Take the test job's build output (same commit only)
+      run: |
+        [ "$(cat "$RUNNER_TEMP/build/source-commit")" = "$(git rev-parse HEAD)" ] || { echo "::error::build output is from another commit"; exit 1; }
+        if [ -d "$RUNNER_TEMP/build/lib" ]; then cp -R "$RUNNER_TEMP/build/lib" lib; fi
     - name: Stage the self-contained payload (leak and symlink checks)
-      run: python3 scripts/stage-release.py --output "$RUNNER_TEMP/stage"
+      # The leak check reads the keyed-hash deny list
+      # (scripts/public-guard/denylist.py). The key reaches this one step
+      # only; without it, or with a wrong key, the stage refuses.
+      env:
+        PLATFORM_DENY_KEY: ${{ secrets.PLATFORM_DENY_KEY }}
+      run: python3 -I scripts/stage-release.py --output "$RUNNER_TEMP/stage"
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: 24
     - name: Build the ClawPack
       run: npx --yes clawhub@0.23.3 package pack "$RUNNER_TEMP/stage" --pack-destination "$RUNNER_TEMP/clawpack" --json
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

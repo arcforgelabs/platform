@@ -1,6 +1,6 @@
 # zone-security
 
-Security settings for the zone `arcforge.au` (platform#191 lane F, #203).
+Security settings for the zone `arcforge.au`.
 Not applied yet. DNS records are not here: GitOps step 5 imports them
 (#20, #199). Edge rules are in `tofu/edge-rules`; DNS and zone change alerts
 come from the audit logs in `tofu/edge-logs`.

@@ -1,6 +1,6 @@
 # openclaw-gateway
 
-The inside of one customer OpenClaw Gateway host (platform#117): stock
+The inside of one customer OpenClaw Gateway host: stock
 OpenClaw from upstream, set to the recommended setup, behind Cloudflare Access.
 It copies the hand-built reference, prod-golden (18 October 2026, New
 Customer Gateway page, phases 2 to 6). `tofu/customers` builds the host
@@ -10,7 +10,7 @@ Run it on prod-forge-gateway from a copy of a merged commit. It reaches each
 host's sshd through the host's own Cloudflare tunnel as `arcforge`
 (`<client id>-ssh.arcforge.space`, `cloudflared access ssh` with the build
 service token that `platform-customer-gateway` puts in the run's environment).
-Customer hosts are not on the tailnet (platform#986):
+Customer hosts are not on the tailnet:
 
 ```bash
 cd ansible
@@ -23,19 +23,19 @@ ansible-playbook playbooks/openclaw-gateway.yml --diff
 | `base.yml` | `arcforge` admin (key only, passwordless sudo), `openclaw` service user (docker group, linger), Docker from Ubuntu, 2 GB swap, unattended upgrades, sshd on 2222 only with root login off (`ssh.socket` drop-in, daemon-reload and socket restart) |
 | `openclaw.yml` | Node 24 from NodeSource as root (key checked by fingerprint), then as `openclaw`: `install.sh --no-onboard --version 2026.10.9 --verify`, `openclaw onboard --non-interactive --accept-risk --auth-choice skip --install-daemon --agent-name <agent>`, and the upstream sandbox image `openclaw-sandbox:bookworm-slim` from its inline Dockerfile (`files/sandbox.Dockerfile`) |
 | `secrets.yml` | `~/.openclaw/secrets.json`, mode 600: the Gateway password (made once on the host), the R2 key pair (from the gateway's store) and the backup passphrase from OpenBao custody (every profile, below). Values go in on stdin with `no_log`, never in argv |
-| `recommended-setup.yml` | The recommended settings (`templates/recommended-setup.json.j2`) merged into the config in one write with the Gateway stopped, then `config validate` and mode 600. Every chat runs its shell in its own Docker sandbox with the agent folder writable and no network; the Gateway-side tools that sandboxed chats may call are in `tools.sandbox.tools.alsoAllow` (platform#569). Memory search is added once a person has put the OpenAI key in the secrets file |
+| `recommended-setup.yml` | The recommended settings (`templates/recommended-setup.json.j2`) merged into the config in one write with the Gateway stopped, then `config validate` and mode 600. Every chat runs its shell in its own Docker sandbox with the agent folder writable and no network; the Gateway-side tools that sandboxed chats may call are in `tools.sandbox.tools.alsoAllow`. Memory search is added once a person has put the OpenAI key in the secrets file |
 | `backups.yml` | `storage init offsite`, `storage test offsite`, then once `backup enable --to offsite --every 6h --keep-daily 7 --keep-weekly 4 --keep-monthly 12`. |
 | `cloudflared.yml` | `/etc/cloudflared/token` (root only), `cloudflared.service` with `tunnel run --token-file` |
-| `no-tailnet.yml` | Customer profile only (platform#986): if Tailscale is on the host, `tailscale logout`, then purge the package, its source and its key. The run comes through the tunnel, so this does not cut it off |
-| `support-ssh.yml` | Customer profile with an SSH route (platform#986): sshd trusts the Access short-lived certificate CA (`openclaw_gateway_ssh_ca`, from the customers stack outputs), and as `arcforge` accepts only the support address's name. The principals line carries OpenSSH `expiry-time` from `openclaw_gateway_support_expiry` (UTC), so the host refuses support certificates after the grant ends with no run. No open grant: the principals file is empty |
-| `metadata-guard.yml` | Customer profile only (platform#986), before OpenClaw is installed: only root may reach the Linode metadata service, which holds the first-boot user data with the tunnel token. Rules and unit come from `tofu/modules/gateway-host` (one source with cloud-init); the run checks that the table is loaded |
-| `checks.yml` | `gateway status --deep --require-rpc`; `security audit --json` with no critical finding and at most three warnings; `sandbox explain` for the main chat, a new chat and a scheduled job's run (platform#569); no listener outside loopback except sshd (and tailscaled on internal hosts). With `openclaw_gateway_sandbox_test` (`platform-customer-gateway sandbox-test`): a Gateway restart so it applies the saved model sign-in, then a real chat turn through the signed-in model: a shell probe that must see no secrets file and no network. With `openclaw_gateway_backup_now` (`platform-customer-gateway backup-now`): one stock `backup create --verify --to offsite`, then `backup list --from offsite`; the console's Back up now (platform#1052). With `openclaw_gateway_restore_test` (`platform-customer-gateway restore-test`), the restore gate (platform#486): `files/restore-test.py` (installed as `/usr/local/bin/openclaw-restore-test`) makes a verified offsite backup, restores the newest one into a fresh folder, starts it as a throwaway Gateway on loopback port 19789 with channels and automations off, needs `gateway status --require-rpc` and the same agent ids as the live config, then stops it and removes the folder. It prints counts only |
+| `no-tailnet.yml` | Customer profile only: if Tailscale is on the host, `tailscale logout`, then purge the package, its source and its key. The run comes through the tunnel, so this does not cut it off |
+| `support-ssh.yml` | Customer profile with an SSH route: sshd trusts the Access short-lived certificate CA (`openclaw_gateway_ssh_ca`, from the customers stack outputs), and as `arcforge` accepts only the support address's name. The principals line carries OpenSSH `expiry-time` from `openclaw_gateway_support_expiry` (UTC), so the host refuses support certificates after the grant ends with no run. No open grant: the principals file is empty |
+| `metadata-guard.yml` | Customer profile only, before OpenClaw is installed: only root may reach the Linode metadata service, which holds the first-boot user data with the tunnel token. Rules and unit come from `tofu/modules/gateway-host` (one source with cloud-init); the run checks that the table is loaded |
+| `checks.yml` | `gateway status --deep --require-rpc`; `security audit --json` with no critical finding and at most three warnings; `sandbox explain` for the main chat, a new chat and a scheduled job's run; no listener outside loopback except sshd (and tailscaled on internal hosts). With `openclaw_gateway_sandbox_test` (`platform-customer-gateway sandbox-test`): a Gateway restart so it applies the saved model sign-in, then a real chat turn through the signed-in model: a shell probe that must see no secrets file and no network. With `openclaw_gateway_backup_now` (`platform-customer-gateway backup-now`): one stock `backup create --verify --to offsite`, then `backup list --from offsite`; the console's Back up now. With `openclaw_gateway_restore_test` (`platform-customer-gateway restore-test`), the restore gate: `files/restore-test.py` (installed as `/usr/local/bin/openclaw-restore-test`) makes a verified offsite backup, restores the newest one into a fresh folder, starts it as a throwaway Gateway on loopback port 19789 with channels and automations off, needs `gateway status --require-rpc` and the same agent ids as the live config, then stops it and removes the folder. It prints counts only |
 
 The playbook also checks from the gateway that the address answers 302 to
 the Access login.
 
 The role rejects explicit or cross-conversation-implied session sources with cold
-storage (platform#791), including per-agent/default recall and binding isolation.
+storage, including per-agent/default recall and binding isolation.
 Retired agents.list rosters fail closed for migration. It checks the merged target before
 any setup stop/write, then reads the saved config in checks.yml. The focused
 memory-scope tag is read-only and makes no Gateway call. Session-memory defaults
@@ -96,13 +96,13 @@ users` runs `preflight,config,checks` and `backup-now` runs
 `preflight,config,backups,checks`; every other mode runs every tag.
 `tests/test-short-jobs.py` lists the tasks of each set. A short job does not
 run `no-tailnet.yml`, so its listener check allows tailscaled on a customer
-host built before platform#986, as a check run does.
+host built before the tunnel-only change, as a check run does.
 
 ## Check mode
 
 Every command that changes the host is skipped in check mode; the config
 write shows its diff. A clean nightly `--check` means the host matches the
-code. The nightly job itself is open in platform#117 (#21).
+code. The nightly job itself is not built yet.
 
 ## Not proven yet
 
@@ -168,7 +168,7 @@ backups (Samuel, 11 November 2026). The customer handles no key.
 ## Team server box (source only)
 
 A customer box whose customer file entry has `build: team-server`
-(platform#1097; only the order runner writes it) keeps the customer profile:
+(only the order runner writes it) keeps the customer profile:
 the same sign-in, box users, support access, no tailnet and stock package
 install. `openclaw_gateway_team_storage` adds the team storage rules to it:
 preflight refuses any host change until root is ext4 and

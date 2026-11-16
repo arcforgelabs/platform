@@ -3,7 +3,7 @@ import { demo } from './api'
 import { type ClawBackups } from './console-api'
 
 // Turn on or off, back up now, restore, delete, download and export. The
-// Worker routes come later (platform#1052): the console records the request,
+// Worker routes come later: the console records the request,
 // the gateway runs stock OpenClaw backup commands on the claw. Until then
 // only demo mode answers.
 function notConnected(): never {

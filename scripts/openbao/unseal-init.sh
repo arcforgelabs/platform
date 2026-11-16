@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Initialise the transit unseal box prod-forge-openbao-unseal, once, from
-# prod-forge-gateway (platform#675, #193 point 3). Nobody sees the init output.
+# prod-forge-gateway (#193 point 3). Nobody sees the init output.
 #
 #   sudo platform-openbao unseal-init <commit on main>
 #

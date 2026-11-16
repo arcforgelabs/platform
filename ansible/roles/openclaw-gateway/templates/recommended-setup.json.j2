@@ -132,6 +132,28 @@
 }}) -%}
 {%- endif -%}
 {%- endif -%}
+{#- Phone number for the agent (docs/plans/customer-phone-numbers.md): the
+    stock voice-call plugin with the box's own Twilio sub-account. Twilio
+    reaches it only through <box id>-voice on the box's tunnel (path /voice/),
+    on loopback port 3334; the plugin checks every Twilio signature against
+    publicUrl. Only for a box whose file has a phone block and whose
+    sub-account twilio-box made. -#}
+{%- set phone = (openclaw_gateway_customer | default({})).phone | default(none) -%}
+{%- if phone is not none and openclaw_gateway_twilio_account_sid | default('') -%}
+{%- set box = openclaw_gateway_customer.id -%}
+{%- set voice = {
+  'provider': 'twilio',
+  'twilio': {'accountSid': openclaw_gateway_twilio_account_sid, 'authToken': main_ref | combine({'id': '/voiceCall/twilioAuthToken'})},
+  'serve': {'port': 3334, 'bind': '127.0.0.1', 'path': '/voice/webhook'},
+  'publicUrl': 'https://' ~ box ~ '-voice.arcforge.space/voice/webhook',
+  'webhookSecurity': {'allowedHosts': [box ~ '-voice.arcforge.space']},
+  'inboundPolicy': 'open',
+} -%}
+{%- if (phone or {}).number | default('') -%}
+{%- set _ = voice.update({'fromNumber': phone.number}) -%}
+{%- endif -%}
+{%- set _ = setup.plugins.entries.update({'voice-call': {'enabled': true, 'config': voice}}) -%}
+{%- endif -%}
 {%- if openclaw_gateway_profile | default('customer') != 'customer' -%}
 {# Stock v2026.11.5-beta.1 has no email-to-role config assignment: only
    assignments.byGithubLogin and durable users.setRole(profileId, role).

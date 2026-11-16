@@ -110,14 +110,14 @@ jobs:
         HEAD: ${{ github.event_name == 'push' && github.sha || github.event.pull_request.head.sha }}
         SCOPES: '{"check-shard": ["tofu/**", "versions.yaml", "docs/ssh-exceptions.md", "docs/tag-exceptions.md"], "security-fast": ["**"], "checks-box-policy": ["tofu/**", "ansible/**", "scripts/policy/**",
           "docs/box-exceptions.md"], "checks-roles": ["ansible/**", "scripts/**", "versions.yaml", "catalogue/**", "docs/secrets/cloudflare-rotation.toml", "secrets/age-recipients/**", ".sops.yaml"], "roles-openbao": ["scripts/openbao/**", "ansible/roles/openbao/**", "ansible/roles/openbao-agent/**", "versions.yaml", "secrets/age-recipients/**", ".sops.yaml"], "check-docs": ["docs/**"], "checks-arc-a2a": ["tofu/arc-a2a/**"], "checks-clawrouter-access": ["tofu/clawrouter-access/**"], "checks-clawrouter-router": ["tofu/clawrouter-router/**"], "checks-console":
-          ["tofu/console/**", "tofu/stripe/**", "customers/**", "scripts/console/**", "catalogue/**", "ui/worker/migrations/**", "ansible/roles/gateway-runner/files/platform-console", "ansible/roles/gateway-runner/tests/test-platform-console.py"], "checks-ui": ["ui/**", "tofu/console/bundle/**", "scripts/console/**"], "checks-extensions": ["extensions/**"], "checks-ui-sign-in": ["ui/theme/**", "ui/e2e/**", "ui/pnpm-lock.yaml", "tofu/keycloak/**", "ansible/roles/keycloak/**"], "checks-clawsweeper-worker": ["tofu/clawsweeper-worker/**", "scripts/clawsweeper/**"], "checks-crabbox-coordinator": ["tofu/crabbox-coordinator/**", "scripts/crabbox/**"], "checks-customers-tofu-test": ["versions.yaml",
+          ["tofu/console/**", "tofu/stripe/**", "customers/**", "scripts/console/**", "catalogue/**", "ui/worker/migrations/**", "ansible/roles/gateway-runner/files/platform-console", "ansible/roles/gateway-runner/tests/test-platform-console.py"], "checks-ui": ["ui/**", "tofu/console/bundle/**", "scripts/console/**"], "checks-extensions": ["extensions/**", "scripts/public-guard/**"], "checks-ui-sign-in": ["ui/theme/**", "ui/e2e/**", "ui/pnpm-lock.yaml", "tofu/keycloak/**", "ansible/roles/keycloak/**"], "checks-clawsweeper-worker": ["tofu/clawsweeper-worker/**", "scripts/clawsweeper/**"], "checks-crabbox-coordinator": ["tofu/crabbox-coordinator/**", "scripts/crabbox/**"], "checks-customers-tofu-test": ["versions.yaml",
           "scripts/install-ansible", "customers/**", "tofu/customers/**", "tofu/bootstrap/**", "tofu/modules/customer-gateway/**", "tofu/modules/team-server/**", "tofu/modules/gateway-host/**", "tofu/modules/gateway-edge/**", "tofu/maintenance-gateway/**",
           "scripts/customers/**", "ansible/roles/openclaw-gateway/**", "hosts/prod-arc-haven/memory/**", "hosts/prod-arc-maint-01/**", "hosts/prod-arc-haven-02/**", "ansible/playbooks/team-gateway.yml",
           "ansible/playbooks/maintenance-gateway.yml"], "checks-customers-recommended-setup": ["versions.yaml", "scripts/install-ansible", "customers/**", "tofu/customers/**", "tofu/bootstrap/**", "tofu/modules/customer-gateway/**", "tofu/modules/team-server/**",
           "tofu/modules/gateway-host/**", "tofu/modules/gateway-edge/**", "tofu/maintenance-gateway/**", "scripts/customers/**", "ansible/roles/openclaw-gateway/**", "hosts/prod-arc-haven/memory/**", "hosts/prod-arc-maint-01/**",
           "hosts/prod-arc-haven-02/**", "ansible/playbooks/team-gateway.yml", "ansible/playbooks/maintenance-gateway.yml", "ansible/playbooks/openclaw-gateway.yml"], "checks-docs-site": ["tofu/docs-site/**"], "checks-edge-logs": ["tofu/edge-logs/**"],
           "checks-edge-rules": ["tofu/edge-rules/**"], "checks-estate-tofu-test": ["customers/**", "tofu/estate/**", "tofu/ci-runner/**", "tofu/prod-forge-gateway/**", "tofu/prod-forge-openbao/**", "tofu/work-gateway/**", "tofu/vultr-identities/**",
-          "tofu/retire/**", "scripts/vultr/**", "scripts/linode/**", "scripts/cloudflare/**", "scripts/aws/**", "scripts/gateway/**", "scripts/yubikey-roundtrip", "scripts/test-yubikey-roundtrip", "scripts/wazuh/**", "scripts/yubikey-pin-window",
+          "tofu/retire/**", "scripts/vultr/**", "scripts/linode/**", "scripts/twilio/**", "scripts/cloudflare/**", "scripts/aws/**", "scripts/gateway/**", "scripts/yubikey-roundtrip", "scripts/test-yubikey-roundtrip", "scripts/wazuh/**", "scripts/yubikey-pin-window",
           "scripts/test-yubikey-pin-window"], "checks-keycloak": ["tofu/keycloak/**", "tofu/keycloak-host/**", "scripts/keycloak/**", "ansible/roles/gateway-runner/files/platform-keycloak", "ansible/roles/gateway-runner/tests/test-platform-keycloak.py"],
           "checks-octopool": ["tofu/octopool/**", "scripts/octopool/**", "scripts/gateway/place-key", "ansible/roles/gateway-runner/files/platform-octopool"], "checks-security-monitoring": ["versions.yaml",
           "scripts/install-ansible", "ansible/roles/security-agent/**", "ansible/roles/wazuh-manager/**", "ansible/playbooks/security-monitoring.yml", "ansible/inventory/hosts.yml", "tofu/wazuh-host/**",
@@ -184,6 +184,9 @@ jobs:
           tofu -chdir="$stack" validate
           echo "::endgroup::"
         done
+    - if: ${{ !cancelled() && needs.preflight.outputs.check_shard == 'true' }}
+      name: GitHub stack tests (the leak-guard environment admits main only)
+      run: tofu -chdir=tofu/github test
     # checks-box-policy (lane, scope in preflight)
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_box_policy == 'true' }}
       uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -557,10 +560,10 @@ jobs:
         tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
         echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_customers_tofu_test == 'true' }}
-      name: Client IDs (platform#514)
+      name: Client IDs
       run: python3 -I scripts/customers/test-client-id
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_customers_tofu_test == 'true' }}
-      name: Restore gate cleans up and points the throwaway Gateway only at restored data (platform#747)
+      name: Restore gate cleans up and points the throwaway Gateway only at restored data
       run: python3 -I ansible/roles/openclaw-gateway/tests/test-restore-test.py
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_customers_tofu_test == 'true' }}
       name: Validate and test
@@ -666,6 +669,7 @@ jobs:
       run: |
         python3 scripts/cloudflare/test-mint-token
         python3 scripts/linode/test-mint-token
+        python3 scripts/twilio/test-twilio-box
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
       name: Test the Amazon Bedrock Australia scripts
       run: |
@@ -712,6 +716,8 @@ jobs:
       run: |
         trivy fs --scanners secret --exit-code 1 --no-progress \
           --cache-dir "$RUNNER_TEMP/trivy-cache" --skip-dirs .git .
+    - name: Leak guard finds each kind of leak and fails closed (#1306 step 6)
+      run: python3 -I scripts/leak-guard/test-leak-guard.py
     # Upstream security-fast also audits workflows with zizmor, using the
     # zizmor policy from the exact base commit so a pull request cannot
     # weaken its own audit. workflow-sanity.yml keeps its own run.
@@ -794,6 +800,8 @@ jobs:
       run: sudo env "PATH=$PATH" PLATFORM_TEST_NO_SKIP=1 python3 -I ansible/roles/gateway-runner/tests/test-tool-shelf.py
     - name: platform-plan-source follows only GitHub's redirect for this repo and commit
       run: python3 -I ansible/roles/gateway-runner/tests/test-platform-plan-source.py
+    - name: platform-tofu apply and destroy-target fetch a named commit of main first (#1306 step 1b)
+      run: python3 -I ansible/roles/gateway-runner/tests/test-platform-tofu-source.py
     - name: Bounded reviewed-main plan route (offline)
       run: |
         python3 -I ansible/roles/gateway-runner/tests/test-platform-reviewed-plan.py
@@ -904,7 +912,9 @@ jobs:
       run: python3 -I ansible/roles/gateway-runner/tests/test-container-dependencies.py
     - name: Attacks on platform-tofu and the operator sudo rule
       run: |
-        docker run --rm -v "$PWD/ansible/roles/gateway-runner:/role:ro" \
+        # /run is noexec, like the host's: a provider must never start from it.
+        docker run --rm --tmpfs /run:rw,noexec,nosuid,nodev \
+          -v "$PWD/ansible/roles/gateway-runner:/role:ro" \
           --mount type=bind,src=/etc/ssl/certs/ca-certificates.crt,dst=/run/fixture-ca.pem,readonly \
           ubuntu@sha256:c4a8d5503dfb2a3eb8ab5f807da5bc69a85730fb49b5cfca2330194ebcc41c7b \
           /role/tests/symlink-attack.sh
@@ -983,6 +993,13 @@ jobs:
           echo "::endgroup::"
         done
         [ -z "$failed" ] || { echo "::error::plugins failed:$failed"; exit 1; }
+    - name: Deny list and release stage leak checks (made-up names, test key)
+      if: ${{ !cancelled() }}
+      run: |
+        python3 -I scripts/public-guard/test-denylist.py
+        for plugin in deputy fergus hubspot; do
+          (cd "extensions/$plugin" && python3 -I scripts/test-stage.py)
+        done
     - name: Xero connector tests
       if: ${{ !cancelled() }}
       working-directory: extensions/xero

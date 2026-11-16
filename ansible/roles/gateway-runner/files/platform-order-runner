@@ -44,8 +44,7 @@ Stages of one order (the order ID, a UUID, is the idempotency key):
    check_console_plan (the box list only gains records, and this box is one
    of them).
 6. Keycloak: the box's two groups, the buyer in /boxes/<box>/administer.
-7. The box's backup key. Until the standing minter exists (platform#812
-   Route A), an operator mints it with `mint-token` under this order's Deploy
+7. The box's backup key. Until the standing minter exists, an operator mints it with `mint-token` under this order's Deploy
    record; the runner asks once on the record and waits (attended_backup_key).
 8. platform-customer-gateway apply, then restore-test.
 9. Close the Deploy record with the commit, plan addresses, test result and
@@ -141,7 +140,7 @@ CLAWS_KV = "cloudflare_workers_kv.claws"
 # One entry per build type: the module of tofu/customers that holds the box,
 # the types a one-box plan may create and the host it must create. A product in the catalogue names one of these
 # ({"<sku>": {"build": "<type>"}}; no build means standard). A team server
-# (platform#1097) is the same box edge on one bare metal host: no Linode
+# is the same box edge on one bare metal host: no Linode
 # resource may appear in its plan, and no bare metal in a standard plan.
 STANDARD = "standard"
 BUILDS = {
@@ -1141,7 +1140,7 @@ def build_box(state: dict, deps: dict) -> dict:
 
 
 def attended_backup_key(box: str, path: str = BACKUP_ENV) -> None:
-    """Stage 7 before the standing R2 minter exists (platform#812 Route A).
+    """Stage 7 before the standing R2 minter exists.
 
     Each box's backup key is minted from the Cloudflare master, which needs a
     person's approval. So an operator mints it under this order's Deploy
@@ -1156,7 +1155,7 @@ def attended_backup_key(box: str, path: str = BACKUP_ENV) -> None:
 def mint_ask(box: str) -> str:
     """The one Deploy record comment that asks an operator for the backup key."""
     return "\n".join([
-        f"Stage 7 waits: the backup key of `{box}` (no standing minter yet, platform#812).",
+        f"Stage 7 waits: the backup key of `{box}` (no standing minter yet).",
         f"Operator: read the host addresses with `sudo -n platform-tofu list-outputs {box_state(box)}`"
         f" (`gateways` -> `{box}` -> `public_ips`), then mint the key with the YubiKey approval:",
         "",
@@ -1496,7 +1495,7 @@ def preflight(root: str = "/") -> list:
     if not admitted:
         blocked.append("platform-tofu does not admit the order-runner job")
     # Stage 7 waits for an attended mint (attended_backup_key) until the
-    # standing minter exists (platform#812 Route A): not a gate.
+    # standing minter exists: not a gate.
     return blocked
 
 

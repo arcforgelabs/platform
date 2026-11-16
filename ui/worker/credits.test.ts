@@ -26,6 +26,7 @@ let db: Awaited<ReturnType<Miniflare['getD1Database']>>
 // Provider state the fakes read.
 let paymentStatus = 'paid'
 let amountTotal = 5000
+let amountTax: number | undefined
 let loseEditResponse = false
 let metronomeDown = false
 type Item = { amount: number; starting_at: string; ending_before: string }
@@ -46,6 +47,17 @@ type Row = {
   paid_at: number | null
   failed_at: number | null
 }
+type Credit = {
+  uniqueness_key: string
+  add_credits: {
+    product_id: string
+    name: string
+    priority: number
+    applicable_product_ids: string[]
+    access_schedule: { credit_type_id: string; schedule_items: Item[] }
+  }[]
+}
+const credits = new Map<string, Credit>()
 const edits: Edit[] = []
 const commits = new Map<string, { id: string; name: string }>()
 const calls: string[] = []
@@ -151,6 +163,9 @@ beforeAll(async () => {
                 livemode: false,
                 currency: 'aud',
                 amount_total: amountTotal,
+                ...(amountTax === undefined
+                  ? {}
+                  : { total_details: { amount_tax: amountTax } }),
                 payment_status: paymentStatus,
                 metadata: { topup_id: TOPUP, account_id: 'c7k2mq' },
               })
@@ -168,7 +183,17 @@ beforeAll(async () => {
           if (url.pathname === '/v1/contracts/create')
             return RuntimeResponse.json({ data: { id: 'contract-1' } })
           if (url.pathname === '/v2/contracts/edit') {
-            const body = (await request.json()) as Edit
+            const raw = (await request.json()) as Edit & Partial<Credit>
+            if (raw.add_credits) {
+              if (credits.has(raw.uniqueness_key))
+                return RuntimeResponse.json(
+                  { message: 'Uniqueness key already exists' },
+                  { status: 409 }
+                )
+              credits.set(raw.uniqueness_key, raw as Credit)
+              return RuntimeResponse.json({ data: { edit: {} } })
+            }
+            const body = raw
             edits.push(body)
             if (commits.has(body.uniqueness_key))
               return RuntimeResponse.json(
@@ -237,6 +262,7 @@ async function freshTopUp() {
   calls.length = 0
   paymentStatus = 'paid'
   amountTotal = 5000
+  amountTax = undefined
 }
 
 describe.sequential(
@@ -332,6 +358,35 @@ describe.sequential(
         ).status
       ).toBe(400)
       expect(edits).toHaveLength(0)
+    })
+
+    it('with Stripe Tax, credits the price less the GST Stripe charged: all of it abroad', async () => {
+      const taxed = async (tax: number) => {
+        await freshTopUp()
+        amountTax = tax
+        expect((await event('evt_tax_' + tax)).status).toBe(200)
+        return edits[0].add_commits[0].access_schedule.schedule_items[0].amount
+      }
+      await mf.setOptions(
+        convertV4MiniflareOptions({
+          ...options,
+          workers: [
+            {
+              ...options.workers[0],
+              bindings: {
+                ...options.workers[0].bindings,
+                STRIPE_TAX: 'automatic',
+              },
+            },
+          ],
+        })
+      )
+      db = await mf.getD1Database('CHECKOUT_DB', 'credits')
+      expect(await taxed(455)).toBe(45.45)
+      expect(await taxed(0)).toBe(50)
+      expect((await topup())!.commit_id).toBe('commit-1')
+      await mf.setOptions(convertV4MiniflareOptions(options))
+      db = await mf.getD1Database('CHECKOUT_DB', 'credits')
     })
 
     it('fails closed when credits are not configured', async () => {
@@ -436,6 +491,132 @@ describe.sequential('a paid plan meters its account', () => {
     calls.length = 0
     expect((await paid('evt_plain', plain)).status).toBe(200)
     expect(calls.filter((c) => c.startsWith('api.metronome.com'))).toEqual([])
+  })
+})
+
+describe.sequential('a paid plan month adds its AI allowance', () => {
+  const AI = '33333333-3333-4333-8333-333333333333'
+  const ALLOW = '44444444-4444-4444-8444-444444444444'
+  const ORDER = '8c1d2e3f-4a5b-4c6d-8e7f-8091a2b3c4d5'
+  const OTHER = '9c1d2e3f-4a5b-4c6d-8e7f-8091a2b3c4d5'
+  // 16 Nov 2026 06:43:20 UTC to 16 Dec 2026 06:43:20 UTC.
+  const start = 1794811400
+  const end = start + 30 * 86400
+  async function paid(id: string, invoice: string, order = ORDER) {
+    const payload = JSON.stringify({
+      id,
+      object: 'event',
+      type: 'invoice.paid',
+      livemode: false,
+      data: {
+        object: {
+          id: invoice,
+          livemode: false,
+          lines: { data: [{ period: { start, end } }] },
+          parent: {
+            subscription_details: {
+              metadata: { order_id: order },
+              subscription: 'sub_allowance',
+            },
+          },
+        },
+      },
+    })
+    const signature = await Stripe.webhooks.generateTestHeaderStringAsync({
+      payload,
+      secret,
+    })
+    return mf.dispatchFetch(origin + '/webhooks/stripe', {
+      method: 'POST',
+      headers: { 'stripe-signature': signature },
+      body: payload,
+    })
+  }
+  beforeAll(async () => {
+    await mf.setOptions(
+      convertV4MiniflareOptions({
+        ...options,
+        workers: [
+          {
+            ...options.workers[0],
+            bindings: {
+              ...options.workers[0].bindings,
+              METRONOME_CONFIG: JSON.stringify({
+                rate_card_id: RATE_CARD,
+                credit_product_id: PRODUCT,
+                credit_type_id: AUD,
+                ai_product_id: AI,
+                allowance_product_id: ALLOW,
+              }),
+              CHECKOUT_CATALOGUE: JSON.stringify([
+                {
+                  sku: 'team-server',
+                  label: 'Ultra',
+                  price_id: 'price_x',
+                  price_state: 'locked',
+                  price_aud_month: 13940,
+                  router_budget_aud_month: 2010,
+                },
+              ]),
+            },
+          },
+        ],
+      })
+    )
+    db = await mf.getD1Database('CHECKOUT_DB', 'credits')
+    await db.batch([
+      db
+        .prepare(
+          "INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin, account_id, created_by, agent_name) VALUES (?, 'h', 'team-server', 'price_x', 1, ?, 'c8a2mw', 'u-1', 'Arc')"
+        )
+        .bind(ORDER, origin),
+      db
+        .prepare(
+          "INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin, account_id, created_by, agent_name) VALUES (?, 'h', 'personal', 'price_x', 1, ?, 'c8a2mw', 'u-1', 'Arc')"
+        )
+        .bind(OTHER, origin),
+    ])
+    credits.clear()
+  })
+
+  it('adds one credit of the plan allowance for the paid period, for AI use only, before top-ups', async () => {
+    expect((await paid('evt_month_1', 'in_month_1')).status).toBe(200)
+    expect([...credits.keys()]).toEqual(['allowance-in_month_1'])
+    const credit = credits.get('allowance-in_month_1')!.add_credits[0]
+    expect(credit).toMatchObject({
+      product_id: ALLOW,
+      priority: 1,
+      applicable_product_ids: [AI],
+    })
+    expect(credit.access_schedule).toEqual({
+      credit_type_id: AUD,
+      schedule_items: [
+        {
+          amount: 2010,
+          starting_at: '2026-11-16T06:00:00.000Z',
+          ending_before: '2026-12-16T06:00:00.000Z',
+        },
+      ],
+    })
+  })
+
+  it('adds nothing more for a repeat of the same invoice', async () => {
+    expect((await paid('evt_month_1b', 'in_month_1')).status).toBe(200)
+    expect(credits.size).toBe(1)
+  })
+
+  it('fails the webhook while Metronome is down, so Stripe sends it again', async () => {
+    metronomeDown = true
+    expect((await paid('evt_month_2', 'in_month_2')).status).toBe(503)
+    metronomeDown = false
+    expect(credits.size).toBe(1)
+    expect((await paid('evt_month_2', 'in_month_2')).status).toBe(200)
+    expect(credits.has('allowance-in_month_2')).toBe(true)
+  })
+
+  it('adds no allowance for a plan with none in the catalogue', async () => {
+    expect((await paid('evt_other_1', 'in_other_1', OTHER)).status).toBe(200)
+    expect(credits.has('allowance-in_other_1')).toBe(false)
   })
 })
 

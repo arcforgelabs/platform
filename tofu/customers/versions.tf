@@ -25,7 +25,7 @@ terraform {
   }
 
   # State in this stack's own R2 bucket. The bucket is not made yet: add
-  # "customers" to state_stacks in tofu/bootstrap (platform#117).
+  # "customers" to state_stacks in tofu/bootstrap.
   backend "s3" {
     bucket = "arcforge-platform-tfstate-customers"
     key    = "terraform.tfstate"

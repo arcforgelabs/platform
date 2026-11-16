@@ -1,4 +1,4 @@
-# One Grafana Cloud token per host for Grafana Alloy (platform#185, step 5).
+# One Grafana Cloud token per host for Grafana Alloy (step 5).
 # The access policy may only write metrics and logs to this stack: a leaked
 # token cannot read anything or touch alerting. The security-agent Ansible role
 # moves each host's env file from this stack's output to that host.

@@ -195,7 +195,7 @@ class MintTokenTest(unittest.TestCase):
         self.assertEqual(read(os.path.join(self.state, "deleted.log")).split(), ["tok-new"])
 
     def test_mint_exit_code_says_if_a_token_can_exist_with_no_file(self):
-        # platform-order-setup keeps its marker on 3 and drops it on 1 (platform#1200).
+        # platform-order-setup keeps its marker on 3 and drops it on 1.
         env = os.path.join(self.secrets, "job.env")
         argv = ["mint", "job-key", "--perm", "Workers R2 Storage Read", "--allow-ip", "192.0.2.10/32", "--env-file", env]
         self.addCleanup(os.environ.pop, "FAKE_POST", None)
@@ -413,7 +413,7 @@ class MintTokenTest(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.state, "post.json")))
 
     def test_bad_input_stops_before_the_master_read(self):
-        # Deploy #677 step 3: a placeholder zone id used up a YubiKey approval (platform#690).
+        # Deploy #677 step 3: a placeholder zone id used up a YubiKey approval.
         reads = []
         real, mt.master_from_openbao = mt.master_from_openbao, lambda: reads.append(1) or MASTER
         self.addCleanup(setattr, mt, "master_from_openbao", real)

@@ -1,10 +1,11 @@
 # gateway-runner
 
-The prod-forge-gateway role (GitOps 2, platform#17). It installs the
+The prod-forge-gateway role (GitOps 2). It installs the
 toolchain, `platform-tofu` and the root job scripts, the operator accounts
 and their sudo rule, and the deploy keys. Operators plan and apply OpenTofu
-stacks by hand: `sudo -n platform-tofu plan|apply tofu/<stack>`. A merge
-deploys nothing; each deployment is an explicit operator cut (platform#960).
+stacks by hand: `sudo -n platform-tofu plan tofu/<stack>` and
+`sudo -n platform-tofu apply tofu/<stack> <main commit>`. A merge
+deploys nothing; each deployment is an explicit operator cut.
 
 The role name stays from the GitHub Actions runner it once installed. That
 runner, its OIDC plan gate and `.github/workflows/plan.yml` are removed
@@ -18,13 +19,13 @@ removes what earlier role runs installed.
 | Every tool in `versions.yaml` `tools`, each checked against its SHA-256 before use | `/opt/platform-tools/<tool>-<version>/`, linked from `/opt/platform-tools/bin/` | root, `0755`, closed to others |
 | The tool shelf (`tasks/shelf.yml`, `platform_shelf_tools` and `platform_mint_scripts`): every gateway script, in a folder named by a hash of the tools; then one link, `current`, moves to it | `/opt/platform-tools/releases/<id>/{sbin,libexec/platform-runner}/`, `/opt/platform-tools/current` | root, `0755` folders |
 | `platform-tofu`, `platform-reviewed-plan` and the mint and job scripts, as links through `current` (`docs/gateway-access.md`, Locks and merges) | `/usr/local/sbin/` | root |
-| `platform-github-token`, `platform-plan-source`, `platform-tofu-sandbox` and the root job scripts, as links through `current`. `platform-role-self`, `platform-github-token` and `platform-plan-source` are plain files instead, so a role run works when `current` is broken | `/usr/local/libexec/platform-runner/`, `/usr/local/sbin/platform-role-self` | root |
+| `platform-github-token`, `platform-plan-source`, `platform-tofu-source`, `platform-tofu-sandbox` and the root job scripts, as links through `current`. `platform-role-self`, `platform-github-token` and `platform-plan-source` are plain files instead, so a role run works when `current` is broken | `/usr/local/libexec/platform-runner/`, `/usr/local/sbin/platform-role-self` | root |
 | `runner.json`: the repo and the credentials folder, for `platform-github-token`, `platform-role-self` and the job scripts | `/etc/arcforge/platform/runner.json` | root |
 | One encrypted state passphrase per stack, from `secrets/tofu-state/<stack>.sops.yaml` | `/etc/arcforge/platform/tofu-state/` (`0700`) | root |
 | The addresses no plan may reach (`platform_ip_deny` plus every address of the host, from facts) | `/etc/arcforge/platform/ip-deny` | root |
 | Lock directory for every gateway job, `root:root 0700` | `/run/platform-tofu`, from `/etc/tmpfiles.d/platform-tofu.conf` | root |
 | Operator accounts, their sudo rule and the key mint scripts | `tasks/operators.yml`, `/usr/local/sbin/` | root |
-| The box user sync (platform#1078): a root timer that runs `platform-customer-gateway users <box id> <commit>` when a Platform console change moves a box's Keycloak user list. In no sudo rule. Pinned to this role run's commit (`/etc/arcforge/platform/box-users-sync.ref`); `platform_box_users_sync_enabled: false` stops it | `/usr/local/libexec/platform-runner/platform-box-users-sync`, `platform-box-users-sync.timer` | root |
+| The box user sync: a root timer that runs `platform-customer-gateway users <box id> <commit>` when a Platform console change moves a box's Keycloak user list. In no sudo rule. Pinned to this role run's commit (`/etc/arcforge/platform/box-users-sync.ref`); `platform_box_users_sync_enabled: false` stops it | `/usr/local/libexec/platform-runner/platform-box-users-sync`, `platform-box-users-sync.timer` | root |
 | The secret register reader (`docs/secrets/README.md`, Alerts): a daily timer that writes each register row's next date to `/var/lib/arcforge/metrics/secret_register.prom` for Grafana. It runs as a dynamic user in the group `alloy`, with no capability and no network, and it cannot see `/etc/arcforge/secrets` or the tofu state keys. The script (`scripts/secrets/expiry-watch`) and the register copy are this role run's commit, so a register change reaches Grafana only after a role run. In no sudo rule. It skips while the Alloy folder is missing; `platform_secret_register_enabled: false` stops it | `/usr/local/libexec/platform-runner/platform-secret-register`, `/etc/arcforge/platform/secret-register.toml`, `platform-secret-register.timer` | root; the service runs as a dynamic user |
 | The batch run (piece E): `platform-batch` (plan, run, status, timer on RECORD, timer off) deploys every change merged since the last good run, in one run (docs/gateway-access.md, The batch run). The batch timer runs every 6 hours only while `/var/lib/platform-batch/timer-on` exists; the role never makes it. `timer on` names the Deploy record that holds the go; each timer run names it in its receipt. An hourly status timer reports only | `/usr/local/sbin/platform-batch`, `/var/lib/platform-batch/`, `platform-batch.timer`, `platform-batch-status.timer` | root |
 | No SSH login as root (`PermitRootLogin no`), and no `/root/.ssh/authorized_keys`: the first boot's `gateway-next-deploy` key is removed. The role runs on the host with `sudo platform-role-self` | `/etc/ssh/sshd_config.d/05-no-root-login.conf` | root |
@@ -105,6 +106,26 @@ required gate, separate from actual gateway installation and live acceptance.
 5. `apply` and `tofu` lock each stack in `/run/platform-tofu/` (`root:root
    0700`, from tmpfiles.d) and refuse to run if that directory is anything
    else.
+   `apply` and `destroy-target` take a full 40-character commit on main as
+   their last argument and never run the caller's checkout (#1306 step 1b).
+   With the locks held and before any credential is read,
+   `platform-tofu-source` checks that the commit is on main (the same check
+   as `platform-role-self`), and unpacks its tarball into a new `0700`
+   folder under `/var/lib/platform-tofu-source` (`root:root 0700`;
+   `platform-tofu` makes it and refuses to run if it is anything else).
+   The tree is on disk, not in `/run`, because OpenTofu puts the providers
+   in it and a provider is a program. Credentials and the saved plan stay in
+   `/run`. OpenTofu runs in the tree, and the folder is removed when the run
+   ends; the next run on the same state removes a tree that a killed run
+   left. Each such run downloads the stack's providers again. The caller's
+   `TF_CLI_ARGS*`, `TF_DATA_DIR`, `TF_CLI_CONFIG_FILE`, `TF_PLUGIN_CACHE_DIR`
+   and `TF_WORKSPACE` are dropped, so nothing outside the commit is loaded.
+   **Remaining risk:** any commit on main is accepted, also an old one. An
+   old commit puts older settings back and can plan the delete of what main
+   added since. The plan shows this and asks for `yes`. Give main's newest
+   commit (the one given to `queue-check --head`) unless the Deploy record names
+   another. A floor in code (refuse a commit behind the last applied one)
+   is not built yet.
 6. `platform-role-self` holds `/run/platform-tofu/gateway-role.lock` alone,
    because a role run replaces the tools every job uses. `platform-tofu`,
    `platform-openbao`, `platform-wazuh`, `platform-workstation`,
@@ -112,7 +133,7 @@ required gate, separate from actual gateway installation and live acceptance.
    `platform-testbox` hold it shared, plus a lock for their own target
    (stack, `openbao`, `wazuh`, `workstation-<device>`, `customer-<client id>`,
    `staff-keycloak`, `testbox`). Jobs on different targets run side by side; no
-   job overlaps a role run (platform#527). A job that meets a taken lock waits
+   job overlaps a role run. A job that meets a taken lock waits
    in line for up to an hour and prints `waiting: ...`, then runs; if the lock
    is still held after that, it stops with nothing done.
    `platform-customer-gateway check` only reads its box, so it takes the
@@ -127,8 +148,12 @@ Use the existing [manual gateway routes](../../../docs/gateway-access.md#manual-
 for a selected reviewed main commit, named target and Deploy record. Gateway
 role installation uses `sudo -n platform-role-self <full-main-SHA>` under
 the exclusive role lock. Ordinary operator OpenTofu applies use
-`sudo -n platform-tofu apply tofu/<stack>` and require plan confirmation.
-The runbook records the current operator checkout-binding gap (#484).
+`sudo -n platform-tofu apply tofu/<stack> <full-main-SHA>` and require plan
+confirmation. `apply` and `destroy-target` fetch that commit themselves and
+never run the operator's checkout (#1306 step 1b; the idea is from PR #484).
+Known hold: a file that is only in the checkout (a hand-made override file,
+a local `.tfvars`) is not used, so the first apply of `tofu/bootstrap` with
+a local backend no longer works through `apply` (its README, First run).
 
 ## Credentials it reads
 
@@ -170,7 +195,25 @@ throwaway container, and checks that each one fails:
 - a plan tries to make root read a root-only file through a symlink in the
   checkout, or to race a path check (no path is bound at all);
 - an operator pre-creates a lock or plants a link in `/run/lock`;
-- a running apply unit of one stack blocks another stack (#527).
+- a running apply unit of one stack blocks another stack (#527);
+- `apply` or `destroy-target` is asked to run with no commit, `main`, a
+  branch name, a short commit or a commit that is not on main, or from a
+  hostile checkout with its own code and an override file (#1306 step 1b).
+  An older commit on main runs, from the fetched tree only, and the source
+  is fetched before any credential is read. A provider program in the tree
+  starts (the container's `/run` is `noexec`), a tree left by a killed run
+  is removed, and the caller's `TF_` names do not reach OpenTofu. `HOME` is
+  `/root` and no `XDG_` name reaches OpenTofu. After an apply, a commit
+  behind that state's last apply stops before any key, unless a root caller
+  names it in `PLATFORM_TOFU_OLDER_COMMIT` (#1312);
+- `list-outputs` runs no OpenTofu as root in the checkout (it goes to the
+  plan's unit), and `output` refuses a tree that anyone but root can change
+  (#1312).
+
+`tests/test-platform-tofu-source.py` checks `platform-tofu-source` offline:
+the commit shape, the main check, the floor (the last applied commit), the
+repo, the new `0700` folder, a noexec source folder, a wrong tar, and that an
+error prints no GitHub response.
 
 `tests/test-tool-shelf.py` runs `tasks/shelf.yml` with Ansible into a
 temporary folder, as root: each run fills its own shelf before it moves
@@ -187,7 +230,8 @@ read-only (no credentials). Bounded setup exits with status 2 and a SETUP ERROR
 diagnostic before attack assertions if prerequisites are unavailable.
 
 ```bash
-docker run --rm -v "$PWD/ansible/roles/gateway-runner:/role:ro" \
+docker run --rm --tmpfs /run:rw,noexec,nosuid,nodev \
+  -v "$PWD/ansible/roles/gateway-runner:/role:ro" \
   --mount type=bind,src=/etc/ssl/certs/ca-certificates.crt,dst=/run/fixture-ca.pem,readonly \
   ubuntu@sha256:c4a8d5503dfb2a3eb8ab5f807da5bc69a85730fb49b5cfca2330194ebcc41c7b /role/tests/symlink-attack.sh
 ```

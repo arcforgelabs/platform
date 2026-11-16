@@ -10,15 +10,20 @@
 # Samuel's own aws login session (identity, configuration set, alerts and
 # the send-only IAM user), as scripts/aws/bedrock-au-account does for
 # Bedrock. So this stack has no AWS provider, no AWS key and no AWS call.
-# Here are only the name records SES asks for and the Keycloak switch.
+# tofu/keycloak-host (mail-dns.tf) holds the DNS records SES asks for, next
+# to the sign-in host's own record and with the stack's DNS Write key. Here
+# is only the Keycloak switch.
 #
-# The DMARC record on the sign-in host is p=reject, so mail_relay moves to
-# ses only after `ses-mail check` says SES read the records back.
+# mail_relay is ses, but Keycloak moves to SES only once the SMTP key is in
+# plan/ and apply/keycloak.env. ses-mail smtp-key places it only after
+# `ses-mail check` says SES read the DKIM and bounce records back, because
+# the DMARC record on the sign-in host is p=reject. Until then mail stays on
+# Cloudflare. mail_relay = "cloudflare" moves it back.
 
 locals {
-  ses_region  = "ap-southeast-2"
-  ses_records = length(var.ses_dkim_tokens) == 3
-  smtp = var.mail_relay == "ses" ? {
+  ses_region = "ap-southeast-2"
+  ses_key    = var.ses_smtp_username != "" && var.ses_smtp_password != ""
+  smtp = var.mail_relay == "ses" && local.ses_key ? {
     host     = "email-smtp.${local.ses_region}.amazonaws.com"
     port     = "2587"
     ssl      = false
@@ -33,55 +38,16 @@ locals {
     username = "api_token"
     password = var.mail_token
   }
-  mail_from_domain = "bounce.${var.issuer_host}"
 }
 
-# Plan-time guard: the switch needs the records and the SMTP key.
+# Plan-time guard: the SMTP user name and password come together.
 resource "terraform_data" "mail_relay_guard" {
   input = var.mail_relay
 
   lifecycle {
     precondition {
-      condition     = var.mail_relay == "cloudflare" || (local.ses_records && var.ses_smtp_username != "" && var.ses_smtp_password != "")
-      error_message = "mail_relay = ses needs ses_dkim_tokens (applied and read back first) and the SMTP key from scripts/aws/ses-mail smtp-key."
+      condition     = (var.ses_smtp_username == "") == (var.ses_smtp_password == "")
+      error_message = "Place both SES SMTP values (scripts/aws/ses-mail smtp-key), or neither."
     }
   }
-}
-
-# Easy DKIM: three CNAMEs on child names of the sign-in host, so its tunnel
-# record stays. Amazon turns the keys over by itself.
-resource "cloudflare_dns_record" "ses_dkim" {
-  count   = local.ses_records ? 3 : 0
-  zone_id = data.cloudflare_zone.site.zone_id
-  name    = "${var.ses_dkim_tokens[count.index]}._domainkey.${var.issuer_host}"
-  type    = "CNAME"
-  content = "${var.ses_dkim_tokens[count.index]}.dkim.amazonses.com"
-  ttl     = 300
-  proxied = false
-  comment = "Amazon SES seal key for sign-in mail (tofu/keycloak mail-ses.tf)"
-}
-
-# Bounces return to bounce.<sign-in host>, so the sender record (SPF) is
-# checked on our own subdomain and lines up with the From address (DMARC).
-resource "cloudflare_dns_record" "ses_bounce_mx" {
-  count    = local.ses_records ? 1 : 0
-  zone_id  = data.cloudflare_zone.site.zone_id
-  name     = local.mail_from_domain
-  type     = "MX"
-  content  = "feedback-smtp.${local.ses_region}.amazonses.com"
-  priority = 10
-  ttl      = 300
-  proxied  = false
-  comment  = "Amazon SES bounce return for sign-in mail (tofu/keycloak mail-ses.tf)"
-}
-
-resource "cloudflare_dns_record" "ses_bounce_spf" {
-  count   = local.ses_records ? 1 : 0
-  zone_id = data.cloudflare_zone.site.zone_id
-  name    = local.mail_from_domain
-  type    = "TXT"
-  content = "\"v=spf1 include:amazonses.com -all\""
-  ttl     = 300
-  proxied = false
-  comment = "Amazon SES sender record for sign-in mail (tofu/keycloak mail-ses.tf)"
 }

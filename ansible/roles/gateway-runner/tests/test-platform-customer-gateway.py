@@ -92,6 +92,34 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
                 self.assertEqual(code, 0, router)
                 self.assertEqual(seen["secrets"].get("clawrouter_api_key"), expect)
 
+    def test_the_box_twilio_token_goes_to_the_secrets_file_only_when_twilio_box_made_one(self):
+        sid, token = "AC" + "1" * 32, "f" * 32
+        for env, expect in ((None, None), (f"TWILIO_ACCOUNT_SID={sid}\nTWILIO_AUTH_TOKEN={token}\n", token),
+                            (f"TWILIO_ACCOUNT_SID={sid}\n", "refused"), ("TWILIO_AUTH_TOKEN=x\n", "refused")):
+            rs, work, secrets = self.fake()
+            if env is not None:
+                with open(os.path.join(secrets, "c0test-twilio.env"), "w") as f:
+                    f.write(env)
+            seen = {}
+
+            def run(cmd, **kw):
+                if cmd[0] == pcg.PLATFORM_TOFU:
+                    return types.SimpleNamespace(returncode=0, stdout=json.dumps(OUTPUTS).encode())
+                with open(json.loads(cmd[3])["openclaw_gateway_controller_secrets"]) as f:
+                    seen["secrets"] = json.load(f)
+                self.assertNotIn(token, " ".join(cmd))
+                return types.SimpleNamespace(returncode=0)
+
+            with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run", side_effect=run):
+                code = pcg.main(["check", "c0test", SHA])
+            if expect == "refused":
+                self.assertEqual(code, 1, env)
+                self.assertNotIn("secrets", seen)
+            else:
+                self.assertEqual(code, 0, env)
+                self.assertEqual(seen["secrets"].get("twilio_auth_token"), expect)
+                self.assertEqual(seen["secrets"].get("twilio_account_sid"), sid if expect else None)
+
     def test_runs_the_fixed_playbook_for_one_customer_with_secrets_in_a_file_never_in_argv(self):
         rs, work, secrets = self.fake()
         seen = {}
@@ -127,7 +155,7 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
         self.assertEqual(self.custody_calls, [("c0test", False)])
         self.assertNotIn("sec-1", " ".join(seen["cmd"]))
         self.assertNotIn("tun-1", " ".join(seen["cmd"]))
-        # platform#986: the build service token reaches cloudflared only
+        # The build service token reaches cloudflared only
         # through the run's environment, never argv or the secrets file.
         self.assertEqual(seen["env"]["TUNNEL_SERVICE_TOKEN_ID"], "svc-id-1.access")
         self.assertEqual(seen["env"]["TUNNEL_SERVICE_TOKEN_SECRET"], "svc-secret-1")

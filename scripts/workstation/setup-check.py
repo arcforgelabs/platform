@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare workstation audits with the recommended setup (platform#201).
+"""Compare workstation audits with the recommended setup.
 
     python3 -I scripts/workstation/setup-check.py AUDIT.json [AUDIT.json ...]
     python3 -I scripts/workstation/setup-check.py --json AUDIT.json

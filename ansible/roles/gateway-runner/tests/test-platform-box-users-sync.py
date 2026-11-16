@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline tests for platform-box-users-sync (platform#1078). No credentials.
+"""Offline tests for platform-box-users-sync. No credentials.
 
 Gate: a console change to a box's Keycloak lists runs that box's users job
 once; no change runs nothing; a failure is not retried on every tick; a

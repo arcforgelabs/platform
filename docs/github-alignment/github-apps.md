@@ -10,7 +10,7 @@ what each one does, and how to make the Platform counterparts.
 Upstream uses one App pair (openclaw-barnacle 2729701, fallback 2971289) for
 the bot jobs of every repository that needs one (openclaw/openclaw,
 openclaw/clawhub). Platform follows it:
-[Deploy #1022](https://github.com/arcforgelabs/platform/issues/1022) made the
+Deploy #1022 made the
 org pair and moved every repository to it.
 
 | App | App ID | Repositories | State |
@@ -22,7 +22,7 @@ The ids and keys are org Actions values with upstream's names: variables
 `GH_APP_ID` and `GH_APP_ID_FALLBACK`, secrets `GH_APP_PRIVATE_KEY` and
 `GH_APP_PRIVATE_KEY_FALLBACK`. Platform has no repository-level copies, so the
 org values apply. The first, Platform-only pair
-([Deploy #979](https://github.com/arcforgelabs/platform/issues/979)) was deleted in #1022.
+(Deploy #979) was deleted in #1022.
 
 Upstream runs these token steps on GitHub Actions runners.
 Its public workflow source does not establish how maintainers registered the Apps.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The Internal test-box suite (platform#804). Crabbox syncs this folder to a
+# The Internal test-box suite. Crabbox syncs this folder to a
 # new box and runs `bash run.sh` as root; scripts/testbox/testbox adds
 # plan.json, context.json, recommended-setup.json and sandbox.Dockerfile first.
 # Synthetic data only: no customer, no secret, no model key (Kova uses mock auth).

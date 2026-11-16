@@ -1,5 +1,4 @@
-# prod-forge-openbao: one OpenBao, alone on its own Linode (platform#25,
-# business#85). Tailnet only: the Cloud Firewall drops every inbound packet
+# prod-forge-openbao: one OpenBao, alone on its own Linode (# business#85). Tailnet only: the Cloud Firewall drops every inbound packet
 # from the internet, and the host joins the tailnet at first boot. Ansible
 # (ansible/playbooks/openbao.yml) configures it over the tailnet afterwards;
 # OpenTofu does not configure the inside of the host.
@@ -40,7 +39,7 @@ resource "linode_instance" "openbao" {
 
   # No swap: OpenBao does not lock memory, so secrets must never be paged to
   # disk. Linode still makes a 512 MB swap disk at create (seen on this host
-  # and the drill host, platform#543), so the openbao role turns swap off and
+  # and the drill host), so the openbao role turns swap off and
   # masks swap.target; swap_size is ignored below so state stops drifting.
   swap_size = 0
 
@@ -90,7 +89,7 @@ resource "linode_firewall" "openbao" {
   # Attached through linode_instance.openbao.firewall_id, at create time.
 }
 
-# The transit unseal box (platform#675, #193 point 3): its own OpenBao with a
+# The transit unseal box (#193 point 3): its own OpenBao with a
 # Shamir seal whose one share is encrypted to the three YubiKeys. It holds one
 # transit key that seals the main OpenBao, and nothing else. Same shape as the
 # main host: its own firewall that drops all inbound, a single-use join key,

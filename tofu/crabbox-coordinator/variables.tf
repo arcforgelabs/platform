@@ -29,7 +29,7 @@ variable "zone_name" {
 
 variable "hostname" {
   type        = string
-  description = "The coordinator address (platform#504)."
+  description = "The coordinator address."
   default     = "crabbox.arcforge.au"
 }
 

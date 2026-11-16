@@ -1,4 +1,4 @@
-# Customer accounts (platform#821; account model, 11 Nov 2026). An account is
+# Customer accounts (account model, 11 Nov 2026). An account is
 # a Keycloak Organization: alias = client ID = account ID. Owners and Admins
 # are the Organization's own groups /owners and /admins; a box's user list is
 # /boxes/<box id>/operate and /boxes/<box id>/administer. The console Worker
@@ -29,7 +29,7 @@ resource "keycloak_openid_client" "console_accounts" {
 # read or change a person. Proved on Keycloak 26.8.1: alone it gets 403 on
 # the members list, on group membership and on every /users call.
 data "keycloak_role" "manage_organizations" {
-  realm_id  = keycloak_realm.arcforge.id
+  realm_id  = keycloak_openid_client.management.realm_id
   client_id = data.keycloak_openid_client.realm_management.id
   name      = "manage-organizations"
 }
@@ -46,10 +46,8 @@ resource "keycloak_openid_client_service_account_role" "console_accounts" {
 # and scope by scope, with no realm-wide manage-users. Keycloak makes the
 # admin-permissions client when the switch is on.
 data "keycloak_openid_client" "admin_permissions" {
-  realm_id  = keycloak_realm.arcforge.id
+  realm_id  = keycloak_openid_client.management.realm_id
   client_id = "admin-permissions"
-
-  depends_on = [keycloak_realm.arcforge]
 }
 
 resource "keycloak_openid_client_client_policy" "console_accounts" {

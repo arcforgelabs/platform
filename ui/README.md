@@ -115,7 +115,7 @@ See [test checkout contract and activation gates](docs/checkout-test-mode.md).
 
 ## Plan
 
-Design and research: arcforgelabs/platform#172. Next pages: team seats,
+Next pages: team seats,
 usage, app care plans, support tickets, billing (Stripe customer portal).
 
 ## Licence

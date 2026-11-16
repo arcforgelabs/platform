@@ -53,7 +53,7 @@ variable "account_claim" {
   default = ""
 }
 
-# SSH through the tunnel (platform#986). Empty: no SSH route (internal hosts,
+# SSH through the tunnel. Empty: no SSH route (internal hosts,
 # which the gateway reaches over the tailnet).
 variable "ssh_hostname" {
   type    = string
@@ -63,13 +63,25 @@ variable "ssh_hostname" {
     error_message = "The SSH route needs its own hostname."
   }
 }
+# Twilio voice webhooks and media streams (docs/plans/customer-phone-numbers.md).
+# Empty: no voice route. Twilio cannot pass Access, so this host has no Access
+# app: only paths under /voice/ reach the box, and the OpenClaw voice-call
+# plugin checks each request's Twilio signature.
+variable "voice_hostname" {
+  type    = string
+  default = ""
+  validation {
+    condition     = var.voice_hostname == "" || !contains([var.hostname, var.widget_hostname, var.ssh_hostname], var.voice_hostname)
+    error_message = "The voice route needs its own hostname."
+  }
+}
 # The shared Access service token that lets the gateway's build runs in.
 variable "build_service_token_id" {
   type    = string
   default = ""
 }
 
-# The customer's support grant (platform#986): the RFC 3339 time it ends.
+# The customer's support grant: the RFC 3339 time it ends.
 # While it is in the future, Access lets support reach the SSH route (the
 # host itself refuses support after this time). Null: no grant. Internal
 # callers set "always": support also on the UI, as before.
@@ -83,7 +95,7 @@ variable "support_until" {
 }
 
 # The tunnel secret (base64, at least 32 bytes). Set: the token is built in
-# code and never read from the API, so a read-only plan works (platform#633).
+# code and never read from the API, so a read-only plan works.
 # Null: the tunnel keeps a Cloudflare-made secret and the token is read.
 # Known at plan time (the secret itself may not be): true builds the token
 # from tunnel_secret, false reads it from the API.

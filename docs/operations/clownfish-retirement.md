@@ -1,6 +1,6 @@
 # Clownfish retirement
 
-[Platform #906](https://github.com/arcforgelabs/platform/issues/906) owns full retirement.
+Platform #906 owns full retirement.
 Samuel approved production changes, dedicated credential revocation, and fork archival on 9 November 2026.
 Do not dispatch new Clownfish work or restore its workers and schedules.
 

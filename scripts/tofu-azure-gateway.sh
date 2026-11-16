@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run OpenTofu for an Azure stack on prod-forge-gateway, as the stack's
-# service principal. Until the GitOps runner exists (platform#17), this is how
+# service principal. Until the GitOps runner exists, this is how
 # an Azure stack is planned and applied.
 #
 #   sudo scripts/tofu-azure-gateway.sh <stack-dir> <tofu args...>

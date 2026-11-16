@@ -1,6 +1,6 @@
 # Security monitoring: Wazuh and Grafana Cloud
 
-Tracking issue: platform#185. Source: Samuel's Security handover of 26 Oct 2026 (`arcforgelabs/security`, `plans/wazuh-grafana-monitoring.md`).
+Source: Samuel's Security handover of 26 Oct 2026 (`arcforgelabs/security`, `plans/wazuh-grafana-monitoring.md`).
 
 Wazuh detects. Grafana Cloud is the one pager. Everything is code in this repo.
 
@@ -28,7 +28,7 @@ Wazuh detects. Grafana Cloud is the one pager. Everything is code in this repo.
 | Rules, inputs, retention, poller, archive | this role | `ansible-playbook playbooks/security-monitoring.yml` on the gateway |
 | Wazuh agent + Alloy on each server | `ansible/roles/security-agent` | same playbook |
 | Agent keys | made on `wazuh-1` by `manage_agents`, moved in memory by the security-agent role | same playbook |
-| Grafana Alloy tokens (one per host, metrics and logs write only) | `tofu/grafana/alloy.tf` | `platform-tofu apply tofu/grafana` |
+| Grafana Alloy tokens (one per host, metrics and logs write only) | `tofu/grafana/alloy.tf` | `platform-tofu apply tofu/grafana <main commit>` |
 | Alert rules, contact points, notification tree | `tofu/grafana/security.tf` (routing tree and gate test: `tofu/grafana/README.md`) | same |
 | Grafana IRM phone pager (off until `irm_enabled`) | `tofu/grafana/irm.tf` | same, after Samuel's phone steps |
 | Archive bucket and lock | `tofu/bootstrap` | bootstrap apply (its token is revoked after) |
@@ -80,7 +80,7 @@ OpenBao: the Wazuh `admin` and `wazuh-wui` passwords, the Grafana break-glass lo
 | 12 | Samuel | Phone steps for the Grafana IRM app (`tofu/grafana/README.md`). Then a pull request sets `irm_enabled`, an apply with a Deploy record, and the phone gate test |
 | Later | | Cloudflare and Tailscale poller sources (handover day 4), Keycloak sign-in (step 9), customer hosts (step 10, separate yes) |
 
-## arcforge.au DNS (platform#203)
+## arcforge.au DNS
 
 arcforge.au is Tier 0: its records can prove domain ownership to recover Google identity@.
 
@@ -96,7 +96,7 @@ The poller reads the zone from each record's `metadata.zone_name`; check it agai
 
 ## Keycloak boxes
 
-Standard check set: platform#185 comment 6415054012. Both boxes: `prod-staff-keycloak` (staff sign-in) and `prod-keycloak` (customer sign-in).
+Standard check set, on both boxes: `prod-staff-keycloak` (staff sign-in) and `prod-keycloak` (customer sign-in).
 
 | Part | Code |
 |---|---|

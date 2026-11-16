@@ -1,10 +1,9 @@
 # ClawSweeper Worker stack
 
-The ClawSweeper Worker `clawsweeper-public` for our public repositories
-(Deploy platform#1059). It is the hosted lane of upstream ClawSweeper: it
+The ClawSweeper Worker `clawsweeper-public` for our public repositories.
+It is the hosted lane of upstream ClawSweeper: it
 takes the GitHub App's webhooks, keeps the review queue, and starts
-`sweep.yml` in `arcforgelabs/clawsweeper` on a GitHub runner. Explainer:
-https://claude.ai/artifact/3Sff4ikiDxBPDjxj8HYBVz (section 06).
+`sweep.yml` in `arcforgelabs/clawsweeper` on a GitHub runner.
 
 ```text
 GitHub App arc-forge-clawsweeper webhook (public targets only)
@@ -88,7 +87,7 @@ new fork commit, build it the same way, replace `bundle/entry.js`, update
 3. `platform-tofu new-state-key tofu/clawsweeper-worker`.
 4. Mint the plan and apply tokens (below), with `--ttl 90d` and the gateway's addresses only.
 5. `sudo -n platform-tofu plan tofu/clawsweeper-worker`: 3 to import, 0 to destroy.
-6. `platform-tofu apply tofu/clawsweeper-worker` from a copy of merged main.
+6. `platform-tofu apply tofu/clawsweeper-worker <main commit>` (the merged commit of this stack).
 7. Check: `https://clawsweeper-public.samuel-rodda.workers.dev/api/health` shows the `RELEASE` commit; one test pull request on one public target gets a review.
 
 ## Credentials

@@ -3,7 +3,7 @@
 The open core docs ([arcforgelabs/docs](https://github.com/arcforgelabs/docs):
 Flow, Field, Dictate) at `docs.arcforge.au`, hosted the way upstream OpenClaw
 hosts `docs.openclaw.ai` ([openclaw/docs `CLOUDFLARE.md`](https://github.com/openclaw/docs/blob/main/CLOUDFLARE.md)).
-No host of ours serves it, and no address of ours is in its DNS (platform#152).
+No host of ours serves it, and no address of ours is in its DNS.
 
 ```text
 push to arcforgelabs/docs main
@@ -90,8 +90,8 @@ First apply, by Deploy record, from the gateway:
 3. Plan it on the gateway: `sudo -n platform-tofu plan tofu/docs-site`.
    A plan never deploys.
 4. Use the existing [manual gateway cut](../../docs/gateway-access.md#manual-deployment-cuts):
-   `sudo -n platform-tofu apply tofu/docs-site` from the selected reviewed
-   main source, with a Deploy record. Read and confirm the plan: three
+   `sudo -n platform-tofu apply tofu/docs-site <main commit>` (the selected
+   reviewed main commit), with a Deploy record. Read and confirm the plan: three
    secrets and a Worker; no custom domain. Verify the post-apply plan.
 5. Run arcforgelabs/docs's R2 Pages workflow. Its summary names the number
    of files uploaded; the bucket's object count in the Cloudflare API matches
@@ -99,7 +99,7 @@ First apply, by Deploy record, from the gateway:
    `docs.arcforge.au`, below.
 
 Then the address. infrastructure#442 deleted the old Help Centre's
-`docs.arcforge.au` A record, and a pull request (platform#157) set
+`docs.arcforge.au` A record, and a pull request set
 `serve_hostname = true`. Its plan added one `cloudflare_workers_custom_domain`.
 
 ## Way back

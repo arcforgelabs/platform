@@ -1,4 +1,4 @@
-# arc-a2a: one narrow door from Claude threads to Arc (platform#529).
+# arc-a2a: one narrow door from Claude threads to Arc.
 #
 #   Claude thread -> Claude cloud network proxy (adds both headers)
 #     -> Access app "Arc A2A" on team.arcforge.au/a2a/v1 (service token only)
@@ -52,7 +52,7 @@ resource "cloudflare_zero_trust_access_application" "a2a" {
   ]
 }
 
-# Xero sign-in for Haven's own Xero app (platform#1051). Xero's browser
+# Xero sign-in for Haven's own Xero app. Xero's browser
 # redirect has no Access session, so this one exact path is open. The Xero
 # plugin's route (auth "plugin") accepts only a state that a pending
 # `xero auth login` wrote on Haven, and the code is useless without that

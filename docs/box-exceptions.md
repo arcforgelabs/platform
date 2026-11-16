@@ -1,7 +1,7 @@
 # Box exceptions
 
-Every server in code is built safe, or it is an exception in the table below
-(platform#254). `scripts/policy/box-policy.py` reads the OpenTofu code on
+Every server in code is built safe, or it is an exception in the table below.
+`scripts/policy/box-policy.py` reads the OpenTofu code on
 every pull request (the `checks-box-policy` lane in `.github/workflows/ci.yml`)
 and fails when a server:
 

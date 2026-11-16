@@ -1,5 +1,5 @@
 ---
-# Only root may reach the Linode metadata service (platform#986). A customer
+# Only root may reach the Linode metadata service. A customer
 # host's first-boot user data holds its tunnel token, and the metadata
 # service gives it to any local process. cloud-init installs this guard at
 # first boot; this keeps it on every run, before OpenClaw is installed.

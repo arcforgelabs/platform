@@ -46,7 +46,7 @@ variable "zone_name" {
 
 variable "mail_from" {
   type        = string
-  description = "Sender of sign-in mail, on the sign-in host so that people see one name for the page and the mail (platform#549). Cloudflare Email Service or Amazon SES sends it (var.mail_relay)."
+  description = "Sender of sign-in mail, on the sign-in host so that people see one name for the page and the mail. Cloudflare Email Service or Amazon SES sends it (var.mail_relay)."
   default     = "noreply@accounts.arcforge.au"
 
   validation {
@@ -80,24 +80,13 @@ variable "recovery_codes_enabled" {
 
 # ---- Amazon SES in Sydney (mail-ses.tf) ----
 # scripts/aws/ses-mail builds the SES side in AWS (no AWS provider here, so
-# no Keycloak run needs an AWS sign-in). This stack adds only the name
-# records and, once SES reads them back, the switch.
-
-variable "ses_dkim_tokens" {
-  type        = list(string)
-  description = "The three Easy DKIM tokens that `scripts/aws/ses-mail setup` prints. Public (they are in DNS). Empty: no SES records."
-  default     = []
-
-  validation {
-    condition     = length(var.ses_dkim_tokens) == 0 || (length(var.ses_dkim_tokens) == 3 && alltrue([for t in var.ses_dkim_tokens : can(regex("^[a-z0-9]{32}$", t))]))
-    error_message = "Give all three DKIM tokens (32 lower-case letters and digits each), or none."
-  }
-}
+# no Keycloak run needs an AWS sign-in). tofu/keycloak-host adds its DNS
+# records. This stack has only the switch.
 
 variable "mail_relay" {
   type        = string
-  description = "Where Keycloak sends sign-in mail: cloudflare (smtp.mx.cloudflare.net:465, platform#549) or ses (Amazon SES Sydney on port 2587, which hosts do not block)."
-  default     = "cloudflare"
+  description = "Where Keycloak sends sign-in mail: ses (Amazon SES Sydney on port 2587, which hosts do not block; used once the SES SMTP key is placed, Cloudflare until then) or cloudflare (smtp.mx.cloudflare.net:465)."
+  default     = "ses"
 
   validation {
     condition     = contains(["cloudflare", "ses"], var.mail_relay)

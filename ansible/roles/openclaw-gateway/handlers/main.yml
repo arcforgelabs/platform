@@ -6,14 +6,14 @@
     daemon_reload: true
 
 # Once a connection has started sshd (ssh.service), restarting ssh.socket
-# does not make it read changed sshd_config.d files or keys (platform#986).
+# does not make it read changed sshd_config.d files or keys.
 # A reload re-executes sshd and keeps open sessions, this run's among them.
 - name: Reload a running sshd
   ansible.builtin.command: systemctl try-reload-or-restart ssh.service
   changed_when: true
   listen: Restart ssh.socket
 
-# A customer host's run comes through this tunnel (platform#986), so the
+# A customer host's run comes through this tunnel, so the
 # restart is detached and the play waits for the host to come back.
 - name: Restart cloudflared
   ansible.builtin.systemd_service:

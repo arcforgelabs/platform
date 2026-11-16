@@ -2,6 +2,7 @@
 """Emit a self-contained ClawHub/native OpenClaw package; never copy a whole repo."""
 import argparse
 import hashlib
+import importlib.util
 import json
 from pathlib import Path
 import re
@@ -12,7 +13,19 @@ ROOT = Path(__file__).resolve().parents[1]
 PAYLOAD = ('package.json', 'openclaw.plugin.json', 'README.md', 'LICENSE',
            'lib', 'skills', 'src', 'scripts/augment-manifest.mjs', 'tsconfig.json', 'vitest.config.ts')
 
-def validate(root):
+def _deny_matcher():
+    """The keyed-hash deny list (scripts/public-guard/denylist.py). No names here."""
+    spec = importlib.util.spec_from_file_location(
+        'denylist', ROOT.parents[1] / 'scripts' / 'public-guard' / 'denylist.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    try:
+        return module.Matcher.ready()
+    except module.NotReady as exc:
+        raise ValueError(f'Deny list not ready, refusing to stage: {exc}') from None
+
+def validate(root, deny=None):
+    deny = deny or _deny_matcher()
     for path in root.rglob('*'):
         rel = path.relative_to(root)
         if path.is_symlink():
@@ -23,7 +36,7 @@ def validate(root):
             if path.name.lower() in {'account.md', '.env', 'config.local.json'}:
                 raise ValueError(f'Account/config payload forbidden: {rel}')
             text = path.read_text()
-            if re.search(r'(?i)(embarkearthworks|horizonprodental|Horizon Pro|Embark Jobs|BEGIN [A-Z ]*PRIVATE KEY|gh[pousr]_[A-Za-z0-9_]{30,})', text):
+            if deny.hit(text) or re.search(r'BEGIN [A-Z ]*PRIVATE KEY|gh[pousr]_[A-Za-z0-9_]{30,}', text):
                 raise ValueError(f'Client/credential marker in {rel}; content withheld')
 
 def stage(output):

@@ -26,7 +26,7 @@ Grafana Cloud does all the watching. No monitoring box. Alerts become GitHub iss
 | RustDesk relay `rustdesk.rodda.xyz` (Samuel's remote desktop path) | `prod-monitoring` | Not rebuilt. RustDesk runs only over the tailnet by direct IP access, no relay box (Samuel, 26 Oct): [`docs/remote-desktop.md`](../remote-desktop.md) |
 | Retired OpenClaw backup vault, 100 GB volume, holds the `forge-support-final` snapshots | `prod-monitoring` | Destroy (clean slate) |
 | `alert-receiver` (custom code, GitHub App with issues write) | `prod-forge-gateway` :9097 | Stop; GitHub workflow replaces it |
-| `customer-metrics-prometheus`, node-exporter, cAdvisor | `prod-forge-gateway` :19090, :9100 | Stop; gone with the fresh forge server (platform#150) |
+| `customer-metrics-prometheus`, node-exporter, cAdvisor | `prod-forge-gateway` :19090, :9100 | Stop; gone with the fresh forge server |
 | `tag:monitoring` grants and tests (scrape of gateway, server, home, workstation, customer, canary) | `tofu/tailscale/policy.hujson` | Remove by pull request |
 | Four "backup" rules that watch `prod-monitoring`, `samuel-email` contact point | Grafana Cloud | Delete after the new rules are live |
 | Asserts app rules (automatic, `AssertsHealth` firing) | Grafana Cloud | Turn off if no one uses them |
@@ -58,18 +58,18 @@ Known risk: GitHub can start scheduled runs late under load. The urgent rule wai
    Set up RustDesk on Samuel's devices (`docs/remote-desktop.md`) before `prod-monitoring` goes.
 2. Code, one pull request each: `tofu/grafana` stack (rules, synthetic checks, read token); `alert-sync.yml` in `arcforgelabs/alerts`; Ansible role `monitoring-agent` (Alloy) for the recommended setup.
 3. Apply `tofu/grafana` from the forge server. Synthetic checks and rules go live. No box is needed for this step.
-4. Gate test: a test alert opens an issue; an urgent test alert is assigned to Samuel; a paused sync opens the stale-heartbeat issue. This closes the gate of platform#7.
+4. Gate test: a test alert opens an issue; an urgent test alert is assigned to Samuel; a paused sync opens the stale-heartbeat issue. This closes the gate of the alerts move.
 5. Remove the old parts: `tag:monitoring` grants (pull request, merge applies), stop `alert-receiver` and the gateway metrics stack, delete the GitHub App, destroy `prod-monitoring` and its volume through the Linode API from the forge server with a deploy record, delete the old Cloud rules and revoke the old Cloud token.
-6. The fresh forge server (platform#150) and each new box get Alloy from the recommended setup.
+6. The fresh forge server and each new box get Alloy from the recommended setup.
 7. Remove the old config from arcforgelabs/infrastructure.
 
 ## Roadmap links
 
 - infrastructure#292: monitoring review. Its 4 Oct answer (keep self-hosted Prometheus, Telegram bot, ops agent on Haven) is out of date: one job per box, no agent in the alert path and clean slate replace it. This plan is the new answer.
 - infrastructure#429: customer OpenClaw metrics by `diagnostics-otel`. Kept as is.
-- platform#7: alerts off the workstation. Its gate test moves to step 4.
-- platform#58: "call me at any time" protocol. Not changed.
-- platform#150 / #151: fresh forge server. Alloy joins its recommended setup; `alert-receiver` is not rebuilt.
+- Alerts off the workstation. Its gate test moves to step 4.
+- The "call me at any time" protocol. Not changed.
+- The fresh forge server. Alloy joins its recommended setup; `alert-receiver` is not rebuilt.
 
 ## Not checked
 

@@ -33,7 +33,7 @@ A pull request gets only `static` (format and validate).
 
 Known limit, not changed here: the restic token can delete objects, and the
 bucket has no lock. An R2 bucket lock would also block restic's own `forget`,
-`prune` and lock-file deletes, so backup immutability stays with platform#101.
+`prune` and lock-file deletes, so backup immutability is a separate open item.
 
 ## Credentials
 
@@ -55,8 +55,8 @@ runbook.
 
 1. Merge the pull request that adds this stack and `xforge-p4-backup` to
    `state_stacks`. Nothing applies yet.
-2. Root shell on the gateway, from a copy of merged main:
-   `platform-tofu apply tofu/bootstrap` makes `arcforge-platform-tfstate-xforge-p4-backup`.
+2. On the gateway:
+   `sudo -n platform-tofu apply tofu/bootstrap <main commit>` makes `arcforge-platform-tfstate-xforge-p4-backup`.
    Revoke the bootstrap apply token afterwards, as always.
 3. `platform-tofu new-state-key tofu/xforge-p4-backup` and commit the printed
    `secrets/tofu-state/xforge-p4-backup.sops.yaml`.
@@ -64,8 +64,8 @@ runbook.
 5. Pull request with the sops file. After review, required checks and merge,
    plan it on the gateway (`sudo -n platform-tofu plan tofu/xforge-p4-backup`).
    Separately cut
-   `sudo -n platform-tofu apply tofu/xforge-p4-backup` from selected reviewed
-   main source with a Deploy record, plan confirmation and post-apply
+   `sudo -n platform-tofu apply tofu/xforge-p4-backup <main commit>` (the
+   selected reviewed main commit) with a Deploy record, plan confirmation and post-apply
    verification. Neither the merge nor the plan applies the bucket or token.
 
 ## Hand the key to the workstation

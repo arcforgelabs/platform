@@ -1,9 +1,9 @@
-# Restore drill (platform#599, step 1): prove the staff database comes back
+# Restore drill (step 1): prove the staff database comes back
 # from a disk snapshot, with no door into the live host. Operators run only
 # plain `platform-tofu apply`, so the switch is code: a pull request sets
 # restore_drill's default.
 #
-#   restore_drill = true, then `platform-tofu apply tofu/staff-keycloak-host`:
+#   restore_drill = true, then `platform-tofu apply tofu/staff-keycloak-host <main commit>`:
 #     a fresh snapshot of the live disk, a disk from it and a scratch machine
 #     with no public address (the network has no NAT, so it reaches nothing).
 #     First boot of the copy runs only drill-check.sh, which prints counts

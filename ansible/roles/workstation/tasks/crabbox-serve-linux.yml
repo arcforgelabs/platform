@@ -1,5 +1,5 @@
 ---
-# Crabbox serve (platform#504): stock `crabbox serve` offers Workforge's spare
+# Crabbox serve: stock `crabbox serve` offers Workforge's spare
 # capacity to the coordinator at crabbox.arcforge.au (tofu/crabbox-coordinator).
 # The coordinator runs on Cloudflare, never here, so it sees when this machine
 # is down. Leases are Docker containers for our own trusted code (upstream
@@ -9,7 +9,7 @@
 # holds CRABBOX_COORDINATOR, CRABBOX_COORDINATOR_TOKEN,
 # CRABBOX_ACCESS_CLIENT_ID and CRABBOX_ACCESS_CLIENT_SECRET. platform-workstation
 # on prod-forge-gateway reads them from the stack's outputs and passes them as
-# crabbox_serve_keys (platform#541). They never come from git.
+# crabbox_serve_keys. They never come from git.
 - name: Read the installed packages
   ansible.builtin.package_facts:
 

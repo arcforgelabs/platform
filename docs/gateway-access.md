@@ -67,14 +67,40 @@ Record the actual source and result; verify the post-apply plan. A revert also r
   commit and runs the fixed gateway role under its exclusive lock. Other
   host jobs use only their existing installed, target-bounded wrappers.
 - **OpenTofu:** the ordinary operator form is
-  `sudo -n platform-tofu apply tofu/<stack>` from a clean copy of the selected
-  reviewed main source. It shows the plan and asks for confirmation.
-  Check source identity before running it and record it on the Deploy.
-  Unlike `platform-role-self`, the current `apply` implementation does not
-  fetch or cryptographically bind that checkout to a selected main SHA.
-  [PR #484](https://github.com/arcforgelabs/platform/pull/484) already owns
-  the operator source-binding repair; this change does not duplicate it or
-  claim that gap is closed. Do not substitute an untrusted checkout.
+  `sudo -n platform-tofu apply tofu/<stack> <main commit>`. `<main commit>`
+  is the full 40-character commit, and it must be on main. Give main's
+  newest commit (the one given to `queue-check --head`) unless the Deploy record
+  names another. An older commit on main runs too, but it puts older
+  settings back and can plan the delete of what main added since (for
+  example a customer whose file that commit does not have yet); read the
+  plan before you type `yes`. Like
+  `platform-role-self`, `apply` and
+  `destroy-target` fetch that commit from GitHub into a new root-only folder
+  on disk (`/var/lib/platform-tofu-source`, removed when the run ends)
+  before they read any credential, print the commit, and run OpenTofu there
+  (#1306 step 1b; the idea is from
+  PR #484). They never
+  run the operator's checkout. A branch name, `main`, a short commit or a
+  commit that is not on main stops the run with nothing read. `apply` shows
+  the plan and asks for confirmation. Write the commit on the Deploy record.
+  Known hold: a file that is only in the checkout is not used. So a recipe
+  with a hand-made override file or a local `.tfvars` file no longer works
+  through `apply`; today that is only the first apply of `tofu/bootstrap`
+  with a local backend (its README, First run). Each state has a floor:
+  `apply` and `destroy-target` refuse a commit behind the last commit applied
+  to that state (`/var/lib/platform-tofu-applied`), before any key is read.
+  The floor is written when you type `yes`, so a failed or partial apply
+  also sets it; fix forward with a newer commit. A state with no floor file
+  yet (first apply after install) accepts any commit on main.
+  Going back takes a root caller and `PLATFORM_TOFU_OLDER_COMMIT=<that
+  commit>`; sudo drops that name, so an operator cannot set it (#1312).
+- **Other modes (#1312):** `list-outputs` runs in the plan's throwaway unit,
+  with the plan keys only, like `plan`. The root mode `output` runs only in a
+  tree that only root can change (a root job's tree of main), never in an
+  operator's checkout. So `sudo -n vultr-place-keys` takes `--commit <main
+  commit>` and reads a fetched tree. `plan` and `new-state-key` still read
+  the checkout: `plan` in its sandbox, `new-state-key` only its
+  `.sops.yaml`.
 - **No runner route:** the GitHub Actions runner, its OIDC plan gate and
   `apply-merged` are removed. No workflow plans or applies on the gateway.
 
@@ -169,7 +195,7 @@ new box records in `tofu/console` (the box list may only gain records, and
 the order's box is one of them), and run only the fixed
 customer jobs. The order's product gives the box its build type through the
 catalogue on main, and each build type has its own exact plan list: a
-standard box may not make bare metal, and a team server (platform#1097) may
+standard box may not make bare metal, and a team server may
 not make a Linode. It opens and closes its own Deploy record per order. A
 surprise leaves the record open and stops that order; other orders go on. The
 third stopped order, bad data from the console or `platform-order-runner halt`
@@ -207,7 +233,7 @@ halt latch, the runner API token file, a read-only Stripe
 key). Both key files are placed as code, with no root shell:
 `sudo -n platform-console runner-token main` copies the console API token
 from the `tofu/console` outputs, and `place-key
-order-runner/stripe-restricted-key` takes the Stripe key on stdin. Until the standing backup-key minter exists (platform#812), stage 7 of
+order-runner/stripe-restricted-key` takes the Stripe key on stdin. Until the standing backup-key minter exists, stage 7 of
 each order waits: the runner asks once on the order's Deploy record for one
 attended `mint-token mint <box>-gw-backups ...` (the line is in the comment)
 and goes on at its next tick once the key file is there. Each stage's time is
@@ -220,13 +246,13 @@ At the time of writing (check the owner files above):
 | Form | Use |
 |---|---|
 | `sudo -n platform-tofu plan tofu/<stack>` | Plan from any checkout |
-| `sudo -n platform-tofu apply tofu/<stack>` | Apply a copy of merged `main`. It shows the plan and asks yes or no |
-| `sudo -n platform-tofu destroy-target tofu/<stack> <address>` | Delete one resource; it stops unless the plan is exactly that one delete |
+| `sudo -n platform-tofu apply tofu/<stack> <main commit>` | Apply that commit of `main` (the full 40 characters; fetched from GitHub, never the checkout). It shows the plan and asks yes or no |
+| `sudo -n platform-tofu destroy-target tofu/<stack> <address> <main commit>` | Delete one resource, from that commit of `main`; it stops unless the plan is exactly that one delete |
 | `sudo -n platform-tofu new-state-key tofu/<stack>` | Print a new encrypted state passphrase file |
 | `sudo -n platform-tofu list-outputs tofu/<stack>` | Read the stack's outputs (addresses, IDs). Each sensitive output shows as `<sensitive>` |
-| `sudo -n platform-tofu plan\|apply\|destroy-target\|list-outputs tofu/customers@box-<box id>` | The same forms on the own state of one customer box ([tofu/customers](../tofu/customers/README.md#one-state-for-each-box)). It has its own lock, so it runs beside other boxes |
-| `sudo -n platform-testbox plan main` / `sweep <deploy record> main [<plan id> ...]` / `show <run id>` | Internal test boxes (platform#804): `plan` shows the plans, cost and Crabbox commands and calls no provider; `sweep` makes, tests and deletes one cloud box per enabled plan from main's code; `show` prints one run's manifests and the Crabbox machine lists taken after each plan |
-| `sudo -n <script> ...` for each `platform_mint_scripts` entry | Mint or place a key (`mint-token`, `linode-mint-token`, `place-key`, ...), run a role or job (`platform-role-self`, `platform-openbao`, `platform-wazuh`, `platform-workstation`, `platform-customer-gateway`, `platform-staff-keycloak`, `platform-console migrate|stripe-values|runner-token`, `platform-order-setup vultr-keys|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes|keycloak-host-key-scopes <main SHA>`, `backup-key <box id> <main SHA>`, `place-key|replace-key <slot>` and `remove-key vultr-owner`), staff Keycloak jobs |
+| `sudo -n platform-tofu plan\|apply\|destroy-target\|list-outputs tofu/customers@box-<box id>` | The same forms (apply and destroy-target with `<main commit>` last) on the own state of one customer box ([tofu/customers](../tofu/customers/README.md#one-state-for-each-box)). It has its own lock, so it runs beside other boxes |
+| `sudo -n platform-testbox plan main` / `sweep <deploy record> main [<plan id> ...]` / `show <run id>` | Internal test boxes: `plan` shows the plans, cost and Crabbox commands and calls no provider; `sweep` makes, tests and deletes one cloud box per enabled plan from main's code; `show` prints one run's manifests and the Crabbox machine lists taken after each plan |
+| `sudo -n <script> ...` for each `platform_mint_scripts` entry | Mint or place a key (`mint-token`, `linode-mint-token`, `place-key`, ...), run a role or job (`platform-role-self`, `platform-openbao`, `platform-wazuh`, `platform-workstation`, `platform-customer-gateway`, `platform-staff-keycloak`, `platform-console migrate|stripe-values|runner-token`, `platform-order-setup vultr-keys|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes|keycloak-host-key-scopes <main SHA>`, `backup-key <box id> <main SHA>`, `twilio-box plan|apply|release <box id> <main SHA>` and `twilio-box list`, `place-key|replace-key <slot>` and `remove-key vultr-owner`), staff Keycloak jobs |
 
 
 These forms are root only, and **no operator can run them**:
@@ -394,7 +420,7 @@ case it changes nothing and prints why. It revokes nothing and retries
 nothing; a revoke is a later reviewed step.
 Source support is NOT a live go. See the [ordered setup and uncertainty
 contract](../tofu/gateway-widgets/README.md#first-setup).
-The separate Arc-only `1166 console-migrate|console-stripe-values|console-runner-token|console-account-values SHA`
+The separate Arc-only `1166 console-migrate|console-stripe-values|console-runner-token|console-account-values|console-metronome-values SHA`
 and `1166 order-vultr-keys|order-stripe-state-key|order-state-buckets|order-stripe-state-keys|order-state-setup|order-console-key-scopes SHA`
 and `1166 order-backup-key-<box id> SHA` run root-owned platform-console and
 platform-order-setup for the first team server order: fixed modes at a full
@@ -526,7 +552,7 @@ Put the change in code. Do not ask for a password.
 
 1. **A one-off or a drill:** a variable default, a `count` switch or a new
    resource in the stack, merged by a pull request, then a plain
-   `platform-tofu apply`. Switch it back with a second pull request and a
+   `platform-tofu apply` at that main commit. Switch it back with a second pull request and a
    second plain apply, so `main` always says what is live.
 2. **A new kind of root job:** a new `platform_mint_scripts` entry or a new
    `platform-tofu` form in the gateway-runner role, merged, then installed with
@@ -537,7 +563,7 @@ Put the change in code. Do not ask for a password.
 
 If a README or script tells you to run a root-only form or to send a sudo
 password, it is stale. Do not run it; follow the routes above and fix the
-README in your pull request. Open work: platform#608.
+README in your pull request.
 
 ## Internal activation inputs
 
@@ -588,7 +614,7 @@ typed yes when the task authority already covers the step: the
 |---|---|
 | identity@ Google sign-in with his YubiKey on workstation-01 | A one-hour Google token for a GCP stack (`scripts/gcp/place-token`) |
 | Bitwarden unlock on workstation-01 | The `forge-agent` key for gateway SSH (Bitwarden SSH agent), and a key read by `bitwarden-guard` that is not in OpenBao yet |
-| YubiKey sign-in in the window that `scripts/openbao/staff-approve.sh` opens (with `--expect`, no typed `yes`) | One batch of `mint-token` and `linode-mint-token` runs, at most 8: each run reads the Cloudflare master or the Linode parent from OpenBao once (platform#221, #690) |
+| YubiKey sign-in in the window that `scripts/openbao/staff-approve.sh` opens (with `--expect`, no typed `yes`) | One batch of `mint-token` and `linode-mint-token` runs, at most 8: each run reads the Cloudflare master or the Linode parent from OpenBao once |
 | A provider console click (for example **Copy** on a new Tailscale OAuth client) | Only where the provider has no API; `scripts/gateway/place-copied` then moves it with no paste |
 
 ### Rehearsal before the ask
@@ -619,7 +645,7 @@ A fix found here goes into the job's own files and runs under the same go
 
 Use a queue go only where the [decision framework](decision-framework.md)
 asks for one, for example a production change outside the approved scope
-(case D). Then one go covers every job on a Deploy queue issue (platform#696).
+(case D). Then one go covers every job on a Deploy queue issue.
 The go names no commit; each job checks itself when it runs. Steps:
 
 1. Open a **Deploy queue** issue (`.github/ISSUE_TEMPLATE/deploy_queue.yml`).
@@ -654,9 +680,12 @@ The go names no commit; each job checks itself when it runs. Steps:
    <commit>`). The job is then pinned: it runs only the commit you checked,
    and a merge after the check cannot change it. The script refuses a commit
    that is not on main and prints its first 12 characters; write them on the
-   Deploy record. `platform-tofu` takes no commit: it runs your checkout, so
-   run it from a clean checkout at that commit (`git rev-parse HEAD` is the
-   commit, `git status --porcelain` is empty). A workstation's saved allow
+   Deploy record. `platform-tofu apply` and `destroy-target` take that
+   commit as their last argument and fetch it themselves; they never run
+   your checkout. Every other `platform-tofu` mode (a plan) takes no commit:
+   it runs your checkout, so run it from a clean checkout at that commit
+   (`git rev-parse HEAD` is the commit, `git status --porcelain` is empty).
+   A workstation's saved allow
    rule for a job takes a 40-character commit (`[0-9a-f]{40}`), as Arc's
    fixed route already does. A job that merges a pull request inside its own
    steps runs `queue-check job` again after that merge and uses the new commit.
@@ -701,7 +730,7 @@ The lock is in code. `platform-role-self` holds
 tools every other job uses. Every other job (`platform-tofu`,
 `platform-openbao`, `platform-wazuh`, `platform-workstation`,
 `platform-console`) holds it shared,
-plus a lock for its own stack or target (platform#527).
+plus a lock for its own stack or target.
 
 The locks are the only rule for which jobs run together, for every caller:
 an operator at a workstation, Arc or Aegis. There is no
@@ -780,7 +809,8 @@ From then on it calls the tools of that shelf, by path and by name (its
 run that moves `current` does not change the tools of a job that runs.
 `platform-role-self`, `platform-github-token` and `platform-plan-source` are
 also plain files at their fixed paths, so a role run works even when
-`current` is broken. Old shelves stay; no task deletes one yet. A role run
+`current` is broken. `platform-tofu-source` (the fetch of `apply` and
+`destroy-target`) is only on the shelf. Old shelves stay; no task deletes one yet. A role run
 that changes a tool adds a full new shelf, so the gateway file watch (rule
 100312) reports each file of it.
 
@@ -797,7 +827,7 @@ role run like any other: it needs its own Deploy record.
 
 ### One sign-in for a batch of mints
 
-Plan every mint of a step together, so that Samuel signs in once (platform#690):
+Plan every mint of a step together, so that Samuel signs in once:
 
 1. List each mint command in the Deploy record.
 2. Run each command with `--preflight` on the gateway. It checks every input

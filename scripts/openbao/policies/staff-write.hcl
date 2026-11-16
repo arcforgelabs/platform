@@ -1,5 +1,5 @@
 # Staff (auth/jwt-staff role staff, Keycloak group staff-write): people put
-# and replace keys. They cannot read them back (platform#193, #220).
+# and replace keys. They cannot read them back.
 path "secret/data/*" {
   capabilities = ["create", "update", "patch"]
 }

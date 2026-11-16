@@ -16,7 +16,7 @@ variables {
 }
 run "customer_host_contract" {
   command = plan
-  # platform#986: a customer host never installs Tailscale or joins the
+  # A customer host never installs Tailscale or joins the
   # tailnet; the tunnel starts at first boot and is the only way in.
   assert {
     condition = (

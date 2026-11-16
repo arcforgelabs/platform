@@ -118,9 +118,13 @@ type KcUser = {
 
 // Null when a binding is missing: the account routes then answer 404, and
 // the Team page stays on demo data.
+// The Workers runtime refuses fetch called as a method of another object
+// ("Illegal invocation"), so the default calls the global fetch plainly.
+const globalFetch: typeof fetch = (input, init) => fetch(input, init)
+
 export function directoryFrom(
   env: KeycloakEnv,
-  fetcher: typeof fetch = fetch
+  fetcher: typeof fetch = globalFetch
 ): AccountsDirectory | null {
   const need = [
     env.KEYCLOAK_ADMIN_ORIGIN,
@@ -139,7 +143,7 @@ export class KeycloakDirectory implements AccountsDirectory {
 
   constructor(
     private readonly env: Required<KeycloakEnv>,
-    private readonly fetcher: typeof fetch = fetch,
+    private readonly fetcher: typeof fetch = globalFetch,
     private readonly now: () => number = Date.now
   ) {}
 
@@ -347,7 +351,7 @@ export class KeycloakDirectory implements AccountsDirectory {
     for (const org of orgs) {
       if (!ACCOUNT_ID.test(org.alias)) continue
       const role = await this.roleIn(org, uid)
-      if (role) out.push({ id: org.alias, name: org.name, role })
+      if (role) out.push({ id: org.alias, name: accountName(org), role })
     }
     // A person who joined by an invite gets their accounts' rule here, at
     // their first visit. A failure must not lock them out of the console:
@@ -456,7 +460,7 @@ export class KeycloakDirectory implements AccountsDirectory {
       if (org.attributes?.created_by?.[0] !== uid) continue
       if ((await this.memberGroups(org, uid)) === null) {
         await this.inviteSelf(org, uid)
-        return { id: org.alias, name: org.name, pending: true }
+        return { id: org.alias, name: accountName(org), pending: true }
       }
     }
     for (let tries = 0; tries < 5; tries++) {
@@ -477,7 +481,7 @@ export class KeycloakDirectory implements AccountsDirectory {
       await this.ensureGroup(org, 'owners')
       await this.ensureGroup(org, 'admins')
       await this.inviteSelf(org, uid)
-      return { id, name: org.name, pending: true }
+      return { id, name: accountName(org), pending: true }
     }
     throw new KeycloakError(500, 'no free account ID')
   }
@@ -670,6 +674,13 @@ export class KeycloakDirectory implements AccountsDirectory {
 function ruleOf(org: Org): SigninRule {
   const v = org.attributes?.signin_rule?.[0]
   return SIGNIN_RULES.includes(v as SigninRule) ? (v as SigninRule) : 'none'
+}
+
+// Keycloak needs a unique organisation name, so the stored name ends with
+// " (<account ID>)". The customer sees only the name they typed.
+export function accountName(org: { name: string; alias: string }) {
+  const tail = ` (${org.alias})`
+  return org.name.endsWith(tail) ? org.name.slice(0, -tail.length) : org.name
 }
 
 export function newAccountId(random: (n: number) => Uint8Array = randomBytes) {

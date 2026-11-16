@@ -1,6 +1,6 @@
 # ci-runner
 
-`ci-runner-1` is Platform's own GitHub Actions runner box (platform#1316). It
+`ci-runner-1` is Platform's own GitHub Actions runner box. It
 is one Vultr High Performance server with 8 vCPU and 16 GB, for about US$96 a
 month. Samuel approved it on 15 November 2026 in the thread "Cut GitHub
 Actions costs": "lets get the own private box now, and keep the public repo
@@ -84,8 +84,8 @@ All of these run from a merged main commit, with a Deploy record
 5. Vultr users: follow the `tofu/vultr-identities` README, Change or rotate
    (steps 2 to 6). Samuel turns the owner key on and off, and sets API access
    for `svc-ci-runner-read` and `svc-ci-runner`. Then run
-   `sudo -n vultr-place-keys --only ci-runner-read` and
-   `sudo -n vultr-place-keys --only ci-runner`.
+   `sudo -n vultr-place-keys --commit <main commit> --only ci-runner-read` and
+   `sudo -n vultr-place-keys --commit <main commit> --only ci-runner`.
 6. GitHub App, with Arc in the browser (/desktop): create `arcforge-ci-runners`
    with the one permission, no webhook, and install it on `platform`. Make a
    private key. Place it with
@@ -94,7 +94,7 @@ All of these run from a merged main commit, with a Deploy record
    Delete the downloaded file.
 7. `sudo -n platform-tofu plan tofu/ci-runner`: the plan must create 1
    firewall group, 1 instance and 1 `terraform_data`, and destroy nothing.
-   Then `sudo -n platform-tofu apply tofu/ci-runner`.
+   Then `sudo -n platform-tofu apply tofu/ci-runner <main commit>`.
 8. Prove it: four runners show in the organization's `platform-ci` group. Set
    `PLATFORM_CI_BOX=on`, then run one pull request. Each heavy lane must pass
    on the box, and a re-run must go to GitHub.
@@ -110,7 +110,7 @@ All of these run from a merged main commit, with a Deploy record
   (`ci-image.timer`), so Ubuntu's security fixes come in. Host security
   updates are unattended.
 - **Remove**: set `PLATFORM_CI_BOX` to off, then run
-  `sudo -n platform-tofu destroy-target tofu/ci-runner vultr_instance.ci`
+  `sudo -n platform-tofu destroy-target tofu/ci-runner vultr_instance.ci <main commit>`
   with a Deploy record. Delete the App in the GitHub console.
 
 ## Tests

@@ -1,4 +1,4 @@
-# The door (platform#599, step 2): a way into the live host for updates and
+# The door (step 2): a way into the live host for updates and
 # repairs, with no rebuild. door-startup.sh runs at every boot and installs a
 # timer that copies the instance metadata value "door-key" into a second
 # authorized_keys file for root. So the door opens and closes with a plain
@@ -6,7 +6,7 @@
 #
 #   open: a pull request sets door_until (UTC, at most 6 hours after the
 #     plan). After `scripts/gcp/place-token apply` (identity@, YubiKey), one
-#     `platform-tofu apply tofu/staff-keycloak-host` puts prod-forge-gateway's
+#     `platform-tofu apply tofu/staff-keycloak-host <main commit>` puts prod-forge-gateway's
 #     key in metadata with that OpenSSH expiry-time. Within a minute sshd
 #     accepts it, on the tailnet only.
 #   close: the key stops working at door_until by itself. A pull request then

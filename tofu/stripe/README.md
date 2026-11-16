@@ -1,7 +1,7 @@
 # Stripe: products, prices, coupons and the console webhook
 
 Stripe's **live** objects for the console checkout and credit top-ups, from
-`catalogue/` (platform#815, #1078). Samuel, 13 November 2026: skip the
+`catalogue/`. Samuel, 13 November 2026: skip the
 sandbox; go-live drips in. A sandbox, if one comes back, is its own stack
 with its own state, never this one.
 
@@ -34,9 +34,18 @@ reads the product from the price's `metadata.sku`, which never moves. Stripe
 refuses to change `tax_behavior` on a price, so change it only with a new
 lookup key.
 
+A lock goes through the gateway's bounded apply, which admits only creates
+and updates. A new amount at the same address would be a replace, so a lock
+is one create and one update instead: `stripe_price.locked[<sku>]` is the
+new price at the catalogue amount and takes the lookup key, and
+`stripe_price.box[<sku>]` keeps its old amount (`local.archived_box_prices`)
+and is archived in place (`active = false`). `box_price_ids` then names the
+locked price. The team server was locked this way on 16 November 2026
+(A$11,465 draft to A$13,940).
+
 ## GST and the customer portal
 
-`tax_and_portal` (off by default) makes two GST 10% Australia tax rates and
+`tax_and_portal` (on by default) makes two GST 10% Australia tax rates and
 one customer portal configuration (#815):
 
 ```text
@@ -58,17 +67,45 @@ there, the Worker sells live only a fully waived order (a coupon 100% off,
 forever, as Stripe reports it). Any other live sale, a part discount or a
 first-invoice waiver too, takes money and is refused (`ui/worker/checkout.ts`).
 
-It is off because the apply key needs Tax Rates and Customer portal write,
-and the live keys of 14 November 2026 do not have them. To turn it on: Arc
-adds the two rights to both restricted keys, read on the plan key and write
-on the apply key (register rows `stripe-tofu-live-plan` and
-`stripe-tofu-live-apply`), a one-line pull request sets the default to
-true, then one apply and one `stripe-values`.
+The price lock needs it: a live sale that takes money needs GST on its line.
+The live keys of 14 November 2026 lack the two rights, so the order is: Arc
+adds Tax Rates and Customer portal to both restricted keys, read on the plan
+key and write on the apply key (register rows `stripe-tofu-live-plan` and
+`stripe-tofu-live-apply`); then one apply of this stack, one
+`stripe-values`, and one apply of `tofu/console` (Deploy record). Arc Forge
+must be registered for GST before this apply: a business that is not
+registered must not charge GST. Off-switch: `tax_and_portal = false`, then
+one apply.
 
 Smart Retries and "after all retries fail" are account settings that the
 API does not set. Arc sets them in the Stripe dashboard (Billing, Revenue
 recovery): retries for one week, then cancel the subscription. The
 missed payment lock (#819) acts on `invoice.payment_failed` from day 0.
+
+## Stripe Tax: GST only in Australia
+
+Samuel, 16 November 2026: charge GST only to buyers in Australia. With
+`tofu/console` `stripe_tax` (on by default) the console asks Checkout for
+Stripe Tax (`automatic_tax`), the billing address and an optional tax ID
+(ABN), and puts no fixed rate on the line. Stripe Tax collects only where
+the account has a tax registration, and we have one, for Australia, so:
+
+```text
+billing address in Australia -> GST 10% (box: added; credit pack: inside the price)
+billing address abroad       -> no GST (an export of a digital service)
+```
+
+A subscription keeps automatic tax on each later invoice. A credit pack's
+credit is the price less the GST that Stripe charged (A$45.45 of A$50 in
+Australia, A$50 abroad). Stripe charges about 0.5% of each payment for this
+(Samuel's card). The fixed `gst_tax_rates` stay for `stripe_tax = false`.
+
+Account settings that the API does not set in this stack, Arc in the Stripe
+dashboard (Tax): the head office address, the default tax code (software as
+a service) and the tax registration for Australia (GST). The Worker sells
+live only while that registration is active: the console key reads it (Tax
+registrations Read). Without it, only a fully waived order sells. This is
+general tax information: Samuel confirms the edge cases with his accountant.
 
 ## Credentials
 
@@ -89,7 +126,7 @@ keys in the Stripe dashboard (browser work is Arc's) and places them.
 
 By Deploy record from the gateway: apply `tofu/bootstrap` for the `stripe`
 state bucket, `platform-tofu new-state-key tofu/stripe`, mint the R2 keys,
-place the two Stripe keys, then `platform-tofu apply tofu/stripe`. Then
+place the two Stripe keys, then `platform-tofu apply tofu/stripe <main commit>`. Then
 `sudo -n platform-console stripe-values main` reads this stack's outputs as
 root and places the webhook secret (apply/console.env), the box price IDs,
 the credit packs and the coupons (plan and apply) with `place-key`; the
@@ -128,7 +165,7 @@ order runner -> reads the subscription and the coupon again from Stripe:
 In live mode a locked price is on sale to every account. A draft price
 sells only to an account with a grant. The first grant is in the migration
 (`ui/worker/migrations/0007_account_grants.sql`): `arcforge-team-server` for
-the Arc Forge account's `team-server` (platform#1097 step 8), 100%, at most
+the Arc Forge account's `team-server`, 100%, at most
 5 uses. `max_redemptions` is the hard cap if the console is ever wrong.
 
 ## Tests

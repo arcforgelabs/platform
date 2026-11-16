@@ -1,5 +1,5 @@
 ---
-# The missed payment lock (platform#819): a box whose subscription is not
+# The missed payment lock: a box whose subscription is not
 # paid is locked (empty user lists, router policy off); paid again, it is
 # opened. Root only, not in any sudo rule. It stays off until the go-live
 # Deploy record: a reviewed pull request sets platform_billing_watch_enabled

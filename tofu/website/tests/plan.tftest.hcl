@@ -20,7 +20,7 @@ variables {
   upload_secret_access_key = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 }
 
-run "first_apply_serves_only_the_test_address" {
+run "serves_the_test_address_and_arcforge_au" {
   command = plan
 
   assert {
@@ -59,21 +59,65 @@ run "first_apply_serves_only_the_test_address" {
   }
 
   assert {
-    condition     = length(cloudflare_workers_custom_domain.apex) == 0 && output.url == null
-    error_message = "arcforge.au stays on Replit until the address switch."
-  }
-}
-
-run "address_switch" {
-  command = plan
-
-  variables {
-    serve_apex = true
+    condition     = cloudflare_workers_custom_domain.apex[0].hostname == "arcforge.au" && cloudflare_workers_custom_domain.apex[0].service == "arcforge-website" && output.url == "https://arcforge.au/"
+    error_message = "arcforge.au goes to the site Worker (the address switch, Deploy #1365)."
   }
 
   assert {
-    condition     = cloudflare_workers_custom_domain.apex[0].hostname == "arcforge.au" && output.url == "https://arcforge.au/"
-    error_message = "serve_apex = true puts arcforge.au on the Worker."
+    condition     = length(cloudflare_workers_cron_trigger.sendgrid_sync.schedules) == 0 && length(cloudflare_dns_record.sendgrid) == 0 && length(cloudflare_dns_record.news_dmarc) == 0
+    error_message = "With no SendGrid values, no copy job and no news.arcforge.au records."
+  }
+}
+
+run "sendgrid_set_up" {
+  command = plan
+
+  variables {
+    sendgrid_api_key     = "SG.aaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    sendgrid_lists       = { personal = "00000000-0000-4000-8000-000000000001", news = "00000000-0000-4000-8000-000000000002" }
+    sendgrid_webhook_key = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE"
+    sendgrid_dns_records = [
+      { name = "s1._domainkey.news.arcforge.au", value = "s1.domainkey.u000.wl000.sendgrid.net" },
+      { name = "em000.news.arcforge.au", value = "u000.wl000.sendgrid.net" },
+    ]
+  }
+
+  assert {
+    condition     = length(cloudflare_workers_script.site.bindings) == 5 && contains([for b in cloudflare_workers_script.site.bindings : "${b.type}:${b.name}"], "secret_text:SENDGRID_API_KEY")
+    error_message = "The key is a Worker secret, beside the lists and the webhook key."
+  }
+
+  assert {
+    condition     = cloudflare_workers_cron_trigger.sendgrid_sync.schedules[0].cron == "*/15 * * * *"
+    error_message = "The copy job runs every 15 minutes."
+  }
+
+  assert {
+    condition     = cloudflare_dns_record.sendgrid["em000.news.arcforge.au"].type == "CNAME" && !cloudflare_dns_record.sendgrid["em000.news.arcforge.au"].proxied && cloudflare_dns_record.news_dmarc[0].name == "_dmarc.news.arcforge.au"
+    error_message = "news.arcforge.au gets the SendGrid CNAMEs, not proxied, and its own mail policy."
+  }
+}
+
+run "sendgrid_records_stay_under_news" {
+  command = plan
+
+  variables {
+    sendgrid_dns_records = [{ name = "s1._domainkey.arcforge.au", value = "s1.domainkey.u000.wl000.sendgrid.net" }]
+  }
+
+  expect_failures = [var.sendgrid_dns_records]
+}
+
+run "way_back" {
+  command = plan
+
+  variables {
+    serve_apex = false
+  }
+
+  assert {
+    condition     = length(cloudflare_workers_custom_domain.apex) == 0 && output.url == null
+    error_message = "serve_apex = false takes arcforge.au off the Worker."
   }
 }
 
