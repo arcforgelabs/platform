@@ -20,8 +20,9 @@ variable "alloy_hosts" {
   description = "Hosts that get their own Alloy push token (ansible/inventory/hosts.yml). Customer hosts join only after Samuel's step 10 yes."
   default = [
     "wazuh-1", "prod-forge-gateway", "prod-staff-keycloak", "prod-keycloak",
-    # OpenBao (README, Order step 4). -2 and -3 report once they are built.
-    "prod-forge-openbao", "prod-forge-openbao-2", "prod-forge-openbao-3", "prod-forge-openbao-unseal",
+    # OpenBao (README, Order step 4). Each voter reports once it is built.
+    "prod-forge-openbao", "prod-forge-openbao-2", "prod-forge-openbao-3",
+    "prod-forge-openbao-4", "prod-forge-openbao-5", "prod-forge-openbao-unseal",
   ]
 }
 

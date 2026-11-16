@@ -2,14 +2,14 @@
 - name: Check that this is an OpenBao host on Ubuntu 26.04
   ansible.builtin.assert:
     that:
-      - inventory_hostname is match('^prod-forge-openbao(-drill|-unseal|-2|-3)?$')
+      - inventory_hostname is match('^prod-forge-openbao(-drill|-unseal|-2|-3|-4|-5)?$')
       - openbao_seal in ['static', 'migrate', 'transit', 'shamir']
       - (openbao_seal == 'shamir') == (inventory_hostname == 'prod-forge-openbao-unseal')
       # Migration is main-only; new voters can never receive a static seal.
-      - openbao_seal not in ['migrate', 'transit'] or inventory_hostname in ['prod-forge-openbao', 'prod-forge-openbao-2', 'prod-forge-openbao-3']
+      - openbao_seal not in ['migrate', 'transit'] or inventory_hostname in ['prod-forge-openbao', 'prod-forge-openbao-2', 'prod-forge-openbao-3', 'prod-forge-openbao-4', 'prod-forge-openbao-5']
       - openbao_seal != 'migrate' or inventory_hostname == 'prod-forge-openbao'
-      - inventory_hostname not in ['prod-forge-openbao-2', 'prod-forge-openbao-3'] or openbao_seal == 'transit'
-      - openbao_raft_peers | difference(['prod-forge-openbao', 'prod-forge-openbao-2', 'prod-forge-openbao-3']) | length == 0
+      - inventory_hostname not in ['prod-forge-openbao-2', 'prod-forge-openbao-3', 'prod-forge-openbao-4', 'prod-forge-openbao-5'] or openbao_seal == 'transit'
+      - openbao_raft_peers | difference(['prod-forge-openbao', 'prod-forge-openbao-2', 'prod-forge-openbao-3', 'prod-forge-openbao-4', 'prod-forge-openbao-5']) | length == 0
       - openbao_raft_peers | length == 0 or inventory_hostname in openbao_raft_peers
       - ansible_distribution == 'Ubuntu'
       - ansible_distribution_release == 'resolute'

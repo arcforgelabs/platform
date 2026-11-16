@@ -54,7 +54,7 @@ platform_deploy_keys:
     stack: prod-forge-openbao
     # The Raft voters take the same key (tofu/prod-forge-openbao). Their own
     # blocks let snapshot-check read each voter's journal (#1206 check 4).
-    extra_hosts: [prod-forge-openbao-2, prod-forge-openbao-3]
+    extra_hosts: [prod-forge-openbao-2, prod-forge-openbao-3, prod-forge-openbao-4, prod-forge-openbao-5]
   # Customer Gateways (platform#117): tofu/customers puts this key on every
   # prod-gw-<client id>-<instance> host, and playbooks/openclaw-gateway.yml
   # signs in with it. Many hosts, so no SSH config block.
@@ -148,8 +148,9 @@ platform_order_runner_resume: ""
 # ClawRouter for paid boxes (tasks/clawrouter.yml). Off: only its activation
 # Deploy record turns it on, with a reviewed pull request that sets these for
 # the gateway (ansible/inventory/hosts.yml, group gateway).
-# platform_clawrouter_enabled writes /etc/arcforge/platform/clawrouter.enabled:
-# the order runner then gives each box its router policy, budget and key.
+# platform_clawrouter_enabled writes /etc/arcforge/platform/clawrouter.enabled
+# once the admin token and the OpenAI boxes key are placed: the order runner
+# then gives each box its account's grant and its router policy, budget and key.
 # platform_clawrouter_meter_enabled starts the usage meter timer; the meter
 # service also needs the marker.
 platform_clawrouter_enabled: false

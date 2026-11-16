@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""#1216 outage repair on a real three-voter OpenBao Raft cluster.
+"""#1216 outage repair on a real five-voter OpenBao Raft cluster.
 
-Disposable local servers only: a dev transit server and three Raft voters
+Disposable local servers only: a dev transit server and five Raft voters
 named like production. Main is first initialised alone at one cluster
 address, then restarted with another, so its stored address is wrong (#1168).
 A secret is written and a stray root token made. Then:
@@ -9,7 +9,7 @@ A secret is written and a stray root token made. Then:
 1. raft-recover.sh refuses while a node is active, and changes nothing.
 2. With the cluster down (only main runs, as a standby with no leader),
    raft-recover.sh stops the voters, keeps a copy of each Raft folder,
-   writes peers.json and starts them again. The test checks three voters at
+   writes peers.json and starts them again. The test checks five voters at
    their wanted addresses, one active node, the secret still readable, each
    copy kept and no peers.json left.
 3. staff-setup.sh --revoke-stray-root, with the real recovery key, revokes
@@ -29,8 +29,9 @@ import time
 
 SOURCE = Path(__file__).resolve().parents[2]
 BAO = shutil.which("bao")
-NODES = ["prod-forge-openbao", "prod-forge-openbao-2", "prod-forge-openbao-3"]
-IPS = {"prod-forge-openbao": "127.0.0.21", "prod-forge-openbao-2": "127.0.0.22", "prod-forge-openbao-3": "127.0.0.23"}
+# Five voters, as production after #1217 (OPENBAO_NODES in lib.sh).
+NODES = ["prod-forge-openbao"] + [f"prod-forge-openbao-{i}" for i in range(2, 6)]
+IPS = {n: f"127.0.0.{21 + i}" for i, n in enumerate(NODES)}
 
 
 def port():
@@ -109,7 +110,7 @@ seal "transit" {{
 }}
 ''')
 
-        # One stand-in systemctl for all three "hosts": the node comes from
+        # One stand-in systemctl for all five "hosts": the node comes from
         # OPENBAO_RECOVER_NODE, which raft-recover.sh sets in local mode.
         ctl = work / "ctl.py"
         ctl.write_text(f'''import os, signal, subprocess, sys, time
@@ -182,8 +183,8 @@ sys.exit(9)
                 r = call([BAO, "operator", "raft", "list-peers", "-format=json"],
                          extra={"BAO_ADDR": addr[via], "BAO_TOKEN": token})
                 return json.loads(r.stdout)["data"]["config"]["servers"] if r.returncode == 0 else []
-            wait(lambda: len(peers(root, NODES[0])) == 3 and all(p["voter"] for p in peers(root, NODES[0])),
-                 "three voters", 400)
+            wait(lambda: len(peers(root, NODES[0])) == len(NODES) and all(p["voter"] for p in peers(root, NODES[0])),
+                 "five voters", 600)
             # Restart main with its new cluster_addr: the stored address stays (#1168).
             ctl_run("stop", NODES[0])
             cluster_ip[NODES[0]] = IPS[NODES[0]]
@@ -216,6 +217,7 @@ sys.exit(9)
                 "OPENBAO_RECOVER_UNSEAL": f"http://127.0.0.1:{transit}",
                 "OPENBAO_RECOVER_DATA": str(work / "%n"),
                 "OPENBAO_RECOVER_SSH": "",
+                "OPENBAO_NODES": " ".join(NODES),
                 "OPENBAO_RECOVER_WAIT": "120",
             }
             recover = ["bash", str(SOURCE / "scripts/openbao/raft-recover.sh")]
@@ -237,7 +239,7 @@ sys.exit(9)
             assert result.returncode == 0, text[-3000:]
             for s in secrets:
                 assert s not in text, "a secret reached the output"
-            assert "recovered: three voters, each at its tailnet name" in text, text
+            assert f"recovered: {len(NODES)} voters, each at its tailnet name" in text, text
             after = {p["node_id"]: (p["address"], p["voter"]) for p in peers(reader, NODES[1])}
             assert after == {n: (f"{IPS[n]}:{clu[n]}", True) for n in NODES}, after
             assert sum(health(n) == "200" for n in NODES) == 1, [health(n) for n in NODES]

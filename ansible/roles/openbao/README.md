@@ -1,6 +1,6 @@
 # Role: openbao
 
-Configures the three production Raft voters, led initially by `prod-forge-openbao` (platform#25) and the transit unseal box
+Configures the five production Raft voters (three until voters 4 and 5 are built), led initially by `prod-forge-openbao` (platform#25) and the transit unseal box
 `prod-forge-openbao-unseal` (platform#675). Both hosts come from
 [`tofu/prod-forge-openbao`](../../../tofu/prod-forge-openbao/README.md).
 `openbao_seal` picks the seal: `static` (the default, the main host),

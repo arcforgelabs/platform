@@ -1008,7 +1008,7 @@ class OpenBaoClientTest(unittest.TestCase):
                 if argv[0] == "tailscale":
                     return mt.subprocess.CompletedProcess(argv, 0, b'{"MagicDNSSuffix": "tail.example"}', b"")
                 host = argv[-1].split("//")[1].split(".")[0]
-                return mt.subprocess.CompletedProcess(argv, 0, codes[host].encode(), b"")
+                return mt.subprocess.CompletedProcess(argv, 0, codes.get(host, "000").encode(), b"")  # unlisted voter: no answer
             with unittest.mock.patch.object(mt.subprocess, "run", side_effect=fake_run):
                 return mt.openbao_addr()
         url = "https://{}.tail.example:8200"

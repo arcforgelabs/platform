@@ -44,9 +44,11 @@ data "keycloak_openid_client" "realm_management" {
 }
 
 # Realm configuration (flows, profile, events), client/scopes and users/groups
-# are this stack's responsibility. Do not grant realm-admin's extra powers.
+# are this stack's responsibility, and so are the Google and GitHub sign-in
+# providers (manage-identity-providers, #1357). Do not grant realm-admin's
+# extra powers.
 locals {
-  management_roles = toset(["manage-realm", "manage-clients", "manage-users", "manage-events"])
+  management_roles = toset(["manage-realm", "manage-clients", "manage-users", "manage-events", "manage-identity-providers"])
 }
 
 data "keycloak_role" "management" {

@@ -14,6 +14,8 @@ openbao_agent_addrs:
   - "{{ openbao_agent_addr }}"
   - https://prod-forge-openbao-2.tail652898.ts.net:8200
   - https://prod-forge-openbao-3.tail652898.ts.net:8200
+  - https://prod-forge-openbao-4.tail652898.ts.net:8200
+  - https://prod-forge-openbao-5.tail652898.ts.net:8200
 # The voter picker writes BAO_ADDR here; the unit reads it (EnvironmentFile).
 openbao_agent_addr_file: /run/openbao-agent/addr.env
 # A loopback API proxy for apps on this machine, so an app follows the Agent to

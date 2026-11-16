@@ -9,7 +9,7 @@ US$12 a month.
 | `linode_instance.openbao` | Ubuntu 26.04, no swap (Linode adds a swap disk anyway; the openbao role turns it off, #543), no public SSH key, no Linode backups (Raft snapshots go to R2 every hour) |
 | `linode_firewall.openbao` | Inbound: drop everything. Outbound: open (apt, Tailscale, the OpenBao release, R2). Attached through the instance's `firewall_id`, so it is in place at first boot |
 | `tailscale_tailnet_key.join` | A single-use, pre-approved key tagged `tag:openbao` that expires after one hour. The host uses it at first boot |
-| `linode_instance.raft_node`, `linode_firewall.raft_node`, `tailscale_tailnet_key.raft_node` | Nodes prod-forge-openbao-2 and -3 (#742): same 2GB Sydney shape, one single-use join key each, inbound DROP, gateway deploy key only. Default workspace and production label only; never in the drill |
+| `linode_instance.raft_node`, `linode_firewall.raft_node`, `tailscale_tailnet_key.raft_node` | Nodes prod-forge-openbao-2 and -3 (#742), then -4 and -5 (five voters, as the OpenBao docs recommend; US$12 a month each): same 2GB Sydney shape, one single-use join key each, inbound DROP, gateway deploy key only. Default workspace and production label only; never in the drill |
 | `linode_instance.unseal`, `linode_firewall.unseal`, `tailscale_tailnet_key.unseal` | The transit unseal box `prod-forge-openbao-unseal` (#675): Nanode 1GB (`g6-nanode-1`), US$5 a month, the same shape as the main host, tag `tag:openbao-unseal`. Default workspace only (`unseal_box`, default `true`); the drill workspace never makes one |
 
 The stack builds the host and nothing inside it. At first boot, cloud-init

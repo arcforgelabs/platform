@@ -582,12 +582,13 @@ class IntegrationTests(unittest.TestCase):
         cases.append(("tools-run " + sha, ("/usr/local/sbin/platform-role-self", "tools", sha), True))
         # #1191: the customer Keycloak mail token into its two key files, Arc only.
         cases.append(("1191 keycloak-mail-delivery " + sha, ("/usr/local/sbin/platform-keycloak", "mail-delivery", sha), False))
-        for step in ("bootstrap-delivery", "management-handoff"):
+        for step in ("bootstrap-delivery", "bootstrap-regrant", "management-handoff"):
             cases.append(("1191 keycloak-" + step + " " + sha, ("/usr/local/sbin/platform-keycloak", step, sha), False))
         cases.append(("1212 bootstrap-apply-revoke " + sha, ("/usr/local/sbin/platform-order-setup", "bootstrap-apply-revoke", sha), False))
         cases.append(("1212 keycloak-host-key-scopes " + sha, ("/usr/local/sbin/platform-order-setup", "keycloak-host-key-scopes", sha), False))
         cases.append(("1212 keycloak-console-handoff " + sha, ("/usr/local/sbin/platform-keycloak", "console-handoff", sha), False))
         cases.append(("keycloak-playbook " + sha, ("/usr/local/sbin/platform-keycloak", "playbook", sha), False))
+        cases.append(("keycloak-staff-status " + sha, ("/usr/local/sbin/platform-keycloak", "staff-status", sha), False))
         # The go gate (#1306 step 1): a sitting of key entries and named-go wires, Arc only.
         import base64
         enc = lambda wire: base64.urlsafe_b64encode(wire.encode()).decode().rstrip("=")
@@ -638,7 +639,8 @@ class IntegrationTests(unittest.TestCase):
                      "key-window bootstrap-apply-revoke,keycloak-host-key-scopes",
                      "1191 keycloak-console-handoff " + sha, "keycloak-console-handoff " + sha, "1191 keycloak-migrate-management " + sha,
                      "1191 keycloak-bootstrap-delivery main", "1191 keycloak-management-handoff " + sha + " --force", "1212 keycloak-management-handoff " + sha, "1212 keycloak-console-handoff " + sha + " --rotate", "tofu-count-keycloak " + sha, "1191 tofu-count-../keycloak " + sha,
-                     "keycloak-playbook main", "keycloak-playbook " + sha + " --check", "1333 keycloak-playbook " + sha, "keycloak-realm " + sha):
+                     "keycloak-playbook main", "keycloak-playbook " + sha + " --check", "1333 keycloak-playbook " + sha, "keycloak-realm " + sha,
+                     "keycloak-staff-status main", "keycloak-staff-invite " + sha, "keycloak-staff-status " + sha + " samuel@arcforge.au"):
             with self.subTest(wire=wire), self.assertRaises(ValueError):
                 forced.commands(wire)
             with self.assertRaises(client.Refused), patch.object(client, "trusted_file") as read:
@@ -667,11 +669,13 @@ class IntegrationTests(unittest.TestCase):
         self.assertIn("mail-delivery", owner.STEPS)
         self.assertEqual(lanes["keycloak.playbook"]["lane"], "no-stop")
         self.assertIn("playbook", owner.STEPS)
+        self.assertEqual(lanes["keycloak.staff-status"]["lane"], "no-stop")
+        self.assertIn("staff-status", owner.STEPS)
         self.assertEqual(lanes["reviewed-apply.count"]["lane"], "one-sitting")  # it reads apply keys
         self.assertEqual(lanes["keycloak.console-handoff"]["lane"], "named-go")
         self.assertEqual(lanes["order-setup.keycloak-host-key-scopes"]["lane"], "named-go")
         self.assertIn("console-handoff", owner.STEPS)
-        for step in ("bootstrap-delivery", "management-handoff"):
+        for step in ("bootstrap-delivery", "bootstrap-regrant", "management-handoff"):
             self.assertIn(step, owner.STEPS)
             self.assertEqual(lanes["keycloak." + step]["lane"], "named-go")
         self.assertEqual(lanes["clawrouter.snapshot"]["lane"], "no-stop")  # read only
@@ -738,6 +742,45 @@ class IntegrationTests(unittest.TestCase):
                 with self.assertRaises(client.Refused), patch.object(client, "trusted_file") as read:
                     client.request(wire, cfg, data)
                 read.assert_not_called()
+
+    def test_staff_invite_reads_one_email_on_the_input_arc_only_named_go_never_detached(self):
+        # #1166: the stock set-up email for one managed staff email; the email is never in argv.
+        cfg = {"gateway_host": "gateway.example", "openbao_addr": "https://bao.example", "known_hosts": "/pins"}
+        sha = "a" * 40
+        wire = "1166 keycloak-staff-invite " + sha
+        row = ("/usr/local/sbin/platform-keycloak", "staff-invite", sha)
+        email = b"ops.person@arcforge.au\n"  # synthetic
+        self.assertEqual(forced.commands(wire), [row])
+        self.assertTrue(forced.takes_input(forced.commands(wire)))
+        import tomllib
+        sudoers = (ROOT / "ansible/roles/gateway-runner/templates/openclaw-operator-sudoers.j2").read_text()
+        self.assertIn("arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-keycloak ^staff-invite [0-9a-f]{40}$", sudoers)
+        self.assertTrue(forced.needs_go(forced.commands(wire)))
+        lanes = tomllib.loads((ROOT / "scripts/gateway/lanes.toml").read_text())["job"]
+        self.assertEqual(lanes["keycloak.staff-invite"]["lane"], "named-go")
+        # Never detached: a job has no session input.
+        with self.assertRaises(ValueError), patch.object(forced, "job_root", side_effect=AssertionError("job folder reached")):
+            forced.start_job(wire, "arc-operator")
+        for bad, data in ((wire, None), ("job-start " + wire, email), ("job-start " + wire, None),
+                          ("1166 keycloak-staff-invite main", email), ("keycloak-staff-invite " + sha, email),
+                          ("1166 keycloak-staff-invite " + sha + " x", email)):
+            with self.subTest(bad=bad), self.assertRaises(client.Refused), patch.object(client, "trusted_file") as read:
+                client.request(bad, cfg, data)
+            read.assert_not_called()
+        with patch.object(client, "trusted_file", side_effect=RuntimeError("credentials reached")):
+            with self.assertRaises(client.Refused):
+                client.request(wire, dict(cfg, machine_identity="prod-arc-maint-01"), email)
+            with self.assertRaises(RuntimeError):
+                client.request(wire, cfg, email)
+        with patch.object(client, "request", return_value=b"") as request:
+            self.assertEqual(client.staff_invite(sha, "ops.person@arcforge.au", cfg), {"job": "keycloak-staff-invite", "sent": "once"})
+            request.assert_called_once_with(wire, cfg, email)
+            request.reset_mock()
+            for bad_sha, bad_email in (("main", "ops.person@arcforge.au"), (sha, "identity@arcforge.au"), (sha, "Ops@arcforge.au"),
+                                       (sha, "ops.person@example.com"), (sha, "ops.person@arcforge.au\nx@arcforge.au"), (sha, b"ops@arcforge.au")):
+                with self.subTest(bad_sha=bad_sha, bad_email=bad_email), self.assertRaises(client.Refused):
+                    client.staff_invite(bad_sha, bad_email, cfg)
+            request.assert_not_called()
 
     def test_place_key_checks_the_form_first_and_the_key_goes_on_the_input_only(self):
         cfg = {"gateway_host": "gateway.example"}
@@ -883,6 +926,25 @@ class IntegrationTests(unittest.TestCase):
                 client.deliver_approval(123, cfg, lambda **_: {"accepted": False}, audience=cfg["samuel_private_audience"], expected_path="kv-admin/data/cloudflare/master")
             self.assertNotIn(uri, str(error.exception))
 
+    def test_config_without_staff_issuer_uses_the_pinned_staff_realm(self):
+        # Deploy #1334 and #1357: Haven's config had no staff_issuer, and the pickup stopped on a bare KeyError.
+        cfg = {"samuel_private_audience": "private:samuel-fixture"}
+        def pickup(uri):
+            return json.dumps({"pid": 123, "verification_uri_complete": uri,
+                               "request_path": "kv-admin/data/cloudflare/master", "user_code": "SYNTHETIC"}).encode()
+        sent = []
+        good = client.STAFF_ISSUER + "/device?user_code=SYNTHETIC"
+        with patch.object(client, "request", return_value=pickup(good)):
+            receipt = client.deliver_approval(123, cfg, lambda **m: sent.append(m) or {"accepted": True, "id": "r1"},
+                                              audience=cfg["samuel_private_audience"], expected_path="kv-admin/data/cloudflare/master")
+        self.assertTrue(receipt["delivered"])
+        self.assertIn(good, sent[0]["message"])
+        for bad in (b'{"pid": 123}', b"[]", pickup("https://staff.example/realms/staff/device?user_code=SYNTHETIC")):
+            with self.subTest(bad=bad), patch.object(client, "request", return_value=bad), self.assertRaises(client.Refused):
+                client.deliver_approval(123, cfg, lambda **m: {"accepted": True, "id": "r2"},
+                                        audience=cfg["samuel_private_audience"], expected_path="kv-admin/data/cloudflare/master")
+        self.assertEqual(len(sent), 1)
+
     def test_admit_checks_the_route_and_sudo_and_runs_nothing(self):
         # Deploy gate step 2: an agent asks "would the gateway admit this job?" before the go.
         sha = "a" * 40
@@ -1020,7 +1082,7 @@ class GoGate(unittest.TestCase):
             "1191 keycloak-bootstrap-delivery " + sha: True, "1212 keycloak-host-key-scopes " + sha: True,
             "1212 bootstrap-apply-revoke " + sha: True,
             "1212 keycloak-console-handoff " + sha: True, "staff-keycloak-apply " + sha: False,
-            "keycloak-playbook " + sha: False,
+            "keycloak-playbook " + sha: False, "keycloak-staff-status " + sha: False,
             "openbao-agent " + sha: False, "wazuh-status": False, "wazuh-alloy-pause": True,
             "wazuh-manager-check " + sha: False, "wazuh-agent-gateway " + sha: False,
             "846 team-apply " + sha: False, "846 team-tunnel-proof " + sha: False,
@@ -1147,8 +1209,21 @@ class GoGate(unittest.TestCase):
                 for bad in ((claim[0], claim[1][:63]), (claim[0], "--check"), (claim[0], claim[1], claim[1]),
                             (claim[0], "--go", claim[1])):
                     self.assertFalse(admits(account, bad))
+        # A go-only sitting with no digest (15 Nov 2026: sudo refused it, see below).
+        self.assertTrue(admits("arc-operator", forced.commands("sitting - - | 1166 order-place-key-openai-boxes")[0]))
         # The plain key window has no sudo row any more: a window opens only as a sitting.
         self.assertFalse(admits("arc-operator", ("/usr/local/sbin/platform-key-window", "keycloak-host-key-scopes")))
+
+    def test_sudo_regex_repeat_counts_stay_within_posix(self):
+        # sudo compiles each ^...$ rule with POSIX regcomp, which refuses a repeat count over
+        # RE_DUP_MAX (255); the rule then matches nothing and sudo asks for a password.
+        # Python's re accepts such counts, so the tests above cannot see it (a {3,399} in the
+        # sitting row stopped the first go-only sitting on 15 Nov 2026).
+        for name in ("openclaw-operator-sudoers.j2", "sudoers-operators.j2"):
+            text = (ROOT / "ansible/roles/gateway-runner/templates" / name).read_text()
+            for low, high in re.findall(r"\{([0-9]+)(?:,([0-9]*))?\}", text):
+                with self.subTest(template=name, count=(low, high)):
+                    self.assertLessEqual(max(int(low), int(high or 0)), 255)
 
     def test_a_detached_named_go_job_carries_its_claim(self):
         wire = "1212 keycloak-host-key-scopes " + self.SHA

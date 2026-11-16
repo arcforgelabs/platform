@@ -15,6 +15,17 @@ const alertTone = {
 
 // The page frame for every sign-in page: mark, card, message, footer.
 // Based on keycloakify/login/Template (MIT), restyled for Arc Forge.
+// The footer links wait for V1: the privacy and service status pages are
+// not ready (Samuel, 15 Nov 2026). Turn them on in V1 by setting this to
+// true.
+const showFooterLinks = false
+const footerLinks = showFooterLinks
+  ? [
+      { href: 'https://arcforge.au/privacy', label: 'Privacy' },
+      { href: 'https://status.arcforge.au', label: 'Service status' },
+    ]
+  : []
+
 export default function Template(props: TemplateProps<KcContext, I18n>) {
   const {
     displayInfo = false,
@@ -119,14 +130,15 @@ export default function Template(props: TemplateProps<KcContext, I18n>) {
       </main>
 
       <footer className='mt-6 flex flex-col items-center gap-3 text-xs text-muted-foreground'>
-        <div className='flex gap-4'>
-          <a href='https://arcforge.au/privacy' className='hover:text-foreground'>
-            Privacy
-          </a>
-          <a href='https://status.arcforge.au' className='hover:text-foreground'>
-            Service status
-          </a>
-        </div>
+        {footerLinks.length !== 0 && (
+          <div className='flex gap-4'>
+            {footerLinks.map(({ href, label }) => (
+              <a key={href} href={href} className='hover:text-foreground'>
+                {label}
+              </a>
+            ))}
+          </div>
+        )}
         {enabledLanguages.length > 1 && (
           <nav
             aria-label={msgStr('languages')}

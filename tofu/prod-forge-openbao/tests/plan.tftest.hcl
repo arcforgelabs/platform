@@ -132,7 +132,7 @@ run "wrong_label_refused" {
 run "additional_voters" {
   command = plan
   assert {
-    condition     = toset(keys(linode_instance.raft_node)) == toset(["prod-forge-openbao-2", "prod-forge-openbao-3"])
+    condition     = toset(keys(linode_instance.raft_node)) == toset(["prod-forge-openbao-2", "prod-forge-openbao-3", "prod-forge-openbao-4", "prod-forge-openbao-5"])
     error_message = "Exactly two additional voters; do not rename the existing main host."
   }
   assert {

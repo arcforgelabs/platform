@@ -134,7 +134,7 @@
       - "'permittty no' in platform_operator_sshd_effective.stdout_lines"
       - "'passwordauthentication no' in platform_operator_sshd_effective.stdout_lines"
       - "'pubkeyacceptedalgorithms ssh-ed25519-cert-v01@openssh.com' in platform_operator_sshd_effective.stdout_lines"
-      - "'authorizedkeysfile /etc/arcforge/platform/{{ platform_cert_operator.file }}.authorized_keys' in platform_operator_sshd_effective.stdout_lines"
+      - "('authorizedkeysfile /etc/arcforge/platform/' ~ platform_cert_operator.file ~ '.authorized_keys') in platform_operator_sshd_effective.stdout_lines"
       - "'forcecommand /usr/local/libexec/platform-runner/platform-operator-command' in platform_operator_sshd_effective.stdout_lines"
   when: platform_cert_operator.enabled | bool
 
@@ -148,5 +148,5 @@
 - name: Refuse ineffective full-config operator revocation
   ansible.builtin.assert:
     that:
-      - "'{{ platform_cert_operator.account }}' in (platform_operator_revoked_effective.stdout_lines | select('match', '^denyusers ') | join(' ')).split()"
+      - "platform_cert_operator.account in (platform_operator_revoked_effective.stdout_lines | select('match', '^denyusers ') | join(' ')).split()"
   when: platform_cert_operator.revoke | bool

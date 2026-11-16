@@ -308,6 +308,12 @@ key files under one device approval for the listed steps; see
 Keycloak role run at reviewed main. The gateway fetches the pinned theme JAR
 with a read-only token and checks its SHA-256 (#1333). Lane no-stop, like
 `staff-keycloak-apply`.
+`keycloak-staff-status SHA` runs `platform-keycloak staff-status`: read-only,
+it shows each managed application staff person in realm `arcforge` (enabled,
+email verified, required actions). It sends no email. Lane no-stop.
+`1166 keycloak-staff-invite SHA` runs `platform-keycloak staff-invite` with one
+managed staff email on this session's input (plain form only). It sends the
+stock set-up email once and is never retried. Lane named-go.
 `1191 keycloak-mail-delivery SHA` runs `platform-keycloak mail-delivery`: it
 copies the customer Keycloak management client and mail token from OpenBao into
 `plan/keycloak.env` and `apply/keycloak.env`, which are the only key files the
@@ -318,6 +324,9 @@ SHA` (both named go) make the first durable management client under the
 count gate: the master bootstrap client goes into `apply/keycloak.env` only
 for the count and the reviewed apply, then the handoff stores the new client
 in OpenBao and puts it in both files in its place (tofu/keycloak README).
+`1191 keycloak-bootstrap-regrant SHA` (named go) does the same delivery once
+that client exists, for an apply that gives it a management role it cannot
+grant itself (#1357); `1191 keycloak-management-handoff SHA` puts it back.
 `1212 keycloak-host-key-scopes SHA` runs `platform-order-setup
 keycloak-host-key-scopes`: the console's key job for the two tofu/keycloak-host
 Cloudflare tokens, which adds the Access groups of the admin route (named go,
