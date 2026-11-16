@@ -38,8 +38,10 @@ resource "keycloak_openid_client" "management" {
   }
 }
 
+# Wait for the management client on first creation, not every realm update.
+# Realm changes must not defer these lookups and replace role assignments.
 data "keycloak_openid_client" "realm_management" {
-  realm_id  = keycloak_realm.arcforge.id
+  realm_id  = keycloak_openid_client.management.realm_id
   client_id = "realm-management"
 }
 
@@ -53,7 +55,7 @@ locals {
 
 data "keycloak_role" "management" {
   for_each  = local.management_roles
-  realm_id  = keycloak_realm.arcforge.id
+  realm_id  = keycloak_openid_client.management.realm_id
   client_id = data.keycloak_openid_client.realm_management.id
   name      = each.value
 }
