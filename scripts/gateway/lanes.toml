@@ -51,6 +51,10 @@ why = "copies the customer Keycloak mail token from OpenBao into its plan and ap
 lane = "no-stop"
 why = "customer sign-in server role run at reviewed main, like staff-keycloak.apply; the gateway fetches the pinned theme JAR and checks its SHA-256 (#1333)"
 
+[job."keycloak.staff-status"]
+lane = "no-stop"
+why = "read-only: GETs only the managed application staff subjects in realm arcforge and prints enabled, email verified and required actions (tofu/keycloak README); sends nothing"
+
 [job."reviewed-apply.count"]
 lane = "one-sitting"
 why = "plans tofu/keycloak or tofu/keycloak-host with their apply keys and prints only addresses and counts; never applies (#1191)"

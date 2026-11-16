@@ -32,6 +32,8 @@ arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-keycloak ^mail-delive
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-keycloak ^(bootstrap-delivery|management-handoff) [0-9a-f]{40}$
 # #1333: the customer Keycloak role run (playbooks/keycloak.yml), like staff-keycloak apply.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-keycloak ^playbook [0-9a-f]{40}$
+# #1166: read-only state of the managed application staff in realm arcforge (no invite).
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-keycloak ^staff-status [0-9a-f]{40}$
 # #1212/#1166: the console's two Keycloak admin keys from state outputs into OpenBao, check-and-set 0.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-keycloak ^console-handoff [0-9a-f]{40}$
 # #1212 step 2: the Access groups of the console's admin route on the two tofu/keycloak-host Cloudflare keys.
