@@ -196,6 +196,31 @@ class PlaceKeyTests(unittest.TestCase):
             code, _, _ = self.run_main(["apply/keycloak.env", name, "--replace"], value)
             self.assertEqual(code, 1, (name, value))
 
+    def test_ses_smtp_key_goes_only_in_the_keycloak_env_files(self):
+        # tofu/keycloak mail-ses.tf: the SES SMTP user name and password.
+        good = {"TF_VAR_ses_smtp_username": "AKIA" + "A1" * 8,
+                "TF_VAR_ses_smtp_password": "B" + "x/+9" * 10 + "abc"}
+        for env in ("plan", "apply"):
+            target = os.path.join(self.dir, env, "keycloak.env")
+            os.makedirs(os.path.dirname(target), 0o700, exist_ok=True)
+            with open(target, "w") as stream:
+                stream.write("AWS_ACCESS_KEY_ID=preserved\n")
+            os.chmod(target, 0o600)
+            for name, value in good.items():
+                code, out, err = self.run_main([f"{env}/keycloak.env", name, "--replace"], value + "\n")
+                self.assertEqual(code, 0, (name, err))
+                self.assertNotIn(value, out + err)
+                self.assertIn(f"{name}={value}\n", self.read(target))
+            self.assertIn("AWS_ACCESS_KEY_ID=preserved\n", self.read(target))
+        for name, value in good.items():
+            code, _, _ = self.run_main(["apply/tailscale.env", name], value)
+            self.assertEqual(code, 1, name)
+        for name, value in (("TF_VAR_ses_smtp_username", "ASIA" + "A1" * 8),
+                            ("TF_VAR_ses_smtp_password", good["TF_VAR_ses_smtp_password"][:43] + "="),
+                            ("TF_VAR_ses_smtp_password", good["TF_VAR_ses_smtp_password"] + "\nX=1")):
+            code, _, _ = self.run_main(["apply/keycloak.env", name, "--replace"], value)
+            self.assertEqual(code, 1, (name, value))
+
     def test_ci_runner_app_goes_only_in_its_apply_file(self):
         # tofu/ci-runner (#1316): the runner App id and its base64 PEM key.
         target = os.path.join(self.dir, "apply", "ci-runner.env")

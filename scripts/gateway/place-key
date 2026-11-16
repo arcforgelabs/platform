@@ -129,6 +129,10 @@ NAMES = (
     "TF_VAR_google_client_id", "TF_VAR_google_client_secret",
     "TF_VAR_microsoft_client_id", "TF_VAR_microsoft_client_secret",
     "TF_VAR_github_client_id", "TF_VAR_github_client_secret",
+    # tofu/keycloak mail-ses.tf: Keycloak's Amazon SES SMTP user name and
+    # password, placed by scripts/aws/ses-mail smtp-key. Only
+    # plan/keycloak.env and apply/keycloak.env accept them.
+    "TF_VAR_ses_smtp_username", "TF_VAR_ses_smtp_password",
     # tofu/ci-runner (#1316): the runner App's id (not secret) and its
     # private key (base64 of the PEM, one line). Only apply/ci-runner.env
     # accepts them: a plan runs without them.
@@ -204,6 +208,12 @@ KEYCLOAK_IDP_RES = {
     "TF_VAR_github_client_secret": re.compile(r"^[0-9a-f]{40}$"),
 }
 VALUE_RES.update(KEYCLOAK_IDP_RES)
+# An IAM access key id, and the SES SMTP password made from its secret:
+# base64 of 33 bytes, so 44 characters with no '=' padding.
+KEYCLOAK_IDP_RES["TF_VAR_ses_smtp_username"] = re.compile(r"^AKIA[A-Z0-9]{16}$")
+KEYCLOAK_IDP_RES["TF_VAR_ses_smtp_password"] = re.compile(r"^[A-Za-z0-9+/]{44}$")
+VALUE_RES["TF_VAR_ses_smtp_username"] = KEYCLOAK_IDP_RES["TF_VAR_ses_smtp_username"]
+VALUE_RES["TF_VAR_ses_smtp_password"] = KEYCLOAK_IDP_RES["TF_VAR_ses_smtp_password"]
 KEYCLOAK_ENV_FILES = ("plan/keycloak.env", "apply/keycloak.env")
 GRAFANA_ONLY_NAMES = ("TF_VAR_irm_username", "TF_VAR_sentry_read_token")
 CI_RUNNER_NAMES = ("TF_VAR_ci_runner_app_id", "TF_VAR_ci_runner_app_key")

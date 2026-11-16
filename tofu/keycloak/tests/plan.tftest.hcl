@@ -392,3 +392,77 @@ run "sign_in_rule_flow_names_have_no_comma" {
     error_message = "A flow alias has a comma; Keycloak refuses it."
   }
 }
+
+# Synthetic DKIM tokens and SMTP key, in the forms scripts/aws/ses-mail gives.
+run "ses_off_by_default_adds_nothing" {
+  command = plan
+
+  assert {
+    condition     = length(cloudflare_dns_record.ses_dkim) == 0 && length(cloudflare_dns_record.ses_bounce_mx) == 0 && keycloak_realm.arcforge.smtp_server[0].host == "smtp.mx.cloudflare.net"
+    error_message = "With no DKIM tokens the stack adds no name record and mail stays on Cloudflare."
+  }
+}
+
+run "ses_records_while_mail_stays_on_cloudflare" {
+  command = plan
+
+  variables {
+    ses_dkim_tokens = ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "cccccccccccccccccccccccccccccccc"]
+  }
+
+  assert {
+    condition     = length(cloudflare_dns_record.ses_dkim) == 3 && cloudflare_dns_record.ses_dkim[0].name == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa._domainkey.accounts.arcforge.au" && cloudflare_dns_record.ses_dkim[0].content == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.dkim.amazonses.com" && !cloudflare_dns_record.ses_dkim[0].proxied
+    error_message = "Three seal key aliases on child names of the sign-in host, not proxied."
+  }
+
+  assert {
+    condition     = cloudflare_dns_record.ses_bounce_mx[0].name == "bounce.accounts.arcforge.au" && cloudflare_dns_record.ses_bounce_mx[0].content == "feedback-smtp.ap-southeast-2.amazonses.com" && strcontains(cloudflare_dns_record.ses_bounce_spf[0].content, "include:amazonses.com")
+    error_message = "Bounces return to bounce.<sign-in host> in Sydney, with its own sender record."
+  }
+
+  assert {
+    condition     = keycloak_realm.arcforge.smtp_server[0].host == "smtp.mx.cloudflare.net"
+    error_message = "The records alone do not move mail."
+  }
+}
+
+run "ses_relay_sends_on_port_2587" {
+  command = plan
+
+  variables {
+    ses_dkim_tokens   = ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "cccccccccccccccccccccccccccccccc"]
+    mail_relay        = "ses"
+    ses_smtp_username = "AKIASYNTHETIC0000000"
+    ses_smtp_password = "BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+  }
+
+  assert {
+    condition     = keycloak_realm.arcforge.smtp_server[0].host == "email-smtp.ap-southeast-2.amazonaws.com" && keycloak_realm.arcforge.smtp_server[0].port == "2587" && keycloak_realm.arcforge.smtp_server[0].starttls && !keycloak_realm.arcforge.smtp_server[0].ssl
+    error_message = "SES mail goes to Sydney on port 2587 with STARTTLS."
+  }
+
+  assert {
+    condition     = keycloak_realm.arcforge.smtp_server[0].from == "noreply@accounts.arcforge.au"
+    error_message = "The sender stays the same."
+  }
+}
+
+run "ses_relay_refused_without_records_or_key" {
+  command = plan
+
+  variables {
+    mail_relay = "ses"
+  }
+
+  expect_failures = [terraform_data.mail_relay_guard]
+}
+
+run "dkim_tokens_are_all_three_or_none" {
+  command = plan
+
+  variables {
+    ses_dkim_tokens = ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
+  }
+
+  expect_failures = [var.ses_dkim_tokens]
+}
