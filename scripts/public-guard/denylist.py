@@ -15,7 +15,8 @@ to NGRAM words in it folds to a listed term.
     denylist.py build --terms FILE [--customers DIR] [--output FILE]
 
 The key is PLATFORM_DENY_KEY: at least 32 bytes as hex. Every caller fails
-closed: no key, or an empty list, is an error, never a pass. A match prints
+closed: no key, a key that fails the list's key-check line, or an empty list
+is an error, never a pass. A match prints
 the file and line only, so the check never echoes a name into a log.
 """
 from __future__ import annotations
@@ -32,6 +33,9 @@ HERE = Path(__file__).resolve().parent
 LIST = HERE / "deny-hashes.txt"
 NGRAM = 4
 CONTEXT = b"arcforge-deny-v1\0"
+# The list's first data line is "key-check <digest>": the HMAC of this fixed
+# string. A wrong key would match nothing (fail open), so it refuses instead.
+KEY_CHECK = "arcforge-deny-key-check"
 DIGEST_CHARS = 32
 WORD = re.compile(r"[a-z0-9]+")
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)")
@@ -64,19 +68,32 @@ def load_key(environ=os.environ) -> bytes:
     return key
 
 
-def load_list(path: Path = LIST) -> frozenset:
+def key_check(key: bytes) -> str:
+    return hmac.new(key, b"key-check\0" + KEY_CHECK.encode(), hashlib.sha256).hexdigest()[:DIGEST_CHARS]
+
+
+def load_list(path: Path = LIST, key: bytes = None) -> frozenset:
+    """The digests. With key, the list's key-check line must match it."""
     if not path.is_file():
         raise NotReady(f"no deny list at {path}")
     hashes = set()
+    check = None
     for line in path.read_text().splitlines():
         line = line.strip()
         if not line or line.startswith("#"):
+            continue
+        if line.startswith("key-check "):
+            check = line.split(" ", 1)[1].strip()
             continue
         if not re.fullmatch(r"[0-9a-f]{%d}" % DIGEST_CHARS, line):
             raise NotReady(f"bad line in {path.name}")
         hashes.add(line)
     if not hashes:
         raise NotReady(f"{path.name} is empty: build it with the key first")
+    if check is None:
+        raise NotReady(f"{path.name} has no key-check line")
+    if key is not None and not hmac.compare_digest(check, key_check(key)):
+        raise NotReady("PLATFORM_DENY_KEY is not the key this list was built with")
     return frozenset(hashes)
 
 
@@ -88,7 +105,8 @@ class Matcher:
 
     @classmethod
     def ready(cls, path: Path = LIST, environ=os.environ) -> "Matcher":
-        return cls(load_key(environ), load_list(path))
+        key = load_key(environ)
+        return cls(key, load_list(path, key))
 
     def hit(self, text: str) -> bool:
         words = WORD.findall(text.lower())
@@ -132,7 +150,7 @@ def build(key: bytes, terms: list) -> str:
     hashes = sorted({digest(key, t) for t in folded})
     head = ("# Keyed-hash deny list (scripts/public-guard/denylist.py). No names here:\n"
             "# each line is HMAC-SHA256 of one folded term. Rebuild with `denylist.py build`.\n")
-    return head + "".join(h + "\n" for h in hashes)
+    return head + f"key-check {key_check(key)}\n" + "".join(h + "\n" for h in hashes)
 
 
 def main(argv=None) -> int:
