@@ -124,9 +124,9 @@ class Names(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(deny().matches(text), 0)
 
-    def test_without_the_key_nothing_can_be_tested(self):
-        other = lg.Names.ready(DENY_LIST, {"PLATFORM_DENY_KEY": OTHER_KEY.hex()})
-        self.assertEqual(other.matches("Tamsin Ilvaro"), 0)
+    def test_another_key_is_refused_not_passed(self):
+        with self.assertRaisesRegex(lg.Refusal, "cannot run"):
+            lg.Names.ready(DENY_LIST, {"PLATFORM_DENY_KEY": OTHER_KEY.hex()})
 
 
 class SecretShapes(unittest.TestCase):
