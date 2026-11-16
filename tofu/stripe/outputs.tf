@@ -39,8 +39,9 @@ output "gst_tax_rates" {
   value       = var.tax_and_portal ? { for k, r in stripe_tax_rate.gst : k => r.id } : null
 }
 
-# For a later console portal session (not wired yet).
+# For tofu/console TF_VAR_portal_configuration (the PORTAL_CONFIGURATION
+# binding, ui/worker/routes/billing.ts).
 output "portal_configuration_id" {
-  description = "The customer portal configuration: card change and invoice history only."
+  description = "The customer portal configuration: card, invoices and cancel with a reason step."
   value       = one(stripe_billing_portal_configuration.console[*].id)
 }

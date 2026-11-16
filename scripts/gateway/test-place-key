@@ -479,7 +479,9 @@ class PlaceKeyTests(unittest.TestCase):
                                          ("apply/console.env", "TF_VAR_checkout_coupons", coupons),
                                          ("apply/console.env", "TF_VAR_checkout_coupons", "{}"),
                                          ("plan/console.env", "TF_VAR_gst_tax_rates", '{"exclusive":"txr_1AbCd","inclusive":"txr_2AbCd"}'),
-                                         ("apply/console.env", "TF_VAR_gst_tax_rates", '{"exclusive":"txr_1AbCd","inclusive":"txr_2AbCd"}')):
+                                         ("apply/console.env", "TF_VAR_gst_tax_rates", '{"exclusive":"txr_1AbCd","inclusive":"txr_2AbCd"}'),
+                                         ("plan/console.env", "TF_VAR_portal_configuration", "bpc_1AbCd"),
+                                         ("apply/console.env", "TF_VAR_portal_configuration", "bpc_1AbCd")):
             code, out, err = self.run_main([destination, name, "--replace"], value)
             self.assertEqual(code, 0, err)
             self.assertNotIn(value, out + err)
@@ -494,7 +496,9 @@ class PlaceKeyTests(unittest.TestCase):
                                          ("apply/console.env", "TF_VAR_checkout_coupons", '{"deal":{"coupon":"co_1","products":[]}}'),
                                          ("apply/console.env", "TF_VAR_stripe_api_key", key),
                                          ("apply/tailscale.env", "TF_VAR_gst_tax_rates", '{"exclusive":"txr_1AbCd","inclusive":"txr_2AbCd"}'),
-                                         ("apply/console.env", "TF_VAR_gst_tax_rates", '{"exclusive":"txr_1AbCd"}')):
+                                         ("apply/console.env", "TF_VAR_gst_tax_rates", '{"exclusive":"txr_1AbCd"}'),
+                                         ("apply/tailscale.env", "TF_VAR_portal_configuration", "bpc_1AbCd"),
+                                         ("apply/console.env", "TF_VAR_portal_configuration", "cs_1AbCd")):
             code, _, _ = self.run_main([destination, name, "--replace"], value)
             self.assertEqual(code, 1, (destination, name))
 

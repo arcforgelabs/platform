@@ -107,6 +107,7 @@ NAMES = (
     # apply/console.env; the price list in both console files.
     "TF_VAR_stripe_secret_key", "TF_VAR_stripe_webhook_secret",
     "TF_VAR_checkout_price_ids", "TF_VAR_checkout_coupons", "TF_VAR_gst_tax_rates",
+    "TF_VAR_portal_configuration",
     # tofu/console customer accounts (accounts.tf, platform#821): the
     # console-accounts client secret, the Access service token of the
     # Keycloak admin API and that API's address. Root copies them from
@@ -174,6 +175,8 @@ _COUPON = _SKU + r':\{"coupon":"[A-Za-z0-9_-]{1,64}","products":\[' + _SKU + r'(
 VALUE_RES["TF_VAR_checkout_coupons"] = re.compile(r'^\{(' + _COUPON + r'(,' + _COUPON + r'){0,19})?\}$')
 # One JSON object: the two GST tax rate IDs (tofu/stripe output gst_tax_rates).
 VALUE_RES["TF_VAR_gst_tax_rates"] = re.compile(r'^\{"exclusive":"txr_[A-Za-z0-9]{1,64}","inclusive":"txr_[A-Za-z0-9]{1,64}"\}$')
+# The customer portal configuration ID (tofu/stripe output portal_configuration_id).
+VALUE_RES["TF_VAR_portal_configuration"] = re.compile(r'^bpc_[A-Za-z0-9]{1,64}$')
 # One JSON object: the three Metronome IDs, lowercase UUIDs, in this order.
 _UUID = r'"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"'
 VALUE_RES["TF_VAR_metronome_config"] = re.compile(
@@ -376,7 +379,8 @@ def place_env(secrets: str, target: str, name: str, value: str, replace: bool) -
         die(f"{name} goes only in apply/console.env")
     if name == "TF_VAR_stripe_api_key" and target not in STRIPE_ENV_FILES:
         die(f"{name} goes only in {' or '.join(STRIPE_ENV_FILES)}")
-    if name in ("TF_VAR_checkout_price_ids", "TF_VAR_checkout_coupons", "TF_VAR_gst_tax_rates", "TF_VAR_metronome_config") and target not in CONSOLE_ENV_FILES:
+    if name in ("TF_VAR_checkout_price_ids", "TF_VAR_checkout_coupons", "TF_VAR_gst_tax_rates", "TF_VAR_portal_configuration",
+                "TF_VAR_metronome_config") and target not in CONSOLE_ENV_FILES:
         die(f"{name} goes only in {' or '.join(CONSOLE_ENV_FILES)}")
     if name == "TF_VAR_credit_packs":
         if target not in CONSOLE_ENV_FILES:

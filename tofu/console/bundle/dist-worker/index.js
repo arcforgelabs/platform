@@ -914,7 +914,9 @@ var MATRIX = {
   "boxes.users.manage": ["owner", "admin"],
   "boxes.buy": ["owner"],
   // The account's sign-in rule (keycloak.ts): the Owner's choice.
-  "signin.manage": ["owner"]
+  "signin.manage": ["owner"],
+  // The card, the invoices and a cancel (Stripe customer portal).
+  "billing.manage": ["owner"]
 };
 function allowed(role, permission) {
   return MATRIX[permission].includes(role);
@@ -22791,6 +22793,95 @@ async function orderRoute(request, ctx, orders, accountId, orderId) {
 __name(orderRoute, "orderRoute");
 var handleAccounts = /* @__PURE__ */ __name((request, ctx) => accountsRoute((c) => ordersFrom(c.checkout ?? {}))(request, ctx), "handleAccounts");
 
+// worker/routes/billing.ts
+var ACCOUNT_ID4 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
+var CONFIGURATION = /^bpc_[A-Za-z0-9]{1,64}$/;
+function portalFrom(env) {
+  const live = keyMode(env.STRIPE_SECRET_KEY);
+  if (live === null || !CONFIGURATION.test(env.PORTAL_CONFIGURATION || "") || !env.CHECKOUT_ORIGIN)
+    return null;
+  const stripe = new stripe_esm_worker_default(env.STRIPE_SECRET_KEY, {
+    httpClient: stripe_esm_worker_default.createFetchHttpClient(),
+    maxNetworkRetries: 0,
+    timeout: 1e4
+  });
+  return {
+    async customerOf(sessionId) {
+      const session = await stripe.checkout.sessions.retrieve(sessionId);
+      if (session.livemode !== live) return null;
+      return typeof session.customer === "string" ? session.customer : session.customer?.id ?? null;
+    },
+    async open(customer, returnUrl) {
+      const portal = await stripe.billingPortal.sessions.create({
+        customer,
+        configuration: env.PORTAL_CONFIGURATION,
+        return_url: returnUrl
+      });
+      return portal.url;
+    }
+  };
+}
+__name(portalFrom, "portalFrom");
+function billingRoute(portal) {
+  const route = /* @__PURE__ */ __name(async (request, ctx) => {
+    const m = /^\/api\/accounts\/([^/]+)\/billing\/portal$/.exec(
+      ctx.url.pathname
+    );
+    if (!m) return null;
+    const accountId = m[1];
+    if (!ACCOUNT_ID4.test(accountId)) throw new HttpError(404, "not found");
+    if (request.method !== "POST")
+      return json({ error: "method not allowed" }, 405);
+    if (!ctx.dir || !ctx.db) return json({ error: "not connected" }, 404);
+    await authorize(ctx.dir, ctx.identity, accountId, "billing.manage");
+    const port = portal(ctx);
+    if (!port) return json({ error: "Billing is not connected yet" }, 503);
+    let input2;
+    try {
+      input2 = await request.json();
+    } catch {
+      input2 = {};
+    }
+    const keys = input2 && typeof input2 === "object" ? Object.keys(input2) : [];
+    const wanted = input2?.order_id;
+    if (!input2 || typeof input2 !== "object" || Array.isArray(input2) || keys.some((k) => k !== "order_id") || wanted !== void 0 && typeof wanted !== "string")
+      return json({ error: "Only a box is accepted" }, 400);
+    const orders = (await ctx.db.prepare(
+      "SELECT id, sku, agent_name, session_id FROM checkout_orders WHERE account_id = ? AND paid_at IS NOT NULL AND session_id IS NOT NULL ORDER BY paid_at"
+    ).bind(accountId).all()).results;
+    if (!orders.length) return json({ error: "No paid box yet" }, 404);
+    const order = wanted !== void 0 ? orders.find((o) => o.id === wanted) : orders.length === 1 ? orders[0] : void 0;
+    if (!order) {
+      if (wanted !== void 0) throw new HttpError(404, "not found");
+      return json(
+        {
+          error: "Pick a box",
+          boxes: orders.map((o) => ({
+            order_id: o.id,
+            sku: o.sku,
+            name: o.agent_name
+          }))
+        },
+        409
+      );
+    }
+    const customer = await port.customerOf(order.session_id);
+    if (!customer) return json({ error: "Billing is not connected yet" }, 503);
+    const env = ctx.checkout ?? {};
+    const url = await port.open(customer, env.CHECKOUT_ORIGIN + "/billing");
+    if (new URL(url).origin !== "https://billing.stripe.com")
+      return json({ error: "Billing is not connected yet" }, 503);
+    await audit(ctx, accountId, "billing.portal", order.id);
+    return json({ url });
+  }, "route");
+  return route;
+}
+__name(billingRoute, "billingRoute");
+var handleBilling = /* @__PURE__ */ __name((request, ctx) => billingRoute((c) => portalFrom(c.checkout ?? {}))(
+  request,
+  ctx
+), "handleBilling");
+
 // worker/routes/boxes.ts
 var ACCOUNT = "(c[0-9a-hjkmnp-tv-z]{5})";
 var BOX = "([bc][0-9a-hjkmnp-tv-z]{5})";
@@ -22893,7 +22984,7 @@ var handleBoxes = /* @__PURE__ */ __name(async (request, ctx) => {
 }, "handleBoxes");
 
 // worker/routes/credits.ts
-var ACCOUNT_ID4 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
+var ACCOUNT_ID5 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
 function topUpsFrom(env) {
   return {
     packs: /* @__PURE__ */ __name(async () => packs(env).map(({ sku, label, price_cents }) => ({
@@ -22912,7 +23003,7 @@ function creditsRoute(topUps) {
     if (!ctx.dir || !ctx.identity.uid)
       return json({ error: "not connected" }, 404);
     const accountId = m[1];
-    if (!ACCOUNT_ID4.test(accountId)) throw new HttpError(404, "not found");
+    if (!ACCOUNT_ID5.test(accountId)) throw new HttpError(404, "not found");
     if (request.method !== "GET" && request.method !== "POST")
       return json({ error: "method not allowed" }, 405);
     await authorize(ctx.dir, ctx.identity, accountId, "boxes.buy");
@@ -22948,7 +23039,7 @@ var handleCredits = /* @__PURE__ */ __name((request, ctx) => creditsRoute((c) =>
 ), "handleCredits");
 
 // worker/routes/grants.ts
-var ACCOUNT_ID5 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
+var ACCOUNT_ID6 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
 var NAME2 = /^[a-z][a-z0-9-]{0,39}$/;
 var handleGrants = /* @__PURE__ */ __name(async (request, ctx) => {
   const match = /^\/api\/staff\/accounts\/([^/]+)\/grants(?:\/([^/]+))?$/.exec(
@@ -22959,7 +23050,7 @@ var handleGrants = /* @__PURE__ */ __name(async (request, ctx) => {
   if (!ctx.dir || !ctx.staffAccount || !ctx.db)
     return json({ error: "not found" }, 404);
   await authorize(ctx.dir, ctx.identity, ctx.staffAccount, "owners.manage");
-  if (!ACCOUNT_ID5.test(accountId)) throw new HttpError(404, "not found");
+  if (!ACCOUNT_ID6.test(accountId)) throw new HttpError(404, "not found");
   if (sku === void 0) {
     if (request.method !== "GET")
       return json({ error: "method not allowed" }, 405);
@@ -23269,6 +23360,7 @@ __name(reportOrder, "reportOrder");
 var routes = [
   handleAccounts,
   handleCredits,
+  handleBilling,
   handleGrants,
   handleCancelFeedback,
   handleTeam,

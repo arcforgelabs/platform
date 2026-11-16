@@ -325,6 +325,12 @@ run "public_checkout_with_every_value" {
     stripe_webhook_secret  = "whsec_fixture"
     checkout_coupons       = { arcforge-team-server = { coupon = "co_fixture1", products = ["team-server"] } }
     gst_tax_rates          = { exclusive = "txr_fixtureex", inclusive = "txr_fixtureinc" }
+    portal_configuration   = "bpc_fixture1"
+  }
+
+  assert {
+    condition     = one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "PORTAL_CONFIGURATION"]) == "bpc_fixture1"
+    error_message = "The portal binding is tofu/stripe's portal_configuration_id output."
   }
 
   assert {
@@ -391,6 +397,14 @@ run "gst_tax_rates_must_be_stripe_ids" {
     gst_tax_rates = { exclusive = "10", inclusive = "txr_ok" }
   }
   expect_failures = [var.gst_tax_rates]
+}
+
+run "portal_configuration_must_be_a_stripe_id" {
+  command = plan
+  variables {
+    portal_configuration = "cs_evil"
+  }
+  expect_failures = [var.portal_configuration]
 }
 
 run "no_checkout_without_its_values" {

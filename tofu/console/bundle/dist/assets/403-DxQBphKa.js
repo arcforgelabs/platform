@@ -1,0 +1,1 @@
+import{t as e}from"./forbidden-BYrM_ITu.js";var t=e;export{t as component};

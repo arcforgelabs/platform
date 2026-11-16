@@ -105,6 +105,13 @@ def stripe_values(dest, env):
         (target, "TF_VAR_gst_tax_rates", json.dumps({"exclusive": rates["exclusive"], "inclusive": rates["inclusive"]},
                                                     separators=(",", ":")))
         for target in ("apply/console.env", "plan/console.env")]
+    # The customer portal configuration (routes/billing.ts): null until
+    # tax_and_portal is on, like the tax rates.
+    portal = (outputs.get("portal_configuration_id") or {}).get("value")
+    if portal is not None and not (isinstance(portal, str) and re.fullmatch(r"bpc_[A-Za-z0-9]{1,64}", portal)):
+        raise ValueError("tofu/stripe has no valid portal configuration")
+    gst += [] if portal is None else [(target, "TF_VAR_portal_configuration", portal)
+                                      for target in ("apply/console.env", "plan/console.env")]
     # place-key owns the format checks, atomic writes and the protected targets.
     for target, name, value in gst + [("apply/console.env", "TF_VAR_stripe_webhook_secret", secret),
                                 ("apply/console.env", "TF_VAR_checkout_price_ids", compact),
@@ -114,7 +121,7 @@ def stripe_values(dest, env):
                                 ("apply/console.env", "TF_VAR_checkout_coupons", coupons_line),
                                 ("plan/console.env", "TF_VAR_checkout_coupons", coupons_line)]:
         subprocess.run([PLACE_KEY, target, name, "--replace"], input=value.encode(), env=env, capture_output=True, check=True)
-    print("platform-console: webhook secret, " + str(len(prices)) + " box prices and " + str(len(packs)) + " credit packs and " + str(len(found)) + " coupons placed" + (", GST tax rates placed" if gst else ", no GST tax rates yet") + "; run a console apply next", flush=True)
+    print("platform-console: webhook secret, " + str(len(prices)) + " box prices and " + str(len(packs)) + " credit packs and " + str(len(found)) + " coupons placed" + (", GST tax rates placed" if rates is not None else ", no GST tax rates yet") + (", portal placed" if portal is not None else "") + "; run a console apply next", flush=True)
     return 0
 
 

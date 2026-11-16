@@ -28,6 +28,7 @@ import {
   type KeycloakEnv,
 } from './keycloak'
 import { handleAccounts } from './routes/accounts'
+import { handleBilling } from './routes/billing'
 import { boxesOn, handleBoxes } from './routes/boxes'
 import { json, type Route, type RouteContext } from './routes/context'
 import { handleCredits } from './routes/credits'
@@ -50,6 +51,7 @@ export interface Env
 const routes: Route[] = [
   handleAccounts,
   handleCredits,
+  handleBilling,
   handleGrants,
   handleCancelFeedback,
   handleTeam,

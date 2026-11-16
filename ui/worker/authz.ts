@@ -18,6 +18,7 @@ export type Permission =
   | 'boxes.users.manage'
   | 'boxes.buy'
   | 'signin.manage'
+  | 'billing.manage'
 
 // Owner: everything. Admin: people and box lists, but never Owners or
 // Admins, never billing. User ('member' on the wire): their own view.
@@ -35,6 +36,8 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   'boxes.buy': ['owner'],
   // The account's sign-in rule (keycloak.ts): the Owner's choice.
   'signin.manage': ['owner'],
+  // The card, the invoices and a cancel (Stripe customer portal).
+  'billing.manage': ['owner'],
 }
 
 export function allowed(role: Role, permission: Permission): boolean {

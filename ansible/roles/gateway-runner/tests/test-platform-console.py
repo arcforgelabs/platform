@@ -83,8 +83,8 @@ class StripeValues(unittest.TestCase):
 
     GST = {"exclusive": "txr_1AbCd", "inclusive": "txr_2AbCd"}
 
-    def outputs(self, secret="whsec_" + "a1" * 20, prices=None, packs=None, coupons=COUPONS, gst=None):
-        return json.dumps({"promotion_coupons": {"value": coupons}, "gst_tax_rates": {"value": gst}, "webhook_secret": {"sensitive": True, "value": secret},
+    def outputs(self, secret="whsec_" + "a1" * 20, prices=None, packs=None, coupons=COUPONS, gst=None, portal=None):
+        return json.dumps({"promotion_coupons": {"value": coupons}, "gst_tax_rates": {"value": gst}, "portal_configuration_id": {"value": portal}, "webhook_secret": {"sensitive": True, "value": secret},
                            "box_price_ids": {"value": prices if prices is not None else {"team-server": "price_2AbCdEfGh", "personal": "price_1AbCdEfGh"}},
                            "credit_packs": {"value": packs if packs is not None else [{"sku": "credits-20", "label": "A$20 credits", "price_id": "price_3AbCdEfGh", "price_cents": 2000, "commit_cents": 1818}]}}).encode()
 
@@ -125,6 +125,29 @@ class StripeValues(unittest.TestCase):
                          [("apply/console.env", "TF_VAR_gst_tax_rates", '{"exclusive":"txr_1AbCd","inclusive":"txr_2AbCd"}'),
                           ("plan/console.env", "TF_VAR_gst_tax_rates", '{"exclusive":"txr_1AbCd","inclusive":"txr_2AbCd"}')])
         self.assertIn("GST tax rates placed", out.getvalue())
+
+    def test_places_the_portal_configuration_in_both_console_files_once_made(self):
+        calls = []
+        def run(cmd, **kw):
+            if cmd[0] == m.PLATFORM_TOFU:
+                return types.SimpleNamespace(returncode=0, stdout=self.outputs(gst=self.GST, portal="bpc_1AbCd"))
+            calls.append((cmd[1], cmd[2], kw["input"].decode()))
+            return types.SimpleNamespace(returncode=0)
+        with patch.object(m.subprocess, "run", side_effect=run), contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(m.stripe_values("/trusted", {}), 0)
+        self.assertEqual([c for c in calls if c[1] == "TF_VAR_portal_configuration"],
+                         [("apply/console.env", "TF_VAR_portal_configuration", "bpc_1AbCd"),
+                          ("plan/console.env", "TF_VAR_portal_configuration", "bpc_1AbCd")])
+        self.assertIn("portal placed", out.getvalue())
+        calls.clear()
+        def bad(cmd, **kw):
+            if cmd[0] == m.PLATFORM_TOFU:
+                return types.SimpleNamespace(returncode=0, stdout=self.outputs(portal="cs_evil"))
+            calls.append(cmd)
+            return types.SimpleNamespace(returncode=0)
+        with patch.object(m.subprocess, "run", side_effect=bad), self.assertRaises(ValueError):
+            m.stripe_values("/trusted", {})
+        self.assertEqual(calls, [])
 
     def test_refuses_missing_or_malformed_outputs_before_any_write(self):
         for data in (self.outputs(secret=None), self.outputs(secret="sk_test_x"), self.outputs(prices={}),
