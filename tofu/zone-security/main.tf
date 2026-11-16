@@ -1,5 +1,5 @@
-# Security settings for the zone (platform#191 lane F, #203). DNS records are
-# not here: GitOps step 5 imports them (#20, #199). This stack owns DNSSEC and
+# Security settings for the zone. DNS records are
+# not here: GitOps step 5 imports them. This stack owns DNSSEC and
 # the zone-wide TLS settings.
 
 data "cloudflare_zone" "site" {

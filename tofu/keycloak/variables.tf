@@ -46,7 +46,7 @@ variable "zone_name" {
 
 variable "mail_from" {
   type        = string
-  description = "Sender of sign-in mail, on the sign-in host so that people see one name for the page and the mail (platform#549). Cloudflare Email Service or Amazon SES sends it (var.mail_relay)."
+  description = "Sender of sign-in mail, on the sign-in host so that people see one name for the page and the mail. Cloudflare Email Service or Amazon SES sends it (var.mail_relay)."
   default     = "noreply@accounts.arcforge.au"
 
   validation {
@@ -85,7 +85,7 @@ variable "recovery_codes_enabled" {
 
 variable "mail_relay" {
   type        = string
-  description = "Where Keycloak sends sign-in mail: ses (Amazon SES Sydney on port 2587, which hosts do not block; used once the SES SMTP key is placed, Cloudflare until then) or cloudflare (smtp.mx.cloudflare.net:465, platform#549)."
+  description = "Where Keycloak sends sign-in mail: ses (Amazon SES Sydney on port 2587, which hosts do not block; used once the SES SMTP key is placed, Cloudflare until then) or cloudflare (smtp.mx.cloudflare.net:465)."
   default     = "ses"
 
   validation {

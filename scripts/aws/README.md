@@ -2,7 +2,7 @@
 
 Amazon Bedrock runs Claude and open models in Sydney (`ap-southeast-2`) and
 Melbourne (`ap-southeast-4`). These scripts set up our account so a call is
-processed only in Australia and Bedrock keeps no copy (platform#1137).
+processed only in Australia and Bedrock keeps no copy.
 
 ```text
 ClawRouter --Bedrock API key--> Bedrock, Sydney --au.* profile--> Sydney or Melbourne

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Finish the main OpenBao's seal move from the static seal to the transit
-# unseal box (platform#675). Runs on prod-forge-gateway:
+# unseal box. Runs on prod-forge-gateway:
 #
 #   sudo platform-openbao seal-migrate <commit on main>   (recovery key on stdin)
 #

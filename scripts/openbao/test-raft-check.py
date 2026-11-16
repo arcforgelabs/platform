@@ -129,7 +129,7 @@ class NoLeaderMoveTest(unittest.TestCase):
 
 
 class SnapshotCheckTest(unittest.TestCase):
-    """Only the leader uploads, so any voter's upload passes (platform#743)."""
+    """Only the leader uploads, so any voter's upload passes."""
 
     def run_check(self, journals):
         with tempfile.TemporaryDirectory() as tmp:

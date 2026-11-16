@@ -1,6 +1,6 @@
 ---
 # The stock OpenBao Agent on each machine that signs in to OpenBao with a
-# certificate (platform#220). Run on prod-forge-gateway from a copy of a
+# certificate. Run on prod-forge-gateway from a copy of a
 # merged commit: `sudo platform-openbao agent <commit>`. The gateway issues a
 # machine's first certificate; the Agent renews it after that.
 - name: OpenBao Agent

@@ -1,6 +1,6 @@
 # OCE canary on Azure
 
-The OpenClaw Enterprise canary (business#78, platform#19): an AKS cluster in
+The OpenClaw Enterprise canary (business#78): an AKS cluster in
 Australia East, subscription `openclaw-enterprise-prod`, resource group
 `rg-oce-canary`.
 
@@ -25,7 +25,7 @@ see.
 
 ## Running a stack
 
-Until the GitOps runner exists (platform#17), stacks run on prod-forge-gateway
+Until the GitOps runner exists, stacks run on prod-forge-gateway
 from a copy of a merged commit, as root, through
 [`scripts/tofu-azure-gateway.sh`](../../scripts/tofu-azure-gateway.sh). It runs
 pinned OpenTofu 1.12.6 in a container and signs in with the certificate.
@@ -52,7 +52,7 @@ uses local state, then moves it:
    `init -migrate-state -force-copy`. Check that `oce-canary/state.tfstate`
    exists in the container, then delete the local `terraform.tfstate`.
 
-When GitOps 2 (platform#17) brings the encrypted R2 state bucket, both stacks
+When GitOps 2 brings the encrypted R2 state bucket, both stacks
 move there with `init -migrate-state`. OpenTofu state encryption comes with it.
 Until then the state is protected by the storage account's network rule and
 Entra-only access.

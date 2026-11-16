@@ -1,5 +1,5 @@
 locals {
-  # Support access exists only while a grant is open (platform#986). The
+  # Support access exists only while a grant is open. The
   # check uses the plan time, so an expired grant closes at the next plan
   # and apply.
   support_open = var.support_until == "always" || (var.support_until != null && try(timecmp(var.support_until, plantimestamp()) > 0, false))
@@ -77,7 +77,7 @@ resource "cloudflare_zero_trust_access_application" "gateway" {
 
   # Support on the UI only for internal hosts. On a customer Gateway support
   # works over SSH, which the host itself closes at the grant's end
-  # (platform#986, openclaw-gateway support-ssh.yml); an Access policy only
+  # (openclaw-gateway support-ssh.yml); an Access policy only
   # closes at the next apply.
   policies = concat(
     [{ id = cloudflare_zero_trust_access_policy.staff.id, precedence = 1 }],
@@ -85,7 +85,7 @@ resource "cloudflare_zero_trust_access_application" "gateway" {
   )
 }
 
-# SSH through the tunnel (platform#986): the gateway's build runs with the
+# SSH through the tunnel: the gateway's build runs with the
 # shared service token, and Arc Forge support only while the customer's grant
 # is open. People get a short-lived certificate from Access for each session.
 resource "cloudflare_zero_trust_access_policy" "build" {

@@ -12,7 +12,7 @@ variable "tags" {
 }
 variable "tailnet_tag" {
   type        = string
-  description = "The caller's authorized join tag, already defined by the tailnet policy. Null: the host never installs Tailscale or joins the tailnet (customer Gateways, platform#986)."
+  description = "The caller's authorized join tag, already defined by the tailnet policy. Null: the host never installs Tailscale or joins the tailnet (customer Gateways)."
   default     = null
   validation {
     condition     = var.tailnet_tag == null || can(regex("^tag:[a-z][a-z0-9-]*$", var.tailnet_tag))

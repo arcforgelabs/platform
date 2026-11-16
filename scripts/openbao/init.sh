@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Initialise OpenBao on prod-forge-openbao, once, from prod-forge-gateway
-# (platform#25). Nobody sees the init output.
+# Initialise OpenBao on prod-forge-openbao, once, from prod-forge-gateway.
+# Nobody sees the init output.
 #
 #   sudo scripts/openbao/init.sh
 #
 # Before: the stack is applied, the Ansible role has run, and
 # secrets/age-recipients/ holds the three YubiKey recipients (from
 # scripts/yubikey-setup.sh), and paper.txt once the offsite place for the
-# printed paper key is planned (self-hosted only, platform#193).
+# printed paper key is planned (self-hosted only).
 #
 #  1. Test-encrypts to the recovery-kit recipients, so a broken toolchain
 #     fails before init, not after.
@@ -109,7 +109,7 @@ done
 bao auth enable -path=cert cert >/dev/null
 bao secrets enable -path=secret -version=2 kv >/dev/null
 # The canary: a random value that nothing uses. Wazuh pages on any request
-# under secret/break-glass/ (platform#185); the gateway policy denies it.
+# under secret/break-glass/; the gateway policy denies it.
 openssl rand -hex 32 | bao kv put -mount=secret "break-glass/$(openssl rand -hex 4)" value=- >/dev/null
 bao write auth/cert/certs/prod-forge-gateway \
   display_name=prod-forge-gateway certificate=@"$GATEWAY_CERT" \

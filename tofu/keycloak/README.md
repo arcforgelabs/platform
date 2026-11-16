@@ -1,7 +1,7 @@
 # Keycloak realm stack
 
-The Arc Forge sign-in (platform#170): Keycloak, self-hosted, by Samuel's
-decision of 26 October 2026 (platform#175). The box is
+The Arc Forge sign-in: Keycloak, self-hosted, by Samuel's
+decision of 26 October 2026. The box is
 [`tofu/keycloak-host`](../keycloak-host/README.md). This stack configures the
 realm through the admin API, over the tailnet only.
 
@@ -21,7 +21,7 @@ CI). The issuer is `https://accounts.arcforge.au/realms/arcforge`.
 
 | Resource | What it is |
 |---|---|
-| `keycloak_realm.arcforge` | Organizations on. Self sign-up off by default (`self_registration_enabled`, `registration.tf`): when on, a person registers with email and name, sets a password, then checks their email, and the email is the username. Verified email, no duplicate email. Passwords 12 or more, not the username or email, not the last 3. Lockout after 5 failures (wait grows to 15 minutes). Sessions: idle 1 h, at most 10 h. Links in emails an admin sends (account invites too) last 24 hours (platform#821 Q4). Arc Forge sign-in pages and emails (theme `arcforge`, platform#575). Mail through Cloudflare Email Service (`smtp.mx.cloudflare.net:465`, implicit TLS) as `Arc Forge <noreply@accounts.arcforge.au>`, signed in with the Email Sending token (platform#549). Passkeys on the login form. |
+| `keycloak_realm.arcforge` | Organizations on. Self sign-up off by default (`self_registration_enabled`, `registration.tf`): when on, a person registers with email and name, sets a password, then checks their email, and the email is the username. Verified email, no duplicate email. Passwords 12 or more, not the username or email, not the last 3. Lockout after 5 failures (wait grows to 15 minutes). Sessions: idle 1 h, at most 10 h. Links in emails an admin sends (account invites too) last 24 hours. Arc Forge sign-in pages and emails (theme `arcforge`). Mail through Cloudflare Email Service (`smtp.mx.cloudflare.net:465`, implicit TLS) as `Arc Forge <noreply@accounts.arcforge.au>`, signed in with the Email Sending token. Passkeys on the login form. |
 | `cloudflare_email_sending_subdomain.signin` | Onboards `accounts.arcforge.au` as the mail sending subdomain. Cloudflare keeps its mail records on child names (DKIM selector, `cf-bounce`, `_dmarc`), so the sign-in host's tunnel CNAME stays. Email Sending is in public beta (since 16 Apr 2026, SMTP since 8 Jun 2026); the fallback is the Google Workspace relay. |
 | `keycloak_realm_events.application` | Application sign-in/admin events, 90 days to `jboss-logging`. The existing private `platform-keycloak master-events` operation owns master audit policy; its non-destructive state handoff retains it. |
 | `keycloak_required_action.configure_totp` | Enabled, not forced: two-step sign-in is the person's choice (Samuel, 11 Nov 2026). The console suggests it after first sign-in, with Skip. Once set up, the browser flow asks for it each time. |
@@ -33,7 +33,7 @@ CI). The issuer is `https://accounts.arcforge.au/realms/arcforge`.
 | `keycloak_openid_client.cloudflare_access` | Confidential, code flow with PKCE S256, no password grant, no implicit flow, returns only to the Zero Trust callback. Default scopes `basic`, `profile`, `email`, `groups`, `group_paths`, `organization`. |
 | `cloudflare_zero_trust_access_identity_provider.arcforge` | Access login method `Arc Forge sign-in` (OIDC, PKCE, scope `organization:*`, claims `groups`, `group_paths`, `organization` and `uid`). Claw gates and the console look it up by this name only. |
 | `keycloak_openid_client.console` | Only when `console_hostname` is set: for the console's seats step. |
-| `keycloak_openid_client.console_accounts` (`accounts.tf`) | The console Worker's machine key for customer accounts (platform#821). Service account only. Realm role `manage-organizations`, a fine-grained (version 2) Users permission with `view`, `manage-group-membership` and `map-roles`, and a Roles permission with `map-role` on the two sign-in rule roles only. See Customer accounts. |
+| `keycloak_openid_client.console_accounts` (`accounts.tf`) | The console Worker's machine key for customer accounts. Service account only. Realm role `manage-organizations`, a fine-grained (version 2) Users permission with `view`, `manage-group-membership` and `map-roles`, and a Roles permission with `map-role` on the two sign-in rule roles only. See Customer accounts. |
 | `keycloak_openid_user_property_protocol_mapper.access_uid` | `uid` claim (the Keycloak user ID) on the Access client. |
 
 ## Customer accounts
@@ -97,7 +97,7 @@ commit:
    run that installs it (`keycloak_theme_version`, role `keycloak`).
 3. `tofu/console` apply: the console with "Buy a box". Buying needs the
    checkout bindings (D1 `CHECKOUT_DB` with `ui/worker/migrations`, Stripe
-   test keys), which this stack does not bind yet (platform#814); until then
+   test keys), which this stack does not bind yet; until then
    the page says "Buying is not connected yet."
 4. A pull request that sets the default to `true`, then
    `sudo -n platform-keycloak realm main`. Check: "Buy a box" shows on the
@@ -179,7 +179,7 @@ stored hashed by Keycloak.
   the journal listener, admin details and 90-day retention. The policy persists
   after the temporary client is disabled; future master-policy changes use the
   private recovery procedure, never wider application-client roles.
-- **Later, step 6.2 (platform#215, phase 6):** paper break-glass, the same
+- **Later, step 6.2 (phase 6):** paper break-glass, the same
   as for staff systems, once an offsite place exists. One change here adds
   `CONFIGURE_RECOVERY_AUTHN_CODES` in the master realm and one human admin
   who sets a password, a one-time code and recovery codes at first sign-in on
@@ -363,7 +363,7 @@ normal-apply fallback. Then sign in once as a test person through a claw gate
 and check the selected issuer and namespace-safe `group_paths` claim, and
 send one password-reset mail each to a Gmail and an Outlook inbox. Check that
 it lands in the inbox from `Arc Forge <noreply@accounts.arcforge.au>`, and
-read its DKIM and DMARC result in the message headers (platform#549).
+read its DKIM and DMARC result in the message headers.
 
 ## Tests
 

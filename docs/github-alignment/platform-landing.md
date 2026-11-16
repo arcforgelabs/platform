@@ -1,7 +1,7 @@
 # Platform preparation and landing
 
-Related: [Platform #97](https://github.com/arcforgelabs/platform/issues/97) and
-[Octopool #891](https://github.com/arcforgelabs/platform/issues/891).
+Related: Platform #97 and
+Octopool #891.
 
 ## Qualification result — 10 November 2026
 

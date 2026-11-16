@@ -4,7 +4,7 @@ data "azurerm_resource_group" "canary" {
 
 data "azurerm_client_config" "current" {}
 
-# The OCE canary (business#78, platform#19). Free control plane tier: no
+# The OCE canary (business#78). Free control plane tier: no
 # uptime SLA, which the canary does not need.
 resource "azurerm_kubernetes_cluster" "canary" {
   name                = "aks-oce-canary"

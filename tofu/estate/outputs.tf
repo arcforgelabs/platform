@@ -1,5 +1,5 @@
 output "gate" {
-  description = "True when every live server is in code (platform#199)."
+  description = "True when every live server is in code."
   value       = module.classify.gate
 }
 

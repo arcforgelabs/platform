@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Write Arc's keys into OpenBao from the stacks that make them (platform#221,
-# #508 lane A, #531). Root on prod-forge-gateway, through
+# Write Arc's keys into OpenBao from the stacks that make them (# #508 lane A, #531). Root on prod-forge-gateway, through
 # `sudo platform-openbao arc-keys <commit>`:
 #
 #   secret/arc/a2a             claude_peer_token (tofu/arc-a2a peer_token)

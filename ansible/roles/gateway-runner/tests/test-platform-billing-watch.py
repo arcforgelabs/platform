@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline tests for platform-billing-watch (platform#819). No credentials.
+"""Offline tests for platform-billing-watch. No credentials.
 
 Gate: an unpaid subscription locks its box once; a paid one opens it again;
 a box locked three days is reported as removal due and never removed; a

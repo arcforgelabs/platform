@@ -1,6 +1,6 @@
 # estate
 
-The estate check for platform#199: **no hand-built deployments**. It reads
+The estate check: **no hand-built deployments**. It reads
 every server in the Linode account and the main Vultr account, and sorts each
 one by [`register.yaml`](register.yaml):
 

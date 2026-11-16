@@ -43,7 +43,7 @@ The encrypted file excludes short-lived verifier tokens.
 Live proof passed for two distinct one-hour installation tokens with only
 Members and Metadata read. The exact upstream GraphQL query found the allowed
 organization and numeric user ID. Public read passed; private read returned 404.
-The [Deploy record](https://github.com/arcforgelabs/platform/issues/893#issuecomment-6720375159)
+The Deploy record
 holds the App-token results. Those short-lived tokens are not the deployed verifier.
 
 Samuel then selected a scoped 90-day fine-grained verifier token.

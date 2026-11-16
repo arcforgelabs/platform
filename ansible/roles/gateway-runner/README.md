@@ -1,11 +1,11 @@
 # gateway-runner
 
-The prod-forge-gateway role (GitOps 2, platform#17). It installs the
+The prod-forge-gateway role (GitOps 2). It installs the
 toolchain, `platform-tofu` and the root job scripts, the operator accounts
 and their sudo rule, and the deploy keys. Operators plan and apply OpenTofu
 stacks by hand: `sudo -n platform-tofu plan tofu/<stack>` and
 `sudo -n platform-tofu apply tofu/<stack> <main commit>`. A merge
-deploys nothing; each deployment is an explicit operator cut (platform#960).
+deploys nothing; each deployment is an explicit operator cut.
 
 The role name stays from the GitHub Actions runner it once installed. That
 runner, its OIDC plan gate and `.github/workflows/plan.yml` are removed
@@ -25,7 +25,7 @@ removes what earlier role runs installed.
 | The addresses no plan may reach (`platform_ip_deny` plus every address of the host, from facts) | `/etc/arcforge/platform/ip-deny` | root |
 | Lock directory for every gateway job, `root:root 0700` | `/run/platform-tofu`, from `/etc/tmpfiles.d/platform-tofu.conf` | root |
 | Operator accounts, their sudo rule and the key mint scripts | `tasks/operators.yml`, `/usr/local/sbin/` | root |
-| The box user sync (platform#1078): a root timer that runs `platform-customer-gateway users <box id> <commit>` when a Platform console change moves a box's Keycloak user list. In no sudo rule. Pinned to this role run's commit (`/etc/arcforge/platform/box-users-sync.ref`); `platform_box_users_sync_enabled: false` stops it | `/usr/local/libexec/platform-runner/platform-box-users-sync`, `platform-box-users-sync.timer` | root |
+| The box user sync: a root timer that runs `platform-customer-gateway users <box id> <commit>` when a Platform console change moves a box's Keycloak user list. In no sudo rule. Pinned to this role run's commit (`/etc/arcforge/platform/box-users-sync.ref`); `platform_box_users_sync_enabled: false` stops it | `/usr/local/libexec/platform-runner/platform-box-users-sync`, `platform-box-users-sync.timer` | root |
 | The secret register reader (`docs/secrets/README.md`, Alerts): a daily timer that writes each register row's next date to `/var/lib/arcforge/metrics/secret_register.prom` for Grafana. It runs as a dynamic user in the group `alloy`, with no capability and no network, and it cannot see `/etc/arcforge/secrets` or the tofu state keys. The script (`scripts/secrets/expiry-watch`) and the register copy are this role run's commit, so a register change reaches Grafana only after a role run. In no sudo rule. It skips while the Alloy folder is missing; `platform_secret_register_enabled: false` stops it | `/usr/local/libexec/platform-runner/platform-secret-register`, `/etc/arcforge/platform/secret-register.toml`, `platform-secret-register.timer` | root; the service runs as a dynamic user |
 | The batch run (piece E): `platform-batch` (plan, run, status, timer on RECORD, timer off) deploys every change merged since the last good run, in one run (docs/gateway-access.md, The batch run). The batch timer runs every 6 hours only while `/var/lib/platform-batch/timer-on` exists; the role never makes it. `timer on` names the Deploy record that holds the go; each timer run names it in its receipt. An hourly status timer reports only | `/usr/local/sbin/platform-batch`, `/var/lib/platform-batch/`, `platform-batch.timer`, `platform-batch-status.timer` | root |
 | No SSH login as root (`PermitRootLogin no`), and no `/root/.ssh/authorized_keys`: the first boot's `gateway-next-deploy` key is removed. The role runs on the host with `sudo platform-role-self` | `/etc/ssh/sshd_config.d/05-no-root-login.conf` | root |
@@ -133,7 +133,7 @@ required gate, separate from actual gateway installation and live acceptance.
    `platform-testbox` hold it shared, plus a lock for their own target
    (stack, `openbao`, `wazuh`, `workstation-<device>`, `customer-<client id>`,
    `staff-keycloak`, `testbox`). Jobs on different targets run side by side; no
-   job overlaps a role run (platform#527). A job that meets a taken lock waits
+   job overlaps a role run. A job that meets a taken lock waits
    in line for up to an hour and prints `waiting: ...`, then runs; if the lock
    is still held after that, it stops with nothing done.
    `platform-customer-gateway check` only reads its box, so it takes the

@@ -1,5 +1,5 @@
 ---
-# prod-staff-keycloak, after first boot (platform#599 step 3). The host's
+# prod-staff-keycloak, after first boot. The host's
 # first boot is cloud-init (tofu/staff-keycloak-host); this role changes it in
 # place, over the door (door.tf), from the gateway: `sudo -n
 # platform-staff-keycloak check|apply <commit on main>`.
@@ -27,7 +27,7 @@ staff_keycloak_age_plugin_url: >-
   https://github.com/str4d/age-plugin-yubikey/releases/download/v{{ staff_keycloak_age_plugin_version
   }}/age-plugin-yubikey-v{{ staff_keycloak_age_plugin_version }}-x86_64-linux.tar.gz
 
-# The Arc Forge theme JAR (sign-in emails "arcforge", platform#575). The same
+# The Arc Forge theme JAR (sign-in emails "arcforge"). The same
 # release and hash as tofu/staff-keycloak-host (keycloak_theme_*), which
 # installs it at first boot; this role puts it on a host built before that.
 staff_keycloak_theme_release: v0.3.0
@@ -46,5 +46,5 @@ staff_keycloak_upload_max_dump_age_hours: 25
 # Passkeys and keys stay: they live in the database, which is kept. Keep it
 # the same as keycloak_image in tofu/staff-keycloak-host (first boot).
 # 26.8.2-0, built 5 Nov 2026 (7 days old when pinned, versions.yaml rule;
-# security fix, platform#839).
+# security fix).
 staff_keycloak_image: quay.io/keycloak/keycloak@sha256:3879c623248408de29a5303178b5816c77e8dfef3890c361f8c0bbeaa979ba3b

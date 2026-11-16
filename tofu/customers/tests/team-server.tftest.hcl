@@ -54,7 +54,7 @@ variables {
   shared_state_boxes = ["cacme0", "czed00", "cqrs00", "c7k2mq", "b4x9tz"]
 }
 
-# A team server (platform#1097): the order runner writes build for it. It is
+# A team server: the order runner writes build for it. It is
 # a customer box with the same names and edge, on one bare metal host with
 # no tailnet. The standard box beside it stays a Linode.
 run "team_server_box_is_one_bare_metal_host_with_the_customer_edge" {

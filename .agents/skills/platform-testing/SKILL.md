@@ -25,7 +25,7 @@ Use the unchanged `openclaw-testing` skill for OpenClaw work.
   Use another admitted target only for a named workload, with available capacity and task authority.
   Never force heavy work onto a busy machine or chain providers.
   Keep unavailable device, OS or live proof pending.
-  The [Crabbox hold](https://github.com/arcforgelabs/platform/issues/699) remains in force until explicit test resumption.
+  The Crabbox hold remains in force until explicit test resumption.
   Do not allocate workers to satisfy this skill.
 - **No test-line ratio or coverage target.** Coverage is information, not proof of behavior.
 - **Never rerun or re-push just for green.** Fix real failures or record their exact evidence and uncertainty.

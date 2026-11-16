@@ -19,7 +19,7 @@
     group: root
     mode: "0644"
     content: |
-      // Managed by arcforgelabs/platform ansible/roles/workstation (platform#201).
+      // Managed by arcforgelabs/platform ansible/roles/workstation.
       APT::Periodic::Update-Package-Lists "1";
       APT::Periodic::Unattended-Upgrade "1";
 
@@ -32,7 +32,7 @@
     # sshd uses the first value it reads; Ubuntu includes sshd_config.d/*.conf
     # at the top of sshd_config, and 10- sorts before cloud-init's 50-.
     content: |
-      # Managed by arcforgelabs/platform ansible/roles/workstation (platform#201).
+      # Managed by arcforgelabs/platform ansible/roles/workstation.
       PasswordAuthentication no
       KbdInteractiveAuthentication no
       PermitRootLogin no
@@ -66,7 +66,7 @@
   failed_when: false
   check_mode: false
 
-# One SSH door per box (platform#194): OpenSSH. Tailscale SSH stays off.
+# One SSH door per box: OpenSSH. Tailscale SSH stays off.
 - name: Tailscale SSH is off
   ansible.builtin.command: tailscale set --ssh=false
   when:

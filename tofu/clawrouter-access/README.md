@@ -3,7 +3,7 @@
 The Cloudflare Access locks in front of ClawRouter, the one shared model
 router at `clawrouter.arcforge.au`. The router Worker itself stays
 hand-deployed by upstream's wrangler route; this stack holds only its locks.
-Read-only check of the live rules first: platform#1173.
+A read-only check of the live rules comes first.
 
 ```text
 staff    -> staff Keycloak + security key -> prod-forge-gateway (tailnet)

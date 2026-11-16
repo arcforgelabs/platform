@@ -68,7 +68,7 @@ variable "region" {
 
 variable "instance_type" {
   type        = string
-  description = "Linode 4GB, US$24 a month: Keycloak's base is about 1,250 MB plus PostgreSQL (platform#175)."
+  description = "Linode 4GB, US$24 a month: Keycloak's base is about 1,250 MB plus PostgreSQL."
   default     = "g6-standard-2"
 }
 

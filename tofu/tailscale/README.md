@@ -2,7 +2,7 @@
 
 The hosted arcforge.au tailnet: its policy file, DNS and settings, with
 Tailscale's official provider. Moved here from arcforgelabs/infrastructure
-`terraform/tailscale` (GitOps 3, platform#18). Merge does not deploy. Each
+`terraform/tailscale` (GitOps 3). Merge does not deploy. Each
 policy cut is an explicit operator operation through the existing gateway
 route with selected reviewed main source and a Deploy record.
 
@@ -130,7 +130,7 @@ file was shredded.
 
 | Step | Result | Record |
 |---|---|---|
-| Merge | pull request #100, commit `6cfb5c4` | platform#18 |
+| Merge | commit `6cfb5c4` | |
 | Role run (installs the stack lists and `platform-tofu`) | `ok=102 changed=3 failed=0` | Deploy #141 |
 | First apply on merge | applied, the plan after it shows no changes | Deploy #142 |
 | Gate test: a comment-only policy change | plan `1 to change`, applied on merge, record closed | #143, Deploy #144 |
@@ -165,7 +165,7 @@ does not apply the revert.
 - `feature_settings:read` is enough to refresh `tailscale_tailnet_settings`,
   `https_enabled` included. The plan client holds read scopes only.
 - `tofu state push` into the encrypted R2 backend worked first time.
-- `https_enabled` was `false` at the cutover. Since platform#182 HTTPS is on,
+- `https_enabled` was `false` at the cutover. Since the staff Keycloak build HTTPS is on,
   set by an Owner in the admin console, because the API refused the write
   from the apply client. This stack no longer manages it (main.tf says why).
 

@@ -1,7 +1,7 @@
 # openbao-agent
 
 The stock OpenBao Agent on a machine that signs in to OpenBao with a
-certificate (platform#220). People sign in with the staff Keycloak; machines
+certificate. People sign in with the staff Keycloak; machines
 sign in this way. The installed machine is Arc's Gateway, prod-arc-haven.
 Source also defines a separate Aegis machine (`prod-arc-maint-01`, policy
 `aegis-machine`); its dormant inventory is in `openbao_agents_pending`, excluded from the

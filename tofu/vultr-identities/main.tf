@@ -1,5 +1,5 @@
 # Machine identities on the main Vultr account (organisation "Arc Forge
-# Labs"), platform#199. Each is a Vultr service user: API only, no console
+# Labs"). Each is a Vultr service user: API only, no console
 # sign-in, only the ACLs its job needs. Vultr returns the user's API key once,
 # at create; it stays in this stack's encrypted state, and
 # scripts/vultr/place-keys writes it into the job's env file on the gateway.

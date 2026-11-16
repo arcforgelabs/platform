@@ -11,7 +11,7 @@ access, resume held tests or delete backup data.
 - Resources and access: [OpenTofu](../../tofu/), [gateway route](../gateway-access.md) and [secret register](../secrets/README.md).
 - Arc safeguards: [draft additions for Arc's workspace AGENTS.md](agent-safeguards.md). Source only; nothing is installed.
 - OpenClaw setup: [recommended Gateway role](../../ansible/roles/openclaw-gateway/README.md),
-  [team plan](../plans/team-gateway.md), [maintenance #848](https://github.com/arcforgelabs/platform/issues/848).
+  [team plan](../plans/team-gateway.md), maintenance #848.
 - Support, backup and recovery: [maintenance runbook](openclaw-maintenance.md).
 - Monitoring: [Grafana stack](../../tofu/grafana/), Alloy in
   [security-agent](../../ansible/roles/security-agent/README.md),
@@ -41,7 +41,7 @@ Audited source snapshots (7 November 2026):
 
 Sunset of tools, infrastructure and marketplace (Samuel, 11 November 2026):
 the sort and its order are on the
-[sunset plan page](https://claude.ai/artifact/A3EnjpHAHXyR5hr9rVRMn2).
+sunset plan page (private).
 Workstation setups (X Forge and the Framework laptop) go to Samuel's personal
 account, not Platform (Samuel's card, 11 November). The Platform workstation
 role and its utility copies leave in a later pull request, after the personal
@@ -90,7 +90,7 @@ completed consumer cutover, record these edges and any unresolved checks:
   rebuild route verified before claiming a completed infrastructure cutover.
 - Haven restart proxy is absent; dated manifests record Haven and Wit retirement.
   No current proxy consumer was established; leave proxy/overlay source behind.
-  Wit/Horizon live proxy state was not independently checked.
+  The live proxy state of the client boxes cjh3pa and cw81sz was not independently checked.
 - [Haven Crabbox drop-in](../../hosts/prod-arc-haven/systemd/README.md) now has a
   Platform owner; OpenBao remains the sole environment-file generator.
 - openclaw-deploy PR37 proposes an unverified Wit serve guard; preserve its
@@ -117,6 +117,6 @@ reviewed main source, a named target and a Deploy record. Preserve required
 checks, runtime admission and existing holds. Verify each actual deployment
 result; source publication alone proves no production activation.
 
-[Emergency stop #960](https://github.com/arcforgelabs/platform/issues/960)
+Emergency stop #960
 paused the combined workflow before source separation. Reconcile old effects
 before restoring the read-only workflow; do not restore its former apply jobs.

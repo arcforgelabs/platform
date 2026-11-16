@@ -8,10 +8,10 @@ An Owner or admin puts a person on a box, or takes them off, in the Platform
 console. The console writes Keycloak only: the account Organization's groups
 /boxes/<box id>/operate and /administer. This job finds the change and runs
 the box's gateway job, which writes OpenClaw allowUsers and the administrators
-on the box (platform#1078, design review 3.5):
+on the box (design review 3.5):
 
 1. the commit of the last gateway role run (REF, which the role writes):
-   a merge deploys nothing (platform#960), so the code an automatic run uses
+   a merge deploys nothing, so the code an automatic run uses
    is the code an operator last cut, never newer main;
 2. every box of every customers/<client id>.yaml with login: arcforge at
    that commit (a box added later is synced after the next role run);

@@ -1,5 +1,5 @@
-# clawsweeper-worker: the ClawSweeper Worker for our public repositories
-# (Deploy platform#1059). It takes GitHub App webhooks, keeps the review
+# clawsweeper-worker: the ClawSweeper Worker for our public repositories.
+# It takes GitHub App webhooks, keeps the review
 # queue and starts sweep.yml in arcforgelabs/clawsweeper, as upstream's
 # hosted lane does.
 #

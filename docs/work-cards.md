@@ -45,10 +45,10 @@ status: ready                   # required. triage | backlog | todo | ready | ru
 priority: high                  # required. low | normal | high | urgent
 owner: agent                    # required. agent | samuel. Who moves it next
 claimed_by:                     # agent system + session link while someone works on it; empty when free
-source: https://github.com/arcforgelabs/platform/issues/117   # source of truth; required when an issue exists
+source: https://github.com/<owner>/<repo>/issues/<n>   # source of truth; required when an issue exists
 done_when: One customer file builds a whole Gateway.          # required. The gate, copied from the issue
 next: Finish PR #118 review.    # required. One action, written so a new agent can start
-blocked_by: []                  # card ids or issue refs (wc-plat-16, platform#25)
+blocked_by: []                  # card ids or issue refs (wc-plat-16)
 needs_samuel:                   # empty, or the one decision/approval needed (it also gets a decision card)
 links: []                       # PRs, pages, threads
 updated: 2026-10-21             # date of the last real change

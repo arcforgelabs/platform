@@ -1,7 +1,7 @@
 # vultr-identities
 
 Machine identities on the **main** Vultr account (organisation "Arc Forge
-Labs"), platform#199. The staff identity box is in its own Google Cloud project,
+Labs"). The staff identity box is in its own Google Cloud project,
 not here (`tofu/staff-keycloak-host`).
 
 Each identity is a Vultr **service user**: API only, no console sign-in, only
@@ -25,12 +25,12 @@ Samuel (console): each user's API access = the gateway's two addresses; owner ke
 | Identity | Vultr ACLs | Key goes to | Used by |
 |---|---|---|---|
 | `estate-read` | `subscriptions_view` | `plan/estate.env` as `TF_VAR_vultr_api_key` | `tofu/estate`, the plan that fails on unknown servers |
-| `work-gateway` | `provisioning`, `subscriptions`, `subscriptions_view`, `firewall` | `apply/work-gateway.env` as `VULTR_API_KEY` | [`tofu/work-gateway`](../work-gateway/README.md) (scaffold; not applied, arcforgelabs/platform#176) |
+| `work-gateway` | `provisioning`, `subscriptions`, `subscriptions_view`, `firewall` | `apply/work-gateway.env` as `VULTR_API_KEY` | [`tofu/work-gateway`](../work-gateway/README.md) (scaffold; not applied) |
 | `wazuh-host` | `provisioning`, `subscriptions`, `subscriptions_view`, `firewall` | `apply/wazuh-host.env` as `VULTR_API_KEY` | `tofu/wazuh-host` (PR #189) |
-| `testbox` | `provisioning`, `subscriptions`, `subscriptions_view` | `apply/testbox.env` as `VULTR_API_KEY` | [`scripts/testbox`](../../testboxes/README.md), the Internal test-box sweep (platform#804) |
-| `customers-read` | `subscriptions_view` | `plan/customers.env` as `TF_VAR_vultr_api_key` | `tofu/customers` plans that hold a team server (platform#1097) |
+| `testbox` | `provisioning`, `subscriptions`, `subscriptions_view` | `apply/testbox.env` as `VULTR_API_KEY` | [`scripts/testbox`](../../testboxes/README.md), the Internal test-box sweep |
+| `customers-read` | `subscriptions_view` | `plan/customers.env` as `TF_VAR_vultr_api_key` | `tofu/customers` plans that hold a team server |
 | `customers` | `provisioning`, `subscriptions`, `subscriptions_view` | `apply/customers.env` as `TF_VAR_vultr_api_key` | `tofu/customers` applies: team server bare metal hosts (`tofu/modules/team-server`). No firewall ACL: bare metal has no firewall group |
-| `ci-runner-read` | `subscriptions_view` | `plan/ci-runner.env` as `VULTR_API_KEY` | [`tofu/ci-runner`](../ci-runner/README.md) plans (platform#1316) |
+| `ci-runner-read` | `subscriptions_view` | `plan/ci-runner.env` as `VULTR_API_KEY` | [`tofu/ci-runner`](../ci-runner/README.md) plans |
 | `ci-runner` | `provisioning`, `subscriptions`, `subscriptions_view`, `firewall` | `apply/ci-runner.env` as `VULTR_API_KEY` | `tofu/ci-runner` applies: ci-runner-1 and its firewall group |
 
 ## What the code refuses

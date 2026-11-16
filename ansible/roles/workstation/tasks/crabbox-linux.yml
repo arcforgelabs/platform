@@ -1,5 +1,5 @@
 ---
-# Stock Incus VM setup. Scope: platform#504.
+# Stock Incus VM setup.
 - name: Read the workstation OS
   ansible.builtin.setup:
     gather_subset:

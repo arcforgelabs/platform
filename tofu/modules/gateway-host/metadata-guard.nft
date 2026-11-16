@@ -1,5 +1,5 @@
 #!/usr/sbin/nft -f
-# Only root may reach the Linode metadata service (platform#986). The
+# Only root may reach the Linode metadata service. The
 # first-boot user data holds the host's tunnel token, and the metadata
 # service gives it to any local process that asks. The OpenClaw Gateway, its
 # agents and every container run as other users or behind the forward hook,

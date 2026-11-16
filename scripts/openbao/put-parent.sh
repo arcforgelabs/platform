@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Put a new vendor parent key into OpenBao kv-admin/ from the clipboard
-# (platform#221, #244). Run on workstation-01, in the desktop session, right
+# Put a new vendor parent key into OpenBao kv-admin/ from the clipboard.
+# Run on workstation-01, in the desktop session, right
 # after you copy the new key in the vendor console:
 #
 #   BAO_ADDR=https://prod-forge-openbao.tail652898.ts.net:8200 scripts/openbao/put-parent.sh cloudflare/master

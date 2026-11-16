@@ -1,5 +1,5 @@
 #!/bin/bash
-# Startup script for prod-staff-keycloak (door.tf, platform#599 step 2).
+# Startup script for prod-staff-keycloak (door.tf).
 # Google's guest agent runs it as root at every boot. It installs the door:
 # a timer that copies the instance metadata value "door-key" to
 # /etc/ssh/door/root once a minute, or removes that file when the value is

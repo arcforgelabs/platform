@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Local test of the transit unseal box (platform#675). Runs on any machine
+# Local test of the transit unseal box. Runs on any machine
 # with bao, openssl, jq and curl; loopback only, nothing is kept.
 #
 #   scripts/openbao/test-unseal-local.sh
@@ -135,7 +135,7 @@ start_main; wait_up
 wait_unsealed || die "main did not unseal after the unseal box was unsealed"
 ok "after the share unseals the unseal box, main unseals again"
 
-# The seal move (platform#675): a server on the static seal, as the main
+# The seal move: a server on the static seal, as the main
 # OpenBao today, moves to the transit seal with the role's two stanzas
 # (static disabled, then transit) and the recovery key from stdin.
 moport=$((mport + 100))

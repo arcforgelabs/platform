@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Read-only performance snapshot of one OpenClaw Gateway host (platform#122).
+# Read-only performance snapshot of one OpenClaw Gateway host.
 # The same numbers for the fresh control box (prod-gw-c0test-01) and for a legacy
 # Gateway, so tuning a legacy host can be compared with a clean build. It
 # changes nothing on the host. Run it from prod-forge-gateway:
@@ -7,7 +7,7 @@
 #   scripts/recommended-setup-rebuild/measure.sh <host> [--user arcforge] [--port 2222] [--tunnel] [--runs 5] [--out DIR]
 #
 # --tunnel: a customer host, reached through its own tunnel at
-# <client id>-ssh.arcforge.space (platform#986), with the build service token
+# <client id>-ssh.arcforge.space, with the build service token
 # in TUNNEL_SERVICE_TOKEN_ID and TUNNEL_SERVICE_TOKEN_SECRET.
 #
 # Run it on a host another manager owns only with that owner's yes.

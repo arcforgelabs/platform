@@ -1,6 +1,6 @@
 # Arc on prod-arc-haven (cert role prod-arc-haven, a pki-machines/ client
-# certificate): reads its own keys under secret/arc/ and nothing else
-# (platform#220, #508). The gateway writes them there; Arc cannot write, list
+# certificate): reads its own keys under secret/arc/ and nothing else.
+# The gateway writes them there; Arc cannot write, list
 # other paths or read the canary.
 path "secret/data/arc/*" {
   capabilities = ["read"]

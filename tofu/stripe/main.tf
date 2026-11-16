@@ -1,5 +1,5 @@
-# Stripe products, prices and the webhook endpoint, from catalogue/
-# (platform#815, #1078). Sandbox only. Draft prices (Samuel, 12 Nov 2026:
+# Stripe products, prices and the webhook endpoint, from catalogue/.
+# Sandbox only. Draft prices (Samuel, 12 Nov 2026:
 # build with draft prices, lock them last): a changed amount is a new price
 # that takes the lookup key; Stripe never deletes a price, so the old one is
 # archived (active = false) when it leaves the state.
@@ -110,7 +110,7 @@ resource "stripe_coupon" "promo" {
   }
 }
 
-# GST 10%, Australia (platform#815). Box prices are ex GST, so their line
+# GST 10%, Australia. Box prices are ex GST, so their line
 # carries the exclusive rate; credit packs include GST, so theirs carries
 # the inclusive rate and the total stays the pack price. The console puts
 # the rate on each Checkout line (ui/worker/checkout.ts, credits.ts); a
@@ -129,7 +129,7 @@ resource "stripe_tax_rate" "gst" {
   metadata     = { catalogue = "tax", behaviour = each.key }
 }
 
-# The customer portal (platform#815): card change, invoice history and
+# The customer portal: card change, invoice history and
 # cancel. Plan change stays off, so every resize goes through the console.
 # A cancel takes effect at the end of the paid month (no refund in v0) and
 # the customer can undo it until then. The portal asks why the customer

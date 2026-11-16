@@ -1,4 +1,4 @@
-# The console runner API (platform#1078, ui/worker/runner.ts). The order
+# The console runner API (ui/worker/runner.ts). The order
 # runner on prod-forge-gateway calls out to /api/runner/* with one Access
 # service token; the gateway takes no inbound call. The path has its own
 # Access app, more specific than the console app, so a person's sign-in never

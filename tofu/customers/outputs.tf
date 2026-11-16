@@ -29,7 +29,7 @@ output "host_secrets" {
 }
 
 # Never printed. platform-customer-gateway gives it to cloudflared through
-# the environment of one Ansible run (platform#986). Only the shared state
+# the environment of one Ansible run. Only the shared state
 # holds it; the own state of a box has no value here.
 output "build_service_token" {
   sensitive = true

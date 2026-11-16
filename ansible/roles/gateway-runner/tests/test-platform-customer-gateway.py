@@ -127,7 +127,7 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
         self.assertEqual(self.custody_calls, [("c0test", False)])
         self.assertNotIn("sec-1", " ".join(seen["cmd"]))
         self.assertNotIn("tun-1", " ".join(seen["cmd"]))
-        # platform#986: the build service token reaches cloudflared only
+        # The build service token reaches cloudflared only
         # through the run's environment, never argv or the secrets file.
         self.assertEqual(seen["env"]["TUNNEL_SERVICE_TOKEN_ID"], "svc-id-1.access")
         self.assertEqual(seen["env"]["TUNNEL_SERVICE_TOKEN_SECRET"], "svc-secret-1")

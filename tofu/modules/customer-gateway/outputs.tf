@@ -7,7 +7,7 @@ output "widget_hostname" {
 }
 
 output "host" {
-  description = "Linode label and OS host name. The host is not on the tailnet (platform#986)."
+  description = "Linode label and OS host name. The host is not on the tailnet."
   value       = module.host.hostname
 }
 
@@ -44,8 +44,8 @@ output "backup_bucket" {
 
 # The only way a secret leaves the state. OpenTofu never prints a sensitive
 # output: a plan or apply shows "(sensitive value)". Nothing reads it yet;
-# the runner step that writes it to the host's secret store is open in
-# platform#117.
+# the runner step that writes it to the host's secret store is not built
+# yet.
 output "host_secrets" {
   sensitive = true
   value = {

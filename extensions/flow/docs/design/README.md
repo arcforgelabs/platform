@@ -9,17 +9,17 @@ This folder is not part of the plugin package (`package.json` `files`).
 
 ## Pages
 
-| Page | What it shows | Published copy |
-| --- | --- | --- |
-| [flow-design-v6.html](flow-design-v6.html) | The plugin as built: book of record, rules, gate, screens, test proof | [Flow design v6](https://claude.ai/artifact/3GTMFTjjhUMa4Yd9ornRBW) |
-| [flow-design.html](flow-design.html) | Design v5, before the build (work items, storage, door, scribes) | Earlier version of the page above |
-| [flow-plugin.html](flow-plugin.html) | First plan: Flow as a native plugin, stages 0 to 6 | [Plan](https://claude.ai/artifact/HKNxoVnJmKK686SYR56wnC) |
-| [feature-map.html](feature-map.html) | Which Flow features go in the core and which become connections | [Feature map](https://claude.ai/artifact/BbmsTjKfczAd6KVgydUTjq) |
-| [granola.html](granola.html) | How the Knowledge plugin uses the Granola plugin, the model for Flow and Xero | [Granola breakdown](https://claude.ai/artifact/58EimJ8WmK9StzX36SJT2W) |
-| [kbuild.html](kbuild.html) | How the Knowledge plugin is built (storage, schema steps, tests) | Guide page |
+| Page | What it shows |
+| --- | --- |
+| [flow-design-v6.html](flow-design-v6.html) | The plugin as built: book of record, rules, gate, screens, test proof |
+| [flow-design.html](flow-design.html) | Design v5, before the build (work items, storage, door, scribes) |
+| [flow-plugin.html](flow-plugin.html) | First plan: Flow as a native plugin, stages 0 to 6 |
+| [feature-map.html](feature-map.html) | Which Flow features go in the core and which become connections |
+| [granola.html](granola.html) | How the Knowledge plugin uses the Granola plugin, the model for Flow and Xero |
+| [kbuild.html](kbuild.html) | How the Knowledge plugin is built (storage, schema steps, tests) |
 
-The architecture comparison (designs A, B and C) is published at
-[Plugin architecture](https://claude.ai/artifact/6q89R5aKDgwiWvxePWFH3X).
+The architecture comparison (designs A, B and C) is on a private page,
+Plugin architecture.
 
 ## Screenshots
 
@@ -49,7 +49,7 @@ with synthetic data.
 
 ## State and next steps
 
-- Merged in platform#1145 after two independent review rounds. Limits are in the plugin README ("Gates").
+- Merged after two independent review rounds. Limits are in the plugin README ("Gates").
 - **Not installed anywhere.** Haven is short of disk; the install waits for the move to the new team server. It needs a Deploy record and Samuel's go, then a Xero sign-in for his organisation.
 - After that: the Xero webhook path (platform PR and security review), then the first ClawHub publish (Samuel's go).
 - Later: one back end for the Flow web app and this plugin, so an external UI and the plugin share the same books: [flow#539](https://github.com/arcforgelabs/flow/issues/539).

@@ -10,7 +10,7 @@
     sudo platform-wazuh agents <host> main|<40-character commit on main> [--no-alloy-token] [--check]
     sudo platform-wazuh alloy-pause
 
-Steps (ansible/roles/wazuh-manager/README.md, rows 7 and 9, platform#185):
+Steps (ansible/roles/wazuh-manager/README.md, rows 7 and 9):
 
     status      first-boot state on wazuh-1, no secrets: cloud-init status,
                 services, the install folder's file names, the end of the
@@ -347,7 +347,7 @@ def main(argv: list[str]) -> int:
     step, sha = parse(argv)
     if os.geteuid() != 0:
         raise SystemExit("run as root")
-    # A role run alone; one wazuh step at a time (platform#527).
+    # A role run alone; one wazuh step at a time.
     rs = load_role_self()
     try:
         rs.host_lock("wazuh")  # target first: a waiter holds no role lock
