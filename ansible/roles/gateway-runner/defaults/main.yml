@@ -210,6 +210,10 @@ platform_mint_scripts:
   # Per-stack Linode tokens from the YubiKey-held parent.
   - src: scripts/linode/mint-token
     dest: linode-mint-token
+  # One customer box's Twilio voice sub-account, key and number, from the box
+  # file on main (docs/plans/customer-phone-numbers.md).
+  - src: scripts/twilio/twilio-box
+    dest: twilio-box
   # Puts tofu/vultr-identities' keys into their env files.
   - src: scripts/vultr/place-keys
     dest: vultr-place-keys

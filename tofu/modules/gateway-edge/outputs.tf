@@ -22,6 +22,10 @@ output "host_secrets" {
   }
 }
 
+output "voice_hostname" {
+  value = var.voice_hostname
+}
+
 output "ssh_hostname" {
   description = "Empty when the host has no SSH route through the tunnel."
   value       = var.ssh_hostname

@@ -62,6 +62,22 @@ path "kv-admin/data/linode/parent" {
   }
 }
 
+# The Twilio parent Main API key (scripts/twilio/twilio-box; register row
+# twilio-platform-key). Same one-approval read as the Linode parent.
+path "kv-admin/data/twilio/parent" {
+  capabilities = ["read"]
+  control_group = {
+    ttl = "5m"
+    factor "staff-approval" {
+      controlled_capabilities = ["read"]
+      identity {
+        group_names = ["staff-approve", "mint-parent-approve"]
+        approvals = 1
+      }
+    }
+  }
+}
+
 # Machine certificates: the gateway issues a machine's first
 # certificate from pki-machines/ (ansible/roles/openbao-agent). Each pki role
 # issues one name only. The CA and the roles are root-only

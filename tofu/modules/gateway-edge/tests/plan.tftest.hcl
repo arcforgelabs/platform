@@ -277,3 +277,36 @@ run "account_claim_with_staff_addresses_is_refused" {
 
   expect_failures = [cloudflare_zero_trust_access_group.staff]
 }
+
+# Twilio voice route: its own DNS record, only /voice/ paths, to the plugin on
+# loopback, and no Access app (Twilio cannot sign in; the plugin checks the
+# Twilio signature).
+run "voice_route" {
+  command = plan
+
+  variables {
+    voice_hostname = "cacme0-voice.arcforge.space"
+  }
+
+  assert {
+    condition     = contains(keys(cloudflare_dns_record.gateway), "cacme0-voice.arcforge.space")
+    error_message = "The voice host has its DNS record on the tunnel."
+  }
+  assert {
+    condition     = length([for r in cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress : r if r.hostname == "cacme0-voice.arcforge.space" && r.path == "^/voice/" && r.service == "http://localhost:3334"]) == 1
+    error_message = "Only /voice/ paths of the voice host reach the plugin on loopback."
+  }
+  assert {
+    condition     = cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress[length(cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress) - 1].service == "http_status:404"
+    error_message = "Every other request still ends at the 404 rule."
+  }
+}
+
+run "no_voice_route_by_default" {
+  command = plan
+
+  assert {
+    condition     = length([for r in cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress : r if try(strcontains(r.hostname, "-voice."), false)]) == 0
+    error_message = "No voice route unless the caller asks for one."
+  }
+}

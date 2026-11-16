@@ -62,6 +62,12 @@ variable "staff_emails" {
   }
 }
 
+variable "voice" {
+  type        = bool
+  description = "The box file has a phone block: add the <box id>-voice host for Twilio (docs/plans/customer-phone-numbers.md)."
+  default     = false
+}
+
 variable "build" {
   type        = string
   description = "The build type of the box. A paid order's product gives it through the catalogue (platform-order-runner BUILDS); a customer never names it. This module builds only standard, the Linode host. tofu/customers sends a team-server box to modules/team-server, so any other value here is a build type with no code."

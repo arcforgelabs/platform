@@ -52,6 +52,17 @@ agent_name: Acme
 #   record: "#1234"            # the issue or Deploy record that holds their written OK
 ```
 
+## Phone number (version 1 voice)
+
+A `phone:` block asks for a Twilio voice number for the box
+([plan](../docs/plans/customer-phone-numbers.md)). `phone: {}` makes the box's
+Twilio sub-account and adds the `<box id>-voice.arcforge.space` host to its
+tunnel (only paths under `/voice/` reach the box). With `number`, `bundle`
+(the approved regulatory bundle) and `address`, `twilio-box apply` also buys
+that number. Remove the block, then run `twilio-box release`, to release the
+number and close the sub-account. In a version 2 file the block sits under
+its box.
+
 ## Many boxes per account (version 2)
 
 One account can hold many boxes (account model, design review Part 3). A

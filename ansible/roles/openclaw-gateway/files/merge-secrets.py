@@ -3,7 +3,9 @@
 Reads a JSON object on stdin: {"tunnel_token", "r2_access_key_id",
 "r2_secret_access_key", "backup_passphrase", "backup_prefix"} and, for a box
 with a ClawRouter policy, "clawrouter_api_key" (the box's router key that
-platform-clawrouter ensure-box made on the gateway). Makes the
+platform-clawrouter ensure-box made on the gateway). For a box
+with a phone block, "twilio_account_sid" and "twilio_auth_token" (its Twilio
+sub-account, which twilio-box made on the gateway). Makes the
 Gateway password once. The backup passphrase comes from OpenBao custody on the
 gateway, for customer and internal hosts alike, so a rebuilt host reads its old
 backups. A differing value already on the host is refused, never rotated,
@@ -73,6 +75,19 @@ if router_key is not None:
         raise SystemExit("the ClawRouter key is not one plain line")
     data.setdefault("clawrouter", {})["apiKey"] = router_key
 
+# The box's Twilio sub-account auth token (stock voice-call plugin,
+# twilio.authToken SecretRef /voiceCall/twilioAuthToken). The account SID is an
+# identifier, not a secret: the config takes it from the role's own input.
+twilio_sid, twilio_token = given.get("twilio_account_sid"), given.get("twilio_auth_token")
+if (twilio_sid is None) != (twilio_token is None):
+    raise SystemExit("the Twilio account SID and auth token come together")
+if twilio_token is not None:
+    if not (isinstance(twilio_sid, str) and len(twilio_sid) == 34 and twilio_sid.startswith("AC") and twilio_sid[2:].isalnum()):
+        raise SystemExit("the Twilio account SID is not valid")
+    if not (isinstance(twilio_token, str) and len(twilio_token) == 32 and twilio_token.isalnum()):
+        raise SystemExit("the Twilio auth token is not valid")
+    data.setdefault("voiceCall", {})["twilioAuthToken"] = twilio_token
+
 changed = json.dumps(data, sort_keys=True) != before
 if changed:
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
@@ -88,4 +103,5 @@ print(json.dumps({
     "changed": changed,
     "openai_key": bool(data.get("memory", {}).get("openaiKey")),
     "clawrouter_key": bool(data.get("clawrouter", {}).get("apiKey")),
+    "twilio_token": bool(data.get("voiceCall", {}).get("twilioAuthToken")),
 }))

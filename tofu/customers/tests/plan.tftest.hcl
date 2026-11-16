@@ -90,6 +90,31 @@ run "two_customers" {
   }
 }
 
+# A phone block adds the voice host on the box's own tunnel, and only then
+# (docs/plans/customer-phone-numbers.md).
+run "a_phone_block_adds_the_voice_host" {
+  command = plan
+
+  variables {
+    customers_dir      = "tests/fixtures/phone"
+    shared_state_boxes = ["cphn00"]
+  }
+
+  assert {
+    condition     = module.gateway["cphn00"].voice_hostname == "cphn00-voice.arcforge.space" && output.gateways["cphn00"].voice_hostname == "cphn00-voice.arcforge.space"
+    error_message = "A box with a phone block gets <box id>-voice."
+  }
+}
+
+run "no_phone_block_no_voice_host" {
+  command = plan
+
+  assert {
+    condition     = module.gateway["cacme0"].voice_hostname == "" && output.gateways["cacme0"].voice_hostname == ""
+    error_message = "A box without a phone block has no voice host."
+  }
+}
+
 # One state for each box: the shared state plans only the boxes its list
 # names. czed00 is then a box with its own state (tests/state).
 run "the_shared_state_plans_only_its_named_boxes" {

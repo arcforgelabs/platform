@@ -2,6 +2,10 @@ output "hostname" {
   value = local.hostname
 }
 
+output "voice_hostname" {
+  value = local.voice_hostname
+}
+
 output "widget_hostname" {
   value = local.widget_hostname
 }

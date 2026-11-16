@@ -183,6 +183,8 @@ module "gateway" {
   staff_emails       = try(each.value.staff.emails, [])
   agent_name         = each.value.agent_name
   build              = try(each.value.build, "standard")
+  # A phone block (docs/plans/customer-phone-numbers.md) adds the voice host.
+  voice = try(each.value.phone, null) != null
 
   support_group_id       = local.support_group_id
   account_id             = var.account_id
