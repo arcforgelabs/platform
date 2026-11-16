@@ -54,7 +54,8 @@ terraform {
 # (kv/infra/grafana/tofu later; now apply/grafana.env on the gateway).
 # GRAFANA_CLOUD_ACCESS_POLICY_TOKEN: a Grafana Cloud access policy token with
 # stacks:read and accesspolicies:read/write/delete only, to make the
-# per-host Alloy tokens.
+# per-host Alloy tokens (apply/grafana.env). plan/grafana.env has its own
+# token with read scopes only (README.md, Read-only plan login).
 provider "grafana" {
   url = "https://arcforgelabs.grafana.net"
 }
