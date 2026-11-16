@@ -70,6 +70,14 @@ resource "cloudflare_workers_script" "site" {
     enabled            = true
     head_sampling_rate = 1
   }
+
+  # Cloudflare fills in the logs and traces blocks of observability when
+  # logging is on, so each plan after the create wanted to remove them (Deploy
+  # #1365, 0 add 1 change). The create sets observability; later plans leave
+  # it as Cloudflare keeps it. To change it, remove this line for one apply.
+  lifecycle {
+    ignore_changes = [observability]
+  }
 }
 
 data "cloudflare_zone" "site" {
