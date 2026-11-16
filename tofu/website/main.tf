@@ -52,18 +52,25 @@ resource "cloudflare_workers_script" "site" {
   main_module        = "site.mjs"
   compatibility_date = "2026-11-01"
 
-  bindings = [
-    {
-      type        = "r2_bucket"
-      name        = "SITE_BUCKET"
-      bucket_name = local.bucket
-    },
-    {
-      type = "d1"
-      name = "DB"
-      id   = cloudflare_d1_database.leads.id
-    },
-  ]
+  bindings = concat(
+    [
+      {
+        type        = "r2_bucket"
+        name        = "SITE_BUCKET"
+        bucket_name = local.bucket
+      },
+      {
+        type = "d1"
+        name = "DB"
+        id   = cloudflare_d1_database.leads.id
+      },
+    ],
+    # Marketing mail (README, Marketing mail). Each binding is added only when
+    # its value is set, so the first apply keeps the Worker as it was.
+    length(var.sendgrid_lists) > 0 ? [{ type = "plain_text", name = "SENDGRID_LISTS", text = jsonencode(var.sendgrid_lists) }] : [],
+    var.sendgrid_webhook_key != "" ? [{ type = "plain_text", name = "SENDGRID_WEBHOOK_KEY", text = var.sendgrid_webhook_key }] : [],
+    nonsensitive(var.sendgrid_api_key != "") ? [{ type = "secret_text", name = "SENDGRID_API_KEY", text = var.sendgrid_api_key }] : [],
+  )
 
   # Logs hold a tag and a row id for each lead, never its fields.
   observability = {
@@ -103,4 +110,42 @@ resource "cloudflare_workers_custom_domain" "apex" {
   zone_id    = data.cloudflare_zone.site.zone_id
   hostname   = var.zone_name
   service    = cloudflare_workers_script.site.script_name
+}
+
+# ---- Marketing mail: Twilio SendGrid ----------------------------------------
+
+# The copy job: new waiting-list rows to SendGrid lists, our stops to its
+# global unsubscribe list. Off until the key and the lists are both set.
+resource "cloudflare_workers_cron_trigger" "sendgrid_sync" {
+  account_id  = var.account_id
+  script_name = cloudflare_workers_script.site.script_name
+  schedules   = nonsensitive(var.sendgrid_api_key != "") && length(var.sendgrid_lists) > 0 ? [{ cron = "*/15 * * * *" }] : []
+}
+
+# news.arcforge.au: the marketing sending name, apart from the sign-in mail
+# name accounts.arcforge.au (Amazon SES, tofu/keycloak-host). SendGrid gives
+# these CNAMEs (DKIM keys s1 and s2, the return path, link branding).
+resource "cloudflare_dns_record" "sendgrid" {
+  for_each = { for r in var.sendgrid_dns_records : r.name => r.value }
+
+  zone_id = data.cloudflare_zone.site.zone_id
+  name    = each.key
+  type    = "CNAME"
+  content = each.value
+  proxied = false
+  ttl     = 1
+  comment = "Twilio SendGrid: marketing mail from news.arcforge.au (tofu/website)"
+}
+
+# The mail policy of the marketing name: quarantine a fake. Made with the
+# SendGrid records, so the policy never names a sender that is not set up.
+resource "cloudflare_dns_record" "news_dmarc" {
+  count = length(var.sendgrid_dns_records) > 0 ? 1 : 0
+
+  zone_id = data.cloudflare_zone.site.zone_id
+  name    = "_dmarc.news.${var.zone_name}"
+  type    = "TXT"
+  content = "\"v=DMARC1; p=quarantine; adkim=r; aspf=r\""
+  ttl     = 1
+  comment = "Mail policy of news.arcforge.au (tofu/website)"
 }

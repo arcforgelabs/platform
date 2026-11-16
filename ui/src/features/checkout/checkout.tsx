@@ -241,3 +241,36 @@ export function Buy({ statusPage = false }: { statusPage?: boolean }) {
     </main>
   )
 }
+
+// The old public buy page (Samuel, 16 Nov 2026: sell from the console, with
+// the price, GST, AI limit and cancel terms in front of the buyer). A plain
+// link, so the sign-in door runs on the full page load. /buy/status stays
+// for orders that started here.
+export function BuyMoved() {
+  return (
+    <main className='mx-auto max-w-xl p-6'>
+      <Card>
+        <CardHeader>
+          <CardTitle role='heading' aria-level={1}>
+            Create an agent
+          </CardTitle>
+        </CardHeader>
+        <CardContent className='space-y-4'>
+          <p>
+            Plans are now in the console, with the price, GST and terms before
+            you pay. Sign in to choose a plan.
+          </p>
+          <Button asChild>
+            <a href='/create-agent'>Sign in and create an agent</a>
+          </Button>
+          <p className='text-sm text-muted-foreground'>
+            Started a payment here before?{' '}
+            <a className='underline' href='/buy/status'>
+              Check an existing payment
+            </a>
+          </p>
+        </CardContent>
+      </Card>
+    </main>
+  )
+}

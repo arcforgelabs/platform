@@ -105,7 +105,8 @@ export function Purchase({
       {state !== 'complete' && state !== 'expired' && (
         <p className='my-2 text-sm'>
           Review the plan, discount and GST in the payment summary before
-          confirming. Your bank may ask you to authenticate.
+          confirming. The plan is billed each month until you cancel. Your bank
+          may ask you to authenticate.
         </p>
       )}
       <p role='status'>

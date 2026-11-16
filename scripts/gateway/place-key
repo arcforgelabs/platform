@@ -51,6 +51,10 @@ import tempfile
 SECRETS = "/etc/arcforge/secrets/platform"
 ENV_FILE_RE = re.compile(r"^(plan|apply)/[a-z0-9][a-z0-9-]*\.env$")
 NAMES = (
+    # tofu/website: the Twilio SendGrid key "arcforge-website-contacts"
+    # (Marketing contacts write, suppressions write; no mail send). Only
+    # plan/website.env and apply/website.env accept it.
+    "TF_VAR_sendgrid_api_key",
     "TAILSCALE_OAUTH_CLIENT_ID",
     "TAILSCALE_OAUTH_CLIENT_SECRET",
     "TF_VAR_tailscale_oauth_client",
@@ -197,6 +201,9 @@ CONSOLE_ENV_FILES = ("plan/console.env", "apply/console.env")
 # tofu/stripe is the live stack: a restricted live key only.
 VALUE_RES["TF_VAR_stripe_api_key"] = re.compile(r"^rk_live_[A-Za-z0-9]{20,200}$")
 STRIPE_ENV_FILES = ("plan/stripe.env", "apply/stripe.env")
+# A SendGrid API key: SG., a 22-character id, a dot, a 43-character secret.
+VALUE_RES["TF_VAR_sendgrid_api_key"] = re.compile(r"^SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}$")
+WEBSITE_ENV_FILES = ("plan/website.env", "apply/website.env")
 # Sign-in provider OAuth apps, in the forms each vendor issues.
 KEYCLOAK_IDP_RES = {
     "TF_VAR_google_client_id": re.compile(r"^[0-9]{6,30}-[a-z0-9]{10,64}\.apps\.googleusercontent\.com$"),
@@ -389,6 +396,8 @@ def place_env(secrets: str, target: str, name: str, value: str, replace: bool) -
         die(f"{name} goes only in apply/console.env")
     if name == "TF_VAR_stripe_api_key" and target not in STRIPE_ENV_FILES:
         die(f"{name} goes only in {' or '.join(STRIPE_ENV_FILES)}")
+    if name == "TF_VAR_sendgrid_api_key" and target not in WEBSITE_ENV_FILES:
+        die(f"{name} goes only in {' or '.join(WEBSITE_ENV_FILES)}")
     if name in ("TF_VAR_checkout_price_ids", "TF_VAR_checkout_coupons", "TF_VAR_gst_tax_rates", "TF_VAR_portal_configuration",
                 "TF_VAR_metronome_config") and target not in CONSOLE_ENV_FILES:
         die(f"{name} goes only in {' or '.join(CONSOLE_ENV_FILES)}")

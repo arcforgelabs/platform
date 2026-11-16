@@ -571,6 +571,29 @@ class PlaceKeyTests(unittest.TestCase):
             code, _, _ = self.run_main(["apply/stripe.env", "TF_VAR_stripe_api_key", "--replace"], value)
             self.assertEqual(code, 1, value)
 
+    def test_the_website_stack_takes_only_a_sendgrid_key(self):
+        for env in ("plan", "apply", "plan"):
+            target = os.path.join(self.dir, env, "website.env")
+            os.makedirs(os.path.dirname(target), 0o700, exist_ok=True)
+            with open(target, "w") as stream:
+                stream.write("AWS_ACCESS_KEY_ID=preserved\n")
+            os.chmod(target, 0o600)
+        key = "SG." + "a1" * 11 + "." + "B2c" * 14 + "d"
+        for env in ("plan", "apply"):
+            code, out, err = self.run_main([f"{env}/website.env", "TF_VAR_sendgrid_api_key"], key)
+            self.assertEqual(code, 0, err)
+            self.assertNotIn(key, out + err)
+        for value in ("SG.short.key", "sk_live_" + "d4" * 20, key + "x"):
+            code, _, _ = self.run_main(["apply/website.env", "TF_VAR_sendgrid_api_key", "--replace"], value)
+            self.assertEqual(code, 1, value)
+        os.makedirs(os.path.join(self.dir, "apply"), 0o700, exist_ok=True)
+        other = os.path.join(self.dir, "apply", "console.env")
+        with open(other, "w") as stream:
+            stream.write("AWS_ACCESS_KEY_ID=preserved\n")
+        os.chmod(other, 0o600)
+        code, _, _ = self.run_main(["apply/console.env", "TF_VAR_sendgrid_api_key"], key)
+        self.assertEqual(code, 1)
+
     def test_console_credit_values_have_their_form_and_files(self):
         for env in ("plan", "apply"):
             target = os.path.join(self.dir, env, "console.env")
