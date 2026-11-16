@@ -22,7 +22,7 @@ variables {
   mail_token                    = "fake-email-sending-token"
 }
 
-run "one_realm_with_organizations_and_no_self_sign_up" {
+run "one_realm_with_organizations_and_self_sign_up" {
   command = plan
 
   assert {
@@ -31,8 +31,8 @@ run "one_realm_with_organizations_and_no_self_sign_up" {
   }
 
   assert {
-    condition     = !keycloak_realm.arcforge.registration_allowed && !keycloak_realm.arcforge.registration_email_as_username && keycloak_realm.arcforge.verify_email && !keycloak_realm.arcforge.duplicate_emails_allowed
-    error_message = "Self sign-up is off by default: only a Deploy record turns it on."
+    condition     = keycloak_realm.arcforge.registration_allowed && keycloak_realm.arcforge.registration_email_as_username && keycloak_realm.arcforge.verify_email && !keycloak_realm.arcforge.duplicate_emails_allowed
+    error_message = "Self sign-up is on (Samuel, 16 Nov 2026), with a verified email and no duplicate email."
   }
 
   assert {
@@ -56,21 +56,21 @@ run "one_realm_with_organizations_and_no_self_sign_up" {
   }
 }
 
-run "self_sign_up_when_turned_on" {
+run "self_sign_up_when_turned_off" {
   command = plan
 
   variables {
-    self_registration_enabled = true
+    self_registration_enabled = false
   }
 
   assert {
-    condition     = keycloak_realm.arcforge.registration_allowed && keycloak_realm.arcforge.registration_email_as_username
-    error_message = "With the switch on, a person registers with their email as the username."
+    condition     = !keycloak_realm.arcforge.registration_allowed && !keycloak_realm.arcforge.registration_email_as_username
+    error_message = "The undo: with the switch off, no person can register."
   }
 
   assert {
     condition     = keycloak_realm.arcforge.verify_email && !keycloak_realm.arcforge.duplicate_emails_allowed && !keycloak_realm.arcforge.edit_username_allowed
-    error_message = "Sign-up keeps the email check and one person per email."
+    error_message = "The email check and one person per email stay on."
   }
 }
 
@@ -295,12 +295,13 @@ run "providers_are_extras_that_keep_the_rules" {
   command = plan
 
   variables {
-    google_client_id        = "123456789012-abcdefghijklmnop.apps.googleusercontent.com"
-    google_client_secret    = "GOCSPX-fake-google-secret-0000"
-    microsoft_client_id     = "00000000-0000-0000-0000-00000000000a"
-    microsoft_client_secret = "fake~microsoft.secret-000000000000"
-    github_client_id        = "Ov23liAAAAAAAAAAAAAA"
-    github_client_secret    = "0000000000000000000000000000000000000000"
+    self_registration_enabled = false
+    google_client_id          = "123456789012-abcdefghijklmnop.apps.googleusercontent.com"
+    google_client_secret      = "GOCSPX-fake-google-secret-0000"
+    microsoft_client_id       = "00000000-0000-0000-0000-00000000000a"
+    microsoft_client_secret   = "fake~microsoft.secret-000000000000"
+    github_client_id          = "Ov23liAAAAAAAAAAAAAA"
+    github_client_secret      = "0000000000000000000000000000000000000000"
   }
 
   assert {
