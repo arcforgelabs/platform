@@ -40,7 +40,28 @@ type Product = {
   // The catalogue's price state. Only a locked price is on sale to everyone
   // in live mode; a draft price sells only through a grant.
   price_state?: string
+  // A$ a month, ex GST (catalogue/boxes.json). The order is refused when the
+  // Stripe price differs, so the plan list never shows another amount.
+  price_aud_month?: number | null
+  // The box's monthly model spend limit on ClawRouter (a hard stop).
+  router_budget_aud_month?: number | null
 }
+// What the plan list shows before payment (Samuel, 16 Nov 2026: show the
+// offer and the spend fairly). gst_percent is 10 only when the GST rates are
+// placed, as Checkout then adds them; cancel_anytime only when the customer
+// portal (cancel at the end of the paid month) is configured.
+export type Offer = {
+  sku: string
+  label: string
+  price_aud_month?: number
+  gst_percent?: number
+  ai_limit_aud_month?: number
+  cancel_anytime?: boolean
+}
+const amount = (v: unknown) =>
+  v === undefined ||
+  v === null ||
+  (typeof v === 'number' && Number.isFinite(v) && v > 0)
 type Order = {
   request_livemode?: number
   request_version?: number
@@ -82,6 +103,8 @@ function catalogue(env: CheckoutEnv): Product[] {
         typeof p.sku !== 'string' ||
         typeof p.label !== 'string' ||
         !['draft', 'locked', undefined].includes(p.price_state) ||
+        !amount(p.price_aud_month) ||
+        !amount(p.router_budget_aud_month) ||
         !/^price_[a-zA-Z0-9]+$/.test(p.price_id)
     ) ||
     new Set(rows.map((p) => p.sku)).size !== rows.length
@@ -666,7 +689,8 @@ export async function handleCheckout(
       if (
         price.livemode !== live ||
         !price.active ||
-        price.type !== 'recurring'
+        price.type !== 'recurring' ||
+        !shownPrice(product!, price)
       )
         reject(503, 'Subscription price unavailable')
       const id = crypto.randomUUID()
@@ -787,7 +811,12 @@ export async function createAccountOrder(
   const coupon = await admit(env, db, live, product!, input.accountId)
   await requireGst(env, stripe, live, coupon)
   const price = await stripe.prices.retrieve(product!.price_id)
-  if (price.livemode !== live || !price.active || price.type !== 'recurring')
+  if (
+    price.livemode !== live ||
+    !price.active ||
+    price.type !== 'recurring' ||
+    !shownPrice(product!, price)
+  )
     reject(503, 'Subscription price unavailable')
   const id = crypto.randomUUID()
   const gst = gstRates(env)
@@ -968,7 +997,28 @@ export async function firstBoxStatus(
   }
 }
 
-export function accountProducts(env: CheckoutEnv) {
+// The plan list amount is the amount Stripe charges, or no order starts.
+function shownPrice(product: Product, price: Stripe.Price) {
+  return (
+    product.price_aud_month == null ||
+    (price.currency === 'aud' &&
+      price.unit_amount === Math.round(product.price_aud_month * 100))
+  )
+}
+
+export function accountProducts(env: CheckoutEnv): Offer[] {
   configured(env)
-  return catalogue(env).map(({ sku, label }) => ({ sku, label }))
+  const gst = gstRates(env) ? 10 : 0
+  const cancel = /^bpc_[A-Za-z0-9]{1,64}$/.test(env.PORTAL_CONFIGURATION || '')
+  return catalogue(env).map((p) => ({
+    sku: p.sku,
+    label: p.label,
+    ...(p.price_aud_month != null
+      ? { price_aud_month: p.price_aud_month, gst_percent: gst }
+      : {}),
+    ...(p.router_budget_aud_month != null
+      ? { ai_limit_aud_month: p.router_budget_aud_month }
+      : {}),
+    cancel_anytime: cancel,
+  }))
 }

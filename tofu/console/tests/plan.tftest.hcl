@@ -344,8 +344,8 @@ run "public_checkout_with_every_value" {
   }
 
   assert {
-    condition     = jsondecode(one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "CHECKOUT_CATALOGUE"])) == [{ sku = "personal", label = "Personal claw", price_id = "price_test1", price_state = "draft" }]
-    error_message = "The catalogue binding lists each priced product with its catalogue label and price state."
+    condition     = jsondecode(one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "CHECKOUT_CATALOGUE"])) == [{ sku = "personal", label = "Personal claw", price_id = "price_test1", price_state = "draft", price_aud_month = jsondecode(file("../../catalogue/boxes.json")).personal.draft_price_aud_month, router_budget_aud_month = jsondecode(file("../../catalogue/boxes.json")).personal.router_budget_aud_month }]
+    error_message = "The catalogue binding lists each priced product with its catalogue label, price state, monthly price and AI spend limit."
   }
 
   assert {

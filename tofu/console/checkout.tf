@@ -137,6 +137,10 @@ locals {
     label       = try(local.catalogue[sku].label, null)
     price_id    = var.checkout_price_ids[sku]
     price_state = try(local.catalogue[sku].price_state, "draft")
+    # Shown on the console plan list (A$ a month, ex GST). The Worker refuses
+    # an order when the Stripe price differs, so the shown price is the paid one.
+    price_aud_month         = try(local.catalogue[sku].draft_price_aud_month, null)
+    router_budget_aud_month = try(local.catalogue[sku].router_budget_aud_month, null)
   }]
   # The SPA shell the buy pages load, plus the Worker's public routes.
   checkout_public_paths = ["buy", "checkout", "webhooks/stripe", "assets", "fonts", "themes", "theme-boot.js", "favicon.svg", "manifest.webmanifest"]

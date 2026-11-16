@@ -36,12 +36,14 @@ variable "console_hostname" {
   default     = "platform.arcforge.au"
 }
 
-# Off until the restricted apply key has Tax Rates and Customer portal write
-# (register row stripe-tofu-live-apply). Keys made before 14 Nov 2026 may
-# lack them, and the first live order must not wait on it.
-# A one-line pull request turns it on, then one apply.
+# On: a live sale that takes money needs GST on its Checkout line
+# (ui/worker/checkout.ts requireGst), so the price lock needs these rates.
+# Before the apply, Arc adds Tax Rates and Customer portal to both restricted
+# keys: read on the plan key, write on the apply key (register rows
+# stripe-tofu-live-plan and stripe-tofu-live-apply). Off-switch: false, then
+# one apply.
 variable "tax_and_portal" {
   type        = bool
   description = "Make the GST tax rates and the customer portal configuration."
-  default     = false
+  default     = true
 }
