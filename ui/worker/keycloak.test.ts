@@ -17,19 +17,16 @@ describe('directoryFrom with the default fetch', () => {
     // The Workers runtime throws "Illegal invocation" when fetch runs with
     // another object as `this` (CONSOLE-1). This stub does the same.
     const seen: string[] = []
-    vi.stubGlobal(
-      'fetch',
-      function (this: unknown, input: RequestInfo | URL) {
-        if (this !== undefined && this !== globalThis)
-          throw new TypeError('Illegal invocation')
-        seen.push(String(input))
-        return Promise.resolve(
-          String(input).endsWith('/token')
-            ? Response.json({ access_token: 't', expires_in: 60 })
-            : Response.json([])
-        )
-      }
-    )
+    vi.stubGlobal('fetch', function (this: unknown, input: RequestInfo | URL) {
+      if (this !== undefined && this !== globalThis)
+        throw new TypeError('Illegal invocation')
+      seen.push(String(input))
+      return Promise.resolve(
+        String(input).endsWith('/token')
+          ? Response.json({ access_token: 't', expires_in: 60 })
+          : Response.json([])
+      )
+    })
     const dir = directoryFrom(env)
     expect(dir).not.toBeNull()
     await dir!.accountsOf('00000000-0000-0000-0000-000000000000')
