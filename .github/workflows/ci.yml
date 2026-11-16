@@ -185,8 +185,7 @@ jobs:
           echo "::endgroup::"
         done
     - if: ${{ !cancelled() && needs.preflight.outputs.check_shard == 'true' }}
-<<<<<<< HEAD
-      name: GitHub stack tests (organization baseline, new public repo)
+      name: GitHub stack tests (organization baseline, leak guard, security team, new public repo)
       run: tofu -chdir=tofu/github test
     - if: ${{ !cancelled() && needs.preflight.outputs.check_shard == 'true' }}
       name: Public repo import manifest and settings check tests
@@ -194,10 +193,6 @@ jobs:
         python3 -I scripts/public-repo/test-import-manifest.py
         python3 -I scripts/public-repo/test-settings-check.py
         python3 -I scripts/public-repo/import-manifest check
-=======
-      name: GitHub stack tests (the leak-guard environment admits main only)
-      run: tofu -chdir=tofu/github test
->>>>>>> origin/main
     # checks-box-policy (lane, scope in preflight)
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_box_policy == 'true' }}
       uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
