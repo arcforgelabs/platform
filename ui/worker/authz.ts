@@ -1,5 +1,5 @@
-// The one place that decides who may do what in a customer account.
-// Roles are read live from Keycloak on every call; a role in
+// The one place that decides who may do what in a customer account
+// (platform#821). Roles are read live from Keycloak on every call; a role in
 // a token is never trusted. The UI only hides buttons: this file enforces.
 import type { Identity } from './access'
 import type { AccountsDirectory, Role } from './keycloak'
