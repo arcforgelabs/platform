@@ -11,6 +11,7 @@ import {
 } from 'vitest'
 import {
   accountOrderStatus,
+  accountProducts,
   createAccountOrder,
   firstBoxStatus,
   resumeAccountOrder,
@@ -28,6 +29,7 @@ let lost = false
 let providerStatus = 'open'
 let mismatch = false
 let subscribed = false
+let priceAmount: number | undefined
 const env = (): CheckoutEnv => ({
   CHECKOUT_DB: db,
   CHECKOUT_ORIGIN: origin,
@@ -87,6 +89,7 @@ beforeEach(() => {
   lost = false
   mismatch = false
   subscribed = false
+  priceAmount = undefined
   providerStatus = 'open'
   requests.length = 0
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
@@ -97,6 +100,8 @@ beforeEach(() => {
         active: true,
         livemode: false,
         type: 'recurring',
+        currency: 'aud',
+        unit_amount: priceAmount,
       })
     if (path === '/v1/checkout/sessions' && init?.method === 'POST') {
       const body = String(init.body)
@@ -375,5 +380,79 @@ describe('durable integrated checkout', () => {
       rejectStatus(409)
     )
     expect(requests).toHaveLength(0)
+  })
+  it('shows each plan with its price, GST, AI limit and cancel terms', () => {
+    const priced = (portal?: string): CheckoutEnv => ({
+      ...env(),
+      CHECKOUT_CATALOGUE: JSON.stringify([
+        {
+          sku: 'personal',
+          label: 'Personal',
+          price_id: 'price_original',
+          price_state: 'locked',
+          price_aud_month: 865,
+          router_budget_aud_month: 20,
+        },
+        {
+          sku: 'team-server',
+          label: 'Team server',
+          price_id: 'price_team',
+          price_aud_month: null,
+          router_budget_aud_month: null,
+        },
+      ]),
+      ...(portal ? { PORTAL_CONFIGURATION: portal } : {}),
+    })
+    expect(accountProducts(priced('bpc_synthetic'))).toEqual([
+      {
+        sku: 'personal',
+        label: 'Personal',
+        price_aud_month: 865,
+        gst_percent: 10,
+        ai_limit_aud_month: 20,
+        cancel_anytime: true,
+      },
+      { sku: 'team-server', label: 'Team server', cancel_anytime: true },
+    ])
+    // No GST rates placed: the plan shows no GST; no portal: no cancel line.
+    const plain = { ...priced(), GST_TAX_RATES: undefined }
+    expect(accountProducts(plain)[0]).toEqual(
+      expect.objectContaining({ gst_percent: 0, cancel_anytime: false })
+    )
+    expect(() =>
+      accountProducts({
+        ...env(),
+        CHECKOUT_CATALOGUE: JSON.stringify([
+          {
+            sku: 'personal',
+            label: 'Personal',
+            price_id: 'price_original',
+            price_aud_month: -1,
+          },
+        ]),
+      })
+    ).toThrow(expect.objectContaining({ status: 503 }))
+  })
+  it('starts no order when the Stripe price differs from the shown price', async () => {
+    const e = {
+      ...env(),
+      CHECKOUT_CATALOGUE: JSON.stringify([
+        {
+          sku: 'personal',
+          label: 'Personal',
+          price_id: 'price_original',
+          price_state: 'draft',
+          price_aud_month: 865,
+        },
+      ]),
+    }
+    priceAmount = 90000
+    await expect(createAccountOrder(e, input())).rejects.toEqual(
+      rejectStatus(503)
+    )
+    priceAmount = 86500
+    await expect(createAccountOrder(e, input())).resolves.toEqual({
+      order_id: expect.any(String),
+    })
   })
 })

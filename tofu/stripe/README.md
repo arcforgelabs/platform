@@ -36,7 +36,7 @@ lookup key.
 
 ## GST and the customer portal
 
-`tax_and_portal` (off by default) makes two GST 10% Australia tax rates and
+`tax_and_portal` (on by default) makes two GST 10% Australia tax rates and
 one customer portal configuration (#815):
 
 ```text
@@ -58,12 +58,15 @@ there, the Worker sells live only a fully waived order (a coupon 100% off,
 forever, as Stripe reports it). Any other live sale, a part discount or a
 first-invoice waiver too, takes money and is refused (`ui/worker/checkout.ts`).
 
-It is off because the apply key needs Tax Rates and Customer portal write,
-and the live keys of 14 November 2026 do not have them. To turn it on: Arc
-adds the two rights to both restricted keys, read on the plan key and write
-on the apply key (register rows `stripe-tofu-live-plan` and
-`stripe-tofu-live-apply`), a one-line pull request sets the default to
-true, then one apply and one `stripe-values`.
+The price lock needs it: a live sale that takes money needs GST on its line.
+The live keys of 14 November 2026 lack the two rights, so the order is: Arc
+adds Tax Rates and Customer portal to both restricted keys, read on the plan
+key and write on the apply key (register rows `stripe-tofu-live-plan` and
+`stripe-tofu-live-apply`); then one apply of this stack, one
+`stripe-values`, and one apply of `tofu/console` (Deploy record). Arc Forge
+must be registered for GST before this apply: a business that is not
+registered must not charge GST. Off-switch: `tax_and_portal = false`, then
+one apply.
 
 Smart Retries and "after all retries fail" are account settings that the
 API does not set. Arc sets them in the Stripe dashboard (Billing, Revenue

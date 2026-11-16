@@ -20,6 +20,7 @@ import {
   createAccountOrder,
   firstBoxStatus,
   resumeAccountOrder,
+  type Offer,
   type OrderSession,
   type CheckoutEnv,
 } from '../checkout'
@@ -48,7 +49,7 @@ export function accountName(raw: unknown): string | null {
 // checkout.ts, behind one seam so the route tests need no Stripe or D1.
 // Each throws a Rejection (status and message) that the route passes on.
 export interface OrdersPort {
-  products(): Promise<{ sku: string; label: string }[]>
+  products(): Promise<Offer[]>
   create(input: {
     accountId: string | null
     accountName?: string

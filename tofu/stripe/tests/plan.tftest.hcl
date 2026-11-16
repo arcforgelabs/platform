@@ -100,20 +100,21 @@ run "the_team_server_coupon_waives_only_the_team_server" {
   }
 }
 
-run "no_tax_or_portal_until_turned_on" {
+run "no_tax_or_portal_when_turned_off" {
   command = apply
+  variables {
+    tax_and_portal = false
+  }
 
   assert {
     condition     = length(stripe_tax_rate.gst) == 0 && length(stripe_billing_portal_configuration.console) == 0 && output.gst_tax_rates == null
-    error_message = "The tax rates and the portal wait for tax_and_portal."
+    error_message = "tax_and_portal = false makes no tax rate and no portal."
   }
 }
 
+# The default: the price lock needs GST on every live sale that takes money.
 run "gst_ten_percent_both_ways" {
   command = apply
-  variables {
-    tax_and_portal = true
-  }
 
   assert {
     condition     = alltrue([for k, r in stripe_tax_rate.gst : r.percentage == 10 && r.country == "AU" && r.tax_type == "gst" && r.inclusive == (k == "inclusive")]) && length(stripe_tax_rate.gst) == 2

@@ -21178,6 +21178,7 @@ async function addCommit(db, metronome, mc, row, paidAt) {
 __name(addCommit, "addCommit");
 
 // worker/checkout.ts
+var amount = /* @__PURE__ */ __name((v) => v === void 0 || v === null || typeof v === "number" && Number.isFinite(v) && v > 0, "amount");
 var Rejection = class extends Error {
   constructor(status2, message2) {
     super(message2);
@@ -21195,7 +21196,7 @@ var json2 = /* @__PURE__ */ __name((data, status2 = 200) => Response.json(data, 
 function catalogue(env) {
   const rows2 = JSON.parse(env.CHECKOUT_CATALOGUE || "[]");
   if (!Array.isArray(rows2) || rows2.some(
-    (p) => !p || typeof p.sku !== "string" || typeof p.label !== "string" || !["draft", "locked", void 0].includes(p.price_state) || !/^price_[a-zA-Z0-9]+$/.test(p.price_id)
+    (p) => !p || typeof p.sku !== "string" || typeof p.label !== "string" || !["draft", "locked", void 0].includes(p.price_state) || !amount(p.price_aud_month) || !amount(p.router_budget_aud_month) || !/^price_[a-zA-Z0-9]+$/.test(p.price_id)
   ) || new Set(rows2.map((p) => p.sku)).size !== rows2.length)
     reject2(503, "Catalogue unavailable");
   return rows2;
@@ -21603,7 +21604,7 @@ async function handleCheckout(request, env, accounts) {
       await requireGst(env, stripe, live, null);
       await verifyHuman(request, env, body4.turnstile_token);
       const price = await stripe.prices.retrieve(product.price_id);
-      if (price.livemode !== live || !price.active || price.type !== "recurring")
+      if (price.livemode !== live || !price.active || price.type !== "recurring" || !shownPrice(product, price))
         reject2(503, "Subscription price unavailable");
       const id = crypto.randomUUID();
       const secret = Array.from(
@@ -21684,7 +21685,7 @@ async function createAccountOrder(env, input2) {
   const coupon = await admit(env, db, live, product, input2.accountId);
   await requireGst(env, stripe, live, coupon);
   const price = await stripe.prices.retrieve(product.price_id);
-  if (price.livemode !== live || !price.active || price.type !== "recurring")
+  if (price.livemode !== live || !price.active || price.type !== "recurring" || !shownPrice(product, price))
     reject2(503, "Subscription price unavailable");
   const id = crypto.randomUUID();
   const gst = gstRates(env);
@@ -21804,9 +21805,21 @@ async function firstBoxStatus(env, uid, orderId) {
   };
 }
 __name(firstBoxStatus, "firstBoxStatus");
+function shownPrice(product, price) {
+  return product.price_aud_month == null || price.currency === "aud" && price.unit_amount === Math.round(product.price_aud_month * 100);
+}
+__name(shownPrice, "shownPrice");
 function accountProducts(env) {
   configured2(env);
-  return catalogue(env).map(({ sku, label }) => ({ sku, label }));
+  const gst = gstRates(env) ? 10 : 0;
+  const cancel = /^bpc_[A-Za-z0-9]{1,64}$/.test(env.PORTAL_CONFIGURATION || "");
+  return catalogue(env).map((p) => ({
+    sku: p.sku,
+    label: p.label,
+    ...p.price_aud_month != null ? { price_aud_month: p.price_aud_month, gst_percent: gst } : {},
+    ...p.router_budget_aud_month != null ? { ai_limit_aud_month: p.router_budget_aud_month } : {},
+    cancel_anytime: cancel
+  }));
 }
 __name(accountProducts, "accountProducts");
 
