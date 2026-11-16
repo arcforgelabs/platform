@@ -201,7 +201,8 @@ def route(original):
     if mail:
         return [("/usr/local/sbin/platform-keycloak", "mail-delivery", mail[1])]
     # #1191: the first durable management client: bootstrap client to apply/ only, then the handoff.
-    first = re.fullmatch(r"1191 keycloak-(bootstrap-delivery|management-handoff) ([0-9a-f]{40})", original)
+    # #1357: the same for an apply that adds a management role (bootstrap-regrant).
+    first = re.fullmatch(r"1191 keycloak-(bootstrap-delivery|bootstrap-regrant|management-handoff) ([0-9a-f]{40})", original)
     if first:
         return [("/usr/local/sbin/platform-keycloak", *first.groups())]
     # #1333: the customer Keycloak role run (playbooks/keycloak.yml), with the theme JAR fetched on the gateway.

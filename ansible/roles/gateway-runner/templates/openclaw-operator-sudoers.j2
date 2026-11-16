@@ -29,7 +29,7 @@ arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-staff-keycloak ^(chec
 # #1191: the mail token from OpenBao into plan/ and apply/keycloak.env, the files of the plan and apply routes.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-keycloak ^mail-delivery [0-9a-f]{40}$
 # #1191: the first durable management client: the bootstrap client into apply/keycloak.env only, then its handoff.
-arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-keycloak ^(bootstrap-delivery|management-handoff) [0-9a-f]{40}$
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-keycloak ^(bootstrap-delivery|bootstrap-regrant|management-handoff) [0-9a-f]{40}$
 # #1333: the customer Keycloak role run (playbooks/keycloak.yml), like staff-keycloak apply.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-keycloak ^playbook [0-9a-f]{40}$
 # #1166: read-only state of the managed application staff in realm arcforge (no invite).

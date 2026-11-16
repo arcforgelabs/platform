@@ -194,7 +194,12 @@ grep -q ROTATED-SECRET <<<"$out" && bad "handoff printed a value on refusal" || 
 # bootstrap-delivery and management-handoff: the first durable client (#1191).
 if out="$(run bootstrap-delivery)"; then bad "bootstrap delivery ran while the durable client is in OpenBao"; else ok "bootstrap delivery refused once the durable client exists"; fi
 grep -q 'use mail-delivery' <<<"$out" && ok "the refusal names mail-delivery" || bad "refusal: $out"
+out="$(run bootstrap-regrant)" && ok "bootstrap-regrant runs while the durable client is in OpenBao" || bad "bootstrap-regrant failed: $out"
+grep -qx 'TF_VAR_management_client_id=platform-tofu' "$work/secrets/apply/keycloak.env" && ok "regrant puts the bootstrap client in the apply file" || bad "regrant apply file"
+grep -q '^TF_VAR_management_' "$work/secrets/plan/keycloak.env" && bad "regrant left a management client in the plan file" || ok "regrant leaves no management client in the plan file"
+grep -q "$adm" <<<"$out" && bad "bootstrap-regrant printed a secret" || ok "bootstrap-regrant prints names only"
 mv "$work/kv/keycloak-customer_management-client" "$work/kv/management.aside"
+if out="$(run bootstrap-regrant)"; then bad "regrant ran with no durable client"; else ok "bootstrap-regrant refused before the durable client exists"; fi
 out="$(run bootstrap-delivery)" && ok "bootstrap-delivery runs" || bad "bootstrap-delivery failed: $out"
 a="$work/secrets/apply/keycloak.env" p="$work/secrets/plan/keycloak.env"
 grep -qx 'TF_VAR_management_client_id=platform-tofu' "$a" && grep -qx 'TF_VAR_management_auth_realm=master' "$a" &&

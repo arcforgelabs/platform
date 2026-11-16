@@ -582,7 +582,7 @@ class IntegrationTests(unittest.TestCase):
         cases.append(("tools-run " + sha, ("/usr/local/sbin/platform-role-self", "tools", sha), True))
         # #1191: the customer Keycloak mail token into its two key files, Arc only.
         cases.append(("1191 keycloak-mail-delivery " + sha, ("/usr/local/sbin/platform-keycloak", "mail-delivery", sha), False))
-        for step in ("bootstrap-delivery", "management-handoff"):
+        for step in ("bootstrap-delivery", "bootstrap-regrant", "management-handoff"):
             cases.append(("1191 keycloak-" + step + " " + sha, ("/usr/local/sbin/platform-keycloak", step, sha), False))
         cases.append(("1212 bootstrap-apply-revoke " + sha, ("/usr/local/sbin/platform-order-setup", "bootstrap-apply-revoke", sha), False))
         cases.append(("1212 keycloak-host-key-scopes " + sha, ("/usr/local/sbin/platform-order-setup", "keycloak-host-key-scopes", sha), False))
@@ -675,7 +675,7 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(lanes["keycloak.console-handoff"]["lane"], "named-go")
         self.assertEqual(lanes["order-setup.keycloak-host-key-scopes"]["lane"], "named-go")
         self.assertIn("console-handoff", owner.STEPS)
-        for step in ("bootstrap-delivery", "management-handoff"):
+        for step in ("bootstrap-delivery", "bootstrap-regrant", "management-handoff"):
             self.assertIn(step, owner.STEPS)
             self.assertEqual(lanes["keycloak." + step]["lane"], "named-go")
         self.assertEqual(lanes["clawrouter.snapshot"]["lane"], "no-stop")  # read only

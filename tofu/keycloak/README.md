@@ -231,6 +231,13 @@ prod-forge-gateway under `/etc/arcforge/secrets/platform/`.
   OpenBao with check-and-set 0, checks that it reads arcforge and gets 403
   for master, and puts it in both files in place of the bootstrap client.
   This is `migrate-management` with every live change behind exact counts.
+  Keycloak refuses to let a client grant itself an admin role it does not
+  hold. To add a role to `management_roles` (for example
+  `manage-identity-providers` for the Google and GitHub providers, #1357),
+  `bootstrap-regrant` (Arc: `1191 keycloak-bootstrap-regrant SHA`, named go)
+  puts the bootstrap client in `apply/keycloak.env` only, then the count, the
+  reviewed apply and `management-handoff` as above. The handoff keeps the
+  stored durable client (same value) and puts it back in both files.
   Rotate through the reviewed mint/realm procedure, run `mail-delivery`
   again, then revoke the old token. The plan route also needs the planned
   read-only Cloudflare token (`keycloak-provider-plan`, below); until it is
