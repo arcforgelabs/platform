@@ -33,3 +33,33 @@ describe('directoryFrom with the default fetch', () => {
     expect(seen[0]).toBe(`${env.KEYCLOAK_ISSUER}/protocol/openid-connect/token`)
   })
 })
+
+describe('account names', () => {
+  it('shows the name the customer typed, without the account ID that Keycloak needs', async () => {
+    const uid = '00000000-0000-0000-0000-000000000001'
+    vi.stubGlobal('fetch', (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.endsWith('/token'))
+        return Promise.resolve(
+          Response.json({ access_token: 't', expires_in: 60 })
+        )
+      if (url.includes(`/members/${uid}/organizations`))
+        return Promise.resolve(
+          Response.json([
+            { id: 'o1', alias: 'c235hc', name: 'Arc Forge (c235hc)' },
+            { id: 'o2', alias: 'c7k2mq', name: 'Acme (c235hc)' },
+          ])
+        )
+      if (url.includes('/groups'))
+        return Promise.resolve(
+          Response.json([{ id: 'g', name: 'owners', path: '/owners' }])
+        )
+      return Promise.resolve(Response.json([]))
+    })
+    const accounts = await directoryFrom(env)!.accountsOf(uid)
+    expect(accounts.map((a) => a.name).sort()).toEqual([
+      'Acme (c235hc)',
+      'Arc Forge',
+    ])
+  })
+})
