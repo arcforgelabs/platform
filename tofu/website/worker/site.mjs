@@ -10,6 +10,8 @@
 //   form_intake.py, same fields and limits).
 // - POST /notify stores a "tell me when it is on sale" request for one product
 //   that is not on sale yet, with its consent record. No mail is sent here.
+// - /unsubscribe?t=<token> stops all marketing mail to that address: a page
+//   with one button (GET) and the one-click POST that mail programs send.
 
 const TYPES = {
   html: "text/html; charset=utf-8",
@@ -56,6 +58,7 @@ export default {
     const form = FORMS_BY_PATH[url.pathname];
     if (form && request.method === "POST") return handleForm(request, env, form);
     if (url.pathname === "/notify" && request.method === "POST") return handleNotify(request, env);
+    if (url.pathname === "/unsubscribe") return handleUnsubscribe(request, env, url);
     if (request.method !== "GET" && request.method !== "HEAD") {
       return text(405, "Method not allowed\n", { Allow: "GET, HEAD" });
     }
@@ -395,6 +398,7 @@ export const NOTIFY_SCHEMA = [
     news INTEGER NOT NULL DEFAULT 0,
     consent_version TEXT NOT NULL,
     unsubscribed_at TEXT,
+    unsubscribe_token TEXT NOT NULL UNIQUE,
     payload TEXT NOT NULL,
     UNIQUE (email, product))`,
 ];
@@ -448,12 +452,12 @@ export async function handleNotify(request, env, nowMs = Date.now()) {
     // unsubscribe (a new tick is new consent). It never takes news away:
     // that is an unsubscribe, not an unticked box.
     const result = await env.DB
-      .prepare(`INSERT INTO notify_requests (email, product, news, consent_version, payload) VALUES (?, ?, ?, ?, ?)
+      .prepare(`INSERT INTO notify_requests (email, product, news, consent_version, unsubscribe_token, payload) VALUES (?, ?, ?, ?, ?, ?)
         ON CONFLICT (email, product) DO UPDATE SET
           news = MAX(news, excluded.news), consent_version = excluded.consent_version,
           payload = excluded.payload, unsubscribed_at = NULL,
           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`)
-      .bind(record.email, record.product, record.news, CONSENT.version, JSON.stringify(entry))
+      .bind(record.email, record.product, record.news, CONSENT.version, newToken(), JSON.stringify(entry))
       .run();
     console.log(`NOTIFY_REQUEST ${JSON.stringify({ id: result.meta?.last_row_id ?? null, product: record.product })}`);
   } catch (error) {
@@ -462,4 +466,53 @@ export async function handleNotify(request, env, nowMs = Date.now()) {
     return json(503, { detail: "Please try again in a minute." });
   }
   return json(200, { ok: true });
+}
+
+// ---- Unsubscribe -------------------------------------------------------------
+//
+// Each row has a random token; the sender puts /unsubscribe?t=<token> in each
+// mail, as a link and as the List-Unsubscribe header (RFC 8058 one-click).
+// GET only shows a page with one button, because mail scanners open links.
+// POST stops all marketing mail to that address, for every offer, at once.
+// The Spam Act 2003 allows five working days; this takes none.
+
+const TOKEN = /^[A-Za-z0-9_-]{43}$/;
+
+export function newToken() {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function page(status, title, body) {
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${title}</title><style>body{font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem}button{font:inherit;padding:.6rem 1.2rem;cursor:pointer}</style></head><body><h1>${title}</h1>${body}</body></html>`;
+  return new Response(html, {
+    status,
+    headers: { ...SECURITY_HEADERS, "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'" },
+  });
+}
+
+export async function handleUnsubscribe(request, env, url = new URL(request.url)) {
+  if (request.method !== "GET" && request.method !== "POST") return text(405, "Method not allowed\n", { Allow: "GET, POST" });
+  const token = url.searchParams.get("t") || "";
+  const unknown = () => page(404, "Link not found", "<p>This unsubscribe link is not known. Reply to any of our mails and we will stop them.</p>");
+  if (!TOKEN.test(token)) return unknown();
+  try {
+    if (!env.DB) throw new Error("lead database is not bound");
+    await ensureNotifySchema(env.DB);
+    const row = await env.DB.prepare("SELECT email FROM notify_requests WHERE unsubscribe_token = ?").bind(token).first();
+    if (!row) return unknown();
+    if (request.method === "GET") {
+      return page(200, "Unsubscribe", `<p>Stop all marketing mail from Arc Forge to this address?</p><form method="post" action="/unsubscribe?t=${token}"><button type="submit">Unsubscribe</button></form>`);
+    }
+    // One address, every offer: a stop is never for one list only.
+    const result = await env.DB
+      .prepare("UPDATE notify_requests SET unsubscribed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE email = ? AND unsubscribed_at IS NULL")
+      .bind(row.email)
+      .run();
+    console.log(`NOTIFY_UNSUBSCRIBE ${JSON.stringify({ rows: result.meta?.changes ?? null })}`);
+    return page(200, "You are unsubscribed", "<p>We will send no more marketing mail to this address.</p>");
+  } catch (error) {
+    console.error(`unsubscribe: ${error && error.message}`);
+    return page(503, "Please try again", "<p>We could not record this just now. Please try again in a minute.</p>");
+  }
 }

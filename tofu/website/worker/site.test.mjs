@@ -253,3 +253,44 @@ test("every catalogue box can take a notify request", () => {
   const boxes = JSON.parse(readFileSync(new URL("../../../catalogue/boxes.json", import.meta.url), "utf8"));
   for (const key of Object.keys(boxes)) assert.ok(NOTIFY_PRODUCTS.includes(key), key);
 });
+
+// ---- Unsubscribe ------------------------------------------------------------
+
+async function signedUp(e, extra = {}) {
+  await handleNotify(post("/notify", { ...notify, ...extra }), e, NOW);
+  return e.DB.raw.prepare("SELECT unsubscribe_token AS t FROM notify_requests WHERE product = ?").get(extra.product || "personal").t;
+}
+
+test("GET shows one button and changes nothing; POST stops every offer for the address", async () => {
+  const e = env();
+  const token = await signedUp(e);
+  await signedUp(e, { product: "enterprise" });
+  let r = await get(`/unsubscribe?t=${token}`, undefined, e);
+  assert.equal(r.status, 200);
+  assert.match(await r.text(), /<form method="post"/);
+  assert.equal(e.DB.raw.prepare("SELECT COUNT(*) AS n FROM notify_requests WHERE unsubscribed_at IS NOT NULL").get().n, 0);
+  r = await get(`/unsubscribe?t=${token}`, { method: "POST", body: "List-Unsubscribe=One-Click", headers: { "Content-Type": "application/x-www-form-urlencoded" } }, e);
+  assert.equal(r.status, 200);
+  assert.equal(e.DB.raw.prepare("SELECT COUNT(*) AS n FROM notify_requests WHERE unsubscribed_at IS NOT NULL").get().n, 2);
+});
+
+test("each row gets its own token; a new tick after a stop signs up again with the same token", async () => {
+  const e = env();
+  const a = await signedUp(e);
+  const b = await signedUp(e, { product: "enterprise" });
+  assert.notEqual(a, b);
+  assert.match(a, /^[A-Za-z0-9_-]{43}$/);
+  await get(`/unsubscribe?t=${a}`, { method: "POST" }, e);
+  await handleNotify(post("/notify", notify), e, NOW);
+  const row = e.DB.raw.prepare("SELECT unsubscribe_token AS t, unsubscribed_at AS u FROM notify_requests WHERE product = 'personal'").get();
+  assert.equal(row.t, a);
+  assert.equal(row.u, null);
+});
+
+test("an unknown or malformed token gets a 404 page; other methods are refused", async () => {
+  const e = env();
+  await signedUp(e);
+  for (const t of ["", "short", "A".repeat(43)]) assert.equal((await get(`/unsubscribe?t=${t}`, undefined, e)).status, 404);
+  assert.equal((await get("/unsubscribe?t=x", { method: "PUT" }, e)).status, 405);
+  assert.equal((await get(`/unsubscribe?t=${"A".repeat(43)}`, undefined, {})).status, 503);
+});
