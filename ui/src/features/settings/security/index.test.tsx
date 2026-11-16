@@ -1,42 +1,93 @@
 import { renderRoute } from '@/test/render-route'
 import { describe, expect, it } from 'vitest'
 
-const me = {
-  email: 'jordan@acme.example',
-  name: 'jordan',
-  accountsUrl: 'https://accounts.example.test/realms/arcforge/account',
+const account = {
+  profile: {
+    email: 'jordan@acme.example',
+    firstName: 'Jordan',
+    lastName: 'Lee',
+  },
+  methods: [
+    { id: 'p1', type: 'password', label: '', created: 1 },
+    { id: 'k1', type: 'webauthn-passwordless', label: 'Laptop', created: 2 },
+    { id: 'o1', type: 'otp', label: '', created: 3 },
+  ],
+  sessions: [
+    {
+      id: 's1',
+      device: 'Firefox on Linux',
+      ip: '203.0.113.7',
+      started: 1,
+      lastAccess: 2,
+      current: true,
+    },
+    {
+      id: 's2',
+      device: 'Safari on iOS',
+      ip: '198.51.100.4',
+      started: 1,
+      lastAccess: 2,
+      current: false,
+    },
+  ],
+  linked: [
+    {
+      alias: 'google',
+      name: 'Google',
+      connected: true,
+      username: 'jordan@gmail.example',
+    },
+    { alias: 'github', name: 'GitHub', connected: false, username: '' },
+  ],
 }
 
 describe('Sign-in and security page', () => {
-  it("opens the sign-in service's Signing in page", async () => {
-    const s = await renderRoute('/settings/security', { me })
+  it('shows every part of the account in the console, with no Keycloak link', async () => {
+    const s = await renderRoute('/settings/security', { 'me-account': account })
     await expect
       .element(s.getByRole('heading', { name: 'Sign-in and security' }))
       .toBeVisible()
+    await expect.element(s.getByText('Jordan Lee')).toBeVisible()
     await expect
-      .element(s.getByRole('link', { name: 'Manage sign-in' }))
-      .toHaveAttribute(
-        'href',
-        'https://accounts.example.test/realms/arcforge/account/account-security/signing-in'
-      )
-  })
-
-  it('says so when the sign-in service is not connected', async () => {
-    const s = await renderRoute('/settings/security', {})
+      .element(s.getByRole('link', { name: 'Edit name' }))
+      .toHaveAttribute('href', '/api/me/account/action?add=name')
     await expect
-      .element(
-        s.getByText('Sign-in settings are not connected yet.', { exact: false })
-      )
+      .element(s.getByRole('link', { name: 'Change password' }))
+      .toHaveAttribute('href', '/api/me/account/action?add=password')
+    await expect.element(s.getByText('Laptop')).toBeVisible()
+    await expect
+      .element(s.getByRole('link', { name: 'Add a passkey' }))
+      .toHaveAttribute('href', '/api/me/account/action?add=passkey')
+    await expect
+      .element(s.getByRole('link', { name: 'Set up', exact: true }))
+      .toHaveAttribute('href', '/api/me/account/action?add=recovery-codes')
+    await expect.element(s.getByText('This device')).toBeVisible()
+    await expect
+      .element(s.getByRole('button', { name: 'Sign out' }))
       .toBeVisible()
     await expect
-      .element(s.getByRole('link', { name: 'Manage sign-in' }))
-      .not.toBeInTheDocument()
+      .element(s.getByRole('button', { name: 'Unlink' }))
+      .toBeVisible()
+    await expect
+      .element(s.getByRole('link', { name: 'Link' }))
+      .toHaveAttribute('href', '/api/me/account/action?link=github')
+    for (const a of s.container.querySelectorAll('a'))
+      expect(a.getAttribute('href') ?? '').not.toContain('/realms/')
+  })
+
+  it('removes a method only through the sign-in pages', async () => {
+    const s = await renderRoute('/settings/security', { 'me-account': account })
+    const removes = s.getByRole('link', { name: 'Remove' }).elements()
+    expect(removes.map((r) => r.getAttribute('href'))).toEqual([
+      '/api/me/account/action?remove=k1',
+      '/api/me/account/action?remove=o1',
+    ])
   })
 
   it('is where Settings opens', async () => {
-    const s = await renderRoute('/settings', { me })
+    const s = await renderRoute('/settings', { 'me-account': account })
     await expect
-      .element(s.getByRole('link', { name: 'Manage sign-in' }))
+      .element(s.getByRole('heading', { name: 'Sign-in and security' }))
       .toBeVisible()
   })
 })

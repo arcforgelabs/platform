@@ -1,0 +1,72 @@
+# The person's own account page in the console (Samuel, 16 Nov 2026:
+# account details in the console, Keycloak in the background only). The
+# console Worker signs the person in to this client with PKCE and calls
+# Keycloak's Account REST API with their own token (ui/worker/routes/
+# me-account.ts). The token holds only the account roles a person already
+# has for the stock account page, so the console can do no more than that
+# page: no admin role, and no secret (a public client, PKCE S256 required,
+# one exact return address).
+resource "keycloak_openid_client" "me_account" {
+  count = var.console_hostname == "" ? 0 : 1
+
+  realm_id  = keycloak_realm.arcforge.id
+  client_id = "console-account"
+  name      = "Platform console: your account"
+  enabled   = true
+
+  access_type                  = "PUBLIC"
+  standard_flow_enabled        = true
+  implicit_flow_enabled        = false
+  direct_access_grants_enabled = false
+  pkce_code_challenge_method   = "S256"
+  full_scope_allowed           = false
+
+  valid_redirect_uris             = ["${local.console_url}/api/me/account/done"]
+  valid_post_logout_redirect_uris = []
+  web_origins                     = []
+}
+
+resource "keycloak_openid_client_default_scopes" "me_account" {
+  count = var.console_hostname == "" ? 0 : 1
+
+  realm_id  = keycloak_realm.arcforge.id
+  client_id = keycloak_openid_client.me_account[0].id
+  # roles: puts the account client in the token's audience.
+  default_scopes = ["basic", "roles"]
+}
+
+resource "keycloak_openid_client_optional_scopes" "me_account" {
+  count = var.console_hostname == "" ? 0 : 1
+
+  realm_id        = keycloak_realm.arcforge.id
+  client_id       = keycloak_openid_client.me_account[0].id
+  optional_scopes = []
+}
+
+data "keycloak_openid_client" "account" {
+  realm_id  = keycloak_realm.arcforge.id
+  client_id = "account"
+}
+
+# What the stock account page uses: read the profile, change it, and link
+# or unlink a provider. Every person has these by the realm's default roles;
+# the scope mapping only lets them into this client's token.
+locals {
+  me_account_roles = ["view-profile", "manage-account", "manage-account-links"]
+}
+
+data "keycloak_role" "account" {
+  for_each = toset(local.me_account_roles)
+
+  realm_id  = keycloak_realm.arcforge.id
+  client_id = data.keycloak_openid_client.account.id
+  name      = each.key
+}
+
+resource "keycloak_generic_role_mapper" "me_account" {
+  for_each = var.console_hostname == "" ? toset([]) : toset(local.me_account_roles)
+
+  realm_id  = keycloak_realm.arcforge.id
+  client_id = keycloak_openid_client.me_account[0].id
+  role_id   = data.keycloak_role.account[each.key].id
+}

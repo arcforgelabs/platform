@@ -44,7 +44,8 @@ export function TwoStepNudge() {
     remember(key)
     setSkipped((all) => [...all, key])
   }
-  const href = `${me.accountsUrl.replace(/\/+$/, '')}/account-security/signing-in`
+  // The console's own page: Keycloak shows no page of its own.
+  const href = '/settings/security'
   const text =
     lead === 'owner'
       ? 'You are an Owner. Turn on two-step sign-in, so a password alone cannot open your account.'

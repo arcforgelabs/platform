@@ -20,6 +20,10 @@ export type RouteContext = {
   // The Arc Forge account ID (tofu/keycloak output internal_account_id).
   // Its members are staff; the staff roster owns its member list.
   staffAccount?: string
+  // The person's own account pages (routes/me-account.ts): the public
+  // issuer of the arcforge realm, and the Worker secret its cookie key is
+  // derived from. Absent: those routes answer 404.
+  meAccount?: { issuer: string; keySource: string }
 }
 
 // A route answers with a Response, or null when the path is not its own.
