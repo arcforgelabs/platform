@@ -3,7 +3,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
-import site, { ENQUIRY, TRIAL, candidates, cleanPath, handleForm, parseRedirects } from "./site.mjs";
+import { readFileSync } from "node:fs";
+import site, { CONSENT, ENQUIRY, NOTIFY_PRODUCTS, TRIAL, candidates, cleanPath, derToRaw, handleForm, handleMailEvents, handleNotify, parseRedirects, syncSendGrid } from "./site.mjs";
 
 function bucket(files) {
   const object = (key, withBody) => {
@@ -30,7 +31,8 @@ function d1() {
   const stmt = (sql, args = []) => ({
     bind: (...a) => stmt(sql, a),
     first: async () => db.prepare(sql).get(...args) ?? null,
-    run: async () => { const r = db.prepare(sql).run(...args); return { meta: { last_row_id: Number(r.lastInsertRowid) } }; },
+    all: async () => ({ results: db.prepare(sql).all(...args) }),
+    run: async () => { const r = db.prepare(sql).run(...args); return { meta: { last_row_id: Number(r.lastInsertRowid), changes: Number(r.changes) } }; },
   });
   return { raw: db, prepare: (sql) => stmt(sql), batch: async (list) => { const out = []; for (const s of list) out.push(await s.run()); return out; } };
 }
@@ -114,7 +116,7 @@ test("HEAD has no body; a matching ETag gets 304", async () => {
   assert.equal(r.status, 304);
 });
 
-test("only GET, HEAD and the two form POSTs are allowed", async () => {
+test("only GET, HEAD and the form POSTs are allowed", async () => {
   assert.equal((await get("/", { method: "POST" })).status, 405);
   assert.equal((await get("/enquiry", { method: "PUT" })).status, 405);
   assert.equal((await get("/enquiry")).status, 404);
@@ -194,4 +196,205 @@ test("the visitor is asked to retry when the database fails or is not bound", as
   const broken = { prepare: () => { throw new Error("D1 down"); } };
   assert.equal((await handleForm(post("/enquiry", enquiry), { DB: broken }, ENQUIRY, NOW)).status, 503);
   assert.equal((await handleForm(post("/enquiry", enquiry), {}, ENQUIRY, NOW)).status, 503);
+});
+
+// ---- Notify me ------------------------------------------------------------
+
+const notify = { email: "Ada@Example.com", product: "personal", consent: "yes", source_path: "/pricing", _timestamp: String(NOW - 10000) };
+
+test("a notify POST through the Worker stores one consent record", async () => {
+  const e = env();
+  const res = await site.fetch(post("/notify", notify), e);
+  assert.equal(res.status, 200);
+  const row = e.DB.raw.prepare("SELECT email, product, news, consent_version, unsubscribed_at, payload FROM notify_requests").get();
+  assert.equal(row.email, "ada@example.com");
+  assert.equal(row.product, "personal");
+  assert.equal(row.news, 0);
+  assert.equal(row.consent_version, CONSENT.version);
+  assert.equal(row.unsubscribed_at, null);
+  const payload = JSON.parse(row.payload);
+  assert.deepEqual(payload.consent_text, CONSENT);
+  assert.equal(payload.source_path, "/pricing");
+  assert.equal(payload.client_ip, "203.0.113.7");
+});
+
+test("a second notify send keeps one row, adds news, never removes it, and signs up again", async () => {
+  const e = env();
+  await handleNotify(post("/notify", { ...notify, news: "on" }), e, NOW);
+  e.DB.raw.prepare("UPDATE notify_requests SET unsubscribed_at = 'x'").run();
+  await handleNotify(post("/notify", notify), e, NOW);
+  const rows = e.DB.raw.prepare("SELECT news, unsubscribed_at FROM notify_requests").all();
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].news, 1);
+  assert.equal(rows[0].unsubscribed_at, null);
+  await handleNotify(post("/notify", { ...notify, product: "enterprise" }), e, NOW);
+  assert.equal(e.DB.raw.prepare("SELECT COUNT(*) AS n FROM notify_requests").get().n, 2);
+});
+
+test("notify needs the tick, a known product and a good email; bots are dropped", async () => {
+  const e = env();
+  for (const [extra, detail] of [[{ consent: "" }, "Tick the box to agree to the email."], [{ product: "nope" }, "Unknown product."],
+    [{ email: "ada@example" }, "Invalid email."], [{ email: "" }, "Missing: email"]]) {
+    const res = await handleNotify(post("/notify", { ...notify, ...extra }), e, NOW);
+    assert.equal(res.status, 400);
+    assert.equal((await res.json()).detail, detail);
+  }
+  assert.equal((await handleNotify(post("/notify", { ...notify, website: "x" }), e, NOW)).status, 200);
+  assert.equal(e.DB.raw.prepare("SELECT name FROM sqlite_master WHERE name = 'notify_requests'").get(), undefined);
+});
+
+test("notify has the same five-an-hour limit and asks for a retry when the database fails", async () => {
+  const e = env();
+  for (let i = 0; i < 5; i++) assert.equal((await handleNotify(post("/notify", notify), e, NOW)).status, 200);
+  assert.equal((await handleNotify(post("/notify", notify), e, NOW)).status, 429);
+  assert.equal((await handleNotify(post("/notify", notify), {}, NOW)).status, 503);
+});
+
+test("every catalogue box can take a notify request", () => {
+  const boxes = JSON.parse(readFileSync(new URL("../../../catalogue/boxes.json", import.meta.url), "utf8"));
+  for (const key of Object.keys(boxes)) assert.ok(NOTIFY_PRODUCTS.includes(key), key);
+});
+
+// ---- Unsubscribe ------------------------------------------------------------
+
+async function signedUp(e, extra = {}) {
+  await handleNotify(post("/notify", { ...notify, ...extra }), e, NOW);
+  return e.DB.raw.prepare("SELECT unsubscribe_token AS t FROM notify_requests WHERE product = ?").get(extra.product || "personal").t;
+}
+
+test("GET shows one button and changes nothing; POST stops every offer for the address", async () => {
+  const e = env();
+  const token = await signedUp(e);
+  await signedUp(e, { product: "enterprise" });
+  let r = await get(`/unsubscribe?t=${token}`, undefined, e);
+  assert.equal(r.status, 200);
+  assert.match(await r.text(), /<form method="post"/);
+  assert.equal(e.DB.raw.prepare("SELECT COUNT(*) AS n FROM notify_requests WHERE unsubscribed_at IS NOT NULL").get().n, 0);
+  r = await get(`/unsubscribe?t=${token}`, { method: "POST", body: "List-Unsubscribe=One-Click", headers: { "Content-Type": "application/x-www-form-urlencoded" } }, e);
+  assert.equal(r.status, 200);
+  assert.equal(e.DB.raw.prepare("SELECT COUNT(*) AS n FROM notify_requests WHERE unsubscribed_at IS NOT NULL").get().n, 2);
+});
+
+test("each row gets its own token; a new tick after a stop signs up again with the same token", async () => {
+  const e = env();
+  const a = await signedUp(e);
+  const b = await signedUp(e, { product: "enterprise" });
+  assert.notEqual(a, b);
+  assert.match(a, /^[A-Za-z0-9_-]{43}$/);
+  await get(`/unsubscribe?t=${a}`, { method: "POST" }, e);
+  await handleNotify(post("/notify", notify), e, NOW);
+  const row = e.DB.raw.prepare("SELECT unsubscribe_token AS t, unsubscribed_at AS u FROM notify_requests WHERE product = 'personal'").get();
+  assert.equal(row.t, a);
+  assert.equal(row.u, null);
+});
+
+test("an unknown or malformed token gets a 404 page; other methods are refused", async () => {
+  const e = env();
+  await signedUp(e);
+  for (const t of ["", "short", "A".repeat(43)]) assert.equal((await get(`/unsubscribe?t=${t}`, undefined, e)).status, 404);
+  assert.equal((await get("/unsubscribe?t=x", { method: "PUT" }, e)).status, 405);
+  assert.equal((await get(`/unsubscribe?t=${"A".repeat(43)}`, undefined, {})).status, 503);
+});
+
+// ---- SendGrid copy job and signed webhook -------------------------------------
+
+const LISTS = JSON.stringify({ personal: "list-personal", enterprise: "list-ent", news: "list-news" });
+function fakeSendGrid() {
+  const calls = [];
+  const impl = async (url, init) => { calls.push({ url, method: init.method, auth: init.headers.Authorization, body: JSON.parse(init.body) }); return new Response(null, { status: 202 }); };
+  return { calls, impl };
+}
+
+test("the copy job does nothing until the key and the lists are set", async () => {
+  const e = env();
+  await signedUp(e);
+  const sg = fakeSendGrid();
+  assert.deepEqual(await syncSendGrid(e, sg.impl), { skipped: true });
+  assert.deepEqual(await syncSendGrid({ ...e, SENDGRID_API_KEY: "SG.x", SENDGRID_LISTS: "{bad" }, sg.impl), { skipped: true });
+  assert.equal(sg.calls.length, 0);
+});
+
+test("the copy job adds new rows to their lists once, and copies our stops to the global list", async () => {
+  const e = { ...env(), SENDGRID_API_KEY: "SG.test", SENDGRID_LISTS: LISTS };
+  await signedUp(e, { news: "yes" });
+  await signedUp(e, { product: "enterprise", email: "bob@example.com" });
+  await signedUp(e, { product: "team-server", email: "cy@example.com" });
+  const sg = fakeSendGrid();
+  assert.deepEqual(await syncSendGrid(e, sg.impl), { added: 2, stopped: 0, no_list: 1 });
+  const puts = sg.calls.map((c) => [c.method, c.url, c.body.list_ids.join(","), c.body.contacts.map((x) => x.email).join(",")]).sort();
+  assert.deepEqual(puts, [
+    ["PUT", "https://api.sendgrid.com/v3/marketing/contacts", "list-ent", "bob@example.com"],
+    ["PUT", "https://api.sendgrid.com/v3/marketing/contacts", "list-personal,list-news", "ada@example.com"]]);
+  assert.equal(sg.calls[0].auth, "Bearer SG.test");
+  const again = fakeSendGrid();
+  assert.deepEqual(await syncSendGrid(e, again.impl), { added: 0, stopped: 0, no_list: 1 });
+  const token = e.DB.raw.prepare("SELECT unsubscribe_token AS t FROM notify_requests WHERE product = 'personal'").get().t;
+  await get(`/unsubscribe?t=${token}`, { method: "POST" }, e);
+  const third = fakeSendGrid();
+  assert.deepEqual(await syncSendGrid(e, third.impl), { added: 0, stopped: 1, no_list: 1 });
+  assert.deepEqual(third.calls[0].body, { recipient_emails: ["ada@example.com"] });
+  assert.equal(third.calls[0].url, "https://api.sendgrid.com/v3/asm/suppressions/global");
+});
+
+test("a SendGrid error leaves the rows to try again", async () => {
+  const e = { ...env(), SENDGRID_API_KEY: "SG.test", SENDGRID_LISTS: LISTS };
+  await signedUp(e);
+  await assert.rejects(syncSendGrid(e, async () => new Response("no", { status: 401 })));
+  assert.equal(e.DB.raw.prepare("SELECT synced_at FROM notify_requests").get().synced_at, null);
+});
+
+// A real P-256 key pair; the test signs like SendGrid (DER signature, base64 SPKI key).
+function rawToDer(raw) {
+  const int = (b) => { let i = 0; while (i < b.length - 1 && b[i] === 0) i++; let v = b.slice(i); if (v[0] & 0x80) v = Uint8Array.from([0, ...v]); return [0x02, v.length, ...v]; };
+  const body = [...int(raw.slice(0, 32)), ...int(raw.slice(32))];
+  return Uint8Array.from([0x30, body.length, ...body]);
+}
+const b64of = (u8) => Buffer.from(u8).toString("base64");
+async function signer() {
+  const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+  const publicKey = b64of(new Uint8Array(await crypto.subtle.exportKey("spki", pair.publicKey)));
+  const sign = async (ts, body) => b64of(rawToDer(new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, pair.privateKey, new TextEncoder().encode(ts + body)))));
+  return { publicKey, sign };
+}
+async function eventPost(s, events, ts = String(Math.floor(NOW / 1000)), signWith = s) {
+  const body = JSON.stringify(events);
+  return new Request("https://arcforge.au/mail-events", { method: "POST", body, headers: {
+    "X-Twilio-Email-Event-Webhook-Signature": await signWith.sign(ts, body), "X-Twilio-Email-Event-Webhook-Timestamp": ts } });
+}
+
+test("derToRaw undoes the DER form", () => {
+  const raw = Uint8Array.from({ length: 64 }, (_, i) => (i === 0 || i === 32 ? 0x80 : i));
+  assert.deepEqual(derToRaw(rawToDer(raw)), raw);
+});
+
+test("a signed unsubscribe, spam report or hard bounce stops the address; other events change nothing", async () => {
+  const s = await signer();
+  const e = { ...env(), SENDGRID_WEBHOOK_KEY: s.publicKey };
+  await signedUp(e);
+  await signedUp(e, { product: "enterprise", email: "bob@example.com" });
+  await signedUp(e, { product: "enterprise", email: "cy@example.com" });
+  const res = await handleMailEvents(await eventPost(s, [
+    { event: "delivered", email: "cy@example.com" },
+    { event: "bounce", type: "blocked", email: "cy@example.com" },
+    { event: "group_unsubscribe", email: "ADA@example.com" },
+    { event: "spamreport", email: "bob@example.com" }]), e, NOW);
+  assert.equal(res.status, 200);
+  const rows = e.DB.raw.prepare("SELECT email, stop_reason, stop_synced_at IS NOT NULL AS known FROM notify_requests ORDER BY email").all();
+  assert.deepEqual(rows.map((r) => [r.email, r.stop_reason, r.known]), [
+    ["ada@example.com", "sendgrid group_unsubscribe", 1], ["bob@example.com", "sendgrid spamreport", 1], ["cy@example.com", null, 0]]);
+});
+
+test("the webhook refuses a bad or old signature and a missing key", async () => {
+  const s = await signer();
+  const other = await signer();
+  const e = { ...env(), SENDGRID_WEBHOOK_KEY: s.publicKey };
+  await signedUp(e);
+  const stop = [{ event: "unsubscribe", email: "ada@example.com" }];
+  assert.equal((await handleMailEvents(await eventPost(s, stop, undefined, other), e, NOW)).status, 401);
+  assert.equal((await handleMailEvents(await eventPost(s, stop, String(Math.floor(NOW / 1000) - 3600)), e, NOW)).status, 401);
+  assert.equal((await handleMailEvents(await eventPost(s, stop), { DB: e.DB }, NOW)).status, 503);
+  assert.equal(e.DB.raw.prepare("SELECT COUNT(*) AS n FROM notify_requests WHERE unsubscribed_at IS NOT NULL").get().n, 0);
+  const r = await site.fetch(await eventPost(s, stop, String(Math.floor(Date.now() / 1000))), e);
+  assert.equal(r.status, 200);
+  assert.equal(e.DB.raw.prepare("SELECT COUNT(*) AS n FROM notify_requests WHERE unsubscribed_at IS NOT NULL").get().n, 1);
 });
