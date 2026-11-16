@@ -108,7 +108,7 @@ jobs:
         DRAFT: ${{ github.event.pull_request.draft }}
         BASE: ${{ github.event_name == 'push' && github.event.before || github.event.pull_request.base.sha }}
         HEAD: ${{ github.event_name == 'push' && github.sha || github.event.pull_request.head.sha }}
-        SCOPES: '{"check-shard": ["tofu/**", "versions.yaml", "docs/ssh-exceptions.md", "docs/tag-exceptions.md"], "security-fast": ["**"], "checks-box-policy": ["tofu/**", "ansible/**", "scripts/policy/**",
+        SCOPES: '{"check-shard": ["tofu/**", "versions.yaml", "docs/ssh-exceptions.md", "docs/tag-exceptions.md", "scripts/public-repo/**"], "security-fast": ["**"], "checks-box-policy": ["tofu/**", "ansible/**", "scripts/policy/**",
           "docs/box-exceptions.md"], "checks-roles": ["ansible/**", "scripts/**", "versions.yaml", "catalogue/**", "docs/secrets/cloudflare-rotation.toml", "secrets/age-recipients/**", ".sops.yaml"], "roles-openbao": ["scripts/openbao/**", "ansible/roles/openbao/**", "ansible/roles/openbao-agent/**", "versions.yaml", "secrets/age-recipients/**", ".sops.yaml"], "check-docs": ["docs/**"], "checks-arc-a2a": ["tofu/arc-a2a/**"], "checks-clawrouter-access": ["tofu/clawrouter-access/**"], "checks-clawrouter-router": ["tofu/clawrouter-router/**"], "checks-console":
           ["tofu/console/**", "tofu/stripe/**", "customers/**", "scripts/console/**", "catalogue/**", "ui/worker/migrations/**", "ansible/roles/gateway-runner/files/platform-console", "ansible/roles/gateway-runner/tests/test-platform-console.py"], "checks-ui": ["ui/**", "tofu/console/bundle/**", "scripts/console/**"], "checks-extensions": ["extensions/**"], "checks-ui-sign-in": ["ui/theme/**", "ui/e2e/**", "ui/pnpm-lock.yaml", "tofu/keycloak/**", "ansible/roles/keycloak/**"], "checks-clawsweeper-worker": ["tofu/clawsweeper-worker/**", "scripts/clawsweeper/**"], "checks-crabbox-coordinator": ["tofu/crabbox-coordinator/**", "scripts/crabbox/**"], "checks-customers-tofu-test": ["versions.yaml",
           "scripts/install-ansible", "customers/**", "tofu/customers/**", "tofu/bootstrap/**", "tofu/modules/customer-gateway/**", "tofu/modules/team-server/**", "tofu/modules/gateway-host/**", "tofu/modules/gateway-edge/**", "tofu/maintenance-gateway/**",
@@ -184,6 +184,15 @@ jobs:
           tofu -chdir="$stack" validate
           echo "::endgroup::"
         done
+    - if: ${{ !cancelled() && needs.preflight.outputs.check_shard == 'true' }}
+      name: GitHub stack tests (organization baseline, new public repo)
+      run: tofu -chdir=tofu/github test
+    - if: ${{ !cancelled() && needs.preflight.outputs.check_shard == 'true' }}
+      name: Public repo import manifest and settings check tests
+      run: |
+        python3 -I scripts/public-repo/test-import-manifest.py
+        python3 -I scripts/public-repo/test-settings-check.py
+        python3 -I scripts/public-repo/import-manifest check
     # checks-box-policy (lane, scope in preflight)
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_box_policy == 'true' }}
       uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
