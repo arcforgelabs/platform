@@ -344,7 +344,7 @@ run "public_checkout_with_every_value" {
   }
 
   assert {
-    condition     = jsondecode(one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "CHECKOUT_CATALOGUE"])) == [{ sku = "personal", label = "Personal claw", price_id = "price_test1", price_state = "draft", price_aud_month = jsondecode(file("../../catalogue/boxes.json")).personal.draft_price_aud_month, router_budget_aud_month = jsondecode(file("../../catalogue/boxes.json")).personal.router_budget_aud_month }]
+    condition     = jsondecode(one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "CHECKOUT_CATALOGUE"])) == [{ sku = "personal", label = "Personal claw", price_id = "price_test1", price_state = "draft", price_aud_month = jsondecode(file("../../catalogue/boxes.json")).personal.draft_price_aud_month, router_budget_aud_month = jsondecode(file("../../catalogue/boxes.json")).personal.router_budget_aud_month, summary = jsondecode(file("../../catalogue/plan-copy.json")).personal.summary }]
     error_message = "The catalogue binding lists each priced product with its catalogue label, price state, monthly price and AI spend limit."
   }
 
@@ -475,6 +475,41 @@ run "credits_with_every_value" {
     condition     = jsondecode(one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "METRONOME_CONFIG"])).credit_type_id == "00000000-0000-4000-8000-000000000003" && one([for b in cloudflare_workers_script.console["console"].bindings : b.type if b.name == "METRONOME_API_KEY"]) == "secret_text"
     error_message = "The Metronome IDs are plain text; the Metronome key is a secret binding."
   }
+
+  assert {
+    condition     = keys(jsondecode(one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "METRONOME_CONFIG"]))) == ["credit_product_id", "credit_type_id", "rate_card_id"]
+    error_message = "Three IDs give the same binding as before: no null AI or allowance product."
+  }
+}
+
+run "metronome_values_gives_the_ai_allowance_products" {
+  command = plan
+  variables {
+    console_bundle_dir    = "tests/fixtures/bundle"
+    order_db              = true
+    order_db_bound        = true
+    checkout_open         = true
+    checkout_price_ids    = { personal = "price_test1" }
+    stripe_secret_key     = "rk_test_fixture"
+    stripe_webhook_secret = "whsec_fixture"
+    credits               = true
+    credit_packs          = [{ sku = "credits-50", label = "A$50 of credit", price_id = "price_test50", price_cents = 5000, commit_cents = 4545 }]
+    metronome_config      = { rate_card_id = "00000000-0000-4000-8000-000000000001", credit_product_id = "00000000-0000-4000-8000-000000000002", credit_type_id = "00000000-0000-4000-8000-000000000003", ai_product_id = "00000000-0000-4000-8000-000000000004", allowance_product_id = "00000000-0000-4000-8000-000000000005" }
+    metronome_api_key     = "fixture-metronome-key"
+  }
+
+  assert {
+    condition     = jsondecode(one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "METRONOME_CONFIG"])).allowance_product_id == "00000000-0000-4000-8000-000000000005" && jsondecode(one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "METRONOME_CONFIG"])).ai_product_id == "00000000-0000-4000-8000-000000000004"
+    error_message = "The Worker gets the AI use and plan AI allowance products."
+  }
+}
+
+run "no_ai_product_without_its_allowance_product" {
+  command = plan
+  variables {
+    metronome_config = { rate_card_id = "00000000-0000-4000-8000-000000000001", credit_product_id = "00000000-0000-4000-8000-000000000002", credit_type_id = "00000000-0000-4000-8000-000000000003", ai_product_id = "00000000-0000-4000-8000-000000000004" }
+  }
+  expect_failures = [var.metronome_config]
 }
 
 run "no_credits_without_checkout" {

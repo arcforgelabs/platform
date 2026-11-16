@@ -144,13 +144,16 @@ export function BuyBox({ account }: { account?: string }) {
                       id={`plan-${p.sku}-terms`}
                       className='text-muted-foreground'
                     >
+                      {p.summary && <span className='block'>{p.summary}</span>}
                       {p.on_sale === false && (
                         <span className='block'>Not on sale yet.</span>
                       )}
                       {priceLine(p)}
-                      {p.ai_limit_aud_month != null && (
+                      {p.ai_allowance && (
                         <span className='block'>
-                          AI use stops at {aud(p.ai_limit_aud_month)} a month.
+                          Includes a monthly AI allowance. AI use stops when it
+                          is used up. The console shows how much you used, as a
+                          percentage.
                         </span>
                       )}
                     </span>

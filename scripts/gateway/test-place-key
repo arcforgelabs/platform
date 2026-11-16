@@ -605,14 +605,20 @@ class PlaceKeyTests(unittest.TestCase):
         ids = ('{"rate_card_id":"00000000-0000-4000-8000-000000000001",'
                '"credit_product_id":"00000000-0000-4000-8000-000000000002",'
                '"credit_type_id":"00000000-0000-4000-8000-000000000003"}')
-        for destination, name, value in (("apply/console.env", "TF_VAR_metronome_api_key", key),
-                                         ("plan/console.env", "TF_VAR_metronome_config", ids),
-                                         ("apply/console.env", "TF_VAR_metronome_config", ids)):
-            code, out, err = self.run_main([destination, name], value)
+        # platform-console metronome-values: the AI use and plan AI allowance products, both or neither.
+        five = ids[:-1] + (',"ai_product_id":"00000000-0000-4000-8000-000000000004",'
+                           '"allowance_product_id":"00000000-0000-4000-8000-000000000005"}')
+        for destination, name, value, flags in (("apply/console.env", "TF_VAR_metronome_api_key", key, []),
+                                                ("plan/console.env", "TF_VAR_metronome_config", ids, []),
+                                                ("apply/console.env", "TF_VAR_metronome_config", ids, []),
+                                                ("apply/console.env", "TF_VAR_metronome_config", five, ["--replace"])):
+            code, out, err = self.run_main([destination, name, *flags], value)
             self.assertEqual(code, 0, err)
             self.assertNotIn(value, out + err)
         for destination, name, value in (("plan/console.env", "TF_VAR_metronome_api_key", key),
                                          ("apply/tailscale.env", "TF_VAR_metronome_config", ids),
+                                         ("apply/console.env", "TF_VAR_metronome_config",
+                                          ids[:-1] + ',"ai_product_id":"00000000-0000-4000-8000-000000000004"}'),
                                          ("apply/console.env", "TF_VAR_metronome_config", ids.replace("0001", "ZZZZ")),
                                          ("apply/console.env", "TF_VAR_metronome_config", '{"rate_card_id":"x"}')):
             code, _, _ = self.run_main([destination, name, "--replace"], value)

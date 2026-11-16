@@ -20919,7 +20919,7 @@ function configured(env) {
     mc = null;
   }
   const live = creditsMode(env);
-  if (live === null || !env.CHECKOUT_DB || !env.STRIPE_WEBHOOK_SECRET || !env.METRONOME_API_KEY || !env.CHECKOUT_ORIGIN?.startsWith("https://") || !mc || !UUID.test(mc.rate_card_id) || !UUID.test(mc.credit_product_id) || !UUID.test(mc.credit_type_id))
+  if (live === null || !env.CHECKOUT_DB || !env.STRIPE_WEBHOOK_SECRET || !env.METRONOME_API_KEY || !env.CHECKOUT_ORIGIN?.startsWith("https://") || !mc || !UUID.test(mc.rate_card_id) || !UUID.test(mc.credit_product_id) || !UUID.test(mc.credit_type_id) || mc.ai_product_id == null !== (mc.allowance_product_id == null) || mc.ai_product_id != null && !UUID.test(mc.ai_product_id) || mc.allowance_product_id != null && !UUID.test(mc.allowance_product_id))
     reject(503, "Credits are not configured");
   return {
     live,
@@ -21022,23 +21022,70 @@ async function ensureContract(db, metronome, mc, accountId, now) {
   return { customer, contract };
 }
 __name(ensureContract, "ensureContract");
-async function meterOrder(env, orderId, now = Date.now()) {
+async function meterOrder(env, orderId, month, now = Date.now()) {
   let c;
   try {
     c = configured(env);
   } catch {
     return "skipped";
   }
+  let owner2 = null;
   try {
-    const owner2 = await c.db.prepare("SELECT account_id FROM checkout_orders WHERE id = ?").bind(orderId).first();
+    owner2 = await c.db.prepare("SELECT account_id, sku FROM checkout_orders WHERE id = ?").bind(orderId).first();
     if (!owner2?.account_id) return "skipped";
-    await ensureContract(c.db, c.metronome, c.mc, owner2.account_id, now);
+    const ids = await ensureContract(
+      c.db,
+      c.metronome,
+      c.mc,
+      owner2.account_id,
+      now
+    );
+    const amount2 = allowanceDue(env, c.mc, owner2.sku);
+    if (month && amount2)
+      await addAllowance(c.metronome, c.mc, ids, month, amount2);
     return "made";
   } catch {
+    if (month && owner2?.account_id && allowanceDue(env, c.mc, owner2.sku))
+      reject(503, "AI allowance not added yet");
     return "failed";
   }
 }
 __name(meterOrder, "meterOrder");
+function allowanceDue(env, mc, sku) {
+  return mc.ai_product_id && mc.allowance_product_id ? planAllowance(env, sku) : null;
+}
+__name(allowanceDue, "allowanceDue");
+async function addAllowance(metronome, mc, ids, month, amount2) {
+  const start = hour(month.start);
+  const end = hour(month.end);
+  if (end <= start) reject(502, "The paid month has no period");
+  const edit = await metronome("POST", "/v2/contracts/edit", {
+    customer_id: ids.customer,
+    contract_id: ids.contract,
+    uniqueness_key: "allowance-" + month.invoice,
+    add_credits: [
+      {
+        product_id: mc.allowance_product_id,
+        name: "AI allowance " + month.invoice,
+        priority: 1,
+        applicable_product_ids: [mc.ai_product_id],
+        access_schedule: {
+          credit_type_id: mc.credit_type_id,
+          schedule_items: [
+            {
+              amount: amount2,
+              starting_at: start.toISOString(),
+              ending_before: end.toISOString()
+            }
+          ]
+        }
+      }
+    ]
+  });
+  if (edit.status !== 200 && edit.status !== 409)
+    reject(503, "AI allowance not added yet");
+}
+__name(addAllowance, "addAllowance");
 async function createTopUp(env, input2) {
   const { db, stripe, live } = configured(env);
   const pack = packs(env).find((p) => p.sku === input2.sku);
@@ -21196,12 +21243,20 @@ var json2 = /* @__PURE__ */ __name((data, status2 = 200) => Response.json(data, 
 function catalogue(env) {
   const rows2 = JSON.parse(env.CHECKOUT_CATALOGUE || "[]");
   if (!Array.isArray(rows2) || rows2.some(
-    (p) => !p || typeof p.sku !== "string" || typeof p.label !== "string" || !["draft", "locked", void 0].includes(p.price_state) || !amount(p.price_aud_month) || !amount(p.router_budget_aud_month) || !/^price_[a-zA-Z0-9]+$/.test(p.price_id)
+    (p) => !p || typeof p.sku !== "string" || typeof p.label !== "string" || !["draft", "locked", void 0].includes(p.price_state) || !amount(p.price_aud_month) || !amount(p.router_budget_aud_month) || p.summary != null && typeof p.summary !== "string" || !/^price_[a-zA-Z0-9]+$/.test(p.price_id)
   ) || new Set(rows2.map((p) => p.sku)).size !== rows2.length)
     reject2(503, "Catalogue unavailable");
   return rows2;
 }
 __name(catalogue, "catalogue");
+function planAllowance(env, sku) {
+  try {
+    return catalogue(env).find((p) => p.sku === sku)?.router_budget_aud_month ?? null;
+  } catch {
+    return null;
+  }
+}
+__name(planAllowance, "planAllowance");
 function keyMode(key) {
   if (/^(?:sk|rk)_test_.+/.test(key || "")) return false;
   if (/^rk_live_.+/.test(key || "")) return true;
@@ -21569,8 +21624,19 @@ async function webhook(request, env, accounts) {
   await db.batch(writes);
   if (event.type === "invoice.paid") await openAccount(db, orderId, accounts);
   await flushCheckoutOutbox(env);
-  if (event.type === "invoice.paid")
-    await meterOrder(env, orderId);
+  if (event.type === "invoice.paid") {
+    const invoice = event.data.object;
+    const period = invoice.lines?.data?.[0]?.period;
+    await meterOrder(
+      env,
+      orderId,
+      invoice.id && period ? {
+        invoice: invoice.id,
+        start: period.start * 1e3,
+        end: period.end * 1e3
+      } : void 0
+    );
+  }
   return json2({ received: true });
 }
 __name(webhook, "webhook");
@@ -21824,7 +21890,8 @@ async function accountProducts(env, accountId = null) {
     sku: p.sku,
     label: p.label,
     ...p.price_aud_month != null ? { price_aud_month: p.price_aud_month, gst_percent: gst } : {},
-    ...p.router_budget_aud_month != null ? { ai_limit_aud_month: p.router_budget_aud_month } : {},
+    ...p.summary ? { summary: p.summary } : {},
+    ...p.router_budget_aud_month != null ? { ai_allowance: true } : {},
     cancel_anytime: cancel,
     on_sale: !live || p.price_state === "locked" || granted.has(p.sku)
   }));

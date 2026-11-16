@@ -43,8 +43,11 @@ type Product = {
   // A$ a month, ex GST (catalogue/boxes.json). The order is refused when the
   // Stripe price differs, so the plan list never shows another amount.
   price_aud_month?: number | null
-  // The box's monthly model spend limit on ClawRouter (a hard stop).
+  // The box's monthly model spend limit on ClawRouter (a hard stop), at our
+  // cost. Never shown: the customer sees only the share used.
   router_budget_aud_month?: number | null
+  // The plan card's sub line (catalogue/plan-copy.json).
+  summary?: string | null
 }
 // What the plan list shows before payment (Samuel, 16 Nov 2026: show the
 // offer and the spend fairly). gst_percent is 10 only when the GST rates are
@@ -55,7 +58,11 @@ export type Offer = {
   label: string
   price_aud_month?: number
   gst_percent?: number
-  ai_limit_aud_month?: number
+  summary?: string
+  // The plan holds a monthly AI allowance with a hard stop. Its amount is
+  // our cost, so the offer never names it (Samuel, 16 Nov 2026: the
+  // customer sees AI use as a percentage of the allowance).
+  ai_allowance?: boolean
   cancel_anytime?: boolean
   // false: the buy button would be refused (a live draft price and no
   // grant of the account covers it). The console shows it, not for sale.
@@ -108,12 +115,25 @@ function catalogue(env: CheckoutEnv): Product[] {
         !['draft', 'locked', undefined].includes(p.price_state) ||
         !amount(p.price_aud_month) ||
         !amount(p.router_budget_aud_month) ||
+        (p.summary != null && typeof p.summary !== 'string') ||
         !/^price_[a-zA-Z0-9]+$/.test(p.price_id)
     ) ||
     new Set(rows.map((p) => p.sku)).size !== rows.length
   )
     reject(503, 'Catalogue unavailable')
   return rows as Product[]
+}
+// The plan's monthly AI allowance in A$ at our cost, or null (no plan, no
+// allowance, or no readable catalogue). credits.ts adds it to Metronome for
+// each paid month.
+export function planAllowance(env: CheckoutEnv, sku: string): number | null {
+  try {
+    return (
+      catalogue(env).find((p) => p.sku === sku)?.router_budget_aud_month ?? null
+    )
+  } catch {
+    return null
+  }
 }
 // The key's prefix sets the mode: a sandbox key (sk_test_ or rk_test_) or a
 // restricted live key (rk_live_). An unrestricted live key is refused.
@@ -643,10 +663,25 @@ async function webhook(
   if (event.type === 'invoice.paid') await openAccount(db, orderId!, accounts)
   // Failure after commit returns 503: Stripe retry or scheduled replay drains SAME queue.
   await flushCheckoutOutbox(env)
-  // A paid plan's account is metered from now on (credits.ts meterOrder).
-  // It never throws, so it never fails this webhook.
-  if (event.type === 'invoice.paid')
-    await meterOrder(env as CreditsEnv, orderId!)
+  // A paid plan's account is metered from now on, and each paid month adds
+  // its AI allowance (credits.ts meterOrder). Only a lost allowance fails
+  // this webhook (503), so Stripe sends it again; the writes above repeat
+  // safely.
+  if (event.type === 'invoice.paid') {
+    const invoice = event.data.object
+    const period = invoice.lines?.data?.[0]?.period
+    await meterOrder(
+      env as CreditsEnv,
+      orderId!,
+      invoice.id && period
+        ? {
+            invoice: invoice.id,
+            start: period.start * 1000,
+            end: period.end * 1000,
+          }
+        : undefined
+    )
+  }
   return json({ received: true })
 }
 export async function handleCheckout(
@@ -1036,9 +1071,8 @@ export async function accountProducts(
     ...(p.price_aud_month != null
       ? { price_aud_month: p.price_aud_month, gst_percent: gst }
       : {}),
-    ...(p.router_budget_aud_month != null
-      ? { ai_limit_aud_month: p.router_budget_aud_month }
-      : {}),
+    ...(p.summary ? { summary: p.summary } : {}),
+    ...(p.router_budget_aud_month != null ? { ai_allowance: true } : {}),
     cancel_anytime: cancel,
     on_sale: !live || p.price_state === 'locked' || granted.has(p.sku),
   }))

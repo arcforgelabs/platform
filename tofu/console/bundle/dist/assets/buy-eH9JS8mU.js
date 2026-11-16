@@ -1,1 +1,0 @@
-import{S as e}from"./index-BOp2AGO7.js";var t=e;export{t as component};

@@ -502,12 +502,13 @@ class IntegrationTests(unittest.TestCase):
             read.assert_not_called()
 
     def test_order_jobs_are_fixed_and_arc_only_before_credentials_or_sudo(self):
-        # #1166: four console jobs and the set-up jobs; no stack, path, option or "main".
+        # #1166: five console jobs and the set-up jobs; no stack, path, option or "main".
         sha = "a" * 40
         fixed = {"console-migrate": ("/usr/local/sbin/platform-console", "migrate"),
                  "console-stripe-values": ("/usr/local/sbin/platform-console", "stripe-values"),
                  "console-runner-token": ("/usr/local/sbin/platform-console", "runner-token"),
                  "console-account-values": ("/usr/local/sbin/platform-console", "account-values"),
+                 "console-metronome-values": ("/usr/local/sbin/platform-console", "metronome-values"),
                  "order-vultr-keys": ("/usr/local/sbin/platform-order-setup", "vultr-keys"),
                  "order-stripe-state-key": ("/usr/local/sbin/platform-order-setup", "stripe-state-key"),
                  "order-state-buckets": ("/usr/local/sbin/platform-order-setup", "state-buckets"),
@@ -541,7 +542,8 @@ class IntegrationTests(unittest.TestCase):
                         self.assertEqual(sudo.call_args.kwargs["stdin"], subprocess.DEVNULL)
         for tail in ("console-migrate main", "console-migrate " + sha + " --sql", "console-apply " + sha,
                      "console-state-key " + sha, "console-runner-token " + sha[:-1], "console-migrate " + "A" * 40,
-                     "console-account-values main", "console-account-values " + sha + " apply/keycloak.env", "console-account-value " + sha,
+                     "console-account-values main", "console-account-values " + sha + " apply/keycloak.env",
+                     "console-metronome-values main", "console-metronome-values " + sha + " --rate 2","console-account-value " + sha,
                      "order-vultr-keys main", "order-vultr-keys " + sha + " --only customers",
                      "order-vultr-keys " + sha + " --to apply/x.env", "order-place-key " + sha,
                      "order-enable " + sha, "order-vultr-keys " + sha + ";id", "order-vultr-keys " + sha + "\n",

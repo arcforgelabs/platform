@@ -12,11 +12,9 @@ locals {
   packs  = jsondecode(file("${var.catalogue_dir}/credit-packs.json"))
   promos = jsondecode(file("${var.catalogue_dir}/promotions.json"))
 
-  # Customer-facing copy only, not catalogue fields or price-release decisions.
-  box_descriptions = {
-    personal    = "Your own managed AI agent."
-    team-server = "A dedicated AI agent server for your team."
-  }
+  # The plan card's sub line, customer-facing copy only. It is not in
+  # boxes.json, because the order runner admits no other field there.
+  plan_copy = jsondecode(file("${var.catalogue_dir}/plan-copy.json"))
 
   # The draft amount (A$ a month) of each box whose draft price was
   # replaced by a locked one. Its old price keeps this amount and is
@@ -43,7 +41,7 @@ resource "stripe_product" "box" {
   for_each = local.boxes
 
   name        = each.value.label
-  description = local.box_descriptions[each.key]
+  description = local.plan_copy[each.key].summary
   metadata    = { sku = each.key, catalogue = "boxes" }
 }
 

@@ -499,6 +499,10 @@ why = "root copies the order runner's console API token from state to its key fi
 lane = "named-go"
 why = "root copies the console-accounts client secret and the Keycloak admin API service token from OpenBao, and the admin API address from state, to the console apply key file; no person sees them. Samuel, 14 Nov 2026: \"Yes, all three (named go)\""
 
+[job."console.metronome-values"]
+lane = "named-go"
+why = "root reads the console Metronome key and finds or makes the AI use metric, products and AUD rate card at our cost, then places their IDs in the console env files; no person sees the key. Samuel, 16 Nov 2026: \"From code, before first sale\""
+
 [job."order-setup.vultr-keys"]
 lane = "named-go"
 why = "root copies the two tofu/customers Vultr keys from state to their env files; no person sees them"

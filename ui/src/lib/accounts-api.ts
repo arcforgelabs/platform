@@ -41,7 +41,8 @@ export type Product = {
   label: string
   price_aud_month?: number
   gst_percent?: number
-  ai_limit_aud_month?: number
+  summary?: string
+  ai_allowance?: boolean
   cancel_anytime?: boolean
   on_sale?: boolean
 }
