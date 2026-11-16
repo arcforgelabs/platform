@@ -91,6 +91,21 @@ variable "gst_tax_rates" {
   }
 }
 
+# tofu/stripe output portal_configuration_id, placed by platform-console
+# stripe-values: the customer portal (card, invoices, cancel with a reason)
+# that the Billing page opens (ui/worker/routes/billing.ts). Null until
+# placed; the Worker then answers that billing is not connected.
+variable "portal_configuration" {
+  type        = string
+  description = "The Stripe customer portal configuration ID (bpc_...)."
+  default     = null
+
+  validation {
+    condition     = var.portal_configuration == null || can(regex("^bpc_[A-Za-z0-9]{1,64}$", var.portal_configuration))
+    error_message = "The portal configuration is a Stripe portal configuration ID (bpc_...)."
+  }
+}
+
 variable "stripe_secret_key" {
   type        = string
   sensitive   = true
@@ -188,6 +203,7 @@ locals {
     { type = "plain_text", name = "STRIPE_PUBLISHABLE_KEY", text = var.stripe_publishable_key, set = var.stripe_publishable_key != "" },
     { type = "plain_text", name = "CHECKOUT_COUPONS", text = jsonencode(var.checkout_coupons) },
     { type = "plain_text", name = "GST_TAX_RATES", text = jsonencode(var.gst_tax_rates), set = var.gst_tax_rates != null },
+    { type = "plain_text", name = "PORTAL_CONFIGURATION", text = coalesce(var.portal_configuration, "unset"), set = var.portal_configuration != null },
     { type = "plain_text", name = "TURNSTILE_SITE_KEY", text = one(cloudflare_turnstile_widget.checkout[*].sitekey) },
     { type = "secret_text", name = "TURNSTILE_SECRET_KEY", text = one(cloudflare_turnstile_widget.checkout[*].secret) },
     { type = "secret_text", name = "STRIPE_SECRET_KEY", text = var.stripe_secret_key, set = nonsensitive(var.stripe_secret_key != "") },

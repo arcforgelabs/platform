@@ -289,6 +289,7 @@ beforeAll(async () => {
     '0001_checkout.sql',
     '0002_order_account.sql',
     '0003_account_audit.sql',
+    '0009_cancel_feedback.sql',
   ]) {
     const migration = readFileSync(`worker/migrations/${file}`, 'utf8').replace(
       /^--.*$/gm,
@@ -591,6 +592,53 @@ describe.sequential(
       expect(first).toBeTypeOf('number')
       expect((await invoice('evt_paid_2')).status).toBe(200)
       expect((await paidAt())!.paid_at).toBe(first)
+    })
+    it('saves why the customer left with the receipt of the cancel event', async () => {
+      const payload = JSON.stringify({
+        id: 'evt_cancel',
+        object: 'event',
+        type: 'customer.subscription.deleted',
+        livemode: false,
+        created: 1794700000,
+        data: {
+          object: {
+            id: 'sub_synthetic',
+            object: 'subscription',
+            livemode: false,
+            metadata: { order_id: orderId },
+            canceled_at: 1794700000,
+            ended_at: 1794700000,
+            cancellation_details: {
+              feedback: 'switched_service',
+              comment: 'Moved to another host',
+              reason: 'cancellation_requested',
+            },
+          },
+        },
+      })
+      const signature = await Stripe.webhooks.generateTestHeaderStringAsync({
+        payload,
+        secret,
+      })
+      const res = await mf.dispatchFetch(origin + '/webhooks/stripe', {
+        method: 'POST',
+        headers: { 'stripe-signature': signature },
+        body: payload,
+      })
+      expect(res.status).toBe(200)
+      expect(
+        await db
+          .prepare(
+            'SELECT order_id, feedback, comment, ended_at FROM cancel_feedback WHERE subscription_id = ?'
+          )
+          .bind('sub_synthetic')
+          .first()
+      ).toEqual({
+        order_id: orderId,
+        feedback: 'switched_service',
+        comment: 'Moved to another host',
+        ended_at: 1794700000000,
+      })
     })
     it('makes the account of a first box when it is paid, once, and fails closed without Keycloak', async () => {
       const first = crypto.randomUUID()

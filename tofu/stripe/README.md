@@ -44,9 +44,12 @@ gst_tax_rates.exclusive -> each box line in Checkout (prices are ex GST);
                            the subscription keeps it on every invoice
 gst_tax_rates.inclusive -> each credit pack line (prices include GST;
                            the total stays the pack price)
-portal                  -> card change and invoice history; the buyer may
-                           add an address and a tax ID (ABN). No cancel,
-                           no plan change: those go through the console.
+portal                  -> card change, invoice history and cancel; the
+                           buyer may add an address and a tax ID (ABN).
+                           Cancel ends at the end of the paid month and
+                           asks why (8 reasons and a comment; the webhook
+                           saves it). No plan change: resize goes through
+                           the console.
 ```
 
 `platform-console stripe-values` places `gst_tax_rates` in both console env

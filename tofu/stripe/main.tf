@@ -129,10 +129,14 @@ resource "stripe_tax_rate" "gst" {
   metadata     = { catalogue = "tax", behaviour = each.key }
 }
 
-# The customer portal (platform#815): card change and invoice history
-# only. Cancel and plan change stay off, so every cancel and resize goes
-# through the console. A buyer may add the address and the tax ID (ABN)
-# that a tax invoice shows.
+# The customer portal (platform#815): card change, invoice history and
+# cancel. Plan change stays off, so every resize goes through the console.
+# A cancel takes effect at the end of the paid month (no refund in v0) and
+# the customer can undo it until then. The portal asks why the customer
+# leaves; the webhook saves the answer (ui/worker/cancel-feedback.ts, the
+# same eight reasons). When the subscription ends, platform-billing-watch
+# locks the box and the #819 keep time follows. A buyer may add the
+# address and the tax ID (ABN) that a tax invoice shows.
 resource "stripe_billing_portal_configuration" "console" {
   count = var.tax_and_portal ? 1 : 0
 
@@ -146,7 +150,24 @@ resource "stripe_billing_portal_configuration" "console" {
       enabled         = true
       allowed_updates = ["address", "tax_id"]
     }
-    subscription_cancel = { enabled = false }
+    subscription_cancel = {
+      enabled            = true
+      mode               = "at_period_end"
+      proration_behavior = "none"
+      cancellation_reason = {
+        enabled = true
+        options = [
+          "too_expensive",
+          "missing_features",
+          "switched_service",
+          "unused",
+          "too_complex",
+          "customer_service",
+          "low_quality",
+          "other",
+        ]
+      }
+    }
     subscription_update = { enabled = false }
   }
 }

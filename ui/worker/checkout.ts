@@ -1,4 +1,5 @@
 import Stripe from 'stripe'
+import { cancelWrite } from './cancel-feedback'
 import { creditEvent, meterOrder, type CreditsEnv } from './credits'
 
 // Optional until platform activation; missing bindings always fail closed.
@@ -21,6 +22,9 @@ export interface CheckoutEnv {
   // tofu/stripe's GST tax rates (tofu/console): {exclusive, inclusive}.
   // Box prices are ex GST (exclusive); credit packs include GST (inclusive).
   GST_TAX_RATES?: string
+  // tofu/stripe's customer portal configuration (tofu/console): card,
+  // invoices and cancel with a reason step (routes/billing.ts).
+  PORTAL_CONFIGURATION?: string
 }
 export interface ProvisioningReference {
   schema_version: 1
@@ -87,7 +91,7 @@ function catalogue(env: CheckoutEnv): Product[] {
 }
 // The key's prefix sets the mode: a sandbox key (sk_test_ or rk_test_) or a
 // restricted live key (rk_live_). An unrestricted live key is refused.
-function keyMode(key: string | undefined): boolean | null {
+export function keyMode(key: string | undefined): boolean | null {
   if (/^(?:sk|rk)_test_.+/.test(key || '')) return false
   if (/^rk_live_.+/.test(key || '')) return true
   return null
@@ -596,6 +600,9 @@ async function webhook(
       )
       .bind(event.id),
   ]
+  // Why the customer left, saved with the receipt (cancel-feedback.ts).
+  const cancel = cancelWrite(db, event, orderId!)
+  if (cancel) writes.push(cancel)
   // The first paid invoice marks the order paid (a record only: the build
   // still re-reads Stripe).
   if (event.type === 'invoice.paid')

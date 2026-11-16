@@ -22,6 +22,7 @@ const table: Record<Permission, Record<Role, boolean>> = {
   'boxes.users.manage': { owner: true, admin: true, member: false },
   'boxes.buy': { owner: true, admin: false, member: false },
   'signin.manage': { owner: true, admin: false, member: false },
+  'billing.manage': { owner: true, admin: false, member: false },
 }
 
 const UID = '154503e8-c46d-48e2-80f3-a6e05ee4278b'

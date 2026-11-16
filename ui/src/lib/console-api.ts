@@ -190,3 +190,33 @@ export const useBackups = () =>
     queryKey: ['backups'],
     queryFn: demoOr(demoBackups, '/api/backups'),
   })
+
+// The Stripe customer portal of one paid box (worker/routes/billing.ts): the
+// card, the invoices and a cancel with a reason step. With more than one
+// paid box the Worker answers with the boxes to pick from.
+export type PortalBox = { order_id: string; sku: string; name: string | null }
+export async function openBillingPortal(
+  orderId?: string
+): Promise<{ url: string } | { boxes: PortalBox[] }> {
+  const me = await getJson<Me>('/api/me')
+  const account = me.accounts?.[0]
+  if (!account) throw new ApiError(404)
+  const res = await fetch(`/api/accounts/${account.id}/billing/portal`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { accept: 'application/json', 'content-type': 'application/json' },
+    body: JSON.stringify(orderId ? { order_id: orderId } : {}),
+  })
+  const data = (await res.json().catch(() => ({}))) as {
+    url?: string
+    boxes?: PortalBox[]
+    error?: string
+  }
+  if (res.status === 409 && data.boxes) return { boxes: data.boxes }
+  if (!res.ok || !data.url) {
+    const e = new ApiError(res.status)
+    if (data.error) e.message = data.error
+    throw e
+  }
+  return { url: data.url }
+}

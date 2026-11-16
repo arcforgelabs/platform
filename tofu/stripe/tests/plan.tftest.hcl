@@ -126,7 +126,7 @@ run "gst_ten_percent_both_ways" {
   }
 }
 
-run "portal_card_and_invoices_only" {
+run "portal_card_invoices_and_cancel_with_reason" {
   command = plan
   variables {
     tax_and_portal = true
@@ -136,10 +136,13 @@ run "portal_card_and_invoices_only" {
     condition = (
       stripe_billing_portal_configuration.console[0].features.invoice_history.enabled &&
       stripe_billing_portal_configuration.console[0].features.payment_method_update.enabled &&
-      !stripe_billing_portal_configuration.console[0].features.subscription_cancel.enabled &&
+      stripe_billing_portal_configuration.console[0].features.subscription_cancel.enabled &&
+      stripe_billing_portal_configuration.console[0].features.subscription_cancel.mode == "at_period_end" &&
+      stripe_billing_portal_configuration.console[0].features.subscription_cancel.cancellation_reason.enabled &&
+      length(stripe_billing_portal_configuration.console[0].features.subscription_cancel.cancellation_reason.options) == 8 &&
       !stripe_billing_portal_configuration.console[0].features.subscription_update.enabled
     )
-    error_message = "The portal changes the card and shows invoices; cancel and resize go through the console."
+    error_message = "The portal changes the card, shows invoices and cancels at the end of the month with a reason step; resize goes through the console."
   }
 }
 
