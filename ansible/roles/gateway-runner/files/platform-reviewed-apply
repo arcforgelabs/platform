@@ -17,8 +17,10 @@ Steps, each stopping the run on any surprise:
 2. init, then a plan saved to a file in that tree, with the stack's apply keys
    (platform-tofu root mode, PLATFORM_TOFU_JOB=reviewed-apply).
 3. show -json of that file: the counts must be exactly <add>/<change>/0.
+   0 0 is an output-only apply (#1415): the plan must change at least one
+   output and no resource.
 4. apply of that saved file, and nothing else.
-5. A second plan must show no changes.
+5. A second plan must show no changes, to resources or outputs.
 
 count (#1191) runs steps 1 to 3 only, with the same apply keys, and prints
 the counts and the address and action of each change: never a value, never
@@ -148,11 +150,16 @@ def tofu(dest: str, stack: str, *args: str, out=None) -> subprocess.CompletedPro
     return result
 
 
-def plan_counts(dest: str, stack: str) -> tuple[int, int]:
+def outputs_change(plan: dict) -> bool:
+    """True when the plan changes any root output (names only matter, never values)."""
+    return any(body.get("actions") not in (["no-op"], None) for body in (plan.get("output_changes") or {}).values())
+
+
+def plan_counts(dest: str, stack: str) -> tuple[int, int, bool]:
     tofu(dest, stack, "plan", "-input=false", "-no-color", f"-out={PLAN}")
     shown = tofu(dest, stack, "show", "-json", PLAN, out=subprocess.PIPE)
     plan = json.loads(shown.stdout)
-    got = counts(plan, stack)
+    got = (*counts(plan, stack), outputs_change(plan))
     for row in plan.get("resource_changes", []):
         if row["change"].get("importing") is not None:
             print(f"platform-reviewed-apply: the plan imports {row['address']} (a listed import)", file=sys.stderr)
@@ -198,8 +205,12 @@ def count(stack: str, dest: str) -> int:
 def run(stack: str, want: tuple[int, int], dest: str) -> int:
     tofu(dest, stack, "init", "-input=false", "-lockfile=readonly", "-no-color")
     got = plan_counts(dest, stack)
-    if got != want:
+    if got[:2] != want:
         raise Refused(f"the plan is {got[0]} add, {got[1]} change, no unlisted delete, not {want[0]}/{want[1]}")
+    # #1415: 0 0 saves only outputs (for example after an apply whose provider
+    # erred once its changes were made); with no output change there is nothing to apply.
+    if want == (0, 0) and not got[2]:
+        raise Refused("the plan changes no resource and no output: nothing to apply")
     print(f"platform-reviewed-apply: plan is {got[0]} add, {got[1]} change, no unlisted delete, as expected; applying", file=sys.stderr)
     try:
         tofu(dest, stack, "apply", "-input=false", "-no-color", PLAN)
@@ -207,8 +218,8 @@ def run(stack: str, want: tuple[int, int], dest: str) -> int:
         raise Applied(f"{refused}; the apply may have changed part of the stack") from None
     print(f"platform-reviewed-apply: applied {got[0]} add, {got[1]} change, no unlisted delete", file=sys.stderr)
     after = plan_counts(dest, stack)
-    if after != (0, 0):
-        raise Applied(f"the second plan is not empty: {after[0]} add, {after[1]} change")
+    if after != (0, 0, False):
+        raise Applied(f"the second plan is not empty: {after[0]} add, {after[1]} change, outputs {'changed' if after[2] else 'unchanged'}")
     print("platform-reviewed-apply: second plan has no changes", file=sys.stderr)
     return 0
 
@@ -226,8 +237,6 @@ def main(argv: list[str]) -> int:
     else:
         stack, sha = argv[0], argv[1]
         want = (int(argv[2]), int(argv[3]))
-        if want == (0, 0):
-            raise SystemExit("nothing to apply: use the reviewed plan")
     if os.geteuid() != 0:
         raise SystemExit("run as root")
     loader = importlib.machinery.SourceFileLoader("platform_role_self", ROLE_SELF)
