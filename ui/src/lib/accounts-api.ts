@@ -43,6 +43,7 @@ export type Product = {
   gst_percent?: number
   summary?: string
   ai_allowance?: boolean
+  gst_australia_only?: boolean
   cancel_anytime?: boolean
   on_sale?: boolean
 }

@@ -82,6 +82,31 @@ API does not set. Arc sets them in the Stripe dashboard (Billing, Revenue
 recovery): retries for one week, then cancel the subscription. The
 missed payment lock (#819) acts on `invoice.payment_failed` from day 0.
 
+## Stripe Tax: GST only in Australia
+
+Samuel, 16 November 2026: charge GST only to buyers in Australia. With
+`tofu/console` `stripe_tax` (on by default) the console asks Checkout for
+Stripe Tax (`automatic_tax`), the billing address and an optional tax ID
+(ABN), and puts no fixed rate on the line. Stripe Tax collects only where
+the account has a tax registration, and we have one, for Australia, so:
+
+```text
+billing address in Australia -> GST 10% (box: added; credit pack: inside the price)
+billing address abroad       -> no GST (an export of a digital service)
+```
+
+A subscription keeps automatic tax on each later invoice. A credit pack's
+credit is the price less the GST that Stripe charged (A$45.45 of A$50 in
+Australia, A$50 abroad). Stripe charges about 0.5% of each payment for this
+(Samuel's card). The fixed `gst_tax_rates` stay for `stripe_tax = false`.
+
+Account settings that the API does not set in this stack, Arc in the Stripe
+dashboard (Tax): the head office address, the default tax code (software as
+a service) and the tax registration for Australia (GST). The Worker sells
+live only while that registration is active: the console key reads it (Tax
+registrations Read). Without it, only a fully waived order sells. This is
+general tax information: Samuel confirms the edge cases with his accountant.
+
 ## Credentials
 
 Names only, `root:root 0600` on prod-forge-gateway in

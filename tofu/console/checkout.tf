@@ -105,6 +105,18 @@ variable "portal_configuration" {
   }
 }
 
+# Stripe Tax decides GST from the buyer's billing address (Samuel, 16 Nov
+# 2026: GST only for buyers in Australia). The Worker then sells live only
+# while the Stripe account holds an active tax registration for Australia
+# (the checkout key reads it: Tax registrations Read), and the fixed
+# gst_tax_rates are no longer used on new sessions. false: the fixed rate on
+# every line, wherever the buyer is.
+variable "stripe_tax" {
+  type        = bool
+  description = "Let Stripe Tax decide GST from the billing address (STRIPE_TAX = automatic)."
+  default     = true
+}
+
 variable "stripe_secret_key" {
   type        = string
   sensitive   = true
@@ -209,6 +221,7 @@ locals {
     { type = "plain_text", name = "STRIPE_PUBLISHABLE_KEY", text = var.stripe_publishable_key, set = var.stripe_publishable_key != "" },
     { type = "plain_text", name = "CHECKOUT_COUPONS", text = jsonencode(var.checkout_coupons) },
     { type = "plain_text", name = "GST_TAX_RATES", text = jsonencode(var.gst_tax_rates), set = var.gst_tax_rates != null },
+    { type = "plain_text", name = "STRIPE_TAX", text = "automatic", set = var.stripe_tax },
     { type = "plain_text", name = "PORTAL_CONFIGURATION", text = coalesce(var.portal_configuration, "unset"), set = var.portal_configuration != null },
     { type = "plain_text", name = "TURNSTILE_SITE_KEY", text = one(cloudflare_turnstile_widget.checkout[*].sitekey) },
     { type = "secret_text", name = "TURNSTILE_SECRET_KEY", text = one(cloudflare_turnstile_widget.checkout[*].secret) },

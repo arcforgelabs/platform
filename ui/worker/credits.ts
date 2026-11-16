@@ -19,8 +19,11 @@
 import Stripe from 'stripe'
 import {
   Rejection,
+  australiaRegistered,
+  checkoutTax,
   gstRates,
   planAllowance,
+  stripeTax,
   type CheckoutEnv,
 } from './checkout'
 
@@ -31,7 +34,11 @@ export function creditsMode(env: CreditsEnv): boolean | null {
   const key = env.STRIPE_SECRET_KEY || ''
   if (env.CREDITS_MODE === 'sandbox' && /^(?:sk|rk)_test_.+/.test(key))
     return false
-  if (env.CREDITS_MODE === 'live' && /^rk_live_.+/.test(key) && gstRates(env))
+  if (
+    env.CREDITS_MODE === 'live' &&
+    /^rk_live_.+/.test(key) &&
+    (stripeTax(env) || gstRates(env))
+  )
     return true
   return null
 }
@@ -370,6 +377,9 @@ export async function createTopUp(
   const { db, stripe, live } = configured(env)
   const pack = packs(env).find((p) => p.sku === input.sku)
   if (!pack) reject(400, 'Select an available credit pack')
+  // Stripe Tax collects GST only where we are registered (checkout.ts).
+  if (live && stripeTax(env) && !(await australiaRegistered(stripe)))
+    reject(503, 'Credits are not configured')
   const price = await stripe.prices.retrieve(pack!.price_id)
   if (
     price.livemode !== live ||
@@ -396,17 +406,14 @@ export async function createTopUp(
     )
     .run()
   // The pack price includes GST; the tax rate shows it on the tax invoice.
-  const gst = gstRates(env)
+  // With Stripe Tax, a buyer abroad pays the same price with no GST in it,
+  // and the whole price becomes credit (creditEvent).
+  const tax = checkoutTax(env, 'inclusive')
   const session = await stripe.checkout.sessions.create(
     {
       mode: 'payment',
-      line_items: [
-        {
-          price: pack!.price_id,
-          quantity: 1,
-          ...(gst ? { tax_rates: [gst.inclusive] } : {}),
-        },
-      ],
+      line_items: [{ price: pack!.price_id, quantity: 1, ...tax.line }],
+      ...tax.session,
       client_reference_id: id,
       metadata: { topup_id: id, account_id: input.accountId },
       payment_intent_data: {
@@ -476,13 +483,20 @@ export async function creditEvent(
     return
   }
   const paidAt = row!.paid_at ?? Date.now()
+  // With Stripe Tax, the credit is the price less the GST that Stripe
+  // charged: A$45.45 of a A$50 pack in Australia, A$50 abroad.
+  const commit = stripeTax(env)
+    ? row!.price_cents - (live.total_details?.amount_tax ?? 0)
+    : row!.commit_cents
+  if (!Number.isInteger(commit) || commit <= 0 || commit > row!.price_cents)
+    reject(502, 'Provider top-up mismatch')
   await db
     .prepare(
-      'UPDATE credit_topups SET paid_at = ? WHERE id = ? AND paid_at IS NULL'
+      'UPDATE credit_topups SET paid_at = ?, commit_cents = ? WHERE id = ? AND paid_at IS NULL'
     )
-    .bind(paidAt, row!.id)
+    .bind(paidAt, commit, row!.id)
     .run()
-  await addCommit(db, metronome, mc, row!, paidAt)
+  await addCommit(db, metronome, mc, { ...row!, commit_cents: commit }, paidAt)
 }
 
 export async function addCommit(

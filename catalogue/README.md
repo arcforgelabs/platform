@@ -24,7 +24,7 @@ The draft numbers come from the Price Analysis page of the API Pricing thread (1
 
 Locked on 16 November 2026 (Samuel): **Team server, A$13,940 a month + GST** (the plan "Developer ultra" on the price page: Vultr bare metal `vbm-6c-32gb-amd`, DeepSeek V4.1 Flash, 82% margin). Its `router_budget_aud_month` is A$2,010, the AI part of the page's A$2,471 cost (the box is A$439.03 + A$21.60 for one user). Its `draft_price_aud_month` field holds the locked amount: the runner admits no other field name. The Stripe price is the one with lookup key `team-server` after the next tofu/stripe apply; the old A$11,465 price is archived. Personal stays draft: the console shows it as not on sale. The other plans of the price page need a Vultr cloud server build first.
 
-Plan names (Samuel, 16 November 2026, scheme B): **Starter** A$415 (was Business lite; no coding tools), **Standard** A$870 (was Developer lite), **Pro** A$1,925 (was Developer heavy) and **Ultra** A$13,940 (was Developer ultra; the product name `team-server`, label `Ultra`). The product name (`sku`) stays `team-server`: it is the Stripe lookup key and the runner's key. The customer sees AI use only as a percentage of the plan's allowance, never its amount.
+Plan names (Samuel, 16 November 2026, scheme B): **Starter** A$415 (was Business lite; it has coding tools, but its AI allowance is not sized for coding-level use), **Standard** A$870 (was Developer lite), **Pro** A$1,925 (was Developer heavy) and **Ultra** A$13,940 (was Developer ultra; the product name `team-server`, label `Ultra`). The product name (`sku`) stays `team-server`: it is the Stripe lookup key and the runner's key. The customer sees AI use only as a percentage of the plan's allowance, never its amount.
 
 ## Stripe prices
 

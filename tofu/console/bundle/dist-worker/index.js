@@ -20885,7 +20885,7 @@ function creditsMode(env) {
   const key = env.STRIPE_SECRET_KEY || "";
   if (env.CREDITS_MODE === "sandbox" && /^(?:sk|rk)_test_.+/.test(key))
     return false;
-  if (env.CREDITS_MODE === "live" && /^rk_live_.+/.test(key) && gstRates(env))
+  if (env.CREDITS_MODE === "live" && /^rk_live_.+/.test(key) && (stripeTax(env) || gstRates(env)))
     return true;
   return null;
 }
@@ -21090,6 +21090,8 @@ async function createTopUp(env, input2) {
   const { db, stripe, live } = configured(env);
   const pack = packs(env).find((p) => p.sku === input2.sku);
   if (!pack) reject(400, "Select an available credit pack");
+  if (live && stripeTax(env) && !await australiaRegistered(stripe))
+    reject(503, "Credits are not configured");
   const price = await stripe.prices.retrieve(pack.price_id);
   if (price.livemode !== live || !price.active || price.type !== "one_time" || price.currency !== "aud" || price.unit_amount !== pack.price_cents)
     reject(503, "Credit price unavailable");
@@ -21106,17 +21108,12 @@ async function createTopUp(env, input2) {
     pack.commit_cents,
     Date.now()
   ).run();
-  const gst = gstRates(env);
+  const tax = checkoutTax(env, "inclusive");
   const session = await stripe.checkout.sessions.create(
     {
       mode: "payment",
-      line_items: [
-        {
-          price: pack.price_id,
-          quantity: 1,
-          ...gst ? { tax_rates: [gst.inclusive] } : {}
-        }
-      ],
+      line_items: [{ price: pack.price_id, quantity: 1, ...tax.line }],
+      ...tax.session,
       client_reference_id: id,
       metadata: { topup_id: id, account_id: input2.accountId },
       payment_intent_data: {
@@ -21159,10 +21156,13 @@ async function creditEvent(env, event) {
     return;
   }
   const paidAt = row.paid_at ?? Date.now();
+  const commit = stripeTax(env) ? row.price_cents - (live.total_details?.amount_tax ?? 0) : row.commit_cents;
+  if (!Number.isInteger(commit) || commit <= 0 || commit > row.price_cents)
+    reject(502, "Provider top-up mismatch");
   await db.prepare(
-    "UPDATE credit_topups SET paid_at = ? WHERE id = ? AND paid_at IS NULL"
-  ).bind(paidAt, row.id).run();
-  await addCommit(db, metronome, mc, row, paidAt);
+    "UPDATE credit_topups SET paid_at = ?, commit_cents = ? WHERE id = ? AND paid_at IS NULL"
+  ).bind(paidAt, commit, row.id).run();
+  await addCommit(db, metronome, mc, { ...row, commit_cents: commit }, paidAt);
 }
 __name(creditEvent, "creditEvent");
 async function addCommit(db, metronome, mc, row, paidAt) {
@@ -21291,6 +21291,38 @@ function gstRates(env) {
   return r;
 }
 __name(gstRates, "gstRates");
+function stripeTax(env) {
+  if (env.STRIPE_TAX === void 0) return false;
+  if (env.STRIPE_TAX !== "automatic") reject2(503, "Checkout is not configured");
+  return true;
+}
+__name(stripeTax, "stripeTax");
+function checkoutTax(env, behaviour) {
+  if (stripeTax(env))
+    return {
+      line: {},
+      session: {
+        automatic_tax: { enabled: true },
+        billing_address_collection: "required",
+        tax_id_collection: { enabled: true }
+      }
+    };
+  const gst = gstRates(env);
+  return { line: gst ? { tax_rates: [gst[behaviour]] } : {}, session: {} };
+}
+__name(checkoutTax, "checkoutTax");
+async function australiaRegistered(stripe) {
+  try {
+    const list = await stripe.tax.registrations.list({
+      status: "active",
+      limit: 100
+    });
+    return list.data.some((r) => r.country === "AU");
+  } catch {
+    return false;
+  }
+}
+__name(australiaRegistered, "australiaRegistered");
 async function admit(env, db, live, product, accountId) {
   const grant = accountId ? await db.prepare(
     "SELECT promotion FROM account_grants WHERE account_id = ? AND sku = ?"
@@ -21303,7 +21335,8 @@ async function admit(env, db, live, product, accountId) {
 }
 __name(admit, "admit");
 async function requireGst(env, stripe, live, coupon) {
-  if (!live || gstRates(env)) return;
+  if (!live) return;
+  if (stripeTax(env) ? await australiaRegistered(stripe) : gstRates(env)) return;
   if (coupon) {
     const c = await stripe.coupons.retrieve(coupon);
     if (c.livemode === live && c.percent_off === 100 && c.duration === "forever")
@@ -21436,17 +21469,12 @@ async function createSession(order, env, returnPath = "/buy/status") {
     return session2;
   }
   await requireGst(env, stripe, live, order.coupon);
-  const gst = gstRates(env);
+  const tax = checkoutTax(env, "exclusive");
   const session = await stripe.checkout.sessions.create(
     {
       mode: "subscription",
-      line_items: [
-        {
-          price: order.price_id,
-          quantity: 1,
-          ...gst ? { tax_rates: [gst.exclusive] } : {}
-        }
-      ],
+      line_items: [{ price: order.price_id, quantity: 1, ...tax.line }],
+      ...tax.session,
       client_reference_id: order.id,
       metadata: { order_id: order.id },
       subscription_data: { metadata: { order_id: order.id } },
@@ -21754,17 +21782,12 @@ async function createAccountOrder(env, input2) {
   if (price.livemode !== live || !price.active || price.type !== "recurring" || !shownPrice(product, price))
     reject2(503, "Subscription price unavailable");
   const id = crypto.randomUUID();
-  const gst = gstRates(env);
+  const tax = checkoutTax(env, "exclusive");
   const params = {
     mode: "subscription",
     ui_mode: "embedded_page",
-    line_items: [
-      {
-        price: product.price_id,
-        quantity: 1,
-        ...gst ? { tax_rates: [gst.exclusive] } : {}
-      }
-    ],
+    line_items: [{ price: product.price_id, quantity: 1, ...tax.line }],
+    ...tax.session,
     client_reference_id: id,
     metadata: { order_id: id },
     subscription_data: { metadata: { order_id: id } },
@@ -21877,7 +21900,8 @@ function shownPrice(product, price) {
 __name(shownPrice, "shownPrice");
 async function accountProducts(env, accountId = null) {
   const { db, live } = configured2(env);
-  const gst = gstRates(env) ? 10 : 0;
+  const automatic = stripeTax(env);
+  const gst = automatic || gstRates(env) ? 10 : 0;
   const cancel = /^bpc_[A-Za-z0-9]{1,64}$/.test(env.PORTAL_CONFIGURATION || "");
   const granted = /* @__PURE__ */ new Set();
   if (live && accountId) {
@@ -21889,7 +21913,11 @@ async function accountProducts(env, accountId = null) {
   return catalogue(env).map((p) => ({
     sku: p.sku,
     label: p.label,
-    ...p.price_aud_month != null ? { price_aud_month: p.price_aud_month, gst_percent: gst } : {},
+    ...p.price_aud_month != null ? {
+      price_aud_month: p.price_aud_month,
+      gst_percent: gst,
+      ...gst && automatic ? { gst_australia_only: true } : {}
+    } : {},
     ...p.summary ? { summary: p.summary } : {},
     ...p.router_budget_aud_month != null ? { ai_allowance: true } : {},
     cancel_anytime: cancel,
