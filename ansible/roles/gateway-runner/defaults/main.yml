@@ -54,7 +54,7 @@ platform_deploy_keys:
     stack: prod-forge-openbao
     # The Raft voters take the same key (tofu/prod-forge-openbao). Their own
     # blocks let snapshot-check read each voter's journal (#1206 check 4).
-    extra_hosts: [prod-forge-openbao-2, prod-forge-openbao-3]
+    extra_hosts: [prod-forge-openbao-2, prod-forge-openbao-3, prod-forge-openbao-4, prod-forge-openbao-5]
   # Customer Gateways (platform#117): tofu/customers puts this key on every
   # prod-gw-<client id>-<instance> host, and playbooks/openclaw-gateway.yml
   # signs in with it. Many hosts, so no SSH config block.

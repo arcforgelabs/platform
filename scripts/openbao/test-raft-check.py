@@ -29,9 +29,10 @@ esac
                 path = root / name
                 path.write_text(source.replace("\\n", "\n"))
                 path.chmod(0o755)
+            names = ["prod-forge-openbao"] + [f"prod-forge-openbao-{i}" for i in range(2, 6)]
             servers = [{"node_id": n, "address": n + ".example.ts.net:8201", "voter": True, "leader": i == 0}
-                       for i, n in enumerate(["prod-forge-openbao", "prod-forge-openbao-2", "prod-forge-openbao-3"])]
-            for nodes, success in ((servers, True), (servers[:2], False),
+                       for i, n in enumerate(names)]
+            for nodes, success in ((servers, True), (servers[:3], False), (servers[:4], False),
                                    ([{**n, "voter": False} for n in servers], False),
                                    ([{**n, "leader": False} for n in servers], False),
                                    # #1168: main still at its first-init loopback address.
@@ -47,7 +48,7 @@ esac
                 if nodes[0]["address"] == "127.0.0.1:8201":
                     self.assertIn("#1168", result.stderr)
                 if success:
-                    self.assertEqual(len(result.stdout.splitlines()), 4)
+                    self.assertEqual(len(result.stdout.splitlines()), 6)
             # --addresses (the Raft playbook guard): any voter count, but every
             # listed voter at its own tailnet name.
             for nodes, reason in ((servers, None), (servers[:1], None),

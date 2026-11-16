@@ -206,7 +206,7 @@ TOOLS_BAO = "/opt/platform-tools/bin/bao"
 OPENBAO_HOST = "prod-forge-openbao"
 # Every Raft voter. A standby sends a write on to the leader, so any healthy
 # voter serves this client (scripts/openbao/lib.sh, bao_any_addr).
-OPENBAO_NODES = (OPENBAO_HOST, "prod-forge-openbao-2", "prod-forge-openbao-3")
+OPENBAO_NODES = (OPENBAO_HOST, "prod-forge-openbao-2", "prod-forge-openbao-3", "prod-forge-openbao-4", "prod-forge-openbao-5")
 MASTER_PATH = "kv-admin/data/cloudflare/master"
 APPROVAL_WAIT = 300  # seconds: the control group's ttl (policies/platform-gateway.hcl)
 # The waiting accessor, for an operator's second ssh session: sudo's use_pty

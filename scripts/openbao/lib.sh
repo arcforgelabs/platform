@@ -102,7 +102,7 @@ bao_addr() {
 # The Raft voters. A client that reads or writes data may use any of them:
 # a standby sends a write on to the leader (OpenBao request forwarding, on by
 # default). Steps that act on one node (init, seal, Raft repair) use bao_addr.
-OPENBAO_NODES="${OPENBAO_NODES:-$OPENBAO_HOST prod-forge-openbao-2 prod-forge-openbao-3}"
+OPENBAO_NODES="${OPENBAO_NODES:-$OPENBAO_HOST prod-forge-openbao-2 prod-forge-openbao-3 prod-forge-openbao-4 prod-forge-openbao-5}"
 
 # The address of a healthy voter: the active node if one answers, else the
 # first unsealed standby. sys/health answers 200 on the active node and 429 on

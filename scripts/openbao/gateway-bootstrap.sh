@@ -144,7 +144,7 @@ fi
 # 7. Each extra Raft voter's own R2 writer keys (platform#743): one for
 #    snapshots and one for audit logs, each from that box's addresses only.
 #    The inventory reads secrets/openbao/<host>-{r2,audit}-writer.sops.yaml.
-for host in prod-forge-openbao-2 prod-forge-openbao-3; do
+for host in prod-forge-openbao-2 prod-forge-openbao-3 prod-forge-openbao-4 prod-forge-openbao-5; do
   for kind in r2-writer audit-writer; do
     env_file="/etc/arcforge/secrets/openbao/$host-$kind.env"
     out="secrets/openbao/$host-$kind.sops.yaml"

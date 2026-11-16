@@ -18,10 +18,13 @@ expression = json.loads(match.group(1))
 cases = [
     # Previous leader stale, current leader fresh: only unseal should be old.
     ({"prod-forge-openbao": 0, "prod-forge-openbao-2": 8000, "prod-forge-openbao-3": 0,
-      "prod-forge-openbao-unseal": 0}, 0, 1),
+      "prod-forge-openbao-4": 0, "prod-forge-openbao-5": 0, "prod-forge-openbao-unseal": 0}, 0, 1),
+    # Voter 5 leads and is fresh: the cluster is not old.
+    ({"prod-forge-openbao": 0, "prod-forge-openbao-2": 0, "prod-forge-openbao-3": 0,
+      "prod-forge-openbao-4": 0, "prod-forge-openbao-5": 10000, "prod-forge-openbao-unseal": 10000}, 0, 0),
     # A fresh unseal snapshot must not hide the production cluster's failure.
     ({"prod-forge-openbao": 0, "prod-forge-openbao-2": 0, "prod-forge-openbao-3": 0,
-      "prod-forge-openbao-unseal": 10000}, 1, 0),
+      "prod-forge-openbao-4": 0, "prod-forge-openbao-5": 0, "prod-forge-openbao-unseal": 10000}, 1, 0),
 ]
 tests = []
 for timestamps, cluster_old, unseal_old in cases:

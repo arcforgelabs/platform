@@ -126,6 +126,20 @@ servers:
     job: OpenBao Raft voter 3 (not built yet; Deploy record and Samuel's go first).
     issue: 742
 
+  prod-forge-openbao-4:
+    vendor: linode
+    state: code
+    stack: tofu/prod-forge-openbao
+    job: OpenBao Raft voter 4 of 5, as the OpenBao docs recommend (not built yet; Deploy record and Samuel's go first).
+    issue: 1168
+
+  prod-forge-openbao-5:
+    vendor: linode
+    state: code
+    stack: tofu/prod-forge-openbao
+    job: OpenBao Raft voter 5 of 5, as the OpenBao docs recommend (not built yet; Deploy record and Samuel's go first).
+    issue: 1168
+
   prod-arc-maint-01:
     vendor: linode
     state: code

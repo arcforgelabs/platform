@@ -28,7 +28,7 @@ trap 'rm -rf "$work"' EXIT
 
 BAO_TOKEN="$(bao login -method=cert -token-only \
   -client-cert=/etc/openbao/client/snapshot.crt \
-  -client-key=/etc/openbao/client/snapshot.key name={{ 'openbao-snapshot-' ~ inventory_hostname if inventory_hostname in ['prod-forge-openbao-2', 'prod-forge-openbao-3'] else 'openbao-snapshot' }})"
+  -client-key=/etc/openbao/client/snapshot.key name={{ 'openbao-snapshot-' ~ inventory_hostname if inventory_hostname in ['prod-forge-openbao-2', 'prod-forge-openbao-3', 'prod-forge-openbao-4', 'prod-forge-openbao-5'] else 'openbao-snapshot' }})"
 export BAO_TOKEN
 trap 'bao token revoke -self >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
 echo "login ok"

@@ -15,6 +15,11 @@ EnvironmentFile=-{{ openbao_agent_addr_file }}
 ExecStart=/usr/bin/bao agent -config={{ openbao_agent_dir }}/agent.hcl
 RuntimeDirectory=openbao-agent
 RuntimeDirectoryMode=0750
+# Keep the token and the env files across a restart (a stop still removes
+# them). An app reads them at any time (OpenClaw's token_file, a Gateway
+# EnvironmentFile=); without this a restart deletes them until the Agent signs
+# in again.
+RuntimeDirectoryPreserve=restart
 Restart=on-failure
 RestartSec=10
 NoNewPrivileges=yes
