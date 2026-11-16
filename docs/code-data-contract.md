@@ -1,0 +1,71 @@
+# Code and data contract
+
+This page is the contract between the Platform code and the private data that the code reads. It is step 7 of the public repo route (#1306). The rule of that route is one home for each item: the code goes to a new public repo, and the private data stays in this repo.
+
+## Three repos, as settings
+
+The gateway tools do not write a repo name into each tool. They read three settings from `/etc/arcforge/platform/runner.json` (the `gateway-runner` role writes it):
+
+| Setting | Role variable | What it holds | Today |
+|---|---|---|---|
+| `repo` | `platform_runner_repo` | The code that the gateway runs | this repo |
+| `tracker_repo` | `platform_tracker_repo` | Deploy records and Deploy queues, as issues | this repo |
+| `data_repo` | `platform_data_repo` | `customers/`, the customer files | this repo |
+
+`platform-github-token repos()` reads them. A missing key is the code repo, so a `runner.json` from before this contract still works. All three repos have one owner, because one GitHub App installation serves them. A bad name or another owner is refused.
+
+The data repo must be the code repo until the gateway fetches the data commit apart from the code commit (#1306 step 9). Until then the tools read `customers/` from the code checkout. So `repos()` refuses a data repo that is not the code repo. It does not let a tool half use it.
+
+Who uses which setting today:
+
+- `platform-order-runner` writes its Deploy record to the tracker repo and its one-file pull request to the data repo. Each repo gets its own token, with only the permissions of its roles: the code repo is read, the tracker gets `issues`, the data repo gets `contents`, `pull_requests` and `checks`. One repo with more than one role gets the permissions of each role.
+- `scripts/status-board.py --tracker owner/name` reads the issues of another tracker repo.
+
+## Form versions
+
+Each customer file names its form on one top-level line:
+
+```yaml
+form: 1
+id: c7k2mq
+```
+
+`scripts/customers/forms.py` is the one home of the list of forms. The code at a commit accepts two forms: the current form (`CURRENT`) and the form before it. A file with no form line is form 0. Form 0 is the file from before this contract, and its fields are the same as form 1.
+
+| Form | Fields | Accepted by code with `CURRENT = 1` |
+|---|---|---|
+| 0 | As form 1, no form line | Yes (previous) |
+| 1 | `customers/README.md` | Yes (current) |
+
+To change the form of the files:
+
+1. Write the new form into `forms.py` (`CURRENT` goes up by one) and into every reader, in one pull request. That code accepts the new form and the form before it.
+2. Move each file to the new form, by pull request. A file two forms back fails the check.
+
+The order runner writes its own form (`FORM` in `platform-order-runner`). When it adds a box to a form 0 file, it writes the file at its form. It reads a form 0 file that it wrote before, byte for byte.
+
+## A code and data pair
+
+A pair is one code commit and one data commit. Each tool that reads a customer file checks the pair before it acts:
+
+- It reads `scripts/customers/forms.py` from the checkout of the code commit that it runs. It runs that file from its source text, so no bytecode cache can stand in for it.
+- It refuses the run when the code commit has no form list, when the code does not accept the form of the file, or (order runner) when the code does not accept the form that the runner writes.
+
+The refusal says `unsupported code and data pair`. The tools that check are `platform-customer-gateway` (every box run that reads a customer file) and `platform-order-runner` (stage 1, before it writes the file).
+
+Each Deploy record keeps the pair. The order runner writes one line at stage 3 and at stage 9:
+
+```text
+Commit pair: code `arcforgelabs/platform@<sha>`, data `arcforgelabs/platform@<sha>`, customer file form 1.
+```
+
+A Deploy record made from the form has a **Data commit** field for the same purpose. Until step 9, the code commit and the data commit are one commit of one repo.
+
+## Trusted checks of the data
+
+A pull request that changes `customers/` runs `scripts/customers/forms.py check customers` in the customers lane. Today that checker comes from the same commit as the data. The contract asks for more: the private repo runs checker code that is pinned apart from the candidate. That is the thin workflow of #1306 step 3. It calls the public checks at a pinned main commit, so a pull request cannot change the checker that judges it. It comes in its own pull request, after this contract is on main, because the pin must name a main commit that holds the checker.
+
+## What is still open
+
+- Step 3: the thin workflow with the pinned checker (above).
+- Step 9: the gateway fetches the code from public main and the data from this repo, each bound by its own commit. Then the commit pair has two different commits, `data_repo` can be another repo, and the readers of `customers/` (`platform-billing-watch`, `platform-box-users-sync`, `tofu/customers` through `customers_dir`, the gateway playbook) take the data checkout.

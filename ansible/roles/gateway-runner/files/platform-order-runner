@@ -111,6 +111,11 @@ PROMOTIONS = "catalogue/promotions.json"
 PRICE_STATES = {"draft", "locked"}
 SUPPORT_EMAIL = "support@arcforge.au"
 MARKER = "# Written by platform-order-runner (account model 3.6). Change it only by a new order or a reviewed pull request."
+# The form this runner writes (docs/code-data-contract.md). The code commit's
+# scripts/customers/forms.py must accept it, and the file on main, or the
+# order stops: that code and data pair is not supported.
+FORM = 1
+FORMS = "scripts/customers/forms.py"
 
 ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz"
 ACCOUNT_ID = re.compile(r"c[0-9a-hjkmnp-tv-z]{5}")
@@ -250,10 +255,15 @@ def q(value: str) -> str:
     return json.dumps(value, ensure_ascii=True)
 
 
-def emit(account: str, boxes: dict) -> str:
-    """The canonical text of a runner-written version 2 file."""
+def emit(account: str, boxes: dict, form: int = FORM) -> str:
+    """The canonical text of a runner-written version 2 file.
+
+    form 0 is the text from before the form line (docs/code-data-contract.md):
+    only parse() asks for it, to read such a file back byte for byte.
+    """
     lines = [
         MARKER,
+        *([f"form: {form}"] if form else []),
         f"id: {account}",
         "login: arcforge",
         f"support_email: {q(SUPPORT_EMAIL)}",
@@ -280,6 +290,12 @@ def parse(text: str, account: str) -> dict:
     lines = text.split("\n")
     if lines[-1] != "":
         raise Refused("the customer file is not in the runner's form")
+    # The form line, or none: a file the runner wrote before the contract.
+    form = 0
+    m_form = re.fullmatch(r"form: ([1-9][0-9]{0,2})", lines[1]) if len(lines) > 1 else None
+    if m_form:
+        form = int(m_form.group(1))
+        lines = lines[:1] + lines[2:]
     head = [MARKER, f"id: {account}", "login: arcforge", f"support_email: {q(SUPPORT_EMAIL)}", "boxes:"]
     if lines[:5] != head:
         raise Refused("the customer file is not in the runner's form")
@@ -309,9 +325,41 @@ def parse(text: str, account: str) -> dict:
             boxes[box]["build"] = m_build.group(1)
     if account not in boxes:
         raise Refused("the customer file is not in the runner's form")
-    if emit(account, boxes) != text:
+    if emit(account, boxes, form) != text:
         raise Refused("the customer file is not in the runner's form")
     return boxes
+
+
+def source_module(name: str, path: str):
+    """A module run from its source text: no bytecode is read or written, so
+    a stale cache in a checkout can never stand in for the file."""
+    import types
+    module = types.ModuleType(name)
+    module.__file__ = path
+    with open(path) as f:
+        exec(compile(f.read(), path, "exec"), module.__dict__)
+    return module
+
+
+def check_pair(root: str, existing: str | None) -> None:
+    """Refused unless the code at root accepts this runner's form and the file's.
+
+    root is the code checkout of the commit the order runs. Its
+    scripts/customers/forms.py is the one list of forms that code reads
+    (docs/code-data-contract.md). No list there is refused too: a code
+    commit from before the contract.
+    """
+    path = os.path.join(root, FORMS)
+    if not os.path.isfile(path):
+        raise Refused("unsupported code and data pair: the code commit has no form list")
+    forms = source_module("customer_forms", path)
+    if FORM not in forms.ACCEPTED:
+        raise Refused(f"unsupported code and data pair: the code does not accept form {FORM}, the form this runner writes")
+    if existing is not None:
+        try:
+            forms.check(existing)
+        except ValueError as error:
+            raise Refused(f"unsupported code and data pair: {error}") from None
 
 
 def used_box_ids(folder: str) -> set:
@@ -674,6 +722,11 @@ def stripe_reader(key: str, call=https):
 # ---- Stage 2: the Deploy record --------------------------------------------
 
 REPO = "arcforgelabs/platform"
+# The tracker repo (Deploy records) and the customer-file repo, from
+# runner.json (platform-github-token repos(); #1306 step 7a). The code repo
+# stays REPO above: run_once refuses a runner.json that names another.
+TRACKER = REPO
+DATA = REPO
 LABELS = ["deploy", "order-runner"]
 
 
@@ -682,7 +735,7 @@ def find_record(gh, order_id: str) -> int | None:
     marker = record_marker(order_id)
     page = 1
     while True:
-        issues = gh("GET", f"/repos/{REPO}/issues?labels=order-runner&state=all&per_page=100&page={page}")
+        issues = gh("GET", f"/repos/{TRACKER}/issues?labels=order-runner&state=all&per_page=100&page={page}")
         if not isinstance(issues, list):
             raise Refused("GitHub did not give a list of issues")
         found = [i["number"] for i in issues if isinstance(i, dict) and str(i.get("body") or "").startswith(marker)
@@ -700,7 +753,7 @@ def open_record(gh, order: dict, box: str) -> int:
     number = find_record(gh, order["order_id"])
     if number is not None:
         return number
-    made = gh("POST", f"/repos/{REPO}/issues", {
+    made = gh("POST", f"/repos/{TRACKER}/issues", {
         "title": f"Deploy: order runner — box {box} for account {order['account_id']}",
         "body": record_body(order, box),
         "labels": LABELS,
@@ -710,8 +763,17 @@ def open_record(gh, order: dict, box: str) -> int:
     return made["number"]
 
 
+def pair_line(sha: str) -> str:
+    """The commit pair of a Deploy record (docs/code-data-contract.md).
+
+    Until the gateway fetches the data commit apart (#1306 step 9), the
+    code and the customer file are one commit of one repo.
+    """
+    return f"Commit pair: code `{REPO}@{sha}`, data `{DATA}@{sha}`, customer file form {FORM}."
+
+
 def comment(gh, number: int, text: str) -> None:
-    gh("POST", f"/repos/{REPO}/issues/{number}/comments", {"body": text})
+    gh("POST", f"/repos/{TRACKER}/issues/{number}/comments", {"body": text})
 
 
 # ---- Stage 3: the one-file pull request ------------------------------------
@@ -732,8 +794,8 @@ def pull_request(gh, order: dict, box: str, path: str, rendered: str, main_sha: 
     import base64
 
     branch = BRANCH_PREFIX + order["order_id"]
-    owner = REPO.split("/")[0]
-    pulls = gh("GET", f"/repos/{REPO}/pulls?state=all&head={owner}:{branch}&per_page=10")
+    owner = DATA.split("/")[0]
+    pulls = gh("GET", f"/repos/{DATA}/pulls?state=all&head={owner}:{branch}&per_page=10")
     if not isinstance(pulls, list):
         raise Refused("GitHub did not give a list of pull requests")
     if len(pulls) > 1:
@@ -748,7 +810,7 @@ def pull_request(gh, order: dict, box: str, path: str, rendered: str, main_sha: 
             merge_sha = ""
     else:
         try:
-            gh("POST", f"/repos/{REPO}/git/refs", {"ref": f"refs/heads/{branch}", "sha": main_sha})
+            gh("POST", f"/repos/{DATA}/git/refs", {"ref": f"refs/heads/{branch}", "sha": main_sha})
         except HTTPError as error:
             if error.status != 422:  # 422: the branch is there from a stopped tick
                 raise
@@ -758,14 +820,14 @@ def pull_request(gh, order: dict, box: str, path: str, rendered: str, main_sha: 
             "branch": branch,
         }
         try:
-            current = gh("GET", f"/repos/{REPO}/contents/{path}?ref={branch}")
+            current = gh("GET", f"/repos/{DATA}/contents/{path}?ref={branch}")
             if isinstance(current, dict) and isinstance(current.get("sha"), str):
                 put["sha"] = current["sha"]
         except HTTPError as error:
             if error.status != 404:
                 raise
-        gh("PUT", f"/repos/{REPO}/contents/{path}", put)
-        pr = gh("POST", f"/repos/{REPO}/pulls", {
+        gh("PUT", f"/repos/{DATA}/contents/{path}", put)
+        pr = gh("POST", f"/repos/{DATA}/pulls", {
             "title": f"feat(customers): box {box} for account {order['account_id']} (order runner)",
             "head": branch,
             "base": "main",
@@ -779,10 +841,10 @@ def pull_request(gh, order: dict, box: str, path: str, rendered: str, main_sha: 
         # Before any merge: the head holds exactly the one file, with exactly
         # the rendered bytes. A branch left by a lost state, or a push by
         # anyone else, is refused here, while main is unchanged.
-        files = gh("GET", f"/repos/{REPO}/pulls/{pr['number']}/files?per_page=10")
+        files = gh("GET", f"/repos/{DATA}/pulls/{pr['number']}/files?per_page=10")
         names = [f.get("filename") for f in files] if isinstance(files, list) else None
         check_merge(names or [], path, blob_at(gh, path, head), rendered)
-        runs = gh("GET", f"/repos/{REPO}/commits/{head}/check-runs?check_name=platform/ci-gate")
+        runs = gh("GET", f"/repos/{DATA}/commits/{head}/check-runs?check_name=platform/ci-gate")
         found = runs.get("check_runs") if isinstance(runs, dict) else None
         # Only the repository's own Actions run counts; another App with
         # checks write could post a run of the same name.
@@ -793,7 +855,7 @@ def pull_request(gh, order: dict, box: str, path: str, rendered: str, main_sha: 
         if any(c.get("conclusion") != "success" for c in found):
             raise Refused("platform/ci-gate failed on the order's pull request")
         try:
-            merged = gh("PUT", f"/repos/{REPO}/pulls/{pr['number']}/merge", {"merge_method": "squash", "sha": head})
+            merged = gh("PUT", f"/repos/{DATA}/pulls/{pr['number']}/merge", {"merge_method": "squash", "sha": head})
         except HTTPError as error:
             if error.status == 405:  # GitHub has not yet worked out that it can merge
                 raise Wait("GitHub cannot merge the pull request yet") from None
@@ -801,7 +863,7 @@ def pull_request(gh, order: dict, box: str, path: str, rendered: str, main_sha: 
         merge_sha = str(merged.get("sha", "")) if isinstance(merged, dict) else ""
     if not re.fullmatch(r"[0-9a-f]{40}", merge_sha):
         raise Refused("GitHub gave no merge commit")
-    commit = gh("GET", f"/repos/{REPO}/commits/{merge_sha}")
+    commit = gh("GET", f"/repos/{DATA}/commits/{merge_sha}")
     changed = [f.get("filename") for f in commit.get("files", [])] if isinstance(commit, dict) else []
     check_merge(changed, path, blob_at(gh, path, merge_sha), rendered)
     return merge_sha
@@ -811,7 +873,7 @@ def blob_at(gh, path: str, ref: str) -> bytes:
     """The file's bytes at a commit, or b"" when it cannot be read."""
     import base64
     try:
-        blob = gh("GET", f"/repos/{REPO}/contents/{path}?ref={ref}")
+        blob = gh("GET", f"/repos/{DATA}/contents/{path}?ref={ref}")
         return base64.b64decode(blob["content"]) if blob.get("encoding") == "base64" else b""
     except (HTTPError, KeyError, TypeError, ValueError, AttributeError):
         return b""
@@ -896,6 +958,7 @@ def to_merge(row: dict, root: str, main_sha: str, deps: dict) -> dict:
                 existing = f.read()
         except FileNotFoundError:
             pass
+        check_pair(root, existing)
         build = build_of(order["sku"], catalogue)
         box, rendered, new = render_file(order, existing, used_box_ids(os.path.join(root, CUSTOMERS)),
                                          deps["choose"], build)
@@ -923,7 +986,8 @@ def to_merge(row: dict, root: str, main_sha: str, deps: dict) -> dict:
         state["merge"] = pull_request(gh, order, box, path, state["rendered"], main_sha)
         mark(state, "3", deps)
         save_state(deps["state"], order["order_id"], state)
-        comment(gh, state["record"], f"Stage 3: `{path}` merged at {state['merge']}, one file, the rendered bytes.")
+        comment(gh, state["record"], f"Stage 3: `{path}` merged at {state['merge']}, one file, the rendered bytes.\n"
+                + pair_line(state["merge"]))
     return state
 
 
@@ -1130,12 +1194,13 @@ def build_box(state: dict, deps: dict) -> dict:
     save()
     comment(gh, state["record"], "\n".join([
         f"Stage 9: built. Box `{box}`, account `{account}`, commit {sha}.",
+        pair_line(sha),
         f"Created: {len(state.get('customers_plan') or [])} addresses under the box's module; one box list record.",
         "Restore test passed. Closing this record.",
         "",
         *timing_lines(state.get("times", {})),
     ]))
-    gh("PATCH", f"/repos/{REPO}/issues/{state['record']}", {"state": "closed", "state_reason": "completed"})
+    gh("PATCH", f"/repos/{TRACKER}/issues/{state['record']}", {"state": "closed", "state_reason": "completed"})
     api.report(oid, "built", 9, box)
     return state
 
@@ -1341,7 +1406,35 @@ ROLE_SELF = f"{TOOLS}/sbin/platform-role-self"
 # Host locks of the workers, in platform-role-self's lock folder: one lease
 # for each order and account in work (leases), and one for stage 5.
 CONSOLE_LOCK = "order-runner-console"
-GITHUB_PERMISSIONS = {"contents": "write", "pull_requests": "write", "issues": "write", "checks": "read"}
+# What each repo needs: the code repo is read, the tracker gets the Deploy
+# record, the data repo gets the one-file pull request. One repo with two
+# roles gets both (repo_permissions).
+ROLE_PERMISSIONS = {
+    "code": {"contents": "read"},
+    "tracker": {"issues": "write"},
+    "data": {"contents": "write", "pull_requests": "write", "checks": "read"},
+}
+
+
+def repo_permissions(repos: dict, repo: str) -> dict:
+    """The token permissions for one repo: those of each role it has."""
+    out = {}
+    for role, name in repos.items():
+        if name == repo:
+            for key, level in ROLE_PERMISSIONS[role].items():
+                if out.get(key) != "write":
+                    out[key] = level
+    if not out:
+        raise Refused("a GitHub call to a repo that runner.json does not name")
+    return out
+
+
+def configure(repos: dict) -> None:
+    """Point the Deploy record and the customer file at runner.json's repos."""
+    global TRACKER, DATA
+    if repos.get("code") != REPO:
+        raise Refused("unexpected source repository")
+    TRACKER, DATA = repos["tracker"], repos["data"]
 
 
 def load_module(name: str, path: str):
@@ -1370,18 +1463,29 @@ def run_once() -> int:
         token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
         plan_source = rs.load("platform_plan_source", f"{rs.LIBEXEC}/platform-plan-source")
         pcg = load_module("platform_customer_gateway", GATEWAY_JOB)
+        try:
+            repos = token_tool.repos()
+        except ValueError as error:
+            raise Refused(str(error)) from None
+        configure(repos)
         import time
-        minted = {"token": token_tool.installation_token(GITHUB_PERMISSIONS), "at": time.monotonic()}
+        minted = {}
 
-        def fresh_token():
-            # An installation token lasts one hour; a build can take longer.
-            if time.monotonic() - minted["at"] > 40 * 60:
-                minted.update(token=token_tool.installation_token(GITHUB_PERMISSIONS), at=time.monotonic())
-            return minted["token"]
+        def fresh_token(repo=REPO):
+            # One token for each repo, with that repo's permissions. An
+            # installation token lasts one hour; a build can take longer.
+            held = minted.get(repo)
+            if held is None or time.monotonic() - held["at"] > 40 * 60:
+                held = minted[repo] = {"token": token_tool.installation_token(
+                    repo_permissions(repos, repo), repo.split("/", 1)[1]), "at": time.monotonic()}
+            return held["token"]
 
         def gh(method, path, body=None):
+            m = re.match(r"/repos/([^/?]+/[^/?]+)/", path)
+            if not m:
+                raise Refused("a GitHub call outside the named repos")
             try:
-                return token_tool.github(method, path, fresh_token(), body)
+                return token_tool.github(method, path, fresh_token(m.group(1)), body)
             except urllib.error.HTTPError as error:
                 raise HTTPError(error.code) from None
 

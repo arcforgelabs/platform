@@ -25,6 +25,13 @@ body:
       description: The merged PR or the commit that was applied. A break-glass change links its break-glass issue instead.
     validations:
       required: true
+  - type: input
+    id: data-commit
+    attributes:
+      label: Data commit
+      description: For a change that reads customer files, the data commit beside the code commit, and the form of the files (docs/code-data-contract.md). Write none if it reads no customer file.
+    validations:
+      required: false
   - type: textarea
     id: rehearsal
     attributes:

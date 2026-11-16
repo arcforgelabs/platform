@@ -737,10 +737,16 @@ footer{{font-size:13px;color:var(--muted);border-top:1px solid var(--line);paddi
 
 
 def main() -> None:
+    global REPO
     ap = argparse.ArgumentParser(description="Render the Platform Build status board from this repo's issues.")
     ap.add_argument("out", nargs="?", help="HTML file to write (default: stdout)")
     ap.add_argument("--issues", metavar="FILE", help=argparse.SUPPRESS)  # saved `gh issue list` JSON, for tests
+    ap.add_argument("--tracker", metavar="OWNER/NAME", default=REPO,
+                    help=f"the tracker repo whose issues and pull requests are read (default {REPO}; #1306 step 7a)")
     args = ap.parse_args()
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9][A-Za-z0-9._-]{0,99}", args.tracker):
+        ap.error("--tracker takes owner/name")
+    REPO = args.tracker
     if args.issues:
         with open(args.issues, encoding="utf-8") as fh:
             items = json.load(fh)

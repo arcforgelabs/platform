@@ -287,6 +287,23 @@ class CustomerFile(unittest.TestCase):
             with self.subTest(text=text[:60]), self.assertRaises(Refused):
                 r.render_file(order(order_id=ORDER_B), text, set(), lambda: "ccccc")
 
+    def test_the_runner_writes_its_form_line_and_reads_the_old_form(self):
+        _, text, _ = r.render_file(order(), None, set(), lambda: "aaaaa")
+        self.assertTrue(text.startswith(f"{r.MARKER}\nform: {r.FORM}\nid: c7k2mq\n"))
+        # A file the runner wrote before the form line (form 0) is read back
+        # byte for byte, and a replay leaves it as it is.
+        old = text.replace(f"form: {r.FORM}\n", "")
+        self.assertEqual(r.parse(old, "c7k2mq"), r.parse(text, "c7k2mq"))
+        self.assertEqual(r.render_file(order(), old, {"c7k2mq"}, lambda: "bbbbb"), ("c7k2mq", old, False))
+        # A new box in such a file writes it at the runner's form.
+        box, added, _ = r.render_file(order(order_id=ORDER_B), old, {"c7k2mq"}, lambda: "4x9tz")
+        self.assertIn(f"\nform: {r.FORM}\n", added)
+        self.assertEqual(sorted(r.parse(added, "c7k2mq")), ["b4x9tz", "c7k2mq"])
+        for bad in (text.replace(f"form: {r.FORM}", "form: 01"), text.replace(f"form: {r.FORM}", "form:1"),
+                    text.replace("id: c7k2mq\n", f"id: c7k2mq\nform: {r.FORM}\n")):
+            with self.subTest(bad=bad[:140]), self.assertRaises(Refused):
+                r.parse(bad, "c7k2mq")
+
     def test_used_ids_include_files_and_boxes(self):
         with tempfile.TemporaryDirectory() as d:
             _, text, _ = r.render_file(order(), None, set(), lambda: "aaaaa")
@@ -684,10 +701,67 @@ def checkout(root, catalogue=None, files=None):
     Path(root, "customers").mkdir()
     for name, text in (files or {}).items():
         Path(root, "customers", name).write_text(text)
+    # The code commit's form list (docs/code-data-contract.md), as on main.
+    Path(root, "scripts/customers").mkdir(parents=True)
+    Path(root, r.FORMS).write_text((REPO / r.FORMS).read_text())
 
 
 def OWNER(account, uid):
     return (account, uid) == ("c7k2mq", BUYER)
+
+
+class CodeDataContract(unittest.TestCase):
+    """docs/code-data-contract.md: forms, repos as settings, the commit pair."""
+
+    def test_the_code_must_accept_the_runners_form_and_the_files_form(self):
+        with tempfile.TemporaryDirectory() as root:
+            with self.assertRaisesRegex(Refused, "no form list"):
+                r.check_pair(root, None)
+            checkout(root)
+            r.check_pair(root, None)
+            _, text, _ = r.render_file(order(), None, set(), lambda: "aaaaa")
+            r.check_pair(root, text)
+            r.check_pair(root, text.replace(f"form: {r.FORM}\n", ""))
+            with self.assertRaisesRegex(Refused, "unsupported code and data pair"):
+                r.check_pair(root, text.replace(f"form: {r.FORM}", f"form: {r.FORM + 1}"))
+            # Code that has moved two forms on no longer reads this runner's form.
+            forms = Path(root, r.FORMS)
+            forms.write_text(forms.read_text().replace(f"CURRENT = {r.FORM}\n", f"CURRENT = {r.FORM + 2}\n"))
+            with self.assertRaisesRegex(Refused, f"does not accept form {r.FORM}"):
+                r.check_pair(root, None)
+
+    def test_each_repo_gets_only_the_permissions_of_its_roles(self):
+        one = {"code": r.REPO, "tracker": r.REPO, "data": r.REPO}
+        self.assertEqual(r.repo_permissions(one, r.REPO),
+                         {"contents": "write", "pull_requests": "write", "issues": "write", "checks": "read"})
+        split = {"code": r.REPO, "tracker": "arcforgelabs/tracker", "data": r.REPO}
+        self.assertEqual(r.repo_permissions(split, "arcforgelabs/tracker"), {"issues": "write"})
+        self.assertNotIn("issues", r.repo_permissions(split, r.REPO))
+        with self.assertRaises(Refused):
+            r.repo_permissions(split, "arcforgelabs/other")
+
+    def test_the_deploy_record_goes_to_the_tracker_repo(self):
+        calls = []
+
+        def gh(method, path, body=None):
+            calls.append((method, path))
+            return [] if method == "GET" else {"number": 7}
+
+        try:
+            r.configure({"code": r.REPO, "tracker": "arcforgelabs/tracker", "data": r.REPO})
+            self.assertEqual(r.open_record(gh, order(), "c7k2mq"), 7)
+            r.comment(gh, 7, "x")
+        finally:
+            r.configure({"code": r.REPO, "tracker": r.REPO, "data": r.REPO})
+        self.assertTrue(all(path.startswith("/repos/arcforgelabs/tracker/issues") for _, path in calls))
+        with self.assertRaises(Refused):
+            r.configure({"code": "arcforgelabs/other", "tracker": r.REPO, "data": r.REPO})
+
+    def test_the_commit_pair_names_both_repos_and_the_form(self):
+        line = r.pair_line("a" * 40)
+        self.assertIn(f"code `{r.REPO}@{'a' * 40}`", line)
+        self.assertIn(f"data `{r.DATA}@{'a' * 40}`", line)
+        self.assertIn(f"form {r.FORM}", line)
 
 
 class VerifyOrder(unittest.TestCase):

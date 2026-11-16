@@ -1,0 +1,53 @@
+name: Data checks
+
+# The checks of the private data, as a reusable workflow (#1306 step 3;
+# docs/code-data-contract.md). The private repo calls it with a thin caller
+# that names one reviewed main commit of the code twice: in its `uses:` line
+# and as checker_commit. The checker then runs from that commit, never from
+# the pull request under test, so a pull request cannot change the code that
+# judges it. This file has no trigger of its own.
+
+on:
+  workflow_call:
+    inputs:
+      checker_commit:
+        description: The main commit of the code repo whose checks run (the same commit as the caller's uses line).
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  customer-forms:
+    name: Customer files have a form the code accepts
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+      - name: The checker commit is a full commit name
+        env:
+          CHECKER_COMMIT: ${{ inputs.checker_commit }}
+        run: |
+          [[ "$CHECKER_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::checker_commit must be a 40-character commit"; exit 1; }
+      - name: Check out the data under test
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: data
+          persist-credentials: false
+      - name: Check out the checker at the pinned commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: arcforgelabs/platform
+          ref: ${{ inputs.checker_commit }}
+          path: checker
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The checker commit is on the code repo's main
+        env:
+          CHECKER_COMMIT: ${{ inputs.checker_commit }}
+        run: |
+          git -C checker fetch --quiet --no-tags origin main
+          git -C checker merge-base --is-ancestor "$CHECKER_COMMIT" FETCH_HEAD \
+            || { echo "::error::checker_commit is not on main of the code repo"; exit 1; }
+      - name: Every customer file has a form this code accepts
+        run: python3 -I checker/scripts/customers/forms.py check data/customers

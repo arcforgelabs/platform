@@ -41,7 +41,7 @@ Each step shows a short why line, its "Why this matters" design link, and what i
 
 After you change a step (label, comment with a result, close), refresh it:
 
-1. Run `python3 scripts/status-board.py <file>.html` from this repo. It reads the issues and pull requests with `gh`.
+1. Run `python3 scripts/status-board.py <file>.html` from this repo. It reads the issues and pull requests with `gh`. `--tracker owner/name` reads another tracker repo ([code and data contract](code-data-contract.md)).
 2. Publish that file to the board's URL above with your Artifact tool, as an update to the existing artifact.
 
 If you cannot publish, say so in the step issue. The board catches up at the next refresh.
