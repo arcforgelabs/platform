@@ -58,10 +58,18 @@ class DenyListTests(unittest.TestCase):
             for text in ("Acme", "initech", "dental lab", "zorbonaut", "ops@arcforge.au", "arcforge"):
                 self.assertFalse(m.hit(text), text)
 
-    def test_other_key_matches_nothing(self):
+    def test_wrong_key_refuses(self):
+        # A wrong key would match nothing; the key-check line stops that.
         with Fixture() as fx:
-            m = denylist.Matcher.ready(fx.list, {"PLATFORM_DENY_KEY": "22" * 32})
-            self.assertFalse(m.hit("Acme Dental"))
+            with self.assertRaises(denylist.NotReady):
+                denylist.Matcher.ready(fx.list, {"PLATFORM_DENY_KEY": "22" * 32})
+
+    def test_list_without_key_check_refuses(self):
+        with Fixture() as fx:
+            lines = [l for l in fx.list.read_text().splitlines() if not l.startswith("key-check ")]
+            fx.list.write_text("\n".join(lines) + "\n")
+            with self.assertRaises(denylist.NotReady):
+                denylist.Matcher.ready(fx.list, ENV)
 
     def test_fails_closed(self):
         with Fixture() as fx:
