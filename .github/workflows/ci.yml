@@ -43,6 +43,7 @@ jobs:
       checks_box_policy: ${{ steps.scope.outputs.checks_box_policy }}
       checks_roles: ${{ steps.scope.outputs.checks_roles }}
       roles_openbao: ${{ steps.scope.outputs.roles_openbao }}
+      roles_tool_shelf: ${{ steps.scope.outputs.roles_tool_shelf }}
       check_docs: ${{ steps.scope.outputs.check_docs }}
       checks_arc_a2a: ${{ steps.scope.outputs.checks_arc_a2a }}
       checks_clawrouter_access: ${{ steps.scope.outputs.checks_clawrouter_access }}
@@ -109,7 +110,7 @@ jobs:
         BASE: ${{ github.event_name == 'push' && github.event.before || github.event.pull_request.base.sha }}
         HEAD: ${{ github.event_name == 'push' && github.sha || github.event.pull_request.head.sha }}
         SCOPES: '{"check-shard": ["tofu/**", "versions.yaml", "docs/ssh-exceptions.md", "docs/tag-exceptions.md"], "security-fast": ["**"], "checks-box-policy": ["tofu/**", "ansible/**", "scripts/policy/**",
-          "docs/box-exceptions.md"], "checks-roles": ["ansible/**", "scripts/**", "versions.yaml", "catalogue/**", "docs/secrets/cloudflare-rotation.toml", "secrets/age-recipients/**", ".sops.yaml"], "roles-openbao": ["scripts/openbao/**", "ansible/roles/openbao/**", "ansible/roles/openbao-agent/**", "versions.yaml", "secrets/age-recipients/**", ".sops.yaml"], "check-docs": ["docs/**"], "checks-arc-a2a": ["tofu/arc-a2a/**"], "checks-clawrouter-access": ["tofu/clawrouter-access/**"], "checks-clawrouter-router": ["tofu/clawrouter-router/**"], "checks-console":
+          "docs/box-exceptions.md"], "checks-roles": ["ansible/**", "scripts/**", "versions.yaml", "catalogue/**", "docs/secrets/cloudflare-rotation.toml", "secrets/age-recipients/**", ".sops.yaml"], "roles-tool-shelf": ["ansible/roles/gateway-runner/**", "ansible/ansible.cfg", "versions.yaml", "scripts/install-ansible", "scripts/openbao/**", "scripts/staff-keycloak/**", "scripts/cloudflare/**", "scripts/linode/**", "scripts/twilio/**", "scripts/vultr/**", "scripts/gateway/**"], "roles-openbao": ["scripts/openbao/**", "ansible/roles/openbao/**", "ansible/roles/openbao-agent/**", "versions.yaml", "secrets/age-recipients/**", ".sops.yaml"], "check-docs": ["docs/**"], "checks-arc-a2a": ["tofu/arc-a2a/**"], "checks-clawrouter-access": ["tofu/clawrouter-access/**"], "checks-clawrouter-router": ["tofu/clawrouter-router/**"], "checks-console":
           ["tofu/console/**", "tofu/stripe/**", "customers/**", "scripts/console/**", "catalogue/**", "ui/worker/migrations/**", "ansible/roles/gateway-runner/files/platform-console", "ansible/roles/gateway-runner/tests/test-platform-console.py"], "checks-ui": ["ui/**", "tofu/console/bundle/**", "scripts/console/**"], "checks-extensions": ["extensions/**", "scripts/public-guard/**"], "checks-ui-sign-in": ["ui/theme/**", "ui/e2e/**", "ui/pnpm-lock.yaml", "tofu/keycloak/**", "ansible/roles/keycloak/**"], "checks-clawsweeper-worker": ["tofu/clawsweeper-worker/**", "scripts/clawsweeper/**"], "checks-crabbox-coordinator": ["tofu/crabbox-coordinator/**", "scripts/crabbox/**"], "checks-customers-tofu-test": ["versions.yaml",
           "scripts/install-ansible", "customers/**", "tofu/customers/**", "tofu/bootstrap/**", "tofu/modules/customer-gateway/**", "tofu/modules/team-server/**", "tofu/modules/gateway-host/**", "tofu/modules/gateway-edge/**", "tofu/maintenance-gateway/**",
           "scripts/customers/**", "ansible/roles/openclaw-gateway/**", "hosts/prod-arc-haven/memory/**", "hosts/prod-arc-maint-01/**", "hosts/prod-arc-haven-02/**", "ansible/playbooks/team-gateway.yml",
@@ -135,6 +136,14 @@ jobs:
       run: |
         python3 -I .github/scripts/test-order-runner-scope.py
         python3 -I .github/scripts/order-runner-scope.py
+    - name: Test-line budget, 400 net test lines a change (a warning, upstream's ratchet)
+      if: github.event_name == 'pull_request'
+      env:
+        BASE: ${{ github.event.pull_request.base.sha }}
+        HEAD: ${{ github.event.pull_request.head.sha }}
+      run: |
+        python3 -I .github/scripts/test-test-lines-budget.py
+        python3 -I .github/scripts/test-lines-budget.py "$BASE" "$HEAD"
   check-additional:
     # Upstream check-additional shape: the short lanes share one runner, so
     # GitHub rounds one job up to a whole minute, not sixteen. Each step keeps
@@ -797,6 +806,9 @@ jobs:
       run: python3 -I ansible/roles/gateway-runner/tests/test-role-self.py
     - name: Each role run fills its own tool shelf before it moves current
       # Root, because the shelf tasks make root-owned files; only in a temporary folder.
+      # About 5 minutes. Runs only when its own inputs change (roles-tool-shelf:
+      # the role, Ansible, and every shelf source; test-ci-scope.py checks the list).
+      if: needs.preflight.outputs.roles_tool_shelf == 'true'
       run: sudo env "PATH=$PATH" PLATFORM_TEST_NO_SKIP=1 python3 -I ansible/roles/gateway-runner/tests/test-tool-shelf.py
     - name: platform-plan-source follows only GitHub's redirect for this repo and commit
       run: python3 -I ansible/roles/gateway-runner/tests/test-platform-plan-source.py
@@ -1134,10 +1146,12 @@ jobs:
       with:
         persist-credentials: false
     - name: Free runner disk, only when it is low
-      # The delete takes about 115 seconds, so it runs only below 20 GB free.
+      # The delete takes about 140 seconds. A hosted runner starts with about
+      # 13 GB free; the Wazuh and Alloy packages take under 3 GB, so the delete
+      # runs only below 8 GB free. The last step prints the space that is left.
       run: |
         df -h /
-        if [ "$(df -BG --output=avail / | tail -n 1 | tr -dc 0-9)" -lt 20 ]; then
+        if [ "$(df -BG --output=avail / | tail -n 1 | tr -dc 0-9)" -lt 8 ]; then
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
           df -h /
         fi
@@ -1250,6 +1264,9 @@ jobs:
         PATH="$RUNNER_TEMP/venv/bin:$PATH" "$RUNNER_TEMP/venv/bin/python3" -I roles/security-agent/tests/test-check.py
         PATH="$RUNNER_TEMP/venv/bin:$PATH" ansible-playbook --syntax-check playbooks/security-monitoring.yml
         PATH="$RUNNER_TEMP/venv/bin:$PATH" ansible-lint roles/security-agent roles/wazuh-manager playbooks/security-monitoring.yml
+    - name: Space left at the end (the free-disk step needs 8 GB)
+      if: always()
+      run: df -h /
     - name: Mark these lane inputs as passed (unchanged-input reuse)
       if: ${{ success() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
       working-directory: .
