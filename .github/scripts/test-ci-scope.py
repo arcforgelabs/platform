@@ -212,6 +212,130 @@ class Reuse(Repo):
         self.assertFalse(s.reusable("x", "f", boom, {"refs/heads/main"}))
 
 
+WF = """name: CI
+on:
+  push:
+jobs:
+  preflight:
+    outputs:
+      fingerprints: ${{ steps.scope.outputs.fingerprints }}
+      checks_roles: ${{ steps.scope.outputs.checks_roles }}
+      check_shard: ${{ steps.scope.outputs.check_shard }}
+    steps:
+    - name: Select lanes from changed paths
+      env:
+        SCOPES: '{"checks-roles": ["ansible/**"], "check-shard":
+          ["tofu/**"], "it''s": []}'
+      run: python3 pick
+  check-additional:
+    if: needs.preflight.outputs.check_shard == 'true'
+    steps:
+    - run: shard
+  checks-roles:
+    if: needs.preflight.outputs.checks_roles == 'true'
+    steps:
+    - run: roles
+  ci-gate:
+    steps:
+    - run: gate
+"""
+
+
+class Workflow(unittest.TestCase):
+    def lanes(self, new, old=WF):
+        return s.workflow_lanes(old, new)
+
+    def test_reads_the_lane_path_lists(self):
+        w = s.split_workflow(WF)
+        self.assertEqual(w[2], {"checks-roles": ["ansible/**"], "check-shard": ["tofu/**"], "it's": []})
+        self.assertEqual(w[3], {"checks-roles", "check-shard"})
+
+    def test_a_lane_step_change_starts_only_that_lane(self):
+        self.assertEqual(self.lanes(WF.replace("run: roles", "run: roles --more")), {"checks-roles"})
+        self.assertEqual(self.lanes(WF.replace("run: shard", "run: shard2")), {"check-shard"})
+        self.assertEqual(self.lanes(WF), set())
+
+    def test_a_path_list_change_starts_only_its_lane(self):
+        self.assertEqual(self.lanes(WF.replace('["tofu/**"]', '["tofu/**", "x/**"]')), {"check-shard"})
+
+    def test_a_new_lane_starts_only_itself(self):
+        new = WF.replace('"it\'\'s": []}', '"it\'\'s": [], "checks-new": ["n/**"]}').replace(
+            "      check_shard: ${{ steps.scope.outputs.check_shard }}\n",
+            "      check_shard: ${{ steps.scope.outputs.check_shard }}\n      checks_new: ${{ steps.scope.outputs.checks_new }}\n"
+        ).replace("  ci-gate:\n", "  checks-new:\n    if: needs.preflight.outputs.checks_new == 'true'\n    steps:\n    - run: new\n  ci-gate:\n")
+        self.assertEqual(self.lanes(new), {"checks-new"})
+
+    def test_shared_or_unknown_changes_start_every_lane(self):
+        for new in (WF.replace("on:\n  push:", "on:\n  pull_request:"),          # triggers
+                    WF.replace("run: gate", "run: gate2"),                         # the gate
+                    WF.replace("run: python3 pick", "run: python3 pick2"),         # preflight, not a lane part
+                    WF.replace("fingerprints: ${{ steps.scope.outputs.fingerprints }}", "fingerprints: x"),
+                    WF.replace("  checks-roles:\n    if: needs.preflight.outputs.checks_roles == 'true'\n    steps:\n    - run: roles\n", ""),
+                    WF.replace("run: roles", "run: roles\n  other:\n    steps:\n    - run: x"),   # a job with no lane
+                    WF.replace("SCOPES: '", "SCOPES: "),                           # does not read
+                    WF.replace("SCOPES: '{", "SCOPES: '[").replace("[]}'", "[]]'"),
+                    WF.replace("  check-additional:", "  checks-roles:"),        # a job name twice
+                    "", None):
+            self.assertIsNone(self.lanes(new), new)
+        self.assertIsNone(self.lanes(WF, old=None))
+
+    def test_each_lane_fingerprint_holds_only_its_own_part(self):
+        files = [("a1", "ansible/x.yml"), ("c1", ".github/workflows/ci.yml"), ("s1", ".github/scripts/ci-scope.py")]
+        lanes = ["checks-roles", "check-shard"]
+
+        def prints(text, rows=files):
+            parts = s.lane_parts(text, lanes)
+            return {lane: s.fingerprint(["ansible/**"], rows, parts[lane]) for lane in lanes}
+        base = prints(WF)
+        # The ci.yml blob itself no longer counts once its parts are read.
+        self.assertEqual(prints(WF, [r if r[1] != ".github/workflows/ci.yml" else ("c2", r[1]) for r in files]), base)
+        step = prints(WF.replace("run: roles", "run: roles --more"))
+        self.assertNotEqual(step["checks-roles"], base["checks-roles"])
+        self.assertEqual(step["check-shard"], base["check-shard"])
+        for shared in (WF.replace("run: gate", "run: gate2"), WF.replace("on:\n  push:", "on:\n  pull_request:")):
+            self.assertTrue(all(prints(shared)[lane] != base[lane] for lane in lanes))
+        self.assertNotEqual(prints(WF, [r if r[1] != ".github/scripts/ci-scope.py" else ("s2", r[1]) for r in files])["checks-roles"],
+                            base["checks-roles"])
+        self.assertIsNone(s.lane_parts("not a workflow", lanes))
+
+
+class WorkflowRun(Repo):
+    def run_change(self, edit, more=None):
+        Path(".github/workflows").mkdir(parents=True)
+        Path(".github/workflows/ci.yml").write_text(WF)
+        git("add", ".")
+        git("commit", "-q", "-m", "workflow")
+        base = git("rev-parse", "HEAD")
+        Path(".github/workflows/ci.yml").write_text(edit(WF))
+        for path, text in (more or {}).items():
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+            Path(path).write_text(text)
+        git("add", ".")
+        git("commit", "-q", "-m", "change")
+        env = {"SCOPES": '{"checks-roles": ["ansible/**"], "check-shard": ["tofu/**"]}', "REUSE_LANES": "checks-roles",
+               "EVENT": "pull_request", "BASE": base, "HEAD": git("rev-parse", "HEAD"), "GH_TOKEN": "", "REPO": "o/r",
+               "PR_REF": "refs/pull/7/merge", "HEAD_REPO": "o/r", "REUSE": "", "DRAFT": "false"}
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(out):
+            s.main()
+        return out.getvalue()
+
+    def test_a_lane_step_change_runs_only_that_lane(self):
+        out = self.run_change(lambda w: w.replace("run: roles", "run: roles --more"))
+        self.assertIn("checks_roles=true\n", out)
+        self.assertIn("check_shard=false\n", out)
+
+    def test_a_shared_change_runs_every_lane(self):
+        out = self.run_change(lambda w: w.replace("run: gate", "run: gate2"))
+        self.assertIn("checks_roles=true\n", out)
+        self.assertIn("check_shard=true\n", out)
+
+    def test_a_scope_script_change_runs_every_lane(self):
+        out = self.run_change(lambda w: w, {".github/scripts/ci-scope.py": "x\n"})
+        self.assertIn("checks_roles=true\n", out)
+        self.assertIn("check_shard=true\n", out)
+
+
 class Globs(unittest.TestCase):
     def test_globs(self):
         self.assertTrue(s.regex("docs/**").match("docs/a/b.md"))

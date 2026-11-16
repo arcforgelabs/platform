@@ -3,7 +3,9 @@
 # (.github/scripts/ci-scope.py). platform/ci-gate is the one required check: it
 # passes when every selected lane passed or was skipped. A push to main selects
 # the lanes its commits changed, as upstream does; a manual run selects every
-# lane. A draft pull request runs the light lanes only; marking it ready for
+# lane. A change to this file selects only the lanes whose own job, output
+# line or path list it changes; a change anywhere else in it selects every lane
+# (ci-scope.py). A draft pull request runs the light lanes only; marking it ready for
 # review runs the heavy lanes, and platform/ci-gate fails until then. Nothing
 # here deploys: a deploy is a separate manual gateway cut with a Deploy record
 # (docs/tracking.md).
