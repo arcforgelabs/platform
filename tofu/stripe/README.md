@@ -34,6 +34,15 @@ reads the product from the price's `metadata.sku`, which never moves. Stripe
 refuses to change `tax_behavior` on a price, so change it only with a new
 lookup key.
 
+A lock goes through the gateway's bounded apply, which admits only creates
+and updates. A new amount at the same address would be a replace, so a lock
+is one create and one update instead: `stripe_price.locked[<sku>]` is the
+new price at the catalogue amount and takes the lookup key, and
+`stripe_price.box[<sku>]` keeps its old amount (`local.archived_box_prices`)
+and is archived in place (`active = false`). `box_price_ids` then names the
+locked price. The team server was locked this way on 16 November 2026
+(A$11,465 draft to A$13,940).
+
 ## GST and the customer portal
 
 `tax_and_portal` (on by default) makes two GST 10% Australia tax rates and
