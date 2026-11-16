@@ -22252,7 +22252,8 @@ var ACCOUNT_ID2 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
 var USER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var BOX_ID = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
 var ID_LETTERS = "0123456789abcdefghjkmnpqrstvwxyz";
-function directoryFrom(env, fetcher = fetch) {
+var globalFetch = /* @__PURE__ */ __name((input2, init) => fetch(input2, init), "globalFetch");
+function directoryFrom(env, fetcher = globalFetch) {
   const need = [
     env.KEYCLOAK_ADMIN_ORIGIN,
     env.KEYCLOAK_ISSUER,
@@ -22266,7 +22267,7 @@ function directoryFrom(env, fetcher = fetch) {
 }
 __name(directoryFrom, "directoryFrom");
 var KeycloakDirectory = class _KeycloakDirectory {
-  constructor(env, fetcher = fetch, now = Date.now) {
+  constructor(env, fetcher = globalFetch, now = Date.now) {
     this.env = env;
     this.fetcher = fetcher;
     this.now = now;

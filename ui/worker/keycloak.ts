@@ -118,9 +118,13 @@ type KcUser = {
 
 // Null when a binding is missing: the account routes then answer 404, and
 // the Team page stays on demo data.
+// The Workers runtime refuses fetch called as a method of another object
+// ("Illegal invocation"), so the default calls the global fetch plainly.
+const globalFetch: typeof fetch = (input, init) => fetch(input, init)
+
 export function directoryFrom(
   env: KeycloakEnv,
-  fetcher: typeof fetch = fetch
+  fetcher: typeof fetch = globalFetch
 ): AccountsDirectory | null {
   const need = [
     env.KEYCLOAK_ADMIN_ORIGIN,
@@ -139,7 +143,7 @@ export class KeycloakDirectory implements AccountsDirectory {
 
   constructor(
     private readonly env: Required<KeycloakEnv>,
-    private readonly fetcher: typeof fetch = fetch,
+    private readonly fetcher: typeof fetch = globalFetch,
     private readonly now: () => number = Date.now
   ) {}
 
