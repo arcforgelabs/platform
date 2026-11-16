@@ -39,8 +39,8 @@ Samuel chose Amazon SES in Sydney on 16 November 2026. Keycloak sends by
 SMTP to `email-smtp.ap-southeast-2.amazonaws.com:2587` (STARTTLS). Host mail
 blocks (Linode closes 25, 465 and 587) do not cover port 2587, so no port
 request is needed. As with Bedrock, `ses-mail` builds the AWS side once in
-Samuel's sign-in session; `tofu/keycloak` (`mail-ses.tf`) has no AWS
-provider and adds only the DNS records and the switch. So no Keycloak run,
+Samuel's sign-in session; `tofu/keycloak-host` (`mail-dns.tf`) adds the DNS
+records and `tofu/keycloak` (`mail-ses.tf`, no AWS provider) has the switch. So no Keycloak run,
 sign-up or mail needs an AWS sign-in.
 
 ```text
