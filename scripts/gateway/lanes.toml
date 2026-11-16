@@ -323,6 +323,10 @@ why = "adopts and upgrades the live router Worker clawrouter-edge (release upgra
 lane = "named-go"
 why = "makes the own CI runner box ci-runner-1 (about US$96 a month, Samuel 15 Nov 2026: \"lets get the own private box now\"); his go names the apply on its Deploy record"
 
+[job."reviewed-apply.apply-website"]
+lane = "named-go"
+why = "serves arcforge.au from the Worker arcforge-website: Actions secrets, the D1 lead database, the Worker and its custom domains (#1365); Samuel chose Cloudflare Workers on 16 Nov 2026; his go names each apply on its Deploy record"
+
 [job."reviewed-apply.apply-keycloak"]
 lane = "named-go"
 why = "changes the customer sign-in realm; an in-place update can lock people out, so Samuel's go names it on the Deploy record"
