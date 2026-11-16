@@ -8,6 +8,8 @@
 //   website repo keeps them. Files whose name starts with "_" are not served.
 // - POST /trial and POST /enquiry store a lead in D1 (a port of the website's
 //   form_intake.py, same fields and limits).
+// - POST /notify stores a "tell me when it is on sale" request for one product
+//   that is not on sale yet, with its consent record. No mail is sent here.
 
 const TYPES = {
   html: "text/html; charset=utf-8",
@@ -53,6 +55,7 @@ export default {
     }
     const form = FORMS_BY_PATH[url.pathname];
     if (form && request.method === "POST") return handleForm(request, env, form);
+    if (url.pathname === "/notify" && request.method === "POST") return handleNotify(request, env);
     if (request.method !== "GET" && request.method !== "HEAD") {
       return text(405, "Method not allowed\n", { Allow: "GET, HEAD" });
     }
@@ -351,6 +354,111 @@ export async function handleForm(request, env, spec, nowMs = Date.now()) {
     if (error instanceof FormError) return json(error.status, { detail: error.message });
     console.error(`form ${spec.name}: ${error && error.message}`);
     // No copy of the lead is kept elsewhere, so ask the visitor to try again.
+    return json(503, { detail: "Please try again in a minute." });
+  }
+  return json(200, { ok: true });
+}
+
+// ---- Notify me: "tell me when it is on sale" -------------------------------
+//
+// A product that is shown but not on sale yet has a "Notify me" button. The
+// send stores one row for each address and product. The row is the consent
+// record the Spam Act 2003 asks the sender to keep: what the person agreed to
+// (the wording version), when, from which page and address. Sending mail is a
+// later step (a marketing mail supplier reads these rows); nothing here sends.
+
+// Products that can take a notify request: the catalogue/boxes.json keys
+// plus the offers that have no catalogue row yet. A test keeps this list and
+// the catalogue the same. A product on sale keeps its key, so an old request
+// still names it.
+export const NOTIFY_PRODUCTS = ["personal", "team-server", "enterprise"];
+
+// The words beside the form. Change the text and the version together: each
+// row keeps the version the person saw.
+export const CONSENT = {
+  version: "notify-2026-11-16",
+  notify: "Email me once when this is on sale. I can unsubscribe at any time.",
+  news: "Also email me Arc Forge news and offers, at most once a month.",
+};
+
+export const NOTIFY = {
+  name: "notify",
+  text_fields: { email: 200, product: 40, ...TRACKING_FIELDS },
+};
+
+export const NOTIFY_SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS notify_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    email TEXT NOT NULL, product TEXT NOT NULL,
+    news INTEGER NOT NULL DEFAULT 0,
+    consent_version TEXT NOT NULL,
+    unsubscribed_at TEXT,
+    payload TEXT NOT NULL,
+    UNIQUE (email, product))`,
+];
+
+function yes(value) {
+  return ["yes", "on", "true", "1"].includes(str(value).trim().toLowerCase());
+}
+
+// The record to store, or null for spam. Throws FormError for a bad send.
+export function cleanNotify(data, nowMs) {
+  if (isSpam(data, nowMs)) return null;
+  const record = {};
+  for (const [key, limit] of Object.entries(NOTIFY.text_fields)) record[key] = cut(str(data[key]).trim(), limit);
+  record.email = record.email.toLowerCase();
+  if (!record.email) throw new FormError(400, "Missing: email");
+  if (!record.email.includes("@") || !record.email.split("@").pop().includes(".")) throw new FormError(400, "Invalid email.");
+  if (!NOTIFY_PRODUCTS.includes(record.product)) throw new FormError(400, "Unknown product.");
+  // The person must tick the notify box: a send with no tick is not consent.
+  if (!yes(data.consent)) throw new FormError(400, "Tick the box to agree to the email.");
+  record.news = yes(data.news) ? 1 : 0;
+  return record;
+}
+
+const notifyReady = new WeakMap();
+function ensureNotifySchema(db) {
+  if (!notifyReady.has(db)) {
+    notifyReady.set(db, db.batch([...SCHEMA, ...NOTIFY_SCHEMA].map((sql) => db.prepare(sql))).catch((error) => {
+      notifyReady.delete(db);
+      throw error;
+    }));
+  }
+  return notifyReady.get(db);
+}
+
+export async function handleNotify(request, env, nowMs = Date.now()) {
+  const declared = Number(request.headers.get("Content-Length") || 0);
+  if (declared > MAX_BODY_BYTES) return json(413, { detail: "Too large." });
+  const raw = await request.text();
+  if (new TextEncoder().encode(raw).length > MAX_BODY_BYTES) return json(413, { detail: "Too large." });
+  try {
+    const record = cleanNotify(parseBody(raw, request.headers.get("Content-Type") || "", null), nowMs);
+    if (!record) return json(200, { ok: true });
+    if (!env.DB) throw new Error("lead database is not bound");
+    await ensureNotifySchema(env.DB);
+    const clientIp = request.headers.get("CF-Connecting-IP") || "";
+    await checkRate(env.DB, NOTIFY, clientIp, Math.floor(nowMs / 1000));
+    const userAgent = (request.headers.get("User-Agent") || "").slice(0, 300);
+    const entry = { ...record, consent_text: CONSENT, client_ip: clientIp, user_agent: userAgent };
+    // A second send for the same address and product keeps one row. It can
+    // add news consent and it signs the person up again after an
+    // unsubscribe (a new tick is new consent). It never takes news away:
+    // that is an unsubscribe, not an unticked box.
+    const result = await env.DB
+      .prepare(`INSERT INTO notify_requests (email, product, news, consent_version, payload) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT (email, product) DO UPDATE SET
+          news = MAX(news, excluded.news), consent_version = excluded.consent_version,
+          payload = excluded.payload, unsubscribed_at = NULL,
+          updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`)
+      .bind(record.email, record.product, record.news, CONSENT.version, JSON.stringify(entry))
+      .run();
+    console.log(`NOTIFY_REQUEST ${JSON.stringify({ id: result.meta?.last_row_id ?? null, product: record.product })}`);
+  } catch (error) {
+    if (error instanceof FormError) return json(error.status, { detail: error.message });
+    console.error(`form notify: ${error && error.message}`);
     return json(503, { detail: "Please try again in a minute." });
   }
   return json(200, { ok: true });

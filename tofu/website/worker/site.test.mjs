@@ -3,7 +3,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
-import site, { ENQUIRY, TRIAL, candidates, cleanPath, handleForm, parseRedirects } from "./site.mjs";
+import { readFileSync } from "node:fs";
+import site, { CONSENT, ENQUIRY, NOTIFY_PRODUCTS, TRIAL, candidates, cleanPath, handleForm, handleNotify, parseRedirects } from "./site.mjs";
 
 function bucket(files) {
   const object = (key, withBody) => {
@@ -114,7 +115,7 @@ test("HEAD has no body; a matching ETag gets 304", async () => {
   assert.equal(r.status, 304);
 });
 
-test("only GET, HEAD and the two form POSTs are allowed", async () => {
+test("only GET, HEAD and the form POSTs are allowed", async () => {
   assert.equal((await get("/", { method: "POST" })).status, 405);
   assert.equal((await get("/enquiry", { method: "PUT" })).status, 405);
   assert.equal((await get("/enquiry")).status, 404);
@@ -194,4 +195,61 @@ test("the visitor is asked to retry when the database fails or is not bound", as
   const broken = { prepare: () => { throw new Error("D1 down"); } };
   assert.equal((await handleForm(post("/enquiry", enquiry), { DB: broken }, ENQUIRY, NOW)).status, 503);
   assert.equal((await handleForm(post("/enquiry", enquiry), {}, ENQUIRY, NOW)).status, 503);
+});
+
+// ---- Notify me ------------------------------------------------------------
+
+const notify = { email: "Ada@Example.com", product: "personal", consent: "yes", source_path: "/pricing", _timestamp: String(NOW - 10000) };
+
+test("a notify POST through the Worker stores one consent record", async () => {
+  const e = env();
+  const res = await site.fetch(post("/notify", notify), e);
+  assert.equal(res.status, 200);
+  const row = e.DB.raw.prepare("SELECT email, product, news, consent_version, unsubscribed_at, payload FROM notify_requests").get();
+  assert.equal(row.email, "ada@example.com");
+  assert.equal(row.product, "personal");
+  assert.equal(row.news, 0);
+  assert.equal(row.consent_version, CONSENT.version);
+  assert.equal(row.unsubscribed_at, null);
+  const payload = JSON.parse(row.payload);
+  assert.deepEqual(payload.consent_text, CONSENT);
+  assert.equal(payload.source_path, "/pricing");
+  assert.equal(payload.client_ip, "203.0.113.7");
+});
+
+test("a second notify send keeps one row, adds news, never removes it, and signs up again", async () => {
+  const e = env();
+  await handleNotify(post("/notify", { ...notify, news: "on" }), e, NOW);
+  e.DB.raw.prepare("UPDATE notify_requests SET unsubscribed_at = 'x'").run();
+  await handleNotify(post("/notify", notify), e, NOW);
+  const rows = e.DB.raw.prepare("SELECT news, unsubscribed_at FROM notify_requests").all();
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].news, 1);
+  assert.equal(rows[0].unsubscribed_at, null);
+  await handleNotify(post("/notify", { ...notify, product: "enterprise" }), e, NOW);
+  assert.equal(e.DB.raw.prepare("SELECT COUNT(*) AS n FROM notify_requests").get().n, 2);
+});
+
+test("notify needs the tick, a known product and a good email; bots are dropped", async () => {
+  const e = env();
+  for (const [extra, detail] of [[{ consent: "" }, "Tick the box to agree to the email."], [{ product: "nope" }, "Unknown product."],
+    [{ email: "ada@example" }, "Invalid email."], [{ email: "" }, "Missing: email"]]) {
+    const res = await handleNotify(post("/notify", { ...notify, ...extra }), e, NOW);
+    assert.equal(res.status, 400);
+    assert.equal((await res.json()).detail, detail);
+  }
+  assert.equal((await handleNotify(post("/notify", { ...notify, website: "x" }), e, NOW)).status, 200);
+  assert.equal(e.DB.raw.prepare("SELECT name FROM sqlite_master WHERE name = 'notify_requests'").get(), undefined);
+});
+
+test("notify has the same five-an-hour limit and asks for a retry when the database fails", async () => {
+  const e = env();
+  for (let i = 0; i < 5; i++) assert.equal((await handleNotify(post("/notify", notify), e, NOW)).status, 200);
+  assert.equal((await handleNotify(post("/notify", notify), e, NOW)).status, 429);
+  assert.equal((await handleNotify(post("/notify", notify), {}, NOW)).status, 503);
+});
+
+test("every catalogue box can take a notify request", () => {
+  const boxes = JSON.parse(readFileSync(new URL("../../../catalogue/boxes.json", import.meta.url), "utf8"));
+  for (const key of Object.keys(boxes)) assert.ok(NOTIFY_PRODUCTS.includes(key), key);
 });

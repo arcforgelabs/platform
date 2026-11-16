@@ -18,7 +18,7 @@ push to arcforgelabs/website main
 |---|---|
 | bucket `arcforge-website` | Oceania. Made by `tofu/bootstrap` (`cloudflare_r2_bucket.website`), not here, for the docs-site reason. Build output only. |
 | `github_actions_secret.*` | `WEBSITE_R2_ACCESS_KEY_ID`, `WEBSITE_R2_SECRET_ACCESS_KEY` (the upload key) and `WEBSITE_R2_ENDPOINT` in arcforgelabs/website. |
-| `cloudflare_d1_database.leads` | `arcforge-website-leads`, location hint `oc`. The form leads: `trial_requests`, `enquiries`, and `form_hits` for the rate limit. The Worker makes the tables on first use. `prevent_destroy`. |
+| `cloudflare_d1_database.leads` | `arcforge-website-leads`, location hint `oc`. The form leads: `trial_requests`, `enquiries`, `notify_requests` (notify me, with its consent record), and `form_hits` for the rate limit. The Worker makes the tables on first use. `prevent_destroy`. |
 | `cloudflare_workers_script.site` | `worker/site.mjs`: the bucket as `SITE_BUCKET` (read), the database as `DB`. |
 | `cloudflare_workers_custom_domain.preview` | `next.arcforge.au`, while `serve_preview = true` (default). |
 | `cloudflare_workers_custom_domain.apex` | `arcforge.au`, only when `serve_apex = true`: the address switch. |
@@ -40,6 +40,16 @@ The same as the Replit server, so no page or link changes:
 - `POST /trial` and `POST /enquiry`: a port of `form_intake.py` with the same
   fields, limits, honeypot and timer, and five sends an hour for each form and
   address. A log line holds the tag and the row id only, never a field.
+- `POST /notify`: "Notify me" for a product that is not on sale yet. Fields
+  `email`, `product` (one of `NOTIFY_PRODUCTS`: the `catalogue/boxes.json`
+  keys and `enterprise`), `consent` (the ticked box, required), `news` (a
+  second, optional box) and the tracking fields. One row for each address and
+  product. The row keeps the consent record the Spam Act 2003 asks for: the
+  wording version (`CONSENT` in the Worker), the time, page and address. A new
+  send can add news consent or sign up again; it never removes consent.
+  Same honeypot, timer and five-an-hour limit. Nothing is sent: a marketing
+  mail supplier reads these rows later, and its unsubscribes come back here
+  as `unsubscribed_at`.
 
 ## Credentials
 
