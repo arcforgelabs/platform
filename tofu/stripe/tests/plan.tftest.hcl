@@ -154,7 +154,20 @@ run "short_managed_product_descriptions_leave_draft_prices_unchanged" {
     error_message = "Managed products have one short factual description, without changing the strict catalogue schema."
   }
   assert {
-    condition     = alltrue([for sku, p in stripe_price.box : p.metadata["price_state"] == "draft"])
+    condition     = stripe_price.box["personal"].metadata["price_state"] == "draft"
     error_message = "Presentation changes do not release draft prices."
+  }
+}
+
+run "team_server_price_locked_at_samuels_price" {
+  command = plan
+  assert {
+    condition = (
+      stripe_price.box["team-server"].unit_amount == 1394000 &&
+      stripe_price.box["team-server"].tax_behavior == "exclusive" &&
+      stripe_price.box["team-server"].lookup_key == "team-server" &&
+      stripe_price.box["team-server"].metadata["price_state"] == "locked"
+    )
+    error_message = "The team server sells at the price Samuel locked on 16 November 2026: A$13,940 a month, ex GST."
   }
 }
