@@ -31,6 +31,8 @@ function priceLine(p: Product) {
   const gst = p.gst_percent ?? 0
   if (!gst) return `${aud(p.price_aud_month)} a month`
   const total = Math.round(p.price_aud_month * (100 + gst)) / 100
+  if (p.gst_australia_only)
+    return `${aud(p.price_aud_month)} a month + GST in Australia (${aud(total)} a month in total). No GST outside Australia.`
   return `${aud(p.price_aud_month)} a month + GST (${aud(total)} a month in total)`
 }
 

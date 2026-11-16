@@ -243,6 +243,15 @@ in the apply env only, placed with `place-key`, so a hand plan shows that
 binding removed, as with the Stripe values. Without it the credits routes
 answer 503. Sandbox only: live needs Samuel's go and its own change.
 
+## Stripe Tax
+
+`stripe_tax` (default true) gives the Worker `STRIPE_TAX = automatic`:
+Checkout sessions use Stripe Tax and the billing address, so GST is charged
+only to buyers in Australia (tofu/stripe README, "Stripe Tax"). The plan
+list then says "+ GST in Australia ... No GST outside Australia." A live
+sale that takes money needs the active Australian tax registration (the
+checkout key reads it). `false`: the fixed `gst_tax_rates` on every line.
+
 ## Apply
 
 After `tofu/keycloak` is applied (the plan fails until `Arc Forge sign-in`

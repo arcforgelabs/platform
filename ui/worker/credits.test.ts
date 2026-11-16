@@ -26,6 +26,7 @@ let db: Awaited<ReturnType<Miniflare['getD1Database']>>
 // Provider state the fakes read.
 let paymentStatus = 'paid'
 let amountTotal = 5000
+let amountTax: number | undefined
 let loseEditResponse = false
 let metronomeDown = false
 type Item = { amount: number; starting_at: string; ending_before: string }
@@ -162,6 +163,9 @@ beforeAll(async () => {
                 livemode: false,
                 currency: 'aud',
                 amount_total: amountTotal,
+                ...(amountTax === undefined
+                  ? {}
+                  : { total_details: { amount_tax: amountTax } }),
                 payment_status: paymentStatus,
                 metadata: { topup_id: TOPUP, account_id: 'c7k2mq' },
               })
@@ -258,6 +262,7 @@ async function freshTopUp() {
   calls.length = 0
   paymentStatus = 'paid'
   amountTotal = 5000
+  amountTax = undefined
 }
 
 describe.sequential(
@@ -353,6 +358,35 @@ describe.sequential(
         ).status
       ).toBe(400)
       expect(edits).toHaveLength(0)
+    })
+
+    it('with Stripe Tax, credits the price less the GST Stripe charged: all of it abroad', async () => {
+      const taxed = async (tax: number) => {
+        await freshTopUp()
+        amountTax = tax
+        expect((await event('evt_tax_' + tax)).status).toBe(200)
+        return edits[0].add_commits[0].access_schedule.schedule_items[0].amount
+      }
+      await mf.setOptions(
+        convertV4MiniflareOptions({
+          ...options,
+          workers: [
+            {
+              ...options.workers[0],
+              bindings: {
+                ...options.workers[0].bindings,
+                STRIPE_TAX: 'automatic',
+              },
+            },
+          ],
+        })
+      )
+      db = await mf.getD1Database('CHECKOUT_DB', 'credits')
+      expect(await taxed(455)).toBe(45.45)
+      expect(await taxed(0)).toBe(50)
+      expect((await topup())!.commit_id).toBe('commit-1')
+      await mf.setOptions(convertV4MiniflareOptions(options))
+      db = await mf.getD1Database('CHECKOUT_DB', 'credits')
     })
 
     it('fails closed when credits are not configured', async () => {
