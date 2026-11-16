@@ -32,6 +32,8 @@ To declare an incident:
 4. Tell Samuel in the project chat, with notify on.
 5. Use `isDrill: true` for a practice run, so that a test never looks like a real event.
 
+The Grafana connector acts as Samuel's Grafana account, so a note that an agent adds shows his name. Start each agent note with the agent's name.
+
 Close a record only when each task is done. Set the `Debrief Status` field: `Report completed` or `Report not needed`. Each action from the review becomes an issue here, linked from the record.
 
 Everyone in the Grafana organisation can read a record. Grafana's private incident mode needs a Slack integration, which we do not have. So the no-secrets rule above is the protection.
