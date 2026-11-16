@@ -150,7 +150,7 @@ run "portal_card_invoices_and_cancel_with_reason" {
 run "short_managed_product_descriptions_leave_draft_prices_unchanged" {
   command = plan
   assert {
-    condition     = stripe_product.box["personal"].description == "Your own managed AI agent." && stripe_product.box["team-server"].description == "A dedicated AI server for your whole team, with coding tools." && stripe_product.box["team-server"].name == "Ultra" && stripe_product.credits.description == "Prepaid credit for Arc Forge usage."
+    condition     = stripe_product.box["personal"].description == "Your own managed AI agent." && stripe_product.box["team-server"].description == "An AI assistant for every person in your firm." && stripe_product.box["team-server"].name == "Ultra" && stripe_product.credits.description == "Prepaid credit for Arc Forge usage."
     error_message = "Managed products have one short factual description, without changing the strict catalogue schema."
   }
   assert {
