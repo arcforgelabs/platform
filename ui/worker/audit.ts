@@ -1,5 +1,5 @@
-// One audit row per change a person makes in a customer account.
-// The table is migrations/0003_account_audit.sql. With no
+// One audit row per change a person makes in a customer account
+// (platform#821). The table is migrations/0003_account_audit.sql. With no
 // database bound (tests, or before the D1 binding exists) nothing is
 // written: the change itself must not fail because the log is missing.
 import type { RouteContext } from './routes/context'
