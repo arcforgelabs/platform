@@ -157,3 +157,30 @@ run "admin_api_route_can_be_off" {
     error_message = "No admin host, no Access app, no route."
   }
 }
+
+run "ses_mail_records_on_child_names_of_the_sign_in_host" {
+  command = plan
+
+  assert {
+    condition     = length(cloudflare_dns_record.ses_dkim) == 3 && cloudflare_dns_record.ses_dkim[2].name == "xx33mioige4lnetkjd4phhclgiktudai._domainkey.accounts.arcforge.au" && cloudflare_dns_record.ses_dkim[2].content == "xx33mioige4lnetkjd4phhclgiktudai.dkim.amazonses.com" && !cloudflare_dns_record.ses_dkim[0].proxied
+    error_message = "Three seal key aliases on child names of the sign-in host, not proxied."
+  }
+
+  assert {
+    condition     = cloudflare_dns_record.ses_bounce_mx[0].name == "bounce.accounts.arcforge.au" && cloudflare_dns_record.ses_bounce_mx[0].content == "feedback-smtp.ap-southeast-2.amazonses.com" && strcontains(cloudflare_dns_record.ses_bounce_spf[0].content, "include:amazonses.com -all")
+    error_message = "Bounces return to bounce.<sign-in host> in Sydney, with its own sender record."
+  }
+}
+
+run "no_dkim_tokens_no_mail_records" {
+  command = plan
+
+  variables {
+    ses_dkim_tokens = []
+  }
+
+  assert {
+    condition     = length(cloudflare_dns_record.ses_dkim) == 0 && length(cloudflare_dns_record.ses_bounce_mx) == 0 && length(cloudflare_dns_record.ses_bounce_spf) == 0
+    error_message = "With no tokens the stack adds no mail record."
+  }
+}

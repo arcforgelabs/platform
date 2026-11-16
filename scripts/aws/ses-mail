@@ -24,8 +24,9 @@
 #       A new access key for keycloak-ses-smtp, turned into its SES SMTP
 #       password here, and both straight into the gateway's plan/ and
 #       apply/keycloak.env (through `sudo -n place-key`, on stdin only).
-#       Every 90 days (register row keycloak-ses-smtp-key), then apply
-#       tofu/keycloak and run revoke-older.
+#       Refused until SES reads the DKIM and bounce records back. The next
+#       tofu/keycloak apply moves Keycloak mail to SES. Every 90 days
+#       (register row keycloak-ses-smtp-key), then apply and revoke-older.
 #   MAIL_ACCOUNT=<id> scripts/aws/ses-mail revoke-older
 #       Delete every key of keycloak-ses-smtp but the newest.
 #   MAIL_ACCOUNT=<id> scripts/aws/ses-mail verify-recipient <address>
@@ -215,7 +216,11 @@ place() { # <mode> <name>: the value on stdin into <mode>/keycloak.env
 
 cmd_smtp_key() {
   enter_mail_account
-  local n key id pw mode
+  local n key id pw mode why
+  # Placing the key moves Keycloak to SES at its next apply, and the sign-in
+  # host's DMARC is p=reject: only once SES has read the records back.
+  why="$(identity_ready)"
+  [ -z "$why" ] || die "$why; no key made"
   n="$(aws iam list-access-keys --user-name "$SMTP_USER" --query 'length(AccessKeyMetadata)' --output text)"
   [ "$n" -lt 2 ] || die "$SMTP_USER has two keys: apply tofu/keycloak with the newer one, then run revoke-older"
   key="$(aws iam create-access-key --user-name "$SMTP_USER" --output json)"

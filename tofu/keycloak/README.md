@@ -247,17 +247,17 @@ listens on 2587, which host blocks do not cover. `scripts/aws/ses-mail`
 builds the AWS side (README there); this stack has no AWS provider, so no
 run here needs an AWS sign-in.
 
-- `ses_dkim_tokens` (the three tokens `ses-mail setup` prints; public)
-  adds the Easy DKIM CNAMEs and the `bounce.accounts.arcforge.au` MX and SPF
-  records. Mail does not move yet. The Cloudflare apply token needs DNS
-  Write on the zone (register row `keycloak-stack-tokens`).
-- `mail_relay = "ses"` then moves Keycloak to
-  `email-smtp.ap-southeast-2.amazonaws.com:2587` (STARTTLS), with
-  `TF_VAR_ses_smtp_username` and `TF_VAR_ses_smtp_password` that
-  `ses-mail smtp-key` placed in `plan/` and `apply/keycloak.env`. A plan-time
-  guard refuses it without the records and the key. Move only after
-  `ses-mail check` says the records read back: `_dmarc.accounts` is
-  `p=reject`.
+- The DKIM CNAMEs and the `bounce.accounts.arcforge.au` MX and SPF records
+  are in `tofu/keycloak-host` (`mail-dns.tf`, `ses_dkim_tokens`), whose key
+  already has DNS Write on the zone.
+- `mail_relay` is `ses` by default: Keycloak moves to
+  `email-smtp.ap-southeast-2.amazonaws.com:2587` (STARTTLS) at the first
+  apply after `ses-mail smtp-key` placed `TF_VAR_ses_smtp_username` and
+  `TF_VAR_ses_smtp_password` in `plan/` and `apply/keycloak.env`. Until then
+  mail stays on Cloudflare. Place the key only after `ses-mail check` says
+  the records read back: `_dmarc.accounts` is `p=reject`. `mail_relay =
+  "cloudflare"` moves mail back. In the SES test area (sandbox) SES mails
+  only verified addresses (`ses-mail verify-recipient`).
 - Key rotation every 90 days: `ses-mail smtp-key`, apply, `ses-mail
   revoke-older`.
   Rotate through the reviewed mint/realm procedure, run `mail-delivery`
