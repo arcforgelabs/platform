@@ -177,6 +177,10 @@ class Names:
         return 1 if self.matcher.hit(strip_accents(text)) else 0
 
 
+def is_archive(data: bytes) -> bool:
+    return data[:4] == b"PK\x03\x04" or data[:2] == b"\x1f\x8b" or (len(data) > 262 and data[257:262] == b"ustar")
+
+
 # --------------------------------------------------------------------------
 # Findings
 
@@ -223,13 +227,21 @@ class Scanner:
             for _ in range(self.deny.matches(text)):
                 add("name", "deny-list")
 
-    def text(self, where: str, text: str, first_line: int = 1) -> None:
-        workflow = self.public_runners and bool(WORKFLOW_PATH.search(where))
+    def text(self, where: str, text: str, first_line: int = 1, whole_file: bool = False) -> None:
         lines = text.splitlines()
         for offset, line in enumerate(lines):
             self.line(where, first_line + offset if first_line else 0, line)
-        if workflow:
+        # The runner rule reads a whole workflow file, never a piece of a
+        # diff: a block-form runs-on needs its following lines.
+        if whole_file and self.is_workflow(where):
             self.workflow(where, lines, first_line)
+
+    def is_workflow(self, where: str) -> bool:
+        return self.public_runners and bool(WORKFLOW_PATH.search(where))
+
+    def name(self, where: str, name: str) -> None:
+        """A published path or member name is text too (#1383 review P1)."""
+        self.line(f"{where} (name)", 0, name)
 
     def workflow(self, where: str, lines: list[str], first_line: int = 1) -> None:
         """Public tree rule (#1306 step 8): jobs run on GitHub-hosted runners only."""
@@ -301,18 +313,22 @@ class Scanner:
     # ---- inputs
 
     def blob(self, where: str, data: bytes, depth: int = 0) -> None:
-        """A file or archive member. Archives are opened; binary is skipped."""
+        """A file or archive member. Archives are opened; binary gives its strings."""
         if len(data) > MAX_FILE_BYTES:
             self.findings.append(Finding(where, 0, "unchecked", "too-large"))
             return
-        if depth < MAX_ARCHIVE_DEPTH and self._archive(where, data, depth):
+        if depth >= MAX_ARCHIVE_DEPTH and is_archive(data):
+            # Past the depth limit the guard cannot see inside: not a pass.
+            self.findings.append(Finding(where, 0, "unchecked", "archive-too-deep"))
+            return
+        if self._archive(where, data, depth):
             return
         if b"\0" in data[:8192]:
             # Binary: scan its printable strings, as `strings` would.
             for m in re.finditer(rb"[\x20-\x7e]{8,}", data):
                 self.line(where, 0, m.group(0).decode("ascii"))
             return
-        self.text(where, data.decode("utf-8", errors="replace"))
+        self.text(where, data.decode("utf-8", errors="replace"), whole_file=True)
 
     def _archive(self, where: str, data: bytes, depth: int) -> bool:
         if data[:4] == b"PK\x03\x04":
@@ -320,6 +336,7 @@ class Scanner:
                 infos = [i for i in z.infolist() if not i.is_dir()]
                 self._member_count(where, len(infos))
                 for info in infos:
+                    self.name(f"{where}!{info.filename}", info.filename)
                     if info.file_size > MAX_FILE_BYTES:
                         self.findings.append(Finding(f"{where}!{info.filename}", 0, "unchecked", "too-large"))
                         continue
@@ -338,6 +355,7 @@ class Scanner:
                 members = [m for m in t.getmembers() if m.isfile()]
                 self._member_count(where, len(members))
                 for m in members:
+                    self.name(f"{where}!{m.name}", m.name)
                     f = t.extractfile(m)
                     if f is not None:
                         self.blob(f"{where}!{m.name}", f.read(MAX_FILE_BYTES + 1), depth + 1)
@@ -352,28 +370,50 @@ class Scanner:
         label = label or str(path)
         if path.is_dir():
             for child in sorted(path.rglob("*")):
-                if child.is_file() and ".git" not in child.relative_to(path).parts:
-                    self.path(child, f"{label}/{child.relative_to(path)}")
+                relative = child.relative_to(path)
+                if ".git" in relative.parts:
+                    continue
+                if child.is_file() or child.is_dir():
+                    self.name(f"{label}/{relative}", str(relative))  # all parts: a name can span folders
+                if child.is_file():
+                    self.blob(f"{label}/{relative}", child.read_bytes())
         elif path.is_file():
+            self.name(label, path.name)
             self.blob(label, path.read_bytes())
 
     def unified_diff(self, where_default: str, diff: str) -> None:
-        """Only added lines count: a removed line is not published again."""
-        where, number = where_default, 0
+        """Only added lines count: a removed line is not published again.
+
+        A file header ("+++ b/x") is read only between hunks. Inside a hunk the
+        line counts of its @@ header say which lines belong to it, so an added
+        line that starts with "++ " is content, not a header (#1383 review P2).
+        """
+        where, number, old_left, new_left = where_default, 0, 0, 0
         for raw in diff.splitlines():
-            if raw.startswith("+++ "):
-                target = raw[4:].strip()
-                where = target[2:] if target.startswith("b/") else target
-                continue
-            if raw.startswith("@@"):
-                m = re.match(r"@@ -\d+(?:,\d+)? \+(\d+)", raw)
-                number = int(m.group(1)) if m else 0
+            if old_left <= 0 and new_left <= 0:
+                if raw.startswith("+++ "):
+                    target = raw[4:].strip()
+                    where = target[2:] if target.startswith("b/") else target
+                    if where != "/dev/null":
+                        self.name(where, where)
+                    continue
+                m = re.match(r"@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", raw)
+                if m:
+                    old_left = int(m.group(1)) if m.group(1) is not None else 1
+                    number = int(m.group(2))
+                    new_left = int(m.group(3)) if m.group(3) is not None else 1
                 continue
             if raw.startswith("+"):
                 self.text(where, raw[1:], number)
                 number += 1
-            elif raw.startswith(" "):
+                new_left -= 1
+            elif raw.startswith("-"):
+                old_left -= 1
+            elif raw.startswith(" ") or raw == "":
                 number += 1
+                old_left -= 1
+                new_left -= 1
+            # "\ No newline at end of file" counts as no line.
 
     def metadata(self, items: list[dict]) -> None:
         """Pull request text, comments, release notes: [{"where", "text"}]."""
@@ -406,8 +446,14 @@ class Scanner:
 # GitHub pull request as data (6b)
 
 
-def scan_pull_request(scanner: Scanner, pr: dict, files: list[dict], commits: list[dict]) -> None:
-    """Read the API answers only. No pull request code runs."""
+def scan_pull_request(scanner: Scanner, pr: dict, files: list[dict], commits: list[dict], fetch=None) -> None:
+    """Read the API answers only. No pull request code runs.
+
+    fetch(path) gives a file's bytes at the pull request head, as data. It is
+    needed for a file with no patch (binary, or a diff too large for the API)
+    and, under the public runner rule, for each changed workflow file, which
+    is checked whole. Without it those files are "unchecked": not a pass.
+    """
     scanner.metadata(
         [
             {"where": "pull request title", "text": pr.get("title")},
@@ -426,17 +472,25 @@ def scan_pull_request(scanner: Scanner, pr: dict, files: list[dict], commits: li
         scanner.text(f"commit {sha} message and people", f"{people}\n{commit.get('message') or ''}", 0)
     for f in files:
         name = str(f.get("filename"))
+        if f.get("previous_filename"):
+            scanner.name(name, str(f.get("previous_filename")))
         if f.get("status") == "removed":
             continue
         patch = f.get("patch")
         if patch is None:
-            if int(f.get("additions") or 0) > 0:
-                # A text diff too large for the API: the guard cannot see it.
-                scanner.findings.append(Finding(name, 0, "unchecked", "no-patch"))
-            continue
-        scanner.unified_diff(name, f"+++ b/{name}\n{patch}")
-        if f.get("previous_filename"):
-            scanner.text(name, str(f.get("filename")), 0)
+            scanner.name(name, name)  # with a patch, its "+++ b/" header names it
+        whole = patch is None or scanner.is_workflow(name)
+        if patch is not None:
+            scanner.unified_diff(name, f"+++ b/{name}\n{patch}")
+        if whole:
+            if fetch is None:
+                scanner.findings.append(Finding(name, 0, "unchecked", "not-fetched"))
+                continue
+            data = fetch(name)
+            if patch is None:
+                scanner.blob(name, data)  # binary or too large: check all of it
+            else:
+                scanner.workflow(name, data.decode("utf-8", errors="replace").splitlines())
 
 
 def rate_limit(runs: dict, limit: int, trusted: bool) -> tuple[bool, int]:
@@ -458,13 +512,14 @@ HARD_LIMIT = 50  # a repository variable cannot raise the rate limit past this
 MAX_PAGES = 30
 
 
-def github_get(path: str, token: str, accept: str = "application/vnd.github+json"):
-    """GET one API path; follows "next" links. Returns (body, pages_json)."""
+def github_get(path: str, token: str, accept: str = "application/vnd.github+json", pages_max: int = MAX_PAGES):
+    """GET one API path and follow "next" links. Returns the list of pages.
+    pages_max=1 reads the first page only, for an answer such as total_count."""
     import urllib.request
 
     base = os.environ.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
     url, pages = f"{base}/{path.lstrip('/')}", []
-    for _ in range(MAX_PAGES):
+    for _ in range(pages_max):
         request = urllib.request.Request(url, headers={
             "Accept": accept, "Authorization": f"Bearer {token}",
             "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "platform-leak-guard",
@@ -473,10 +528,35 @@ def github_get(path: str, token: str, accept: str = "application/vnd.github+json
             pages.append(json.loads(response.read().decode("utf-8")))
             link = response.headers.get("Link") or ""
         m = re.search(r'<([^>]+)>;\s*rel="next"', link)
-        if not m:
+        if not m or pages_max == 1:
             return pages
         url = m.group(1)
     raise Refusal(f"{path}: more than {MAX_PAGES} pages")
+
+
+def github_raw(path: str, token: str) -> bytes:
+    """One file's bytes from the contents API, as data. Bounded in size."""
+    import urllib.request
+
+    base = os.environ.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
+    request = urllib.request.Request(f"{base}/{path.lstrip('/')}", headers={
+        "Accept": "application/vnd.github.raw", "Authorization": f"Bearer {token}",
+        "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "platform-leak-guard",
+    })
+    with urllib.request.urlopen(request, timeout=60) as response:
+        return response.read(MAX_FILE_BYTES + 1)
+
+
+def head_fetcher(pr: dict, token: str):
+    """fetch(path) for the head commit of the pull request (fork head too)."""
+    import urllib.parse
+
+    head = pr.get("head") or {}
+    repo = (head.get("repo") or {}).get("full_name") or ""
+    sha = str(head.get("sha") or "")
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo) or not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise Refusal("the pull request head has no repo or commit")
+    return lambda path: github_raw(f"repos/{repo}/contents/{urllib.parse.quote(path)}?ref={sha}", token)
 
 
 def fetch_pull_request(repo: str, number: int, token: str) -> tuple[dict, list, list]:
@@ -510,7 +590,7 @@ def fetch_pull_request_text(repo: str, number: int, token: str) -> list[dict]:
 
 def actor_runs(repo: str, workflow: str, actor: str, since: str, token: str) -> dict:
     query = f"actor={actor}&created=%3E%3D{since}&per_page=1"
-    return github_get(f"repos/{repo}/actions/workflows/{workflow}/runs?{query}", token)[0]
+    return github_get(f"repos/{repo}/actions/workflows/{workflow}/runs?{query}", token, pages_max=1)[0]
 
 
 def actor_trusted(repo: str, actor: str, token: str) -> bool:
@@ -544,7 +624,7 @@ def github_guard(args, rules: Rules) -> int:
     deny = Names.ready(args.deny_list) if allowed else None
     scanner = Scanner(rules, deny, args.public_runners)
     pr, files, commits = fetch_pull_request(args.repo, args.pr, token)
-    scan_pull_request(scanner, pr, files, commits)
+    scan_pull_request(scanner, pr, files, commits, head_fetcher(pr, token))
     code = report(scanner, hide_name_place=True)
     if not allowed:
         print("leak-guard: over the rate limit, so the name check did not run. "

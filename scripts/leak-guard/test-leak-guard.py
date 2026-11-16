@@ -202,7 +202,7 @@ class Addresses(unittest.TestCase):
 class Runners(unittest.TestCase):
     def scan(self, name):
         s = scanner(public_runners=True, names=False)
-        s.text(f".github/workflows/{name}", (DATA / "workflows" / name).read_text())
+        s.text(f".github/workflows/{name}", (DATA / "workflows" / name).read_text(), whole_file=True)
         return s
 
     def test_hosted_runners_pass(self):
@@ -220,10 +220,10 @@ class Runners(unittest.TestCase):
     def test_rule_is_off_for_the_private_tree_and_for_other_paths(self):
         text = (DATA / "workflows" / "own-box.yml").read_text()
         s = scanner(public_runners=False, names=False)
-        s.text(".github/workflows/own-box.yml", text)
+        s.text(".github/workflows/own-box.yml", text, whole_file=True)
         self.assertEqual(rules_of(s), [])
         s = scanner(public_runners=True, names=False)
-        s.text("docs/own-box.yml", text)
+        s.text("docs/own-box.yml", text, whole_file=True)
         self.assertEqual(rules_of(s), [])
 
     def test_this_repo_guard_workflows_pass_the_public_rule(self):
@@ -231,7 +231,7 @@ class Runners(unittest.TestCase):
             with self.subTest(name=name):
                 s = scanner(public_runners=True, names=False)
                 path = REPO / ".github" / "workflows" / name
-                s.text(f".github/workflows/{name}", path.read_text())
+                s.text(f".github/workflows/{name}", path.read_text(), whole_file=True)
                 self.assertEqual(rules_of(s), [])
 
 
@@ -247,7 +247,10 @@ class PullRequestAsData(unittest.TestCase):
             # One finding per line. Body: 1 line. Commit 4444: the name in 2
             # lines, and the mail in 2 lines holds the name again
             # (tamsin@ilvaro-...). Added file line: 1.
-            [("address", "email")] * 2 + [("name", "deny-list")] * 6 + [("unchecked", "no-patch")],
+            [("address", "email")] * 2 + [("name", "deny-list")] * 6
+            # ui/logo.png (binary) and docs/huge.md (too large) have no patch:
+            # without a fetch they are not passed.
+            + [("unchecked", "not-fetched")] * 2,
         )
         places = {(f.where, f.line) for f in s.findings if f.kind == "name"}
         self.assertIn(("docs/onboarding.md", 3), places)
@@ -318,10 +321,16 @@ class GitHubGuard(unittest.TestCase):
     def setUp(self):
         self.answers = {}
         self.asked = []
+        self.pages_max = {}
+        self.raw = {"ui/logo.png": b"\x89PNG\0\0\0", "docs/huge.md": b"plain words\n"}
         real = lg.github_get
+        real_raw = lg.github_raw
+        lg.github_raw = lambda path, token: self.raw[path.split("/contents/", 1)[1].split("?")[0].replace("%2F", "/")]
+        self.addCleanup(setattr, lg, "github_raw", real_raw)
 
-        def fake(path, token, accept=None):
+        def fake(path, token, accept=None, pages_max=lg.MAX_PAGES):
             self.asked.append(path)
+            self.pages_max[path.split("?")[0]] = pages_max
             for prefix, answer in self.answers.items():
                 if path.startswith(prefix):
                     if isinstance(answer, Exception):
@@ -333,6 +342,7 @@ class GitHubGuard(unittest.TestCase):
         self.addCleanup(setattr, lg, "github_get", real)
         load = lambda n: json.loads((DATA / "pr" / n).read_text().replace("{{made-up-mail}}", MADE_UP_MAIL))
         pr = {**load("pull.json"), "changed_files": 4, "commits": 2}
+        pr["head"] = {**pr["head"], "repo": {"full_name": "made-up-fork/r"}}
         self.answers.update({
             "repos/o/r/pulls/4242/files": load("files.json"),
             "repos/o/r/pulls/4242/commits": load("commits.json"),
@@ -385,10 +395,87 @@ class GitHubGuard(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("fewer files", err)
 
+    def test_the_run_count_reads_one_page_only(self):
+        code, out, _ = self.guard(31, limit="40")
+        self.assertIn("31 run(s)", out)
+        self.assertEqual(self.pages_max["repos/o/r/actions/workflows/leak-guard.yml/runs"], 1)
+
+    def test_a_binary_addition_is_fetched_and_read(self):
+        self.raw["ui/logo.png"] = b"\x89PNG\0\0" + b"made by " + b"Bramblecote Dental" + b"\0"
+        code, out, _ = self.guard(1)
+        self.assertIn("name/deny-list: 7 match(es)", out)
+
     def test_bad_inputs_are_refused_before_any_api_call(self):
         code, _, _ = self.guard(1, actor="a&b")
         self.assertEqual(code, 2)
         self.assertEqual(self.asked, [])
+
+
+class ReviewFindings(unittest.TestCase):
+    """The six defects of the ClawSweeper review of #1383 (16 Nov 2026)."""
+
+    def test_p1_names_in_paths_file_names_and_member_names(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp) / "tree"
+            (tree / "docs" / "tamsin-ilvaro").mkdir(parents=True)
+            (tree / "docs" / "tamsin-ilvaro" / "notes.md").write_text("plain words\n")
+            s = scanner()
+            s.path(tree, ".")
+            self.assertEqual(rules_of(s), [("name", "deny-list")] * 2)  # the folder, then the file path
+        zbuf = io.BytesIO()
+        with zipfile.ZipFile(zbuf, "w") as z:
+            z.writestr("bramblecote_dental.txt", b"plain words")
+        s = scanner()
+        s.blob("artifact a.zip", zbuf.getvalue())
+        self.assertEqual(rules_of(s), [("name", "deny-list")])
+        s = scanner()
+        lg.scan_pull_request(s, {}, [{"filename": "docs/zephyrine-quortlebaum.md", "status": "added",
+                                      "additions": 1, "patch": "@@ -0,0 +1 @@\n+plain words"}], [])
+        self.assertEqual(rules_of(s), [("name", "deny-list")])
+
+    def test_p1_a_block_runner_change_is_read_with_the_whole_file(self):
+        before = "jobs:\n  a:\n    runs-on:\n      - ubuntu-latest\n    steps:\n      - run: echo\n"
+        after = before.replace("      - ubuntu-latest\n", "      - self-hosted\n")
+        files = [{"filename": ".github/workflows/x.yml", "status": "modified", "additions": 1,
+                  "patch": "@@ -4 +4 @@\n-      - ubuntu-latest\n+      - self-hosted"}]
+        s = scanner(public_runners=True, names=False)
+        lg.scan_pull_request(s, {}, files, [], fetch=lambda path: after.encode())
+        self.assertEqual(rules_of(s), [("runner", "not-github-hosted")])
+        new = [{"filename": ".github/workflows/x.yml", "status": "added", "additions": 6,
+                "patch": "@@ -0,0 +1,6 @@\n" + "".join("+" + l + "\n" for l in before.splitlines())}]
+        s = scanner(public_runners=True, names=False)
+        lg.scan_pull_request(s, {}, new, [], fetch=lambda path: before.encode())
+        self.assertEqual(rules_of(s), [])
+
+    def test_p1_a_binary_addition_with_no_patch_is_not_passed(self):
+        files = [{"filename": "ui/logo.png", "status": "added", "additions": 0}]
+        s = scanner()
+        lg.scan_pull_request(s, {}, files, [])
+        self.assertEqual(rules_of(s), [("unchecked", "not-fetched")])
+        s = scanner()
+        lg.scan_pull_request(s, {}, files, [], fetch=lambda path: b"\x89PNG\0\0" + b"Tamsin Ilvaro" + b"\0")
+        self.assertEqual(rules_of(s), [("name", "deny-list")])
+
+    def test_p2_an_added_line_that_starts_with_two_plus_signs_is_content(self):
+        s = scanner()
+        s.unified_diff("f", "+++ b/a.md\n@@ -1 +1,2 @@\n ok\n+++ Tamsin Ilvaro\n")
+        self.assertEqual([(f.where, f.line) for f in s.findings], [("a.md", 2)])
+
+    def test_p2_a_header_after_a_hunk_still_names_the_next_file(self):
+        s = scanner()
+        s.unified_diff("f", "+++ b/a.md\n@@ -1 +1 @@\n-x\n+y\n--- a/b.md\n+++ b/b.md\n@@ -0,0 +1 @@\n+Tamsin Ilvaro\n")
+        self.assertEqual([(f.where, f.line) for f in s.findings], [("b.md", 1)])
+
+    def test_p2_archives_past_the_depth_limit_are_not_passed(self):
+        data = b"Tamsin Ilvaro"
+        for level in range(lg.MAX_ARCHIVE_DEPTH + 1):
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+                z.writestr(f"layer{level}.zip" if level else "x.txt", data)
+            data = buf.getvalue()
+        s = scanner()
+        s.blob("artifact deep.zip", data)
+        self.assertEqual(rules_of(s), [("unchecked", "archive-too-deep")])
 
 
 class Bundles(unittest.TestCase):
