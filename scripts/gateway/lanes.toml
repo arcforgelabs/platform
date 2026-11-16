@@ -55,6 +55,10 @@ why = "customer sign-in server role run at reviewed main, like staff-keycloak.ap
 lane = "no-stop"
 why = "read-only: GETs only the managed application staff subjects in realm arcforge and prints enabled, email verified and required actions (tofu/keycloak README); sends nothing"
 
+[job."keycloak.staff-invite"]
+lane = "named-go"
+why = "sends Keycloak's stock set-up email (15-minute link) to one managed staff email from the session's input; the owner refuses an email not in the roster output and never resets a completed password or second step (tofu/keycloak README); mail to a person cannot be taken back"
+
 [job."reviewed-apply.count"]
 lane = "one-sitting"
 why = "plans tofu/keycloak or tofu/keycloak-host with their apply keys and prints only addresses and counts; never applies (#1191)"

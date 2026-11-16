@@ -212,6 +212,11 @@ def route(original):
     staff_status = re.fullmatch(r"keycloak-staff-status ([0-9a-f]{40})", original)
     if staff_status:
         return [("/usr/local/sbin/platform-keycloak", "staff-status", staff_status[1])]
+    # #1166: the stock set-up email for one managed staff email, read from this
+    # session's input. The owner refuses an email that is not in the roster output.
+    staff_invite = re.fullmatch(r"1166 keycloak-staff-invite ([0-9a-f]{40})", original)
+    if staff_invite:
+        return [("/usr/local/sbin/platform-keycloak", "staff-invite", staff_invite[1])]
     # #1212/#1166: the console's two Keycloak admin keys from state outputs into OpenBao.
     # #1212 step 2: the Access groups of the console's admin route on the two keycloak-host keys.
     host_keys = re.fullmatch(r"1212 (keycloak-host-key-scopes|bootstrap-apply-revoke) ([0-9a-f]{40})", original)
@@ -282,9 +287,10 @@ def admitted(rows, account):
 
 
 def takes_input(rows):
-    """Only the key input job of #1166 reads this session's input; every other job gets none."""
+    """Only the key input job and the staff set-up email of #1166 read this session's input; every other job gets none."""
     return len(rows) == 1 and rows[0][:2] in (("/usr/local/sbin/platform-order-setup", "place-key"),
-                                             ("/usr/local/sbin/platform-order-setup", "replace-key"))
+                                             ("/usr/local/sbin/platform-order-setup", "replace-key"),
+                                             ("/usr/local/sbin/platform-keycloak", "staff-invite"))
 
 
 def gate(wire, rows):

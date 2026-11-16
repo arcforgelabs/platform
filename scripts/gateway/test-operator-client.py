@@ -743,6 +743,45 @@ class IntegrationTests(unittest.TestCase):
                     client.request(wire, cfg, data)
                 read.assert_not_called()
 
+    def test_staff_invite_reads_one_email_on_the_input_arc_only_named_go_never_detached(self):
+        # #1166: the stock set-up email for one managed staff email; the email is never in argv.
+        cfg = {"gateway_host": "gateway.example", "openbao_addr": "https://bao.example", "known_hosts": "/pins"}
+        sha = "a" * 40
+        wire = "1166 keycloak-staff-invite " + sha
+        row = ("/usr/local/sbin/platform-keycloak", "staff-invite", sha)
+        email = b"ops.person@arcforge.au\n"  # synthetic
+        self.assertEqual(forced.commands(wire), [row])
+        self.assertTrue(forced.takes_input(forced.commands(wire)))
+        import tomllib
+        sudoers = (ROOT / "ansible/roles/gateway-runner/templates/openclaw-operator-sudoers.j2").read_text()
+        self.assertIn("arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-keycloak ^staff-invite [0-9a-f]{40}$", sudoers)
+        self.assertTrue(forced.needs_go(forced.commands(wire)))
+        lanes = tomllib.loads((ROOT / "scripts/gateway/lanes.toml").read_text())["job"]
+        self.assertEqual(lanes["keycloak.staff-invite"]["lane"], "named-go")
+        # Never detached: a job has no session input.
+        with self.assertRaises(ValueError), patch.object(forced, "job_root", side_effect=AssertionError("job folder reached")):
+            forced.start_job(wire, "arc-operator")
+        for bad, data in ((wire, None), ("job-start " + wire, email), ("job-start " + wire, None),
+                          ("1166 keycloak-staff-invite main", email), ("keycloak-staff-invite " + sha, email),
+                          ("1166 keycloak-staff-invite " + sha + " x", email)):
+            with self.subTest(bad=bad), self.assertRaises(client.Refused), patch.object(client, "trusted_file") as read:
+                client.request(bad, cfg, data)
+            read.assert_not_called()
+        with patch.object(client, "trusted_file", side_effect=RuntimeError("credentials reached")):
+            with self.assertRaises(client.Refused):
+                client.request(wire, dict(cfg, machine_identity="prod-arc-maint-01"), email)
+            with self.assertRaises(RuntimeError):
+                client.request(wire, cfg, email)
+        with patch.object(client, "request", return_value=b"") as request:
+            self.assertEqual(client.staff_invite(sha, "ops.person@arcforge.au", cfg), {"job": "keycloak-staff-invite", "sent": "once"})
+            request.assert_called_once_with(wire, cfg, email)
+            request.reset_mock()
+            for bad_sha, bad_email in (("main", "ops.person@arcforge.au"), (sha, "identity@arcforge.au"), (sha, "Ops@arcforge.au"),
+                                       (sha, "ops.person@example.com"), (sha, "ops.person@arcforge.au\nx@arcforge.au"), (sha, b"ops@arcforge.au")):
+                with self.subTest(bad_sha=bad_sha, bad_email=bad_email), self.assertRaises(client.Refused):
+                    client.staff_invite(bad_sha, bad_email, cfg)
+            request.assert_not_called()
+
     def test_place_key_checks_the_form_first_and_the_key_goes_on_the_input_only(self):
         cfg = {"gateway_host": "gateway.example"}
         key = b"rk_live_" + b"S" * 30  # synthetic

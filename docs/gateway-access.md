@@ -311,6 +311,9 @@ with a read-only token and checks its SHA-256 (#1333). Lane no-stop, like
 `keycloak-staff-status SHA` runs `platform-keycloak staff-status`: read-only,
 it shows each managed application staff person in realm `arcforge` (enabled,
 email verified, required actions). It sends no email. Lane no-stop.
+`1166 keycloak-staff-invite SHA` runs `platform-keycloak staff-invite` with one
+managed staff email on this session's input (plain form only). It sends the
+stock set-up email once and is never retried. Lane named-go.
 `1191 keycloak-mail-delivery SHA` runs `platform-keycloak mail-delivery`: it
 copies the customer Keycloak management client and mail token from OpenBao into
 `plan/keycloak.env` and `apply/keycloak.env`, which are the only key files the
