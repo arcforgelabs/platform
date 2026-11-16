@@ -10,9 +10,10 @@ Platform#1306 step 6. One checker with two callers:
   pull request as data through the GitHub API. It never runs pull request
   code, and pull request code never gets the key.
 
-Names are found by keyed hash. The deny list holds HMAC-SHA256 digests of
-normalised name forms, made with a secret key. The list and the key never
-hold or print a name. A reader without the key cannot test a guessed name
+Names are found by keyed hash, with the one deny list of the public route:
+scripts/public-guard/denylist.py, its digest file deny-hashes.txt and its
+key PLATFORM_DENY_KEY (step 5 owns them). The digests are HMAC-SHA256 of
+folded name forms; the list never holds a name. A reader without the key cannot test a guessed name
 offline, and the public guard limits how often a person can ask it
 (rate-limit). A finding never prints the matched text: only its kind, rule
 and place.
@@ -20,15 +21,13 @@ and place.
 Standard library only (Python 3.11 or later), so the trusted caller can run
 it from a sparse checkout with no install step.
 
-    leak-guard.py scan     [--key-env N --deny-env N] [--public-runners]
+    leak-guard.py scan     [--names] [--public-runners]
                            [--tree DIR] [--diff FILE] [--metadata FILE]
                            [--git DIR --range A..B] [--artifact PATH ...]
     leak-guard.py github-guard --repo R --pr N --actor A --workflow F --limit N ...
     leak-guard.py fetch-pr-text --repo R --pr N --out FILE
     leak-guard.py pr-scan  --pr-json F --files-json F --commits-json F ...
     leak-guard.py rate-limit --runs-json F --limit N [--trusted]
-    leak-guard.py make-deny --key-env N < forms.txt > deny.txt
-    leak-guard.py new-key  --out FILE
 
 Exit codes: 0 clean, 1 findings, 2 refused (bad input, missing key, over the
 rate limit). Every refusal fails closed.
@@ -36,17 +35,14 @@ rate limit). Every refusal fails closed.
 from __future__ import annotations
 
 import argparse
-import base64
 import dataclasses
 import gzip
-import hashlib
-import hmac
+import importlib.util
 import io
 import ipaddress
 import json
 import os
 import re
-import secrets
 import subprocess
 import sys
 import tarfile
@@ -58,12 +54,10 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 RULES_FILE = HERE / "rules.toml"
 
-DENY_FORMAT = "leak-guard-deny-v1"
-# Longest name form, in words. The scanner looks at every run of 1 to
-# MAX_WORDS words, so a deny form with more words could never match.
-MAX_WORDS = 3
-DIGEST_HEX = 32  # 128 bits of HMAC-SHA256
-KEY_BYTES_MIN = 32
+# The one deny list of the public route (step 5 owns it): its module, its
+# key (PLATFORM_DENY_KEY) and its digest file. The guards never keep a list
+# of their own.
+PUBLIC_GUARD = HERE.parent / "public-guard" / "denylist.py"
 # Bounds, so one large input cannot make a run take hours.
 MAX_FILE_BYTES = 8 * 1024 * 1024
 MAX_ARCHIVE_MEMBERS = 5000
@@ -145,87 +139,42 @@ def load_rules(path: Path = RULES_FILE) -> Rules:
 
 
 # --------------------------------------------------------------------------
-# Keyed name hashes
+# Keyed name hashes: an adapter over scripts/public-guard/denylist.py
 
 
-def normalise_words(text: str) -> list[str]:
-    """Words of a text, folded so "José", "JOSE" and "jose" compare equal."""
-    folded = unicodedata.normalize("NFKD", text.casefold())
-    folded = "".join(c for c in folded if not unicodedata.combining(c))
-    return WORD.findall(folded)
+def load_denylist_module(path: Path = PUBLIC_GUARD):
+    if not path.is_file():
+        raise Refusal(f"no deny-list module at {path}")
+    spec = importlib.util.spec_from_file_location("platform_denylist", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["platform_denylist"] = module
+    spec.loader.exec_module(module)
+    return module
 
 
-def digest(key: bytes, form: str) -> str:
-    return hmac.new(key, form.encode("utf-8"), hashlib.sha256).hexdigest()[:DIGEST_HEX]
+def strip_accents(text: str) -> str:
+    """So "Zéphyrine" folds like "Zephyrine" before the deny-list fold."""
+    folded = unicodedata.normalize("NFKD", text)
+    return "".join(c for c in folded if not unicodedata.combining(c))
 
 
-def key_id(key: bytes) -> str:
-    """Says which key made a deny list, so a mismatch fails closed."""
-    return digest(key, "leak-guard key id v1")[:12]
+class Names:
+    """The public-guard Matcher. Counts one match per line it is given."""
 
-
-def decode_key(raw: str) -> bytes:
-    try:
-        key = base64.b64decode(raw.strip(), validate=True)
-    except ValueError as error:
-        raise Refusal("the key is not base64") from error
-    if len(key) < KEY_BYTES_MIN:
-        raise Refusal(f"the key is shorter than {KEY_BYTES_MIN} bytes")
-    return key
-
-
-def deny_forms(line: str) -> list[str]:
-    """The forms of one deny entry: its words with spaces, and joined."""
-    words = normalise_words(line)
-    if not words:
-        return []
-    if len(words) > MAX_WORDS:
-        raise Refusal(f"a deny entry has more than {MAX_WORDS} words; list its parts")
-    forms = [" ".join(words)]
-    if len(words) > 1:
-        forms.append("".join(words))
-    return forms
-
-
-def make_deny(key: bytes, lines: list[str]) -> str:
-    digests = sorted({digest(key, f) for line in lines for f in deny_forms(line)})
-    header = f"{DENY_FORMAT} key-id={key_id(key)} entries={len(digests)}"
-    return "\n".join([header, *digests]) + "\n"
-
-
-@dataclasses.dataclass(frozen=True)
-class DenyList:
-    key: bytes
-    digests: frozenset[str]
+    def __init__(self, matcher):
+        self.matcher = matcher
 
     @classmethod
-    def parse(cls, key: bytes, text: str) -> "DenyList":
-        lines = [l.strip() for l in text.splitlines() if l.strip()]
-        if not lines:
-            raise Refusal("the deny list is empty")
-        head = dict(p.split("=", 1) for p in lines[0].split()[1:] if "=" in p)
-        if not lines[0].startswith(DENY_FORMAT + " "):
-            raise Refusal("the deny list has an unknown format")
-        if head.get("key-id") != key_id(key):
-            raise Refusal("the deny list was made with another key")
-        body = lines[1:]
-        if any(not re.fullmatch(rf"[0-9a-f]{{{DIGEST_HEX}}}", d) for d in body):
-            raise Refusal("the deny list has a bad digest line")
-        if head.get("entries") != str(len(body)):
-            raise Refusal("the deny list entry count is wrong (cut short?)")
-        return cls(key, frozenset(body))
+    def ready(cls, list_path: Path | None = None, environ=os.environ) -> "Names":
+        module = load_denylist_module()
+        try:
+            matcher = module.Matcher.ready(list_path or module.LIST, environ)
+        except module.NotReady as error:
+            raise Refusal(f"the name check cannot run: {error}") from error
+        return cls(matcher)
 
     def matches(self, text: str) -> int:
-        """How many runs of 1..MAX_WORDS words in text are on the list."""
-        words = normalise_words(text)
-        found = 0
-        for i in range(len(words)):
-            for n in range(1, MAX_WORDS + 1):
-                if i + n > len(words):
-                    break
-                if digest(self.key, " ".join(words[i : i + n])) in self.digests:
-                    found += 1
-        return found
+        return 1 if self.matcher.hit(strip_accents(text)) else 0
 
 
 # --------------------------------------------------------------------------
@@ -247,7 +196,7 @@ class Finding:
 
 
 class Scanner:
-    def __init__(self, rules: Rules, deny: DenyList | None, public_runners: bool = False):
+    def __init__(self, rules: Rules, deny: Names | None, public_runners: bool = False):
         self.rules = rules
         self.deny = deny
         self.public_runners = public_runners
@@ -592,9 +541,7 @@ def github_guard(args, rules: Rules) -> int:
     allowed, count = rate_limit(actor_runs(args.repo, args.workflow, args.actor, since, token), limit, trusted)
     print(f"leak-guard rate limit: {count} run(s) by this person in 24 hours, limit {limit}, "
           f"{'write access' if trusted else 'outside person'}: {'allowed' if allowed else 'refused'}")
-    deny = load_deny(args.key_env, args.deny_env) if allowed else None
-    if allowed and deny is None:
-        raise Refusal("the public guard needs the key and the deny list")
+    deny = Names.ready(args.deny_list) if allowed else None
     scanner = Scanner(rules, deny, args.public_runners)
     pr, files, commits = fetch_pull_request(args.repo, args.pr, token)
     scan_pull_request(scanner, pr, files, commits)
@@ -610,15 +557,10 @@ def github_guard(args, rules: Rules) -> int:
 # CLI
 
 
-def load_deny(key_env: str | None, deny_env: str | None) -> DenyList | None:
-    if not key_env and not deny_env:
+def load_names(args) -> Names | None:
+    if not getattr(args, "names", False):
         return None
-    if not key_env or not deny_env:
-        raise Refusal("give both --key-env and --deny-env")
-    key_raw, deny_raw = os.environ.get(key_env), os.environ.get(deny_env)
-    if not key_raw or not deny_raw:
-        raise Refusal(f"{key_env} or {deny_env} is empty: the name check cannot run")
-    return DenyList.parse(decode_key(key_raw), deny_raw)
+    return Names.ready(getattr(args, "deny_list", None))
 
 
 def report(scanner: Scanner, hide_name_place: bool, out=None) -> int:
@@ -650,8 +592,9 @@ def main(argv: list[str]) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
 
     def common(p):
-        p.add_argument("--key-env", help="environment variable with the base64 key")
-        p.add_argument("--deny-env", help="environment variable with the deny list")
+        p.add_argument("--names", action="store_true",
+                       help="check names: PLATFORM_DENY_KEY and the public-guard digest list; refuse when not ready")
+        p.add_argument("--deny-list", type=Path, help="digest list (default: scripts/public-guard/deny-hashes.txt)")
         p.add_argument("--public-runners", action="store_true", help="workflows must use GitHub-hosted runners")
         p.add_argument("--hide-name-place", action="store_true", help="public output: name matches give a count only")
 
@@ -663,7 +606,6 @@ def main(argv: list[str]) -> int:
     scan.add_argument("--git", type=Path)
     scan.add_argument("--range")
     scan.add_argument("--artifact", type=Path, action="append", default=[])
-    scan.add_argument("--require-names", action="store_true", help="refuse when no key and deny list are given")
 
     prs = sub.add_parser("pr-scan", help="public CI guard over API answers (6b)")
     common(prs)
@@ -678,8 +620,7 @@ def main(argv: list[str]) -> int:
     rl.add_argument("--trusted", action="store_true")
 
     gg = sub.add_parser("github-guard", help="6b in one step: rate limit, read the pull request, check it")
-    gg.add_argument("--key-env", required=True)
-    gg.add_argument("--deny-env", required=True)
+    gg.add_argument("--deny-list", type=Path)
     gg.add_argument("--public-runners", action="store_true")
     gg.add_argument("--repo", required=True)
     gg.add_argument("--pr", type=int, required=True)
@@ -692,27 +633,8 @@ def main(argv: list[str]) -> int:
     ft.add_argument("--pr", type=int, required=True)
     ft.add_argument("--out", type=Path, required=True)
 
-    md = sub.add_parser("make-deny", help="name forms on stdin, deny list on stdout")
-    md.add_argument("--key-env", required=True)
-
-    nk = sub.add_parser("new-key", help="write a new random key, mode 0600")
-    nk.add_argument("--out", type=Path, required=True)
-
     args = parser.parse_args(argv)
     try:
-        if args.command == "new-key":
-            try:
-                fd = os.open(args.out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            except FileExistsError as error:
-                raise Refusal(f"{args.out} exists; the guard never overwrites a key") from error
-            with os.fdopen(fd, "w") as f:
-                f.write(base64.b64encode(secrets.token_bytes(KEY_BYTES_MIN)).decode() + "\n")
-            print(f"wrote a new key to {args.out}")
-            return 0
-        if args.command == "make-deny":
-            key = decode_key(os.environ.get(args.key_env) or "")
-            sys.stdout.write(make_deny(key, sys.stdin.read().splitlines()))
-            return 0
         if args.command == "rate-limit":
             allowed, count = rate_limit(json.loads(args.runs_json.read_text()), args.limit, args.trusted)
             print(f"leak-guard rate limit: {count} run(s) in the window, limit {args.limit}, "
@@ -729,9 +651,9 @@ def main(argv: list[str]) -> int:
         if args.command == "github-guard":
             return github_guard(args, rules)
         if args.command == "pr-scan":
-            deny = None if args.skip_names else load_deny(args.key_env, args.deny_env)
-            if deny is None and not args.skip_names:
-                raise Refusal("the public guard needs the key and deny list, or --skip-names")
+            if args.names == args.skip_names:
+                raise Refusal("the public guard needs --names, or --skip-names over the rate limit")
+            deny = load_names(args)
             scanner = Scanner(rules, deny, args.public_runners)
             scan_pull_request(
                 scanner,
@@ -742,9 +664,7 @@ def main(argv: list[str]) -> int:
             code = report(scanner, args.hide_name_place)
             return 2 if args.skip_names and code == 0 else code
 
-        deny = load_deny(args.key_env, args.deny_env)
-        if deny is None and args.require_names:
-            raise Refusal("--require-names: no key and deny list")
+        deny = load_names(args)
         scanner = Scanner(rules, deny, args.public_runners)
         for tree in args.tree:
             scanner.path(tree, ".")

@@ -8,10 +8,12 @@ name: Leak guard
 # - pull_request_target, so the workflow file and the checker come from the
 #   default branch. The job reads the pull request through the GitHub API as
 #   data. It never checks out or runs pull request code.
-# - Names are found by keyed hash. The key and the deny list are secrets of
-#   the "leak-guard" environment, which admits the default branch only
+# - Names are found by keyed hash, with the one deny list of the public route
+#   (scripts/public-guard: denylist.py and deny-hashes.txt, from the default
+#   branch). Its key PLATFORM_DENY_KEY is a secret of the "leak-guard"
+#   environment, which admits the default branch only
 #   (tofu/github/leak-guard.tf). A workflow on any other branch, same-repo
-#   branches too, cannot get them.
+#   branches too, cannot get it.
 # - Rate limit: a person without write access gets at most
 #   LEAK_GUARD_DAILY_LIMIT runs in 24 hours (default 12, at most 50). Over
 #   it, the name check does not run and the job fails, so a reader cannot
@@ -51,13 +53,14 @@ jobs:
           sparse-checkout: |
             /scripts/leak-guard/leak-guard.py
             /scripts/leak-guard/rules.toml
+            /scripts/public-guard/denylist.py
+            /scripts/public-guard/deny-hashes.txt
           sparse-checkout-cone-mode: false
 
       - name: Check the pull request as data
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          LEAK_GUARD_KEY: ${{ secrets.LEAK_GUARD_KEY }}
-          LEAK_GUARD_DENY: ${{ secrets.LEAK_GUARD_DENY }}
+          PLATFORM_DENY_KEY: ${{ secrets.PLATFORM_DENY_KEY }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           ACTOR: ${{ github.triggering_actor }}
@@ -67,4 +70,4 @@ jobs:
           # shellcheck disable=SC2086 # PUBLIC is one fixed flag or empty
           python3 -I scripts/leak-guard/leak-guard.py github-guard \
             --repo "$REPO" --pr "$PR" --actor "$ACTOR" --workflow leak-guard.yml \
-            --limit "$LIMIT" --key-env LEAK_GUARD_KEY --deny-env LEAK_GUARD_DENY $PUBLIC
+            --limit "$LIMIT" $PUBLIC

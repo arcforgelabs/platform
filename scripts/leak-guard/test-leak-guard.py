@@ -34,11 +34,13 @@ spec.loader.exec_module(lg)
 # Made up for these tests. It guards nothing.
 TEST_KEY = hashlib.sha256(b"leak-guard made-up test key; it guards nothing").digest()
 OTHER_KEY = hashlib.sha256(b"another made-up key").digest()
-TEST_KEY_B64 = base64.b64encode(TEST_KEY).decode()
+DENY_LIST = DATA / "deny-hashes.txt"
+ENV = {"PLATFORM_DENY_KEY": TEST_KEY.hex()}
+denylist = lg.load_denylist_module()
 
 
-def deny() -> "lg.DenyList":
-    return lg.DenyList.parse(TEST_KEY, (DATA / "deny-list.txt").read_text())
+def deny() -> "lg.Names":
+    return lg.Names.ready(DENY_LIST, ENV)
 
 
 def scanner(public_runners=False, names=True):
@@ -72,42 +74,34 @@ MADE_UP_MAIL = j("ilvaro-made-up", "-mail.au")
 
 
 class DenyListFile(unittest.TestCase):
-    def test_committed_deny_list_is_made_from_the_names_with_the_test_key(self):
-        names = (DATA / "names.txt").read_text().splitlines()
-        self.assertEqual((DATA / "deny-list.txt").read_text(), lg.make_deny(TEST_KEY, names))
+    """The guards use the one public-guard deny list; these pin the contract."""
+
+    def test_committed_list_is_made_from_the_names_with_the_test_key(self):
+        terms = denylist.read_terms(DATA / "names.txt")
+        self.assertEqual(DENY_LIST.read_text(), denylist.build(TEST_KEY, terms))
 
     def test_the_list_holds_no_name_text(self):
-        text = (DATA / "deny-list.txt").read_text().lower()
-        for name in (DATA / "names.txt").read_text().split():
-            self.assertNotIn(name.lower(), text)
+        text = DENY_LIST.read_text().lower()
+        for name in (DATA / "names.txt").read_text().lower().replace("-", " ").split():
+            self.assertNotIn(name, text)
 
-    def test_another_key_is_refused(self):
-        with self.assertRaisesRegex(lg.Refusal, "another key"):
-            lg.DenyList.parse(OTHER_KEY, (DATA / "deny-list.txt").read_text())
+    def test_no_key_a_short_key_or_no_list_is_refused(self):
+        for env, path, why in [
+            ({}, DENY_LIST, "not set"),
+            ({"PLATFORM_DENY_KEY": "ab" * 8}, DENY_LIST, "shorter"),
+            ({"PLATFORM_DENY_KEY": "zz" * 32}, DENY_LIST, "not hex"),
+            (ENV, DATA / "no-such-list.txt", "no deny list"),
+        ]:
+            with self.subTest(why=why):
+                with self.assertRaisesRegex(lg.Refusal, why):
+                    lg.Names.ready(path, env)
 
-    def test_a_cut_short_list_is_refused(self):
-        lines = (DATA / "deny-list.txt").read_text().splitlines()
-        with self.assertRaisesRegex(lg.Refusal, "count"):
-            lg.DenyList.parse(TEST_KEY, "\n".join(lines[:-1]))
-
-    def test_a_bad_line_or_format_is_refused(self):
-        lines = (DATA / "deny-list.txt").read_text().splitlines()
-        with self.assertRaisesRegex(lg.Refusal, "bad digest"):
-            lg.DenyList.parse(TEST_KEY, "\n".join([*lines[:-1], "Tamsin Ilvaro"]))
-        with self.assertRaisesRegex(lg.Refusal, "format"):
-            lg.DenyList.parse(TEST_KEY, "other-format key-id=x\n")
-        with self.assertRaisesRegex(lg.Refusal, "empty"):
-            lg.DenyList.parse(TEST_KEY, "")
-
-    def test_an_entry_with_too_many_words_is_refused(self):
-        with self.assertRaisesRegex(lg.Refusal, "more than 3 words"):
-            lg.make_deny(TEST_KEY, ["one two three four"])
-
-    def test_a_short_key_is_refused(self):
-        with self.assertRaisesRegex(lg.Refusal, "shorter"):
-            lg.decode_key(base64.b64encode(b"short").decode())
-        with self.assertRaisesRegex(lg.Refusal, "base64"):
-            lg.decode_key("not base64 !")
+    def test_an_empty_list_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            empty = Path(tmp) / "deny-hashes.txt"
+            empty.write_text("# no digests yet\n")
+            with self.assertRaisesRegex(lg.Refusal, "empty"):
+                lg.Names.ready(empty, ENV)
 
 
 class Names(unittest.TestCase):
@@ -131,7 +125,7 @@ class Names(unittest.TestCase):
                 self.assertEqual(deny().matches(text), 0)
 
     def test_without_the_key_nothing_can_be_tested(self):
-        other = lg.DenyList(OTHER_KEY, deny().digests)
+        other = lg.Names.ready(DENY_LIST, {"PLATFORM_DENY_KEY": OTHER_KEY.hex()})
         self.assertEqual(other.matches("Tamsin Ilvaro"), 0)
 
 
@@ -250,9 +244,10 @@ class PullRequestAsData(unittest.TestCase):
         lg.scan_pull_request(s, self.load("pull.json"), self.load("files.json"), self.load("commits.json"))
         self.assertEqual(
             rules_of(s),
-            # commit 4444: the name twice and the mail twice, and the mail
-            # holds the name again: tamsin@ilvaro-...
-            [("address", "email")] * 2 + [("name", "deny-list")] * 7 + [("unchecked", "no-patch")],
+            # One finding per line. Body: 1 line. Commit 4444: the name in 2
+            # lines, and the mail in 2 lines holds the name again
+            # (tamsin@ilvaro-...). Added file line: 1.
+            [("address", "email")] * 2 + [("name", "deny-list")] * 6 + [("unchecked", "no-patch")],
         )
         places = {(f.where, f.line) for f in s.findings if f.kind == "name"}
         self.assertIn(("docs/onboarding.md", 3), places)
@@ -264,7 +259,7 @@ class PullRequestAsData(unittest.TestCase):
         out = io.StringIO()
         self.assertEqual(lg.report(s, True, out), 1)
         text = out.getvalue()
-        self.assertIn("name/deny-list: 7 match(es)", text)
+        self.assertIn("name/deny-list: 6 match(es)", text)
         self.assertNotIn("onboarding.md", text)
         self.assertNotIn("pull request body", text)
         for word in (DATA / "names.txt").read_text().split():
@@ -280,16 +275,13 @@ class PullRequestAsData(unittest.TestCase):
         args = ["pr-scan", "--pr-json", files[0], "--files-json", files[1], "--commits-json", files[2]]
         code, _, err = run_cli(*args)
         self.assertEqual(code, 2)
-        self.assertIn("needs the key", err)
-        code, _, err = run_cli(*args, "--key-env", "K", "--deny-env", "D", env={"K": "", "D": ""})
+        self.assertIn("needs --names", err)
+        code, _, err = run_cli(*args, "--names", "--deny-list", str(DENY_LIST))
         self.assertEqual(code, 2)
-        deny_text = (DATA / "deny-list.txt").read_text()
-        code, out, _ = run_cli(
-            *args, "--key-env", "K", "--deny-env", "D", "--hide-name-place",
-            env={"K": TEST_KEY_B64, "D": deny_text},
-        )
+        self.assertIn("not set", err)
+        code, out, _ = run_cli(*args, "--names", "--deny-list", str(DENY_LIST), "--hide-name-place", env=ENV)
         self.assertEqual(code, 1)
-        self.assertIn("7 match(es)", out)
+        self.assertIn("6 match(es)", out)
 
     def test_over_the_limit_a_clean_scan_is_still_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -347,20 +339,20 @@ class GitHubGuard(unittest.TestCase):
             "repos/o/r/pulls/4242": pr,
             "repos/o/r/collaborators/": RuntimeError("404"),
         })
-        self.env = {"GITHUB_TOKEN": "made-up", "K": TEST_KEY_B64, "D": (DATA / "deny-list.txt").read_text()}
+        self.env = {"GITHUB_TOKEN": "made-up", **ENV}
 
     def guard(self, runs, actor="made-up-outside-person", limit="12"):
         self.answers["repos/o/r/actions/workflows/leak-guard.yml/runs"] = {"total_count": runs}
         return run_cli(
             "github-guard", "--repo", "o/r", "--pr", "4242", "--actor", actor, "--workflow",
-            "leak-guard.yml", "--limit", limit, "--key-env", "K", "--deny-env", "D", env=self.env,
+            "leak-guard.yml", "--limit", limit, "--deny-list", str(DENY_LIST), env=self.env,
         )
 
     def test_under_the_limit_names_are_counted_but_not_placed(self):
         code, out, _ = self.guard(3)
         self.assertEqual(code, 1)
         self.assertIn("outside person: allowed", out)
-        self.assertIn("name/deny-list: 7 match(es)", out)
+        self.assertIn("name/deny-list: 6 match(es)", out)
         self.assertNotIn("onboarding.md", out)
 
     def test_over_the_limit_the_name_check_does_not_run(self):
@@ -382,7 +374,7 @@ class GitHubGuard(unittest.TestCase):
         self.assertIn("write access: allowed", out)
 
     def test_missing_key_fails_closed_after_the_limit(self):
-        self.env["K"] = ""
+        self.env["PLATFORM_DENY_KEY"] = ""
         code, _, err = self.guard(1)
         self.assertEqual(code, 2)
         self.assertIn("cannot run", err)
@@ -472,10 +464,10 @@ class TrustedCheck(unittest.TestCase):
         with self.assertRaisesRegex(lg.Refusal, "range"):
             scanner().git_range(Path("."), "HEAD;rm -rf /")
 
-    def test_cli_require_names_fails_closed(self):
-        code, _, err = run_cli("scan", "--require-names", "--metadata", "/dev/null")
+    def test_cli_names_fail_closed_without_the_key(self):
+        code, _, err = run_cli("scan", "--names", "--deny-list", str(DENY_LIST), "--metadata", "/dev/null")
         self.assertEqual(code, 2)
-        self.assertIn("require-names", err)
+        self.assertIn("not set", err)
 
     def test_cli_tree_metadata_and_artifact(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -485,10 +477,10 @@ class TrustedCheck(unittest.TestCase):
             (t / "meta.json").write_text(json.dumps([{"where": "release notes", "text": "Thanks Tamsin Ilvaro"}]))
             (t / "bundle.js.gz").write_bytes(gzip.compress(b"var a = 'Zephyrine Quortlebaum';"))
             code, out, _ = run_cli(
-                "scan", "--require-names", "--key-env", "K", "--deny-env", "D",
+                "scan", "--names", "--deny-list", str(DENY_LIST),
                 "--tree", str(t / "tree"), "--metadata", str(t / "meta.json"),
                 "--artifact", str(t / "bundle.js.gz"),
-                env={"K": TEST_KEY_B64, "D": (DATA / "deny-list.txt").read_text()},
+                env=ENV,
             )
             self.assertEqual(code, 1)
             self.assertIn("release notes: name/deny-list", out)
@@ -496,21 +488,11 @@ class TrustedCheck(unittest.TestCase):
             self.assertNotIn("Tamsin", out)
             (t / "meta.json").write_text("[]")
             code, out, _ = run_cli(
-                "scan", "--require-names", "--key-env", "K", "--deny-env", "D",
+                "scan", "--names", "--deny-list", str(DENY_LIST),
                 "--tree", str(t / "tree"), "--metadata", str(t / "meta.json"),
-                env={"K": TEST_KEY_B64, "D": (DATA / "deny-list.txt").read_text()},
+                env=ENV,
             )
             self.assertEqual(code, 0, out)
-
-    def test_new_key_is_private_and_never_overwritten(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            out = Path(tmp) / "key"
-            code, text, _ = run_cli("new-key", "--out", str(out))
-            self.assertEqual(code, 0)
-            self.assertEqual(out.stat().st_mode & 0o777, 0o600)
-            self.assertEqual(len(lg.decode_key(out.read_text())), 32)
-            self.assertNotIn(out.read_text().strip(), text)
-            self.assertEqual(run_cli("new-key", "--out", str(out))[0], 2)
 
 
 class OwnFiles(unittest.TestCase):

@@ -14,10 +14,12 @@ is the second line on the public repo.
 
 ## What it finds
 
-- **Names**, by keyed hash. Each run of 1 to 3 words is folded (case,
-  accents, dots, dashes and underscores) and hashed with HMAC-SHA256 and the
-  secret key. A match with the deny list is a finding. "Zéphyrine.Quortlebaum",
-  "ZEPHYRINE QUORTLEBAUM" and "zephyrinequortlebaum" are one name.
+- **Names**, by keyed hash, with the one deny list of the public route:
+  `scripts/public-guard/denylist.py` and its `deny-hashes.txt` (step 5 owns
+  them). Each run of 1 to 4 words is folded (case, accents, dots, dashes and
+  underscores) and hashed with HMAC-SHA256 and the key `PLATFORM_DENY_KEY`.
+  "Zéphyrine.Quortlebaum", "ZEPHYRINE QUORTLEBAUM" and "zephyrinequortlebaum"
+  are one name. The guards keep no list of their own.
 - **Addresses**: public IPv4, global unicast IPv6 and mail addresses.
   Private, shared, loopback and documentation ranges never match. Public
   values that are not ours are in `rules.toml`, each with its reason.
@@ -35,9 +37,9 @@ guard also does not show where a name matched: it gives a count only.
 
 ## Trust model
 
-- The key and the deny list are the secrets `LEAK_GUARD_KEY` and
-  `LEAK_GUARD_DENY` of the GitHub environment `leak-guard`. Only `main` can
-  enter it (`tofu/github/leak-guard.tf`). A workflow on any other branch,
+- The key `PLATFORM_DENY_KEY` is a secret of the GitHub environment
+  `leak-guard`. The digest list is in the tree: without the key it tells a
+  reader nothing. Only `main` can enter the environment (`tofu/github/leak-guard.tf`). A workflow on any other branch,
   same-repo branches too, is refused. So pull request code never gets the key.
 - Both workflows take the checker from `main` in a sparse checkout. 6b does
   not check out the pull request at all. 6a checks out the candidate as data
@@ -52,28 +54,14 @@ guard also does not show where a name matched: it gives a count only.
 - Any refusal (no key, wrong key, cut-short list, too many pages) fails
   closed with exit code 2.
 
-## Deny list
+## Deny list and key
 
-The deny list is made from a private list of name forms, one per line, at
-most 3 words each. The step 5 owner keeps that list and makes the deny list.
-The forms never go in a file of this repo, in argv or in a log.
-
-```sh
-# The key comes from the environment, never argv.
-LEAK_GUARD_KEY="$(cat key)" python3 -I scripts/leak-guard/leak-guard.py \
-  make-deny --key-env LEAK_GUARD_KEY < forms.txt > deny.txt
-```
-
-The first line gives the format, a key id and the entry count. The guard
-refuses a list made with another key, or a list with the wrong count.
-
-## Leak guard key
-
-`leak-guard.py new-key --out FILE` writes a new random key (mode 0600, never
-over an existing file). Placement is a Deploy record: make the key, make the
-deny list, set the two environment secrets, then set the repository variable
-`LEAK_GUARD` to `on`. Secret register row: `leak-guard-key`. A new key needs
-a new deny list.
+The step 5 owner builds the list with `scripts/public-guard/denylist.py
+build` from the private terms (`customers/deny-terms.txt` and the customer
+files). The key, its register row (`public-guard-deny-key`) and its rotation
+are theirs too. Placement for the guards is one Deploy record: set
+`PLATFORM_DENY_KEY` in the `leak-guard` environment, then set the repository
+variable `LEAK_GUARD` to `on`.
 
 Until `LEAK_GUARD` is `on`, 6b does not run, so it costs no private-repo
 minutes. 6a runs only by hand (workflow_dispatch from `main`).
@@ -84,7 +72,8 @@ minutes. 6a runs only by hand (workflow_dispatch from `main`).
 python3 -I scripts/leak-guard/test-leak-guard.py
 ```
 
-The tests use the made-up examples in `testdata/` and a made-up key. They
+The tests use the made-up examples in `testdata/` (`names.txt` and its
+`deny-hashes.txt`, built with the public-guard module) and a made-up key. They
 build secret shapes and public addresses from parts, so the secret scanners
 of this repo do not see them. CI runs them in the security-fast lane.
 

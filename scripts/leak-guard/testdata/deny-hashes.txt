@@ -1,0 +1,6 @@
+# Keyed-hash deny list (scripts/public-guard/denylist.py). No names here:
+# each line is HMAC-SHA256 of one folded term. Rebuild with `denylist.py build`.
+2cf0c98d6e50c6b5f81210c7cd35375b
+592119ecfd8e5b5a78df9c0773f1d362
+7590e2c14a2612a11eb649cb5502bb56
+eead3691d2ac421845acb6bd2ef2686f

@@ -10,9 +10,11 @@ name: Pre-publication check
 # - workflow_dispatch from the default branch only. The checker is the
 #   reviewed copy on that branch. The candidate is checked out as data into
 #   its own folder and nothing in it runs.
-# - The key and the deny list are secrets of the "leak-guard" environment,
-#   which admits the default branch only (tofu/github/leak-guard.tf).
-# - It refuses to pass without the key (--require-names): no key, no pass.
+# - Names use the one deny list of the public route (scripts/public-guard,
+#   from the default branch). Its key PLATFORM_DENY_KEY is a secret of the
+#   "leak-guard" environment, which admits the default branch only
+#   (tofu/github/leak-guard.tf).
+# - It refuses to pass without the key or the list (--names): no key, no pass.
 # - The output names the place of each finding, never the matched text.
 #   This repo's run logs are private.
 # Publishers (the step 8 import, later public pushes and posts) need a
@@ -81,6 +83,8 @@ jobs:
           sparse-checkout: |
             /scripts/leak-guard/leak-guard.py
             /scripts/leak-guard/rules.toml
+            /scripts/public-guard/denylist.py
+            /scripts/public-guard/deny-hashes.txt
           sparse-checkout-cone-mode: false
 
       - name: Check out the candidate as data (nothing in it runs)
@@ -110,15 +114,14 @@ jobs:
 
       - name: Check everything that will be published
         env:
-          LEAK_GUARD_KEY: ${{ secrets.LEAK_GUARD_KEY }}
-          LEAK_GUARD_DENY: ${{ secrets.LEAK_GUARD_DENY }}
+          PLATFORM_DENY_KEY: ${{ secrets.PLATFORM_DENY_KEY }}
           HEAD: ${{ inputs.head }}
           BASE: ${{ inputs.base }}
           PR: ${{ inputs.pr }}
           RUN: ${{ inputs.artifact_run_id }}
           PUBLIC: ${{ inputs.public_runners && '--public-runners' || '' }}
         run: |
-          args=(--require-names --key-env LEAK_GUARD_KEY --deny-env LEAK_GUARD_DENY --tree candidate --git candidate)
+          args=(--names --tree candidate --git candidate)
           if [ -n "$BASE" ]; then args+=(--range "$BASE..$HEAD"); else args+=(--range "$HEAD^!"); fi
           if [ -n "$PR" ]; then args+=(--metadata "$RUNNER_TEMP/pr-text.json"); fi
           if [ -n "$RUN" ]; then args+=(--artifact "$RUNNER_TEMP/artifacts"); fi
