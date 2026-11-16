@@ -102,7 +102,7 @@ variable "sentry_org" {
 variable "sentry_console_project_id" {
   type        = string
   description = "Numeric id of the Sentry project console. Not secret: set by pull request once the project exists."
-  default     = ""
+  default     = "4512439208378368"
 }
 
 variable "sentry_plugin_version" {

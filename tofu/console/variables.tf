@@ -66,7 +66,7 @@ variable "accounts_url" {
 variable "sentry_dsn" {
   type        = string
   description = "The Sentry project address (DSN) for console error reports (ui/worker/errors.ts). Not a secret: it only lets a sender add events. Empty: the Worker sends no report."
-  default     = ""
+  default     = "https://5ba561f696b449358f652e5a0c7b42c0@o4512102038372352.ingest.us.sentry.io/4512439208378368"
 
   validation {
     condition     = var.sentry_dsn == "" || can(regex("^https://[0-9a-f]+@[a-z0-9.-]+\\.sentry\\.io/[0-9]+$", var.sentry_dsn))
