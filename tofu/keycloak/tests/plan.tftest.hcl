@@ -394,8 +394,12 @@ run "sign_in_rule_flow_names_have_no_comma" {
 }
 
 # Synthetic DKIM tokens and SMTP key, in the forms scripts/aws/ses-mail gives.
-run "ses_off_by_default_adds_nothing" {
+run "no_tokens_adds_nothing" {
   command = plan
+
+  variables {
+    ses_dkim_tokens = []
+  }
 
   assert {
     condition     = length(cloudflare_dns_record.ses_dkim) == 0 && length(cloudflare_dns_record.ses_bounce_mx) == 0 && keycloak_realm.arcforge.smtp_server[0].host == "smtp.mx.cloudflare.net"
@@ -426,6 +430,15 @@ run "ses_records_while_mail_stays_on_cloudflare" {
   }
 }
 
+run "live_tokens_add_the_records_and_keep_mail_on_cloudflare" {
+  command = plan
+
+  assert {
+    condition     = length(cloudflare_dns_record.ses_dkim) == 3 && cloudflare_dns_record.ses_dkim[2].name == "xx33mioige4lnetkjd4phhclgiktudai._domainkey.accounts.arcforge.au" && keycloak_realm.arcforge.smtp_server[0].host == "smtp.mx.cloudflare.net"
+    error_message = "The arcforge-mail tokens add three seal key records; mail stays on Cloudflare."
+  }
+}
+
 run "ses_relay_sends_on_port_2587" {
   command = plan
 
@@ -447,7 +460,7 @@ run "ses_relay_sends_on_port_2587" {
   }
 }
 
-run "ses_relay_refused_without_records_or_key" {
+run "ses_relay_refused_without_the_smtp_key" {
   command = plan
 
   variables {

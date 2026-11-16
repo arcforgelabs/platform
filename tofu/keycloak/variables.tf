@@ -86,7 +86,8 @@ variable "recovery_codes_enabled" {
 variable "ses_dkim_tokens" {
   type        = list(string)
   description = "The three Easy DKIM tokens that `scripts/aws/ses-mail setup` prints. Public (they are in DNS). Empty: no SES records."
-  default     = []
+  # arcforge-mail account, ses-mail setup 16 Nov 2026 (Arc Deploy record).
+  default = ["bmoxnfhvxeonokg7gdwvrcebfgxrsewi", "i6akaagvqwxacf24nxkqsknpo3be3pz2", "xx33mioige4lnetkjd4phhclgiktudai"]
 
   validation {
     condition     = length(var.ses_dkim_tokens) == 0 || (length(var.ses_dkim_tokens) == 3 && alltrue([for t in var.ses_dkim_tokens : can(regex("^[a-z0-9]{32}$", t))]))
