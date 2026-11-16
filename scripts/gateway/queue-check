@@ -92,6 +92,9 @@ def load_lanes(path: str = LANES_FILE) -> dict:
     for name, row in rows.items():
         if not isinstance(row, dict) or row.get("lane") not in LANES:
             raise Refused(f"lanes.toml: {name} needs lane = one of {', '.join(LANES)}")
+        if row["lane"] != "named-go" and not all(isinstance(row.get(k), str) and row[k].strip() for k in ("owner", "control")):
+            # #1306 step 1e: a job with no typed go is an exemption from the go gate.
+            raise Refused(f"lanes.toml: {name} runs with no typed go, so it needs an owner and a control")
     return rows
 
 

@@ -209,3 +209,14 @@ The two test plans use a mocked GitHub provider and target only the organization
 resource, avoiding unrelated Platform imports. They prove the disabled default
 and the enabled minimal rule contract, not GitHub entitlement, gateway token
 admission, product CI correctness or live application. No apply test exists.
+
+## Security team (#1306 step 1h)
+
+`security-team.tf` makes the `security` team, the only code owner of the gate
+files (`.github/CODEOWNERS`). Samuel's account is its only member for now
+(16 Nov 2026); restricted accounts and other people join later, and only Samuel
+sends an invite. It is off (`security_team_enabled = false`) because the
+repository-scoped gateway credentials cannot manage an organization resource.
+After the team exists, change the gate lines of CODEOWNERS to
+`@arcforgelabs/security`. Required review for those paths waits for a member
+who is not the author.
