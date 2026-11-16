@@ -406,12 +406,12 @@ staff() {
     if ! status="$(curl --silent --show-error --connect-timeout 10 --max-time 30 \
       --request PUT --header "@$run/header" --header 'Content-Type: application/json' \
       --data-binary "@$run/actions.json" --output "$run/invite-response" --write-out '%{http_code}' \
-      "https://prod-keycloak.tail652898.ts.net/admin/realms/arcforge/users/$subject/execute-actions-email?lifespan=900")"; then
+      "https://prod-keycloak.tail652898.ts.net/admin/realms/arcforge/users/$subject/execute-actions-email?lifespan=3600")"; then
       die "invitation outcome uncertain; do not retry; inspect Keycloak/mail events and recipient first"
     fi
     [ "$status" = 204 ] ||
       die "invitation not confirmed (HTTP $status); do not retry; inspect Keycloak/mail events and recipient first"
-    say "Keycloak accepted staff action email for subject $subject (900 seconds); delivery and enrollment not yet proven"
+    say "Keycloak accepted staff action email for subject $subject (3600 seconds); delivery and enrollment not yet proven"
   done < <(jq -r 'to_entries[] | [.key, .value.subject] | @tsv' "$run/selected.json")
   if [ "$step" = staff-status ]; then jq -s . "$run/status.jsonl"; fi
 }
