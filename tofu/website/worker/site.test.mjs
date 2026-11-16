@@ -255,6 +255,13 @@ test("every catalogue box can take a notify request", () => {
   for (const key of Object.keys(boxes)) assert.ok(NOTIFY_PRODUCTS.includes(key), key);
 });
 
+test("the website plan forms can take a notify request", async () => {
+  for (const product of ["starter", "standard", "pro"]) {
+    const e = env();
+    assert.equal((await handleNotify(post("/notify", { ...notify, product }), e, NOW)).status, 200, product);
+  }
+});
+
 // ---- Unsubscribe ------------------------------------------------------------
 
 async function signedUp(e, extra = {}) {

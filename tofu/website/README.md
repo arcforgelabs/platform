@@ -42,7 +42,7 @@ The same as the Replit server, so no page or link changes:
   address. A log line holds the tag and the row id only, never a field.
 - `POST /notify`: "Notify me" for a product that is not on sale yet. Fields
   `email`, `product` (one of `NOTIFY_PRODUCTS`: the `catalogue/boxes.json`
-  keys and `enterprise`), `consent` (the ticked box, required), `news` (a
+  keys, the website plans `starter`, `standard` and `pro`, and `enterprise`), `consent` (the ticked box, required), `news` (a
   second, optional box) and the tracking fields. One row for each address and
   product. The row keeps the consent record the Spam Act 2003 asks for: the
   wording version (`CONSENT` in the Worker), the time, page and address. A new
