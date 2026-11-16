@@ -57,6 +57,9 @@ export type Offer = {
   gst_percent?: number
   ai_limit_aud_month?: number
   cancel_anytime?: boolean
+  // false: the buy button would be refused (a live draft price and no
+  // grant of the account covers it). The console shows it, not for sale.
+  on_sale?: boolean
 }
 const amount = (v: unknown) =>
   v === undefined ||
@@ -671,6 +674,12 @@ export async function handleCheckout(
     if (request.headers.get('origin') !== env.CHECKOUT_ORIGIN)
       reject(403, 'Origin not allowed')
     if (path === '/checkout/orders') {
+      // Live plans sell only in the console, where the buyer sees the
+      // price, GST, AI limit and cancel terms first (#1380). This
+      // anonymous route keeps only sandbox orders, so a locked price can
+      // never sell here without those terms.
+      if (live)
+        reject(410, 'Plans are in the console. Sign in and create an agent.')
       const body = await input(request)
       if (
         !body ||
@@ -679,9 +688,6 @@ export async function handleCheckout(
         reject(400, 'Only a catalogue selection is accepted')
       const product = catalogue(env).find((p) => p.sku === body.sku)
       if (!product) reject(400, 'Select an available product')
-      // No account yet, so no grant: in live mode only a locked price sells.
-      await admit(env, db, live, product!, null)
-      await requireGst(env, stripe, live, null)
       await verifyHuman(request, env, body.turnstile_token)
       // Admit a valid price once; recovery must replay the immutable order
       // even if the price is later archived after a successful, unseen effect.
@@ -1006,10 +1012,24 @@ function shownPrice(product: Product, price: Stripe.Price) {
   )
 }
 
-export function accountProducts(env: CheckoutEnv): Offer[] {
-  configured(env)
+export async function accountProducts(
+  env: CheckoutEnv,
+  accountId: string | null = null
+): Promise<Offer[]> {
+  const { db, live } = configured(env)
   const gst = gstRates(env) ? 10 : 0
   const cancel = /^bpc_[A-Za-z0-9]{1,64}$/.test(env.PORTAL_CONFIGURATION || '')
+  // The same rule as admit(): live, a draft price sells only with a grant.
+  const granted = new Set<string>()
+  if (live && accountId) {
+    const known = coupons(env)
+    const { results } = await db
+      .prepare('SELECT sku, promotion FROM account_grants WHERE account_id = ?')
+      .bind(accountId)
+      .all<{ sku: string; promotion: string }>()
+    for (const g of results ?? [])
+      if (known[g.promotion]?.products.includes(g.sku)) granted.add(g.sku)
+  }
   return catalogue(env).map((p) => ({
     sku: p.sku,
     label: p.label,
@@ -1020,5 +1040,6 @@ export function accountProducts(env: CheckoutEnv): Offer[] {
       ? { ai_limit_aud_month: p.router_budget_aud_month }
       : {}),
     cancel_anytime: cancel,
+    on_sale: !live || p.price_state === 'locked' || granted.has(p.sku),
   }))
 }

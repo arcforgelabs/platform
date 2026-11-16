@@ -21,6 +21,8 @@ Samuel, 12 November 2026: build everything with draft prices now and lock the pr
 
 The draft numbers come from the Price Analysis page of the API Pricing thread (12 November 2026): Personal (Plus) A$865, Team server A$11,465 (no AI, up to 20 users). That thread owns them.
 
+Locked on 16 November 2026 (Samuel): **Team server, A$13,940 a month + GST** (the plan "Developer ultra" on the price page: Vultr bare metal `vbm-6c-32gb-amd`, DeepSeek V4.1 Flash, 82% margin). Its `router_budget_aud_month` is A$2,010, the AI part of the page's A$2,471 cost (the box is A$439.03 + A$21.60 for one user). Its `draft_price_aud_month` field holds the locked amount: the runner admits no other field name. The Stripe price is the one with lookup key `team-server` after the next tofu/stripe apply; the old A$11,465 price is archived. Personal stays draft: the console shows it as not on sale. The other plans of the price page (Business lite A$415, Developer lite A$870, Developer heavy A$1,925) need a Vultr cloud server build first.
+
 ## Stripe prices
 
 `tofu/stripe` makes one Stripe product and price for each entry in `boxes.json` (monthly, A$, ex GST, from `draft_price_aud_month`) and in `credit-packs.json` (one-time, GST inclusive). Each price's `lookup_key` is the entry name. A changed amount makes a new price that takes the lookup key; the old price is archived, never deleted. Sandbox (test mode) only, until Samuel locks the prices.

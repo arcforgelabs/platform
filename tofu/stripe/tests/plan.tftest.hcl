@@ -21,7 +21,7 @@ run "one_monthly_price_per_box_with_its_lookup_key" {
   command = plan
 
   assert {
-    condition     = toset(keys(stripe_price.box)) == toset(keys(jsondecode(file("../../catalogue/boxes.json")))) && alltrue([for sku, p in stripe_price.box : p.lookup_key == sku && p.currency == "aud" && p.tax_behavior == "exclusive" && p.recurring[0].interval == "month"])
+    condition     = toset(keys(stripe_price.box)) == toset(keys(jsondecode(file("../../catalogue/boxes.json")))) && alltrue([for sku, p in merge(stripe_price.box, stripe_price.locked) : p.currency == "aud" && p.tax_behavior == "exclusive" && p.recurring[0].interval == "month"]) && stripe_price.box["personal"].lookup_key == "personal" && stripe_price.locked["team-server"].lookup_key == "team-server"
     error_message = "Each catalogue box has one monthly A$ price, ex GST, whose lookup_key is its product name."
   }
 
@@ -154,7 +154,33 @@ run "short_managed_product_descriptions_leave_draft_prices_unchanged" {
     error_message = "Managed products have one short factual description, without changing the strict catalogue schema."
   }
   assert {
-    condition     = alltrue([for sku, p in stripe_price.box : p.metadata["price_state"] == "draft"])
+    condition     = stripe_price.box["personal"].metadata["price_state"] == "draft"
     error_message = "Presentation changes do not release draft prices."
+  }
+}
+
+run "team_server_price_locked_at_samuels_price" {
+  command = plan
+  assert {
+    condition = (
+      stripe_price.locked["team-server"].unit_amount == 1394000 &&
+      stripe_price.locked["team-server"].tax_behavior == "exclusive" &&
+      stripe_price.locked["team-server"].lookup_key == "team-server" &&
+      stripe_price.locked["team-server"].metadata["price_state"] == "locked" &&
+      toset(keys(stripe_price.locked)) == toset(["team-server"])
+    )
+    error_message = "The team server sells at the price Samuel locked on 16 November 2026: A$13,940 a month, ex GST, a new price that takes the lookup key."
+  }
+  assert {
+    condition = (
+      stripe_price.box["team-server"].unit_amount == 1146500 &&
+      !stripe_price.box["team-server"].active &&
+      stripe_price.box["team-server"].metadata["price_state"] == "archived"
+    )
+    error_message = "The old draft price keeps its amount (no replace) and is archived in place, so the lock is one create and one update."
+  }
+  assert {
+    condition     = output.box_price_ids["team-server"] == stripe_price.locked["team-server"].id
+    error_message = "The console sells the locked price."
   }
 }
