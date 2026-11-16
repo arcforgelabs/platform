@@ -257,6 +257,25 @@ def router_key(client: str) -> dict:
     raise ValueError(f"{path} has no valid CLAWROUTER_API_KEY line")
 
 
+def twilio_box(client: str) -> dict:
+    """The box's Twilio sub-account SID and auth token from <box id>-twilio.env, or nothing.
+
+    twilio-box apply writes the file when the box file has a phone block
+    (docs/plans/customer-phone-numbers.md). No file: the box has no voice set-up.
+    """
+    path = os.path.join(SECRETS, f"{client}-twilio.env")
+    try:
+        with open(path) as f:
+            lines = f.read().splitlines()
+    except FileNotFoundError:
+        return {}
+    values = dict(line.partition("=")[::2] for line in lines if "=" in line)
+    sid, token = values.get("TWILIO_ACCOUNT_SID", ""), values.get("TWILIO_AUTH_TOKEN", "")
+    if not re.fullmatch(r"AC[0-9a-f]{32}", sid) or not re.fullmatch(r"[0-9a-f]{32}", token):
+        raise ValueError(f"{path} has no valid TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN lines")
+    return {"twilio_account_sid": sid, "twilio_auth_token": token}
+
+
 def internal_backup(client: str, initialize: bool = False) -> dict:
     """Read independent custody; only the fixed keys operation may create it."""
     writer, recovery = INTERNAL_BACKUP[client]
@@ -766,7 +785,8 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
             if login == "arcforge":
                 box_users = keycloak_box_users(account, client)
             secrets = {"tunnel_token": tunnel_token(outputs, client), **backup_keys(client),
-                       **customer_backup(client, initialize=mode != "check"), **router_key(client)}
+                       **customer_backup(client, initialize=mode != "check"), **router_key(client),
+                       **twilio_box(client)}
             run_env = ssh_env(outputs, env)
             ssh_ca = ssh_ca_key(outputs, client)
             expiry = support_expiry(outputs, client)

@@ -105,6 +105,24 @@ class MergeSecretsTests(unittest.TestCase):
                 self.assertNotEqual(self.merge(home, {**given, "clawrouter_api_key": bad}).returncode, 0)
                 self.assertEqual(path.read_bytes(), before)
 
+    def test_twilio_token_is_set_with_its_sid_and_bad_values_refused(self):
+        given = {**PROVIDER, "backup_passphrase": "synthetic-custody"}
+        sid, token = "AC" + "1" * 32, "f" * 32
+        with tempfile.TemporaryDirectory() as home:
+            path = Path(home) / ".openclaw/secrets.json"
+            self.assertFalse(json.loads(self.merge(home, given).stdout)["twilio_token"])
+            result = self.merge(home, {**given, "twilio_account_sid": sid, "twilio_auth_token": token})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(json.loads(result.stdout)["twilio_token"])
+            self.assertEqual(json.loads(path.read_text())["voiceCall"]["twilioAuthToken"], token)
+            self.assertNotIn(sid, path.read_text())
+            before = path.read_bytes()
+            for bad in ({"twilio_auth_token": token}, {"twilio_account_sid": sid},
+                        {"twilio_account_sid": "AC1", "twilio_auth_token": token},
+                        {"twilio_account_sid": sid, "twilio_auth_token": "short"}):
+                self.assertNotEqual(self.merge(home, {**given, **bad}).returncode, 0)
+                self.assertEqual(path.read_bytes(), before)
+
 
 if __name__ == "__main__":
     unittest.main()

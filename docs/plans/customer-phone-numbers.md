@@ -66,8 +66,13 @@ asked -> details sent -> bundle in review -> approved -> number bought -> live
    with its voice webhook. Off unless the box file has `phone:` (number, approved bundle, address).
    The parent Main key is read from OpenBao `kv-admin/twilio/parent` after one staff approval.
    Tests with a fake Twilio API (`scripts/twilio/test-twilio-box`).
-4. `tofu/modules/customer-gateway`: the `-voice` host, tunnel route, Cloudflare rule.
-   Box role: voice-call plugin config.
+4. Built in #1391: `tofu/modules/gateway-edge` adds `<box id>-voice` (DNS on the box tunnel, only
+   `^/voice/` paths to `localhost:3334`, everything else 404) when the box file has `phone:`.
+   `platform-customer-gateway` reads `<box id>-twilio.env`; the `openclaw-gateway` role puts the token
+   in `secrets.json` and turns on the stock voice-call plugin (Twilio, `publicUrl` on the voice host,
+   inbound open, the token as a SecretRef). Passes `openclaw config validate` on 2026.10.9.
+   Later: a Cloudflare rule that allows only POST and WebSocket upgrades on the voice host, and the
+   speech settings the first proof call shows are needed.
 5. Console: "Add a phone number" form, bundle submit, state shown to the customer.
 6. Usage job to Metronome, usage triggers, cancel path in the order runner.
 7. Proof on `c0test`: one real Australian number, one call in, one call out, then release.
@@ -79,6 +84,11 @@ asked -> details sent -> bundle in review -> approved -> number bought -> live
 | `twilio-main-auth-token` | by-hand | Twilio console only. Rotate once the clean-up (#1389) is done. |
 | `twilio-platform-key` | by-hand | Parent Main API key, OpenBao `kv-admin/twilio/parent`, read after one staff approval. |
 | `twilio-box-keys` | code-mint | Each box sub-account's auth token, made by `twilio-box apply`. |
+
+## Open points
+
+- Twilio region: sub-accounts are made in the United States region (US1). Twilio also has an
+  Australian region (AU1) with its own keys; move to it if customers ask for data in Australia.
 
 ## Not in V1
 
