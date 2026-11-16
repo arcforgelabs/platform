@@ -34,7 +34,16 @@ async function postJson<T>(path: string, body: unknown): Promise<T> {
   return (await res.json()) as T
 }
 
-export type Product = { sku: string; label: string }
+// The plan list (worker/checkout.ts Offer): the monthly price before GST, the
+// GST the Checkout adds, the AI spend limit, and whether cancel is open.
+export type Product = {
+  sku: string
+  label: string
+  price_aud_month?: number
+  gst_percent?: number
+  ai_limit_aud_month?: number
+  cancel_anytime?: boolean
+}
 
 // No account: a first box, whose account is made when it is paid. An
 // account is never made on its own (Samuel, 11 Nov 2026).

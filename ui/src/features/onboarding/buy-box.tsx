@@ -1,11 +1,38 @@
 import { useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
-import { AccountError, startOrder, useProducts } from '@/lib/accounts-api'
+import {
+  AccountError,
+  type Product,
+  startOrder,
+  useProducts,
+} from '@/lib/accounts-api'
 import { ApiError } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { readPurchaseIntent } from './purchase-intent'
+
+// A$ with cents only when there are cents: A$865, A$951.50.
+function aud(v: number) {
+  return (
+    'A$' +
+    v.toLocaleString('en-AU', {
+      minimumFractionDigits: Number.isInteger(v) ? 0 : 2,
+      maximumFractionDigits: 2,
+    })
+  )
+}
+
+// The price line of one plan: the amount before GST, and the total the
+// payment summary will show (Samuel, 16 Nov 2026: put the offer and the
+// spend in front of the buyer, fairly).
+function priceLine(p: Product) {
+  if (p.price_aud_month == null) return ''
+  const gst = p.gst_percent ?? 0
+  if (!gst) return `${aud(p.price_aud_month)} a month`
+  const total = Math.round(p.price_aud_month * (100 + gst)) / 100
+  return `${aud(p.price_aud_month)} a month + GST (${aud(total)} a month in total)`
+}
 
 // The Owner buys a box for one account. With no account, this is the first
 // box, and the person names the account too: the account is made when the
@@ -70,6 +97,8 @@ export function BuyBox({ account }: { account?: string }) {
   }
 
   const list = products.data ?? []
+  const priced = list.some((p) => p.price_aud_month != null)
+  const cancel = list.some((p) => p.cancel_anytime)
   const notConnected =
     products.error instanceof ApiError && products.error.status === 404
 
@@ -94,7 +123,7 @@ export function BuyBox({ account }: { account?: string }) {
               {list.map((p) => (
                 <label
                   key={p.sku}
-                  className='flex cursor-pointer items-center gap-3 rounded-md border p-3 text-sm has-checked:border-primary'
+                  className='flex cursor-pointer items-start gap-3 rounded-md border p-3 text-sm has-checked:border-primary'
                 >
                   <input
                     type='radio'
@@ -102,12 +131,37 @@ export function BuyBox({ account }: { account?: string }) {
                     value={p.sku}
                     checked={sku === p.sku}
                     onChange={() => setSku(p.sku)}
-                    className='accent-primary'
+                    aria-labelledby={`plan-${p.sku}`}
+                    aria-describedby={`plan-${p.sku}-terms`}
+                    className='mt-1 accent-primary'
                   />
-                  {p.label}
+                  <span className='flex flex-col gap-1'>
+                    <span id={`plan-${p.sku}`} className='font-medium'>
+                      {p.label}
+                    </span>
+                    <span
+                      id={`plan-${p.sku}-terms`}
+                      className='text-muted-foreground'
+                    >
+                      {priceLine(p)}
+                      {p.ai_limit_aud_month != null && (
+                        <span className='block'>
+                          AI use stops at {aud(p.ai_limit_aud_month)} a month.
+                        </span>
+                      )}
+                    </span>
+                  </span>
                 </label>
               ))}
             </fieldset>
+            {priced && (
+              <p className='text-sm text-muted-foreground'>
+                Billed each month until you cancel. The payment summary shows
+                any discount before you pay.
+                {cancel &&
+                  ' You can cancel any time in Billing. The plan stops at the end of the paid month.'}
+              </p>
+            )}
             {!account && (
               <div className='flex flex-col gap-2'>
                 <Label htmlFor='account-name'>Account name</Label>

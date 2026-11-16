@@ -23,7 +23,16 @@ describe('Create an agent', () => {
           return Response.json({ state: 'complete' })
         if (init?.method !== 'POST')
           return Response.json({
-            products: [{ sku: 'personal', label: 'Personal' }],
+            products: [
+              {
+                sku: 'personal',
+                label: 'Personal',
+                price_aud_month: 865,
+                gst_percent: 10,
+                ai_limit_aud_month: 20,
+                cancel_anytime: true,
+              },
+            ],
           })
         sent.push({ url, body: JSON.parse(String(init?.body)) })
         return Response.json(
@@ -35,6 +44,18 @@ describe('Create an agent', () => {
     const s = await renderRoute('/accounts/c7k2mq/buy', { me })
     const pay = s.getByRole('button', { name: 'Continue to payment' })
     await expect.element(pay).toBeDisabled()
+    // The offer and the spend before payment: price, GST total, AI limit,
+    // monthly billing and the way out.
+    await expect
+      .element(s.getByRole('radio', { name: 'Personal' }))
+      .toHaveAccessibleDescription(
+        /^A\$865 a month \+ GST \(A\$951\.50 a month in total\)\s*AI use stops at A\$20 a month\.$/
+      )
+    await expect
+      .element(s.getByText(/Billed each month until you cancel/))
+      .toHaveTextContent(
+        'You can cancel any time in Billing. The plan stops at the end of the paid month.'
+      )
     await s.getByRole('radio', { name: 'Personal' }).click()
     await s.getByLabelText('Agent name').fill('Acme helper')
     await pay.click()
