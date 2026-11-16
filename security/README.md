@@ -16,6 +16,8 @@ Each item has one home. The kind of item decides the home.
 | Flaw in our own published code | A private security advisory on the public repository (after go-public; until then, an issue here) |
 | Repeatable response steps | A runbook in [`runbooks/`](runbooks/) |
 
+The `security` label is in `.github/labels.json`. The next `tofu/github` apply creates it.
+
 A GitHub security advisory is only for a flaw in published code. GitHub offers advisories and private vulnerability reporting only on public repositories.
 
 ## Grafana Incident
