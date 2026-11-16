@@ -1294,7 +1294,9 @@ jobs:
   checks-workstation:
     needs: preflight
     if: needs.preflight.outputs.checks_workstation == 'true'
-    runs-on: ${{ needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
+    # GitHub's runner only: this lane turns on a real ufw firewall, and
+    # Blacksmith's VM kernel has no ip6tables rt module for ufw's IPv6 rules.
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
