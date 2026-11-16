@@ -73,7 +73,7 @@ Record the actual source and result; verify the post-apply plan. A revert also r
   names another. An older commit on main runs too, but it puts older
   settings back and can plan the delete of what main added since (for
   example a customer whose file that commit does not have yet); read the
-  plan before you type `yes`. No code floor stops an old commit yet. Like
+  plan before you type `yes`. Like
   `platform-role-self`, `apply` and
   `destroy-target` fetch that commit from GitHub into a new root-only folder
   on disk (`/var/lib/platform-tofu-source`, removed when the run ends)
@@ -89,6 +89,9 @@ Record the actual source and result; verify the post-apply plan. A revert also r
   with a local backend (its README, First run). Each state has a floor:
   `apply` and `destroy-target` refuse a commit behind the last commit applied
   to that state (`/var/lib/platform-tofu-applied`), before any key is read.
+  The floor is written when you type `yes`, so a failed or partial apply
+  also sets it; fix forward with a newer commit. A state with no floor file
+  yet (first apply after install) accepts any commit on main.
   Going back takes a root caller and `PLATFORM_TOFU_OLDER_COMMIT=<that
   commit>`; sudo drops that name, so an operator cannot set it (#1312).
 - **Other modes (#1312):** `list-outputs` runs in the plan's throwaway unit,

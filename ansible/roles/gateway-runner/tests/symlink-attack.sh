@@ -443,6 +443,10 @@ rm -f /tmp/fake-sops-ran-as-root /tmp/tofu-source-proof
 out="$(cd /tmp && printf 'no\n' | env PLATFORM_TOFU_OLDER_COMMIT="$newest" script -qec "platform-tofu apply tofu/bootstrap $old" /dev/null 2>&1)" || true
 grep -q 'not ahead of' <<<"$out" && [ ! -e /tmp/tofu-source-proof ] && pass "the override names one commit; another commit is still refused" || fail "override for another commit: $out"
 [ "$(cat /var/lib/platform-tofu-applied/bootstrap)" = "$newest" ] && pass "a run that was not applied leaves the floor" || fail "floor moved: $(cat /var/lib/platform-tofu-applied/bootstrap)"
+rm -f /tmp/fake-sops-ran-as-root /tmp/tofu-source-proof
+out="$(cd "$co" && setpriv --reuid=1991 --regid=1991 --init-groups -- env HOME=/home/op PLATFORM_TOFU_OLDER_COMMIT="$old" script -qec "sudo -n platform-tofu apply tofu/bootstrap $old" /dev/null </dev/null 2>&1)" || true
+grep -q 'not ahead of' <<<"$out" && [ ! -e /tmp/tofu-source-proof ] && [ ! -e /tmp/fake-sops-ran-as-root ] &&
+  pass "sudo drops PLATFORM_TOFU_OLDER_COMMIT: an operator cannot go back" || fail "operator override through sudo: $out"
 rm -rf /var/lib/platform-tofu-applied
 # The box state form keeps working: the commit is still the last argument.
 out="$(cd /tmp && platform-tofu apply tofu/customers@box-b12345 "$newest" </dev/null 2>&1)" || true

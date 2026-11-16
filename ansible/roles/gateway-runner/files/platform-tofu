@@ -539,12 +539,13 @@ main_source() { # <commit> <stack>
   applied="$APPLIED_DIR/$key"
   # The floor: never a commit behind the last one applied to this state
   # (#1312). Root only, for one named commit, may go back:
-  # PLATFORM_TOFU_OLDER_COMMIT=<that commit>. sudo drops the name, so an
-  # operator cannot set it.
+  # PLATFORM_TOFU_OLDER_COMMIT=<that commit>. This command runs as root for
+  # everyone, so the name check is the whole rule: the operator sudo rules
+  # set env_reset, which drops the name (symlink-attack.sh proves it).
   if [ -f "$applied" ] && [ ! -L "$applied" ]; then
     read -r v <"$applied" || v=""
     if [[ "$v" =~ ^[0-9a-f]{40}$ ]] && [ "$v" != "$1" ]; then
-      if [ "$(id -u)" = 0 ] && [ "${PLATFORM_TOFU_OLDER_COMMIT:-}" = "$1" ]; then
+      if [ "${PLATFORM_TOFU_OLDER_COMMIT:-}" = "$1" ]; then
         echo "platform-tofu: PLATFORM_TOFU_OLDER_COMMIT: $1 may be older than the last apply ($v)" >&2
       else
         floor=("$v")
@@ -564,7 +565,9 @@ main_source() { # <commit> <stack>
   echo "platform-tofu: $mode $2${workspace:+@$workspace} runs main's code at $1, not the caller's checkout" >&2
 }
 
-# After a good apply: the commit becomes this state's floor (main_source).
+# Once the operator types yes, before the apply: the commit becomes this
+# state's floor (main_source). A failed or partial apply may still change the
+# state, so it records the floor too; the fix is a newer commit of main.
 applied_commit() { # <commit>
   printf '%s\n' "$1" >"$applied.new"
   mv -f -- "$applied.new" "$applied"
@@ -585,8 +588,8 @@ apply() {
   tofu plan -input=false -out="$tmp/tfplan"
   read -r -p "Apply this plan to $stack${workspace:+@$workspace}? Type yes: " answer
   [ "$answer" = yes ] || die "not applied"
-  tofu apply -input=false "$tmp/tfplan"
   applied_commit "$sha"
+  tofu apply -input=false "$tmp/tfplan"
 }
 
 # One resource, by address, and nothing else. The plan must hold exactly one
@@ -623,8 +626,8 @@ if changes != [(sys.argv[1], ["delete"])]:
 ' "$address" || exit 1
   read -r -p "Destroy $address in $stack${workspace:+@$workspace}? Type yes: " answer
   [ "$answer" = yes ] || die "not destroyed"
-  tofu apply -input=false "$tmp/tfplan"
   applied_commit "$sha"
+  tofu apply -input=false "$tmp/tfplan"
 }
 
 raw() {
