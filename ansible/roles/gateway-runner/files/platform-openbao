@@ -3,7 +3,7 @@
 
     sudo platform-openbao <step> main|<40-character commit on main>
 
-Steps (tofu/prod-forge-openbao/README.md, "Install day", platform#219):
+Steps (tofu/prod-forge-openbao/README.md, "Install day"):
 
     bootstrap   scripts/openbao/gateway-bootstrap.sh
     playbook    ansible-playbook playbooks/openbao.yml
@@ -36,20 +36,20 @@ Steps (tofu/prod-forge-openbao/README.md, "Install day", platform#219):
                 token (one a stopped run left valid). Recovery key on stdin,
                 from staff-ceremony.sh --revoke-stray-root
     init        scripts/openbao/init.sh
-    staff       scripts/openbao/staff-setup.sh: staff and machine sign-in
-                (platform#220). Reads the recovery key on stdin, from
+    staff       scripts/openbao/staff-setup.sh: staff and machine sign-in.
+               Reads the recovery key on stdin, from
                 scripts/openbao/staff-ceremony.sh on a YubiKey workstation
     agent       ansible-playbook playbooks/openbao-agent.yml: the OpenBao
                 Agent on each machine that signs in with a certificate
     arc-keys    scripts/openbao/put-arc-keys.sh: Arc's keys into secret/arc/,
-                and the Claude link hand-off copy (platform#221)
+                and the Claude link hand-off copy
     handoff-clear
                 scripts/openbao/clear-handoff.sh: remove the hand-off copy
     gate        scripts/openbao/gate-audit.sh
     drill       scripts/openbao/restore-drill.sh
     unseal-playbook
                 ansible-playbook playbooks/openbao-unseal.yml: the transit
-                unseal box prod-forge-openbao-unseal (platform#675)
+                unseal box prod-forge-openbao-unseal
     unseal-init scripts/openbao/unseal-init.sh: init the unseal box once,
                 its transit key and the main OpenBao's transit token
     unseal-open scripts/openbao/unseal-open.sh: unseal the unseal box after
@@ -91,7 +91,7 @@ operator puts them in a pull request. Only a file with SOPS metadata is made
 readable; any other file stays root-only and is named as refused.
 
 A step holds the OpenBao lock alone and the gateway role lock shared
-(platform-role-self, platform#527): two OpenBao steps, or a step and a role
+(platform-role-self): two OpenBao steps, or a step and a role
 run, never overlap. Other gateway jobs may run beside it.
 """
 import importlib.machinery

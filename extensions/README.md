@@ -45,7 +45,10 @@ official reusable workflow for plugin monorepos (`openclaw/clawhub`
 `package-publish.yml`, pinned by commit).
 
 1. `pack`: `npm ci`, `npm test`, `npm run build --if-present`, then
-   `scripts/stage-release.py` (payload, leak and symlink checks), then
+   `scripts/stage-release.py` (payload, leak and symlink checks; the leak
+   check reads the keyed-hash deny list of
+   [`scripts/public-guard`](../scripts/public-guard/README.md) and refuses
+   without its key), then
    `clawhub package pack` makes the ClawPack.
 2. `publish`: ClawHub validates and publishes the ClawPack with
    `source_path: extensions/<name>`.

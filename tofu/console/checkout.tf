@@ -1,5 +1,4 @@
-# The console checkout (ui/worker/checkout.ts, ui/docs/checkout-test-mode.md,
-# platform#1078). Off until checkout_open is true; then all or none.
+# The console checkout (ui/worker/checkout.ts, ui/docs/checkout-test-mode.md). Off until checkout_open is true; then all or none.
 #
 #   /buy, /buy/status    the buy pages (the SPA shell and its static files)
 #   /checkout/*          order, status and Stripe session routes
@@ -18,7 +17,7 @@
 # Needs order_db_bound (the D1 order database) and, on the apply key,
 # Turnstile Sites Write (README, Credentials). The Stripe values come from
 # the apply env: a restricted key and the webhook endpoint's signing secret
-# (tofu/stripe, platform#815).
+# (tofu/stripe).
 
 variable "checkout_open" {
   type        = bool

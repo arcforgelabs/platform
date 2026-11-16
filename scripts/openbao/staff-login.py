@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sign in to OpenBao with a staff YubiKey (platform#220). Standard library only.
+"""Sign in to OpenBao with a staff YubiKey. Standard library only.
 
 Set BAO_ADDR, then run scripts/openbao/staff-login.py on your workstation.
 Open the link and use your YubiKey. The link carries the code, so you do not

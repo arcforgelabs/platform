@@ -1,6 +1,6 @@
 # Box catalogue
 
-The order runner (`platform-order-runner`, platform#1078) reads these two files from main. Nothing else decides what a paid order builds.
+The order runner (`platform-order-runner`) reads these two files from main. Nothing else decides what a paid order builds.
 
 | File | What it holds |
 | --- | --- |

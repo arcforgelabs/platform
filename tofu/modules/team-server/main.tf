@@ -1,4 +1,4 @@
-# One team server: a customer box on one bare metal host (platform#1097).
+# One team server: a customer box on one bare metal host.
 # The edge is the same as modules/customer-gateway (names, tunnel, Access,
 # bucket): keep the module call below in step with customer-gateway/edge.tf.
 # Only the host differs. It is its own module because a host address in
@@ -39,7 +39,7 @@ module "edge" {
   identity_provider_id   = var.identity_provider_id
 }
 
-# No tailnet (platform#986): the tunnel starts at first boot and is the only
+# No tailnet: the tunnel starts at first boot and is the only
 # way in, for the team and for the gateway's build runs alike.
 #
 # The Vultr provider cannot attach a firewall group to bare metal (no
@@ -75,7 +75,7 @@ resource "vultr_bare_metal_server" "gateway" {
     # The first-boot tunnel token is read once: a new value must never
     # replace the host and the team's state. On bare metal an os_id change
     # is an in-place PATCH that wipes the disks (provider 2.33.2 Update).
-    # A new OS is the next instance beside this one (platform#486).
+    # A new OS is the next instance beside this one.
     ignore_changes = [user_data, os_id]
   }
 }

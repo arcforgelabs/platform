@@ -1,7 +1,5 @@
 # Grafana Cloud alerts
 
-Related: [arcforgelabs/platform#155](https://github.com/arcforgelabs/platform/issues/155),
-[arcforgelabs/platform#185](https://github.com/arcforgelabs/platform/issues/185).
 
 This stack is the rule engine and the router for Arc Forge's own alerts, on
 Grafana Cloud stack `arcforgelabs`. Some hand-made parts are still outside it

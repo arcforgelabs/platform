@@ -9,7 +9,7 @@
 # built by CI with no secrets (scripts/clawrouter/check-bundle.sh). wrangler
 # made the Worker by hand before this stack (0.4.0 era, October 2026), so the
 # first apply imports it (import block at the end) and uploads the release:
-# an in-place upgrade (Arc's audit, platform#1276; #1279).
+# an in-place upgrade (Arc's audit).
 #
 # Only the script is managed here. These stay as they are and are not in this
 # stack: the custom domain clawrouter.arcforge.au, the usage queue consumer

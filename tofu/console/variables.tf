@@ -47,13 +47,13 @@ variable "zone_name" {
 
 variable "console_bundle_dir" {
   type        = string
-  description = "The bundle built from ui/ (dist/ and dist-worker/), checked by CI. The default is the bundle of this commit (bundle/), since the first deployment (platform#1166); empty means no Worker."
+  description = "The bundle built from ui/ (dist/ and dist-worker/), checked by CI. The default is the bundle of this commit (bundle/), since the first deployment; empty means no Worker."
   default     = "bundle"
 }
 
 variable "serve_hostname" {
   type        = bool
-  description = "Attach the Worker to the console address. The Access app is made first, so the address is never open. true since the first deployment (platform#1166); false takes the address away and keeps the Worker."
+  description = "Attach the Worker to the console address. The Access app is made first, so the address is never open. true since the first deployment; false takes the address away and keeps the Worker."
   default     = true
 }
 

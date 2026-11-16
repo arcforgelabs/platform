@@ -32,7 +32,7 @@ for openai in false true; do
     continue
   fi
   # The main chat is sandboxed, with a writable agent folder and the
-  # Gateway-side tools (platform#569).
+  # Gateway-side tools.
   if HOME="$home" OPENCLAW_STATE_DIR="$home/.openclaw" OPENCLAW_CONFIG_PATH="$home/.openclaw/openclaw.json" "${openclaw[@]}" sandbox explain --json >"$work/explain" 2>"$work/out" &&
     node -e '
       const p = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).sandbox;

@@ -67,7 +67,7 @@ run "two_customers" {
     error_message = "One shared support group, with the support address once."
   }
 
-  # No tailnet (platform#986): SSH through the tunnel, build token only.
+  # No tailnet: SSH through the tunnel, build token only.
   assert {
     condition     = module.gateway["cacme0"].ssh_hostname == "cacme0-ssh.arcforge.space" && output.gateways["cacme0"].ssh_hostname == "cacme0-ssh.arcforge.space"
     error_message = "Customer host: SSH through its tunnel at <client id>-ssh."
@@ -77,7 +77,7 @@ run "two_customers" {
     error_message = "One shared build service token, 90 days (code-mint limit)."
   }
 
-  # Support access only with the customer's grant (platform#986).
+  # Support access only with the customer's grant.
   assert {
     condition     = output.gateways["czed00"].support_open == true && output.gateways["cacme0"].support_open == false
     error_message = "Support opens only for a customer file with a running grant."
@@ -86,7 +86,7 @@ run "two_customers" {
   # Host
   assert {
     condition     = module.gateway["czed00"].host == "prod-gw-czed00-01" && module.gateway["cacme0"].host == "prod-gw-cacme0-02"
-    error_message = "Host label <env>-<role>-<client id>-<instance> (platform#514)."
+    error_message = "Host label <env>-<role>-<client id>-<instance>."
   }
 }
 
@@ -206,7 +206,7 @@ run "client_name_as_id_is_refused" {
   }
 
   variables {
-    client_id              = "horizon"
+    client_id              = "acmedental"
     login                  = "email_code"
     staff_emails           = ["ann@acme.example"]
     agent_name             = "Acme"

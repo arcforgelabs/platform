@@ -1,6 +1,6 @@
 # prod-forge-openbao
 
-One OpenBao, alone on its own Linode (platform#25, supplier approval
+One OpenBao, alone on its own Linode (supplier approval
 business#85). Linode 2GB (`g6-standard-1`) in Sydney (`ap-southeast`),
 US$12 a month.
 
@@ -33,7 +33,7 @@ It is applied by an operator only.
 
 ## Running it
 
-On the gateway (the new prod-forge-gateway, platform#215 step 4.1), as root.
+On the gateway (the new prod-forge-gateway), as root.
 The plan runs a copy of merged main; the apply fetches `<main commit>` itself:
 
 ```bash
@@ -62,8 +62,7 @@ which checks the granted scopes before it sends anything. No secret goes in argv
 
 Agents run every step on prod-forge-gateway as an operator. The
 operator has no root shell, so each root step runs through
-`sudo platform-openbao <step> <commit on main>` (gateway-runner role,
-platform#219). It fetches that commit and runs one fixed script. A step
+`sudo platform-openbao <step> <commit on main>` (gateway-runner role). It fetches that commit and runs one fixed script. A step
 that makes repo files leaves them SOPS-encrypted in
 `/var/lib/platform-openbao/out/<commit>-<step>/`, and the agent puts them in a
 pull request. Samuel touches a YubiKey and types his go. He never sees or

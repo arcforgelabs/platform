@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for the recommended workstation standard and its check (platform#201).
+"""Tests for the recommended workstation standard and its check.
 
     python3 -I scripts/workstation/test-recommended-setup.py
 """

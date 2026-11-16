@@ -1,7 +1,7 @@
 # Move every hand-built deployment into code
 
-Tracker: platform#199. Check: [`tofu/estate`](../../tofu/estate/README.md).
-Source list: the [Deployment Map](https://claude.ai/artifact/FhRiAKQcarZ9G5XvMGJdCn)
+Check: [`tofu/estate`](../../tofu/estate/README.md).
+Source list: the Deployment Map (a private page)
 (26 Oct 2026, from repository files; providers not queried).
 
 ## Rules (Samuel, 26 Oct 2026)
@@ -12,8 +12,8 @@ Source list: the [Deployment Map](https://claude.ai/artifact/FhRiAKQcarZ9G5XvMGJ
    deleted and shredded. Only what is needed is built again, from code.
 
 With the standing rules: one job per box; latest Ubuntu (26.04) unless a
-vendor needs older; one active SSH door per box (platform#194); boxes with
-secrets wait on OpenBao (platform#193); start from zero, no old data moved;
+vendor needs older; one active SSH door per box; boxes with
+secrets wait on OpenBao; start from zero, no old data moved;
 privileged writes only from prod-forge-gateway with a Deploy record; every
 live change waits on Samuel's go.
 
@@ -34,10 +34,10 @@ hand (packages, files, keys) and only hides it. A rebuild proves the code.
 
 | # | Deployment | Vendor | Today | Path | Owner | Waits on |
 |---|---|---|---|---|---|---|
-| 1 | prod-forge-work | Vultr | `tofu/work-gateway` scaffold exists; not applied. The live host is still hand-built | Rebuild from `tofu/work-gateway` with `svc-work-gateway` and the `openclaw-gateway` role, then delete the hand build (arcforgelabs/platform#176) | This plan | Samuel's go and a Deploy record; state and join credentials; OpenBao for runtime secrets; internal role entry point; dedicated tailnet tag after arcforgelabs/platform#452 |
+| 1 | prod-forge-work | Vultr | `tofu/work-gateway` scaffold exists; not applied. The live host is still hand-built | Rebuild from `tofu/work-gateway` with `svc-work-gateway` and the `openclaw-gateway` role, then delete the hand build | This plan | Samuel's go and a Deploy record; state and join credentials; OpenBao for runtime secrets; internal role entry point; dedicated tailnet tag later |
 | 1 | prod-forge-gateway (Linode 95292482) | Linode | **Done 27 Oct 2026**: deleted under Deploy record #292; the host built from code now has the name | **First (Samuel, 26 Oct 2026).** `tofu/prod-forge-gateway` builds `prod-forge-gateway-next`; the gateway-runner role sets it up, with operator sudo rules in code. Every key made new, nothing copied. LiteLLM retires (infrastructure#441); Caddy, customer WireGuard edge and alert receiver retire. Then delete the old host (closes security#10). Steps: tofu/prod-forge-gateway/README.md | This plan (#150) | Samuel's go for the old host delete |
 | 2 | prod-monitoring | Linode | Scripts; SSH open to the internet (infrastructure#306) | **Deleted 4 Nov 2026** with its volume, from `tofu/retire` (Deploy #654). Grafana Cloud took its alerts (#155); RustDesk runs direct (#173) | #155 | Done |
-| 3 | prod-horizon, prod-embark | Linode | By hand; customer data | New `customers/<client id>.yaml` each, start from zero (#117). The new box is `prod-gw-<client id>-01` (#514), so its label never clashes with the old box; delete the old box after the new one passes its restore test (#486) | #117 | First customer file; OpenBao |
+| 3 | the hand-built cw81sz and cjh3pa boxes | Linode | By hand; customer data | New `customers/<client id>.yaml` each, start from zero (#117). The new box is `prod-gw-<client id>-01` (#514), so its label never clashes with the old box; delete the old box after the new one passes its restore test (#486) | #117 | First customer file; OpenBao |
 | 4 | prod-forge-postgres | Linode | By hand; no known purpose | Delete and shred (rule 2) | Thread "Secure Linode sign-in with staff Keycloak" | Samuel's go (card in that thread) |
 | 4 | Recovery drill box | Linode | Exists? (infrastructure#302) | If the estate plan finds it: delete and shred (rule 2) | This plan | Estate plan |
 | 4 | Old hub backups | Backblaze B2 | No code | Delete and shred (rule 2; no Backblaze) | Map section 04 | Samuel's go |

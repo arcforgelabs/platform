@@ -1,12 +1,12 @@
 # Hardware
 
 Physical business hardware that is not a cloud box. Operator workstations and
-their tailnet tags are in `tofu/tailscale/devices.yaml` (platform#173). This
+their tailnet tags are in `tofu/tailscale/devices.yaml`. This
 list holds the rest, including spares.
 
 | Device | Kind | State | On the tailnet | Notes |
 |---|---|---|---|---|
-| raspberrypi | Raspberry Pi | Spare. To be wiped from scratch. | No (removed by Samuel, 26 Oct 2026, platform#194) | Possible test box. Small memory, so maybe too small for an agent. It ran the first monitoring stack. A newer Pi makes it more useful. |
+| raspberrypi | Raspberry Pi | Spare. To be wiped from scratch. | No (removed by Samuel, 26 Oct 2026) | Possible test box. Small memory, so maybe too small for an agent. It ran the first monitoring stack. A newer Pi makes it more useful. |
 
 ## Use a spare again
 

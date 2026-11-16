@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Encrypt the Wazuh cloud audit's Tailscale OAuth client into
-# secrets/wazuh/cloud-audit-tailscale.sops.yaml, with no paste (platform#185).
+# secrets/wazuh/cloud-audit-tailscale.sops.yaml, with no paste.
 # Run it on the workstation, in a checkout of main:
 #
 #   scripts/wazuh/encrypt-tailscale-audit-client [--copied]

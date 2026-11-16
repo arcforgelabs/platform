@@ -1,4 +1,4 @@
-# The door (platform#599, step 2): a way into the live host for updates and
+# The door (step 2): a way into the live host for updates and
 # repairs, with no rebuild. door-startup.sh runs at every boot and installs a
 # timer that copies the instance metadata value "door-key" into a second
 # authorized_keys file for root. So the door opens and closes with a plain

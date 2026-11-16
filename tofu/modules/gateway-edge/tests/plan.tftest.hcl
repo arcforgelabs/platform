@@ -223,7 +223,7 @@ run "token_built_in_code_with_a_tunnel_secret" {
   }
   assert {
     condition     = length(data.cloudflare_zero_trust_tunnel_cloudflared_token.gateway) == 0
-    error_message = "With a tunnel secret, a plan never reads the token from Cloudflare (platform#633)."
+    error_message = "With a tunnel secret, a plan never reads the token from Cloudflare."
   }
   assert {
     condition = nonsensitive(jsondecode(base64decode(output.host_secrets.tunnel_token))) == {

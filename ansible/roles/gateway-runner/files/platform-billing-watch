@@ -6,7 +6,7 @@ It takes no argument and no input from any person. Off until the go-live
 Deploy record: a reviewed pull request sets platform_billing_watch_enabled
 for the gateway, and the role run writes the enabled marker.
 
-The design is platform#819 (Samuel, 6 November 2026): day 0 the box is
+The design (Samuel, 6 November 2026): day 0 the box is
 locked, day 3 the last copy is kept and the box is removed, day 30 the copy
 is gone. Export stays free. A payment opens the box again in minutes.
 

@@ -1,5 +1,5 @@
 ---
-# Support sessions over SSH (platform#986): Cloudflare Access signs a
+# Support sessions over SSH: Cloudflare Access signs a
 # short-lived certificate for each session, and only while the customer's
 # grant is open (tofu/customers). sshd trusts that CA for the arcforge user,
 # for the support address's name only. The gateway's own key still uses

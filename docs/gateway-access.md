@@ -79,7 +79,7 @@ Record the actual source and result; verify the post-apply plan. A revert also r
   on disk (`/var/lib/platform-tofu-source`, removed when the run ends)
   before they read any credential, print the commit, and run OpenTofu there
   (#1306 step 1b; the idea is from
-  [PR #484](https://github.com/arcforgelabs/platform/pull/484)). They never
+  PR #484). They never
   run the operator's checkout. A branch name, `main`, a short commit or a
   commit that is not on main stops the run with nothing read. `apply` shows
   the plan and asks for confirmation. Write the commit on the Deploy record.
@@ -195,7 +195,7 @@ new box records in `tofu/console` (the box list may only gain records, and
 the order's box is one of them), and run only the fixed
 customer jobs. The order's product gives the box its build type through the
 catalogue on main, and each build type has its own exact plan list: a
-standard box may not make bare metal, and a team server (platform#1097) may
+standard box may not make bare metal, and a team server may
 not make a Linode. It opens and closes its own Deploy record per order. A
 surprise leaves the record open and stops that order; other orders go on. The
 third stopped order, bad data from the console or `platform-order-runner halt`
@@ -233,7 +233,7 @@ halt latch, the runner API token file, a read-only Stripe
 key). Both key files are placed as code, with no root shell:
 `sudo -n platform-console runner-token main` copies the console API token
 from the `tofu/console` outputs, and `place-key
-order-runner/stripe-restricted-key` takes the Stripe key on stdin. Until the standing backup-key minter exists (platform#812), stage 7 of
+order-runner/stripe-restricted-key` takes the Stripe key on stdin. Until the standing backup-key minter exists, stage 7 of
 each order waits: the runner asks once on the order's Deploy record for one
 attended `mint-token mint <box>-gw-backups ...` (the line is in the comment)
 and goes on at its next tick once the key file is there. Each stage's time is
@@ -251,7 +251,7 @@ At the time of writing (check the owner files above):
 | `sudo -n platform-tofu new-state-key tofu/<stack>` | Print a new encrypted state passphrase file |
 | `sudo -n platform-tofu list-outputs tofu/<stack>` | Read the stack's outputs (addresses, IDs). Each sensitive output shows as `<sensitive>` |
 | `sudo -n platform-tofu plan\|apply\|destroy-target\|list-outputs tofu/customers@box-<box id>` | The same forms (apply and destroy-target with `<main commit>` last) on the own state of one customer box ([tofu/customers](../tofu/customers/README.md#one-state-for-each-box)). It has its own lock, so it runs beside other boxes |
-| `sudo -n platform-testbox plan main` / `sweep <deploy record> main [<plan id> ...]` / `show <run id>` | Internal test boxes (platform#804): `plan` shows the plans, cost and Crabbox commands and calls no provider; `sweep` makes, tests and deletes one cloud box per enabled plan from main's code; `show` prints one run's manifests and the Crabbox machine lists taken after each plan |
+| `sudo -n platform-testbox plan main` / `sweep <deploy record> main [<plan id> ...]` / `show <run id>` | Internal test boxes: `plan` shows the plans, cost and Crabbox commands and calls no provider; `sweep` makes, tests and deletes one cloud box per enabled plan from main's code; `show` prints one run's manifests and the Crabbox machine lists taken after each plan |
 | `sudo -n <script> ...` for each `platform_mint_scripts` entry | Mint or place a key (`mint-token`, `linode-mint-token`, `place-key`, ...), run a role or job (`platform-role-self`, `platform-openbao`, `platform-wazuh`, `platform-workstation`, `platform-customer-gateway`, `platform-staff-keycloak`, `platform-console migrate|stripe-values|runner-token`, `platform-order-setup vultr-keys|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes|keycloak-host-key-scopes <main SHA>`, `backup-key <box id> <main SHA>`, `place-key|replace-key <slot>` and `remove-key vultr-owner`), staff Keycloak jobs |
 
 
@@ -563,7 +563,7 @@ Put the change in code. Do not ask for a password.
 
 If a README or script tells you to run a root-only form or to send a sudo
 password, it is stale. Do not run it; follow the routes above and fix the
-README in your pull request. Open work: platform#608.
+README in your pull request.
 
 ## Internal activation inputs
 
@@ -614,7 +614,7 @@ typed yes when the task authority already covers the step: the
 |---|---|
 | identity@ Google sign-in with his YubiKey on workstation-01 | A one-hour Google token for a GCP stack (`scripts/gcp/place-token`) |
 | Bitwarden unlock on workstation-01 | The `forge-agent` key for gateway SSH (Bitwarden SSH agent), and a key read by `bitwarden-guard` that is not in OpenBao yet |
-| YubiKey sign-in in the window that `scripts/openbao/staff-approve.sh` opens (with `--expect`, no typed `yes`) | One batch of `mint-token` and `linode-mint-token` runs, at most 8: each run reads the Cloudflare master or the Linode parent from OpenBao once (platform#221, #690) |
+| YubiKey sign-in in the window that `scripts/openbao/staff-approve.sh` opens (with `--expect`, no typed `yes`) | One batch of `mint-token` and `linode-mint-token` runs, at most 8: each run reads the Cloudflare master or the Linode parent from OpenBao once |
 | A provider console click (for example **Copy** on a new Tailscale OAuth client) | Only where the provider has no API; `scripts/gateway/place-copied` then moves it with no paste |
 
 ### Rehearsal before the ask
@@ -645,7 +645,7 @@ A fix found here goes into the job's own files and runs under the same go
 
 Use a queue go only where the [decision framework](decision-framework.md)
 asks for one, for example a production change outside the approved scope
-(case D). Then one go covers every job on a Deploy queue issue (platform#696).
+(case D). Then one go covers every job on a Deploy queue issue.
 The go names no commit; each job checks itself when it runs. Steps:
 
 1. Open a **Deploy queue** issue (`.github/ISSUE_TEMPLATE/deploy_queue.yml`).
@@ -730,7 +730,7 @@ The lock is in code. `platform-role-self` holds
 tools every other job uses. Every other job (`platform-tofu`,
 `platform-openbao`, `platform-wazuh`, `platform-workstation`,
 `platform-console`) holds it shared,
-plus a lock for its own stack or target (platform#527).
+plus a lock for its own stack or target.
 
 The locks are the only rule for which jobs run together, for every caller:
 an operator at a workstation, Arc or Aegis. There is no
@@ -827,7 +827,7 @@ role run like any other: it needs its own Deploy record.
 
 ### One sign-in for a batch of mints
 
-Plan every mint of a step together, so that Samuel signs in once (platform#690):
+Plan every mint of a step together, so that Samuel signs in once:
 
 1. List each mint command in the Deploy record.
 2. Run each command with `--preflight` on the gateway. It checks every input

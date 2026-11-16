@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Replays sample events through a running Wazuh manager's logtest socket and
-checks which rule fires (platform#185). Run as root on a host with
+checks which rule fires. Run as root on a host with
 wazuh-manager 4.14 and the arcforge_*.xml rules installed:
 
     sudo python3 -I ansible/roles/wazuh-manager/tests/test-rules.py

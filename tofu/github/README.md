@@ -98,7 +98,6 @@ GitHub job token is limited to one repository. Do not turn this table into a
 blanket org check, run a workstation settings write, expand an App grant, or
 apply Platform's unrelated pending labels. Activation remains blocked on a
 supported gateway-owned product-policy route using already-authorized access.
-Related: [platform#97](https://github.com/arcforgelabs/platform/issues/97).
 
 ## Platform product policy
 
@@ -147,9 +146,9 @@ approval gate, independent review must verify that real plan.
 
 ## Completed approval-policy repair
 
-[PR #858](https://github.com/arcforgelabs/platform/pull/858) merged as
+PR #858 merged as
 6098a519796945bb7c091b3d74b27baad00deaba.
-[Deploy #857](https://github.com/arcforgelabs/platform/issues/857) is closed.
+Deploy #857 is closed.
 Source and live policy match the Platform product policy above.
 Do not apply this stack again to complete that repair.
 Do not retry its stale managed publication receipt.

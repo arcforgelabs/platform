@@ -1,5 +1,5 @@
 ---
-# Data backup to Cloudflare R2 with restic (platform#201). The machine comes
+# Data backup to Cloudflare R2 with restic. The machine comes
 # from code; only the operator's home is backed up, without caches, build
 # output and virtual machine images.
 #

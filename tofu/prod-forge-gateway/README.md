@@ -1,6 +1,6 @@
 # prod-forge-gateway
 
-The admin hub, built from code (platform#150, #199). It replaces the
+The admin hub, built from code. It replaces the
 hand-built Linode 95292482 (made 8 Aug 2025, never rebuilt). Samuel chose a
 fresh build on 26 Oct 2026: no old data comes across, every key is made new,
 then the old host is destroyed.

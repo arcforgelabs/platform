@@ -1,4 +1,4 @@
-# The console's D1 order database (platform#1078): paid orders, the runner's
+# The console's D1 order database: paid orders, the runner's
 # record of each order, the account audit and credit rows. Its tables are
 # ui/worker/migrations, applied in their pinned order (SHA256SUMS) by the
 # installed gateway job platform-console migrate (scripts/console/migrate.py).

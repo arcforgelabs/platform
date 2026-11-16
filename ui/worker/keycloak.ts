@@ -1,4 +1,4 @@
-// Customer accounts in Keycloak (platform#821). An account is an
+// Customer accounts in Keycloak. An account is an
 // Organization: alias = account ID. Roles are the Organization's own groups
 // /owners and /admins; a box's user list is /boxes/<box id>/operate and
 // /boxes/<box id>/administer. The Worker reaches the admin API through the
@@ -621,7 +621,7 @@ export class KeycloakDirectory implements AccountsDirectory {
     )
   }
 
-  // Waits on Samuel's choice of how a member leaves (platform#821): the
+  // Waits on Samuel's choice of how a member leaves: the
   // console-accounts key cannot remove a membership in Keycloak 26.8.1.
   async removeMember(): Promise<void> {
     throw new KeycloakError(501, 'remove member is not built yet')

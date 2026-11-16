@@ -1,10 +1,9 @@
 # ClawSweeper Worker stack
 
-The ClawSweeper Worker `clawsweeper-public` for our public repositories
-(Deploy platform#1059). It is the hosted lane of upstream ClawSweeper: it
+The ClawSweeper Worker `clawsweeper-public` for our public repositories.
+It is the hosted lane of upstream ClawSweeper: it
 takes the GitHub App's webhooks, keeps the review queue, and starts
-`sweep.yml` in `arcforgelabs/clawsweeper` on a GitHub runner. Explainer:
-https://claude.ai/artifact/3Sff4ikiDxBPDjxj8HYBVz (section 06).
+`sweep.yml` in `arcforgelabs/clawsweeper` on a GitHub runner.
 
 ```text
 GitHub App arc-forge-clawsweeper webhook (public targets only)

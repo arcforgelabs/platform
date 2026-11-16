@@ -1,5 +1,5 @@
-# keycloak: the Arc Forge sign-in (platform#170; Keycloak, self-hosted, by
-# Samuel's decision on platform#175). One realm for staff and every customer.
+# keycloak: the Arc Forge sign-in (Keycloak, self-hosted, by
+# Samuel's decision). One realm for staff and every customer.
 # Each customer is a Keycloak Organization inside it, so there is one OpenID
 # issuer: OpenClaw Enterprise takes one issuer per install, and the claw gates
 # and the console all trust the same one.
@@ -44,7 +44,7 @@ resource "keycloak_realm" "arcforge" {
   admin_permissions_enabled = true
 
   # The Arc Forge sign-in pages and sign-in emails (console release JAR,
-  # installed by ansible/roles/keycloak; email design platform#575). The
+  # installed by ansible/roles/keycloak). The
   # account console keeps Keycloak's own.
   login_theme = "arcforge"
   email_theme = "arcforge"
@@ -70,7 +70,7 @@ resource "keycloak_realm" "arcforge" {
   access_token_lifespan    = "5m"
   # Links in emails an admin sends (account invite, security key, set-up)
   # last 24 hours: an account invite (Keycloak uses this value for it) must
-  # outlast a teammate's day (platform#821, design review Q4; was 15 minutes,
+  # outlast a teammate's day (design review Q4; was 15 minutes,
   # #575). Staff invites pass their own 15 minutes. Reset and confirm links
   # keep the 5-minute default.
   action_token_generated_by_admin_lifespan = "24h"
@@ -87,7 +87,7 @@ resource "keycloak_realm" "arcforge" {
 
   # Sign-in mail, by SMTP (Keycloak has no other way to send). Two relays:
   #   cloudflare  Cloudflare Email Service, port 465 with implicit TLS, the
-  #               only port it offers (platform#549, Samuel 2 Nov 2026).
+  #               only port it offers (Samuel 2 Nov 2026).
   #               Linode closes 465 on new accounts.
   #   ses         Amazon SES in Sydney, port 2587 with STARTTLS: an extra
   #               port that host mail blocks do not cover (mail-ses.tf;
@@ -421,7 +421,7 @@ resource "keycloak_role" "role" {
 # Legacy flat "groups" compatibility claim; never use it for a new grant.
 # New authorization consumers must match complete group_paths instead.
 # Current Gateway Access and console list admission are email-based. The old
-# platform#172 group-gate proposal is not the deployed source contract.
+# group-gate proposal is not the deployed source contract.
 resource "keycloak_openid_client_scope" "groups" {
   realm_id               = keycloak_realm.arcforge.id
   name                   = "groups"

@@ -38,7 +38,7 @@ variable "console_hostname" {
 
 # Off until the restricted apply key has Tax Rates and Customer portal write
 # (register row stripe-tofu-live-apply). Keys made before 14 Nov 2026 may
-# lack them, and the first live order (platform#1166) must not wait on it.
+# lack them, and the first live order must not wait on it.
 # A one-line pull request turns it on, then one apply.
 variable "tax_and_portal" {
   type        = bool

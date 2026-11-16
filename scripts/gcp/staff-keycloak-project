@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Set up the Google Cloud project for the staff Keycloak box, once
-# (tofu/staff-keycloak-host, platform#182). Run on workstation-01, signed in
+# (tofu/staff-keycloak-host). Run on workstation-01, signed in
 # as identity@ with a YubiKey in its own gcloud folder:
 #
 #   export CLOUDSDK_CONFIG="$HOME/.config/gcloud-identity"

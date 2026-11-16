@@ -47,7 +47,7 @@ run "one_realm_with_organizations_and_no_self_sign_up" {
 
   assert {
     condition     = keycloak_realm.arcforge.smtp_server[0].host == "smtp.mx.cloudflare.net" && keycloak_realm.arcforge.smtp_server[0].port == "465" && keycloak_realm.arcforge.smtp_server[0].ssl && keycloak_realm.arcforge.smtp_server[0].auth[0].username == "api_token"
-    error_message = "Mail goes through Cloudflare Email Service: port 465 with implicit TLS, signed in with the Email Sending token (platform#549)."
+    error_message = "Mail goes through Cloudflare Email Service: port 465 with implicit TLS, signed in with the Email Sending token."
   }
 
   assert {
@@ -173,7 +173,7 @@ run "events_are_logged_for_monitoring" {
 
   assert {
     condition     = alltrue([for e in keycloak_realm_events.application : e.events_enabled && e.admin_events_enabled && e.admin_events_details_enabled && e.events_listeners == toset(["jboss-logging"]) && e.events_expiration == 7776000])
-    error_message = "Sign-in and admin events, with details, go to jboss-logging for 90 days (platform#185)."
+    error_message = "Sign-in and admin events, with details, go to jboss-logging for 90 days."
   }
 
   assert {

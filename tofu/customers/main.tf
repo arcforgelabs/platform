@@ -1,5 +1,5 @@
 # customers: one customer OpenClaw Gateway for each box in
-# customers/<client id>.yaml (platform#117). A version 1 file is one box; a
+# customers/<client id>.yaml. A version 1 file is one box; a
 # version 2 file lists its boxes (customers/README.md). Adding a file or a box
 # adds a Gateway; this file never changes for a new customer. The reference build is prod-golden, made by hand on
 # 18 October 2026 (New Customer Gateway page, Test build tab).
@@ -36,7 +36,7 @@ locals {
 
   # The order runner writes build for a box that is not standard (the
   # catalogue gives it; a person never chooses it). A team server is one bare
-  # metal host with the same edge (platform#1097). Any other value goes to
+  # metal host with the same edge. Any other value goes to
   # module.gateway, which refuses it.
   team_boxes     = { for k, b in local.state_boxes : k => b if try(b.build, "standard") == "team-server" }
   standard_boxes = { for k, b in local.state_boxes : k => b if !contains(keys(local.team_boxes), k) }
@@ -45,7 +45,7 @@ locals {
   support_emails = sort(distinct([for c in local.customers : c.support_email]))
 
   # A grant opens access only when it names its end, who granted it and where
-  # their written OK is recorded (platform#986). The support_grants check
+  # their written OK is recorded. The support_grants check
   # below reports a bad grant; this keeps it closed meanwhile.
   grant_ok = {
     for k, c in local.boxes : k => try(
@@ -115,7 +115,7 @@ resource "cloudflare_zero_trust_access_group" "support" {
 }
 
 # One token for the gateway's build runs to every customer host's sshd,
-# through each host's tunnel (platform#986). Only the gateway holds its
+# through each host's tunnel. Only the gateway holds its
 # secret: platform-customer-gateway reads it from the sensitive output below.
 # Register row: docs/secrets/register.toml (customers-build-service-token).
 resource "cloudflare_zero_trust_access_service_token" "build" {
@@ -193,7 +193,7 @@ module "gateway" {
   gateway_ssh_public_key = var.gateway_ssh_public_key
   build_service_token_id = local.build_token_id
   # The customer grants support access through the end of the until day,
-  # UTC (platform#986). yamldecode turns an unquoted date into an RFC 3339
+  # UTC. yamldecode turns an unquoted date into an RFC 3339
   # time; keep the day, and end at 00:00 UTC on the next one.
   support_until = local.grant_ok[each.key] ? timeadd("${substr(tostring(each.value.support_access.until), 0, 10)}T00:00:00Z", "24h") : null
 }
@@ -224,8 +224,8 @@ module "team_server" {
 }
 
 # The file name is the client ID, so they can never disagree. The display
-# name is the only place the client's real name is written (platform#514).
-# A grant names who made it and where it is recorded (platform#986).
+# name is the only place the client's real name is written.
+# A grant names who made it and where it is recorded.
 check "support_grants" {
   assert {
     condition     = alltrue([for k, c in local.boxes : try(c.support_access, null) == null || local.grant_ok[k]])

@@ -1,4 +1,4 @@
-// The console runner API (platform#1078): the order runner on
+// The console runner API: the order runner on
 // prod-forge-gateway pulls its work here and reports back. The gateway takes
 // no inbound call; it calls out, through its own Access app with one service
 // token (tofu/console runner.tf), and the Worker checks that token's

@@ -1,5 +1,5 @@
 ---
-# Customer Gateways are not on the tailnet (platform#986). The gateway reaches
+# Customer Gateways are not on the tailnet. The gateway reaches
 # them through their own Cloudflare tunnel, so a host built before that
 # change leaves the tailnet here, and Tailscale is removed. The run itself
 # comes through the tunnel, so leaving the tailnet does not cut it off.

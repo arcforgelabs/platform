@@ -1,4 +1,4 @@
-# console: the Platform console at platform.arcforge.au (platform#170). The
+# console: the Platform console at platform.arcforge.au. The
 # console code is in ui/ (moved from arcforgelabs/console); this stack holds the parts
 # that need our keys or customer data:
 #
@@ -177,7 +177,7 @@ resource "cloudflare_workers_custom_domain" "console" {
   depends_on = [cloudflare_zero_trust_access_application.console]
 }
 
-# The file name is the client ID, so they can never disagree (platform#514).
+# The file name is the client ID, so they can never disagree.
 check "file_names" {
   assert {
     condition     = alltrue([for k, c in local.customers : try(c.id, k) == k])

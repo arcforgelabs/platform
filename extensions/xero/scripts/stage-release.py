@@ -2,6 +2,7 @@
 """Stage the reviewed, generic OpenClaw Xero package; never publish it."""
 import argparse
 import hashlib
+import importlib.util
 import json
 import re
 import shutil
@@ -23,36 +24,22 @@ FORBIDDEN_DOCS = {
     "limits.md",
 }
 PUBLIC_DOCS = {"install.md", "oauth-mfa.md", "api-vs-cdp-map.md"}
-HOUSE_ACCOUNT = "arcforge"
-# Leak guard: names that must never reach a public package. Former customers stay
-# listed even after their sub-account is removed.
-STATIC_MARKERS = (
-    r"horizonprodental", r"gandalf\.arcforge", r"prod-horizon", r"horizon pro health",
-    r"accounts@horizon", r"seazona", r"caleb", r"embarkearthworks", r"gandalf",
-    r"lab-flow", r"lab flow", r"~/repos/",
-)
+# Leak guard: customer names live only in the keyed-hash deny list
+# (scripts/public-guard/denylist.py), never in this file. Former customers stay
+# listed there. A plain marker here is for a path, never a name.
+STATIC_MARKERS = re.compile(r"~/repos/", re.I)
 
 
-def _loose_name(value: str) -> str:
-    """Match a customer name however it is written: kebab, spaced, joined."""
-    words = [re.escape(word) for word in re.split(r"[\s._-]+", value.strip()) if word]
-    return r"[\s._-]?".join(words)
+def deny_matcher():
+    """The keyed-hash deny list. Without its key or its list, staging refuses."""
+    spec = importlib.util.spec_from_file_location("denylist", REPO / "scripts" / "public-guard" / "denylist.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    try:
+        return module.Matcher.ready()
+    except module.NotReady as exc:
+        raise ValueError(f"deny list not ready, refusing to stage: {exc}") from None
 
-
-def customer_markers() -> list[str]:
-    """Customer names from sub-accounts/*/bundle.json, never hard-coded here."""
-    markers: list[str] = []
-    for bundle in sorted((REPO / "sub-accounts").glob("*/bundle.json")):
-        payload = json.loads(bundle.read_text())
-        if payload.get("client") == HOUSE_ACCOUNT:
-            continue
-        for value in (payload.get("client"), payload.get("display_name")):
-            if value:
-                markers.append(_loose_name(str(value)))
-    return markers
-
-
-MARKERS = re.compile(r"(?i)(" + "|".join([*STATIC_MARKERS, *customer_markers()]) + r")")
 
 def copy_connector(dest: Path):
     for source in CONNECTOR.rglob("*"):
@@ -75,16 +62,16 @@ def copy_connector(dest: Path):
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, target)
 
-def validate(root: Path):
+def validate(root: Path, deny=None):
+    deny = deny or deny_matcher()
     for path in root.rglob("*"):
         rel = path.relative_to(root)
         if path.is_symlink() or any(part in {".git", "node_modules", "sub-accounts", "profile-pack", "tests"} for part in rel.parts):
             raise ValueError(f"private/development path forbidden: {rel}")
         if path.is_file():
             text = path.read_text(errors="replace")
-            match = MARKERS.search(text)
-            if match:
-                raise ValueError(f"customer marker {match.group(0)!r} in {rel}")
+            if deny.hit(text) or STATIC_MARKERS.search(text):
+                raise ValueError(f"customer marker in {rel}; content withheld")
             if path.name.lower() == "oauth-app.json":
                 # Each customer configures their own Xero app; no client ID ships.
                 raise ValueError(f"OAuth app config forbidden in package: {rel}")

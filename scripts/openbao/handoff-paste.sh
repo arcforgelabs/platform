@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Paste the Claude link values into Claude's settings without showing them
-# (platform#221, #531). Run on workstation-01, in the desktop session, after
+# Paste the Claude link values into Claude's settings without showing them.
+# Run on workstation-01, in the desktop session, after
 # `sudo platform-openbao arc-keys <commit>` on the gateway:
 #
 #   BAO_ADDR=https://prod-forge-openbao.tail652898.ts.net:8200 scripts/openbao/handoff-paste.sh

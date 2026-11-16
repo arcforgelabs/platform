@@ -13,7 +13,7 @@ it as order-runner/runner-api-token.json with place-key. Run it after the
 console apply that sets order_runner_api, and again after that token is
 replaced.
 account-values: gives the console Worker its road to Keycloak (customer
-accounts, platform#821). Root reads the console-accounts client secret and
+accounts). Root reads the console-accounts client secret and
 the Access service token of the Keycloak admin API from OpenBao
 (secret/keycloak-customer/console-accounts-client and .../admin-api-token,
 with the gateway's certificate sign-in) and the admin API address from

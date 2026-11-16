@@ -1,6 +1,6 @@
 # Recommended workstation: wipe and rebuild
 
-Asked by Samuel, 26 Oct 2026 (platform#201): if a workstation crashes, its hardware dies or it is compromised, we wipe it and build it again from code. Every workstation follows one standard. The hardware sets only the differences.
+Asked by Samuel, 26 Oct 2026: if a workstation crashes, its hardware dies or it is compromised, we wipe it and build it again from code. Every workstation follows one standard. The hardware sets only the differences.
 
 Status: **plan and code, not run on a real machine.** Every live step below needs Samuel's go.
 
@@ -16,7 +16,7 @@ Status: **plan and code, not run on a real machine.** Every live step below need
 | Install file: Ubuntu 26.04, LUKS2 on LVM, OpenSSH keys only | [`workstations/autoinstall/user-data.template.yaml`](../workstations/autoinstall/user-data.template.yaml), filled by [`scripts/workstation/make-autoinstall`](../scripts/workstation/make-autoinstall) |
 | Disk keys: chip + PIN and two YubiKeys, no recovery key | [`scripts/workstation/enrol-disk-keys`](../scripts/workstation/enrol-disk-keys) |
 | Host settings: jobs `baseline`, `toolchain`, `dotfiles`, `backup`, `remote-desktop` | [`ansible/roles/workstation`](../ansible/roles/workstation) |
-| Wazuh agent + Alloy | `security-agent` role (platform#185), added as a job when it merges |
+| Wazuh agent + Alloy | `security-agent` role, added as a job when it merges |
 
 ## Disk unlock
 
@@ -37,12 +37,12 @@ Time it. The laptop is the pilot.
 2. **Revoke (agent, with Samuel's go).** For a compromise: remove the device from the tailnet, revoke its Remote Control pairings and SSH keys from another machine. Do not trust anything on the old disk.
 3. **Install (Samuel's hands).** On a clean machine: `python3 -I scripts/workstation/make-autoinstall <device> <dir outside the repo>`. Copy `user-data` and `meta-data` to a USB drive labelled `CIDATA`. In firmware: TPM on, Secure Boot on. Boot the Ubuntu 26.04 Desktop USB with the `CIDATA` drive in. The install wipes the disk in `devices.yaml` `install.disk`.
 4. **Disk keys (Samuel's hands).** Reboot once (the first boot after the install changes PCR 7; the script refuses the chip until the second boot). `sudo scripts/workstation/enrol-disk-keys enrol /dev/<root LUKS partition>`, then `boot`. Reboot and unlock with the PIN. Reboot and unlock with a YubiKey. Then `finish`.
-5. **Tailscale (Samuel's hands).** `sudo tailscale up --hostname=<device>`. A pushed device gets its tags from `tofu/tailscale/devices.yaml` on the next apply. The laptop has no tag: it acts as Samuel (platform#194).
+5. **Tailscale (Samuel's hands).** `sudo tailscale up --hostname=<device>`. A pushed device gets its tags from `tofu/tailscale/devices.yaml` on the next apply. The laptop has no tag: it acts as Samuel.
 6. **Bootstrap (Samuel's hands, once).** `sudo scripts/workstation/bootstrap-linux` makes the `platform-deploy` login for the forge server (docs/workstations.md).
 7. **Apply.** A pushed device (agent, forge server): `ansible-playbook playbooks/workstation.yml --check --diff --limit <device>`, then without `--check`. The laptop (`apply: local`, Samuel's hands, as nothing deploys to it): `sudo ansible-playbook playbooks/workstation-local.yml -e device=samuel-laptop`. Step 6 is for pushed devices only.
 8. **Restore (agent).** Place the backup key, then `restic restore latest --target /` for the home folder only. Never restore system folders or sign-in state.
 9. **Sign in (Samuel's hands).** Claude, Codex, GitHub, browser. Pair Remote Control again. Never copy tokens from the old disk.
-10. **Prove (agent).** Run the audit playbook. Every "must" control is PASS. Record the time per step on platform#201.
+10. **Prove (agent).** Run the audit playbook. Every "must" control is PASS. Record the time per step in the rebuild issue.
 
 ## Per-machine targets
 
@@ -59,7 +59,7 @@ D, G and H are read by two Windows installs: the win11-gpu guest and bare-metal 
 
 ## Backups
 
-The role's `backup` job runs restic to Cloudflare R2 each night: the home folder only, without caches, build output and virtual machine images. It stays off until `/etc/arc-forge/backup.env` and `/etc/arc-forge/backup.pass` exist. Still to build: a `tofu/` stack for the bucket `arcforge-workstation-backups` with one prefix per device, and a key placed from the forge server (OpenBao, platform#193, when it is live).
+The role's `backup` job runs restic to Cloudflare R2 each night: the home folder only, without caches, build output and virtual machine images. It stays off until `/etc/arc-forge/backup.env` and `/etc/arc-forge/backup.pass` exist. Still to build: a `tofu/` stack for the bucket `arcforge-workstation-backups` with one prefix per device, and a key placed from the forge server (OpenBao, when it is live).
 
 ## Drill
 
@@ -70,4 +70,4 @@ The role's `backup` job runs restic to Cloudflare R2 each night: the home folder
 - The YubiKey sign-in for sudo and the desktop (`pam_u2f`). Needs the key ids of Samuel's YubiKeys.
 - Windows jobs other than RustDesk. Windows has the audit only.
 - Claude Code and Codex vendor installs: `scripts/workstation/install-coding-clis --install` (explicit user step; sign-in stays manual).
-- The libvirt guests on workstation-01 (CI runners) as code. Owned here (platform#199 row "Runner virtual machines").
+- The libvirt guests on workstation-01 (CI runners) as code. Owned here (estate row "Runner virtual machines").

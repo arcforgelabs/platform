@@ -1,11 +1,11 @@
 # Realm staff: staff only, never customers (the customer Keycloak is a
-# separate system, platform#170). No self registration, no "forgot password":
+# separate system). No self registration, no "forgot password":
 # recovery is the spare YubiKey, or the Linode emergency users.
 resource "keycloak_realm" "staff" {
   realm        = "staff"
   enabled      = true
   display_name = "Arc Forge staff"
-  # Arc Forge sign-in emails (platform#575). The theme JAR comes from
+  # Arc Forge sign-in emails. The theme JAR comes from
   # ansible/roles/staff-keycloak: run it before this apply.
   email_theme = "arcforge"
 
@@ -64,7 +64,7 @@ resource "keycloak_realm" "staff" {
 }
 
 # Login and admin events, kept 90 days. jboss-logging writes them to the
-# journal, where Alloy ships them to Grafana Cloud (platform#155).
+# journal, where Alloy ships them to Grafana Cloud.
 resource "keycloak_realm_events" "staff" {
   realm_id                     = keycloak_realm.staff.id
   events_enabled               = true

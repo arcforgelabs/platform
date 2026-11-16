@@ -1,6 +1,6 @@
 # Maintenance gateway: Aegis
 
-Related: platform#848. This stack owns only prod-arc-maint-01.
+This stack owns only prod-arc-maint-01.
 It does not import, resize, delete or otherwise change Haven.
 
 The shared gateway-host module creates a 4 GB Linode, its inbound firewall and a one-use join key.

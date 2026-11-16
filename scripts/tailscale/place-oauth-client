@@ -8,11 +8,11 @@
 #                           TAILSCALE_OAUTH_CLIENT_SECRET (tofu/tailscale)
 #   --stack wazuh-host      appends TAILSCALE_OAUTH_CLIENT_ID and
 #                           TAILSCALE_OAUTH_CLIENT_SECRET, scope auth_keys
-#                           for tag:wazuh (tofu/wazuh-host, platform#185)
+#                           for tag:wazuh (tofu/wazuh-host)
 #   --stack staff-keycloak-host appends TAILSCALE_OAUTH_CLIENT_ID and
 #                           TAILSCALE_OAUTH_CLIENT_SECRET; plan needs
 #                           auth_keys:read, apply needs auth_keys
-#                           (tofu/staff-keycloak-host, arcforgelabs/platform#385)
+#                           (tofu/staff-keycloak-host)
 #   --stack prod-arc-node   appends TF_VAR_tailscale_oauth_client, the secret
 #                           only; the stack reads the client id from it
 #                           (tofu/prod-arc-node)

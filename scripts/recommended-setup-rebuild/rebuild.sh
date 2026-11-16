@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Time one recommended setup rebuild on the warm test host (platform#122): wipe the
+# Time one recommended setup rebuild on the warm test host: wipe the
 # OpenClaw layer, run the openclaw-gateway playbook, and wait for the address
 # to answer 302 to Cloudflare Access. Run it on prod-forge-gateway from a copy
 # of a merged commit, as the user that runs the openclaw-gateway playbook:
@@ -7,8 +7,8 @@
 #   scripts/recommended-setup-rebuild/rebuild.sh [--no-wipe] [--out DIR]
 #
 # The test host is client ID c0test, which scripts/customers/client-id never
-# hands out (platform#514): host prod-gw-c0test-01, file customers/c0test.yaml.
-# Customer hosts are not on the tailnet (platform#986): SSH and the playbook
+# hands out: host prod-gw-c0test-01, file customers/c0test.yaml.
+# Customer hosts are not on the tailnet: SSH and the playbook
 # go through the host's own tunnel (c0test-ssh.arcforge.space), so the run
 # needs the build service token in TUNNEL_SERVICE_TOKEN_ID and
 # TUNNEL_SERVICE_TOKEN_SECRET, as platform-customer-gateway sets them.
@@ -32,7 +32,7 @@ done
 host="prod-gw-${customer}-01"
 ssh_host="${customer}-ssh.arcforge.space"
 [ -n "${TUNNEL_SERVICE_TOKEN_ID:-}" ] && [ -n "${TUNNEL_SERVICE_TOKEN_SECRET:-}" ] || {
-  echo "set TUNNEL_SERVICE_TOKEN_ID and TUNNEL_SERVICE_TOKEN_SECRET (build service token, platform#986)" >&2; exit 1; }
+  echo "set TUNNEL_SERVICE_TOKEN_ID and TUNNEL_SERVICE_TOKEN_SECRET (build service token)" >&2; exit 1; }
 
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"

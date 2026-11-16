@@ -49,7 +49,7 @@
     findings: "{{ (openclaw_gateway_audit.stdout | from_json).findings | default([]) }}"
   ansible.builtin.assert:
     # OpenClaw rates trusted-proxy auth itself as critical. Trusted-proxy
-    # behind Cloudflare Access is the recommended design (option B, platform#594),
+    # behind Cloudflare Access is the recommended design (option B),
     # so that one finding is allowed by its id; any other critical fails.
     that:
       - findings | selectattr('severity', 'equalto', 'critical')
@@ -70,7 +70,7 @@
   check_mode: false
   tags: [checks]
 
-# The recommended sandbox (option B, platform#569): even the main chat runs its
+# The recommended sandbox (option B): even the main chat runs its
 # shell in a Docker sandbox, one per session, with the agent folder mounted,
 # no elevated escape, and the also-allow list's Gateway-side tools, but not
 # the gateway tool, which changes and restarts the Gateway itself.
@@ -95,7 +95,7 @@
   tags: [checks]
 
 # A new chat and a scheduled job get their own session keys. They must get
-# the same sandbox as the main chat (platform#569 check 6).
+# the same sandbox as the main chat.
 - name: Explain the sandbox of a new chat and of a scheduled job's run
   ansible.builtin.command:
     argv: "{{ openclaw_gateway_cli + ['sandbox', 'explain', '--session', item, '--json'] }}"
@@ -126,7 +126,7 @@
     label: "{{ item.item }}"
   tags: [checks]
 
-# A real chat turn through the signed-in model (platform#569 check 4).
+# A real chat turn through the signed-in model.
 # Check 5 (Skill Workshop) is not here: a sandboxed turn gets skill_workshop
 # only from a person's authenticated user profile (OpenClaw 2026.10.9
 # prepareGatewaySkillAuthoring), and a CLI turn has none. It waits for a
@@ -192,7 +192,7 @@
   when: openclaw_gateway_sandbox_test | bool
   tags: [checks]
 
-# Customer hosts have no tailscaled (platform#986); internal hosts keep it.
+# Customer hosts have no tailscaled; internal hosts keep it.
 # A check run changes nothing, so a customer host built before that change
 # still has tailscaled until its first apply (no-tailnet.yml). A short job
 # (--tags without tunnel, such as users) does not run no-tailnet.yml either.
@@ -217,7 +217,7 @@
     quiet: true
   tags: [checks]
 
-# Back up now (platform#1052, #1056): one stock, verified offsite backup.
+# Back up now: one stock, verified offsite backup.
 # It writes to R2, so it runs only when asked: platform-customer-gateway
 # backup-now. The list afterwards shows the archive is in the box's folder.
 - name: Make a verified offsite backup now
@@ -280,7 +280,7 @@
   when: openclaw_gateway_widget_route.status == 200
   tags: [checks, widgets]
 
-# The restore gate (platform#486, #747): a fresh offsite backup restores and
+# The restore gate: a fresh offsite backup restores and
 # runs as a throwaway Gateway on this host, then is removed. It writes to R2,
 # so it runs only when asked: platform-customer-gateway restore-test.
 - name: Install the restore gate script

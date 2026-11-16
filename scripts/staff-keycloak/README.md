@@ -1,6 +1,6 @@
 # scripts/staff-keycloak
 
-Tools for the staff Keycloak and Linode single sign-on (platform#182). Run
+Tools for the staff Keycloak and Linode single sign-on. Run
 them on prod-forge-gateway. None prints a secret or takes one in argv.
 
 The gateway-runner role installs each one root-owned in `/usr/local/sbin`
@@ -14,7 +14,7 @@ name in brackets below. It never runs a file an operator can change.
 | `kc_admin.py` (`staff-keycloak-admin`) | `enrol` (15-minute passkey link by email), `keys`, `delete-key` (lost YubiKey; refuses the last key); `test-email` (Keycloak's themed test email to the signed-in admin); `--realm master` for admins; `lock-down` |
 | `lock-down.sh` (`staff-keycloak-lock-down`) | Once, after the first realm apply: deletes the bootstrap client, removes it from both env files, shreds the gateway's SSH key |
 | `admin-token.py` (`staff-keycloak-admin-token`) | Before each later apply or `kc_admin.py` job: a 15-minute admin token from a YubiKey device sign-in. `--clear` removes it |
-| `restore-drill-r2` (not installed: run on workstation-01) | Restore drill from R2 (platform#721): copies the sealed file that `platform-staff-keycloak fetch-sealed` put on the gateway, opens it with the YubiKey (PIN and touch) into tmpfs, restores it into a throwaway PostgreSQL container with no network, prints counts only, then shreds the folder (`tofu/staff-keycloak-host` README, Restore drill from R2) |
+| `restore-drill-r2` (not installed: run on workstation-01) | Restore drill from R2: copies the sealed file that `platform-staff-keycloak fetch-sealed` put on the gateway, opens it with the YubiKey (PIN and touch) into tmpfs, restores it into a throwaway PostgreSQL container with no network, prints counts only, then shreds the folder (`tofu/staff-keycloak-host` README, Restore drill from R2) |
 | `linode_sso.py` (`staff-keycloak-linode-sso`) | Linode step D. `status` is read only. Each write needs `--go <decision card>` |
 
 ## Linode step D: one go from Samuel per row

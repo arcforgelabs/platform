@@ -1,4 +1,4 @@
-# prod-forge-gateway, built from code (platform#150, #199). It replaces the
+# prod-forge-gateway, built from code. It replaces the
 # hand-built Linode 95292482. The old gateway applies this stack, so provider
 # writes still come only from a gateway. Nothing old is copied across: every
 # key is made new on this host, then the old host is destroyed.

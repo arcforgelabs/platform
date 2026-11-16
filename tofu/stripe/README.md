@@ -1,7 +1,7 @@
 # Stripe: products, prices, coupons and the console webhook
 
 Stripe's **live** objects for the console checkout and credit top-ups, from
-`catalogue/` (platform#815, #1078). Samuel, 13 November 2026: skip the
+`catalogue/`. Samuel, 13 November 2026: skip the
 sandbox; go-live drips in. A sandbox, if one comes back, is its own stack
 with its own state, never this one.
 
@@ -128,7 +128,7 @@ order runner -> reads the subscription and the coupon again from Stripe:
 In live mode a locked price is on sale to every account. A draft price
 sells only to an account with a grant. The first grant is in the migration
 (`ui/worker/migrations/0007_account_grants.sql`): `arcforge-team-server` for
-the Arc Forge account's `team-server` (platform#1097 step 8), 100%, at most
+the Arc Forge account's `team-server`, 100%, at most
 5 uses. `max_redemptions` is the hard cap if the console is ever wrong.
 
 ## Tests

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Restore drill from R2 for the staff Keycloak (platform#721, build step 3.7).
+# Restore drill from R2 for the staff Keycloak (build step 3.7).
 # Run on workstation-01, where Samuel's YubiKey is. Prints counts only: no
 # user name, email or key value.
 #

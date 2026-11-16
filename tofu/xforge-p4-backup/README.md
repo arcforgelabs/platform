@@ -33,7 +33,7 @@ A pull request gets only `static` (format and validate).
 
 Known limit, not changed here: the restic token can delete objects, and the
 bucket has no lock. An R2 bucket lock would also block restic's own `forget`,
-`prune` and lock-file deletes, so backup immutability stays with platform#101.
+`prune` and lock-file deletes, so backup immutability is a separate open item.
 
 ## Credentials
 
