@@ -25,6 +25,7 @@ run "one_member_write_access_only" {
   }
   assert {
     condition = (
+      github_team.security[0].name == "arcforgelabs-secops" &&
       github_team.security[0].privacy == "closed" &&
       github_team_membership.security_owner[0].username == "IAMSamuelRodda" &&
       github_team_membership.security_owner[0].role == "maintainer" &&
