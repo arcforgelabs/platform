@@ -21595,13 +21595,13 @@ async function handleCheckout(request, env, accounts) {
     if (request.headers.get("origin") !== env.CHECKOUT_ORIGIN)
       reject2(403, "Origin not allowed");
     if (path === "/checkout/orders") {
+      if (live)
+        reject2(410, "Plans are in the console. Sign in and create an agent.");
       const body4 = await input(request);
       if (!body4 || Object.keys(body4).some((k) => !["sku", "turnstile_token"].includes(k)))
         reject2(400, "Only a catalogue selection is accepted");
       const product = catalogue(env).find((p) => p.sku === body4.sku);
       if (!product) reject2(400, "Select an available product");
-      await admit(env, db, live, product, null);
-      await requireGst(env, stripe, live, null);
       await verifyHuman(request, env, body4.turnstile_token);
       const price = await stripe.prices.retrieve(product.price_id);
       if (price.livemode !== live || !price.active || price.type !== "recurring" || !shownPrice(product, price))
@@ -21809,16 +21809,24 @@ function shownPrice(product, price) {
   return product.price_aud_month == null || price.currency === "aud" && price.unit_amount === Math.round(product.price_aud_month * 100);
 }
 __name(shownPrice, "shownPrice");
-function accountProducts(env) {
-  configured2(env);
+async function accountProducts(env, accountId = null) {
+  const { db, live } = configured2(env);
   const gst = gstRates(env) ? 10 : 0;
   const cancel = /^bpc_[A-Za-z0-9]{1,64}$/.test(env.PORTAL_CONFIGURATION || "");
+  const granted = /* @__PURE__ */ new Set();
+  if (live && accountId) {
+    const known = coupons(env);
+    const { results } = await db.prepare("SELECT sku, promotion FROM account_grants WHERE account_id = ?").bind(accountId).all();
+    for (const g of results ?? [])
+      if (known[g.promotion]?.products.includes(g.sku)) granted.add(g.sku);
+  }
   return catalogue(env).map((p) => ({
     sku: p.sku,
     label: p.label,
     ...p.price_aud_month != null ? { price_aud_month: p.price_aud_month, gst_percent: gst } : {},
     ...p.router_budget_aud_month != null ? { ai_limit_aud_month: p.router_budget_aud_month } : {},
-    cancel_anytime: cancel
+    cancel_anytime: cancel,
+    on_sale: !live || p.price_state === "locked" || granted.has(p.sku)
   }));
 }
 __name(accountProducts, "accountProducts");
@@ -22646,7 +22654,7 @@ function accountName(raw) {
 __name(accountName, "accountName");
 function ordersFrom(env) {
   return {
-    products: /* @__PURE__ */ __name(async () => accountProducts(env), "products"),
+    products: /* @__PURE__ */ __name((accountId) => accountProducts(env, accountId), "products"),
     resume: /* @__PURE__ */ __name((uid, orderId, accountId) => resumeAccountOrder(env, uid, orderId, accountId), "resume"),
     create: /* @__PURE__ */ __name((input2) => createAccountOrder(env, input2), "create"),
     status: /* @__PURE__ */ __name((accountId, orderId) => accountOrderStatus(env, accountId, orderId), "status"),
@@ -22715,7 +22723,7 @@ async function firstBox(request, ctx, orders, orderId) {
     return json(await orders.firstStatus(uid, orderId));
   }
   if (request.method === "GET")
-    return json({ products: await orders.products() });
+    return json({ products: await orders.products(null) });
   if (request.method !== "POST")
     return json({ error: "method not allowed" }, 405);
   const input2 = await body(request);
@@ -22781,7 +22789,7 @@ async function orderRoute(request, ctx, orders, accountId, orderId) {
     return json({ error: "method not allowed" }, 405);
   await authorize(dir, ctx.identity, accountId, "boxes.buy");
   if (request.method === "GET")
-    return json({ products: await orders.products() });
+    return json({ products: await orders.products(accountId) });
   const input2 = await body(request);
   if (typeof input2.request_id !== "string" || !ORDER_ID.test(input2.request_id))
     return json({ error: "A purchase request ID is required" }, 400);
