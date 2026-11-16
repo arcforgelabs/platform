@@ -35,13 +35,6 @@ lane whose inputs already passed on the pull request. A manual run never
 reuses. Any error reading the cache list or the pull request runs the lane.
 Repository variable PLATFORM_CI_REUSE=off turns reuse off. Prints
 `fingerprints=<json>` and `reused=<lanes>` too.
-
-A draft pull request (DRAFT=true) runs the light lanes only. Each selected
-lane in REUSE_LANES (the heavy lanes, each on its own runner) is turned off
-and printed in `deferred=<lanes>`. Marking the pull request ready for review
-starts a new run that selects them. platform/ci-gate fails while a lane is
-deferred, so a draft's run never passes for a commit whose heavy lanes did
-not run.
 """
 import hashlib
 import json
@@ -287,21 +280,16 @@ def main():
         same_repo = bool(repo) and os.environ.get("HEAD_REPO", "") == repo
         allowed = {TRUSTED_REF} | ({os.environ.get("PR_REF", "")} - {""} if same_repo else set())
     refs_for = lambda key: cache_refs(os.environ["REPO"], os.environ["GH_TOKEN"], key)
-    draft = event == "pull_request" and os.environ.get("DRAFT", "") == "true"
-    reused, deferred = [], []
+    reused = []
     for lane, globs in scopes.items():
         pats = [regex(g) for g in globs]
         on = every or lane in workflow_on or any(p.match(f) for f in diff for p in pats)
         if on and reuse_on and lane in prints and reusable(lane, prints[lane], refs_for, allowed):
             on = False
             reused.append(lane)
-        if on and draft and lane in reuse_lanes:
-            on = False
-            deferred.append(lane)
         print(f"{lane.replace('-', '_')}={'true' if on else 'false'}")
     print("fingerprints=" + json.dumps(prints, separators=(",", ":")))
     print("reused=" + ",".join(reused))
-    print("deferred=" + ",".join(deferred))
 
 
 if __name__ == "__main__":

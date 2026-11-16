@@ -88,11 +88,10 @@ class Reuse(Repo):
         self.assertFalse(s.reusable("x", "f", lambda k: {"refs/pull/8/merge"}, allowed))
         self.assertFalse(s.reusable("x", "f", lambda k: set(), allowed))
 
-    def run_main(self, head_repo, refs, reuse="", repo="o/r", draft="false", event="pull_request"):
+    def run_main(self, head_repo, refs, reuse="", repo="o/r", event="pull_request"):
         env = {"SCOPES": '{"checks-roles": ["ansible/**"], "check-shard": ["ansible/**"]}', "REUSE_LANES": "checks-roles",
                "EVENT": event, "BASE": self.two, "HEAD": git("rev-parse", "HEAD"),
-               "GH_TOKEN": "t", "REPO": repo, "PR_REF": "refs/pull/7/merge", "HEAD_REPO": head_repo, "REUSE": reuse,
-               "DRAFT": draft}
+               "GH_TOKEN": "t", "REPO": repo, "PR_REF": "refs/pull/7/merge", "HEAD_REPO": head_repo, "REUSE": reuse}
         out = io.StringIO()
         with mock.patch.dict(os.environ, env), mock.patch.object(s, "cache_refs", lambda *a: refs), \
                 contextlib.redirect_stdout(out):
@@ -115,27 +114,6 @@ class Reuse(Repo):
         self.assertIn("checks_roles=true\n", self.run_main("", own, repo=""))
         # The kill switch wins over a good entry.
         self.assertIn("checks_roles=true\n", self.run_main("o/r", own, reuse="off"))
-
-    def test_draft_defers_only_the_heavy_lanes(self):
-        Path("ansible").mkdir()
-        Path("ansible/x.yml").write_text("x\n")
-        git("add", ".")
-        git("commit", "-q", "-m", "three")
-        out = self.run_main("o/r", set(), draft="true")
-        self.assertIn("checks_roles=false\n", out)
-        self.assertIn("check_shard=true\n", out)
-        self.assertIn("deferred=checks-roles\n", out)
-        for ready in (self.run_main("o/r", set()), self.run_main("o/r", set(), draft="")):
-            self.assertIn("checks_roles=true\n", ready)
-            self.assertIn("deferred=\n", ready)
-        # A lane that a passed entry already covers is reused, not deferred.
-        out = self.run_main("o/r", {"refs/heads/main"}, draft="true")
-        self.assertIn("reused=checks-roles\n", out)
-        self.assertIn("deferred=\n", out)
-        # Only a pull request can be a draft.
-        out = self.run_main("o/r", set(), draft="true", event="workflow_dispatch")
-        self.assertIn("checks_roles=true\n", out)
-        self.assertIn("deferred=\n", out)
 
     def run_push(self, refs, pr_ref, reuse=""):
         env = {"SCOPES": '{"checks-roles": ["ansible/**"]}', "REUSE_LANES": "checks-roles",
@@ -314,7 +292,7 @@ class WorkflowRun(Repo):
         git("commit", "-q", "-m", "change")
         env = {"SCOPES": '{"checks-roles": ["ansible/**"], "check-shard": ["tofu/**"]}', "REUSE_LANES": "checks-roles",
                "EVENT": "pull_request", "BASE": base, "HEAD": git("rev-parse", "HEAD"), "GH_TOKEN": "", "REPO": "o/r",
-               "PR_REF": "refs/pull/7/merge", "HEAD_REPO": "o/r", "REUSE": "", "DRAFT": "false"}
+               "PR_REF": "refs/pull/7/merge", "HEAD_REPO": "o/r", "REUSE": ""}
         out = io.StringIO()
         with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(out):
             s.main()

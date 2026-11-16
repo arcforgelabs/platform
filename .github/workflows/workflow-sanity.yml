@@ -9,6 +9,8 @@ name: Workflow Sanity
 
 on:
   pull_request:
+    # A draft pull request starts no test run (ci.yml); marking it ready does.
+    types: [opened, reopened, synchronize, ready_for_review]
     paths:
       - .github/workflows/**
       - .github/actionlint.yaml
@@ -24,6 +26,7 @@ permissions:
 
 jobs:
   actionlint:
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ubuntu-slim
     timeout-minutes: 10
     steps:
