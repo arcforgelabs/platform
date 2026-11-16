@@ -4,6 +4,7 @@ import contextlib
 import importlib.machinery
 import importlib.util
 import io
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -115,15 +116,83 @@ class Reuse(Repo):
         # The kill switch wins over a good entry.
         self.assertIn("checks_roles=true\n", self.run_main("o/r", own, reuse="off"))
 
-    def run_push(self, refs, pr_ref, reuse=""):
-        env = {"SCOPES": '{"checks-roles": ["ansible/**"]}', "REUSE_LANES": "checks-roles",
-               "EVENT": "push", "BASE": self.two, "HEAD": git("rev-parse", "HEAD"),
+    def run_push(self, refs, pr_ref, reuse="", green=None, before=None):
+        env = {"SCOPES": '{"checks-roles": ["ansible/**"], "check-docs": ["docs/**"]}', "REUSE_LANES": "checks-roles",
+               "EVENT": "push", "BASE": before or self.two, "HEAD": git("rev-parse", "HEAD"),
                "GH_TOKEN": "t", "REPO": "o/r", "PR_REF": "", "HEAD_REPO": "", "REUSE": reuse}
+        prs = pr_ref if callable(pr_ref) else (lambda repo, token, sha: pr_ref)
         out = io.StringIO()
         with mock.patch.dict(os.environ, env), mock.patch.object(s, "cache_refs", lambda *a: refs), \
-                mock.patch.object(s, "merged_pr_ref", lambda *a: pr_ref), contextlib.redirect_stdout(out):
+                mock.patch.object(s, "last_green", lambda *a: self.two if green is None else green), \
+                mock.patch.object(s, "merged_pr_ref", prs), contextlib.redirect_stdout(out):
             s.main()
         return out.getvalue()
+
+    def commit(self, path):
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        Path(path).write_text(path + "\n")
+        git("add", ".")
+        git("commit", "-q", "-m", path)
+        return git("rev-parse", "HEAD")
+
+    def test_main_push_compares_with_the_last_green_commit(self):
+        # A newer push cancelled the run of "three": the run of "four" tests both.
+        three = self.commit("ansible/x.yml")
+        four = self.commit("docs/c.md")
+        out = self.run_push(set(), "", before=three)
+        self.assertIn("checks_roles=true\n", out)
+        self.assertIn("check_docs=true\n", out)
+        out = self.run_push(set(), "", green=three, before=three)
+        self.assertIn("checks_roles=false\n", out)
+        self.assertIn("check_docs=true\n", out)
+        # A re-run of the green commit itself compares with the commit before it.
+        out = self.run_push(set(), "", green=four, before=three)
+        self.assertIn("checks_roles=false\n", out)
+        self.assertIn("check_docs=true\n", out)
+
+    def test_main_push_on_doubt_runs_every_lane(self):
+        self.commit("docs/c.md")
+        git("checkout", "-q", "-b", "side", self.one)
+        side = self.commit("docs/side.md")
+        git("checkout", "-q", "main")
+        for green in ("", side, "f" * 40):
+            out = self.run_push(set(), "", green=green, before=self.two)
+            self.assertIn("checks_roles=true\n", out, green)
+        with mock.patch.object(s, "MAX_GREEN_GAP", 0):
+            self.assertIn("checks_roles=true\n", self.run_push(set(), "", green=self.two, before=self.two))
+        self.assertIn("checks_roles=false\n", self.run_push(set(), "", green=self.two, before=self.two))
+
+    def test_main_push_reuses_pull_requests_merged_since_the_last_green_commit(self):
+        three = self.commit("ansible/x.yml")
+        self.commit("docs/c.md")
+        prs = lambda repo, token, sha: {three: "refs/pull/7/merge"}.get(sha, "")
+        self.assertIn("checks_roles=false\n", self.run_push({"refs/pull/7/merge"}, prs, before=three))
+        self.assertIn("checks_roles=true\n", self.run_push({"refs/pull/8/merge"}, prs, before=three))
+        with mock.patch.object(s, "MAX_PR_LOOKUPS", 1):
+            self.assertIn("checks_roles=true\n", self.run_push({"refs/pull/7/merge"}, prs, before=three))
+
+    def test_last_green_needs_a_passed_main_push_run(self):
+        good = {"event": "push", "head_branch": "main", "conclusion": "success", "head_sha": "a" * 40}
+
+        def answer(data):
+            body = io.BytesIO(json.dumps(data).encode())
+            body.__enter__ = lambda *a: body
+            body.__exit__ = lambda *a: False
+            return mock.patch.object(s.urllib.request, "urlopen", lambda *a, **k: body)
+
+        with answer({"workflow_runs": [good]}):
+            self.assertEqual(s.last_green("o/r", "t"), "a" * 40)
+        for bad in ({**good, "event": "workflow_dispatch"}, {**good, "head_branch": "x"},
+                    {**good, "conclusion": "failure"}, {**good, "head_sha": "a" * 39}, {**good, "head_sha": None}):
+            with answer({"workflow_runs": [bad]}):
+                self.assertEqual(s.last_green("o/r", "t"), "", bad)
+        with answer({"workflow_runs": []}):
+            self.assertEqual(s.last_green("o/r", "t"), "")
+
+        def boom(*a, **k):
+            raise OSError("no network")
+        with mock.patch.object(s.urllib.request, "urlopen", boom):
+            self.assertEqual(s.last_green("o/r", "t"), "")
 
     def test_main_push_reuses_only_its_merged_pull_request_or_main(self):
         Path("ansible").mkdir()

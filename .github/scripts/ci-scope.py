@@ -2,9 +2,13 @@
 
 SCOPES is a JSON map of lane -> path globs. A pull request or a push to main
 turns a lane on when a changed path matches one of its globs. A push compares
-the new main commit with the commit before it (github.event.before), as the
-upstream ci.yml does. A manual run, a change to this script or its test, or a
-push whose previous commit is missing or unknown (a new branch, a force push)
+the new main commit with the newest main commit whose CI push run passed (the
+last green commit), so a run that a newer push cancelled leaves no commit
+untested. When that commit is the pushed commit itself (a re-run), the push
+compares with the commit before it (github.event.before), as the upstream
+ci.yml does. A manual run, a change to this script or its test, a failed
+lookup of the last green commit, or a last green commit that is not an
+ancestor of the pushed commit or is more than MAX_GREEN_GAP commits behind it
 turns every lane on. Prints one `lane=true|false` line per lane for
 $GITHUB_OUTPUT.
 
@@ -28,10 +32,11 @@ on the pull request's own ref counts only when the pull request branch is in
 this repository: a pull request run can save an entry with any name under its
 own ref, so for a pull request from a fork such an entry proves nothing. A
 pull request from a fork reuses main entries only. A push to main reuses
-main entries and the entries of the one pull request that GitHub names as
-the source of the pushed commit (its merge commit is that commit), only when
-that pull request's branch is in this repository: the merge then reruns no
-lane whose inputs already passed on the pull request. A manual run never
+main entries and the entries of each pull request that GitHub names as the
+source of a main commit since the last green commit (its merge commit is that
+commit; the newest MAX_PR_LOOKUPS commits only), only when that pull
+request's branch is in this repository: the merge then reruns no lane whose
+inputs already passed on a pull request. A manual run never
 reuses. Any error reading the cache list or the pull request runs the lane.
 Repository variable PLATFORM_CI_REUSE=off turns reuse off. Prints
 `fingerprints=<json>` and `reused=<lanes>` too.
@@ -49,6 +54,9 @@ KEY_PREFIX = "ci-lane-pass-v1"
 # Cache entries on this ref always count as proof. A pull request run saves
 # under refs/pull/<n>/merge and can never save here.
 TRUSTED_REF = "refs/heads/main"
+MAX_GREEN_GAP = 50  # more main commits since the last green one: run every lane
+MAX_PR_LOOKUPS = 10  # main commits whose merged pull request entries a push may reuse
+SHA = re.compile(r"[0-9a-f]{40}\Z")
 
 WORKFLOW = ".github/workflows/ci.yml"
 SCRIPT_FILES = {".github/scripts/ci-scope.py", ".github/scripts/test-ci-scope.py"}
@@ -245,6 +253,50 @@ def merged_pr_ref(repo, token, sha):
     return f"refs/pull/{found[0]['number']}/merge" if len(found) == 1 else ""
 
 
+def last_green(repo, token):
+    """The head commit of the newest passed CI push run on main, or "" on doubt."""
+    req = urllib.request.Request(
+        f"https://api.github.com/repos/{repo}/actions/workflows/ci.yml/runs"
+        "?branch=main&event=push&status=success&per_page=1",
+        headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            runs = json.load(r).get("workflow_runs") or []
+        run = runs[0]
+        if (run.get("event") == "push" and run.get("head_branch") == "main"
+                and run.get("conclusion") == "success" and SHA.match(run.get("head_sha") or "")):
+            return run["head_sha"]
+        print("last green lookup gave an unexpected run, every lane runs", file=sys.stderr)
+    except Exception as e:  # run every lane on doubt
+        print(f"last green lookup failed, every lane runs: {e}", file=sys.stderr)
+    return ""
+
+
+def git_ok(*args):
+    return subprocess.run(["git", *args], capture_output=True).returncode == 0
+
+
+def push_base(green, before, head):
+    """The commit a push compares with, or None when every lane must run."""
+    if not green or not head:
+        return None
+    if green == head:
+        return before
+    if not git_ok("cat-file", "-e", f"{green}^{{commit}}") or not git_ok("merge-base", "--is-ancestor", green, head):
+        return None
+    gap = subprocess.run(["git", "rev-list", "--count", f"{green}..{head}"], capture_output=True, text=True)
+    if gap.returncode or int(gap.stdout.strip() or 0) > MAX_GREEN_GAP:
+        return None
+    return green
+
+
+def main_commits(base, head):
+    """The newest MAX_PR_LOOKUPS first-parent main commits in base..head."""
+    out = subprocess.run(["git", "rev-list", "--first-parent", f"--max-count={MAX_PR_LOOKUPS}", f"{base}..{head}"],
+                         capture_output=True, text=True)
+    return out.stdout.split() if out.returncode == 0 else [head]
+
+
 def reusable(lane, fp, refs_for, allowed):
     try:
         return bool(refs_for(f"{KEY_PREFIX}-{lane}-{fp}") & allowed)
@@ -257,6 +309,10 @@ def main():
     scopes = json.loads(os.environ["SCOPES"])
     event = os.environ.get("EVENT")
     base, head = os.environ.get("BASE", ""), os.environ.get("HEAD", "")
+    repo, token = os.environ.get("REPO", ""), os.environ.get("GH_TOKEN", "")
+    if event == "push":
+        before = base if base and set(base) != {"0"} else ""
+        base = push_base(last_green(repo, token) if repo and token else "", before, head) or ""
     diff = changed(event, base, head)
     every = diff is None or bool(SCRIPT_FILES & set(diff))
     workflow_on = set()
@@ -270,11 +326,11 @@ def main():
     parts = lane_parts(read(WORKFLOW), reuse_lanes) if reuse_lanes else None
     prints = {lane: fingerprint(scopes[lane], files, parts[lane] if parts else None) for lane in reuse_lanes}
     reuse_on = event in ("pull_request", "push") and os.environ.get("REUSE", "") != "off" and os.environ.get("GH_TOKEN")
-    repo = os.environ.get("REPO", "")
     if event == "push":
-        # The merged pull request's own entries, found by the pushed commit.
-        pr_ref = merged_pr_ref(repo, os.environ["GH_TOKEN"], os.environ.get("HEAD", "")) if reuse_on and repo else ""
-        allowed = {TRUSTED_REF} | ({pr_ref} - {""})
+        # The entries of the pull requests merged since the last green commit.
+        shas = main_commits(base, head) if base else [head]
+        pr_refs = {merged_pr_ref(repo, token, sha) for sha in shas} if reuse_on and repo else set()
+        allowed = {TRUSTED_REF} | (pr_refs - {""})
     else:
         # The pull request's own ref counts only for a branch in this repository.
         same_repo = bool(repo) and os.environ.get("HEAD_REPO", "") == repo

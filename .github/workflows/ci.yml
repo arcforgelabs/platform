@@ -1,15 +1,15 @@
 # CI: every pull request check, in the upstream openclaw/openclaw ci.yml shape.
 # The preflight job reads the changed paths and turns each lane on or off
 # (.github/scripts/ci-scope.py). platform/ci-gate is the one required check: it
-# passes when every selected lane passed or was skipped. A push to main selects
-# the lanes its commits changed, as upstream does; a manual run selects every
-# lane. A change to this file selects only the lanes whose own job, output
-# line or path list it changes; a change anywhere else in it selects every lane
-# (ci-scope.py). A draft pull request starts no test run, as upstream: only
-# platform/ci-gate runs, and it fails on purpose until the pull request is
-# marked ready for review, which starts the first full run. Nothing here
-# deploys: a deploy is a separate manual gateway cut with a Deploy record
-# (docs/tracking.md).
+# passes when every selected lane passed or was skipped. A push to main waits
+# 90 seconds, then selects the lanes changed since the last green main commit;
+# a manual run selects every lane. A change to this file selects only the
+# lanes whose own job, output line or path list it changes; a change anywhere
+# else in it selects every lane (ci-scope.py). A draft pull request starts no
+# test run, as upstream: only platform/ci-gate runs, and it fails on purpose
+# until the pull request is marked ready for review, which starts the first
+# full run. Nothing here deploys: a deploy is a separate manual gateway cut
+# with a Deploy record (docs/tracking.md).
 # Lane steps are copied unchanged from the per-area workflows they replace.
 name: CI
 on:
@@ -26,9 +26,12 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+# A newer push to a pull request or to main cancels the run in progress. A main
+# push compares with the last green main commit (ci-scope.py), so the newer
+# run also tests the commits of a cancelled run. A manual run has its own group.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 jobs:
   preflight:
     # A draft pull request starts no lane: each lane needs preflight.
@@ -71,6 +74,11 @@ jobs:
       checks_zone_security: ${{ steps.scope.outputs.checks_zone_security }}
       checks_website: ${{ steps.scope.outputs.checks_website }}
     steps:
+    - name: Wait for the next merge of a burst
+      # Merges often come a minute apart. The next main push cancels this run
+      # while it waits, and its own run then tests both merges at once.
+      if: ${{ github.event_name == 'push' }}
+      run: sleep 90
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       with:
         persist-credentials: false
