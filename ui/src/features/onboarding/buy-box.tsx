@@ -98,7 +98,9 @@ export function BuyBox({ account }: { account?: string }) {
     }
   }
 
-  const list = products.data ?? []
+  // Only plans whose buy button works are listed (Samuel, 16 Nov 2026:
+  // the console matches the pricing page; other plans are "Notify me" there).
+  const list = (products.data ?? []).filter((p) => p.on_sale !== false)
   const priced = list.some((p) => p.price_aud_month != null)
   const cancel = list.some((p) => p.cancel_anytime)
   const notConnected =
@@ -125,14 +127,13 @@ export function BuyBox({ account }: { account?: string }) {
               {list.map((p) => (
                 <label
                   key={p.sku}
-                  className='flex cursor-pointer items-start gap-3 rounded-md border p-3 text-sm has-checked:border-primary has-disabled:cursor-not-allowed has-disabled:opacity-60'
+                  className='flex cursor-pointer items-start gap-3 rounded-md border p-3 text-sm has-checked:border-primary'
                 >
                   <input
                     type='radio'
                     name='sku'
                     value={p.sku}
                     checked={sku === p.sku}
-                    disabled={p.on_sale === false}
                     onChange={() => setSku(p.sku)}
                     aria-labelledby={`plan-${p.sku}`}
                     aria-describedby={`plan-${p.sku}-terms`}
@@ -147,9 +148,6 @@ export function BuyBox({ account }: { account?: string }) {
                       className='text-muted-foreground'
                     >
                       {p.summary && <span className='block'>{p.summary}</span>}
-                      {p.on_sale === false && (
-                        <span className='block'>Not on sale yet.</span>
-                      )}
                       {priceLine(p)}
                       {p.ai_allowance && (
                         <span className='block'>

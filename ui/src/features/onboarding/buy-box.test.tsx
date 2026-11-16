@@ -65,10 +65,8 @@ describe('Create an agent', () => {
       .toHaveTextContent(
         'You can cancel any time in Billing. The plan stops at the end of the paid month.'
       )
-    // A plan whose buy button would be refused shows, but cannot be picked.
-    const off = s.getByRole('radio', { name: 'Team server' })
-    await expect.element(off).toBeDisabled()
-    await expect.element(off).toHaveAccessibleDescription('Not on sale yet.')
+    // A plan whose buy button would be refused is not listed.
+    expect(s.getByRole('radio').elements()).toHaveLength(1)
     await s.getByRole('radio', { name: 'Personal' }).click()
     await s.getByLabelText('Agent name').fill('Acme helper')
     await pay.click()

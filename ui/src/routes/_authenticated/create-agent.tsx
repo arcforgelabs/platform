@@ -13,6 +13,8 @@ export const Route = createFileRoute('/_authenticated/create-agent')({
     if (!owners.length)
       return <p role='status'>Only an account owner can create an agent.</p>
     const account = owners.find((a) => a.id === chosen)?.id ?? owners[0].id
+    // One account needs no picker (Samuel, 16 Nov 2026: no engine noise).
+    if (owners.length === 1) return <BuyBox account={account} />
     return (
       <div>
         <label className='block p-4'>
