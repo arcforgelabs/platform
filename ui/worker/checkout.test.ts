@@ -712,8 +712,8 @@ describe.sequential(
         expect((await getStatus()).status).toBe(503)
         expect(stripeRequests).toBe(before)
       }
-      // A restricted live key: a draft price is not on sale without a
-      // grant (refused before Turnstile or Stripe), and a sandbox event is
+      // A restricted live key: the anonymous order route is closed
+      // (refused before Turnstile or Stripe), and a sandbox event is
       // refused.
       {
         const before = stripeRequests
@@ -736,8 +736,34 @@ describe.sequential(
           sku: 'synthetic',
           turnstile_token: 'synthetic',
         })
-        expect(anonymous.status).toBe(403)
+        expect(anonymous.status).toBe(410)
         expect((await event('evt_sandbox_in_live')).status).toBe(400)
+        expect(stripeRequests).toBe(before)
+      }
+      // A locked price does not sell live here either: live plans sell
+      // only in the console, with the price and cancel terms on screen.
+      {
+        const before = stripeRequests
+        await reconfigure({
+          bindings: {
+            CHECKOUT_ORIGIN: origin,
+            STRIPE_SECRET_KEY: 'rk_live_synthetic',
+            STRIPE_WEBHOOK_SECRET: secret,
+            CHECKOUT_CATALOGUE: JSON.stringify([
+              {
+                sku: 'synthetic',
+                label: 'Synthetic',
+                price_id: 'price_synthetic',
+                price_state: 'locked',
+              },
+            ]),
+          },
+        })
+        const anonymous = await post('/checkout/orders', {
+          sku: 'synthetic',
+          turnstile_token: 'synthetic',
+        })
+        expect(anonymous.status).toBe(410)
         expect(stripeRequests).toBe(before)
       }
       await reconfigure({

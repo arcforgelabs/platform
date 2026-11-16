@@ -671,6 +671,12 @@ export async function handleCheckout(
     if (request.headers.get('origin') !== env.CHECKOUT_ORIGIN)
       reject(403, 'Origin not allowed')
     if (path === '/checkout/orders') {
+      // Live plans sell only in the console, where the buyer sees the
+      // price, GST, AI limit and cancel terms first (#1380). This
+      // anonymous route keeps only sandbox orders, so a locked price can
+      // never sell here without those terms.
+      if (live)
+        reject(410, 'Plans are in the console. Sign in and create an agent.')
       const body = await input(request)
       if (
         !body ||
@@ -679,9 +685,6 @@ export async function handleCheckout(
         reject(400, 'Only a catalogue selection is accepted')
       const product = catalogue(env).find((p) => p.sku === body.sku)
       if (!product) reject(400, 'Select an available product')
-      // No account yet, so no grant: in live mode only a locked price sells.
-      await admit(env, db, live, product!, null)
-      await requireGst(env, stripe, live, null)
       await verifyHuman(request, env, body.turnstile_token)
       // Admit a valid price once; recovery must replay the immutable order
       // even if the price is later archived after a successful, unseen effect.
