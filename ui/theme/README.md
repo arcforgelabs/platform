@@ -42,6 +42,10 @@ FreeMarker, parent `base`). Design approved by Samuel on 2 November 2026.
   base text inside the same layout.
 - `messages/messages_en.properties` holds the plain words, the subjects and
   the plain-text versions.
+- `text/org-invite.ftl` and `html/org-invite.ftl` show the account name
+  without the ` (<account ID>)` tail that keeps Keycloak names unique. The
+  invite subject names no account, because Keycloak fills it from the
+  stored name.
 - The logo is `resources/img/logo.png`, served by Keycloak at
   `${url.resourcesUrl}/img/logo.png` (Gmail does not show SVG).
 - No open or click tracking.

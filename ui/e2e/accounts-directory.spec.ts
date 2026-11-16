@@ -113,8 +113,13 @@ test('a new account, its Owner, an Admin and a box user', async ({
     await dir.invite(made.id, `${teammate.username}@example.test`)
     // The Arc Forge invite email: the account name, and a link for a day.
     const mail = await lastMail(`${teammate.username}@example.test`)
-    // The account name carries its ID: Keycloak keeps names unique.
-    expect(mail.Subject).toBe(`Join ${made.name} on Arc Forge`)
+    // Keycloak keeps organisation names unique with an " (<account ID>)"
+    // tail. The customer never sees it (Samuel, 16 Nov 2026). The subject
+    // comes from Keycloak's own name, so it names no account.
+    expect(made.name).toBe('Acme')
+    expect(mail.Subject).toBe('You are invited to an account on Arc Forge')
+    for (const part of [mail.Subject, mail.Text, mail.HTML])
+      expect(part).not.toContain(`(${made.id})`)
     expect(mail.Text).toContain(`join the "${made.name}" account on Arc Forge`)
     expect(mail.Text).toContain('This link works for 1 day.')
     expect(mail.HTML).toContain(`Join ${made.name}`)
