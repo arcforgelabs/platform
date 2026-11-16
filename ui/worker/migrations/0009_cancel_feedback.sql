@@ -1,8 +1,9 @@
 -- Why a customer left (Samuel, 16 Nov 2026). One row per cancelled
 -- subscription, written by the Stripe webhook from the subscription's
--- cancellation_details (cancel-feedback.ts). The console cancel step puts
--- the customer's answer there when it cancels; a cancel from any other path
--- (a missed payment, a staff cancel) still makes a row with Stripe's reason.
+-- cancellation_details (cancel-feedback.ts). The Stripe customer portal
+-- puts the customer's answer there when they cancel; a cancel from any other
+-- path (a missed payment, a staff cancel) still makes a row with Stripe's
+-- reason.
 --
 -- feedback is one of Stripe's eight values or NULL; comment is the
 -- customer's own words (at most 5000 characters, never logged).

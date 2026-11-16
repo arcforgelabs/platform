@@ -1,12 +1,11 @@
 // Why a customer left (Samuel, 16 Nov 2026). Stripe keeps a reason and a
-// comment on each subscription (cancellation_details). The console cancel
-// step (#1026) asks the customer and sends the answer with the cancel; this
-// module saves it into the console database from the webhook, and gives
-// staff a short report.
+// comment on each subscription (cancellation_details). The Stripe customer
+// portal asks the customer when they cancel (tofu/stripe portal:
+// cancellation_reason, the same eight reasons). This module saves the
+// answer into the console database from the webhook, and gives staff a
+// short report. cancellationDetails() is for any cancel our own code makes.
 //   GET /api/staff/cancel-feedback -> {reasons: [{feedback, label, count}],
 //                                      recent: [...]}
-// The portal never cancels (tofu/stripe portal: subscription_cancel off), so
-// every cancel goes through the console checks of #819.
 import type Stripe from 'stripe'
 import { authorize } from './authz'
 import { json, type Route } from './routes/context'
