@@ -45,8 +45,16 @@ resource "github_team_repository" "security_platform" {
   permission = "push"
 }
 
+# OpenTofu test cannot run an import (the mock provider crashes), so the
+# security-team test turns adoption off; a real plan or apply keeps it on.
+variable "security_team_adopt" {
+  type        = bool
+  default     = true
+  description = "Adopt the hand-made team with import blocks. Set false only in tofu test."
+}
+
 locals {
-  security_team_import = var.security_team_enabled ? toset(["arcforgelabs-secops"]) : toset([])
+  security_team_import = var.security_team_enabled && var.security_team_adopt ? toset(["arcforgelabs-secops"]) : toset([])
 }
 
 import {
