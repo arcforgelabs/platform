@@ -11,6 +11,8 @@ mock_provider "grafana" {
 variables {
   state_passphrase = "test-passphrase-that-is-long-enough-000"
   samuel_email     = "test-address"
+  # The Sentry gate (sentry.tf) is on by default; its own runs turn it on.
+  sentry_enabled = false
 }
 
 run "irm_gate_off_is_email_only" {

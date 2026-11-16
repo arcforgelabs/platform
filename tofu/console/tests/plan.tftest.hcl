@@ -86,8 +86,8 @@ run "worker_from_the_bundle" {
   }
 
   assert {
-    condition     = toset([for b in cloudflare_workers_script.console["console"].bindings : b.name]) == toset(["ASSETS", "CLAWS", "ACCESS_TEAM_DOMAIN", "ACCESS_AUD", "ACCOUNTS_URL"])
-    error_message = "The Worker gets its static assets, the claw list, the two Access values and the account page address, and nothing else: no secret in v1."
+    condition     = toset([for b in cloudflare_workers_script.console["console"].bindings : b.name]) == toset(["ASSETS", "CLAWS", "ACCESS_TEAM_DOMAIN", "ACCESS_AUD", "ACCOUNTS_URL", "SENTRY_DSN", "CONSOLE_ORIGIN"])
+    error_message = "The Worker gets its static assets, the claw list, the two Access values and the account page address, the error-report address and origin, and nothing else: no secret in v1."
   }
 
   assert {
@@ -520,11 +520,12 @@ run "invalid_embedded_public_key_refused" {
   expect_failures = [var.stripe_publishable_key]
 }
 
-run "no_error_reports_by_default" {
+run "no_error_reports_without_the_address" {
   command = plan
 
   variables {
     console_bundle_dir = "tests/fixtures/bundle"
+    sentry_dsn         = ""
   }
 
   assert {
