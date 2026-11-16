@@ -85,21 +85,24 @@ resource "keycloak_realm" "arcforge" {
     }
   }
 
-  # Cloudflare Email Service, by SMTP (platform#549, Samuel 2 Nov 2026).
-  # Sign-in already depends on Cloudflare (Access, tunnel, DNS), so mail adds
-  # no new supplier and no tie to the office mail account. Port 465 with
-  # implicit TLS is the only submission Cloudflare offers.
+  # Sign-in mail, by SMTP (Keycloak has no other way to send). Two relays:
+  #   cloudflare  Cloudflare Email Service, port 465 with implicit TLS, the
+  #               only port it offers (platform#549, Samuel 2 Nov 2026).
+  #               Linode closes 465 on new accounts.
+  #   ses         Amazon SES in Sydney, port 2587 with STARTTLS: an extra
+  #               port that host mail blocks do not cover (mail-ses.tf;
+  #               Samuel chose SES 16 Nov 2026).
   smtp_server {
-    host              = "smtp.mx.cloudflare.net"
-    port              = "465"
-    ssl               = true
-    starttls          = false
+    host              = local.smtp.host
+    port              = local.smtp.port
+    ssl               = local.smtp.ssl
+    starttls          = local.smtp.starttls
     from              = var.mail_from
     from_display_name = "Arc Forge"
 
     auth {
-      username = "api_token"
-      password = var.mail_token
+      username = local.smtp.username
+      password = local.smtp.password
     }
   }
 

@@ -10,6 +10,10 @@ terraform {
       source  = "keycloak/keycloak"
       version = "5.10.0"
     }
+    aws = {
+      source  = "hashicorp/aws"
+      version = "6.70.0"
+    }
   }
 
   # State in its own R2 bucket (tofu/bootstrap/README.md, Add a stack).
@@ -71,4 +75,33 @@ provider "keycloak" {
   client_secret = var.management_client_secret
   # Do not let a stale env-file access token bypass the selected client.
   access_token = ""
+}
+
+# Amazon SES in Sydney for sign-in mail (mail-ses.tf). The credential is a
+# one-hour session for the role keycloak-mail-plan or keycloak-mail-apply in
+# the mail account, placed by scripts/aws/ses-mail place <plan|apply> as
+# TF_VAR_aws_mail_session (base64 of the session JSON, no padding). No
+# long-lived AWS key gives this stack its access. With SES off the provider
+# makes no call: it never reads the R2 keys that the backend takes from
+# AWS_ACCESS_KEY_ID, because the keys below are always explicit.
+locals {
+  aws_mail_session = var.aws_mail_session == "" ? null : jsondecode(base64decode(
+    "${var.aws_mail_session}${substr("===", 0, (4 - length(var.aws_mail_session) % 4) % 4)}"
+  ))
+}
+
+provider "aws" {
+  region     = "ap-southeast-2"
+  access_key = try(local.aws_mail_session.AccessKeyId, "unused")
+  secret_key = try(local.aws_mail_session.SecretAccessKey, "unused")
+  token      = try(local.aws_mail_session.SessionToken, null)
+
+  allowed_account_ids         = var.aws_mail_account_id == "" ? null : [var.aws_mail_account_id]
+  skip_credentials_validation = !var.ses_enabled
+  skip_requesting_account_id  = !var.ses_enabled
+  skip_metadata_api_check     = true
+
+  default_tags {
+    tags = { owner = "platform", purpose = "keycloak-mail" }
+  }
 }

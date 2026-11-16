@@ -196,6 +196,25 @@ class PlaceKeyTests(unittest.TestCase):
             code, _, _ = self.run_main(["apply/keycloak.env", name, "--replace"], value)
             self.assertEqual(code, 1, (name, value))
 
+    def test_aws_mail_session_goes_only_in_the_keycloak_env_files(self):
+        # tofu/keycloak mail-ses.tf: unpadded base64 of a one-hour role session.
+        good = "eyJBY2Nlc3NLZXlJZCI6IkFTSUEi" + "QUJD" * 80
+        for env in ("plan", "apply"):
+            target = os.path.join(self.dir, env, "keycloak.env")
+            os.makedirs(os.path.dirname(target), 0o700, exist_ok=True)
+            with open(target, "w") as stream:
+                stream.write("AWS_ACCESS_KEY_ID=preserved\n")
+            os.chmod(target, 0o600)
+            code, out, err = self.run_main([f"{env}/keycloak.env", "TF_VAR_aws_mail_session", "--replace"], good + "\n")
+            self.assertEqual(code, 0, err)
+            self.assertNotIn(good, out + err)
+            self.assertIn(f"TF_VAR_aws_mail_session={good}\n", self.read(target))
+        code, _, _ = self.run_main(["apply/tailscale.env", "TF_VAR_aws_mail_session"], good)
+        self.assertEqual(code, 1)
+        for value in (good + "=", "QUJD" * 10, good + "\nX=1", good.replace("Q", "-")):
+            code, _, _ = self.run_main(["apply/keycloak.env", "TF_VAR_aws_mail_session", "--replace"], value)
+            self.assertEqual(code, 1, value[:40])
+
     def test_ci_runner_app_goes_only_in_its_apply_file(self):
         # tofu/ci-runner (#1316): the runner App id and its base64 PEM key.
         target = os.path.join(self.dir, "apply", "ci-runner.env")

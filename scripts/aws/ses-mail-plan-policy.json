@@ -1,0 +1,47 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ReadSesInSydney",
+      "Effect": "Allow",
+      "Action": [
+        "ses:Get*",
+        "ses:List*",
+        "ses:Describe*"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "ap-southeast-2"
+        }
+      }
+    },
+    {
+      "Sid": "ReadMailTopic",
+      "Effect": "Allow",
+      "Action": [
+        "sns:GetTopicAttributes",
+        "sns:ListTagsForResource",
+        "sns:ListSubscriptionsByTopic",
+        "sns:GetSubscriptionAttributes"
+      ],
+      "Resource": [
+        "arn:aws:sns:ap-southeast-2:{ACCOUNT}:keycloak-mail-events",
+        "arn:aws:sns:ap-southeast-2:{ACCOUNT}:keycloak-mail-events:*"
+      ]
+    },
+    {
+      "Sid": "ReadMailUser",
+      "Effect": "Allow",
+      "Action": [
+        "iam:GetUser",
+        "iam:GetUserPolicy",
+        "iam:ListUserPolicies",
+        "iam:ListAttachedUserPolicies",
+        "iam:ListAccessKeys",
+        "iam:ListUserTags"
+      ],
+      "Resource": "arn:aws:iam::{ACCOUNT}:user/keycloak-mail/*"
+    }
+  ]
+}

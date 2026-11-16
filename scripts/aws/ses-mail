@@ -1,0 +1,228 @@
+#!/usr/bin/env bash
+# Amazon SES in Sydney for Keycloak sign-in mail (tofu/keycloak mail-ses.tf;
+# Samuel chose SES on 16 Nov 2026). Run on workstation-01 in Samuel's short
+# admin session (`aws login`, the YubiKey), in the same AWS CLI folder as
+# scripts/aws/bedrock-au-account:
+#
+#   export AWS_CONFIG_FILE="$HOME/.aws-arcforge/config" AWS_SHARED_CREDENTIALS_FILE="$HOME/.aws-arcforge/credentials"
+#   aws login --region ap-southeast-2
+#
+#   ROOT_EMAIL=<address> scripts/aws/ses-mail account
+#       Once: turn on AWS Organizations (all features) in this account, make
+#       the member account arcforge-mail for SES only, and turn on central
+#       root access management, so the member has no root password. Prints
+#       the member's 12-digit id.
+#   MAIL_ACCOUNT=<id> BUDGET_EMAIL=<address> scripts/aws/ses-mail roles
+#       Once, safe again: in the mail account, the roles keycloak-mail-plan
+#       (read only) and keycloak-mail-apply (SES, its topic and the
+#       /keycloak-mail/ users only), which trust only this admin, and a
+#       monthly budget alarm.
+#   MAIL_ACCOUNT=<id> scripts/aws/ses-mail place <plan|apply>
+#       A one-hour session for that role, straight into the gateway's
+#       plan/ or apply/keycloak.env as TF_VAR_aws_mail_session (through
+#       `sudo -n place-key`, on stdin only). Run it just before the plan or
+#       apply; it dies after one hour.
+#   MAIL_ACCOUNT=<id> scripts/aws/ses-mail verify-recipient <address>
+#       While the account is in the SES test area (sandbox): SES mails that
+#       address a link, and after the click it can receive test mail.
+#   MAIL_ACCOUNT=<id> CONTACT_EMAIL=<address> scripts/aws/ses-mail production
+#       After tofu/keycloak built the SES side and SES reads the seal and
+#       bounce records back: ask Amazon to open normal sending (production
+#       access). Amazon answers most requests in about one day.
+#   MAIL_ACCOUNT=<id> scripts/aws/ses-mail check
+#       Names and states only: production access, sending, the identity's
+#       seal and bounce status.
+#
+# MAIL_ACCOUNT=self keeps SES in this account instead (no organisation);
+# `account` is then not needed. No command prints a secret, and no session
+# value reaches any argv.
+set -euo pipefail
+umask 077
+
+REGION=ap-southeast-2
+IDENTITY="${IDENTITY:-accounts.arcforge.au}"
+MEMBER_NAME="${MEMBER_NAME:-arcforge-mail}"
+GATEWAY_HOST="${GATEWAY_HOST:-prod-forge-gateway}"
+BUDGET="${BUDGET:-10}"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+die() { printf 'ses-mail: %s\n' "$*" >&2; exit 1; }
+say() { printf 'ses-mail: %s\n' "$*"; }
+
+command -v aws >/dev/null || die "the AWS CLI v2 is not installed"
+command -v jq >/dev/null || die "jq is not installed"
+
+caller="$(aws sts get-caller-identity --output json)" || die "no AWS session: run aws login first"
+ADMIN_ACCOUNT="$(jq -r .Account <<<"$caller")"
+# The role to trust is the admin itself: an IAM user, or the role behind an
+# assumed-role session.
+ADMIN_ARN="$(jq -r .Arn <<<"$caller" | sed -E 's#^arn:aws:sts::([0-9]{12}):assumed-role/([^/]+)/.*#arn:aws:iam::\1:role/\2#')"
+aws configure export-credentials --format env-no-export 2>/dev/null | grep -q '^AWS_SESSION_TOKEN=' ||
+  die "use a short sign-in session (aws login), not a long-lived access key"
+
+mail_account() {
+  case "${MAIL_ACCOUNT:-}" in
+    self) echo "$ADMIN_ACCOUNT" ;;
+    [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]) echo "$MAIL_ACCOUNT" ;;
+    *) die "set MAIL_ACCOUNT to the mail account's 12-digit id (from ses-mail account), or self" ;;
+  esac
+}
+
+# Run the rest of a command as an admin of the mail account: the member's
+# OrganizationAccountAccessRole, or this session for MAIL_ACCOUNT=self.
+# Session values go into this process's environment, never into argv.
+enter_mail_account() {
+  local acct; acct="$(mail_account)"
+  if [ "$acct" != "$ADMIN_ACCOUNT" ]; then
+    local s
+    s="$(aws sts assume-role --role-arn "arn:aws:iam::$acct:role/OrganizationAccountAccessRole" \
+      --role-session-name ses-mail-setup --duration-seconds 3600 --output json)" || die "cannot enter account $acct"
+    AWS_ACCESS_KEY_ID="$(jq -r .Credentials.AccessKeyId <<<"$s")"
+    AWS_SECRET_ACCESS_KEY="$(jq -r .Credentials.SecretAccessKey <<<"$s")"
+    AWS_SESSION_TOKEN="$(jq -r .Credentials.SessionToken <<<"$s")"
+    export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
+    unset AWS_PROFILE
+  fi
+  [ "$(aws sts get-caller-identity --query Account --output text)" = "$acct" ] || die "the session is not in account $acct"
+}
+
+policy_file() { # <file> <account>: the policy with its account filled in
+  local out; out="$(mktemp)"
+  sed "s/{ACCOUNT}/$2/g" "$HERE/$1" >"$out"
+  echo "$out"
+}
+
+cmd_account() {
+  [[ "${ROOT_EMAIL:-}" == *@* ]] || die "set ROOT_EMAIL to a new address for the member's root (for example identity+aws-mail@arcforge.au)"
+  if ! aws organizations describe-organization >/dev/null 2>&1; then
+    aws organizations create-organization --feature-set ALL >/dev/null
+    say "organisation made; this account is its management account"
+  fi
+  [ "$(aws organizations describe-organization --query Organization.MasterAccountId --output text)" = "$ADMIN_ACCOUNT" ] ||
+    die "this account is a member of another organisation; stop"
+  local id
+  id="$(aws organizations list-accounts --output json | jq -r --arg n "$MEMBER_NAME" '.Accounts[] | select(.Name == $n and .Status == "ACTIVE") | .Id')"
+  if [ -z "$id" ]; then
+    local req state
+    req="$(aws organizations create-account --email "$ROOT_EMAIL" --account-name "$MEMBER_NAME" \
+      --iam-user-access-to-billing DENY --tags Key=owner,Value=platform Key=purpose,Value=keycloak-mail \
+      --query CreateAccountStatus.Id --output text)"
+    for _ in $(seq 1 60); do
+      state="$(aws organizations describe-create-account-status --create-account-request-id "$req" --output json)"
+      case "$(jq -r .CreateAccountStatus.State <<<"$state")" in
+        SUCCEEDED) id="$(jq -r .CreateAccountStatus.AccountId <<<"$state")"; break ;;
+        FAILED) die "account not made: $(jq -r .CreateAccountStatus.FailureReason <<<"$state")" ;;
+      esac
+      sleep 5
+    done
+    [ -n "$id" ] || die "the account is still being made; run account again in a minute"
+    say "member account $MEMBER_NAME made"
+  fi
+  # Central root access: member accounts get no root password, and root
+  # actions run from here only when needed.
+  aws organizations enable-aws-service-access --service-principal iam.amazonaws.com
+  aws iam enable-organizations-root-credentials-management >/dev/null
+  aws iam enable-organizations-root-sessions >/dev/null
+  say "central root access management on"
+  say "MAIL_ACCOUNT=$id"
+}
+
+cmd_roles() {
+  [[ "${BUDGET_EMAIL:-}" == *@* ]] || die "set BUDGET_EMAIL to the address for budget emails"
+  [[ "$BUDGET" =~ ^[0-9]+$ ]] || die "BUDGET is a whole number of US dollars"
+  local acct trust plan apply mode
+  acct="$(mail_account)"
+  enter_mail_account
+  trust="$(jq -n --arg p "$ADMIN_ARN" '{Version: "2012-10-17", Statement: [{Effect: "Allow", Principal: {AWS: $p}, Action: "sts:AssumeRole"}]}')"
+  plan="$(policy_file ses-mail-plan-policy.json "$acct")"
+  apply="$(policy_file ses-mail-apply-policy.json "$acct")"
+  trap 'rm -f "$plan" "$apply"' RETURN
+  for mode in plan apply; do
+    local role="keycloak-mail-$mode" doc
+    [ "$mode" = plan ] && doc="$plan" || doc="$apply"
+    if aws iam get-role --role-name "$role" >/dev/null 2>&1; then
+      aws iam update-assume-role-policy --role-name "$role" --policy-document "$trust"
+    else
+      aws iam create-role --role-name "$role" --assume-role-policy-document "$trust" --max-session-duration 3600 \
+        --tags Key=owner,Value=platform Key=purpose,Value=keycloak-mail >/dev/null
+    fi
+    aws iam put-role-policy --role-name "$role" --policy-name "$role" --policy-document "file://$doc"
+    say "role $role trusts only $ADMIN_ARN"
+  done
+  if ! aws budgets describe-budget --account-id "$acct" --budget-name ses-mail-monthly >/dev/null 2>&1; then
+    local sub="[{\"SubscriptionType\":\"EMAIL\",\"Address\":\"$BUDGET_EMAIL\"}]"
+    aws budgets create-budget --account-id "$acct" \
+      --budget "{\"BudgetName\":\"ses-mail-monthly\",\"BudgetLimit\":{\"Amount\":\"$BUDGET\",\"Unit\":\"USD\"},\"TimeUnit\":\"MONTHLY\",\"BudgetType\":\"COST\"}" \
+      --notifications-with-subscribers \
+        "[{\"Notification\":{\"NotificationType\":\"ACTUAL\",\"ComparisonOperator\":\"GREATER_THAN\",\"Threshold\":80,\"ThresholdType\":\"PERCENTAGE\"},\"Subscribers\":$sub},
+          {\"Notification\":{\"NotificationType\":\"FORECASTED\",\"ComparisonOperator\":\"GREATER_THAN\",\"Threshold\":100,\"ThresholdType\":\"PERCENTAGE\"},\"Subscribers\":$sub}]"
+  fi
+  say "budget ses-mail-monthly: US\$$BUDGET a month"
+}
+
+cmd_place() {
+  local mode="${1:-}" acct
+  case "$mode" in plan | apply) ;; *) die "usage: ses-mail place <plan|apply>" ;; esac
+  acct="$(mail_account)"
+  # The session JSON goes through jq and base64 to SSH on stdin. The padding
+  # is dropped: platform-tofu reads env lines with IFS='=', which loses one
+  # trailing '='. tofu/keycloak adds it back.
+  aws sts assume-role --role-arn "arn:aws:iam::$acct:role/keycloak-mail-$mode" \
+    --role-session-name "keycloak-$mode" --duration-seconds 3600 --output json |
+    jq -ce '.Credentials | {AccessKeyId, SecretAccessKey, SessionToken, Expiration}' |
+    base64 -w0 | tr -d '=' |
+    ssh -o BatchMode=yes "$GATEWAY_HOST" \
+      "sudo -n /usr/local/sbin/place-key $mode/keycloak.env TF_VAR_aws_mail_session --replace" ||
+    die "no session placed"
+  say "a one-hour keycloak-mail-$mode session is in $GATEWAY_HOST:$mode/keycloak.env"
+}
+
+identity_ready() { # prints why the identity is not ready, or nothing
+  local id
+  id="$(aws sesv2 get-email-identity --region "$REGION" --email-identity "$IDENTITY" --output json 2>/dev/null)" ||
+    { echo "no SES identity $IDENTITY: apply tofu/keycloak with ses_enabled first"; return; }
+  [ "$(jq -r .DkimAttributes.Status <<<"$id")" = SUCCESS ] || echo "seal keys not read back yet (DKIM $(jq -r .DkimAttributes.Status <<<"$id"))"
+  [ "$(jq -r .MailFromAttributes.MailFromDomainStatus <<<"$id")" = SUCCESS ] ||
+    echo "bounce subdomain not read back yet ($(jq -r .MailFromAttributes.MailFromDomainStatus <<<"$id"))"
+}
+
+cmd_verify_recipient() {
+  local to="${1:-}"
+  [[ "$to" =~ ^[^[:space:]@]+@[^[:space:]@]+\.[a-z]{2,}$ ]] || die "usage: ses-mail verify-recipient <address>"
+  enter_mail_account
+  aws sesv2 create-email-identity --region "$REGION" --email-identity "$to" >/dev/null 2>&1 ||
+    aws sesv2 get-email-identity --region "$REGION" --email-identity "$to" >/dev/null || die "could not add $to"
+  say "SES mailed a confirm link to that address; test mail can go there after the click"
+}
+
+cmd_production() {
+  [[ "${CONTACT_EMAIL:-}" == *@* ]] || die "set CONTACT_EMAIL to the address Amazon writes to about this request"
+  enter_mail_account
+  local why
+  why="$(identity_ready)"
+  [ -z "$why" ] || die "$why"
+  if [ "$(aws sesv2 get-account --region "$REGION" --query ProductionAccessEnabled --output text)" = True ]; then
+    say "production access is already on"; return
+  fi
+  aws sesv2 put-account-details --region "$REGION" --production-access-enabled --mail-type TRANSACTIONAL \
+    --website-url https://arcforge.au --contact-language EN --additional-contact-email-addresses "$CONTACT_EMAIL" \
+    --use-case-description "Arc Forge sends only one-to-one account mail from noreply@$IDENTITY: account set-up links, password reset links, email address checks and team invites, each started by the person or their team owner in our sign-in service (Keycloak). No marketing or bulk mail goes through this account. We expect about 10,000 messages a month at first. Bounces and complaints are suppressed by the configuration set and sent to our operations address through SNS; DKIM, a custom MAIL FROM domain and DMARC p=reject are in place." >/dev/null
+  say "production access requested; Amazon answers most requests in about one day (ses-mail check)"
+}
+
+cmd_check() {
+  enter_mail_account
+  aws sesv2 get-account --region "$REGION" --output json |
+    jq -r '"production access: \(.ProductionAccessEnabled)  sending: \(.SendingEnabled)  enforcement: \(.EnforcementStatus)  review: \(.Details.ReviewDetails.Status // "none")"'
+  local why; why="$(identity_ready)"
+  if [ -z "$why" ]; then say "$IDENTITY: seal keys and bounce subdomain read back"; else say "$why"; fi
+}
+
+case "${1:-}" in
+  account) cmd_account ;;
+  roles) cmd_roles ;;
+  place) cmd_place "${2:-}" ;;
+  verify-recipient) cmd_verify_recipient "${2:-}" ;;
+  production) cmd_production ;;
+  check) cmd_check ;;
+  *) die "usage: ses-mail <account|roles|place <plan|apply>|verify-recipient <address>|production|check>" ;;
+esac

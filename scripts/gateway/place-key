@@ -128,6 +128,10 @@ NAMES = (
     "TF_VAR_google_client_id", "TF_VAR_google_client_secret",
     "TF_VAR_microsoft_client_id", "TF_VAR_microsoft_client_secret",
     "TF_VAR_github_client_id", "TF_VAR_github_client_secret",
+    # tofu/keycloak mail-ses.tf: a one-hour Amazon SES role session (base64
+    # of its JSON, padding dropped), placed by scripts/aws/ses-mail place.
+    # Only plan/keycloak.env and apply/keycloak.env accept it.
+    "TF_VAR_aws_mail_session",
     # tofu/ci-runner (#1316): the runner App's id (not secret) and its
     # private key (base64 of the PEM, one line). Only apply/ci-runner.env
     # accepts them: a plan runs without them.
@@ -201,6 +205,10 @@ KEYCLOAK_IDP_RES = {
     "TF_VAR_github_client_secret": re.compile(r"^[0-9a-f]{40}$"),
 }
 VALUE_RES.update(KEYCLOAK_IDP_RES)
+# Standard base64 with no padding: an '=' would be cut by platform-tofu's
+# IFS='=' line reader.
+KEYCLOAK_IDP_RES["TF_VAR_aws_mail_session"] = re.compile(r"^[A-Za-z0-9+/]{200,6000}$")
+VALUE_RES["TF_VAR_aws_mail_session"] = KEYCLOAK_IDP_RES["TF_VAR_aws_mail_session"]
 KEYCLOAK_ENV_FILES = ("plan/keycloak.env", "apply/keycloak.env")
 GRAFANA_ONLY_NAMES = ("TF_VAR_irm_username", "TF_VAR_sentry_read_token")
 CI_RUNNER_NAMES = ("TF_VAR_ci_runner_app_id", "TF_VAR_ci_runner_app_key")
