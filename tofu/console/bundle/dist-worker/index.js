@@ -22452,7 +22452,7 @@ var KeycloakDirectory = class _KeycloakDirectory {
     for (const org of orgs) {
       if (!ACCOUNT_ID2.test(org.alias)) continue;
       const role = await this.roleIn(org, uid);
-      if (role) out.push({ id: org.alias, name: org.name, role });
+      if (role) out.push({ id: org.alias, name: accountName(org), role });
     }
     try {
       await this.applyRule(uid, orgs);
@@ -22540,7 +22540,7 @@ var KeycloakDirectory = class _KeycloakDirectory {
       if (org.attributes?.created_by?.[0] !== uid) continue;
       if (await this.memberGroups(org, uid) === null) {
         await this.inviteSelf(org, uid);
-        return { id: org.alias, name: org.name, pending: true };
+        return { id: org.alias, name: accountName(org), pending: true };
       }
     }
     for (let tries = 0; tries < 5; tries++) {
@@ -22561,7 +22561,7 @@ var KeycloakDirectory = class _KeycloakDirectory {
       await this.ensureGroup(org, "owners");
       await this.ensureGroup(org, "admins");
       await this.inviteSelf(org, uid);
-      return { id, name: org.name, pending: true };
+      return { id, name: accountName(org), pending: true };
     }
     throw new KeycloakError(500, "no free account ID");
   }
@@ -22718,6 +22718,11 @@ function ruleOf(org) {
   return SIGNIN_RULES.includes(v) ? v : "none";
 }
 __name(ruleOf, "ruleOf");
+function accountName(org) {
+  const tail = ` (${org.alias})`;
+  return org.name.endsWith(tail) ? org.name.slice(0, -tail.length) : org.name;
+}
+__name(accountName, "accountName");
 function newAccountId(random = randomBytes) {
   return "c" + [...random(5)].map((b) => ID_LETTERS[b % ID_LETTERS.length]).join("");
 }
@@ -22742,12 +22747,12 @@ var NAME = /^[\p{L}\p{N}][\p{L}\p{N} .,'&()+-]{0,59}$/u;
 var AGENT = /^[A-Za-z0-9][A-Za-z0-9 -]{0,39}$/;
 var ACCOUNT_ID3 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
 var ORDER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-function accountName(raw) {
+function accountName2(raw) {
   if (typeof raw !== "string") return null;
   const name = raw.normalize("NFC").trim().replace(/\s+/g, " ");
   return NAME.test(name) ? name : null;
 }
-__name(accountName, "accountName");
+__name(accountName2, "accountName");
 function ordersFrom(env) {
   return {
     products: /* @__PURE__ */ __name((accountId) => accountProducts(env, accountId), "products"),
@@ -22832,7 +22837,7 @@ async function firstBox(request, ctx, orders, orderId) {
       { error: "Only a product, an agent name and an account name" },
       400
     );
-  const name = accountName(input2.account_name);
+  const name = accountName2(input2.account_name);
   if (!name)
     return json(
       {
