@@ -55,6 +55,37 @@ The same as the Replit server, so no page or link changes:
   every row of that address at once. A new tick on the form later signs up
   again with the same token.
 
+## Marketing mail
+
+Twilio SendGrid sends offer and news mail from `news.arcforge.au`. Sign-in
+mail stays on Amazon SES under `accounts.arcforge.au` (tofu/keycloak-host), so
+a spam report about marketing mail cannot reach sign-in mail. Samuel chose
+SendGrid on 16 Nov 2026 (not HubSpot).
+
+```text
+POST /notify -> notify_requests (D1, the master list and the consent record)
+  -> copy job, every 15 min: new rows -> SendGrid lists (PUT /v3/marketing/contacts)
+                              our stops -> SendGrid global unsubscribes
+SendGrid signed event webhook -> POST /mail-events -> unsubscribed_at
+```
+
+- The key `arcforge-website-contacts` may write contacts and suppressions
+  only. It cannot send mail: a send is a person's step in SendGrid, after
+  Samuel says "send".
+- `sendgrid_lists`, `sendgrid_webhook_key` and `sendgrid_dns_records` are not
+  secret. They come from the SendGrid set-up and go in by pull request.
+- `/mail-events` checks SendGrid's ECDSA signature and refuses a timestamp
+  more than ten minutes away. Unsubscribe, group unsubscribe, spam report and
+  hard bounce stop the address; a blocked (soft) bounce does not.
+- Each mail uses SendGrid's unsubscribe group and footer, which name Arc
+  Forge and its address (Spam Act 2003, sections 17 and 18).
+- The privacy page must name SendGrid (United States) before the first send
+  (Australian Privacy Principle 8).
+
+Set-up order: SendGrid account and key (Arc, seat browser); `place-key` the
+key into `plan/website.env` and `apply/website.env`; a pull request with the
+lists, the webhook key and the records; plan; apply.
+
 ## Credentials
 
 Names only. `root:root 0600` on prod-forge-gateway in
@@ -65,6 +96,7 @@ both files under one approval (Arc: `sitting stack-keys-website -`).
 |---|---|
 | `plan/website.env` | `platform-website-plan`: Workers Scripts Read, D1 Read; on arcforge.au Zone Read, Workers Routes Read, DNS Read; item read on `arcforge-platform-tfstate-website`. `GITHUB_APP_PERMISSIONS=website:secrets=read`. The upload key pair. |
 | `apply/website.env` | `platform-website-apply`: the Write forms, Zone Read, item write on the state bucket. `GITHUB_APP_PERMISSIONS=website:secrets=write`. The upload key pair. |
+| both files | `TF_VAR_sendgrid_api_key`, once SendGrid is set up: `<key> \| sudo -n place-key plan/website.env TF_VAR_sendgrid_api_key`, then the same for `apply/`. |
 
 The upload key, `arcforge-website-upload`: object write on `arcforge-website`
 only, any address (GitHub's hosted runners). The same job mints it into its

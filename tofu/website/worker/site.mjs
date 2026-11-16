@@ -12,6 +12,9 @@
 //   that is not on sale yet, with its consent record. No mail is sent here.
 // - /unsubscribe?t=<token> stops all marketing mail to that address: a page
 //   with one button (GET) and the one-click POST that mail programs send.
+// - A timed job copies new rows to Twilio SendGrid lists and our stops to its
+//   global unsubscribe list. POST /mail-events takes SendGrid's signed event
+//   webhook back: unsubscribes, spam reports and hard bounces stop the address.
 
 const TYPES = {
   html: "text/html; charset=utf-8",
@@ -49,6 +52,10 @@ const PAGE_CACHE = "public, max-age=300";
 const REDIRECTS_TTL_MS = 60 * 1000;
 
 export default {
+  // Every 15 minutes while the SendGrid key is set (tofu/website main.tf).
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(syncSendGrid(env).then((r) => console.log(`SENDGRID_SYNC ${JSON.stringify(r)}`)));
+  },
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.protocol === "http:") {
@@ -59,6 +66,7 @@ export default {
     if (form && request.method === "POST") return handleForm(request, env, form);
     if (url.pathname === "/notify" && request.method === "POST") return handleNotify(request, env);
     if (url.pathname === "/unsubscribe") return handleUnsubscribe(request, env, url);
+    if (url.pathname === "/mail-events" && request.method === "POST") return handleMailEvents(request, env);
     if (request.method !== "GET" && request.method !== "HEAD") {
       return text(405, "Method not allowed\n", { Allow: "GET, HEAD" });
     }
@@ -398,6 +406,9 @@ export const NOTIFY_SCHEMA = [
     news INTEGER NOT NULL DEFAULT 0,
     consent_version TEXT NOT NULL,
     unsubscribed_at TEXT,
+    stop_reason TEXT,
+    synced_at TEXT,
+    stop_synced_at TEXT,
     unsubscribe_token TEXT NOT NULL UNIQUE,
     payload TEXT NOT NULL,
     UNIQUE (email, product))`,
@@ -455,7 +466,7 @@ export async function handleNotify(request, env, nowMs = Date.now()) {
       .prepare(`INSERT INTO notify_requests (email, product, news, consent_version, unsubscribe_token, payload) VALUES (?, ?, ?, ?, ?, ?)
         ON CONFLICT (email, product) DO UPDATE SET
           news = MAX(news, excluded.news), consent_version = excluded.consent_version,
-          payload = excluded.payload, unsubscribed_at = NULL,
+          payload = excluded.payload, unsubscribed_at = NULL, stop_reason = NULL, stop_synced_at = NULL,
           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`)
       .bind(record.email, record.product, record.news, CONSENT.version, newToken(), JSON.stringify(entry))
       .run();
@@ -506,7 +517,7 @@ export async function handleUnsubscribe(request, env, url = new URL(request.url)
     }
     // One address, every offer: a stop is never for one list only.
     const result = await env.DB
-      .prepare("UPDATE notify_requests SET unsubscribed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE email = ? AND unsubscribed_at IS NULL")
+      .prepare("UPDATE notify_requests SET unsubscribed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), stop_reason = 'unsubscribe page', stop_synced_at = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE email = ? AND unsubscribed_at IS NULL")
       .bind(row.email)
       .run();
     console.log(`NOTIFY_UNSUBSCRIBE ${JSON.stringify({ rows: result.meta?.changes ?? null })}`);
@@ -515,4 +526,150 @@ export async function handleUnsubscribe(request, env, url = new URL(request.url)
     console.error(`unsubscribe: ${error && error.message}`);
     return page(503, "Please try again", "<p>We could not record this just now. Please try again in a minute.</p>");
   }
+}
+
+// ---- Twilio SendGrid: copy job and signed event webhook ----------------------
+//
+// The waiting list stays the master. SendGrid gets only the address and the
+// list names. The key (env.SENDGRID_API_KEY) may write contacts and
+// suppressions; it cannot send mail. env.SENDGRID_LISTS is JSON: product or
+// "news" -> SendGrid list id. Nothing runs while either is missing.
+
+const SENDGRID_API = "https://api.sendgrid.com";
+export const SYNC_BATCH = 500;
+// Event kinds that stop all marketing mail to the address.
+export const STOP_EVENTS = new Set(["unsubscribe", "group_unsubscribe", "spamreport", "bounce"]);
+export const EVENT_MAX_AGE_SECONDS = 600;
+
+function lists(env) {
+  try {
+    const parsed = JSON.parse(env.SENDGRID_LISTS || "");
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+async function sendgrid(env, fetchImpl, method, path, body) {
+  const response = await fetchImpl(SENDGRID_API + path, {
+    method,
+    headers: { Authorization: `Bearer ${env.SENDGRID_API_KEY}`, "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (response.status >= 300) throw new Error(`SendGrid ${method} ${path}: ${response.status}`);
+}
+
+export async function syncSendGrid(env, fetchImpl = fetch) {
+  const map = lists(env);
+  if (!env.SENDGRID_API_KEY || !map || !env.DB) return { skipped: true };
+  await ensureNotifySchema(env.DB);
+  const out = { added: 0, stopped: 0, no_list: 0 };
+
+  // New or changed rows, grouped by list. A row whose product has no list yet
+  // waits for the next run.
+  const rows = (await env.DB
+    .prepare("SELECT id, email, product, news FROM notify_requests WHERE unsubscribed_at IS NULL AND (synced_at IS NULL OR synced_at < updated_at) ORDER BY id LIMIT ?")
+    .bind(SYNC_BATCH).all()).results || [];
+  const groups = new Map();
+  const done = [];
+  for (const row of rows) {
+    const ids = [map[row.product], row.news ? map.news : null].filter(Boolean);
+    if (!map[row.product]) { out.no_list++; continue; }
+    const key = ids.join(",");
+    if (!groups.has(key)) groups.set(key, { list_ids: ids, emails: [] });
+    groups.get(key).emails.push(row.email);
+    done.push(row.id);
+  }
+  for (const g of groups.values()) {
+    await sendgrid(env, fetchImpl, "PUT", "/v3/marketing/contacts", { list_ids: g.list_ids, contacts: g.emails.map((email) => ({ email })) });
+  }
+  if (done.length) {
+    await env.DB.prepare(`UPDATE notify_requests SET synced_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id IN (${done.map(() => "?").join(",")})`).bind(...done).run();
+    out.added = done.length;
+  }
+
+  // Stops made on our own page: SendGrid must never send to them again.
+  const stops = (await env.DB
+    .prepare("SELECT DISTINCT email FROM notify_requests WHERE unsubscribed_at IS NOT NULL AND stop_synced_at IS NULL LIMIT ?")
+    .bind(SYNC_BATCH).all()).results || [];
+  if (stops.length) {
+    const emails = stops.map((r) => r.email);
+    await sendgrid(env, fetchImpl, "POST", "/v3/asm/suppressions/global", { recipient_emails: emails });
+    await env.DB.prepare(`UPDATE notify_requests SET stop_synced_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE email IN (${emails.map(() => "?").join(",")})`).bind(...emails).run();
+    out.stopped = emails.length;
+  }
+  return out;
+}
+
+// SendGrid signs with ECDSA P-256 and sends the signature as DER; Web Crypto
+// takes the raw 64-byte r || s form.
+export function derToRaw(der) {
+  if (der[0] !== 0x30) throw new Error("not a DER sequence");
+  let i = 2;
+  if (der[1] & 0x80) i = 2 + (der[1] & 0x7f);
+  const part = () => {
+    if (der[i] !== 0x02) throw new Error("not a DER integer");
+    const len = der[i + 1];
+    let v = der.slice(i + 2, i + 2 + len);
+    i += 2 + len;
+    while (v.length > 32 && v[0] === 0) v = v.slice(1);
+    if (v.length > 32) throw new Error("integer too long");
+    const out = new Uint8Array(32);
+    out.set(v, 32 - v.length);
+    return out;
+  };
+  const r = part(), s2 = part();
+  const raw = new Uint8Array(64);
+  raw.set(r, 0);
+  raw.set(s2, 32);
+  return raw;
+}
+
+function b64(text) {
+  return Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+}
+
+export async function verifyEvent(publicKeyB64, signatureB64, timestamp, body) {
+  try {
+    const key = await crypto.subtle.importKey("spki", b64(publicKeyB64), { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+    const data = new TextEncoder().encode(timestamp + body);
+    return await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, key, derToRaw(b64(signatureB64)), data);
+  } catch {
+    return false;
+  }
+}
+
+export async function handleMailEvents(request, env, nowMs = Date.now()) {
+  if (!env.SENDGRID_WEBHOOK_KEY) return json(503, { detail: "Not set up." });
+  const raw = await request.text();
+  if (new TextEncoder().encode(raw).length > 1024 * 1024) return json(413, { detail: "Too large." });
+  const signature = request.headers.get("X-Twilio-Email-Event-Webhook-Signature") || "";
+  const timestamp = request.headers.get("X-Twilio-Email-Event-Webhook-Timestamp") || "";
+  if (!/^\d{1,12}$/.test(timestamp) || Math.abs(nowMs / 1000 - Number(timestamp)) > EVENT_MAX_AGE_SECONDS) return json(401, { detail: "Bad signature." });
+  if (!(await verifyEvent(env.SENDGRID_WEBHOOK_KEY, signature, timestamp, raw))) return json(401, { detail: "Bad signature." });
+  let events;
+  try {
+    events = JSON.parse(raw);
+  } catch {
+    return json(400, { detail: "Unreadable events." });
+  }
+  if (!Array.isArray(events)) return json(400, { detail: "Expected a list." });
+  const stops = events
+    .filter((e) => e && STOP_EVENTS.has(e.event) && typeof e.email === "string" && (e.event !== "bounce" || e.type !== "blocked"))
+    .map((e) => ({ email: e.email.trim().toLowerCase().slice(0, 200), reason: e.event }));
+  if (!stops.length) return json(200, { ok: true });
+  try {
+    if (!env.DB) throw new Error("lead database is not bound");
+    await ensureNotifySchema(env.DB);
+    // SendGrid already knows these stops, so they are marked as copied.
+    await env.DB.batch(stops.map((s) => env.DB
+      .prepare("UPDATE notify_requests SET unsubscribed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), stop_reason = ?, stop_synced_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE email = ? AND unsubscribed_at IS NULL")
+      .bind(`sendgrid ${s.reason}`, s.email)));
+    console.log(`SENDGRID_STOPS ${JSON.stringify({ count: stops.length })}`);
+  } catch (error) {
+    console.error(`mail events: ${error && error.message}`);
+    // A 5xx makes SendGrid send the batch again later.
+    return json(503, { detail: "Try again." });
+  }
+  return json(200, { ok: true });
 }

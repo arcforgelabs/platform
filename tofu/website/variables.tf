@@ -65,3 +65,50 @@ variable "website_repository" {
   description = "The repo in arcforgelabs that builds the site and uploads it (its r2-upload workflow)."
   default     = "website"
 }
+
+# ---- Twilio SendGrid (marketing mail; README, Marketing mail) ----
+
+variable "sendgrid_api_key" {
+  type        = string
+  sensitive   = true
+  default     = ""
+  description = "The SendGrid key arcforge-website-contacts (Marketing contacts write, suppressions write; it cannot send mail). platform-tofu sets it from plan/ and apply/website.env (place-key TF_VAR_sendgrid_api_key); never type it. Empty: the copy job stays off."
+
+  validation {
+    condition     = var.sendgrid_api_key == "" || can(regex("^SG\\.[A-Za-z0-9_-]{22}\\.[A-Za-z0-9_-]{43}$", var.sendgrid_api_key))
+    error_message = "A SendGrid API key is SG., a 22-character id, a dot and a 43-character secret."
+  }
+}
+
+variable "sendgrid_lists" {
+  type        = map(string)
+  default     = {}
+  description = "SendGrid list id for each notify product and for news. Not secret: set in code after the SendGrid set-up."
+
+  validation {
+    condition     = alltrue([for k, v in var.sendgrid_lists : contains(["personal", "team-server", "enterprise", "news"], k) && can(regex("^[0-9a-f-]{36}$", v))])
+    error_message = "Keys are personal, team-server, enterprise or news; values are SendGrid list ids (UUIDs)."
+  }
+}
+
+variable "sendgrid_webhook_key" {
+  type        = string
+  default     = ""
+  description = "The public key of SendGrid's signed event webhook (base64 SPKI). Not secret. Empty: POST /mail-events answers 503."
+}
+
+variable "sendgrid_dns_records" {
+  type = list(object({
+    name  = string
+    value = string
+  }))
+  default     = []
+  description = "The CNAME records SendGrid gives for the authenticated domain news.arcforge.au and its link branding. Not secret: set in code after the SendGrid set-up."
+
+  validation {
+    condition = alltrue([for r in var.sendgrid_dns_records :
+      can(regex("^[a-z0-9._-]+\\.news\\.arcforge\\.au$", r.name)) && can(regex("^[a-z0-9.-]+\\.sendgrid\\.net$", r.value))
+    ])
+    error_message = "Each record is a name under news.arcforge.au that points to sendgrid.net."
+  }
+}
