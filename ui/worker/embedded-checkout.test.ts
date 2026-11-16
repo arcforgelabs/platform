@@ -381,7 +381,7 @@ describe('durable integrated checkout', () => {
     )
     expect(requests).toHaveLength(0)
   })
-  it('shows each plan with its price, GST, AI limit and cancel terms', () => {
+  it('shows each plan with its price, GST, AI limit and cancel terms', async () => {
     const priced = (portal?: string): CheckoutEnv => ({
       ...env(),
       CHECKOUT_CATALOGUE: JSON.stringify([
@@ -403,7 +403,7 @@ describe('durable integrated checkout', () => {
       ]),
       ...(portal ? { PORTAL_CONFIGURATION: portal } : {}),
     })
-    expect(accountProducts(priced('bpc_synthetic'))).toEqual([
+    expect(await accountProducts(priced('bpc_synthetic'))).toEqual([
       {
         sku: 'personal',
         label: 'Personal',
@@ -411,15 +411,21 @@ describe('durable integrated checkout', () => {
         gst_percent: 10,
         ai_limit_aud_month: 20,
         cancel_anytime: true,
+        on_sale: true,
       },
-      { sku: 'team-server', label: 'Team server', cancel_anytime: true },
+      {
+        sku: 'team-server',
+        label: 'Team server',
+        cancel_anytime: true,
+        on_sale: true,
+      },
     ])
     // No GST rates placed: the plan shows no GST; no portal: no cancel line.
     const plain = { ...priced(), GST_TAX_RATES: undefined }
-    expect(accountProducts(plain)[0]).toEqual(
+    expect((await accountProducts(plain))[0]).toEqual(
       expect.objectContaining({ gst_percent: 0, cancel_anytime: false })
     )
-    expect(() =>
+    await expect(
       accountProducts({
         ...env(),
         CHECKOUT_CATALOGUE: JSON.stringify([
@@ -431,7 +437,7 @@ describe('durable integrated checkout', () => {
           },
         ]),
       })
-    ).toThrow(expect.objectContaining({ status: 503 }))
+    ).rejects.toEqual(expect.objectContaining({ status: 503 }))
   })
   it('starts no order when the Stripe price differs from the shown price', async () => {
     const e = {

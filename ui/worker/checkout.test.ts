@@ -13,6 +13,7 @@ import Stripe from 'stripe'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import {
   Rejection,
+  accountProducts,
   createAccountOrder,
   gstRates,
   openAccount,
@@ -839,6 +840,12 @@ describe('account order with a grant', () => {
               ? { promotion }
               : null
           },
+          async all() {
+            const results = Object.entries(grants)
+              .filter(([k]) => k.startsWith(args[0] + '/'))
+              .map(([k, promotion]) => ({ sku: k.split('/')[1], promotion }))
+            return { results }
+          },
           async run() {
             rows.push([sql, ...args])
             if (sql.startsWith('INSERT INTO checkout_orders')) {
@@ -923,9 +930,26 @@ describe('account order with a grant', () => {
         () => 200,
         (e) => (e instanceof Rejection ? e.status : -1)
       )
-    return { order, rows, sent }
+    return { order, rows, sent, env }
   }
   afterAll(() => vi.unstubAllGlobals())
+
+  it('shows a live draft plan for sale only to an account whose grant covers it', async () => {
+    const onSale = async (t: { env: CheckoutEnv }, account: string | null) =>
+      (await accountProducts(t.env, account))[0].on_sale
+    const t = setup(
+      true,
+      { 'c235hc/team-server': 'ours', 'other/team-server': 'other' },
+      'draft'
+    )
+    expect(await onSale(t, 'c235hc')).toBe(true)
+    // The grant's coupon covers another product only.
+    expect(await onSale(t, 'other')).toBe(false)
+    // A first box has no account, so no grant.
+    expect(await onSale(t, null)).toBe(false)
+    expect(await onSale(setup(true, {}, 'locked'), null)).toBe(true)
+    expect(await onSale(setup(false, {}, 'draft'), null)).toBe(true)
+  })
 
   it('puts the coupon of the grant on the session; no code is typed', async () => {
     const t = setup(true, { 'c235hc/team-server': 'ours' }, 'draft')

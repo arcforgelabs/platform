@@ -43,6 +43,7 @@ export type Product = {
   gst_percent?: number
   ai_limit_aud_month?: number
   cancel_anytime?: boolean
+  on_sale?: boolean
 }
 
 // No account: a first box, whose account is made when it is paid. An

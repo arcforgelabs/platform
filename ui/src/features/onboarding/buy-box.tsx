@@ -123,13 +123,14 @@ export function BuyBox({ account }: { account?: string }) {
               {list.map((p) => (
                 <label
                   key={p.sku}
-                  className='flex cursor-pointer items-start gap-3 rounded-md border p-3 text-sm has-checked:border-primary'
+                  className='flex cursor-pointer items-start gap-3 rounded-md border p-3 text-sm has-checked:border-primary has-disabled:cursor-not-allowed has-disabled:opacity-60'
                 >
                   <input
                     type='radio'
                     name='sku'
                     value={p.sku}
                     checked={sku === p.sku}
+                    disabled={p.on_sale === false}
                     onChange={() => setSku(p.sku)}
                     aria-labelledby={`plan-${p.sku}`}
                     aria-describedby={`plan-${p.sku}-terms`}
@@ -143,6 +144,9 @@ export function BuyBox({ account }: { account?: string }) {
                       id={`plan-${p.sku}-terms`}
                       className='text-muted-foreground'
                     >
+                      {p.on_sale === false && (
+                        <span className='block'>Not on sale yet.</span>
+                      )}
                       {priceLine(p)}
                       {p.ai_limit_aud_month != null && (
                         <span className='block'>

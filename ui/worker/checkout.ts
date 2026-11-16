@@ -57,6 +57,9 @@ export type Offer = {
   gst_percent?: number
   ai_limit_aud_month?: number
   cancel_anytime?: boolean
+  // false: the buy button would be refused (a live draft price and no
+  // grant of the account covers it). The console shows it, not for sale.
+  on_sale?: boolean
 }
 const amount = (v: unknown) =>
   v === undefined ||
@@ -1009,10 +1012,24 @@ function shownPrice(product: Product, price: Stripe.Price) {
   )
 }
 
-export function accountProducts(env: CheckoutEnv): Offer[] {
-  configured(env)
+export async function accountProducts(
+  env: CheckoutEnv,
+  accountId: string | null = null
+): Promise<Offer[]> {
+  const { db, live } = configured(env)
   const gst = gstRates(env) ? 10 : 0
   const cancel = /^bpc_[A-Za-z0-9]{1,64}$/.test(env.PORTAL_CONFIGURATION || '')
+  // The same rule as admit(): live, a draft price sells only with a grant.
+  const granted = new Set<string>()
+  if (live && accountId) {
+    const known = coupons(env)
+    const { results } = await db
+      .prepare('SELECT sku, promotion FROM account_grants WHERE account_id = ?')
+      .bind(accountId)
+      .all<{ sku: string; promotion: string }>()
+    for (const g of results ?? [])
+      if (known[g.promotion]?.products.includes(g.sku)) granted.add(g.sku)
+  }
   return catalogue(env).map((p) => ({
     sku: p.sku,
     label: p.label,
@@ -1023,5 +1040,6 @@ export function accountProducts(env: CheckoutEnv): Offer[] {
       ? { ai_limit_aud_month: p.router_budget_aud_month }
       : {}),
     cancel_anytime: cancel,
+    on_sale: !live || p.price_state === 'locked' || granted.has(p.sku),
   }))
 }
