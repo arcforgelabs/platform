@@ -6,3 +6,6 @@
 /.github/workflows/ @IAMSamuelRodda
 /.github/CODEOWNERS @IAMSamuelRodda
 /tofu/github/ @IAMSamuelRodda
+# Leak guards (platform#1306 step 6). The security team of #1306 item 1h
+# becomes their only owner when it exists.
+/scripts/leak-guard/ @IAMSamuelRodda

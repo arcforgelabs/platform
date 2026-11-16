@@ -184,6 +184,9 @@ jobs:
           tofu -chdir="$stack" validate
           echo "::endgroup::"
         done
+    - if: ${{ !cancelled() && needs.preflight.outputs.check_shard == 'true' }}
+      name: GitHub stack tests (the leak-guard environment admits main only)
+      run: tofu -chdir=tofu/github test
     # checks-box-policy (lane, scope in preflight)
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_box_policy == 'true' }}
       uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -712,6 +715,8 @@ jobs:
       run: |
         trivy fs --scanners secret --exit-code 1 --no-progress \
           --cache-dir "$RUNNER_TEMP/trivy-cache" --skip-dirs .git .
+    - name: Leak guard finds each kind of leak and fails closed (#1306 step 6)
+      run: python3 -I scripts/leak-guard/test-leak-guard.py
     # Upstream security-fast also audits workflows with zizmor, using the
     # zizmor policy from the exact base commit so a pull request cannot
     # weaken its own audit. workflow-sanity.yml keeps its own run.

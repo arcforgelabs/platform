@@ -1,0 +1,70 @@
+name: Leak guard
+
+# Platform#1306 step 6b: the public CI guard. It fails a pull request that
+# adds a real name, a public address or a secret shape, in its title, body,
+# branch name, commits (message, author, committer) or added lines.
+#
+# Trust model (scripts/leak-guard/README.md):
+# - pull_request_target, so the workflow file and the checker come from the
+#   default branch. The job reads the pull request through the GitHub API as
+#   data. It never checks out or runs pull request code.
+# - Names are found by keyed hash. The key and the deny list are secrets of
+#   the "leak-guard" environment, which admits the default branch only
+#   (tofu/github/leak-guard.tf). A workflow on any other branch, same-repo
+#   branches too, cannot get them.
+# - Rate limit: a person without write access gets at most
+#   LEAK_GUARD_DAILY_LIMIT runs in 24 hours (default 12, at most 50). Over
+#   it, the name check does not run and the job fails, so a reader cannot
+#   test many guessed names. The output never says where a name matched.
+# - Off until the variable LEAK_GUARD is "on", so it costs no private-repo
+#   minutes before the key is placed. Turn it on for the public repo.
+
+on:
+  pull_request_target: # zizmor: ignore[dangerous-triggers] reads the pull request through the API as data; never checks out or runs pull request code
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+
+permissions: {}
+
+concurrency:
+  group: leak-guard-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  leak-guard:
+    if: >-
+      ${{ vars.LEAK_GUARD == 'on' &&
+      github.event.pull_request.base.ref == github.event.repository.default_branch &&
+      (github.event.action != 'edited' || github.event.changes.title || github.event.changes.body) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: leak-guard
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    steps:
+      - name: Check out the trusted checker from the default branch
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            /scripts/leak-guard/leak-guard.py
+            /scripts/leak-guard/rules.toml
+          sparse-checkout-cone-mode: false
+
+      - name: Check the pull request as data
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          LEAK_GUARD_KEY: ${{ secrets.LEAK_GUARD_KEY }}
+          LEAK_GUARD_DENY: ${{ secrets.LEAK_GUARD_DENY }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          ACTOR: ${{ github.triggering_actor }}
+          LIMIT: ${{ vars.LEAK_GUARD_DAILY_LIMIT || '12' }}
+          PUBLIC: ${{ github.event.repository.private == false && '--public-runners' || '' }}
+        run: |
+          # shellcheck disable=SC2086 # PUBLIC is one fixed flag or empty
+          python3 -I scripts/leak-guard/leak-guard.py github-guard \
+            --repo "$REPO" --pr "$PR" --actor "$ACTOR" --workflow leak-guard.yml \
+            --limit "$LIMIT" --key-env LEAK_GUARD_KEY --deny-env LEAK_GUARD_DENY $PUBLIC

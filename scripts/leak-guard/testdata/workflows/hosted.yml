@@ -1,0 +1,16 @@
+name: hosted
+on: [pull_request]
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo a
+  b:
+    runs-on: [ubuntu-24.04]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+  c:
+    runs-on:
+      - ubuntu-slim
+    steps:
+      - run: echo c
