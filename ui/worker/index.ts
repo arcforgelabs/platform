@@ -11,6 +11,7 @@
 //   error reports (optional): var SENTRY_DSN (errors.ts)
 import { AccessError, verifyAccess } from './access'
 import { HttpError } from './authz'
+import { handleCancelFeedback } from './cancel-feedback'
 import {
   handleCheckout,
   flushCheckoutOutbox,
@@ -50,6 +51,7 @@ const routes: Route[] = [
   handleAccounts,
   handleCredits,
   handleGrants,
+  handleCancelFeedback,
   handleTeam,
   handleBoxes,
 ]

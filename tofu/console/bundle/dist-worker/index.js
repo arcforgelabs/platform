@@ -943,6 +943,101 @@ function mayRemove(caller, target) {
 }
 __name(mayRemove, "mayRemove");
 
+// worker/routes/context.ts
+var headers = {
+  "content-type": "application/json; charset=utf-8",
+  "cache-control": "no-store",
+  "x-content-type-options": "nosniff"
+};
+function json(body4, status2 = 200) {
+  return new Response(JSON.stringify(body4), { status: status2, headers });
+}
+__name(json, "json");
+
+// worker/cancel-feedback.ts
+var CANCEL_REASONS = [
+  ["too_expensive", "It costs too much"],
+  ["missing_features", "It does not have a feature I need"],
+  ["switched_service", "I found an alternative"],
+  ["unused", "I do not use it enough"],
+  ["too_complex", "It is difficult to use"],
+  ["customer_service", "Customer service was less than expected"],
+  ["low_quality", "Quality was less than expected"],
+  ["other", "Other reason"]
+];
+var KNOWN = new Set(CANCEL_REASONS.map(([value]) => value));
+var COMMENT_MAX = 5e3;
+function cancellationDetails(feedback, comment) {
+  const details = {};
+  if (typeof feedback === "string" && KNOWN.has(feedback))
+    details.feedback = feedback;
+  if (typeof comment === "string" && comment.trim())
+    details.comment = comment.trim().slice(0, COMMENT_MAX);
+  return details;
+}
+__name(cancellationDetails, "cancellationDetails");
+function cancelWrite(db, event, orderId) {
+  if (event.type !== "customer.subscription.updated" && event.type !== "customer.subscription.deleted")
+    return null;
+  const sub = event.data.object;
+  const ended = event.type === "customer.subscription.deleted";
+  if (!ended && !sub.cancel_at && !sub.cancel_at_period_end && !sub.canceled_at)
+    return null;
+  const asked = cancellationDetails(
+    sub.cancellation_details?.feedback,
+    sub.cancellation_details?.comment
+  );
+  const requested = (sub.canceled_at ?? event.created) * 1e3;
+  return db.prepare(
+    `INSERT INTO cancel_feedback(subscription_id, order_id, account_id, feedback, comment, reason, requested_at, ended_at, event_id)
+       VALUES (?, ?, (SELECT account_id FROM checkout_orders WHERE id = ?), ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(subscription_id) DO UPDATE SET
+         feedback = COALESCE(excluded.feedback, feedback),
+         comment = COALESCE(excluded.comment, comment),
+         reason = COALESCE(excluded.reason, reason),
+         account_id = COALESCE(account_id, excluded.account_id),
+         ended_at = COALESCE(ended_at, excluded.ended_at),
+         event_id = excluded.event_id`
+  ).bind(
+    sub.id,
+    orderId,
+    orderId,
+    asked.feedback ?? null,
+    asked.comment ?? null,
+    sub.cancellation_details?.reason ?? null,
+    requested,
+    ended ? (sub.ended_at ?? event.created) * 1e3 : null,
+    event.id
+  );
+}
+__name(cancelWrite, "cancelWrite");
+var handleCancelFeedback = /* @__PURE__ */ __name(async (request, ctx) => {
+  if (ctx.url.pathname !== "/api/staff/cancel-feedback") return null;
+  if (!ctx.dir || !ctx.staffAccount || !ctx.db)
+    return json({ error: "not found" }, 404);
+  await authorize(ctx.dir, ctx.identity, ctx.staffAccount, "owners.manage");
+  if (request.method !== "GET")
+    return json({ error: "method not allowed" }, 405);
+  const counts = await ctx.db.prepare(
+    "SELECT feedback, count(*) AS count FROM cancel_feedback GROUP BY feedback"
+  ).all();
+  const by = new Map(counts.results.map((r) => [r.feedback, r.count]));
+  const recent = await ctx.db.prepare(
+    "SELECT account_id, feedback, comment, reason, requested_at, ended_at FROM cancel_feedback ORDER BY requested_at DESC LIMIT 50"
+  ).all();
+  return json({
+    reasons: [
+      ...CANCEL_REASONS.map(([feedback, label]) => ({
+        feedback,
+        label,
+        count: by.get(feedback) ?? 0
+      })),
+      { feedback: null, label: "No answer", count: by.get(null) ?? 0 }
+    ],
+    recent: recent.results
+  });
+}, "handleCancelFeedback");
+
 // node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/Types.js
 var DEFAULT_BASE_ADDRESSES = {
   api: "api.stripe.com",
@@ -21094,7 +21189,7 @@ var Rejection = class extends Error {
 var reject2 = /* @__PURE__ */ __name((status2, message2) => {
   throw new Rejection(status2, message2);
 }, "reject");
-var json = /* @__PURE__ */ __name((data, status2 = 200) => Response.json(data, { status: status2, headers: { "cache-control": "no-store" } }), "json");
+var json2 = /* @__PURE__ */ __name((data, status2 = 200) => Response.json(data, { status: status2, headers: { "cache-control": "no-store" } }), "json");
 function catalogue(env) {
   const rows2 = JSON.parse(env.CHECKOUT_CATALOGUE || "[]");
   if (!Array.isArray(rows2) || rows2.some(
@@ -21426,7 +21521,7 @@ async function webhook(request, env, accounts) {
       const session = event.data.object;
       if (session.mode === "payment" && session.metadata?.topup_id) {
         await creditEvent(env, event);
-        return json({ received: true });
+        return json2({ received: true });
       }
       if (session.livemode !== live || session.mode !== "subscription")
         reject2(400, "Invalid subscription");
@@ -21447,7 +21542,7 @@ async function webhook(request, env, accounts) {
       subscriptionId = event.data.object.id;
       break;
     default:
-      return json({ received: true });
+      return json2({ received: true });
   }
   if (!orderId || !subscriptionId) reject2(400, "Missing order reference");
   const order = await db.prepare("SELECT id FROM checkout_orders WHERE id = ?").bind(orderId).first();
@@ -21460,6 +21555,8 @@ async function webhook(request, env, accounts) {
       "INSERT INTO checkout_outbox(event_id) VALUES (?) ON CONFLICT(event_id) DO NOTHING"
     ).bind(event.id)
   ];
+  const cancel = cancelWrite(db, event, orderId);
+  if (cancel) writes.push(cancel);
   if (event.type === "invoice.paid")
     writes.push(
       db.prepare(
@@ -21471,7 +21568,7 @@ async function webhook(request, env, accounts) {
   await flushCheckoutOutbox(env);
   if (event.type === "invoice.paid")
     await meterOrder(env, orderId);
-  return json({ received: true });
+  return json2({ received: true });
 }
 __name(webhook, "webhook");
 async function handleCheckout(request, env, accounts) {
@@ -21482,7 +21579,7 @@ async function handleCheckout(request, env, accounts) {
       return await webhook(request, env, accounts);
     }
     if (path === "/checkout/catalogue" && request.method === "GET") {
-      return json({
+      return json2({
         products: catalogue(env).map(({ sku, label }) => ({ sku, label })),
         site_key: env.TURNSTILE_SITE_KEY || null
       });
@@ -21490,7 +21587,7 @@ async function handleCheckout(request, env, accounts) {
     const { db, stripe, live } = configured2(env);
     await limited(request, env);
     if (request.method === "GET" && path === "/checkout/status")
-      return json(await status(await owner(request, db), stripe, live));
+      return json2(await status(await owner(request, db), stripe, live));
     if (request.method !== "POST") reject2(405, "Method not allowed");
     if (request.headers.get("origin") !== env.CHECKOUT_ORIGIN)
       reject2(403, "Origin not allowed");
@@ -21521,7 +21618,7 @@ async function handleCheckout(request, env, accounts) {
         Date.now(),
         env.CHECKOUT_ORIGIN
       ).run();
-      const response = json({ order_id: id }, 201);
+      const response = json2({ order_id: id }, 201);
       response.headers.set(
         "set-cookie",
         "__Host-checkout=" + id + "." + secret + "; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000"
@@ -21532,13 +21629,13 @@ async function handleCheckout(request, env, accounts) {
       const session = await createSession(await owner(request, db), env);
       if (!session.url || new URL(session.url).origin !== "https://checkout.stripe.com")
         reject2(409, "Checkout is closed. Check payment status.");
-      return json({ url: session.url });
+      return json2({ url: session.url });
     }
-    return json({ error: "Not found" }, 404);
+    return json2({ error: "Not found" }, 404);
   } catch (error) {
     if (error instanceof Rejection)
-      return json({ error: error.message }, error.status);
-    return json({ error: "Checkout unavailable. Retry this order later." }, 503);
+      return json2({ error: error.message }, error.status);
+    return json2({ error: "Checkout unavailable. Retry this order later." }, 503);
   }
 }
 __name(handleCheckout, "handleCheckout");
@@ -22520,17 +22617,6 @@ async function audit(ctx, accountId, action, target) {
 }
 __name(audit, "audit");
 
-// worker/routes/context.ts
-var headers = {
-  "content-type": "application/json; charset=utf-8",
-  "cache-control": "no-store",
-  "x-content-type-options": "nosniff"
-};
-function json2(body4, status2 = 200) {
-  return new Response(JSON.stringify(body4), { status: status2, headers });
-}
-__name(json2, "json");
-
 // worker/routes/accounts.ts
 var MAX_OWNED = 5;
 var NAME = /^[\p{L}\p{N}][\p{L}\p{N} .,'&()+-]{0,59}$/u;
@@ -22572,21 +22658,21 @@ function accountsRoute(orders) {
     const first = path.match(/^\/api\/orders(?:\/([^/]+)(\/session)?)?$/);
     if (!order && !first) return null;
     if (!ctx.dir || !ctx.identity.uid)
-      return json2({ error: "not connected" }, 404);
+      return json({ error: "not connected" }, 404);
     try {
       const match = order || first;
       const orderId = order ? match[2] : match[1];
       const session = order ? match[3] : match[2];
       if (session) {
         if (request.method !== "POST")
-          return json2({ error: "method not allowed" }, 405);
+          return json({ error: "method not allowed" }, 405);
         if (!ORDER_ID.test(orderId))
-          return json2({ error: "Order not found" }, 404);
+          return json({ error: "Order not found" }, 404);
         if (order) {
           if (!ACCOUNT_ID3.test(order[1])) throw new HttpError(404, "not found");
           await authorize(ctx.dir, ctx.identity, order[1], "boxes.buy");
         }
-        return json2(
+        return json(
           await orders(ctx).resume(ctx.identity.uid, orderId, order?.[1])
         );
       }
@@ -22594,9 +22680,9 @@ function accountsRoute(orders) {
         return await orderRoute(request, ctx, orders(ctx), order[1], order[2]);
       return await firstBox(request, ctx, orders(ctx), first[1]);
     } catch (e) {
-      if (e instanceof Rejection) return json2({ error: e.message }, e.status);
+      if (e instanceof Rejection) return json({ error: e.message }, e.status);
       if (e instanceof HttpError || e instanceof KeycloakError) throw e;
-      return json2(
+      return json(
         { error: "Checkout unavailable. Resume this order later." },
         503
       );
@@ -22609,27 +22695,27 @@ async function firstBox(request, ctx, orders, orderId) {
   const uid = ctx.identity.uid;
   if (orderId !== void 0) {
     if (request.method !== "GET")
-      return json2({ error: "method not allowed" }, 405);
-    if (!ORDER_ID.test(orderId)) return json2({ error: "Order not found" }, 404);
-    return json2(await orders.firstStatus(uid, orderId));
+      return json({ error: "method not allowed" }, 405);
+    if (!ORDER_ID.test(orderId)) return json({ error: "Order not found" }, 404);
+    return json(await orders.firstStatus(uid, orderId));
   }
   if (request.method === "GET")
-    return json2({ products: await orders.products() });
+    return json({ products: await orders.products() });
   if (request.method !== "POST")
-    return json2({ error: "method not allowed" }, 405);
+    return json({ error: "method not allowed" }, 405);
   const input2 = await body(request);
   if (typeof input2.request_id !== "string" || !ORDER_ID.test(input2.request_id))
-    return json2({ error: "A purchase request ID is required" }, 400);
+    return json({ error: "A purchase request ID is required" }, 400);
   if (Object.keys(input2).some(
     (k) => !["sku", "agent_name", "account_name", "request_id"].includes(k)
   ))
-    return json2(
+    return json(
       { error: "Only a product, an agent name and an account name" },
       400
     );
   const name = accountName(input2.account_name);
   if (!name)
-    return json2(
+    return json(
       {
         error: "Name the account with 1 to 60 letters, digits, spaces or simple punctuation"
       },
@@ -22637,17 +22723,17 @@ async function firstBox(request, ctx, orders, orderId) {
     );
   const agentName = agent(input2);
   if (typeof input2.sku !== "string" || !input2.sku)
-    return json2({ error: "Select an available product" }, 400);
-  if (!agentName) return json2({ error: AGENT_ERROR }, 400);
+    return json({ error: "Select an available product" }, 400);
+  if (!agentName) return json({ error: AGENT_ERROR }, 400);
   const owned = (await ctx.dir.accountsOf(uid)).filter(
     (a) => a.role === "owner"
   );
   if (owned.length >= MAX_OWNED)
-    return json2(
+    return json(
       { error: `You own ${MAX_OWNED} accounts, the most allowed` },
       409
     );
-  return json2(
+  return json(
     await orders.create({
       accountId: null,
       accountName: name,
@@ -22671,27 +22757,27 @@ async function orderRoute(request, ctx, orders, accountId, orderId) {
   const dir = ctx.dir;
   if (orderId !== void 0) {
     if (request.method !== "GET")
-      return json2({ error: "method not allowed" }, 405);
+      return json({ error: "method not allowed" }, 405);
     await authorize(dir, ctx.identity, accountId, "account.read");
-    if (!ORDER_ID.test(orderId)) return json2({ error: "Order not found" }, 404);
-    return json2(await orders.status(accountId, orderId));
+    if (!ORDER_ID.test(orderId)) return json({ error: "Order not found" }, 404);
+    return json(await orders.status(accountId, orderId));
   }
   if (request.method !== "GET" && request.method !== "POST")
-    return json2({ error: "method not allowed" }, 405);
+    return json({ error: "method not allowed" }, 405);
   await authorize(dir, ctx.identity, accountId, "boxes.buy");
   if (request.method === "GET")
-    return json2({ products: await orders.products() });
+    return json({ products: await orders.products() });
   const input2 = await body(request);
   if (typeof input2.request_id !== "string" || !ORDER_ID.test(input2.request_id))
-    return json2({ error: "A purchase request ID is required" }, 400);
+    return json({ error: "A purchase request ID is required" }, 400);
   if (Object.keys(input2).some(
     (k) => !["sku", "agent_name", "request_id"].includes(k)
   ))
-    return json2({ error: "Only a product and an agent name are accepted" }, 400);
+    return json({ error: "Only a product and an agent name are accepted" }, 400);
   if (typeof input2.sku !== "string" || !input2.sku)
-    return json2({ error: "Select an available product" }, 400);
+    return json({ error: "Select an available product" }, 400);
   const agentName = agent(input2);
-  if (!agentName) return json2({ error: AGENT_ERROR }, 400);
+  if (!agentName) return json({ error: AGENT_ERROR }, 400);
   const made = await orders.create({
     accountId,
     uid: ctx.identity.uid,
@@ -22700,7 +22786,7 @@ async function orderRoute(request, ctx, orders, accountId, orderId) {
     requestId: input2.request_id
   });
   await audit(ctx, accountId, "order.create", made.order_id);
-  return json2(made, 201);
+  return json(made, 201);
 }
 __name(orderRoute, "orderRoute");
 var handleAccounts = /* @__PURE__ */ __name((request, ctx) => accountsRoute((c) => ordersFrom(c.checkout ?? {}))(request, ctx), "handleAccounts");
@@ -22759,12 +22845,12 @@ var handleBoxes = /* @__PURE__ */ __name(async (request, ctx) => {
   const list = LIST.exec(path);
   const user = list ? null : USER.exec(path);
   if (!list && !user) return null;
-  if (!ctx.dir) return json2({ error: "not connected" }, 404);
+  if (!ctx.dir) return json({ error: "not connected" }, 404);
   const dir = ctx.dir;
   try {
     if (list) {
       if (request.method !== "GET")
-        return json2({ error: "method not allowed" }, 405);
+        return json({ error: "method not allowed" }, 405);
       const accountId2 = list[1];
       const role = await authorize(dir, ctx.identity, accountId2, "boxes.read");
       const records = await accountBoxes(ctx, accountId2);
@@ -22772,14 +22858,14 @@ var handleBoxes = /* @__PURE__ */ __name(async (request, ctx) => {
         records.map((r) => dir.boxUsers(accountId2, r.name))
       );
       if (role === "owner" || role === "admin")
-        return json2({ boxes: records.map((r, i) => view(r, lists[i])) });
-      return json2({
+        return json({ boxes: records.map((r, i) => view(r, lists[i])) });
+      return json({
         boxes: records.filter((_, i) => lists[i].some((u) => u.uid === ctx.identity.uid)).map((r) => view(r))
       });
     }
     const [, accountId, boxId, uid] = user;
     if (request.method !== "PUT" && request.method !== "DELETE")
-      return json2({ error: "method not allowed" }, 405);
+      return json({ error: "method not allowed" }, 405);
     await authorize(dir, ctx.identity, accountId, "boxes.users.manage");
     if (!(await accountBoxes(ctx, accountId)).some((r) => r.name === boxId))
       throw new HttpError(404, "not found");
@@ -22799,9 +22885,9 @@ var handleBoxes = /* @__PURE__ */ __name(async (request, ctx) => {
       box_id: boxId,
       request_id: crypto.randomUUID()
     });
-    return json2({ box: boxId, uid, level, applied: false });
+    return json({ box: boxId, uid, level, applied: false });
   } catch (e) {
-    if (e instanceof BadRequest) return json2({ error: e.message }, 400);
+    if (e instanceof BadRequest) return json({ error: e.message }, 400);
     throw e;
   }
 }, "handleBoxes");
@@ -22824,15 +22910,15 @@ function creditsRoute(topUps) {
     const m = ctx.url.pathname.match(/^\/api\/accounts\/([^/]+)\/topups$/);
     if (!m) return null;
     if (!ctx.dir || !ctx.identity.uid)
-      return json2({ error: "not connected" }, 404);
+      return json({ error: "not connected" }, 404);
     const accountId = m[1];
     if (!ACCOUNT_ID4.test(accountId)) throw new HttpError(404, "not found");
     if (request.method !== "GET" && request.method !== "POST")
-      return json2({ error: "method not allowed" }, 405);
+      return json({ error: "method not allowed" }, 405);
     await authorize(ctx.dir, ctx.identity, accountId, "boxes.buy");
     try {
       const port = topUps(ctx);
-      if (request.method === "GET") return json2({ packs: await port.packs() });
+      if (request.method === "GET") return json({ packs: await port.packs() });
       let input2 = null;
       try {
         input2 = await request.json();
@@ -22840,16 +22926,16 @@ function creditsRoute(topUps) {
         input2 = null;
       }
       if (!input2 || typeof input2 !== "object" || Array.isArray(input2) || Object.keys(input2).some((k) => k !== "sku") || typeof input2.sku !== "string")
-        return json2({ error: "Only a credit pack is accepted" }, 400);
+        return json({ error: "Only a credit pack is accepted" }, 400);
       const made = await port.create({
         accountId,
         uid: ctx.identity.uid,
         sku: input2.sku
       });
       await audit(ctx, accountId, "topup.create", made.topup_id);
-      return json2(made, 201);
+      return json(made, 201);
     } catch (e) {
-      if (e instanceof Rejection) return json2({ error: e.message }, e.status);
+      if (e instanceof Rejection) return json({ error: e.message }, e.status);
       throw e;
     }
   }, "route");
@@ -22871,25 +22957,25 @@ var handleGrants = /* @__PURE__ */ __name(async (request, ctx) => {
   if (!match) return null;
   const [, accountId, sku] = match;
   if (!ctx.dir || !ctx.staffAccount || !ctx.db)
-    return json2({ error: "not found" }, 404);
+    return json({ error: "not found" }, 404);
   await authorize(ctx.dir, ctx.identity, ctx.staffAccount, "owners.manage");
   if (!ACCOUNT_ID5.test(accountId)) throw new HttpError(404, "not found");
   if (sku === void 0) {
     if (request.method !== "GET")
-      return json2({ error: "method not allowed" }, 405);
+      return json({ error: "method not allowed" }, 405);
     const rows2 = await ctx.db.prepare(
       "SELECT sku, promotion, granted_by, granted_at FROM account_grants WHERE account_id = ? ORDER BY sku"
     ).bind(accountId).all();
-    return json2({ grants: rows2.results });
+    return json({ grants: rows2.results });
   }
   if (!NAME2.test(sku)) throw new HttpError(404, "not found");
   if (request.method === "DELETE") {
     await ctx.db.prepare("DELETE FROM account_grants WHERE account_id = ? AND sku = ?").bind(accountId, sku).run();
     await audit(ctx, accountId, "grant.remove", sku);
-    return json2({ ok: true });
+    return json({ ok: true });
   }
   if (request.method !== "PUT")
-    return json2({ error: "method not allowed" }, 405);
+    return json({ error: "method not allowed" }, 405);
   let input2;
   try {
     input2 = await request.json();
@@ -22906,7 +22992,7 @@ var handleGrants = /* @__PURE__ */ __name(async (request, ctx) => {
     "INSERT INTO account_grants (account_id, sku, promotion, granted_by, granted_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(account_id, sku) DO UPDATE SET promotion = excluded.promotion, granted_by = excluded.granted_by, granted_at = excluded.granted_at"
   ).bind(accountId, sku, promotion, ctx.identity.uid ?? "", Date.now()).run();
   await audit(ctx, accountId, "grant.set", sku + " " + promotion);
-  return json2({ ok: true });
+  return json({ ok: true });
 }, "handleGrants");
 
 // worker/routes/team.ts
@@ -22943,7 +23029,7 @@ async function team(ctx, id) {
   const members = await dir.members(id);
   const signinRule = await dir.signinRule(id);
   if (role === "member") {
-    return json2({
+    return json({
       role,
       signinRule,
       members: members.map((m) => ({ uid: m.uid, name: m.name, role: m.role })),
@@ -22957,7 +23043,7 @@ async function team(ctx, id) {
     for (const u of await dir.boxUsers(id, b.id))
       onBox.set(u.uid, [...onBox.get(u.uid) ?? [], b.id]);
   const invites = await dir.invitations(id);
-  return json2({
+  return json({
     role,
     signinRule,
     members: [
@@ -22990,7 +23076,7 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
   if (!match) return null;
   const [name, m] = match;
   const id = m[1];
-  if (!ACCOUNT_ID.test(id) || !ctx.dir) return json2({ error: "not found" }, 404);
+  if (!ACCOUNT_ID.test(id) || !ctx.dir) return json({ error: "not found" }, 404);
   const dir = ctx.dir;
   const me = ctx.identity;
   const key = `${request.method} ${name}`;
@@ -23004,19 +23090,19 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
       if (!EMAIL2.test(email)) throw new HttpError(400, "enter a valid email");
       await dir.invite(id, email);
       await audit(ctx, id, "member.invite", email);
-      return json2({ ok: true }, 202);
+      return json({ ok: true }, 202);
     }
     case "DELETE invite": {
       await authorize(dir, me, id, "members.invite");
       await dir.cancelInvite(id, m[2]);
       await audit(ctx, id, "member.invite.cancel", m[2]);
-      return json2({ ok: true });
+      return json({ ok: true });
     }
     case "POST resend": {
       await authorize(dir, me, id, "members.invite");
       await dir.resendInvite(id, m[2]);
       await audit(ctx, id, "member.invite.resend", m[2]);
-      return json2({ ok: true }, 202);
+      return json({ ok: true }, 202);
     }
     case "PUT role": {
       await authorize(dir, me, id, "owners.manage");
@@ -23025,7 +23111,7 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
         throw new HttpError(400, "unknown role");
       await dir.setRole(id, m[2], role);
       await audit(ctx, id, "role.set", `${m[2]} ${role}`);
-      return json2({ ok: true });
+      return json({ ok: true });
     }
     case "DELETE member": {
       const caller = await authorize(dir, me, id, "members.remove");
@@ -23035,7 +23121,7 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
       if (!mayRemove(caller, target)) throw new HttpError(403, "forbidden");
       await dir.removeMember(id, m[2]);
       await audit(ctx, id, "member.remove", m[2]);
-      return json2({ ok: true });
+      return json({ ok: true });
     }
     case "PUT signin": {
       await authorize(dir, me, id, "signin.manage");
@@ -23044,10 +23130,10 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
         throw new HttpError(400, "unknown rule");
       await dir.setSigninRule(id, rule);
       await audit(ctx, id, "signin.rule.set", String(rule));
-      return json2({ ok: true });
+      return json({ ok: true });
     }
     default:
-      return json2({ error: "method not allowed" }, 405);
+      return json({ error: "method not allowed" }, 405);
   }
 }, "handleTeam");
 
@@ -23087,7 +23173,7 @@ function only(value, keys) {
 __name(only, "only");
 async function handleRunner(request, env, deps = {}) {
   if (!env.RUNNER_ACCESS_AUD || !env.RUNNER_CLIENT_ID || !env.CHECKOUT_DB)
-    return json2({ error: "not found" }, 404);
+    return json({ error: "not found" }, 404);
   try {
     await (deps.verify ?? verifyService)(request, {
       teamDomain: env.ACCESS_TEAM_DOMAIN,
@@ -23095,7 +23181,7 @@ async function handleRunner(request, env, deps = {}) {
       clientId: env.RUNNER_CLIENT_ID
     });
   } catch (e) {
-    if (e instanceof AccessError) return json2({ error: "forbidden" }, 403);
+    if (e instanceof AccessError) return json({ error: "forbidden" }, 403);
     throw e;
   }
   const db = env.CHECKOUT_DB;
@@ -23103,18 +23189,18 @@ async function handleRunner(request, env, deps = {}) {
   try {
     if (path === "/api/runner/orders") {
       if (request.method !== "GET")
-        return json2({ error: "method not allowed" }, 405);
-      return json2({ orders: await openOrders(db) });
+        return json({ error: "method not allowed" }, 405);
+      return json({ orders: await openOrders(db) });
     }
     const order = ORDER.exec(path);
     if (order) {
       if (request.method !== "POST")
-        return json2({ error: "method not allowed" }, 405);
+        return json({ error: "method not allowed" }, 405);
       return await reportOrder(db, order[1], await body3(request));
     }
-    return json2({ error: "not found" }, 404);
+    return json({ error: "not found" }, 404);
   } catch (e) {
-    if (e instanceof BadRequest2) return json2({ error: e.message }, 400);
+    if (e instanceof BadRequest2) return json({ error: e.message }, 400);
     throw e;
   }
 }
@@ -23162,7 +23248,7 @@ async function reportOrder(db, orderId, value) {
          AND account_id IS NOT NULL AND created_by IS NOT NULL
          AND agent_name IS NOT NULL`
   ).bind(orderId).first();
-  if (!paid) return json2({ error: "not found" }, 404);
+  if (!paid) return json({ error: "not found" }, 404);
   const now = Date.now();
   const done = await db.prepare(
     `INSERT INTO runner_orders (order_id, state, stage, box_id, updated_at)
@@ -23174,8 +23260,8 @@ async function reportOrder(db, orderId, value) {
          AND (runner_orders.box_id IS NULL OR ?4 IS NULL OR runner_orders.box_id = ?4)`
   ).bind(orderId, state, stage, boxId, now).run();
   if (!done.meta.changes)
-    return json2({ error: "the order is built, or names another box" }, 409);
-  return json2({ order_id: orderId, state, stage, box_id: boxId });
+    return json({ error: "the order is built, or names another box" }, 409);
+  return json({ order_id: orderId, state, stage, box_id: boxId });
 }
 __name(reportOrder, "reportOrder");
 
@@ -23184,6 +23270,7 @@ var routes = [
   handleAccounts,
   handleCredits,
   handleGrants,
+  handleCancelFeedback,
   handleTeam,
   handleBoxes
 ];
@@ -23191,16 +23278,16 @@ var MAX_BODY2 = 8 * 1024;
 function writeRefused(request, env) {
   if (request.method === "GET" || request.method === "HEAD") return null;
   if (!["POST", "PUT", "DELETE"].includes(request.method))
-    return json2({ error: "method not allowed" }, 405);
+    return json({ error: "method not allowed" }, 405);
   const origin = request.headers.get("origin");
   if (!env.CONSOLE_ORIGIN || origin !== env.CONSOLE_ORIGIN)
-    return json2({ error: "forbidden" }, 403);
+    return json({ error: "forbidden" }, 403);
   const type = request.headers.get("content-type") ?? "";
   const length = Number(request.headers.get("content-length") ?? "0");
   if (request.method !== "DELETE" && !type.startsWith("application/json"))
-    return json2({ error: "unsupported media type" }, 415);
+    return json({ error: "unsupported media type" }, 415);
   if (!Number.isFinite(length) || length > MAX_BODY2)
-    return json2({ error: "too large" }, 413);
+    return json({ error: "too large" }, 413);
   return null;
 }
 __name(writeRefused, "writeRefused");
@@ -23216,7 +23303,7 @@ async function handleApi(request, env, deps = {}) {
       audience: env.ACCESS_AUD
     });
   } catch (e) {
-    if (e instanceof AccessError) return json2({ error: "not signed in" }, 401);
+    if (e instanceof AccessError) return json({ error: "not signed in" }, 401);
     throw e;
   }
   if (report) return handleErrorReport(request, env, deps.fetcher);
@@ -23236,13 +23323,13 @@ async function handleApi(request, env, deps = {}) {
       const res = await route(request, ctx);
       if (res) return res;
     }
-    if (request.method !== "GET") return json2({ error: "not found" }, 404);
+    if (request.method !== "GET") return json({ error: "not found" }, 404);
     return await builtIn(url, env, ctx);
   } catch (e) {
-    if (e instanceof HttpError) return json2({ error: e.message }, e.status);
-    if (e instanceof ConflictError) return json2({ error: e.message }, 409);
+    if (e instanceof HttpError) return json({ error: e.message }, e.status);
+    if (e instanceof ConflictError) return json({ error: e.message }, 409);
     if (e instanceof KeycloakError)
-      return json2(
+      return json(
         { error: e.status === 404 ? "not found" : "accounts unavailable" },
         e.status === 404 ? 404 : 502
       );
@@ -23260,7 +23347,7 @@ async function builtIn(url, env, ctx) {
         accounts.sort(
           (a, b) => Number(b.id === ctx.staffAccount) - Number(a.id === ctx.staffAccount)
         );
-      return json2({
+      return json({
         email: identity.email,
         name: identity.name,
         uid: identity.uid,
@@ -23275,10 +23362,10 @@ async function builtIn(url, env, ctx) {
     case "/api/me/claws": {
       const records = parseClaws(await env.CLAWS.get("claws"));
       const on = dir && identity.uid ? await boxesOn(dir, identity.uid, records) : [];
-      return json2({ claws: clawsFor(identity.email, records, on) });
+      return json({ claws: clawsFor(identity.email, records, on) });
     }
     default:
-      return json2({ error: "not found" }, 404);
+      return json({ error: "not found" }, 404);
   }
 }
 __name(builtIn, "builtIn");
@@ -23314,7 +23401,7 @@ var index_default = {
       const sent = reportWorkerError(e, url.pathname, env);
       if (ctx) ctx.waitUntil(sent);
       else await sent;
-      res = json2({ error: "internal error" }, 500);
+      res = json({ error: "internal error" }, 500);
     }
     const out = new Response(res.body, res);
     for (const [k, v] of Object.entries(security)) out.headers.set(k, v);

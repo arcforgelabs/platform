@@ -1,4 +1,5 @@
 import Stripe from 'stripe'
+import { cancelWrite } from './cancel-feedback'
 import { creditEvent, meterOrder, type CreditsEnv } from './credits'
 
 // Optional until platform activation; missing bindings always fail closed.
@@ -596,6 +597,9 @@ async function webhook(
       )
       .bind(event.id),
   ]
+  // Why the customer left, saved with the receipt (cancel-feedback.ts).
+  const cancel = cancelWrite(db, event, orderId!)
+  if (cancel) writes.push(cancel)
   // The first paid invoice marks the order paid (a record only: the build
   // still re-reads Stripe).
   if (event.type === 'invoice.paid')

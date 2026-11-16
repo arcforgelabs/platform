@@ -131,8 +131,10 @@ resource "stripe_tax_rate" "gst" {
 
 # The customer portal (platform#815): card change and invoice history
 # only. Cancel and plan change stay off, so every cancel and resize goes
-# through the console. A buyer may add the address and the tax ID (ABN)
-# that a tax invoice shows.
+# through the console. The console cancel step asks why the customer leaves
+# and sends it as cancellation_details (ui/worker/cancel-feedback.ts), so
+# the portal's own reason step is not needed. A buyer may add the address
+# and the tax ID (ABN) that a tax invoice shows.
 resource "stripe_billing_portal_configuration" "console" {
   count = var.tax_and_portal ? 1 : 0
 
