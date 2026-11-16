@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Client IDs for customer files (platform#514).
+"""Client IDs for customer files.
 
     scripts/customers/client-id new            print a new, unused client ID
     scripts/customers/client-id new --box      print a new, unused box ID (customers/README.md, version 2)

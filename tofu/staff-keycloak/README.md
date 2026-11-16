@@ -1,6 +1,6 @@
 # staff-keycloak
 
-Realm `staff` on the staff Keycloak (platform#182), as code: the YubiKey-only
+Realm `staff` on the staff Keycloak, as code: the YubiKey-only
 sign-in for Linode Cloud Manager. Runbook: arcforgelabs/security
 `runbooks/linode-sso-keycloak.md`. The host is `tofu/staff-keycloak-host`.
 
@@ -32,7 +32,7 @@ Keycloak ──signed SAML assertion (Name ID = email), through the browser─�
 | User verification | required (PIN) |
 | Acceptable AAGUIDs | the 42 YubiKey 5 AAGUIDs |
 
-Proven on Keycloak 26.8.1 (platform#182 PR, Evidence): a key with
+Proven on Keycloak 26.8.1: a key with
 attestation `none` is refused when AAGUIDs are set, and a key whose
 attestation chain is not Yubico's is refused ("invalid cert path").
 
@@ -104,7 +104,7 @@ Sign in with the spare. `kc_admin.py keys <username>`, then
 
 ## OpenBao sign-in
 
-`openbao.tf` (platform#193, build #220). OpenBao never calls this box: its JWT
+`openbao.tf` (build #220). OpenBao never calls this box: its JWT
 mount `auth/jwt-staff` pins `bound_issuer`, `bound_audiences` and the ES256
 public keys from the `openbao_jwt` output. No OIDC role, no discovery.
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks that devices.yaml and the Ansible inventory agree (platform#173).
+"""Checks that devices.yaml and the Ansible inventory agree.
 
     python3 -I tofu/tailscale/test-devices.py
 """

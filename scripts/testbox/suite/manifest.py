@@ -1,4 +1,4 @@
-"""Print the one result manifest between the marker lines (platform#804).
+"""Print the one result manifest between the marker lines.
 
     python3 manifest.py <suite dir> <out dir> <started>
 

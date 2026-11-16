@@ -1,5 +1,5 @@
 # The main OpenBao's transit seal token on the unseal box
-# prod-forge-openbao-unseal (platform#675). Encrypt and decrypt with the one
+# prod-forge-openbao-unseal. Encrypt and decrypt with the one
 # transit key, and keep its own token alive. Nothing else: no key read, no
 # rotate, no export, no other key.
 path "transit/encrypt/openbao-autounseal" {

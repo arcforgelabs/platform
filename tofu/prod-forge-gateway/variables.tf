@@ -52,7 +52,7 @@ variable "tailscale_version" {
 
 variable "gateway_ssh_public_key" {
   type        = string
-  description = "The old gateway's deploy key for a new host (public half), from TF_VAR_gateway_ssh_public_key. Used only when the host is built: authorized_keys and user data are ignored after that. Empty for the built host: the old gateway is deleted (platform#292) and root SSH login is closed (platform#339)."
+  description = "The old gateway's deploy key for a new host (public half), from TF_VAR_gateway_ssh_public_key. Used only when the host is built: authorized_keys and user data are ignored after that. Empty for the built host: the old gateway is deleted and root SSH login is closed."
   default     = ""
 
   validation {

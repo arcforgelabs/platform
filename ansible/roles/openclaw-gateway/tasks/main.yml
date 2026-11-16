@@ -11,7 +11,7 @@
   ansible.builtin.import_tasks: base.yml
   tags: [base]
 
-- name: Only root may reach the metadata service on customer hosts (platform#986)
+- name: Only root may reach the metadata service on customer hosts
   ansible.builtin.import_tasks: metadata-guard.yml
   when: openclaw_gateway_profile == 'customer'
   tags: [base]
@@ -51,12 +51,12 @@
   when: openclaw_gateway_profile != 'customer'
   tags: [config]
 
-- name: Customer hosts leave the tailnet (platform#986)
+- name: Customer hosts leave the tailnet
   ansible.builtin.import_tasks: no-tailnet.yml
   when: openclaw_gateway_profile == 'customer'
   tags: [tunnel]
 
-- name: Support sessions with Access short-lived certificates (platform#986)
+- name: Support sessions with Access short-lived certificates
   ansible.builtin.import_tasks: support-ssh.yml
   when: openclaw_gateway_profile == 'customer' and openclaw_gateway_ssh_ca | default('') | length > 0
   tags: [tunnel]

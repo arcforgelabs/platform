@@ -1,5 +1,4 @@
-# The console Worker's one road to the Keycloak admin API (platform#821,
-# account model F1). The admin API is on the tailnet only, and a Cloudflare
+# The console Worker's one road to the Keycloak admin API (# account model F1). The admin API is on the tailnet only, and a Cloudflare
 # Worker cannot join the tailnet. So a second host name on the same tunnel
 # carries ONE path family, the customer accounts of the arcforge realm:
 #

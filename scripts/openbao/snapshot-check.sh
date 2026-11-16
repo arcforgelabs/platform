@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Read-only: did the hourly Raft snapshot of OpenBao sign in and upload in
-# the last 2 hours (platform#675, Deploy #739)?
+# the last 2 hours?
 #
 #   sudo platform-openbao snapshot-check main|<commit on main>
 #
 # Runs on prod-forge-gateway. Only the Raft leader uploads; a standby logs
-# "standby: no snapshot upload" (platform#743). So it reads the
+# "standby: no snapshot upload". So it reads the
 # openbao-snapshot.service journal on every production voter and passes when
 # one of them uploaded. A voter it cannot reach is named, not fatal: the
 # cluster check is raft-check. The job prints names and sizes only, so the

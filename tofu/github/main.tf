@@ -47,7 +47,7 @@ resource "github_repository_ruleset" "main" {
     deletion                = true
     non_fast_forward        = true
     required_linear_history = true
-    # Samuel adopted the assessed target on 7 November 2026 (platform#97).
+    # Samuel adopted the assessed target on 7 November 2026.
     # Normal GitHub squash merges sign the integration, not every PR commit.
     required_signatures = false
 
@@ -216,7 +216,7 @@ resource "github_repository_ruleset" "release_tags" {
   }
 }
 
-# Labels on this repo, from .github/labels.json (platform#250, phase 1). The
+# Labels on this repo, from .github/labels.json (phase 1). The
 # path rules in .github/labeler.yml use them. A label made by hand and not in
 # the file is left alone; add it to the file to manage it. Removing a label
 # from the file deletes it from GitHub on the next apply.
@@ -232,7 +232,7 @@ locals {
     "supplier-gate", "wontfix",
     # Made by Dependabot (.github/dependabot.yml) before this list held them.
     "dependencies", "github_actions", "terraform",
-    # Made live before the Deploy #990 apply (platform#990); that apply's
+    # Made live before the Deploy #990 apply; that apply's
     # creates failed with "already exists".
     "stack: arc-a2a", "stack: console", "stack: crabbox-coordinator",
     "stack: keycloak", "stack: keycloak-host", "stack: maintenance-gateway",

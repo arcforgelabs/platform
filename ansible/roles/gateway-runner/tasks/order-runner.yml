@@ -1,5 +1,5 @@
 ---
-# The order runner (platform#1078; design review Q1, 11 November 2026): a
+# The order runner (design review Q1, 11 November 2026): a
 # paid order builds its box with no person. Root only, not in any sudo rule.
 # It stays off until the activation Deploy record: a reviewed pull request
 # sets platform_order_runner_enabled, and the role run of that record then

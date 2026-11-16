@@ -5,7 +5,7 @@ The real rebuild remains #117.
 
 ## Read-only baseline — 13 November 2026 UTC
 
-The support route reached horizon-pro-dental-prod with its saved host key.
+The support route reached the hand-built cw81sz box with its saved host key.
 The Gateway listens on loopback 19189. The sandbox listens on loopback 19190.
 The mcp.apps object has no sandbox settings.
 The stock user unit owns the Gateway.

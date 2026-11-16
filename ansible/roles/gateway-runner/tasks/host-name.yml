@@ -2,7 +2,7 @@
 # One name for the host, its tailnet device and platform-role-self's target:
 # platform_host_name, or the inventory name. The gateway was built as
 # prod-forge-gateway-next beside the old one and takes the plain name after
-# the old one is gone (swap step 8, platform#150).
+# the old one is gone (swap step 8).
 - name: Keep the host name over reboots (first-boot user data names the old one)
   ansible.builtin.copy:
     dest: /etc/cloud/cloud.cfg.d/99-platform-hostname.cfg

@@ -3,7 +3,7 @@
     Arc Forge email layout. Source of src/email/html/template.ftl.
     Build: theme/email-src/build (MJML 4.15.3). The FreeMarker lines pass
     through mj-raw and text blocks unchanged. Approved by Samuel on
-    2 Nov 2026 (arcforgelabs/platform#575).
+    2 Nov 2026.
   -->
   <mj-head>
     <mj-title>${title}</mj-title>

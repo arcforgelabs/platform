@@ -25,7 +25,7 @@ variables {
   checkout_coupons   = { "arcforge-team-server" = { coupon = "coupon_synthetic", products = ["team-server"] } }
 }
 
-# The console with its checkout open (platform#1166 step 12, Deploy #1294):
+# The console with its checkout open:
 # the Worker from the bundle of this commit at its address, the order
 # database bound (migrations 0001 to 0008 run before the apply), the runner
 # API and the checkout with the live publishable key. No account value and no

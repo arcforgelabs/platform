@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Restore gate for one customer Gateway (platform#486, #747). Runs on the host as the OpenClaw user.
+"""Restore gate for one customer Gateway. Runs on the host as the OpenClaw user.
 
     restore-test.py --namespace <host> --port <throwaway port>
 

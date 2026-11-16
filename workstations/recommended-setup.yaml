@@ -1,4 +1,4 @@
-# The recommended workstation (platform#201). One standard for every Arc Forge
+# The recommended workstation. One standard for every Arc Forge
 # workstation, so a dead or compromised machine is wiped and built again
 # from code. Each control names the fact that the audit reads
 # (scripts/workstation/audit-linux, audit-windows.ps1) and what that fact
@@ -109,7 +109,7 @@ controls:
     fact: tailscale_ssh
     expect: {equals: false}
     owner: role (baseline)
-    why: Samuel's SSH rule and decision (26 Oct 2026, platform#194).
+    why: Samuel's SSH rule and decision (26 Oct 2026).
 
   - id: ssh-no-passwords
     title: sshd takes keys only, no passwords
@@ -180,7 +180,7 @@ controls:
     os: [linux, windows]
     fact: security_agents
     expect: {includes: [wazuh-agent, alloy]}
-    owner: role security-agent (platform#185)
+    owner: role security-agent
     why: A compromise must leave a trace off the machine.
 
   - id: backup

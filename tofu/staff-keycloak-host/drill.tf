@@ -1,4 +1,4 @@
-# Restore drill (platform#599, step 1): prove the staff database comes back
+# Restore drill (step 1): prove the staff database comes back
 # from a disk snapshot, with no door into the live host. Operators run only
 # plain `platform-tofu apply`, so the switch is code: a pull request sets
 # restore_drill's default.

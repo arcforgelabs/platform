@@ -19,7 +19,7 @@ variable "state_passphrase" {
 
 variable "label" {
   type        = string
-  description = "The Haven successor's Vultr label and tailnet host name (platform#792). It runs beside prod-arc-haven until the cut-over."
+  description = "The Haven successor's Vultr label and tailnet host name. It runs beside prod-arc-haven until the cut-over."
   default     = "prod-arc-haven-02"
 
   validation {
@@ -58,7 +58,7 @@ variable "region" {
 
 variable "plan" {
   type        = string
-  description = "Bare metal: AMD EPYC 4245P, 6 cores and 12 threads, 32 GB, 2 x 960 GB NVMe, US$295 a month (Vultr /v2/plans-metal, 4 November 2026). NVMe in place of the SATA SSD plan vbm-6c-32gb, for SQLite write waits (platform#792)."
+  description = "Bare metal: AMD EPYC 4245P, 6 cores and 12 threads, 32 GB, 2 x 960 GB NVMe, US$295 a month (Vultr /v2/plans-metal, 4 November 2026). NVMe in place of the SATA SSD plan vbm-6c-32gb, for SQLite write waits."
   default     = "vbm-6c-32gb-amd"
 }
 

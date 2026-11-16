@@ -48,6 +48,11 @@ jobs:
     - run: npm test
     - run: npm run build --if-present
     - name: Stage the self-contained payload (leak and symlink checks)
+      # The leak check reads the keyed-hash deny list
+      # (scripts/public-guard/denylist.py). The key reaches this one step
+      # only; without it the stage refuses, it never passes open.
+      env:
+        PLATFORM_DENY_KEY: ${{ secrets.PLATFORM_DENY_KEY }}
       run: python3 scripts/stage-release.py --output "$RUNNER_TEMP/stage"
     - name: Build the ClawPack
       run: npx --yes clawhub@0.23.3 package pack "$RUNNER_TEMP/stage" --pack-destination "$RUNNER_TEMP/clawpack" --json

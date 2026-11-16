@@ -1,5 +1,5 @@
 ---
-# Wazuh agent and Grafana Alloy (platform#185). Run on prod-forge-gateway from
+# Wazuh agent and Grafana Alloy. Run on prod-forge-gateway from
 # a copy of main: cd ansible && ansible-playbook playbooks/security-monitoring.yml
 # No secret is printed: every task that holds one has no_log.
 
@@ -17,7 +17,7 @@
 # The token comes from tofu/grafana's sensitive output, on the controller,
 # into memory only. `platform-tofu output` runs init and `tofu output -json`
 # with no terminal; the raw `tofu` mode needs a terminal and an initialised
-# folder, so it failed here (queue platform#765).
+# folder, so it failed here.
 - name: Read this host's Grafana push token from tofu/grafana
   ansible.builtin.set_fact:
     security_agent_grafana_env: >-

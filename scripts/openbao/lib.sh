@@ -50,7 +50,7 @@ need_gateway_key() {
 # The people recipients, one public age recipient per file in
 # secrets/age-recipients/ (see its README.md). The three YubiKeys are
 # required. OpenBao is self-hosted, so a paper key is allowed for its
-# recovery kit only (Samuel, 26 Oct 2026, platform#193): paper.txt, added
+# recovery kit only (Samuel, 26 Oct 2026): paper.txt, added
 # once the offsite place for the printed copy is planned. Until then the
 # kit goes to the YubiKeys alone.
 RECIPIENT_FILES=(yubikey-keychain yubikey-safe yubikey-offsite)
@@ -231,7 +231,7 @@ open_pr() {
   gh pr create -R arcforgelabs/platform --head "$branch" --title "$title" --body "$body"
 }
 
-# The transit unseal box (platform#675).
+# The transit unseal box.
 UNSEAL_HOST="${UNSEAL_HOST:-prod-forge-openbao-unseal}"
 UNSEAL_KEY_NAME=openbao-autounseal
 

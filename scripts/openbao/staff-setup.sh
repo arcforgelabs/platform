@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Set up staff and machine sign-in on the live OpenBao (platform#220). Run on
+# Set up staff and machine sign-in on the live OpenBao. Run on
 # prod-forge-gateway by `platform-openbao staff <commit>`, with the recovery
 # key on stdin. staff-ceremony.sh on a workstation with a YubiKey does that:
 #

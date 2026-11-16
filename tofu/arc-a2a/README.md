@@ -1,7 +1,7 @@
 # Arc A2A stack
 
-One narrow door from Claude threads to Arc, the OpenClaw agent on Haven
-(platform#529). Samuel chose this path on 2 November 2026: stock OpenClaw
+One narrow door from Claude threads to Arc, the OpenClaw agent on Haven.
+Samuel chose this path on 2 November 2026: stock OpenClaw
 configuration and our standard tooling only.
 
 ```text
@@ -26,7 +26,7 @@ Stock upstream only:
 | `random_password.peer_token` | The A2A bearer token for peer `claude`. It lives in this stack's encrypted state, so only reviewed code is planned with this stack's keys. |
 | `cloudflare_zero_trust_access_service_token.peer` | The one service token the peer sends. It lasts 90 days. |
 | `cloudflare_zero_trust_access_policy.peer`, `..._application.a2a` | `team.arcforge.au/a2a/v1` lets in only that service token. A path app wins over the host's main app for that path only. Every other path, the Agent Card included, stays behind the main app. |
-| `cloudflare_zero_trust_access_policy.xero_callback`, `..._application.xero_callback` | `team.arcforge.au/xero/oauth/callback` bypasses Access, for Haven's own Xero app (platform#1051). Xero's browser redirect has no Access session. The Xero plugin's route accepts only a state from a pending `xero auth login` on Haven, and the code is useless without that login's PKCE verifier. |
+| `cloudflare_zero_trust_access_policy.xero_callback`, `..._application.xero_callback` | `team.arcforge.au/xero/oauth/callback` bypasses Access, for Haven's own Xero app. Xero's browser redirect has no Access session. The Xero plugin's route accepts only a state from a pending `xero auth login` on Haven, and the code is useless without that login's PKCE verifier. |
 
 The main Access app for `team.arcforge.au` and Haven itself are hand-built
 and owned by Cloud claws (#127). When Haven moves onto a customer file, the

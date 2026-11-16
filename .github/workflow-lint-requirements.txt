@@ -1,4 +1,4 @@
-# zizmor for .github/workflows/workflow-lint.yml (platform#250). Same version
+# zizmor for .github/workflows/workflow-lint.yml. Same version
 # as upstream openclaw's ci.yml. Hash read from PyPI on 27 October 2026.
 # Not in versions.yaml: every tool there is installed on the gateway too.
 zizmor==1.31.1 --hash=sha256:58e878eb2dbd2c6183c105e1ac28c14f7dd1eca44a783f1fe2a69647d012c410

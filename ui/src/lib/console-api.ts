@@ -138,7 +138,7 @@ export type Billing = {
   invoices: { id: string; date: string; items: string }[]
 }
 
-// Backups of each claw (platform#1050). Arc Forge holds the encryption key,
+// Backups of each claw. Arc Forge holds the encryption key,
 // so the customer only turns backups on or off, restores, deletes or
 // downloads. Every plan has backups; the plan sets how long they are kept.
 export type BackupPoint = {

@@ -1,7 +1,7 @@
 # docs-site: the open core docs (arcforgelabs/docs) at docs.arcforge.au, the
 # way upstream OpenClaw hosts docs.openclaw.ai (openclaw/docs CLOUDFLARE.md):
 # GitHub Actions builds the site and uploads it to an R2 bucket, and a small
-# Worker serves the bucket. No host of ours serves it (platform#152).
+# Worker serves the bucket. No host of ours serves it.
 
 # The bucket, arcforge-docs, is made by tofu/bootstrap: making a bucket needs
 # an account-wide R2 right that no key of this stack may hold (README,

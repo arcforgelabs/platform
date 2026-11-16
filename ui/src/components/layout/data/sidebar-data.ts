@@ -10,7 +10,6 @@ import {
 } from 'lucide-react'
 import { type SidebarData } from '../types'
 
-// Design: arcforgelabs/platform#172.
 export const sidebarData: SidebarData = {
   navGroups: [
     {

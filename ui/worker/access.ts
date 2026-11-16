@@ -89,7 +89,7 @@ export async function verifyAccess(
   }
 }
 
-// The order runner's machine token (platform#1078): an Access service token
+// The order runner's machine token: an Access service token
 // on its own Access app, so its audience is not the person app's. The token
 // has no email; common_name is the service token's client ID, and only the
 // one named token is let in.

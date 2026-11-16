@@ -1,5 +1,5 @@
 ---
-# The Arc Forge sign-in box (platform#170). Run on prod-forge-gateway from a
+# The Arc Forge sign-in box. Run on prod-forge-gateway from a
 # commit on main, after tofu/keycloak-host has built the host:
 #   sudo platform-keycloak playbook <commit on main>
 # That reads the host's keys from OpenBao into a root-only file for the run

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Internal test boxes (platform#804): check the plan files, show a sweep, run one.
+"""Internal test boxes: check the plan files, show a sweep, run one.
 
     testbox check                      check every file in testboxes/
     testbox plan [--only <id>]         list the enabled plans and the cost of one sweep

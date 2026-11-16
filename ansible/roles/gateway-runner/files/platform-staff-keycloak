@@ -7,7 +7,7 @@
 check   ansible-playbook playbooks/staff-keycloak.yml --check --diff
 apply   the same without --check
 fetch-sealed
-        download the newest sealed copy from R2 (platform#721, restore
+        download the newest sealed copy from R2 (restore
         drill), with the one-hour read key that mint-token wrote to
         /etc/arcforge/secrets/staff-keycloak/r2-reader.env, into
         /var/lib/platform-staff-keycloak-out/ for an operator to copy to
@@ -16,7 +16,7 @@ fetch-sealed
 
 The door must be open (tofu/staff-keycloak-host/door.tf): only root holds the
 staff-keycloak-deploy key, and the host accepts it only until door_until. An
-operator on prod-forge-gateway has no root shell (platform#599). This fetches
+operator on prod-forge-gateway has no root shell. This fetches
 the commit the way platform-customer-gateway does and runs one fixed command.
 No other argument, option or path reaches Ansible.
 

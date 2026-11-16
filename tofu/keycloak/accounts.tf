@@ -1,4 +1,4 @@
-# Customer accounts (platform#821; account model, 11 Nov 2026). An account is
+# Customer accounts (account model, 11 Nov 2026). An account is
 # a Keycloak Organization: alias = client ID = account ID. Owners and Admins
 # are the Organization's own groups /owners and /admins; a box's user list is
 # /boxes/<box id>/operate and /boxes/<box id>/administer. The console Worker

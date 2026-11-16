@@ -1,7 +1,7 @@
 # Keycloak host stack
 
-The box that runs the Arc Forge sign-in (platform#170). Samuel chose
-Keycloak, self-hosted, on 26 October 2026 (platform#175). One job on one
+The box that runs the Arc Forge sign-in. Samuel chose
+Keycloak, self-hosted, on 26 October 2026. One job on one
 Linode: Keycloak and its own PostgreSQL. The realm itself is
 [`tofu/keycloak`](../keycloak/README.md); the inside of the box is
 [`ansible/roles/keycloak`](../../ansible/roles/keycloak/README.md).
@@ -22,7 +22,7 @@ operator, gateway -> tailnet (tag:keycloak, 443 and 2222 only)
 | `tailscale_tailnet_key.join` | Single use, one hour, `tag:keycloak`. Tailscale SSH stays off (security#11). |
 | `cloudflare_zero_trust_tunnel_cloudflared*` | The tunnel and its ingress: only `/realms/arcforge/` and `/resources/` (narrower than Keycloak's advice of `/realms/`), so the master realm, `/admin/`, `/metrics` and `/health` get a 404 at the edge. Zone rules and rate limits belong to `tofu/edge-rules` (PR #192), not here. |
 | `cloudflare_dns_record.accounts` | `accounts.arcforge.au` CNAME to the tunnel, proxied, made after the ingress rules. |
-| `admin-api.tf` | The console's one road to the Keycloak admin API (platform#821): `accounts-admin.arcforge.au` on the same tunnel carries only `^/admin/realms/arcforge/organizations(/\|$)` and a person's realm role mappings (`users/<user ID>/role-mappings/realm` and `.../available`, for the account sign-in rule), else 404. Access app `Keycloak accounts admin API` admits only the service token `Platform console to Keycloak accounts admin API` (one year), and cloudflared checks the Access token. Keycloak then allows only what `console-accounts` holds (`tofu/keycloak` accounts.tf). Set `admin_api_hostname = ""` to drop the route. |
+| `admin-api.tf` | The console's one road to the Keycloak admin API: `accounts-admin.arcforge.au` on the same tunnel carries only `^/admin/realms/arcforge/organizations(/\|$)` and a person's realm role mappings (`users/<user ID>/role-mappings/realm` and `.../available`, for the account sign-in rule), else 404. Access app `Keycloak accounts admin API` admits only the service token `Platform console to Keycloak accounts admin API` (one year), and cloudflared checks the Access token. Keycloak then allows only what `console-accounts` holds (`tofu/keycloak` accounts.tf). Set `admin_api_hostname = ""` to drop the route. |
 
 This stack makes no bucket and no API token. It makes one Access service
 token (above); output `admin_api_service_token` (sensitive) is the only way
@@ -46,10 +46,10 @@ the plan fails at the first Access read.
 
 The backup bucket
 `arcforge-keycloak-backups` comes from the one bootstrap apply
-(`tofu/bootstrap`, platform#215), because making a bucket needs an
+(`tofu/bootstrap`), because making a bucket needs an
 account-wide R2 right. Its writer key (object write on that bucket only) is
 minted in the same credentials order and kept in OpenBao at
-`secret/keycloak-customer/r2-backup` (kv-v2 mount `secret/`) (platform#193).
+`secret/keycloak-customer/r2-backup` (kv-v2 mount `secret/`).
 
 Output `host_secrets` (sensitive) holds the tunnel token. `sudo
 platform-keycloak keys` copies it to OpenBao once, at
@@ -89,19 +89,19 @@ live apply has a Deploy record and Samuel's typed go.
    `CLOUDFLARE_API_TOKEN` (`mint-token`: Tunnel Write and DNS Write for
    arcforge.au) and the state bucket's `AWS_*`. The `tofu/keycloak` mail
    token goes to OpenBao, not to its env files: `mint-token --fields cf
-   --openbao-path keycloak-customer/mail` (Email Sending Write, platform#549).
+   --openbao-path keycloak-customer/mail` (Email Sending Write).
 5. `sudo platform-tofu apply tofu/keycloak-host <main commit>`.
 6. `sudo platform-keycloak keys <sha>`: the tunnel token to OpenBao, a new
    admin client secret (32 random bytes) to OpenBao, each once
    (check-and-set 0), and a check that the R2 writer key is there
    (`mint-token mint ... --openbao-path keycloak-customer/r2-backup
-   --allow-ip <ip>`, platform#658; the addresses are the `public_ips` output,
+   --allow-ip <ip>`; the addresses are the `public_ips` output,
    `sudo -n platform-tofu list-outputs tofu/keycloak-host`).
 7. `sudo platform-keycloak playbook <sha>`.
 8. `sudo platform-keycloak realm <sha>`: `tofu/keycloak` with the admin
    client from OpenBao.
 9. Mail needs no step here: `tofu/keycloak` sends through Cloudflare Email
-   Service with a token (platform#549), not by the box's address. No Google
+   Service with a token, not by the box's address. No Google
    Admin relay rule for this box.
 10. Restore drill (role README) before the first customer account.
 

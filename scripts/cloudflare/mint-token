@@ -16,7 +16,7 @@ that the platform stacks need, with plain `curl`.
     sudo mint-token --job-approval window <entry>[,<entry> ...]
 
 The master token comes from OpenBao kv-admin/cloudflare/master (field
-token, platform#221), its only home since 3 Nov 2026. That read
+token), its only home since 3 Nov 2026. That read
 waits for a person in staff-approve to approve it with a YubiKey
 (scripts/openbao/staff-approve.sh <accessor>; the accessor is printed on
 stderr and is in /run/arcforge-mint/<pid>.accessor while the job waits), for at most 5 minutes. The job unwraps the value once and then
@@ -71,7 +71,7 @@ DNS or zone settings, with its policies (#203). It lists account-owned tokens
 only: tokens on a person's profile are checked in the dashboard.
 
 rotate re-mints every due platform- token after ONE master read, so a whole
-batch costs one staff-approve approval (platform#629). It finds each token's
+batch costs one staff-approve approval. It finds each token's
 home in the env files under the plan's env_dir: a CLOUDFLARE_API_TOKEN line
 by Cloudflare's verify call, an R2 key pair by its id line. A token is due
 when it has no expiry or expires within --due-days. For each due token it
@@ -114,8 +114,7 @@ mint checks every input that needs no API call (the target file or path,
 --fields, --s3-names, --set, --ttl, --zone ids, the address rule) before it
 asks for the master, so a bad input never uses up an approval. --preflight
 stops after those checks: no master read and no change. Run it for every
-step of a batch before the staff sign-in (scripts/openbao/staff-approve.sh,
-platform#690). The permission group names and a clash with an existing token
+step of a batch before the staff sign-in (scripts/openbao/staff-approve.sh). The permission group names and a clash with an existing token
 name need the API, so only the real run checks them.
 
 --dry-run makes no change: mint resolves the permission groups and prints the
@@ -212,7 +211,7 @@ APPROVAL_WAIT = 300  # seconds: the control group's ttl (policies/platform-gatew
 # The waiting accessor, for an operator's second ssh session: sudo's use_pty
 # relay held the stderr line back until the job ended (Deploy #652, 3 Nov).
 # An accessor is not a secret: it cannot unwrap, only staff-approve can approve it.
-# One file per job, so a batch of waiting jobs shows every accessor (platform#693).
+# One file per job, so a batch of waiting jobs shows every accessor.
 ACCESSOR_DIR = "/run/arcforge-mint"
 # One touch, one chain (--job-approval window).
 WINDOW_DIR = "/run/platform-key-window"
@@ -946,7 +945,7 @@ def write_env(path: str, content: str, owner_root: bool, append: bool = False, r
 
 def check_mint(a: argparse.Namespace, now: datetime) -> dict:
     """Every check that needs no API call. main runs it before the master read,
-    so a bad input never uses up a staff approval (platform#690)."""
+    so a bad input never uses up a staff approval."""
     fields = [f for f in a.fields.split(",") if f]
     if not set(fields) <= {"cf", "s3"} or not fields:
         die("--fields takes cf, s3 or cf,s3")

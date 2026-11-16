@@ -127,5 +127,5 @@ final behavior, proof, remaining limitations, and checkout state in natural pros
 
 This skill is a renamed copy of upstream [`openclaw-repair-sweep`](https://github.com/openclaw/openclaw/blob/5fecd066ad5fd78ffe3a38cf25cc2cae73e71f21/.agents/skills/openclaw-repair-sweep/SKILL.md). Only names and the lines below differ.
 
-- `$gitcrawl` and `$crabbox` are not installed for Platform; use `gh` reads and PR CI. The [Crabbox hold](https://github.com/arcforgelabs/platform/issues/699) stays in force.
+- `$gitcrawl` and `$crabbox` are not installed for Platform; use `gh` reads and PR CI. The Crabbox hold stays in force.
 - A campaign starts only from an explicit request. Root `AGENTS.md` Platform safeguards win.

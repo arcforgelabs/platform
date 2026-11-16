@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Customer Keycloak deploy steps (platform#170, #215 step 5.1). Root on
+# Customer Keycloak deploy steps. Root on
 # prod-forge-gateway only, through `sudo platform-keycloak <step> <commit>`,
 # which runs this file from that commit on main.
 #

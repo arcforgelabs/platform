@@ -1,7 +1,7 @@
 # customers
 
-One customer OpenClaw Gateway for each box in `customers/<client id>.yaml`
-(platform#117), through [`modules/customer-gateway`](../modules/customer-gateway/README.md).
+One customer OpenClaw Gateway for each box in `customers/<client id>.yaml`,
+through [`modules/customer-gateway`](../modules/customer-gateway/README.md).
 A version 1 file is one box; a version 2 file lists its boxes
 ([customers README](../../customers/README.md#many-boxes-per-account-version-2)).
 Module instances and the `gateways` output are keyed by box ID, and each
@@ -56,7 +56,7 @@ bucket.
 
 ## State and class
 
-Its state holds secrets: each customer's tunnel secret (the token is built from it, so a read-only plan never reads one from Cloudflare, platform#633) and the build service token (customer hosts have no tailnet join key since platform#986). So
+Its state holds secrets: each customer's tunnel secret (the token is built from it, so a read-only plan never reads one from Cloudflare) and the build service token (customer hosts have no tailnet join key). So
 its code is planned only from `main`. It is a `pull_request_data` stack
 (#119; gateway-runner README, Which job may plan which stack): a pull request
 that changes only `customers/<client id>.yaml` files gets a plan of main's code
@@ -75,7 +75,7 @@ Before an operator can plan it:
    (`platform-tofu new-state-key tofu/customers`), and merge it.
 3. Write `plan/customers.env` and `apply/customers.env` on the gateway:
    `CLOUDFLARE_API_TOKEN` (Access apps, policies and service tokens, Tunnel,
-   DNS for arcforge.space and R2; service tokens since platform#986, added
+   DNS for arcforge.space and R2; service tokens, added
    with `mint-token rotate --only`, see docs/secrets/cloudflare-rotation.toml),
    `TF_VAR_linode_token` and `TF_VAR_tailscale_oauth_client` (auth_keys with
    `tag:customer`). The gateway has no root shell: mint the Cloudflare keys
@@ -120,7 +120,7 @@ rule. They do not prove that Cloudflare, Linode or Tailscale accept the
 values; only a live plan does.
 
 `tests/team-server.tftest.hcl` and `tests/team-server-host.tftest.hcl` check
-a box with `build: team-server` (platform#1097): it is one
+a box with `build: team-server`: it is one
 `module.team_server` with the same names and edge, the standard box beside it
 stays a Linode, and the bare metal first boot has no tailnet, no inbound
 rule and the tunnel token as a root-only file. The other runs use the real

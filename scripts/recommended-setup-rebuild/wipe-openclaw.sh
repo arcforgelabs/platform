@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Remove the OpenClaw layer from the recommended setup TEST host, so the openclaw-gateway
-# role can install it again from scratch (platform#122). It runs ON the test
+# role can install it again from scratch. It runs ON the test
 # host as root; rebuild.sh pipes it over SSH.
 #
 #   sudo bash wipe-openclaw.sh <expected-hostname>
@@ -9,7 +9,7 @@
 # user services, Node and the NodeSource repo, the installer cache, the
 # sandbox image, and the swap file the role makes.
 # Kept: Ubuntu, sshd on 2222, the arcforge user, Docker, and cloudflared with
-# its unit and token. The host is not on the tailnet (platform#986): this
+# its unit and token. The host is not on the tailnet: this
 # run and the rebuild come through that tunnel, so it must stay up.
 #
 # The test host holds no customer data. The script stops unless the host's

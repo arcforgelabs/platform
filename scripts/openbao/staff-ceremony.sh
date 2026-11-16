@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run on a staff workstation with one YubiKey plugged in (platform#220):
+# Run on a staff workstation with one YubiKey plugged in:
 #
 #   scripts/openbao/staff-ceremony.sh [--raft|--revoke-stray-root] <main|40-character commit on main>
 #

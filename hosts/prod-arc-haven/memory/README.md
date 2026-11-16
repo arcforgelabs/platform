@@ -1,6 +1,5 @@
 # Haven memory scope: saved notes only
 
-Related: [platform#791](https://github.com/arcforgelabs/platform/issues/791).
 
 **Source prepared; not applied.** Samuel selected native decision
 haven_memory_scope = Saved notes only (Recommended), 5 November 2026.

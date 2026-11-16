@@ -17,7 +17,7 @@ variable "account_id" {
 
 variable "hostname" {
   type        = string
-  description = "Arc's Gateway address on Haven. Its main Access app is hand-built (platform#127); this stack adds only the A2A path."
+  description = "Arc's Gateway address on Haven. Its main Access app is hand-built; this stack adds only the A2A path."
   default     = "team.arcforge.au"
 }
 

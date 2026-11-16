@@ -519,7 +519,7 @@ var BINS = [
    x: ['A business installs only the ones it needs.', 'Each one uses the port. None changes the core.'],
    f: [
     ['Xero', 'The accounting system socket.', ['First socket. It goes through the Arc Forge Xero plugin.', 'It sends approved invoices and reads payments back.']],
-    ['Seazona', 'The dental case system socket.', ['Only dental labs need it.', 'It turns completed cases into draft invoices.']],
+    ['Case system', 'The dental case system socket.', ['Only dental labs need it.', 'It turns completed cases into draft invoices.']],
     ['History import', 'Bringing old records in from a connected system.', ['Each socket brings its own history.', 'Source: Flow docs/XERO_IMPORT.md.']],
     ['Cross-system reconcile', 'The daily check that each system agrees with Flow.', ['It compares a socket\'s copy with the core.', 'Each socket brings its own check.']],
     ['Line mapping', 'Matching a work system\'s lines to price list items.', ['It exists because a work system names lines its own way.', 'It belongs with that work system\'s socket.']],
@@ -587,7 +587,7 @@ ExCharts.tree(document.getElementById('fig-questions'), {label: 'Questions', col
   root: {title: 'Feature questions', sub: 'for Samuel', layer: 'key', ex: {t: 'Feature questions', l: 'Questions', d: 'The feature questions are the bins that are a choice for Samuel.', x: ['Each answer changes what step 1 builds.', 'A comment on this page reaches the build thread.']},
     children: [
       {title: '1 · Are jobs core?', sub: 'or a module', ex: {t: 'Are jobs core?', l: 'Question', d: 'The question is whether jobs and the job board are in the core.', x: ['Flow\'s vision calls the job link the heart of the product.', 'A general accounts tool invoices with no jobs.', 'A module keeps the core small and still serves labs.']},
-        children: [{title: 'Jobs module', sub: 'a separate plugin', ex: {t: 'Jobs module', l: 'Recommendation', d: 'Jobs go in a separate module that uses the port.', x: ['Dental labs install it with the Seazona socket.', 'The core links an invoice to an outside reference, not to a job record.']}}]},
+        children: [{title: 'Jobs module', sub: 'a separate plugin', ex: {t: 'Jobs module', l: 'Recommendation', d: 'Jobs go in a separate module that uses the port.', x: ['Dental labs install it with the Case system socket.', 'The core links an invoice to an outside reference, not to a job record.']}}]},
       {title: '2 · Bills now?', sub: 'supplier bills', ex: {t: 'Bills now?', l: 'Question', d: 'The question is whether supplier bills are in step 1.', x: ['Flow\'s vision has bills in the core.', 'The video shows sales invoices.']},
         children: [{title: 'After the video', sub: 'core later', ex: {t: 'After the video', l: 'Recommendation', d: 'Bills join the core after the first video.', x: ['The record model leaves room for them from step 1.']}}]},
       {title: '3 · Rules: core or agent?', sub: 'invoice rules', ex: {t: 'Rules: core or agent?', l: 'Question', d: 'The question is whether invoice rules are fixed core checks or agent instructions.', x: ['An agent can follow a written rule, but it can make mistakes.', 'Money rules need the same result every time.']},

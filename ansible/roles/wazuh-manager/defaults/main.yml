@@ -1,5 +1,5 @@
 ---
-# wazuh-1 configuration from git (platform#185). First boot
+# wazuh-1 configuration from git. First boot
 # (tofu/wazuh-host cloud-init) installed Wazuh all-in-one, turned off
 # password enrolment, bound the API to localhost and changed every default
 # password. This role adds rules, inputs, retention, the cloud audit poller

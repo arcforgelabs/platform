@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Staff and machine sign-in to OpenBao (platform#220, design #193). The one
+# Staff and machine sign-in to OpenBao (design #193). The one
 # owner of auth/jwt-staff (its pinned public keys and role), of the machine
 # CA pki-machines/ with its cert roles, and of the policies.
 #
@@ -47,7 +47,7 @@ if ! bao auth list -format=json | jq -e 'has("jwt-staff/")' >/dev/null; then
   bao auth enable -path=jwt-staff jwt >/dev/null
 fi
 printf '%s' "$config" | bao write auth/jwt-staff/config - >/dev/null
-# Vendor parent keys (platform#244): a read needs a staff approval (the
+# Vendor parent keys: a read needs a staff approval (the
 # control group in platform-gateway.hcl).
 if ! bao secrets list -format=json | jq -e 'has("kv-admin/")' >/dev/null; then
   bao secrets enable -path=kv-admin -version=2 kv >/dev/null
@@ -99,7 +99,7 @@ alias_path=identity/group-alias
 if [ -n "$mint_alias" ]; then alias_path="$alias_path/id/$mint_alias"; fi
 bao write "$alias_path" name=staff-approve mount_accessor="$mint_accessor" canonical_id="$mint_id" >/dev/null
 
-# Machine sign-in (platform#220, Samuel 2 Nov 2026: people sign in with
+# Machine sign-in (Samuel 2 Nov 2026: people sign in with
 # Keycloak, machines with certificates). pki-machines/ is a CA that never
 # leaves OpenBao. Each machine gets a pki role that issues only its own name,
 # and a cert role that maps that name to one policy. The gateway issues the

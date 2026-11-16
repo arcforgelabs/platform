@@ -1,4 +1,4 @@
-// Account model, Part 2 (account roles, platform#821): the team list,
+// Account model, Part 2 (account roles): the team list,
 // invites, role changes and removal. Every route checks the caller's live
 // role first (authz.ts); the UI only hides buttons.
 //

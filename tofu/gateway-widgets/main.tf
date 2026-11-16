@@ -1,4 +1,4 @@
-# Interim edge for hand-built Gateways (platform#1164): the bridge Samuel chose
+# Interim edge for hand-built Gateways: the bridge Samuel chose
 # on 15 Nov 2026. Gandalf's existing tunnel gets its rules from code, the
 # gateway-edge way, instead of from a file on the box. The tunnel itself, the
 # chat record and the Access application stay outside this stack. Remove this

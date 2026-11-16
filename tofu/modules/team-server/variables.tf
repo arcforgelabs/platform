@@ -2,7 +2,7 @@
 # of the Linode host. Keep the two files in step.
 variable "client_id" {
   type        = string
-  description = "The client ID: c and five Crockford base 32 characters, made once by scripts/customers/client-id new (platform#514). It names the address, the Access app, the tunnel, the bucket and the host, and carries nothing about the client."
+  description = "The client ID: c and five Crockford base 32 characters, made once by scripts/customers/client-id new. It names the address, the Access app, the tunnel, the bucket and the host, and carries nothing about the client."
 
   validation {
     condition     = can(regex("^c[0-9abcdefghjkmnpqrstvwxyz]{5}$", var.client_id))
@@ -23,7 +23,7 @@ variable "box_id" {
 
 variable "instance" {
   type        = string
-  description = "Two digits. A replacement Gateway is built as the next instance beside the old one, which is deleted after its restore test (platform#486)."
+  description = "Two digits. A replacement Gateway is built as the next instance beside the old one, which is deleted after its restore test."
   default     = "01"
 
   validation {
@@ -127,7 +127,7 @@ variable "region" {
 
 variable "plan" {
   type        = string
-  description = "Bare metal: AMD EPYC 4245P, 6 cores and 12 threads, 32 GB, 2 x 960 GB NVMe, US$295 a month (Vultr /v2/plans-metal, 4 November 2026). The catalogue product team-server is this one size (platform#1097)."
+  description = "Bare metal: AMD EPYC 4245P, 6 cores and 12 threads, 32 GB, 2 x 960 GB NVMe, US$295 a month (Vultr /v2/plans-metal, 4 November 2026). The catalogue product team-server is this one size."
   default     = "vbm-6c-32gb-amd"
 
   validation {
