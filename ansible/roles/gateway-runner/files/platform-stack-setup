@@ -84,8 +84,30 @@ STACKS = {
         "plan": (),
         "apply": (),
     },
+    # arcforge.au on Cloudflare (tofu/website), register row website-stack.
+    # zone: groups on that one zone (mint-token --zone-name), with Zone Read,
+    # for the Workers custom domains. github: the one repo whose Actions
+    # secrets the stack sets (GITHUB_APP_PERMISSIONS, secrets read for a plan
+    # and write for an apply). upload: the bucket of the repo's upload key.
+    "website": {
+        "plan": ("Workers Scripts Read", "D1 Read"),
+        "apply": ("Workers Scripts Write", "D1 Write"),
+        "zone": ("arcforge.au", {"plan": ("Workers Routes Read", "DNS Read"),
+                                 "apply": ("Workers Routes Write", "DNS Write")}),
+        "github": "website",
+        "upload": "arcforge-website",
+    },
 }
 ENV_NAMES = {"CLOUDFLARE_API_TOKEN", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"}
+# The upload key's S3 pair, under the names the stack takes as input.
+UPLOAD_NAMES = ("TF_VAR_upload_access_key_id", "TF_VAR_upload_secret_access_key")
+
+
+def env_names(stack):
+    """The names of a whole key file of the stack: never more, never fewer."""
+    table = STACKS[stack]
+    return ENV_NAMES | ({"GITHUB_APP_PERMISSIONS"} if "github" in table else set()) \
+        | (set(UPLOAD_NAMES) if "upload" in table else set())
 RS = None
 
 
@@ -252,27 +274,54 @@ def state_key(stack, dest):
     return data
 
 
+def names_of(path):
+    return {line.split("=", 1)[0] for line in private(path).decode().splitlines() if line}
+
+
 def keys(stack):
     # mint-token never writes over a file and never makes a second token with
     # a name in use, so a run that stopped after the first key goes on here.
     # Every check that needs no approval comes before the batch starts.
-    done, steps = [], []
+    table, done, steps = STACKS[stack], [], []
+    upload = SECRETS / "plan" / f"{stack}-upload.env"
+    targets = {kind: SECRETS / kind / f"{stack}.env" for kind in ("plan", "apply")}
+    if "upload" in table:
+        # The upload key goes into both files, so the two are made together:
+        # both whole, or neither there. Anything between is a stopped run.
+        there = [os.path.lexists(t) for t in targets.values()] + [os.path.lexists(upload)]
+        if any(there) and not (there == [True, True, False]
+                               and all(names_of(t) == env_names(stack) for t in targets.values())):
+            raise Refused(f"the key files of tofu/{stack} are part made; reconcile them, this job never adds to a file")
     for kind, right in (("plan", "Read"), ("apply", "Write")):
-        target = SECRETS / kind / f"{stack}.env"
+        target = targets[kind]
         if os.path.lexists(target):
-            names = {line.split("=", 1)[0] for line in private(target).decode().splitlines() if line}
-            if names != ENV_NAMES:
+            if names_of(target) != env_names(stack):
                 raise Refused(f"{kind}/{stack}.env is there with other names; this job never adds to a file")
             continue
-        perms = [arg for perm in STACKS[stack][kind] for arg in ("--perm", perm)]
+        perms = [arg for perm in table[kind] for arg in ("--perm", perm)]
+        extra = []
+        if "zone" in table:
+            zone, groups = table["zone"]
+            perms += ["--perm", "Zone Read"] + [arg for perm in groups[kind] for arg in ("--perm", perm)]
+            extra += ["--zone-name", zone]
+        if "github" in table:
+            extra += ["--set", f"GITHUB_APP_PERMISSIONS={table['github']}:secrets={right.lower()}"]
         # The file is missing, so no one holds a key of a token with this name:
         # end it (only one bound to the gateway's address), then mint it again.
         steps.append(["revoke", f"platform-{stack}-{kind}", "--only-ip", GATEWAY_IP, "--missing-ok"])
         steps.append(["mint", f"platform-{stack}-{kind}", *perms,
                       "--perm", f"Workers R2 Storage Bucket Item {right}",
-                      "--bucket", f"arcforge-platform-tfstate-{stack}", "--ttl", "90d", "--allow-ip", GATEWAY_IP,
+                      "--bucket", f"arcforge-platform-tfstate-{stack}", *extra, "--ttl", "90d", "--allow-ip", GATEWAY_IP,
                       "--env-file", str(target), "--fields", "cf,s3"])
         done.append(kind)
+    if steps and "upload" in table:
+        # The repo's upload key: object write on its one bucket, from any
+        # address (GitHub's hosted runners have none fixed). Its own file
+        # first; after the batch both key files get its two lines.
+        name = f"arcforge-{stack}-upload"
+        steps.append(["revoke", name, "--missing-ok"])
+        steps.append(["mint", name, "--perm", "Workers R2 Storage Bucket Item Write", "--bucket", table["upload"],
+                      "--any-ip", "--env-file", str(upload), "--fields", "s3", "--s3-names", ",".join(UPLOAD_NAMES)])
     if steps:
         batch = Batch(steps)
         try:
@@ -280,7 +329,26 @@ def keys(stack):
                 batch.step(step)
         finally:
             batch.close()
+        if "upload" in table:
+            add_upload(upload, targets.values())
     print(f"platform-stack-setup: tofu/{stack} keys minted for " + (", ".join(done) or "no file (both are there)"), flush=True)
+
+
+def add_upload(upload, targets):
+    """Add the upload key's two lines to each key file, then remove its own file.
+
+    Each file is replaced whole (a new root-only file, then a rename), so a
+    stop leaves either the old file or the whole new one."""
+    lines = private(upload)
+    if {line.split(b"=", 1)[0].decode() for line in lines.splitlines() if line} != set(UPLOAD_NAMES):
+        raise Refused("the upload key file does not hold its two names; reconcile it")
+    for target in targets:
+        new = Path(f"{target}.new")
+        if os.path.lexists(new):
+            os.unlink(new)
+        exclusive(new, private(target) + lines)
+        os.replace(new, target)
+    os.unlink(upload)
 
 
 def run(mode, stack, dest):
