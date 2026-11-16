@@ -12,7 +12,8 @@ Design: "Grafana phone pager" (12 Nov 2026). It supersedes
 [`docs/plans/monitoring-plan.md`](../../docs/plans/monitoring-plan.md).
 
 The state is encrypted and the stack is class main: plan and apply only on
-prod-forge-gateway with `sudo -n platform-tofu plan|apply tofu/grafana`, with a
+prod-forge-gateway with `sudo -n platform-tofu plan tofu/grafana` and
+`sudo -n platform-tofu apply tofu/grafana <main commit>`, with a
 Deploy record ([tracking](../../docs/tracking.md)).
 
 | File | What it holds |

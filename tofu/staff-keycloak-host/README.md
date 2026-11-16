@@ -177,7 +177,7 @@ With Samuel's go and a Deploy record, after `scripts/gcp/place-token apply`
 
 1. Open: a pull request sets `door_until` (UTC, at most 6 hours after the
    plan; the plan stops otherwise). After the merge, one plain
-   `platform-tofu apply tofu/staff-keycloak-host` puts prod-forge-gateway's key
+   `platform-tofu apply tofu/staff-keycloak-host <main commit>` puts prod-forge-gateway's key
    in metadata, with that OpenSSH `expiry-time`. Within a minute the gateway
    gets in.
 2. Close: the key stops working at `door_until` by itself. A pull request sets
@@ -203,7 +203,7 @@ gateway and agents cannot open a copy; each restore needs a YubiKey tap. The
 `staff-keycloak` role (ansible/roles/staff-keycloak) installs it, run over the
 door. With Samuel's go and a Deploy record:
 
-1. `platform-tofu apply tofu/bootstrap` makes the bucket and its lock.
+1. `platform-tofu apply tofu/bootstrap <main commit>` makes the bucket and its lock.
 2. After the role run (step 3 makes its root-only folder), the writer key,
    for that bucket only. The master comes from OpenBao after one
    staff-approve YubiKey approval (scripts/openbao/staff-approve.sh):
@@ -291,16 +291,16 @@ snapshot, with no door into the live host. With Samuel's go and a Deploy record,
 after `scripts/gcp/place-token apply` (identity@, YubiKey):
 
 1. A pull request sets `restore_drill` to `true`. After the merge,
-   `platform-tofu apply tofu/staff-keycloak-host` makes a fresh snapshot of the
+   `platform-tofu apply tofu/staff-keycloak-host <main commit>` makes a fresh snapshot of the
    live disk, a disk from it, and a scratch machine with no public address. The
    network has no NAT, so the copy reaches nothing. Its first boot stops
    Tailscale and Keycloak, then prints counts only (people and credentials per
    realm, key providers, newest nightly dump) to serial port 1.
-2. About five minutes later, `platform-tofu apply tofu/staff-keycloak-host`
+2. About five minutes later, `platform-tofu apply tofu/staff-keycloak-host <main commit>`
    again (no changes). Its Outputs show `restore_drill_report`. Pass:
    `result PASS: <n> staff passkeys restored`.
 3. The same hour, a pull request sets `restore_drill` back to `false`. After
-   the merge, one plain `platform-tofu apply tofu/staff-keycloak-host` whose
+   the merge, one plain `platform-tofu apply tofu/staff-keycloak-host <main commit>` whose
    plan destroys only `google_compute_instance.drill[0]`,
    `google_compute_disk.drill[0]` and `google_compute_snapshot.drill[0]`. The
    copy holds the realm's private signing keys; with the default back at

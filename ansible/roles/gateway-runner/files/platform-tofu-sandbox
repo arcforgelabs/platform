@@ -8,6 +8,8 @@
 # runs) all go in /tmp.
 #
 #   platform-tofu-sandbox plan tofu/<stack> [box-<box id>]    read-only keys
+#   platform-tofu-sandbox outputs tofu/<stack> [box-<box id>] read-only keys:
+#                                                    plain `tofu output`
 #
 # The third argument is the own state of one customer box (platform-tofu
 # checks its form, box-state-arg). The plan keys cannot write, so the state
@@ -18,8 +20,8 @@ export PATH=/opt/platform-tools/bin:/usr/bin:/bin
 mode="${1:-}"
 stack="${2:-}"
 workspace="${3:-}"
-case "$mode" in plan) ;; *)
-  echo "usage: platform-tofu-sandbox plan tofu/<stack> [box-<box id>]" >&2
+case "$mode" in plan|outputs) ;; *)
+  echo "usage: platform-tofu-sandbox plan|outputs tofu/<stack> [box-<box id>]" >&2
   exit 2
   ;;
 esac
@@ -59,8 +61,18 @@ if [ "${PLAN_REFRESH:-}" = false ]; then
 fi
 
 cd "$work/$stack"
-tofu init -input=false -lockfile=readonly -no-color
+if [ "$mode" = outputs ]; then
+  # Only the outputs go to stdout.
+  tofu init -input=false -lockfile=readonly -no-color >&2
+else
+  tofu init -input=false -lockfile=readonly -no-color
+fi
 if [ -n "$workspace" ]; then export TF_WORKSPACE="$workspace"; fi
+
+# list-outputs: plain `tofu output` prints a sensitive value as <sensitive>.
+if [ "$mode" = outputs ]; then
+  exec tofu output -no-color
+fi
 
 # -lock=false: a plan writes no state, and the plan keys cannot write the
 # lock. PLAN_REFRESH=false (from the stack's plan keys): compare the code

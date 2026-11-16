@@ -14,7 +14,7 @@ hand_steps = []
 [[job]]
 id = "openbao-voter-boxes"
 record = 0
-commands = ["sudo -n platform-tofu plan tofu/prod-forge-openbao", "sudo -n platform-tofu apply tofu/prod-forge-openbao", "sudo -n platform-tofu list-outputs tofu/prod-forge-openbao"]
+commands = ["sudo -n platform-tofu plan tofu/prod-forge-openbao", "sudo -n platform-tofu apply tofu/prod-forge-openbao <main commit>", "sudo -n platform-tofu list-outputs tofu/prod-forge-openbao"]
 files = ["tofu/prod-forge-openbao"]
 plan = [6, 0, 0]
 deletes = []

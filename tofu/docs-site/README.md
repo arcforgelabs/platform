@@ -90,8 +90,8 @@ First apply, by Deploy record, from the gateway:
 3. Plan it on the gateway: `sudo -n platform-tofu plan tofu/docs-site`.
    A plan never deploys.
 4. Use the existing [manual gateway cut](../../docs/gateway-access.md#manual-deployment-cuts):
-   `sudo -n platform-tofu apply tofu/docs-site` from the selected reviewed
-   main source, with a Deploy record. Read and confirm the plan: three
+   `sudo -n platform-tofu apply tofu/docs-site <main commit>` (the selected
+   reviewed main commit), with a Deploy record. Read and confirm the plan: three
    secrets and a Worker; no custom domain. Verify the post-apply plan.
 5. Run arcforgelabs/docs's R2 Pages workflow. Its summary names the number
    of files uploaded; the bucket's object count in the Cloudflare API matches

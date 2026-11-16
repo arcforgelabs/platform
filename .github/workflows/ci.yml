@@ -794,6 +794,8 @@ jobs:
       run: sudo env "PATH=$PATH" PLATFORM_TEST_NO_SKIP=1 python3 -I ansible/roles/gateway-runner/tests/test-tool-shelf.py
     - name: platform-plan-source follows only GitHub's redirect for this repo and commit
       run: python3 -I ansible/roles/gateway-runner/tests/test-platform-plan-source.py
+    - name: platform-tofu apply and destroy-target fetch a named commit of main first (#1306 step 1b)
+      run: python3 -I ansible/roles/gateway-runner/tests/test-platform-tofu-source.py
     - name: Bounded reviewed-main plan route (offline)
       run: |
         python3 -I ansible/roles/gateway-runner/tests/test-platform-reviewed-plan.py
@@ -904,7 +906,9 @@ jobs:
       run: python3 -I ansible/roles/gateway-runner/tests/test-container-dependencies.py
     - name: Attacks on platform-tofu and the operator sudo rule
       run: |
-        docker run --rm -v "$PWD/ansible/roles/gateway-runner:/role:ro" \
+        # /run is noexec, like the host's: a provider must never start from it.
+        docker run --rm --tmpfs /run:rw,noexec,nosuid,nodev \
+          -v "$PWD/ansible/roles/gateway-runner:/role:ro" \
           --mount type=bind,src=/etc/ssl/certs/ca-certificates.crt,dst=/run/fixture-ca.pem,readonly \
           ubuntu@sha256:c4a8d5503dfb2a3eb8ab5f807da5bc69a85730fb49b5cfca2330194ebcc41c7b \
           /role/tests/symlink-attack.sh

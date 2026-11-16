@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """Put each Vultr service user's API key into its env file on the gateway.
 
-    sudo vultr-place-keys [--dry-run] [--only <identity>]
-    sudo vultr-place-keys [--dry-run] --only <identity> --to apply/<stack>.env
+    sudo vultr-place-keys --commit <main commit> [--dry-run] [--only <identity>]
+    sudo vultr-place-keys --commit <main commit> [--dry-run] --only <identity> --to apply/<stack>.env
 
-Run on prod-forge-gateway, as root, from the platform checkout that applied
-tofu/vultr-identities. It reads that stack's outputs through
-`platform-tofu output tofu/vultr-identities`: `placement` (where
+Run on prod-forge-gateway, as root. --commit names the commit of main that
+applied tofu/vultr-identities: the tool fetches that commit into a new
+root-only folder (platform-tofu-source) and reads the outputs there. With no
+--commit it reads in the current folder, which must be a root-only tree, such
+as a root job's tree of main (platform-order-setup vultr-keys): `platform-tofu
+output` refuses an operator's checkout (#1312). It reads the stack's outputs
+through `platform-tofu output tofu/vultr-identities`: `placement` (where
 each key goes) and `api_keys` (the keys). For each identity it sets one line,
 <env_name>=<key>, in /etc/arcforge/secrets/platform/<env_file>: the line with
 that name is replaced, or added after the file's R2 lines. The file must be a
@@ -32,6 +36,13 @@ import sys
 import tempfile
 
 SECRETS = "/etc/arcforge/secrets/platform"
+# The new root-only folder for --commit, the one that platform-tofu apply uses.
+SOURCE_DIR = "/var/lib/platform-tofu-source"
+# platform-tofu-source of this tool's own shelf: <root>/sbin/vultr-place-keys
+# -> <root>/libexec/platform-runner/platform-tofu-source.
+SOURCE_TOOL = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))),
+                           "libexec", "platform-runner", "platform-tofu-source")
+COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 STACK = "tofu/vultr-identities"
 ENV_FILE_RE = re.compile(r"^(plan|apply)/[a-z0-9][a-z0-9-]*\.env$")
 ENV_NAMES = ("VULTR_API_KEY", "TF_VAR_vultr_api_key")
@@ -44,13 +55,27 @@ def die(msg: str) -> None:
     sys.exit(1)
 
 
-def read_outputs() -> dict:
+def read_outputs(commit: str | None = None) -> dict:
+    if commit is None:
+        return _outputs(None)
+    os.makedirs(SOURCE_DIR, mode=0o700, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="place-keys.", dir=SOURCE_DIR) as top:
+        tree = os.path.join(top, "tree")
+        fetched = subprocess.run([SOURCE_TOOL, commit, tree], stdin=subprocess.DEVNULL,
+                                 env={"PATH": os.environ.get("PATH", "/usr/sbin:/usr/bin:/sbin:/bin"),
+                                      "HOME": "/root", "LANG": "C.UTF-8"}, check=False)
+        if fetched.returncode != 0:
+            die(f"no source for {commit}; nothing was read")
+        return _outputs(tree)
+
+
+def _outputs(cwd: str | None) -> dict:
     run = subprocess.run(
-        ["platform-tofu", "output", STACK],
+        ["platform-tofu", "output", STACK], cwd=cwd,
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False,
     )
     if run.returncode != 0:
-        die(f"platform-tofu could not read {STACK}'s outputs; run from the checkout root, as root")
+        die(f"platform-tofu could not read {STACK}'s outputs; give --commit <main commit>, as root")
     return json.loads(run.stdout)
 
 
@@ -112,7 +137,10 @@ def main(argv: list[str], outputs: dict | None = None, secrets: str = SECRETS) -
     a.add_argument("--dry-run", action="store_true")
     a.add_argument("--only")
     a.add_argument("--to")
+    a.add_argument("--commit")
     args = a.parse_args(argv)
+    if args.commit is not None and not COMMIT_RE.match(args.commit):
+        die("--commit must be a full 40-character commit of main")
     if args.to is not None:
         if args.only is None:
             die("--to needs --only: one identity's key goes to one file")
@@ -121,7 +149,7 @@ def main(argv: list[str], outputs: dict | None = None, secrets: str = SECRETS) -
     if outputs is None:
         if os.geteuid() != 0:
             die("run as root (sudo vultr-place-keys)")
-        outputs = read_outputs()
+        outputs = read_outputs(args.commit)
     done = []
     for name, p, key in plan_writes(outputs, args.only, args.to):
         path = os.path.join(secrets, p["env_file"])

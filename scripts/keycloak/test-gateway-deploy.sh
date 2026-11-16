@@ -45,7 +45,14 @@ cat >"$work/bin/platform-tofu" <<'T'
 #!/usr/bin/env bash
 echo "$* TF_VAR_management_client_secret=${TF_VAR_management_client_secret:+set}" >>"$LOG/tofu.argv"
 echo "${TF_VAR_management_client_id:-unset} ${TF_VAR_management_auth_realm:-unset}" >"$LOG/realm-identity"
-[ "$*" = "tofu tofu/keycloak output -raw management_client_secret" ] && printf management-SECRET
+# apply runs in its own fetched tree, so it leaves no init in the caller's
+# tree: a raw output after it needs its own init.
+[ "$1" = apply ] && rm -f "$LOG/tofu-init-keycloak"
+[ "$*" = "tofu tofu/keycloak init -input=false -lockfile=readonly" ] && : >"$LOG/tofu-init-keycloak"
+if [ "$*" = "tofu tofu/keycloak output -raw management_client_secret" ]; then
+  [ -f "$LOG/tofu-init-keycloak" ] || { echo "Error: Backend initialization required" >&2; exit 1; }
+  printf management-SECRET
+fi
 [ "$*" = "output tofu/keycloak" ] && [ -f "$LOG/out-keycloak.json" ] && cat "$LOG/out-keycloak.json"
 [ "$*" = "output tofu/keycloak-host" ] && [ -f "$LOG/out-host.json" ] && cat "$LOG/out-host.json"
 # Like OpenTofu in a freshly fetched tree: no output before init.
@@ -90,9 +97,12 @@ printf '#!/bin/sh\necho 0\n' >"$work/bin/id"
 chmod +x "$work/bin/"*
 touch "$work/log/bao.argv"
 
+# The commit platform-keycloak unpacked (the name of the tree's folder).
+main_commit=1111111111111111111111111111111111111111
 run() {
   env PATH="$work/bin:$PATH" LOG="$work/log" KVDIR="$work/kv" BAO_ADDR=https://openbao.test:8200 \
-    PLATFORM_TOFU="$work/bin/platform-tofu" KEYCLOAK_FETCH_THEME="$work/bin/fetch-theme" KEYCLOAK_RUN_DIR="$work/run" KEYCLOAK_SECRETS_DIR="$work/secrets" "$deploy" "$@" 2>&1
+    PLATFORM_TOFU="$work/bin/platform-tofu" KEYCLOAK_FETCH_THEME="$work/bin/fetch-theme" KEYCLOAK_RUN_DIR="$work/run" KEYCLOAK_SECRETS_DIR="$work/secrets" \
+    KEYCLOAK_COMMIT="${commit-$main_commit}" "$deploy" "$@" 2>&1
 }
 
 # 1. Bad step: refused before any sign-in.
@@ -145,6 +155,12 @@ echo '{"CLOUDFLARE_API_TOKEN":"MAIL-SECRET"}' >"$work/kv/keycloak-customer_mail"
 out="$(run realm)" && ok "realm step runs" || bad "realm failed: $out"
 [ "$(cat "$work/log/realm-secret")" = management-SECRET ] && ok "platform-tofu apply gets the durable secret in its environment" || bad "secret not passed"
 [ "$(cat "$work/log/realm-mail" 2>/dev/null)" = MAIL-SECRET ] && ok "platform-tofu apply gets TF_VAR_mail_token from OpenBao" || bad "mail token not passed"
+# The apply names the commit of this tree (#1306 step 1b); with no commit it stops.
+grep -q "^apply tofu/keycloak $main_commit " "$work/log/tofu.argv" && ok "platform-tofu apply names the tree's main commit" || bad "apply without the commit: $(grep '^apply' "$work/log/tofu.argv")"
+grep -q '^apply tofu/keycloak TF_VAR' "$work/log/tofu.argv" && bad "an apply ran with no commit" || ok "no apply without a commit"
+applies="$(grep -c '^apply ' "$work/log/tofu.argv")"
+if out="$(commit='' run realm)"; then bad "realm ran from a tree with no commit name"; else ok "realm stops when the tree's folder is not a commit"; fi
+[ "$(grep -c '^apply ' "$work/log/tofu.argv")" = "$applies" ] && ok "no apply from a tree with no commit name" || bad "an apply ran from an unnamed tree"
 
 # mail-delivery: the mail token goes from OpenBao into both key files that
 # the plan and apply routes read; every other line stays; no value printed.

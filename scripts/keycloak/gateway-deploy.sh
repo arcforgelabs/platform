@@ -31,6 +31,14 @@
 KV="${KEYCLOAK_KV:-keycloak-customer}"
 PLATFORM_TOFU="${PLATFORM_TOFU:-/usr/local/sbin/platform-tofu}"
 RUN_DIR="${KEYCLOAK_RUN_DIR:-/run}"
+# platform-tofu apply runs one named commit of main (#1306 step 1b), not this
+# tree. platform-keycloak unpacks this tree in a folder named by its commit,
+# so the apply runs the same commit as this script.
+COMMIT="${KEYCLOAK_COMMIT:-$(basename "$REPO")}"
+tofu_apply() { # <stack>
+  [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || die "this tree is not in a folder named by its commit; run it through platform-keycloak; nothing applied"
+  "$PLATFORM_TOFU" apply "$1" "$COMMIT"
+}
 FETCH_THEME="${KEYCLOAK_FETCH_THEME:-$REPO/scripts/keycloak/fetch-theme.py}"
 
 usage() { die "usage: gateway-deploy.sh keys|playbook|realm|mail-delivery|bootstrap-delivery|bootstrap-regrant|management-handoff|console-handoff|migrate-management|check-management|retire-bootstrap|master-events|profile-schema|profile-schema-bootstrap|profile-review|profile-adopt|staff-status|staff-invite"; }
@@ -313,7 +321,7 @@ bootstrap_env() {
 realm() {
   management_env
   mail_env
-  "$PLATFORM_TOFU" apply tofu/keycloak
+  tofu_apply tofu/keycloak
 }
 
 # Fixed private origin. Secrets and bearer headers travel in 0600 files,
@@ -444,9 +452,13 @@ check_management() {
 migrate_management() {
   bootstrap_env
   mail_env
-  "$PLATFORM_TOFU" apply tofu/keycloak
+  tofu_apply tofu/keycloak
   if ! has management-client; then
     run="$(mktemp -d "$RUN_DIR/platform-keycloak.XXXXXX")"
+    # The apply ran in its own fetched tree, which is gone. This tree needs
+    # its own init before OpenTofu reads state.
+    "$PLATFORM_TOFU" tofu tofu/keycloak init -input=false -lockfile=readonly >&2 ||
+      die "tofu init of tofu/keycloak failed; bootstrap retained"
     "$PLATFORM_TOFU" tofu tofu/keycloak output -raw management_client_secret >"$run/durable-secret" ||
       die "could not read durable credential; bootstrap retained"
     [ -s "$run/durable-secret" ] || die "empty durable credential; bootstrap retained"

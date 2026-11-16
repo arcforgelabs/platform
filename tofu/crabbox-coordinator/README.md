@@ -69,7 +69,7 @@ request.
 2. `platform-tofu new-state-key tofu/crabbox-coordinator`.
 3. Mint the plan and apply tokens (below), with `--ttl 90d` and the gateway's addresses only.
 4. Plan it on the gateway: `sudo -n platform-tofu plan tofu/crabbox-coordinator`.
-5. `platform-tofu apply tofu/crabbox-coordinator` from a copy of merged main: the Access app, then the Worker, then the address.
+5. `platform-tofu apply tofu/crabbox-coordinator <main commit>`: the Access app, then the Worker, then the address.
 6. Check: `/v1/health` through Access with the service token gives 200, and without it Access refuses.
 7. `platform-workstation apply workstation-01-x-forge <main commit> crabbox-serve`: places the serve key, starts serve, checks `/v1/health` from X Forge with the placed key, and takes one stock test lease (`crabbox run --provider serve`) through the coordinator.
 

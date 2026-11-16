@@ -126,9 +126,10 @@ Steps 1 to 3 make no Cloudflare change.
    install it.
 4. Mint `platform-bootstrap-plan` and `platform-bootstrap-apply` at the
    gateway egress into `plan/bootstrap.env` and `apply/bootstrap.env`.
-5. First apply, from a root shell on the gateway in a copy of merged main. The
-   state bucket does not exist yet, so the first apply uses local state, then
-   moves it:
+5. First apply (done once; the state bucket is live and the other stacks
+   keep their state in it). The state bucket does not exist yet, so the first apply uses local
+   state, then moves it. It ran from a root shell on the gateway, in a copy of
+   merged main:
 
    ```bash
    printf 'terraform {\n  backend "local" {}\n}\n' > tofu/bootstrap/backend_override.tf
@@ -139,6 +140,15 @@ Steps 1 to 3 make no Cloudflare change.
 
    Check that `terraform.tfstate` is in `arcforge-platform-tfstate-bootstrap`,
    then delete the local `terraform.tfstate`.
+
+   **Known hold (#1306 step 1b):** this recipe no longer works as written.
+   `platform-tofu apply tofu/bootstrap <main commit>` runs that commit of
+   main from GitHub, not the checkout, so it never sees
+   `backend_override.tf`. Do not try to get around that. A rebuild of the
+   state bucket from nothing needs its own reviewed route first (a root job
+   in the gateway-runner role, as every other root job), with a Deploy
+   record. Every later apply of this stack is the plain
+   `sudo -n platform-tofu apply tofu/bootstrap <main commit>`.
 6. Revoke `platform-bootstrap-apply` and delete `apply/bootstrap.env`. The fixed job
    `platform-order-setup bootstrap-apply-revoke <main SHA>` (Arc: `1212
    bootstrap-apply-revoke SHA`, named go, one approval or a key window entry)

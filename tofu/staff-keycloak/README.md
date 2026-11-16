@@ -67,8 +67,8 @@ host's SSH window (2 hours after the host plan):
 1. `sudo staff-keycloak-admin-token`. A master admin opens the link,
    checks the code and signs in with the YubiKey. The token works 15
    minutes.
-2. `sudo -n platform-tofu apply tofu/staff-keycloak`, from a copy of merged
-   main. It shows the plan and asks yes or no; answer yes only if the plan
+2. `sudo -n platform-tofu apply tofu/staff-keycloak <main commit>`. It runs
+   that commit of main, not the checkout. It shows the plan and asks yes or no; answer yes only if the plan
    matches the Deploy record. A separate `platform-tofu plan` cannot sign
    in: the token goes only to `apply/staff-keycloak.env`, and no plan key
    for this Keycloak exists. To check for no changes afterwards, run the

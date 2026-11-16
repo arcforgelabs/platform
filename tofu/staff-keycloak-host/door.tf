@@ -6,7 +6,7 @@
 #
 #   open: a pull request sets door_until (UTC, at most 6 hours after the
 #     plan). After `scripts/gcp/place-token apply` (identity@, YubiKey), one
-#     `platform-tofu apply tofu/staff-keycloak-host` puts prod-forge-gateway's
+#     `platform-tofu apply tofu/staff-keycloak-host <main commit>` puts prod-forge-gateway's
 #     key in metadata with that OpenSSH expiry-time. Within a minute sshd
 #     accepts it, on the tailnet only.
 #   close: the key stops working at door_until by itself. A pull request then

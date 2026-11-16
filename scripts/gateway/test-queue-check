@@ -26,7 +26,7 @@ mode = "%s"
 [[job]]
 id = "delete-monitoring"
 record = 654
-commands = ["sudo -n platform-tofu destroy-target tofu/retire linode_instance.monitoring"]
+commands = ["sudo -n platform-tofu destroy-target tofu/retire linode_instance.monitoring <main commit>"]
 files = ["tofu/retire/"]
 plan = [0, 0, 1]
 deletes = ["prod-monitoring-93464052"]
@@ -131,10 +131,18 @@ class QueueCheckTests(unittest.TestCase):
         rec = record()
         approval = qc.go(rec, "go queue 700 with deletes prod-monitoring-93464052", MAIN, NOW)
         other = lambda base, head, paths: []
-        # platform-tofu takes no commit: it runs the operator's checkout, which must be at the commit.
+        # platform-tofu destroy-target (and apply) take the commit as the last argument
+        # and fetch it themselves: no checkout is run, so no clean-checkout note.
         reason = job(rec, "delete-monitoring", approval, NEW, [0, 0, 1], NOW, other)[1]
-        self.assertIn(f"clean checkout at {NEW}", reason)
+        self.assertIn(f"give platform-tofu apply and destroy-target {NEW} as the last argument", reason)
+        self.assertNotIn("clean checkout", reason)
         self.assertNotIn("give each gateway script", reason)
+        # A plan still runs the operator's checkout, which must be at the commit.
+        both = {"commands": ["sudo -n platform-tofu plan tofu/retire", "sudo -n platform-tofu apply tofu/retire <main commit>"]}
+        note = qc.pin_note(both, NEW)
+        self.assertIn(f"every other platform-tofu mode from a clean checkout at {NEW}", note)
+        self.assertIn(f"apply and destroy-target {NEW} as the last argument", note)
+        self.assertNotIn("as the last argument", qc.pin_note({"commands": ["sudo -n platform-tofu plan tofu/retire"]}, NEW))
         # The pin text is on the in-scope fix path too.
         own = lambda base, head, paths: ["ansible/roles/openbao-unseal/tasks/main.yml"]
         reason = job(rec, "unseal-playbook", approval, NEW, None, NOW, own)[1]

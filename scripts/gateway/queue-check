@@ -40,8 +40,10 @@ job exits 0 to run, 3 to pause (ask a new go for this job), 4 to stop (nothing r
 In both modes --head is the 40-character main commit checked now: the go's base or
 later, and on origin/main (git fetch origin main first). Exit 0 names it, and the job
 runs exactly that commit: each gateway script takes it in place of "main", and
-platform-tofu runs from a clean checkout at it. So a merge cannot change a checked or
-running job.
+platform-tofu apply and destroy-target take it as their last argument (they fetch
+it themselves and never run the checkout). A platform-tofu plan still runs the
+operator's checkout, so that must be a clean checkout at it. So a merge cannot
+change a checked or running job.
 A run under the go after a fix prints the changed files: write them on the Deploy record.
 reads prints the `key_reads` of the listed jobs (OpenBao paths, one per line) for
 scripts/openbao/staff-approve.sh --expect, so the queue go stands for the window's
@@ -263,12 +265,21 @@ def is_ancestor(older: str, newer: str) -> bool:
     return out.returncode == 0
 
 
+TOFU_WRITE = re.compile(r"\bplatform-tofu (apply|destroy-target)\b")
+
+
 def pin_note(job: dict, head: str) -> str:
     """How the job runs exactly `head`. A script that takes a commit gets it in place
-    of "main". platform-tofu takes none: it runs the operator's checkout."""
+    of "main". platform-tofu apply and destroy-target take it as their last argument
+    and fetch it themselves (#1306 step 1b). Every other platform-tofu mode (plan,
+    list-outputs, new-state-key) takes none: it runs the operator's checkout."""
     notes = []
-    if any("platform-tofu" in c for c in job["commands"]):
-        notes.append(f"run platform-tofu from a clean checkout at {head} "
+    tofu = [c for c in job["commands"] if "platform-tofu" in c]
+    if any(TOFU_WRITE.search(c) for c in tofu):
+        notes.append(f"give platform-tofu apply and destroy-target {head} as the last argument "
+                     "(in place of <main commit>)")
+    if any(not TOFU_WRITE.search(c) for c in tofu):
+        notes.append(f"run every other platform-tofu mode from a clean checkout at {head} "
                      "(git rev-parse HEAD is it; git status --porcelain is empty)")
     if any("<commit>" in c or re.search(r"\bmain\b", c) for c in job["commands"] if "platform-tofu" not in c):
         notes.append(f"give each gateway script {head} in place of <commit>, not main")

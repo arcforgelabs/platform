@@ -46,7 +46,7 @@ NOT RUN. Run the steps in this order; each step needs the one before it:
    `access_apps_on_host` list (names and IDs only) into this record. If check
    `no_hand_built_app_on_host` warns, stop: add the import blocks or delete
    steps by pull request, then plan again.
-5. `sudo -n platform-tofu apply tofu/clawrouter-access`. YUBIKEY: Samuel's
+5. `sudo -n platform-tofu apply tofu/clawrouter-access <main commit>`. YUBIKEY: Samuel's
    approval of the apply.
 6. No hand step for the service token: `platform-clawrouter` reads
    `gateway_access_client_id` and `gateway_access_client_secret` from the
