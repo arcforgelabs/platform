@@ -30,7 +30,7 @@ caller ── PSTN ──> Twilio (parent account "Arc Forge platform")
 | Customer documents | Console form posts them straight to Twilio's Supporting Documents API; we keep the bundle id and its state, never the file | No customer identity file in our store, repo, state or logs. |
 | Webhook route | New host `<box id>-voice.arcforge.space` on the box's own tunnel, path `/voice/*` only, no Access login | Twilio cannot sign in to Access. The plugin checks every request's `X-Twilio-Signature` with the sub-account token and refuses a bad one. A Cloudflare rule allows only POST and WebSocket upgrade on that host. |
 | Box key | A standard API key made in the box's sub-account, placed in the box's secret path, read by the plugin | Customer secrets are used, never read. A standard key cannot make sub-accounts or keys. |
-| Code route | `tofu/customers` box state gets the sub-account, key and number (OpenTofu `twilio/twilio` provider); the bundle is made by the console at the customer's request | Every resource we own is code. The bundle holds customer data, so it stays out of state. |
+| Code route | A gateway mint script `twilio-box <box id> <main SHA>` reads the box file's `phone:` block and makes the sub-account, the box key and the number. A Deploy record names each run. The bundle is made by the console at the customer's request | The OpenTofu `twilio/twilio` provider (0.18.46, checked 16 November 2026) has no sub-account resource, has no data sources, and its key resource does not return the key secret. So it cannot make what a box needs. A mint script is the admitted route for a key that a provider cannot make. The bundle holds customer data, so it stays out of state and repo. |
 | Billing | Twilio bills the parent. A daily job reads each sub-account's usage records and sends them to Metronome as usage events on the box's contract | One invoice to the customer, on the same Stripe route as the box. Prices are a catalogue draft (`catalogue/phone.json`, later). |
 | Spend guard | Per sub-account usage trigger at a cap; the trigger suspends the sub-account and alerts. Voice geographic permissions: Australia only by default | Stops toll fraud and runaway agents. A suspended sub-account keeps its number. |
 | Cancel | Box cancel releases the number and closes the sub-account after the cancel grace period | Rent stops. Same order runner stage as the box teardown. |
@@ -49,8 +49,9 @@ asked -> details sent -> bundle in review -> approved -> number bought -> live
 2. Arc, in the seat browser: primary business profile, force 2FA, voice geographic permissions,
    make the parent Main API key `arcforge-platform` and send it with `place-key` to the
    `customers` plan and apply files. Hand step: Samuel signs in and approves.
-3. `tofu/customers`: `twilio` per box (sub-account, box key into the box's secret path, number
-   with voice URL), off unless the box file has `phone:`. Tests with mock providers.
+3. `scripts/gateway/twilio-box` mint script and its admission entry: sub-account, box key into the
+   box's host secrets, number with voice URL. Off unless the box file has `phone:` (box id, chosen
+   number, approved bundle id). Tests with a fake Twilio API.
 4. `tofu/modules/customer-gateway`: the `-voice` host, tunnel route, Cloudflare rule.
    Box role: voice-call plugin config.
 5. Console: "Add a phone number" form, bundle submit, state shown to the customer.
@@ -63,7 +64,7 @@ asked -> details sent -> bundle in review -> approved -> number bought -> live
 |---|---|---|
 | `twilio-main-auth-token` | by-hand | Twilio console only. Rotate once the clean-up (#1389) is done. |
 | `twilio-platform-key` | by-hand | Parent Main API key, gateway `customers` plan/apply files only. |
-| `twilio-box-keys` | code-mint | One standard key per box sub-account, made by `tofu/customers`. |
+| `twilio-box-keys` | code-mint | One standard key per box sub-account, made by the `twilio-box` mint script. |
 
 ## Not in V1
 
