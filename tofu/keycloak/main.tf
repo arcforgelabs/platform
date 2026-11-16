@@ -71,9 +71,16 @@ resource "keycloak_realm" "arcforge" {
   # Links in emails an admin sends (account invite, security key, set-up)
   # last 24 hours: an account invite (Keycloak uses this value for it) must
   # outlast a teammate's day (design review Q4; was 15 minutes,
-  # #575). Staff invites pass their own 15 minutes. Reset and confirm links
-  # keep the 5-minute default.
+  # #575). Staff invites pass their own 1 hour (gateway-deploy.sh).
   action_token_generated_by_admin_lifespan = "24h"
+  # Forgot-password and confirm links a person asks for: 1 hour, not the
+  # 5-minute default.
+  action_token_generated_by_user_lifespan = "1h"
+  # Time on one sign-in step (set a password, scan the code-app QR code)
+  # before Keycloak says "Action expired": 30 minutes, not the 5-minute
+  # default, so a person does not lose a password typed mid-set-up
+  # (Samuel, 16 Nov 2026).
+  access_code_lifespan_user_action = "30m"
 
   security_defenses {
     brute_force_detection {
