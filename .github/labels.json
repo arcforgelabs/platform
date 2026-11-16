@@ -187,6 +187,11 @@
       "description": "OpenTofu stack tofu/docs-site"
     },
     {
+      "name": "stack: website",
+      "color": "c2e0c6",
+      "description": "OpenTofu stack tofu/website"
+    },
+    {
       "name": "stack: edge-logs",
       "color": "c2e0c6",
       "description": "OpenTofu stack tofu/edge-logs"

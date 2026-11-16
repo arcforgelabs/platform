@@ -19,7 +19,7 @@ variable "state_stacks" {
   default = [
     "arc-a2a", "bootstrap", "ci-runner", "clawrouter-access", "clawrouter-router", "clawsweeper-worker", "console", "crabbox-coordinator", "customers", "docs-site", "edge-logs", "edge-rules", "estate", "gateway-widgets", "github", "grafana",
     "keycloak", "keycloak-host", "maintenance-gateway", "octopool", "prod-arc-node", "prod-forge-gateway", "prod-forge-openbao", "retire",
-    "staff-keycloak", "staff-keycloak-host", "stripe", "tailscale", "vultr-identities", "wazuh-host", "work-gateway", "xforge-b2",
+    "staff-keycloak", "staff-keycloak-host", "stripe", "tailscale", "vultr-identities", "wazuh-host", "website", "work-gateway", "xforge-b2",
     "xforge-p4-backup", "zone-security",
   ]
 }
@@ -93,6 +93,16 @@ resource "cloudflare_r2_bucket" "state" {
 resource "cloudflare_r2_bucket" "docs_site" {
   account_id    = var.account_id
   name          = "arcforge-docs"
+  location      = "oc"
+  storage_class = "Standard"
+}
+
+# The arcforge.au site's build output (tofu/website). Made here for the same
+# reason as arcforge-docs. Build output only: no prevent_destroy, and any push
+# to arcforgelabs/website main fills it again. The leads are in D1, not here.
+resource "cloudflare_r2_bucket" "website" {
+  account_id    = var.account_id
+  name          = "arcforge-website"
   location      = "oc"
   storage_class = "Standard"
 }

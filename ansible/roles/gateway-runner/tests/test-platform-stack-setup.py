@@ -71,10 +71,11 @@ class Inputs(unittest.TestCase):
             self.assertEqual(ran, [("keys", STACK)])
             self.assertNotIn("private-token", err.getvalue())
 
-    def test_the_table_holds_only_account_groups_and_the_register_row_exists(self):
-        self.assertEqual(sorted(m.STACKS), sorted([STACK, "clawrouter-router", "ci-runner"]))
+    def test_the_table_holds_fixed_groups_and_the_register_row_exists(self):
+        self.assertEqual(sorted(m.STACKS), sorted([STACK, "clawrouter-router", "ci-runner", "website"]))
         for stack, kinds in m.STACKS.items():
-            self.assertEqual(sorted(kinds), ["apply", "plan"])
+            self.assertLessEqual({"apply", "plan"}, set(kinds))
+            self.assertLessEqual(set(kinds), {"apply", "plan", "zone", "github", "upload"})
             self.assertTrue(all(p.endswith(" Read") for p in kinds["plan"]))
             self.assertTrue(all(p.endswith(" Write") for p in kinds["apply"]))
             self.assertEqual([p[:-5] for p in kinds["plan"]], [p[:-6] for p in kinds["apply"]])
@@ -211,6 +212,50 @@ class Effects(unittest.TestCase):
         m.exclusive(self.root / "apply" / (STACK + ".env"), b"CLOUDFLARE_API_TOKEN=synthetic-a\n")
         with patch.object(m.subprocess, "Popen", self.batch()), self.assertRaises(m.Refused):
             m.keys(STACK)
+        self.assertEqual(self.children, [])
+
+    def test_website_keys_add_zone_github_and_one_upload_key_to_both_files(self):
+        files = {k: self.root / k / "website.env" for k in ("plan", "apply")}
+        upload = self.root / "plan" / "website-upload.env"
+        Child = self.batch()
+        class Upload(Child):
+            def write(self, data):
+                super().write(data)
+                step = self.ran[-1] if self.ran else None
+                # The upload mint writes its own file: the S3 pair only.
+                if step and step[1] == "arcforge-website-upload" and step[0] == "mint" and upload.exists():
+                    upload.unlink()
+                    m.exclusive(upload, b"TF_VAR_upload_access_key_id=synthetic-d\nTF_VAR_upload_secret_access_key=synthetic-e\n")
+        self.children = []
+        with patch.object(m.subprocess, "Popen", Upload), contextlib.redirect_stdout(io.StringIO()) as out, \
+             contextlib.redirect_stderr(io.StringIO()):
+            m.keys("website")
+        steps = self.children[0].ran
+        self.assertEqual([s[:2] for s in steps], [["revoke", "platform-website-plan"], ["mint", "platform-website-plan"],
+                                                  ["revoke", "platform-website-apply"], ["mint", "platform-website-apply"],
+                                                  ["revoke", "arcforge-website-upload"], ["mint", "arcforge-website-upload"]])
+        plan, apply, up = steps[1], steps[3], steps[5]
+        for step, right in ((plan, "Read"), (apply, "Write")):
+            self.assertEqual(step[step.index("--zone-name") + 1], "arcforge.au")
+            self.assertIn("Zone Read", step)
+            self.assertIn(f"GITHUB_APP_PERMISSIONS=website:secrets={right.lower()}", step)
+            self.assertNotIn("--any-ip", step)
+        self.assertIn("Workers Routes Write", apply); self.assertNotIn("Workers Routes Write", plan)
+        self.assertEqual(up[up.index("--bucket") + 1], "arcforge-website")
+        self.assertIn("--any-ip", up); self.assertNotIn("Zone Read", up)
+        self.assertEqual(up[up.index("--s3-names") + 1], "TF_VAR_upload_access_key_id,TF_VAR_upload_secret_access_key")
+        # Both files end with the same upload pair; the upload file is gone.
+        for path in files.values():
+            text = path.read_bytes()
+            self.assertTrue(text.endswith(b"TF_VAR_upload_access_key_id=synthetic-d\nTF_VAR_upload_secret_access_key=synthetic-e\n"))
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertFalse(upload.exists())
+        self.assertNotIn("synthetic-", out.getvalue())
+
+    def test_website_part_made_files_are_refused_before_any_approval(self):
+        m.exclusive(self.root / "plan" / "website.env", b"CLOUDFLARE_API_TOKEN=synthetic-a\n")
+        with patch.object(m.subprocess, "Popen", self.batch()), self.assertRaises(m.Refused):
+            m.keys("website")
         self.assertEqual(self.children, [])
 
     def test_a_stop_names_its_step_and_exit_code_and_runs_no_later_step(self):

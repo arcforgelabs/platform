@@ -303,6 +303,17 @@ class PlanGate(unittest.TestCase):
     def test_only_creates_of_the_named_state_buckets_are_admitted(self):
         self.assertEqual(m.planned_buckets(plan(bucket("stripe"), bucket("clawrouter-access"))), ["clawrouter-access", "stripe"])
         self.assertEqual(m.planned_buckets(plan(bucket("stripe"))), ["stripe"])
+        site = {"address": "cloudflare_r2_bucket.website", "mode": "managed", "change": {"actions": ["create"], "after": {
+            "account_id": "fdc03af65091401927c0557d895df743", "name": "arcforge-website", "location": "oc", "storage_class": "Standard"}}}
+        self.assertEqual(m.planned_buckets(plan(bucket("website"), site)), ["arcforge-website", "website"])
+        for change in ({"name": "arcforge-docs"}, {"location": "enam"}):
+            other = copy.deepcopy(site); other["change"]["after"].update(change)
+            with self.subTest(site=change), self.assertRaises(m.Refused):
+                m.planned_buckets(plan(other))
+        for address in ("cloudflare_r2_bucket.docs_site", 'cloudflare_r2_bucket.state["arcforge-website"]'):
+            other = copy.deepcopy(site); other["address"] = address
+            with self.subTest(address=address), self.assertRaises(m.Refused):
+                m.planned_buckets(plan(other))
         quiet = [{"address": "cloudflare_r2_bucket.deploy_log", "change": {"actions": ["no-op"]}},
                  {"address": "data.cloudflare_zone.this", "mode": "data", "change": {"actions": ["read"]}}]
         self.assertEqual(m.planned_buckets(plan(*quiet)), [])

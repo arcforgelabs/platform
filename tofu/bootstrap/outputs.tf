@@ -2,6 +2,10 @@ output "state_buckets" {
   value = { for stack, bucket in cloudflare_r2_bucket.state : stack => bucket.name }
 }
 
+output "website_bucket" {
+  value = cloudflare_r2_bucket.website.name
+}
+
 output "docs_site_bucket" {
   value = cloudflare_r2_bucket.docs_site.name
 }

@@ -293,12 +293,13 @@ attended route. The other real OpenBao playbooks and every key step stay
 with a person. A Deploy record and the code locks still apply.
 The separate Arc-only `1118 tofu-apply-<stack> SHA <add> <change>` runs
 root-owned platform-reviewed-apply for `tofu/prod-forge-openbao`,
-`tofu/grafana`, `tofu/stripe`, `tofu/console`, `tofu/clawrouter-access`, `tofu/keycloak`, `tofu/keycloak-host` or `tofu/vultr-identities` only. It applies the saved plan
+`tofu/grafana`, `tofu/stripe`, `tofu/console`, `tofu/clawrouter-access`, `tofu/keycloak`, `tofu/keycloak-host`, `tofu/vultr-identities` or `tofu/website` only. It applies the saved plan
 only when it is exactly the Deploy record's creates and updates, with no
 delete, replace, import or move, then checks that a second plan is empty; see
 [bounded reviewed apply](gateway-operator-route.md#bounded-reviewed-apply-1118).
-`1196 stack-state-key-clawrouter-access SHA` and
-`1196 stack-keys-clawrouter-access SHA` run the first set-up of that stack
+`1196 stack-state-key-<stack> SHA` and
+`1196 stack-keys-<stack> SHA` (clawrouter-access, clawrouter-router or
+website) run the first set-up of that stack
 (platform-stack-setup): its state key as ciphertext, and its plan and apply
 key files under one device approval for the listed steps; see
 [first set-up of a stack](gateway-operator-route.md#first-set-up-of-a-stack-1196).
@@ -865,7 +866,7 @@ approval for each job.
 The entries are the table `WINDOW_JOBS` in `scripts/cloudflare/mint-token`:
 `order-state-setup`, `order-console-key-scopes`, `keycloak-host-key-scopes`,
 `bootstrap-apply-revoke`, `widgets-setup`, `widgets-finish-mint`, `widgets-remint`, `stack-keys-clawrouter-access`,
-`stack-keys-clawrouter-router` and `clawrouter-rotate-admin-token`. The window
+`stack-keys-clawrouter-router`, `stack-keys-website` and `clawrouter-rotate-admin-token`. The window
 mints and changes nothing itself. It adds no job and no scope: each job keeps
 its own fixed steps and its Deploy record. Only one window can be open: it holds
 `/run/platform-key-window/lock` from before its approval to its close. A new

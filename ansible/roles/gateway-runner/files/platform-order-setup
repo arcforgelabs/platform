@@ -17,8 +17,9 @@ pull request (secrets/tofu-state/stripe.sops.yaml). A second run prints the
 same ciphertext; it never makes a second key.
 
 state-buckets: makes the R2 state buckets of tofu/stripe,
-tofu/clawrouter-access, tofu/clawrouter-router (#1279) and tofu/ci-runner
-(#1316) through tofu/bootstrap, and nothing else. One token
+tofu/clawrouter-access, tofu/clawrouter-router (#1279), tofu/ci-runner
+(#1316) and tofu/website (#1365), and the website's site bucket
+arcforge-website, through tofu/bootstrap, and nothing else. One token
 with R2 write on the account, for 1 hour, is minted with a person's approval
 and revoked with a second approval when the job ends. The saved plan may hold
 only creates of those buckets with their exact names; a second plan must be
@@ -197,7 +198,10 @@ BACKUP_ENV = "/etc/arcforge/secrets/customers/{box}-backup.env"  # platform-orde
 ACCOUNT = "fdc03af65091401927c0557d895df743"
 GATEWAY_IP = "194.195.127.214/32"  # the gateway's egress (defaults/main.yml platform_ip_deny)
 # The state buckets this job may make, and the one it leaves out of its plan.
-STATE_BUCKETS = ("ci-runner", "clawrouter-access", "clawrouter-router", "stripe")
+STATE_BUCKETS = ("ci-runner", "clawrouter-access", "clawrouter-router", "stripe", "website")
+# Other buckets of tofu/bootstrap this job may make: address -> name. The
+# arcforge.au site's build output (tofu/website, #1365).
+SITE_BUCKETS = {"cloudflare_r2_bucket.website": "arcforge-website"}
 EXCLUDE = 'cloudflare_r2_bucket.state["gateway-widgets"]'
 PLAN = "order-setup.tfplan"
 RS = None
@@ -518,13 +522,14 @@ def planned_buckets(plan):
         if actions == ["no-op"] or (row.get("mode") == "data" and actions == ["read"]):
             continue
         made = re.fullmatch(r'cloudflare_r2_bucket\.state\["([a-z0-9-]+)"\]', row["address"])
-        if not made or made[1] not in STATE_BUCKETS or actions != ["create"]:
+        site = SITE_BUCKETS.get(row["address"])
+        if actions != ["create"] or not (site or (made and made[1] in STATE_BUCKETS)):
             raise Refused("the plan holds an address or an action that this job may not make")
-        expected = {"account_id": ACCOUNT, "name": "arcforge-platform-tfstate-" + made[1],
+        expected = {"account_id": ACCOUNT, "name": site or "arcforge-platform-tfstate-" + made[1],
                     "location": "oc", "storage_class": "Standard"}
         if any(body["after"].get(k) != v for k, v in expected.items()):
             raise Refused("a planned bucket is not the reviewed one")
-        names.append(made[1])
+        names.append(site or made[1])
     if len(set(names)) != len(names):
         raise Refused("the plan names a bucket twice")
     return sorted(names)

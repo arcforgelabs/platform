@@ -1,0 +1,357 @@
+// Serves arcforge.au (arcforgelabs/website) from the R2 bucket bound as
+// SITE_BUCKET, and takes the two site forms into the D1 database bound as DB.
+// It is the docs-site router (tofu/docs-site/worker/router.mjs) with three
+// changes, so the site acts as it did on Replit (website prod_server.py):
+//
+// - Clean URLs: /contact is contact.html, /download is download/index.html.
+// - Redirects come from the site's own _redirects file in the bucket, so the
+//   website repo keeps them. Files whose name starts with "_" are not served.
+// - POST /trial and POST /enquiry store a lead in D1 (a port of the website's
+//   form_intake.py, same fields and limits).
+
+const TYPES = {
+  html: "text/html; charset=utf-8",
+  css: "text/css; charset=utf-8",
+  js: "text/javascript; charset=utf-8",
+  mjs: "text/javascript; charset=utf-8",
+  json: "application/json; charset=utf-8",
+  txt: "text/plain; charset=utf-8",
+  xml: "application/xml; charset=utf-8",
+  svg: "image/svg+xml",
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+  avif: "image/avif",
+  ico: "image/x-icon",
+  woff2: "font/woff2",
+  woff: "font/woff",
+  mp4: "video/mp4",
+  webm: "video/webm",
+  pdf: "application/pdf",
+};
+
+const SECURITY_HEADERS = {
+  "Strict-Transport-Security": "max-age=63072000; includeSubDomains",
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "SAMEORIGIN",
+  "Referrer-Policy": "strict-origin-when-cross-origin",
+};
+
+// /assets/* may be cached for an hour (as on Replit); pages change on each push.
+const ASSET_CACHE = "public, max-age=3600";
+const PAGE_CACHE = "public, max-age=300";
+const REDIRECTS_TTL_MS = 60 * 1000;
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.protocol === "http:") {
+      url.protocol = "https:";
+      return Response.redirect(url.toString(), 308);
+    }
+    const form = FORMS_BY_PATH[url.pathname];
+    if (form && request.method === "POST") return handleForm(request, env, form);
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      return text(405, "Method not allowed\n", { Allow: "GET, HEAD" });
+    }
+    if (!env.SITE_BUCKET) return text(503, "Site storage is not bound\n");
+
+    const path = cleanPath(url.pathname);
+    if (path === null) return notFound(env, request);
+
+    const redirect = (await redirects(env)).get(path);
+    if (redirect) {
+      const location = new URL(redirect.to, url);
+      location.search = url.search;
+      return new Response(null, { status: redirect.status, headers: { ...SECURITY_HEADERS, Location: location.toString() } });
+    }
+
+    for (const key of candidates(path)) {
+      const object = await read(env, request, key);
+      if (object) return objectResponse(request, path, key, object);
+    }
+    return notFound(env, request);
+  },
+};
+
+// The URL path, or null when it can never name an object: a bad escape, an
+// empty or dot segment, a backslash, or a segment that starts with "_".
+export function cleanPath(pathname) {
+  let path;
+  try {
+    path = decodeURIComponent(pathname);
+  } catch {
+    return null;
+  }
+  if (!path.startsWith("/") || path.includes("\\") || path.includes("\0")) return null;
+  const segments = path.slice(1).split("/");
+  for (let i = 0; i < segments.length; i++) {
+    const s = segments[i];
+    if (s === "." || s === ".." || s.startsWith("_")) return null;
+    if (s === "" && i !== segments.length - 1) return null;
+  }
+  return path;
+}
+
+// Same order as prod_server.py: {path}, {path}.html, {path}/index.html.
+export function candidates(path) {
+  const bare = path.slice(1);
+  const trimmed = bare.replace(/\/$/, "");
+  const keys = [];
+  if (bare && !bare.endsWith("/")) keys.push(bare);
+  if (trimmed) keys.push(`${trimmed}.html`);
+  keys.push(trimmed ? `${trimmed}/index.html` : "index.html");
+  return keys;
+}
+
+// "_redirects" lines: "<from> <to> [status]". Exact paths only; # starts a comment.
+export function parseRedirects(source) {
+  const table = new Map();
+  for (const line of source.split("\n")) {
+    const words = line.replace(/#.*/, "").trim().split(/\s+/).filter(Boolean);
+    if (words.length < 2 || !words[0].startsWith("/")) continue;
+    const status = words[2] ? Number(words[2]) : 302;
+    if (![301, 302, 307, 308].includes(status)) continue;
+    table.set(words[0], { to: words[1], status });
+  }
+  return table;
+}
+
+// Read again at most once a minute in each Worker copy, so a site push
+// changes the redirects without a Worker deploy.
+const redirectCache = new WeakMap();
+async function redirects(env) {
+  const now = Date.now();
+  const cached = redirectCache.get(env.SITE_BUCKET);
+  if (cached && now - cached.at < REDIRECTS_TTL_MS) return cached.table;
+  const object = await env.SITE_BUCKET.get("_redirects");
+  const table = object ? parseRedirects(await object.text()) : new Map();
+  redirectCache.set(env.SITE_BUCKET, { at: now, table });
+  return table;
+}
+
+function contentType(key) {
+  const dot = key.lastIndexOf(".");
+  const ext = dot === -1 ? "" : key.slice(dot + 1).toLowerCase();
+  return TYPES[ext] || "application/octet-stream";
+}
+
+async function read(env, request, key) {
+  if (request.method === "HEAD") return env.SITE_BUCKET.head(key);
+  return env.SITE_BUCKET.get(key, { onlyIf: request.headers });
+}
+
+function objectResponse(request, path, key, object, status = 200) {
+  const headers = new Headers(SECURITY_HEADERS);
+  headers.set("Content-Type", contentType(key));
+  headers.set("Cache-Control", path.startsWith("/assets/") ? ASSET_CACHE : PAGE_CACHE);
+  if (object.httpEtag) headers.set("ETag", object.httpEtag);
+  if (object.size !== undefined) headers.set("Content-Length", String(object.size));
+  // R2 leaves out the body when the request's If-None-Match already matches.
+  if (request.method === "GET" && status === 200 && !("body" in object)) {
+    headers.delete("Content-Length");
+    return new Response(null, { status: 304, headers });
+  }
+  return new Response(request.method === "HEAD" ? null : object.body, { status, headers });
+}
+
+async function notFound(env, request) {
+  const page = env.SITE_BUCKET && await (request.method === "HEAD"
+    ? env.SITE_BUCKET.head("404.html")
+    : env.SITE_BUCKET.get("404.html"));
+  if (page) {
+    const response = objectResponse(request, "/404.html", "404.html", page, 404);
+    response.headers.set("Cache-Control", "no-store");
+    return response;
+  }
+  return text(404, "Not found\n");
+}
+
+function text(status, body, extra = {}) {
+  return new Response(body, {
+    status,
+    headers: { ...SECURITY_HEADERS, "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", ...extra },
+  });
+}
+
+// ---- Forms: a port of the website's form_intake.py -------------------------
+
+export const MAX_BODY_BYTES = 20 * 1024;
+export const MIN_FILL_SECONDS = 3;
+export const RATE_LIMIT = 5;
+export const RATE_WINDOW_SECONDS = 3600;
+
+const TRACKING_FIELDS = { source_path: 300, utm_source: 100, utm_medium: 100, utm_campaign: 100, ref: 100 };
+
+export const TRIAL = {
+  name: "trial",
+  log_tag: "TRIAL_REQUEST",
+  table: "trial_requests",
+  text_fields: {
+    name: 120, email: 200, business: 200, staff: 20, job: 2000,
+    it_owner: 60, budget: 60, alternative: 60, ...TRACKING_FIELDS,
+  },
+  required: ["name", "email", "business", "staff", "job", "it_owner", "budget"],
+  columns: ["email", "business"],
+  list_field: "systems",
+};
+
+export const ENQUIRY = {
+  name: "enquiry",
+  log_tag: "ENQUIRY",
+  table: "enquiries",
+  text_fields: {
+    name: 120, email: 200, topic: 40, message: 5000, offer: 60, package: 100,
+    subject: 200, phone: 40, business: 200, staff: 20, budget: 60, ...TRACKING_FIELDS,
+  },
+  required: ["name", "email", "message"],
+  columns: ["email", "topic"],
+  list_field: null,
+};
+
+export const FORMS_BY_PATH = { "/trial": TRIAL, "/enquiry": ENQUIRY };
+
+// The lead tables, made on first use. Same shape as the Replit PostgreSQL
+// tables, in SQLite types. form_hits keeps one row per accepted send for one
+// hour, for the rate limit that every Worker copy shares.
+export const SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS trial_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    email TEXT NOT NULL, business TEXT NOT NULL, payload TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS enquiries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    email TEXT NOT NULL, topic TEXT NOT NULL, payload TEXT NOT NULL)`,
+  "CREATE TABLE IF NOT EXISTS form_hits (form TEXT NOT NULL, client_ip TEXT NOT NULL, at INTEGER NOT NULL)",
+  "CREATE INDEX IF NOT EXISTS form_hits_lookup ON form_hits (form, client_ip, at)",
+];
+
+export class FormError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+// Python slices by code point; Array.from does the same for JavaScript strings.
+function cut(value, limit) {
+  return Array.from(value).slice(0, limit).join("");
+}
+
+function str(value) {
+  return value === undefined || value === null ? "" : String(value);
+}
+
+export function parseBody(raw, contentType, listField) {
+  if ((contentType || "").includes("application/json")) {
+    let data;
+    try {
+      data = JSON.parse(raw || "{}");
+    } catch {
+      throw new FormError(400, "Unreadable form data.");
+    }
+    if (!data || typeof data !== "object" || Array.isArray(data)) throw new FormError(400, "Expected a JSON object.");
+    return data;
+  }
+  const form = new URLSearchParams(raw);
+  const data = {};
+  for (const key of new Set(form.keys())) {
+    if (key !== listField) data[key] = form.get(key);
+  }
+  if (listField) data[listField] = form.getAll(listField);
+  return data;
+}
+
+export function isSpam(data, nowMs) {
+  if (str(data.website).trim()) return true;
+  const stamp = str(data._timestamp);
+  const startedMs = /^\s*[+-]?\d+\s*$/.test(stamp) ? parseInt(stamp, 10) : 0;
+  return Boolean(startedMs) && (nowMs - startedMs) / 1000 < MIN_FILL_SECONDS;
+}
+
+// The record to store, or null for spam. Throws FormError for a bad send.
+export function clean(spec, data, nowMs) {
+  if (isSpam(data, nowMs)) return null;
+  const record = {};
+  for (const [key, limit] of Object.entries(spec.text_fields)) record[key] = cut(str(data[key]).trim(), limit);
+  if (spec.list_field) {
+    let items = data[spec.list_field] ?? [];
+    if (!Array.isArray(items)) items = [items];
+    record[spec.list_field] = items.map((item) => str(item).trim()).filter(Boolean).map((item) => cut(item, 40)).slice(0, 12);
+  }
+  const missing = spec.required.filter((key) => !record[key]);
+  if (missing.length) throw new FormError(400, "Missing: " + missing.join(", "));
+  const email = record.email;
+  if (!email.includes("@") || !email.split("@").pop().includes(".")) throw new FormError(400, "Invalid email.");
+  return record;
+}
+
+function json(status, payload) {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: { ...SECURITY_HEADERS, "Content-Type": "application/json", "Cache-Control": "no-store" },
+  });
+}
+
+// Once for each Worker copy and database; a failure tries again next time.
+const schemaReady = new WeakMap();
+function ensureSchema(db) {
+  if (!schemaReady.has(db)) {
+    schemaReady.set(db, db.batch(SCHEMA.map((sql) => db.prepare(sql))).catch((error) => {
+      schemaReady.delete(db);
+      throw error;
+    }));
+  }
+  return schemaReady.get(db);
+}
+
+async function checkRate(db, spec, clientIp, nowS) {
+  const since = nowS - RATE_WINDOW_SECONDS;
+  const row = await db
+    .prepare("SELECT COUNT(*) AS n FROM form_hits WHERE form = ? AND client_ip = ? AND at > ?")
+    .bind(spec.name, clientIp, since)
+    .first();
+  if (row && row.n >= RATE_LIMIT) throw new FormError(429, "Too many requests.");
+  await db.batch([
+    db.prepare("INSERT INTO form_hits (form, client_ip, at) VALUES (?, ?, ?)").bind(spec.name, clientIp, nowS),
+    db.prepare("DELETE FROM form_hits WHERE at <= ?").bind(since),
+  ]);
+}
+
+async function store(db, spec, record, clientIp, userAgent) {
+  const entry = { ...record, client_ip: clientIp, user_agent: userAgent.slice(0, 300) };
+  const marks = spec.columns.map(() => "?").join(", ");
+  // Table and column names come from the form specs, never from input.
+  const result = await db
+    .prepare(`INSERT INTO ${spec.table} (${spec.columns.join(", ")}, payload) VALUES (${marks}, ?)`)
+    .bind(...spec.columns.map((c) => record[c]), JSON.stringify(entry))
+    .run();
+  // The log line names the lead but holds no personal data; the lead is in D1.
+  console.log(`${spec.log_tag} ${JSON.stringify({ id: result.meta?.last_row_id ?? null })}`);
+}
+
+export async function handleForm(request, env, spec, nowMs = Date.now()) {
+  const declared = Number(request.headers.get("Content-Length") || 0);
+  if (declared > MAX_BODY_BYTES) return json(413, { detail: "Too large." });
+  const raw = await request.text();
+  if (new TextEncoder().encode(raw).length > MAX_BODY_BYTES) return json(413, { detail: "Too large." });
+  try {
+    const data = parseBody(raw, request.headers.get("Content-Type") || "", spec.list_field);
+    const record = clean(spec, data, nowMs);
+    if (!record) return json(200, { ok: true });
+    if (!env.DB) throw new Error("lead database is not bound");
+    await ensureSchema(env.DB);
+    const clientIp = request.headers.get("CF-Connecting-IP") || "";
+    await checkRate(env.DB, spec, clientIp, Math.floor(nowMs / 1000));
+    await store(env.DB, spec, record, clientIp, request.headers.get("User-Agent") || "");
+  } catch (error) {
+    if (error instanceof FormError) return json(error.status, { detail: error.message });
+    console.error(`form ${spec.name}: ${error && error.message}`);
+    // No copy of the lead is kept elsewhere, so ask the visitor to try again.
+    return json(503, { detail: "Please try again in a minute." });
+  }
+  return json(200, { ok: true });
+}

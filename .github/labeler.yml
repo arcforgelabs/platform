@@ -65,6 +65,10 @@
   - changed-files:
       - any-glob-to-any-file:
           - "tofu/docs-site/**"
+"stack: website":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "tofu/website/**"
 "stack: edge-logs":
   - changed-files:
       - any-glob-to-any-file:

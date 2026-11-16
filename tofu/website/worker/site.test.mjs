@@ -1,0 +1,197 @@
+// node --test tofu/website/worker/site.test.mjs — a fake R2 bucket and a
+// node:sqlite stand-in for D1; no network.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import site, { ENQUIRY, TRIAL, candidates, cleanPath, handleForm, parseRedirects } from "./site.mjs";
+
+function bucket(files) {
+  const object = (key, withBody) => {
+    if (!(key in files)) return null;
+    const o = { key, size: files[key].length, httpEtag: `"${key}"`, text: async () => files[key] };
+    if (withBody) o.body = files[key];
+    return o;
+  };
+  return {
+    async head(key) { return object(key, false); },
+    async get(key, options = {}) {
+      const o = object(key, true);
+      const inm = options.onlyIf?.get?.("If-None-Match");
+      if (o && inm && inm === o.httpEtag) delete o.body;
+      return o;
+    },
+  };
+}
+
+// The parts of the D1 binding the Worker uses, on node:sqlite. No tables:
+// the Worker makes them on first use.
+function d1() {
+  const db = new DatabaseSync(":memory:");
+  const stmt = (sql, args = []) => ({
+    bind: (...a) => stmt(sql, a),
+    first: async () => db.prepare(sql).get(...args) ?? null,
+    run: async () => { const r = db.prepare(sql).run(...args); return { meta: { last_row_id: Number(r.lastInsertRowid) } }; },
+  });
+  return { raw: db, prepare: (sql) => stmt(sql), batch: async (list) => { const out = []; for (const s of list) out.push(await s.run()); return out; } };
+}
+
+const REDIRECTS = "# comment\n/login /contact 302\n/agents / 301\n/third-party-notices /legal/notices 301\n";
+const files = {
+  "index.html": "<h1>home</h1>",
+  "404.html": "<h1>missing</h1>",
+  "contact.html": "<h1>contact</h1>",
+  "privacy.html": "<h1>privacy</h1>",
+  "privacy/dictate.html": "<h1>dictate privacy</h1>",
+  "download/index.html": "<h1>download</h1>",
+  "assets/site.css": "body{}",
+  "robots.txt": "User-agent: *",
+  "_redirects": REDIRECTS,
+  "_headers": "/*\n",
+};
+const env = () => ({ SITE_BUCKET: bucket(files), DB: d1() });
+const get = (path, init, e = env()) => site.fetch(new Request(`https://arcforge.au${path}`, init), e);
+
+test("clean URLs serve the same files as the Replit server", async () => {
+  for (const [path, body] of [["/", "<h1>home</h1>"], ["/contact", "<h1>contact</h1>"], ["/contact/", "<h1>contact</h1>"],
+    ["/contact.html", "<h1>contact</h1>"], ["/privacy", "<h1>privacy</h1>"], ["/privacy/dictate", "<h1>dictate privacy</h1>"],
+    ["/download", "<h1>download</h1>"], ["/download/", "<h1>download</h1>"]]) {
+    const r = await get(path);
+    assert.equal(r.status, 200, path);
+    assert.equal(r.headers.get("Content-Type"), "text/html; charset=utf-8", path);
+    assert.equal(await r.text(), body, path);
+  }
+});
+
+test("candidates keep prod_server.py's order", () => {
+  assert.deepEqual(candidates("/"), ["index.html"]);
+  assert.deepEqual(candidates("/contact"), ["contact", "contact.html", "contact/index.html"]);
+  assert.deepEqual(candidates("/download/"), ["download.html", "download/index.html"]);
+});
+
+test("every response has the security headers; assets cache for an hour", async () => {
+  const css = await get("/assets/site.css");
+  assert.equal(css.headers.get("Content-Type"), "text/css; charset=utf-8");
+  assert.equal(css.headers.get("Cache-Control"), "public, max-age=3600");
+  const page = await get("/");
+  assert.equal(page.headers.get("Cache-Control"), "public, max-age=300");
+  for (const r of [css, page, await get("/nope"), await get("/agents")]) {
+    assert.equal(r.headers.get("X-Content-Type-Options"), "nosniff");
+    assert.equal(r.headers.get("X-Frame-Options"), "SAMEORIGIN");
+    assert.equal(r.headers.get("Referrer-Policy"), "strict-origin-when-cross-origin");
+    assert.equal(r.headers.get("Strict-Transport-Security"), "max-age=63072000; includeSubDomains");
+  }
+});
+
+test("redirects come from the bucket's _redirects and keep the query", async () => {
+  let r = await get("/login");
+  assert.equal(r.status, 302);
+  assert.equal(r.headers.get("Location"), "https://arcforge.au/contact");
+  r = await get("/third-party-notices?x=1");
+  assert.equal(r.status, 301);
+  assert.equal(r.headers.get("Location"), "https://arcforge.au/legal/notices?x=1");
+});
+
+test("parseRedirects skips comments, bad lines and odd status codes", () => {
+  const t = parseRedirects("# c\n/a /b\n/c /d 301 # note\nbad line\n/e /f 200\n");
+  assert.deepEqual([...t.entries()], [["/a", { to: "/b", status: 302 }], ["/c", { to: "/d", status: 301 }]]);
+});
+
+test("unknown paths, underscore files and traversal get the site's 404 page", async () => {
+  for (const path of ["/nope", "/_redirects", "/_headers", "/assets/../_redirects", "/%2e%2e/x", "/%zz"]) {
+    const r = await get(path);
+    assert.equal(r.status, 404, path);
+    assert.equal(r.headers.get("Cache-Control"), "no-store", path);
+    assert.equal(await r.text(), "<h1>missing</h1>", path);
+  }
+  assert.equal(cleanPath("/a/_b"), null);
+});
+
+test("HEAD has no body; a matching ETag gets 304", async () => {
+  const head = await get("/contact", { method: "HEAD" });
+  assert.equal(head.status, 200);
+  assert.equal(await head.text(), "");
+  const r = await get("/contact", { headers: { "If-None-Match": '"contact.html"' } });
+  assert.equal(r.status, 304);
+});
+
+test("only GET, HEAD and the two form POSTs are allowed", async () => {
+  assert.equal((await get("/", { method: "POST" })).status, 405);
+  assert.equal((await get("/enquiry", { method: "PUT" })).status, 405);
+  assert.equal((await get("/enquiry")).status, 404);
+});
+
+test("http redirects to https", async () => {
+  const r = await site.fetch(new Request("http://arcforge.au/contact"), env());
+  assert.equal(r.status, 308);
+  assert.equal(r.headers.get("Location"), "https://arcforge.au/contact");
+});
+
+// ---- Forms ----------------------------------------------------------------
+
+const NOW = Date.parse("2026-11-16T02:00:00Z");
+function post(path, body, headers = {}) {
+  const isJson = typeof body !== "string";
+  return new Request("https://arcforge.au" + path, {
+    method: "POST",
+    headers: { "Content-Type": isJson ? "application/json" : "application/x-www-form-urlencoded", "CF-Connecting-IP": "203.0.113.7", "User-Agent": "test", ...headers },
+    body: isJson ? JSON.stringify(body) : body,
+  });
+}
+const enquiry = { name: "Ada", email: "ada@example.com", message: "Hello", topic: "sales", _timestamp: String(NOW - 10000) };
+const trial = { name: "Ada", email: "ada@example.com", business: "Example Pty Ltd", staff: "5", job: "Answer email", it_owner: "me", budget: "small" };
+
+test("an enquiry POST through the Worker makes the tables and stores the lead", async () => {
+  const e = env();
+  const res = await site.fetch(post("/enquiry", enquiry), e);
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { ok: true });
+  const row = e.DB.raw.prepare("SELECT email, topic, payload FROM enquiries").get();
+  assert.equal(row.email, "ada@example.com");
+  assert.equal(row.topic, "sales");
+  assert.equal(JSON.parse(row.payload).client_ip, "203.0.113.7");
+});
+
+test("a url-encoded trial form keeps its list field", async () => {
+  const e = env();
+  const body = new URLSearchParams(trial);
+  for (const s of ["Xero", "Gmail", "  "]) body.append("systems", s);
+  assert.equal((await handleForm(post("/trial", body.toString()), e, TRIAL, NOW)).status, 200);
+  const row = e.DB.raw.prepare("SELECT business, payload FROM trial_requests").get();
+  assert.equal(row.business, "Example Pty Ltd");
+  assert.deepEqual(JSON.parse(row.payload).systems, ["Xero", "Gmail"]);
+});
+
+test("bots are dropped without storing: honeypot and a too-fast timer", async () => {
+  const e = env();
+  for (const extra of [{ website: "spam.example" }, { _timestamp: String(NOW - 1000) }]) {
+    assert.equal((await handleForm(post("/enquiry", { ...enquiry, ...extra }), e, ENQUIRY, NOW)).status, 200);
+  }
+  assert.equal(e.DB.raw.prepare("SELECT name FROM sqlite_master WHERE name = 'enquiries'").get(), undefined);
+});
+
+test("missing fields, a bad email, bad JSON and a large body are refused", async () => {
+  const e = env();
+  let res = await handleForm(post("/enquiry", { email: "ada@example.com" }), e, ENQUIRY, NOW);
+  assert.equal(res.status, 400);
+  assert.equal((await res.json()).detail, "Missing: name, message");
+  res = await handleForm(post("/enquiry", { ...enquiry, email: "ada@example" }), e, ENQUIRY, NOW);
+  assert.equal((await res.json()).detail, "Invalid email.");
+  res = await handleForm(post("/enquiry", "{", { "Content-Type": "application/json" }), e, ENQUIRY, NOW);
+  assert.equal(res.status, 400);
+  res = await handleForm(post("/enquiry", { ...enquiry, message: "x".repeat(21 * 1024) }), e, ENQUIRY, NOW);
+  assert.equal(res.status, 413);
+});
+
+test("each address gets five sends an hour, then is free again", async () => {
+  const e = env();
+  for (let i = 0; i < 5; i++) assert.equal((await handleForm(post("/enquiry", enquiry), e, ENQUIRY, NOW)).status, 200);
+  assert.equal((await handleForm(post("/enquiry", enquiry), e, ENQUIRY, NOW)).status, 429);
+  assert.equal((await handleForm(post("/enquiry", enquiry, { "CF-Connecting-IP": "198.51.100.1" }), e, ENQUIRY, NOW)).status, 200);
+  assert.equal((await handleForm(post("/enquiry", enquiry), e, ENQUIRY, NOW + 3601 * 1000)).status, 200);
+});
+
+test("the visitor is asked to retry when the database fails or is not bound", async () => {
+  const broken = { prepare: () => { throw new Error("D1 down"); } };
+  assert.equal((await handleForm(post("/enquiry", enquiry), { DB: broken }, ENQUIRY, NOW)).status, 503);
+  assert.equal((await handleForm(post("/enquiry", enquiry), {}, ENQUIRY, NOW)).status, 503);
+});

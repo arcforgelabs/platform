@@ -64,6 +64,7 @@ jobs:
       checks_security_monitoring: ${{ steps.scope.outputs.checks_security_monitoring }}
       checks_workstation: ${{ steps.scope.outputs.checks_workstation }}
       checks_zone_security: ${{ steps.scope.outputs.checks_zone_security }}
+      checks_website: ${{ steps.scope.outputs.checks_website }}
     steps:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       with:
@@ -121,7 +122,7 @@ jobs:
           "checks-octopool": ["tofu/octopool/**", "scripts/octopool/**", "scripts/gateway/place-key", "ansible/roles/gateway-runner/files/platform-octopool"], "checks-security-monitoring": ["versions.yaml",
           "scripts/install-ansible", "ansible/roles/security-agent/**", "ansible/roles/wazuh-manager/**", "ansible/playbooks/security-monitoring.yml", "ansible/inventory/hosts.yml", "tofu/wazuh-host/**",
           "tofu/grafana/**"], "checks-workstation": ["versions.yaml", "scripts/install-ansible", "tofu/tailscale/devices.*", "tofu/tailscale/policy.hujson", "tofu/tailscale/test-devices.py", "ansible/inventory/hosts.yml",
-          "ansible/playbooks/workstation.yml", "ansible/roles/workstation/**", "ansible/playbooks/workstation-audit.yml", "scripts/workstation/**", "workstations/**"], "checks-zone-security": ["tofu/zone-security/**"]}'
+          "ansible/playbooks/workstation.yml", "ansible/roles/workstation/**", "ansible/playbooks/workstation-audit.yml", "scripts/workstation/**", "workstations/**"], "checks-zone-security": ["tofu/zone-security/**"], "checks-website": ["tofu/website/**"]}'
       run: |
         python3 -I .github/scripts/test-ci-scope.py >&2
         python3 -I .github/scripts/ci-scope.py >> "$GITHUB_OUTPUT"
@@ -139,7 +140,7 @@ jobs:
     # GitHub rounds one job up to a whole minute, not sixteen. Each step keeps
     # its lane's preflight switch, and every selected lane runs after a failure.
     needs: preflight
-    if: needs.preflight.outputs.check_shard == 'true' || needs.preflight.outputs.checks_box_policy == 'true' || needs.preflight.outputs.check_docs == 'true' || needs.preflight.outputs.checks_arc_a2a == 'true' || needs.preflight.outputs.checks_clawrouter_access == 'true' || needs.preflight.outputs.checks_clawrouter_router == 'true' || needs.preflight.outputs.checks_console == 'true' || needs.preflight.outputs.checks_clawsweeper_worker == 'true' || needs.preflight.outputs.checks_crabbox_coordinator == 'true' || needs.preflight.outputs.checks_docs_site == 'true' || needs.preflight.outputs.checks_edge_logs == 'true' || needs.preflight.outputs.checks_edge_rules == 'true' || needs.preflight.outputs.checks_zone_security == 'true' || needs.preflight.outputs.checks_octopool == 'true' || needs.preflight.outputs.checks_keycloak == 'true' || needs.preflight.outputs.checks_customers_tofu_test == 'true' || needs.preflight.outputs.checks_estate_tofu_test == 'true'
+    if: needs.preflight.outputs.check_shard == 'true' || needs.preflight.outputs.checks_box_policy == 'true' || needs.preflight.outputs.check_docs == 'true' || needs.preflight.outputs.checks_arc_a2a == 'true' || needs.preflight.outputs.checks_clawrouter_access == 'true' || needs.preflight.outputs.checks_clawrouter_router == 'true' || needs.preflight.outputs.checks_console == 'true' || needs.preflight.outputs.checks_clawsweeper_worker == 'true' || needs.preflight.outputs.checks_crabbox_coordinator == 'true' || needs.preflight.outputs.checks_docs_site == 'true' || needs.preflight.outputs.checks_edge_logs == 'true' || needs.preflight.outputs.checks_edge_rules == 'true' || needs.preflight.outputs.checks_zone_security == 'true' || needs.preflight.outputs.checks_website == 'true' || needs.preflight.outputs.checks_octopool == 'true' || needs.preflight.outputs.checks_keycloak == 'true' || needs.preflight.outputs.checks_customers_tofu_test == 'true' || needs.preflight.outputs.checks_estate_tofu_test == 'true'
     runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
@@ -376,6 +377,30 @@ jobs:
         tofu -chdir=tofu/docs-site init -backend=false -input=false -lockfile=readonly
         tofu -chdir=tofu/docs-site validate
         tofu -chdir=tofu/docs-site test
+    # checks-website (lane, scope in preflight)
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_website == 'true' }}
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_website == 'true' }}
+      name: Worker tests
+      run: node --test tofu/website/worker/site.test.mjs
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_website == 'true' }}
+      name: Install OpenTofu from versions.yaml, by checksum
+      run: |
+        url="$(yq -r '.tools.tofu.url' versions.yaml)"
+        sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
+        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/tofu.tar.gz" "$url"
+        echo "$sum  $RUNNER_TEMP/tofu.tar.gz" | sha256sum -c --quiet -
+        mkdir -p "$RUNNER_TEMP/bin"
+        tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
+        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+    - if: ${{ !cancelled() && needs.preflight.outputs.checks_website == 'true' }}
+      name: Validate and test
+      run: |
+        tofu -chdir=tofu/website init -backend=false -input=false -lockfile=readonly
+        tofu -chdir=tofu/website validate
+        tofu -chdir=tofu/website test
     # checks-edge-logs (lane, scope in preflight)
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_edge_logs == 'true' }}
       uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
