@@ -24,7 +24,7 @@ The rebuilt gateway comes from arcforgelabs/platform `tofu/prod-forge-gateway`. 
 | # | Item | Needs | Where |
 |---|---|---|---|
 | 1 | The old Horizon, Embark and Arc Haven hosts still use the retired WireGuard path, which the new gateway does not serve. Their access and gateway metrics are down until the platform build replaces them. | Platform upgrade owner | [platform#446](https://github.com/arcforgelabs/platform/issues/446) |
-| 2 | Remove the old public IPv4 172.105.161.15 from every allowlist, DNS record and config. Linode gave it to another server. | A PR per repo; check live Cloudflare token IP conditions | [platform#445](https://github.com/arcforgelabs/platform/issues/445) |
+| 2 | Remove the old public IPv4 of destroyed Linode 95292482 from every allowlist, DNS record and config. Linode gave it to another server. | A PR per repo; check live Cloudflare token IP conditions | [platform#445](https://github.com/arcforgelabs/platform/issues/445) |
 | 3 | infrastructure records still describe the old gateway (`docs/install/forge-gateway-rebuild.md` steps 7 and 8, `firewall-layers.md`, `docs/network.md`). Point them at the platform stack. | A PR in infrastructure | infrastructure |
 | 4 | Read `nft list ruleset` and `sshd -T` on the host to confirm the code matches. | Root, through the identity in `/etc/sudoers.d/platform-operators` | [platform#447](https://github.com/arcforgelabs/platform/issues/447); tick #10 |
 | 5 | Keep one console login that works, or record that Reset Root Password and rescue mode (both reboot) are the accepted way back if the tailnet fails. | Samuel | [platform#447](https://github.com/arcforgelabs/platform/issues/447) |
