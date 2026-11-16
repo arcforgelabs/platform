@@ -8,7 +8,9 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
+import textwrap
 import unittest
 from unittest import mock
 
@@ -322,6 +324,9 @@ class Workflow(unittest.TestCase):
                     WF.replace("SCOPES: '", "SCOPES: "),                           # does not read
                     WF.replace("SCOPES: '{", "SCOPES: '[").replace("[]}'", "[]]'"),
                     WF.replace("  check-additional:", "  checks-roles:"),        # a job name twice
+                    WF.replace("    - run: roles\n", "    - &r run: roles\n"),     # an anchor
+                    WF.replace("    - run: roles\n", "    - <<: {run: roles}\n"),  # a merge key
+                    WF.replace("    - run: gate\n", "    - run: gate\npermissions: {}\n"),  # a key after the jobs
                     "", None):
             self.assertIsNone(self.lanes(new), new)
         self.assertIsNone(self.lanes(WF, old=None))
@@ -381,6 +386,51 @@ class WorkflowRun(Repo):
         out = self.run_change(lambda w: w, {".github/scripts/ci-scope.py": "x\n"})
         self.assertIn("checks_roles=true\n", out)
         self.assertIn("check_shard=true\n", out)
+
+
+class SelectedJobs(unittest.TestCase):
+    def test_lists_each_job_that_reads_a_selected_lane(self):
+        lanes = {"checks-roles": [], "check-shard": []}
+        self.assertEqual(s.selected_jobs(WF, lanes, {"checks-roles"}), ["checks-roles"])
+        self.assertEqual(s.selected_jobs(WF, lanes, set(lanes)), ["check-additional", "checks-roles"])
+        self.assertEqual(s.selected_jobs(WF, lanes, set()), [])
+        self.assertIsNone(s.selected_jobs("name: CI\n", lanes, set(lanes)))
+        self.assertIsNone(s.selected_jobs(None, lanes, set(lanes)))
+
+
+class RealWorkflow(unittest.TestCase):
+    """The checked-in ci.yml reads, and its gate fails a skipped selected job."""
+    text = (HERE.parent / "workflows" / "ci.yml").read_text(encoding="utf-8")
+
+    def gate_needs(self):
+        job = self.text.split("\n  ci-gate:\n", 1)[1].split("\n    if:", 1)[0]
+        return {line.strip()[2:] for line in job.split("\n") if line.startswith("    - ")}
+
+    def test_every_lane_has_an_output_line_a_job_and_a_place_in_the_gate(self):
+        w = s.split_workflow(self.text)
+        self.assertIsNotNone(w)
+        _, jobs, scopes, outputs = w
+        self.assertEqual(outputs, set(scopes))
+        selected = s.selected_jobs(self.text, scopes, set(scopes))
+        for lane in scopes:
+            self.assertTrue(s.selected_jobs(self.text, scopes, {lane}), lane)
+        self.assertLessEqual(set(selected), self.gate_needs())
+
+    def gate(self, needs):
+        code = self.text.split("- name: Every selected lane passed", 1)[1].split("python3 -I -c '", 1)[1].split("\n        '\n", 1)[0]
+        return subprocess.run([sys.executable, "-I", "-c", textwrap.dedent(code)], env={"NEEDS": json.dumps(needs)},
+                              capture_output=True, text=True)
+
+    def test_gate_fails_a_selected_job_that_was_skipped(self):
+        def needs(roles, ui, selected='["checks-roles"]'):
+            return {"preflight": {"result": "success", "outputs": {"selected_jobs": selected}},
+                    "checks-roles": {"result": roles, "outputs": {}}, "checks-ui": {"result": ui, "outputs": {}},
+                    "pr-failure-report": {"result": "skipped", "outputs": {}}}
+        self.assertEqual(self.gate(needs("success", "skipped")).returncode, 0)
+        for bad in (needs("skipped", "success"), needs("failure", "skipped"),
+                    needs("success", "skipped", selected="null"), needs("success", "skipped", selected=""),
+                    needs("success", "skipped", selected='["checks-roles", "checks-new"]')):
+            self.assertNotEqual(self.gate(bad).returncode, 0, bad)
 
 
 class Globs(unittest.TestCase):

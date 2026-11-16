@@ -40,6 +40,10 @@ inputs already passed on a pull request. A manual run never
 reuses. Any error reading the cache list or the pull request runs the lane.
 Repository variable PLATFORM_CI_REUSE=off turns reuse off. Prints
 `fingerprints=<json>` and `reused=<lanes>` too.
+
+Prints `selected_jobs=<json list>`: each ci.yml job that reads a selected
+lane. platform/ci-gate fails when one of them was skipped or is not in its
+needs, and when the list is null (ci.yml does not read).
 """
 import hashlib
 import json
@@ -65,6 +69,8 @@ CI_FILES = {WORKFLOW} | SCRIPT_FILES
 SHARED_JOBS = ("preflight", "ci-gate", "pr-failure-report")
 JOB = re.compile(r"^  ([A-Za-z0-9_-]+):[ \t]*$", re.M)
 LANE_OUTPUT = re.compile(r"needs\.preflight\.outputs\.([A-Za-z0-9_]+)")
+# A YAML anchor, alias or merge key: one job's text could then change another job.
+ANCHOR = re.compile(r"(?:^|[\s:\[,{-])[&*][A-Za-z_][\w-]*(?=[\s,\]}]|$)|<<:", re.M)
 OUTPUT_LINE = re.compile(r"^      ([A-Za-z0-9_]+): \$\{\{ steps\.scope\.outputs\.\1 \}\}\n", re.M)
 
 
@@ -140,7 +146,10 @@ def split_workflow(text):
         return None
     head, sep, body = text.partition("\njobs:\n")
     marks = list(JOB.finditer(body))
-    if not sep or not marks or marks[0].start() != 0:
+    if not sep or not marks or marks[0].start() != 0 or ANCHOR.search(text):
+        return None
+    # A key after the jobs (at column 0) would read as part of the last job.
+    if any(line and not line[0].isspace() for line in body.split("\n")):
         return None
     jobs = {}
     for i, m in enumerate(marks):
@@ -172,6 +181,17 @@ def job_lanes(text, lanes):
     """The lanes that a job reads through needs.preflight.outputs.<lane>."""
     names = {lane.replace("-", "_"): lane for lane in lanes}
     return {names[m] for m in LANE_OUTPUT.findall(text) if m in names}
+
+
+def selected_jobs(text, lanes, on):
+    """The jobs that read a selected lane (they must run, not skip), or None when ci.yml does not read."""
+    head, sep, body = (text or "").partition("\njobs:\n")
+    marks = list(JOB.finditer(body))
+    if not sep or not marks:
+        return None
+    jobs = {m.group(1): body[m.start():marks[i + 1].start() if i + 1 < len(marks) else len(body)]
+            for i, m in enumerate(marks)}
+    return sorted(j for j, t in jobs.items() if j not in SHARED_JOBS and job_lanes(t, lanes) & on)
 
 
 def workflow_lanes(old, new):
@@ -336,14 +356,19 @@ def main():
         same_repo = bool(repo) and os.environ.get("HEAD_REPO", "") == repo
         allowed = {TRUSTED_REF} | ({os.environ.get("PR_REF", "")} - {""} if same_repo else set())
     refs_for = lambda key: cache_refs(os.environ["REPO"], os.environ["GH_TOKEN"], key)
-    reused = []
+    reused, selected = [], set()
     for lane, globs in scopes.items():
         pats = [regex(g) for g in globs]
         on = every or lane in workflow_on or any(p.match(f) for f in diff for p in pats)
         if on and reuse_on and lane in prints and reusable(lane, prints[lane], refs_for, allowed):
             on = False
             reused.append(lane)
+        if on:
+            selected.add(lane)
         print(f"{lane.replace('-', '_')}={'true' if on else 'false'}")
+    # platform/ci-gate fails when one of these jobs is skipped: a broken
+    # needs: or if: on a lane job must not pass as "skipped".
+    print("selected_jobs=" + json.dumps(selected_jobs(read(WORKFLOW), scopes, selected), separators=(",", ":")))
     print("fingerprints=" + json.dumps(prints, separators=(",", ":")))
     print("reused=" + ",".join(reused))
 
