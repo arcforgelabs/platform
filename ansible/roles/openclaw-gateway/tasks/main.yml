@@ -59,6 +59,11 @@
   when: openclaw_gateway_profile != 'customer'
   tags: [config]
 
+- name: Box roles from the console's lists
+  ansible.builtin.import_tasks: box-roles.yml
+  when: openclaw_gateway_profile == 'customer' and openclaw_gateway_customer.login == 'arcforge'
+  tags: [config]
+
 - name: Customer hosts leave the tailnet
   ansible.builtin.import_tasks: no-tailnet.yml
   when: openclaw_gateway_profile == 'customer'
