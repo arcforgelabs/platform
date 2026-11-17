@@ -73,7 +73,7 @@ test('set up, sign in with a code, sign in with a recovery code', async ({
     await p
       .getByLabel('Code from your authenticator app')
       .fill(totp(key, Date.now() + 30_000))
-    await p.getByRole('button', { name: 'Sign in', exact: true }).click()
+    // The code page sends itself on the last digit.
     await expectConsole(p)
   })
 

@@ -2,7 +2,7 @@ import { useRef, useState } from 'react'
 import type { PageProps } from 'keycloakify/login/pages/PageProps'
 import type { KcContext } from '../KcContext'
 import type { I18n } from '../i18n'
-import { secondaryButton } from '../ui'
+import { lead, secondaryButton } from '../ui'
 
 type Props = PageProps<
   Extract<KcContext, { pageId: 'select-organization.ftl' }>,
@@ -32,6 +32,7 @@ export default function SelectOrganization(props: Props) {
       classes={classes}
       headerNode='Choose an organisation'
     >
+      <p className={lead}>Pick the organisation to sign in to.</p>
       <form ref={formRef} action={url.loginAction} method='post'>
         <ul id='kc-user-organizations' className='flex flex-col gap-2'>
           {(user.organizations ?? []).map(({ alias, name }) => (

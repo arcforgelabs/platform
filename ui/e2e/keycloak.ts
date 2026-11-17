@@ -438,7 +438,7 @@ export async function codeSignIn(
   await page
     .getByLabel('Code from your authenticator app')
     .fill(await nextCode(key))
-  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  // The code page sends itself on the last digit.
 }
 
 function base32(s: string) {

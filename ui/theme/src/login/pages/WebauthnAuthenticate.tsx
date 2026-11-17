@@ -2,7 +2,7 @@ import { useScript } from 'keycloakify/login/pages/WebauthnAuthenticate.useScrip
 import type { PageProps } from 'keycloakify/login/pages/PageProps'
 import type { KcContext } from '../KcContext'
 import type { I18n } from '../i18n'
-import { primaryButton } from '../ui'
+import { lead, primaryButton } from '../ui'
 
 type Props = PageProps<
   Extract<KcContext, { pageId: 'webauthn-authenticate.ftl' }>,
@@ -27,7 +27,7 @@ export default function WebauthnAuthenticate(props: Props) {
       classes={classes}
       headerNode='Use your security key'
     >
-      <p className='mb-6 text-muted-foreground'>
+      <p className={lead}>
         Put in or touch your security key when your browser asks.
       </p>
       <form id='webauth' action={url.loginAction} method='post'>

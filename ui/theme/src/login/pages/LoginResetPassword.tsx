@@ -2,7 +2,7 @@ import { kcSanitize } from 'keycloakify/lib/kcSanitize'
 import type { PageProps } from 'keycloakify/login/pages/PageProps'
 import type { KcContext } from '../KcContext'
 import type { I18n } from '../i18n'
-import { input, primaryButton, quietLink } from '../ui'
+import { input, lead, primaryButton, quietLink } from '../ui'
 
 type Props = PageProps<
   Extract<KcContext, { pageId: 'login-reset-password.ftl' }>,
@@ -24,7 +24,7 @@ export default function LoginResetPassword(props: Props) {
       displayMessage={!messagesPerField.existsError('username')}
       headerNode='Reset your password'
     >
-      <p className='mb-6 text-muted-foreground'>
+      <p className={lead}>
         We send a reset link to your email.
       </p>
       <form

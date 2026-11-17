@@ -69,24 +69,43 @@ export default function Template(props: TemplateProps<KcContext, I18n>) {
           Arc Forge
         </a>
 
-        <header className='mb-6'>
-          {showUsername ? (
-            <div className='flex items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm'>
+        {/* Every step has a title (Google, Microsoft, GitHub, Stripe). After
+            the email step, the account chip sits under it: the person sees
+            which account this is, and the chip is the way to change it. */}
+        <header className='mb-6 flex flex-col items-start gap-3'>
+          <h1 id='kc-page-title' className='text-xl font-semibold'>
+            {headerNode}
+          </h1>
+          {showUsername && (
+            <a
+              id='reset-login'
+              href={url.loginRestartFlowUrl}
+              title='Use another account'
+              className='inline-flex max-w-full items-center gap-2 rounded-full border py-1 ps-1 pe-2.5 text-sm transition-colors hover:bg-accent'
+            >
+              <span
+                aria-hidden
+                className='grid size-6 shrink-0 place-items-center rounded-full bg-muted text-xs font-medium uppercase'
+              >
+                {(auth.attemptedUsername ?? '').trim().charAt(0)}
+              </span>
               <span id='kc-attempted-username' className='truncate'>
                 {auth.attemptedUsername}
               </span>
-              <a
-                id='reset-login'
-                href={url.loginRestartFlowUrl}
-                className='shrink-0 text-muted-foreground underline-offset-4 hover:text-foreground hover:underline'
+              <span className='sr-only'>, use another account</span>
+              <svg
+                aria-hidden
+                viewBox='0 0 24 24'
+                className='size-4 shrink-0 text-muted-foreground'
+                fill='none'
+                stroke='currentColor'
+                strokeWidth='2'
+                strokeLinecap='round'
+                strokeLinejoin='round'
               >
-                {msg('restartLoginTooltip')}
-              </a>
-            </div>
-          ) : (
-            <h1 id='kc-page-title' className='text-xl font-semibold'>
-              {headerNode}
-            </h1>
+                <path d='m6 9 6 6 6-6' />
+              </svg>
+            </a>
           )}
         </header>
 

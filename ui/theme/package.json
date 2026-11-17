@@ -10,6 +10,7 @@
     "build:jar": "pnpm build && keycloakify build"
   },
   "dependencies": {
+    "input-otp": "^1.4.2",
     "keycloakify": "11.16.4",
     "react": "^19.2.5",
     "react-dom": "^19.2.5"

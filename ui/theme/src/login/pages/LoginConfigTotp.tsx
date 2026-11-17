@@ -3,7 +3,8 @@ import { kcSanitize } from 'keycloakify/lib/kcSanitize'
 import type { PageProps } from 'keycloakify/login/pages/PageProps'
 import type { KcContext } from '../KcContext'
 import type { I18n } from '../i18n'
-import { codeInput, input, primaryButton, secondaryButton, summary } from '../ui'
+import { CodeField } from '../CodeField'
+import { input, lead, primaryButton, secondaryButton, summary } from '../ui'
 
 type Props = PageProps<
   Extract<KcContext, { pageId: 'login-config-totp.ftl' }>,
@@ -56,8 +57,9 @@ export default function LoginConfigTotp(props: Props) {
         !messagesPerField.existsError('totp', 'userLabel')
       }
     >
-      <p className='text-center'>
-        Scan this code with your authenticator app.
+      <p className={lead}>
+        Scan this QR code with your authenticator app, then enter the code it
+        shows.
       </p>
 
       <img
@@ -104,22 +106,17 @@ export default function LoginConfigTotp(props: Props) {
         className='flex flex-col gap-4'
       >
         <div className='flex flex-col gap-1.5'>
-          <label htmlFor='totp' className='text-sm font-medium'>
-            Code from the app
-          </label>
-          <input
-            type='text'
+          <CodeField
             id='totp'
             name='totp'
-            inputMode='numeric'
-            autoComplete='one-time-code'
-            pattern='[0-9]*'
-            maxLength={totp.policy.digits}
-            placeholder='123456'
-            required
-            autoFocus
-            className={codeInput}
-            aria-invalid={messagesPerField.existsError('totp')}
+            label='Code from the app'
+            length={totp.policy.digits}
+            invalid={messagesPerField.existsError('totp')}
+            describedBy={
+              messagesPerField.existsError('totp')
+                ? 'input-error-otp-code'
+                : undefined
+            }
           />
           {messagesPerField.existsError('totp') && (
             <span

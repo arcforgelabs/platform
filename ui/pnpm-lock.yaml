@@ -234,6 +234,9 @@ importers:
 
   theme:
     dependencies:
+      input-otp:
+        specifier: ^1.4.2
+        version: 1.5.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       keycloakify:
         specifier: 11.16.4
         version: 11.16.4
