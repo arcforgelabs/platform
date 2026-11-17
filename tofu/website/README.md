@@ -86,9 +86,11 @@ SendGrid signed event webhook -> POST /mail-events -> unsubscribed_at
 - The privacy page must name SendGrid (United States) before the first send
   (Australian Privacy Principle 8).
 
-Set-up order: SendGrid account and key (Arc, seat browser); `place-key` the
-key into `plan/website.env` and `apply/website.env`; a pull request with the
-lists, the webhook key and the records; plan; apply.
+Set-up order: SendGrid account and key (Arc, seat browser); Arc places the
+key with the key slots `website-sendgrid-plan` and `website-sendgrid-apply`
+(`1166 order-place-key-<slot>`, docs/gateway-operator-route.md); a pull
+request with the lists, the webhook key and the records; plan; apply. The key
+is never put in Bitwarden.
 
 ## Credentials
 
@@ -100,7 +102,7 @@ both files under one approval (Arc: `sitting stack-keys-website -`).
 |---|---|
 | `plan/website.env` | `platform-website-plan`: Workers Scripts Read, D1 Read; on arcforge.au Zone Read, Workers Routes Read, DNS Read; item read on `arcforge-platform-tfstate-website`. `GITHUB_APP_PERMISSIONS=website:secrets=read`. The upload key pair. |
 | `apply/website.env` | `platform-website-apply`: the Write forms, Zone Read, item write on the state bucket. `GITHUB_APP_PERMISSIONS=website:secrets=write`. The upload key pair. |
-| both files | `TF_VAR_sendgrid_api_key`, once SendGrid is set up: `<key> \| sudo -n place-key plan/website.env TF_VAR_sendgrid_api_key`, then the same for `apply/`. |
+| both files | `TF_VAR_sendgrid_api_key`, once SendGrid is set up: Arc's key slots `website-sendgrid-plan` and `website-sendgrid-apply` (or an operator: `<key> \| sudo -n place-key plan/website.env TF_VAR_sendgrid_api_key`, then the same for `apply/`). |
 
 The upload key, `arcforge-website-upload`: object write on `arcforge-website`
 only, any address (GitHub's hosted runners). The same job mints it into its

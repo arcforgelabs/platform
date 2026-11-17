@@ -696,7 +696,7 @@ class IntegrationTests(unittest.TestCase):
         cfg = {"gateway_host": "gateway.example", "openbao_addr": "https://bao.example", "known_hosts": "/pins"}
         key = b"rk_live_" + b"S" * 30  # synthetic
         owner = "/usr/local/sbin/platform-order-setup"
-        self.assertEqual(sorted(client.KEY_SLOTS), ["console-checkout", "metronome-console", "metronome-gateway", "openai-boxes", "runner-stripe", "stripe-apply", "stripe-plan", "vultr-owner"])
+        self.assertEqual(sorted(client.KEY_SLOTS), ["console-checkout", "metronome-console", "metronome-gateway", "openai-boxes", "runner-stripe", "stripe-apply", "stripe-plan", "vultr-owner", "website-sendgrid-apply", "website-sendgrid-plan"])
         for verb in ("place-key", "replace-key"):
             for slot in client.KEY_SLOTS:
                 wire = "1166 order-" + verb + "-" + slot
@@ -819,6 +819,17 @@ class IntegrationTests(unittest.TestCase):
                     client.place_key("openai-boxes", cfg, lambda bad=bad: bad)
                 self.assertNotIn("OOOO", str(refused.exception))
             request.assert_not_called()
+            # The SendGrid key of tofu/website (#1385): one key, both env files (synthetic).
+            sendgrid = b"SG." + b"G" * 22 + b"." + b"g" * 43
+            for slot in ("website-sendgrid-plan", "website-sendgrid-apply"):
+                self.assertEqual(client.place_key(slot, cfg, lambda: sendgrid), {"slot": slot, "placed": "place-key"})
+                request.assert_called_once_with("1166 order-place-key-" + slot, cfg, sendgrid + b"\n")
+                request.reset_mock()
+                for bad in (b"SG." + b"G" * 22 + b"g" * 43, b"sk-proj-" + b"O" * 40, sendgrid + b" x"):
+                    with self.subTest(slot=slot, bad=len(bad)), self.assertRaises(client.Refused) as refused:
+                        client.place_key(slot, cfg, lambda bad=bad: bad)
+                    self.assertNotIn("gggg", str(refused.exception))
+                request.assert_not_called()
             def broken():
                 raise RuntimeError(key.decode())
             for slot, source in (("stripe-plan", lambda: b"rk_test_" + b"S" * 30), ("stripe-apply", lambda: b"sk_live_" + b"S" * 30),
