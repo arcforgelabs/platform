@@ -82,7 +82,8 @@ field) and date. The runbook is the secret register README.
 "Key register not read" has the no-data state OK. Its query finds a timer
 that never started. The second half of the query is 1 while the gateway's
 Alloy sends `up`. A no-data state of Alerting would also fire each time the
-gateway's Alloy is silent. "Host silent" already pages for that. It would
+gateway's Alloy is silent. "Host silent" (high, 15 minutes) and "Gateway
+silent" (critical, 5 minutes, security.tf) already cover that. It would
 also fire before Alloy runs on the gateway (Deploy #728). So a silent
 gateway pages once, and this rule waits for Alloy.
 

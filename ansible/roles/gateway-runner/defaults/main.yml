@@ -155,6 +155,14 @@ platform_order_runner_resume: ""
 platform_clawrouter_enabled: false
 platform_clawrouter_meter_enabled: false
 
+# How the meter begins when this gateway has no record of what it sent
+# (/var/lib/platform-clawrouter/sent.json): "fresh" for the first activation,
+# "baseline" after a rebuild (the router's totals count as sent, so no usage
+# is sent twice). With no record and no start, the meter stops and sends
+# nothing. Set it for the gateway in a reviewed pull request for one role
+# run, and remove it there after the run. This default stays empty.
+platform_clawrouter_meter_start: ""
+
 # The secret register timer (tasks/secret-register.yml). false stops and
 # disables it at the next role run; Grafana's "Key register not read" then
 # fires after 2 days.

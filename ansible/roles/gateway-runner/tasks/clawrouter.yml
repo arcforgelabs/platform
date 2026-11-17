@@ -63,6 +63,33 @@
     state: absent
   when: not (platform_clawrouter_ready | bool)
 
+- name: Say why the meter start marker is not written
+  # The marker is used once by the meter when there is no sent.json
+  # (platform-clawrouter, meter). A record that exists makes the meter remove
+  # it unused. Another value writes nothing and says so; it never fails the
+  # role run.
+  ansible.builtin.debug:
+    msg: "platform_clawrouter_meter_start must be fresh or baseline: no start marker is written"
+  when: platform_clawrouter_meter_start not in ["", "fresh", "baseline"]
+
+- name: Make the meter state folder
+  ansible.builtin.file:
+    path: /var/lib/platform-clawrouter
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  when: platform_clawrouter_meter_start in ["fresh", "baseline"]
+
+- name: Write the meter start marker
+  ansible.builtin.copy:
+    content: "{{ platform_clawrouter_meter_start }}\n"
+    dest: /var/lib/platform-clawrouter/start
+    owner: root
+    group: root
+    mode: "0600"
+  when: platform_clawrouter_meter_start in ["fresh", "baseline"]
+
 - name: Start (or stop) the ClawRouter meter timer
   ansible.builtin.systemd_service:
     name: platform-clawrouter-meter.timer

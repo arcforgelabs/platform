@@ -43,7 +43,7 @@ run "key_rules_email_at_30_days_and_page_on_the_date" {
     condition = alltrue([
       for r in grafana_rule_group.group["security"].rule :
       r.annotations.runbook == "https://github.com/arcforgelabs/platform/blob/main/ansible/roles/wazuh-manager/README.md"
-      if !startswith(r.name, "Key ")
+      if !startswith(r.name, "Key ") && r.name != "Gateway silent"
     ])
     error_message = "The other security rules keep the Wazuh runbook."
   }
