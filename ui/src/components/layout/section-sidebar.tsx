@@ -1,5 +1,6 @@
 import { Link, useLocation } from '@tanstack/react-router'
 import { cn } from '@/lib/utils'
+import { CollapseButton } from './app-title'
 import { sectionOf } from './data/sidebar-data'
 
 // The second sidebar, as the Blacksmith console's GitHub Actions: a
@@ -15,9 +16,10 @@ export function SectionSidebar() {
       aria-label={section.title}
       className='my-2 hidden w-52 shrink-0 flex-col gap-1 border-s border-sidebar-border px-2 py-1 md:flex'
     >
-      <h2 className='flex h-11 items-center px-2 text-[17px] font-normal text-strong'>
-        {section.title}
-      </h2>
+      <div className='flex h-11 items-center justify-between ps-2'>
+        <h2 className='text-[17px] font-normal text-strong'>{section.title}</h2>
+        <CollapseButton />
+      </div>
       {section.items.map((item) => {
         const active = pathname === item.url
         return (
