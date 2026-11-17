@@ -1,5 +1,5 @@
 ---
-# The Arc Forge email theme (platform#575, #599 step 4). A host built after
+# The Arc Forge email theme. A host built after
 # 2 Nov 2026 has all of this from cloud-init already; then nothing changes.
 - name: Theme providers folder
   ansible.builtin.file:

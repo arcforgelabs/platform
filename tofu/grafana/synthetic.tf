@@ -1,4 +1,4 @@
-# Public sign-in check (refinement 6, platform#185): Grafana Cloud Synthetic
+# Public sign-in check (refinement 6): Grafana Cloud Synthetic
 # Monitoring loads accounts.arcforge.au from its Sydney probe every minute,
 # as a customer does. It sees a Cloudflare or tunnel failure that the probe
 # inside the Keycloak box cannot see, and reads the public certificate.
@@ -9,16 +9,16 @@
 #
 # The DNS check (var.dns_check, on by default) asks a public resolver for
 # arcforge.au's name servers every 5 minutes and fails when any answer is
-# not one of Cloudflare's two (platform#203). A registrar change at VentraIP
+# not one of Cloudflare's two. A registrar change at VentraIP
 # is not in Cloudflare's audit log, so this is its only alert path. DS and
 # the validated-answer flag join after DNSSEC is on (#192).
 #
 # The public pages (var.public_pages) replace the blackbox HTTPS probes of the
-# old prod-monitoring box (platform#155). Each loads every 5 minutes from
+# old prod-monitoring box. Each loads every 5 minutes from
 # Sydney. The customer control pages sit behind Cloudflare Access, so a pass
 # means DNS, Cloudflare and Access answer, not that the customer gateway is up.
 # That is all the old probe proved too. The gateway's own health comes from
-# Alloy when the customer boxes are rebuilt (platform#215 step 5.2). Five
+# Alloy when the customer boxes are rebuilt. Five
 # minutes keeps all checks inside the free plan's monthly runs.
 
 # Synthetic Monitoring refuses to install without traces:write on the

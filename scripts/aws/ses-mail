@@ -20,12 +20,20 @@
 #       with Easy DKIM, the bounce subdomain, the send-only IAM user
 #       keycloak-ses-smtp and a US$10 budget alarm. Prints the three DKIM
 #       tokens for tofu/keycloak (var.ses_dkim_tokens; public, as in DNS).
+#   MAIL_ACCOUNT=<id> NOTIFY_EMAIL=<address> scripts/aws/ses-mail guards
+#       Once, safe again, from the management account: alerts stay free.
+#       SMS spend limit 0 in the mail account, then the service control
+#       policy ses-mail-guard on it (ses-mail-guard-scp.json: no text or
+#       voice messages, alert subscriptions by email only, only the services
+#       sign-in mail uses, SES and SNS in Sydney only), and a budget that
+#       emails NOTIFY_EMAIL at the first cent of SNS spend.
 #   MAIL_ACCOUNT=<id> scripts/aws/ses-mail smtp-key
 #       A new access key for keycloak-ses-smtp, turned into its SES SMTP
 #       password here, and both straight into the gateway's plan/ and
 #       apply/keycloak.env (through `sudo -n place-key`, on stdin only).
-#       Every 90 days (register row keycloak-ses-smtp-key), then apply
-#       tofu/keycloak and run revoke-older.
+#       Refused until SES reads the DKIM and bounce records back. The next
+#       tofu/keycloak apply moves Keycloak mail to SES. Every 90 days
+#       (register row keycloak-ses-smtp-key), then apply and revoke-older.
 #   MAIL_ACCOUNT=<id> scripts/aws/ses-mail revoke-older
 #       Delete every key of keycloak-ses-smtp but the newest.
 #   MAIL_ACCOUNT=<id> scripts/aws/ses-mail verify-recipient <address>
@@ -58,6 +66,7 @@ CONFIG_SET=keycloak-signin
 die() { printf 'ses-mail: %s\n' "$*" >&2; exit 1; }
 say() { printf 'ses-mail: %s\n' "$*"; }
 
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 command -v aws >/dev/null || die "the AWS CLI v2 is not installed"
 command -v jq >/dev/null || die "jq is not installed"
 
@@ -151,7 +160,9 @@ cmd_setup() {
   # Alerts: SES may publish only this account's events to the topic.
   topic="$(aws sns create-topic "${r[@]}" --name "$TOPIC" --tags Key=owner,Value=platform Key=purpose,Value=keycloak-mail --query TopicArn --output text)"
   aws sns set-topic-attributes "${r[@]}" --topic-arn "$topic" --attribute-name Policy --attribute-value "$(jq -cn --arg t "$topic" --arg a "$acct" \
-    '{Version: "2012-10-17", Statement: [{Sid: "SesPublishesOwnAccountEvents", Effect: "Allow", Principal: {Service: "ses.amazonaws.com"}, Action: "sns:Publish", Resource: $t, Condition: {StringEquals: {"AWS:SourceAccount": $a}}}]}')"
+    '{Version: "2012-10-17", Statement: [
+      {Sid: "SesPublishesOwnAccountEvents", Effect: "Allow", Principal: {Service: "ses.amazonaws.com"}, Action: "sns:Publish", Resource: $t, Condition: {StringEquals: {"AWS:SourceAccount": $a}}},
+      {Sid: "EmailSubscriptionsOnly", Effect: "Deny", Principal: "*", Action: "sns:Subscribe", Resource: $t, Condition: {StringNotEquals: {"sns:Protocol": "email"}}}]}')"
   if ! aws sns list-subscriptions-by-topic "${r[@]}" --topic-arn "$topic" --output json | jq -e --arg e "$NOTIFY_EMAIL" '.Subscriptions[] | select(.Endpoint == $e)' >/dev/null; then
     aws sns subscribe "${r[@]}" --topic-arn "$topic" --protocol email --notification-endpoint "$NOTIFY_EMAIL" >/dev/null
     say "alerts: confirm the SNS email that Amazon sent to the alert address"
@@ -168,7 +179,7 @@ cmd_setup() {
     jq -e --arg n "$TOPIC" '.EventDestinations[] | select(.Name == $n)' >/dev/null; then
     aws sesv2 create-configuration-set-event-destination "${r[@]}" --configuration-set-name "$CONFIG_SET" \
       --event-destination-name "$TOPIC" --event-destination "$(jq -cn --arg t "$topic" \
-        '{Enabled: true, MatchingEventTypes: ["BOUNCE", "COMPLAINT", "REJECT", "RENDERING_FAILURE", "DELIVERY_DELAY"], SnsDestination: {TopicArn: $t}}')"
+        '{Enabled: true, MatchingEventTypes: ["BOUNCE", "COMPLAINT", "REJECT", "RENDERING_FAILURE"], SnsDestination: {TopicArn: $t}}')"
   fi
 
   # The sign-in host is the identity; every message uses the set.
@@ -196,6 +207,55 @@ cmd_setup() {
   aws sesv2 get-email-identity "${r[@]}" --email-identity "$IDENTITY" --output json | jq -c '.DkimAttributes.Tokens'
 }
 
+# Alerts stay free (Samuel, 16 Nov 2026). SNS sends 1,000 alert emails a
+# month for nothing; these guards close every paid path around them.
+cmd_guards() {
+  [[ "${NOTIFY_EMAIL:-}" == *@* ]] || die "set NOTIFY_EMAIL to the address for the SNS spend alarm"
+  local acct mgmt pid
+  acct="$(mail_account)"
+  [ "$acct" != "$ADMIN_ACCOUNT" ] || die "guards need the separate mail account (an SCP cannot bind the management account)"
+  mgmt="$ADMIN_ACCOUNT"
+  ( # In the mail account: SMS spend limit 0, before the SCP denies the call.
+    enter_mail_account
+    aws sns set-sms-attributes --region "$REGION" --attributes MonthlySpendLimit=0
+    [ "$(aws sns get-sms-attributes --region "$REGION" --attributes MonthlySpendLimit --query attributes.MonthlySpendLimit --output text)" = 0 ] ||
+      die "SMS spend limit did not read back as 0"
+    # Re-run setup's event destination with the narrowed list, when it is there.
+    if aws sesv2 get-configuration-set-event-destinations --region "$REGION" --configuration-set-name "$CONFIG_SET" --output json 2>/dev/null |
+      jq -e --arg n "$TOPIC" '.EventDestinations[] | select(.Name == $n) | .MatchingEventTypes | index("DELIVERY_DELAY")' >/dev/null; then
+      aws sesv2 update-configuration-set-event-destination --region "$REGION" --configuration-set-name "$CONFIG_SET" \
+        --event-destination-name "$TOPIC" --event-destination "$(jq -cn --arg t "arn:aws:sns:$REGION:$acct:$TOPIC" \
+          '{Enabled: true, MatchingEventTypes: ["BOUNCE", "COMPLAINT", "REJECT", "RENDERING_FAILURE"], SnsDestination: {TopicArn: $t}}')"
+    fi
+  )
+  # In the management account: the service control policy on the mail account.
+  local root
+  root="$(aws organizations list-roots --query 'Roots[0].Id' --output text)"
+  aws organizations describe-organization --query 'Organization.AvailablePolicyTypes' --output json | jq -e '.[] | select(.Type == "SERVICE_CONTROL_POLICY" and .Status == "ENABLED")' >/dev/null ||
+    aws organizations enable-policy-type --root-id "$root" --policy-type SERVICE_CONTROL_POLICY >/dev/null
+  pid="$(aws organizations list-policies --filter SERVICE_CONTROL_POLICY --output json | jq -r '.Policies[] | select(.Name == "ses-mail-guard") | .Id')"
+  if [ -z "$pid" ]; then
+    pid="$(aws organizations create-policy --type SERVICE_CONTROL_POLICY --name ses-mail-guard \
+      --description "Sign-in mail account: no SMS, email alerts only, needed services, Sydney" \
+      --content "file://$HERE/ses-mail-guard-scp.json" --query Policy.PolicySummary.Id --output text)"
+  else
+    aws organizations update-policy --policy-id "$pid" --content "file://$HERE/ses-mail-guard-scp.json" >/dev/null
+  fi
+  aws organizations list-policies-for-target --target-id "$acct" --filter SERVICE_CONTROL_POLICY --output json |
+    jq -e --arg p "$pid" '.Policies[] | select(.Id == $p)' >/dev/null ||
+    aws organizations attach-policy --policy-id "$pid" --target-id "$acct"
+  # A budget in the management account: email at the first cent of SNS spend
+  # in the mail account.
+  if ! aws budgets describe-budget --account-id "$mgmt" --budget-name ses-mail-alerts-sns >/dev/null 2>&1; then
+    aws budgets create-budget --account-id "$mgmt" \
+      --budget "$(jq -cn --arg a "$acct" '{BudgetName: "ses-mail-alerts-sns", BudgetLimit: {Amount: "1", Unit: "USD"}, TimeUnit: "MONTHLY", BudgetType: "COST",
+        CostFilters: {LinkedAccount: [$a], Service: ["Amazon Simple Notification Service"]}}')" \
+      --notifications-with-subscribers "$(jq -cn --arg e "$NOTIFY_EMAIL" \
+        '[{Notification: {NotificationType: "ACTUAL", ComparisonOperator: "GREATER_THAN", Threshold: 1, ThresholdType: "PERCENTAGE"}, Subscribers: [{SubscriptionType: "EMAIL", Address: $e}]}]')"
+  fi
+  say "guards on: SMS limit 0, SCP ses-mail-guard on $acct, SNS spend alarm at US\$0.01"
+}
+
 # SES SMTP password (version 4) from a secret access key on stdin: the
 # documented derivation, so no SES call and no key in argv.
 smtp_password() {
@@ -215,7 +275,11 @@ place() { # <mode> <name>: the value on stdin into <mode>/keycloak.env
 
 cmd_smtp_key() {
   enter_mail_account
-  local n key id pw mode
+  local n key id pw mode why
+  # Placing the key moves Keycloak to SES at its next apply, and the sign-in
+  # host's DMARC is p=reject: only once SES has read the records back.
+  why="$(identity_ready)"
+  [ -z "$why" ] || die "$why; no key made"
   n="$(aws iam list-access-keys --user-name "$SMTP_USER" --query 'length(AccessKeyMetadata)' --output text)"
   [ "$n" -lt 2 ] || die "$SMTP_USER has two keys: apply tofu/keycloak with the newer one, then run revoke-older"
   key="$(aws iam create-access-key --user-name "$SMTP_USER" --output json)"
@@ -283,10 +347,11 @@ cmd_check() {
 case "${1:-}" in
   account) cmd_account ;;
   setup) cmd_setup ;;
+  guards) cmd_guards ;;
   smtp-key) cmd_smtp_key ;;
   revoke-older) cmd_revoke_older ;;
   verify-recipient) cmd_verify_recipient "${2:-}" ;;
   production) cmd_production ;;
   check) cmd_check ;;
-  *) die "usage: ses-mail <account|setup|smtp-key|revoke-older|verify-recipient <address>|production|check>" ;;
+  *) die "usage: ses-mail <account|setup|guards|smtp-key|revoke-older|verify-recipient <address>|production|check>" ;;
 esac

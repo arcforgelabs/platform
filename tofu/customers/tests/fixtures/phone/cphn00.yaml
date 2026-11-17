@@ -1,0 +1,11 @@
+id: cphn00
+display_name: Phone Test Pty Ltd
+login: email_code
+staff:
+  emails: [ann@phone.example]
+support_email: support@arcforge.example
+agent_name: Reception
+phone:
+  number: "+61871234567"
+  bundle: BU00000000000000000000000000000000
+  address: AD00000000000000000000000000000000

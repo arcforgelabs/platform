@@ -49,7 +49,7 @@ Do not dispatch one as a substitute for missing trust evidence.
 - Docs mirrors product documentation. Artifacts owns its Pages audience.
 - Marketplace stages public skill source. Tools owns the observed ClawHub publication.
 - ClawSweeper and its state repository own maintained review and repair operations.
-- Clownfish retirement belongs to [Platform #906](https://github.com/arcforgelabs/platform/issues/906). Its retained source is historical, not a release owner.
+- Clownfish retirement belongs to Platform #906. Its retained source is historical, not a release owner.
 - ClawRouter owns its service deployment.
 - Themes validates its catalog and preview.
 - Platform and host repositories own infrastructure delivery, not package publishing.

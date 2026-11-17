@@ -1,5 +1,5 @@
 ---
-# Keycloak version update in place (platform#599). The database, and with it
+# Keycloak version update in place. The database, and with it
 # every passkey and signing key, stays on the disk. Before the new image
 # starts, the newest data goes off the box: a fresh dump, sealed and
 # uploaded. If the new version fails, restore that dump (README, Restore).

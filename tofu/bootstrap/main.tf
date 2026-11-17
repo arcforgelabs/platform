@@ -7,7 +7,7 @@ variable "account_id" {
 variable "state_stacks" {
   type        = set(string)
   description = "Each stack that keeps its state in R2. Each gets its own bucket, so its plan token can read its own state and nothing else."
-  # Every stack in the master build order (platform#215), so one apply makes
+  # Every stack in the master build order, so one apply makes
   # every bucket and the apply token is minted and revoked once. Some stacks
   # are still in open pull requests (#171 console, keycloak, keycloak-host;
   # #192 edge-logs, edge-rules, zone-security; #198 prod-forge-openbao; #210
@@ -44,19 +44,19 @@ locals {
   # this stack's apply token is revoked after each apply (README.md).
   deploy_log_retention_days = 400
 
-  # OpenBao snapshots (platform#193, PR #198): long enough to find and roll
+  # OpenBao snapshots: long enough to find and roll
   # back a bad change.
   openbao_snapshot_retention_days = 35
 
-  # Tailnet network flow logs (platform#194): evidence, kept like the Wazuh
+  # Tailnet network flow logs: evidence, kept like the Wazuh
   # archive. The streaming writer gets a token for this bucket only.
   tailnet_log_retention_days = 365
 
-  # Customer Keycloak nightly encrypted pg_dump (platform#170, PR #171):
+  # Customer Keycloak nightly encrypted pg_dump:
   # the same restore window as the OpenBao snapshots.
   keycloak_backup_retention_days = 35
 
-  # Wazuh evidence (platform#185): each daily archive is kept for at least
+  # Wazuh evidence: each daily archive is kept for at least
   # 365 days. Same guard as the deploy log: the archive writer on wazuh-1
   # gets a token for this bucket only, objects read and write, no bucket
   # admin. A Cloudflare audit rule pages Samuel on any R2 lock change
@@ -107,7 +107,7 @@ resource "cloudflare_r2_bucket" "website" {
   storage_class = "Standard"
 }
 
-# Cloudflare edge logs for Wazuh (tofu/edge-logs, platform#191, PR #192).
+# Cloudflare edge logs for Wazuh (tofu/edge-logs).
 # Made here for the same reason as arcforge-docs: the bucket and its
 # lifecycle rule need an account-wide R2 right. Short-lived evidence: Wazuh
 # copies what it keeps, so R2 deletes each object after 30 days. No lock, no
@@ -133,8 +133,7 @@ resource "cloudflare_r2_bucket_lifecycle" "edge_logs" {
   }]
 }
 
-# OpenBao Raft snapshots, hourly (ansible/roles/openbao, platform#25, PR
-# #198). Each snapshot is OpenBao's own encrypted data; the seal key is never
+# OpenBao Raft snapshots, hourly (ansible/roles/openbao). Each snapshot is OpenBao's own encrypted data; the seal key is never
 # here. The lock keeps every snapshot for 35 days, so a stolen writer key
 # cannot wipe the restore points. No lifecycle delete yet: a snapshot is a
 # few MB.
@@ -170,7 +169,7 @@ resource "cloudflare_r2_bucket_lock" "openbao_snapshots" {
   }
 }
 
-# Tailscale network flow log stream (platform#194). Same guard as the Wazuh
+# Tailscale network flow log stream. Same guard as the Wazuh
 # archive: the lock keeps each object for a year, and the stream writer gets
 # object write on this bucket only, no bucket admin.
 resource "cloudflare_r2_bucket" "tailnet_logs" {
@@ -208,8 +207,7 @@ resource "cloudflare_r2_bucket_lock" "tailnet_logs" {
 # Customer Keycloak backups (prod-keycloak, PR #171): nightly encrypted
 # pg_dump. The lock keeps each dump for 35 days, so a stolen writer key
 # cannot wipe the restore points. The writer key (object write on this
-# bucket only) is kept in OpenBao at secret/keycloak-customer/r2-backup (kv-v2)
-# (platform#215 step 4.3).
+# bucket only) is kept in OpenBao at secret/keycloak-customer/r2-backup (kv-v2).
 resource "cloudflare_r2_bucket" "keycloak_backups" {
   account_id    = var.account_id
   name          = "arcforge-keycloak-backups"
@@ -242,7 +240,7 @@ resource "cloudflare_r2_bucket_lock" "keycloak_backups" {
   }
 }
 
-# Staff Keycloak backups (prod-staff-keycloak, platform#599 step 3): the
+# Staff Keycloak backups (prod-staff-keycloak): the
 # nightly pg_dump, sealed on the host to Samuel's three YubiKeys only (his
 # choice, 3 Nov 2026), so neither the gateway nor this account can read it.
 # Its own bucket and lock: the staff copy holds the keys that guard Linode
@@ -313,7 +311,7 @@ resource "cloudflare_r2_bucket_lock" "deploy_log" {
   }
 }
 
-# Wazuh evidence archive (platform#185): one age-encrypted file per day from
+# Wazuh evidence archive: one age-encrypted file per day from
 # wazuh-1. The lock rule stops a delete or overwrite of an archive younger
 # than 365 days, so a wazuh-1 or Linode takeover cannot erase old evidence.
 resource "cloudflare_r2_bucket" "wazuh_archive" {

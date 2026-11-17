@@ -3,7 +3,7 @@
 The open core docs ([arcforgelabs/docs](https://github.com/arcforgelabs/docs):
 Flow, Field, Dictate) at `docs.arcforge.au`, hosted the way upstream OpenClaw
 hosts `docs.openclaw.ai` ([openclaw/docs `CLOUDFLARE.md`](https://github.com/openclaw/docs/blob/main/CLOUDFLARE.md)).
-No host of ours serves it, and no address of ours is in its DNS (platform#152).
+No host of ours serves it, and no address of ours is in its DNS.
 
 ```text
 push to arcforgelabs/docs main
@@ -99,7 +99,7 @@ First apply, by Deploy record, from the gateway:
    `docs.arcforge.au`, below.
 
 Then the address. infrastructure#442 deleted the old Help Centre's
-`docs.arcforge.au` A record, and a pull request (platform#157) set
+`docs.arcforge.au` A record, and a pull request set
 `serve_hostname = true`. Its plan added one `cloudflare_workers_custom_domain`.
 
 ## Way back

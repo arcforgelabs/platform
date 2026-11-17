@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # pass and fail always succeed, so A && pass || fail is safe here.
 # shellcheck disable=SC2015
-# Attack tests for platform-tofu and the operator sudo rule (security reviews
-# of platform#53). Run it as root in a throwaway container, never on a real
+# Attack tests for platform-tofu and the operator sudo rule (from its
+# security reviews). Run it as root in a throwaway container, never on a real
 # host:
 #
 #   docker run --rm --tmpfs /run:rw,noexec,nosuid,nodev \

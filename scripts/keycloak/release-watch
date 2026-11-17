@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Keycloak release watch (platform#185, standard check "Keycloak security
+"""Keycloak release watch (standard check "Keycloak security
 release"). Wazuh cannot see the Keycloak version inside a container image, so
 this compares the newest Keycloak release with the versions pinned in this
 repo and opens one GitHub issue per new release. A release whose notes name a
@@ -73,7 +73,7 @@ def plan(release, pins):
         "Pins to move (image tag and digest; the digest is the one that counts):",
         *[f"- `{f}`" for f in files],
         "",
-        "Opened by `.github/workflows/keycloak-release-watch.yml` (platform#185).",
+        "Opened by `.github/workflows/keycloak-release-watch.yml`.",
     ])
     return {"title": title, "body": body, "security": security}
 

@@ -18,7 +18,7 @@ output "gateway_access_client_secret" {
 }
 
 # Names, IDs and paths only: no secret. The plan prints this list, which is
-# the authenticated read that platform#1173 needs.
+# the authenticated read that the rules check needs.
 output "access_apps_on_host" {
   description = "Every Access app on the router's host: id, name, paths and policy names."
   value       = local.apps_on_host

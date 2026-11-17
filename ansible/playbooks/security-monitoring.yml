@@ -1,5 +1,5 @@
 ---
-# Security monitoring (platform#185): Wazuh manager config on wazuh-1, and
+# Security monitoring: Wazuh manager config on wazuh-1, and
 # the Wazuh agent plus Grafana Alloy on every server. Run on
 # prod-forge-gateway from a copy of a merged commit, with the gateway's SOPS
 # age key and the tofu/grafana state (for Alloy tokens):
@@ -8,7 +8,7 @@
 # wazuh-1 itself is built by tofu/wazuh-host. Customer hosts need Samuel's yes.
 # security-agent runs first on wazuh-1: it installs Alloy, and the manager
 # role's cloud audit poller joins the alloy group to write its heartbeat
-# (queue platform#729 stopped at "Group alloy does not exist").
+# (an earlier run stopped at "Group alloy does not exist").
 - name: Wazuh manager
   hosts: wazuh_manager
   gather_facts: true

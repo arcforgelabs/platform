@@ -1,5 +1,5 @@
 name: Deploy queue
-description: A list of gateway jobs that one typed go approves (platform#696). Names and ids only, never a secret value.
+description: A list of gateway jobs that one typed go approves. Names and ids only, never a secret value.
 title: "Deploy queue: <jobs>"
 labels: ["deploy"]
 body:

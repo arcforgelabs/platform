@@ -1,4 +1,4 @@
-# The estate check (platform#199): read every server in the Linode account
+# The estate check: read every server in the Linode account
 # and the main Vultr account, and sort each one by register.yaml. Read only:
 # this stack has data sources and no resource, so an apply changes nothing.
 #
@@ -47,15 +47,15 @@ data "vultr_instances" "all" {
 locals {
   register = yamldecode(file("${path.module}/register.yaml")).servers
 
-  # prod-gw-<box id>-<instance>, as tofu/modules/customer-gateway names it
-  # (platform#514). A version 1 file is one box named by its client ID; a
+  # prod-gw-<box id>-<instance>, as tofu/modules/customer-gateway names it.
+  # A version 1 file is one box named by its client ID; a
   # version 2 file lists its boxes (customers/README.md).
   customer_files = {
     for f in fileset(var.customers_dir, "*.yaml") :
     trimsuffix(f, ".yaml") => yamldecode(file("${var.customers_dir}/${f}"))
   }
   # A box with build team-server is one Vultr bare metal host
-  # (tofu/modules/team-server, platform#1097); every other box is a Linode.
+  # (tofu/modules/team-server); every other box is a Linode.
   customer_labels = toset(flatten([
     for k, c in local.customer_files : [
       for b, box in try(c.boxes, { (k) = c }) : "prod-gw-${b}-${try(box.instance, "01")}"

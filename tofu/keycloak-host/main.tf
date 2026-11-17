@@ -1,5 +1,4 @@
-# keycloak-host: the box that runs the Arc Forge sign-in (platform#170,
-# decision on platform#175: Keycloak, self-hosted). One job on one Linode in
+# keycloak-host: the box that runs the Arc Forge sign-in (Keycloak, self-hosted). One job on one Linode in
 # Sydney: Keycloak and its own PostgreSQL, nothing else.
 #
 #   person -> accounts.arcforge.au (Cloudflare, proxied)

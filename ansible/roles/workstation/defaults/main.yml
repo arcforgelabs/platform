@@ -46,7 +46,7 @@ workstation_rustdesk_options:
 # Jobs from tofu/tailscale/devices.yaml, set per host in the inventory.
 workstation_jobs: []
 
-# ---- Recommended workstation (platform#201, workstations/recommended-setup.yaml) ----------
+# ---- Recommended workstation (workstations/recommended-setup.yaml) ----------
 # The person's login account; from workstations/devices.yaml.
 workstation_operator: ""
 workstation_home: "/home/{{ workstation_operator }}"
@@ -72,13 +72,13 @@ workstation_backup_excludes:
   - "**/target"
   - "**/.venv"
 
-# Dedicated disposable VM resources on Workforge (platform#504).
+# Dedicated disposable VM resources on Workforge.
 crabbox_project: arcforge-crabbox
 crabbox_pool: arcforge-crabbox
 crabbox_bridge: crabboxbr0
 crabbox_subnet: 10.178.80.1/24
 
-# Crabbox serve on Workforge (platform#504): the stock agent that offers
+# Crabbox serve on Workforge: the stock agent that offers
 # spare capacity to the coordinator at crabbox.arcforge.au
 # (tofu/crabbox-coordinator). Upstream release, pinned by checksum.
 crabbox_cli_version: 0.80.0

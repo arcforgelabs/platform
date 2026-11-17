@@ -87,8 +87,11 @@ resource "grafana_rule_group" "console" {
     }
 
     data {
+      # Grafana copies queryType from the model into query_type; without
+      # it every plan shows a change on this rule group (#1329).
       ref_id         = "A"
       datasource_uid = grafana_data_source.sentry[0].uid
+      query_type     = "issues"
       relative_time_range {
         from = 900
         to   = 0
@@ -156,6 +159,7 @@ resource "grafana_rule_group" "console" {
     data {
       ref_id         = "A"
       datasource_uid = grafana_data_source.sentry[0].uid
+      query_type     = "statsV2"
       relative_time_range {
         from = 2592000
         to   = 0

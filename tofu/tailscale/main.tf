@@ -27,23 +27,23 @@ resource "tailscale_dns_configuration" "tailnet" {
 resource "tailscale_tailnet_settings" "tailnet" {
   # A new device waits for an admin's approval. Keys that OpenTofu makes for
   # boxes are pre-authorised (`preauthorized = true`), so boxes still join with
-  # no hand step (platform#194).
+  # no hand step.
   devices_approval_on = true
   # The admin console cannot edit the policy file. Merge is the only way in.
   acls_externally_managed_on = true
   acls_external_link         = "https://github.com/arcforgelabs/platform/blob/main/tofu/tailscale/policy.hujson"
-  # Network flow logs (Premium) are NOT managed here (platform#194, 26 Oct
+  # Network flow logs (Premium) are NOT managed here (26 Oct
   # 2026). The API refuses `networkFlowLoggingOn` for the OAuth client
   # ("calling actor does not have enough permissions"), like `httpsEnabled`
   # below. So an Owner turns them on in the admin console: Logs, Network flow
   # logs. Log streaming to the write-once R2 bucket is a separate stack
-  # (platform#194, step 4).
+  # (step 4).
   devices_auto_updates_on                     = true
   devices_key_duration_days                   = 180
   users_approval_on                           = true
   users_role_allowed_to_join_external_tailnet = "admin"
   posture_identity_collection_on              = false
-  # HTTPS certificates are NOT managed here (platform#182, 26 Oct 2026). The
+  # HTTPS certificates are NOT managed here (26 Oct 2026). The
   # API refuses `httpsEnabled` for the OAuth client ("calling actor does not
   # have enough permissions"), and it still read false after an Owner turned
   # HTTPS on in the admin console. So an Owner sets it there: DNS, HTTPS

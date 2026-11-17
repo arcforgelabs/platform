@@ -20885,7 +20885,7 @@ function creditsMode(env) {
   const key = env.STRIPE_SECRET_KEY || "";
   if (env.CREDITS_MODE === "sandbox" && /^(?:sk|rk)_test_.+/.test(key))
     return false;
-  if (env.CREDITS_MODE === "live" && /^rk_live_.+/.test(key) && gstRates(env))
+  if (env.CREDITS_MODE === "live" && /^rk_live_.+/.test(key) && (stripeTax(env) || gstRates(env)))
     return true;
   return null;
 }
@@ -20919,7 +20919,7 @@ function configured(env) {
     mc = null;
   }
   const live = creditsMode(env);
-  if (live === null || !env.CHECKOUT_DB || !env.STRIPE_WEBHOOK_SECRET || !env.METRONOME_API_KEY || !env.CHECKOUT_ORIGIN?.startsWith("https://") || !mc || !UUID.test(mc.rate_card_id) || !UUID.test(mc.credit_product_id) || !UUID.test(mc.credit_type_id))
+  if (live === null || !env.CHECKOUT_DB || !env.STRIPE_WEBHOOK_SECRET || !env.METRONOME_API_KEY || !env.CHECKOUT_ORIGIN?.startsWith("https://") || !mc || !UUID.test(mc.rate_card_id) || !UUID.test(mc.credit_product_id) || !UUID.test(mc.credit_type_id) || mc.ai_product_id == null !== (mc.allowance_product_id == null) || mc.ai_product_id != null && !UUID.test(mc.ai_product_id) || mc.allowance_product_id != null && !UUID.test(mc.allowance_product_id))
     reject(503, "Credits are not configured");
   return {
     live,
@@ -21022,27 +21022,76 @@ async function ensureContract(db, metronome, mc, accountId, now) {
   return { customer, contract };
 }
 __name(ensureContract, "ensureContract");
-async function meterOrder(env, orderId, now = Date.now()) {
+async function meterOrder(env, orderId, month, now = Date.now()) {
   let c;
   try {
     c = configured(env);
   } catch {
     return "skipped";
   }
+  let owner2 = null;
   try {
-    const owner2 = await c.db.prepare("SELECT account_id FROM checkout_orders WHERE id = ?").bind(orderId).first();
+    owner2 = await c.db.prepare("SELECT account_id, sku FROM checkout_orders WHERE id = ?").bind(orderId).first();
     if (!owner2?.account_id) return "skipped";
-    await ensureContract(c.db, c.metronome, c.mc, owner2.account_id, now);
+    const ids = await ensureContract(
+      c.db,
+      c.metronome,
+      c.mc,
+      owner2.account_id,
+      now
+    );
+    const amount2 = allowanceDue(env, c.mc, owner2.sku);
+    if (month && amount2)
+      await addAllowance(c.metronome, c.mc, ids, month, amount2);
     return "made";
   } catch {
+    if (month && owner2?.account_id && allowanceDue(env, c.mc, owner2.sku))
+      reject(503, "AI allowance not added yet");
     return "failed";
   }
 }
 __name(meterOrder, "meterOrder");
+function allowanceDue(env, mc, sku) {
+  return mc.ai_product_id && mc.allowance_product_id ? planAllowance(env, sku) : null;
+}
+__name(allowanceDue, "allowanceDue");
+async function addAllowance(metronome, mc, ids, month, amount2) {
+  const start2 = hour(month.start);
+  const end = hour(month.end);
+  if (end <= start2) reject(502, "The paid month has no period");
+  const edit = await metronome("POST", "/v2/contracts/edit", {
+    customer_id: ids.customer,
+    contract_id: ids.contract,
+    uniqueness_key: "allowance-" + month.invoice,
+    add_credits: [
+      {
+        product_id: mc.allowance_product_id,
+        name: "AI allowance " + month.invoice,
+        priority: 1,
+        applicable_product_ids: [mc.ai_product_id],
+        access_schedule: {
+          credit_type_id: mc.credit_type_id,
+          schedule_items: [
+            {
+              amount: amount2,
+              starting_at: start2.toISOString(),
+              ending_before: end.toISOString()
+            }
+          ]
+        }
+      }
+    ]
+  });
+  if (edit.status !== 200 && edit.status !== 409)
+    reject(503, "AI allowance not added yet");
+}
+__name(addAllowance, "addAllowance");
 async function createTopUp(env, input2) {
   const { db, stripe, live } = configured(env);
   const pack = packs(env).find((p) => p.sku === input2.sku);
   if (!pack) reject(400, "Select an available credit pack");
+  if (live && stripeTax(env) && !await australiaRegistered(stripe))
+    reject(503, "Credits are not configured");
   const price = await stripe.prices.retrieve(pack.price_id);
   if (price.livemode !== live || !price.active || price.type !== "one_time" || price.currency !== "aud" || price.unit_amount !== pack.price_cents)
     reject(503, "Credit price unavailable");
@@ -21059,17 +21108,12 @@ async function createTopUp(env, input2) {
     pack.commit_cents,
     Date.now()
   ).run();
-  const gst = gstRates(env);
+  const tax = checkoutTax(env, "inclusive");
   const session = await stripe.checkout.sessions.create(
     {
       mode: "payment",
-      line_items: [
-        {
-          price: pack.price_id,
-          quantity: 1,
-          ...gst ? { tax_rates: [gst.inclusive] } : {}
-        }
-      ],
+      line_items: [{ price: pack.price_id, quantity: 1, ...tax.line }],
+      ...tax.session,
       client_reference_id: id,
       metadata: { topup_id: id, account_id: input2.accountId },
       payment_intent_data: {
@@ -21112,10 +21156,13 @@ async function creditEvent(env, event) {
     return;
   }
   const paidAt = row.paid_at ?? Date.now();
+  const commit = stripeTax(env) ? row.price_cents - (live.total_details?.amount_tax ?? 0) : row.commit_cents;
+  if (!Number.isInteger(commit) || commit <= 0 || commit > row.price_cents)
+    reject(502, "Provider top-up mismatch");
   await db.prepare(
-    "UPDATE credit_topups SET paid_at = ? WHERE id = ? AND paid_at IS NULL"
-  ).bind(paidAt, row.id).run();
-  await addCommit(db, metronome, mc, row, paidAt);
+    "UPDATE credit_topups SET paid_at = ?, commit_cents = ? WHERE id = ? AND paid_at IS NULL"
+  ).bind(paidAt, commit, row.id).run();
+  await addCommit(db, metronome, mc, { ...row, commit_cents: commit }, paidAt);
 }
 __name(creditEvent, "creditEvent");
 async function addCommit(db, metronome, mc, row, paidAt) {
@@ -21126,8 +21173,8 @@ async function addCommit(db, metronome, mc, row, paidAt) {
     row.account_id,
     paidAt
   );
-  const start = hour(paidAt);
-  const end = new Date(start);
+  const start2 = hour(paidAt);
+  const end = new Date(start2);
   end.setUTCFullYear(end.getUTCFullYear() + LIFE_YEARS);
   const name = "Top-up " + row.id;
   const edit = await metronome("POST", "/v2/contracts/edit", {
@@ -21145,7 +21192,7 @@ async function addCommit(db, metronome, mc, row, paidAt) {
           schedule_items: [
             {
               amount: row.commit_cents / 100,
-              starting_at: start.toISOString(),
+              starting_at: start2.toISOString(),
               ending_before: end.toISOString()
             }
           ]
@@ -21178,6 +21225,7 @@ async function addCommit(db, metronome, mc, row, paidAt) {
 __name(addCommit, "addCommit");
 
 // worker/checkout.ts
+var amount = /* @__PURE__ */ __name((v) => v === void 0 || v === null || typeof v === "number" && Number.isFinite(v) && v > 0, "amount");
 var Rejection = class extends Error {
   constructor(status2, message2) {
     super(message2);
@@ -21195,12 +21243,20 @@ var json2 = /* @__PURE__ */ __name((data, status2 = 200) => Response.json(data, 
 function catalogue(env) {
   const rows2 = JSON.parse(env.CHECKOUT_CATALOGUE || "[]");
   if (!Array.isArray(rows2) || rows2.some(
-    (p) => !p || typeof p.sku !== "string" || typeof p.label !== "string" || !["draft", "locked", void 0].includes(p.price_state) || !/^price_[a-zA-Z0-9]+$/.test(p.price_id)
+    (p) => !p || typeof p.sku !== "string" || typeof p.label !== "string" || !["draft", "locked", void 0].includes(p.price_state) || !amount(p.price_aud_month) || !amount(p.router_budget_aud_month) || p.summary != null && typeof p.summary !== "string" || !/^price_[a-zA-Z0-9]+$/.test(p.price_id)
   ) || new Set(rows2.map((p) => p.sku)).size !== rows2.length)
     reject2(503, "Catalogue unavailable");
   return rows2;
 }
 __name(catalogue, "catalogue");
+function planAllowance(env, sku) {
+  try {
+    return catalogue(env).find((p) => p.sku === sku)?.router_budget_aud_month ?? null;
+  } catch {
+    return null;
+  }
+}
+__name(planAllowance, "planAllowance");
 function keyMode(key) {
   if (/^(?:sk|rk)_test_.+/.test(key || "")) return false;
   if (/^rk_live_.+/.test(key || "")) return true;
@@ -21235,6 +21291,38 @@ function gstRates(env) {
   return r;
 }
 __name(gstRates, "gstRates");
+function stripeTax(env) {
+  if (env.STRIPE_TAX === void 0) return false;
+  if (env.STRIPE_TAX !== "automatic") reject2(503, "Checkout is not configured");
+  return true;
+}
+__name(stripeTax, "stripeTax");
+function checkoutTax(env, behaviour) {
+  if (stripeTax(env))
+    return {
+      line: {},
+      session: {
+        automatic_tax: { enabled: true },
+        billing_address_collection: "required",
+        tax_id_collection: { enabled: true }
+      }
+    };
+  const gst = gstRates(env);
+  return { line: gst ? { tax_rates: [gst[behaviour]] } : {}, session: {} };
+}
+__name(checkoutTax, "checkoutTax");
+async function australiaRegistered(stripe) {
+  try {
+    const list = await stripe.tax.registrations.list({
+      status: "active",
+      limit: 100
+    });
+    return list.data.some((r) => r.country === "AU");
+  } catch {
+    return false;
+  }
+}
+__name(australiaRegistered, "australiaRegistered");
 async function admit(env, db, live, product, accountId) {
   const grant = accountId ? await db.prepare(
     "SELECT promotion FROM account_grants WHERE account_id = ? AND sku = ?"
@@ -21247,7 +21335,8 @@ async function admit(env, db, live, product, accountId) {
 }
 __name(admit, "admit");
 async function requireGst(env, stripe, live, coupon) {
-  if (!live || gstRates(env)) return;
+  if (!live) return;
+  if (stripeTax(env) ? await australiaRegistered(stripe) : gstRates(env)) return;
   if (coupon) {
     const c = await stripe.coupons.retrieve(coupon);
     if (c.livemode === live && c.percent_off === 100 && c.duration === "forever")
@@ -21277,8 +21366,8 @@ async function bounded(request, max) {
   const chunks = [];
   let size = 0;
   for (; ; ) {
-    const { done, value } = await reader.read();
-    if (done) break;
+    const { done: done2, value } = await reader.read();
+    if (done2) break;
     size += value.byteLength;
     if (size > max) {
       await reader.cancel();
@@ -21380,17 +21469,12 @@ async function createSession(order, env, returnPath = "/buy/status") {
     return session2;
   }
   await requireGst(env, stripe, live, order.coupon);
-  const gst = gstRates(env);
+  const tax = checkoutTax(env, "exclusive");
   const session = await stripe.checkout.sessions.create(
     {
       mode: "subscription",
-      line_items: [
-        {
-          price: order.price_id,
-          quantity: 1,
-          ...gst ? { tax_rates: [gst.exclusive] } : {}
-        }
-      ],
+      line_items: [{ price: order.price_id, quantity: 1, ...tax.line }],
+      ...tax.session,
       client_reference_id: order.id,
       metadata: { order_id: order.id },
       subscription_data: { metadata: { order_id: order.id } },
@@ -21568,8 +21652,19 @@ async function webhook(request, env, accounts) {
   await db.batch(writes);
   if (event.type === "invoice.paid") await openAccount(db, orderId, accounts);
   await flushCheckoutOutbox(env);
-  if (event.type === "invoice.paid")
-    await meterOrder(env, orderId);
+  if (event.type === "invoice.paid") {
+    const invoice = event.data.object;
+    const period = invoice.lines?.data?.[0]?.period;
+    await meterOrder(
+      env,
+      orderId,
+      invoice.id && period ? {
+        invoice: invoice.id,
+        start: period.start * 1e3,
+        end: period.end * 1e3
+      } : void 0
+    );
+  }
   return json2({ received: true });
 }
 __name(webhook, "webhook");
@@ -21594,16 +21689,16 @@ async function handleCheckout(request, env, accounts) {
     if (request.headers.get("origin") !== env.CHECKOUT_ORIGIN)
       reject2(403, "Origin not allowed");
     if (path === "/checkout/orders") {
+      if (live)
+        reject2(410, "Plans are in the console. Sign in and create an agent.");
       const body4 = await input(request);
       if (!body4 || Object.keys(body4).some((k) => !["sku", "turnstile_token"].includes(k)))
         reject2(400, "Only a catalogue selection is accepted");
       const product = catalogue(env).find((p) => p.sku === body4.sku);
       if (!product) reject2(400, "Select an available product");
-      await admit(env, db, live, product, null);
-      await requireGst(env, stripe, live, null);
       await verifyHuman(request, env, body4.turnstile_token);
       const price = await stripe.prices.retrieve(product.price_id);
-      if (price.livemode !== live || !price.active || price.type !== "recurring")
+      if (price.livemode !== live || !price.active || price.type !== "recurring" || !shownPrice(product, price))
         reject2(503, "Subscription price unavailable");
       const id = crypto.randomUUID();
       const secret = Array.from(
@@ -21684,20 +21779,15 @@ async function createAccountOrder(env, input2) {
   const coupon = await admit(env, db, live, product, input2.accountId);
   await requireGst(env, stripe, live, coupon);
   const price = await stripe.prices.retrieve(product.price_id);
-  if (price.livemode !== live || !price.active || price.type !== "recurring")
+  if (price.livemode !== live || !price.active || price.type !== "recurring" || !shownPrice(product, price))
     reject2(503, "Subscription price unavailable");
   const id = crypto.randomUUID();
-  const gst = gstRates(env);
+  const tax = checkoutTax(env, "exclusive");
   const params = {
     mode: "subscription",
     ui_mode: "embedded_page",
-    line_items: [
-      {
-        price: product.price_id,
-        quantity: 1,
-        ...gst ? { tax_rates: [gst.exclusive] } : {}
-      }
-    ],
+    line_items: [{ price: product.price_id, quantity: 1, ...tax.line }],
+    ...tax.session,
     client_reference_id: id,
     metadata: { order_id: id },
     subscription_data: { metadata: { order_id: id } },
@@ -21804,9 +21894,35 @@ async function firstBoxStatus(env, uid, orderId) {
   };
 }
 __name(firstBoxStatus, "firstBoxStatus");
-function accountProducts(env) {
-  configured2(env);
-  return catalogue(env).map(({ sku, label }) => ({ sku, label }));
+function shownPrice(product, price) {
+  return product.price_aud_month == null || price.currency === "aud" && price.unit_amount === Math.round(product.price_aud_month * 100);
+}
+__name(shownPrice, "shownPrice");
+async function accountProducts(env, accountId = null) {
+  const { db, live } = configured2(env);
+  const automatic = stripeTax(env);
+  const gst = automatic || gstRates(env) ? 10 : 0;
+  const cancel = /^bpc_[A-Za-z0-9]{1,64}$/.test(env.PORTAL_CONFIGURATION || "");
+  const granted = /* @__PURE__ */ new Set();
+  if (live && accountId) {
+    const known = coupons(env);
+    const { results } = await db.prepare("SELECT sku, promotion FROM account_grants WHERE account_id = ?").bind(accountId).all();
+    for (const g of results ?? [])
+      if (known[g.promotion]?.products.includes(g.sku)) granted.add(g.sku);
+  }
+  return catalogue(env).map((p) => ({
+    sku: p.sku,
+    label: p.label,
+    ...p.price_aud_month != null ? {
+      price_aud_month: p.price_aud_month,
+      gst_percent: gst,
+      ...gst && automatic ? { gst_australia_only: true } : {}
+    } : {},
+    ...p.summary ? { summary: p.summary } : {},
+    ...p.router_budget_aud_month != null ? { ai_allowance: true } : {},
+    cancel_anytime: cancel,
+    on_sale: !live || p.price_state === "locked" || granted.has(p.sku)
+  }));
 }
 __name(accountProducts, "accountProducts");
 
@@ -22020,8 +22136,8 @@ async function readCapped(request, max) {
   const chunks = [];
   let size = 0;
   for (; ; ) {
-    const { done, value } = await reader.read();
-    if (done) break;
+    const { done: done2, value } = await reader.read();
+    if (done2) break;
     size += value.byteLength;
     if (size > max) {
       await reader.cancel();
@@ -22136,7 +22252,8 @@ var ACCOUNT_ID2 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
 var USER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var BOX_ID = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
 var ID_LETTERS = "0123456789abcdefghjkmnpqrstvwxyz";
-function directoryFrom(env, fetcher = fetch) {
+var globalFetch = /* @__PURE__ */ __name((input2, init) => fetch(input2, init), "globalFetch");
+function directoryFrom(env, fetcher = globalFetch) {
   const need = [
     env.KEYCLOAK_ADMIN_ORIGIN,
     env.KEYCLOAK_ISSUER,
@@ -22150,7 +22267,7 @@ function directoryFrom(env, fetcher = fetch) {
 }
 __name(directoryFrom, "directoryFrom");
 var KeycloakDirectory = class _KeycloakDirectory {
-  constructor(env, fetcher = fetch, now = Date.now) {
+  constructor(env, fetcher = globalFetch, now = Date.now) {
     this.env = env;
     this.fetcher = fetcher;
     this.now = now;
@@ -22335,7 +22452,7 @@ var KeycloakDirectory = class _KeycloakDirectory {
     for (const org of orgs) {
       if (!ACCOUNT_ID2.test(org.alias)) continue;
       const role = await this.roleIn(org, uid);
-      if (role) out.push({ id: org.alias, name: org.name, role });
+      if (role) out.push({ id: org.alias, name: accountName(org), role });
     }
     try {
       await this.applyRule(uid, orgs);
@@ -22380,12 +22497,12 @@ var KeycloakDirectory = class _KeycloakDirectory {
     const rules = orgs.filter((o) => ACCOUNT_ID2.test(o.alias)).map(ruleOf);
     const want = rules.includes("security-key") ? RULE_ROLES["security-key"] : rules.includes("second-step") ? RULE_ROLES["second-step"] : null;
     const ruleNames = Object.values(RULE_ROLES);
-    const held = (await this.json(
+    const held2 = (await this.json(
       await this.roleMappings("GET", uid),
       "rule roles"
     )).filter((r) => ruleNames.includes(r.name));
-    const drop = held.filter((r) => r.name !== want);
-    if (want && !held.some((r) => r.name === want)) {
+    const drop = held2.filter((r) => r.name !== want);
+    if (want && !held2.some((r) => r.name === want)) {
       const role = (await this.json(
         await this.roleMappings("GET", uid, true),
         "rule roles available"
@@ -22423,7 +22540,7 @@ var KeycloakDirectory = class _KeycloakDirectory {
       if (org.attributes?.created_by?.[0] !== uid) continue;
       if (await this.memberGroups(org, uid) === null) {
         await this.inviteSelf(org, uid);
-        return { id: org.alias, name: org.name, pending: true };
+        return { id: org.alias, name: accountName(org), pending: true };
       }
     }
     for (let tries = 0; tries < 5; tries++) {
@@ -22444,7 +22561,7 @@ var KeycloakDirectory = class _KeycloakDirectory {
       await this.ensureGroup(org, "owners");
       await this.ensureGroup(org, "admins");
       await this.inviteSelf(org, uid);
-      return { id, name: org.name, pending: true };
+      return { id, name: accountName(org), pending: true };
     }
     throw new KeycloakError(500, "no free account ID");
   }
@@ -22452,8 +22569,8 @@ var KeycloakDirectory = class _KeycloakDirectory {
   // Keycloak 26.8.1 AND end the first link, so never send one twice.
   async resendOpen(org, email) {
     const q = email ? `?email=${encodeURIComponent(email)}&exact=true` : "";
-    const open = await this.json(await this.call("GET", `/${org.id}/invitations${q}`), "invitations");
-    const mine = open.find(
+    const open2 = await this.json(await this.call("GET", `/${org.id}/invitations${q}`), "invitations");
+    const mine = open2.find(
       (i) => (!email || i.email === email) && (i.status ?? "PENDING") === "PENDING"
     );
     if (!mine) return false;
@@ -22601,6 +22718,11 @@ function ruleOf(org) {
   return SIGNIN_RULES.includes(v) ? v : "none";
 }
 __name(ruleOf, "ruleOf");
+function accountName(org) {
+  const tail = ` (${org.alias})`;
+  return org.name.endsWith(tail) ? org.name.slice(0, -tail.length) : org.name;
+}
+__name(accountName, "accountName");
 function newAccountId(random = randomBytes) {
   return "c" + [...random(5)].map((b) => ID_LETTERS[b % ID_LETTERS.length]).join("");
 }
@@ -22625,15 +22747,15 @@ var NAME = /^[\p{L}\p{N}][\p{L}\p{N} .,'&()+-]{0,59}$/u;
 var AGENT = /^[A-Za-z0-9][A-Za-z0-9 -]{0,39}$/;
 var ACCOUNT_ID3 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
 var ORDER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-function accountName(raw) {
+function accountName2(raw) {
   if (typeof raw !== "string") return null;
   const name = raw.normalize("NFC").trim().replace(/\s+/g, " ");
   return NAME.test(name) ? name : null;
 }
-__name(accountName, "accountName");
+__name(accountName2, "accountName");
 function ordersFrom(env) {
   return {
-    products: /* @__PURE__ */ __name(async () => accountProducts(env), "products"),
+    products: /* @__PURE__ */ __name((accountId) => accountProducts(env, accountId), "products"),
     resume: /* @__PURE__ */ __name((uid, orderId, accountId) => resumeAccountOrder(env, uid, orderId, accountId), "resume"),
     create: /* @__PURE__ */ __name((input2) => createAccountOrder(env, input2), "create"),
     status: /* @__PURE__ */ __name((accountId, orderId) => accountOrderStatus(env, accountId, orderId), "status"),
@@ -22702,7 +22824,7 @@ async function firstBox(request, ctx, orders, orderId) {
     return json(await orders.firstStatus(uid, orderId));
   }
   if (request.method === "GET")
-    return json({ products: await orders.products() });
+    return json({ products: await orders.products(null) });
   if (request.method !== "POST")
     return json({ error: "method not allowed" }, 405);
   const input2 = await body(request);
@@ -22715,7 +22837,7 @@ async function firstBox(request, ctx, orders, orderId) {
       { error: "Only a product, an agent name and an account name" },
       400
     );
-  const name = accountName(input2.account_name);
+  const name = accountName2(input2.account_name);
   if (!name)
     return json(
       {
@@ -22768,7 +22890,7 @@ async function orderRoute(request, ctx, orders, accountId, orderId) {
     return json({ error: "method not allowed" }, 405);
   await authorize(dir, ctx.identity, accountId, "boxes.buy");
   if (request.method === "GET")
-    return json({ products: await orders.products() });
+    return json({ products: await orders.products(accountId) });
   const input2 = await body(request);
   if (typeof input2.request_id !== "string" || !ORDER_ID.test(input2.request_id))
     return json({ error: "A purchase request ID is required" }, 400);
@@ -23086,6 +23208,322 @@ var handleGrants = /* @__PURE__ */ __name(async (request, ctx) => {
   return json({ ok: true });
 }, "handleGrants");
 
+// worker/routes/me-account.ts
+var CLIENT_ID = "console-account";
+var DONE_PATH = "/api/me/account/done";
+var PAGE = "/settings/security";
+var TOKEN_COOKIE = "__Host-af-account";
+var FLOW_COOKIE = "__Host-af-account-flow";
+var FLOW_SECONDS = 600;
+var ADD = {
+  name: "UPDATE_PROFILE",
+  password: "UPDATE_PASSWORD",
+  "code-app": "CONFIGURE_TOTP",
+  "recovery-codes": "CONFIGURE_RECOVERY_AUTHN_CODES",
+  passkey: "webauthn-register-passwordless",
+  "security-key": "webauthn-register"
+};
+var STATUS = /* @__PURE__ */ new Set(["success", "cancelled", "error"]);
+var ID = /^[0-9a-zA-Z-]{1,64}$/;
+var ALIAS = /^[a-z0-9-]{1,32}$/;
+var enc = new TextEncoder();
+var dec = new TextDecoder();
+function b64url(bytes) {
+  let s = "";
+  for (const b of bytes) s += String.fromCharCode(b);
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+__name(b64url, "b64url");
+function fromB64url(s) {
+  const b = atob(s.replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(b, (c) => c.charCodeAt(0));
+}
+__name(fromB64url, "fromB64url");
+async function cookieKey(source) {
+  const base = await crypto.subtle.importKey(
+    "raw",
+    enc.encode(source),
+    "HKDF",
+    false,
+    ["deriveKey"]
+  );
+  return crypto.subtle.deriveKey(
+    {
+      name: "HKDF",
+      hash: "SHA-256",
+      salt: enc.encode("arcforge-console"),
+      info: enc.encode("me-account-cookie-v1")
+    },
+    base,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"]
+  );
+}
+__name(cookieKey, "cookieKey");
+async function seal(key, value) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(
+    await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv },
+      key,
+      enc.encode(JSON.stringify(value))
+    )
+  );
+  const out = new Uint8Array(iv.length + ct.length);
+  out.set(iv);
+  out.set(ct, iv.length);
+  return b64url(out);
+}
+__name(seal, "seal");
+async function open(key, sealed, now) {
+  if (!sealed) return null;
+  try {
+    const raw = fromB64url(sealed);
+    const pt = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: raw.slice(0, 12) },
+      key,
+      raw.slice(12)
+    );
+    const v = JSON.parse(dec.decode(pt));
+    return typeof v.exp === "number" && v.exp > now ? v : null;
+  } catch {
+    return null;
+  }
+}
+__name(open, "open");
+function cookieOf(request, name) {
+  for (const part of (request.headers.get("cookie") ?? "").split(";")) {
+    const [k, ...v] = part.trim().split("=");
+    if (k === name) return v.join("=");
+  }
+  return void 0;
+}
+__name(cookieOf, "cookieOf");
+function setCookie(name, value, seconds) {
+  return `${name}=${value}; Path=/; Max-Age=${seconds}; HttpOnly; Secure; SameSite=Lax`;
+}
+__name(setCookie, "setCookie");
+async function challengeOf(verifier) {
+  return b64url(
+    new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(verifier)))
+  );
+}
+__name(challengeOf, "challengeOf");
+function issuerUrl(issuer, path) {
+  return `${issuer.replace(/\/+$/, "")}${path}`;
+}
+__name(issuerUrl, "issuerUrl");
+async function start(ctx, key, now, opts) {
+  const { issuer } = ctx.meAccount;
+  const flow = {
+    state: b64url(crypto.getRandomValues(new Uint8Array(24))),
+    verifier: b64url(crypto.getRandomValues(new Uint8Array(32))),
+    silent: opts.silent,
+    action: opts.action,
+    exp: now + FLOW_SECONDS * 1e3
+  };
+  const q = new URLSearchParams({
+    client_id: CLIENT_ID,
+    redirect_uri: `${ctx.url.origin}${DONE_PATH}`,
+    response_type: "code",
+    scope: "openid",
+    state: flow.state,
+    code_challenge: await challengeOf(flow.verifier),
+    code_challenge_method: "S256"
+  });
+  if (opts.silent) q.set("prompt", "none");
+  if (opts.action) q.set("kc_action", opts.action);
+  return new Response(null, {
+    status: 302,
+    headers: {
+      location: `${issuerUrl(issuer, "/protocol/openid-connect/auth")}?${q}`,
+      "set-cookie": setCookie(FLOW_COOKIE, await seal(key, flow), FLOW_SECONDS),
+      "cache-control": "no-store"
+    }
+  });
+}
+__name(start, "start");
+function subOf(token) {
+  try {
+    const body4 = JSON.parse(dec.decode(fromB64url(token.split(".")[1])));
+    return typeof body4.sub === "string" ? body4.sub : null;
+  } catch {
+    return null;
+  }
+}
+__name(subOf, "subOf");
+function back(done2, cookies) {
+  const headers2 = new Headers({
+    location: done2 ? `${PAGE}?done=${done2}` : PAGE,
+    "cache-control": "no-store"
+  });
+  for (const c of cookies) headers2.append("set-cookie", c);
+  return new Response(null, { status: 302, headers: headers2 });
+}
+__name(back, "back");
+async function done(request, ctx, key, now) {
+  const p = ctx.url.searchParams;
+  const flow = await open(key, cookieOf(request, FLOW_COOKIE), now);
+  const clearFlow = setCookie(FLOW_COOKIE, "", 0);
+  const status2 = p.get("kc_action_status");
+  const shown = status2 ? STATUS.has(status2) ? status2 : "error" : null;
+  if (!flow || p.get("state") !== flow.state) return back("error", [clearFlow]);
+  if (p.get("error") === "login_required" && flow.silent)
+    return start(ctx, key, now, { silent: false, action: flow.action });
+  const code = p.get("code");
+  if (!code) return back(shown ?? "error", [clearFlow]);
+  const res = await fetch(
+    issuerUrl(ctx.meAccount.issuer, "/protocol/openid-connect/token"),
+    {
+      method: "POST",
+      body: new URLSearchParams({
+        grant_type: "authorization_code",
+        client_id: CLIENT_ID,
+        code,
+        redirect_uri: `${ctx.url.origin}${DONE_PATH}`,
+        code_verifier: flow.verifier
+      })
+    }
+  );
+  if (!res.ok) return back("error", [clearFlow]);
+  const body4 = await res.json();
+  const token = body4.access_token ?? "";
+  const sub = subOf(token);
+  if (!sub || sub !== ctx.identity.uid) return back("error", [clearFlow]);
+  const seconds = Math.max(0, Math.min(300, (body4.expires_in ?? 0) - 10));
+  const held2 = { token, sub, exp: now + seconds * 1e3 };
+  return back(shown, [
+    clearFlow,
+    setCookie(TOKEN_COOKIE, await seal(key, held2), seconds)
+  ]);
+}
+__name(done, "done");
+var NeedSignIn = class extends Error {
+  static {
+    __name(this, "NeedSignIn");
+  }
+};
+async function held(request, ctx, key, now) {
+  const h = await open(key, cookieOf(request, TOKEN_COOKIE), now);
+  if (!h || h.sub !== ctx.identity.uid) throw new NeedSignIn();
+  return h.token;
+}
+__name(held, "held");
+async function account(ctx, token, method, path) {
+  const res = await fetch(issuerUrl(ctx.meAccount.issuer, `/account${path}`), {
+    method,
+    headers: {
+      authorization: `Bearer ${token}`,
+      accept: "application/json"
+    }
+  });
+  if (res.status === 401) throw new NeedSignIn();
+  if (!res.ok)
+    throw new KeycloakError(res.status === 404 ? 502 : res.status, "account");
+  return res;
+}
+__name(account, "account");
+async function overview(ctx, token) {
+  const [profile, creds, devices, linked] = await Promise.all([
+    account(ctx, token, "GET", "").then((r) => r.json()),
+    account(ctx, token, "GET", "/credentials").then(
+      (r) => r.json()
+    ),
+    account(ctx, token, "GET", "/sessions/devices").then(
+      (r) => r.json()
+    ),
+    account(ctx, token, "GET", "/linked-accounts").then(
+      (r) => r.json()
+    )
+  ]);
+  return {
+    profile: {
+      email: profile.email ?? "",
+      firstName: profile.firstName ?? "",
+      lastName: profile.lastName ?? ""
+    },
+    // Only id, type, label and date: never the credential data.
+    methods: creds.flatMap(
+      (g) => (g.userCredentialMetadatas ?? []).map((m) => ({
+        id: m.credential.id,
+        type: m.credential.type,
+        label: m.credential.userLabel ?? "",
+        created: m.credential.createdDate ?? null
+      }))
+    ),
+    sessions: devices.flatMap(
+      (d) => (d.sessions ?? []).map((s) => ({
+        id: s.id,
+        device: [d.browser, d.os].filter(Boolean).join(" on "),
+        ip: s.ipAddress ?? "",
+        started: s.started ?? null,
+        lastAccess: s.lastAccess ?? null,
+        current: !!s.current
+      }))
+    ),
+    linked: linked.map((l) => ({
+      alias: l.providerAlias,
+      name: l.displayName ?? l.providerAlias,
+      connected: !!l.connected,
+      username: l.linkedUsername ?? ""
+    }))
+  };
+}
+__name(overview, "overview");
+var BASE = "/api/me/account";
+var handleMeAccount = /* @__PURE__ */ __name(async (request, ctx) => {
+  const { url } = ctx;
+  if (url.pathname !== BASE && !url.pathname.startsWith(`${BASE}/`)) return null;
+  if (!ctx.meAccount || !ctx.identity.uid) throw new HttpError(404, "not found");
+  const key = await cookieKey(ctx.meAccount.keySource);
+  const now = Date.now();
+  const path = url.pathname.slice(BASE.length);
+  if (request.method === "GET" && path === "/done")
+    return done(request, ctx, key, now);
+  if (request.method === "GET" && path === "/connect")
+    return start(ctx, key, now, { silent: true });
+  if (request.method === "GET" && path === "/action") {
+    const p = url.searchParams;
+    const add = p.get("add");
+    const remove = p.get("remove");
+    const link = p.get("link");
+    const given = [add, remove, link].filter((v) => v !== null);
+    let action;
+    if (given.length === 1) {
+      if (add) action = ADD[add];
+      else if (remove && ID.test(remove)) action = `delete_credential:${remove}`;
+      else if (link && ALIAS.test(link)) action = `idp_link:${link}`;
+    }
+    if (!action) throw new HttpError(400, "unknown action");
+    return start(ctx, key, now, { silent: true, action });
+  }
+  try {
+    const token = await held(request, ctx, key, now);
+    if (request.method === "GET" && path === "")
+      return json(await overview(ctx, token));
+    if (request.method === "POST" && path === "/sign-out") {
+      const { id } = await request.json().catch(() => ({}));
+      if (typeof id !== "string" || !ID.test(id))
+        throw new HttpError(400, "which device?");
+      await account(ctx, token, "DELETE", `/sessions/${id}`);
+      return json({ ok: true });
+    }
+    if (request.method === "POST" && path === "/unlink") {
+      const { alias } = await request.json().catch(() => ({}));
+      if (typeof alias !== "string" || !ALIAS.test(alias))
+        throw new HttpError(400, "which provider?");
+      await account(ctx, token, "DELETE", `/linked-accounts/${alias}`);
+      return json({ ok: true });
+    }
+  } catch (e) {
+    if (e instanceof NeedSignIn)
+      return json({ error: "sign in again", connect: `${BASE}/connect` }, 401);
+    throw e;
+  }
+  throw new HttpError(404, "not found");
+}, "handleMeAccount");
+
 // worker/routes/team.ts
 var UID3 = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 var PATHS = {
@@ -23234,7 +23672,7 @@ var BOX_ID2 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
 var ORDER = new RegExp(`^/api/runner/orders/${UUID2}$`);
 var STATES = ["building", "built", "halted"];
 var MAX_BODY = 1024;
-var PAGE = 20;
+var PAGE2 = 20;
 var BadRequest2 = class extends Error {
   static {
     __name(this, "BadRequest");
@@ -23309,7 +23747,7 @@ async function openOrders(db) {
           AND o.created_by IS NOT NULL AND o.agent_name IS NOT NULL
           AND (r.state IS NULL OR r.state != 'built')
         ORDER BY r.state = 'halted', o.paid_at, o.id LIMIT ?`
-  ).bind(PAGE).all();
+  ).bind(PAGE2).all();
   return rows2.results.map((r) => ({
     order_id: r.order_id,
     account_id: r.account_id,
@@ -23341,7 +23779,7 @@ async function reportOrder(db, orderId, value) {
   ).bind(orderId).first();
   if (!paid) return json({ error: "not found" }, 404);
   const now = Date.now();
-  const done = await db.prepare(
+  const done2 = await db.prepare(
     `INSERT INTO runner_orders (order_id, state, stage, box_id, updated_at)
        VALUES (?1, ?2, ?3, ?4, ?5)
        ON CONFLICT(order_id) DO UPDATE SET
@@ -23350,7 +23788,7 @@ async function reportOrder(db, orderId, value) {
               OR (?2 = 'built' AND runner_orders.box_id = ?4))
          AND (runner_orders.box_id IS NULL OR ?4 IS NULL OR runner_orders.box_id = ?4)`
   ).bind(orderId, state, stage, boxId, now).run();
-  if (!done.meta.changes)
+  if (!done2.meta.changes)
     return json({ error: "the order is built, or names another box" }, 409);
   return json({ order_id: orderId, state, stage, box_id: boxId });
 }
@@ -23364,7 +23802,8 @@ var routes = [
   handleGrants,
   handleCancelFeedback,
   handleTeam,
-  handleBoxes
+  handleBoxes,
+  handleMeAccount
 ];
 var MAX_BODY2 = 8 * 1024;
 function writeRefused(request, env) {
@@ -23408,7 +23847,8 @@ async function handleApi(request, env, deps = {}) {
     claws: env.CLAWS,
     queue: env.PROVISIONING_QUEUE,
     checkout: env,
-    staffAccount: env.STAFF_ACCOUNT_ID || void 0
+    staffAccount: env.STAFF_ACCOUNT_ID || void 0,
+    meAccount: env.KEYCLOAK_ISSUER && env.KEYCLOAK_CLIENT_SECRET ? { issuer: env.KEYCLOAK_ISSUER, keySource: env.KEYCLOAK_CLIENT_SECRET } : void 0
   };
   try {
     for (const route of routes) {

@@ -217,7 +217,9 @@ Samuel's go on that record is the approval. Aegis and ordinary requests are
 refused on this certificate route (ordinary operators already have
 `platform-tofu apply`). Dedicated sudo grants only
 `platform-reviewed-apply tofu/<named stack> SHA <add> <change>`, never
-platform-tofu itself.
+platform-tofu itself. `0 0` is an output-only apply (#1415): it runs only
+when the plan changes an output and no resource, for example after an apply
+whose provider erred once its changes were made.
 
 The root helper takes the source as `platform-reviewed-plan` does (main
 ancestry, fresh private tree, shared role lock). It then runs platform-tofu
@@ -259,6 +261,7 @@ empty input, but the key input job.
 | `1166 console-stripe-values SHA` | `platform-console stripe-values SHA` | Root reads tofu/stripe's outputs and places the webhook secret, price IDs, credit packs and coupons in the console env files |
 | `1166 console-runner-token SHA` | `platform-console runner-token SHA` | Root reads tofu/console's order runner token and places it as `order-runner/runner-api-token.json` |
 | `1166 console-account-values SHA` | `platform-console account-values SHA` | Root reads the console-accounts client secret and the Keycloak admin API service token from OpenBao (the gateway's certificate sign-in), and the admin API address from tofu/keycloak-host's outputs, and places the four values in `apply/console.env` |
+| `1166 console-metronome-values SHA` | `platform-console metronome-values SHA` | Root reads the console Metronome key in `apply/console.env`, finds or makes (by fixed name) the `router_usage` metric, the products AI use, Prepaid credit and Plan AI allowance, and the AUD rate card with AI use at our cost (`catalogue/router.json` `router_aud_per_usd`), and places the five IDs as `TF_VAR_metronome_config` in both console env files |
 | `1118 tofu-apply-vultr-identities SHA <add> <change>` | `platform-reviewed-apply` | The bounded apply above, for the two `tofu/customers` service users |
 | `1166 order-vultr-keys SHA` | `platform-order-setup vultr-keys SHA` | Root runs `vultr-place-keys --only customers-read` and `--only customers` (a dry run of both first) |
 | `1166 order-stripe-state-key SHA` | `platform-order-setup stripe-state-key SHA` | Makes the tofu/stripe state passphrase once and prints its SOPS ciphertext for a reviewed pull request (`secrets/tofu-state/stripe.sops.yaml`); a second run prints the same ciphertext |
@@ -272,7 +275,8 @@ empty input, but the key input job.
 | `1166 order-remove-key-vultr-owner` | `platform-order-setup remove-key vultr-owner` | Takes the one-time Vultr owner key out of `apply/vultr-identities.env` (tofu/vultr-identities README, step 6) |
 
 These jobs give Arc one more apply stack, four jobs that move a secret
-inside the gateway, five jobs that mint a key with a person's approval and
+inside the gateway, one job that uses a secret there without moving it
+(`console-metronome-values`: the key stays in the job's process), five jobs that mint a key with a person's approval and
 the key input job. In three copy jobs (`console-stripe-values`,
 `console-runner-token`, `order-vultr-keys`), root copies the value from
 OpenTofu state to its fixed file; in `console-account-values`, root copies
@@ -537,6 +541,34 @@ own machine, where Samuel can sign in and touch his YubiKey.
   input job only, never to chat, a log or model input.
 - The gateway jobs on this route (the SSH wires) are not browser work. They
   do not change.
+
+##### Which OpenClaw tool drives the browser on a seat
+
+Samuel's rule, 15 November 2026: Arc never uses a Chrome user profile on a
+seat, not even the seat's own signed-in Chrome. Chrome with user profiles on
+the virtual desktops does not work well. Arc uses a separate, managed browser
+that OpenClaw starts with its own data folder.
+
+| The page needs | Use | Samuel's hand step |
+|---|---|---|
+| Any web page on a seat (staff console, GitHub, provider consoles) | The `browser` tool with the managed profile (`driver: "openclaw"`, built-in name `openclaw`), sent to the seat's node | Sign in once in that browser and touch the YubiKey when the page asks |
+| A native window that is not a web page | The `computer` tool, window actions | None |
+
+- Do not use `profile="user"`, an `existing-session` profile, or an
+  attach-only CDP profile on a seat. Do not use the `computer` tool's
+  `get_browser_state` or `browser_prepare` on a seat's own Chrome. That route
+  refuses with `browser_consent_required` by upstream design (#1166, 15
+  November). Do not retry it.
+- The managed browser keeps its sign-ins in its own data folder, so one
+  sign-in lasts across sittings until it expires.
+- The seat's node must have the approved `browser.proxy` command. When the
+  node sets `nodeHost.browserProxy.allowProfiles`, the managed profile must
+  be on that list, or the node refuses with `browser profile not allowed`.
+  A change to that list or to the node's `browser.profiles` is a seat config
+  change: it needs a Deploy record and Samuel's go.
+- Sources: upstream `docs/tools/browser/profiles.md`,
+  `docs/tools/browser/remote.md` ("Node browser proxy") and
+  `docs/nodes/computer-use.md` ("Browser profiles").
 
 Three more wire forms on the same certificate route. None adds a sudo rule:
 

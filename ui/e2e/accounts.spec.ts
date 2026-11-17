@@ -11,7 +11,7 @@ import {
   useArcforgeBrowserFlow,
 } from './keycloak'
 
-// Customer accounts on the real Keycloak (platform#821, tofu/keycloak
+// Customer accounts on the real Keycloak (tofu/keycloak
 // accounts.tf). Set-up copies that file through the admin API: the
 // console-accounts machine key with manage-organizations, the fine-grained
 // user scopes view, manage-group-membership and map-roles, and map-role on

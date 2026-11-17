@@ -112,6 +112,7 @@ categories:
       - "tofu/wazuh-host/**"
       - "ansible/roles/security-agent/**"
       - "scripts/wazuh/**"
+      - "scripts/leak-guard/**"
 
 # Manifests are analyzed for dependency-field changes. Lockfiles can be
 # autoscrubbed under the existing guard rules; other dependency files cannot.

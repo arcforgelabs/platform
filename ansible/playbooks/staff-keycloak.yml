@@ -1,5 +1,5 @@
 ---
-# prod-staff-keycloak after first boot (platform#599 step 3). Run on
+# prod-staff-keycloak after first boot. Run on
 # prod-forge-gateway by `sudo -n platform-staff-keycloak check|apply <commit>`,
 # while the door is open (tofu/staff-keycloak-host/door.tf). It reaches the
 # host over the tailnet as root with the root-only staff-keycloak-deploy key.

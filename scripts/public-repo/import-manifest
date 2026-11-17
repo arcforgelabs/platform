@@ -1,0 +1,272 @@
+#!/usr/bin/env python3
+"""Build the file list of the new public repo from the allow list (platform#1306, step 8).
+
+    import-manifest check [<commit>]           the manifest fits the tree (CI runs this)
+    import-manifest build <commit> <out.json>  the export manifest, with the guards
+
+`check` proves the allow list itself: each include path exists, each exclude
+sits inside an include, each built bundle folder has a [[bundle]] entry, and
+a dropped bundle names its build. It passes on today's tree.
+
+`build` lists every file that goes into the one clean commit, with its git
+mode and blob id, and runs the publication guards over those files only:
+
+- a REFUSED file (SOPS files, customer records, secret register, staff list,
+  Deploy drafts, handover state, exception rows) is a blocker, whatever the
+  manifest says;
+- a workflow or action whose `runs-on` is not a GitHub-hosted label (also
+  through an expression), or whose `uses:` is not a GitHub-owned action at a
+  full commit or a local path, is a blocker: the public repo never selects
+  our own CI box and runs no outside reusable workflow;
+- CODEOWNERS must have no catch-all line and must name the security team as
+  the only owner of each gate path (step 1h);
+- a mention in an exported file of an excluded path is a warning: public
+  code that reads a private file breaks after the move.
+
+`build` exits 1 while a blocker is open and still writes the manifest, with
+"ok": false, so the blockers can be read. The move day records the source
+commit and `export_digest` of an ok manifest (issue, "Move day").
+
+It reads git objects only (git ls-tree, git cat-file). It changes nothing,
+makes no network call and pushes nothing. It is no secret scanner: guard 6a
+(the trusted check before publication) still scans the outbound bytes.
+"""
+import fnmatch
+import hashlib
+import json
+import re
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+MANIFEST = HERE / "import-manifest.toml"
+
+# One home in the private repo, never exported. Globs; "*" also crosses "/".
+REFUSED = (
+    ".sops.yaml", "*.sops.yaml", "*.sops.json", "*.sops.env",
+    "secrets/*", "customers/*", "docs/secrets/register.toml", "*staff.auto.tfvars",
+    "docs/handover/state.md", "docs/deploy-drafts/*", "docs/*-exceptions.md",
+)
+REFUSED_EXCEPT = ("secrets/age-recipients/*", "customers/README.md")
+
+HOSTED = re.compile(r"^(ubuntu|windows|macos)-(latest|slim|[0-9][0-9.]*(-arm)?)$")
+PINNED = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(/[A-Za-z0-9_./-]+)?@[0-9a-f]{40}$")
+GITHUB_OWNERS = ("actions/", "github/")
+BUNDLE = re.compile(r"^(tofu/[^/]+/bundle/)")
+
+
+class ManifestError(Exception):
+    pass
+
+
+def git(repo: Path, *args: str, data: bytes | None = None) -> bytes:
+    return subprocess.run(("git", "-C", str(repo), *args), input=data, check=True,
+                          capture_output=True).stdout
+
+
+def matches(rule: str, path: str) -> bool:
+    if "*" in rule:
+        return fnmatch.fnmatchcase(path, rule)
+    return path == rule or (rule.endswith("/") and path.startswith(rule))
+
+
+def load(path: Path = MANIFEST) -> dict:
+    with open(path, "rb") as f:
+        m = tomllib.load(f)
+    if m.get("form") != 1:
+        raise ManifestError("unknown manifest form")
+    for kind in ("include", "exclude", "bundle"):
+        for row in m.get(kind, []):
+            if not row.get("path") or (kind != "bundle" and not row.get("why")):
+                raise ManifestError(f"[[{kind}]] needs path and why: {row}")
+    return m
+
+
+def tree(repo: Path, commit: str) -> list[tuple[str, str, str, str]]:
+    """(mode, type, object, path) of each entry at the commit, submodule links included."""
+    out = []
+    for rec in git(repo, "ls-tree", "-r", "-z", "--full-tree", commit).split(b"\0"):
+        if rec:
+            meta, path = rec.decode().split("\t", 1)
+            mode, kind, obj = meta.split()
+            out.append((mode, kind, obj, path))
+    return out
+
+
+def exported(m: dict, path: str) -> bool:
+    return (any(matches(r["path"], path) for r in m.get("include", []))
+            and not any(matches(r["path"], path) for r in m.get("exclude", [])))
+
+
+def refused(path: str) -> bool:
+    return (any(fnmatch.fnmatchcase(path, g) for g in REFUSED)
+            and not any(fnmatch.fnmatchcase(path, g) for g in REFUSED_EXCEPT))
+
+
+def check(m: dict, paths: list[str]) -> list[str]:
+    """Problems of the manifest against the tree. Empty list = the manifest fits."""
+    problems = []
+    for r in m.get("include", []):
+        if not any(matches(r["path"], p) for p in paths):
+            problems.append(f"include {r['path']} names no file")
+    for r in m.get("exclude", []):
+        if not any(matches(i["path"], r["path"].split("*")[0]) or r["path"].startswith(i["path"])
+                   for i in m.get("include", [])):
+            problems.append(f"exclude {r['path']} is not inside an include")
+        if not any(matches(r["path"], p) for p in paths):
+            problems.append(f"exclude {r['path']} names no file")
+    declared = {b["path"]: b for b in m.get("bundle", [])}
+    found = {mt.group(1) for p in paths if (mt := BUNDLE.match(p))
+             and any(matches(i["path"], p) for i in m.get("include", []))}
+    for folder in sorted(found - set(declared)):
+        problems.append(f"bundle {folder} has no [[bundle]] entry")
+    for folder, b in sorted(declared.items()):
+        if folder not in found:
+            problems.append(f"[[bundle]] {folder} names no bundle")
+        if not isinstance(b.get("keep"), bool):
+            problems.append(f"[[bundle]] {folder} needs keep = true or false")
+        elif not b.get("build"):
+            problems.append(f"[[bundle]] {folder} needs build: the job or script that makes it")
+        dropped = any(exported(m, p) is False and p.startswith(folder) for p in paths)
+        kept = any(exported(m, p) for p in paths if p.startswith(folder))
+        if b.get("keep") is False and kept:
+            problems.append(f"[[bundle]] {folder} has keep = false but is exported; add an exclude")
+        if b.get("keep") is True and dropped:
+            problems.append(f"[[bundle]] {folder} has keep = true but is excluded")
+    return problems
+
+
+def runs_on_values(text: str) -> list[str]:
+    """The text after each `runs-on:`; an empty string for a block form."""
+    return [mt.group(1).strip() for mt in re.finditer(r"^\s*runs-on:[ \t]*(.*)$", text, re.M)]
+
+
+def uses_values(text: str) -> list[str]:
+    return [mt.group(1).strip().strip("'\"") for mt in
+            re.finditer(r"^\s*(?:-\s*)?uses:[ \t]*([^\s#]+)", text, re.M)]
+
+
+def workflow_blockers(path: str, text: str) -> list[str]:
+    out = []
+    for value in runs_on_values(text):
+        label = value.strip("'\"")
+        if "self-hosted" in value or not HOSTED.match(label):
+            out.append(f"{path}: runs-on {value or '(block)'!s} is not one GitHub-hosted label")
+    for use in uses_values(text):
+        if use.startswith("./"):
+            continue
+        if not use.startswith(GITHUB_OWNERS):
+            out.append(f"{path}: uses {use} is not a GitHub-owned action")
+        elif not PINNED.match(use):
+            out.append(f"{path}: uses {use} is not pinned to a full commit")
+    return out
+
+
+def codeowners_blockers(m: dict, text: str | None) -> list[str]:
+    rule = m.get("codeowners", {})
+    team, gates = rule.get("team"), rule.get("gate_paths", [])
+    if text is None:
+        return [".github/CODEOWNERS is not exported"]
+    out, owners = [], {}
+    for line in text.splitlines():
+        line = line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        pattern, *names = line.split()
+        if pattern in ("*", "/*", "**", "/**"):
+            out.append(f"CODEOWNERS: catch-all line {pattern} makes every file need an owner review")
+        owners[pattern] = names
+    for gate in gates:
+        if owners.get(gate) != [team]:
+            out.append(f"CODEOWNERS: {gate} must be owned by {team} only (now {owners.get(gate)})")
+    return out
+
+
+def blob_text(repo: Path, obj: str) -> str | None:
+    raw = git(repo, "cat-file", "blob", obj)
+    if len(raw) > 1_000_000 or b"\0" in raw[:8192]:
+        return None
+    return raw.decode("utf-8", errors="replace")
+
+
+def build(repo: Path, commit: str, m: dict) -> dict:
+    commit = git(repo, "rev-parse", "--verify", f"{commit}^{{commit}}").decode().strip()
+    entries = tree(repo, commit)
+    paths = [e[3] for e in entries]
+    blockers = [f"manifest: {p}" for p in check(m, paths)]
+    files = [e for e in entries if exported(m, e[3])]
+    texts = {}
+    for mode, kind, obj, path in files:
+        if refused(path):
+            blockers.append(f"{path}: refused; its one home is the private repo")
+        if kind == "blob":
+            wanted = (path.startswith(".github/workflows/") or path.startswith(".github/actions/")
+                      or path == ".github/CODEOWNERS" or path.endswith((".md", ".py", ".sh", ".yml",
+                                                                         ".yaml", ".tf", ".toml", ".json",
+                                                                         ".mjs", ".js", ".ts")))
+            if wanted:
+                texts[path] = blob_text(repo, obj)
+    for path, text in texts.items():
+        if text and (path.startswith(".github/workflows/") or path.startswith(".github/actions/")) \
+                and path.endswith((".yml", ".yaml")):
+            blockers += workflow_blockers(path, text)
+    blockers += codeowners_blockers(m, texts.get(".github/CODEOWNERS"))
+    blockers = list(dict.fromkeys(blockers))  # one line per distinct blocker
+    # Exact private paths that public files still name.
+    private = sorted({p for p in paths if not exported(m, p)})
+    named = [r["path"] for r in m.get("exclude", []) if "*" not in r["path"]]
+    warnings = []
+    for target in named:
+        hits = sorted(p for p, t in texts.items() if t and target in t)
+        if hits:
+            warnings.append({"private_path": target, "named_in": len(hits), "first": hits[:5]})
+    lines = "".join(f"{mode} {obj} {path}\n" for mode, _, obj, path in sorted(files, key=lambda e: e[3]))
+    bundles = [{"path": b["path"], "keep": b["keep"], "build": b["build"],
+                "files": sum(1 for f in files if f[3].startswith(b["path"]))}
+               for b in m.get("bundle", [])]
+    return {
+        "form": 1,
+        "source_commit": commit,
+        "ok": not blockers,
+        "blockers": blockers,
+        "warnings": warnings,
+        "exported_files": len(files),
+        "private_files": len(private),
+        "bundles": bundles,
+        "export_digest": hashlib.sha256(lines.encode()).hexdigest(),
+        "files": [{"path": p, "mode": mode, "object": obj} for mode, _, obj, p in
+                  sorted(files, key=lambda e: e[3])],
+    }
+
+
+def main(argv: list[str]) -> int:
+    repo = HERE.parents[1]
+    try:
+        m = load()
+        if argv[:1] == ["check"] and len(argv) <= 2:
+            commit = argv[1] if len(argv) == 2 else "HEAD"
+            problems = check(m, [e[3] for e in tree(repo, commit)])
+            for p in problems:
+                print(f"import-manifest: {p}", file=sys.stderr)
+            print(f"import-manifest: {'ok' if not problems else f'{len(problems)} problem(s)'}")
+            return 1 if problems else 0
+        if argv[:1] == ["build"] and len(argv) == 3:
+            result = build(repo, argv[1], m)
+            Path(argv[2]).write_text(json.dumps(result, indent=1) + "\n")
+            print(f"import-manifest: {result['exported_files']} files exported, "
+                  f"{result['private_files']} stay private, {len(result['blockers'])} blocker(s), "
+                  f"{len(result['warnings'])} warning(s); digest {result['export_digest'][:16]}")
+            for b in result["blockers"]:
+                print(f"  blocker: {b}", file=sys.stderr)
+            return 0 if result["ok"] else 1
+    except (ManifestError, subprocess.CalledProcessError, OSError, tomllib.TOMLDecodeError) as e:
+        print(f"import-manifest: {type(e).__name__}: {e}", file=sys.stderr)
+        return 2
+    print(__doc__.split("\n\n")[1], file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

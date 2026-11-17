@@ -25,7 +25,7 @@ variables {
   checkout_coupons   = { "arcforge-team-server" = { coupon = "coupon_synthetic", products = ["team-server"] } }
 }
 
-# The console with its checkout open (platform#1166 step 12, Deploy #1294):
+# The console with its checkout open:
 # the Worker from the bundle of this commit at its address, the order
 # database bound (migrations 0001 to 0008 run before the apply), the runner
 # API and the checkout with the live publishable key. No account value and no
@@ -45,8 +45,8 @@ run "the_switches_as_they_stand" {
   }
 
   assert {
-    condition     = toset([for b in cloudflare_workers_script.console["console"].bindings : b.name]) == toset(["ASSETS", "CLAWS", "ACCESS_TEAM_DOMAIN", "ACCESS_AUD", "ACCOUNTS_URL", "RUNNER_ACCESS_AUD", "RUNNER_CLIENT_ID", "CHECKOUT_DB", "CHECKOUT_LIMITER", "CHECKOUT_ORIGIN", "CHECKOUT_CATALOGUE", "STRIPE_PUBLISHABLE_KEY", "CHECKOUT_COUPONS", "TURNSTILE_SITE_KEY", "TURNSTILE_SECRET_KEY", "SENTRY_DSN", "CONSOLE_ORIGIN"])
-    error_message = "With no apply-env values, the Worker gets the runner API, the order database and the checkout bindings, and no credits or GST binding."
+    condition     = toset([for b in cloudflare_workers_script.console["console"].bindings : b.name]) == toset(["ASSETS", "CLAWS", "ACCESS_TEAM_DOMAIN", "ACCESS_AUD", "ACCOUNTS_URL", "RUNNER_ACCESS_AUD", "RUNNER_CLIENT_ID", "CHECKOUT_DB", "CHECKOUT_LIMITER", "CHECKOUT_ORIGIN", "CHECKOUT_CATALOGUE", "STRIPE_PUBLISHABLE_KEY", "CHECKOUT_COUPONS", "STRIPE_TAX", "TURNSTILE_SITE_KEY", "TURNSTILE_SECRET_KEY", "SENTRY_DSN", "CONSOLE_ORIGIN"])
+    error_message = "With no apply-env values, the Worker gets the runner API, the order database, the checkout bindings and Stripe Tax, and no credits or fixed GST binding."
   }
 
   assert {

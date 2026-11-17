@@ -32,7 +32,7 @@ for openai in false true; do
     continue
   fi
   # The main chat is sandboxed, with a writable agent folder and the
-  # Gateway-side tools (platform#569).
+  # Gateway-side tools.
   if HOME="$home" OPENCLAW_STATE_DIR="$home/.openclaw" OPENCLAW_CONFIG_PATH="$home/.openclaw/openclaw.json" "${openclaw[@]}" sandbox explain --json >"$work/explain" 2>"$work/out" &&
     node -e '
       const p = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).sandbox;
@@ -70,6 +70,32 @@ if HOME="$home" OPENCLAW_STATE_DIR="$home/.openclaw" OPENCLAW_CONFIG_PATH="$home
   echo "PASS clawrouter box"
 else
   echo "FAIL clawrouter box"
+  grep -v -i 'experimentalwarning\|trace-warnings' "$work/out" || true
+  fail=1
+fi
+
+# A box with a phone block and its Twilio sub-account
+# (docs/plans/customer-phone-numbers.md): the stock voice-call plugin entry must
+# pass the release too, with the token as a SecretRef and the box's voice host.
+home="$work/home-voice"
+mkdir -p "$home/.openclaw"
+ANSIBLE_LOCALHOST_WARNING=false ansible localhost -c local -i localhost, \
+  -m ansible.builtin.copy \
+  -a "dest=$home/.openclaw/openclaw.json content={{ lookup('ansible.builtin.template', '$role/templates/recommended-setup.json.j2') }}" \
+  -e "@$role/tests/recommended-setup-vars.yml" \
+  -e '{"openclaw_gateway_customer": {"id": "c0test", "phone": {"number": "+61871234567"}}, "openclaw_gateway_twilio_account_sid": "AC11111111111111111111111111111111"}' \
+  -e ansible_python_interpreter=auto_silent >/dev/null
+if HOME="$home" OPENCLAW_STATE_DIR="$home/.openclaw" OPENCLAW_CONFIG_PATH="$home/.openclaw/openclaw.json" "${openclaw[@]}" config validate >"$work/out" 2>&1 &&
+  node -e '
+    const v = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).plugins.entries["voice-call"];
+    const c = v.config;
+    if (!v.enabled || c.provider !== "twilio" || c.twilio.authToken.id !== "/voiceCall/twilioAuthToken" ||
+        c.publicUrl !== "https://c0test-voice.arcforge.space/voice/webhook" || c.serve.bind !== "127.0.0.1" ||
+        c.serve.port !== 3334 || c.fromNumber !== "+61871234567" || c.skipSignatureVerification) process.exit(1);' \
+    "$home/.openclaw/openclaw.json" 2>>"$work/out"; then
+  echo "PASS voice box"
+else
+  echo "FAIL voice box"
   grep -v -i 'experimentalwarning\|trace-warnings' "$work/out" || true
   fail=1
 fi

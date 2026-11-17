@@ -22,7 +22,7 @@ output "saml_signing_certificates" {
 }
 
 output "openbao_jwt" {
-  description = "What auth/jwt-staff pins (platform#220): bound_issuer, bound_audiences, and the ES256 public keys by key id. Pin a new key before it has the highest priority."
+  description = "What auth/jwt-staff pins: bound_issuer, bound_audiences, and the ES256 public keys by key id. Pin a new key before it has the highest priority."
   value = {
     bound_issuer    = "https://${var.fqdn}:8443/realms/staff"
     bound_audiences = ["openbao"]

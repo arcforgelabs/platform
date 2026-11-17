@@ -1,5 +1,5 @@
-# Preserve the existing customer names, sizes and tags. No tailnet
-# (platform#986): the tunnel starts at first boot and is the only way in, for
+# Preserve the existing customer names, sizes and tags. No tailnet:
+# the tunnel starts at first boot and is the only way in, for
 # customers and for the gateway's build runs alike. An existing host keeps
 # its first-boot data (gateway-host ignores metadata changes).
 module "host" {

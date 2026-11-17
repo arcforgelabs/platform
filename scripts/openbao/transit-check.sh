@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Read-only renewal evidence for the deployed main seal token (platform#778).
+# Read-only renewal evidence for the deployed main seal token.
 # The fixed gateway wrapper supplies no options. The token stays in pipes
 # and process memory. Do not renew it here: that would hide a failed renewer.
 # shellcheck source-path=SCRIPTDIR source=lib.sh

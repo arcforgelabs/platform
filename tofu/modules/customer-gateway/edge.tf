@@ -6,9 +6,10 @@ locals {
   hostname        = "${local.box_id}.${var.zone_name}"
   widget_hostname = "${local.box_id}-widgets.${var.zone_name}"
   ssh_hostname    = "${local.box_id}-ssh.${var.zone_name}"
+  voice_hostname  = var.voice ? "${local.box_id}-voice.${var.zone_name}" : ""
 }
 # The tunnel secret, made here so the token is built in code and a read-only
-# plan never reads it from Cloudflare (platform#633). It is in the encrypted
+# plan never reads it from Cloudflare. It is in the encrypted
 # state only. Setting it updates a tunnel made before in place (same id,
 # new secret), once; that host then needs the new token.
 resource "random_bytes" "tunnel_secret" {
@@ -21,12 +22,13 @@ module "edge" {
   hostname        = local.hostname
   widget_hostname = local.widget_hostname
   ssh_hostname    = local.ssh_hostname
-  # The token is built from this secret, never read (platform#633).
+  voice_hostname  = local.voice_hostname
+  # The token is built from this secret, never read.
   token_from_secret = true
   tunnel_secret     = random_bytes.tunnel_secret.base64
-  # The gateway's build runs reach sshd through the tunnel (platform#986).
+  # The gateway's build runs reach sshd through the tunnel.
   build_service_token_id = var.build_service_token_id
-  # Only the customer's grant opens support access (platform#986).
+  # Only the customer's grant opens support access.
   support_until      = var.support_until
   tunnel_name        = "${local.box_id}-gw"
   backup_bucket      = "${local.box_id}-gw-backups"

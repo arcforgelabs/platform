@@ -44,7 +44,7 @@ module "edge" {
   staff_emails     = var.account_access ? [] : var.staff.emails
   account_claim    = var.account_access ? local.box.account : ""
   support_group_id = cloudflare_zero_trust_access_group.support.id
-  # Internal host: our own staff, no customer grant (platform#986).
+  # Internal host: our own staff, no customer grant.
   support_until        = "always"
   account_id           = var.account_id
   zone_id              = data.cloudflare_zone.gateway.zone_id

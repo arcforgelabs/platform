@@ -1,8 +1,8 @@
 ---
-# Customer OpenClaw Gateways, one per box in customers/<client id>.yaml (platform#117).
+# Customer OpenClaw Gateways, one per box in customers/<client id>.yaml.
 # Run on prod-forge-gateway from a copy of a merged commit, after
-# tofu/customers has built the host. Customer hosts are not on the tailnet
-# (platform#986): it reaches each host's sshd through the host's own
+# tofu/customers has built the host. Customer hosts are not on the tailnet:
+# it reaches each host's sshd through the host's own
 # Cloudflare tunnel at <client id>-ssh.arcforge.space, as arcforge, with the
 # gateway's root-only customers-deploy key. cloudflared takes the build
 # service token from TUNNEL_SERVICE_TOKEN_ID and TUNNEL_SERVICE_TOKEN_SECRET,

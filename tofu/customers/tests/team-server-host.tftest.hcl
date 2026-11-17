@@ -1,7 +1,7 @@
 # Plans the stack against fake providers: no credential, no network. Run
 # from tofu/customers:
 #   tofu init -backend=false && tofu test
-# It proves the team server module alone (modules/team-server, platform#1097).
+# It proves the team server module alone (modules/team-server).
 
 mock_provider "cloudflare" {
   mock_data "cloudflare_zone" {
@@ -37,7 +37,7 @@ mock_provider "vultr" {
 }
 
 
-# A team server (platform#1097): the order runner writes build for it. It is
+# A team server: the order runner writes build for it. It is
 # a customer box with the same names and edge, on one bare metal host with
 # no tailnet. The standard box beside it stays a Linode.
 

@@ -49,7 +49,21 @@ elif a[:2] == ["sns", "list-subscriptions-by-topic"]:
 elif a[:2] == ["sesv2", "get-configuration-set"] or a[:2] in (["iam", "get-user"], ["budgets", "describe-budget"]):
     sys.exit(1)
 elif a[:2] == ["sesv2", "get-configuration-set-event-destinations"]:
-    print(json.dumps({"EventDestinations": []}))
+    types = os.environ.get("FAKE_DEST_TYPES")
+    print(json.dumps({"EventDestinations": [{"Name": "keycloak-mail-events", "MatchingEventTypes": types.split(",")}] if types else []}))
+elif a[:2] == ["sns", "get-sms-attributes"]:
+    print("0")
+elif a[:2] == ["organizations", "list-roots"]:
+    print("r-root")
+elif a[:2] == ["organizations", "describe-organization"]:
+    print("[]")
+elif a[:2] == ["organizations", "list-policies"] or a[:2] == ["organizations", "list-policies-for-target"]:
+    print(json.dumps({"Policies": []}))
+elif a[:2] == ["organizations", "create-policy"]:
+    open(d + "/scp.json", "w").write(open(arg("--content")[len("file://"):]).read())
+    print("p-guard")
+elif a[:2] == ["budgets", "create-budget"]:
+    open(d + "/budget-" + json.loads(arg("--budget"))["BudgetName"], "w").write(arg("--budget"))
 elif a[:2] == ["iam", "put-user-policy"]:
     open(d + "/policy.json", "w").write(arg("--policy-document"))
 elif a[:2] == ["sesv2", "get-email-identity"]:
@@ -117,13 +131,44 @@ class SesMail(unittest.TestCase):
         self.assertIn("create-user --path /keycloak-mail/", log)
         self.assertNotIn("login-profile", log)
 
+    def test_setup_alerts_by_email_only_without_delivery_delays(self):
+        self.run_script("setup", SOURCE_IPS="192.0.2.10/32", NOTIFY_EMAIL="ops@example.invalid")
+        log = self.log()
+        self.assertIn('"Sid":"EmailSubscriptionsOnly"', log)
+        self.assertIn('"MatchingEventTypes":["BOUNCE","COMPLAINT","REJECT","RENDERING_FAILURE"]', log)
+        self.assertNotIn("DELIVERY_DELAY", log)
+
+    def test_guards_close_every_paid_alert_path(self):
+        r = self.run_script("guards", NOTIFY_EMAIL="ops@example.invalid", FAKE_DEST_TYPES="BOUNCE,COMPLAINT,DELIVERY_DELAY")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        log = self.log().splitlines()
+        sms = next(i for i, l in enumerate(log) if "set-sms-attributes" in l)
+        attach = next(i for i, l in enumerate(log) if "attach-policy" in l)
+        self.assertLess(sms, attach)
+        self.assertIn("MonthlySpendLimit=0", log[sms])
+        self.assertIn("--target-id " + MAIL, log[attach])
+        self.assertTrue(any("update-configuration-set-event-destination" in l and "DELIVERY_DELAY" not in l for l in log))
+        scp = json.load(open(os.path.join(self.d, "scp.json")))["Statement"]
+        sids = {st["Sid"]: st for st in scp}
+        self.assertIn("sms-voice:*", sids["NoTextOrVoiceMessages"]["Action"])
+        self.assertEqual(sids["AlertsGoByEmailOnly"]["Condition"], {"StringNotEquals": {"sns:Protocol": "email"}})
+        self.assertEqual(sids["SydneyOnly"]["Condition"]["StringNotEquals"]["aws:RequestedRegion"], "ap-southeast-2")
+        budget = json.load(open(os.path.join(self.d, "budget-ses-mail-alerts-sns")))
+        self.assertEqual(budget["CostFilters"], {"LinkedAccount": [MAIL], "Service": ["Amazon Simple Notification Service"]})
+        self.assertIn("--account-id " + ADMIN, "\n".join(l for l in log if "create-budget" in l))
+
+    def test_guards_refuse_the_management_account(self):
+        r = self.run_script("guards", NOTIFY_EMAIL="ops@example.invalid", MAIL_ACCOUNT="self")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("attach-policy", self.log())
+
     def test_setup_needs_the_box_addresses(self):
         r = self.run_script("setup", NOTIFY_EMAIL="ops@example.invalid")
         self.assertNotEqual(r.returncode, 0)
         self.assertNotIn("put-user-policy", self.log())
 
     def test_smtp_key_goes_to_both_files_on_stdin_only(self):
-        r = self.run_script("smtp-key")
+        r = self.run_script("smtp-key", FAKE_DKIM="SUCCESS", FAKE_MAILFROM="SUCCESS")
         self.assertEqual(r.returncode, 0, r.stderr)
         pw = smtp_password(SECRET)
         self.assertRegex(pw, r"^[A-Za-z0-9+/]{44}$")
@@ -139,10 +184,17 @@ class SesMail(unittest.TestCase):
             self.assertNotIn(value, r.stdout + r.stderr)
 
     def test_smtp_key_refuses_a_third_key(self):
-        r = self.run_script("smtp-key", FAKE_KEYS="2")
+        r = self.run_script("smtp-key", FAKE_KEYS="2", FAKE_DKIM="SUCCESS", FAKE_MAILFROM="SUCCESS")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("revoke-older", r.stderr)
         self.assertNotIn("create-access-key", self.log())
+
+    def test_smtp_key_waits_for_seal_and_bounce_records(self):
+        r = self.run_script("smtp-key", FAKE_DKIM="SUCCESS")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("bounce subdomain", r.stderr)
+        self.assertNotIn("create-access-key", self.log())
+        self.assertFalse(os.path.exists(os.path.join(self.d, "ssh.stdin")))
 
     def test_production_waits_for_seal_and_bounce_records(self):
         r = self.run_script("production", CONTACT_EMAIL="ops@example.invalid", FAKE_DKIM="SUCCESS")

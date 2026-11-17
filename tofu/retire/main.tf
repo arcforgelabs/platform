@@ -1,4 +1,4 @@
-# Deletes by code (platform#199, rule 2). Samuel chose "Delete both now" on
+# Deletes by code (rule 2). Samuel chose "Delete both now" on
 # 26 Oct 2026 14:33 for prod-golden. The former backup bucket is no longer managed.
 # prod-forge-postgres is master order step 3.4 (#215); its destroy waits for
 # Samuel's go on its own Deploy record.
@@ -206,7 +206,7 @@ resource "cloudflare_workers_custom_domain" "hooks" {
 # connect.arcforge.au (Worker arcforge-xero-connect), a hand deploy from the
 # retired Tools repo. It served only the shared Arc Forge Xero app. Samuel
 # decided on 11 Nov 2026 that each customer uses their own Xero app; the Xero
-# plugin no longer calls it (platform#1049). The delete also removes its
+# plugin no longer calls it. The delete also removes its
 # Durable Object records (installation approvals). Its own id gates the
 # import, so a hooks run with cloudflare_account_id set does not import it.
 variable "xero_connect_custom_domain_id" {

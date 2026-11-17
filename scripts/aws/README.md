@@ -2,7 +2,7 @@
 
 Amazon Bedrock runs Claude and open models in Sydney (`ap-southeast-2`) and
 Melbourne (`ap-southeast-4`). These scripts set up our account so a call is
-processed only in Australia and Bedrock keeps no copy (platform#1137).
+processed only in Australia and Bedrock keeps no copy.
 
 ```text
 ClawRouter --Bedrock API key--> Bedrock, Sydney --au.* profile--> Sydney or Melbourne
@@ -39,8 +39,8 @@ Samuel chose Amazon SES in Sydney on 16 November 2026. Keycloak sends by
 SMTP to `email-smtp.ap-southeast-2.amazonaws.com:2587` (STARTTLS). Host mail
 blocks (Linode closes 25, 465 and 587) do not cover port 2587, so no port
 request is needed. As with Bedrock, `ses-mail` builds the AWS side once in
-Samuel's sign-in session; `tofu/keycloak` (`mail-ses.tf`) has no AWS
-provider and adds only the DNS records and the switch. So no Keycloak run,
+Samuel's sign-in session; `tofu/keycloak-host` (`mail-dns.tf`) adds the DNS
+records and `tofu/keycloak` (`mail-ses.tf`, no AWS provider) has the switch. So no Keycloak run,
 sign-up or mail needs an AWS sign-in.
 
 ```text
@@ -52,6 +52,7 @@ Keycloak (prod-keycloak) --SMTP 2587, IAM user keycloak-ses-smtp--> SES Sydney -
 |---|---|---|
 | `ses-mail account` | An agent on workstation-01, in Samuel's short `aws login` session (YubiKey) | Once: AWS Organizations on (this account becomes the management account), member account `arcforge-mail` for SES only, central root access management on (the member has no root password). Prints its id. |
 | `ses-mail setup` | Same session | Once, safe again: SNS alerts, configuration set `keycloak-signin` (TLS required, bounces and complaints suppressed), identity `accounts.arcforge.au` with Easy DKIM, bounce subdomain, send-only IAM user `keycloak-ses-smtp`, US$10 budget alarm. Prints the three DKIM tokens (public). |
+| `ses-mail guards` | Same session, once, safe again | Alerts stay free: SMS spend limit 0, service control policy `ses-mail-guard` on the mail account (`ses-mail-guard-scp.json`: no text or voice messages, alert subscriptions by email only, only the services sign-in mail uses, SES and SNS in Sydney only), and a budget that emails at the first cent of SNS spend. |
 | `ses-mail smtp-key` | Same session; every 90 days | A new access key, turned into its SMTP password on the workstation, straight into `prod-forge-gateway` `plan/` and `apply/keycloak.env` through `sudo -n place-key`, on stdin only. Refuses when two keys exist. |
 | `ses-mail revoke-older` | Same session, after the apply that uses the new key | Deletes every key but the newest. |
 | `ses-mail verify-recipient <address>` | Same session | In the SES test area (sandbox) only: lets one address receive test mail. |
@@ -63,6 +64,9 @@ Rules:
 
 - `MAIL_ACCOUNT=self` keeps SES in the Bedrock account instead (no
   organisation). The separate account is the choice (16 Nov 2026).
+- Alerts are email only, for bounces, complaints, rejects and rendering
+  failures (no delivery delays, which repeat). SNS sends 1,000 alert emails a
+  month free; `guards` closes every paid path around them.
 - The mail user can only `ses:SendRawEmail` as the sign-in sender, through
   this identity and set, from prod-keycloak's addresses. It has no console
   password. It is the only long-lived AWS key (register row

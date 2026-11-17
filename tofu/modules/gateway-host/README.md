@@ -3,7 +3,7 @@
 This module owns the Linode host, inbound firewall, the optional one-use tailnet key and first-boot template.
 Customer and maintenance stacks use this owner. Runtime setup belongs to Ansible.
 
-The caller supplies its host name, Linode tags, infrastructure deploy public key, and either an authorized tailnet tag (internal hosts) or a tunnel token (customer Gateways, platform#986: no Tailscale; cloudflared starts at first boot with the token, root only). With no tag and no token the plan stops: the host would have no way in.
+The caller supplies its host name, Linode tags, infrastructure deploy public key, and either an authorized tailnet tag (internal hosts) or a tunnel token (customer Gateways: no Tailscale; cloudflared starts at first boot with the token, root only). With no tag and no token the plan stops: the host would have no way in.
 The module enables Linode Backups and drops all public inbound traffic before first boot.
 The infrastructure account alone holds the bootstrap key.
 The OpenClaw service account must not receive it.

@@ -1,6 +1,6 @@
 # ci-runner
 
-`ci-runner-1` is Platform's own GitHub Actions runner box (platform#1316). It
+`ci-runner-1` is Platform's own GitHub Actions runner box. It
 is one Vultr High Performance server with 8 vCPU and 16 GB, for about US$96 a
 month. Samuel approved it on 15 November 2026 in the thread "Cut GitHub
 Actions costs": "lets get the own private box now, and keep the public repo

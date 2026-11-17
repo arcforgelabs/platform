@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run on a staff workstation with one YubiKey plugged in, when the transit
-# unseal box prod-forge-openbao-unseal has restarted (platform#675):
+# unseal box prod-forge-openbao-unseal has restarted:
 #
 #   scripts/openbao/unseal-ceremony.sh <40-character commit on main>
 #

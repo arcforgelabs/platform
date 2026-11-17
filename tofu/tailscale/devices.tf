@@ -1,4 +1,4 @@
-# Tags on the operator workstations listed in devices.yaml (platform#173).
+# Tags on the operator workstations listed in devices.yaml.
 # Each tag decides what the device can reach and who can reach it; the
 # grants are in policy.hujson. A device that is not joined yet is skipped.
 locals {

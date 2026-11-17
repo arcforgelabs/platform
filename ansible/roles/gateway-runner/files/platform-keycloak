@@ -3,7 +3,7 @@
 
     sudo platform-keycloak <step> main|<40-character commit on main>
 
-Steps (tofu/keycloak-host/README.md, "Apply", platform#170, #215 step 5.1):
+Steps (tofu/keycloak-host/README.md, "Apply"):
 
     keys        put the tunnel token and a new admin client secret in
                 OpenBao, each once; check that the R2 backup key is there

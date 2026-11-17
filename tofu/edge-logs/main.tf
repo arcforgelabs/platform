@@ -1,4 +1,4 @@
-# Edge logs for Wazuh (platform#191, #185, #203). Cloudflare pushes three
+# Edge logs for Wazuh. Cloudflare pushes three
 # datasets into one R2 bucket; wazuh-1 reads them with its own read-only
 # token. Grafana Cloud does not read the bucket.
 

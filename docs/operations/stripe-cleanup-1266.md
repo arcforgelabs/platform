@@ -1,6 +1,6 @@
 # Legacy Stripe cleanup — Deploy #1266
 
-[Deploy #1266](https://github.com/arcforgelabs/platform/issues/1266) authorizes
+Deploy #1266 authorizes
 archiving ten named legacy products and all their associated prices, deleting
 four named coupons and the old gateway webhook, and preserving the eleven
 #1238 objects. No other product, customer, subscription, invoice, payment,

@@ -60,7 +60,7 @@ for h in prod-forge-openbao-2 prod-forge-openbao-3 prod-forge-openbao-4 prod-for
   awk -v h="$h" '$1=="Host"{on=($2==h)} on' "$work/ssh/config" | grep -q "HostKeyAlias $h$" || fail "$h: no HostKeyAlias"
 done
 [ ! -e "$work/secrets/plan/grafana.env" ] || fail "an env file was made"
-# A key with no host and no stack (workstation-deploy, platform#173): made
+# A key with no host and no stack (workstation-deploy): made
 # once and root-only, with no Host block and no env file.
 ws="$work/ssh/workstation-deploy"
 [ "$(stat -c %a "$ws")" = 600 ] || fail "workstation key is not 0600"

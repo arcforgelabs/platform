@@ -76,7 +76,7 @@ variable "keycloak_image" {
 
 variable "keycloak_theme_release" {
   type        = string
-  description = "arcforgelabs/console release whose theme JAR (sign-in emails, platform#575) the host installs at first boot. The same release as ansible/roles/keycloak."
+  description = "arcforgelabs/console release whose theme JAR (sign-in emails) the host installs at first boot. The same release as ansible/roles/keycloak."
   default     = "v0.3.0"
 }
 

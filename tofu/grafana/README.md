@@ -1,7 +1,5 @@
 # Grafana Cloud alerts
 
-Related: [arcforgelabs/platform#155](https://github.com/arcforgelabs/platform/issues/155),
-[arcforgelabs/platform#185](https://github.com/arcforgelabs/platform/issues/185).
 
 This stack is the rule engine and the router for Arc Forge's own alerts, on
 Grafana Cloud stack `arcforgelabs`. Some hand-made parts are still outside it
@@ -185,6 +183,21 @@ Samuel adds these roles in the Grafana console before the first plan with
 the refresh after the first apply) or at apply (create). If a plan or apply
 asks for a role not in this list, stop and ask Samuel. Do not widen the
 account to get past the refusal.
+
+### Read-only plan login
+
+`plan/grafana.env` holds its own Grafana Cloud access policy token
+(`grafana-plan-cloud-read` in the register). Without it, `tofu-plan-grafana`
+stops at `data.grafana_cloud_stack.this`. The apply token in
+`apply/grafana.env` never goes into the plan file (`place-key --copy`
+refuses it).
+
+| # | Who | Step |
+|---|---|---|
+| 1 | Arc (browser, `/desktop` on a seat where Samuel is signed in to Grafana Cloud) | Grafana Cloud portal, Administration, Access policies: new policy `tofu-grafana-plan`, realm the organization (the Cloud API reads the stack and its access policies there), scopes `stacks:read`, `accesspolicies:read` and `stack-plugins:read` only. Add a token `tofu-grafana-plan` that expires in 12 months |
+| 2 | Arc | From the seat clipboard: `xclip -o -selection clipboard \| ssh prod-forge-gateway sudo -n place-key plan/grafana.env GRAFANA_CLOUD_ACCESS_POLICY_TOKEN`. Then clear the clipboard |
+| 3 | Agent | A pull request moves the register row to `live`, with `made` and `expires` |
+| 4 | Arc | `tofu-plan-grafana <main commit>` reads the stack. If the plan asks for a scope not in step 1, stop and ask Samuel. Do not widen the policy |
 
 ## Order
 

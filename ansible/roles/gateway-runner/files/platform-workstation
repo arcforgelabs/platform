@@ -18,7 +18,7 @@ runs one fixed command. No other argument, option or path reaches Ansible.
 A job in JOB_KEYS needs keys that a stack owns. They are read from that
 stack's outputs with `platform-tofu output` (root, no terminal) and reach
 Ansible in a 0600 vars file that is deleted after the run. A key is never in
-argv and never printed (platform#541).
+argv and never printed.
 """
 import importlib.machinery
 import importlib.util
@@ -105,7 +105,7 @@ def main(argv: list[str]) -> int:
     rs = load_role_self()
     env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8", "ANSIBLE_NOCOLOR": "1"}
     try:
-        # A role run alone; one run per device (platform#527).
+        # A role run alone; one run per device.
         rs.host_lock(f"workstation-{device}")  # target first: a waiter holds no role lock
         rs.host_lock(rs.ROLE_LOCK, shared=True)
         with open(rs.CONFIG) as f:

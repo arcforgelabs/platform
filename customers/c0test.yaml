@@ -2,9 +2,10 @@
 form: 1                        # docs/code-data-contract.md
 id: c0test
 display_name: Arc Forge golden test
-login: email_code
-staff:
-  emails: [samuel@arcforge.au]
+# Arc Forge sign-in (tofu/keycloak), so a console sign-in carries to the box
+# with no second email code (Samuel, 16 Nov 2026). Access admits the members
+# of Organization c0test; OpenClaw's allowUsers comes from its box groups.
+login: arcforge
 support_email: samuel@arcforge.au
 agent_name: Golden Test
 # Deploy #996: the old box's backups under openclaw/ use a passphrase that

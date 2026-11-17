@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The box gate: every server in code must be built safe (platform#254).
+"""The box gate: every server in code must be built safe.
 
     python3 -I scripts/policy/box-policy.py [ROOT]
 
@@ -256,7 +256,7 @@ def check_stack(root: Path, stack: Stack, problems: list) -> None:
         else:
             check_template(where, tpl, problems)
     # Bare metal: Vultr firewall groups do not attach, so the first-boot host
-    # firewall is the only inbound guard and must be there (platform#792).
+    # firewall is the only inbound guard and must be there.
     for name, body in stack.of_type("vultr_bare_metal_server").items():
         os_id = stack.value(attr(body, "os_id"))
         if os_id != str(VULTR_LATEST):

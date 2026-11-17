@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Enrol the recommended unlock methods on a LUKS2 disk (platform#201).
+# Enrol the recommended unlock methods on a LUKS2 disk.
 #
 #   sudo enrol-disk-keys status DEVICE
 #   sudo enrol-disk-keys enrol  DEVICE [--only tpm2|fido2]
@@ -93,7 +93,7 @@ boot() {
   [ -n "$name" ] || die "no /etc/crypttab line for UUID=$uuid"
   sed -i -E "/^${name}[[:space:]]/ s/^(\S+\s+\S+\s+\S+\s+)(\S+)(.*)$/\1luks,discard,tpm2-device=auto,fido2-device=auto,token-timeout=30\3/" /etc/crypttab
   cat > /etc/dracut.conf.d/50-arc-forge-unlock.conf <<'EOF'
-# Managed by arcforgelabs/platform scripts/workstation/enrol-disk-keys (platform#201).
+# Managed by arcforgelabs/platform scripts/workstation/enrol-disk-keys.
 add_dracutmodules+=" systemd-cryptsetup tpm2-tss fido2 "
 EOF
   dracut --force --regenerate-all

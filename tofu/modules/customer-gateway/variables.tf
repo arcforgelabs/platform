@@ -1,6 +1,6 @@
 variable "client_id" {
   type        = string
-  description = "The client ID: c and five Crockford base 32 characters, made once by scripts/customers/client-id new (platform#514). It names the address, the Access app, the tunnel, the bucket and the host, and carries nothing about the client."
+  description = "The client ID: c and five Crockford base 32 characters, made once by scripts/customers/client-id new. It names the address, the Access app, the tunnel, the bucket and the host, and carries nothing about the client."
 
   validation {
     condition     = can(regex("^c[0-9abcdefghjkmnpqrstvwxyz]{5}$", var.client_id))
@@ -21,7 +21,7 @@ variable "box_id" {
 
 variable "instance" {
   type        = string
-  description = "Two digits. A replacement Gateway is built as the next instance beside the old one, which is deleted after its restore test (platform#486)."
+  description = "Two digits. A replacement Gateway is built as the next instance beside the old one, which is deleted after its restore test."
   default     = "01"
 
   validation {
@@ -62,9 +62,15 @@ variable "staff_emails" {
   }
 }
 
+variable "voice" {
+  type        = bool
+  description = "The box file has a phone block: add the <box id>-voice host for Twilio (docs/plans/customer-phone-numbers.md)."
+  default     = false
+}
+
 variable "build" {
   type        = string
-  description = "The build type of the box. A paid order's product gives it through the catalogue (platform-order-runner BUILDS); a customer never names it. This module builds only standard, the Linode host. tofu/customers sends a team-server box to modules/team-server (platform#1097), so any other value here is a build type with no code."
+  description = "The build type of the box. A paid order's product gives it through the catalogue (platform-order-runner BUILDS); a customer never names it. This module builds only standard, the Linode host. tofu/customers sends a team-server box to modules/team-server, so any other value here is a build type with no code."
   default     = "standard"
 
   validation {

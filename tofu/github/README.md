@@ -98,7 +98,6 @@ GitHub job token is limited to one repository. Do not turn this table into a
 blanket org check, run a workstation settings write, expand an App grant, or
 apply Platform's unrelated pending labels. Activation remains blocked on a
 supported gateway-owned product-policy route using already-authorized access.
-Related: [platform#97](https://github.com/arcforgelabs/platform/issues/97).
 
 ## Platform product policy
 
@@ -147,9 +146,9 @@ approval gate, independent review must verify that real plan.
 
 ## Completed approval-policy repair
 
-[PR #858](https://github.com/arcforgelabs/platform/pull/858) merged as
+PR #858 merged as
 6098a519796945bb7c091b3d74b27baad00deaba.
-[Deploy #857](https://github.com/arcforgelabs/platform/issues/857) is closed.
+Deploy #857 is closed.
 Source and live policy match the Platform product policy above.
 Do not apply this stack again to complete that repair.
 Do not retry its stale managed publication receipt.
@@ -210,3 +209,30 @@ The two test plans use a mocked GitHub provider and target only the organization
 resource, avoiding unrelated Platform imports. They prove the disabled default
 and the enabled minimal rule contract, not GitHub entitlement, gateway token
 admission, product CI correctness or live application. No apply test exists.
+
+## Security team (#1306 step 1h)
+
+`security-team.tf` holds the `arcforgelabs-secops` team (made by hand on 16 Nov 2026; import blocks adopt it), the only code owner of the gate
+files (`.github/CODEOWNERS`). Samuel's account is its only member for now
+(16 Nov 2026); restricted accounts and other people join later, and only Samuel
+sends an invite. It is off (`security_team_enabled = false`) because the
+repository-scoped gateway credentials cannot manage an organization resource.
+The gate lines of CODEOWNERS name `@arcforgelabs/arcforgelabs-secops`. Required review for those paths waits for a member
+who is not the author.
+
+## New public repo (go-public step 8) — source ready, off
+
+`public-repo.tf` holds the settings of the new public repo of
+[platform#1306](https://github.com/arcforgelabs/platform/issues/1306) step 8:
+public, issues off, squash only, code owner review by the security team on the
+gate files, the `platform/ci-gate` check, GitHub-owned pinned actions only, a
+read-only workflow token, and the public-only App held to this one repo.
+
+`public_repo_enabled` defaults to **false**; a plan makes nothing. It turns
+true only in the step 8 pull request, after Samuel's go for step 8, which
+cannot be undone. It also needs an organisation credential route that can
+make a repo; today's token is for one repo (above). Settings the provider
+cannot hold, and the runner-group and App read-back, are in
+`scripts/public-repo/settings-check`. Order and blockers:
+[docs/plans/public-repo-step-8-and-10.md](../../docs/plans/public-repo-step-8-and-10.md).
+Tests: `tofu -chdir=tofu/github test`.

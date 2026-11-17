@@ -1,6 +1,6 @@
 # security-agent
 
-The Wazuh agent and Grafana Alloy on one Arc Forge server (platform#185). Overview and order: [`../wazuh-manager/README.md`](../wazuh-manager/README.md).
+The Wazuh agent and Grafana Alloy on one Arc Forge server. Overview and order: [`../wazuh-manager/README.md`](../wazuh-manager/README.md).
 
 - Pinned packages (`defaults/main.yml`), apt keys checked by fingerprint, packages held.
 - Agent: active response off, remote upgrade off (Ansible upgrades it from the pinned apt source), no remote commands (`files/local_internal_options.conf`), no enrolment. Its key is made on `wazuh-1` and placed by this role (`no_log`). The agent starts only when the key exists.

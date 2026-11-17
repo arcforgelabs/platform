@@ -1,6 +1,6 @@
 # Secret register
 
-`register.toml` is the one record of every long-lived secret on the platform: who owns it, where it lives, its scope, its expiry and its next rotation date. It holds names and dates only. Issue: platform#298.
+`register.toml` is the one record of every long-lived secret on the platform: who owns it, where it lives, its scope, its expiry and its next rotation date. It holds names and dates only.
 
 ## What OpenBao does, and what this file does
 
@@ -17,8 +17,8 @@ The two do not overlap. Each fact has one home.
 OpenBao has no engine that makes Linode, Cloudflare, Tailscale, Grafana, Vultr or GitHub keys. It holds the vendor parent keys, and our mint scripts or a person make the rest. Some keys never sit in OpenBao at all: the YubiKey age keys, the Artificial Analysis proxy key and the review bot tokens. So the dates live here, for every key. A row may name its `openbao_path`; OpenBao does not copy the row.
 
 The [Linode parent access contract](../../secrets/vendor-parents/README.md#linode-parent-path-into-openbao)
-feeds [arcforgelabs/platform#221](https://github.com/arcforgelabs/platform/issues/221), step 4.3.
-It links to draft [arcforgelabs/platform#460](https://github.com/arcforgelabs/platform/pull/460), which owns the remint paths and revoke checklist.
+feeds the Secrets Manager retirement step.
+The remint work owns the remint paths and revoke checklist.
 
 ## Rules
 

@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Fixed console jobs: sudo -n platform-console migrate|stripe-values|runner-token|account-values main|<main SHA>.
+"""Fixed console jobs: sudo -n platform-console migrate|stripe-values|runner-token|account-values|metronome-values main|<main SHA>.
 
 migrate: applies ui/worker/migrations to the console's D1 order database
 from a copy of merged main (scripts/console/migrate.py).
@@ -13,7 +13,7 @@ it as order-runner/runner-api-token.json with place-key. Run it after the
 console apply that sets order_runner_api, and again after that token is
 replaced.
 account-values: gives the console Worker its road to Keycloak (customer
-accounts, platform#821). Root reads the console-accounts client secret and
+accounts). Root reads the console-accounts client secret and
 the Access service token of the Keycloak admin API from OpenBao
 (secret/keycloak-customer/console-accounts-client and .../admin-api-token,
 with the gateway's certificate sign-in) and the admin API address from
@@ -23,11 +23,20 @@ apply/console.env with place-key. No person sees a value. Run it after
 before the console apply that must hold the account routes. A second run
 writes the same values again. Samuel approved this job on 14 November 2026
 ("Yes, all three (named go)").
+metronome-values: root reads the console's Metronome key in
+apply/console.env and finds or makes, by fixed name, the router_usage
+metric, the products AI use, Prepaid credit and Plan AI allowance, and the
+AUD rate card with AI use at our cost (catalogue/router.json
+router_aud_per_usd per US$). It places the five IDs as
+TF_VAR_metronome_config in both console files. A second run changes nothing,
+unless the catalogue rate moved: then it adds the new rate from this hour.
+Samuel chose this on 16 November 2026 ("From code, before first sale").
 Uses the root-owned main
 resolver, source unpacker and gateway locks. No caller SQL, path, account,
 credential, shell or provider operation is admitted. A Deploy record remains
 an operational prerequisite.
 """
+import datetime
 import importlib.machinery
 import importlib.util
 import json
@@ -36,6 +45,9 @@ import subprocess
 import sys
 import tempfile
 import os
+import urllib.error
+import urllib.parse
+import urllib.request
 
 
 # The tool shelf this file runs from (/opt/platform-tools/releases/<id>),
@@ -186,8 +198,130 @@ def account_values(dest, env, owner):
     return 0
 
 
+# metronome-values: the Metronome objects that count AI use, by fixed name.
+# Metronome counts AI use at our cost, the same unit as the ClawRouter stop
+# (US$ x router_aud_per_usd), so one allowance number holds in both. The
+# customer sees only the share of the allowance used (Samuel, 16 Nov 2026).
+METRONOME = "https://api.metronome.com"
+METRONOME_NAMES = {"metric": "router_usage", "ai": "AI use", "credit": "Prepaid credit",
+                   "allowance": "Plan AI allowance", "card": "Arc Forge AUD"}
+UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+def metronome_https(key):
+    """One Metronome call; a refusal names the path and the status, never the body or the key."""
+    def call(path, body=None):
+        request = urllib.request.Request(METRONOME + path, method="GET" if body is None else "POST",
+                                         data=None if body is None else json.dumps(body).encode(),
+                                         headers={"Authorization": "Bearer " + key, "Accept": "application/json",
+                                                  "Content-Type": "application/json", "User-Agent": "arcforge-platform-console"})
+        try:
+            with urllib.request.urlopen(request, timeout=30) as reply:
+                return json.loads(reply.read() or b"{}")
+        except urllib.error.HTTPError as error:
+            raise Refused(f"Metronome answered {error.code} to {path.split('?')[0]}") from None
+        except (urllib.error.URLError, TimeoutError, ValueError):
+            raise Refused(f"Metronome did not answer {path.split('?')[0]}") from None
+    return call
+
+
+def metronome_every(call, path, body=None):
+    found, page = [], None
+    while True:
+        reply = call(path + ("" if page is None else ("&" if "?" in path else "?") + "next_page=" + urllib.parse.quote(page)), body)
+        found += reply.get("data") or []
+        page = reply.get("next_page")
+        if not page:
+            return found
+
+
+def metronome_setup(call, aud_per_usd, now):
+    """Find or make the AI use metric, the three products and the AUD rate card; return the console's IDs.
+
+    Safe to repeat: each object is found by its fixed name first. An object of
+    that name with another definition stops the job, and nothing is changed
+    in it. A new router_aud_per_usd adds a rate from this hour."""
+    n = METRONOME_NAMES
+    aud = [t["id"] for t in metronome_every(call, "/v1/credit-types/list") if t.get("name") == "AUD" and t.get("is_currency")]
+    if len(aud) != 1:
+        raise Refused("the Metronome account has no AUD currency; ask Metronome to add it; nothing changed")
+    aud = aud[0]
+    metric = [x for x in metronome_every(call, "/v1/billable-metrics?include_archived=false") if x.get("name") == n["metric"]]
+    if metric and not ((metric[0].get("event_type_filter") or {}).get("in_values") == ["router_usage"]
+                       and str(metric[0].get("aggregation_type")).lower() == "sum"
+                       and metric[0].get("aggregation_key") == "cost_micro_usd"):
+        raise Refused(f"the Metronome metric {n['metric']} counts something else; nothing changed")
+    metric = metric[0]["id"] if metric else call("/v1/billable-metrics/create", {
+        "name": n["metric"], "event_type_filter": {"in_values": ["router_usage"]}, "aggregation_type": "SUM",
+        "aggregation_key": "cost_micro_usd", "property_filters": [{"name": "cost_micro_usd", "exists": True}]})["data"]["id"]
+    products = metronome_every(call, "/v1/contract-pricing/products/list", {"archive_filter": "NOT_ARCHIVED"})
+
+    def product(name, kind, extra):
+        same = [p for p in products if (p.get("current") or {}).get("name") == name]
+        if not same:
+            return call("/v1/contract-pricing/products/create", {"name": name, "type": kind, **extra})["data"]["id"]
+        current = same[0].get("current") or {}
+        conversion = current.get("quantity_conversion") or {}
+        if (len(same) != 1 or same[0].get("type") != kind
+                or (kind == "USAGE" and (current.get("billable_metric_id") != metric or conversion.get("conversion_factor") != 1000000
+                                         or str(conversion.get("operation")).lower() != "divide"))):
+            raise Refused(f"the Metronome product {name} is not the one this job makes; nothing changed")
+        return same[0]["id"]
+    ai = product(n["ai"], "USAGE", {"billable_metric_id": metric, "quantity_conversion": {
+        "conversion_factor": 1000000, "operation": "DIVIDE", "name": "US dollars"}})
+    credit = product(n["credit"], "FIXED", {})
+    allowance = product(n["allowance"], "FIXED", {})
+    cards = [c for c in metronome_every(call, "/v1/contract-pricing/rate-cards/list", {}) if c.get("name") == n["card"]]
+    if len(cards) > 1 or (cards and (cards[0].get("fiat_credit_type") or {}).get("id") != aud):
+        raise Refused(f"the Metronome rate card {n['card']} is not one AUD card; nothing changed")
+    card = cards[0]["id"] if cards else call("/v1/contract-pricing/rate-cards/create", {
+        "name": n["card"], "description": "Arc Forge AI use at cost (platform-console metronome-values).",
+        "fiat_credit_type_id": aud})["data"]["id"]
+    hour = now.replace(minute=0, second=0, microsecond=0).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    rates = metronome_every(call, "/v1/contract-pricing/rate-cards/getRates", {"rate_card_id": card, "at": hour})
+    held = [r for r in rates if r.get("product_id") == ai]
+    if not held or (held[0].get("rate") or {}).get("price") != aud_per_usd:
+        call("/v1/contract-pricing/rate-cards/addRate", {"rate_card_id": card, "product_id": ai, "starting_at": hour,
+                                                         "entitled": True, "rate_type": "FLAT", "price": aud_per_usd,
+                                                         "credit_type_id": aud})
+    ids = {"rate_card_id": card, "credit_product_id": credit, "credit_type_id": aud, "ai_product_id": ai, "allowance_product_id": allowance}
+    if not all(isinstance(v, str) and UUID.fullmatch(v) for v in ids.values()):
+        raise Refused("Metronome gave an ID that is not a UUID; nothing changed")
+    return ids
+
+
+def place_key_forms():
+    """The installed place-key as a module: its value forms and its env file reader."""
+    loader = importlib.machinery.SourceFileLoader("place_key_forms", PLACE_KEY)
+    forms = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(forms)
+    return forms
+
+
+def metronome_values(dest, env, call=None, now=None):
+    with open(os.path.join(dest, "catalogue/router.json")) as stream:
+        rate = json.load(stream).get("router_aud_per_usd")
+    if not isinstance(rate, (int, float)) or isinstance(rate, bool) or not 0.5 <= rate <= 5:
+        raise Refused("catalogue/router.json has no router_aud_per_usd between 0.5 and 5; nothing changed")
+    forms = place_key_forms()
+    if call is None:
+        # place-key reads the one key line and stops if it is not there; the key stays in this process.
+        call = metronome_https(forms.read_env_value(forms.SECRETS, "apply/console.env", "TF_VAR_metronome_api_key"))
+    ids = metronome_setup(call, rate, now or datetime.datetime.now(datetime.timezone.utc))
+    line = json.dumps(ids, separators=(",", ":"))
+    if not forms.VALUE_RES["TF_VAR_metronome_config"].match(line):
+        raise Refused("the Metronome IDs are not in the form place-key takes; nothing changed")
+    for number, target in enumerate(("apply/console.env", "plan/console.env")):
+        if subprocess.run([PLACE_KEY, target, "TF_VAR_metronome_config", "--replace"], input=line.encode(), env=env, capture_output=True).returncode:
+            raise Refused(f"place-key did not take TF_VAR_metronome_config in {target}; "
+                          + ("nothing changed" if not number else "apply/console.env holds the new IDs: run the job again"))
+    print(f"platform-console: Metronome AI use at A${rate} per US$ of cost; rate card, products and AUD IDs placed in "
+          "both console files; run a console apply next", flush=True)
+    return 0
+
+
 def main(argv):
-    if len(argv) != 2 or argv[0] not in ("migrate", "stripe-values", "runner-token", "account-values") or not re.fullmatch(r"main|[0-9a-f]{40}", argv[1]):
+    if len(argv) != 2 or argv[0] not in ("migrate", "stripe-values", "runner-token", "account-values", "metronome-values") or not re.fullmatch(r"main|[0-9a-f]{40}", argv[1]):
         raise SystemExit(__doc__)
     if os.geteuid() != 0:
         raise SystemExit("run as root")
@@ -218,6 +352,8 @@ def main(argv):
             return stripe_values(dest, {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"})
         if argv[0] == "runner-token":
             return runner_token(dest, {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"})
+        if argv[0] == "metronome-values":
+            return metronome_values(dest, {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"})
         if argv[0] == "account-values":
             # The owner of the gateway's OpenBao certificate sign-in (openbao, kv_data).
             owner = rs.load("platform_gateway_deployment", f"{TOOLS}/sbin/platform-customer-gateway")

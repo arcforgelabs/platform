@@ -20,7 +20,7 @@ from jinja2 import Template
 
 FILES = Path(__file__).resolve().parent.parent / "files"
 SHA = "d" * 40
-STACKS = ("prod-forge-openbao", "grafana", "stripe", "console", "clawrouter-access", "clawrouter-router", "keycloak", "keycloak-host", "vultr-identities", "ci-runner", "website")
+STACKS = ("prod-forge-openbao", "grafana", "stripe", "console", "clawrouter-access", "clawrouter-router", "keycloak", "keycloak-host", "vultr-identities", "ci-runner", "website", "edge-rules")
 
 
 def load(name, path):
@@ -123,7 +123,7 @@ class Counts(unittest.TestCase):
                      ["tofu/grafana", "main", "1", "0"], ["tofu/grafana", SHA.upper(), "1", "0"],
                      ["tofu/grafana", SHA[:-1], "1", "0"], ["tofu/grafana", SHA, "-1", "0"],
                      ["tofu/grafana", SHA, "01", "0"], ["tofu/grafana", SHA, "1000", "0"],
-                     ["tofu/grafana", SHA, "1", "0", "0"], ["tofu/grafana", SHA, "0", "0"],
+                     ["tofu/grafana", SHA, "1", "0", "0"],
                      ["tofu/grafana", SHA, "1", "0 -destroy"]):
             with self.subTest(argv=argv), patch.object(ra.subprocess, "run") as run, self.assertRaises(SystemExit):
                 ra.main(argv)
@@ -172,6 +172,30 @@ class Run(unittest.TestCase):
                 self.assertRaises(ra.Applied) as caught:
             ra.run("tofu/prod-forge-openbao", (6, 0), "/unused")
         self.assertIn("second plan", str(caught.exception))
+
+    def test_zero_zero_applies_only_an_output_change(self):
+        # #1415: the provider erred after its changes were made; only an output was left to save.
+        outputs = dict(plan(row("a.b", ["no-op"])), output_changes={"box_price_ids": {"actions": ["update"]}})
+        with patch.object(ra.subprocess, "run", side_effect=self.boundary([outputs, plan()])):
+            self.assertEqual(ra.run("tofu/prod-forge-openbao", (0, 0), "/unused"), 0)
+        self.assertIn(["apply", "-input=false", "-no-color", "reviewed.tfplan"], self.calls)
+
+    def test_zero_zero_with_no_output_change_or_with_a_resource_change_never_applies(self):
+        unchanged = dict(plan(), output_changes={"box_price_ids": {"actions": ["no-op"]}})
+        update = dict(plan(row("a.b", ["update"])), output_changes={"box_price_ids": {"actions": ["update"]}})
+        for got in (plan(), unchanged, update):
+            self.calls = []
+            with self.subTest(plan=got), patch.object(ra.subprocess, "run", side_effect=self.boundary([got])), \
+                    self.assertRaises(ra.Refused):
+                ra.run("tofu/prod-forge-openbao", (0, 0), "/unused")
+            self.assertNotIn("apply", [c[0] for c in self.calls])
+
+    def test_a_second_plan_with_an_output_change_is_reported(self):
+        outputs = dict(plan(), output_changes={"box_price_ids": {"actions": ["update"]}})
+        with patch.object(ra.subprocess, "run", side_effect=self.boundary([SIX, outputs])), \
+                self.assertRaises(ra.Applied) as caught:
+            ra.run("tofu/prod-forge-openbao", (6, 0), "/unused")
+        self.assertIn("outputs changed", str(caught.exception))
 
     def test_a_failed_apply_says_it_may_have_changed_the_stack(self):
         def run(argv, **kwargs):

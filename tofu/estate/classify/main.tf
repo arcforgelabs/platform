@@ -43,7 +43,7 @@ variable "customer_labels" {
 
 variable "customer_metal_labels" {
   type        = set(string)
-  description = "Vultr bare metal labels that tofu/customers builds: prod-gw-<box id>-<instance> for each box with build team-server (platform#1097)."
+  description = "Vultr bare metal labels that tofu/customers builds: prod-gw-<box id>-<instance> for each box with build team-server."
   default     = []
 }
 
@@ -140,6 +140,6 @@ output "work" {
 }
 
 output "gate" {
-  description = "platform#199 gate for servers: true when every live server is in code."
+  description = "Estate gate for servers: true when every live server is in code."
   value       = length(local.unknown) == 0 && length(local.by_state["hand"]) == 0 && length(local.by_state["retire"]) == 0
 }

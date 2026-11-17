@@ -1,11 +1,11 @@
 # Crabbox coordinator stack
 
 The stock Crabbox coordinator (upstream calls it the broker) at
-`crabbox.arcforge.au` (platform#504). It knows which test machines are
+`crabbox.arcforge.au`. It knows which test machines are
 online and hands out leases. X Forge offers its spare capacity to it with
 `crabbox serve`. It runs on Cloudflare, so it stays up when X Forge is down.
 A caller then gets a clear `serve_capacity_unavailable` error instead of a
-hang. Explainer: https://claude.ai/artifact/BPKLSiiQxQM2CNSobKUaSr.
+hang.
 
 ```text
 gateway or agent (crabbox CLI)
@@ -85,8 +85,8 @@ Names only. Each file is `root:root 0600` on prod-forge-gateway in
 
 Callers get the shared token and the Access service token from the stack's
 outputs. For X Forge, `platform-workstation` reads them as root on the
-gateway and the `crabbox-serve` job writes them into a root-only env file
-(platform#541). They never go into chat, argv or git.
+gateway and the `crabbox-serve` job writes them into a root-only env file.
+They never go into chat, argv or git.
 
 ## X Forge serve agent
 

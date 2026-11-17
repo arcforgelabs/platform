@@ -1,5 +1,4 @@
-# The console checkout (ui/worker/checkout.ts, ui/docs/checkout-test-mode.md,
-# platform#1078). Off until checkout_open is true; then all or none.
+# The console checkout (ui/worker/checkout.ts, ui/docs/checkout-test-mode.md). Off until checkout_open is true; then all or none.
 #
 #   /buy, /buy/status    the buy pages (the SPA shell and its static files)
 #   /checkout/*          order, status and Stripe session routes
@@ -18,7 +17,7 @@
 # Needs order_db_bound (the D1 order database) and, on the apply key,
 # Turnstile Sites Write (README, Credentials). The Stripe values come from
 # the apply env: a restricted key and the webhook endpoint's signing secret
-# (tofu/stripe, platform#815).
+# (tofu/stripe).
 
 variable "checkout_open" {
   type        = bool
@@ -106,6 +105,18 @@ variable "portal_configuration" {
   }
 }
 
+# Stripe Tax decides GST from the buyer's billing address (Samuel, 16 Nov
+# 2026: GST only for buyers in Australia). The Worker then sells live only
+# while the Stripe account holds an active tax registration for Australia
+# (the checkout key reads it: Tax registrations Read), and the fixed
+# gst_tax_rates are no longer used on new sessions. false: the fixed rate on
+# every line, wherever the buyer is.
+variable "stripe_tax" {
+  type        = bool
+  description = "Let Stripe Tax decide GST from the billing address (STRIPE_TAX = automatic)."
+  default     = true
+}
+
 variable "stripe_secret_key" {
   type        = string
   sensitive   = true
@@ -133,11 +144,18 @@ variable "stripe_webhook_secret" {
 locals {
   checkout  = var.checkout_open ? 1 : 0
   catalogue = jsondecode(file(var.catalogue_file))
+  # The plan card's sub line (catalogue/plan-copy.json, beside boxes.json).
+  plan_copy = jsondecode(file("${dirname(var.catalogue_file)}/plan-copy.json"))
   checkout_catalogue = [for sku in sort(keys(var.checkout_price_ids)) : {
     sku         = sku
     label       = try(local.catalogue[sku].label, null)
     price_id    = var.checkout_price_ids[sku]
     price_state = try(local.catalogue[sku].price_state, "draft")
+    # Shown on the console plan list (A$ a month, ex GST). The Worker refuses
+    # an order when the Stripe price differs, so the shown price is the paid one.
+    price_aud_month         = try(local.catalogue[sku].draft_price_aud_month, null)
+    router_budget_aud_month = try(local.catalogue[sku].router_budget_aud_month, null)
+    summary                 = try(local.plan_copy[sku].summary, null)
   }]
   # The SPA shell the buy pages load, plus the Worker's public routes.
   checkout_public_paths = ["buy", "checkout", "webhooks/stripe", "assets", "fonts", "themes", "theme-boot.js", "favicon.svg", "manifest.webmanifest"]
@@ -203,6 +221,7 @@ locals {
     { type = "plain_text", name = "STRIPE_PUBLISHABLE_KEY", text = var.stripe_publishable_key, set = var.stripe_publishable_key != "" },
     { type = "plain_text", name = "CHECKOUT_COUPONS", text = jsonencode(var.checkout_coupons) },
     { type = "plain_text", name = "GST_TAX_RATES", text = jsonencode(var.gst_tax_rates), set = var.gst_tax_rates != null },
+    { type = "plain_text", name = "STRIPE_TAX", text = "automatic", set = var.stripe_tax },
     { type = "plain_text", name = "PORTAL_CONFIGURATION", text = coalesce(var.portal_configuration, "unset"), set = var.portal_configuration != null },
     { type = "plain_text", name = "TURNSTILE_SITE_KEY", text = one(cloudflare_turnstile_widget.checkout[*].sitekey) },
     { type = "secret_text", name = "TURNSTILE_SECRET_KEY", text = one(cloudflare_turnstile_widget.checkout[*].secret) },
