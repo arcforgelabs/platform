@@ -490,11 +490,13 @@ absolute-expiry mechanism or active guest-session revocation is claimed.
 
 ### Adopt the complete existing user profile before any realm apply
 
-profile.tf changes only email/username edit permissions to admin-only. It does
-not supply a replacement stock profile or change unmanaged-attribute policy.
-All adopted validators, required rules, display names, selectors, other
-permissions, managed attributes, groups and supported annotations are retained.
-First/last-name behavior remains as adopted, including stock required rules.
+profile.tf changes only email/username edit permissions to admin-only and
+drops the required rules of first and last name (sign-up asks for the email
+only, Samuel, 17 Nov 2026; people add a name later on the console account
+page). It does not supply a replacement stock profile or change
+unmanaged-attribute policy. All other adopted validators, required rules,
+display names, selectors, permissions, managed attributes, groups and
+supported annotations are retained.
 
 Pinned provider 5.10.0 **PUTs the entire profile** on create/update, rather than
 merging with a fresh GET. Its read flattens the whole profile; it has no importer.

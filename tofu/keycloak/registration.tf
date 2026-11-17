@@ -2,9 +2,9 @@
 # (Samuel, 16 Nov 2026). Its Deploy record applies tofu/edge-rules (the
 # managed challenge on the sign-up pages) before the realm apply.
 #
-# On: the sign-in page shows "New to Arc Forge? Buy a box". Keycloak's stock
-# registration asks for email and name, then a password, then the email
-# check (verify_email is on), and only then returns the person to the app.
+# On: the sign-in page shows "Don't have an account? Sign up". Keycloak's
+# stock registration asks for the email only (first and last name are
+# optional, profile.tf), then a password, then the email check (verify_email is on), and only then returns the person to the app.
 # Email is the username, so the form has no username box. This makes a
 # sign-in only. No account (Organization) is made here: an account is made
 # on purchase of its first box, never on its own (Samuel, 11 Nov 2026).

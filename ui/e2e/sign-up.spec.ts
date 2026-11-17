@@ -46,7 +46,7 @@ test.describe('with sign-up on', () => {
       ).toBeVisible()
     })
 
-    await test.step('the form takes the email and name only', async () => {
+    await test.step('the form takes the email only', async () => {
       // Email is the username, and the password comes after the email
       // check is sent, so the form has neither box.
       await expect(page.getByLabel('Username')).toHaveCount(0)
@@ -54,9 +54,9 @@ test.describe('with sign-up on', () => {
       const create = page.getByRole('button', { name: 'Continue' })
       await expect(create).toBeDisabled()
       // profile.tf lets only admins edit email; sign-up still takes it.
+      await expect(page.getByLabel('First name')).toHaveCount(0)
+      await expect(page.getByLabel('Last name')).toHaveCount(0)
       await page.getByLabel('Email').fill(email)
-      await page.getByLabel('First name').fill('New')
-      await page.getByLabel('Last name').fill('Person')
       await create.click()
     })
 
@@ -92,8 +92,6 @@ test.describe('with sign-up on', () => {
       await p.goto(signInUrl())
       await p.getByRole('link', { name: 'Sign up', exact: true }).click()
       await p.getByLabel('Email').fill(email)
-      await p.getByLabel('First name').fill('Other')
-      await p.getByLabel('Last name').fill('Person')
       await p.getByRole('button', { name: 'Continue' }).click()
       await expect(p.getByText('Email already exists.')).toBeVisible()
     })

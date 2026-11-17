@@ -70,6 +70,11 @@ def nfc_strings(value):
             nfc_strings(item)
 
 
+# Sign-up asks for the email only (Samuel, 17 Nov 2026): profile.tf drops the
+# required rules of these two names.
+OPTIONAL_NAMES = ("firstName", "lastName")
+
+
 def representation(profile, protect=False):
     nfc_strings(profile)
     fields(profile, {"attributes", "groups", "unmanagedAttributePolicy"}, "unsupported-profile-field")
@@ -98,6 +103,9 @@ def representation(profile, protect=False):
             attr["permissions"]["edit"] = ["admin"]
         for key, allowed in (("required", {"roles", "scopes"}), ("selector", {"scopes"})):
             if key in source:
+                if protect and key == "required" and source["name"] in OPTIONAL_NAMES:
+                    fields(source[key], allowed, "unsupported-" + key)
+                    continue
                 fields(source[key], allowed, "unsupported-" + key)
                 contents = {name: strings(value) for name, value in source[key].items()}
                 contents = {name: value for name, value in contents.items() if value}
