@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The short box jobs run the tasks their area needs (side-by-side step C).
 
-platform-customer-gateway runs users and backup-now with --tags (MODE_TAGS).
+platform-customer-gateway runs users, backup-now, update and the backup jobs
+with --tags (MODE_TAGS).
 This lists the real customer playbook's tasks for each tag set and checks that
 the facts every area needs, the config write and the checks are in, and that
 the areas a short job must not touch are out. No host, network or credentials.
@@ -75,6 +76,15 @@ class ShortJobs(unittest.TestCase):
         for name in ALWAYS + job + CONFIG + CHECKS:
             self.assertIn(name, listed)
         self.assertLess(listed.index("Restore the named backup and switch to it"), listed.index(CONFIG[0]))
+
+    def test_update_runs_stock_update_before_our_settings_and_only_in_its_job(self):
+        self.assertNotIn("Update OpenClaw", tasks("all"))
+        listed = tasks(mode_tags()["update"])
+        for name in ALWAYS + ("Update OpenClaw",) + CONFIG + CHECKS:
+            self.assertIn(name, listed)
+        self.assertLess(listed.index("Update OpenClaw"), listed.index(CONFIG[0]))
+        for name in BACKUPS:
+            self.assertNotIn(name, listed)
 
     def test_no_short_job_touches_the_tunnel_or_the_runtime(self):
         for mode, tags in mode_tags().items():

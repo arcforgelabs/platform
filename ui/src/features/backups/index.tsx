@@ -255,6 +255,7 @@ const jobText: Record<NonNullable<ClawBackups['job']>['kind'], string> = {
   restore: 'Restore running.',
   delete: 'Deleting backups.',
   export: 'Export running.',
+  update: 'OpenClaw update running. A backup can start when it ends.',
 }
 
 // Export: a plain stock OpenClaw archive of the claw as it is now. It holds

@@ -854,6 +854,19 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
                 self.assertEqual(len(seen["cmd"]), 6, "apply runs the whole playbook")
         self.assertEqual(seen["cmd"][6:], ["--check", "--diff"])
 
+    def test_update_runs_stock_update_then_our_box_settings_on_a_customer_box_only(self):
+        code, seen, kc, rs = self.run_v2("update")
+        self.assertEqual(code, 0)
+        self.assertIs(json.loads(seen["cmd"][3])["openclaw_gateway_update_now"], True)
+        self.assertEqual(seen["cmd"][6:], ["--tags", "preflight,update,config,checks"])
+        self.assertIn(("customer-b4x9tz", False), rs.locks)
+        # A team or maintenance host keeps its reviewed release pin.
+        for host, team in ((pcg.TEAM_HOST, True), (pcg.MAINTENANCE_HOST, False)):
+            with mock.patch.object(pcg, "load_role_self") as owner:
+                with self.assertRaises(SystemExit):
+                    pcg.run_gateway("update", host, SHA, team=team, maintenance=not team)
+                owner.assert_not_called()
+
     def test_box_built_for_another_account_is_refused(self):
         outputs = json.loads(json.dumps(self.V2_OUTPUTS))
         outputs["gateways"]["value"]["b4x9tz"]["account"] = "czed00"

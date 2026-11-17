@@ -15,6 +15,13 @@
   when: openclaw_gateway_backup_job | length > 0
   tags: [backup-jobs, never]
 
+# Update OpenClaw (platform-customer-gateway update): only that mode gives
+# this tag. Before config, so our box settings are written on the new version.
+- name: Update OpenClaw, as the console asked
+  ansible.builtin.import_tasks: update.yml
+  when: openclaw_gateway_update_now | bool
+  tags: [update, never]
+
 - name: Base setup
   ansible.builtin.import_tasks: base.yml
   tags: [base]

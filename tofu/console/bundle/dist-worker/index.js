@@ -22982,6 +22982,7 @@ var RESTORE = new RegExp(`^/api/backups/${BOX}/restore$`);
 var ONE = new RegExp(`^/api/backups/${BOX}/${POINT}$`);
 var EXPORT = new RegExp(`^/api/claws/${BOX}/export$`);
 var DOWNLOAD = new RegExp(`^/api/claws/${BOX}/export/${UUID2}$`);
+var UPDATE = new RegExp(`^/api/claws/${BOX}/update$`);
 var EXPORT_LIFE_MS = 24 * 60 * 60 * 1e3;
 var BadRequest = class extends Error {
   static {
@@ -23031,7 +23032,7 @@ async function ask(ctx, db, record, kind, point = null) {
   if (open2)
     return json(
       {
-        error: "Another backup job is still running on this box. Try again when it ends."
+        error: "Another job (a backup or an update) is still running on this box. Try again when it ends."
       },
       409
     );
@@ -23054,7 +23055,7 @@ async function ask(ctx, db, record, kind, point = null) {
   await audit(
     ctx,
     record.account,
-    `backup.${kind}`,
+    kind === "update" ? "box.update" : `backup.${kind}`,
     point ? `${record.name}/${point}` : record.name
   );
   return json({ request: id, state: "queued" }, 202);
@@ -23087,6 +23088,7 @@ async function list(ctx, db) {
     const open2 = rows2.find((q) => q.state === "queued" || q.state === "running");
     const restore = rows2.find((q) => q.kind === "restore");
     const exported = rows2.find((q) => q.kind === "export");
+    const updated = rows2.find((q) => q.kind === "update");
     out.push({
       claw: r.name,
       label: r.label || r.name,
@@ -23108,6 +23110,12 @@ async function list(ctx, db) {
           id: exported.id,
           state: exported.state === "done" && Date.now() - exported.updated_at > EXPORT_LIFE_MS ? "expired" : exported.state,
           at: new Date(exported.updated_at).toISOString()
+        }
+      } : {},
+      ...updated ? {
+        update: {
+          state: updated.state,
+          at: new Date(updated.updated_at).toISOString()
         }
       } : {}
     });
@@ -23155,7 +23163,8 @@ var handleBackups = /* @__PURE__ */ __name(async (request, ctx) => {
     restore: RESTORE.exec(path),
     one: ONE.exec(path),
     exp: EXPORT.exec(path),
-    dl: DOWNLOAD.exec(path)
+    dl: DOWNLOAD.exec(path),
+    update: UPDATE.exec(path)
   };
   if (!Object.values(m).some(Boolean)) return null;
   if (!ctx.db || !ctx.dir) return json({ error: "not connected" }, 404);
@@ -23189,6 +23198,8 @@ var handleBackups = /* @__PURE__ */ __name(async (request, ctx) => {
     if (m.now) return await ask(ctx, db, await managedBox(ctx, m.now[1]), "now");
     if (m.exp)
       return await ask(ctx, db, await managedBox(ctx, m.exp[1]), "export");
+    if (m.update)
+      return await ask(ctx, db, await managedBox(ctx, m.update[1]), "update");
     await managedBox(ctx, m.restore[1]);
     return json(
       {

@@ -108,5 +108,26 @@ export function useExportClaw() {
   })
 }
 
+// Update OpenClaw: stock `openclaw update` on the box, on its own update
+// channel, then the box's settings again. A box job like a backup, so it
+// waits for a running backup and the Backups list shows its state.
+export function useUpdateClaw() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: async (claw: string) => {
+      if (!demo)
+        return sendJson<Asked>(
+          'POST',
+          `/api/claws/${encodeURIComponent(claw)}/update`
+        )
+      update(client, claw, (b) => ({
+        ...b,
+        update: { state: 'queued', at: new Date().toISOString() },
+      }))
+    },
+    ...live(client),
+  })
+}
+
 export const exportLink = (claw: string, request: string) =>
   `/api/claws/${encodeURIComponent(claw)}/export/${encodeURIComponent(request)}`

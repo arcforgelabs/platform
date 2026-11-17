@@ -28,6 +28,45 @@ describe('Agents page', () => {
       .toHaveAttribute('href', `/backups?agent=${claws[0].name}`)
   })
 
+  it('offers no Update OpenClaw on an agent the person does not manage', async () => {
+    // A User: the Backups list holds no agent of theirs.
+    const user = await renderRoute('/agents', { claws, backups: [] })
+    await user.getByRole('button', { name: 'More for Acme assistant' }).click()
+    await expect
+      .element(user.getByRole('menuitem', { name: 'View backups' }))
+      .toBeVisible()
+    expect(
+      user.getByRole('menuitem', { name: 'Update OpenClaw' }).elements()
+    ).toHaveLength(0)
+  })
+
+  it('shows a running update and offers no second one meanwhile', async () => {
+    const box = {
+      claw: 'acme',
+      label: 'Acme assistant',
+      state: 'on',
+      every: '6 h',
+      keeps: '7 daily, 4 weekly, 12 monthly',
+      points: [],
+    }
+    const s = await renderRoute('/agents', {
+      claws,
+      backups: [
+        {
+          ...box,
+          job: { kind: 'update', state: 'running' },
+          update: { state: 'running', at: '2026-11-18T08:00:00Z' },
+        },
+      ],
+    })
+    await expect.element(s.getByText('OpenClaw update running')).toBeVisible()
+    await s.getByRole('button', { name: 'More for Acme assistant' }).click()
+    // One job at a time: no second update while this one runs.
+    await expect
+      .element(s.getByRole('menuitem', { name: 'Update OpenClaw' }))
+      .toHaveAttribute('aria-disabled', 'true')
+  })
+
   it('tells a person with no agents how to get one', async () => {
     const s = await renderRoute('/agents', {
       claws: [],

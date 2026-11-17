@@ -1,0 +1,1 @@
+import{t as e}from"./forbidden-C11x-kLA.js";var t=e;export{t as component};

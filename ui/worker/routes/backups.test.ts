@@ -60,7 +60,11 @@ beforeAll(async () => {
     'BOX_EXPORTS',
     'backups-d1'
   )) as unknown as R2Bucket
-  for (const file of ['0003_account_audit.sql', '0010_box_backups.sql']) {
+  for (const file of [
+    '0003_account_audit.sql',
+    '0010_box_backups.sql',
+    '0011_box_update_jobs.sql',
+  ]) {
     const sql = readFileSync(`worker/migrations/${file}`, 'utf8').replace(
       /^--.*$/gm,
       ''
@@ -155,6 +159,7 @@ type Listed = {
   job?: { kind: string; state: string }
   restore?: { state: string; point: string }
   export?: { id: string; state: string }
+  update?: { state: string; at: string }
 }
 
 describe('backup routes', () => {
@@ -209,6 +214,46 @@ describe('backup routes', () => {
     const [box] = (await (await call(OWNER, '/api/backups')).json()) as Listed[]
     expect(box.job).toEqual({ kind: 'now', state: 'queued' })
     expect(request).toMatch(/^[0-9a-f-]{36}$/)
+  })
+
+  it('an update is a box job: Owner or Admin only, never beside a backup', async () => {
+    expect(
+      (await call(USER, '/api/claws/cqrs00/update', 'POST', {})).status
+    ).toBe(403)
+    expect(
+      (await call(OWNER, '/api/claws/bzzz00/update', 'POST', {})).status
+    ).toBe(404)
+    const res = await call(ADMIN, '/api/claws/cqrs00/update', 'POST', {})
+    expect(res.status).toBe(202)
+    const { request } = (await res.json()) as { request: string }
+    // The box runs one job at a time.
+    expect(
+      (await call(OWNER, '/api/backups/cqrs00/now', 'POST', {})).status
+    ).toBe(409)
+    const [box] = (await (await call(OWNER, '/api/backups')).json()) as Listed[]
+    expect(box.job).toEqual({ kind: 'update', state: 'queued' })
+    expect(box.update?.state).toBe('queued')
+    const audit = await db
+      .prepare('SELECT action, target FROM account_audit')
+      .all()
+    expect(audit.results).toEqual([{ action: 'box.update', target: 'cqrs00' }])
+    // The runner gets it like a backup ask and reports it done.
+    const asks = (await (await runner('/api/runner/backups')).json()) as {
+      requests: { id: string; kind: string }[]
+    }
+    expect(asks.requests).toMatchObject([{ id: request, kind: 'update' }])
+    expect(
+      (
+        await runner(`/api/runner/backups/${request}`, 'POST', {
+          state: 'done',
+        })
+      ).status
+    ).toBe(200)
+    const [after] = (await (
+      await call(OWNER, '/api/backups')
+    ).json()) as Listed[]
+    expect(after.job).toBeUndefined()
+    expect(after.update?.state).toBe('done')
   })
 
   it('restore is support only in V0: it says so and records no ask', async () => {

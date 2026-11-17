@@ -91,6 +91,10 @@ openclaw_gateway_backup_now: false
 openclaw_gateway_restore_test: false
 openclaw_gateway_restore_test_port: 19789
 
+# true runs stock `openclaw update` first (tasks/update.yml), only in
+# platform-customer-gateway update: the console's "Update OpenClaw".
+openclaw_gateway_update_now: false
+
 # A backup job from the console (tasks/backup-jobs.yml): on, off, export,
 # restore or list. platform-customer-gateway sets it with the folder on the
 # gateway for the job's files, and the backup key for a restore.
