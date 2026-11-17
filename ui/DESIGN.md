@@ -20,8 +20,10 @@
 - Sidebar head, as the Blacksmith console (study of 17 November 2026): the
   Arc Forge word mark (the logo mark as the A and F, then RC and ORGE in
   Arcforge Petch Bold, as on the arcforge.au link preview), with the
-  collapse button at its right. Desktop has no top bar. The closed sidebar is
-  an icon rail; a click on the mark opens it again.
+  collapse button at its right. The word mark is outlines, cut from the link
+  preview artwork: no font, no background. Desktop has no top bar. The closed
+  sidebar is an icon rail that shows only the AF, at the same size and in the
+  same place as in the open word mark; a click on it opens the sidebar again.
 - Tooltips, as the Blacksmith console: a small neutral label, 4px from its
   trigger, no arrow, no delay.
 - Geist Pixel (Square) is a display face: only headline numbers, such as
