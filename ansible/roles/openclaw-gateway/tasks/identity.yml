@@ -24,7 +24,7 @@
 
 # Cloudflare's email code (Access IdP type onetimepin) gets the box past
 # Access, but the pinned OpenClaw then refuses that identity: 2026.10.9 to
-# 2026.11.5-beta.4 accept only the github and oidc types in
+# 2026.11.5 (stable, checked 17 Nov 2026) accept only the github and oidc types in
 # resolveCloudflareAccessIdentity (src/gateway/github-user-identity.ts), so
 # every connect fails with "Authenticated profile verification is
 # unavailable". c0test showed it on 16 Nov 2026. Upstream main accepts
