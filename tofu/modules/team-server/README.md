@@ -14,7 +14,7 @@ move: `platform-tofu destroy-target` and the order runner name it.
 
 | File | Resources |
 |---|---|
-| `main.tf` | The edge, and `vultr_bare_metal_server.gateway`: `prod-gw-<box id>-<instance>`, `vbm-6c-32gb-amd` in Sydney (one fixed size), Ubuntu 26.04, two NVMe disks mirrored (`mdisk_mode = "raid1"`), IPv6 off, the customer tags |
+| `main.tf` | The edge, and `vultr_bare_metal_server.gateway`: `prod-gw-<box id>-<instance>`, `vbm-6c-32gb-amd` in Sydney (one fixed size), Ubuntu 24.04 (Vultr refuses 26.04 on this plan), two NVMe disks mirrored (`mdisk_mode = "raid1"`), IPv6 off, the customer tags |
 | `cloud-init.yaml.tftpl` | First boot: user `arcforge` (the gateway's `customers-deploy` key only), sshd on 2222 with root login off, a host firewall that drops all inbound traffic, the metadata guard, cloudflared from its package repo after a fingerprint check, the tunnel token (root only) and `cloudflared.service` started. No tailnet |
 
 ## Limits
