@@ -1,7 +1,7 @@
 # The pinned provider PUTs the whole profile on create/update; read does not
 # merge defaults and this resource has no importer. Never invent a live baseline.
 variable "application_user_profile_json" {
-  description = "Reviewed complete GET /admin/realms/arcforge/users/profile JSON. Required adoption input; no stock fallback. Only email/username edit permissions change. See README."
+  description = "Reviewed complete GET /admin/realms/arcforge/users/profile JSON. Required adoption input; no stock fallback. Only email/username edit permissions and the first/last name required rules change. See README."
   type        = string
   default     = null
 
@@ -39,6 +39,7 @@ variable "application_user_profile_json" {
 }
 
 locals {
+  optional_names           = ["firstName", "lastName"]
   application_user_profile = try(jsondecode(var.application_user_profile_json), { attributes = [], groups = [] })
 }
 
@@ -49,13 +50,15 @@ resource "keycloak_realm_user_profile" "arcforge" {
   dynamic "attribute" {
     for_each = try(local.application_user_profile.attributes, [])
     content {
-      name                = attribute.value.name
-      display_name        = try(attribute.value.displayName, null)
-      default_value       = try(attribute.value.defaultValue, null)
-      multi_valued        = try(attribute.value.multivalued, false)
-      group               = try(attribute.value.group, null)
-      required_for_roles  = try(attribute.value.required.roles, [])
-      required_for_scopes = try(attribute.value.required.scopes, [])
+      name          = attribute.value.name
+      display_name  = try(attribute.value.displayName, null)
+      default_value = try(attribute.value.defaultValue, null)
+      multi_valued  = try(attribute.value.multivalued, false)
+      group         = try(attribute.value.group, null)
+      # Sign-up asks for the email only (Samuel, 17 Nov 2026): first and last
+      # name stay in the profile but are never required.
+      required_for_roles  = contains(local.optional_names, attribute.value.name) ? [] : try(attribute.value.required.roles, [])
+      required_for_scopes = contains(local.optional_names, attribute.value.name) ? [] : try(attribute.value.required.scopes, [])
       enabled_when_scope  = try(attribute.value.selector.scopes, [])
       annotations = { for key, value in try(attribute.value.annotations, {}) :
         key => try(tostring(value), jsonencode(value))

@@ -15,8 +15,9 @@ type Props = PageProps<Extract<KcContext, { pageId: 'register.ftl' }>, I18n> & {
 }
 
 // Self sign-up (tofu/keycloak self_registration_enabled). One form, one
-// button. Keycloak's own user-profile fields keep the realm's rules (email,
-// first and last name). With the email check on, Keycloak asks for the
+// button. Only the required user-profile fields show: the email (Samuel,
+// 17 Nov 2026). Optional ones, such as the name, wait for the console
+// account page. With the email check on, Keycloak asks for the
 // password after this page, then sends the link. No reCAPTCHA: the edge
 // challenge (tofu/edge-rules) guards this page.
 export default function Register(props: Props) {
@@ -31,6 +32,19 @@ export default function Register(props: Props) {
   const { kcClsx } = getKcClsx({ doUseDefaultCss, classes })
   const { url, messagesPerField } = kcContext
   const [submittable, setSubmittable] = useState(false)
+  // Built once: the form keeps its typed values only while this object
+  // stays the same.
+  const [signUpContext] = useState(() => ({
+    ...kcContext,
+    profile: {
+      ...kcContext.profile,
+      attributesByName: Object.fromEntries(
+        Object.entries(kcContext.profile.attributesByName).filter(
+          ([name, a]) => a.required || name === 'email'
+        )
+      ),
+    },
+  }))
 
   return (
     <Template
@@ -42,7 +56,7 @@ export default function Register(props: Props) {
       displayMessage={messagesPerField.exists('global')}
     >
       <p className={lead}>
-        Enter your name and email. You choose a password next.
+        Enter your email. You choose a password next.
       </p>
       <form
         id='kc-register-form'
@@ -51,7 +65,7 @@ export default function Register(props: Props) {
         className='flex flex-col'
       >
         <UserProfileFormFields
-          kcContext={kcContext}
+          kcContext={signUpContext}
           i18n={i18n}
           kcClsx={kcClsx}
           onIsFormSubmittableValueChange={setSubmittable}
