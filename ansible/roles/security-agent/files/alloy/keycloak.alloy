@@ -47,7 +47,7 @@ prometheus.scrape "keycloak" {
 		container   = "keycloak",
 	}]
 	metrics_path    = "/metrics"
-	scrape_interval = "30s"
+	scrape_interval = "60s"
 	forward_to      = [prometheus.relabel.common.receiver]
 }
 

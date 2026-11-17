@@ -29,6 +29,20 @@ prometheus.scrape "openbao" {
 	}
 	metrics_path    = "/v1/sys/metrics"
 	params          = {format = ["prometheus"]}
-	scrape_interval = "30s"
-	forward_to      = [prometheus.relabel.common.receiver]
+	scrape_interval = "60s"
+	forward_to      = [prometheus.relabel.openbao.receiver]
+}
+
+// OpenBao sends about 610 series a box; the alert rules in
+// tofu/grafana/security.tf read three of them, plus up. Each series counts
+// against the Grafana Cloud series allowance. Add a metric here in the same
+// pull request as the alert or dashboard that reads it.
+prometheus.relabel "openbao" {
+	forward_to = [prometheus.relabel.common.receiver]
+
+	rule {
+		source_labels = ["__name__"]
+		regex         = "up|vault_core_unsealed|vault_core_active|vault_audit_log_request_failure"
+		action        = "keep"
+	}
 }
