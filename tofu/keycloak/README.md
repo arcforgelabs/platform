@@ -33,6 +33,7 @@ CI). The issuer is `https://accounts.arcforge.au/realms/arcforge`.
 | `keycloak_openid_client.cloudflare_access` | Confidential, code flow with PKCE S256, no password grant, no implicit flow, returns only to the Zero Trust callback. Default scopes `basic`, `profile`, `email`, `groups`, `group_paths`, `organization`. |
 | `cloudflare_zero_trust_access_identity_provider.arcforge` | Access login method `Arc Forge sign-in` (OIDC, PKCE, scope `organization:*`, claims `groups`, `group_paths`, `organization` and `uid`). Claw gates and the console look it up by this name only. |
 | `keycloak_openid_client.console` | Only when `console_hostname` is set: for the console's seats step. |
+| `keycloak_openid_client.me_account` | `console-account`, the public PKCE client of the console's own account page. Made when `account_page_hostname` is set (default `platform.arcforge.au`), without the confidential console client. |
 | `keycloak_openid_client.console_accounts` (`accounts.tf`) | The console Worker's machine key for customer accounts. Service account only. Realm role `manage-organizations`, a fine-grained (version 2) Users permission with `view`, `manage-group-membership` and `map-roles`, and a Roles permission with `map-role` on the two sign-in rule roles only. See Customer accounts. |
 | `keycloak_openid_user_property_protocol_mapper.access_uid` | `uid` claim (the Keycloak user ID) on the Access client. |
 
