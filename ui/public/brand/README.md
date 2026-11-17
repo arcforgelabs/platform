@@ -19,7 +19,7 @@ The logo mark (A + F) on a rounded tile, the same geometry as `ui/public/favicon
 | `red-diagonal` | red, lighter at the top left | dark |
 | `red-spotlight` | red, lighter behind the mark | dark |
 
-Each has an SVG (1024) and PNGs at 512, 192, 180 (Apple touch) and 32 px, with transparent corners. The console favicon and manifest do not change in this folder; pick a variant to switch them.
+Each has an SVG (1024) and PNGs at 512, 192, 180 (Apple touch) and 32 px, with transparent corners. **Default: `dark-flat`** (console and sign-in favicon, and the PNG icons in the console manifest). **Optional: `dark-spotlight`.** Keep all the other variants for other uses.
 
 ## Link previews (`link-preview/`)
 
