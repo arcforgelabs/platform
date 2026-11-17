@@ -196,6 +196,12 @@ KEY_SLOTS = {
     # each account's router grant. Placed in the ClawRouter activation record;
     # replace-key at a rotation (Samuel's card 15 Nov 2026: everyday infra).
     "openai-boxes": ("clawrouter/openai-boxes-key",),
+    # The Twilio SendGrid key "arcforge-website-contacts" of tofu/website
+    # (#1385: Marketing contacts and suppressions write, no mail send). The
+    # Worker holds it as a secret binding, so plan and apply both need it.
+    # Arc makes it in the SendGrid console; never in Bitwarden.
+    "website-sendgrid-plan": ("plan/website.env", "TF_VAR_sendgrid_api_key"),
+    "website-sendgrid-apply": ("apply/website.env", "TF_VAR_sendgrid_api_key"),
 }
 # The only key a job takes out again: it is deleted at Vultr the same day.
 REMOVE_SLOTS = ("vultr-owner",)

@@ -134,6 +134,9 @@ KEY_SLOTS = {
     "metronome-gateway": r"[\x21-\x7e]{16,512}",
     # An OpenAI API key (project or service account key).
     "openai-boxes": r"sk-[A-Za-z0-9_-]{20,400}",
+    # A SendGrid API key: SG., a 22-character id, a dot, a 43-character secret.
+    "website-sendgrid-plan": r"SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}",
+    "website-sendgrid-apply": r"SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}",
 }
 KEYED = r"1166 order-(place-key|replace-key)-(" + "|".join(KEY_SLOTS) + r")"
 # #1166: the staff set-up email takes one managed staff email on the input.
