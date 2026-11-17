@@ -133,6 +133,37 @@ resource "cloudflare_r2_bucket_lifecycle" "edge_logs" {
   }]
 }
 
+# Plain box exports for the Platform console (platform#1052; tofu/console
+# exports.tf binds it as BOX_EXPORTS). Made here for the same reason as
+# arcforge-edge-logs: the bucket and its lifecycle rule need an account-wide
+# R2 right. An export is a stock OpenClaw archive with no box key; its
+# download link works for one day, and R2 deletes each object after 2 days.
+# No other key: the console Worker writes it through its binding.
+resource "cloudflare_r2_bucket" "box_exports" {
+  account_id    = var.account_id
+  name          = "arcforge-box-exports"
+  location      = "oc"
+  storage_class = "Standard"
+}
+
+resource "cloudflare_r2_bucket_lifecycle" "box_exports" {
+  account_id  = var.account_id
+  bucket_name = cloudflare_r2_bucket.box_exports.name
+
+  rules = [{
+    id         = "delete-after-2-days"
+    enabled    = true
+    conditions = { prefix = "" }
+    delete_objects_transition = {
+      condition = { type = "Age", max_age = 2 * 24 * 60 * 60 }
+    }
+    # An export upload the runner did not finish.
+    abort_multipart_uploads_transition = {
+      condition = { type = "Age", max_age = 24 * 60 * 60 }
+    }
+  }]
+}
+
 # OpenBao Raft snapshots, hourly (ansible/roles/openbao). Each snapshot is OpenBao's own encrypted data; the seal key is never
 # here. The lock keeps every snapshot for 35 days, so a stolen writer key
 # cannot wipe the restore points. No lifecycle delete yet: a snapshot is a

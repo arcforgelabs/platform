@@ -158,8 +158,18 @@ export type ClawBackups = {
   every: string
   keeps: string
   points: BackupPoint[]
-  restore?: { state: 'running' | 'done'; point: string; at: string }
+  // A job the gateway has not finished yet: one at a time per claw.
+  job?: { kind: BackupJob; state: 'queued' | 'running' }
+  restore?: { state: 'running' | 'done' | 'failed'; point: string; at: string }
+  // The latest export; a done one downloads for one day.
+  export?: {
+    id: string
+    state: 'queued' | 'running' | 'done' | 'failed' | 'expired'
+    at: string
+  }
 }
+
+export type BackupJob = 'on' | 'off' | 'now' | 'restore' | 'delete' | 'export'
 
 function demoOr<T>(data: T, path: string) {
   return () => (demo ? Promise.resolve(data) : getJson<T>(path))
@@ -200,9 +210,12 @@ export const useBilling = () =>
   })
 
 export const useBackups = () =>
-  useQuery({
+  useQuery<ClawBackups[]>({
     queryKey: ['backups'],
     queryFn: demoOr(demoBackups, '/api/backups'),
+    // While a job runs on a claw, look again every 15 seconds.
+    refetchInterval: (q) =>
+      !demo && q.state.data?.some((b) => b.job) ? 15_000 : false,
   })
 
 // The Stripe customer portal of one paid box (worker/routes/billing.ts): the

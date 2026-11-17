@@ -1,5 +1,5 @@
 import { renderRoute } from '@/test/render-route'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { Claw } from '@/lib/api'
 
 const claws: Claw[] = [
@@ -21,12 +21,16 @@ describe('Agents page', () => {
   })
 
   it('offers Export on every agent', async () => {
+    const post = vi.spyOn(window, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ request: 'r1', state: 'queued' }), {
+        status: 202,
+      })
+    )
     const s = await renderRoute('/', { claws })
     await s.getByRole('button', { name: 'Export Acme assistant' }).click()
-    // Production has no export route yet: it says so instead of pretending.
-    await expect
-      .element(s.getByText(/Backups are not connected yet/))
-      .toBeVisible()
+    await expect.element(s.getByText(/^Export started/)).toBeVisible()
+    expect(post.mock.calls[0][0]).toBe(`/api/claws/${claws[0].name}/export`)
+    post.mockRestore()
   })
 
   it('tells a person with no agents how to get one', async () => {

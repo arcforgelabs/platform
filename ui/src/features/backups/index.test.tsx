@@ -1,5 +1,5 @@
 import { renderRoute } from '@/test/render-route'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ClawBackups } from '@/lib/console-api'
 
 const now = Date.now()
@@ -26,6 +26,29 @@ const backups: ClawBackups[] = [
   },
 ]
 
+// The Worker: a write records the ask (202), a read answers the list.
+type Sent = { url: string; method: string; body: unknown }
+function worker(list: ClawBackups[] = backups) {
+  const sent: Sent[] = []
+  vi.spyOn(window, 'fetch').mockImplementation(async (input, init) => {
+    const method = init?.method ?? 'GET'
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined
+    if (method !== 'GET') sent.push({ url: String(input), method, body })
+    const data =
+      method === 'GET'
+        ? list
+        : { request: crypto.randomUUID(), state: 'queued' }
+    return new Response(JSON.stringify(data), {
+      status: method === 'GET' ? 200 : 202,
+      headers: { 'content-type': 'application/json' },
+    })
+  })
+  return sent
+}
+afterEach(() => {
+  vi.restoreAllMocks()
+})
+
 describe('Backups page', () => {
   it('shows each claw, the newest backup first, and asks for no key', async () => {
     const s = await renderRoute('/backups', { backups })
@@ -39,15 +62,20 @@ describe('Backups page', () => {
   })
 
   it('turns backups back on with one button, no plan check', async () => {
+    const sent = worker()
     const s = await renderRoute('/backups', { backups })
     await expect.element(s.getByText('Turned off')).toBeVisible()
     await s.getByRole('button', { name: 'Turn on backups' }).click()
     await expect
-      .element(s.getByText(/Backups are not connected yet/))
+      .element(s.getByText('Backups are on for Acme ops'))
       .toBeVisible()
+    expect(sent).toEqual([
+      { url: '/api/backups/ops', method: 'POST', body: { on: true } },
+    ])
   })
 
   it('asks before it deletes all backups', async () => {
+    const sent = worker()
     const s = await renderRoute('/backups', { backups })
     await s.getByRole('button', { name: 'More for Acme assistant' }).click()
     await s.getByRole('menuitem', { name: 'Delete all backups' }).click()
@@ -56,31 +84,41 @@ describe('Backups page', () => {
       .toBeVisible()
     await s.getByRole('button', { name: 'Delete', exact: true }).click()
     await expect
-      .element(s.getByText(/Backups are not connected yet/))
-      .toBeVisible()
+      .poll(() => sent)
+      .toEqual([{ url: '/api/backups/acme', method: 'DELETE', body: {} }])
   })
 
-  it('restores only after the claw name is typed', async () => {
+  it('offers no restore button: support restores in V0', async () => {
     const s = await renderRoute('/backups', { backups })
-    await s
-      .getByRole('button', { name: /^Restore / })
-      .first()
-      .click()
     await expect
-      .element(s.getByText(/A backup of the claw as it is/))
+      .element(s.getByText(/To restore a backup, contact Arc Forge support/))
       .toBeVisible()
-    const go = s.getByRole('button', { name: 'Restore', exact: true })
-    await expect.element(go).toBeDisabled()
-    await s.getByLabelText('Type Acme assistant to confirm').fill('Acme')
-    await expect.element(go).toBeDisabled()
-    await s
-      .getByLabelText('Type Acme assistant to confirm')
-      .fill('Acme assistant')
-    await expect.element(go).toBeEnabled()
-    // Production has no restore route yet: it says so instead of pretending.
-    await go.click()
+    expect(document.querySelector('[aria-label^="Restore "]')).toBeNull()
+  })
+
+  it('holds the buttons while a job runs on the claw', async () => {
+    const busy = [{ ...backups[0], job: { kind: 'now', state: 'running' } }]
+    const s = await renderRoute('/backups', { backups: busy })
+    await expect.element(s.getByText('Backup running.')).toBeVisible()
     await expect
-      .element(s.getByText(/Backups are not connected yet/))
-      .toBeVisible()
+      .element(s.getByRole('button', { name: 'Back up now' }))
+      .toBeDisabled()
+  })
+
+  it('exports, then shows a one-day download link', async () => {
+    const sent = worker()
+    const s = await renderRoute('/backups', { backups })
+    await s.getByRole('button', { name: 'Export' }).first().click()
+    await expect.poll(() => sent[0]?.url).toBe('/api/claws/acme/export')
+    const ready = [
+      {
+        ...backups[0],
+        export: { id: 'r1', state: 'done', at: new Date().toISOString() },
+      },
+    ]
+    const t = await renderRoute('/backups', { backups: ready })
+    await expect
+      .element(t.getByRole('link', { name: 'Download' }))
+      .toHaveAttribute('href', '/api/claws/acme/export/r1')
   })
 })

@@ -78,7 +78,10 @@ export function ClawActions({
         aria-label={`Export ${claw.label}`}
         onClick={() =>
           exportClaw.mutate(claw.name, {
-            onSuccess: () => toast.success('Export started'),
+            onSuccess: () =>
+              toast.success(
+                'Export started. The download link shows on the Backups page.'
+              ),
             onError: (e) => toast.error(e.message),
           })
         }

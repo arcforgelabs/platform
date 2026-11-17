@@ -1,1 +1,0 @@
-import{n as e}from"./reports-lir40hUh.js";var t=e;export{t as component};

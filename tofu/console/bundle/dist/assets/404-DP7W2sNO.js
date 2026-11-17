@@ -1,1 +1,0 @@
-import{i as e}from"./index-CpCNCV5h.js";var t=e;export{t as component};
