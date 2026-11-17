@@ -1381,6 +1381,48 @@ jobs:
       with:
         path: ${{ runner.temp }}/lane-pass
         key: ci-lane-pass-v1-checks-workstation-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-workstation'] }}
+  lane-pass-markers:
+    # On a Blacksmith runner, actions/cache writes to Blacksmith's own cache,
+    # which preflight cannot see (it asks GitHub's caches API). This small
+    # GitHub job saves the markers of the lanes that passed there, so
+    # unchanged-input reuse keeps working while PLATFORM_CI_RUNNER is on.
+    needs: [preflight, checks-roles, checks-ui, checks-extensions, checks-ui-sign-in, checks-customers-recommended-setup, checks-security-monitoring]
+    if: ${{ always() && needs.preflight.outputs.blacksmith == 'true' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+    - name: Marker file
+      run: ': > "$RUNNER_TEMP/lane-pass"'
+    - if: needs.checks-roles.result == 'success'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/lane-pass
+        key: ci-lane-pass-v1-checks-roles-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-roles'] }}
+    - if: needs.checks-ui.result == 'success'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/lane-pass
+        key: ci-lane-pass-v1-checks-ui-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-ui'] }}
+    - if: needs.checks-extensions.result == 'success'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/lane-pass
+        key: ci-lane-pass-v1-checks-extensions-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-extensions'] }}
+    - if: needs.checks-ui-sign-in.result == 'success'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/lane-pass
+        key: ci-lane-pass-v1-checks-ui-sign-in-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-ui-sign-in'] }}
+    - if: needs.checks-customers-recommended-setup.result == 'success'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/lane-pass
+        key: ci-lane-pass-v1-checks-customers-recommended-setup-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-customers-recommended-setup'] }}
+    - if: needs.checks-security-monitoring.result == 'success'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/lane-pass
+        key: ci-lane-pass-v1-checks-security-monitoring-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-security-monitoring'] }}
   pr-failure-report:
     permissions:
       contents: read
