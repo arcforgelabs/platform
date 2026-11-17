@@ -1468,20 +1468,32 @@ class StopErrorLines(unittest.TestCase):
         self.assertNotIn("\u2502", got)
 
     def test_no_error_line_gives_nothing_and_long_output_is_cut(self):
-        self.assertEqual(r.error_lines("plain output\n"), "")
+        # No "Error:" line (a platform-tofu refusal): the last lines, still filtered.
+        self.assertEqual(r.error_lines("one\ntwo\nplatform-tofu: refused: x\ntoken=abc\n"), "one\ntwo\nplatform-tofu: refused: x")
         got = r.error_lines("Error: x\n" + "\n".join("line %d" % i + "y" * 300 for i in range(40)))
         self.assertLessEqual(len(got.splitlines()), 12)
         self.assertTrue(all(len(line) <= 200 for line in got.splitlines()))
 
     def test_a_failed_tofu_step_carries_its_error_lines(self):
         import subprocess as sp
-        failed = sp.CompletedProcess([], 1, stdout=None, stderr=self.TOFU_ERR.encode())
-        with mock.patch.object(sp, "run", return_value=failed), mock.patch.object(r.sys, "stderr", io.StringIO()) as err:
+        failed = sp.CompletedProcess([], 1, stdout=b"", stderr=self.TOFU_ERR.encode())
+        with mock.patch.object(sp, "run", return_value=failed), mock.patch.object(r.sys, "stderr", io.StringIO()) as err, \
+                mock.patch.object(r.sys, "stdout", io.StringIO()):
             with self.assertRaises(r.Refused) as caught:
                 r.tofu_runner("/bin/false")("/unused", "tofu/customers@box-c235hc", "apply", "x.tfplan")
         self.assertEqual(str(caught.exception), "tofu apply in tofu/customers@box-c235hc exited 1")
         self.assertIn("Insufficient account limit", caught.exception.detail)
         self.assertIn("Insufficient account limit", err.getvalue(), "the journal still gets the full output")
+
+    def test_a_refusal_on_stdout_is_carried_too(self):
+        import subprocess as sp
+        failed = sp.CompletedProcess([], 1, stdout=b"platform-tofu: the order runner may not run: tofu apply\n", stderr=b"")
+        with mock.patch.object(sp, "run", return_value=failed), mock.patch.object(r.sys, "stderr", io.StringIO()), \
+                mock.patch.object(r.sys, "stdout", io.StringIO()) as out:
+            with self.assertRaises(r.Refused) as caught:
+                r.tofu_runner("/bin/false")("/unused", "tofu/customers@box-c235hc", "apply", "x.tfplan")
+        self.assertIn("may not run", caught.exception.detail)
+        self.assertIn("may not run", out.getvalue())
 
 
 if __name__ == "__main__":
