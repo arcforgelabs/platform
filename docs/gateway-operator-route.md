@@ -139,6 +139,7 @@ options, shell syntax, extra whitespace, paths, env or SSH arguments are admitte
 | wazuh-manager | platform-wazuh manager SHA; only after success, platform-wazuh status |
 | wazuh-agent-gateway | platform-wazuh agents prod-forge-gateway SHA |
 | wazuh-agent-keycloak | platform-wazuh agents prod-keycloak SHA |
+| wazuh-agent-staff-keycloak | platform-wazuh agents prod-staff-keycloak SHA, only inside a door window (tofu/staff-keycloak-host README) |
 | wazuh-agent-openbao, wazuh-agent-openbao-2, wazuh-agent-openbao-3, wazuh-agent-openbao-unseal | platform-wazuh agents prod-forge-openbao[-2\|-3\|-unseal] SHA |
 
 ### Read-only many-boxes checks (#1066)
