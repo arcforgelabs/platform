@@ -23,8 +23,10 @@ move: `platform-tofu destroy-target` and the order runner name it.
   inbound guard, and the public address is open from first power-on until
   first boot loads it (seconds; only stock sshd with key-only sign-in is up).
 - The disk layout of a `raid1` Vultr install is not documented by Vultr and
-  is not proven here. The role's team storage tasks decide the state and
-  worktree volumes after the first live build shows the layout.
+  is not proven here. The role's layout step (`openclaw-gateway`
+  `tasks/team-layout.yml`) reads the disks: when mirrored root uses both
+  whole disks, it makes the approved 400 GiB worktree image on root; any
+  other layout is refused with no change.
 - `tofu/customers` has no Vultr key placed. The first team server order needs
   that placement and its Deploy record.
 - The tests use fake providers. Only a live plan proves that Vultr accepts

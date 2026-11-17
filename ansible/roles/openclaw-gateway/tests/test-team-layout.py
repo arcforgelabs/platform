@@ -75,6 +75,19 @@ class Plan(unittest.TestCase):
         self.assertEqual(got['mkfs'], ['mkfs.btrfs', '--label', 'openclaw-worktrees', '/var/lib/openclaw-worktrees.img.new'])
         self.assertEqual(got['fstab'], '/var/lib/openclaw-worktrees.img /srv/openclaw-worktrees btrfs loop,noatime 0 0')
 
+    def test_the_catalogue_plan_gets_the_approved_image(self):
+        # vbm-6c-32gb-amd: 2 x 960 GB NVMe; Vultr raid1 puts root on the whole disks.
+        nvme = 960 * 10 ** 9
+        host = mirrored(root_size=nvme - GIB)
+        for d in host['blockdevices'][:2]:
+            d['size'] = nvme
+        approved = yaml.safe_load((ROLE / 'defaults/main.yml').read_text())['openclaw_gateway_team_worktrees_image_gib']
+        got = layout.plan(host, 850 * GIB, None, image_gib=approved)
+        self.assertEqual((got['layout'], got['action']), ('full-root', 'make'))
+        self.assertEqual(got['image']['bytes'], 400 * GIB)
+        # A root that is already full refuses; nothing is made.
+        self.assertEqual(layout.plan(host, 420 * GIB, None, image_gib=approved)['action'], 'refuse')
+
     def test_unpartitioned_space_on_the_root_disks_is_reported_not_used(self):
         got = layout.plan(mirrored(root_size=100 * GIB), 80 * GIB, None, image_gib=20)
         self.assertEqual((got['layout'], got['action']), ('spare-space', 'refuse'))
@@ -100,7 +113,7 @@ class Tasks(unittest.TestCase):
         self.assertLess(files.index('team-layout.yml'), files.index('team-storage.yml'))
         step = next(task for task in preflight if task['ansible.builtin.import_tasks'] == 'team-layout.yml')
         self.assertEqual(step['when'], "(openclaw_gateway_customer | default({})).build | default('standard') == 'team-server'")
-        self.assertEqual(yaml.safe_load((ROLE / 'defaults/main.yml').read_text())['openclaw_gateway_team_worktrees_image_gib'], 0)
+        self.assertEqual(yaml.safe_load((ROLE / 'defaults/main.yml').read_text())['openclaw_gateway_team_worktrees_image_gib'], 400)
 
     def test_a_refusal_stops_before_any_change_and_mkfs_has_no_force(self):
         tasks = yaml.safe_load((ROLE / 'tasks/team-layout.yml').read_text())

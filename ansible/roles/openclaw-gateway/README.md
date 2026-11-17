@@ -185,14 +185,19 @@ one plan. The run log shows the disks (`tasks/team-disks.yml`) and the plan.
 | The Btrfs mount exists | Nothing |
 | Our filesystem exists, not mounted | Adds the fstab line and mounts it |
 | Two or more empty disks of one size | Btrfs raid1 on them, label `openclaw-worktrees` |
-| Mirrored root uses the whole disks | A Btrfs image file on root (`/var/lib/openclaw-worktrees.img`), only when `openclaw_gateway_team_worktrees_image_gib` is above 0 and root keeps 32 GiB free |
+| Mirrored root uses the whole disks | A Btrfs image file on root (`/var/lib/openclaw-worktrees.img`) of `openclaw_gateway_team_worktrees_image_gib` (400 GiB), only when root keeps 32 GiB free after it |
 | Root disks have unpartitioned space | Refuses: no partition step is written |
 | Root is not on raid1, or anything else | Refuses |
 
 A refusal changes nothing on the host. `mkfs.btrfs` runs without force, so it
-refuses a device that holds a filesystem. The layout of a Vultr `raid1`
-install is not proven on a real host: the first order shows it, and the
-image size stays 0 (refuse) until Samuel approves that layout.
+refuses a device that holds a filesystem. The image size is approved for
+the one catalogue plan, `vbm-6c-32gb-amd` (2 x 960 GB NVMe, about 894 GiB in
+Vultr `raid1`): 400 GiB of worktrees, and root keeps about 450 GiB. So a paid
+order passes this step with no person. The Vultr `raid1` layout is not yet
+seen on a real host. If the first order shows another layout (unpartitioned
+space, spare disks of two sizes, root not on raid1), the step refuses and
+changes nothing, and that layout needs its own reviewed step. Set the size
+to 0 to stop every image.
 
 ## Internal team profile (source only)
 
