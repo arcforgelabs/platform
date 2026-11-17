@@ -45,8 +45,20 @@ variable "irm_username" {
 
 variable "series_budget" {
   type        = number
-  default     = 15000
-  description = "Active metric series above which a warning goes out (Pro plan, about US$52 a month at this level)."
+  default     = 9000
+  description = "Billed metric series above which a high alert goes out: a warning before the 10,000 that the Pro plan includes."
+}
+
+variable "overage_warn_usd" {
+  type        = number
+  default     = 5
+  description = "Grafana Cloud month-to-date overage in US dollars above which a high alert (email) goes out."
+}
+
+variable "overage_page_usd" {
+  type        = number
+  default     = 25
+  description = "Grafana Cloud month-to-date overage in US dollars above which a critical alert goes out (email, and the phone once IRM is on)."
 }
 
 variable "dns_check" {
