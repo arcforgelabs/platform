@@ -11,6 +11,7 @@ mock_provider "grafana" {
 variables {
   state_passphrase = "test-passphrase-that-is-long-enough-000"
   samuel_email     = "test-address"
+  irm_username     = "samuel-test"
   sentry_enabled   = false
 }
 

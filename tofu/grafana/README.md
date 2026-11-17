@@ -105,7 +105,7 @@ Expected at the first read:
 
 | Variable | Default | Use |
 |---|---|---|
-| `irm_enabled` | `false` | False: the plan creates no IRM resource and adds no `oncall` block. `samuel-critical` sends email only. |
+| `irm_enabled` | `true` (since Order step 10) | False: the plan creates no IRM resource and adds no `oncall` block. `samuel-critical` sends email only. Set it false to turn the pager off. |
 | `irm_username` | `""` | Samuel's Grafana login. It is not secret, but it stays out of git like `samuel_email`. The plan stops when `irm_enabled` is true and this is empty. |
 
 Samuel places `TF_VAR_irm_username` from his workstation, as for
@@ -169,7 +169,7 @@ in Grafana, the IRM app and the email.
 
 ## Permissions
 
-IRM resources need IRM roles on the existing Grafana service account
+IRM resources need IRM roles on the existing Grafana service account `tofu-grafana-apply`
 (`grafana-tokens` in [`docs/secrets/register.toml`](../../docs/secrets/register.toml)).
 No new key. Do not give it more than this list:
 
@@ -211,7 +211,7 @@ refuses it).
 | 5 | Agent | Done in code: `platform-wazuh alloy-pause` (Arc: `wazuh-alloy-pause`) stops Alloy on wazuh-1 for a fixed 20 minutes. wazuh-1's own timer starts it again. 20, not 15: the rule counts 15 minutes of lines, and Alloy sends the missed lines when it starts, so a 15-minute pause can end before the rule fires. Gate test 6 uses it. |
 | 6 | Agent | Run the gateway-runner role on the merge commit (`sudo -n platform-role-self <merge commit>`), with a Deploy record. This installs the new `place-key`, which accepts `TF_VAR_irm_username`. |
 | 7 | Agent | Watch the Wazuh high and critical volume by email for 24 hours. Include the gateway file watch (see below). |
-| 8 | Samuel | On the billing page of the stack, confirm that the IRM users included in Pro cover him. The expected extra cost is US$0, but this is not confirmed. Add the IRM roles above. |
+| 8 | Samuel | On the billing page of the stack, confirm that the IRM users included in Pro cover him. Add the IRM roles above. Done 12 Nov 2026: Cloud Pro includes 3 Grafana and IRM users (US$0 extra for him), and the roles are on `tofu-grafana-apply`. |
 | 9 | Samuel | Phone hand steps below. Then place `TF_VAR_irm_username` (IRM gate above). |
 | 10 | Agent | A pull request sets `irm_enabled = true`. Plan by hand, then apply, with a Deploy record. |
 | 11 | Samuel and agent | Gate tests 1 to 14 below, on the same Deploy record. Do not call the pager live before each of these lines passes, the OpenBao lines too. Gate tests 15 to 17 are for the key family (step 15). |
@@ -249,8 +249,9 @@ dynamic user, so it adds no line to `/etc/passwd` or `/etc/group`.
 4. In the app settings, turn on "Override Do Not Disturb" for important notifications.
 5. In your IRM profile, add your phone number and verify it (for the phone call step).
 6. Send the in-app test notification, with Do Not Disturb on. It must arrive.
-7. After the apply, check your important notification rules. They must be exactly: critical push, wait 5 minutes, phone call. Other important rules are not code. Import them and remove them by pull request.
-8. After each page: acknowledge it to stop the chain. When you have dealt with it, resolve the alert group in the app. Nothing resolves it for you.
+7. Before the apply, delete every important notification rule that you added by hand in the app. The code makes them. An import block cannot do this: `tofu test` cannot import with a mock provider.
+8. After the apply, check your important notification rules. They must be exactly: critical push, wait 5 minutes, phone call. Other important rules are not code. Import them and remove them by pull request.
+9. After each page: acknowledge it to stop the chain. When you have dealt with it, resolve the alert group in the app. Nothing resolves it for you.
 
 ## Gate test
 

@@ -2,11 +2,11 @@
 // purchase of its first box, never on its own (Samuel, 11 Nov 2026), so
 // there is no route that makes only an account.
 //   GET  /api/orders -> {products: [{sku, label}]} (signed in)
-//   POST /api/orders {sku, agent_name, account_name, request_id} -> 201 {order_id}:
+//   POST /api/orders {sku, agent_name?, account_name, request_id} -> 201 {order_id}:
 //        a first box; the first paid invoice makes the account (checkout.ts)
 //   GET  /api/orders/:orderId -> {status, account_id} (its buyer)
 //   GET  /api/accounts/:id/orders -> {products: [{sku, label}]} (Owner)
-//   POST /api/accounts/:id/orders {sku, agent_name, request_id} -> 201 {order_id}
+//   POST /api/accounts/:id/orders {sku, agent_name?, request_id} -> 201 {order_id}
 //   POST either /:orderId/session -> private same-order payment resume
 //   GET  /api/accounts/:id/orders/:orderId -> {status} (any member)
 // index.ts runs the write guard (Origin, JSON, 8 KB) and maps HttpError,
@@ -202,7 +202,36 @@ async function firstBox(
 const AGENT_ERROR =
   'Name the agent with 1 to 40 letters, digits, spaces or dashes'
 
+// A buyer does not name the agent at purchase: naming slows the purchase
+// down (Samuel, 17 Nov 2026). OpenClaw has no name generator, so the order
+// takes a name from this short list. The pick comes from the purchase
+// request ID, so a retried request gets the same name.
+export const AGENT_NAMES = [
+  'Aspen',
+  'Banjo',
+  'Cove',
+  'Ember',
+  'Fern',
+  'Harbour',
+  'Juniper',
+  'Kestrel',
+  'Lark',
+  'Marlo',
+  'Nova',
+  'Quill',
+  'Reef',
+  'Sage',
+  'Tasman',
+  'Wren',
+] as const
+
+export function defaultAgentName(requestId: string): string {
+  return AGENT_NAMES[parseInt(requestId.slice(0, 8), 16) % AGENT_NAMES.length]
+}
+
 function agent(input: Record<string, unknown>): string | null {
+  if (input.agent_name === undefined)
+    return defaultAgentName(input.request_id as string)
   const name =
     typeof input.agent_name === 'string' ? input.agent_name.trim() : ''
   return AGENT.test(name) ? name : null
