@@ -1403,17 +1403,17 @@ class BackupMinterTest(MintTokenTest):
         # The member holds item write on gw-backups buckets only.
         os.environ["FAKE_REFUSE_GROUPS"] = "g-r2-write,g-dns-write,g-tokens-write"
         out = io.StringIO()
-        with self.assertRaises(SystemExit) as stop, redirect_stderr(io.StringIO()), redirect_stdout(out):
+        with redirect_stderr(io.StringIO()), redirect_stdout(out):
             mt.main(["minter-check", "--allow-ip", "194.195.127.214/32"], curl=self.curl,
-                    now=datetime(2026, 11, 17, 5, 0, tzinfo=timezone.utc))
-        self.assertEqual(stop.exception.code, 4)
+                    now=datetime(2026, 11, 17, 5, 0, tzinfo=timezone.utc))  # exit 0: no SystemExit
         out = out.getvalue()
         self.assertEqual(self.reads, {"minter": 1, "master": 0})
         result = json.loads(out)
-        # Item write on a platform bucket is the same group: this fake member has it, so check 2 fails.
-        self.assertEqual(result["minter_check"], "fail")
+        # Item write on a platform bucket is the same group: this fake member has it. The member's
+        # R2 role is account-wide (accepted 17 Nov 2026), so it is shown and check 2 still passes.
+        self.assertEqual(result["minter_check"], "pass")
         self.assertEqual([(p["check"], p["result"], p["pass"]) for p in result["probes"]], [
-            ("1", "made, deleted", True), ("2", "made, deleted", False), ("2", "refused", True),
+            ("1", "made, deleted", True), ("2", "made, deleted", True), ("2", "refused", True),
             ("2", "refused", True), ("3", "refused", True)])
         # Every token made is deleted at once, and each probe expires in 1 hour.
         self.assertEqual(read(os.path.join(self.state, "deleted.log")).split(), ["tok-new", "tok-new"])
@@ -1422,6 +1422,22 @@ class BackupMinterTest(MintTokenTest):
         self.assertEqual([b["name"] for b in bodies][:2], ["platform-minter-probe-1-20261117050000",
                                                             "platform-minter-probe-2-20261117050000"])
         self.assertNotIn("N" * 40, out + self.argv_log())
+        # The minter is a user token: its token calls go to user/tokens, never the account's.
+        urls = [a for line in self.argv_log().splitlines() for a in json.loads(line) if a.startswith("https://")]
+        self.assertTrue(urls and all("/user/tokens" in u for u in urls), urls)
+
+    def test_minter_check_fails_when_the_minter_can_grant_dns_or_make_tokens(self):
+        for refused, failed in (("g-r2-write,g-tokens-write", "DNS Write on a zone"),
+                                ("g-r2-write,g-dns-write", "a token that can make tokens")):
+            with self.subTest(failed=failed):
+                os.environ["FAKE_REFUSE_GROUPS"] = refused
+                out = io.StringIO()
+                with self.assertRaises(SystemExit) as stop, redirect_stderr(io.StringIO()), redirect_stdout(out):
+                    mt.main(["minter-check", "--allow-ip", "194.195.127.214/32"], curl=self.curl,
+                            now=datetime(2026, 11, 17, 5, 0, tzinfo=timezone.utc))
+                self.assertEqual(stop.exception.code, 4)
+                result = json.loads(out.getvalue())
+                self.assertEqual([p["probe"] for p in result["probes"] if not p["pass"]], [failed])
 
     def test_minter_check_passes_only_when_every_probe_but_the_backup_key_is_refused(self):
         os.environ["FAKE_REFUSE_GROUPS"] = "g-r2-write,g-dns-write,g-tokens-write"
@@ -1435,7 +1451,7 @@ class BackupMinterTest(MintTokenTest):
         self.assertEqual(read(os.path.join(self.state, "deleted.log")).split(), ["tok-new"])
 
     def test_minter_check_exit_code_and_a_group_that_is_not_offered(self):
-        os.environ["FAKE_REFUSE_GROUPS"] = "g-r2-write,g-dns-write"
+        os.environ["FAKE_REFUSE_GROUPS"] = "g-r2-write"  # DNS Write is made: check 2 fails
         refuse_bucket = [g for g in GROUPS if g["id"] != "g-tokens-write"]
         write_json(os.path.join(self.state, "groups.json"), refuse_bucket)
         with self.assertRaises(SystemExit) as stop, redirect_stderr(io.StringIO()):
@@ -1454,7 +1470,7 @@ class BackupMinterTest(MintTokenTest):
 
     def test_the_minter_probes_are_the_three_checks_of_812(self):
         probes = mt.minter_probes("x-gw-backups")
-        self.assertEqual([(p[0], p[5]) for p in probes], [("1", True), ("2", False), ("2", False), ("2", False), ("3", False)])
+        self.assertEqual([(p[0], p[5]) for p in probes], [("1", True), ("2", None), ("2", None), ("2", False), ("3", False)])
         self.assertEqual(mt.MINTER_PATH, "secret/data/platform/cloudflare/backup-minter")
 
 
