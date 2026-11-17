@@ -167,9 +167,12 @@ export type ClawBackups = {
     state: 'queued' | 'running' | 'done' | 'failed' | 'expired'
     at: string
   }
+  // The latest Update OpenClaw job.
+  update?: { state: 'queued' | 'running' | 'done' | 'failed'; at: string }
 }
 
-export type BackupJob = 'on' | 'off' | 'now' | 'restore' | 'delete' | 'export'
+export type BackupJob =
+  'on' | 'off' | 'now' | 'restore' | 'delete' | 'export' | 'update'
 
 function demoOr<T>(data: T, path: string) {
   return () => (demo ? Promise.resolve(data) : getJson<T>(path))

@@ -15,6 +15,8 @@ ask (ui/worker/routes/backups.ts). Each tick of the timer:
      off     backup-off    no new scheduled backup
      now     backup-now    one verified offsite backup
      export  export        a plain stock archive, no box key (platform#1452)
+     update  update        stock `openclaw update` on the box, then our box
+                           settings and checks (the console's Update OpenClaw)
    An export goes to the console's export bucket in parts
    (/api/runner/backups/<id>/upload), then the ask is done with its object.
    Any other kind fails. Restore is not a console job (Samuel, 17 November
@@ -60,7 +62,7 @@ PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 BOX_ID = re.compile(r"[bc][0-9abcdefghjkmnpqrstvwxyz]{5}")
 POINT = re.compile(r"(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z-[0-9a-f]{8}\.tar\.gz")
-MODES = {"on": "backup-on", "off": "backup-off", "now": "backup-now", "export": "export"}
+MODES = {"on": "backup-on", "off": "backup-off", "now": "backup-now", "export": "export", "update": "update"}
 MAX_POINTS = 200
 
 
@@ -187,6 +189,10 @@ def one(console: Console, ask: dict, job=gateway, out: str = OUT) -> str:
     finally:
         if os.path.exists(archive):
             os.unlink(archive)
+    if kind == "update":
+        # Not a backup job: the box's backup list does not change.
+        console.report(ask_id, state)
+        return state
     # backup-now and a failed job leave no list: read it.
     seen = read_list(box, out)
     if seen is None and job(["backup-list", box, "main"]) == 0:

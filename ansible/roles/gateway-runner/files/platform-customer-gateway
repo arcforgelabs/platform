@@ -2,7 +2,7 @@
 """Run the OpenClaw Gateway playbook on one customer host, from a commit on main. Root only.
 
     sudo platform-customer-gateway check|apply|users|sandbox-test|backup-now|restore-test|model-login <box id> main|<40-character commit on main>
-    platform-customer-gateway backup-on|backup-off|export|backup-list <box id> main|<commit>
+    platform-customer-gateway backup-on|backup-off|export|backup-list|update <box id> main|<commit>
     platform-customer-gateway restore <box id> main|<commit> <backup key>
 
 check         ansible-playbook playbooks/openclaw-gateway.yml -e customer=<box id> --check --diff
@@ -31,6 +31,12 @@ backup-on, backup-off, export, restore, backup-list
               start restore (Samuel, 17 November 2026): it is for the V0.5
               support lane, where Arc Forge support restores by hand; V1 makes
               it automatic.
+update        stock `openclaw update --yes` on the box as the OpenClaw user, on
+              the box's own update channel, then the config and checks tags:
+              our box settings on the new version, and the Gateway answers.
+              The console's "Update OpenClaw" (through the box job runner,
+              platform-backup-runner); no sudo rule names it. A customer box
+              only: a team or maintenance host keeps its reviewed release pin.
 model-login   stock `openclaw models auth login --provider openai --method
               device-code --set-default` on the host, as the OpenClaw user. It
               shows OpenAI's link and a one-time code; the sign-in stays in
@@ -115,7 +121,7 @@ CLIENT_ID = re.compile(r"c[a-z0-9]{5}")
 BOX_ID = re.compile(r"[bc][0-9abcdefghjkmnpqrstvwxyz]{5}")
 BILLING_LOCKS = "/var/lib/arcforge/billing-locks"
 MODES = ("check", "apply", "users", "sandbox-test", "backup-now", "restore-test", "model-login",
-         "backup-on", "backup-off", "export", "restore", "backup-list")
+         "backup-on", "backup-off", "export", "restore", "backup-list", "update")
 # Console backup jobs (tasks/backup-jobs.yml): the mode and the job it runs.
 BACKUP_JOBS = {"backup-on": "on", "backup-off": "off", "export": "export", "restore": "restore", "backup-list": "list"}
 # A stock offsite backup key (docs/cli/backup.md).
@@ -737,7 +743,9 @@ def main(argv: list[str]) -> int:
 MODE_TAGS = {"users": "preflight,config,checks", "backup-now": "preflight,config,backups,checks",
              "backup-on": "preflight,backup-jobs", "backup-off": "preflight,backup-jobs",
              "export": "preflight,backup-jobs", "backup-list": "preflight,backup-jobs",
-             "restore": "preflight,backup-jobs,config,checks"}
+             "restore": "preflight,backup-jobs,config,checks",
+             # Stock `openclaw update`, then our box settings on the new version.
+             "update": "preflight,update,config,checks"}
 # A read-only mode takes its box lock shared, so read-only runs on one box run together.
 # Every other mode writes and takes it alone.
 READ_MODES = ("check",)
@@ -755,7 +763,8 @@ def run_gateway(mode: str, client: str, sha: str, maintenance: bool = False, tea
 
 def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool, made: list, point: str = "") -> int:
     valid_target = client == TEAM_HOST if team else client == MAINTENANCE_HOST if maintenance else BOX_ID.fullmatch(client)
-    base_modes = tuple(m for m in MODES if m not in BACKUP_JOBS)
+    # A team or maintenance host updates through its reviewed release pin, not this job.
+    base_modes = tuple(m for m in MODES if m not in BACKUP_JOBS and m != "update")
     modes = (*base_modes, "layout", "keys", "tunnel-proof", "tunnel-proof-cleanup") if team else (*base_modes, "keys") if maintenance else MODES
     if mode == "restore" and not POINT.fullmatch(point) or mode != "restore" and point:
         raise SystemExit("invalid Gateway deployment request")
@@ -880,6 +889,8 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
             extra["openclaw_gateway_sandbox_test"] = True
         if mode == "backup-now":
             extra["openclaw_gateway_backup_now"] = True
+        if mode == "update":
+            extra["openclaw_gateway_update_now"] = True
         if mode == "restore-test":
             extra["openclaw_gateway_restore_test"] = True
         if mode in BACKUP_JOBS:

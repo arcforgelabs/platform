@@ -9,12 +9,15 @@
 //                                             no delete; retention prunes
 //   POST   /api/claws/:box/export             a fresh plain archive
 //   GET    /api/claws/:box/export/:request    download that archive
+//   POST   /api/claws/:box/update             stock `openclaw update` on the
+//                                             box, then its settings again
 //
 // The console only records the ask (migrations/0010_box_backups.sql). The
 // gateway's backup runner pulls it (runner.ts) and runs the stock OpenClaw
 // backup command on the box. Box keys stay on the box: an archive holds
-// agent data only (platform#1452). Owners and Admins of the box's account
-// may do this; a User may not.
+// agent data only (platform#1452). An update is a box job of the same kind
+// (migrations/0011_box_update_jobs.sql), so it never races a backup. Owners
+// and Admins of the box's account may do this; a User may not.
 import { audit } from '../audit'
 import { authorize, HttpError } from '../authz'
 import { parseClaws, type ClawRecord } from '../claws'
@@ -33,10 +36,12 @@ const RESTORE = new RegExp(`^/api/backups/${BOX}/restore$`)
 const ONE = new RegExp(`^/api/backups/${BOX}/${POINT}$`)
 const EXPORT = new RegExp(`^/api/claws/${BOX}/export$`)
 const DOWNLOAD = new RegExp(`^/api/claws/${BOX}/export/${UUID}$`)
+const UPDATE = new RegExp(`^/api/claws/${BOX}/update$`)
 // A download link works for one day after the archive is made.
 export const EXPORT_LIFE_MS = 24 * 60 * 60 * 1000
 
-export type Kind = 'on' | 'off' | 'now' | 'restore' | 'delete' | 'export'
+export type Kind =
+  'on' | 'off' | 'now' | 'restore' | 'delete' | 'export' | 'update'
 type Point = { id: string; at: string; kind: string }
 
 class BadRequest extends Error {}
@@ -100,7 +105,7 @@ async function ask(
     return json(
       {
         error:
-          'Another backup job is still running on this box. Try again when it ends.',
+          'Another job (a backup or an update) is still running on this box. Try again when it ends.',
       },
       409
     )
@@ -126,7 +131,7 @@ async function ask(
   await audit(
     ctx,
     record.account!,
-    `backup.${kind}`,
+    kind === 'update' ? 'box.update' : `backup.${kind}`,
     point ? `${record.name}/${point}` : record.name
   )
   return json({ request: id, state: 'queued' }, 202)
@@ -176,6 +181,7 @@ async function list(ctx: RouteContext, db: D1Database): Promise<Response> {
     const open = rows.find((q) => q.state === 'queued' || q.state === 'running')
     const restore = rows.find((q) => q.kind === 'restore')
     const exported = rows.find((q) => q.kind === 'export')
+    const updated = rows.find((q) => q.kind === 'update')
     out.push({
       claw: r.name,
       label: r.label || r.name,
@@ -209,6 +215,14 @@ async function list(ctx: RouteContext, db: D1Database): Promise<Response> {
                   ? 'expired'
                   : exported.state,
               at: new Date(exported.updated_at).toISOString(),
+            },
+          }
+        : {}),
+      ...(updated
+        ? {
+            update: {
+              state: updated.state,
+              at: new Date(updated.updated_at).toISOString(),
             },
           }
         : {}),
@@ -277,6 +291,7 @@ export const handleBackups: Route = async (request, ctx) => {
     one: ONE.exec(path),
     exp: EXPORT.exec(path),
     dl: DOWNLOAD.exec(path),
+    update: UPDATE.exec(path),
   }
   if (!Object.values(m).some(Boolean)) return null
   // Fail closed until the order database and the Keycloak bindings exist.
@@ -311,6 +326,8 @@ export const handleBackups: Route = async (request, ctx) => {
     if (m.now) return await ask(ctx, db, await managedBox(ctx, m.now[1]), 'now')
     if (m.exp)
       return await ask(ctx, db, await managedBox(ctx, m.exp[1]), 'export')
+    if (m.update)
+      return await ask(ctx, db, await managedBox(ctx, m.update[1]), 'update')
     // Restore (Samuel, 17 November 2026): not in V0. Arc Forge support
     // restores by hand in V0.5, through tested support lanes; automatic
     // restore is V1. The route stays, so the answer is clear.

@@ -1,6 +1,8 @@
 import { Link } from '@tanstack/react-router'
-import { ArchiveRestore, Ellipsis } from 'lucide-react'
+import { ArchiveRestore, Ellipsis, RefreshCw } from 'lucide-react'
+import { toast } from 'sonner'
 import { type Claw } from '@/lib/api'
+import { useUpdateClaw } from '@/lib/backups-api'
 import { useBackups } from '@/lib/console-api'
 import { ago } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -42,6 +44,21 @@ function useLastBackup(name: string) {
   return last ? ago(last) : undefined
 }
 
+// The latest Update OpenClaw job of an agent the person manages (an Owner or
+// Admin: the Backups list holds only those agents), or undefined.
+function useUpdateState(name: string) {
+  const { data } = useBackups()
+  const box = data?.find((b) => b.claw === name)
+  return { managed: Boolean(box), update: box?.update }
+}
+
+const updateText = {
+  queued: 'OpenClaw update asked',
+  running: 'OpenClaw update running',
+  done: 'OpenClaw updated',
+  failed: 'Last OpenClaw update failed',
+} as const
+
 // The agent card, as Blacksmith's coming-soon heroes: the pixel icon made
 // from the agent's name sits large on an accent band, with the status tag;
 // a dashed live strip under the band; then the name, address, version, last
@@ -49,6 +66,7 @@ function useLastBackup(name: string) {
 // 17 Nov 2026 from three drafts.
 export function ClawCard({ claw }: { claw: Claw }) {
   const last = useLastBackup(claw.name)
+  const { update } = useUpdateState(claw.name)
   return (
     <Card className='gap-0 overflow-hidden py-0'>
       <div className='relative flex h-36 items-center justify-center bg-primary/10 text-primary'>
@@ -69,6 +87,11 @@ export function ClawCard({ claw }: { claw: Claw }) {
         <p className='mt-1 text-xs text-muted-foreground'>
           {last ? `Last backup ${last} ago` : 'No backup yet'}
         </p>
+        {update && update.state !== 'done' && (
+          <p className='mt-1 text-xs text-muted-foreground'>
+            {updateText[update.state]}
+          </p>
+        )}
         <div className='mt-4 flex items-center gap-2'>
           <ClawActions claw={claw} />
         </div>
@@ -104,6 +127,12 @@ export function ClawActions({
   claw: Claw
   grow?: boolean
 }) {
+  const { managed, update } = useUpdateState(claw.name)
+  const updateClaw = useUpdateClaw()
+  const busy =
+    updateClaw.isPending ||
+    update?.state === 'queued' ||
+    update?.state === 'running'
   return (
     <>
       {/* As the Home card's Open: a dark pill with the accent lobster and
@@ -136,6 +165,24 @@ export function ClawActions({
               <ArchiveRestore /> View backups
             </Link>
           </DropdownMenuItem>
+          {/* Owners and Admins only. Stock `openclaw update` on the box's own
+              channel; the agent restarts for about a minute. */}
+          {managed && (
+            <DropdownMenuItem
+              disabled={busy}
+              onSelect={() =>
+                updateClaw.mutate(claw.name, {
+                  onSuccess: () =>
+                    toast.success(
+                      `Update asked for ${claw.label}. It restarts for about a minute when the update runs.`
+                    ),
+                  onError: (e: Error) => toast.error(e.message),
+                })
+              }
+            >
+              <RefreshCw /> Update OpenClaw
+            </DropdownMenuItem>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
     </>
