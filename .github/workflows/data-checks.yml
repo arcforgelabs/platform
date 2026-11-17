@@ -46,8 +46,9 @@ jobs:
         env:
           CHECKER_COMMIT: ${{ inputs.checker_commit }}
         run: |
-          git -C checker fetch --quiet --no-tags origin main
-          git -C checker merge-base --is-ancestor "$CHECKER_COMMIT" FETCH_HEAD \
+          # fetch-depth 0 above fetched every branch with the checkout's own
+          # token; this step has none (persist-credentials is off).
+          git -C checker merge-base --is-ancestor "$CHECKER_COMMIT" refs/remotes/origin/main \
             || { echo "::error::checker_commit is not on main of the code repo"; exit 1; }
       - name: Every customer file has a form this code accepts
         run: python3 -I checker/scripts/customers/forms.py check data/customers

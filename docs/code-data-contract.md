@@ -63,8 +63,9 @@ A Deploy record made from the form has a **Data commit** field for the same purp
 
 ## Trusted checks of the data
 
-A pull request or a push to main that changes `customers/` runs `.github/workflows/data.yml`. That thin caller calls the reusable `.github/workflows/data-checks.yml` at one pinned main commit, named twice: in its `uses:` line and as `checker_commit`. The job checks out the checker at that commit, refuses a commit that is not on main, and runs `forms.py check` on the data under test. So a pull request cannot change the checker that judges it. To move the pin, change both names to a newer main commit in one reviewed pull request; `scripts/customers/test-forms` checks that they match. The customers lane also runs `forms.py check` from the candidate commit.
+A pull request that changes `customers/` runs `scripts/customers/forms.py check customers` in the customers lane. Today that checker comes from the same commit as the data. The contract asks for more: the private repo runs checker code that is pinned apart from the candidate. That is the thin workflow of #1306 step 3. It calls the public checks at a pinned main commit, so a pull request cannot change the checker that judges it. It comes in its own pull request, after this contract is on main, because the pin must name a main commit that holds the checker.
 
 ## What is still open
 
+- Step 3: the thin workflow with the pinned checker (above).
 - Step 9: the gateway fetches the code from public main and the data from this repo, each bound by its own commit. Then the commit pair has two different commits, `data_repo` can be another repo, and the readers of `customers/` (`platform-billing-watch`, `platform-box-users-sync`, `tofu/customers` through `customers_dir`, the gateway playbook) take the data checkout.

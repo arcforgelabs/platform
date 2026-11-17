@@ -45,14 +45,6 @@ class Forms(unittest.TestCase):
         (folder / "c9zz00.yaml").unlink()
         self.assertEqual(forms.main(["forms", "check", str(folder)]), 0)
 
-    def test_the_data_caller_pins_one_commit_twice(self):
-        import re
-        text = (HERE.parents[1] / ".github" / "workflows" / "data.yml").read_text()
-        uses = re.findall(r"uses: arcforgelabs/platform/\.github/workflows/data-checks\.yml@([0-9a-f]{40})\n", text)
-        given = re.findall(r"checker_commit: ([0-9a-f]{40})\n", text)
-        self.assertEqual(len(uses), 1)
-        self.assertEqual(uses, given)
-
     def test_every_file_in_this_repo_has_an_accepted_form(self):
         self.assertEqual(forms.check_folder(HERE.parents[1] / "customers"), [])
 
