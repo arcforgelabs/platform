@@ -3,8 +3,7 @@
 @import './theme.css';
 
 /* Geist Pixel (Square), the Blacksmith-style display face, chosen by Samuel
-   on 17 November 2026. Only for the word mark and headline numbers, never
-   for body text. SIL Open Font License 1.1, from the npm package geist 1.9.2;
+   on 17 November 2026. Only for headline numbers, never for body text. SIL Open Font License 1.1, from the npm package geist 1.9.2;
    the license is beside the file. Bundled, so font-src 'self' covers it. */
 @font-face {
   font-family: 'Geist Pixel';
@@ -16,6 +15,16 @@
 
 @theme {
   --font-pixel: 'Geist Pixel', var(--mono), monospace;
+}
+
+/* Arcforge Petch Bold, the word-mark face (docs/brand/arcforge-petch). The
+   file is in public/fonts with its licence; only the bold is used. */
+@font-face {
+  font-family: 'Arcforge Petch';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('/fonts/arcforge-petch-bold.woff2') format('woff2');
 }
 
 /* Dark follows the theme engine's resolved mode. */
