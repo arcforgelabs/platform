@@ -1,6 +1,8 @@
 import { Link } from '@tanstack/react-router'
 import { ArchiveRestore, Ellipsis } from 'lucide-react'
 import { type Claw } from '@/lib/api'
+import { useBackups } from '@/lib/console-api'
+import { ago } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -29,43 +31,49 @@ function StatusStrip({ claw }: { claw: Claw }) {
   )
 }
 
-// As the Blacksmith console's tiles and Run History rows: a pixel icon made
-// from the agent's name, the name, a status tag, the address and version in
-// mono chips, Open (View backups is in its more menu), and a dashed status
-// line at the foot (the same line as the sidebar's live box).
-export function ClawCard({ claw }: { claw: Claw }) {
-  return (
-    <Card className='gap-0 overflow-hidden py-0'>
-      <div className='flex items-start gap-4 p-5 pb-4'>
-        <div className='flex size-12 shrink-0 items-center justify-center rounded-lg border bg-background text-strong'>
-          <PixelIcon name={claw.name} className='size-9' />
-        </div>
-        <div className='min-w-0 flex-1'>
-          <div className='flex items-start gap-2'>
-            <h3 className='truncate text-lg leading-tight font-normal text-strong'>
-              {claw.label}
-            </h3>
-            <ClawStatus claw={claw} />
-          </div>
-          <div className='mt-2 flex flex-wrap gap-1.5'>
-            <Chip>{new URL(claw.url).host}</Chip>
-            {claw.version && <Chip>v{claw.version}</Chip>}
-          </div>
-        </div>
-      </div>
-      <div className='flex gap-2 px-5 pb-4'>
-        <ClawActions claw={claw} />
-      </div>
-      <StatusStrip claw={claw} />
-    </Card>
-  )
+// The last backup of this agent, as "2 h", or undefined.
+function useLastBackup(name: string) {
+  const { data } = useBackups()
+  const times = data
+    ?.find((b) => b.claw === name)
+    ?.points.map((p) => p.at)
+    .sort()
+  const last = times?.[times.length - 1]
+  return last ? ago(last) : undefined
 }
 
-function Chip({ children }: { children: React.ReactNode }) {
+// The agent card, as Blacksmith's coming-soon heroes: the pixel icon made
+// from the agent's name sits large on an accent band, with the status tag;
+// a dashed live strip under the band; then the name, address, version, last
+// backup, and Open (View backups is in its more menu). Picked by Samuel on
+// 17 Nov 2026 from three drafts.
+export function ClawCard({ claw }: { claw: Claw }) {
+  const last = useLastBackup(claw.name)
   return (
-    <span className='max-w-full truncate rounded-[5px] border px-1.5 py-px font-mono text-[11px] text-muted-foreground'>
-      {children}
-    </span>
+    <Card className='gap-0 overflow-hidden py-0'>
+      <div className='relative flex h-36 items-center justify-center bg-primary/10 text-primary'>
+        <PixelIcon name={claw.name} className='size-24' />
+        <span className='absolute end-4 top-4'>
+          <ClawStatus claw={claw} />
+        </span>
+      </div>
+      <StatusStrip claw={claw} />
+      <div className='p-5'>
+        <h3 className='truncate text-xl leading-tight font-normal text-strong'>
+          {claw.label}
+        </h3>
+        <p className='mt-1 truncate font-mono text-xs text-muted-foreground'>
+          {new URL(claw.url).host}
+          {claw.version && ` · v${claw.version}`}
+        </p>
+        <p className='mt-1 text-xs text-muted-foreground'>
+          {last ? `Last backup ${last} ago` : 'No backup yet'}
+        </p>
+        <div className='mt-4 flex items-center gap-2'>
+          <ClawActions claw={claw} />
+        </div>
+      </div>
+    </Card>
   )
 }
 
