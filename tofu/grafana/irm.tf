@@ -3,7 +3,8 @@
 # the IRM integration arcforge-critical. Its default route starts the
 # escalation chain samuel-critical: notify Samuel as important at once,
 # wait, then repeat until he acknowledges. His important personal rules
-# send a critical push to the Grafana IRM app first, then a phone call.
+# (set by hand, see the end of this file) send a critical push first, then
+# a phone call.
 #
 # Gate: everything here has count 0 until var.irm_enabled is true. Set it
 # true only after Samuel's phone steps (README.md, Phone hand steps).
@@ -130,35 +131,8 @@ resource "grafana_oncall_integration" "arcforge_critical" {
   }
 }
 
-# Samuel's important personal rules: a critical push first (it can
-# override Do Not Disturb when he allows it in the app), then a phone call
-# 5 minutes later if he has not acknowledged. The call needs a verified
-# phone number in his IRM profile (README.md, Phone hand steps).
-resource "grafana_oncall_user_notification_rule" "samuel_push" {
-  count     = local.irm
-  user_id   = data.grafana_oncall_user.samuel[0].id
-  position  = 0
-  important = true
-  type      = "notify_by_mobile_app_critical"
-}
-
-resource "grafana_oncall_user_notification_rule" "samuel_wait" {
-  count     = local.irm
-  user_id   = data.grafana_oncall_user.samuel[0].id
-  position  = 1
-  important = true
-  type      = "wait"
-  duration  = 300
-
-  depends_on = [grafana_oncall_user_notification_rule.samuel_push]
-}
-
-resource "grafana_oncall_user_notification_rule" "samuel_call" {
-  count     = local.irm
-  user_id   = data.grafana_oncall_user.samuel[0].id
-  position  = 2
-  important = true
-  type      = "notify_by_phone_call"
-
-  depends_on = [grafana_oncall_user_notification_rule.samuel_wait]
-}
+# Samuel's important personal rules (critical push, wait 5 minutes, phone
+# call) are NOT code. The provider manages them only with a separate IRM
+# API token (oncall_access_token), and Samuel chose no new long-lived key
+# for three personal steps (17 Nov 2026). He sets them on the IRM web page
+# (README.md, Phone hand steps); gate test 2 checks them.
