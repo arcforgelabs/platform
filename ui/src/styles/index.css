@@ -2,6 +2,22 @@
 @import 'tw-animate-css';
 @import './theme.css';
 
+/* Geist Pixel (Square), the Blacksmith-style display face, chosen by Samuel
+   on 17 November 2026. Only for the word mark and headline numbers, never
+   for body text. SIL Open Font License 1.1, from the npm package geist 1.9.2;
+   the license is beside the file. Bundled, so font-src 'self' covers it. */
+@font-face {
+  font-family: 'Geist Pixel';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url('../assets/fonts/GeistPixel-Square.woff2') format('woff2');
+}
+
+@theme {
+  --font-pixel: 'Geist Pixel', var(--mono), monospace;
+}
+
 /* Dark follows the theme engine's resolved mode. */
 @custom-variant dark (&:where([data-theme-mode='dark'], [data-theme-mode='dark'] *));
 

@@ -124,14 +124,16 @@ resource "cloudflare_workers_cron_trigger" "sendgrid_sync" {
 
 # news.arcforge.au: the marketing sending name, apart from the sign-in mail
 # name accounts.arcforge.au (Amazon SES, tofu/keycloak-host). SendGrid gives
-# these CNAMEs (DKIM keys s1 and s2, the return path, link branding).
+# these records: CNAMEs for the DKIM keys s1 and s2, the return path and link
+# branding, and the two records of the link branding's TLS certificate
+# (Cloudflare for SaaS: an _acme-challenge CNAME and a _cf-custom-hostname TXT).
 resource "cloudflare_dns_record" "sendgrid" {
-  for_each = { for r in var.sendgrid_dns_records : r.name => r.value }
+  for_each = { for r in var.sendgrid_dns_records : r.name => r }
 
   zone_id = data.cloudflare_zone.site.zone_id
   name    = each.key
-  type    = "CNAME"
-  content = each.value
+  type    = each.value.type
+  content = each.value.type == "TXT" ? "\"${each.value.value}\"" : each.value.value
   proxied = false
   ttl     = 1
   comment = "Twilio SendGrid: marketing mail from news.arcforge.au (tofu/website)"
@@ -145,7 +147,45 @@ resource "cloudflare_dns_record" "news_dmarc" {
   zone_id = data.cloudflare_zone.site.zone_id
   name    = "_dmarc.news.${var.zone_name}"
   type    = "TXT"
-  content = "\"v=DMARC1; p=quarantine; adkim=r; aspf=r\""
+  content = "\"v=DMARC1; p=quarantine; adkim=r; aspf=r; rua=${local.dmarc_reports}\""
   ttl     = 1
   comment = "Mail policy of news.arcforge.au (tofu/website)"
+}
+
+# DMARC reports go to Valimail Monitor (free, picked by Samuel 17 Nov 2026),
+# beside our own address on the root name. Its address is the same for every
+# customer; vali.email authorises it for any domain
+# (<domain>._report._dmarc.vali.email). A report address changes no policy.
+locals {
+  dmarc_reports = "mailto:dmarc_agg@vali.email"
+}
+
+# The mail policy of arcforge.au itself. It was made by hand before this
+# stack; the import adopts it, keeps the policy and our own report address,
+# and adds Valimail. Names under arcforge.au that have no policy of
+# their own (all but accounts. and news.) fall back to this one.
+data "cloudflare_dns_records" "root_dmarc" {
+  zone_id = data.cloudflare_zone.site.zone_id
+  type    = "TXT"
+  name    = { exact = "_dmarc.${var.zone_name}" }
+}
+
+# Adopt the live record when there is one; with none, the plan makes it.
+import {
+  for_each = { for r in data.cloudflare_dns_records.root_dmarc.result : r.id => r }
+  to       = cloudflare_dns_record.root_dmarc
+  id       = "${data.cloudflare_zone.site.zone_id}/${each.key}"
+}
+
+resource "cloudflare_dns_record" "root_dmarc" {
+  zone_id = data.cloudflare_zone.site.zone_id
+  name    = "_dmarc.${var.zone_name}"
+  type    = "TXT"
+  content = "\"v=DMARC1; p=quarantine; rua=mailto:dmarc@${var.zone_name},${local.dmarc_reports}\""
+  ttl     = 1
+  comment = "Mail policy of arcforge.au (tofu/website)"
+
+  lifecycle {
+    prevent_destroy = true
+  }
 }

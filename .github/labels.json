@@ -89,7 +89,7 @@
     {
       "name": "security",
       "color": "b60205",
-      "description": "Security hardening or outside flaw; incidents go to Grafana Incident"
+      "description": "Security task safe to show; private items go to Grafana Incident or an advisory"
     },
     {
       "name": "step",

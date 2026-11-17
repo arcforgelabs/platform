@@ -6,6 +6,11 @@
 #
 #   export AWS_CONFIG_FILE="$HOME/.aws-arcforge/config" AWS_SHARED_CREDENTIALS_FILE="$HOME/.aws-arcforge/credentials"
 #   aws login --region ap-southeast-2
+#
+#   When the sitting ends, always run `aws logout`. `aws login` keeps a
+#   refresh token in the login cache on disk until then. This sign-in is a
+#   temporary route, not the target (Samuel, 17 Nov 2026): see
+#   docs/workstation-rebuild.md, "Sign-in state".
 #   ACCOUNT=<12 digits> BUDGET_EMAIL=<address> scripts/aws/bedrock-au-account
 #
 # It makes, if missing, and checks:

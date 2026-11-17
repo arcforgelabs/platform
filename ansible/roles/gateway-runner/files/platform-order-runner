@@ -36,8 +36,11 @@ Stages of one order (the order ID, a UUID, is the idempotency key):
    platform/ci-gate and squash-merge it at the expected head. The merge
    commit must change exactly that file, to exactly the rendered bytes
    (check_merge).
-4. tofu/customers at that commit, in the box's own state
-   (tofu/customers@box-<box id>, box_state): saved plan,
+4. tofu/customers in the box's own state (tofu/customers@box-<box id>,
+   box_state), at the build commit (build_commit): the newest main when the
+   customer file there is still the rendered bytes, else the merge commit.
+   So an order stopped at stage 4 by a code fault resumes on the reviewed
+   fix. Stages 7 and 8 use the same commit. Saved plan,
    check_customers_plan, apply the saved plan, then a plan that must be
    empty. The shared state of that stack is never open to the runner.
 5. tofu/console at the newest main, one order at a time (list_box):
@@ -87,6 +90,19 @@ def tools_root(path: str) -> str:
 
 
 TOOLS = tools_root(__file__)
+# The shelf link that a role run moves (tasks/shelf.yml).
+CURRENT = "/opt/platform-tools/current"
+
+
+def tools_moved(tools: str = TOOLS, current: str = CURRENT) -> bool:
+    """True when a role run moved current away from the shelf that this
+    process loaded. A worker that waited for the role lock while a role ran
+    still holds the old code: it must stop and leave the order to the next
+    tick, which loads the new code (#1459: the order resumed at 07:06 on the
+    runner from before the role run, at the old commit)."""
+    if tools == "/usr/local":
+        return False  # not on a shelf (tests, first install): nothing moves
+    return os.path.realpath(current) != tools
 
 CUSTOMERS = "customers"
 # Its pull request branch; .github/scripts/order-runner-scope.py fails a pull
@@ -191,6 +207,36 @@ def error_lines(text: str, limit: int = 12, width: int = 200) -> str:
     lines = [line for line in lines if line]
     start = next((i for i, line in enumerate(lines) if line.startswith("Error:")), None)
     picked = lines[start:] if start is not None else lines[-limit:]
+    kept = [line[:width] for line in picked if not SECRETISH.search(line)]
+    return "\n".join(kept[:limit])
+
+
+def ansible_error_lines(text: str, limit: int = 12, width: int = 200) -> str:
+    """The failed tasks of a platform-customer-gateway run, safe to post.
+
+    For each failed task: its TASK line, then the host and Ansible's "msg"
+    (a no_log task says only that its output is hidden). Also a refusal of
+    platform-customer-gateway itself. With none, the last `limit` lines. The
+    same SECRETISH filter and cut as error_lines; the full output stays in
+    the journal (#1459: stage 8 stopped with "apply exited 2" and no cause).
+    """
+    lines = [line.rstrip() for line in text.splitlines() if line.strip()]
+    picked, task = [], None
+    for line in lines:
+        if line.startswith("TASK ["):
+            task = line.rstrip(" *")
+        elif line.startswith(("fatal:", "failed:")):
+            head, _, body = line.partition(" => ")
+            try:
+                msg = json.loads(body).get("msg", "")
+            except (ValueError, AttributeError):
+                msg = ""
+            if task and task not in picked:
+                picked.append(task)
+            picked.append(f"{head} {msg}".rstrip() if isinstance(msg, str) and msg else head)
+        elif line.startswith("platform-customer-gateway: refused"):
+            picked.append(line)
+    picked = picked or lines[-limit:]
     kept = [line[:width] for line in picked if not SECRETISH.search(line)]
     return "\n".join(kept[:limit])
 
@@ -1076,6 +1122,24 @@ def tofu_runner(path: str = TOFU):
     return tofu
 
 
+def gateway_run(argv: list, env: dict, mode: str) -> int:
+    """One platform-customer-gateway run: 0, or Refused with its failed tasks.
+
+    Both streams go on to the journal in full. On a failure the stop carries
+    ansible_error_lines, so the Deploy record says which task failed and why.
+    """
+    import subprocess
+    result = subprocess.run(argv, env=env, stdin=subprocess.DEVNULL, capture_output=True)
+    said = (result.stdout or b"").decode("utf-8", "replace")
+    err = (result.stderr or b"").decode("utf-8", "replace")
+    sys.stdout.write(said)
+    sys.stderr.write(err)
+    if result.returncode:
+        raise Refused(f"platform-customer-gateway {mode} exited {result.returncode}",
+                      ansible_error_lines(said + "\n" + err))
+    return 0
+
+
 def saved_plan(tofu, dest: str, stack: str, name: str, state_dir: str = STATE) -> tuple[str, dict]:
     planfile = os.path.join(state_dir, name + ".tfplan")
     tofu(dest, stack, "plan", "-input=false", "-no-color", f"-out={planfile}")
@@ -1144,13 +1208,22 @@ def build_box(state: dict, deps: dict) -> dict:
     Each stage is recorded in the state file and on the Deploy record, so a
     later tick goes on from the last finished stage.
     """
-    order, box, build, sha = state["order"], state["box"], state["build"], state["merge"]
+    order, box, build = state["order"], state["box"], state["build"]
     oid, account = order["order_id"], order["account_id"]
     api, gh = deps["api"], deps["gh"]
     state_dir = deps["state"]
 
     def save():
         save_state(state_dir, oid, state)
+
+    done = set(state.get("done", []))
+    sha = build_commit(state, deps, 4 not in done)
+    if state.get("build_sha") != sha:
+        state["build_sha"] = sha
+        save()
+        if sha != state["merge"]:
+            comment(gh, state["record"], f"Stage 4 builds at {sha}, the newest main: `{CUSTOMERS}/{account}.yaml` "
+                    f"there is still the file merged at {state['merge']}.")
 
     def begin(stage):
         state["stage"] = stage
@@ -1161,8 +1234,6 @@ def build_box(state: dict, deps: dict) -> dict:
         save()
         comment(gh, state["record"], text)
         api.report(oid, "building", stage, box)
-
-    done = set(state.get("done", []))
 
     def backup_key():
         begin(7)
@@ -1247,6 +1318,31 @@ def build_box(state: dict, deps: dict) -> dict:
     gh("PATCH", f"/repos/{TRACKER}/issues/{state['record']}", {"state": "closed", "state_reason": "completed"})
     api.report(oid, "built", 9, box)
     return state
+
+
+def build_commit(state: dict, deps: dict, before_stage_4: bool) -> str:
+    """The commit of stages 4, 7 and 8 for one order.
+
+    Once stage 4 has started on a commit that is saved (build_sha), the order
+    keeps it after stage 4 is done. Before that, it is the newest main when
+    customers/<account>.yaml there is exactly the rendered file, so a
+    reviewed fix on main reaches an order that stopped at stage 4. Any other
+    file (another order changed it, or it is gone) keeps the merge commit.
+    """
+    saved = state.get("build_sha") or state["merge"]
+    if not before_stage_4 or "main" not in deps or "rendered" not in state:
+        return saved
+    newest = deps["main"]()
+    if newest == saved:
+        return saved
+    path = f"{CUSTOMERS}/{state['order']['account_id']}.yaml"
+    with deps["checkout"](newest) as tree:
+        try:
+            with open(os.path.join(tree, path), "rb") as f:
+                same = f.read() == state["rendered"].encode()
+        except FileNotFoundError:
+            same = False
+    return newest if same else saved
 
 
 def attended_backup_key(box: str, path: str = BACKUP_ENV) -> None:
@@ -1524,6 +1620,9 @@ def run_once() -> int:
     role = None
     try:
         role = rs.host_lock(rs.ROLE_LOCK, shared=True, lock_dir=rs.LOCK_DIR)
+        if tools_moved():
+            print("platform-order-runner: a role run moved the tools while this tick waited; the next tick runs the new ones")
+            return 0
         with open(rs.CONFIG) as f:
             if json.load(f)["repo"] != REPO:
                 raise Refused("unexpected source repository")
@@ -1587,7 +1686,7 @@ def run_once() -> int:
 
         def gateway(mode, box, sha):
             env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}
-            return subprocess.run([GATEWAY_JOB, mode, box, sha], env=env, stdin=subprocess.DEVNULL).returncode
+            return gateway_run([GATEWAY_JOB, mode, box, sha], env, mode)
 
         def backup_key(box, sha):
             env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}
