@@ -3,26 +3,27 @@
 # Named so review routing stays explicit if the default above changes.
 # Samuel removed mandatory code-owner approval on 7 November 2026;
 # these entries request review without blocking a merge (tofu/github/main.tf).
-/.github/workflows/ @IAMSamuelRodda
-/.github/CODEOWNERS @IAMSamuelRodda
-/tofu/github/ @IAMSamuelRodda
+# CODEOWNERS, the CI workflows and tofu/github are gate files (#1306 step 1h).
+/.github/workflows/ @arcforgelabs/arcforgelabs-secops
+/.github/CODEOWNERS @arcforgelabs/arcforgelabs-secops
+/tofu/github/ @arcforgelabs/arcforgelabs-secops
 
-# Gate files (#1306 step 1h). Their owner becomes the security team
-# (@arcforgelabs/security, tofu/github/security-team.tf) when that team exists;
-# until then they name Samuel. Review here is requested, not required (7 Nov
-# 2026 rule); it becomes required for these paths only when the team has a
-# member who is not the author.
-/SECURITY.md @IAMSamuelRodda
-/ansible/roles/gateway-runner/files/platform-operator-command @IAMSamuelRodda
-/ansible/roles/gateway-runner/files/platform-go-claim @IAMSamuelRodda
-/ansible/roles/gateway-runner/files/platform-key-window @IAMSamuelRodda
-/ansible/roles/gateway-runner/files/platform-device-pickup @IAMSamuelRodda
-/ansible/roles/gateway-runner/files/platform-role-self @IAMSamuelRodda
-/ansible/roles/gateway-runner/files/platform-tofu @IAMSamuelRodda
-/ansible/roles/gateway-runner/files/platform-tofu-source @IAMSamuelRodda
-/ansible/roles/gateway-runner/files/platform-tofu-sandbox @IAMSamuelRodda
-/scripts/gateway/lanes.toml @IAMSamuelRodda
-/scripts/gateway/queue-check @IAMSamuelRodda
+# Gate files (#1306 step 1h): the security team is their only code owner
+# (upstream pattern @openclaw/openclaw-secops). Samuel made the team on
+# 16 Nov 2026 (tofu/github/security-team.tf). Review here is requested, not
+# required (7 Nov 2026 rule); it becomes required for these paths only when
+# the team has a member who is not the author.
+/SECURITY.md @arcforgelabs/arcforgelabs-secops
+/ansible/roles/gateway-runner/files/platform-operator-command @arcforgelabs/arcforgelabs-secops
+/ansible/roles/gateway-runner/files/platform-go-claim @arcforgelabs/arcforgelabs-secops
+/ansible/roles/gateway-runner/files/platform-key-window @arcforgelabs/arcforgelabs-secops
+/ansible/roles/gateway-runner/files/platform-device-pickup @arcforgelabs/arcforgelabs-secops
+/ansible/roles/gateway-runner/files/platform-role-self @arcforgelabs/arcforgelabs-secops
+/ansible/roles/gateway-runner/files/platform-tofu @arcforgelabs/arcforgelabs-secops
+/ansible/roles/gateway-runner/files/platform-tofu-source @arcforgelabs/arcforgelabs-secops
+/ansible/roles/gateway-runner/files/platform-tofu-sandbox @arcforgelabs/arcforgelabs-secops
+/scripts/gateway/lanes.toml @arcforgelabs/arcforgelabs-secops
+/scripts/gateway/queue-check @arcforgelabs/arcforgelabs-secops
 # Leak guards and their deny list (#1306 steps 5 and 6).
-/scripts/leak-guard/ @IAMSamuelRodda
-/scripts/public-guard/ @IAMSamuelRodda
+/scripts/leak-guard/ @arcforgelabs/arcforgelabs-secops
+/scripts/public-guard/ @arcforgelabs/arcforgelabs-secops

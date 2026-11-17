@@ -12,6 +12,10 @@ openclaw_gateway_controller_secrets: ""
 
 # Upstream's installer and version (New Customer Gateway, phase 3).
 openclaw_gateway_version: 2026.10.9
+# true only when the pinned OpenClaw accepts Cloudflare's email-code identity
+# (Access IdP type onetimepin). No release does yet (checked 16 Nov 2026 up to
+# 2026.11.5-beta.4); tasks/identity.yml refuses a login: email_code box until then.
+openclaw_gateway_email_code_ready: false
 openclaw_gateway_installer_url: https://openclaw.ai/install.sh
 openclaw_gateway_cache_dir: /var/cache/openclaw-gateway
 

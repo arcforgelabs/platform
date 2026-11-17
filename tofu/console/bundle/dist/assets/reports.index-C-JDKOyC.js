@@ -1,0 +1,1 @@
+import{n as e}from"./reports-QII3Fe4z.js";var t=e;export{t as component};

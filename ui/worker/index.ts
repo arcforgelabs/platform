@@ -33,6 +33,7 @@ import { boxesOn, handleBoxes } from './routes/boxes'
 import { json, type Route, type RouteContext } from './routes/context'
 import { handleCredits } from './routes/credits'
 import { handleGrants } from './routes/grants'
+import { handleMeAccount } from './routes/me-account'
 import { handleTeam } from './routes/team'
 import { handleRunner, type RunnerEnv } from './runner'
 
@@ -56,6 +57,7 @@ const routes: Route[] = [
   handleCancelFeedback,
   handleTeam,
   handleBoxes,
+  handleMeAccount,
 ]
 
 const MAX_BODY = 8 * 1024
@@ -117,6 +119,10 @@ export async function handleApi(
     queue: env.PROVISIONING_QUEUE as Queue<unknown> | undefined,
     checkout: env,
     staffAccount: env.STAFF_ACCOUNT_ID || undefined,
+    meAccount:
+      env.KEYCLOAK_ISSUER && env.KEYCLOAK_CLIENT_SECRET
+        ? { issuer: env.KEYCLOAK_ISSUER, keySource: env.KEYCLOAK_CLIENT_SECRET }
+        : undefined,
   }
   try {
     for (const route of routes) {
