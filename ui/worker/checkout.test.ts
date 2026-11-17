@@ -23,6 +23,7 @@ import {
 const origin = 'https://console.example'
 const secret = 'whsec_synthetic'
 const received: unknown[] = []
+const sentry: string[] = []
 let mf: Miniflare
 let reconfigure: (
   override: Partial<
@@ -139,6 +140,7 @@ beforeAll(async () => {
           STRIPE_SECRET_KEY: 'sk_test_synthetic',
           STRIPE_WEBHOOK_SECRET: secret,
           TURNSTILE_SECRET_KEY: 'synthetic',
+          SENTRY_DSN: 'https://abc123@o1.ingest.us.sentry.io/4512',
           CHECKOUT_CATALOGUE: JSON.stringify([
             {
               sku: 'synthetic',
@@ -155,6 +157,10 @@ beforeAll(async () => {
               hostname: 'console.example',
               action: 'checkout',
             })
+          if (url.hostname === 'o1.ingest.us.sentry.io') {
+            sentry.push(await request.text())
+            return new RuntimeResponse(null, { status: 200 })
+          }
           if (url.hostname !== 'api.stripe.com')
             throw new Error('Unexpected external network: ' + url.hostname)
           stripeRequests++
@@ -588,11 +594,36 @@ describe.sequential(
           body: payload,
         })
       }
+      const notices = () =>
+        sentry
+          .map((e) => JSON.parse(e.trim().split('\n')[2]))
+          .filter((e) => e.tags?.notice === 'purchase')
+      expect(notices()).toEqual([])
       expect((await invoice('evt_paid_1')).status).toBe(200)
       const first = (await paidAt())!.paid_at
       expect(first).toBeTypeOf('number')
       expect((await invoice('evt_paid_2')).status).toBe(200)
       expect((await paidAt())!.paid_at).toBe(first)
+      // Samuel hears of the purchase once (Grafana "New purchase"), with
+      // the plan and the mode only: no person, account or amount.
+      expect(notices()).toEqual([
+        {
+          event_id: expect.stringMatching(/^[0-9a-f]{32}$/),
+          timestamp: expect.any(Number),
+          platform: 'javascript',
+          level: 'info',
+          logger: 'worker',
+          environment: 'production',
+          message: 'New purchase (test): synthetic',
+          fingerprint: ['purchase', orderId],
+          tags: {
+            side: 'worker',
+            notice: 'purchase',
+            plan: 'synthetic',
+            mode: 'test',
+          },
+        },
+      ])
     })
     it('saves why the customer left with the receipt of the cancel event', async () => {
       const payload = JSON.stringify({

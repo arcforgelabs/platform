@@ -7,6 +7,7 @@
 #   Sentry project console --(read-only token)--> Sentry data source
 #     -> "Console error": a new unresolved console issue -> high email
 #     -> "Sentry use past the upgrade line": errors this month > 2,500 -> warning
+#     -> "New purchase": a paid order's notice (notice=purchase) -> info email
 #
 # The upgrade line is Samuel's rule (14 Nov 2026): move to the paid Sentry
 # Team plan when use passes half the free limit (5,000 errors a month), or
@@ -101,9 +102,10 @@ resource "grafana_rule_group" "console" {
         queryType    = "issues"
         projectIds   = [var.sentry_console_project_id]
         environments = []
-        issuesQuery  = "is:unresolved firstSeen:-15m"
-        issuesSort   = "date"
-        issuesLimit  = 100
+        # A purchase notice (New purchase, below) is not an error.
+        issuesQuery = "is:unresolved firstSeen:-15m !has:notice"
+        issuesSort  = "date"
+        issuesLimit = 100
       })
     }
 
@@ -204,6 +206,77 @@ resource "grafana_rule_group" "console" {
         type       = "threshold"
         expression = "B"
         conditions = [{ evaluator = { type = "gt", params = [var.sentry_upgrade_line] } }]
+      })
+    }
+  }
+
+  # A new purchase (Samuel, 17 Nov 2026: "I want to get a notification when
+  # a purchase is made"). The console Worker sends one Sentry message for
+  # each order the first paid invoice marks paid (ui/worker/errors.ts
+  # reportPurchase), one issue per order. It names the plan and the Stripe
+  # mode only. No severity route matches "info", so the root route emails
+  # samuel-high with the subject "[info] New purchase".
+  rule {
+    name           = "New purchase"
+    condition      = "C"
+    for            = "0s"
+    no_data_state  = "OK"
+    exec_err_state = "Error"
+
+    labels = {
+      severity = "info"
+      class    = "purchase"
+    }
+    annotations = {
+      summary = "Someone bought a plan. The Sentry project console shows the plan and whether it was live or test. Stripe and the console Billing page show the order."
+    }
+
+    data {
+      ref_id         = "A"
+      datasource_uid = grafana_data_source.sentry[0].uid
+      query_type     = "issues"
+      relative_time_range {
+        from = 900
+        to   = 0
+      }
+      model = jsonencode({
+        refId        = "A"
+        queryType    = "issues"
+        projectIds   = [var.sentry_console_project_id]
+        environments = []
+        issuesQuery  = "firstSeen:-15m notice:purchase"
+        issuesSort   = "date"
+        issuesLimit  = 100
+      })
+    }
+
+    data {
+      ref_id         = "B"
+      datasource_uid = "__expr__"
+      relative_time_range {
+        from = 0
+        to   = 0
+      }
+      model = jsonencode({
+        refId      = "B"
+        type       = "reduce"
+        expression = "A"
+        reducer    = "count"
+      })
+    }
+
+    data {
+      ref_id         = "C"
+      datasource_uid = "__expr__"
+      relative_time_range {
+        from = 0
+        to   = 0
+      }
+      model = jsonencode({
+        refId      = "C"
+        type       = "threshold"
+        expression = "B"
+        conditions = [{ evaluator = { type = "gt", params = [0] } }]
       })
     }
   }

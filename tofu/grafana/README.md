@@ -43,6 +43,7 @@ Grafana alert rule (label severity)
   +-- severity=warning ---> samuel-high --> email "[warning]"
   |     group by alertname, wait 5m, group 1d, repeat 1d
   +-- no severity label --> root route: samuel-high
+        (severity=info, "New purchase", falls here: email "[info]")
 ```
 
 ## Severities
@@ -288,7 +289,8 @@ true:
 |---|---|
 | Plugin `grafana-sentry-datasource` | The official Sentry data source, from the Grafana catalogue (`sentry_plugin_version`) |
 | Data source `Sentry` (uid `arcforge-sentry`) | Reads organisation `arcforgelabs` with a read-only token |
-| Folder `arcforge-console`, rule "Console error" | A console issue Sentry first saw in the last 15 minutes: `high`, email |
+| Folder `arcforge-console`, rule "Console error" | A console issue Sentry first saw in the last 15 minutes, not a purchase notice: `high`, email |
+| Rule "New purchase" | A paid order: the console Worker sends one Sentry message per order (tag `notice:purchase`, plan and live/test mode only). `info`, email by the root route |
 | Rule "Sentry use past the upgrade line" | More than 2,500 errors kept in 30 days, all projects: `warning`. Samuel's rule: then ask to move to the Sentry Team plan |
 
 Order (one Deploy record, after this change merges):
