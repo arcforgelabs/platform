@@ -262,6 +262,17 @@ locals {
       "gt",
       { runbook = local.spend_runbook },
     ]
+    # Samuel's one exception (17 Nov 2026): a critical page when the month's
+    # spend (plan plus overage) passes var.spend_page_usd. It pages once;
+    # acknowledge it in IRM and it stays quiet until the month resets.
+    "Grafana Cloud spend over limit" = [
+      local.usage,
+      "max(grafanacloud_org_total_overage) + ${var.plan_usd} > bool ${var.spend_page_usd}",
+      "critical", "0s", "OK",
+      "Grafana Cloud spend this month (plan and overage) is above ${var.spend_page_usd} US dollars",
+      "gt",
+      { runbook = local.spend_runbook },
+    ]
   }
 }
 

@@ -52,10 +52,14 @@ Grafana Cloud Pro includes 10,000 metric series. Each 1,000 more cost US$6.50
 a month, billed on the 95th percentile of the month. Grafana Cloud has no
 self-serve spend cap, so two guards stand in for one:
 
-- Alerts in `security.tf`, both high (email, never the phone):
+- Alerts in `security.tf`. Two are high (email):
   "Grafana Cloud series near allowance" (billed series over
   `var.series_budget`) and "Grafana Cloud overage growing" (the month's
   overage is over `var.overage_warn_usd` and rose more than US$1 in 6 hours).
+  One is critical (phone), at Samuel's request (17 Nov 2026):
+  "Grafana Cloud spend over limit" (plan `var.plan_usd` plus overage is over
+  `var.spend_page_usd`, US$120). Acknowledge it in IRM after you act; it
+  stays above the limit until the month resets.
 - A `sample_limit` on every Alloy scrape
   (`ansible/roles/security-agent/files/alloy`). A scrape over its limit
   fails, and "Alloy scrape failing" names the box and the job.
