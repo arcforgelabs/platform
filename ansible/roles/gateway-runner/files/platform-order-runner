@@ -211,6 +211,36 @@ def error_lines(text: str, limit: int = 12, width: int = 200) -> str:
     return "\n".join(kept[:limit])
 
 
+def ansible_error_lines(text: str, limit: int = 12, width: int = 200) -> str:
+    """The failed tasks of a platform-customer-gateway run, safe to post.
+
+    For each failed task: its TASK line, then the host and Ansible's "msg"
+    (a no_log task says only that its output is hidden). Also a refusal of
+    platform-customer-gateway itself. With none, the last `limit` lines. The
+    same SECRETISH filter and cut as error_lines; the full output stays in
+    the journal (#1459: stage 8 stopped with "apply exited 2" and no cause).
+    """
+    lines = [line.rstrip() for line in text.splitlines() if line.strip()]
+    picked, task = [], None
+    for line in lines:
+        if line.startswith("TASK ["):
+            task = line.rstrip(" *")
+        elif line.startswith(("fatal:", "failed:")):
+            head, _, body = line.partition(" => ")
+            try:
+                msg = json.loads(body).get("msg", "")
+            except (ValueError, AttributeError):
+                msg = ""
+            if task and task not in picked:
+                picked.append(task)
+            picked.append(f"{head} {msg}".rstrip() if isinstance(msg, str) and msg else head)
+        elif line.startswith("platform-customer-gateway: refused"):
+            picked.append(line)
+    picked = picked or lines[-limit:]
+    kept = [line[:width] for line in picked if not SECRETISH.search(line)]
+    return "\n".join(kept[:limit])
+
+
 # ---- Stage 1: the order ----------------------------------------------------
 
 def check_order(order: dict, catalogue: dict, test_accounts: set) -> dict:
@@ -1092,6 +1122,24 @@ def tofu_runner(path: str = TOFU):
     return tofu
 
 
+def gateway_run(argv: list, env: dict, mode: str) -> int:
+    """One platform-customer-gateway run: 0, or Refused with its failed tasks.
+
+    Both streams go on to the journal in full. On a failure the stop carries
+    ansible_error_lines, so the Deploy record says which task failed and why.
+    """
+    import subprocess
+    result = subprocess.run(argv, env=env, stdin=subprocess.DEVNULL, capture_output=True)
+    said = (result.stdout or b"").decode("utf-8", "replace")
+    err = (result.stderr or b"").decode("utf-8", "replace")
+    sys.stdout.write(said)
+    sys.stderr.write(err)
+    if result.returncode:
+        raise Refused(f"platform-customer-gateway {mode} exited {result.returncode}",
+                      ansible_error_lines(said + "\n" + err))
+    return 0
+
+
 def saved_plan(tofu, dest: str, stack: str, name: str, state_dir: str = STATE) -> tuple[str, dict]:
     planfile = os.path.join(state_dir, name + ".tfplan")
     tofu(dest, stack, "plan", "-input=false", "-no-color", f"-out={planfile}")
@@ -1638,7 +1686,7 @@ def run_once() -> int:
 
         def gateway(mode, box, sha):
             env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}
-            return subprocess.run([GATEWAY_JOB, mode, box, sha], env=env, stdin=subprocess.DEVNULL).returncode
+            return gateway_run([GATEWAY_JOB, mode, box, sha], env, mode)
 
         def backup_key(box, sha):
             env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}

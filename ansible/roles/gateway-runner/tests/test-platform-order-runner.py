@@ -1551,6 +1551,42 @@ class StopErrorLines(unittest.TestCase):
         self.assertIn("may not run", caught.exception.detail)
         self.assertIn("may not run", out.getvalue())
 
+    ANSIBLE_OUT = (
+        "TASK [openclaw-gateway : Show the team worktree plan] ****\n"
+        'ok: [c235hc] => {"msg": {"action": "refuse"}}\n'
+        "TASK [openclaw-gateway : Refuse a disk layout with no reviewed step] ****\n"
+        'fatal: [c235hc]: FAILED! => {"assertion": "x", "changed": false, "evaluated_to": false, '
+        '"msg": "No team worktree filesystem was made: root is not on a raid1 array."}\n'
+        "TASK [openclaw-gateway : Write the key] ****\n"
+        'fatal: [c235hc]: FAILED! => {"censored": "the output has been hidden", "changed": false}\n'
+        "TASK [openclaw-gateway : Read the token] ****\n"
+        'fatal: [c235hc]: FAILED! => {"changed": false, "msg": "bad token AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}\n'
+        "PLAY RECAP ****\nc235hc : ok=40 changed=0 unreachable=0 failed=1\n")
+
+    def test_a_failed_gateway_run_carries_the_failed_task_and_its_message(self):
+        got = r.ansible_error_lines(self.ANSIBLE_OUT).splitlines()
+        self.assertEqual(got[:2], ["TASK [openclaw-gateway : Refuse a disk layout with no reviewed step]",
+                                   "fatal: [c235hc]: FAILED! No team worktree filesystem was made: root is not on a raid1 array."])
+        self.assertEqual(got[2:4], ["TASK [openclaw-gateway : Write the key]", "fatal: [c235hc]: FAILED!"])
+        self.assertNotIn("A" * 32, "\n".join(got), "a secret-like message is left out")
+        self.assertNotIn("Show the team worktree plan", "\n".join(got), "only failed tasks")
+        self.assertEqual(r.ansible_error_lines("platform-customer-gateway: refused: ValueError: x\n"),
+                         "platform-customer-gateway: refused: ValueError: x")
+
+    def test_a_failed_gateway_run_stops_with_its_lines_and_the_journal_keeps_all(self):
+        import subprocess as sp
+        failed = sp.CompletedProcess([], 2, stdout=self.ANSIBLE_OUT.encode(), stderr=b"")
+        with mock.patch.object(sp, "run", return_value=failed), mock.patch.object(r.sys, "stderr", io.StringIO()), \
+                mock.patch.object(r.sys, "stdout", io.StringIO()) as out:
+            with self.assertRaises(r.Refused) as caught:
+                r.gateway_run(["/bin/false"], {}, "apply")
+        self.assertEqual(str(caught.exception), "platform-customer-gateway apply exited 2")
+        self.assertIn("root is not on a raid1 array", caught.exception.detail)
+        self.assertIn("PLAY RECAP", out.getvalue())
+        with mock.patch.object(sp, "run", return_value=sp.CompletedProcess([], 0, stdout=b"ok\n", stderr=b"")), \
+                mock.patch.object(r.sys, "stdout", io.StringIO()), mock.patch.object(r.sys, "stderr", io.StringIO()):
+            self.assertEqual(r.gateway_run(["/bin/true"], {}, "apply"), 0)
+
 
 if __name__ == "__main__":
     unittest.main()
