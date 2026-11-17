@@ -7,7 +7,7 @@
 # page: no admin role, and no secret (a public client, PKCE S256 required,
 # one exact return address).
 resource "keycloak_openid_client" "me_account" {
-  count = var.console_hostname == "" ? 0 : 1
+  count = var.account_page_hostname == "" ? 0 : 1
 
   realm_id  = keycloak_realm.arcforge.id
   client_id = "console-account"
@@ -21,13 +21,13 @@ resource "keycloak_openid_client" "me_account" {
   pkce_code_challenge_method   = "S256"
   full_scope_allowed           = false
 
-  valid_redirect_uris             = ["${local.console_url}/api/me/account/done"]
+  valid_redirect_uris             = ["https://${var.account_page_hostname}/api/me/account/done"]
   valid_post_logout_redirect_uris = []
   web_origins                     = []
 }
 
 resource "keycloak_openid_client_default_scopes" "me_account" {
-  count = var.console_hostname == "" ? 0 : 1
+  count = var.account_page_hostname == "" ? 0 : 1
 
   realm_id  = keycloak_realm.arcforge.id
   client_id = keycloak_openid_client.me_account[0].id
@@ -36,7 +36,7 @@ resource "keycloak_openid_client_default_scopes" "me_account" {
 }
 
 resource "keycloak_openid_client_optional_scopes" "me_account" {
-  count = var.console_hostname == "" ? 0 : 1
+  count = var.account_page_hostname == "" ? 0 : 1
 
   realm_id        = keycloak_realm.arcforge.id
   client_id       = keycloak_openid_client.me_account[0].id
@@ -64,7 +64,7 @@ data "keycloak_role" "account" {
 }
 
 resource "keycloak_generic_role_mapper" "me_account" {
-  for_each = var.console_hostname == "" ? toset([]) : toset(local.me_account_roles)
+  for_each = var.account_page_hostname == "" ? toset([]) : toset(local.me_account_roles)
 
   realm_id  = keycloak_realm.arcforge.id
   client_id = keycloak_openid_client.me_account[0].id

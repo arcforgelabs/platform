@@ -237,8 +237,10 @@ run "console_client_when_it_has_an_address" {
 run "console_account_page_acts_as_the_person" {
   command = plan
 
-  variables {
-    console_hostname = "platform.arcforge.au"
+  # The default: no console_hostname is given, as on the live realm.
+  assert {
+    condition     = length(keycloak_openid_client.console) == 0
+    error_message = "The account page needs no confidential console client."
   }
 
   assert {
@@ -259,6 +261,10 @@ run "console_account_page_acts_as_the_person" {
 
 run "no_account_page_client_without_a_console" {
   command = plan
+
+  variables {
+    account_page_hostname = ""
+  }
 
   assert {
     condition     = length(keycloak_openid_client.me_account) == 0 && length(keycloak_generic_role_mapper.me_account) == 0

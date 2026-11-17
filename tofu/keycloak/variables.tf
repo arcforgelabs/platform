@@ -72,6 +72,20 @@ variable "console_hostname" {
   default     = ""
 }
 
+# Its own variable, so the account page client is made without the
+# confidential console client that console_hostname turns on. Same default
+# as tofu/console var.hostname.
+variable "account_page_hostname" {
+  type        = string
+  description = "The console address that the console's account page returns to (tofu/console var.hostname). Empty: no account page client."
+  default     = "platform.arcforge.au"
+
+  validation {
+    condition     = var.account_page_hostname == "" || can(regex("^[a-z0-9.-]+$", var.account_page_hostname))
+    error_message = "Give a host name only, for example platform.arcforge.au."
+  }
+}
+
 variable "recovery_codes_enabled" {
   type        = bool
   description = "Let people in the arcforge realm set up and renew their own recovery codes, as a second factor if they lose their authenticator. Never forced. false turns the option off for everyone."
