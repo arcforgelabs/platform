@@ -43,8 +43,8 @@ caller ── PSTN ──> Twilio (parent account "Arc Forge platform")
 | Webhook route | New host `<box id>-voice.arcforge.space` on the box's own tunnel, path `/voice/*` only, no Access login | Twilio cannot sign in to Access. The plugin checks every request's `X-Twilio-Signature` with the sub-account token and refuses a bad one. A Cloudflare rule allows only POST and WebSocket upgrade on that host. |
 | Box key | The sub-account's own auth token, written by `twilio-box` to a root-only file on the gateway, then into the box's voice-call plugin config by `platform-customer-gateway` | Twilio signs each webhook with the account's auth token, and the plugin checks that signature, so the plugin needs the token itself. It reaches only one sub-account. Customer secrets are used, never read. |
 | Code route | A gateway mint script `twilio-box <box id> <main SHA>` reads the box file's `phone:` block and makes the sub-account, the box key and the number. A Deploy record names each run. The bundle is made by the console at the customer's request | The OpenTofu `twilio/twilio` provider (0.18.46, checked 16 November 2026) has no sub-account resource, has no data sources, and its key resource does not return the key secret. So it cannot make what a box needs. A mint script is the admitted route for a key that a provider cannot make. The bundle holds customer data, so it stays out of state and repo. |
-| Billing | Twilio bills the parent. A daily job reads each sub-account's usage records and sends them to Metronome as usage events on the box's contract | One invoice to the customer, on the same Stripe route as the box. Prices are a catalogue draft (`catalogue/phone.json`, later). |
-| Spend guard | Per sub-account usage trigger at a cap; the trigger suspends the sub-account and alerts. Voice geographic permissions: Australia only by default | Stops toll fraud and runaway agents. A suspended sub-account keeps its number. |
+| Billing | Twilio bills the parent. `twilio-box meter` (a 15 minute timer) reads each sub-account's daily cost with that sub-account's own token and sends it to Metronome as `phone_usage` events for the box's account | One invoice to the customer, on the same Stripe route as the box. No parent key and no approval on a timer. The Metronome rate card sets the A$ price. |
+| Spend guard | The same timer: when a box's cost this month passes `catalogue/phone.json` `cap_usd_month` (draft US$50), it suspends the sub-account with its own token and the unit fails, so the "Service failed" alert fires. Voice geographic permissions: Australia only | Stops toll fraud and runaway agents within about 15 minutes. A suspended sub-account keeps its number. Only a person resumes it, through a Deploy record. Twilio's own usage triggers need a public callback receiver, so they are not used. |
 | Cancel | Box cancel releases the number and closes the sub-account after the cancel grace period | Rent stops. Same order runner stage as the box teardown. |
 
 ## Number life
@@ -74,7 +74,10 @@ asked -> details sent -> bundle in review -> approved -> number bought -> live
    Later: a Cloudflare rule that allows only POST and WebSocket upgrades on the voice host, and the
    speech settings the first proof call shows are needed.
 5. Console: "Add a phone number" form, bundle submit, state shown to the customer.
-6. Usage job to Metronome, usage triggers, cancel path in the order runner.
+6. `twilio-box meter` (timer `platform-twilio-meter`, off until its activation Deploy record, switch
+   `platform_twilio_meter_enabled`): daily cost to Metronome, and the spend stop at `cap_usd_month`.
+   Still to do: the `phone_usage` billable metric and rate card in `platform-console metronome-values`,
+   a resume command for a suspended box, and the cancel path in the order runner.
 7. Proof on `c0test`: one real Australian number, one call in, one call out, then release.
 
 ## Keys

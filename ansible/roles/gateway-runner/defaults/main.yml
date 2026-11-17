@@ -155,6 +155,11 @@ platform_order_runner_resume: ""
 platform_clawrouter_enabled: false
 platform_clawrouter_meter_enabled: false
 
+# The Twilio phone meter and spend stop (tasks/twilio-meter.yml). Off: only its
+# activation Deploy record turns it on, with a reviewed pull request for the
+# gateway. It also needs the Metronome key of platform-clawrouter.
+platform_twilio_meter_enabled: false
+
 # The secret register timer (tasks/secret-register.yml). false stops and
 # disables it at the next role run; Grafana's "Key register not read" then
 # fires after 2 days.

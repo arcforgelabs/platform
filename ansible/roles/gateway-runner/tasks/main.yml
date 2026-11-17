@@ -107,6 +107,9 @@
 - name: Install the ClawRouter job (off until its activation Deploy record)
   ansible.builtin.include_tasks: clawrouter.yml
 
+- name: Install the Twilio phone meter (off until its activation Deploy record)
+  ansible.builtin.include_tasks: twilio-meter.yml
+
 - name: Write the secret register dates for Grafana
   ansible.builtin.include_tasks: secret-register.yml
 

@@ -1,0 +1,12 @@
+# Sends each phone box's Twilio cost to Metronome and stops a box past its
+# cap (twilio-box meter). A failed run is a spend stop or a fault: it alerts.
+[Unit]
+Description=Send Twilio box usage to Metronome and stop a box past its cap
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/etc/arcforge/platform/twilio-meter.enabled
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/twilio-box meter
+TimeoutStartSec=10min
