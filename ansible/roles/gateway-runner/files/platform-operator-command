@@ -153,6 +153,10 @@ def route(original):
     router = re.fullmatch(r"1287 clawrouter-(snapshot|rotate-admin-token)", original)
     if router:
         return [("/usr/local/libexec/platform-runner/platform-clawrouter", router[1])]
+    # #1515: the router policy and key of the test box c0test, as order stage 8
+    # makes them for a paid box: its own account, the personal allowance.
+    if original == "1287 clawrouter-ensure-box-c0test":
+        return [("/usr/local/libexec/platform-runner/platform-clawrouter", "ensure-box", "c0test", "c0test", "personal")]
     # The key window opens only as a sitting (sitting_rows): its key jobs are named-go
     # jobs too, and a plain key window would spend Samuel's approval on jobs that the
     # go gate then refuses (#1306 step 1 review).

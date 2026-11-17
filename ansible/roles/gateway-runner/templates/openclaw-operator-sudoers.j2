@@ -18,8 +18,9 @@ arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^tofu/
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-key-window ^(-|(order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|bootstrap-apply-revoke|widgets-setup|widgets-finish-mint|widgets-remint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|stack-keys-website|clawrouter-rotate-admin-token)(,(order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|bootstrap-apply-revoke|widgets-setup|widgets-finish-mint|widgets-remint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|stack-keys-website|clawrouter-rotate-admin-token)){0,7}) (-|[0-9a-f]{64})( [A-Za-z0-9][A-Za-z0-9_-]{3,255}[A-Za-z0-9_-]{0,144}){0,16}$
 # First set-up of one named stack (#1196): state key ciphertext, and the attended mint of its two key files.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-stack-setup ^(state-key|keys) (clawrouter-access|clawrouter-router|website) [0-9a-f]{40}$
-# ClawRouter (#1287): the read-only snapshot before an upgrade, and the attended admin token rotation.
-arc-operator ALL=(root) NOPASSWD: /usr/local/libexec/platform-runner/platform-clawrouter ^(snapshot|rotate-admin-token)$
+# ClawRouter (#1287): the read-only snapshot before an upgrade, the attended admin token rotation,
+# and the test box c0test's router policy and key (#1515).
+arc-operator ALL=(root) NOPASSWD: /usr/local/libexec/platform-runner/platform-clawrouter ^(snapshot|rotate-admin-token|ensure-box c0test c0test personal)$
 # Read-only check run of the test box only (#1066); never apply or another box.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-customer-gateway ^check c0test [0-9a-f]{40}$
 # Deploy gate step 4: the no-stop job types of scripts/gateway/lanes.toml, at a full reviewed main SHA.

@@ -8,6 +8,10 @@ display_name: Arc Forge golden test
 login: arcforge
 support_email: samuel@arcforge.au
 agent_name: Golden Test
+# The plan's routing default (the router) always wins over a default model
+# the box kept: the old personal OpenAI sign-in of 4 Nov 2026 is gone, and the
+# sandbox test must chat as a customer box does (Deploy #1515).
+model_default: plan
 # Deploy #996: the old box's backups under openclaw/ use a passphrase that
 # was lost with it. openclaw-2 used a passphrase the box made itself; #1050
 # moves it to OpenBao custody, so start clean again. Old objects stay untouched.

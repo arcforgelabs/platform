@@ -613,6 +613,9 @@ class IntegrationTests(unittest.TestCase):
         # #1287: the ClawRouter snapshot and admin token rotation, Arc only, no commit.
         for mode in ("snapshot", "rotate-admin-token"):
             cases.append(("1287 clawrouter-" + mode, ("/usr/local/libexec/platform-runner/platform-clawrouter", mode), False))
+        # #1515: the test box c0test's router policy and key; fixed arguments.
+        cases.append(("1287 clawrouter-ensure-box-c0test",
+                      ("/usr/local/libexec/platform-runner/platform-clawrouter", "ensure-box", "c0test", "c0test", "personal"), False))
         for wire, row, both in cases:
             self.assertEqual(forced.commands(wire), [row])
             for account, machine in (("arc-operator", "prod-arc-haven"), ("aegis-operator", "prod-arc-maint-01")):
@@ -630,6 +633,7 @@ class IntegrationTests(unittest.TestCase):
                         self.assertEqual(forced.main(), 0 if allowed else 2)
                         self.assertEqual(sudo.called, allowed)
         for wire in ("1287 clawrouter-snapshot " + sha, "1287 clawrouter-meter", "1287 clawrouter-ensure-box c235hc",
+                     "1287 clawrouter-ensure-box-c235hc", "1287 clawrouter-ensure-box-c0test " + sha, "1287 clawrouter-ensure-box-c0test team-server",
                      "clawrouter-rotate-admin-token", "1287 clawrouter-rotate-admin-token --force", "1287 clawrouter-snapshot\n",
                      "1196 stack-keys-stripe " + sha, "1196 stack-keys-clawrouter-access main", "1196 stack-keys-clawrouter-access " + sha + " --any-ip",
                      "1196 stack-apply-clawrouter-access " + sha, "stack-keys-clawrouter-access " + sha, "1196 stack-keys-../clawrouter-access " + sha,
@@ -1088,6 +1092,7 @@ class GoGate(unittest.TestCase):
             "1118 tofu-apply-vultr-identities " + sha + " 0 1": True, "1191 tofu-count-keycloak " + sha: False,
             "1196 stack-keys-clawrouter-access " + sha: False, "1196 stack-state-key-clawrouter-router " + sha: False,
             "1287 clawrouter-snapshot": False, "1287 clawrouter-rotate-admin-token": True,
+            "1287 clawrouter-ensure-box-c0test": True,
             "1184 widgets-setup " + sha: True, "1184 widgets-remint " + sha: True,
             "1184 widgets-finish-mint " + sha: True, "1184 widgets-reconcile " + sha: False,
             # No lanes row: gated (they wait for a sitting that lists them).
