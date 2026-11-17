@@ -214,7 +214,8 @@ def error_lines(text: str, limit: int = 12, width: int = 200) -> str:
 def ansible_error_lines(text: str, limit: int = 16, width: int = 200, tail: int = 6) -> str:
     """The failed tasks of a platform-customer-gateway run, safe to post.
 
-    For each failed task: its TASK line, then the host and Ansible's "msg"
+    For each failed task: its TASK line (RUNNING HANDLER for a handler; #1459
+    named the last task instead), then the host and Ansible's "msg"
     (a no_log task says only that its output is hidden), then the last `tail`
     lines of the command's stderr (else its stdout), indented: "The command
     exited with a non-zero return code" alone names no cause (#1459, the
@@ -226,7 +227,7 @@ def ansible_error_lines(text: str, limit: int = 16, width: int = 200, tail: int 
     lines = [line.rstrip() for line in text.splitlines() if line.strip()]
     picked, task = [], None
     for line in lines:
-        if line.startswith("TASK ["):
+        if line.startswith(("TASK [", "RUNNING HANDLER [")):
             task = line.rstrip(" *")
         elif line.startswith(("fatal:", "failed:")):
             head, _, body = line.partition(" => ")

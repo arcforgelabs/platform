@@ -1605,6 +1605,16 @@ class StopErrorLines(unittest.TestCase):
         self.assertNotIn("ignored", "\n".join(got), "stdout only when stderr is empty")
         self.assertEqual(got[-1], "  only stdout")
 
+    def test_a_failed_handler_is_named_not_the_last_task(self):
+        out = ("TASK [openclaw-gateway : The restore gate passed] ****\n"
+               "ok: [prod-gw-c235hc-01] => {\"msg\": \"Restore gate: ok\"}\n"
+               "RUNNING HANDLER [openclaw-gateway : Restart ssh.socket] ****\n"
+               'fatal: [prod-gw-c235hc-01]: FAILED! => {"changed": false, '
+               '"msg": "Unable to start service ssh.socket: Job failed."}\n')
+        self.assertEqual(r.ansible_error_lines(out).splitlines(),
+                         ["RUNNING HANDLER [openclaw-gateway : Restart ssh.socket]",
+                          "fatal: [prod-gw-c235hc-01]: FAILED! Unable to start service ssh.socket: Job failed."])
+
     def test_a_failed_gateway_run_stops_with_its_lines_and_the_journal_keeps_all(self):
         import subprocess as sp
         failed = sp.CompletedProcess([], 2, stdout=self.ANSIBLE_OUT.encode(), stderr=b"")
