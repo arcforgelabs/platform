@@ -40,6 +40,10 @@
   ansible.builtin.import_tasks: openclaw.yml
   tags: [openclaw]
 
+- name: Homebrew for skill installers
+  ansible.builtin.import_tasks: brew.yml
+  tags: [openclaw]
+
 - name: Memory plugins (Knowledge is bundled; Lossless is installed)
   ansible.builtin.import_tasks: plugins.yml
   tags: [config]

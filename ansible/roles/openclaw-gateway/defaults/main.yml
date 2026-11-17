@@ -118,6 +118,18 @@ openclaw_gateway_update_channel: ""
 openclaw_gateway_source_revision: ""
 openclaw_gateway_source_dir: "{{ openclaw_gateway_home }}/openclaw"
 
+# Homebrew on every box (tasks/brew.yml), at the upstream Linux prefix.
+# The installer is pinned to a Homebrew/install commit and its sha256 (read
+# 17 Nov 2026); a bump is a reviewed change. brew itself then installs the
+# latest stable Homebrew/brew release and updates itself.
+openclaw_gateway_brew_prefix: /home/linuxbrew/.linuxbrew
+openclaw_gateway_brew_installer_commit: e5b3c5834e3932c8aaa42deef4794076c9b0cbf0
+openclaw_gateway_brew_installer_sha256: 5f333bbe53bc490e51e7ccb1df8779b3dd6ee73a1a7379efda216edb08ccb148
+openclaw_gateway_brew_env:
+  NONINTERACTIVE: "1"
+  HOMEBREW_NO_SUDO: "1"
+  HOMEBREW_NO_ANALYTICS: "1"
+
 # Memory on every box: Knowledge ships with the pinned OpenClaw package.
 # Lossless is an external package; source review owns version changes.
 openclaw_gateway_lossless_version: "1.2.0"

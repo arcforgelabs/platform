@@ -44,7 +44,7 @@ ALWAYS = ("Add one host for each box", "Check the customer identity",
 CONFIG = ("Write ~/.arcforge/secrets.json", "Write the recommended setup in one write", "Validate the config")
 BACKUPS = ("Initialise and test the R2 location",)
 CHECKS = ("Stop if anything else listens",)
-NEVER = ("Install the cloudflared service", "Leave the tailnet", "Install Node")
+NEVER = ("Install the cloudflared service", "Leave the tailnet", "Install Node", "Install Homebrew, first time only")
 
 
 class ShortJobs(unittest.TestCase):

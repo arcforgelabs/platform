@@ -1,0 +1,79 @@
+---
+# Homebrew on every box (Samuel 17 Nov 2026): bundled skills such as
+# summarize offer only a brew installer, and the Control UI hides or fails
+# that button when `brew` is missing. Upstream install path for Linux
+# (docs.brew.sh/Homebrew-on-Linux, OpenClaw FAQ "Does Homebrew work on
+# Linux?"): the official installer at the default prefix
+# /home/linuxbrew/.linuxbrew. OpenClaw finds brew there with no PATH change
+# (src/infra/brew.ts). Brew belongs to the service user, because the Gateway
+# runs the skill installers as that user; Homebrew refuses to run as root.
+- name: Install the Homebrew requirements
+  ansible.builtin.apt:
+    name: [build-essential, procps, curl, file, git]
+    state: present
+
+- name: Find Homebrew
+  ansible.builtin.stat:
+    path: "{{ openclaw_gateway_brew_prefix }}/bin/brew"
+  register: openclaw_gateway_brew_found
+
+# The parent stays root's; only the prefix is the service user's, so the
+# installer needs no sudo (the service user has none).
+- name: Make the Homebrew parent folder
+  ansible.builtin.file:
+    path: "{{ openclaw_gateway_brew_prefix | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Give the Homebrew prefix to the service user
+  ansible.builtin.file:
+    path: "{{ openclaw_gateway_brew_prefix }}"
+    state: directory
+    owner: "{{ openclaw_gateway_user }}"
+    group: "{{ openclaw_gateway_user }}"
+    mode: "0755"
+
+- name: Download Homebrew's installer (pinned commit and checksum)
+  ansible.builtin.get_url:
+    url: "https://raw.githubusercontent.com/Homebrew/install/{{ openclaw_gateway_brew_installer_commit }}/install.sh"
+    dest: "{{ openclaw_gateway_cache_dir }}/brew-install.sh"
+    checksum: "sha256:{{ openclaw_gateway_brew_installer_sha256 }}"
+    owner: root
+    group: root
+    mode: "0644"
+  when: not openclaw_gateway_brew_found.stat.exists
+
+- name: Install Homebrew, first time only
+  ansible.builtin.command:
+    argv: [bash, "{{ openclaw_gateway_cache_dir }}/brew-install.sh"]
+    chdir: "{{ openclaw_gateway_home }}"
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env | combine(openclaw_gateway_brew_env) }}"
+  when:
+    - not openclaw_gateway_brew_found.stat.exists
+    - not ansible_check_mode
+  changed_when: true
+
+# Homebrew sends usage analytics by default; a customer box sends none.
+- name: Turn off Homebrew analytics
+  ansible.builtin.command:
+    argv: ["{{ openclaw_gateway_brew_prefix }}/bin/brew", analytics, "off"]
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env | combine(openclaw_gateway_brew_env) }}"
+  when:
+    - not openclaw_gateway_brew_found.stat.exists
+    - not ansible_check_mode
+  changed_when: true
+
+- name: Check that Homebrew runs as the service user
+  ansible.builtin.command:
+    argv: ["{{ openclaw_gateway_brew_prefix }}/bin/brew", --version]
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env | combine(openclaw_gateway_brew_env) }}"
+  changed_when: false
+  when: not ansible_check_mode
