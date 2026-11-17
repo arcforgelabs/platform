@@ -48,6 +48,7 @@ prometheus.scrape "keycloak" {
 	}]
 	metrics_path    = "/metrics"
 	scrape_interval = "60s"
+	sample_limit    = 2500
 	forward_to      = [prometheus.relabel.common.receiver]
 }
 
@@ -88,5 +89,6 @@ discovery.relabel "keycloak_probes" {
 prometheus.scrape "keycloak_probes" {
 	targets         = discovery.relabel.keycloak_probes.output
 	scrape_interval = "60s"
+	sample_limit    = 300
 	forward_to      = [prometheus.relabel.common.receiver]
 }

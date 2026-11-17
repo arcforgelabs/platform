@@ -147,6 +147,16 @@ locals {
       "{{ $labels.host }}: no Alloy metrics for 15 minutes",
       "gt",
     ]
+    # A failed scrape on a box that still reports: most often a scrape
+    # over its sample limit (the cap on series per box in the security-agent
+    # Alloy files), so that box sends no data for that job.
+    "Alloy scrape failing" = [
+      local.prom,
+      "min by (host, job) (up{collector=\"alloy\"}) < bool 1",
+      "high", "15m", "OK",
+      "{{ $labels.host }}: Alloy job {{ $labels.job }} fails its scrape. Check its sample limit",
+      "gt",
+    ]
     # The gateway is the one control box: timed jobs, applies and builds stop
     # when it stops. On 17 Nov 2026 a Linode host fault stopped it for 40
     # minutes; Host silent fired after 15 and only sent an email. This rule
@@ -225,13 +235,31 @@ locals {
       "No Wazuh evidence archive reached R2 in 26 hours",
       "gt",
     ]
-    # Pro plan (Samuel, 26 Oct 2026): 10k series included, then US$6.50
-    # per 1k. Above var.series_budget the bill is past the agreed estimate.
-    "Grafana Cloud series over budget" = [
+    # Grafana Cloud spend (17 Nov 2026: a US$90 metrics overage ran for 4
+    # days behind a daily warning at 15,000 series). Pro includes 10,000
+    # series, then US$6.50 per 1,000. grafanacloud_org_total_overage is the
+    # month-to-date overage in US dollars over every product, from Grafana's
+    # own usage feed. Grafana Cloud has no self-serve spend cap: these rules
+    # and the Alloy sample limits (security-agent role) are the guard.
+    "Grafana Cloud series near allowance" = [
       local.usage,
-      "max(grafanacloud_instance_active_series) > ${var.series_budget}",
-      "warning", "1h", "OK",
-      "Grafana Cloud has more than ${var.series_budget} active metric series: the Pro bill is above the agreed estimate",
+      "max(grafanacloud_org_metrics_billable_series) > bool ${var.series_budget}",
+      "high", "15m", "OK",
+      "Grafana Cloud bills more than ${var.series_budget} metric series; the Pro plan includes 10,000",
+      "gt",
+    ]
+    "Grafana Cloud overage started" = [
+      local.usage,
+      "max(grafanacloud_org_total_overage) > bool ${var.overage_warn_usd}",
+      "high", "0s", "OK",
+      "Grafana Cloud overage this month is above ${var.overage_warn_usd} US dollars: spend is past the Pro plan",
+      "gt",
+    ]
+    "Grafana Cloud overage over limit" = [
+      local.usage,
+      "max(grafanacloud_org_total_overage) > bool ${var.overage_page_usd}",
+      "critical", "0s", "OK",
+      "Grafana Cloud overage this month is above ${var.overage_page_usd} US dollars",
       "gt",
     ]
   }

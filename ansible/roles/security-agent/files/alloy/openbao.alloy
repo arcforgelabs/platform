@@ -30,6 +30,7 @@ prometheus.scrape "openbao" {
 	metrics_path    = "/v1/sys/metrics"
 	params          = {format = ["prometheus"]}
 	scrape_interval = "60s"
+	sample_limit    = 1000
 	forward_to      = [prometheus.relabel.openbao.receiver]
 }
 

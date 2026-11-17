@@ -30,9 +30,16 @@ discovery.relabel "host" {
 	}
 }
 
+// Each scrape has a sample limit: a hard cap on the series one box can send,
+// so a new exporter or a label explosion cannot raise the Grafana Cloud bill
+// without notice. A scrape over its limit fails whole, up goes to 0 and the
+// "Alloy scrape failing" rule (tofu/grafana/security.tf) fires. The limits
+// sit well above the counts on 17 Nov 2026 (host up to 664, self-report up
+// to 742 before its keep rule).
 prometheus.scrape "host" {
 	targets         = discovery.relabel.host.output
 	scrape_interval = "60s"
+	sample_limit    = 1000
 	forward_to      = [prometheus.relabel.common.receiver]
 }
 
@@ -42,6 +49,7 @@ prometheus.exporter.self "alloy" { }
 prometheus.scrape "alloy" {
 	targets         = prometheus.exporter.self.alloy.targets
 	scrape_interval = "60s"
+	sample_limit    = 1000
 	forward_to      = [prometheus.relabel.alloy_self.receiver]
 }
 
