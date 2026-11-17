@@ -216,6 +216,9 @@ def box_template(catalogue: dict) -> dict:
     template = router.get("box_template") if isinstance(router, dict) else None
     if not isinstance(template, dict):
         raise Refused("catalogue/router.json has no box_template")
+    default = template.get("default_model")
+    if default is not None and default not in (template.get("models") or []):
+        raise Refused("the template's default_model is not one of its models")
     return template
 
 
