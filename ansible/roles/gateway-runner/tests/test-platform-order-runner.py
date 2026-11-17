@@ -7,6 +7,7 @@ and the runner does not run while any gate is missing.
 """
 import importlib.machinery
 import importlib.util
+import io
 import json
 import os
 import re
@@ -14,6 +15,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 FILES = Path(__file__).resolve().parent.parent / "files"
 REPO = Path(__file__).resolve().parents[4]
@@ -1400,6 +1402,44 @@ class BuildBox(unittest.TestCase):
         for stack, args in calls:
             fixed = tuple(a.replace(d, r.STATE) for a in args)
             self.assertTrue(gate.allowed(stack, *fixed), (stack, fixed))
+
+
+class StopErrorLines(unittest.TestCase):
+    """#1459: a failed tofu step says why on the Deploy record, with no secret."""
+
+    TOFU_ERR = (
+        "\u2577\n"
+        "\u2502 Error: error creating bare metal server: {\"error\":\"Insufficient account limit\",\"status\":400}\n"
+        "\u2502 \n"
+        "\u2502   with module.team_server[\"c235hc\"].vultr_bare_metal_server.gateway,\n"
+        "\u2502   on ../modules/gateway/main.tf line 12:\n"
+        "\u2502   token = \"abc\"\n"
+        "\u2502   password_hash = \"" + "A" * 40 + "\"\n"
+        "\u2575\n")
+
+    def test_error_lines_keep_the_diagnostic_and_drop_secretish_lines(self):
+        got = r.error_lines("Refreshing state...\n" + self.TOFU_ERR)
+        self.assertTrue(got.startswith("Error: error creating bare metal server"))
+        self.assertIn("vultr_bare_metal_server.gateway", got)
+        self.assertNotIn("token", got)
+        self.assertNotIn("A" * 32, got)
+        self.assertNotIn("\u2502", got)
+
+    def test_no_error_line_gives_nothing_and_long_output_is_cut(self):
+        self.assertEqual(r.error_lines("plain output\n"), "")
+        got = r.error_lines("Error: x\n" + "\n".join("line %d" % i + "y" * 300 for i in range(40)))
+        self.assertLessEqual(len(got.splitlines()), 12)
+        self.assertTrue(all(len(line) <= 200 for line in got.splitlines()))
+
+    def test_a_failed_tofu_step_carries_its_error_lines(self):
+        import subprocess as sp
+        failed = sp.CompletedProcess([], 1, stdout=None, stderr=self.TOFU_ERR.encode())
+        with mock.patch.object(sp, "run", return_value=failed), mock.patch.object(r.sys, "stderr", io.StringIO()) as err:
+            with self.assertRaises(r.Refused) as caught:
+                r.tofu_runner("/bin/false")("/unused", "tofu/customers@box-c235hc", "apply", "x.tfplan")
+        self.assertEqual(str(caught.exception), "tofu apply in tofu/customers@box-c235hc exited 1")
+        self.assertIn("Insufficient account limit", caught.exception.detail)
+        self.assertIn("Insufficient account limit", err.getvalue(), "the journal still gets the full output")
 
 
 if __name__ == "__main__":
