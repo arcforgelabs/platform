@@ -76,6 +76,11 @@ SendGrid signed event webhook -> POST /mail-events -> unsubscribed_at
 - The key `arcforge-website-contacts` may write contacts and suppressions
   only. It cannot send mail: a send is a person's step in SendGrid, after
   Samuel says "send".
+- DMARC: this stack holds the mail policy of `arcforge.au` (made by hand,
+  adopted by import on the first apply, policy unchanged) and of
+  `news.arcforge.au`. Both send aggregate reports to Valimail Monitor
+  (`dmarc_agg@vali.email`, free; Samuel, 17 Nov 2026); the root name also keeps
+  `dmarc@arcforge.au`. `accounts.arcforge.au` keeps its own `p=reject` record.
 - `sendgrid_lists`, `sendgrid_webhook_key` and `sendgrid_dns_records` are not
   secret. They come from the SendGrid set-up and go in by pull request.
 - `/mail-events` checks SendGrid's ECDSA signature and refuses a timestamp
