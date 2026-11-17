@@ -1,7 +1,7 @@
 # {{ ansible_managed }}
 Defaults:{{ platform_cert_operator.account }} env_reset, !requiretty
 # Forced entrypoint validates the fixed job and full SHA before these owners run.
-{{ platform_cert_operator.account }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-self ^[0-9a-f]{40}$, /usr/local/sbin/platform-role-self ^tools [0-9a-f]{40}$, /usr/local/sbin/platform-wazuh ^manager [0-9a-f]{40}( --check)?$, /usr/local/sbin/platform-wazuh ^agents prod-forge-gateway [0-9a-f]{40}( --check)?$, /usr/local/sbin/platform-wazuh ^agents prod-keycloak [0-9a-f]{40}( --check)?$, /usr/local/sbin/platform-wazuh ^agents prod-forge-openbao(-2|-3|-4|-5|-unseal)? [0-9a-f]{40}( --check)?$, /usr/local/sbin/platform-wazuh status, /usr/local/sbin/platform-wazuh alloy-pause
+{{ platform_cert_operator.account }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-self ^[0-9a-f]{40}$, /usr/local/sbin/platform-role-self ^tools [0-9a-f]{40}$, /usr/local/sbin/platform-wazuh ^manager [0-9a-f]{40}( --check)?$, /usr/local/sbin/platform-wazuh ^agents prod-forge-gateway [0-9a-f]{40}( --check)?$, /usr/local/sbin/platform-wazuh ^agents prod-keycloak [0-9a-f]{40}( --check)?$, /usr/local/sbin/platform-wazuh ^agents prod-staff-keycloak [0-9a-f]{40}( --check)?$, /usr/local/sbin/platform-wazuh ^agents prod-forge-openbao(-2|-3|-4|-5|-unseal)? [0-9a-f]{40}( --check)?$, /usr/local/sbin/platform-wazuh status, /usr/local/sbin/platform-wazuh alloy-pause
 {{ platform_cert_operator.account }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-device-pickup ^[1-9][0-9]*$
 # The go gate (#1306 step 1): a named-go job runs only after the open window gives its exact wire one turn.
 {{ platform_cert_operator.account }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-go-claim ^(--check )?[0-9a-f]{64}$
@@ -51,13 +51,13 @@ arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-gateway-widgets ^(sta
 # First team server order (#1166): the four fixed console jobs and the fixed
 # order set-up jobs, each at a full reviewed main SHA. No main alias, no option.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-console ^(migrate|stripe-values|runner-token|account-values|metronome-values) [0-9a-f]{40}$
-arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-order-setup ^(vultr-keys|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes) [0-9a-f]{40}$
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-order-setup ^(vultr-keys|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes|minter-check) [0-9a-f]{40}$
 # Stage 7 backup key of one box: the box ID only, then the SHA.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-order-setup ^backup-key [bc][0-9a-hjkmnp-tv-z]{5} [0-9a-f]{40}$
 # Console-made keys of the order: one key on the job's input for one fixed
 # slot, written by the installed place-key; and the remove of the one-time
 # Vultr owner key. No file, name, commit or option from the caller.
-arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-order-setup ^(place-key|replace-key) (stripe-plan|stripe-apply|console-checkout|runner-stripe|vultr-owner|metronome-console|metronome-gateway|openai-boxes)$
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-order-setup ^(place-key|replace-key) (stripe-plan|stripe-apply|console-checkout|runner-stripe|vultr-owner|metronome-console|metronome-gateway|openai-boxes|website-sendgrid-plan|website-sendgrid-apply)$
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-order-setup ^remove-key vultr-owner$
 {% endif %}
 {% if platform_cert_operator.account in ('arc-operator', 'aegis-operator') %}

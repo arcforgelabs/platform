@@ -36,16 +36,22 @@ Stages of one order (the order ID, a UUID, is the idempotency key):
    platform/ci-gate and squash-merge it at the expected head. The merge
    commit must change exactly that file, to exactly the rendered bytes
    (check_merge).
-4. tofu/customers at that commit, in the box's own state
-   (tofu/customers@box-<box id>, box_state): saved plan,
+4. tofu/customers in the box's own state (tofu/customers@box-<box id>,
+   box_state), at the build commit (build_commit): the newest main when the
+   customer file there is still the rendered bytes, else the merge commit.
+   So an order stopped at stage 4 by a code fault resumes on the reviewed
+   fix. Stages 7 and 8 use the same commit. Saved plan,
    check_customers_plan, apply the saved plan, then a plan that must be
    empty. The shared state of that stack is never open to the runner.
 5. tofu/console at the newest main, one order at a time (list_box):
    check_console_plan (the box list only gains records, and this box is one
    of them).
 6. Keycloak: the box's two groups, the buyer in /boxes/<box>/administer.
-7. The box's backup key. Until the standing minter exists, an operator mints it with `mint-token` under this order's Deploy
-   record; the runner asks once on the record and waits (attended_backup_key).
+7. The box's backup key. With the standing backup minter on (#812 Route A,
+   BACKUP_MINTER_ENABLED), the runner runs platform-order-setup backup-key
+   itself: no person (standing_backup_key). Before that, an operator mints it
+   with `mint-token` under this order's Deploy record; the runner asks once on
+   the record and waits (attended_backup_key).
 8. platform-customer-gateway apply, then restore-test.
 9. Close the Deploy record with the commit, plan addresses, test result and
    the time of each stage (timing_lines), from the console's paid time.
@@ -84,6 +90,19 @@ def tools_root(path: str) -> str:
 
 
 TOOLS = tools_root(__file__)
+# The shelf link that a role run moves (tasks/shelf.yml).
+CURRENT = "/opt/platform-tools/current"
+
+
+def tools_moved(tools: str = TOOLS, current: str = CURRENT) -> bool:
+    """True when a role run moved current away from the shelf that this
+    process loaded. A worker that waited for the role lock while a role ran
+    still holds the old code: it must stop and leave the order to the next
+    tick, which loads the new code (#1459: the order resumed at 07:06 on the
+    runner from before the role run, at the old commit)."""
+    if tools == "/usr/local":
+        return False  # not on a shelf (tests, first install): nothing moves
+    return os.path.realpath(current) != tools
 
 CUSTOMERS = "customers"
 # Its pull request branch; .github/scripts/order-runner-scope.py fails a pull
@@ -159,7 +178,67 @@ BUILDS = {
 
 
 class Refused(Exception):
-    """A surprise: stop, leave the Deploy record open, set the halt latch."""
+    """A surprise: stop, leave the Deploy record open, set the halt latch.
+
+    detail: short lines for the Deploy record (error_lines), or empty.
+    """
+
+    def __init__(self, message: str = "", detail: str = ""):
+        super().__init__(message)
+        self.detail = detail
+
+
+# A word that can name a credential, and a long run that can be one: a line
+# with either is left out of a Deploy record comment.
+SECRETISH = re.compile(r"(?i)token|secret|passw|private|bearer|authoriz|api[_-]?key|credential|BEGIN [A-Z ]*KEY"
+                       r"|[A-Za-z0-9+/_=-]{32,}")
+
+
+def error_lines(text: str, limit: int = 12, width: int = 200) -> str:
+    """OpenTofu's diagnostic lines from its error output, safe to post.
+
+    Keeps the lines from the first "Error:" on (the box frame removed); with
+    no "Error:" line (a refusal of platform-tofu or its sandbox, #1459), the
+    last `limit` lines. Drops any line that can hold a secret (SECRETISH) and
+    cuts to `limit` lines of `width` characters. The full output stays in the
+    journal.
+    """
+    lines = [re.sub(r"^[\s│╷╵]+", "", line).rstrip() for line in text.splitlines()]
+    lines = [line for line in lines if line]
+    start = next((i for i, line in enumerate(lines) if line.startswith("Error:")), None)
+    picked = lines[start:] if start is not None else lines[-limit:]
+    kept = [line[:width] for line in picked if not SECRETISH.search(line)]
+    return "\n".join(kept[:limit])
+
+
+def ansible_error_lines(text: str, limit: int = 12, width: int = 200) -> str:
+    """The failed tasks of a platform-customer-gateway run, safe to post.
+
+    For each failed task: its TASK line, then the host and Ansible's "msg"
+    (a no_log task says only that its output is hidden). Also a refusal of
+    platform-customer-gateway itself. With none, the last `limit` lines. The
+    same SECRETISH filter and cut as error_lines; the full output stays in
+    the journal (#1459: stage 8 stopped with "apply exited 2" and no cause).
+    """
+    lines = [line.rstrip() for line in text.splitlines() if line.strip()]
+    picked, task = [], None
+    for line in lines:
+        if line.startswith("TASK ["):
+            task = line.rstrip(" *")
+        elif line.startswith(("fatal:", "failed:")):
+            head, _, body = line.partition(" => ")
+            try:
+                msg = json.loads(body).get("msg", "")
+            except (ValueError, AttributeError):
+                msg = ""
+            if task and task not in picked:
+                picked.append(task)
+            picked.append(f"{head} {msg}".rstrip() if isinstance(msg, str) and msg else head)
+        elif line.startswith("platform-customer-gateway: refused"):
+            picked.append(line)
+    picked = picked or lines[-limit:]
+    kept = [line[:width] for line in picked if not SECRETISH.search(line)]
+    return "\n".join(kept[:limit])
 
 
 # ---- Stage 1: the order ----------------------------------------------------
@@ -995,6 +1074,9 @@ def to_merge(row: dict, root: str, main_sha: str, deps: dict) -> dict:
 GATEWAY_JOB = f"{TOOLS}/sbin/platform-customer-gateway"
 CLAWROUTER_JOB = f"{TOOLS}/libexec/platform-runner/platform-clawrouter"
 CLAWROUTER_ENABLED = "/etc/arcforge/platform/clawrouter.enabled"
+ORDER_SETUP = f"{TOOLS}/sbin/platform-order-setup"
+# The role writes it from platform_backup_minter_enabled once the minter passed #812's checks.
+BACKUP_MINTER_ENABLED = "/etc/arcforge/platform/backup-minter.enabled"
 
 
 def box_state(box: str) -> str:
@@ -1016,19 +1098,46 @@ def tofu_runner(path: str = TOFU):
     admits only init, a saved plan into STATE, show -json of it and apply of
     it, in the own state of one box (box_state) or in tofu/console
     (order_runner_args). Output goes to the journal; it holds plan addresses,
-    never a secret value (the stacks mark them sensitive).
+    never a secret value (the stacks mark them sensitive). On a failure the
+    error lines also go with the stop (error_lines), so the Deploy record
+    says why (#1459: only the journal knew).
     """
     import subprocess
 
     def tofu(dest, stack, *args, out=False):
         env = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/root",
                "LANG": "C.UTF-8", "PLATFORM_TOFU_JOB": "order-runner"}
+        # Both streams are read: platform-tofu and its sandbox print some
+        # refusals on stdout (#1459 stopped with no stderr "Error:" line).
         result = subprocess.run([path, "tofu", stack, *args], cwd=dest, env=env, stdin=subprocess.DEVNULL,
-                                stdout=subprocess.PIPE if out else None)
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        def text(b):
+            return b.decode("utf-8", "replace") if isinstance(b, bytes) else (b or "")
+        err, said = text(result.stderr), ("" if out else text(result.stdout))
+        sys.stdout.write(said)  # still in the journal, in full
+        sys.stderr.write(err)
         if result.returncode:
-            raise Refused(f"tofu {args[0]} in {stack} exited {result.returncode}")
-        return result.stdout
+            raise Refused(f"tofu {args[0]} in {stack} exited {result.returncode}", error_lines(said + "\n" + err))
+        return result.stdout if out else None
     return tofu
+
+
+def gateway_run(argv: list, env: dict, mode: str) -> int:
+    """One platform-customer-gateway run: 0, or Refused with its failed tasks.
+
+    Both streams go on to the journal in full. On a failure the stop carries
+    ansible_error_lines, so the Deploy record says which task failed and why.
+    """
+    import subprocess
+    result = subprocess.run(argv, env=env, stdin=subprocess.DEVNULL, capture_output=True)
+    said = (result.stdout or b"").decode("utf-8", "replace")
+    err = (result.stderr or b"").decode("utf-8", "replace")
+    sys.stdout.write(said)
+    sys.stderr.write(err)
+    if result.returncode:
+        raise Refused(f"platform-customer-gateway {mode} exited {result.returncode}",
+                      ansible_error_lines(said + "\n" + err))
+    return 0
 
 
 def saved_plan(tofu, dest: str, stack: str, name: str, state_dir: str = STATE) -> tuple[str, dict]:
@@ -1091,7 +1200,7 @@ def build_box(state: dict, deps: dict) -> dict:
 
     checkout(sha): a context manager giving a fresh tree of main at that
     commit; tofu (tofu_runner); keycloak_new_box(account, box, uid);
-    backup_key(box); gateway(mode, box, sha) -> exit code; main() ->
+    backup_key(box, sha); gateway(mode, box, sha) -> exit code; main() ->
     the newest commit on main, and console_lock() -> a context manager that
     lets one order at a time run stage 5 and raises Wait when another order
     has it (both optional: one worker, the merge commit).
@@ -1099,13 +1208,22 @@ def build_box(state: dict, deps: dict) -> dict:
     Each stage is recorded in the state file and on the Deploy record, so a
     later tick goes on from the last finished stage.
     """
-    order, box, build, sha = state["order"], state["box"], state["build"], state["merge"]
+    order, box, build = state["order"], state["box"], state["build"]
     oid, account = order["order_id"], order["account_id"]
     api, gh = deps["api"], deps["gh"]
     state_dir = deps["state"]
 
     def save():
         save_state(state_dir, oid, state)
+
+    done = set(state.get("done", []))
+    sha = build_commit(state, deps, 4 not in done)
+    if state.get("build_sha") != sha:
+        state["build_sha"] = sha
+        save()
+        if sha != state["merge"]:
+            comment(gh, state["record"], f"Stage 4 builds at {sha}, the newest main: `{CUSTOMERS}/{account}.yaml` "
+                    f"there is still the file merged at {state['merge']}.")
 
     def begin(stage):
         state["stage"] = stage
@@ -1117,12 +1235,10 @@ def build_box(state: dict, deps: dict) -> dict:
         comment(gh, state["record"], text)
         api.report(oid, "building", stage, box)
 
-    done = set(state.get("done", []))
-
     def backup_key():
         begin(7)
         try:
-            deps["backup_key"](box)
+            deps["backup_key"](box, sha)
         except Wait:
             if not state.get("asked_backup_key"):
                 state["asked_backup_key"] = True
@@ -1204,6 +1320,31 @@ def build_box(state: dict, deps: dict) -> dict:
     return state
 
 
+def build_commit(state: dict, deps: dict, before_stage_4: bool) -> str:
+    """The commit of stages 4, 7 and 8 for one order.
+
+    Once stage 4 has started on a commit that is saved (build_sha), the order
+    keeps it after stage 4 is done. Before that, it is the newest main when
+    customers/<account>.yaml there is exactly the rendered file, so a
+    reviewed fix on main reaches an order that stopped at stage 4. Any other
+    file (another order changed it, or it is gone) keeps the merge commit.
+    """
+    saved = state.get("build_sha") or state["merge"]
+    if not before_stage_4 or "main" not in deps or "rendered" not in state:
+        return saved
+    newest = deps["main"]()
+    if newest == saved:
+        return saved
+    path = f"{CUSTOMERS}/{state['order']['account_id']}.yaml"
+    with deps["checkout"](newest) as tree:
+        try:
+            with open(os.path.join(tree, path), "rb") as f:
+                same = f.read() == state["rendered"].encode()
+        except FileNotFoundError:
+            same = False
+    return newest if same else saved
+
+
 def attended_backup_key(box: str, path: str = BACKUP_ENV) -> None:
     """Stage 7 before the standing R2 minter exists.
 
@@ -1215,6 +1356,27 @@ def attended_backup_key(box: str, path: str = BACKUP_ENV) -> None:
     """
     if not os.path.isfile(path.format(box=box)):
         raise Wait(f"the backup key of `{box}` is not minted yet")
+
+
+def standing_backup_key(box: str, sha: str, run, enabled: str = BACKUP_MINTER_ENABLED, path: str = BACKUP_ENV) -> None:
+    """Stage 7 with no person: the standing backup minter (#812 Route A).
+
+    run(argv) -> exit code runs platform-order-setup backup-key at the
+    order's merge commit; that job reads the box's state and mints with the
+    minter (mint-token backup-key). With the minter off, attended_backup_key.
+    A key file that is there is the key: no second mint. A failed mint is a
+    surprise (the order stops): it can leave a token with no file.
+    """
+    if os.path.isfile(path.format(box=box)):
+        return
+    if not os.path.exists(enabled):
+        attended_backup_key(box, path)
+        return
+    code = run([ORDER_SETUP, "backup-key", box, sha])
+    if code:
+        raise Refused(f"platform-order-setup backup-key exited {code}")
+    if not os.path.isfile(path.format(box=box)):
+        raise Refused("the backup key file is not there after the standing minter's mint")
 
 
 def mint_ask(box: str) -> str:
@@ -1385,9 +1547,11 @@ def tick(deps: dict, root, main_sha: str) -> int:
                 state = {}
             try:
                 if state.get("record"):
+                    detail = getattr(error, "detail", "")
                     comment(deps["gh"], state["record"], f"Stopped: {reason}. Order `{order_id}` is stopped; other orders go on. Samuel decides the next step. "
                             f"To go on after a fix: a pull request sets `platform_order_runner_resume: \"{order_id}\"` "
-                            "in the gateway-runner role, then a role run. The order goes on from its last finished stage.")
+                            "in the gateway-runner role, then a role run. The order goes on from its last finished stage."
+                            + (f"\n\nError lines (lines that could hold a secret are left out; the full output is in the journal):\n\n```text\n{detail}\n```" if detail else ""))
                 api.report(order_id, "halted", int(state.get("stage", 1)), state.get("box"))
             except Exception:
                 pass
@@ -1456,6 +1620,9 @@ def run_once() -> int:
     role = None
     try:
         role = rs.host_lock(rs.ROLE_LOCK, shared=True, lock_dir=rs.LOCK_DIR)
+        if tools_moved():
+            print("platform-order-runner: a role run moved the tools while this tick waited; the next tick runs the new ones")
+            return 0
         with open(rs.CONFIG) as f:
             if json.load(f)["repo"] != REPO:
                 raise Refused("unexpected source repository")
@@ -1519,7 +1686,11 @@ def run_once() -> int:
 
         def gateway(mode, box, sha):
             env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}
-            return subprocess.run([GATEWAY_JOB, mode, box, sha], env=env, stdin=subprocess.DEVNULL).returncode
+            return gateway_run([GATEWAY_JOB, mode, box, sha], env, mode)
+
+        def backup_key(box, sha):
+            env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}
+            standing_backup_key(box, sha, lambda argv: subprocess.run(argv, env=env, stdin=subprocess.DEVNULL).returncode)
 
         def lease(name):
             # Held by another worker: not a wait, the worker takes another order.
@@ -1550,7 +1721,7 @@ def run_once() -> int:
             "api": api, "gh": gh, "stripe": stripe, "owner": owner, "state": STATE, "halt": HALT,
             "choose": lambda: "".join(secrets.choice(alphabet) for _ in range(5)),
             "checkout": checkout, "tofu": tofu_runner(), "keycloak_new_box": pcg.keycloak_new_box,
-            "backup_key": attended_backup_key, "gateway": gateway, "router": router,
+            "backup_key": backup_key, "gateway": gateway, "router": router,
             "lease": lease, "release": os.close, "console_lock": console_lock, "main": newest_main,
         }
         main_sha = newest_main()
@@ -1599,7 +1770,7 @@ def preflight(root: str = "/") -> list:
     if not admitted:
         blocked.append("platform-tofu does not admit the order-runner job")
     # Stage 7 waits for an attended mint (attended_backup_key) until the
-    # standing minter exists: not a gate.
+    # standing minter is on (standing_backup_key): not a gate.
     return blocked
 
 

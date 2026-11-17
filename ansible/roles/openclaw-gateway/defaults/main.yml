@@ -56,10 +56,20 @@ openclaw_gateway_audit_max_warnings: 3
 
 # The shared ClawRouter (Samuel, 11 Nov 2026: day one is one router that Arc
 # Forge runs). A box gets models.providers.clawrouter and ClawRouter audio
-# transcription only when its key is in ~/.openclaw/secrets.json
+# transcription only when its key is in ~/.arcforge/secrets.json
 # (merge-secrets.py sets openclaw_gateway_has_clawrouter_key). The key comes
 # from <box id>-router.env on the gateway (platform-clawrouter ensure-box).
 openclaw_gateway_clawrouter_url: https://clawrouter.arcforge.au
+# The plan's routing default (catalogue/router.json box_template.default_model,
+# Samuel 17 Nov 2026: OpenAI for V0, Luna until V1). A box with its router key
+# gets it as agents.defaults.model.primary unless the box already has a default
+# model (tasks/recommended-setup.yml keeps that). "" sets none.
+openclaw_gateway_clawrouter_model: openai/gpt-6-luna
+# Memory search through the router (catalogue/router.json box_template, Samuel
+# 17 Nov 2026): OpenAI's best embedding model, on the stock openai-compatible
+# bridge (POST <router>/v1/embeddings with the box key). Only for a box with its
+# router key and no OpenAI key of its own. "" sets none.
+openclaw_gateway_clawrouter_embedding_model: openai/text-embedding-3-large
 openclaw_gateway_has_clawrouter_key: false
 # ClawRouter audio transcription (tools.media). The stock adapter is in
 # 2026.11.5-beta.1 and later; stable 2026.11.3 and the pinned 2026.10.9 do not
@@ -90,7 +100,10 @@ openclaw_gateway_team_storage: "{{ openclaw_gateway_profile == 'team' or (opencl
 # Catalogue team server only. When mirrored root uses the whole disks, the
 # worktree filesystem is a Btrfs image file of this size on root. 0 = not
 # approved: the layout step refuses that host (tasks/team-layout.yml).
-openclaw_gateway_team_worktrees_image_gib: 0
+# 400 GiB fits the one catalogue plan, vbm-6c-32gb-amd (2 x 960 GB NVMe in
+# Vultr raid1, about 894 GiB): root keeps about 450 GiB for the box's own
+# data, far above the 32 GiB reserve that the plan checks.
+openclaw_gateway_team_worktrees_image_gib: 400
 openclaw_gateway_update_channel: ""
 # Team only: a reviewed official main commit, built by the stock git installer.
 openclaw_gateway_source_revision: ""

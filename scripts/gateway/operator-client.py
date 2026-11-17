@@ -134,6 +134,9 @@ KEY_SLOTS = {
     "metronome-gateway": r"[\x21-\x7e]{16,512}",
     # An OpenAI API key (project or service account key).
     "openai-boxes": r"sk-[A-Za-z0-9_-]{20,400}",
+    # A SendGrid API key: SG., a 22-character id, a dot, a 43-character secret.
+    "website-sendgrid-plan": r"SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}",
+    "website-sendgrid-apply": r"SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}",
 }
 KEYED = r"1166 order-(place-key|replace-key)-(" + "|".join(KEY_SLOTS) + r")"
 # #1166: the staff set-up email takes one managed staff email on the input.
@@ -161,7 +164,7 @@ def request(command, config, data=None):
     if not started and command_checked.startswith("admit "):
         command_checked = command_checked[len("admit "):]
     pickup = re.fullmatch(r"781 device-pickup ([1-9][0-9]{0,6})", command_checked)
-    job = re.fullmatch(r"(role-run|wazuh-manager|wazuh-agent-(?:gateway|keycloak|openbao|openbao-2|openbao-3|openbao-4|openbao-5|openbao-unseal)|wazuh-manager-check|wazuh-agent-(?:gateway|keycloak|openbao|openbao-2|openbao-3|openbao-4|openbao-5|openbao-unseal)-check) [0-9a-f]{40}", command_checked)
+    job = re.fullmatch(r"(role-run|wazuh-manager|wazuh-agent-(?:gateway|keycloak|staff-keycloak|openbao|openbao-2|openbao-3|openbao-4|openbao-5|openbao-unseal)|wazuh-manager-check|wazuh-agent-(?:gateway|keycloak|staff-keycloak|openbao|openbao-2|openbao-3|openbao-4|openbao-5|openbao-unseal)-check) [0-9a-f]{40}", command_checked)
     team = re.fullmatch(r"846 team-(check|layout|apply|sandbox-test|restore-test|tunnel-proof|tunnel-proof-cleanup) [0-9a-f]{40}", command_checked)
     plan = re.fullmatch(r"tofu-plan-(arc-a2a|ci-runner|clawrouter-access|clawrouter-router|clawsweeper-worker|console|crabbox-coordinator|customers|docs-site|edge-logs|edge-rules|estate|gateway-widgets|github|grafana|keycloak|keycloak-host|maintenance-gateway|oce-canary|octopool|prod-forge-gateway|prod-forge-openbao|retire|staff-keycloak|staff-keycloak-host|stripe|tailscale|vultr-identities|wazuh-host|website|work-gateway|xforge-p4-backup|zone-security) [0-9a-f]{40}", command_checked)
     # Deploy gate step 4: no-stop job types (scripts/gateway/lanes.toml), Haven only.
@@ -199,7 +202,7 @@ def request(command, config, data=None):
     # #1066: the read-only check run of the test box, Haven only.
     check = re.fullmatch(r"1066 customer-check-c0test [0-9a-f]{40}", command_checked)
     # #1166: the fixed jobs of the first team server order, Haven only.
-    order = re.fullmatch(r"1166 (console-(migrate|stripe-values|runner-token|account-values|metronome-values)|order-(vultr-keys|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes|backup-key-[bc][0-9a-hjkmnp-tv-z]{5})) [0-9a-f]{40}", command_checked)
+    order = re.fullmatch(r"1166 (console-(migrate|stripe-values|runner-token|account-values|metronome-values)|order-(vultr-keys|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes|minter-check|backup-key-[bc][0-9a-hjkmnp-tv-z]{5})) [0-9a-f]{40}", command_checked)
     # Console-made keys of the order: one key on the input for one fixed slot; never a detached job.
     keyed = re.fullmatch(KEYED, command_checked)
     if keyed and started:

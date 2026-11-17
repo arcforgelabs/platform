@@ -39,7 +39,7 @@ FAKE = textwrap.dedent("""\
         os.makedirs(os.path.join(target, state, "workspace"))
         agents = json.loads(os.environ.get("FAKE_AGENTS", '{"acme": {}}'))
         cfg = {"agents": {"entries": agents, "defaults": {"workspace": home + "/.openclaw/workspace"}},
-               "secrets": {"providers": {"main": {"path": "~/.openclaw/secrets.json"}}},
+               "secrets": {"providers": {"main": {"path": "~/.arcforge/secrets.json"}}},
                "mcp": {"apps": {"sandboxOrigin": "https://c0test-widgets.arcforge.space", "sandboxPort": 18790}},
                "other": "~/.openclaw-other"}
         open(os.path.join(target, state, "openclaw.json"), "w").write(json.dumps(cfg))
@@ -111,7 +111,8 @@ class RestoreGateTests(unittest.TestCase):
         self.assertEqual(gw["port"], "19789")
         # No path of the throwaway points into the live state folder.
         self.assertEqual(gw["config"]["agents"]["defaults"]["workspace"], state + "/workspace")
-        self.assertEqual(gw["config"]["secrets"]["providers"]["main"]["path"], state + "/secrets.json")
+        # The keys file is outside the state folder, so no backup holds it: the copy reads the live one.
+        self.assertEqual(gw["config"]["secrets"]["providers"]["main"]["path"], "~/.arcforge/secrets.json")
         self.assertEqual(gw["config"]["other"], "~/.openclaw-other")
         # The throwaway never takes the live widget port.
         self.assertNotIn("sandboxPort", gw["config"]["mcp"]["apps"])

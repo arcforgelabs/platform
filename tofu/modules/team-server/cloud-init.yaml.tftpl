@@ -28,7 +28,7 @@ write_files:
       PermitRootLogin no
       PasswordAuthentication no
       KbdInteractiveAuthentication no
-  # Ubuntu 26.04 starts sshd from ssh.socket, which sets the port itself.
+  # Ubuntu 24.04 and 26.04 start sshd from ssh.socket, which sets the port itself.
   - path: /etc/systemd/system/ssh.socket.d/10-arcforge.conf
     permissions: "0644"
     owner: root:root

@@ -139,6 +139,7 @@ options, shell syntax, extra whitespace, paths, env or SSH arguments are admitte
 | wazuh-manager | platform-wazuh manager SHA; only after success, platform-wazuh status |
 | wazuh-agent-gateway | platform-wazuh agents prod-forge-gateway SHA |
 | wazuh-agent-keycloak | platform-wazuh agents prod-keycloak SHA |
+| wazuh-agent-staff-keycloak | platform-wazuh agents prod-staff-keycloak SHA, only inside a door window (tofu/staff-keycloak-host README) |
 | wazuh-agent-openbao, wazuh-agent-openbao-2, wazuh-agent-openbao-3, wazuh-agent-openbao-unseal | platform-wazuh agents prod-forge-openbao[-2\|-3\|-unseal] SHA |
 
 ### Read-only many-boxes checks (#1066)
@@ -408,6 +409,8 @@ sitting.
 | `metronome-console` | `apply/console.env` `TF_VAR_metronome_api_key` (live; `replace-key` over the sandbox key, in the record that turns live credits on) |
 | `metronome-gateway` | `clawrouter/metronome-key` (live; `replace-key` over the sandbox key, in the ClawRouter activation record) |
 | `openai-boxes` | `clawrouter/openai-boxes-key` (the OpenAI project "arcforge boxes" API key; `place-key` in the ClawRouter activation record, `replace-key` at a rotation; Samuel's card 15 Nov 2026 09:04 UTC: everyday infra, no key step) |
+| `website-sendgrid-plan` | `plan/website.env` `TF_VAR_sendgrid_api_key` (the Twilio SendGrid key `arcforge-website-contacts`, #1385; Arc makes it in the SendGrid console and places it in the same sitting; never in Bitwarden) |
+| `website-sendgrid-apply` | `apply/website.env` `TF_VAR_sendgrid_api_key` (the same key) |
 
 - The caller names a slot only. The file and the env name are fixed in
   `platform-order-setup`; `place-key` checks the form of the key and writes

@@ -3,6 +3,7 @@
 
     platform-order-setup vultr-keys|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes|keycloak-host-key-scopes|bootstrap-apply-revoke <full main SHA>
     platform-order-setup backup-key <box id> <full main SHA>
+    platform-order-setup minter-check <full main SHA>
     <key> | platform-order-setup place-key|replace-key <slot>
             platform-order-setup remove-key vultr-owner
 
@@ -74,10 +75,19 @@ approval the job runs mint-token's checks that need no master (rotate
 plan or apply runs while the tokens change (the stack's lock). Samuel
 approved this job on 14 November 2026 ("Yes, add the job (named go)").
 
-backup-key: stage 7 of one order. Mints the backup key of one box, with a
-person's approval, into the file the order runner waits for. The bucket and
-the host address come from the box's own state; the caller gives the box ID
-only.
+backup-key: stage 7 of one order. Mints the backup key of one box into the
+file the order runner waits for. The bucket and the host address come from
+the box's own state; the caller gives the box ID only. Once the standing
+backup minter is on (BACKUP_MINTER_ENABLED, written by the role from
+platform_backup_minter_enabled), mint-token backup-key mints it with the
+minter and no person (#812 Route A); the order runner then calls this job
+itself. Before that, mint-token mints it from the master with a person's
+approval.
+
+minter-check: #812's three checks of the standing backup minter, at
+Cloudflare (mint-token minter-check, from the gateway's egress). Probe
+tokens are deleted at once. It prints the one result line; it needs no
+approval and no marker, so it runs before the minter is turned on.
 
 place-key, replace-key: puts one key that a person made in a provider
 console (Stripe, Vultr) into its one fixed file. The key comes on the job's
@@ -141,7 +151,9 @@ PLACE_KEY = f"{TOOLS}/sbin/place-key"
 # tofu/customers (tofu/vultr-identities variables.tf).
 VULTR_IDENTITIES = ("customers-read", "customers")
 MODES = ("vultr-keys", "stripe-state-key", "state-buckets", "stripe-state-keys", "state-setup", "console-key-scopes",
-         "keycloak-host-key-scopes", "bootstrap-apply-revoke")
+         "keycloak-host-key-scopes", "bootstrap-apply-revoke", "minter-check")
+# The standing backup minter is on (tasks/order-runner.yml; platform-order-runner BACKUP_MINTER_ENABLED).
+BACKUP_MINTER_ENABLED = "/etc/arcforge/platform/backup-minter.enabled"
 # bootstrap-apply-revoke: the apply key file of tofu/bootstrap and its token name (tofu/bootstrap README).
 BOOTSTRAP_APPLY = ("apply/bootstrap.env", "platform-bootstrap-apply")
 # keycloak-host-key-scopes (#1212): the two env files of tofu/keycloak-host.
@@ -184,6 +196,12 @@ KEY_SLOTS = {
     # each account's router grant. Placed in the ClawRouter activation record;
     # replace-key at a rotation (Samuel's card 15 Nov 2026: everyday infra).
     "openai-boxes": ("clawrouter/openai-boxes-key",),
+    # The Twilio SendGrid key "arcforge-website-contacts" of tofu/website
+    # (#1385: Marketing contacts and suppressions write, no mail send). The
+    # Worker holds it as a secret binding, so plan and apply both need it.
+    # Arc makes it in the SendGrid console; never in Bitwarden.
+    "website-sendgrid-plan": ("plan/website.env", "TF_VAR_sendgrid_api_key"),
+    "website-sendgrid-apply": ("apply/website.env", "TF_VAR_sendgrid_api_key"),
 }
 # The only key a job takes out again: it is deleted at Vultr the same day.
 REMOVE_SLOTS = ("vultr-owner",)
@@ -388,6 +406,17 @@ def attended(*args):
     code = child.wait()
     if code:
         raise Stopped(code, f" ({args[0]})", args[0])
+
+
+def standing(*args, show=False):
+    """mint-token with the standing backup minter: no person, no approval.
+    Only minter-check's one result line is shown (show)."""
+    done = subprocess.run([MINT, *args], stdin=subprocess.DEVNULL, stdout=None if show else subprocess.DEVNULL,
+                          stderr=subprocess.PIPE, env={"PATH": RS.PATH, "LANG": "C.UTF-8"})
+    if done.returncode == 4 and args[0] == "minter-check":
+        raise Refused("the standing backup minter failed a check of #812 (see the result line); use Route B")
+    if done.returncode:
+        raise Stopped(done.returncode, f" ({args[0]}, standing minter)", "mint", last_line(done.stderr))
 
 
 def vultr_keys(dest):
@@ -707,6 +736,11 @@ def backup_key(dest, box):
         if address is None or not address.is_global:
             raise Refused("a host address in the state is not a public address")
         allow += ["--allow-ip", f"{address}/{address.max_prefixlen}"]
+    if os.path.exists(BACKUP_MINTER_ENABLED):
+        # The same token as below, from the standing minter (mint-token backup-key fixes the rest).
+        standing("backup-key", box, *allow)
+        print(f"platform-order-setup: the backup key of {box} is in its file (standing minter)", flush=True)
+        return
     # The same line as the order runner's stage 7 ask (mint_ask). mint-token
     # never writes over a file and never makes a second token with this name.
     attended("mint", f"{box}-gw-backups", "--perm", "Workers R2 Storage Bucket Item Write",
@@ -1025,6 +1059,8 @@ def run(mode, box, dest):
         keycloak_host_key_scopes(dest)
     elif mode == "bootstrap-apply-revoke":
         bootstrap_apply_revoke()
+    elif mode == "minter-check":
+        standing("minter-check", "--allow-ip", GATEWAY_IP, show=True)
     else:
         backup_key(dest, box)
 

@@ -5,7 +5,7 @@ import { useScript } from 'keycloakify/login/pages/Login.useScript'
 import type { PageProps } from 'keycloakify/login/pages/PageProps'
 import type { KcContext } from '../KcContext'
 import type { I18n } from '../i18n'
-import { input, primaryButton, quietLink, secondaryButton } from '../ui'
+import { input, lead, primaryButton, quietLink, secondaryButton } from '../ui'
 
 type Props = PageProps<Extract<KcContext, { pageId: 'login.ftl' }>, I18n>
 
@@ -69,7 +69,7 @@ export default function Login(props: Props) {
         </span>
       }
     >
-      <p className='-mt-4 mb-6 text-sm text-muted-foreground'>
+      <p className={lead}>
         Use your Arc Forge account to continue.
       </p>
       {hasSso && (

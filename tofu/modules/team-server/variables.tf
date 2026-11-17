@@ -138,6 +138,6 @@ variable "plan" {
 
 variable "os_id" {
   type        = number
-  description = "Ubuntu 26.04 LTS x64. Vultr public /v2/os lists id 2760 (29 October and 4 November 2026)."
-  default     = 2760
+  description = "Ubuntu 24.04 LTS x64 (Vultr /v2/os id 2284). Vultr refuses 26.04 (id 2760) on vbm-6c-32gb-amd: \"This OS currently cannot be used with the selected plan\" (order 2a294471, 17 November 2026)."
+  default     = 2284
 }

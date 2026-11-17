@@ -51,20 +51,24 @@ for openai in false true; do
   fi
 done
 
-# A box with its ClawRouter key: the stock clawrouter provider and its audio
+# A box with its ClawRouter key: the stock clawrouter provider, the plan's
+# routing default model, memory search through the router and the audio
 # transcription entry must pass the release too.
 home="$work/home-clawrouter"
 mkdir -p "$home/.openclaw"
 ANSIBLE_LOCALHOST_WARNING=false ansible localhost -c local -i localhost, \
   -m ansible.builtin.copy \
   -a "dest=$home/.openclaw/openclaw.json content={{ lookup('ansible.builtin.template', '$role/templates/recommended-setup.json.j2') }}" \
-  -e "@$role/tests/recommended-setup-vars.yml" -e openclaw_gateway_has_clawrouter_key=true -e openclaw_gateway_clawrouter_audio=true \
+  -e "@$role/tests/recommended-setup-vars.yml" -e openclaw_gateway_has_clawrouter_key=true -e openclaw_gateway_clawrouter_audio=true -e openclaw_gateway_clawrouter_model=openai/gpt-6-luna -e openclaw_gateway_clawrouter_embedding_model=openai/text-embedding-3-large \
   -e openclaw_gateway_clawrouter_url=https://clawrouter.example.com -e ansible_python_interpreter=auto_silent >/dev/null
 if HOME="$home" OPENCLAW_STATE_DIR="$home/.openclaw" OPENCLAW_CONFIG_PATH="$home/.openclaw/openclaw.json" "${openclaw[@]}" config validate >"$work/out" 2>&1 &&
   node -e '
     const c = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
     const p = c.models.providers.clawrouter, m = c.tools.media;
     if (p.baseUrl !== "https://clawrouter.example.com" || p.apiKey.id !== "/clawrouter/apiKey" ||
+        c.agents.defaults.model.primary !== "clawrouter/openai/gpt-6-luna" ||
+        c.memory.search.model !== "openai/text-embedding-3-large" || c.memory.search.remote.baseUrl !== "https://clawrouter.example.com/v1/" ||
+        c.memory.search.remote.apiKey.id !== "/clawrouter/apiKey" ||
         m.models[0].provider !== "clawrouter" || m.models[0].model !== "gpt-4o-transcribe" || !m.audio.enabled) process.exit(1);' \
     "$home/.openclaw/openclaw.json" 2>>"$work/out"; then
   echo "PASS clawrouter box"

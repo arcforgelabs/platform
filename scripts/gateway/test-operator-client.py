@@ -244,7 +244,9 @@ class IntegrationTests(unittest.TestCase):
         sha = "a" * 40
         for job, args in (("wazuh-manager-check", ["manager", sha, "--check"]),
                           ("wazuh-agent-gateway-check", ["agents", "prod-forge-gateway", sha, "--check"]),
-                          ("wazuh-agent-keycloak-check", ["agents", "prod-keycloak", sha, "--check"])):
+                          ("wazuh-agent-keycloak-check", ["agents", "prod-keycloak", sha, "--check"]),
+                          ("wazuh-agent-staff-keycloak", ["agents", "prod-staff-keycloak", sha]),
+                          ("wazuh-agent-staff-keycloak-check", ["agents", "prod-staff-keycloak", sha, "--check"])):
             self.assertEqual([list(row) for row in forced.commands(job + " " + sha)],
                              [["/usr/local/sbin/platform-wazuh", *args]])
         for host in ("openbao", "openbao-2", "openbao-3", "openbao-4", "openbao-5", "openbao-unseal"):
@@ -252,7 +254,7 @@ class IntegrationTests(unittest.TestCase):
                 self.assertEqual([list(row) for row in forced.commands("wazuh-agent-" + host + suffix + " " + sha)],
                                  [["/usr/local/sbin/platform-wazuh", "agents", "prod-forge-" + host, sha, *extra]])
         for wire in ("role-run-check " + sha, "wazuh-agent-other-check " + sha, "775 wazuh-manager-check " + sha,
-                     "wazuh-agent-openbao-6 " + sha, "wazuh-agent-openbao-drill " + sha, "wazuh-agent-prod-forge-openbao " + sha,
+                     "wazuh-agent-openbao-6 " + sha, "wazuh-agent-prod-staff-keycloak " + sha, "wazuh-agent-staff " + sha, "wazuh-agent-openbao-drill " + sha, "wazuh-agent-prod-forge-openbao " + sha,
                      "wazuh-agent-openbao " + sha + " --check", "wazuh-agent-openbao main",
                      "wazuh-manager-check main", "wazuh-manager-check " + sha + " --limit all"):
             with self.assertRaises(ValueError):
@@ -517,6 +519,8 @@ class IntegrationTests(unittest.TestCase):
                  "order-state-setup": ("/usr/local/sbin/platform-order-setup", "state-setup"),
                  # More permission groups for the two console tokens; the files are fixed in the job.
                  "order-console-key-scopes": ("/usr/local/sbin/platform-order-setup", "console-key-scopes"),
+                 # #812: the standing backup minter's three checks; no caller value but the commit.
+                 "order-minter-check": ("/usr/local/sbin/platform-order-setup", "minter-check"),
                  # Stage 7: the box ID is the only caller value; it becomes its own argument.
                  "order-backup-key-c235hc": ("/usr/local/sbin/platform-order-setup", "backup-key", "c235hc")}
         for name, (owner, *mode) in fixed.items():
@@ -555,7 +559,9 @@ class IntegrationTests(unittest.TestCase):
                      "order-state-setup main", "order-state-setup " + sha + " 4", "order-batch " + sha,
                      "order-console-key-scopes main", "order-console-key-scopes " + sha + " --only-file plan/stripe.env",
                      "order-console-key-scopes-apply " + sha, "order-console-key-scopes plan/console.env " + sha,
-                     "order-rotate " + sha, "order-key-scopes " + sha):
+                     "order-rotate " + sha, "order-key-scopes " + sha,
+                     "order-minter-check main", "order-minter-check " + sha + " --bucket c235hc-gw-backups",
+                     "order-minter-check " + sha + " --allow-ip 0.0.0.0/0"):
             wire = "1166 " + tail
             with self.subTest(wire=wire), self.assertRaises(ValueError):
                 forced.commands(wire)
@@ -692,7 +698,7 @@ class IntegrationTests(unittest.TestCase):
         cfg = {"gateway_host": "gateway.example", "openbao_addr": "https://bao.example", "known_hosts": "/pins"}
         key = b"rk_live_" + b"S" * 30  # synthetic
         owner = "/usr/local/sbin/platform-order-setup"
-        self.assertEqual(sorted(client.KEY_SLOTS), ["console-checkout", "metronome-console", "metronome-gateway", "openai-boxes", "runner-stripe", "stripe-apply", "stripe-plan", "vultr-owner"])
+        self.assertEqual(sorted(client.KEY_SLOTS), ["console-checkout", "metronome-console", "metronome-gateway", "openai-boxes", "runner-stripe", "stripe-apply", "stripe-plan", "vultr-owner", "website-sendgrid-apply", "website-sendgrid-plan"])
         for verb in ("place-key", "replace-key"):
             for slot in client.KEY_SLOTS:
                 wire = "1166 order-" + verb + "-" + slot
@@ -815,6 +821,17 @@ class IntegrationTests(unittest.TestCase):
                     client.place_key("openai-boxes", cfg, lambda bad=bad: bad)
                 self.assertNotIn("OOOO", str(refused.exception))
             request.assert_not_called()
+            # The SendGrid key of tofu/website (#1385): one key, both env files (synthetic).
+            sendgrid = b"SG." + b"G" * 22 + b"." + b"g" * 43
+            for slot in ("website-sendgrid-plan", "website-sendgrid-apply"):
+                self.assertEqual(client.place_key(slot, cfg, lambda: sendgrid), {"slot": slot, "placed": "place-key"})
+                request.assert_called_once_with("1166 order-place-key-" + slot, cfg, sendgrid + b"\n")
+                request.reset_mock()
+                for bad in (b"SG." + b"G" * 22 + b"g" * 43, b"sk-proj-" + b"O" * 40, sendgrid + b" x"):
+                    with self.subTest(slot=slot, bad=len(bad)), self.assertRaises(client.Refused) as refused:
+                        client.place_key(slot, cfg, lambda bad=bad: bad)
+                    self.assertNotIn("gggg", str(refused.exception))
+                request.assert_not_called()
             def broken():
                 raise RuntimeError(key.decode())
             for slot, source in (("stripe-plan", lambda: b"rk_test_" + b"S" * 30), ("stripe-apply", lambda: b"sk_live_" + b"S" * 30),
@@ -1080,6 +1097,7 @@ class GoGate(unittest.TestCase):
             "1166 order-state-setup " + sha: True, "1166 order-stripe-state-key " + sha: False,
             "1166 order-place-key-stripe-plan": True, "1166 order-remove-key-vultr-owner": True,
             "1166 order-backup-key-c0test " + sha: False, "1066 customer-check-c0test " + sha: False,
+            "1166 order-minter-check " + sha: True,
             "customer-apply c0test " + sha: False, "1191 keycloak-mail-delivery " + sha: False,
             "1191 keycloak-bootstrap-delivery " + sha: True, "1212 keycloak-host-key-scopes " + sha: True,
             "1212 bootstrap-apply-revoke " + sha: True,

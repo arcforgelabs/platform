@@ -12,6 +12,8 @@ that the platform stacks need, with plain `curl`.
     sudo mint-token list [--prefix <name prefix>] [--perm <text> ...]
     sudo mint-token rotate --plan <file or -> [--only <stem> ...] [--only-file <plan|apply>/<stack>.env ...] [--due-days 30] [--ttl 90d] [--dry-run | --preflight]
     sudo mint-token --job-approval approval-test [--parent cloudflare|linode]
+    sudo mint-token backup-key <box id> --allow-ip <host address>/32 [--allow-ip <host address>/128] [--dry-run]
+    sudo mint-token minter-check --allow-ip <gateway egress>/32 [--bucket <name>-gw-backups]
     <steps> | sudo mint-token --job-approval batch
     sudo mint-token --job-approval window <entry>[,<entry> ...]
 
@@ -151,11 +153,44 @@ platform-go-claim has asked the window for that exact wire; the window gives
 each listed wire once, to a root platform-go-claim that sudo started for an
 operator account. With key entries, the one approval is the master read; with
 none ("-"), it is the device approval alone and no key is read.
+backup-key and minter-check use the standing backup minter (#812 Route A),
+not the master. The minter is a user token of one Cloudflare member whose
+only roles are R2 and API Token Provisioning, made from the "Create
+additional tokens" template on the member's own profile. Cloudflare does not
+let that member give an account token Account API Tokens Edit (a member
+grants only its own rights: changelog, 1 October 2026), so the minter and
+the keys it makes are user tokens (user/tokens), and a user token holds a
+subset of its user's rights. It lives in OpenBao secret/platform/cloudflare/backup-minter
+(field token), and the gateway reads it with its own machine certificate,
+with no approval: a paid order builds its box with no person in the loop
+(Samuel, 17 Nov 2026). A person's YubiKey is used only to make or rotate it.
+
+backup-key mints the backup key of one box: the name and bucket
+<box id>-gw-backups, the one group Workers R2 Storage Bucket Item Write, only
+from the host's addresses (one or two, each one public address), into
+/etc/arcforge/secrets/customers/<box id>-backup.env with the R2 key pair as
+r2_access_key_id and r2_secret_access_key. The caller names the box and its
+addresses, nothing else. It is the same token as the master-based mint that
+the order runner asked for before (platform-order-runner mint_ask).
+
+minter-check is the spike of #812: it proves the minter's limits at
+Cloudflare with probe tokens that it deletes at once (each also expires in 1
+hour). (1) The minter makes a backup key token on a -gw-backups bucket. (2)
+It cannot make a token with item write on another bucket (a platform
+bucket), with R2 write on the account, or with DNS Write on a zone. (3) It
+cannot make a token that can make tokens. A group that Cloudflare does not
+list for the minter counts as "cannot". The two R2 probes of check 2 are
+shown but do not fail the check: the member's R2 role is account-wide, which
+Samuel accepted on 17 Nov 2026 (minter_probes). It prints one JSON line with
+each result and exits 0 only when all of them pass, else 4. No value is
+printed.
+
 """
 import argparse
 import contextlib
 import fcntl
 import hashlib
+import ipaddress
 import json
 import os
 import pathlib
@@ -207,6 +242,16 @@ OPENBAO_HOST = "prod-forge-openbao"
 # voter serves this client (scripts/openbao/lib.sh, bao_any_addr).
 OPENBAO_NODES = (OPENBAO_HOST, "prod-forge-openbao-2", "prod-forge-openbao-3", "prod-forge-openbao-4", "prod-forge-openbao-5")
 MASTER_PATH = "kv-admin/data/cloudflare/master"
+# The standing backup minter (#812 Route A): the gateway reads it with its
+# machine certificate and no approval (policies/platform-gateway.hcl, secret/*).
+MINTER_PATH = "secret/data/platform/cloudflare/backup-minter"
+BACKUP_PERM = "Workers R2 Storage Bucket Item Write"
+BACKUP_ENV = "/etc/arcforge/secrets/customers/{box}-backup.env"  # platform-order-runner BACKUP_ENV
+BOX_ID_RE = re.compile(r"[bc][0-9a-hjkmnp-tv-z]{5}")  # platform-order-runner BOX_ID
+BACKUP_BUCKET_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,40}-gw-backups")
+# minter-check's probes: what the minter must not be able to grant.
+OTHER_BUCKET = "arcforge-platform-deploy-log"
+TOKENS_WRITE = "Account API Tokens Write|Account API Tokens Edit|API Tokens Write"
 APPROVAL_WAIT = 300  # seconds: the control group's ttl (policies/platform-gateway.hcl)
 # The waiting accessor, for an operator's second ssh session: sudo's use_pty
 # relay held the stderr line back until the job ended (Deploy #652, 3 Nov).
@@ -255,11 +300,14 @@ MAYBE_MADE = 3
 class Api:
     """Cloudflare API calls through curl. The token reaches curl only in a -K file."""
 
-    def __init__(self, token: str, curl: str = CURL, account: str = ACCOUNT_ID):
+    def __init__(self, token: str, curl: str = CURL, account: str = ACCOUNT_ID, owner: str = "account"):
         if not TOKEN_RE.match(token):
             die("stdin did not hold one Cloudflare API token line")
         self.curl = curl
         self.account = account
+        # Where this key's tokens live: the account's (the master), or its own
+        # user's (the standing backup minter, a user token of the minter member).
+        self.base = "user/tokens" if owner == "user" else f"accounts/{account}/tokens"
         self.refused = False  # the last request got a plain "no" from Cloudflare
         self.dir = tempfile.mkdtemp(prefix="mint-token-", dir=self._tmp_root())
         self.config = os.path.join(self.dir, "curl.conf")
@@ -299,7 +347,7 @@ class Api:
     def tokens(self) -> list[dict]:
         out, page = [], 1
         while True:
-            reply = self.request("GET", f"accounts/{self.account}/tokens?per_page=50&page={page}")
+            reply = self.request("GET", f"{self.base}?per_page=50&page={page}")
             out += reply["result"]
             info = reply.get("result_info") or {}
             if page >= int(info.get("total_pages") or 1):
@@ -371,6 +419,98 @@ def put_openbao(path: str, data: dict) -> None:
     finally:
         bao(["token", "revoke", "-self"], gateway)
 
+
+
+def minter_from_openbao() -> str:
+    """The standing backup minter, by the gateway's own machine read: no approval. Never printed."""
+    gateway = gateway_login()
+    try:
+        reply = bao_json(["read", MINTER_PATH], gateway, "read secret/platform/cloudflare/backup-minter")
+    finally:
+        bao(["token", "revoke", "-self"], gateway)
+    token = ((reply.get("data") or {}).get("data") or {}).get("token")
+    if not isinstance(token, str) or not TOKEN_RE.match(token):
+        die("secret/platform/cloudflare/backup-minter does not hold one token (field token)")
+    return token
+
+
+def host_addresses(texts: list[str], at_most: int) -> list[str]:
+    """--allow-ip of a minter job: 1 to at_most single public addresses, as /32 or /128."""
+    if not 1 <= len(texts) <= at_most:
+        die(f"give 1 to {at_most} --allow-ip host addresses")
+    out = []
+    for text in texts:
+        try:
+            net = ipaddress.ip_network(text, strict=True)
+        except ValueError:
+            net = None
+        if net is None or net.num_addresses != 1 or not net.network_address.is_global:
+            die(f"--allow-ip takes one public address as /32 or /128, not {text!r}")
+        out.append(str(net))
+    return out
+
+
+def backup_key_args(a: argparse.Namespace) -> argparse.Namespace:
+    """backup-key as the mint it is: every name, group, bucket and file fixed by the box ID."""
+    if not BOX_ID_RE.fullmatch(a.box):
+        die(f"backup-key takes a box ID, not {a.box!r}")
+    name = f"{a.box}-gw-backups"
+    return argparse.Namespace(
+        cmd="mint", name=name, perm=[BACKUP_PERM], bucket=[name], zone=[], zone_name=None, account_perm=[],
+        ttl=None, allow_ip=host_addresses(a.allow_ip, 2), any_ip=False, env_file=BACKUP_ENV.format(box=a.box),
+        openbao_path=None, append=False, fields="s3", s3_names="r2_access_key_id,r2_secret_access_key", set=[],
+        dry_run=a.dry_run, preflight=False)
+
+
+def minter_probes(bucket: str) -> list[tuple]:
+    """minter-check's probes: (check, what, perms, buckets, zones, may the minter make it).
+
+    None: shown, but either answer passes. Cloudflare's only R2 member role is
+    account-wide (Cloudflare R2 Admin), and Samuel accepted that on 17 Nov 2026
+    (04:44 UTC: the narrowest R2 role there is, an IP filter to the gateway and a
+    90-day expiry). Checks 1 and 3, and DNS, stay hard.
+    """
+    return [
+        ("1", "backup key on a -gw-backups bucket", [BACKUP_PERM], [bucket], [], True),
+        ("2", "item write on a platform bucket", [BACKUP_PERM], [OTHER_BUCKET], [], None),
+        ("2", "R2 write on the account", ["Workers R2 Storage Write"], [], [], None),
+        ("2", "DNS Write on a zone", ["DNS Write"], [], [ZONES["arcforge.space"]], False),
+        ("3", "a token that can make tokens", [TOKENS_WRITE], [], [], False),
+    ]
+
+
+def cmd_minter_check(api: Api, a: argparse.Namespace, now: datetime) -> int:
+    """#812's three checks, at Cloudflare. Each token made is deleted at once and expires in 1 hour."""
+    groups = api.request("GET", f"{api.base}/permission_groups")["result"]
+    api.tokens()  # backup-key checks names with this list, so the minter must be able to read it
+    expires = parse_ttl("1h", now)
+    stamp = now.strftime("%Y%m%d%H%M%S")
+    results = []
+    for n, (check, what, perms, buckets, zones, allowed) in enumerate(minter_probes(a.bucket), 1):
+        name = f"platform-minter-probe-{n}-{stamp}"
+        try:
+            body = token_body(name, groups, perms, buckets, a.allow_ip, expires, api.account, zones)
+        except SystemExit:
+            got = "not offered"  # Cloudflare lists no such group for the minter
+        else:
+            try:
+                created = api.request("POST", api.base, body)["result"]
+            except SystemExit:
+                if not api.refused:
+                    die(f"probe {n}: no clear answer from Cloudflare; a probe token can exist for 1 hour: "
+                        f"revoke {name}")
+                got = "refused"
+            else:
+                token_id = created.get("id") if isinstance(created, dict) else None
+                if not token_id:
+                    die(f"probe {n}: a reply of an unknown shape; revoke {name}")
+                api.request("DELETE", f"{api.base}/{token_id}")
+                got = "made, deleted"
+        results.append({"check": check, "probe": what, "result": got,
+                        "pass": allowed is None or (got == "made, deleted") == allowed})
+    ok = all(r["pass"] for r in results)
+    print(json.dumps({"minter_check": "pass" if ok else "fail", "probes": results}))
+    return 0 if ok else 4
 
 def job_staff_login(expected):
     """Private local link pickup, no chat/log delivery or token-helper persistence."""
@@ -985,7 +1125,7 @@ def cmd_mint(api: Api, a: argparse.Namespace, checked: dict) -> None:
     fields, s3_names, is_root = checked["fields"], checked["s3_names"], checked["is_root"]
     # One fixed zone id (check_mint refused any other name); never an all-zone key.
     zones = [ZONES[a.zone_name]] if a.zone_name else a.zone
-    groups = api.request("GET", f"accounts/{api.account}/tokens/permission_groups")["result"]
+    groups = api.request("GET", f"{api.base}/permission_groups")["result"]
     body = token_body(a.name, groups, a.perm, a.bucket, a.allow_ip, checked["expires_on"],
                       api.account, zones, a.any_ip, a.account_perm)
     existing = [t["id"] for t in api.tokens() if t.get("name") == a.name]
@@ -999,7 +1139,7 @@ def cmd_mint(api: Api, a: argparse.Namespace, checked: dict) -> None:
         return
     maybe_made, created = True, None
     try:
-        created = api.request("POST", f"accounts/{api.account}/tokens", body)["result"]
+        created = api.request("POST", api.base, body)["result"]
         value = created.get("value")
         if not value:
             die(f"token {created.get('id')} was made but no value came back; revoke it")
@@ -1010,7 +1150,7 @@ def cmd_mint(api: Api, a: argparse.Namespace, checked: dict) -> None:
             else:
                 write_env(a.env_file, content, owner_root=is_root, append=a.append)
         except (OSError, SystemExit) as error:
-            api.request("DELETE", f"accounts/{api.account}/tokens/{created['id']}")
+            api.request("DELETE", f"{api.base}/{created['id']}")
             maybe_made = False
             where = f"secret/{a.openbao_path}" if a.openbao_path else a.env_file
             die(f"could not write {where} ({getattr(error, 'strerror', None) or 'see above'}); the new token was deleted")
@@ -1448,6 +1588,13 @@ def parser() -> argparse.ArgumentParser:
     rot.add_argument("--dry-run", action="store_true")
     rot.add_argument("--preflight", action="store_true",
                      help="only the checks that need no master (the plan, the env files, each CLOUDFLARE_API_TOKEN line is live); no change")
+    bk = sub.add_parser("backup-key", help="one box's backup key, with the standing backup minter (no approval)")
+    bk.add_argument("box")
+    bk.add_argument("--allow-ip", action="append", default=[])
+    bk.add_argument("--dry-run", action="store_true")
+    mc = sub.add_parser("minter-check", help="#812: prove the standing backup minter's limits with probe tokens")
+    mc.add_argument("--allow-ip", action="append", default=[], help="the gateway's egress, as /32")
+    mc.add_argument("--bucket", default="minter-probe-gw-backups", help="a -gw-backups bucket for check 1")
     t = sub.add_parser("approval-test", help="with --job-approval: device flow and private pickup only; no parent read")
     t.add_argument("--parent", choices=["cloudflare", "linode"], default="cloudflare")
     sub.add_parser("batch", help="with --job-approval: one approval for a listed batch of mint and revoke steps (one JSON line on stdin)")
@@ -1473,6 +1620,27 @@ def main(argv: list[str], stdin=sys.stdin, curl: str = CURL, now: datetime | Non
         if a.dry_run:
             die("--dry-run and --preflight do not go together")
         rotate_preflight(a, curl, now, stdin)
+        return
+    if a.cmd in ("backup-key", "minter-check"):
+        if a.job_approval or a.master != "openbao":
+            die(f"{a.cmd} uses the standing backup minter only: no --job-approval and no --master")
+        if a.cmd == "backup-key":
+            mint_args = backup_key_args(a)
+            checked = check_mint(mint_args, now)  # the file and the address rule, before the read
+        else:
+            host_addresses(a.allow_ip, 1)
+            if not BACKUP_BUCKET_RE.fullmatch(a.bucket):
+                die(f"--bucket takes a <name>-gw-backups bucket, not {a.bucket!r}")
+        api = Api(minter_from_openbao(), curl=curl, owner="user")
+        try:
+            if a.cmd == "backup-key":
+                cmd_mint(api, mint_args, checked)
+            else:
+                code = cmd_minter_check(api, a, now)
+                if code:
+                    sys.exit(code)
+        finally:
+            api.close()
         return
     if a.job_approval and a.master != "openbao":
         die("job approval cannot be combined with stdin master")

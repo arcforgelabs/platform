@@ -94,7 +94,7 @@ test('add a passkey, sign in with it, add a second one', async ({
     await p
       .getByLabel('Code from your authenticator app')
       .fill(totp(key, Date.now() + 30_000))
-    await p.getByRole('button', { name: 'Sign in', exact: true }).click()
+    // The code page sends itself on the last digit.
     // A double click must still add one passkey, not post an error.
     await p.getByRole('button', { name: 'Add a passkey' }).dblclick()
     await expectConsole(p)

@@ -49,7 +49,7 @@ def main(argv=()):
         raise ValueError('internal zero-privilege default is not installed')
     if set(config['gateway']['auth']['trustedProxy']['allowUsers']) != set(identity['staff']['emails']):
         raise ValueError('origin admission and reviewed staff roster disagree')
-    password = json.loads((home / '.openclaw/secrets.json').read_text())['gateway']['password']
+    password = json.loads((home / '.arcforge/secrets.json').read_text())['gateway']['password']
     port = config['gateway'].get('port', 18789)
     if not isinstance(port, int) or not 1024 <= port <= 65535:
         raise ValueError('invalid local Gateway port')

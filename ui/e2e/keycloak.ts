@@ -253,12 +253,17 @@ export async function amr(page: Page) {
 // Self sign-up as tofu/keycloak sets it when self_registration_enabled is
 // true: registration on, email as the username, the email check on. Also
 // the user profile rule of tofu/keycloak/profile.tf (email and username
-// editable by admins only), to prove sign-up still takes the typed email.
+// editable by admins only, no required name), to prove sign-up still takes
+// the typed email.
 // Returns a function that puts the realm back as realm-arcforge.json has it.
 export async function useSelfSignUp() {
   const realm = (await (await admin('')).json()) as Record<string, unknown>
   const profile = (await (await admin('/users/profile')).json()) as {
-    attributes: { name: string; permissions?: { edit: string[] } }[]
+    attributes: {
+      name: string
+      permissions?: { edit: string[] }
+      required?: unknown
+    }[]
   }
   const before = {
     registrationAllowed: realm.registrationAllowed,
@@ -266,9 +271,12 @@ export async function useSelfSignUp() {
     verifyEmail: realm.verifyEmail,
   }
   const adminOnly = structuredClone(profile)
-  for (const a of adminOnly.attributes)
+  for (const a of adminOnly.attributes) {
     if (['email', 'username'].includes(a.name) && a.permissions)
       a.permissions.edit = ['admin']
+    // As tofu/keycloak profile.tf: the name is never required.
+    if (['firstName', 'lastName'].includes(a.name)) delete a.required
+  }
   await admin('/users/profile', {
     method: 'PUT',
     body: JSON.stringify(adminOnly),
@@ -438,7 +446,7 @@ export async function codeSignIn(
   await page
     .getByLabel('Code from your authenticator app')
     .fill(await nextCode(key))
-  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  // The code page sends itself on the last digit.
 }
 
 function base32(s: string) {

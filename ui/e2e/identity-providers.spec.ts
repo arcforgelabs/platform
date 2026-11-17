@@ -214,7 +214,7 @@ test('a provider sign-in still asks for the person own second step', async ({ pa
   await viaProvider(page, email, pw)
   await page.goto(await lastMailLink(email))
   await page.getByLabel('Code from your authenticator app').fill(await nextCode(key))
-  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  // The code page sends itself on the last digit.
   await expectConsole(page)
   expect(await amr(page)).toContain('otp')
 })

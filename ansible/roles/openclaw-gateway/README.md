@@ -22,7 +22,7 @@ ansible-playbook playbooks/openclaw-gateway.yml --diff
 |---|---|
 | `base.yml` | `arcforge` admin (key only, passwordless sudo), `openclaw` service user (docker group, linger), Docker from Ubuntu, 2 GB swap, unattended upgrades, sshd on 2222 only with root login off (`ssh.socket` drop-in, daemon-reload and socket restart) |
 | `openclaw.yml` | Node 24 from NodeSource as root (key checked by fingerprint), then as `openclaw`: `install.sh --no-onboard --version 2026.10.9 --verify`, `openclaw onboard --non-interactive --accept-risk --auth-choice skip --install-daemon --agent-name <agent>`, and the upstream sandbox image `openclaw-sandbox:bookworm-slim` from its inline Dockerfile (`files/sandbox.Dockerfile`) |
-| `secrets.yml` | `~/.openclaw/secrets.json`, mode 600: the Gateway password (made once on the host), the R2 key pair (from the gateway's store) and the backup passphrase from OpenBao custody (every profile, below). Values go in on stdin with `no_log`, never in argv |
+| `secrets.yml` | `~/.arcforge/secrets.json`, mode 600, outside the state folder so no backup or Export takes it (a file at the old `~/.openclaw/secrets.json` moves there once): the Gateway password (made once on the host), the R2 key pair (from the gateway's store) and the backup passphrase from OpenBao custody (every profile, below). Values go in on stdin with `no_log`, never in argv |
 | `recommended-setup.yml` | The recommended settings (`templates/recommended-setup.json.j2`) merged into the config in one write with the Gateway stopped, then `config validate` and mode 600. Every chat runs its shell in its own Docker sandbox with the agent folder writable and no network; the Gateway-side tools that sandboxed chats may call are in `tools.sandbox.tools.alsoAllow`. Memory search is added once a person has put the OpenAI key in the secrets file |
 | `backups.yml` | `storage init offsite`, `storage test offsite`, then once `backup enable --to offsite --every 6h --keep-daily 7 --keep-weekly 4 --keep-monthly 12`. |
 | `cloudflared.yml` | `/etc/cloudflared/token` (root only), `cloudflared.service` with `tunnel run --token-file` |
@@ -185,14 +185,19 @@ one plan. The run log shows the disks (`tasks/team-disks.yml`) and the plan.
 | The Btrfs mount exists | Nothing |
 | Our filesystem exists, not mounted | Adds the fstab line and mounts it |
 | Two or more empty disks of one size | Btrfs raid1 on them, label `openclaw-worktrees` |
-| Mirrored root uses the whole disks | A Btrfs image file on root (`/var/lib/openclaw-worktrees.img`), only when `openclaw_gateway_team_worktrees_image_gib` is above 0 and root keeps 32 GiB free |
+| Mirrored root uses the whole disks | A Btrfs image file on root (`/var/lib/openclaw-worktrees.img`) of `openclaw_gateway_team_worktrees_image_gib` (400 GiB), only when root keeps 32 GiB free after it |
 | Root disks have unpartitioned space | Refuses: no partition step is written |
 | Root is not on raid1, or anything else | Refuses |
 
 A refusal changes nothing on the host. `mkfs.btrfs` runs without force, so it
-refuses a device that holds a filesystem. The layout of a Vultr `raid1`
-install is not proven on a real host: the first order shows it, and the
-image size stays 0 (refuse) until Samuel approves that layout.
+refuses a device that holds a filesystem. The image size is approved for
+the one catalogue plan, `vbm-6c-32gb-amd` (2 x 960 GB NVMe, about 894 GiB in
+Vultr `raid1`): 400 GiB of worktrees, and root keeps about 450 GiB. So a paid
+order passes this step with no person. The Vultr `raid1` layout is not yet
+seen on a real host. If the first order shows another layout (unpartitioned
+space, spare disks of two sizes, root not on raid1), the step refuses and
+changes nothing, and that layout needs its own reviewed step. Set the size
+to 0 to stop every image.
 
 ## Internal team profile (source only)
 

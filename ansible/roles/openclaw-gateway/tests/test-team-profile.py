@@ -158,7 +158,7 @@ print(json.dumps({'filesystems': [fs]}))
             (state/'openclaw.json').write_text(json.dumps({'agents': {'entries': {'roboforge': {}}},
                 'gateway': {'mode': 'local', 'bind': 'loopback', 'roles': {'default': 'unassigned'},
                 'auth': {'trustedProxy': {'allowUsers': IDENTITY['staff']['emails']}}}}))
-            (state/'secrets.json').write_text(json.dumps({'gateway': {'password': 'SYNTHETIC'}}))
+            keys = home/'.arcforge'; keys.mkdir(); (keys/'secrets.json').write_text(json.dumps({'gateway': {'password': 'SYNTHETIC'}}))
             program = fixture.FAKE.replace('sys.exit(9)', """
 if a == ['--version']:
     print('OpenClaw 2026.11.1'); sys.exit(0)

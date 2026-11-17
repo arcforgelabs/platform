@@ -1,5 +1,6 @@
 {#- The recommended setup (New Customer Gateway, phase 5). Only stock settings;
-    every secret is a file SecretRef into ~/.openclaw/secrets.json. -#}
+    every secret is a file SecretRef into ~/.arcforge/secrets.json, outside
+    the state folder so no backup takes it (platform#1052). -#}
 {%- set c = openclaw_gateway_identity -%}
 {%- set agent_id = openclaw_gateway_agent_id -%}
 {%- set main_ref = {'source': 'file', 'provider': 'main'} -%}
@@ -28,7 +29,7 @@
 {%- set _ = trusted_proxy.update({'allowUsers': box_allow or ['no-box-user@closed.invalid']}) -%}
 {%- endif -%}
 {%- set setup = {
-  'secrets': {'providers': {'main': {'source': 'file', 'path': '~/.openclaw/secrets.json', 'mode': 'json'}}},
+  'secrets': {'providers': {'main': {'source': 'file', 'path': '~/.arcforge/secrets.json', 'mode': 'json'}}},
   'gateway': {
     'mode': 'local',
     'bind': 'loopback',
@@ -87,7 +88,7 @@
 {%- endif -%}
 {#- Sandbox (platform#569, option B chosen 2 Nov 2026): every chat runs its
     shell and file tools in its own container with no network, so no chat can
-    read ~/.openclaw/secrets.json. 'rw' mounts the agent folder, because memory
+    read ~/.arcforge/secrets.json. 'rw' mounts the agent folder, because memory
     notes need a writable folder. The also-allow list gives sandboxed chats the
     Gateway-side tools (groups as in OpenClaw 2026.10.9); an entry also lifts the
     same name off the stock deny list. Only 'automations' from the automation
@@ -115,8 +116,9 @@
 {%- endif -%}
 {#- The shared ClawRouter (stock bundled clawrouter plugin,
     docs/providers/clawrouter.md): our router origin and the box's own key as
-    a SecretRef. Chat keeps the box's default model; the router's models are
-    there to pick. Audio transcription uses the stock ClawRouter adapter:
+    a SecretRef. Chat uses the plan's routing default
+    (openclaw_gateway_clawrouter_model) when the box has no default model of
+    its own; the router's other models are there to pick. Audio transcription uses the stock ClawRouter adapter:
     gpt-4o-transcribe on the router's native OpenAI route
     (/v1/native/openai/v1/audio/transcriptions). Not whisper-1: the adapter
     takes only gpt-4o-transcribe. -#}
@@ -125,6 +127,22 @@
   'baseUrl': openclaw_gateway_clawrouter_url | default('https://clawrouter.arcforge.au'),
   'apiKey': main_ref | combine({'id': '/clawrouter/apiKey'}),
 }}}}) -%}
+{%- if openclaw_gateway_clawrouter_model | default('') | length > 0 -%}
+{%- set _ = setup.agents.defaults.update({'model': {'primary': 'clawrouter/' ~ openclaw_gateway_clawrouter_model}}) -%}
+{%- endif -%}
+{#- Memory search through the router when the box has no OpenAI key of its
+    own: the stock openai-compatible bridge sends the router's model id
+    unchanged to <router>/v1/embeddings with the box key (upstream
+    docs/providers/clawrouter.md, Text embeddings for memory). No batch API:
+    the router serves inline /embeddings only. -#}
+{%- if openclaw_gateway_clawrouter_embedding_model | default('') | length > 0 and not openclaw_gateway_has_openai_key | bool -%}
+{%- set _ = setup.update({'memory': {'search': {
+  'provider': 'openai-compatible',
+  'model': openclaw_gateway_clawrouter_embedding_model,
+  'sources': ['memory', 'sessions'],
+  'remote': {'baseUrl': (openclaw_gateway_clawrouter_url | default('https://clawrouter.arcforge.au')) ~ '/v1/', 'apiKey': main_ref | combine({'id': '/clawrouter/apiKey'})},
+}}}) -%}
+{%- endif -%}
 {%- if openclaw_gateway_clawrouter_audio | default(false) | bool -%}
 {%- set _ = setup.tools.update({'media': {
   'models': [{'provider': 'clawrouter', 'model': 'gpt-4o-transcribe', 'capabilities': ['audio']}],

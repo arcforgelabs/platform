@@ -159,13 +159,14 @@ class Install(unittest.TestCase):
                 "platform-order-setup": ("vultr-keys " + SHA, "stripe-state-key " + SHA, "state-buckets " + SHA,
                                          "stripe-state-keys " + SHA, "state-setup " + SHA, "console-key-scopes " + SHA,
                                          "keycloak-host-key-scopes " + SHA, "bootstrap-apply-revoke " + SHA,
-                                         "backup-key c0test " + SHA, "backup-key b9zzzz " + SHA,
+                                         "minter-check " + SHA, "backup-key c0test " + SHA, "backup-key b9zzzz " + SHA,
                                          *("place-key " + slot for slot in m.KEY_SLOTS),
                                          *("replace-key " + slot for slot in m.KEY_SLOTS), "remove-key vultr-owner")}
         bad = ("migrate main", "migrate " + SHA + " --sql", "apply " + SHA, "state-key " + SHA, "vultr-keys main",
                "vultr-keys " + SHA + " --only customers", "vultr-keys " + SHA[:-1], "runner-token " + "B" * 40,
                "backup-key " + SHA, "backup-key c0test main", "backup-key ../c0test " + SHA, "backup-key c0test " + SHA + " --any-ip",
                "state-buckets " + SHA + " stripe", "bootstrap " + SHA, "vultr-keys c0test " + SHA,
+               "minter-check main", "minter-check " + SHA + " --bucket c0test-gw-backups", "minter-check c0test " + SHA,
                "state-setup main", "state-setup " + SHA + " --steps", "batch " + SHA,
                "console-key-scopes main", "console-key-scopes " + SHA + " --only-file plan/stripe.env",
                "console-key-scopes plan/console.env " + SHA, "keycloak-host-key-scopes main",
@@ -261,7 +262,9 @@ class KeyInput(unittest.TestCase):
         pk = importlib.util.module_from_spec(importlib.util.spec_from_loader(pk_loader.name, pk_loader))
         pk_loader.exec_module(pk)
         self.assertEqual(m.MAX_KEY_INPUT, pk.MAX_INPUT)
-        values = {"vultr-owner": "V" * 36, "openai-boxes": "sk-proj-" + "O" * 40}
+        sendgrid = "SG." + "G" * 22 + "." + "g" * 43  # synthetic
+        values = {"vultr-owner": "V" * 36, "openai-boxes": "sk-proj-" + "O" * 40,
+                  "website-sendgrid-plan": sendgrid, "website-sendgrid-apply": sendgrid}
         with tempfile.TemporaryDirectory() as work, patch.object(pk, "OWNER", os.getuid()):
             os.chmod(work, 0o700)
             for folder in ("plan", "apply"):
@@ -281,7 +284,7 @@ class KeyInput(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 pk.main(["--remove", *m.KEY_SLOTS["vultr-owner"]], secrets=work)
             self.assertEqual(Path(work, "apply/vultr-identities.env").read_text(), "AWS_ACCESS_KEY_ID=synthetic\n")
-        self.assertEqual(sorted(m.KEY_SLOTS), ["console-checkout", "metronome-console", "metronome-gateway", "openai-boxes", "runner-stripe", "stripe-apply", "stripe-plan", "vultr-owner"])
+        self.assertEqual(sorted(m.KEY_SLOTS), ["console-checkout", "metronome-console", "metronome-gateway", "openai-boxes", "runner-stripe", "stripe-apply", "stripe-plan", "vultr-owner", "website-sendgrid-apply", "website-sendgrid-plan"])
 
 
 def stat_mode(path):
@@ -455,6 +458,9 @@ class Custody(unittest.TestCase):
             p = patch.object(m, name, value); p.start(); self.addCleanup(p.stop)
         self.minted, self.runs, self.stop, self.plans, self.pid = [], [], set(), [], 4000
         self.tokens, self.codes = set(), {}  # the names that exist at the provider; a set exit code per action
+        self.standing = []  # mint-token calls with the standing backup minter (no approval)
+        enabled = self.root / "backup-minter.enabled"
+        p = patch.object(m, "BACKUP_MINTER_ENABLED", str(enabled)); p.start(); self.addCleanup(p.stop)
         # No test waits for real: an init that stops with a 403 waits 15 s before each new try.
         p = patch.object(m.time, "sleep"); p.start(); self.addCleanup(p.stop)
 
@@ -484,6 +490,15 @@ class Custody(unittest.TestCase):
         return types.SimpleNamespace(pid=self.pid, wait=lambda: code)
 
     def run_tofu(self, argv, **kwargs):
+        if argv[0] == m.MINT:  # mint-token with the standing minter: no approval, no Popen
+            self.assertEqual((kwargs["stdin"], kwargs["stderr"]), (subprocess.DEVNULL, subprocess.PIPE))
+            self.assertEqual(kwargs["env"], {"PATH": "/fixed/bin", "LANG": "C.UTF-8"})
+            self.standing.append(argv[1:])
+            code = self.codes.get(argv[1], 0)
+            if argv[1] == "backup-key" and not code:
+                fd = os.open(m.BACKUP_ENV.format(box=argv[2]), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                os.write(fd, b"r2_access_key_id=synthetic-id\nr2_secret_access_key=synthetic-private\n"); os.close(fd)
+            return subprocess.CompletedProcess(argv, code, stdout=None, stderr=b"mint-token: synthetic stop")
         self.runs.append(argv[1:])
         self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
         # tofu prints provider text; the job reads it, and only our cause text reaches the job log.
@@ -745,6 +760,30 @@ class Custody(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(m.Refused):
                 self.job(m.backup_key, self.root / "tree", "c0test")
             self.assertEqual(self.minted, [])
+
+
+    def test_with_the_standing_minter_the_backup_key_needs_no_approval(self):
+        (self.root / "backup-minter.enabled").write_text("platform_backup_minter_enabled\n")
+        self.outputs = {"gateways": {"value": {"c0test": {"backup_bucket": "c0test-gw-backups",
+                                                          "public_ips": ["45.76.1.2", "2001:19f0:5:1::1"]}}}}
+        self.job(m.backup_key, self.root / "tree", "c0test")
+        self.assertEqual(self.minted, [])  # no attended mint, no approval
+        self.assertEqual(self.standing, [["backup-key", "c0test", "--allow-ip", "45.76.1.2/32",
+                                          "--allow-ip", "2001:19f0:5:1::1/128"]])
+        self.assertTrue((self.root / "customers/c0test-backup.env").exists())
+        # A failed mint says where it stopped; a token can exist with no file (exit 3).
+        (self.root / "customers/c0test-backup.env").unlink()
+        self.codes["backup-key"] = 3
+        with self.assertRaisesRegex(m.Refused, "standing minter.*exit 3.*a token can exist with no key file"):
+            self.job(m.backup_key, self.root / "tree", "c0test")
+
+    def test_minter_check_runs_from_the_gateway_egress_and_a_failed_check_names_route_b(self):
+        self.job(m.run, "minter-check", None, self.root / "tree")
+        self.assertEqual(self.standing, [["minter-check", "--allow-ip", m.GATEWAY_IP]])
+        self.assertEqual((self.minted, self.runs), ([], []))
+        self.codes["minter-check"] = 4
+        with self.assertRaisesRegex(m.Refused, "Route B"):
+            self.job(m.run, "minter-check", None, self.root / "tree")
 
 
 class RealMint(unittest.TestCase):

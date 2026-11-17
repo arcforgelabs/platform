@@ -21224,736 +21224,6 @@ async function addCommit(db, metronome, mc, row, paidAt) {
 }
 __name(addCommit, "addCommit");
 
-// worker/checkout.ts
-var amount = /* @__PURE__ */ __name((v) => v === void 0 || v === null || typeof v === "number" && Number.isFinite(v) && v > 0, "amount");
-var Rejection = class extends Error {
-  constructor(status2, message2) {
-    super(message2);
-    this.status = status2;
-  }
-  status;
-  static {
-    __name(this, "Rejection");
-  }
-};
-var reject2 = /* @__PURE__ */ __name((status2, message2) => {
-  throw new Rejection(status2, message2);
-}, "reject");
-var json2 = /* @__PURE__ */ __name((data, status2 = 200) => Response.json(data, { status: status2, headers: { "cache-control": "no-store" } }), "json");
-function catalogue(env) {
-  const rows2 = JSON.parse(env.CHECKOUT_CATALOGUE || "[]");
-  if (!Array.isArray(rows2) || rows2.some(
-    (p) => !p || typeof p.sku !== "string" || typeof p.label !== "string" || !["draft", "locked", void 0].includes(p.price_state) || !amount(p.price_aud_month) || !amount(p.router_budget_aud_month) || p.summary != null && typeof p.summary !== "string" || !/^price_[a-zA-Z0-9]+$/.test(p.price_id)
-  ) || new Set(rows2.map((p) => p.sku)).size !== rows2.length)
-    reject2(503, "Catalogue unavailable");
-  return rows2;
-}
-__name(catalogue, "catalogue");
-function planAllowance(env, sku) {
-  try {
-    return catalogue(env).find((p) => p.sku === sku)?.router_budget_aud_month ?? null;
-  } catch {
-    return null;
-  }
-}
-__name(planAllowance, "planAllowance");
-function keyMode(key) {
-  if (/^(?:sk|rk)_test_.+/.test(key || "")) return false;
-  if (/^rk_live_.+/.test(key || "")) return true;
-  return null;
-}
-__name(keyMode, "keyMode");
-function coupons(env) {
-  let rows2;
-  try {
-    rows2 = JSON.parse(env.CHECKOUT_COUPONS || "{}");
-  } catch {
-    return reject2(503, "Checkout is not configured");
-  }
-  if (!rows2 || typeof rows2 !== "object" || Array.isArray(rows2) || Object.values(rows2).some(
-    (c) => !c || !/^[A-Za-z0-9_-]{1,64}$/.test(c.coupon) || !Array.isArray(c.products) || c.products.some((p) => typeof p !== "string")
-  ))
-    reject2(503, "Checkout is not configured");
-  return rows2;
-}
-__name(coupons, "coupons");
-function gstRates(env) {
-  if (!env.GST_TAX_RATES) return null;
-  let rates;
-  try {
-    rates = JSON.parse(env.GST_TAX_RATES);
-  } catch {
-    return reject2(503, "Checkout is not configured");
-  }
-  const r = rates;
-  if (!r || typeof r !== "object" || Object.keys(r).length !== 2 || !/^txr_[A-Za-z0-9]{1,64}$/.test(r.exclusive || "") || !/^txr_[A-Za-z0-9]{1,64}$/.test(r.inclusive || ""))
-    reject2(503, "Checkout is not configured");
-  return r;
-}
-__name(gstRates, "gstRates");
-function stripeTax(env) {
-  if (env.STRIPE_TAX === void 0) return false;
-  if (env.STRIPE_TAX !== "automatic") reject2(503, "Checkout is not configured");
-  return true;
-}
-__name(stripeTax, "stripeTax");
-function checkoutTax(env, behaviour) {
-  if (stripeTax(env))
-    return {
-      line: {},
-      session: {
-        automatic_tax: { enabled: true },
-        billing_address_collection: "required",
-        tax_id_collection: { enabled: true }
-      }
-    };
-  const gst = gstRates(env);
-  return { line: gst ? { tax_rates: [gst[behaviour]] } : {}, session: {} };
-}
-__name(checkoutTax, "checkoutTax");
-async function australiaRegistered(stripe) {
-  try {
-    const list = await stripe.tax.registrations.list({
-      status: "active",
-      limit: 100
-    });
-    return list.data.some((r) => r.country === "AU");
-  } catch {
-    return false;
-  }
-}
-__name(australiaRegistered, "australiaRegistered");
-async function admit(env, db, live, product, accountId) {
-  const grant = accountId ? await db.prepare(
-    "SELECT promotion FROM account_grants WHERE account_id = ? AND sku = ?"
-  ).bind(accountId, product.sku).first() : null;
-  const known = grant ? coupons(env)[grant.promotion] : void 0;
-  const coupon = known && known.products.includes(product.sku) ? known.coupon : null;
-  if (live && product.price_state !== "locked" && !coupon)
-    reject2(403, "This product is not on sale yet");
-  return coupon;
-}
-__name(admit, "admit");
-async function requireGst(env, stripe, live, coupon) {
-  if (!live) return;
-  if (stripeTax(env) ? await australiaRegistered(stripe) : gstRates(env)) return;
-  if (coupon) {
-    const c = await stripe.coupons.retrieve(coupon);
-    if (c.livemode === live && c.percent_off === 100 && c.duration === "forever")
-      return;
-  }
-  reject2(503, "Checkout is not configured");
-}
-__name(requireGst, "requireGst");
-function configured2(env) {
-  const live = keyMode(env.STRIPE_SECRET_KEY);
-  if (live === null || !env.CHECKOUT_DB || !env.STRIPE_WEBHOOK_SECRET || !env.CHECKOUT_ORIGIN || new URL(env.CHECKOUT_ORIGIN).origin !== env.CHECKOUT_ORIGIN || !env.CHECKOUT_ORIGIN.startsWith("https://"))
-    reject2(503, "Checkout is not configured");
-  return {
-    live,
-    db: env.CHECKOUT_DB,
-    stripe: new stripe_esm_worker_default(env.STRIPE_SECRET_KEY, {
-      httpClient: stripe_esm_worker_default.createFetchHttpClient(),
-      maxNetworkRetries: 0,
-      timeout: 1e4
-    })
-  };
-}
-__name(configured2, "configured");
-async function bounded(request, max) {
-  const reader = request.body?.getReader();
-  if (!reader) return "";
-  const chunks = [];
-  let size = 0;
-  for (; ; ) {
-    const { done: done2, value } = await reader.read();
-    if (done2) break;
-    size += value.byteLength;
-    if (size > max) {
-      await reader.cancel();
-      reject2(413, "Request too large");
-    }
-    chunks.push(value);
-  }
-  const bytes = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(
-    bytes
-  );
-}
-__name(bounded, "bounded");
-async function input(request) {
-  try {
-    return JSON.parse(await bounded(request, 8192));
-  } catch (e) {
-    if (e instanceof Rejection) throw e;
-    return reject2(400, "Invalid JSON");
-  }
-}
-__name(input, "input");
-async function hash(value) {
-  return Array.from(
-    new Uint8Array(
-      await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))
-    ),
-    (b) => b.toString(16).padStart(2, "0")
-  ).join("");
-}
-__name(hash, "hash");
-async function limited(request, env) {
-  const ip = request.headers.get("CF-Connecting-IP");
-  if (!env.CHECKOUT_LIMITER || !ip)
-    reject2(503, "Checkout protection unavailable");
-  if (!(await env.CHECKOUT_LIMITER.limit({ key: await hash(ip) })).success)
-    reject2(429, "Too many requests. Try again later.");
-}
-__name(limited, "limited");
-async function owner(request, db) {
-  const raw = request.headers.get("cookie")?.match(/(?:^|;\s*)__Host-checkout=([a-f0-9-]{36})\.([a-f0-9]{64})(?:;|$)/);
-  if (!raw) reject2(404, "Order not found");
-  const order = await db.prepare(
-    "SELECT * FROM checkout_orders WHERE id = ? AND capability_hash = ?"
-  ).bind(raw[1], await hash(raw[2])).first();
-  if (!order) reject2(404, "Order not found");
-  return order;
-}
-__name(owner, "owner");
-async function verifyHuman(request, env, token) {
-  if (!env.TURNSTILE_SECRET_KEY || typeof token !== "string" || !token || token.length > 2048)
-    reject2(400, "Complete the security check");
-  const result = await fetch(
-    "https://challenges.cloudflare.com/turnstile/v0/siteverify",
-    {
-      method: "POST",
-      body: new URLSearchParams({
-        secret: env.TURNSTILE_SECRET_KEY,
-        response: token,
-        remoteip: request.headers.get("CF-Connecting-IP")
-      }),
-      signal: AbortSignal.timeout(1e4)
-    }
-  );
-  const body4 = await result.json();
-  if (!result.ok || body4.success !== true || body4.hostname !== new URL(env.CHECKOUT_ORIGIN).hostname || body4.action !== "checkout")
-    reject2(400, "Security check failed. Try again.");
-}
-__name(verifyHuman, "verifyHuman");
-async function createSession(order, env, returnPath = "/buy/status") {
-  const { db, stripe, live } = configured2(env);
-  if (order.session_id) {
-    const session2 = await stripe.checkout.sessions.retrieve(order.session_id);
-    if (session2.livemode !== live || session2.metadata?.order_id !== order.id)
-      reject2(502, "Provider order mismatch");
-    return session2;
-  }
-  if (Date.now() - order.created_at >= 23 * 36e5)
-    reject2(409, "Order expired. Contact support before starting again.");
-  if (order.request_version === 2) {
-    if (order.request_livemode !== Number(live))
-      reject2(409, "Order mode changed. Contact support.");
-    if (!order.request_params) reject2(409, "Order needs support reconciliation");
-    const session2 = await stripe.checkout.sessions.create(
-      JSON.parse(order.request_params),
-      {
-        idempotencyKey: "checkout-v2-" + order.id,
-        apiVersion: "2026-10-28.endive"
-      }
-    );
-    if (session2.livemode !== live || session2.metadata?.order_id !== order.id)
-      reject2(502, "Provider order mismatch");
-    await db.prepare("UPDATE checkout_orders SET session_id = ? WHERE id = ?").bind(session2.id, order.id).run();
-    return session2;
-  }
-  await requireGst(env, stripe, live, order.coupon);
-  const tax = checkoutTax(env, "exclusive");
-  const session = await stripe.checkout.sessions.create(
-    {
-      mode: "subscription",
-      line_items: [{ price: order.price_id, quantity: 1, ...tax.line }],
-      ...tax.session,
-      client_reference_id: order.id,
-      metadata: { order_id: order.id },
-      subscription_data: { metadata: { order_id: order.id } },
-      // The cost lever (Samuel, 12 and 13 November 2026): a waived price or
-      // a deal is a Stripe coupon that the account's grant names. We put it
-      // on the session; no person types a code. The order, subscription and
-      // account are the same as any other. A fully waived order asks for
-      // no card.
-      ...order.coupon ? { discounts: [{ coupon: order.coupon }] } : {},
-      payment_method_collection: "if_required",
-      success_url: order.origin + returnPath,
-      cancel_url: order.origin + returnPath
-    },
-    { idempotencyKey: "checkout-v1-" + order.id }
-  );
-  if (session.livemode !== live) reject2(502, "Unexpected provider mode");
-  await db.prepare("UPDATE checkout_orders SET session_id = ? WHERE id = ?").bind(session.id, order.id).run();
-  return session;
-}
-__name(createSession, "createSession");
-async function status(order, stripe, live) {
-  if (!order.session_id) return { status: "pending" };
-  const session = await stripe.checkout.sessions.retrieve(order.session_id, {
-    expand: ["line_items"]
-  });
-  if (session.livemode !== live || session.metadata?.order_id !== order.id || session.line_items?.data.length !== 1 || session.line_items.data[0].price?.id !== order.price_id || session.line_items.data[0].quantity !== 1)
-    reject2(502, "Provider order mismatch");
-  if (!session.subscription)
-    return { status: session.status === "expired" ? "failure" : "pending" };
-  const subscription = await stripe.subscriptions.retrieve(
-    typeof session.subscription === "string" ? session.subscription : session.subscription.id,
-    { expand: ["latest_invoice"] }
-  );
-  if (subscription.livemode !== live || subscription.metadata.order_id !== order.id || subscription.items.data.length !== 1 || subscription.items.data[0].price.id !== order.price_id)
-    reject2(502, "Provider subscription mismatch");
-  const invoice = subscription.latest_invoice;
-  let paymentFailed = false;
-  if (invoice && typeof invoice !== "string") {
-    if (invoice.livemode !== live) reject2(502, "Unexpected provider mode");
-    paymentFailed = ["void", "uncollectible"].includes(invoice.status || "");
-    if (invoice.status === "open") {
-      const payments = await stripe.invoicePayments.list({
-        invoice: invoice.id,
-        limit: 100,
-        expand: ["data.payment.payment_intent"]
-      });
-      const payment = payments.data.find((p) => p.is_default);
-      const intent = payment?.payment.payment_intent;
-      if (payment && payment.livemode !== live || intent && typeof intent !== "string" && intent.livemode !== live)
-        reject2(502, "Unexpected provider mode");
-      paymentFailed ||= payment?.status === "canceled" || Boolean(
-        intent && typeof intent !== "string" && (intent.status === "canceled" || intent.status === "requires_payment_method" && intent.last_payment_error)
-      );
-    }
-  }
-  const paid = invoice && typeof invoice !== "string" && invoice.livemode === live && invoice.status === "paid";
-  return {
-    status: paid && subscription.status === "active" ? "confirmed" : paymentFailed || ["past_due", "unpaid", "canceled", "incomplete_expired"].includes(
-      subscription.status
-    ) ? "failure" : "pending"
-  };
-}
-__name(status, "status");
-async function flushCheckoutOutbox(env) {
-  if (!env.CHECKOUT_DB) throw new Error("Checkout outbox unavailable");
-  if (!env.PROVISIONING_QUEUE) return;
-  const rows2 = await env.CHECKOUT_DB.prepare(
-    "SELECT e.* FROM stripe_events e JOIN checkout_outbox o USING(event_id) WHERE o.sent_at IS NULL LIMIT 50"
-  ).all();
-  for (const row of rows2.results) {
-    await env.PROVISIONING_QUEUE.send({
-      schema_version: 1,
-      source: "stripe",
-      event_id: row.event_id,
-      order_id: row.order_id,
-      subscription_id: row.subscription_id
-    });
-    await env.CHECKOUT_DB.prepare(
-      "UPDATE checkout_outbox SET sent_at = ? WHERE event_id = ?"
-    ).bind(Date.now(), row.event_id).run();
-  }
-}
-__name(flushCheckoutOutbox, "flushCheckoutOutbox");
-async function openAccount(db, orderId, accounts) {
-  const row = await db.prepare(
-    "SELECT created_by, account_name FROM checkout_orders WHERE id = ? AND account_id IS NULL AND account_name IS NOT NULL"
-  ).bind(orderId).first();
-  if (!row) return;
-  if (!accounts) reject2(503, "Accounts unavailable");
-  let made;
-  try {
-    made = await accounts.createAccount(row.created_by, row.account_name);
-  } catch {
-    return reject2(503, "Account not made yet");
-  }
-  await db.batch([
-    db.prepare(
-      "UPDATE checkout_orders SET account_id = ? WHERE id = ? AND account_id IS NULL"
-    ).bind(made.id, orderId),
-    db.prepare(
-      "INSERT INTO account_audit (account_id, actor_uid, action, target, at) VALUES (?, ?, ?, ?, ?)"
-    ).bind(made.id, row.created_by, "account.create", orderId, Date.now())
-  ]);
-}
-__name(openAccount, "openAccount");
-async function webhook(request, env, accounts) {
-  const { db, stripe, live } = configured2(env);
-  if (!env.STRIPE_WEBHOOK_SECRET) reject2(503, "Webhook not configured");
-  const payload = await bounded(request, 262144);
-  let event;
-  try {
-    event = await stripe.webhooks.constructEventAsync(
-      payload,
-      request.headers.get("stripe-signature") || "",
-      env.STRIPE_WEBHOOK_SECRET,
-      300,
-      stripe_esm_worker_default.createSubtleCryptoProvider()
-    );
-  } catch {
-    return reject2(400, "Invalid Stripe signature");
-  }
-  if (event.livemode !== live || "livemode" in event.data.object && event.data.object.livemode !== live)
-    reject2(400, "Events from the other Stripe mode are not accepted");
-  let orderId;
-  let subscriptionId;
-  switch (event.type) {
-    case "checkout.session.completed":
-    case "checkout.session.async_payment_succeeded":
-    case "checkout.session.async_payment_failed": {
-      const session = event.data.object;
-      if (session.mode === "payment" && session.metadata?.topup_id) {
-        await creditEvent(env, event);
-        return json2({ received: true });
-      }
-      if (session.livemode !== live || session.mode !== "subscription")
-        reject2(400, "Invalid subscription");
-      orderId = session.metadata?.order_id;
-      subscriptionId = typeof session.subscription === "string" ? session.subscription : session.subscription?.id;
-      break;
-    }
-    case "invoice.paid":
-    case "invoice.payment_failed": {
-      const details = event.data.object.parent?.subscription_details;
-      orderId = details?.metadata?.order_id;
-      subscriptionId = typeof details?.subscription === "string" ? details.subscription : details?.subscription?.id;
-      break;
-    }
-    case "customer.subscription.updated":
-    case "customer.subscription.deleted":
-      orderId = event.data.object.metadata.order_id;
-      subscriptionId = event.data.object.id;
-      break;
-    default:
-      return json2({ received: true });
-  }
-  if (!orderId || !subscriptionId) reject2(400, "Missing order reference");
-  const order = await db.prepare("SELECT id FROM checkout_orders WHERE id = ?").bind(orderId).first();
-  if (!order) reject2(400, "Unknown order");
-  const writes = [
-    db.prepare(
-      "INSERT INTO stripe_events(event_id, order_id, subscription_id, received_at) VALUES (?, ?, ?, ?) ON CONFLICT(event_id) DO NOTHING"
-    ).bind(event.id, orderId, subscriptionId, Date.now()),
-    db.prepare(
-      "INSERT INTO checkout_outbox(event_id) VALUES (?) ON CONFLICT(event_id) DO NOTHING"
-    ).bind(event.id)
-  ];
-  const cancel = cancelWrite(db, event, orderId);
-  if (cancel) writes.push(cancel);
-  if (event.type === "invoice.paid")
-    writes.push(
-      db.prepare(
-        "UPDATE checkout_orders SET paid_at = ? WHERE id = ? AND paid_at IS NULL"
-      ).bind(Date.now(), orderId)
-    );
-  await db.batch(writes);
-  if (event.type === "invoice.paid") await openAccount(db, orderId, accounts);
-  await flushCheckoutOutbox(env);
-  if (event.type === "invoice.paid") {
-    const invoice = event.data.object;
-    const period = invoice.lines?.data?.[0]?.period;
-    await meterOrder(
-      env,
-      orderId,
-      invoice.id && period ? {
-        invoice: invoice.id,
-        start: period.start * 1e3,
-        end: period.end * 1e3
-      } : void 0
-    );
-  }
-  return json2({ received: true });
-}
-__name(webhook, "webhook");
-async function handleCheckout(request, env, accounts) {
-  try {
-    const path = new URL(request.url).pathname;
-    if (path === "/webhooks/stripe") {
-      if (request.method !== "POST") reject2(405, "Method not allowed");
-      return await webhook(request, env, accounts);
-    }
-    if (path === "/checkout/catalogue" && request.method === "GET") {
-      return json2({
-        products: catalogue(env).map(({ sku, label }) => ({ sku, label })),
-        site_key: env.TURNSTILE_SITE_KEY || null
-      });
-    }
-    const { db, stripe, live } = configured2(env);
-    await limited(request, env);
-    if (request.method === "GET" && path === "/checkout/status")
-      return json2(await status(await owner(request, db), stripe, live));
-    if (request.method !== "POST") reject2(405, "Method not allowed");
-    if (request.headers.get("origin") !== env.CHECKOUT_ORIGIN)
-      reject2(403, "Origin not allowed");
-    if (path === "/checkout/orders") {
-      if (live)
-        reject2(410, "Plans are in the console. Sign in and create an agent.");
-      const body4 = await input(request);
-      if (!body4 || Object.keys(body4).some((k) => !["sku", "turnstile_token"].includes(k)))
-        reject2(400, "Only a catalogue selection is accepted");
-      const product = catalogue(env).find((p) => p.sku === body4.sku);
-      if (!product) reject2(400, "Select an available product");
-      await verifyHuman(request, env, body4.turnstile_token);
-      const price = await stripe.prices.retrieve(product.price_id);
-      if (price.livemode !== live || !price.active || price.type !== "recurring" || !shownPrice(product, price))
-        reject2(503, "Subscription price unavailable");
-      const id = crypto.randomUUID();
-      const secret = Array.from(
-        crypto.getRandomValues(new Uint8Array(32)),
-        (b) => b.toString(16).padStart(2, "0")
-      ).join("");
-      await db.prepare(
-        "INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin) VALUES (?, ?, ?, ?, ?, ?)"
-      ).bind(
-        id,
-        await hash(secret),
-        product.sku,
-        product.price_id,
-        Date.now(),
-        env.CHECKOUT_ORIGIN
-      ).run();
-      const response = json2({ order_id: id }, 201);
-      response.headers.set(
-        "set-cookie",
-        "__Host-checkout=" + id + "." + secret + "; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000"
-      );
-      return response;
-    }
-    if (path === "/checkout/session") {
-      const session = await createSession(await owner(request, db), env);
-      if (!session.url || new URL(session.url).origin !== "https://checkout.stripe.com")
-        reject2(409, "Checkout is closed. Check payment status.");
-      return json2({ url: session.url });
-    }
-    return json2({ error: "Not found" }, 404);
-  } catch (error) {
-    if (error instanceof Rejection)
-      return json2({ error: error.message }, error.status);
-    return json2({ error: "Checkout unavailable. Retry this order later." }, 503);
-  }
-}
-__name(handleCheckout, "handleCheckout");
-function publishableKey(env) {
-  const live = keyMode(env.STRIPE_SECRET_KEY);
-  const key = env.STRIPE_PUBLISHABLE_KEY || "";
-  if (live === null || !new RegExp("^pk_" + (live ? "live" : "test") + "_[A-Za-z0-9]+$").test(key))
-    reject2(503, "Embedded checkout is not configured");
-  return key;
-}
-__name(publishableKey, "publishableKey");
-async function buyerLimit(env, uid) {
-  if (!env.CHECKOUT_LIMITER) reject2(503, "Checkout protection unavailable");
-  if (!(await env.CHECKOUT_LIMITER.limit({ key: await hash("uid:" + uid) })).success)
-    reject2(429, "Too many requests. Try again later.");
-}
-__name(buyerLimit, "buyerLimit");
-async function createAccountOrder(env, input2) {
-  const { db, stripe, live } = configured2(env);
-  publishableKey(env);
-  await buyerLimit(env, input2.uid);
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
-    input2.requestId || ""
-  ))
-    reject2(400, "A purchase request ID is required");
-  const scope = input2.accountId || "first";
-  const selection = JSON.stringify([
-    scope,
-    input2.sku,
-    input2.agentName,
-    input2.accountName ?? null
-  ]);
-  const find = /* @__PURE__ */ __name(() => db.prepare(
-    "SELECT * FROM checkout_orders WHERE created_by = ? AND request_id = ?"
-  ).bind(input2.uid, input2.requestId).first(), "find");
-  const existing = await find();
-  if (existing) {
-    if (existing.selection !== selection)
-      reject2(409, "Purchase request already used for another selection");
-    return { order_id: existing.id };
-  }
-  const product = catalogue(env).find((p) => p.sku === input2.sku);
-  if (!product) reject2(400, "Select an available product");
-  const coupon = await admit(env, db, live, product, input2.accountId);
-  await requireGst(env, stripe, live, coupon);
-  const price = await stripe.prices.retrieve(product.price_id);
-  if (price.livemode !== live || !price.active || price.type !== "recurring" || !shownPrice(product, price))
-    reject2(503, "Subscription price unavailable");
-  const id = crypto.randomUUID();
-  const tax = checkoutTax(env, "exclusive");
-  const params = {
-    mode: "subscription",
-    ui_mode: "embedded_page",
-    line_items: [{ price: product.price_id, quantity: 1, ...tax.line }],
-    ...tax.session,
-    client_reference_id: id,
-    metadata: { order_id: id },
-    subscription_data: { metadata: { order_id: id } },
-    ...coupon ? { discounts: [{ coupon }] } : {},
-    payment_method_collection: "if_required",
-    adaptive_pricing: { enabled: false },
-    redirect_on_completion: "if_required",
-    return_url: env.CHECKOUT_ORIGIN + "/purchase/" + id + (input2.accountId ? "?account=" + input2.accountId : "")
-  };
-  await db.prepare(
-    "INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin, account_id, created_by, agent_name, account_name, coupon, request_version, request_params, request_id, selection, request_livemode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 2, ?, ?, ?, ?) ON CONFLICT(created_by, request_id) DO NOTHING"
-  ).bind(
-    id,
-    await hash(crypto.randomUUID()),
-    product.sku,
-    product.price_id,
-    Date.now(),
-    env.CHECKOUT_ORIGIN,
-    input2.accountId,
-    input2.uid,
-    input2.agentName,
-    input2.accountId ? null : input2.accountName ?? null,
-    coupon,
-    JSON.stringify(params),
-    input2.requestId,
-    selection,
-    Number(live)
-  ).run();
-  const saved = await find();
-  if (saved.selection !== selection)
-    reject2(409, "Purchase request already used for another selection");
-  return { order_id: saved.id };
-}
-__name(createAccountOrder, "createAccountOrder");
-async function resumeAccountOrder(env, uid, orderId, accountId) {
-  const { db, stripe, live } = configured2(env);
-  await buyerLimit(env, uid);
-  const order = await db.prepare(
-    accountId ? "SELECT * FROM checkout_orders WHERE id = ? AND account_id = ?" : "SELECT * FROM checkout_orders WHERE id = ? AND created_by = ? AND account_name IS NOT NULL"
-  ).bind(orderId, accountId || uid).first();
-  if (!order) reject2(404, "Order not found");
-  if (order.request_version !== 2 && !order.session_id)
-    reject2(
-      409,
-      "Legacy checkout needs support reconciliation. Do not start another order."
-    );
-  if (order.request_version === 2) {
-    publishableKey(env);
-    if (order.request_livemode !== Number(live))
-      reject2(409, "Order mode changed. Contact support.");
-  }
-  const sessionId = order.session_id || (await createSession(order, env)).id;
-  const session = await stripe.checkout.sessions.retrieve(sessionId, {
-    expand: ["line_items"]
-  });
-  if (session.livemode !== live || session.mode !== "subscription" || session.metadata?.order_id !== orderId || session.line_items?.data.length !== 1 || session.line_items.data[0].price?.id !== order.price_id || session.line_items.data[0].quantity !== 1)
-    reject2(502, "Provider order mismatch");
-  if (order.request_version === 2 && session.ui_mode !== "embedded_page")
-    reject2(502, "Provider presentation mismatch");
-  if (order.request_version !== 2 && session.ui_mode !== "hosted_page")
-    reject2(502, "Provider presentation mismatch");
-  if (session.status === "complete") return { state: "complete" };
-  if (session.status === "expired") return { state: "expired" };
-  if (session.status !== "open") reject2(502, "Unexpected provider state");
-  if (order.request_version === 2) {
-    if (session.ui_mode !== "embedded_page" || !session.client_secret)
-      reject2(502, "Provider presentation mismatch");
-    return {
-      state: "embedded",
-      client_secret: session.client_secret,
-      publishable_key: publishableKey(env)
-    };
-  }
-  if (!session.url || new URL(session.url).origin !== "https://checkout.stripe.com")
-    reject2(502, "Provider presentation mismatch");
-  return { state: "hosted", url: session.url };
-}
-__name(resumeAccountOrder, "resumeAccountOrder");
-async function setupStatus(db, orderId) {
-  const row = await db.prepare("SELECT state FROM runner_orders WHERE order_id = ?").bind(orderId).first();
-  return row?.state === "built" ? "ready" : row?.state === "building" ? "in_progress" : row?.state === "halted" ? "stopped" : "pending";
-}
-__name(setupStatus, "setupStatus");
-async function accountOrderStatus(env, accountId, orderId) {
-  const { db, stripe, live } = configured2(env);
-  const order = await db.prepare("SELECT * FROM checkout_orders WHERE id = ? AND account_id = ?").bind(orderId, accountId).first();
-  if (!order) reject2(404, "Order not found");
-  return {
-    ...await status(order, stripe, live),
-    setup: await setupStatus(db, orderId)
-  };
-}
-__name(accountOrderStatus, "accountOrderStatus");
-async function firstBoxStatus(env, uid, orderId) {
-  const { db, stripe, live } = configured2(env);
-  const order = await db.prepare("SELECT * FROM checkout_orders WHERE id = ? AND created_by = ?").bind(orderId, uid).first();
-  if (!order) reject2(404, "Order not found");
-  return {
-    ...await status(order, stripe, live),
-    account_id: order.account_id,
-    // A safe route hint for old /?order= returns, not payment authority.
-    purchase_account: order.account_name ? null : order.account_id,
-    setup: await setupStatus(db, orderId)
-  };
-}
-__name(firstBoxStatus, "firstBoxStatus");
-function shownPrice(product, price) {
-  return product.price_aud_month == null || price.currency === "aud" && price.unit_amount === Math.round(product.price_aud_month * 100);
-}
-__name(shownPrice, "shownPrice");
-async function accountProducts(env, accountId = null) {
-  const { db, live } = configured2(env);
-  const automatic = stripeTax(env);
-  const gst = automatic || gstRates(env) ? 10 : 0;
-  const cancel = /^bpc_[A-Za-z0-9]{1,64}$/.test(env.PORTAL_CONFIGURATION || "");
-  const granted = /* @__PURE__ */ new Set();
-  if (live && accountId) {
-    const known = coupons(env);
-    const { results } = await db.prepare("SELECT sku, promotion FROM account_grants WHERE account_id = ?").bind(accountId).all();
-    for (const g of results ?? [])
-      if (known[g.promotion]?.products.includes(g.sku)) granted.add(g.sku);
-  }
-  return catalogue(env).map((p) => ({
-    sku: p.sku,
-    label: p.label,
-    ...p.price_aud_month != null ? {
-      price_aud_month: p.price_aud_month,
-      gst_percent: gst,
-      ...gst && automatic ? { gst_australia_only: true } : {}
-    } : {},
-    ...p.summary ? { summary: p.summary } : {},
-    ...p.router_budget_aud_month != null ? { ai_allowance: true } : {},
-    cancel_anytime: cancel,
-    on_sale: !live || p.price_state === "locked" || granted.has(p.sku)
-  }));
-}
-__name(accountProducts, "accountProducts");
-
-// worker/claws.ts
-var hostnamePattern = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/;
-function parseClaws(raw) {
-  if (!raw) return [];
-  const value = JSON.parse(raw);
-  if (!Array.isArray(value)) throw new Error("claws must be a JSON array");
-  return value.filter(
-    (c) => typeof c === "object" && c !== null && typeof c.name === "string" && typeof c.hostname === "string" && hostnamePattern.test(c.hostname)
-  );
-}
-__name(parseClaws, "parseClaws");
-function clawsFor(email, records, on = []) {
-  const address = email.trim().toLowerCase();
-  const at2 = address.lastIndexOf("@");
-  if (at2 < 1) return [];
-  const domain = address.slice(at2 + 1);
-  return records.filter(
-    (c) => !c.account && ((c.emails ?? []).some((e) => e.toLowerCase() === address) || (c.email_domains ?? []).some((d) => d.toLowerCase() === domain))
-  ).concat(on).map((c) => ({
-    name: c.name,
-    label: c.label || c.name,
-    url: `https://${c.hostname}/`,
-    status: c.status,
-    version: c.version
-  })).sort((a, b) => a.label.localeCompare(b.label));
-}
-__name(clawsFor, "clawsFor");
-
 // worker/errors.ts
 var PLACEHOLDER_DSN = "https://console@platform.arcforge.au/1";
 var MAX_REPORT = 64 * 1024;
@@ -22205,9 +21475,32 @@ function workerEvent(error, path, now = Date.now()) {
 }
 __name(workerEvent, "workerEvent");
 async function reportWorkerError(error, path, env, fetcher = fetch) {
+  await send(scrubEvent(workerEvent(error, path)), env, fetcher);
+}
+__name(reportWorkerError, "reportWorkerError");
+async function reportPurchase(order, env, fetcher = fetch) {
+  const mode = order.live ? "live" : "test";
+  await send(
+    {
+      event_id: crypto.randomUUID().replace(/-/g, ""),
+      timestamp: Date.now() / 1e3,
+      platform: "javascript",
+      level: "info",
+      logger: "worker",
+      environment: "production",
+      message: `New purchase (${mode}): ${order.sku}`,
+      fingerprint: ["purchase", order.id],
+      tags: { side: "worker", notice: "purchase", plan: order.sku, mode }
+    },
+    env,
+    fetcher
+  );
+}
+__name(reportPurchase, "reportPurchase");
+async function send(body4, env, fetcher) {
   const target = parseDsn(env.SENTRY_DSN);
   if (!target) return;
-  const event = JSON.stringify(scrubEvent(workerEvent(error, path)));
+  const event = JSON.stringify(body4);
   const envelope = [
     JSON.stringify({ dsn: target.dsn, sent_at: (/* @__PURE__ */ new Date()).toISOString() }),
     JSON.stringify({
@@ -22221,7 +21514,744 @@ async function reportWorkerError(error, path, env, fetcher = fetch) {
   } catch {
   }
 }
-__name(reportWorkerError, "reportWorkerError");
+__name(send, "send");
+
+// worker/checkout.ts
+var amount = /* @__PURE__ */ __name((v) => v === void 0 || v === null || typeof v === "number" && Number.isFinite(v) && v > 0, "amount");
+var Rejection = class extends Error {
+  constructor(status2, message2) {
+    super(message2);
+    this.status = status2;
+  }
+  status;
+  static {
+    __name(this, "Rejection");
+  }
+};
+var reject2 = /* @__PURE__ */ __name((status2, message2) => {
+  throw new Rejection(status2, message2);
+}, "reject");
+var json2 = /* @__PURE__ */ __name((data, status2 = 200) => Response.json(data, { status: status2, headers: { "cache-control": "no-store" } }), "json");
+function catalogue(env) {
+  const rows2 = JSON.parse(env.CHECKOUT_CATALOGUE || "[]");
+  if (!Array.isArray(rows2) || rows2.some(
+    (p) => !p || typeof p.sku !== "string" || typeof p.label !== "string" || !["draft", "locked", void 0].includes(p.price_state) || !amount(p.price_aud_month) || !amount(p.router_budget_aud_month) || p.summary != null && typeof p.summary !== "string" || !/^price_[a-zA-Z0-9]+$/.test(p.price_id)
+  ) || new Set(rows2.map((p) => p.sku)).size !== rows2.length)
+    reject2(503, "Catalogue unavailable");
+  return rows2;
+}
+__name(catalogue, "catalogue");
+function planAllowance(env, sku) {
+  try {
+    return catalogue(env).find((p) => p.sku === sku)?.router_budget_aud_month ?? null;
+  } catch {
+    return null;
+  }
+}
+__name(planAllowance, "planAllowance");
+function keyMode(key) {
+  if (/^(?:sk|rk)_test_.+/.test(key || "")) return false;
+  if (/^rk_live_.+/.test(key || "")) return true;
+  return null;
+}
+__name(keyMode, "keyMode");
+function coupons(env) {
+  let rows2;
+  try {
+    rows2 = JSON.parse(env.CHECKOUT_COUPONS || "{}");
+  } catch {
+    return reject2(503, "Checkout is not configured");
+  }
+  if (!rows2 || typeof rows2 !== "object" || Array.isArray(rows2) || Object.values(rows2).some(
+    (c) => !c || !/^[A-Za-z0-9_-]{1,64}$/.test(c.coupon) || !Array.isArray(c.products) || c.products.some((p) => typeof p !== "string")
+  ))
+    reject2(503, "Checkout is not configured");
+  return rows2;
+}
+__name(coupons, "coupons");
+function gstRates(env) {
+  if (!env.GST_TAX_RATES) return null;
+  let rates;
+  try {
+    rates = JSON.parse(env.GST_TAX_RATES);
+  } catch {
+    return reject2(503, "Checkout is not configured");
+  }
+  const r = rates;
+  if (!r || typeof r !== "object" || Object.keys(r).length !== 2 || !/^txr_[A-Za-z0-9]{1,64}$/.test(r.exclusive || "") || !/^txr_[A-Za-z0-9]{1,64}$/.test(r.inclusive || ""))
+    reject2(503, "Checkout is not configured");
+  return r;
+}
+__name(gstRates, "gstRates");
+function stripeTax(env) {
+  if (env.STRIPE_TAX === void 0) return false;
+  if (env.STRIPE_TAX !== "automatic") reject2(503, "Checkout is not configured");
+  return true;
+}
+__name(stripeTax, "stripeTax");
+function checkoutTax(env, behaviour) {
+  if (stripeTax(env))
+    return {
+      line: {},
+      session: {
+        automatic_tax: { enabled: true },
+        billing_address_collection: "required",
+        tax_id_collection: { enabled: true }
+      }
+    };
+  const gst = gstRates(env);
+  return { line: gst ? { tax_rates: [gst[behaviour]] } : {}, session: {} };
+}
+__name(checkoutTax, "checkoutTax");
+async function australiaRegistered(stripe) {
+  try {
+    const list = await stripe.tax.registrations.list({
+      status: "active",
+      limit: 100
+    });
+    return list.data.some((r) => r.country === "AU");
+  } catch {
+    return false;
+  }
+}
+__name(australiaRegistered, "australiaRegistered");
+async function admit(env, db, live, product, accountId) {
+  const grant = accountId ? await db.prepare(
+    "SELECT promotion FROM account_grants WHERE account_id = ? AND sku = ?"
+  ).bind(accountId, product.sku).first() : null;
+  const known = grant ? coupons(env)[grant.promotion] : void 0;
+  const coupon = known && known.products.includes(product.sku) ? known.coupon : null;
+  if (live && product.price_state !== "locked" && !coupon)
+    reject2(403, "This product is not on sale yet");
+  return coupon;
+}
+__name(admit, "admit");
+async function requireGst(env, stripe, live, coupon) {
+  if (!live) return;
+  if (stripeTax(env) ? await australiaRegistered(stripe) : gstRates(env)) return;
+  if (coupon) {
+    const c = await stripe.coupons.retrieve(coupon);
+    if (c.livemode === live && c.percent_off === 100 && c.duration === "forever")
+      return;
+  }
+  reject2(503, "Checkout is not configured");
+}
+__name(requireGst, "requireGst");
+function configured2(env) {
+  const live = keyMode(env.STRIPE_SECRET_KEY);
+  if (live === null || !env.CHECKOUT_DB || !env.STRIPE_WEBHOOK_SECRET || !env.CHECKOUT_ORIGIN || new URL(env.CHECKOUT_ORIGIN).origin !== env.CHECKOUT_ORIGIN || !env.CHECKOUT_ORIGIN.startsWith("https://"))
+    reject2(503, "Checkout is not configured");
+  return {
+    live,
+    db: env.CHECKOUT_DB,
+    stripe: new stripe_esm_worker_default(env.STRIPE_SECRET_KEY, {
+      httpClient: stripe_esm_worker_default.createFetchHttpClient(),
+      maxNetworkRetries: 0,
+      timeout: 1e4
+    })
+  };
+}
+__name(configured2, "configured");
+async function bounded(request, max) {
+  const reader = request.body?.getReader();
+  if (!reader) return "";
+  const chunks = [];
+  let size = 0;
+  for (; ; ) {
+    const { done: done2, value } = await reader.read();
+    if (done2) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel();
+      reject2(413, "Request too large");
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(
+    bytes
+  );
+}
+__name(bounded, "bounded");
+async function input(request) {
+  try {
+    return JSON.parse(await bounded(request, 8192));
+  } catch (e) {
+    if (e instanceof Rejection) throw e;
+    return reject2(400, "Invalid JSON");
+  }
+}
+__name(input, "input");
+async function hash(value) {
+  return Array.from(
+    new Uint8Array(
+      await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))
+    ),
+    (b) => b.toString(16).padStart(2, "0")
+  ).join("");
+}
+__name(hash, "hash");
+async function limited(request, env) {
+  const ip = request.headers.get("CF-Connecting-IP");
+  if (!env.CHECKOUT_LIMITER || !ip)
+    reject2(503, "Checkout protection unavailable");
+  if (!(await env.CHECKOUT_LIMITER.limit({ key: await hash(ip) })).success)
+    reject2(429, "Too many requests. Try again later.");
+}
+__name(limited, "limited");
+async function owner(request, db) {
+  const raw = request.headers.get("cookie")?.match(/(?:^|;\s*)__Host-checkout=([a-f0-9-]{36})\.([a-f0-9]{64})(?:;|$)/);
+  if (!raw) reject2(404, "Order not found");
+  const order = await db.prepare(
+    "SELECT * FROM checkout_orders WHERE id = ? AND capability_hash = ?"
+  ).bind(raw[1], await hash(raw[2])).first();
+  if (!order) reject2(404, "Order not found");
+  return order;
+}
+__name(owner, "owner");
+async function verifyHuman(request, env, token) {
+  if (!env.TURNSTILE_SECRET_KEY || typeof token !== "string" || !token || token.length > 2048)
+    reject2(400, "Complete the security check");
+  const result = await fetch(
+    "https://challenges.cloudflare.com/turnstile/v0/siteverify",
+    {
+      method: "POST",
+      body: new URLSearchParams({
+        secret: env.TURNSTILE_SECRET_KEY,
+        response: token,
+        remoteip: request.headers.get("CF-Connecting-IP")
+      }),
+      signal: AbortSignal.timeout(1e4)
+    }
+  );
+  const body4 = await result.json();
+  if (!result.ok || body4.success !== true || body4.hostname !== new URL(env.CHECKOUT_ORIGIN).hostname || body4.action !== "checkout")
+    reject2(400, "Security check failed. Try again.");
+}
+__name(verifyHuman, "verifyHuman");
+async function createSession(order, env, returnPath = "/buy/status") {
+  const { db, stripe, live } = configured2(env);
+  if (order.session_id) {
+    const session2 = await stripe.checkout.sessions.retrieve(order.session_id);
+    if (session2.livemode !== live || session2.metadata?.order_id !== order.id)
+      reject2(502, "Provider order mismatch");
+    return session2;
+  }
+  if (Date.now() - order.created_at >= 23 * 36e5)
+    reject2(409, "Order expired. Contact support before starting again.");
+  if ((order.request_version ?? 1) >= 2) {
+    if (order.request_livemode !== Number(live))
+      reject2(409, "Order mode changed. Contact support.");
+    if (!order.request_params) reject2(409, "Order needs support reconciliation");
+    const session2 = await stripe.checkout.sessions.create(
+      JSON.parse(order.request_params),
+      {
+        idempotencyKey: `checkout-v${order.request_version}-${order.id}`,
+        apiVersion: "2026-10-28.endive"
+      }
+    );
+    if (session2.livemode !== live || session2.metadata?.order_id !== order.id)
+      reject2(502, "Provider order mismatch");
+    await db.prepare("UPDATE checkout_orders SET session_id = ? WHERE id = ?").bind(session2.id, order.id).run();
+    return session2;
+  }
+  await requireGst(env, stripe, live, order.coupon);
+  const tax = checkoutTax(env, "exclusive");
+  const session = await stripe.checkout.sessions.create(
+    {
+      mode: "subscription",
+      line_items: [{ price: order.price_id, quantity: 1, ...tax.line }],
+      ...tax.session,
+      client_reference_id: order.id,
+      metadata: { order_id: order.id },
+      subscription_data: { metadata: { order_id: order.id } },
+      // The cost lever (Samuel, 12 and 13 November 2026): a waived price or
+      // a deal is a Stripe coupon that the account's grant names. We put it
+      // on the session; no person types a code. The order, subscription and
+      // account are the same as any other. A fully waived order asks for
+      // no card.
+      ...order.coupon ? { discounts: [{ coupon: order.coupon }] } : {},
+      payment_method_collection: "if_required",
+      success_url: order.origin + returnPath,
+      cancel_url: order.origin + returnPath
+    },
+    { idempotencyKey: "checkout-v1-" + order.id }
+  );
+  if (session.livemode !== live) reject2(502, "Unexpected provider mode");
+  await db.prepare("UPDATE checkout_orders SET session_id = ? WHERE id = ?").bind(session.id, order.id).run();
+  return session;
+}
+__name(createSession, "createSession");
+async function status(order, stripe, live) {
+  if (!order.session_id) return { status: "pending" };
+  const session = await stripe.checkout.sessions.retrieve(order.session_id, {
+    expand: ["line_items"]
+  });
+  if (session.livemode !== live || session.metadata?.order_id !== order.id || session.line_items?.data.length !== 1 || session.line_items.data[0].price?.id !== order.price_id || session.line_items.data[0].quantity !== 1)
+    reject2(502, "Provider order mismatch");
+  if (!session.subscription)
+    return { status: session.status === "expired" ? "failure" : "pending" };
+  const subscription = await stripe.subscriptions.retrieve(
+    typeof session.subscription === "string" ? session.subscription : session.subscription.id,
+    { expand: ["latest_invoice"] }
+  );
+  if (subscription.livemode !== live || subscription.metadata.order_id !== order.id || subscription.items.data.length !== 1 || subscription.items.data[0].price.id !== order.price_id)
+    reject2(502, "Provider subscription mismatch");
+  const invoice = subscription.latest_invoice;
+  let paymentFailed = false;
+  if (invoice && typeof invoice !== "string") {
+    if (invoice.livemode !== live) reject2(502, "Unexpected provider mode");
+    paymentFailed = ["void", "uncollectible"].includes(invoice.status || "");
+    if (invoice.status === "open") {
+      const payments = await stripe.invoicePayments.list({
+        invoice: invoice.id,
+        limit: 100,
+        expand: ["data.payment.payment_intent"]
+      });
+      const payment = payments.data.find((p) => p.is_default);
+      const intent = payment?.payment.payment_intent;
+      if (payment && payment.livemode !== live || intent && typeof intent !== "string" && intent.livemode !== live)
+        reject2(502, "Unexpected provider mode");
+      paymentFailed ||= payment?.status === "canceled" || Boolean(
+        intent && typeof intent !== "string" && (intent.status === "canceled" || intent.status === "requires_payment_method" && intent.last_payment_error)
+      );
+    }
+  }
+  const paid = invoice && typeof invoice !== "string" && invoice.livemode === live && invoice.status === "paid";
+  return {
+    status: paid && subscription.status === "active" ? "confirmed" : paymentFailed || ["past_due", "unpaid", "canceled", "incomplete_expired"].includes(
+      subscription.status
+    ) ? "failure" : "pending"
+  };
+}
+__name(status, "status");
+async function flushCheckoutOutbox(env) {
+  if (!env.CHECKOUT_DB) throw new Error("Checkout outbox unavailable");
+  if (!env.PROVISIONING_QUEUE) return;
+  const rows2 = await env.CHECKOUT_DB.prepare(
+    "SELECT e.* FROM stripe_events e JOIN checkout_outbox o USING(event_id) WHERE o.sent_at IS NULL LIMIT 50"
+  ).all();
+  for (const row of rows2.results) {
+    await env.PROVISIONING_QUEUE.send({
+      schema_version: 1,
+      source: "stripe",
+      event_id: row.event_id,
+      order_id: row.order_id,
+      subscription_id: row.subscription_id
+    });
+    await env.CHECKOUT_DB.prepare(
+      "UPDATE checkout_outbox SET sent_at = ? WHERE event_id = ?"
+    ).bind(Date.now(), row.event_id).run();
+  }
+}
+__name(flushCheckoutOutbox, "flushCheckoutOutbox");
+async function openAccount(db, orderId, accounts) {
+  const row = await db.prepare(
+    "SELECT created_by, account_name FROM checkout_orders WHERE id = ? AND account_id IS NULL AND account_name IS NOT NULL"
+  ).bind(orderId).first();
+  if (!row) return;
+  if (!accounts) reject2(503, "Accounts unavailable");
+  let made;
+  try {
+    made = await accounts.createAccount(row.created_by, row.account_name);
+  } catch {
+    return reject2(503, "Account not made yet");
+  }
+  await db.batch([
+    db.prepare(
+      "UPDATE checkout_orders SET account_id = ? WHERE id = ? AND account_id IS NULL"
+    ).bind(made.id, orderId),
+    db.prepare(
+      "INSERT INTO account_audit (account_id, actor_uid, action, target, at) VALUES (?, ?, ?, ?, ?)"
+    ).bind(made.id, row.created_by, "account.create", orderId, Date.now())
+  ]);
+}
+__name(openAccount, "openAccount");
+async function webhook(request, env, accounts) {
+  const { db, stripe, live } = configured2(env);
+  if (!env.STRIPE_WEBHOOK_SECRET) reject2(503, "Webhook not configured");
+  const payload = await bounded(request, 262144);
+  let event;
+  try {
+    event = await stripe.webhooks.constructEventAsync(
+      payload,
+      request.headers.get("stripe-signature") || "",
+      env.STRIPE_WEBHOOK_SECRET,
+      300,
+      stripe_esm_worker_default.createSubtleCryptoProvider()
+    );
+  } catch {
+    return reject2(400, "Invalid Stripe signature");
+  }
+  if (event.livemode !== live || "livemode" in event.data.object && event.data.object.livemode !== live)
+    reject2(400, "Events from the other Stripe mode are not accepted");
+  let orderId;
+  let subscriptionId;
+  switch (event.type) {
+    case "checkout.session.completed":
+    case "checkout.session.async_payment_succeeded":
+    case "checkout.session.async_payment_failed": {
+      const session = event.data.object;
+      if (session.mode === "payment" && session.metadata?.topup_id) {
+        await creditEvent(env, event);
+        return json2({ received: true });
+      }
+      if (session.livemode !== live || session.mode !== "subscription")
+        reject2(400, "Invalid subscription");
+      orderId = session.metadata?.order_id;
+      subscriptionId = typeof session.subscription === "string" ? session.subscription : session.subscription?.id;
+      break;
+    }
+    case "invoice.paid":
+    case "invoice.payment_failed": {
+      const details = event.data.object.parent?.subscription_details;
+      orderId = details?.metadata?.order_id;
+      subscriptionId = typeof details?.subscription === "string" ? details.subscription : details?.subscription?.id;
+      break;
+    }
+    case "customer.subscription.updated":
+    case "customer.subscription.deleted":
+      orderId = event.data.object.metadata.order_id;
+      subscriptionId = event.data.object.id;
+      break;
+    default:
+      return json2({ received: true });
+  }
+  if (!orderId || !subscriptionId) reject2(400, "Missing order reference");
+  const order = await db.prepare("SELECT id, sku FROM checkout_orders WHERE id = ?").bind(orderId).first();
+  if (!order) reject2(400, "Unknown order");
+  const writes = [
+    db.prepare(
+      "INSERT INTO stripe_events(event_id, order_id, subscription_id, received_at) VALUES (?, ?, ?, ?) ON CONFLICT(event_id) DO NOTHING"
+    ).bind(event.id, orderId, subscriptionId, Date.now()),
+    db.prepare(
+      "INSERT INTO checkout_outbox(event_id) VALUES (?) ON CONFLICT(event_id) DO NOTHING"
+    ).bind(event.id)
+  ];
+  const cancel = cancelWrite(db, event, orderId);
+  if (cancel) writes.push(cancel);
+  const marksPaid = event.type === "invoice.paid" ? writes.length : -1;
+  if (marksPaid >= 0)
+    writes.push(
+      db.prepare(
+        "UPDATE checkout_orders SET paid_at = ? WHERE id = ? AND paid_at IS NULL"
+      ).bind(Date.now(), orderId)
+    );
+  const done2 = await db.batch(writes);
+  if (marksPaid >= 0 && done2[marksPaid]?.meta?.changes === 1)
+    await reportPurchase(
+      { id: orderId, sku: order.sku, live },
+      env
+    );
+  if (event.type === "invoice.paid") await openAccount(db, orderId, accounts);
+  await flushCheckoutOutbox(env);
+  if (event.type === "invoice.paid") {
+    const invoice = event.data.object;
+    const period = invoice.lines?.data?.[0]?.period;
+    await meterOrder(
+      env,
+      orderId,
+      invoice.id && period ? {
+        invoice: invoice.id,
+        start: period.start * 1e3,
+        end: period.end * 1e3
+      } : void 0
+    );
+  }
+  return json2({ received: true });
+}
+__name(webhook, "webhook");
+async function handleCheckout(request, env, accounts) {
+  try {
+    const path = new URL(request.url).pathname;
+    if (path === "/webhooks/stripe") {
+      if (request.method !== "POST") reject2(405, "Method not allowed");
+      return await webhook(request, env, accounts);
+    }
+    if (path === "/checkout/catalogue" && request.method === "GET") {
+      return json2({
+        products: catalogue(env).map(({ sku, label }) => ({ sku, label })),
+        site_key: env.TURNSTILE_SITE_KEY || null
+      });
+    }
+    const { db, stripe, live } = configured2(env);
+    await limited(request, env);
+    if (request.method === "GET" && path === "/checkout/status")
+      return json2(await status(await owner(request, db), stripe, live));
+    if (request.method !== "POST") reject2(405, "Method not allowed");
+    if (request.headers.get("origin") !== env.CHECKOUT_ORIGIN)
+      reject2(403, "Origin not allowed");
+    if (path === "/checkout/orders") {
+      if (live)
+        reject2(410, "Plans are in the console. Sign in and create an agent.");
+      const body4 = await input(request);
+      if (!body4 || Object.keys(body4).some((k) => !["sku", "turnstile_token"].includes(k)))
+        reject2(400, "Only a catalogue selection is accepted");
+      const product = catalogue(env).find((p) => p.sku === body4.sku);
+      if (!product) reject2(400, "Select an available product");
+      await verifyHuman(request, env, body4.turnstile_token);
+      const price = await stripe.prices.retrieve(product.price_id);
+      if (price.livemode !== live || !price.active || price.type !== "recurring" || !shownPrice(product, price))
+        reject2(503, "Subscription price unavailable");
+      const id = crypto.randomUUID();
+      const secret = Array.from(
+        crypto.getRandomValues(new Uint8Array(32)),
+        (b) => b.toString(16).padStart(2, "0")
+      ).join("");
+      await db.prepare(
+        "INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin) VALUES (?, ?, ?, ?, ?, ?)"
+      ).bind(
+        id,
+        await hash(secret),
+        product.sku,
+        product.price_id,
+        Date.now(),
+        env.CHECKOUT_ORIGIN
+      ).run();
+      const response = json2({ order_id: id }, 201);
+      response.headers.set(
+        "set-cookie",
+        "__Host-checkout=" + id + "." + secret + "; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000"
+      );
+      return response;
+    }
+    if (path === "/checkout/session") {
+      const session = await createSession(await owner(request, db), env);
+      if (!session.url || new URL(session.url).origin !== "https://checkout.stripe.com")
+        reject2(409, "Checkout is closed. Check payment status.");
+      return json2({ url: session.url });
+    }
+    return json2({ error: "Not found" }, 404);
+  } catch (error) {
+    if (error instanceof Rejection)
+      return json2({ error: error.message }, error.status);
+    return json2({ error: "Checkout unavailable. Retry this order later." }, 503);
+  }
+}
+__name(handleCheckout, "handleCheckout");
+function publishableKey(env) {
+  const live = keyMode(env.STRIPE_SECRET_KEY);
+  const key = env.STRIPE_PUBLISHABLE_KEY || "";
+  if (live === null || !new RegExp("^pk_" + (live ? "live" : "test") + "_[A-Za-z0-9]+$").test(key))
+    reject2(503, "Embedded checkout is not configured");
+  return key;
+}
+__name(publishableKey, "publishableKey");
+async function buyerLimit(env, uid) {
+  if (!env.CHECKOUT_LIMITER) reject2(503, "Checkout protection unavailable");
+  if (!(await env.CHECKOUT_LIMITER.limit({ key: await hash("uid:" + uid) })).success)
+    reject2(429, "Too many requests. Try again later.");
+}
+__name(buyerLimit, "buyerLimit");
+async function createAccountOrder(env, input2) {
+  const { db, stripe, live } = configured2(env);
+  publishableKey(env);
+  await buyerLimit(env, input2.uid);
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
+    input2.requestId || ""
+  ))
+    reject2(400, "A purchase request ID is required");
+  const scope = input2.accountId || "first";
+  const selection = JSON.stringify([
+    scope,
+    input2.sku,
+    input2.agentName,
+    input2.accountName ?? null
+  ]);
+  const find = /* @__PURE__ */ __name(() => db.prepare(
+    "SELECT * FROM checkout_orders WHERE created_by = ? AND request_id = ?"
+  ).bind(input2.uid, input2.requestId).first(), "find");
+  const existing = await find();
+  if (existing) {
+    if (existing.selection !== selection)
+      reject2(409, "Purchase request already used for another selection");
+    return { order_id: existing.id };
+  }
+  const product = catalogue(env).find((p) => p.sku === input2.sku);
+  if (!product) reject2(400, "Select an available product");
+  const coupon = await admit(env, db, live, product, input2.accountId);
+  await requireGst(env, stripe, live, coupon);
+  const price = await stripe.prices.retrieve(product.price_id);
+  if (price.livemode !== live || !price.active || price.type !== "recurring" || !shownPrice(product, price))
+    reject2(503, "Subscription price unavailable");
+  const id = crypto.randomUUID();
+  const tax = checkoutTax(env, "exclusive");
+  const back2 = env.CHECKOUT_ORIGIN + "/purchase/" + id + (input2.accountId ? "?account=" + input2.accountId : "");
+  const params = {
+    mode: "subscription",
+    ui_mode: "hosted_page",
+    line_items: [{ price: product.price_id, quantity: 1, ...tax.line }],
+    ...tax.session,
+    client_reference_id: id,
+    metadata: { order_id: id },
+    subscription_data: { metadata: { order_id: id } },
+    ...coupon ? { discounts: [{ coupon }] } : {},
+    payment_method_collection: "if_required",
+    adaptive_pricing: { enabled: false },
+    success_url: back2,
+    cancel_url: env.CHECKOUT_ORIGIN + (input2.accountId ? "/create-agent" : "/")
+  };
+  await db.prepare(
+    "INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin, account_id, created_by, agent_name, account_name, coupon, request_version, request_params, request_id, selection, request_livemode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 3, ?, ?, ?, ?) ON CONFLICT(created_by, request_id) DO NOTHING"
+  ).bind(
+    id,
+    await hash(crypto.randomUUID()),
+    product.sku,
+    product.price_id,
+    Date.now(),
+    env.CHECKOUT_ORIGIN,
+    input2.accountId,
+    input2.uid,
+    input2.agentName,
+    input2.accountId ? null : input2.accountName ?? null,
+    coupon,
+    JSON.stringify(params),
+    input2.requestId,
+    selection,
+    Number(live)
+  ).run();
+  const saved = await find();
+  if (saved.selection !== selection)
+    reject2(409, "Purchase request already used for another selection");
+  return { order_id: saved.id };
+}
+__name(createAccountOrder, "createAccountOrder");
+async function resumeAccountOrder(env, uid, orderId, accountId) {
+  const { db, stripe, live } = configured2(env);
+  await buyerLimit(env, uid);
+  const order = await db.prepare(
+    accountId ? "SELECT * FROM checkout_orders WHERE id = ? AND account_id = ?" : "SELECT * FROM checkout_orders WHERE id = ? AND created_by = ? AND account_name IS NOT NULL"
+  ).bind(orderId, accountId || uid).first();
+  if (!order) reject2(404, "Order not found");
+  const version = order.request_version ?? 1;
+  const embedded = version === 2;
+  if (version < 2 && !order.session_id)
+    reject2(
+      409,
+      "Legacy checkout needs support reconciliation. Do not start another order."
+    );
+  if (version >= 2) {
+    if (embedded) publishableKey(env);
+    if (order.request_livemode !== Number(live))
+      reject2(409, "Order mode changed. Contact support.");
+  }
+  const sessionId = order.session_id || (await createSession(order, env)).id;
+  const session = await stripe.checkout.sessions.retrieve(sessionId, {
+    expand: ["line_items"]
+  });
+  if (session.livemode !== live || session.mode !== "subscription" || session.metadata?.order_id !== orderId || session.line_items?.data.length !== 1 || session.line_items.data[0].price?.id !== order.price_id || session.line_items.data[0].quantity !== 1)
+    reject2(502, "Provider order mismatch");
+  if (session.ui_mode !== (embedded ? "embedded_page" : "hosted_page"))
+    reject2(502, "Provider presentation mismatch");
+  if (session.status === "complete") return { state: "complete" };
+  if (session.status === "expired") return { state: "expired" };
+  if (session.status !== "open") reject2(502, "Unexpected provider state");
+  if (embedded) {
+    if (session.ui_mode !== "embedded_page" || !session.client_secret)
+      reject2(502, "Provider presentation mismatch");
+    return {
+      state: "embedded",
+      client_secret: session.client_secret,
+      publishable_key: publishableKey(env)
+    };
+  }
+  if (!session.url || new URL(session.url).origin !== "https://checkout.stripe.com")
+    reject2(502, "Provider presentation mismatch");
+  return { state: "hosted", url: session.url };
+}
+__name(resumeAccountOrder, "resumeAccountOrder");
+async function setupStatus(db, orderId) {
+  const row = await db.prepare("SELECT state FROM runner_orders WHERE order_id = ?").bind(orderId).first();
+  return row?.state === "built" ? "ready" : row?.state === "building" ? "in_progress" : row?.state === "halted" ? "stopped" : "pending";
+}
+__name(setupStatus, "setupStatus");
+async function accountOrderStatus(env, accountId, orderId) {
+  const { db, stripe, live } = configured2(env);
+  const order = await db.prepare("SELECT * FROM checkout_orders WHERE id = ? AND account_id = ?").bind(orderId, accountId).first();
+  if (!order) reject2(404, "Order not found");
+  return {
+    ...await status(order, stripe, live),
+    setup: await setupStatus(db, orderId)
+  };
+}
+__name(accountOrderStatus, "accountOrderStatus");
+async function firstBoxStatus(env, uid, orderId) {
+  const { db, stripe, live } = configured2(env);
+  const order = await db.prepare("SELECT * FROM checkout_orders WHERE id = ? AND created_by = ?").bind(orderId, uid).first();
+  if (!order) reject2(404, "Order not found");
+  return {
+    ...await status(order, stripe, live),
+    account_id: order.account_id,
+    // A safe route hint for old /?order= returns, not payment authority.
+    purchase_account: order.account_name ? null : order.account_id,
+    setup: await setupStatus(db, orderId)
+  };
+}
+__name(firstBoxStatus, "firstBoxStatus");
+function shownPrice(product, price) {
+  return product.price_aud_month == null || price.currency === "aud" && price.unit_amount === Math.round(product.price_aud_month * 100);
+}
+__name(shownPrice, "shownPrice");
+async function accountProducts(env, accountId = null) {
+  const { db, live } = configured2(env);
+  const automatic = stripeTax(env);
+  const gst = automatic || gstRates(env) ? 10 : 0;
+  const cancel = /^bpc_[A-Za-z0-9]{1,64}$/.test(env.PORTAL_CONFIGURATION || "");
+  const granted = /* @__PURE__ */ new Set();
+  if (live && accountId) {
+    const known = coupons(env);
+    const { results } = await db.prepare("SELECT sku, promotion FROM account_grants WHERE account_id = ?").bind(accountId).all();
+    for (const g of results ?? [])
+      if (known[g.promotion]?.products.includes(g.sku)) granted.add(g.sku);
+  }
+  return catalogue(env).map((p) => ({
+    sku: p.sku,
+    label: p.label,
+    ...p.price_aud_month != null ? {
+      price_aud_month: p.price_aud_month,
+      gst_percent: gst,
+      ...gst && automatic ? { gst_australia_only: true } : {}
+    } : {},
+    ...p.summary ? { summary: p.summary } : {},
+    ...p.router_budget_aud_month != null ? { ai_allowance: true } : {},
+    cancel_anytime: cancel,
+    on_sale: !live || p.price_state === "locked" || granted.has(p.sku)
+  }));
+}
+__name(accountProducts, "accountProducts");
+
+// worker/claws.ts
+var hostnamePattern = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/;
+function parseClaws(raw) {
+  if (!raw) return [];
+  const value = JSON.parse(raw);
+  if (!Array.isArray(value)) throw new Error("claws must be a JSON array");
+  return value.filter(
+    (c) => typeof c === "object" && c !== null && typeof c.name === "string" && typeof c.hostname === "string" && hostnamePattern.test(c.hostname)
+  );
+}
+__name(parseClaws, "parseClaws");
+function clawsFor(email, records, on = []) {
+  const address = email.trim().toLowerCase();
+  const at2 = address.lastIndexOf("@");
+  if (at2 < 1) return [];
+  const domain = address.slice(at2 + 1);
+  return records.filter(
+    (c) => !c.account && ((c.emails ?? []).some((e) => e.toLowerCase() === address) || (c.email_domains ?? []).some((d) => d.toLowerCase() === domain))
+  ).concat(on).map((c) => ({
+    name: c.name,
+    label: c.label || c.name,
+    url: `https://${c.hostname}/`,
+    status: c.status,
+    version: c.version
+  })).sort((a, b) => a.label.localeCompare(b.label));
+}
+__name(clawsFor, "clawsFor");
 
 // worker/keycloak.ts
 var SIGNIN_RULES = [

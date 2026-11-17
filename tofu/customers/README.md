@@ -153,6 +153,17 @@ sudo mint-token mint <client id>-gw-backups \
   --env-file /etc/arcforge/secrets/customers/<client id>-backup.env
 ```
 
+With the standing backup minter on (#812 Route A,
+`platform_backup_minter_enabled`), no person mints this key. The order runner
+runs `platform-order-setup backup-key <box id> <commit>` at stage 7, and that
+job runs `mint-token backup-key <box id> --allow-ip ...`. It is the same
+token, made with the minter (an R2-only Cloudflare member's token in OpenBao
+`secret/platform/cloudflare/backup-minter`, read by the gateway with no
+approval), not with the master. Before it is turned on, Arc's job
+`1166 order-minter-check <commit>` proves at Cloudflare that the minter can
+make this key and nothing wider: no other bucket, no account R2 write, no
+DNS, no token that makes tokens. The probe tokens are deleted at once.
+
 Then `sudo -n platform-customer-gateway check|apply <client id> <commit on
 main>` (gateway-runner role) runs `playbooks/openclaw-gateway.yml` for that
 customer, with the tunnel token from `host_secrets` and this key pair. To

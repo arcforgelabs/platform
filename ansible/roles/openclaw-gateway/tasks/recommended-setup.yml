@@ -18,6 +18,13 @@
          | combine(openclaw_gateway_recommended_setup, recursive=True, list_merge='replace') -%}
       {{ merged | combine({'gateway': merged.gateway | combine({'auth': openclaw_gateway_recommended_setup.gateway.auth})}) }}
 
+# The plan's routing default is a first default only: a default model the box
+# already has stays, so a person's own pick survives every role run.
+- name: Keep the box's own default model
+  ansible.builtin.set_fact:
+    openclaw_gateway_config_want: "{{ openclaw_gateway_config_want | combine({'agents': {'defaults': {'model': openclaw_gateway_config_now.agents.defaults.model}}}, recursive=True) }}"
+  when: ((openclaw_gateway_config_now.agents | default({})).defaults | default({})).model | default(none) is not none
+
 # Internal role policy has one owner: remove old custom definitions/GitHub
 # assignments rather than retaining a privilege beside the reviewed roster.
 - name: Replace internal role policy without retaining legacy grants
@@ -65,6 +72,16 @@
   environment: "{{ openclaw_gateway_env }}"
   changed_when: false
   check_mode: false
+
+# Box keys left the state folder (platform#1052): every backup takes
+# ~/.openclaw, so the old copy goes once the valid config names ~/.arcforge.
+- name: Remove the old keys file from the state folder
+  ansible.builtin.file:
+    path: "{{ openclaw_gateway_home }}/.openclaw/secrets.json"
+    state: absent
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  when: not ansible_check_mode
 
 # Not a handler: the Gateway must be up before the checks later in this run.
 - name: Start the Gateway # noqa: no-handler

@@ -16,7 +16,7 @@ import { extname, resolve } from 'node:path'
 // Nothing calls a real provider. Separate real sandbox acceptance is required.
 for (const width of [390, 1280]) {
   test(
-    'authenticated embedded purchase and reload recovery at ' + width,
+    'authenticated purchase on the Stripe page and reload recovery at ' + width,
     async ({ browser }) => {
       const dir = mkdtempSync(resolve(tmpdir(), 'embedded-browser-'))
       const fixture = resolve(dir, 'entry.ts')
@@ -160,7 +160,7 @@ for (const width of [390, 1280]) {
                     params = new URLSearchParams(body)
                   const id = params.get('metadata[order_id]')!,
                     key = request.headers.get('idempotency-key')!
-                  expect(key).toBe('checkout-v2-' + id)
+                  expect(key).toBe('checkout-v3-' + id)
                   const row = await db
                     .prepare(
                       'SELECT request_params FROM checkout_orders WHERE id = ?'
@@ -168,7 +168,7 @@ for (const width of [390, 1280]) {
                     .bind(id)
                     .first<{ request_params: string }>()
                   expect(JSON.parse(row!.request_params).ui_mode).toBe(
-                    'embedded_page'
+                    'hosted_page'
                   )
                   if (snapshots.has(key)) expect(body).toBe(snapshots.get(key))
                   else snapshots.set(key, body)
@@ -198,7 +198,8 @@ for (const width of [390, 1280]) {
                     id: 'cs_' + id,
                     livemode: false,
                     mode: 'subscription',
-                    ui_mode: 'embedded_page',
+                    ui_mode: 'hosted_page',
+                    url: 'https://checkout.stripe.com/c/' + id,
                     status: complete ? 'complete' : 'open',
                     metadata: { order_id: id },
                     line_items: {
@@ -282,11 +283,26 @@ for (const width of [390, 1280]) {
               contentType: 'text/javascript',
               body: 'window.Stripe=function(){return {createEmbeddedCheckoutPage:async function(options){const secret=await options.fetchClientSecret();if(secret!=="synthetic-private")throw Error("Invalid fixture");let frame;const receive=function(e){if(e.origin==="https://checkout.stripe.com"&&e.data==="synthetic-complete")options.onComplete()};window.addEventListener("message",receive);return{mount:function(node){frame=document.createElement("iframe");frame.title="Synthetic Stripe payment";frame.src="https://checkout.stripe.com/embedded-fixture";frame.style.width="100%";frame.style.height="180px";node.append(frame)},destroy:function(){frame?.remove();window.removeEventListener("message",receive)}}}}};',
             })
-          if (url.hostname === 'checkout.stripe.com')
+          if (url.hostname === 'checkout.stripe.com') {
+            // Stripe's own payment page, as a fixture: "Synthetic complete"
+            // goes to the session's success_url, as Stripe does.
+            const id = url.pathname.slice('/c/'.length)
+            const done = new URLSearchParams(
+              snapshots.get('checkout-v3-' + id) || ''
+            ).get('success_url')!
+            // The Worker's logical origin stands for this loopback server.
+            expect(done.startsWith(logicalOrigin + '/purchase/' + id)).toBe(
+              true
+            )
+            const back = origin + done.slice(logicalOrigin.length)
             return route.fulfill({
               contentType: 'text/html; charset=utf-8',
-              body: "<h2>Synthetic Stripe payment — no real card</h2><p>Synthetic summary only; no provider or card data.</p><button onclick=\"parent.postMessage('synthetic-complete','*')\">Synthetic complete</button>",
+              body:
+                '<h1>Synthetic Stripe payment, no real card</h1><a href=' +
+                JSON.stringify(back) +
+                '>Synthetic complete</a>',
             })
+          }
           throw new Error('External browser network refused: ' + url.origin)
         })
         const doc = await page.goto(origin + '/')
@@ -320,23 +336,27 @@ for (const width of [390, 1280]) {
           page.getByRole('button', { name: 'Resume this order' })
         ).toBeVisible()
         const order = new URL(page.url()).pathname.split('/').at(-1)!
+        const purchaseUrl = page.url()
         await page.getByRole('button', { name: 'Resume this order' }).click()
+        // Stripe's own payment page (Samuel, 17 Nov 2026), not a frame.
+        await expect(page).toHaveURL('https://checkout.stripe.com/c/' + order)
         await expect(
-          page
-            .frameLocator('iframe')
-            .getByRole('heading', { name: /Synthetic Stripe payment/ })
+          page.getByRole('heading', { name: /Synthetic Stripe payment/ })
         ).toBeVisible()
         expect(sessionCreates).toBe(2)
-        await page.screenshot({
-          path: test.info().outputPath('embedded-payment.png'),
-          fullPage: true,
-        })
-        await page.reload()
-        await expect(page.locator('iframe')).toBeVisible()
+        // The same order page opens the same Stripe session again.
+        await page.goto(purchaseUrl)
+        await expect(page).toHaveURL('https://checkout.stripe.com/c/' + order)
         expect(sessionCreates).toBe(2)
         expect(
           await db.prepare('SELECT count(*) n FROM checkout_orders').first('n')
         ).toBe(1)
+        complete = true
+        await page.getByRole('link', { name: 'Synthetic complete' }).click()
+        await expect(page).toHaveURL(purchaseUrl)
+        await expect(page.getByRole('status')).toHaveText(
+          'Payment not confirmed yet. Setup pending.'
+        )
         const storage = await page.evaluate(() =>
           JSON.stringify([localStorage, sessionStorage])
         )
@@ -347,15 +367,6 @@ for (const width of [390, 1280]) {
           order
         )
         expect(status).not.toContain('synthetic-private')
-        complete = true
-        await page
-          .frameLocator('iframe')
-          .getByRole('button', { name: 'Synthetic complete' })
-          .click()
-        await expect(page.locator('iframe')).toHaveCount(0)
-        await expect(page.getByRole('status')).toHaveText(
-          'Payment not confirmed yet. Setup pending.'
-        )
         expect(
           await db
             .prepare('SELECT paid_at FROM checkout_orders WHERE id = ?')
@@ -420,26 +431,22 @@ for (const width of [390, 1280]) {
           page.getByLabel('Account name', { exact: true })
         ).toHaveCount(0)
         await page.getByRole('button', { name: 'Continue to payment' }).click()
-        await expect(page).toHaveURL(/\/purchase\/[0-9a-f-]+\?account=c7k2mq$/)
-        await expect(page.locator('iframe')).toBeVisible()
+        await expect(page).toHaveURL(/^https:\/\/checkout\.stripe\.com\/c\//)
         const second = new URL(page.url()).pathname.split('/').at(-1)!
-        const secondUrl = page.url()
+        const secondUrl = origin + '/purchase/' + second + '?account=c7k2mq'
+        // Navigating away before payment must resume this order, not create another.
+        await page.goto(origin + '/create-agent')
         const pendingIntent = await page.evaluate(() =>
           sessionStorage.getItem('purchase-intent')
         )
-        // Navigating away before payment must resume this order, not create another.
-        await page.goto(origin + '/create-agent')
+        expect(JSON.parse(pendingIntent!).order_id).toBe(second)
         await page.getByRole('radio', { name: 'Personal' }).check()
         await page.getByRole('button', { name: 'Continue to payment' }).click()
-        await expect(page).toHaveURL(secondUrl)
-        await expect(page.locator('iframe')).toBeVisible()
+        await expect(page).toHaveURL('https://checkout.stripe.com/c/' + second)
         expect(sessionCreates).toBe(3)
         complete = true
-        await page
-          .frameLocator('iframe')
-          .getByRole('button', { name: 'Synthetic complete' })
-          .click()
-        await expect(page.locator('iframe')).toHaveCount(0)
+        await page.getByRole('link', { name: 'Synthetic complete' }).click()
+        await expect(page).toHaveURL(secondUrl)
         await page.reload()
         await expect(page.getByRole('status')).toContainText(
           'Payment not confirmed yet.'
@@ -467,29 +474,33 @@ for (const width of [390, 1280]) {
         await page.goto(origin + '/create-agent')
         await page.getByRole('radio', { name: 'Personal' }).check()
         await page.getByRole('button', { name: 'Continue to payment' }).click()
-        await expect(page.locator('iframe')).toBeVisible()
-        expect(new URL(page.url()).pathname.split('/').at(-1)).not.toBe(second)
+        await expect(page).toHaveURL(/^https:\/\/checkout\.stripe\.com\/c\//)
+        const third = new URL(page.url()).pathname.split('/').at(-1)!
+        expect(third).not.toBe(second)
         expect(
           await db.prepare('SELECT count(*) n FROM checkout_orders').first('n')
         ).toBe(3)
         expect(sessionCreates).toBe(4)
-        const thirdUrl = page.url()
-        const thirdIntent = await page.evaluate(() =>
-          sessionStorage.getItem('purchase-intent')
-        )
+        const thirdUrl = origin + '/purchase/' + third + '?account=c7k2mq'
         complete = true
         paid = true
         await page.goto(secondUrl)
         await expect(page.getByRole('status')).toContainText(
           'Payment confirmed.'
         )
+        // Confirming the second order keeps the third order's intent.
         expect(
-          await page.evaluate(() => sessionStorage.getItem('purchase-intent'))
-        ).toBe(thirdIntent)
+          JSON.parse(
+            (await page.evaluate(() =>
+              sessionStorage.getItem('purchase-intent')
+            ))!
+          ).order_id
+        ).toBe(third)
         complete = false
         paid = false
         await page.goto(thirdUrl)
-        await expect(page.locator('iframe')).toBeVisible()
+        await expect(page).toHaveURL('https://checkout.stripe.com/c/' + third)
+        await page.goto(origin + '/create-agent')
         role = 'member'
         const privateResponse = await page.evaluate(async (id) => {
           const r = await fetch(
@@ -504,8 +515,10 @@ for (const width of [390, 1280]) {
         }, second)
         expect(privateResponse.status).toBe(403)
         expect(privateResponse.body).not.toContain('synthetic-private')
-        await page.reload()
+        // A member cannot open the Owner's payment: no redirect to Stripe.
+        await page.goto(thirdUrl)
         await expect(page.getByRole('alert')).toBeVisible()
+        expect(page.url()).toBe(thirdUrl)
         await expect(page.locator('iframe')).toHaveCount(0)
         expect(sessionCreates).toBe(4)
         expect(violations).toEqual([])

@@ -1,7 +1,7 @@
 import type { PageProps } from 'keycloakify/login/pages/PageProps'
 import type { KcContext } from '../KcContext'
 import type { I18n } from '../i18n'
-import { primaryButton, quietLink, secondaryButton, summary } from '../ui'
+import { lead, primaryButton, quietLink, secondaryButton, summary } from '../ui'
 
 type Props = PageProps<
   Extract<KcContext, { pageId: 'login-verify-email.ftl' }>,
@@ -30,7 +30,7 @@ export default function LoginVerifyEmail(props: Props) {
       classes={classes}
       headerNode={sent ? 'Check your email' : 'Confirm your email'}
     >
-      <p className='mb-6'>
+      <p className={lead}>
         {sent ? (
           <>Open the link we sent to {address}.</>
         ) : (

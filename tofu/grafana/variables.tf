@@ -45,8 +45,14 @@ variable "irm_username" {
 
 variable "series_budget" {
   type        = number
-  default     = 15000
-  description = "Active metric series above which a warning goes out (Pro plan, about US$52 a month at this level)."
+  default     = 9000
+  description = "Billed metric series above which a high alert goes out: a warning before the 10,000 that the Pro plan includes."
+}
+
+variable "overage_warn_usd" {
+  type        = number
+  default     = 5
+  description = "Grafana Cloud month-to-date overage in US dollars above which a high alert (email) goes out while the overage grows."
 }
 
 variable "dns_check" {
@@ -107,8 +113,8 @@ variable "sentry_console_project_id" {
 
 variable "sentry_plugin_version" {
   type        = string
-  description = "grafana-sentry-datasource version from the Grafana catalogue."
-  default     = "2.2.10"
+  description = "grafana-sentry-datasource version from the Grafana catalogue. Keep it equal to the live version: a different value replaces the plugin installation (2.2.11 live on 17 Nov 2026)."
+  default     = "2.2.11"
 }
 
 variable "sentry_upgrade_line" {

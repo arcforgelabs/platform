@@ -7,6 +7,7 @@ and the runner does not run while any gate is missing.
 """
 import importlib.machinery
 import importlib.util
+import io
 import json
 import os
 import re
@@ -14,6 +15,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 FILES = Path(__file__).resolve().parent.parent / "files"
 REPO = Path(__file__).resolve().parents[4]
@@ -474,6 +476,14 @@ class Gates(unittest.TestCase):
         self.assertIn("path: " + r.ENABLED + "\n", remove)
         self.assertIn("state: absent", remove)
         self.assertTrue(remove.rstrip().endswith("when: not platform_order_runner_enabled"))
+        # The standing backup minter's marker follows its own reviewed switch (#812 Route A).
+        write, remove = task("Write the backup minter enabled marker"), task("Remove the backup minter enabled marker")
+        self.assertIn("dest: " + r.BACKUP_MINTER_ENABLED + "\n", write)
+        self.assertTrue(write.rstrip().endswith("when: platform_backup_minter_enabled"))
+        self.assertIn("path: " + r.BACKUP_MINTER_ENABLED + "\n", remove)
+        self.assertTrue(remove.rstrip().endswith("when: not platform_backup_minter_enabled"))
+        defaults = (FILES.parent / "defaults" / "main.yml").read_text()
+        self.assertIn("\nplatform_backup_minter_enabled: false\n", defaults)
         # The marker is there before a timer starts.
         self.assertLess(names.index("Write the order runner enabled marker"), names.index("Start (or stop) each order runner worker timer"))
         read = task("Read the order runner gates")
@@ -625,6 +635,7 @@ class FakeGitHub:
         self.pr = None
         self.merged = False
         self.calls = []
+        self.comments = []  # comment bodies, in order
 
     def __call__(self, method, path, body=None):
         self.calls.append((method, path))
@@ -634,6 +645,7 @@ class FakeGitHub:
             self.issues.append({"number": 900 + len(self.issues), "body": body["body"], "labels": body["labels"]})
             return {"number": self.issues[-1]["number"]}
         if method == "POST" and path.endswith("/comments"):
+            self.comments.append(body["body"])
             return {}
         if method == "PATCH" and "/issues/" in path:
             assert body == {"state": "closed", "state_reason": "completed"}
@@ -1179,10 +1191,30 @@ class FakeTofu:
         return b""
 
 
+class ToolsMoved(unittest.TestCase):
+    def test_a_worker_that_waited_through_a_role_run_stops(self):
+        with tempfile.TemporaryDirectory() as d:
+            old, new = os.path.join(d, "releases", "a" * 40), os.path.join(d, "releases", "b" * 40)
+            os.makedirs(old)
+            os.makedirs(new)
+            current = os.path.join(d, "current")
+            os.symlink(old, current)
+            self.assertFalse(r.tools_moved(old, current))
+            os.remove(current)
+            os.symlink(new, current)
+            self.assertTrue(r.tools_moved(old, current))
+            self.assertFalse(r.tools_moved("/usr/local", current))
+
+    def test_the_check_runs_right_after_the_role_lock(self):
+        source = Path(r.__file__).read_text()
+        lock = source.index("role = rs.host_lock(rs.ROLE_LOCK, shared=True")
+        self.assertLess(source.index("if tools_moved():", lock), source.index("token_tool = ", lock))
+
+
 class BuildBox(unittest.TestCase):
     BOX = "bx4k9t"
 
-    def run_build(self, state_dir, tofu, gateway=lambda mode, box, sha: 0, backup=lambda box: None, state=None,
+    def run_build(self, state_dir, tofu, gateway=lambda mode, box, sha: 0, backup=lambda box, sha: None, state=None,
                   console_busy=False):
         gh, api, kc = FakeGitHub(), FakeAPI(), []
         gh.issues.append({"number": 901, "body": r.record_marker(ORDER_A)})
@@ -1272,6 +1304,40 @@ class BuildBox(unittest.TestCase):
             self.assertIn(("PATCH", f"/repos/{r.REPO}/issues/901"), gh.calls)
             self.assertEqual(api.reports[-1], (ORDER_A, "built", 9, self.BOX))
 
+    def test_an_order_before_stage_4_builds_at_the_newest_main_when_its_file_is_unchanged(self):
+        # Order 2a294471 stopped at stage 4 on a code fault: the reviewed fix on
+        # main must reach it, so stages 4, 7 and 8 use the newest main.
+        rendered = "id: c7k2mq\n"
+        for on_main, want in ((rendered, NEWEST), ("id: c7k2mq\nboxes: []\n", MERGE), (None, MERGE)):
+            with self.subTest(want=want, on_main=on_main), tempfile.TemporaryDirectory() as d:
+                if on_main is not None:
+                    os.makedirs(os.path.join(d, NEWEST[:1], r.CUSTOMERS))
+                    Path(d, NEWEST[:1], r.CUSTOMERS, "c7k2mq.yaml").write_text(on_main)
+                tofu = FakeTofu({BOX_STATE: [box_plan(self.BOX)], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
+                ran, keys = [], []
+                state = {"order": order(), "box": self.BOX, "build": "standard", "merge": MERGE, "record": 901,
+                         "rendered": rendered}
+                done, gh, api, kc = self.run_build(d, tofu, state=state,
+                                                   gateway=lambda mode, box, sha: ran.append(sha) or 0,
+                                                   backup=lambda box, sha: keys.append(sha))
+                self.assertEqual(done["build_sha"], want)
+                self.assertEqual({tree for stack, _, tree in tofu.trees if stack == BOX_STATE}, {os.path.join(d, want[:1])})
+                self.assertEqual((ran, keys), ([want, want], [want]))
+                said = [c for c in gh.comments if "builds at" in c]
+                self.assertEqual(len(said), 1 if want == NEWEST else 0)
+
+    def test_a_started_stage_4_keeps_its_commit(self):
+        # After stage 4 the order never moves to a newer main.
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, NEWEST[:1], r.CUSTOMERS))
+            Path(d, NEWEST[:1], r.CUSTOMERS, "c7k2mq.yaml").write_text("id: c7k2mq\n")
+            tofu = FakeTofu({BOX_STATE: [], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
+            ran = []
+            state = {"order": order(), "box": self.BOX, "build": "standard", "merge": MERGE, "record": 901,
+                     "rendered": "id: c7k2mq\n", "done": [4], "customers_plan": []}
+            done, gh, api, kc = self.run_build(d, tofu, state=state, gateway=lambda mode, box, sha: ran.append(sha) or 0)
+            self.assertEqual((done["build_sha"], ran), (MERGE, [MERGE, MERGE]))
+
     def test_a_plan_with_anything_else_is_never_applied(self):
         extra = [change('module.gateway["c0test"].module.host.linode_instance.gateway', ["update"], "linode_instance")]
         with tempfile.TemporaryDirectory() as d:
@@ -1323,7 +1389,7 @@ class BuildBox(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             key = os.path.join(d, "{box}-backup.env")
             tofu = FakeTofu({BOX_STATE: [box_plan(self.BOX)], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
-            backup = lambda box: r.attended_backup_key(box, key)
+            backup = lambda box, sha: r.attended_backup_key(box, key)
             with self.assertRaises(r.Wait):
                 _, gh, _, _ = self.run_build(d, tofu, backup=backup)
             saved = r.load_state(d, ORDER_A)
@@ -1339,6 +1405,40 @@ class BuildBox(unittest.TestCase):
             self.assertEqual(state["done"], [4, 5, 6, 7, 8, 9])
             self.assertEqual(api.reports[-1], (ORDER_A, "built", 9, self.BOX))
 
+    def test_stage_7_with_the_standing_minter_runs_the_fixed_job_with_no_person(self):
+        with tempfile.TemporaryDirectory() as d:
+            key = os.path.join(d, "{box}-backup.env")
+            enabled = os.path.join(d, "backup-minter.enabled")
+            ran = []
+
+            def job(argv):
+                ran.append(argv)
+                Path(key.format(box=argv[2])).write_text("")
+                return 0
+            backup = lambda box, sha: r.standing_backup_key(box, sha, job, enabled, key)
+            tofu = FakeTofu({BOX_STATE: [box_plan(self.BOX)], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
+            # Off: the attended wait, as before. No job runs.
+            with self.assertRaises(r.Wait):
+                self.run_build(d, tofu, backup=backup)
+            self.assertEqual(ran, [])
+            # On: the next tick mints with the fixed job at the order's merge commit, and the build goes on.
+            Path(enabled).write_text("platform_backup_minter_enabled\n")
+            state, gh, api, _ = self.run_build(d, tofu, backup=backup, state=r.load_state(d, ORDER_A))
+            self.assertEqual(ran, [[r.ORDER_SETUP, "backup-key", self.BOX, MERGE]])
+            self.assertEqual(state["done"], [4, 5, 6, 7, 8, 9])
+            # A key file that is there is the key: no second mint.
+            r.standing_backup_key(self.BOX, MERGE, job, enabled, key)
+            self.assertEqual(len(ran), 1)
+
+    def test_a_standing_mint_that_fails_or_leaves_no_file_stops_the_order(self):
+        with tempfile.TemporaryDirectory() as d:
+            key = os.path.join(d, "{box}-backup.env")
+            enabled = os.path.join(d, "backup-minter.enabled")
+            Path(enabled).write_text("")
+            for job, text in ((lambda argv: 3, "exited 3"), (lambda argv: 0, "not there")):
+                with self.subTest(text=text), self.assertRaisesRegex(Refused, text):
+                    r.standing_backup_key(self.BOX, MERGE, job, enabled, key)
+
     def test_stage_8_sets_the_router_policy_once_before_the_role_run(self):
         with tempfile.TemporaryDirectory() as d:
             tofu = FakeTofu({BOX_STATE: [box_plan(self.BOX)], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
@@ -1351,7 +1451,7 @@ class BuildBox(unittest.TestCase):
                 yield d
 
             deps = {"api": api, "gh": gh, "state": d, "checkout": checkout, "tofu": tofu,
-                    "keycloak_new_box": lambda *a: None, "backup_key": lambda box: None,
+                    "keycloak_new_box": lambda *a: None, "backup_key": lambda box, sha: None,
                     "router": lambda box, account, sku, dest: order_seen.append((box, account, sku)) or "policy set",
                     "gateway": lambda mode, box, sha: ran.append(mode) or 0}
             state = {"order": order(), "box": self.BOX, "build": "standard", "merge": MERGE, "record": 901}
@@ -1381,7 +1481,7 @@ class BuildBox(unittest.TestCase):
                 yield d
 
             deps = {"api": api, "gh": gh, "state": d, "checkout": checkout, "tofu": tofu, "now": lambda: next(clock),
-                    "keycloak_new_box": lambda *a: None, "backup_key": lambda box: None, "gateway": lambda *a: 0}
+                    "keycloak_new_box": lambda *a: None, "backup_key": lambda box, sha: None, "gateway": lambda *a: 0}
             done = r.build_box(state, deps)
             self.assertEqual(sorted(done["times"], key=lambda k: (k != "paid", k)), ["paid", "1", "3", "4", "5", "6", "7", "8", "9"])
             lines = r.timing_lines(done["times"])
@@ -1400,6 +1500,92 @@ class BuildBox(unittest.TestCase):
         for stack, args in calls:
             fixed = tuple(a.replace(d, r.STATE) for a in args)
             self.assertTrue(gate.allowed(stack, *fixed), (stack, fixed))
+
+
+class StopErrorLines(unittest.TestCase):
+    """#1459: a failed tofu step says why on the Deploy record, with no secret."""
+
+    TOFU_ERR = (
+        "\u2577\n"
+        "\u2502 Error: error creating bare metal server: {\"error\":\"Insufficient account limit\",\"status\":400}\n"
+        "\u2502 \n"
+        "\u2502   with module.team_server[\"c235hc\"].vultr_bare_metal_server.gateway,\n"
+        "\u2502   on ../modules/gateway/main.tf line 12:\n"
+        "\u2502   token = \"abc\"\n"
+        "\u2502   password_hash = \"" + "A" * 40 + "\"\n"
+        "\u2575\n")
+
+    def test_error_lines_keep_the_diagnostic_and_drop_secretish_lines(self):
+        got = r.error_lines("Refreshing state...\n" + self.TOFU_ERR)
+        self.assertTrue(got.startswith("Error: error creating bare metal server"))
+        self.assertIn("vultr_bare_metal_server.gateway", got)
+        self.assertNotIn("token", got)
+        self.assertNotIn("A" * 32, got)
+        self.assertNotIn("\u2502", got)
+
+    def test_no_error_line_gives_nothing_and_long_output_is_cut(self):
+        # No "Error:" line (a platform-tofu refusal): the last lines, still filtered.
+        self.assertEqual(r.error_lines("one\ntwo\nplatform-tofu: refused: x\ntoken=abc\n"), "one\ntwo\nplatform-tofu: refused: x")
+        got = r.error_lines("Error: x\n" + "\n".join("line %d" % i + "y" * 300 for i in range(40)))
+        self.assertLessEqual(len(got.splitlines()), 12)
+        self.assertTrue(all(len(line) <= 200 for line in got.splitlines()))
+
+    def test_a_failed_tofu_step_carries_its_error_lines(self):
+        import subprocess as sp
+        failed = sp.CompletedProcess([], 1, stdout=b"", stderr=self.TOFU_ERR.encode())
+        with mock.patch.object(sp, "run", return_value=failed), mock.patch.object(r.sys, "stderr", io.StringIO()) as err, \
+                mock.patch.object(r.sys, "stdout", io.StringIO()):
+            with self.assertRaises(r.Refused) as caught:
+                r.tofu_runner("/bin/false")("/unused", "tofu/customers@box-c235hc", "apply", "x.tfplan")
+        self.assertEqual(str(caught.exception), "tofu apply in tofu/customers@box-c235hc exited 1")
+        self.assertIn("Insufficient account limit", caught.exception.detail)
+        self.assertIn("Insufficient account limit", err.getvalue(), "the journal still gets the full output")
+
+    def test_a_refusal_on_stdout_is_carried_too(self):
+        import subprocess as sp
+        failed = sp.CompletedProcess([], 1, stdout=b"platform-tofu: the order runner may not run: tofu apply\n", stderr=b"")
+        with mock.patch.object(sp, "run", return_value=failed), mock.patch.object(r.sys, "stderr", io.StringIO()), \
+                mock.patch.object(r.sys, "stdout", io.StringIO()) as out:
+            with self.assertRaises(r.Refused) as caught:
+                r.tofu_runner("/bin/false")("/unused", "tofu/customers@box-c235hc", "apply", "x.tfplan")
+        self.assertIn("may not run", caught.exception.detail)
+        self.assertIn("may not run", out.getvalue())
+
+    ANSIBLE_OUT = (
+        "TASK [openclaw-gateway : Show the team worktree plan] ****\n"
+        'ok: [c235hc] => {"msg": {"action": "refuse"}}\n'
+        "TASK [openclaw-gateway : Refuse a disk layout with no reviewed step] ****\n"
+        'fatal: [c235hc]: FAILED! => {"assertion": "x", "changed": false, "evaluated_to": false, '
+        '"msg": "No team worktree filesystem was made: root is not on a raid1 array."}\n'
+        "TASK [openclaw-gateway : Write the key] ****\n"
+        'fatal: [c235hc]: FAILED! => {"censored": "the output has been hidden", "changed": false}\n'
+        "TASK [openclaw-gateway : Read the token] ****\n"
+        'fatal: [c235hc]: FAILED! => {"changed": false, "msg": "bad token AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}\n'
+        "PLAY RECAP ****\nc235hc : ok=40 changed=0 unreachable=0 failed=1\n")
+
+    def test_a_failed_gateway_run_carries_the_failed_task_and_its_message(self):
+        got = r.ansible_error_lines(self.ANSIBLE_OUT).splitlines()
+        self.assertEqual(got[:2], ["TASK [openclaw-gateway : Refuse a disk layout with no reviewed step]",
+                                   "fatal: [c235hc]: FAILED! No team worktree filesystem was made: root is not on a raid1 array."])
+        self.assertEqual(got[2:4], ["TASK [openclaw-gateway : Write the key]", "fatal: [c235hc]: FAILED!"])
+        self.assertNotIn("A" * 32, "\n".join(got), "a secret-like message is left out")
+        self.assertNotIn("Show the team worktree plan", "\n".join(got), "only failed tasks")
+        self.assertEqual(r.ansible_error_lines("platform-customer-gateway: refused: ValueError: x\n"),
+                         "platform-customer-gateway: refused: ValueError: x")
+
+    def test_a_failed_gateway_run_stops_with_its_lines_and_the_journal_keeps_all(self):
+        import subprocess as sp
+        failed = sp.CompletedProcess([], 2, stdout=self.ANSIBLE_OUT.encode(), stderr=b"")
+        with mock.patch.object(sp, "run", return_value=failed), mock.patch.object(r.sys, "stderr", io.StringIO()), \
+                mock.patch.object(r.sys, "stdout", io.StringIO()) as out:
+            with self.assertRaises(r.Refused) as caught:
+                r.gateway_run(["/bin/false"], {}, "apply")
+        self.assertEqual(str(caught.exception), "platform-customer-gateway apply exited 2")
+        self.assertIn("root is not on a raid1 array", caught.exception.detail)
+        self.assertIn("PLAY RECAP", out.getvalue())
+        with mock.patch.object(sp, "run", return_value=sp.CompletedProcess([], 0, stdout=b"ok\n", stderr=b"")), \
+                mock.patch.object(r.sys, "stdout", io.StringIO()), mock.patch.object(r.sys, "stderr", io.StringIO()):
+            self.assertEqual(r.gateway_run(["/bin/true"], {}, "apply"), 0)
 
 
 if __name__ == "__main__":

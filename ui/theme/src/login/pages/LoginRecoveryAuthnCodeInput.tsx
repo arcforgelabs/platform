@@ -2,7 +2,7 @@ import { kcSanitize } from 'keycloakify/lib/kcSanitize'
 import type { PageProps } from 'keycloakify/login/pages/PageProps'
 import type { KcContext } from '../KcContext'
 import type { I18n } from '../i18n'
-import { input, primaryButton } from '../ui'
+import { input, lead, primaryButton } from '../ui'
 
 type Props = PageProps<
   Extract<KcContext, { pageId: 'login-recovery-authn-code-input.ftl' }>,
@@ -23,6 +23,10 @@ export default function LoginRecoveryAuthnCodeInput(props: Props) {
       headerNode='Use a recovery code'
       displayMessage={!messagesPerField.existsError('recoveryCodeInput')}
     >
+      <p className={lead}>
+        Enter one of the recovery codes you saved when you set up two-step
+        sign-in.
+      </p>
       <form
         id='kc-recovery-code-login-form'
         action={url.loginAction}

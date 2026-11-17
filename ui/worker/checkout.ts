@@ -1,6 +1,7 @@
 import Stripe from 'stripe'
 import { cancelWrite } from './cancel-feedback'
 import { creditEvent, meterOrder, type CreditsEnv } from './credits'
+import { reportPurchase, type ErrorsEnv } from './errors'
 
 // Optional until platform activation; missing bindings always fail closed.
 export interface CheckoutEnv {
@@ -414,14 +415,15 @@ async function createSession(
   // Stripe may prune keys after 24 hours. Never recreate an uncertain old effect.
   if (Date.now() - order.created_at >= 23 * 3600000)
     reject(409, 'Order expired. Contact support before starting again.')
-  if (order.request_version === 2) {
+  // Versions 2 (embedded) and 3 (Stripe's page) replay their saved request.
+  if ((order.request_version ?? 1) >= 2) {
     if (order.request_livemode !== Number(live))
       reject(409, 'Order mode changed. Contact support.')
     if (!order.request_params) reject(409, 'Order needs support reconciliation')
     const session = await stripe.checkout.sessions.create(
       JSON.parse(order.request_params!) as Stripe.Checkout.SessionCreateParams,
       {
-        idempotencyKey: 'checkout-v2-' + order.id,
+        idempotencyKey: `checkout-v${order.request_version}-${order.id}`,
         apiVersion: '2026-10-28.endive',
       }
     )
@@ -671,9 +673,9 @@ async function webhook(
   // A signed reference is still not build authority. Backend re-fetches all facts.
   if (!orderId || !subscriptionId) reject(400, 'Missing order reference')
   const order = await db
-    .prepare('SELECT id FROM checkout_orders WHERE id = ?')
+    .prepare('SELECT id, sku FROM checkout_orders WHERE id = ?')
     .bind(orderId!)
-    .first()
+    .first<{ id: string; sku: string }>()
   if (!order) reject(400, 'Unknown order')
   const writes = [
     db
@@ -692,7 +694,8 @@ async function webhook(
   if (cancel) writes.push(cancel)
   // The first paid invoice marks the order paid (a record only: the build
   // still re-reads Stripe).
-  if (event.type === 'invoice.paid')
+  const marksPaid = event.type === 'invoice.paid' ? writes.length : -1
+  if (marksPaid >= 0)
     writes.push(
       db
         .prepare(
@@ -700,7 +703,15 @@ async function webhook(
         )
         .bind(Date.now(), orderId!)
     )
-  await db.batch(writes)
+  const done = await db.batch(writes)
+  // Tell Samuel once per order, when this event is the one that marked it
+  // paid (errors.ts reportPurchase). A Stripe retry finds paid_at set and
+  // sends nothing.
+  if (marksPaid >= 0 && done[marksPaid]?.meta?.changes === 1)
+    await reportPurchase(
+      { id: orderId!, sku: order!.sku, live },
+      env as ErrorsEnv
+    )
   if (event.type === 'invoice.paid') await openAccount(db, orderId!, accounts)
   // Failure after commit returns 503: Stripe retry or scheduled replay drains SAME queue.
   await flushCheckoutOutbox(env)
@@ -904,9 +915,18 @@ export async function createAccountOrder(
   const tax = checkoutTax(env, 'exclusive')
   // Every provider-create parameter is fixed BEFORE any subscription effect.
   // Retries do not read a changed catalogue, grant, origin or tax configuration.
+  // Version 3 (Samuel, 17 Nov 2026): Stripe's own full payment page, not
+  // the embedded form of version 2. The buyer comes back to the order page
+  // when done, or to the plan page on cancel. Version 2 orders keep their
+  // embedded session.
+  const back =
+    env.CHECKOUT_ORIGIN! +
+    '/purchase/' +
+    id +
+    (input.accountId ? '?account=' + input.accountId : '')
   const params: Stripe.Checkout.SessionCreateParams = {
     mode: 'subscription',
-    ui_mode: 'embedded_page',
+    ui_mode: 'hosted_page',
     line_items: [{ price: product!.price_id, quantity: 1, ...tax.line }],
     ...tax.session,
     client_reference_id: id,
@@ -915,16 +935,13 @@ export async function createAccountOrder(
     ...(coupon ? { discounts: [{ coupon }] } : {}),
     payment_method_collection: 'if_required',
     adaptive_pricing: { enabled: false },
-    redirect_on_completion: 'if_required',
-    return_url:
-      env.CHECKOUT_ORIGIN! +
-      '/purchase/' +
-      id +
-      (input.accountId ? '?account=' + input.accountId : ''),
+    success_url: back,
+    cancel_url:
+      env.CHECKOUT_ORIGIN! + (input.accountId ? '/create-agent' : '/'),
   }
   await db
     .prepare(
-      'INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin, account_id, created_by, agent_name, account_name, coupon, request_version, request_params, request_id, selection, request_livemode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 2, ?, ?, ?, ?) ON CONFLICT(created_by, request_id) DO NOTHING'
+      'INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin, account_id, created_by, agent_name, account_name, coupon, request_version, request_params, request_id, selection, request_livemode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 3, ?, ?, ?, ?) ON CONFLICT(created_by, request_id) DO NOTHING'
     )
     .bind(
       id,
@@ -973,15 +990,18 @@ export async function resumeAccountOrder(
     .bind(orderId, accountId || uid)
     .first<Order>()
   if (!order) reject(404, 'Order not found')
+  const version = order!.request_version ?? 1
+  // Version 2 is the embedded form; versions 1 and 3 are Stripe's own page.
+  const embedded = version === 2
   // Historical NULL-session rows may already have a hosted effect. Their tax
   // snapshot is unknown: reconcile, never change their body, key or UI mode.
-  if (order!.request_version !== 2 && !order!.session_id)
+  if (version < 2 && !order!.session_id)
     reject(
       409,
       'Legacy checkout needs support reconciliation. Do not start another order.'
     )
-  if (order!.request_version === 2) {
-    publishableKey(env)
+  if (version >= 2) {
+    if (embedded) publishableKey(env)
     if (order!.request_livemode !== Number(live))
       reject(409, 'Order mode changed. Contact support.')
   }
@@ -998,14 +1018,12 @@ export async function resumeAccountOrder(
     session.line_items.data[0].quantity !== 1
   )
     reject(502, 'Provider order mismatch')
-  if (order!.request_version === 2 && session.ui_mode !== 'embedded_page')
-    reject(502, 'Provider presentation mismatch')
-  if (order!.request_version !== 2 && session.ui_mode !== 'hosted_page')
+  if (session.ui_mode !== (embedded ? 'embedded_page' : 'hosted_page'))
     reject(502, 'Provider presentation mismatch')
   if (session.status === 'complete') return { state: 'complete' }
   if (session.status === 'expired') return { state: 'expired' }
   if (session.status !== 'open') reject(502, 'Unexpected provider state')
-  if (order!.request_version === 2) {
+  if (embedded) {
     if (session.ui_mode !== 'embedded_page' || !session.client_secret)
       reject(502, 'Provider presentation mismatch')
     return {

@@ -495,6 +495,7 @@ After the reviewed role run, the certificate route accepts these fixed checks:
 - wazuh-manager-check SHA
 - wazuh-agent-gateway-check SHA
 - wazuh-agent-keycloak-check SHA
+- wazuh-agent-staff-keycloak-check SHA (the live job and the check work only inside a door window: tofu/staff-keycloak-host README, Door)
 - wazuh-agent-openbao-check SHA, and the same for openbao-2, openbao-3, openbao-4, openbao-5 and openbao-unseal
 
 Each check uses the same host, source validation and locks as its live job.

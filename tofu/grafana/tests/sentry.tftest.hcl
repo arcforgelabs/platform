@@ -44,8 +44,8 @@ run "sentry_gate_on_reads_the_console_project" {
   }
 
   assert {
-    condition     = [for r in grafana_rule_group.console[0].rule : r.labels.severity] == ["high", "warning"]
-    error_message = "Console error is high (email), the upgrade line is warning."
+    condition     = [for r in grafana_rule_group.console[0].rule : r.labels.severity] == ["high", "warning", "info"]
+    error_message = "Console error is high (email), the upgrade line is warning, New purchase is info."
   }
 
   assert {
@@ -56,6 +56,11 @@ run "sentry_gate_on_reads_the_console_project" {
   assert {
     condition     = [for r in grafana_rule_group.console[0].rule : r.data[0].query_type] == [for r in grafana_rule_group.console[0].rule : jsondecode(r.data[0].model).queryType]
     error_message = "Each Sentry query must set query_type to its model queryType, as Grafana stores it."
+  }
+
+  assert {
+    condition     = strcontains(jsondecode(grafana_rule_group.console[0].rule[0].data[0].model).issuesQuery, "!has:notice") && strcontains(jsondecode(grafana_rule_group.console[0].rule[2].data[0].model).issuesQuery, "notice:purchase")
+    error_message = "A purchase notice is not a console error; New purchase reads only purchase notices."
   }
 
   assert {

@@ -119,6 +119,8 @@ provider "keycloak" {}
                 for attr in retained["attributes"]:
                     if attr["name"] in ("username", "email"):
                         attr["permissions"]["edit"] = ["admin"]
+                    if attr["name"] in ("firstName", "lastName"):
+                        attr.pop("required", None)
                     for values in (attr["permissions"], attr.get("required", {}), attr.get("selector", {})):
                         for name in values:
                             values[name].sort()
@@ -160,7 +162,7 @@ provider "keycloak" {}
             assert received[-1]["attributes"][-1]["name"] == "caf\u00e9", "negative control did not reproduce NFC rename"
             print("PASS: non-NFC identity refused by gate; real provider PUT negative control renames it")
             assert not unexpected, "unexpected provider routes: " + str(unexpected)
-            print("PASS: exact profile.tf + real provider 5.10.0 emitted complete stock/extended PUT, only two protected edit permissions + documented normalizations")
+            print("PASS: exact profile.tf + real provider 5.10.0 emitted complete stock/extended PUT, only two protected edit permissions, optional first/last name + documented normalizations")
     finally:
         server.shutdown()
         server.server_close()

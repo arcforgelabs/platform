@@ -40,7 +40,7 @@ def tasks(tags: str) -> str:
 # Facts every area reads: the host list, the identity and the service user.
 ALWAYS = ("Add one host for each box", "Check the customer identity",
           "Make the OpenClaw service user", "Set the service user's environment")
-CONFIG = ("Write ~/.openclaw/secrets.json", "Write the recommended setup in one write", "Validate the config")
+CONFIG = ("Write ~/.arcforge/secrets.json", "Write the recommended setup in one write", "Validate the config")
 BACKUPS = ("Initialise and test the R2 location",)
 CHECKS = ("Stop if anything else listens",)
 NEVER = ("Install the cloudflared service", "Leave the tailnet", "Install Node")
@@ -59,7 +59,7 @@ class ShortJobs(unittest.TestCase):
         listed = tasks(mode_tags()["backup-now"])
         for name in ALWAYS + CONFIG + BACKUPS + CHECKS:
             self.assertIn(name, listed)
-        self.assertLess(listed.index("Write ~/.openclaw/secrets.json"), listed.index(BACKUPS[0]))
+        self.assertLess(listed.index("Write ~/.arcforge/secrets.json"), listed.index(BACKUPS[0]))
 
     def test_no_short_job_touches_the_tunnel_or_the_runtime(self):
         for mode, tags in mode_tags().items():

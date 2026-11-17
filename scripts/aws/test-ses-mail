@@ -54,9 +54,14 @@ elif a[:2] == ["sesv2", "get-configuration-set-event-destinations"]:
 elif a[:2] == ["sns", "get-sms-attributes"]:
     print("0")
 elif a[:2] == ["organizations", "list-roots"]:
-    print("r-root")
+    on = os.path.exists(d + "/scp-on-root")
+    print("r-root" if "--query" in a else json.dumps({"Roots": [{"Id": "r-root", "PolicyTypes":
+          [{"Type": "SERVICE_CONTROL_POLICY", "Status": "ENABLED"}] if on else []}]}))
 elif a[:2] == ["organizations", "describe-organization"]:
-    print("[]")
+    # The real account said ENABLED here while its root had no SCPs (Deploy #1450).
+    print(json.dumps([{"Type": "SERVICE_CONTROL_POLICY", "Status": "ENABLED"}]))
+elif a[:2] == ["organizations", "enable-policy-type"]:
+    open(d + "/scp-on-root", "w").write(arg("--root-id"))
 elif a[:2] == ["organizations", "list-policies"] or a[:2] == ["organizations", "list-policies-for-target"]:
     print(json.dumps({"Policies": []}))
 elif a[:2] == ["organizations", "create-policy"]:
@@ -144,7 +149,11 @@ class SesMail(unittest.TestCase):
         log = self.log().splitlines()
         sms = next(i for i, l in enumerate(log) if "set-sms-attributes" in l)
         attach = next(i for i, l in enumerate(log) if "attach-policy" in l)
+        enable = next(i for i, l in enumerate(log) if "enable-policy-type" in l)
         self.assertLess(sms, attach)
+        # The root's own policy list decides, not describe-organization (Deploy #1450).
+        self.assertLess(enable, attach)
+        self.assertIn("--root-id r-root", log[enable])
         self.assertIn("MonthlySpendLimit=0", log[sms])
         self.assertIn("--target-id " + MAIL, log[attach])
         self.assertTrue(any("update-configuration-set-event-destination" in l and "DELIVERY_DELAY" not in l for l in log))
