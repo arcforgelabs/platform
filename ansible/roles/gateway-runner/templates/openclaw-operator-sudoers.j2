@@ -1,7 +1,7 @@
 # {{ ansible_managed }}
 Defaults:{{ platform_cert_operator.account }} env_reset, !requiretty
 # Forced entrypoint validates the fixed job and full SHA before these owners run.
-{{ platform_cert_operator.account }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-self ^[0-9a-f]{40}$, /usr/local/sbin/platform-role-self ^tools [0-9a-f]{40}$, /usr/local/sbin/platform-wazuh ^manager [0-9a-f]{40}( --check)?$, /usr/local/sbin/platform-wazuh ^agents prod-forge-gateway [0-9a-f]{40}( --check)?$, /usr/local/sbin/platform-wazuh ^agents prod-keycloak [0-9a-f]{40}( --check)?$, /usr/local/sbin/platform-wazuh ^agents prod-forge-openbao(-2|-3|-4|-5|-unseal)? [0-9a-f]{40}( --check)?$, /usr/local/sbin/platform-wazuh status, /usr/local/sbin/platform-wazuh alloy-pause
+{{ platform_cert_operator.account }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-self ^[0-9a-f]{40}$, /usr/local/sbin/platform-role-self ^tools [0-9a-f]{40}$, /usr/local/sbin/platform-wazuh ^manager [0-9a-f]{40}( --check)?$, /usr/local/sbin/platform-wazuh ^agents prod-forge-gateway [0-9a-f]{40}( --check)?$, /usr/local/sbin/platform-wazuh ^agents prod-keycloak [0-9a-f]{40}( --check)?$, /usr/local/sbin/platform-wazuh ^agents prod-staff-keycloak [0-9a-f]{40}( --check)?$, /usr/local/sbin/platform-wazuh ^agents prod-forge-openbao(-2|-3|-4|-5|-unseal)? [0-9a-f]{40}( --check)?$, /usr/local/sbin/platform-wazuh status, /usr/local/sbin/platform-wazuh alloy-pause
 {{ platform_cert_operator.account }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-device-pickup ^[1-9][0-9]*$
 # The go gate (#1306 step 1): a named-go job runs only after the open window gives its exact wire one turn.
 {{ platform_cert_operator.account }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-go-claim ^(--check )?[0-9a-f]{64}$

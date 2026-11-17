@@ -164,7 +164,7 @@ def request(command, config, data=None):
     if not started and command_checked.startswith("admit "):
         command_checked = command_checked[len("admit "):]
     pickup = re.fullmatch(r"781 device-pickup ([1-9][0-9]{0,6})", command_checked)
-    job = re.fullmatch(r"(role-run|wazuh-manager|wazuh-agent-(?:gateway|keycloak|openbao|openbao-2|openbao-3|openbao-4|openbao-5|openbao-unseal)|wazuh-manager-check|wazuh-agent-(?:gateway|keycloak|openbao|openbao-2|openbao-3|openbao-4|openbao-5|openbao-unseal)-check) [0-9a-f]{40}", command_checked)
+    job = re.fullmatch(r"(role-run|wazuh-manager|wazuh-agent-(?:gateway|keycloak|staff-keycloak|openbao|openbao-2|openbao-3|openbao-4|openbao-5|openbao-unseal)|wazuh-manager-check|wazuh-agent-(?:gateway|keycloak|staff-keycloak|openbao|openbao-2|openbao-3|openbao-4|openbao-5|openbao-unseal)-check) [0-9a-f]{40}", command_checked)
     team = re.fullmatch(r"846 team-(check|layout|apply|sandbox-test|restore-test|tunnel-proof|tunnel-proof-cleanup) [0-9a-f]{40}", command_checked)
     plan = re.fullmatch(r"tofu-plan-(arc-a2a|ci-runner|clawrouter-access|clawrouter-router|clawsweeper-worker|console|crabbox-coordinator|customers|docs-site|edge-logs|edge-rules|estate|gateway-widgets|github|grafana|keycloak|keycloak-host|maintenance-gateway|oce-canary|octopool|prod-forge-gateway|prod-forge-openbao|retire|staff-keycloak|staff-keycloak-host|stripe|tailscale|vultr-identities|wazuh-host|website|work-gateway|xforge-p4-backup|zone-security) [0-9a-f]{40}", command_checked)
     # Deploy gate step 4: no-stop job types (scripts/gateway/lanes.toml), Haven only.
