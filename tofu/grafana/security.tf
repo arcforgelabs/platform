@@ -147,6 +147,18 @@ locals {
       "{{ $labels.host }}: no Alloy metrics for 15 minutes",
       "gt",
     ]
+    # The gateway is the one control box: timed jobs, applies and builds stop
+    # when it stops. On 17 Nov 2026 a Linode host fault stopped it for 40
+    # minutes; Host silent fired after 15 and only sent an email. This rule
+    # is critical after 5 minutes: a phone page once IRM is on (irm.tf).
+    "Gateway silent" = [
+      local.prom,
+      "time() - max(last_over_time(timestamp(up{collector=\"alloy\",host=\"prod-forge-gateway\"})[1d:1m])) > 300",
+      "critical", "0s", "OK",
+      "prod-forge-gateway: no Alloy metrics for 5 minutes. Check the Linode console and tickets, then the recovery skill",
+      "gt",
+      { runbook = "https://github.com/arcforgelabs/platform/blob/main/.agents/skills/platform-gateway-recovery/SKILL.md" },
+    ]
     "Cloud audit poller stale" = [
       local.prom,
       "time() - max by (source) (cloud_audit_last_success_timestamp{collector=\"alloy\"}) > 600",

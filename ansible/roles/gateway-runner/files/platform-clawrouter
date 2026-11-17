@@ -45,6 +45,16 @@ meter (a timer, off until its Deploy record):
   day is cut and shrinks between polls. Only days the window covers from
   00:00 UTC count; the cut first day is skipped (it was sent whole while it
   was still covered).
+  The record of what was sent is STATE/sent.json. It lives only on this
+  gateway's disk, so a rebuilt gateway has none. With no sent.json the meter
+  sends nothing and stops, unless STATE/start names how to begin (the role
+  writes it from platform_clawrouter_meter_start for one run):
+    fresh     the first activation: every day in the window is sent;
+    baseline  after a rebuild: the router's totals now count as sent, so
+              nothing is sent twice. The use between the last send and the
+              rebuild is not billed (gateway outage review, 17 Nov 2026).
+  The marker is used once: it is removed after sent.json is written, and a
+  marker beside an existing sent.json is removed unused.
   The part not yet sent becomes one Metronome event "router_usage" for the
   account (Metronome ingest alias = account ID) with properties box and
   cost_micro_usd. transaction_id = router:<policy>:<day>:<total so far>, so a
@@ -462,12 +472,16 @@ def usage_events(policy: dict, totals: dict, sent: dict, now: float) -> list:
     return events
 
 
-def load_sent(state_dir: str) -> dict:
+START_MODES = ("fresh", "baseline")
+
+
+def load_sent(state_dir: str) -> dict | None:
+    """What was sent, or None when this gateway has no record (a first run or a rebuild)."""
     try:
         with open(os.path.join(state_dir, "sent.json")) as f:
             data = json.load(f)
     except FileNotFoundError:
-        return {}
+        return None
     if not isinstance(data, dict):
         raise Refused("the meter state cannot be read")
     return data
@@ -484,7 +498,21 @@ def save_sent(state_dir: str, data: dict) -> None:
 def meter(router: Router, ingest, state_dir: str = STATE, now: float | None = None) -> int:
     """One pass. ingest(events) sends one batch to Metronome. Returns events sent."""
     now = time.time() if now is None else now
-    sent = load_sent(state_dir)
+    sent, marker = load_sent(state_dir), os.path.join(state_dir, "start")
+    try:
+        with open(marker) as f:
+            start = f.read().strip()
+    except FileNotFoundError:
+        start = None
+    if sent is not None:
+        if start is not None:
+            os.unlink(marker)  # A record exists: the marker is not needed.
+        start = None
+    elif start not in START_MODES:
+        raise Refused("no meter record (sent.json) on this gateway: nothing sent, so no usage is sent twice. "
+                      "Set platform_clawrouter_meter_start (fresh or baseline) for one role run")
+    else:
+        sent = {}
     count = 0
     for policy in router.policies():
         policy_id = policy["policyId"]
@@ -492,6 +520,10 @@ def meter(router: Router, ingest, state_dir: str = STATE, now: float | None = No
             continue
         reply = router.get(f"/v1/admin/upstream-grants/usage?scope=policies&scopeId={policy_id}&days={DAYS}")
         totals = daily_cost(reply)
+        if start == "baseline":
+            # After a rebuild: what the router holds now counts as sent.
+            sent[policy_id] = dict(totals)
+            continue
         # Days the window no longer covers whole leave the state.
         mine = {d: v for d, v in sent.get(policy_id, {}).items() if d in totals}
         events = usage_events(policy, totals, mine, now)
@@ -504,6 +536,10 @@ def meter(router: Router, ingest, state_dir: str = STATE, now: float | None = No
         sent[policy_id] = mine
         save_sent(state_dir, sent)
         count += len(events)
+    if start is not None:
+        # The first record is whole on disk before the marker goes.
+        save_sent(state_dir, sent)
+        os.unlink(marker)
     return count
 
 

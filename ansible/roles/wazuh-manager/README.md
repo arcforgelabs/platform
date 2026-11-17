@@ -54,7 +54,7 @@ Rule: Wazuh and the alert path start and keep working with Tailscale down to its
 | Alloy on a Keycloak box | Keycloak management port 9000 | loopback or the box's own tailnet name | inventory |
 | Person-device list (rule 100417) | Tailscale device list | `tailscale status` on the gateway, no extra key | `tasks/main.yml` |
 | Operator-device list (rules 100302, 100304, 100305: untagged nodes and `tag:workstation`) | Tailscale device list | same read | `tasks/main.yml` |
-| Cloud audit poller | Linode, Cloudflare, Tailscale audit logs | one read-only token each, in SOPS (gateway + YubiKeys) | `secrets/wazuh/cloud-audit*.sops.yaml` |
+| Cloud audit poller | Linode, Cloudflare, Tailscale audit logs; Linode open support tickets and host restarts (rules 100127, 100128: a one-host fault shows only as a Linode ticket, 17 Nov 2026) | one read-only token each, in SOPS (gateway + YubiKeys) | `secrets/wazuh/cloud-audit*.sops.yaml` |
 | Tailscale token mints with no alert (rule 100266) | the cloud audit's own client and `wazuh_manager_tailscale_known_token_clients` | client ids, not secrets | `defaults/main.yml` |
 | Archive | R2 bucket `arcforge-wazuh-archive` | write-only key, bucket only, `wazuh-1`'s address only, in SOPS | `secrets/wazuh/r2-archive.sops.yaml` |
 

@@ -204,6 +204,10 @@ class ResetGrants(unittest.TestCase):
         self.assertNotIn("QQQQ", str(refused.exception))
 
 
+def start(d, mode):
+    Path(d, "start").write_text(mode + "\n")
+
+
 class Meter(unittest.TestCase):
     NOW = 1_794_600_000  # 2026-11-13 UTC
 
@@ -216,7 +220,9 @@ class Meter(unittest.TestCase):
         fake = FakeRouter([TEMPLATE, policy], usage)
         sent = []
         with tempfile.TemporaryDirectory() as d:
+            start(d, "fresh")
             self.assertEqual(c.meter(c.Router(CREDS, fake), sent.extend, d, self.NOW), 2)
+            self.assertFalse(Path(d, "start").exists())
             self.assertEqual([(e["properties"]["day"], e["properties"]["cost_micro_usd"]) for e in sent],
                              [("2026-11-12", "750"), ("2026-11-13", "100")])
             self.assertEqual(sent[0]["transaction_id"], "router:box_c235hc:2026-11-12:750")
@@ -247,7 +253,52 @@ class Meter(unittest.TestCase):
     def test_only_box_policies_are_metered(self):
         fake = FakeRouter([TEMPLATE, {"policyId": "staff", "tenantId": "c235hc"}])
         with tempfile.TemporaryDirectory() as d:
+            start(d, "fresh")
             self.assertEqual(c.meter(c.Router(CREDS, fake), lambda e: None, d, self.NOW), 0)
+            # The first run writes its record even with nothing to send, so the next run goes on.
+            self.assertEqual(json.loads(Path(d, "sent.json").read_text()), {})
+            self.assertEqual(c.meter(c.Router(CREDS, fake), lambda e: None, d, self.NOW), 0)
+
+    def usage(self):
+        return {"box_c235hc": {"since": (self.NOW - 3 * 86400) * 1000, "daily": [
+            {"day": "2026-11-12", "costMicros": 750, "model": "a"},
+            {"day": "2026-11-13", "costMicros": 100, "model": "a"}]}}
+
+    def test_no_record_and_no_start_sends_nothing(self):
+        # A rebuilt gateway has no sent.json: sending from zero would bill usage twice.
+        policy = {"policyId": "box_c235hc", "tenantId": "c235hc"}
+        sent = []
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaisesRegex(c.Refused, "platform_clawrouter_meter_start"):
+                c.meter(c.Router(CREDS, FakeRouter([policy], self.usage())), sent.extend, d, self.NOW)
+            for mode in ("", "both"):
+                start(d, mode)
+                with self.assertRaises(c.Refused):
+                    c.meter(c.Router(CREDS, FakeRouter([policy], self.usage())), sent.extend, d, self.NOW)
+            self.assertFalse(Path(d, "sent.json").exists())
+        self.assertEqual(sent, [])
+
+    def test_baseline_after_a_rebuild_sends_only_new_use(self):
+        policy = {"policyId": "box_c235hc", "tenantId": "c235hc"}
+        usage, sent = self.usage(), []
+        with tempfile.TemporaryDirectory() as d:
+            start(d, "baseline")
+            self.assertEqual(c.meter(c.Router(CREDS, FakeRouter([policy], usage)), sent.extend, d, self.NOW), 0)
+            self.assertEqual(sent, [])
+            self.assertFalse(Path(d, "start").exists())
+            usage["box_c235hc"]["daily"].append({"day": "2026-11-13", "costMicros": 40, "model": "b"})
+            self.assertEqual(c.meter(c.Router(CREDS, FakeRouter([policy], usage)), sent.extend, d, self.NOW), 1)
+            self.assertEqual([(e["properties"]["day"], e["properties"]["cost_micro_usd"]) for e in sent], [("2026-11-13", "40")])
+
+    def test_a_start_beside_a_record_is_removed_unused(self):
+        policy = {"policyId": "box_c235hc", "tenantId": "c235hc"}
+        sent = []
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "sent.json").write_text(json.dumps({"box_c235hc": {"2026-11-12": 750}}))
+            start(d, "baseline")
+            self.assertEqual(c.meter(c.Router(CREDS, FakeRouter([policy], self.usage())), sent.extend, d, self.NOW), 1)
+            self.assertFalse(Path(d, "start").exists())
+        self.assertEqual([e["properties"]["day"] for e in sent], ["2026-11-13"])
 
     def test_metronome_batches_of_100(self):
         calls = []
@@ -364,6 +415,11 @@ class Install(unittest.TestCase):
         self.assertEqual(os.path.dirname(c.ADMIN_TOKEN), os.path.dirname(c.OPENAI_KEY))
         self.assertIn("path: \"" + os.path.dirname(c.OPENAI_KEY) + "/{{ item }}\"", check)
         self.assertNotIn("ansible.builtin.assert", tasks)
+        # The meter start marker: empty by default, written only for fresh or baseline, where the meter reads it.
+        self.assertIn('platform_clawrouter_meter_start: ""', defaults)
+        marker = tasks.split("- name: Write the meter start marker\n")[1].split("\n- name:")[0]
+        self.assertIn("dest: " + os.path.join(c.STATE, "start") + "\n", marker)
+        self.assertTrue(marker.rstrip().endswith('when: platform_clawrouter_meter_start in ["fresh", "baseline"]'))
         self.assertNotIn("ansible.builtin.fail", tasks)
         self.assertIn("ConditionPathExists=" + c.ENABLED, (FILES / "platform-clawrouter-meter.service").read_text())
         self.assertNotIn("platform-clawrouter", defaults.split("platform_mint_scripts:")[1].split("\n\n")[0])

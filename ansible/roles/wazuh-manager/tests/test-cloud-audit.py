@@ -42,6 +42,8 @@ class LinodeTest(unittest.TestCase):
             calls = []
             logins = [{"id": 1, "datetime": "2026-10-26T01:00:00", "ip": "203.0.113.1",
                        "username": "samuel", "status": "successful", "restricted": False}]
+            tickets = [{"id": 500, "summary": "SMTP restrictions", "opened": "2026-10-20T00:00:00",
+                        "opened_by": "samuel", "entity": None}]
 
             def http(method, url, headers=None, data=None):
                 calls.append(url)
@@ -54,6 +56,8 @@ class LinodeTest(unittest.TestCase):
                          "username": "breakglass-1", "status": "finished",
                          "entity": {"type": "linode", "label": "bao-1"}, "message": "rescue"},
                     ]}
+                if "/support/tickets" in url:
+                    return {"data": list(tickets)}
                 return {"data": list(logins)}
 
             m.http = http
@@ -74,7 +78,35 @@ class LinodeTest(unittest.TestCase):
             recs = lines(tmp, "linode")[2:]
             self.assertEqual([(r["kind"], r.get("first_seen_ip")) for r in recs],
                              [("login", "yes"), ("login", None)])
+            # The first run learned ticket 500; a new open ticket goes out once.
+            tickets.append({"id": 501, "summary": "Emergency Maintenance - Host Downtime",
+                            "opened": "2026-10-26T04:00:00", "opened_by": "linode",
+                            "entity": {"type": "linode", "label": "prod-forge-gateway"}})
+            self.assertEqual(m.poll_linode(env), 1)
+            rec = lines(tmp, "linode")[-1]
+            self.assertEqual((rec["kind"], rec["id"], rec["target"], rec["message"], rec["time"]),
+                             ("ticket", "501", "prod-forge-gateway", "Emergency Maintenance - Host Downtime", "2026-10-26T04:00:00Z"))
+            self.assertEqual(m.poll_linode(env), 0)
             self.assertNotIn("fake", open(os.path.join(tmp, "logs", "linode.json")).read())
+
+
+    def test_a_token_that_may_not_read_tickets_still_sends_events(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            m = load(tmp)
+
+            def http(method, url, headers=None, data=None):
+                if "/support/tickets" in url:
+                    raise m.urllib.error.HTTPError(url, 401, "Unauthorized", {}, None)
+                if "/account/events" in url:
+                    return {"pages": 1, "data": [{"id": 20, "action": "host_reboot", "created": "2026-11-17T00:49:00",
+                                                  "username": None, "status": "finished",
+                                                  "entity": {"type": "linode", "label": "prod-forge-gateway"}, "message": ""}]}
+                return {"data": []}
+
+            m.http = http
+            self.assertEqual(m.poll_linode({"LINODE_TOKEN": "fake"}), 1)
+            self.assertEqual(lines(tmp, "linode")[0]["action"], "host_reboot")
+            self.assertNotIn("ticket_ids", json.load(open(os.path.join(tmp, "state", "linode.cursor"))))
 
 
 class CloudflareTest(unittest.TestCase):
