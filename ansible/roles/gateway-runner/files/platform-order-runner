@@ -1295,14 +1295,23 @@ def build_box(state: dict, deps: dict) -> dict:
                 state["router_noted"] = True
                 save()
                 comment(gh, state["record"], f"Stage 8: ClawRouter: {note}")
+            # The role's code, not the box's resources: a reviewed role fix on
+            # main reaches an order that stopped here (#1459: the noatime fix).
+            role_sha = newest_same_file(state, deps, sha)
+            if state.get("gateway_sha") != role_sha:
+                state["gateway_sha"] = role_sha
+                save()
+                if role_sha != sha:
+                    comment(gh, state["record"], f"Stage 8 runs at {role_sha}, the newest main: "
+                            f"`{CUSTOMERS}/{account}.yaml` there is still the file merged at {state['merge']}.")
             for mode in ("apply", "restore-test"):
-                code = deps["gateway"](mode, box, sha)
+                code = deps["gateway"](mode, box, role_sha)
                 if code:
                     raise Refused(f"platform-customer-gateway {mode} exited {code}")
             done.add(8)
             state["done"] = sorted(done)
             mark(state, "8", deps)
-            step(8, f"Stage 8: platform-customer-gateway apply and restore-test passed for `{box}` at {sha}.")
+            step(8, f"Stage 8: platform-customer-gateway apply and restore-test passed for `{box}` at {role_sha}.")
     state["stage"] = 9
     state["done"] = sorted(done | {9})
     mark(state, "9", deps)
@@ -1321,7 +1330,7 @@ def build_box(state: dict, deps: dict) -> dict:
 
 
 def build_commit(state: dict, deps: dict, before_stage_4: bool) -> str:
-    """The commit of stages 4, 7 and 8 for one order.
+    """The commit of stages 4 and 7 for one order (stage 8 runs the role from newest_same_file).
 
     Once stage 4 has started on a commit that is saved (build_sha), the order
     keeps it after stage 4 is done. Before that, it is the newest main when
@@ -1330,7 +1339,17 @@ def build_commit(state: dict, deps: dict, before_stage_4: bool) -> str:
     file (another order changed it, or it is gone) keeps the merge commit.
     """
     saved = state.get("build_sha") or state["merge"]
-    if not before_stage_4 or "main" not in deps or "rendered" not in state:
+    if not before_stage_4:
+        return saved
+    return newest_same_file(state, deps, saved)
+
+
+def newest_same_file(state: dict, deps: dict, saved: str) -> str:
+    """The newest main when customers/<account>.yaml there is exactly the
+    rendered file, else saved. Stage 4 uses it before it starts (build_commit);
+    stage 8 uses it each time, because the playbook's code is not the box's
+    resources and a reviewed role fix must reach a stopped order (#1459)."""
+    if "main" not in deps or "rendered" not in state:
         return saved
     newest = deps["main"]()
     if newest == saved:

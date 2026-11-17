@@ -1326,17 +1326,24 @@ class BuildBox(unittest.TestCase):
                 said = [c for c in gh.comments if "builds at" in c]
                 self.assertEqual(len(said), 1 if want == NEWEST else 0)
 
-    def test_a_started_stage_4_keeps_its_commit(self):
-        # After stage 4 the order never moves to a newer main.
-        with tempfile.TemporaryDirectory() as d:
-            os.makedirs(os.path.join(d, NEWEST[:1], r.CUSTOMERS))
-            Path(d, NEWEST[:1], r.CUSTOMERS, "c7k2mq.yaml").write_text("id: c7k2mq\n")
-            tofu = FakeTofu({BOX_STATE: [], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
-            ran = []
-            state = {"order": order(), "box": self.BOX, "build": "standard", "merge": MERGE, "record": 901,
-                     "rendered": "id: c7k2mq\n", "done": [4], "customers_plan": []}
-            done, gh, api, kc = self.run_build(d, tofu, state=state, gateway=lambda mode, box, sha: ran.append(sha) or 0)
-            self.assertEqual((done["build_sha"], ran), (MERGE, [MERGE, MERGE]))
+    def test_a_started_stage_4_keeps_its_commit_and_stage_8_runs_the_newest_role(self):
+        # After stage 4 the box's resources never move to a newer main, but
+        # stage 8 runs the role from the newest main while the file is unchanged
+        # (#1459: the reviewed noatime fix did not reach c235hc at its build commit).
+        for on_main, want in (("id: c7k2mq\n", NEWEST), ("id: c7k2mq\nboxes: []\n", MERGE)):
+            with self.subTest(want=want), tempfile.TemporaryDirectory() as d:
+                os.makedirs(os.path.join(d, NEWEST[:1], r.CUSTOMERS))
+                Path(d, NEWEST[:1], r.CUSTOMERS, "c7k2mq.yaml").write_text(on_main)
+                tofu = FakeTofu({BOX_STATE: [], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
+                ran, keys = [], []
+                state = {"order": order(), "box": self.BOX, "build": "standard", "merge": MERGE, "record": 901,
+                         "rendered": "id: c7k2mq\n", "done": [4], "customers_plan": []}
+                done, gh, api, kc = self.run_build(d, tofu, state=state,
+                                                   gateway=lambda mode, box, sha: ran.append(sha) or 0,
+                                                   backup=lambda box, sha: keys.append(sha))
+                self.assertEqual((done["build_sha"], keys, ran, done["gateway_sha"]), (MERGE, [MERGE], [want, want], want))
+                self.assertEqual(len([c for c in gh.comments if c.startswith("Stage 8 runs at")]), 1 if want == NEWEST else 0)
+                self.assertEqual(len([c for c in gh.comments if "builds at" in c]), 0)
 
     def test_a_plan_with_anything_else_is_never_applied(self):
         extra = [change('module.gateway["c0test"].module.host.linode_instance.gateway', ["update"], "linode_instance")]
