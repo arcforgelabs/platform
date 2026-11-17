@@ -159,7 +159,36 @@ BUILDS = {
 
 
 class Refused(Exception):
-    """A surprise: stop, leave the Deploy record open, set the halt latch."""
+    """A surprise: stop, leave the Deploy record open, set the halt latch.
+
+    detail: short lines for the Deploy record (error_lines), or empty.
+    """
+
+    def __init__(self, message: str = "", detail: str = ""):
+        super().__init__(message)
+        self.detail = detail
+
+
+# A word that can name a credential, and a long run that can be one: a line
+# with either is left out of a Deploy record comment.
+SECRETISH = re.compile(r"(?i)token|secret|passw|private|bearer|authoriz|api[_-]?key|credential|BEGIN [A-Z ]*KEY"
+                       r"|[A-Za-z0-9+/_=-]{32,}")
+
+
+def error_lines(text: str, limit: int = 12, width: int = 200) -> str:
+    """OpenTofu's diagnostic lines from its error output, safe to post.
+
+    Keeps the lines from the first "Error:" on (the box frame removed), drops
+    any line that can hold a secret (SECRETISH), and cuts to `limit` lines of
+    `width` characters. Empty when there is no "Error:" line. The full output
+    stays in the journal.
+    """
+    lines = [re.sub(r"^[\s│╷╵]+", "", line).rstrip() for line in text.splitlines()]
+    start = next((i for i, line in enumerate(lines) if line.startswith("Error:")), None)
+    if start is None:
+        return ""
+    kept = [line[:width] for line in lines[start:] if line and not SECRETISH.search(line)]
+    return "\n".join(kept[:limit])
 
 
 # ---- Stage 1: the order ----------------------------------------------------
@@ -1016,7 +1045,9 @@ def tofu_runner(path: str = TOFU):
     admits only init, a saved plan into STATE, show -json of it and apply of
     it, in the own state of one box (box_state) or in tofu/console
     (order_runner_args). Output goes to the journal; it holds plan addresses,
-    never a secret value (the stacks mark them sensitive).
+    never a secret value (the stacks mark them sensitive). On a failure the
+    error lines also go with the stop (error_lines), so the Deploy record
+    says why (#1459: only the journal knew).
     """
     import subprocess
 
@@ -1024,9 +1055,11 @@ def tofu_runner(path: str = TOFU):
         env = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/root",
                "LANG": "C.UTF-8", "PLATFORM_TOFU_JOB": "order-runner"}
         result = subprocess.run([path, "tofu", stack, *args], cwd=dest, env=env, stdin=subprocess.DEVNULL,
-                                stdout=subprocess.PIPE if out else None)
+                                stdout=subprocess.PIPE if out else None, stderr=subprocess.PIPE)
+        err = result.stderr.decode("utf-8", "replace") if isinstance(result.stderr, bytes) else (result.stderr or "")
+        sys.stderr.write(err)  # still in the journal, in full
         if result.returncode:
-            raise Refused(f"tofu {args[0]} in {stack} exited {result.returncode}")
+            raise Refused(f"tofu {args[0]} in {stack} exited {result.returncode}", error_lines(err))
         return result.stdout
     return tofu
 
@@ -1385,9 +1418,11 @@ def tick(deps: dict, root, main_sha: str) -> int:
                 state = {}
             try:
                 if state.get("record"):
+                    detail = getattr(error, "detail", "")
                     comment(deps["gh"], state["record"], f"Stopped: {reason}. Order `{order_id}` is stopped; other orders go on. Samuel decides the next step. "
                             f"To go on after a fix: a pull request sets `platform_order_runner_resume: \"{order_id}\"` "
-                            "in the gateway-runner role, then a role run. The order goes on from its last finished stage.")
+                            "in the gateway-runner role, then a role run. The order goes on from its last finished stage."
+                            + (f"\n\nError lines (lines that could hold a secret are left out; the full output is in the journal):\n\n```text\n{detail}\n```" if detail else ""))
                 api.report(order_id, "halted", int(state.get("stage", 1)), state.get("box"))
             except Exception:
                 pass
