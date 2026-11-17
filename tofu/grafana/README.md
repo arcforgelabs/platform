@@ -46,6 +46,29 @@ Grafana alert rule (label severity)
         (severity=info, "New purchase", falls here: email "[info]")
 ```
 
+## Grafana Cloud spend
+
+Grafana Cloud Pro includes 10,000 metric series. Each 1,000 more cost US$6.50
+a month, billed on the 95th percentile of the month. Grafana Cloud has no
+self-serve spend cap, so two guards stand in for one:
+
+- Alerts in `security.tf`, both high (email, never the phone):
+  "Grafana Cloud series near allowance" (billed series over
+  `var.series_budget`) and "Grafana Cloud overage growing" (the month's
+  overage is over `var.overage_warn_usd` and rose more than US$1 in 6 hours).
+- A `sample_limit` on every Alloy scrape
+  (`ansible/roles/security-agent/files/alloy`). A scrape over its limit
+  fails, and "Alloy scrape failing" names the box and the job.
+
+When one fires:
+
+1. Find the source: in Explore, `sort_desc(count by (job, host) ({collector="alloy"}))`
+   on `grafanacloud-prom`, and the billed numbers on `grafanacloud-usage`.
+2. Cut it at the source in the Alloy files (a keep rule or a longer scrape
+   interval), by pull request, then a security-agent role run.
+3. Adaptive Metrics recommendations are a second step, reviewed against the
+   alert rules. Do not use "Apply all".
+
 ## Severities
 
 | Severity | Means | Reaches | Set where |

@@ -52,13 +52,7 @@ variable "series_budget" {
 variable "overage_warn_usd" {
   type        = number
   default     = 5
-  description = "Grafana Cloud month-to-date overage in US dollars above which a high alert (email) goes out."
-}
-
-variable "overage_page_usd" {
-  type        = number
-  default     = 25
-  description = "Grafana Cloud month-to-date overage in US dollars above which a critical alert goes out (email, and the phone once IRM is on)."
+  description = "Grafana Cloud month-to-date overage in US dollars above which a high alert (email) goes out while the overage grows."
 }
 
 variable "dns_check" {
