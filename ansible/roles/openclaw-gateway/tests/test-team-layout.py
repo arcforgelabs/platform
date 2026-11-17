@@ -120,11 +120,30 @@ class Tasks(unittest.TestCase):
         names = [task['name'] for task in tasks]
         self.assertEqual(names[:3], ['Plan the team worktree filesystem', 'Show the team worktree plan',
                                      'Refuse a disk layout with no reviewed step'])
-        self.assertEqual(len(tasks), 4)
+        self.assertEqual(len(tasks), 7)
         self.assertEqual(tasks[3]['when'], "team_layout.action in ['make', 'mount']")
         text = (ROLE / 'tasks/team-layout.yml').read_text() + (ROLE / 'files/team-layout-plan.py').read_text()
         for word in ("'--force'", "'-f'", 'wipefs', 'sgdisk', 'parted'):
             self.assertNotIn(word, text)
+
+    def test_root_gets_noatime_at_boot_and_now_as_the_storage_check_needs(self):
+        # #1459: the storage check refused c235hc; nobody runs a command on a customer box.
+        import re
+        tasks = yaml.safe_load((ROLE / 'tasks/team-layout.yml').read_text())
+        fstab, remount = tasks[5]['ansible.builtin.replace'], tasks[6]
+        self.assertEqual(fstab['path'], '/etc/fstab')
+        rx = re.compile(fstab['regexp'], re.M)
+        def edit(line):
+            return rx.sub(fstab['replace'], line)
+        self.assertEqual(edit('UUID=a / ext4 errors=remount-ro 0 1'), 'UUID=a / ext4 errors=remount-ro,noatime 0 1')
+        self.assertEqual(edit('/dev/md2\t/\text4\tdefaults\t0\t1'), '/dev/md2\t/\text4\tdefaults,noatime\t0\t1')
+        for same in ('UUID=a / ext4 defaults,noatime 0 1', 'UUID=a /boot ext4 defaults 0 2',
+                     'UUID=a /srv/openclaw-worktrees btrfs loop 0 0'):
+            self.assertEqual(edit(same), same)
+        self.assertEqual(remount['ansible.builtin.command']['argv'], ['mount', '-o', 'remount,noatime', '/'])
+        self.assertIn("'noatime' not in", remount['when'])
+        storage = (ROLE / 'tasks/team-storage.yml').read_text()
+        self.assertIn("'noatime' in root_fs.options.split(',')", storage)
 
 
 if __name__ == '__main__':
