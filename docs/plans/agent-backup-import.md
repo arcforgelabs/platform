@@ -16,6 +16,7 @@ An agent is two halves:
   storage key pair, backup passphrase, ClawRouter key, Twilio sub-account token.
 
 A key that we can make for a box is a box key, not a key typed into the agent.
+A typed key is the owner's choice: it travels in the archive and in any download.
 
 ## What exists (main, 17 November 2026)
 
@@ -49,7 +50,7 @@ None was downloaded, because Download and Export are not live.
 | --- | --- | --- |
 | A backup of this box | Restore | Same box name, same keys |
 | A backup of another box in the same account | Import | Target box name, its own keys |
-| An archive file from outside | Import (later) | Target box name; typed keys found in clear files move into the stock secret store |
+| An archive file from outside | Import | Target box name; typed keys found in clear files move into the stock secret store |
 
 One gateway job does all three, reusing `restore-test.py`:
 
@@ -69,8 +70,7 @@ A move to another box stops the source box first and uses
 2. Keys file out of the state folder (this pull request).
 3. Live routes for #1052.
 4. Rebuild from backup: add the switch to the restore job.
-5. Import from another box in the same account.
-6. Move Arc to the team server with step 5 (#792). Set up Twilio as a box phone block after this.
-7. Upload an outside archive (later).
+5. Import, both sources in the first release (Samuel, 17 November 2026): a backup of another box in the same account, and an uploaded outside archive. An upload gets extra checks first: size and OpenClaw version limits, a scan for keys in clear files (moved into the stock secret store), and the box sandbox from the first start.
+6. Move Arc to the team server with step 5 (#792). Arc's Twilio key is typed into Arc (Samuel, 17 November 2026), so it travels in Arc's backup.
 
 Page: the Agent Backup and Import explainer in the project design library.
