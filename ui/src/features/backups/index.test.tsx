@@ -61,6 +61,16 @@ describe('Backups page', () => {
     expect(document.body.textContent).not.toMatch(/passphrase|secret/i)
   })
 
+  it('shows one agent only when the agent card links here', async () => {
+    const s = await renderRoute('/backups?agent=ops', { backups })
+    await expect.element(s.getByText('Acme ops')).toBeVisible()
+    await expect.element(s.getByText('Acme assistant')).not.toBeInTheDocument()
+    await s
+      .getByRole('link', { name: 'Show the backups of all agents' })
+      .click()
+    await expect.element(s.getByText('Acme assistant')).toBeVisible()
+  })
+
   it('turns backups back on with one button, no plan check', async () => {
     const sent = worker()
     const s = await renderRoute('/backups', { backups })

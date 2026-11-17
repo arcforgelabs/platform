@@ -1,5 +1,5 @@
 import { renderRoute } from '@/test/render-route'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import type { Claw } from '@/lib/api'
 
 const claws: Claw[] = [
@@ -20,18 +20,12 @@ describe('Agents page', () => {
     await expect.element(open).toHaveAttribute('target', '_blank')
   })
 
-  it('offers Export on every agent', async () => {
-    const post = vi.spyOn(window, 'fetch').mockResolvedValue(
-      new Response(JSON.stringify({ request: 'r1', state: 'queued' }), {
-        status: 202,
-      })
-    )
+  it('links each agent to its own backups', async () => {
     const s = await renderRoute('/agents', { claws })
     await s.getByRole('button', { name: 'More for Acme assistant' }).click()
-    await s.getByRole('menuitem', { name: 'Export a backup' }).click()
-    await expect.element(s.getByText(/^Export started/)).toBeVisible()
-    expect(post.mock.calls[0][0]).toBe(`/api/claws/${claws[0].name}/export`)
-    post.mockRestore()
+    await expect
+      .element(s.getByRole('menuitem', { name: 'View backups' }))
+      .toHaveAttribute('href', `/backups?agent=${claws[0].name}`)
   })
 
   it('tells a person with no agents how to get one', async () => {

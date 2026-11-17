@@ -1,7 +1,6 @@
-import { Download, Ellipsis } from 'lucide-react'
-import { toast } from 'sonner'
+import { Link } from '@tanstack/react-router'
+import { ArchiveRestore, Ellipsis } from 'lucide-react'
 import { type Claw } from '@/lib/api'
-import { useExportClaw } from '@/lib/backups-api'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -16,7 +15,7 @@ import { PixelIcon } from '@/components/pixel-icon'
 
 // As the Blacksmith console's tiles and Run History rows: a pixel icon made
 // from the agent's name, the name, a status tag, the address and version in
-// mono chips, Open (Export is in its more menu), and a dashed status line at the foot (the
+// mono chips, Open (View backups is in its more menu), and a dashed status line at the foot (the
 // same line as the sidebar's live box). Open is outlined: Create agent is
 // the page's one coloured action.
 export function ClawCard({ claw }: { claw: Claw }) {
@@ -84,8 +83,8 @@ export function ClawStatus({ claw }: { claw: Claw }) {
   )
 }
 
-// Open is the one action on the card, with the OpenClaw lobster. Export and
-// later actions sit in the "more" menu, so they do not compete with Open.
+// Open is the one action on the card, with the OpenClaw lobster. View backups
+// (Export lives there) and later actions sit in the "more" menu, so they do not compete with Open.
 export function ClawActions({
   claw,
   grow = true,
@@ -93,7 +92,6 @@ export function ClawActions({
   claw: Claw
   grow?: boolean
 }) {
-  const exportClaw = useExportClaw()
   return (
     <>
       {/* As the Home card's Open: a dark pill with the accent lobster and
@@ -121,19 +119,10 @@ export function ClawActions({
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align='end'>
-          <DropdownMenuItem
-            disabled={exportClaw.isPending}
-            onSelect={() =>
-              exportClaw.mutate(claw.name, {
-                onSuccess: () =>
-                  toast.success(
-                    'Export started. The download link shows on the Backups page.'
-                  ),
-                onError: (e) => toast.error(e.message),
-              })
-            }
-          >
-            <Download /> Export a backup
+          <DropdownMenuItem asChild>
+            <Link to='/backups' search={{ agent: claw.name }}>
+              <ArchiveRestore /> View backups
+            </Link>
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
