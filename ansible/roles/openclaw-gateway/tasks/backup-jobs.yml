@@ -1,0 +1,149 @@
+---
+# Backup jobs that a box's Owner or Admin asks for in the console
+# (platform#1052, docs/plans/agent-backup-import.md). The gateway's backup
+# runner starts platform-customer-gateway with one mode, and that mode sets
+# openclaw_gateway_backup_job. Each job runs stock OpenClaw backup commands
+# on the box. The box keys are in ~/.arcforge, outside the state folder, so
+# no archive holds them (platform#1452).
+- name: The backup job is one the role knows
+  ansible.builtin.assert:
+    that:
+      - openclaw_gateway_backup_job in ['on', 'off', 'export', 'restore', 'list']
+      - openclaw_gateway_backup_out is match('^/var/lib/platform-customer-gateway/backups/[bc][0-9a-hjkmnp-tv-z]{5}$')
+      - openclaw_gateway_backup_job != 'restore' or openclaw_gateway_restore_point is match('^\d{8}T\d{6}Z-[0-9a-f]{8}\.tar\.gz$')
+    fail_msg: "invalid backup job"
+    quiet: true
+
+# On: the 6-hourly schedule again (enable replaces the job, it never adds a
+# second one). The enabled marker keeps backups.yml from adding it again.
+- name: Turn on backups every 6 hours
+  ansible.builtin.command:
+    argv: >-
+      {{ ['bash', '-c', '"$@" && rm -f ~/.openclaw/.arcforge-backup-off && touch ~/.openclaw/.arcforge-backup-enabled', 'openclaw-backup']
+         + openclaw_gateway_cli + ['backup', 'enable'] + openclaw_gateway_backup_args }}
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env }}"
+  changed_when: true
+  when: openclaw_gateway_backup_job == 'on'
+
+# Off: no new scheduled backup. The backups already made stay in storage
+# until the plan ends.
+- name: Turn off scheduled backups
+  ansible.builtin.command:
+    argv: >-
+      {{ ['bash', '-c', '"$@" && touch ~/.openclaw/.arcforge-backup-off', 'openclaw-backup']
+         + openclaw_gateway_cli + ['backup', 'disable', '--offsite'] }}
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env }}"
+  changed_when: true
+  when: openclaw_gateway_backup_job == 'off'
+
+# Export (V0, Samuel 17 November 2026): a plain stock archive of the box as it
+# is now. It goes to the gateway, and the backup runner sends it to the
+# console's export bucket. The copy on the box is removed, also on a failure.
+- name: Export the box as one plain stock archive
+  when: openclaw_gateway_backup_job == 'export'
+  block:
+    - name: Make a fresh export folder outside the state folder
+      ansible.builtin.file:
+        path: "{{ openclaw_gateway_home }}/.arcforge-export"
+        state: "{{ item }}"
+        owner: "{{ openclaw_gateway_user }}"
+        mode: "0700"
+      loop: [absent, directory]
+
+    - name: Make a verified plain archive
+      ansible.builtin.command:
+        argv: "{{ openclaw_gateway_cli + ['backup', 'create', '--verify', '--output', openclaw_gateway_home ~ '/.arcforge-export/export.tar.gz'] }}"
+        chdir: "{{ openclaw_gateway_home }}"
+      become: true
+      become_user: "{{ openclaw_gateway_user }}"
+      environment: "{{ openclaw_gateway_env }}"
+      changed_when: true
+      no_log: true
+
+    # fetch with become reads the file into memory; the sign-in user reads it
+    # straight, so it gets the file for the copy.
+    - name: Hand the archive to the sign-in user
+      ansible.builtin.command:
+        argv: [install, -o, "{{ ansible_user }}", -m, "0600", "{{ openclaw_gateway_home }}/.arcforge-export/export.tar.gz",
+               "/var/tmp/arcforge-export.tar.gz"]
+      changed_when: true
+
+    - name: Copy the archive to the gateway
+      ansible.builtin.fetch:
+        src: /var/tmp/arcforge-export.tar.gz
+        dest: "{{ openclaw_gateway_backup_out }}/export.tar.gz"
+        flat: true
+        validate_checksum: true
+      become: false
+  always:
+    - name: Remove the export from the box
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop: ["{{ openclaw_gateway_home }}/.arcforge-export", /var/tmp/arcforge-export.tar.gz]
+
+# Restore: the safety backup, the named backup into a fresh folder, the
+# throwaway check, then the switch (restore-test.py --switch). After it,
+# this run's config tasks write our box settings on top, and checks prove it.
+- name: Install the restore script
+  ansible.builtin.copy:
+    src: restore-test.py
+    dest: /usr/local/bin/openclaw-restore-test
+    owner: root
+    group: root
+    mode: "0755"
+  when: openclaw_gateway_backup_job == 'restore'
+
+- name: Restore the named backup and switch to it
+  ansible.builtin.command:
+    argv: [/usr/local/bin/openclaw-restore-test, --namespace, "{{ inventory_hostname }}",
+           --port, "{{ openclaw_gateway_restore_test_port }}",
+           --point, "{{ openclaw_gateway_restore_point }}", --switch,
+           --cli-json, "{{ openclaw_gateway_cli | to_json }}"]
+    chdir: "{{ openclaw_gateway_home }}"
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env }}"
+  register: openclaw_gateway_restore_switch
+  changed_when: true
+  failed_when: false
+  when: openclaw_gateway_backup_job == 'restore'
+
+- name: The restore went live
+  vars:
+    gate: "{{ openclaw_gateway_restore_switch.stdout_lines | last | default('{}') | from_json }}"
+  ansible.builtin.assert:
+    that: openclaw_gateway_restore_switch.rc == 0 and gate.result == 'ok'
+    fail_msg: "Restore: {{ gate.reason | default('no result line') }}"
+    success_msg: "Restore: {{ gate }}"
+  when: openclaw_gateway_backup_job == 'restore'
+
+# Every job ends with the list the console shows: schedule on or off, and
+# the backup keys in the box's folder (names and times only).
+- name: List the box's backups
+  ansible.builtin.command:
+    argv: "{{ openclaw_gateway_cli + ['backup', 'list', '--from', 'offsite', '--namespace', inventory_hostname, '--json'] }}"
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env }}"
+  register: openclaw_gateway_backup_keys
+  changed_when: false
+
+- name: Read whether backups are off
+  ansible.builtin.stat:
+    path: "{{ openclaw_gateway_home }}/.openclaw/.arcforge-backup-off"
+  register: openclaw_gateway_backup_off
+
+- name: Give the list to the gateway
+  ansible.builtin.copy:
+    content: >-
+      {{ {'state': 'off' if openclaw_gateway_backup_off.stat.exists else 'on',
+          'list': openclaw_gateway_backup_keys.stdout} | to_json }}
+    dest: "{{ openclaw_gateway_backup_out }}/list.json"
+    mode: "0600"
+  delegate_to: localhost
+  become: false

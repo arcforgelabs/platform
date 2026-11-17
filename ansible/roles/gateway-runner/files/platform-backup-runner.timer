@@ -1,0 +1,10 @@
+[Unit]
+Description=Look for a backup ask in the Platform console every minute
+
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=60s
+RandomizedDelaySec=10s
+
+[Install]
+WantedBy=timers.target

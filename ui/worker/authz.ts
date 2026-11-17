@@ -17,6 +17,7 @@ export type Permission =
   | 'boxes.read'
   | 'boxes.users.manage'
   | 'boxes.buy'
+  | 'boxes.backups.manage'
   | 'signin.manage'
   | 'billing.manage'
 
@@ -34,6 +35,8 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   'boxes.read': ['owner', 'admin', 'member'],
   'boxes.users.manage': ['owner', 'admin'],
   'boxes.buy': ['owner'],
+  // Back up, restore, delete and export a box (routes/backups.ts).
+  'boxes.backups.manage': ['owner', 'admin'],
   // The account's sign-in rule (keycloak.ts): the Owner's choice.
   'signin.manage': ['owner'],
   // The card, the invoices and a cancel (Stripe customer portal).

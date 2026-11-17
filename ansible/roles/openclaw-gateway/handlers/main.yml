@@ -1,13 +1,33 @@
 ---
-- name: Restart ssh.socket
+- name: Reload systemd for ssh.socket
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  listen: Restart ssh.socket
+
+# Vultr can start ssh.service directly, with ssh.socket off (first boot
+# handles both: tofu/modules/team-server/cloud-init.yaml.tftpl). Then sshd
+# holds port 2222 and a socket restart fails with "Unable to start service
+# ssh.socket" (#1459, order 2a294471). Restart the socket only when it is
+# active; the sshd reload below covers the direct case.
+- name: Look whether ssh.socket starts sshd
+  ansible.builtin.command: systemctl is-active ssh.socket
+  register: openclaw_gateway_ssh_socket
+  changed_when: false
+  failed_when: false
+  listen: Restart ssh.socket
+
+- name: Restart ssh.socket when it starts sshd
   ansible.builtin.systemd_service:
     name: ssh.socket
     state: restarted
-    daemon_reload: true
+  when: openclaw_gateway_ssh_socket.stdout | trim == 'active'
+  listen: Restart ssh.socket
 
 # Once a connection has started sshd (ssh.service), restarting ssh.socket
 # does not make it read changed sshd_config.d files or keys.
 # A reload re-executes sshd and keeps open sessions, this run's among them.
+# A change to sshd_config.d or the CA notifies only this: the socket restart
+# is for a change to the socket's own drop-in.
 - name: Reload a running sshd
   ansible.builtin.command: systemctl try-reload-or-restart ssh.service
   changed_when: true

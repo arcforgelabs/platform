@@ -406,7 +406,7 @@ class IntegrationTests(unittest.TestCase):
                "known_hosts": "/unused-fixture", "machine_token_file": "/unused-token"}
         class CredentialBoundary(Exception):
             pass
-        for stack in ("prod-forge-openbao", "grafana", "stripe", "console", "clawrouter-access", "clawrouter-router", "keycloak", "keycloak-host", "vultr-identities"):
+        for stack in ("prod-forge-openbao", "grafana", "stripe", "console", "clawrouter-access", "clawrouter-router", "keycloak", "keycloak-host", "vultr-identities", "customers"):
             wire = "1118 tofu-apply-" + stack + " " + sha + " 6 0"
             with patch.object(client, "trusted_file", side_effect=CredentialBoundary):
                 with self.assertRaises(CredentialBoundary):
@@ -422,7 +422,7 @@ class IntegrationTests(unittest.TestCase):
                         self.assertEqual(run.call_args.args[0], ["/usr/bin/sudo", "-n", "/usr/local/sbin/platform-reviewed-apply", "tofu/" + stack, sha, "6", "0"])
                     else:
                         run.assert_not_called()
-        bad = ["tofu-apply-grafana " + sha + " 6 0", "1118 tofu-apply-customers " + sha + " 6 0",
+        bad = ["tofu-apply-grafana " + sha + " 6 0", "1118 tofu-apply-customers@box-c0test " + sha + " 6 0",
                "1118 tofu-apply-estate " + sha + " 6 0", "1118 tofu-apply-grafana main 6 0",
                "1118 tofu-apply-grafana " + sha + " 6", "1118 tofu-apply-grafana " + sha + " 6 0 0",
                "1118 tofu-apply-grafana " + sha + " 06 0", "1118 tofu-apply-grafana " + sha + " 1000 0",

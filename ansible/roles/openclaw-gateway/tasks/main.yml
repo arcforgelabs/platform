@@ -7,6 +7,14 @@
   ansible.builtin.import_tasks: preflight.yml
   tags: [preflight]
 
+# A backup job (platform-customer-gateway backup-on, backup-off, export,
+# restore, backup-list) runs before config, so a restore gets our box
+# settings written on top. Only those modes give this tag.
+- name: Backup job the console asked for
+  ansible.builtin.import_tasks: backup-jobs.yml
+  when: openclaw_gateway_backup_job | length > 0
+  tags: [backup-jobs, never]
+
 - name: Base setup
   ansible.builtin.import_tasks: base.yml
   tags: [base]
@@ -49,6 +57,11 @@
 - name: Internal staff role assignments
   ansible.builtin.import_tasks: staff-roles.yml
   when: openclaw_gateway_profile != 'customer'
+  tags: [config]
+
+- name: Box roles from the console's lists
+  ansible.builtin.import_tasks: box-roles.yml
+  when: openclaw_gateway_profile == 'customer' and openclaw_gateway_customer.login == 'arcforge'
   tags: [config]
 
 - name: Customer hosts leave the tailnet

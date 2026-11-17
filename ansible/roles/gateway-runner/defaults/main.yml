@@ -138,6 +138,14 @@ platform_billing_watch_enabled: false
 # false stops the timers and removes the marker at the next role run.
 platform_order_runner_enabled: false
 
+# The backup runner (tasks/backup-runner.yml, platform#1052): the console's
+# Back up now, Restore, Export and On/Off asks run on the box. Off: only its
+# activation Deploy record turns it on, with a reviewed pull request that
+# sets this to true for the gateway (ansible/inventory/hosts.yml, group
+# gateway). It reads the order runner's runner API token. This default
+# stays false.
+platform_backup_runner_enabled: false
+
 # The standing backup minter (#812 Route A; tasks/order-runner.yml). Off: each
 # box's backup key needs a person's approval (stage 7 waits). Its activation
 # Deploy record sets it to true for the gateway in a reviewed pull request,
@@ -211,6 +219,7 @@ platform_shelf_tools:
   - {src: ansible/roles/gateway-runner/files/platform-clawrouter, dir: libexec, dest: platform-clawrouter, mode: "0700"}
   - {src: ansible/roles/gateway-runner/files/platform-order-runner, dir: libexec, dest: platform-order-runner, mode: "0700"}
   - {src: ansible/roles/gateway-runner/files/platform-billing-watch, dir: libexec, dest: platform-billing-watch, mode: "0700"}
+  - {src: ansible/roles/gateway-runner/files/platform-backup-runner, dir: libexec, dest: platform-backup-runner, mode: "0700"}
   # The job-owned staff device flow and its public issuer pins (mint-token).
   - {src: scripts/openbao/staff-login.py, dir: libexec, dest: staff-login.py, mode: "0644"}
   - {src: scripts/openbao/staff-jwt.json, dir: libexec, dest: staff-jwt.json, mode: "0644"}

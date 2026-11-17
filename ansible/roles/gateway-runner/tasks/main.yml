@@ -101,6 +101,9 @@
 - name: Install the order runner (off until its activation Deploy record)
   ansible.builtin.include_tasks: order-runner.yml
 
+- name: Install the backup runner (off until its activation Deploy record)
+  ansible.builtin.include_tasks: backup-runner.yml
+
 - name: Install the missed payment lock (off until the go-live Deploy record)
   ansible.builtin.include_tasks: billing-watch.yml
 

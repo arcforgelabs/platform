@@ -283,6 +283,49 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
         self.assertIn(("customer-c0test", False), rs.locks)
         self.assertNotIn("openclaw_gateway_restore_test", extra)
 
+    def test_backup_jobs_run_the_backup_jobs_tag_with_their_own_folder(self):
+        # platform#1052: one console ask, one fixed mode; restore takes one listed key.
+        for argv, job, tags in ((["backup-on", "c0test", "main"], "on", "preflight,backup-jobs"),
+                                (["backup-off", "c0test", "main"], "off", "preflight,backup-jobs"),
+                                (["export", "c0test", "main"], "export", "preflight,backup-jobs"),
+                                (["backup-list", "c0test", "main"], "list", "preflight,backup-jobs"),
+                                (["restore", "c0test", "main", "20261117T060000Z-a1b2c3d4.tar.gz"], "restore",
+                                 "preflight,backup-jobs,config,checks")):
+            rs, work, secrets = self.fake()
+            seen = {}
+            out = os.path.join(work, "backups", "c0test")
+            os.makedirs(out)
+            with open(os.path.join(out, "export.tar.gz"), "w") as f:
+                f.write("an old export")
+
+            def run(cmd, **kw):
+                if cmd[0] == pcg.PLATFORM_TOFU:
+                    return types.SimpleNamespace(returncode=0, stdout=json.dumps(OUTPUTS).encode())
+                seen.update(cmd=cmd)
+                return types.SimpleNamespace(returncode=0)
+
+            with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run", side_effect=run):
+                self.assertEqual(pcg.main(argv), 0, argv)
+            self.assertEqual(seen["cmd"][4:], ["--tags", tags])
+            extra = json.loads(seen["cmd"][3])
+            self.assertEqual((extra["openclaw_gateway_backup_job"], extra["openclaw_gateway_backup_out"]), (job, out))
+            self.assertEqual(extra.get("openclaw_gateway_restore_point"),
+                             "20261117T060000Z-a1b2c3d4.tar.gz" if job == "restore" else None)
+            self.assertEqual(os.listdir(out), [], "a file of the last job is still there")
+            self.assertEqual(os.stat(out).st_mode & 0o777, 0o700)
+
+    def test_a_restore_takes_exactly_one_listed_backup_key(self):
+        with mock.patch.object(pcg.os, "geteuid", return_value=0):
+            for argv in (["restore", "c0test", "main"], ["restore", "c0test", "main", "latest"],
+                         ["restore", "c0test", "main", "../20261117T060000Z-a1b2c3d4.tar.gz"],
+                         ["export", "c0test", "main", "20261117T060000Z-a1b2c3d4.tar.gz"]):
+                with self.assertRaises(SystemExit, msg=argv):
+                    pcg.main(argv)
+        for target in ("maintenance", "team"):
+            with self.assertRaises(SystemExit):
+                pcg.run_gateway("export", pcg.MAINTENANCE_HOST if target == "maintenance" else pcg.TEAM_HOST, SHA,
+                                maintenance=target == "maintenance", team=target == "team")
+
     def test_a_writing_run_uses_the_fixed_checkout_and_removes_left_read_checkouts(self):
         rs, work, secrets = self.fake()
         # A read-only run killed by a signal runs no finally: its checkout (with secrets) stays.

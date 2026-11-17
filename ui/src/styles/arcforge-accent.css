@@ -1,0 +1,38 @@
+/* Arc Forge accent: the OpenClaw website's orange-red (openclaw.ai buttons,
+   #eb724e), chosen by Samuel on 17 November 2026, on the Knot theme. The
+   upstream theme files in public/themes stay as copied; this file wins by a
+   higher selector weight. Danger (destructive) stays red. */
+:root:root[data-theme='openknot'] {
+  --ring: #eb724e;
+  --accent: #eb724e;
+  --accent-hover: #ee8b6f;
+  --accent-muted: #eb724e;
+  --accent-subtle: rgba(235, 114, 78, 0.12);
+  --accent-glow: rgba(235, 114, 78, 0.24);
+  --primary: #eb724e;
+  --primary-hover: #ee8b6f;
+  /* Dark text on the orange, as openclaw.ai: white on it is too faint. */
+  --primary-foreground: #160d09;
+  --accent-foreground: #160d09;
+  --focus: rgba(235, 114, 78, 0.2);
+  --link: #ef8463;
+  --link-on-tint: #f29a7e;
+}
+
+/* Light mode: a deeper step of the same hue, so white text on it and the
+   orange on white both stay readable. */
+:root:root[data-theme='openknot-light'] {
+  --ring: #bd4a27;
+  --accent: #bd4a27;
+  --accent-hover: #a33f20;
+  --accent-muted: #bd4a27;
+  --accent-subtle: rgba(189, 74, 39, 0.08);
+  --accent-glow: rgba(189, 74, 39, 0.12);
+  --primary: #bd4a27;
+  --primary-hover: #a33f20;
+  --primary-foreground: #ffffff;
+  --accent-foreground: #ffffff;
+  --focus: rgba(189, 74, 39, 0.2);
+  --link: #a33f20;
+  --link-on-tint: #8f371c;
+}

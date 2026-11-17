@@ -10,8 +10,11 @@ openclaw_gateway_repo_root: "{{ playbook_dir }}/../.."
 # goes in argv or a log.
 openclaw_gateway_controller_secrets: ""
 
-# Upstream's installer and version (New Customer Gateway, phase 3).
-openclaw_gateway_version: 2026.10.9
+# Upstream's installer and version (New Customer Gateway, phase 3). Only a
+# box's first install uses it; after that the box's own update owns the
+# version. New boxes get the newest stable (Samuel, 17 November 2026): the
+# OpenClaw stable workflow opens a pull request when npm's `latest` is newer.
+openclaw_gateway_version: 2026.11.5
 # true only when the pinned OpenClaw accepts Cloudflare's email-code identity
 # (Access IdP type onetimepin). No release does yet (checked 16 Nov 2026 up to
 # 2026.11.5-beta.4); tasks/identity.yml refuses a login: email_code box until then.
@@ -72,7 +75,7 @@ openclaw_gateway_clawrouter_model: openai/gpt-6-luna
 openclaw_gateway_clawrouter_embedding_model: openai/text-embedding-3-large
 openclaw_gateway_has_clawrouter_key: false
 # ClawRouter audio transcription (tools.media). The stock adapter is in
-# 2026.11.5-beta.1 and later; stable 2026.11.3 and the pinned 2026.10.9 do not
+# 2026.11.5-beta.1 and later; stable 2026.11.3 and 2026.10.9 do not
 # have it (checked 14 Nov 2026 in each package's clawrouter plugin manifest).
 # Turn it on for a host whose OpenClaw has the adapter.
 openclaw_gateway_clawrouter_audio: false
@@ -87,6 +90,13 @@ openclaw_gateway_sandbox_test: false
 openclaw_gateway_backup_now: false
 openclaw_gateway_restore_test: false
 openclaw_gateway_restore_test_port: 19789
+
+# A backup job from the console (tasks/backup-jobs.yml): on, off, export,
+# restore or list. platform-customer-gateway sets it with the folder on the
+# gateway for the job's files, and the backup key for a restore.
+openclaw_gateway_backup_job: ""
+openclaw_gateway_backup_out: ""
+openclaw_gateway_restore_point: ""
 
 # Internal hosts use their own profile, not customers/<id>.yaml.
 # Existing customer calls keep their current version and identity.

@@ -20,7 +20,7 @@ from jinja2 import Template
 
 FILES = Path(__file__).resolve().parent.parent / "files"
 SHA = "d" * 40
-STACKS = ("prod-forge-openbao", "grafana", "stripe", "console", "clawrouter-access", "clawrouter-router", "keycloak", "keycloak-host", "vultr-identities", "ci-runner", "website", "edge-rules")
+STACKS = ("prod-forge-openbao", "grafana", "stripe", "console", "clawrouter-access", "clawrouter-router", "keycloak", "keycloak-host", "vultr-identities", "ci-runner", "website", "edge-rules", "customers")
 
 
 def load(name, path):
@@ -93,7 +93,12 @@ class Counts(unittest.TestCase):
                 ra.counts(plan(*rows, bad), "tofu/clawrouter-access")
         # After the apply, the import block is a no-op: a plan with no import still passes.
         self.assertEqual(ra.counts(plan(row(app, ["no-op"])), "tofu/clawrouter-access"), (0, 0))
-        self.assertEqual(set(ra.IMPORTS), {"tofu/clawrouter-access", "tofu/clawrouter-router"})
+        self.assertEqual(set(ra.IMPORTS), {"tofu/clawrouter-access", "tofu/clawrouter-router", "tofu/website"})
+        # The website DMARC import (#1491) passes with its one update, on its own stack only.
+        dmarc = plan(row("cloudflare_dns_record.root_dmarc", ["update"], importing={"id": "x"}))
+        self.assertEqual(ra.counts(dmarc, "tofu/website"), (0, 1))
+        with self.assertRaisesRegex(ra.Refused, "imports"):
+            ra.counts(dmarc, "tofu/console")
         self.assertTrue(set(ra.IMPORTS) <= set(ra.STACKS))
 
     def test_a_listed_delete_forget_or_move_passes_only_on_its_own_stack(self):
@@ -107,18 +112,74 @@ class Counts(unittest.TestCase):
                     ra.counts(plan(one), "tofu/keycloak-host")
             for bad in (row("a.gone", ["delete", "create"]), row("a.gone", ["forget"]), row("a.kept", ["delete"]),
                         row("a.kept", ["forget"], importing={"id": "x"}), row("a.other", ["delete"]),
-                        row("a.new", ["update"], previous_address="a.old"), row("a.x", ["no-op"], previous_address="a.old")):
+                        row("a.new", ["delete", "create"], previous_address="a.old"), row("a.x", ["no-op"], previous_address="a.old")):
                 with self.subTest(row=bad), self.assertRaises(ra.Refused):
                     ra.counts(plan(bad), "tofu/keycloak")
 
-    def test_no_delete_forget_or_move_is_listed_today(self):
+    def test_a_listed_move_may_carry_an_update(self):
+        moves = {"tofu/keycloak": (("a.old", "a.new"),)}
+        with patch.object(ra, "MOVES", moves):
+            self.assertEqual(ra.counts(plan(row("a.new", ["update"], previous_address="a.old")), "tofu/keycloak"), (0, 1))
+            for bad in (["create"], ["delete"], ["forget"], ["delete", "create"]):
+                with self.subTest(actions=bad), self.assertRaises(ra.Refused):
+                    ra.counts(plan(row("a.new", bad, previous_address="a.old")), "tofu/keycloak")
+
+    def test_no_delete_or_forget_is_listed_today_and_only_the_customers_count_moves(self):
         # The #1191 rows were for one apply (Deploy #1301); a row that comes back must not be deleted silently.
         self.assertEqual(ra.RETIRED, {})
-        self.assertEqual(ra.MOVES, {})
+        self.assertEqual(set(ra.MOVES), {"tofu/customers"})
+        self.assertEqual(len(ra.MOVES["tofu/customers"]), 2)
+
+
+GOLDEN = "module.gateway[\"c0test\"]."
+
+
+def typed(address, actions, **extra):
+    return row(address, actions, type=address.rsplit(".", 2)[-2].split("[")[0], **extra)
+
+
+class Customers(unittest.TestCase):
+    """#1439: the shared state of tofu/customers, Cloudflare Access rows only."""
+
+    GOLDEN_TEST = plan(
+        typed(GOLDEN + "cloudflare_zero_trust_access_application.gateway", ["update"]),
+        typed("cloudflare_zero_trust_access_application.ssh[\"c0test\"]", ["update"]),
+        typed(GOLDEN + "cloudflare_zero_trust_access_group.staff", ["update"]),
+        typed("cloudflare_zero_trust_access_group.support[0]", ["update"],
+              previous_address="cloudflare_zero_trust_access_group.support"),
+        typed("cloudflare_zero_trust_access_service_token.build[0]", ["no-op"],
+              previous_address="cloudflare_zero_trust_access_service_token.build"),
+        typed(GOLDEN + "linode_instance.gateway", ["no-op"]),
+        typed(GOLDEN + "module.edge.cloudflare_r2_bucket.backups", ["no-op"]),
+        typed("data.cloudflare_zero_trust_access_group.support", ["read"]))
+
+    def test_the_golden_test_plan_is_0_add_4_change(self):
+        self.assertEqual(ra.counts(self.GOLDEN_TEST, "tofu/customers"), (0, 4))
+
+    def test_a_change_to_anything_but_access_is_refused(self):
+        for bad in (typed(GOLDEN + "linode_instance.gateway", ["update"]),
+                    typed(GOLDEN + "module.edge.cloudflare_r2_bucket.backups", ["update"]),
+                    typed(GOLDEN + "cloudflare_zero_trust_tunnel_cloudflared_config.gateway", ["update"]),
+                    typed(GOLDEN + "cloudflare_dns_record.gateway", ["create"]),
+                    typed(GOLDEN + "random_bytes.tunnel_secret", ["create"]),
+                    typed("cloudflare_zero_trust_access_service_token.build[0]", ["update"],
+                          previous_address="cloudflare_zero_trust_access_service_token.build"),
+                    row("cloudflare_zero_trust_access_group.x", ["update"])):
+            with self.subTest(row=bad["address"]), self.assertRaisesRegex(ra.Refused, "changes only"):
+                ra.counts(plan(bad), "tofu/customers")
+
+    def test_access_rows_still_never_delete_or_replace(self):
+        for actions in (["delete"], ["delete", "create"], ["create", "delete"], ["forget"]):
+            with self.subTest(actions=actions), self.assertRaises(ra.Refused):
+                ra.counts(plan(typed(GOLDEN + "cloudflare_zero_trust_access_application.gateway", actions)), "tofu/customers")
+
+    def test_the_type_bound_is_for_customers_only(self):
+        self.assertEqual(set(ra.ONLY_TYPES), {"tofu/customers"})
+        self.assertEqual(ra.counts(plan(typed("linode_instance.gateway", ["update"])), "tofu/grafana"), (0, 1))
 
     def test_arguments_are_fixed(self):
         for argv in ([], ["tofu/grafana", SHA, "1"], ["tofu/other", SHA, "1", "0"],
-                     ["tofu/estate", SHA, "1", "0"], ["tofu/customers", SHA, "1", "0"],
+                     ["tofu/estate", SHA, "1", "0"], ["tofu/customers@box-c0test", SHA, "1", "0"],
                      ["tofu/../grafana", SHA, "1", "0"], ["grafana", SHA, "1", "0"],
                      ["tofu/grafana", "main", "1", "0"], ["tofu/grafana", SHA.upper(), "1", "0"],
                      ["tofu/grafana", SHA[:-1], "1", "0"], ["tofu/grafana", SHA, "-1", "0"],
@@ -281,8 +342,8 @@ class PlatformTofuGate(unittest.TestCase):
 
     def test_everything_else_is_refused(self):
         cases = [
-            ["tofu/customers", "show", "-json", "reviewed.tfplan"],
             ["tofu/estate", "show", "-json", "reviewed.tfplan"],
+            ["tofu/customers@box-c0test", "show", "-json", "reviewed.tfplan"],
             ["tofu/grafana/../customers", "show", "-json", "reviewed.tfplan"],
             ["tofu/grafana", "apply", "-input=false", "-no-color", "-auto-approve"],
             ["tofu/grafana", "apply", "-input=false", "-no-color", "/tmp/reviewed.tfplan"],
@@ -299,10 +360,17 @@ class PlatformTofuGate(unittest.TestCase):
             with self.subTest(args=args):
                 self.assertFalse(self.allowed(*args))
 
+    def test_customers_is_its_shared_state_only(self):
+        args = ["show", "-json", "reviewed.tfplan"]
+        self.assertTrue(self.allowed("tofu/customers", *args))
+        own = subprocess.run(["bash", "-c", "workspace=box-c0test; " + self.fn + 'reviewed_apply_args "$@"', "x",
+                              "tofu/customers", *args]).returncode
+        self.assertNotEqual(own, 0)
+
     def test_stack_lists_match(self):
         text = (FILES / "platform-tofu").read_text()
         listed = re.search(r'case "\$stack" in (tofu/prod-forge-openbao[^)]*)\)', text)[1]
-        self.assertEqual(tuple(s.strip() for s in listed.split("|")), ra.STACKS)
+        self.assertEqual((*(s.strip() for s in listed.split("|")), "tofu/customers"), ra.STACKS)
         self.assertEqual(ra.STACKS, tuple("tofu/" + s for s in STACKS))
 
 
@@ -320,7 +388,7 @@ class SudoGrant(unittest.TestCase):
             def allowed(args):
                 return any(p == "/usr/local/sbin/platform-reviewed-apply" and re.fullmatch(pattern, args)
                            for p, pattern in grants)
-            for stack in (*STACKS, "customers", "estate", "other", "../grafana"):
+            for stack in (*STACKS, "customers@box-c0test", "estate", "other", "../grafana"):
                 for tail in (SHA + " 6 0", SHA + " 0 3", "main 6 0", SHA + " 6", SHA + " 6 0 0", SHA + " 6 0 --destroy"):
                     good = account == "arc-operator" and stack in STACKS and tail in (SHA + " 6 0", SHA + " 0 3")
                     with self.subTest(account=account, stack=stack, tail=tail):

@@ -1326,17 +1326,24 @@ class BuildBox(unittest.TestCase):
                 said = [c for c in gh.comments if "builds at" in c]
                 self.assertEqual(len(said), 1 if want == NEWEST else 0)
 
-    def test_a_started_stage_4_keeps_its_commit(self):
-        # After stage 4 the order never moves to a newer main.
-        with tempfile.TemporaryDirectory() as d:
-            os.makedirs(os.path.join(d, NEWEST[:1], r.CUSTOMERS))
-            Path(d, NEWEST[:1], r.CUSTOMERS, "c7k2mq.yaml").write_text("id: c7k2mq\n")
-            tofu = FakeTofu({BOX_STATE: [], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
-            ran = []
-            state = {"order": order(), "box": self.BOX, "build": "standard", "merge": MERGE, "record": 901,
-                     "rendered": "id: c7k2mq\n", "done": [4], "customers_plan": []}
-            done, gh, api, kc = self.run_build(d, tofu, state=state, gateway=lambda mode, box, sha: ran.append(sha) or 0)
-            self.assertEqual((done["build_sha"], ran), (MERGE, [MERGE, MERGE]))
+    def test_a_started_stage_4_keeps_its_commit_and_stage_8_runs_the_newest_role(self):
+        # After stage 4 the box's resources never move to a newer main, but
+        # stage 8 runs the role from the newest main while the file is unchanged
+        # (#1459: the reviewed noatime fix did not reach c235hc at its build commit).
+        for on_main, want in (("id: c7k2mq\n", NEWEST), ("id: c7k2mq\nboxes: []\n", MERGE)):
+            with self.subTest(want=want), tempfile.TemporaryDirectory() as d:
+                os.makedirs(os.path.join(d, NEWEST[:1], r.CUSTOMERS))
+                Path(d, NEWEST[:1], r.CUSTOMERS, "c7k2mq.yaml").write_text(on_main)
+                tofu = FakeTofu({BOX_STATE: [], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
+                ran, keys = [], []
+                state = {"order": order(), "box": self.BOX, "build": "standard", "merge": MERGE, "record": 901,
+                         "rendered": "id: c7k2mq\n", "done": [4], "customers_plan": []}
+                done, gh, api, kc = self.run_build(d, tofu, state=state,
+                                                   gateway=lambda mode, box, sha: ran.append(sha) or 0,
+                                                   backup=lambda box, sha: keys.append(sha))
+                self.assertEqual((done["build_sha"], keys, ran, done["gateway_sha"]), (MERGE, [MERGE], [want, want], want))
+                self.assertEqual(len([c for c in gh.comments if c.startswith("Stage 8 runs at")]), 1 if want == NEWEST else 0)
+                self.assertEqual(len([c for c in gh.comments if "builds at" in c]), 0)
 
     def test_a_plan_with_anything_else_is_never_applied(self):
         extra = [change('module.gateway["c0test"].module.host.linode_instance.gateway', ["update"], "linode_instance")]
@@ -1572,6 +1579,41 @@ class StopErrorLines(unittest.TestCase):
         self.assertNotIn("Show the team worktree plan", "\n".join(got), "only failed tasks")
         self.assertEqual(r.ansible_error_lines("platform-customer-gateway: refused: ValueError: x\n"),
                          "platform-customer-gateway: refused: ValueError: x")
+
+    # ansible-core 2.21.5 (versions.yaml), a failed command: the cause is only in stderr_lines.
+    COMMAND_OUT = (
+        "TASK [openclaw-gateway : Onboard with the managed service, first time only] ****\n"
+        "[ERROR]: Task failed: Module failed: The command exited with a non-zero return code.\n"
+        'fatal: [prod-gw-c235hc-01]: FAILED! => {"changed": true, "cmd": ["openclaw", "onboard"], '
+        '"msg": "The command exited with a non-zero return code.", "rc": 1, '
+        '"stderr": "x", "stderr_lines": ["one", "two", "", "three", "four", "five", "six", '
+        '"Error: gateway service install failed: systemctl --user unavailable", '
+        '"auth token AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"], "stdout": "x", "stdout_lines": ["ignored"]}\n'
+        "TASK [openclaw-gateway : Read the version] ****\n"
+        'fatal: [prod-gw-c235hc-01]: FAILED! => {"msg": "The command exited with a non-zero return code.", '
+        '"rc": 1, "stderr": "", "stderr_lines": [], "stdout_lines": ["only stdout"]}\n'
+        "PLAY RECAP ****\n")
+
+    def test_a_failed_command_carries_the_tail_of_its_output(self):
+        got = r.ansible_error_lines(self.COMMAND_OUT).splitlines()
+        self.assertEqual(got[:2], ["TASK [openclaw-gateway : Onboard with the managed service, first time only]",
+                                   "fatal: [prod-gw-c235hc-01]: FAILED! The command exited with a non-zero return code."])
+        self.assertEqual(got[2:7], ["  three", "  four", "  five", "  six",
+                                    "  Error: gateway service install failed: systemctl --user unavailable"],
+                         "the last six non-empty stderr lines, less the secret-like one")
+        self.assertNotIn("A" * 32, "\n".join(got))
+        self.assertNotIn("ignored", "\n".join(got), "stdout only when stderr is empty")
+        self.assertEqual(got[-1], "  only stdout")
+
+    def test_a_failed_handler_is_named_not_the_last_task(self):
+        out = ("TASK [openclaw-gateway : The restore gate passed] ****\n"
+               "ok: [prod-gw-c235hc-01] => {\"msg\": \"Restore gate: ok\"}\n"
+               "RUNNING HANDLER [openclaw-gateway : Restart ssh.socket] ****\n"
+               'fatal: [prod-gw-c235hc-01]: FAILED! => {"changed": false, '
+               '"msg": "Unable to start service ssh.socket: Job failed."}\n')
+        self.assertEqual(r.ansible_error_lines(out).splitlines(),
+                         ["RUNNING HANDLER [openclaw-gateway : Restart ssh.socket]",
+                          "fatal: [prod-gw-c235hc-01]: FAILED! Unable to start service ssh.socket: Job failed."])
 
     def test_a_failed_gateway_run_stops_with_its_lines_and_the_journal_keeps_all(self):
         import subprocess as sp

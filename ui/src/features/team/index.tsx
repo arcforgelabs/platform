@@ -1,4 +1,5 @@
 import { Fragment, useState } from 'react'
+import { getRouteApi } from '@tanstack/react-router'
 import { toast } from 'sonner'
 import {
   type Team as TeamData,
@@ -7,6 +8,7 @@ import {
 } from '@/lib/console-api'
 import { initials, since } from '@/lib/format'
 import { matches } from '@/lib/search'
+import { useSetBoxAccess } from '@/lib/team-api'
 import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 import { Switch } from '@/components/ui/switch'
@@ -25,9 +27,12 @@ import { RoleControl } from './role'
 import { SigninRuleCard } from './signin-rule'
 
 const roleLabel = { owner: 'Owner', admin: 'Admin', member: 'Member' }
+const route = getRouteApi('/_authenticated/team')
 
 export function Team() {
-  const query = useTeam()
+  const { account } = route.useSearch()
+  const navigate = route.useNavigate()
+  const query = useTeam(account)
   const team = query.data
   const [search, setSearch] = useState('')
   return (
@@ -51,8 +56,19 @@ export function Team() {
       <QueryView query={query} what='The team list'>
         {(data) => (
           <>
+            {data.accounts && data.accounts.length > 1 && data.account && (
+              <AccountPicker
+                accounts={data.accounts}
+                value={data.account.id}
+                onPick={(id) => navigate({ search: { account: id } })}
+              />
+            )}
             {data.signinRule && <SigninRuleCard team={data} />}
-            <People key={data.members.length} team={data} search={search} />
+            <People
+              key={`${data.account?.id}-${data.members.length}`}
+              team={data}
+              search={search}
+            />
           </>
         )}
       </QueryView>
@@ -60,16 +76,50 @@ export function Team() {
   )
 }
 
+// A person in more than one account (staff are in Arc Forge's and the
+// Golden Test's) picks which team to see.
+function AccountPicker({
+  accounts,
+  value,
+  onPick,
+}: {
+  accounts: { id: string; name: string }[]
+  value: string
+  onPick: (id: string) => void
+}) {
+  return (
+    <label className='mb-4 flex max-w-sm flex-col gap-1 text-sm font-medium'>
+      Account
+      <select
+        className='rounded-md border bg-background p-2 font-normal'
+        value={value}
+        onChange={(e) => onPick(e.target.value)}
+      >
+        {accounts.map((a) => (
+          <option key={a.id} value={a.id}>
+            {a.name}
+          </option>
+        ))}
+      </select>
+    </label>
+  )
+}
+
 // One row per person. A tap on the name shows which agents they can open.
 // No role opens an agent by itself, not even Owner: each person is on an
-// agent's list or not.
+// agent's list or not. On the agent, a Member uses it (operate); an Owner or
+// Admin also administers it (administer).
 const keyOf = (m: TeamMember) => m.uid ?? m.inviteId ?? m.email
 
 function People({ team, search }: { team: TeamData; search: string }) {
   const [members, setMembers] = useState(team.members)
   const [openRow, setOpenRow] = useState<string | null>(null)
+  const setAccess = useSetBoxAccess()
+  // The demo has no account: the switch changes the screen only.
+  const live = !!team.account
+  const manager = !live || team.account?.role !== 'member'
 
-  function toggle(member: TeamMember, claw: string, on: boolean) {
+  function show(member: TeamMember, claw: string, on: boolean) {
     setMembers((all) =>
       all.map((m) =>
         keyOf(m) !== keyOf(member)
@@ -82,7 +132,35 @@ function People({ team, search }: { team: TeamData; search: string }) {
             }
       )
     )
-    toast(`${member.name}: access ${on ? 'added' : 'removed'} (not saved yet)`)
+  }
+
+  async function toggle(member: TeamMember, claw: string, on: boolean) {
+    show(member, claw, on)
+    if (!live || !team.account || !member.uid) {
+      toast(`${member.name}: access ${on ? 'added' : 'removed'} (demo)`)
+      return
+    }
+    const label = team.claws.find((c) => c.name === claw)?.label ?? claw
+    try {
+      await setAccess.mutateAsync({
+        accountId: team.account.id,
+        boxId: claw,
+        uid: member.uid,
+        level: on
+          ? member.role === 'member'
+            ? 'operate'
+            : 'administer'
+          : null,
+      })
+      toast(
+        `${member.name} ${on ? 'can now open' : 'can no longer open'} ${label}. The agent gets the change at its next update.`
+      )
+    } catch (e) {
+      show(member, claw, !on)
+      toast.error(
+        `Not saved: ${e instanceof Error && e.message ? e.message : 'try again'}`
+      )
+    }
   }
 
   const shown = members.filter((m) => matches(search, m.name, m.email))
@@ -156,6 +234,7 @@ function People({ team, search }: { team: TeamData; search: string }) {
                                 <Switch
                                   aria-label={`${m.name} can open ${c.label}`}
                                   checked={m.claws.includes(c.name)}
+                                  disabled={!manager || setAccess.isPending}
                                   onCheckedChange={(v) => toggle(m, c.name, v)}
                                 />
                               </label>

@@ -18,13 +18,16 @@
 - Shell, as the OpenClaw Enterprise console: one account menu at the bottom
   of the sidebar, no top-bar avatar.
 - Sidebar head, as the Blacksmith console (study of 17 November 2026): the
-  Arc Forge mark and the ARC FORGE word mark in Geist Pixel, with the
-  collapse button at its right. Desktop has no top bar. The closed sidebar is
-  an icon rail; a click on the mark opens it again.
+  Arc Forge word mark (the logo mark as the A and F, then RC and ORGE in
+  Arcforge Petch Bold, as on the arcforge.au link preview), with the
+  collapse button at its right. The word mark is outlines, cut from the link
+  preview artwork: no font, no background. Desktop has no top bar. The closed
+  sidebar is an icon rail that shows only the AF, at the same size and in the
+  same place as in the open word mark; a click on it opens the sidebar again.
 - Tooltips, as the Blacksmith console: a small neutral label, 4px from its
   trigger, no arrow, no delay.
-- Geist Pixel (Square) is a display face: only the word mark and headline
-  numbers. Never body text.
+- Geist Pixel (Square) is a display face: only headline numbers, such as
+  the Usage total. Never body text.
 - Lists: search first, then the main action at the end of the same row. A
   table with a header row when the items share columns (Team, Support).
 - Red (`--primary`) marks the one main action on a page. Other buttons are

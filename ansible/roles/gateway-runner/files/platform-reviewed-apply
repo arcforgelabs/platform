@@ -7,7 +7,8 @@
 The Deploy record names the stack, the SHA and the counts; Samuel's go on it is
 the approval. This job does not decide anything: it refuses unless the plan is
 exactly that many creates and updates, with no replace, no delete, forget,
-move or import outside the stack's fixed lists (RETIRED, MOVES, IMPORTS), and no
+move or import outside the stack's fixed lists (RETIRED, MOVES, IMPORTS), no
+change to a type outside the stack's ONLY_TYPES list where it has one, and no
 check block of the stack that fails. Other deletes stay with a person
 (platform-tofu destroy-target).
 
@@ -70,9 +71,12 @@ PLAN = "reviewed.tfplan"
 # custom domains; the D1 has prevent_destroy.
 # tofu/edge-rules is the zone custom and rate-limit rules (#1399): first use
 # adds the sign-up challenge before self sign-up goes on.
+# tofu/customers is its shared state only (#1439), never the own state of a
+# box, and only for the Access rows of ONLY_TYPES: the boxes of that state
+# (c0test) keep their hosts, tunnels and buckets out of this job.
 STACKS = ("tofu/prod-forge-openbao", "tofu/grafana", "tofu/stripe", "tofu/console", "tofu/clawrouter-access",
           "tofu/clawrouter-router", "tofu/keycloak", "tofu/keycloak-host", "tofu/vultr-identities",
-          "tofu/ci-runner", "tofu/website", "tofu/edge-rules")
+          "tofu/ci-runner", "tofu/website", "tofu/edge-rules", "tofu/customers")
 COUNT = re.compile(r"(0|[1-9][0-9]{0,2})")
 # Stacks of the count mode: their plan route has no read-only provider key yet.
 COUNT_STACKS = ("tofu/keycloak", "tofu/keycloak-host")
@@ -86,6 +90,9 @@ IMPORTS = {
     # #1279: the hand-made Worker clawrouter-edge, adopted and upgraded to the
     # release in its bundle (one import with an update).
     "tofu/clawrouter-router": ("cloudflare_workers_script.edge",),
+    # #1491: the hand-made DMARC record of arcforge.au, adopted with one update
+    # (Valimail Monitor added as a report address; the policy stays).
+    "tofu/website": ("cloudflare_dns_record.root_dmarc",),
 }
 
 
@@ -94,11 +101,29 @@ IMPORTS = {
 # adds it. The Deploy record names them beside the counts. Anything else of that
 # kind still stops the run, and a delete never comes with a create (replace).
 # Once applied, the rows leave the plan, so the list does not block a later plan.
+# The only resource types a stack's apply may create, change or move, where a
+# stack is listed here. Any other type with a change stops the run.
+ONLY_TYPES = {
+    # #1439: the Golden Test sign-in change of c0test (Access apps and the
+    # staff group) and the shared support group: Cloudflare Access only.
+    "tofu/customers": ("cloudflare_zero_trust_access_application", "cloudflare_zero_trust_access_group",
+                       "cloudflare_zero_trust_access_policy"),
+}
+
+
 RETIRED: dict = {
     # Empty. #1315 listed the six tofu/keycloak rows of #1191 for one apply;
     # that apply ran (Deploy #1301), so the rows are gone and so is the list.
 }
-MOVES: dict = {}
+# A listed move may come with an update (it counts in <change>), never with
+# a create, delete or replace.
+MOVES: dict = {
+    # #1439: the shared resources took a count (main.tf moved blocks), so the
+    # own state of a box makes neither; the support group also gains the
+    # support email of a later customer file in the same apply.
+    "tofu/customers": (("cloudflare_zero_trust_access_group.support", "cloudflare_zero_trust_access_group.support[0]"),
+                       ("cloudflare_zero_trust_access_service_token.build", "cloudflare_zero_trust_access_service_token.build[0]")),
+}
 
 
 class Refused(Exception):
@@ -123,11 +148,12 @@ def counts(plan: dict, stack: str = "") -> tuple[int, int]:
         if body.get("importing") is not None and row["address"] not in IMPORTS.get(stack, ()):
             raise Refused(f"the plan imports {row['address']}")
         if row.get("previous_address"):
-            if (row["previous_address"], row["address"]) not in MOVES.get(stack, ()) or actions != ["no-op"]:
+            if (row["previous_address"], row["address"]) not in MOVES.get(stack, ()) or actions not in (["no-op"], ["update"]):
                 raise Refused(f"the plan moves {row['previous_address']} to {row['address']}")
-            continue
         if actions == ["no-op"] or actions == ["read"]:
             continue
+        if stack in ONLY_TYPES and row.get("type") not in ONLY_TYPES[stack]:
+            raise Refused(f"the plan changes {row['address']}; this stack's apply changes only {', '.join(ONLY_TYPES[stack])}")
         if len(actions) == 1 and (row["address"], actions[0]) in RETIRED.get(stack, ()) and body.get("importing") is None:
             continue
         if actions == ["create"]:
