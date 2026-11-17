@@ -21056,9 +21056,9 @@ function allowanceDue(env, mc, sku) {
 }
 __name(allowanceDue, "allowanceDue");
 async function addAllowance(metronome, mc, ids, month, amount2) {
-  const start = hour(month.start);
+  const start2 = hour(month.start);
   const end = hour(month.end);
-  if (end <= start) reject(502, "The paid month has no period");
+  if (end <= start2) reject(502, "The paid month has no period");
   const edit = await metronome("POST", "/v2/contracts/edit", {
     customer_id: ids.customer,
     contract_id: ids.contract,
@@ -21074,7 +21074,7 @@ async function addAllowance(metronome, mc, ids, month, amount2) {
           schedule_items: [
             {
               amount: amount2,
-              starting_at: start.toISOString(),
+              starting_at: start2.toISOString(),
               ending_before: end.toISOString()
             }
           ]
@@ -21173,8 +21173,8 @@ async function addCommit(db, metronome, mc, row, paidAt) {
     row.account_id,
     paidAt
   );
-  const start = hour(paidAt);
-  const end = new Date(start);
+  const start2 = hour(paidAt);
+  const end = new Date(start2);
   end.setUTCFullYear(end.getUTCFullYear() + LIFE_YEARS);
   const name = "Top-up " + row.id;
   const edit = await metronome("POST", "/v2/contracts/edit", {
@@ -21192,7 +21192,7 @@ async function addCommit(db, metronome, mc, row, paidAt) {
           schedule_items: [
             {
               amount: row.commit_cents / 100,
-              starting_at: start.toISOString(),
+              starting_at: start2.toISOString(),
               ending_before: end.toISOString()
             }
           ]
@@ -21366,8 +21366,8 @@ async function bounded(request, max) {
   const chunks = [];
   let size = 0;
   for (; ; ) {
-    const { done, value } = await reader.read();
-    if (done) break;
+    const { done: done2, value } = await reader.read();
+    if (done2) break;
     size += value.byteLength;
     if (size > max) {
       await reader.cancel();
@@ -22136,8 +22136,8 @@ async function readCapped(request, max) {
   const chunks = [];
   let size = 0;
   for (; ; ) {
-    const { done, value } = await reader.read();
-    if (done) break;
+    const { done: done2, value } = await reader.read();
+    if (done2) break;
     size += value.byteLength;
     if (size > max) {
       await reader.cancel();
@@ -22497,12 +22497,12 @@ var KeycloakDirectory = class _KeycloakDirectory {
     const rules = orgs.filter((o) => ACCOUNT_ID2.test(o.alias)).map(ruleOf);
     const want = rules.includes("security-key") ? RULE_ROLES["security-key"] : rules.includes("second-step") ? RULE_ROLES["second-step"] : null;
     const ruleNames = Object.values(RULE_ROLES);
-    const held = (await this.json(
+    const held2 = (await this.json(
       await this.roleMappings("GET", uid),
       "rule roles"
     )).filter((r) => ruleNames.includes(r.name));
-    const drop = held.filter((r) => r.name !== want);
-    if (want && !held.some((r) => r.name === want)) {
+    const drop = held2.filter((r) => r.name !== want);
+    if (want && !held2.some((r) => r.name === want)) {
       const role = (await this.json(
         await this.roleMappings("GET", uid, true),
         "rule roles available"
@@ -22569,8 +22569,8 @@ var KeycloakDirectory = class _KeycloakDirectory {
   // Keycloak 26.8.1 AND end the first link, so never send one twice.
   async resendOpen(org, email) {
     const q = email ? `?email=${encodeURIComponent(email)}&exact=true` : "";
-    const open = await this.json(await this.call("GET", `/${org.id}/invitations${q}`), "invitations");
-    const mine = open.find(
+    const open2 = await this.json(await this.call("GET", `/${org.id}/invitations${q}`), "invitations");
+    const mine = open2.find(
       (i) => (!email || i.email === email) && (i.status ?? "PENDING") === "PENDING"
     );
     if (!mine) return false;
@@ -23208,6 +23208,322 @@ var handleGrants = /* @__PURE__ */ __name(async (request, ctx) => {
   return json({ ok: true });
 }, "handleGrants");
 
+// worker/routes/me-account.ts
+var CLIENT_ID = "console-account";
+var DONE_PATH = "/api/me/account/done";
+var PAGE = "/settings/security";
+var TOKEN_COOKIE = "__Host-af-account";
+var FLOW_COOKIE = "__Host-af-account-flow";
+var FLOW_SECONDS = 600;
+var ADD = {
+  name: "UPDATE_PROFILE",
+  password: "UPDATE_PASSWORD",
+  "code-app": "CONFIGURE_TOTP",
+  "recovery-codes": "CONFIGURE_RECOVERY_AUTHN_CODES",
+  passkey: "webauthn-register-passwordless",
+  "security-key": "webauthn-register"
+};
+var STATUS = /* @__PURE__ */ new Set(["success", "cancelled", "error"]);
+var ID = /^[0-9a-zA-Z-]{1,64}$/;
+var ALIAS = /^[a-z0-9-]{1,32}$/;
+var enc = new TextEncoder();
+var dec = new TextDecoder();
+function b64url(bytes) {
+  let s = "";
+  for (const b of bytes) s += String.fromCharCode(b);
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+__name(b64url, "b64url");
+function fromB64url(s) {
+  const b = atob(s.replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(b, (c) => c.charCodeAt(0));
+}
+__name(fromB64url, "fromB64url");
+async function cookieKey(source) {
+  const base = await crypto.subtle.importKey(
+    "raw",
+    enc.encode(source),
+    "HKDF",
+    false,
+    ["deriveKey"]
+  );
+  return crypto.subtle.deriveKey(
+    {
+      name: "HKDF",
+      hash: "SHA-256",
+      salt: enc.encode("arcforge-console"),
+      info: enc.encode("me-account-cookie-v1")
+    },
+    base,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"]
+  );
+}
+__name(cookieKey, "cookieKey");
+async function seal(key, value) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(
+    await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv },
+      key,
+      enc.encode(JSON.stringify(value))
+    )
+  );
+  const out = new Uint8Array(iv.length + ct.length);
+  out.set(iv);
+  out.set(ct, iv.length);
+  return b64url(out);
+}
+__name(seal, "seal");
+async function open(key, sealed, now) {
+  if (!sealed) return null;
+  try {
+    const raw = fromB64url(sealed);
+    const pt = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: raw.slice(0, 12) },
+      key,
+      raw.slice(12)
+    );
+    const v = JSON.parse(dec.decode(pt));
+    return typeof v.exp === "number" && v.exp > now ? v : null;
+  } catch {
+    return null;
+  }
+}
+__name(open, "open");
+function cookieOf(request, name) {
+  for (const part of (request.headers.get("cookie") ?? "").split(";")) {
+    const [k, ...v] = part.trim().split("=");
+    if (k === name) return v.join("=");
+  }
+  return void 0;
+}
+__name(cookieOf, "cookieOf");
+function setCookie(name, value, seconds) {
+  return `${name}=${value}; Path=/; Max-Age=${seconds}; HttpOnly; Secure; SameSite=Lax`;
+}
+__name(setCookie, "setCookie");
+async function challengeOf(verifier) {
+  return b64url(
+    new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(verifier)))
+  );
+}
+__name(challengeOf, "challengeOf");
+function issuerUrl(issuer, path) {
+  return `${issuer.replace(/\/+$/, "")}${path}`;
+}
+__name(issuerUrl, "issuerUrl");
+async function start(ctx, key, now, opts) {
+  const { issuer } = ctx.meAccount;
+  const flow = {
+    state: b64url(crypto.getRandomValues(new Uint8Array(24))),
+    verifier: b64url(crypto.getRandomValues(new Uint8Array(32))),
+    silent: opts.silent,
+    action: opts.action,
+    exp: now + FLOW_SECONDS * 1e3
+  };
+  const q = new URLSearchParams({
+    client_id: CLIENT_ID,
+    redirect_uri: `${ctx.url.origin}${DONE_PATH}`,
+    response_type: "code",
+    scope: "openid",
+    state: flow.state,
+    code_challenge: await challengeOf(flow.verifier),
+    code_challenge_method: "S256"
+  });
+  if (opts.silent) q.set("prompt", "none");
+  if (opts.action) q.set("kc_action", opts.action);
+  return new Response(null, {
+    status: 302,
+    headers: {
+      location: `${issuerUrl(issuer, "/protocol/openid-connect/auth")}?${q}`,
+      "set-cookie": setCookie(FLOW_COOKIE, await seal(key, flow), FLOW_SECONDS),
+      "cache-control": "no-store"
+    }
+  });
+}
+__name(start, "start");
+function subOf(token) {
+  try {
+    const body4 = JSON.parse(dec.decode(fromB64url(token.split(".")[1])));
+    return typeof body4.sub === "string" ? body4.sub : null;
+  } catch {
+    return null;
+  }
+}
+__name(subOf, "subOf");
+function back(done2, cookies) {
+  const headers2 = new Headers({
+    location: done2 ? `${PAGE}?done=${done2}` : PAGE,
+    "cache-control": "no-store"
+  });
+  for (const c of cookies) headers2.append("set-cookie", c);
+  return new Response(null, { status: 302, headers: headers2 });
+}
+__name(back, "back");
+async function done(request, ctx, key, now) {
+  const p = ctx.url.searchParams;
+  const flow = await open(key, cookieOf(request, FLOW_COOKIE), now);
+  const clearFlow = setCookie(FLOW_COOKIE, "", 0);
+  const status2 = p.get("kc_action_status");
+  const shown = status2 ? STATUS.has(status2) ? status2 : "error" : null;
+  if (!flow || p.get("state") !== flow.state) return back("error", [clearFlow]);
+  if (p.get("error") === "login_required" && flow.silent)
+    return start(ctx, key, now, { silent: false, action: flow.action });
+  const code = p.get("code");
+  if (!code) return back(shown ?? "error", [clearFlow]);
+  const res = await fetch(
+    issuerUrl(ctx.meAccount.issuer, "/protocol/openid-connect/token"),
+    {
+      method: "POST",
+      body: new URLSearchParams({
+        grant_type: "authorization_code",
+        client_id: CLIENT_ID,
+        code,
+        redirect_uri: `${ctx.url.origin}${DONE_PATH}`,
+        code_verifier: flow.verifier
+      })
+    }
+  );
+  if (!res.ok) return back("error", [clearFlow]);
+  const body4 = await res.json();
+  const token = body4.access_token ?? "";
+  const sub = subOf(token);
+  if (!sub || sub !== ctx.identity.uid) return back("error", [clearFlow]);
+  const seconds = Math.max(0, Math.min(300, (body4.expires_in ?? 0) - 10));
+  const held2 = { token, sub, exp: now + seconds * 1e3 };
+  return back(shown, [
+    clearFlow,
+    setCookie(TOKEN_COOKIE, await seal(key, held2), seconds)
+  ]);
+}
+__name(done, "done");
+var NeedSignIn = class extends Error {
+  static {
+    __name(this, "NeedSignIn");
+  }
+};
+async function held(request, ctx, key, now) {
+  const h = await open(key, cookieOf(request, TOKEN_COOKIE), now);
+  if (!h || h.sub !== ctx.identity.uid) throw new NeedSignIn();
+  return h.token;
+}
+__name(held, "held");
+async function account(ctx, token, method, path) {
+  const res = await fetch(issuerUrl(ctx.meAccount.issuer, `/account${path}`), {
+    method,
+    headers: {
+      authorization: `Bearer ${token}`,
+      accept: "application/json"
+    }
+  });
+  if (res.status === 401) throw new NeedSignIn();
+  if (!res.ok)
+    throw new KeycloakError(res.status === 404 ? 502 : res.status, "account");
+  return res;
+}
+__name(account, "account");
+async function overview(ctx, token) {
+  const [profile, creds, devices, linked] = await Promise.all([
+    account(ctx, token, "GET", "").then((r) => r.json()),
+    account(ctx, token, "GET", "/credentials").then(
+      (r) => r.json()
+    ),
+    account(ctx, token, "GET", "/sessions/devices").then(
+      (r) => r.json()
+    ),
+    account(ctx, token, "GET", "/linked-accounts").then(
+      (r) => r.json()
+    )
+  ]);
+  return {
+    profile: {
+      email: profile.email ?? "",
+      firstName: profile.firstName ?? "",
+      lastName: profile.lastName ?? ""
+    },
+    // Only id, type, label and date: never the credential data.
+    methods: creds.flatMap(
+      (g) => (g.userCredentialMetadatas ?? []).map((m) => ({
+        id: m.credential.id,
+        type: m.credential.type,
+        label: m.credential.userLabel ?? "",
+        created: m.credential.createdDate ?? null
+      }))
+    ),
+    sessions: devices.flatMap(
+      (d) => (d.sessions ?? []).map((s) => ({
+        id: s.id,
+        device: [d.browser, d.os].filter(Boolean).join(" on "),
+        ip: s.ipAddress ?? "",
+        started: s.started ?? null,
+        lastAccess: s.lastAccess ?? null,
+        current: !!s.current
+      }))
+    ),
+    linked: linked.map((l) => ({
+      alias: l.providerAlias,
+      name: l.displayName ?? l.providerAlias,
+      connected: !!l.connected,
+      username: l.linkedUsername ?? ""
+    }))
+  };
+}
+__name(overview, "overview");
+var BASE = "/api/me/account";
+var handleMeAccount = /* @__PURE__ */ __name(async (request, ctx) => {
+  const { url } = ctx;
+  if (url.pathname !== BASE && !url.pathname.startsWith(`${BASE}/`)) return null;
+  if (!ctx.meAccount || !ctx.identity.uid) throw new HttpError(404, "not found");
+  const key = await cookieKey(ctx.meAccount.keySource);
+  const now = Date.now();
+  const path = url.pathname.slice(BASE.length);
+  if (request.method === "GET" && path === "/done")
+    return done(request, ctx, key, now);
+  if (request.method === "GET" && path === "/connect")
+    return start(ctx, key, now, { silent: true });
+  if (request.method === "GET" && path === "/action") {
+    const p = url.searchParams;
+    const add = p.get("add");
+    const remove = p.get("remove");
+    const link = p.get("link");
+    const given = [add, remove, link].filter((v) => v !== null);
+    let action;
+    if (given.length === 1) {
+      if (add) action = ADD[add];
+      else if (remove && ID.test(remove)) action = `delete_credential:${remove}`;
+      else if (link && ALIAS.test(link)) action = `idp_link:${link}`;
+    }
+    if (!action) throw new HttpError(400, "unknown action");
+    return start(ctx, key, now, { silent: true, action });
+  }
+  try {
+    const token = await held(request, ctx, key, now);
+    if (request.method === "GET" && path === "")
+      return json(await overview(ctx, token));
+    if (request.method === "POST" && path === "/sign-out") {
+      const { id } = await request.json().catch(() => ({}));
+      if (typeof id !== "string" || !ID.test(id))
+        throw new HttpError(400, "which device?");
+      await account(ctx, token, "DELETE", `/sessions/${id}`);
+      return json({ ok: true });
+    }
+    if (request.method === "POST" && path === "/unlink") {
+      const { alias } = await request.json().catch(() => ({}));
+      if (typeof alias !== "string" || !ALIAS.test(alias))
+        throw new HttpError(400, "which provider?");
+      await account(ctx, token, "DELETE", `/linked-accounts/${alias}`);
+      return json({ ok: true });
+    }
+  } catch (e) {
+    if (e instanceof NeedSignIn)
+      return json({ error: "sign in again", connect: `${BASE}/connect` }, 401);
+    throw e;
+  }
+  throw new HttpError(404, "not found");
+}, "handleMeAccount");
+
 // worker/routes/team.ts
 var UID3 = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 var PATHS = {
@@ -23356,7 +23672,7 @@ var BOX_ID2 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
 var ORDER = new RegExp(`^/api/runner/orders/${UUID2}$`);
 var STATES = ["building", "built", "halted"];
 var MAX_BODY = 1024;
-var PAGE = 20;
+var PAGE2 = 20;
 var BadRequest2 = class extends Error {
   static {
     __name(this, "BadRequest");
@@ -23431,7 +23747,7 @@ async function openOrders(db) {
           AND o.created_by IS NOT NULL AND o.agent_name IS NOT NULL
           AND (r.state IS NULL OR r.state != 'built')
         ORDER BY r.state = 'halted', o.paid_at, o.id LIMIT ?`
-  ).bind(PAGE).all();
+  ).bind(PAGE2).all();
   return rows2.results.map((r) => ({
     order_id: r.order_id,
     account_id: r.account_id,
@@ -23463,7 +23779,7 @@ async function reportOrder(db, orderId, value) {
   ).bind(orderId).first();
   if (!paid) return json({ error: "not found" }, 404);
   const now = Date.now();
-  const done = await db.prepare(
+  const done2 = await db.prepare(
     `INSERT INTO runner_orders (order_id, state, stage, box_id, updated_at)
        VALUES (?1, ?2, ?3, ?4, ?5)
        ON CONFLICT(order_id) DO UPDATE SET
@@ -23472,7 +23788,7 @@ async function reportOrder(db, orderId, value) {
               OR (?2 = 'built' AND runner_orders.box_id = ?4))
          AND (runner_orders.box_id IS NULL OR ?4 IS NULL OR runner_orders.box_id = ?4)`
   ).bind(orderId, state, stage, boxId, now).run();
-  if (!done.meta.changes)
+  if (!done2.meta.changes)
     return json({ error: "the order is built, or names another box" }, 409);
   return json({ order_id: orderId, state, stage, box_id: boxId });
 }
@@ -23486,7 +23802,8 @@ var routes = [
   handleGrants,
   handleCancelFeedback,
   handleTeam,
-  handleBoxes
+  handleBoxes,
+  handleMeAccount
 ];
 var MAX_BODY2 = 8 * 1024;
 function writeRefused(request, env) {
@@ -23530,7 +23847,8 @@ async function handleApi(request, env, deps = {}) {
     claws: env.CLAWS,
     queue: env.PROVISIONING_QUEUE,
     checkout: env,
-    staffAccount: env.STAFF_ACCOUNT_ID || void 0
+    staffAccount: env.STAFF_ACCOUNT_ID || void 0,
+    meAccount: env.KEYCLOAK_ISSUER && env.KEYCLOAK_CLIENT_SECRET ? { issuer: env.KEYCLOAK_ISSUER, keySource: env.KEYCLOAK_CLIENT_SECRET } : void 0
   };
   try {
     for (const route of routes) {

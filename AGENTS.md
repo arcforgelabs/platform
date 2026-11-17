@@ -40,5 +40,6 @@ Read `VISION.md` before starting work. `README.md` indexes the rest. This file o
 - **Tests and proof:** [proof policy](.agents/skills/platform-testing/SKILL.md#proof-policy); [writing tests](vendor/openclaw/docs/help/testing/writing-tests.md) for authoring.
 - **Work cards:** [work cards](docs/work-cards.md), read before you take or change a card.
 - **Secrets:** [secret register](docs/secrets/README.md).
+- **Security incidents and runbooks:** [security](security/README.md). An incident is a Grafana Incident record; a code flaw in published code is a security advisory.
 - **GitHub alignment with upstream:** [register](docs/github-alignment/README.md).
 - **OpenTofu stacks:** each `tofu/<stack>/README.md`.

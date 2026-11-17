@@ -487,5 +487,27 @@ class Globs(unittest.TestCase):
         self.assertTrue(s.regex("docs/*").match("docs/a\nb.md"))
 
 
+class ToolShelfInputs(unittest.TestCase):
+    """The tool shelf test runs only on its own inputs (roles-tool-shelf in
+    ci.yml). Every shelf source in the role defaults must select it, or a
+    change to that source would skip the test."""
+
+    def test_every_shelf_source_selects_the_tool_shelf_test(self):
+        import json
+        import re
+        root = HERE.parents[1]
+        ci = (root / ".github/workflows/ci.yml").read_text()
+        raw = re.search(r"SCOPES: '(.*?)'\n", ci, re.S).group(1)
+        scopes = json.loads(re.sub(r"\s*\n\s*", " ", raw))
+        pats = [s.regex(g) for g in scopes["roles-tool-shelf"]]
+        defaults = (root / "ansible/roles/gateway-runner/defaults/main.yml").read_text()
+        sources = re.findall(r"src: ([^,}\s]+)", defaults)
+        self.assertGreater(len(sources), 10)
+        for src in sources + ["ansible/roles/gateway-runner/tests/test-tool-shelf.py",
+                              "ansible/roles/gateway-runner/tasks/shelf.yml"]:
+            with self.subTest(src=src):
+                self.assertTrue(any(p.match(src) for p in pats), src)
+
+
 if __name__ == "__main__":
     unittest.main()
