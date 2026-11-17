@@ -66,6 +66,16 @@
   changed_when: false
   check_mode: false
 
+# Box keys left the state folder (platform#1052): every backup takes
+# ~/.openclaw, so the old copy goes once the valid config names ~/.arcforge.
+- name: Remove the old keys file from the state folder
+  ansible.builtin.file:
+    path: "{{ openclaw_gateway_home }}/.openclaw/secrets.json"
+    state: absent
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  when: not ansible_check_mode
+
 # Not a handler: the Gateway must be up before the checks later in this run.
 - name: Start the Gateway # noqa: no-handler
   ansible.builtin.command:

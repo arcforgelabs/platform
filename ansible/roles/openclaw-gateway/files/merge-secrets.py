@@ -1,4 +1,11 @@
-"""Merge provider secrets into ~/.openclaw/secrets.json, mode 0600.
+"""Merge provider secrets into ~/.arcforge/secrets.json, mode 0600.
+
+The file sits outside the OpenClaw state folder (~/.openclaw), because every
+stock `openclaw backup create` takes the whole state folder: box keys must not
+travel in a backup or an Export download (platform#1052). A file left at the
+old path ~/.openclaw/secrets.json is read once and copied here; the role
+removes the old copy after the new config (which names the new path) is
+valid, so the running Gateway never points at a missing file.
 
 Reads a JSON object on stdin: {"tunnel_token", "r2_access_key_id",
 "r2_secret_access_key", "backup_passphrase", "backup_prefix"} and, for a box
@@ -20,15 +27,22 @@ import secrets
 import sys
 import tempfile
 
-path = os.path.expanduser("~/.openclaw/secrets.json")
+path = os.path.expanduser("~/.arcforge/secrets.json")
+old_path = os.path.expanduser("~/.openclaw/secrets.json")
 given = json.load(sys.stdin)
 
-try:
-    with open(path) as f:
-        data = json.load(f)
-except FileNotFoundError:
+data, before = None, None
+for candidate in (path, old_path):
+    try:
+        with open(candidate) as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        continue
+    # A file only at the old path is new to this path: write it here.
+    before = json.dumps(data, sort_keys=True) if candidate == path else None
+    break
+if data is None:
     data = {}
-before = json.dumps(data, sort_keys=True)
 
 gateway = data.setdefault("gateway", {})
 gateway.setdefault("password", secrets.token_urlsafe(32))
@@ -91,6 +105,7 @@ if twilio_token is not None:
 changed = json.dumps(data, sort_keys=True) != before
 if changed:
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    os.chmod(os.path.dirname(path), 0o700)
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".secrets.")
     with os.fdopen(fd, "w") as f:
         json.dump(data, f, indent=2)

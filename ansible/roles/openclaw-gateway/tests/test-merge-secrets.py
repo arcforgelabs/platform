@@ -26,7 +26,7 @@ class MergeSecretsTests(unittest.TestCase):
         given = {**PROVIDER, "backup_passphrase": "synthetic-independent-recovery"}
         for _ in range(2):  # two empty target filesystems, same separately held custody
             with tempfile.TemporaryDirectory() as home:
-                path = Path(home) / ".openclaw/secrets.json"
+                path = Path(home) / ".arcforge/secrets.json"
                 result = self.merge(home, given)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(json.loads(path.read_text())["storage"]["offsite"]["passphrase"],
@@ -42,10 +42,10 @@ class MergeSecretsTests(unittest.TestCase):
     def test_refuses_without_custody_and_keeps_unrelated_secrets(self):
         with tempfile.TemporaryDirectory() as home:
             self.assertNotEqual(self.merge(home, PROVIDER).returncode, 0)
-            self.assertFalse((Path(home) / ".openclaw/secrets.json").exists())
+            self.assertFalse((Path(home) / ".arcforge/secrets.json").exists())
             given = {**PROVIDER, "backup_passphrase": "synthetic-custody"}
             self.assertEqual(self.merge(home, given).returncode, 0)
-            path = Path(home) / ".openclaw/secrets.json"
+            path = Path(home) / ".arcforge/secrets.json"
             data = json.loads(path.read_text())
             data["memory"] = {"openaiKey": "synthetic-person-added"}
             path.write_text(json.dumps(data))
@@ -71,11 +71,13 @@ class MergeSecretsTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)  # same folder, or folder unknown: refuse
                 self.assertIn("refusing rotation", result.stderr)
                 self.assertEqual(path.read_bytes(), before)
+                self.assertFalse((Path(home) / ".arcforge/secrets.json").exists())
 
         # c0test: custody exists from an earlier interrupted run; the host still
         # has its own passphrase and the old config. Every retry may migrate.
         with tempfile.TemporaryDirectory() as home:
-            path = host(home, "openclaw-2")
+            host(home, "openclaw-2")
+            path = Path(home) / ".arcforge/secrets.json"
             moving = {**given, "backup_prefix": "openclaw-3"}
             for _ in range(2):
                 result = self.merge(home, moving)
@@ -86,10 +88,34 @@ class MergeSecretsTests(unittest.TestCase):
                 {"storage": {"locations": {"offsite": {"settings": {"prefix": "openclaw-3"}}}}}))
             self.assertNotEqual(self.merge(home, {**moving, "backup_passphrase": "synthetic-other"}).returncode, 0)
 
+    def test_old_file_moves_out_of_the_state_folder_with_every_value(self):
+        # Every backup takes ~/.openclaw, so the keys file moves out of it (platform#1052).
+        given = {**PROVIDER, "backup_passphrase": "synthetic-custody"}
+        with tempfile.TemporaryDirectory() as home:
+            old = Path(home) / ".openclaw/secrets.json"
+            old.parent.mkdir()
+            old.write_text(json.dumps({"gateway": {"password": "synthetic-made-once"},
+                                       "memory": {"openaiKey": "synthetic-person-added"}}))
+            result = self.merge(home, given)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(json.loads(result.stdout)["changed"])
+            new = Path(home) / ".arcforge/secrets.json"
+            data = json.loads(new.read_text())
+            self.assertEqual(data["gateway"]["password"], "synthetic-made-once")
+            self.assertEqual(data["memory"]["openaiKey"], "synthetic-person-added")
+            self.assertTrue(old.exists())  # the role removes it after the new config is valid
+            self.assertEqual(new.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(new.parent.stat().st_mode & 0o777, 0o700)
+            self.assertFalse(json.loads(self.merge(home, given).stdout)["changed"])
+            # Both files there (a run stopped before the clean-up): the new file wins.
+            old.write_text(json.dumps({"gateway": {"password": "synthetic-stale"}}))
+            self.assertEqual(self.merge(home, given).returncode, 0)
+            self.assertEqual(json.loads(new.read_text())["gateway"]["password"], "synthetic-made-once")
+
     def test_router_key_is_set_replaced_and_kept_and_its_presence_reported(self):
         given = {**PROVIDER, "backup_passphrase": "synthetic-custody"}
         with tempfile.TemporaryDirectory() as home:
-            path = Path(home) / ".openclaw/secrets.json"
+            path = Path(home) / ".arcforge/secrets.json"
             result = self.merge(home, given)
             self.assertFalse(json.loads(result.stdout)["clawrouter_key"])
             for key in ("cr_synthetic-one", "cr_synthetic-two"):  # first key, then a rotated key
@@ -109,7 +135,7 @@ class MergeSecretsTests(unittest.TestCase):
         given = {**PROVIDER, "backup_passphrase": "synthetic-custody"}
         sid, token = "AC" + "1" * 32, "f" * 32
         with tempfile.TemporaryDirectory() as home:
-            path = Path(home) / ".openclaw/secrets.json"
+            path = Path(home) / ".arcforge/secrets.json"
             self.assertFalse(json.loads(self.merge(home, given).stdout)["twilio_token"])
             result = self.merge(home, {**given, "twilio_account_sid": sid, "twilio_auth_token": token})
             self.assertEqual(result.returncode, 0, result.stderr)

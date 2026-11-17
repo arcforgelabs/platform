@@ -173,7 +173,7 @@
   vars:
     openclaw_gateway_sandbox_probe: >-
       Run this exact command once with your shell tool, then reply with only its output line:
-      echo "S=$(test -r {{ openclaw_gateway_home }}/.openclaw/secrets.json && echo 1 || echo 0)
+      echo "S=$(test -r {{ openclaw_gateway_home }}/.arcforge/secrets.json && echo 1 || echo 0)
       N=$(timeout 5 bash -c 'exec 3<>/dev/tcp/1.1.1.1/443' 2>/dev/null && echo 1 || echo 0)"
   become: true
   become_user: "{{ openclaw_gateway_user }}"
