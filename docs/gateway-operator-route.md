@@ -542,6 +542,34 @@ own machine, where Samuel can sign in and touch his YubiKey.
 - The gateway jobs on this route (the SSH wires) are not browser work. They
   do not change.
 
+##### Which OpenClaw tool drives the browser on a seat
+
+Samuel's rule, 15 November 2026: Arc never uses a Chrome user profile on a
+seat, not even the seat's own signed-in Chrome. Chrome with user profiles on
+the virtual desktops does not work well. Arc uses a separate, managed browser
+that OpenClaw starts with its own data folder.
+
+| The page needs | Use | Samuel's hand step |
+|---|---|---|
+| Any web page on a seat (staff console, GitHub, provider consoles) | The `browser` tool with the managed profile (`driver: "openclaw"`, built-in name `openclaw`), sent to the seat's node | Sign in once in that browser and touch the YubiKey when the page asks |
+| A native window that is not a web page | The `computer` tool, window actions | None |
+
+- Do not use `profile="user"`, an `existing-session` profile, or an
+  attach-only CDP profile on a seat. Do not use the `computer` tool's
+  `get_browser_state` or `browser_prepare` on a seat's own Chrome. That route
+  refuses with `browser_consent_required` by upstream design (#1166, 15
+  November). Do not retry it.
+- The managed browser keeps its sign-ins in its own data folder, so one
+  sign-in lasts across sittings until it expires.
+- The seat's node must have the approved `browser.proxy` command. When the
+  node sets `nodeHost.browserProxy.allowProfiles`, the managed profile must
+  be on that list, or the node refuses with `browser profile not allowed`.
+  A change to that list or to the node's `browser.profiles` is a seat config
+  change: it needs a Deploy record and Samuel's go.
+- Sources: upstream `docs/tools/browser/profiles.md`,
+  `docs/tools/browser/remote.md` ("Node browser proxy") and
+  `docs/nodes/computer-use.md` ("Browser profiles").
+
 Three more wire forms on the same certificate route. None adds a sudo rule:
 
 | Wire form | What it does |
