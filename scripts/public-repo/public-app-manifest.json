@@ -1,0 +1,22 @@
+{
+  "name": "arcforge-public-reader",
+  "url": "https://arcforge.au",
+  "description": "Reads and labels outside pull requests on the public Platform repo only. No production route, no admin, no Actions write.",
+  "public": false,
+  "hook_attributes": {
+    "active": false
+  },
+  "default_permissions": {
+    "metadata": "read",
+    "contents": "read",
+    "pull_requests": "write",
+    "issues": "write",
+    "checks": "read"
+  },
+  "default_events": [
+    "pull_request",
+    "pull_request_review",
+    "pull_request_review_comment",
+    "issue_comment"
+  ]
+}

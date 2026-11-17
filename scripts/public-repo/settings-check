@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""Read back the new public repo's settings that OpenTofu cannot prove (platform#1306, step 8).
+
+    settings-check check <repo>   read only; exit 1 on any blocker
+    settings-check set <repo>     set the two settings below, then check
+
+tofu/github/public-repo.tf holds every setting the provider can hold. This
+tool owns only what it cannot:
+
+- outside contributor approval: workflow runs from every outside
+  contributor wait for a maintainer (`all_external_contributors`);
+- private vulnerability reporting on, so reports reach the security lane
+  (step 10) and not public text.
+
+`check` also proves, from the live organization, the rules no file in the
+public repo can prove alone:
+
+- no runner group allows public repositories, and no selected group lists
+  the public repo: a public job cannot select our own CI box (the box's
+  ci-slot also refuses a group open to more than the private repo);
+- no App is installed on all repositories (Cursor and Claude were, 15 Nov
+  2026): bound them before the public repo exists;
+- the public-only App (installation id in PUBLIC_APP_INSTALLATION_ID) is
+  installed on selected repositories;
+- the writer roster is fresh: no direct collaborator, and the only team is
+  the security team (SECURITY_TEAM_SLUG, default `arcforgelabs-secops`) with push.
+  Organization owners keep admin by role.
+
+Token: GITHUB_TOKEN, read for `check`, Administration write on the public
+repo for `set`. It is never printed, nor is any response body. Org reads
+(runner groups, installations) need organization read access, which the
+gateway's one-repo token does not have today (tofu/github/README.md,
+"Admission and activation"): the step 8 install pull request names that
+route; do not use a personal token.
+"""
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+
+ORG = "arcforgelabs"
+API = "https://api.github.com"
+APPROVAL = "all_external_contributors"
+
+
+def call(method: str, path: str, token: str, body: dict | None = None) -> tuple[int, object]:
+    req = urllib.request.Request(API + path, method=method,
+                                 data=None if body is None else json.dumps(body).encode(),
+                                 headers={"Authorization": f"Bearer {token}",
+                                          "Accept": "application/vnd.github+json",
+                                          "X-GitHub-Api-Version": "2022-11-28",
+                                          "User-Agent": "platform-public-repo-settings-check"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            raw = r.read()
+            return r.status, (json.loads(raw) if raw else None)
+    except urllib.error.HTTPError as e:
+        return e.code, None
+
+
+class Check:
+    def __init__(self, repo: str, token: str, api=call, app_installation: str = "", team: str = "arcforgelabs-secops"):
+        self.repo, self.token, self.api = repo, token, api
+        self.app_installation, self.team = app_installation, team
+        self.blockers: list[str] = []
+
+    def get(self, path: str, what: str):
+        code, body = self.api("GET", path, self.token)
+        if code != 200:
+            self.blockers.append(f"cannot read {what} (HTTP {code})")
+            return None
+        return body
+
+    def approval_path(self) -> str:
+        # The repo endpoint; the org one is the fallback where a repo has none.
+        return f"/repos/{ORG}/{self.repo}/actions/permissions/fork-pr-contributor-approval"
+
+    def run(self) -> list[str]:
+        r = self.get(f"/repos/{ORG}/{self.repo}", "the repo")
+        if r is not None:
+            if r.get("visibility") != "public":
+                self.blockers.append("the repo is not public")
+            if r.get("has_issues") is not False:
+                self.blockers.append("issues are on")
+            repo_id = r.get("id")
+        else:
+            repo_id = None
+
+        code, a = self.api("GET", self.approval_path(), self.token)
+        if code == 404:
+            code, a = self.api("GET", f"/orgs/{ORG}/actions/permissions/fork-pr-contributor-approval", self.token)
+        if code != 200 or (a or {}).get("approval_policy") != APPROVAL:
+            self.blockers.append(f"outside contributor runs do not all wait for approval ({APPROVAL})")
+
+        p = self.get(f"/repos/{ORG}/{self.repo}/private-vulnerability-reporting", "private vulnerability reporting")
+        if p is not None and p.get("enabled") is not True:
+            self.blockers.append("private vulnerability reporting is off")
+
+        groups = self.get(f"/orgs/{ORG}/actions/runner-groups?per_page=100", "runner groups")
+        for g in (groups or {}).get("runner_groups", []):
+            name = g.get("name")
+            if g.get("allows_public_repositories") is not False:
+                self.blockers.append(f"runner group {name} allows public repositories")
+            if g.get("visibility") == "selected":
+                listed = self.get(f"/orgs/{ORG}/actions/runner-groups/{g.get('id')}/repositories?per_page=100",
+                                  f"runner group {name}")
+                if repo_id is not None and repo_id in {x.get("id") for x in (listed or {}).get("repositories", [])}:
+                    self.blockers.append(f"runner group {name} lists the public repo")
+
+        inst = self.get(f"/orgs/{ORG}/installations?per_page=100", "App installations")
+        seen = False
+        for i in (inst or {}).get("installations", []):
+            slug = i.get("app_slug")
+            if i.get("repository_selection") != "selected":
+                self.blockers.append(f"App {slug} is installed on all repositories; bound it first")
+            if str(i.get("id")) == self.app_installation:
+                seen = True
+        if inst is not None and not seen:
+            self.blockers.append("the public-only App installation is not found")
+
+        collab = self.get(f"/repos/{ORG}/{self.repo}/collaborators?affiliation=direct&per_page=100", "collaborators")
+        for c in collab or []:
+            self.blockers.append(f"direct collaborator {c.get('login')}: writers come from the security team only")
+        teams = self.get(f"/repos/{ORG}/{self.repo}/teams?per_page=100", "teams")
+        for t in teams or []:
+            if t.get("slug") != self.team:
+                self.blockers.append(f"team {t.get('slug')} has access; only {self.team} may")
+            elif t.get("permission") != "push":
+                self.blockers.append(f"team {self.team} has {t.get('permission')}, not push")
+        if teams is not None and self.team not in {t.get("slug") for t in teams}:
+            self.blockers.append(f"team {self.team} has no access, so no code owner can review")
+        return self.blockers
+
+    def set(self) -> list[str]:
+        out = []
+        code, _ = self.api("PUT", self.approval_path(), self.token, {"approval_policy": APPROVAL})
+        if code != 204:
+            out.append(f"cannot set outside contributor approval (HTTP {code})")
+        code, _ = self.api("PUT", f"/repos/{ORG}/{self.repo}/private-vulnerability-reporting", self.token)
+        if code != 204:
+            out.append(f"cannot turn on private vulnerability reporting (HTTP {code})")
+        return out
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) != 2 or argv[0] not in ("check", "set") or argv[1] == "platform":
+        print(__doc__.split("\n\n")[1], file=sys.stderr)
+        return 2
+    token = os.environ.get("GITHUB_TOKEN", "")
+    if not token:
+        print("settings-check: GITHUB_TOKEN is not set", file=sys.stderr)
+        return 2
+    c = Check(argv[1], token, app_installation=os.environ.get("PUBLIC_APP_INSTALLATION_ID", ""),
+              team=os.environ.get("SECURITY_TEAM_SLUG", "arcforgelabs-secops"))
+    problems = c.set() if argv[0] == "set" else []
+    problems += c.run()
+    for p in problems:
+        print(f"settings-check: blocker: {p}", file=sys.stderr)
+    print(f"settings-check: {'ok' if not problems else f'{len(problems)} blocker(s)'}")
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

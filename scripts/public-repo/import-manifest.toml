@@ -1,0 +1,219 @@
+# The file manifest of the new public repo (platform#1306, step 8).
+#
+# An ALLOW list: a file is exported only when an [[include]] path covers it
+# and no [[exclude]] path does. A file that no rule names stays private. Do
+# not import by folder copy, do not filter history: the public repo starts
+# from one commit built from this list (scripts/public-repo/import-manifest).
+#
+# Some files are refused even when an include covers them (REFUSED in the
+# tool): SOPS files, customer records, the secret register, the staff list,
+# Deploy drafts, the dated handover state and the exception rows. Their one
+# home is this private repo (issue table "one home for each item").
+#
+# Every built bundle folder under an include needs a [[bundle]] entry. keep =
+# false drops it from the export, and then `build` must name the job or
+# script that rebuilds it, so no required bundle is lost.
+
+form = 1
+
+[[include]]
+path = ".agents/"
+why = "Project skills; links into vendor/openclaw stay links."
+
+[[include]]
+path = ".claude/"
+why = "Claude Code links to the project skills and the SessionStart hook."
+
+[[include]]
+path = ".github/"
+why = "Workflows, CODEOWNERS, labels. The guard below refuses a self-hosted runner or an outside action."
+
+[[include]]
+path = ".ansible-lint"
+why = "Lint settings."
+
+[[include]]
+path = ".gitignore"
+why = "Ignore rules."
+
+[[include]]
+path = ".gitmodules"
+why = "The vendor/openclaw submodule points at the public upstream repo."
+
+[[include]]
+path = "AGENTS.md"
+why = "Agent rules."
+
+[[include]]
+path = "CLAUDE.md"
+why = "Agent rules."
+
+[[include]]
+path = "GEMINI.md"
+why = "Agent rules."
+
+[[include]]
+path = "CONTRIBUTING.md"
+why = "How to contribute."
+
+[[include]]
+path = "README.md"
+why = "Index."
+
+[[include]]
+path = "VISION.md"
+why = "Design goals."
+
+[[include]]
+path = "versions.yaml"
+why = "Tool pins."
+
+[[include]]
+path = "trivy-secret.yaml"
+why = "Secret scanner rules."
+
+[[include]]
+path = "ansible/"
+why = "Roles and inventory. Host names and the private network name are public code (issue table)."
+
+[[include]]
+path = "catalogue/"
+why = "Product catalogue."
+
+[[include]]
+path = "configs/"
+why = "Shared configuration."
+
+[[include]]
+path = "customers/README.md"
+why = "The customer file form. The customer files stay private."
+
+[[include]]
+path = "docs/"
+why = "Design, runbooks, policy. Live state below is excluded or refused."
+
+[[include]]
+path = "extensions/"
+why = "OpenClaw plugins."
+
+[[include]]
+path = "hosts/"
+why = "Host configuration."
+
+[[include]]
+path = "scripts/"
+why = "Tools."
+
+[[include]]
+path = "secrets/age-recipients/"
+why = "Public keys only. The encrypted files stay private."
+
+[[include]]
+path = "testboxes/"
+why = "Test box definitions."
+
+[[include]]
+path = "tofu/"
+why = "OpenTofu stacks. Addresses and account ids live in state, not here."
+
+[[include]]
+path = "ui/"
+why = "Console source (issue table: the console ui/ goes public with the code)."
+
+[[include]]
+path = "vendor/"
+why = "The openclaw/openclaw submodule link (a commit id, not a copy)."
+
+[[include]]
+path = "workstations/"
+why = "Workstation configuration."
+
+# Live state inside included folders. Each one has its one home in this
+# private repo (review finding 9, 15 Nov 2026).
+
+[[exclude]]
+path = "docs/handover/state.md"
+why = "Dated live state of the platform."
+
+[[exclude]]
+path = "docs/deploy-drafts/"
+why = "Deploy drafts belong with the Deploy records (issues of this repo)."
+
+[[exclude]]
+path = "docs/box-exceptions.md"
+why = "Exception rows (issue table: fixed in step 2, then removed)."
+
+[[exclude]]
+path = "docs/ssh-exceptions.md"
+why = "Exception rows (issue table: fixed in step 2, then removed)."
+
+[[exclude]]
+path = "docs/tag-exceptions.md"
+why = "Exception rows (issue table: fixed in step 2, then removed)."
+
+[[exclude]]
+path = "docs/secrets/register.toml"
+why = "Secret register: live dates and places. The form and checker stay public."
+
+[[exclude]]
+path = "tofu/staff-keycloak/staff.auto.tfvars"
+why = "Staff list (issue table: this repo, review by pull request)."
+
+[[exclude]]
+path = "hosts/prod-arc-haven/cato/"
+why = "Live agent workspace and evidence of one host."
+
+[[exclude]]
+path = "scripts/scx-trial/results-*.json"
+why = "Dated trial results of real boxes."
+
+[[exclude]]
+path = "docs/github-alignment/register.toml"
+why = "Live alignment register (dates, owners)."
+
+[[exclude]]
+path = "tofu/console/bundle/"
+why = "Built console; the public repo builds it again (see the bundle entry)."
+
+[[bundle]]
+path = "tofu/console/bundle/"
+keep = false
+build = "scripts/console/check-bundle.sh --write builds it from ui/ (tofu/console/README.md)."
+
+[[bundle]]
+path = "tofu/clawrouter-router/bundle/"
+keep = true
+build = "Artifact clawrouter-edge-bundle of .github/workflows/clawrouter-bundle.yml; upstream release in bundle/RELEASE."
+
+[[bundle]]
+path = "tofu/clawsweeper-worker/bundle/"
+keep = true
+build = "arcforgelabs/clawsweeper at the commit in bundle/RELEASE (tofu/clawsweeper-worker/README.md)."
+
+[[bundle]]
+path = "tofu/crabbox-coordinator/bundle/"
+keep = true
+build = "openclaw/crabbox worker/ at the tag in bundle/RELEASE (tofu/crabbox-coordinator/README.md)."
+
+[[bundle]]
+path = "tofu/octopool/bundle/"
+keep = true
+build = "openclaw/octopool at the commit in bundle/RELEASE; scripts/octopool/check-bundle.sh."
+
+[codeowners]
+# Step 1h: the security team is the only code owner of the gate files in the
+# public repo. CODEOWNERS has no catch-all line there, so the rest of the
+# repo keeps the rule of no required approvals.
+team = "@arcforgelabs/arcforgelabs-secops"
+gate_paths = [
+  "/.github/CODEOWNERS",
+  "/SECURITY.md",
+  "/.github/workflows/",
+  "/tofu/github/",
+  "/scripts/public-repo/",
+  "/ansible/roles/gateway-runner/files/platform-operator-command",
+  "/ansible/roles/gateway-runner/files/platform-go-claim",
+  "/ansible/roles/gateway-runner/files/platform-role-self",
+  "/ansible/roles/gateway-runner/files/platform-tofu",
+  "/ansible/roles/gateway-runner/files/platform-tofu-source",
+]

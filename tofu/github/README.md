@@ -219,3 +219,20 @@ sends an invite. It is off (`security_team_enabled = false`) because the
 repository-scoped gateway credentials cannot manage an organization resource.
 The gate lines of CODEOWNERS name `@arcforgelabs/arcforgelabs-secops`. Required review for those paths waits for a member
 who is not the author.
+
+## New public repo (go-public step 8) — source ready, off
+
+`public-repo.tf` holds the settings of the new public repo of
+[platform#1306](https://github.com/arcforgelabs/platform/issues/1306) step 8:
+public, issues off, squash only, code owner review by the security team on the
+gate files, the `platform/ci-gate` check, GitHub-owned pinned actions only, a
+read-only workflow token, and the public-only App held to this one repo.
+
+`public_repo_enabled` defaults to **false**; a plan makes nothing. It turns
+true only in the step 8 pull request, after Samuel's go for step 8, which
+cannot be undone. It also needs an organisation credential route that can
+make a repo; today's token is for one repo (above). Settings the provider
+cannot hold, and the runner-group and App read-back, are in
+`scripts/public-repo/settings-check`. Order and blockers:
+[docs/plans/public-repo-step-8-and-10.md](../../docs/plans/public-repo-step-8-and-10.md).
+Tests: `tofu -chdir=tofu/github test`.
