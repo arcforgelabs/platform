@@ -3,32 +3,21 @@
 @import './theme.css';
 @import './arcforge-accent.css';
 
-/* Geist Pixel (Square), the Blacksmith-style display face, chosen by Samuel
-   on 17 November 2026. Only for headline numbers, never for body text. SIL Open Font License 1.1, from the npm package geist 1.9.2;
-   the license is beside the file. Bundled, so font-src 'self' covers it. */
+/* Arcforge Petch Medium, our own angled face (docs/brand/arcforge-petch),
+   for live numbers only: agent counts, the sidebar live box and the usage
+   total. Chosen by Samuel on 17 November 2026 over Tiny5 and Geist Pixel,
+   which were too hard to read. SIL Open Font License 1.1; the license is
+   beside the file. Bundled, so font-src 'self' covers it. */
 @font-face {
-  font-family: 'Geist Pixel';
+  font-family: 'Arcforge Petch';
   font-style: normal;
   font-weight: 500;
   font-display: swap;
-  src: url('../assets/fonts/GeistPixel-Square.woff2') format('woff2');
-}
-
-/* Tiny5, the pixel face for live counts (the sidebar live box), chosen by
-   Samuel on 17 November 2026. SIL Open Font License 1.1, from the npm
-   package @fontsource/tiny5 5.3.0 (Latin only); the license is beside the
-   file. */
-@font-face {
-  font-family: 'Tiny5';
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-  src: url('../assets/fonts/Tiny5-Regular-latin.woff2') format('woff2');
+  src: url('../assets/fonts/ArcforgePetch-Medium.woff2') format('woff2');
 }
 
 @theme {
-  --font-pixel: 'Geist Pixel', var(--mono), monospace;
-  --font-tiny: 'Tiny5', var(--mono), monospace;
+  --font-number: 'Arcforge Petch', var(--mono), monospace;
 }
 
 /* Dark follows the theme engine's resolved mode. */

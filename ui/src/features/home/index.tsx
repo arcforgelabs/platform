@@ -13,7 +13,7 @@ import { PixelIcon } from '@/components/pixel-icon'
 
 // Home, as the Blacksmith console's home: a greeting, one coloured card for
 // the main thing to do (open your agent), tiles with pixel icons for the
-// other pages, and pixel numbers for what is live now. Every number here is
+// other pages, and big numbers for what is live now. Every number here is
 // real data from the same routes as the other pages; a part with no data
 // hides.
 export function Home() {
@@ -209,7 +209,7 @@ function Tile({
   )
 }
 
-// A stat tile, as Blacksmith's: the number in the pixel face, a small
+// A stat tile, as Blacksmith's: the number in Arcforge Petch, a small
 // uppercase label with an icon, and a tag in the corner.
 function Stat({
   value,
@@ -231,7 +231,9 @@ function Stat({
           {tag}
         </span>
       )}
-      <div className='font-tiny text-6xl leading-none text-strong'>{value}</div>
+      <div className='font-number text-6xl leading-none font-medium text-strong tabular-nums'>
+        {value}
+      </div>
       <div className='mt-3 flex items-center gap-2 text-[11px] font-medium tracking-[0.1em] text-muted-foreground uppercase'>
         <Icon className='size-3.5' />
         {label}
