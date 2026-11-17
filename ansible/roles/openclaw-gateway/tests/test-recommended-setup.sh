@@ -15,6 +15,53 @@ npm install --prefix "$work/oc" --no-audit --no-fund --ignore-scripts --silent "
 openclaw=("node" "$work/oc/node_modules/openclaw/openclaw.mjs")
 echo "OpenClaw: $("${openclaw[@]}" --version 2>/dev/null | tail -n 1)"
 
+# Every box has Lossless (tasks/plugins.yml): install the reviewed package
+# once, through the pinned runtime in a synthetic HOME. Knowledge is bundled.
+base="$work/base"
+mkdir -p "$base/.openclaw"
+printf '{}\n' > "$base/.openclaw/openclaw.json"
+lossless_version="$(awk '$1 == "openclaw_gateway_lossless_version:" {gsub(/"/, "", $2); print $2}' "$role/defaults/main.yml")"
+HOME="$base" OPENCLAW_STATE_DIR="$base/.openclaw" OPENCLAW_CONFIG_PATH="$base/.openclaw/openclaw.json" \
+  "${openclaw[@]}" plugins install "npm:@martian-engineering/lossless-claw@$lossless_version" \
+  --force --pin --no-enable --accept-capabilities >/dev/null
+
+# Put the rendered setup on top of the installed plugin, as the real merge
+# keeps the installer's records.
+with_plugins() {
+  local state="$1/.openclaw"
+  mv "$state/openclaw.json" "$state/recommended-setup.json"
+  cp -a "$base/.openclaw/." "$state/"
+  python3 - "$state" <<'PYTHON'
+import json, sys
+from pathlib import Path
+root = Path(sys.argv[1]); config = root / 'openclaw.json'
+installed = json.loads(config.read_text()); setup = json.loads((root / 'recommended-setup.json').read_text())
+plugins = installed.get('plugins', {})
+plugins['entries'] = dict(plugins.get('entries', {}), **setup['plugins']['entries'])
+plugins['slots'] = setup['plugins']['slots']
+installed.update(setup); installed['plugins'] = plugins
+config.write_text(json.dumps(installed))
+PYTHON
+}
+
+# Knowledge and Lossless on every box (Samuel 17 Nov 2026, V1): the stock
+# plugin inventory must show both enabled, memory-core off.
+check_memory() {
+  HOME="$1" OPENCLAW_STATE_DIR="$1/.openclaw" OPENCLAW_CONFIG_PATH="$1/.openclaw/openclaw.json" \
+    "${openclaw[@]}" plugins list --json >"$work/plugins" 2>>"$work/out" &&
+    python3 - "$work/plugins" "$lossless_version" "$1/.openclaw/openclaw.json" <<'PYTHON'
+import json, sys
+plugins = {p['id']: p for p in json.load(open(sys.argv[1]))['plugins']}
+config = json.load(open(sys.argv[3]))
+assert plugins['lossless-claw']['version'] == sys.argv[2], plugins.get('lossless-claw')
+for name in ['lossless-claw', 'knowledge']:
+    assert plugins[name]['enabled'], plugins[name]
+assert not plugins.get('memory-core', {}).get('enabled', False), plugins.get('memory-core')
+assert config['plugins']['slots'] == {'contextEngine': 'lossless-claw', 'memory': 'knowledge'}, config['plugins']['slots']
+assert config['memory']['search'] == {'sources': ['memory'], 'rememberAcrossConversations': False}, config['memory']
+PYTHON
+}
+
 fail=0
 for openai in false true; do
   home="$work/home-$openai"
@@ -23,6 +70,7 @@ for openai in false true; do
     -m ansible.builtin.copy \
     -a "dest=$home/.openclaw/openclaw.json content={{ lookup('ansible.builtin.template', '$role/templates/recommended-setup.json.j2') }}" \
     -e "@$role/tests/recommended-setup-vars.yml" -e "openclaw_gateway_has_openai_key=$openai" -e ansible_python_interpreter=auto_silent >/dev/null
+  with_plugins "$home"
   if HOME="$home" OPENCLAW_STATE_DIR="$home/.openclaw" OPENCLAW_CONFIG_PATH="$home/.openclaw/openclaw.json" "${openclaw[@]}" config validate >"$work/out" 2>&1; then
     echo "PASS openai_key=$openai"
   else
@@ -30,6 +78,13 @@ for openai in false true; do
     grep -v -i 'experimentalwarning\|trace-warnings' "$work/out" || true
     fail=1
     continue
+  fi
+  if check_memory "$home"; then
+    echo "PASS memory plugins openai_key=$openai"
+  else
+    echo "FAIL memory plugins openai_key=$openai"
+    grep -v -i 'experimentalwarning\|trace-warnings' "$work/out" || true
+    fail=1
   fi
   # The main chat is sandboxed, with a writable agent folder and the
   # Gateway-side tools.
@@ -52,23 +107,23 @@ for openai in false true; do
 done
 
 # A box with its ClawRouter key: the stock clawrouter provider, the plan's
-# routing default model, memory search through the router and the audio
-# transcription entry must pass the release too.
+# routing default model and the audio transcription entry must pass the
+# release too. Memory is Knowledge, with no embedding search.
 home="$work/home-clawrouter"
 mkdir -p "$home/.openclaw"
 ANSIBLE_LOCALHOST_WARNING=false ansible localhost -c local -i localhost, \
   -m ansible.builtin.copy \
   -a "dest=$home/.openclaw/openclaw.json content={{ lookup('ansible.builtin.template', '$role/templates/recommended-setup.json.j2') }}" \
-  -e "@$role/tests/recommended-setup-vars.yml" -e openclaw_gateway_has_clawrouter_key=true -e openclaw_gateway_clawrouter_audio=true -e openclaw_gateway_clawrouter_model=openai/gpt-6-luna -e openclaw_gateway_clawrouter_embedding_model=openai/text-embedding-3-large \
+  -e "@$role/tests/recommended-setup-vars.yml" -e openclaw_gateway_has_clawrouter_key=true -e openclaw_gateway_clawrouter_audio=true -e openclaw_gateway_clawrouter_model=openai/gpt-6-luna \
   -e openclaw_gateway_clawrouter_url=https://clawrouter.example.com -e ansible_python_interpreter=auto_silent >/dev/null
+with_plugins "$home"
 if HOME="$home" OPENCLAW_STATE_DIR="$home/.openclaw" OPENCLAW_CONFIG_PATH="$home/.openclaw/openclaw.json" "${openclaw[@]}" config validate >"$work/out" 2>&1 &&
   node -e '
     const c = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
     const p = c.models.providers.clawrouter, m = c.tools.media;
     if (p.baseUrl !== "https://clawrouter.example.com" || p.apiKey.id !== "/clawrouter/apiKey" ||
         c.agents.defaults.model.primary !== "clawrouter/openai/gpt-6-luna" ||
-        c.memory.search.model !== "openai/text-embedding-3-large" || c.memory.search.remote.baseUrl !== "https://clawrouter.example.com/v1/" ||
-        c.memory.search.remote.apiKey.id !== "/clawrouter/apiKey" ||
+        c.plugins.slots.memory !== "knowledge" || c.memory.search.remote !== undefined ||
         m.models[0].provider !== "clawrouter" || m.models[0].model !== "gpt-4o-transcribe" || !m.audio.enabled) process.exit(1);' \
     "$home/.openclaw/openclaw.json" 2>>"$work/out"; then
   echo "PASS clawrouter box"
@@ -89,6 +144,7 @@ ANSIBLE_LOCALHOST_WARNING=false ansible localhost -c local -i localhost, \
   -e "@$role/tests/recommended-setup-vars.yml" \
   -e '{"openclaw_gateway_customer": {"id": "c0test", "phone": {"number": "+61871234567"}}, "openclaw_gateway_twilio_account_sid": "AC11111111111111111111111111111111"}' \
   -e ansible_python_interpreter=auto_silent >/dev/null
+with_plugins "$home"
 if HOME="$home" OPENCLAW_STATE_DIR="$home/.openclaw" OPENCLAW_CONFIG_PATH="$home/.openclaw/openclaw.json" "${openclaw[@]}" config validate >"$work/out" 2>&1 &&
   node -e '
     const v = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).plugins.entries["voice-call"];
@@ -114,6 +170,7 @@ ANSIBLE_LOCALHOST_WARNING=false ansible localhost -c local -i localhost, \
   -e "@$role/tests/recommended-setup-vars.yml" \
   -e '{"openclaw_gateway_identity": {"id": "b4x9tz", "login": "arcforge", "agent_name": "Test", "support_email": "support@example.com"}, "openclaw_gateway_box_users": {"users": ["ann@example.com"], "administrators": ["bob@example.com"]}}' \
   -e ansible_python_interpreter=auto_silent >/dev/null
+with_plugins "$home"
 if HOME="$home" OPENCLAW_STATE_DIR="$home/.openclaw" OPENCLAW_CONFIG_PATH="$home/.openclaw/openclaw.json" "${openclaw[@]}" config validate >"$work/out" 2>&1; then
   echo "PASS arcforge box"
 else

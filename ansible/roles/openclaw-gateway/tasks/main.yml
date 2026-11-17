@@ -40,9 +40,8 @@
   ansible.builtin.import_tasks: openclaw.yml
   tags: [openclaw]
 
-- name: Internal memory plugins
+- name: Memory plugins (Knowledge is bundled; Lossless is installed)
   ansible.builtin.import_tasks: plugins.yml
-  when: openclaw_gateway_profile != 'customer'
   tags: [config]
 
 - name: Secrets file

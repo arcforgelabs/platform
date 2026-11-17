@@ -63,7 +63,15 @@
   },
   'session': {'dmScope': 'per-channel-peer'},
   'skills': {'workshop': {'autonomous': {'mode': 'off'}}},
-  'plugins': {'entries': {'memory-core': {'config': {'dreaming': {'timezone': openclaw_gateway_dreaming_timezone}}}}},
+  'plugins': {
+    'slots': {'contextEngine': 'lossless-claw', 'memory': 'knowledge'},
+    'entries': {
+      'lossless-claw': {'enabled': true, 'hooks': {'allowConversationAccess': true}},
+      'knowledge': {'enabled': true, 'config': {'maintenance': {'timezone': openclaw_gateway_dreaming_timezone}}},
+      'memory-core': {'enabled': false},
+    },
+  },
+  'memory': {'search': {'sources': ['memory'], 'rememberAcrossConversations': false}},
   'storage': {'locations': {'offsite': {
     'provider': 'r2',
     'settings': {
@@ -97,22 +105,18 @@
     person's turn; background learning never runs in a sandbox.
     A public bot gets its own agent with its own folder (follow-up). -#}
 {#- Skill Workshop: 2026.10.9 has no 'propose' mode; 'off' leaves skill
-    changes to a person. Dreaming settings belong to the memory-core plugin. -#}
-{#- Memory search needs the customer's OpenAI key, which a person adds.
-    Never combine cold storage with sessions or cross-conversation recall,
-    which adds sessions to indexed sources even with a notes-only array.
-    Stock 2026.10.10 memory catch-up fully restores cold chats (platform#791).
+    changes to a person. -#}
+{#- Memory on every box (Samuel 17 Nov 2026, V1: new boxes come with
+    Knowledge and Lossless on): the bundled Knowledge plugin owns the memory
+    slot and the Lossless package (tasks/plugins.yml) owns conversational
+    context, as on the internal hosts. Only one plugin owns the memory slot, so
+    memory-core and its embedding search are off; Knowledge searches by
+    keyword and needs no embedding key (upstream docs/plugins/knowledge.md).
+    Notes only, no cross-conversation recall: never combine cold storage with
+    sessions or cross-conversation recall (platform#791).
     recommended-setup.yml rejects the merged combination before any stop/write. -#}
 {%- if openclaw_gateway_update_channel | default('') | length > 0 -%}
 {%- set _ = setup.update({'update': {'channel': openclaw_gateway_update_channel}}) -%}
-{%- endif -%}
-{%- if openclaw_gateway_has_openai_key | bool -%}
-{%- set _ = setup.update({'memory': {'search': {
-  'provider': 'openai-compatible',
-  'model': 'text-embedding-3-small',
-  'sources': ['memory', 'sessions'],
-  'remote': {'baseUrl': 'https://api.openai.com/v1/', 'apiKey': main_ref | combine({'id': '/memory/openaiKey'})},
-}}}) -%}
 {%- endif -%}
 {#- The shared ClawRouter (stock bundled clawrouter plugin,
     docs/providers/clawrouter.md): our router origin and the box's own key as
@@ -129,19 +133,6 @@
 }}}}) -%}
 {%- if openclaw_gateway_clawrouter_model | default('') | length > 0 -%}
 {%- set _ = setup.agents.defaults.update({'model': {'primary': 'clawrouter/' ~ openclaw_gateway_clawrouter_model}}) -%}
-{%- endif -%}
-{#- Memory search through the router when the box has no OpenAI key of its
-    own: the stock openai-compatible bridge sends the router's model id
-    unchanged to <router>/v1/embeddings with the box key (upstream
-    docs/providers/clawrouter.md, Text embeddings for memory). No batch API:
-    the router serves inline /embeddings only. -#}
-{%- if openclaw_gateway_clawrouter_embedding_model | default('') | length > 0 and not openclaw_gateway_has_openai_key | bool -%}
-{%- set _ = setup.update({'memory': {'search': {
-  'provider': 'openai-compatible',
-  'model': openclaw_gateway_clawrouter_embedding_model,
-  'sources': ['memory', 'sessions'],
-  'remote': {'baseUrl': (openclaw_gateway_clawrouter_url | default('https://clawrouter.arcforge.au')) ~ '/v1/', 'apiKey': main_ref | combine({'id': '/clawrouter/apiKey'})},
-}}}) -%}
 {%- endif -%}
 {%- if openclaw_gateway_clawrouter_audio | default(false) | bool -%}
 {%- set _ = setup.tools.update({'media': {
@@ -198,18 +189,6 @@
     'administrator': {'sessions': {'others': 'write'}, 'agents': '*', 'scopes': ['operator.admin']},
   },
 }}) -%}
-{# Internal hosts use Knowledge, not the embedding-based memory-core provider.
-   Lossless owns conversational context. Both stores start empty on a fresh host. #}
-{%- set _ = setup.update({'plugins': {
-  'slots': {'contextEngine': 'lossless-claw', 'memory': 'knowledge'},
-  'entries': {
-    'lossless-claw': {'enabled': true, 'hooks': {'allowConversationAccess': true}},
-    'knowledge': {'enabled': true},
-    'memory-core': {'enabled': false},
-  },
-}}) -%}
-{%- set notes_policy = {'sources': ['memory'], 'rememberAcrossConversations': false} -%}
-{%- set _ = setup.update({'memory': {'search': notes_policy}}) -%}
 {%- endif -%}
 {#- The same rule as openclaw_gateway_team_storage (defaults/main.yml). -#}
 {%- if openclaw_gateway_profile | default('customer') == 'team' or (openclaw_gateway_customer | default({})).build | default('standard') == 'team-server' -%}

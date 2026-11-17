@@ -23,7 +23,7 @@ ansible-playbook playbooks/openclaw-gateway.yml --diff
 | `base.yml` | `arcforge` admin (key only, passwordless sudo), `openclaw` service user (docker group, linger), Docker from Ubuntu, 2 GB swap, unattended upgrades, sshd on 2222 only with root login off (`ssh.socket` drop-in, daemon-reload and socket restart) |
 | `openclaw.yml` | Node 24 from NodeSource as root (key checked by fingerprint), then as `openclaw`: `install.sh --no-onboard --version <openclaw_gateway_version> --verify` (2026.11.5), `openclaw onboard --non-interactive --accept-risk --auth-choice skip --install-daemon --agent-name <agent>`, and the upstream sandbox image `openclaw-sandbox:bookworm-slim` from its inline Dockerfile (`files/sandbox.Dockerfile`) |
 | `secrets.yml` | `~/.arcforge/secrets.json`, mode 600, outside the state folder so no backup or Export takes it (a file at the old `~/.openclaw/secrets.json` moves there once): the Gateway password (made once on the host), the R2 key pair (from the gateway's store) and the backup passphrase from OpenBao custody (every profile, below). Values go in on stdin with `no_log`, never in argv |
-| `recommended-setup.yml` | The recommended settings (`templates/recommended-setup.json.j2`) merged into the config in one write with the Gateway stopped, then `config validate` and mode 600. Every chat runs its shell in its own Docker sandbox with the agent folder writable and no network; the Gateway-side tools that sandboxed chats may call are in `tools.sandbox.tools.alsoAllow`. Memory search is added once a person has put the OpenAI key in the secrets file |
+| `recommended-setup.yml` | The recommended settings (`templates/recommended-setup.json.j2`) merged into the config in one write with the Gateway stopped, then `config validate` and mode 600. Every chat runs its shell in its own Docker sandbox with the agent folder writable and no network; the Gateway-side tools that sandboxed chats may call are in `tools.sandbox.tools.alsoAllow`. Memory is Knowledge plus Lossless on every box (see Memory below) |
 | `backups.yml` | `storage init offsite`, `storage test offsite`, then once `backup enable --to offsite --every 6h --keep-daily 7 --keep-weekly 4 --keep-monthly 12`. |
 | `cloudflared.yml` | `/etc/cloudflared/token` (root only), `cloudflared.service` with `tunnel run --token-file` |
 | `no-tailnet.yml` | Customer profile only: if Tailscale is on the host, `tailscale logout`, then purge the package, its source and its key. The run comes through the tunnel, so this does not cut it off |
@@ -32,6 +32,17 @@ ansible-playbook playbooks/openclaw-gateway.yml --diff
 | `update.yml` | Only in `platform-customer-gateway update` (tags `update`, `never`; the console's "Update OpenClaw" through the box job runner): stock `openclaw update --yes` as the service user, on the box's own update channel, before the config and checks tags. A full set-up never runs it |
 | `metadata-guard.yml` | Customer profile only, before OpenClaw is installed: only root may reach the Linode metadata service, which holds the first-boot user data with the tunnel token. Rules and unit come from `tofu/modules/gateway-host` (one source with cloud-init); the run checks that the table is loaded |
 | `checks.yml` | `gateway status --deep --require-rpc`; `security audit --json` with no critical finding and at most three warnings; `sandbox explain` for the main chat, a new chat and a scheduled job's run; no listener outside loopback except sshd (and tailscaled on internal hosts). With `openclaw_gateway_sandbox_test` (`platform-customer-gateway sandbox-test`): a Gateway restart so it applies the saved model sign-in, then a real chat turn through the signed-in model: a shell probe that must see no secrets file and no network. With `openclaw_gateway_backup_now` (`platform-customer-gateway backup-now`): one stock `backup create --verify --to offsite`, then `backup list --from offsite`; the console's Back up now. With `openclaw_gateway_restore_test` (`platform-customer-gateway restore-test`), the restore gate: `files/restore-test.py` (installed as `/usr/local/bin/openclaw-restore-test`) makes a verified offsite backup, restores the newest one into a fresh folder, starts it as a throwaway Gateway on loopback port 19789 with channels and automations off, needs `gateway status --require-rpc` and the same agent ids as the live config, then stops it and removes the folder. It prints counts only |
+
+## Memory: Knowledge and Lossless on every box
+
+Every box, customer and internal, gets the same memory setup (Samuel, 17
+November 2026, V1). `plugins.yml` installs the reviewed Lossless package with
+the stock `openclaw plugins install` and refuses version drift. The
+recommended setup gives the stock slots `memory: knowledge` (bundled
+Knowledge, its maintenance on the box's time zone) and
+`contextEngine: lossless-claw`, turns `memory-core` off and keeps memory
+search to saved notes. Knowledge needs no embedding key. A role run moves an
+existing box to this setup; memory-core notes stay on disk.
 
 The playbook also checks from the gateway that the address answers 302 to
 the Access login.
@@ -147,8 +158,8 @@ before their first sign-in. If it does not, the user sync sets the role with
 The model OAuth sign-in: a person approves OpenAI's one-time code that
 `sudo -n platform-customer-gateway model-login <client id> <commit>` shows
 (stock `openclaw models auth login --provider openai --method device-code`).
-The customer's OpenAI embeddings key and, on a version 1 `email_code` box,
-each person's first sign-in and role (`users.setRole`).
+On a version 1 `email_code` box, each person's first sign-in and role
+(`users.setRole`). No embeddings key: Knowledge searches by keyword.
 
 ## Backup passphrase
 

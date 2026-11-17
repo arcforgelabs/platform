@@ -42,15 +42,17 @@ class InternalProfile(unittest.TestCase):
                 self.assertEqual(config['mcp']['sessionIdleTtlMs'], 600000)
                 self.assertEqual(config['agents']['defaults']['sandbox']['mode'], 'all')
                 self.assertFalse(config['tools']['elevated']['enabled'])
+                # Knowledge and Lossless on every box (Samuel 17 Nov 2026, V1),
+                # with or without an embedding key.
+                self.assertEqual(config['plugins']['slots'], {'contextEngine': 'lossless-claw', 'memory': 'knowledge'})
+                self.assertTrue(config['plugins']['entries']['lossless-claw']['enabled'])
+                self.assertTrue(config['plugins']['entries']['lossless-claw']['hooks']['allowConversationAccess'])
+                self.assertTrue(config['plugins']['entries']['knowledge']['enabled'])
+                self.assertEqual(config['plugins']['entries']['knowledge']['config']['maintenance']['timezone'], 'Australia/Adelaide')
+                self.assertFalse(config['plugins']['entries']['memory-core']['enabled'])
+                self.assertEqual(config['memory']['search'], {'sources': ['memory'], 'rememberAcrossConversations': False})
                 if profile == 'maintenance':
                     self.assertEqual(config['update']['channel'], 'beta')
-                    self.assertEqual(config['plugins']['slots'], {'contextEngine': 'lossless-claw', 'memory': 'knowledge'})
-                    self.assertTrue(config['plugins']['entries']['lossless-claw']['hooks']['allowConversationAccess'])
-                    self.assertTrue(config['plugins']['entries']['knowledge']['enabled'])
-                    self.assertFalse(config['plugins']['entries']['memory-core']['enabled'])
-                    self.assertNotIn('remote', config['memory']['search'])
-                    self.assertEqual(config['memory']['search']['sources'], ['memory'])
-                    self.assertFalse(config['memory']['search']['rememberAcrossConversations'])
                     roles = config['gateway']['roles']
                     self.assertEqual(roles['default'], 'unassigned')
                     self.assertEqual(roles['definitions']['unassigned'], {
@@ -84,11 +86,6 @@ class InternalProfile(unittest.TestCase):
                     })
                     self.assertEqual(config['gateway']['auth']['identityScopes'], {'support@example.com': ['operator.admin']})
                     self.assertNotIn('update', config)
-                    self.assertNotIn('slots', config['plugins'])
-                    if key:
-                        self.assertEqual(config['memory']['search']['sources'], ['memory', 'sessions'])
-                    else:
-                        self.assertNotIn('memory', config)
 
     def test_internal_write_removes_legacy_embedding_key_and_keeps_other_plugins(self):
         defaults = yaml.safe_load((ROLE / 'defaults/main.yml').read_text())
@@ -138,6 +135,48 @@ class InternalProfile(unittest.TestCase):
                 'sessions': {'others': 'none'}, 'agents': [], 'scopes': [],
             })
             self.assertEqual(written['gateway']['auth']['trustedProxy']['allowUsers'], ['staff@arcforge.au'])
+
+    def test_customer_write_moves_existing_box_to_knowledge_and_lossless(self):
+        # A box built before V1 (memory-core with router embeddings) gets the
+        # same memory setup as a new box on its next role run; its own
+        # plugin entries stay.
+        defaults = yaml.safe_load((ROLE / 'defaults/main.yml').read_text())
+        customer = yaml.safe_load((ROLE / 'tests/recommended-setup-vars.yml').read_text())
+        with tempfile.TemporaryDirectory(prefix='customer-memory-') as tmp:
+            root = Path(tmp);state = root / '.openclaw';state.mkdir()
+            config = state / 'openclaw.json'
+            config.write_text(json.dumps({
+                'memory': {'search': {'provider': 'openai-compatible', 'model': 'openai/text-embedding-3-large',
+                    'sources': ['memory', 'sessions'], 'remote': {'apiKey': 'SYNTHETIC-OLD-KEY'}}},
+                'plugins': {'entries': {
+                    'memory-core': {'config': {'dreaming': {'timezone': 'Australia/Adelaide'}}},
+                    'unrelated-test-plugin': {'enabled': True},
+                }},
+            }))
+            cli = root / 'synthetic-cli.py'
+            cli.write_text('import sys\nsys.exit(0)\n')
+            values = defaults | customer | {
+                'openclaw_gateway_profile': 'customer',
+                'openclaw_gateway_user': os.environ['USER'], 'openclaw_gateway_home': str(root),
+                'openclaw_gateway_env': {}, 'ansible_become': False,
+                'openclaw_gateway_cli': [shutil.which('python3'), str(cli)],
+            }
+            play = root / 'recommended-setup.json'
+            play.write_text(json.dumps([{'hosts': 'localhost', 'connection': 'local', 'gather_facts': False,
+                'vars': values, 'tasks': [{'ansible.builtin.include_role': {'name': str(ROLE), 'tasks_from': 'recommended-setup'}}]}]))
+            result = subprocess.run([shutil.which('ansible-playbook'), '-i', 'localhost,', str(play)],
+                text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30,
+                env=dict(os.environ, ANSIBLE_ROLES_PATH=str(ROLE.parent)))
+            self.assertEqual(result.returncode, 0, result.stdout)
+            written = json.loads(config.read_text())
+            self.assertEqual(written['memory']['search'], {'sources': ['memory'], 'rememberAcrossConversations': False})
+            self.assertNotIn('SYNTHETIC-OLD-KEY', config.read_text())
+            plugins = written['plugins']
+            self.assertEqual(plugins['slots'], {'contextEngine': 'lossless-claw', 'memory': 'knowledge'})
+            self.assertTrue(plugins['entries']['knowledge']['enabled'])
+            self.assertTrue(plugins['entries']['lossless-claw']['enabled'])
+            self.assertFalse(plugins['entries']['memory-core']['enabled'])
+            self.assertTrue(plugins['entries']['unrelated-test-plugin']['enabled'])
 
     def test_preflight_before_mutation(self):
         ansible = shutil.which('ansible-playbook')
