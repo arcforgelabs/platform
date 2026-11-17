@@ -1191,6 +1191,26 @@ class FakeTofu:
         return b""
 
 
+class ToolsMoved(unittest.TestCase):
+    def test_a_worker_that_waited_through_a_role_run_stops(self):
+        with tempfile.TemporaryDirectory() as d:
+            old, new = os.path.join(d, "releases", "a" * 40), os.path.join(d, "releases", "b" * 40)
+            os.makedirs(old)
+            os.makedirs(new)
+            current = os.path.join(d, "current")
+            os.symlink(old, current)
+            self.assertFalse(r.tools_moved(old, current))
+            os.remove(current)
+            os.symlink(new, current)
+            self.assertTrue(r.tools_moved(old, current))
+            self.assertFalse(r.tools_moved("/usr/local", current))
+
+    def test_the_check_runs_right_after_the_role_lock(self):
+        source = Path(r.__file__).read_text()
+        lock = source.index("role = rs.host_lock(rs.ROLE_LOCK, shared=True")
+        self.assertLess(source.index("if tools_moved():", lock), source.index("token_tool = ", lock))
+
+
 class BuildBox(unittest.TestCase):
     BOX = "bx4k9t"
 

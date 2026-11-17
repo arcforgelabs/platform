@@ -90,6 +90,19 @@ def tools_root(path: str) -> str:
 
 
 TOOLS = tools_root(__file__)
+# The shelf link that a role run moves (tasks/shelf.yml).
+CURRENT = "/opt/platform-tools/current"
+
+
+def tools_moved(tools: str = TOOLS, current: str = CURRENT) -> bool:
+    """True when a role run moved current away from the shelf that this
+    process loaded. A worker that waited for the role lock while a role ran
+    still holds the old code: it must stop and leave the order to the next
+    tick, which loads the new code (#1459: the order resumed at 07:06 on the
+    runner from before the role run, at the old commit)."""
+    if tools == "/usr/local":
+        return False  # not on a shelf (tests, first install): nothing moves
+    return os.path.realpath(current) != tools
 
 CUSTOMERS = "customers"
 # Its pull request branch; .github/scripts/order-runner-scope.py fails a pull
@@ -1559,6 +1572,9 @@ def run_once() -> int:
     role = None
     try:
         role = rs.host_lock(rs.ROLE_LOCK, shared=True, lock_dir=rs.LOCK_DIR)
+        if tools_moved():
+            print("platform-order-runner: a role run moved the tools while this tick waited; the next tick runs the new ones")
+            return 0
         with open(rs.CONFIG) as f:
             if json.load(f)["repo"] != REPO:
                 raise Refused("unexpected source repository")
