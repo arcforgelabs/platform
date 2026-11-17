@@ -8,6 +8,8 @@ name: ClawRouter bundle
 
 on:
   pull_request:
+    # A draft pull request starts no test run (ci.yml); marking it ready does.
+    types: [opened, reopened, synchronize, ready_for_review]
     paths:
       - tofu/clawrouter-router/**
       - scripts/clawrouter/**
@@ -22,6 +24,7 @@ concurrency:
 
 jobs:
   build:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

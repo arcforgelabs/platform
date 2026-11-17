@@ -4,10 +4,13 @@ import contextlib
 import importlib.machinery
 import importlib.util
 import io
+import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
+import textwrap
 import unittest
 from unittest import mock
 
@@ -88,11 +91,10 @@ class Reuse(Repo):
         self.assertFalse(s.reusable("x", "f", lambda k: {"refs/pull/8/merge"}, allowed))
         self.assertFalse(s.reusable("x", "f", lambda k: set(), allowed))
 
-    def run_main(self, head_repo, refs, reuse="", repo="o/r", draft="false", event="pull_request"):
+    def run_main(self, head_repo, refs, reuse="", repo="o/r", event="pull_request"):
         env = {"SCOPES": '{"checks-roles": ["ansible/**"], "check-shard": ["ansible/**"]}', "REUSE_LANES": "checks-roles",
                "EVENT": event, "BASE": self.two, "HEAD": git("rev-parse", "HEAD"),
-               "GH_TOKEN": "t", "REPO": repo, "PR_REF": "refs/pull/7/merge", "HEAD_REPO": head_repo, "REUSE": reuse,
-               "DRAFT": draft}
+               "GH_TOKEN": "t", "REPO": repo, "PR_REF": "refs/pull/7/merge", "HEAD_REPO": head_repo, "REUSE": reuse}
         out = io.StringIO()
         with mock.patch.dict(os.environ, env), mock.patch.object(s, "cache_refs", lambda *a: refs), \
                 contextlib.redirect_stdout(out):
@@ -116,36 +118,83 @@ class Reuse(Repo):
         # The kill switch wins over a good entry.
         self.assertIn("checks_roles=true\n", self.run_main("o/r", own, reuse="off"))
 
-    def test_draft_defers_only_the_heavy_lanes(self):
-        Path("ansible").mkdir()
-        Path("ansible/x.yml").write_text("x\n")
-        git("add", ".")
-        git("commit", "-q", "-m", "three")
-        out = self.run_main("o/r", set(), draft="true")
-        self.assertIn("checks_roles=false\n", out)
-        self.assertIn("check_shard=true\n", out)
-        self.assertIn("deferred=checks-roles\n", out)
-        for ready in (self.run_main("o/r", set()), self.run_main("o/r", set(), draft="")):
-            self.assertIn("checks_roles=true\n", ready)
-            self.assertIn("deferred=\n", ready)
-        # A lane that a passed entry already covers is reused, not deferred.
-        out = self.run_main("o/r", {"refs/heads/main"}, draft="true")
-        self.assertIn("reused=checks-roles\n", out)
-        self.assertIn("deferred=\n", out)
-        # Only a pull request can be a draft.
-        out = self.run_main("o/r", set(), draft="true", event="workflow_dispatch")
-        self.assertIn("checks_roles=true\n", out)
-        self.assertIn("deferred=\n", out)
-
-    def run_push(self, refs, pr_ref, reuse=""):
-        env = {"SCOPES": '{"checks-roles": ["ansible/**"]}', "REUSE_LANES": "checks-roles",
-               "EVENT": "push", "BASE": self.two, "HEAD": git("rev-parse", "HEAD"),
+    def run_push(self, refs, pr_ref, reuse="", green=None, before=None):
+        env = {"SCOPES": '{"checks-roles": ["ansible/**"], "check-docs": ["docs/**"]}', "REUSE_LANES": "checks-roles",
+               "EVENT": "push", "BASE": before or self.two, "HEAD": git("rev-parse", "HEAD"),
                "GH_TOKEN": "t", "REPO": "o/r", "PR_REF": "", "HEAD_REPO": "", "REUSE": reuse}
+        prs = pr_ref if callable(pr_ref) else (lambda repo, token, sha: pr_ref)
         out = io.StringIO()
         with mock.patch.dict(os.environ, env), mock.patch.object(s, "cache_refs", lambda *a: refs), \
-                mock.patch.object(s, "merged_pr_ref", lambda *a: pr_ref), contextlib.redirect_stdout(out):
+                mock.patch.object(s, "last_green", lambda *a: self.two if green is None else green), \
+                mock.patch.object(s, "merged_pr_ref", prs), contextlib.redirect_stdout(out):
             s.main()
         return out.getvalue()
+
+    def commit(self, path):
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        Path(path).write_text(path + "\n")
+        git("add", ".")
+        git("commit", "-q", "-m", path)
+        return git("rev-parse", "HEAD")
+
+    def test_main_push_compares_with_the_last_green_commit(self):
+        # A newer push cancelled the run of "three": the run of "four" tests both.
+        three = self.commit("ansible/x.yml")
+        four = self.commit("docs/c.md")
+        out = self.run_push(set(), "", before=three)
+        self.assertIn("checks_roles=true\n", out)
+        self.assertIn("check_docs=true\n", out)
+        out = self.run_push(set(), "", green=three, before=three)
+        self.assertIn("checks_roles=false\n", out)
+        self.assertIn("check_docs=true\n", out)
+        # A re-run of the green commit itself compares with the commit before it.
+        out = self.run_push(set(), "", green=four, before=three)
+        self.assertIn("checks_roles=false\n", out)
+        self.assertIn("check_docs=true\n", out)
+
+    def test_main_push_on_doubt_runs_every_lane(self):
+        self.commit("docs/c.md")
+        git("checkout", "-q", "-b", "side", self.one)
+        side = self.commit("docs/side.md")
+        git("checkout", "-q", "main")
+        for green in ("", side, "f" * 40):
+            out = self.run_push(set(), "", green=green, before=self.two)
+            self.assertIn("checks_roles=true\n", out, green)
+        with mock.patch.object(s, "MAX_GREEN_GAP", 0):
+            self.assertIn("checks_roles=true\n", self.run_push(set(), "", green=self.two, before=self.two))
+        self.assertIn("checks_roles=false\n", self.run_push(set(), "", green=self.two, before=self.two))
+
+    def test_main_push_reuses_pull_requests_merged_since_the_last_green_commit(self):
+        three = self.commit("ansible/x.yml")
+        self.commit("docs/c.md")
+        prs = lambda repo, token, sha: {three: "refs/pull/7/merge"}.get(sha, "")
+        self.assertIn("checks_roles=false\n", self.run_push({"refs/pull/7/merge"}, prs, before=three))
+        self.assertIn("checks_roles=true\n", self.run_push({"refs/pull/8/merge"}, prs, before=three))
+        with mock.patch.object(s, "MAX_PR_LOOKUPS", 1):
+            self.assertIn("checks_roles=true\n", self.run_push({"refs/pull/7/merge"}, prs, before=three))
+
+    def test_last_green_needs_a_passed_main_push_run(self):
+        good = {"event": "push", "head_branch": "main", "conclusion": "success", "head_sha": "a" * 40}
+
+        def answer(data):
+            body = io.BytesIO(json.dumps(data).encode())
+            body.__enter__ = lambda *a: body
+            body.__exit__ = lambda *a: False
+            return mock.patch.object(s.urllib.request, "urlopen", lambda *a, **k: body)
+
+        with answer({"workflow_runs": [good]}):
+            self.assertEqual(s.last_green("o/r", "t"), "a" * 40)
+        for bad in ({**good, "event": "workflow_dispatch"}, {**good, "head_branch": "x"},
+                    {**good, "conclusion": "failure"}, {**good, "head_sha": "a" * 39}, {**good, "head_sha": None}):
+            with answer({"workflow_runs": [bad]}):
+                self.assertEqual(s.last_green("o/r", "t"), "", bad)
+        with answer({"workflow_runs": []}):
+            self.assertEqual(s.last_green("o/r", "t"), "")
+
+        def boom(*a, **k):
+            raise OSError("no network")
+        with mock.patch.object(s.urllib.request, "urlopen", boom):
+            self.assertEqual(s.last_green("o/r", "t"), "")
 
     def test_main_push_reuses_only_its_merged_pull_request_or_main(self):
         Path("ansible").mkdir()
@@ -210,6 +259,221 @@ class Reuse(Repo):
         def boom(key):
             raise OSError("no network")
         self.assertFalse(s.reusable("x", "f", boom, {"refs/heads/main"}))
+
+
+WF = """name: CI
+on:
+  push:
+jobs:
+  preflight:
+    outputs:
+      fingerprints: ${{ steps.scope.outputs.fingerprints }}
+      checks_roles: ${{ steps.scope.outputs.checks_roles }}
+      check_shard: ${{ steps.scope.outputs.check_shard }}
+    steps:
+    - name: Select lanes from changed paths
+      env:
+        SCOPES: '{"checks-roles": ["ansible/**"], "check-shard":
+          ["tofu/**"], "it''s": []}'
+      run: python3 pick
+  check-additional:
+    if: needs.preflight.outputs.check_shard == 'true'
+    steps:
+    - run: shard
+  checks-roles:
+    if: needs.preflight.outputs.checks_roles == 'true'
+    steps:
+    - run: roles
+  ci-gate:
+    steps:
+    - run: gate
+"""
+
+
+class Workflow(unittest.TestCase):
+    def lanes(self, new, old=WF):
+        return s.workflow_lanes(old, new)
+
+    def test_reads_the_lane_path_lists(self):
+        w = s.split_workflow(WF)
+        self.assertEqual(w[2], {"checks-roles": ["ansible/**"], "check-shard": ["tofu/**"], "it's": []})
+        self.assertEqual(w[3], {"checks-roles", "check-shard"})
+
+    def test_a_lane_step_change_starts_only_that_lane(self):
+        self.assertEqual(self.lanes(WF.replace("run: roles", "run: roles --more")), {"checks-roles"})
+        self.assertEqual(self.lanes(WF.replace("run: shard", "run: shard2")), {"check-shard"})
+        self.assertEqual(self.lanes(WF), set())
+
+    def test_a_path_list_change_starts_only_its_lane(self):
+        self.assertEqual(self.lanes(WF.replace('["tofu/**"]', '["tofu/**", "x/**"]')), {"check-shard"})
+
+    def test_a_new_lane_starts_only_itself(self):
+        new = WF.replace('"it\'\'s": []}', '"it\'\'s": [], "checks-new": ["n/**"]}').replace(
+            "      check_shard: ${{ steps.scope.outputs.check_shard }}\n",
+            "      check_shard: ${{ steps.scope.outputs.check_shard }}\n      checks_new: ${{ steps.scope.outputs.checks_new }}\n"
+        ).replace("  ci-gate:\n", "  checks-new:\n    if: needs.preflight.outputs.checks_new == 'true'\n    steps:\n    - run: new\n  ci-gate:\n")
+        self.assertEqual(self.lanes(new), {"checks-new"})
+
+    def test_shared_or_unknown_changes_start_every_lane(self):
+        for new in (WF.replace("on:\n  push:", "on:\n  pull_request:"),          # triggers
+                    WF.replace("run: gate", "run: gate2"),                         # the gate
+                    WF.replace("run: python3 pick", "run: python3 pick2"),         # preflight, not a lane part
+                    WF.replace("fingerprints: ${{ steps.scope.outputs.fingerprints }}", "fingerprints: x"),
+                    WF.replace("  checks-roles:\n    if: needs.preflight.outputs.checks_roles == 'true'\n    steps:\n    - run: roles\n", ""),
+                    WF.replace("run: roles", "run: roles\n  other:\n    steps:\n    - run: x"),   # a job with no lane
+                    WF.replace("SCOPES: '", "SCOPES: "),                           # does not read
+                    WF.replace("SCOPES: '{", "SCOPES: '[").replace("[]}'", "[]]'"),
+                    WF.replace("  check-additional:", "  checks-roles:"),        # a job name twice
+                    WF.replace("    - run: roles\n", "    - &r run: roles\n"),     # an anchor
+                    WF.replace("    - run: roles\n", "    - <<: {run: roles}\n"),  # a merge key
+                    WF.replace("    - run: gate\n", "    - run: gate\npermissions: {}\n"),  # a key after the jobs
+                    "", None):
+            self.assertIsNone(self.lanes(new), new)
+        self.assertIsNone(self.lanes(WF, old=None))
+
+    def test_each_lane_fingerprint_holds_only_its_own_part(self):
+        files = [("a1", "ansible/x.yml"), ("c1", ".github/workflows/ci.yml"), ("s1", ".github/scripts/ci-scope.py")]
+        lanes = ["checks-roles", "check-shard"]
+
+        def prints(text, rows=files):
+            parts = s.lane_parts(text, lanes)
+            return {lane: s.fingerprint(["ansible/**"], rows, parts[lane]) for lane in lanes}
+        base = prints(WF)
+        # The ci.yml blob itself no longer counts once its parts are read.
+        self.assertEqual(prints(WF, [r if r[1] != ".github/workflows/ci.yml" else ("c2", r[1]) for r in files]), base)
+        step = prints(WF.replace("run: roles", "run: roles --more"))
+        self.assertNotEqual(step["checks-roles"], base["checks-roles"])
+        self.assertEqual(step["check-shard"], base["check-shard"])
+        for shared in (WF.replace("run: gate", "run: gate2"), WF.replace("on:\n  push:", "on:\n  pull_request:")):
+            self.assertTrue(all(prints(shared)[lane] != base[lane] for lane in lanes))
+        self.assertNotEqual(prints(WF, [r if r[1] != ".github/scripts/ci-scope.py" else ("s2", r[1]) for r in files])["checks-roles"],
+                            base["checks-roles"])
+        self.assertIsNone(s.lane_parts("not a workflow", lanes))
+
+
+class WorkflowRun(Repo):
+    def run_change(self, edit, more=None):
+        Path(".github/workflows").mkdir(parents=True)
+        Path(".github/workflows/ci.yml").write_text(WF)
+        git("add", ".")
+        git("commit", "-q", "-m", "workflow")
+        base = git("rev-parse", "HEAD")
+        Path(".github/workflows/ci.yml").write_text(edit(WF))
+        for path, text in (more or {}).items():
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+            Path(path).write_text(text)
+        git("add", ".")
+        git("commit", "-q", "-m", "change")
+        env = {"SCOPES": '{"checks-roles": ["ansible/**"], "check-shard": ["tofu/**"]}', "REUSE_LANES": "checks-roles",
+               "EVENT": "pull_request", "BASE": base, "HEAD": git("rev-parse", "HEAD"), "GH_TOKEN": "", "REPO": "o/r",
+               "PR_REF": "refs/pull/7/merge", "HEAD_REPO": "o/r", "REUSE": ""}
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(out):
+            s.main()
+        return out.getvalue()
+
+    def test_a_lane_step_change_runs_only_that_lane(self):
+        out = self.run_change(lambda w: w.replace("run: roles", "run: roles --more"))
+        self.assertIn("checks_roles=true\n", out)
+        self.assertIn("check_shard=false\n", out)
+
+    def test_a_shared_change_runs_every_lane(self):
+        out = self.run_change(lambda w: w.replace("run: gate", "run: gate2"))
+        self.assertIn("checks_roles=true\n", out)
+        self.assertIn("check_shard=true\n", out)
+
+    def test_a_scope_script_change_runs_every_lane(self):
+        out = self.run_change(lambda w: w, {".github/scripts/ci-scope.py": "x\n"})
+        self.assertIn("checks_roles=true\n", out)
+        self.assertIn("check_shard=true\n", out)
+
+
+class ReuseAcrossJobs(Repo):
+    """A reused lane runs after all when its job also reads a lane that runs."""
+    def run_pr(self, workflow):
+        Path(".github/workflows").mkdir(parents=True, exist_ok=True)
+        Path(".github/workflows/ci.yml").write_text(workflow)
+        git("add", ".")
+        git("commit", "-q", "-m", "workflow")
+        base = git("rev-parse", "HEAD")
+        for path in ("ansible/x.yml", "tofu/x.tf"):
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+            Path(path).write_text("x\n")
+        git("add", ".")
+        git("commit", "-q", "-m", "change")
+        env = {"SCOPES": '{"checks-roles": ["ansible/**"], "check-shard": ["tofu/**"]}', "REUSE_LANES": "checks-roles",
+               "EVENT": "pull_request", "BASE": base, "HEAD": git("rev-parse", "HEAD"), "GH_TOKEN": "t", "REPO": "o/r",
+               "PR_REF": "refs/pull/7/merge", "HEAD_REPO": "o/r", "REUSE": ""}
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, env), mock.patch.object(s, "cache_refs", lambda *a: {"refs/heads/main"}), \
+                contextlib.redirect_stdout(out):
+            s.main()
+        return out.getvalue()
+
+    def test_a_chain_of_jobs_takes_back_each_linked_lane(self):
+        jobs = {"one": {"a", "b"}, "two": {"b", "c"}, "three": {"d"}}
+        self.assertEqual(s.unreuse(jobs, ["a", "b", "d"], {"c"}), {"a", "b"})
+        self.assertEqual(s.unreuse(jobs, ["a", "b", "d"], set()), set())
+        self.assertEqual(s.unreuse(None, ["a"], {"c"}), set())
+
+    def test_a_reused_lane_alone_in_its_job_stays_reused(self):
+        out = self.run_pr(WF)
+        self.assertIn("checks_roles=false\n", out)
+        self.assertIn("reused=checks-roles\n", out)
+        self.assertIn('selected_jobs=["check-additional"]\n', out)
+
+    def test_a_reused_lane_whose_job_reads_a_running_lane_runs(self):
+        # Like checks-roles, whose OpenBao step reads roles_openbao.
+        wf = WF.replace("    - run: roles\n", "    - run: roles\n    - if: needs.preflight.outputs.check_shard == 'true'\n      run: more\n")
+        out = self.run_pr(wf)
+        self.assertIn("checks_roles=true\n", out)
+        self.assertIn("reused=\n", out)
+        self.assertIn('selected_jobs=["check-additional","checks-roles"]\n', out)
+
+
+class SelectedJobs(unittest.TestCase):
+    def test_lists_each_job_that_reads_a_selected_lane(self):
+        lanes = {"checks-roles": [], "check-shard": []}
+        self.assertEqual(s.selected_jobs(WF, lanes, {"checks-roles"}), ["checks-roles"])
+        self.assertEqual(s.selected_jobs(WF, lanes, set(lanes)), ["check-additional", "checks-roles"])
+        self.assertEqual(s.selected_jobs(WF, lanes, set()), [])
+        self.assertIsNone(s.selected_jobs("name: CI\n", lanes, set(lanes)))
+        self.assertIsNone(s.selected_jobs(None, lanes, set(lanes)))
+
+
+class RealWorkflow(unittest.TestCase):
+    """The checked-in ci.yml reads, and its gate fails a skipped selected job."""
+    text = (HERE.parent / "workflows" / "ci.yml").read_text(encoding="utf-8")
+
+    def gate_needs(self):
+        job = self.text.split("\n  ci-gate:\n", 1)[1].split("\n    if:", 1)[0]
+        return {line.strip()[2:] for line in job.split("\n") if line.startswith("    - ")}
+
+    def test_every_lane_has_an_output_line_a_job_and_a_place_in_the_gate(self):
+        w = s.split_workflow(self.text)
+        self.assertIsNotNone(w)
+        _, jobs, scopes, outputs = w
+        self.assertEqual(outputs, set(scopes))
+        selected = s.selected_jobs(self.text, scopes, set(scopes))
+        for lane in scopes:
+            self.assertTrue(s.selected_jobs(self.text, scopes, {lane}), lane)
+        self.assertLessEqual(set(selected), self.gate_needs())
+
+    def gate(self, needs):
+        code = self.text.split("- name: Every selected lane passed", 1)[1].split("python3 -I -c '", 1)[1].split("\n        '\n", 1)[0]
+        return subprocess.run([sys.executable, "-I", "-c", textwrap.dedent(code)], env={"NEEDS": json.dumps(needs)},
+                              capture_output=True, text=True)
+
+    def test_gate_fails_a_selected_job_that_was_skipped(self):
+        def needs(roles, ui, selected='["checks-roles"]'):
+            return {"preflight": {"result": "success", "outputs": {"selected_jobs": selected}},
+                    "checks-roles": {"result": roles, "outputs": {}}, "checks-ui": {"result": ui, "outputs": {}},
+                    "pr-failure-report": {"result": "skipped", "outputs": {}}}
+        self.assertEqual(self.gate(needs("success", "skipped")).returncode, 0)
+        for bad in (needs("skipped", "success"), needs("failure", "skipped"),
+                    needs("success", "skipped", selected="null"), needs("success", "skipped", selected=""),
+                    needs("success", "skipped", selected='["checks-roles", "checks-new"]')):
+            self.assertNotEqual(self.gate(bad).returncode, 0, bad)
 
 
 class Globs(unittest.TestCase):
