@@ -3,7 +3,7 @@ import { useClaws } from '@/lib/api'
 import { useSidebar } from '@/components/ui/sidebar'
 
 // The live box at the foot of the sidebar, as the Blacksmith console's
-// vCPU box: how many agents are online now, in Tiny5, and one
+// vCPU box: how many agents are online now, in Arcforge Petch, and one
 // honest status line under it. The rail shows the number only.
 export function SidebarLive() {
   const { state, isMobile } = useSidebar()
@@ -27,7 +27,7 @@ export function SidebarLive() {
         title={`${online} agents online. ${line}.`}
       >
         <Bot className='size-4' />
-        <span className='font-tiny text-xl leading-none text-strong'>
+        <span className='font-number text-xl leading-none font-medium text-strong tabular-nums'>
           {online}
         </span>
         <span
@@ -44,7 +44,7 @@ export function SidebarLive() {
             Agents online
           </span>
           <span className='flex items-center gap-1.5'>
-            <span className='font-tiny text-3xl leading-none text-strong'>
+            <span className='font-number text-3xl leading-none font-medium text-strong tabular-nums'>
               {online}
             </span>
             <Bot className='size-4 text-muted-foreground' />
