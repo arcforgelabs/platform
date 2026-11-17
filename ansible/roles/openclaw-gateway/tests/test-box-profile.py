@@ -77,13 +77,13 @@ class Inventory(unittest.TestCase):
 
 
 class Identity(unittest.TestCase):
-    def check(self, host, customer, box_users):
+    def check(self, host, customer, box_users, release='resolute'):
         work = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, work)
         play = work / 'identity.yml'
         play.write_text(yaml.safe_dump([{
             'hosts': 'all', 'connection': 'local', 'gather_facts': False,
-            'vars': {'ansible_distribution': 'Ubuntu', 'ansible_distribution_release': 'resolute',
+            'vars': {'ansible_distribution': 'Ubuntu', 'ansible_distribution_release': release,
                      'openclaw_gateway_profile': 'customer', 'openclaw_gateway_zone': 'arcforge.space',
                      'openclaw_gateway_customer': customer, 'openclaw_gateway_box_users': box_users},
             'tasks': [{'ansible.builtin.include_tasks': str(ROLE / 'tasks/identity.yml')}],
@@ -105,6 +105,13 @@ class Identity(unittest.TestCase):
     def test_team_server_box_is_accepted(self):
         r = self.check('prod-gw-b4x9tz-02', self.box(build='team-server'), {'users': ['ann@quarry.example'], 'administrators': []})
         self.assertEqual(r.returncode, 0, r.stdout)
+
+    def test_only_a_team_server_may_run_ubuntu_24_04(self):
+        good = {'users': ['ann@quarry.example'], 'administrators': []}
+        r = self.check('prod-gw-b4x9tz-02', self.box(build='team-server'), good, release='noble')
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertNotEqual(self.check('prod-gw-b4x9tz-02', self.box(), good, release='noble').returncode, 0)
+        self.assertNotEqual(self.check('prod-gw-b4x9tz-02', self.box(build='team-server'), good, release='jammy').returncode, 0)
 
     def test_refused(self):
         good = {'users': ['ann@quarry.example'], 'administrators': []}

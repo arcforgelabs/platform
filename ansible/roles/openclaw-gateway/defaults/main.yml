@@ -100,7 +100,10 @@ openclaw_gateway_team_storage: "{{ openclaw_gateway_profile == 'team' or (opencl
 # Catalogue team server only. When mirrored root uses the whole disks, the
 # worktree filesystem is a Btrfs image file of this size on root. 0 = not
 # approved: the layout step refuses that host (tasks/team-layout.yml).
-openclaw_gateway_team_worktrees_image_gib: 0
+# 400 GiB fits the one catalogue plan, vbm-6c-32gb-amd (2 x 960 GB NVMe in
+# Vultr raid1, about 894 GiB): root keeps about 450 GiB for the box's own
+# data, far above the 32 GiB reserve that the plan checks.
+openclaw_gateway_team_worktrees_image_gib: 400
 openclaw_gateway_update_channel: ""
 # Team only: a reviewed official main commit, built by the stock git installer.
 openclaw_gateway_source_revision: ""
