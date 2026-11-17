@@ -75,9 +75,11 @@ pnpm test:sign-in
 
 The test builds the console demo into `dist-e2e/` and serves it on port 4173.
 
-## Authenticated embedded claw checkout (synthetic)
+## Authenticated claw checkout on the Stripe page (synthetic)
 
-Run pnpm build, then pnpm test:checkout:embedded. This bounded 390/1280 proof
+Run pnpm build, then pnpm test:checkout:embedded (the name is from the
+embedded form; since 17 November 2026 the console sends the buyer to the full
+Stripe page, faked here at checkout.stripe.com). This bounded 390/1280 proof
 uses the built UI, real Worker document CSP and Origin guard, native D1 and
 explicit synthetic identity/directory/Stripe boundaries. It covers first and
 existing-account purchases, lost admission/provider responses, same-order
