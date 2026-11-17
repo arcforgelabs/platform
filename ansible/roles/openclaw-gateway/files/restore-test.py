@@ -2,6 +2,7 @@
 """Restore gate and restore switch for one customer Gateway. Runs on the host as the OpenClaw user.
 
     restore-test.py --namespace <host> --port <throwaway port> [--point <backup key> --switch]
+    restore-test.py --namespace <host> --port <throwaway port> --archive <file> --switch
 
 1. `openclaw backup create --verify --to offsite --namespace <host>`: a fresh, verified archive in R2.
 2. `openclaw backup restore --from offsite --namespace <host> latest --target <fresh folder>`.
@@ -25,6 +26,16 @@ stop`, the live folder moves to ~/.openclaw-before-restore, the restored state m
 Gateway starts again. The switch refuses an archive with a part outside the state folder (a
 custom agent root or workspace): V0 moves only the state folder. The box keys are in
 ~/.arcforge, outside the state folder, so they stay as they are.
+
+With --archive (an import, docs/plans/agent-backup-import.md "V0 import"): the same switch,
+but step 2 is `backup verify <file>` and `backup restore <file>` of a stock archive that the
+box's Owner or Admin uploaded, made on another machine by stock `openclaw backup create`. The
+archive must hold exactly one agent, and every part must be inside its state folder. Its paths
+point to the other machine's state folder (the manifest's sourcePath): they move to this box's.
+The box's own `gateway` settings and widget port replace the archive's, so the Gateway starts
+on the box's port with the box's sign-in; the role's config run then writes the rest of our
+settings on top. The result names the agent and lists the plugin and channel names in the
+archive's config (names only), for the import report.
 
 The restored data never leaves the customer's own host. It prints counts only, as one JSON
 line; no file content, key or log line.
@@ -69,7 +80,7 @@ def run(args, env=None, timeout=900, cli=None):
     return out.stdout
 
 
-def state_asset(target: str) -> tuple:
+def state_asset(target: str, source: list | None = None) -> tuple:
     manifests = [os.path.join(target, d, "manifest.json") for d in os.listdir(target)]
     manifests = [m for m in manifests if os.path.isfile(m)]
     if len(manifests) != 1:
@@ -79,6 +90,8 @@ def state_asset(target: str) -> tuple:
     states = [a for a in assets if a.get("kind") == "state"]
     if len(states) != 1:
         raise Failed(f"the manifest lists {len(states)} state assets, not 1")
+    if source is not None:
+        source.append(states[0].get("sourcePath"))
     path = os.path.normpath(os.path.join(target, states[0]["archivePath"]))
     if not path.startswith(target + os.sep) or not os.path.isdir(path):
         raise Failed("the state asset is not a folder inside the restore")
@@ -88,14 +101,14 @@ def state_asset(target: str) -> tuple:
     return path, len(assets), len(outside)
 
 
-def moved(value, state: str):
-    """Every path into the live state folder now points into the restored one."""
+def moved(value, state: str, roots: tuple = ()):
+    """Every path into the live state folder (or into roots) now points into state."""
     if isinstance(value, dict):
-        return {k: moved(v, state) for k, v in value.items()}
+        return {k: moved(v, state, roots) for k, v in value.items()}
     if isinstance(value, list):
-        return [moved(v, state) for v in value]
+        return [moved(v, state, roots) for v in value]
     if isinstance(value, str):
-        for live in (LIVE, "~/.openclaw"):
+        for live in (*roots, LIVE, "~/.openclaw"):
             if value == live or value.startswith(live + "/"):
                 return state + value[len(live):]
     return value
@@ -105,6 +118,15 @@ def agent_ids(config_path: str) -> list:
     """Onboarding writes agents.entries.<id> (2026.10.9)."""
     with open(config_path) as f:
         return sorted(((json.load(f).get("agents") or {}).get("entries") or {}).keys())
+
+
+def key_names(value) -> list:
+    """The keys of a config section: names only, never a value."""
+    return sorted(k for k in value if isinstance(k, str))[:100] if isinstance(value, dict) else []
+
+
+# A stock agent id (docs/cli/agents.md); the role keeps it as the box's agent.
+AGENT_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 
 
 def tree(path: str) -> tuple:
@@ -207,9 +229,15 @@ def main(argv: list) -> int:
     p.add_argument("--cli-json", type=json.loads, default=CLI)
     p.add_argument("--point", default="latest")
     p.add_argument("--switch", action="store_true")
+    p.add_argument("--archive")
     a = p.parse_args(argv)
     cli = a.cli_json
-    if a.switch and not POINT.fullmatch(a.point):
+    archive = a.archive
+    if archive is not None and (not a.switch or not os.path.isabs(archive) or not archive.endswith(".tar.gz")
+                                or not os.path.isfile(archive)):
+        print(json.dumps({"result": "failed", "reason": "an import names one uploaded .tar.gz file and switches"}))
+        return 1
+    if a.switch and archive is None and not POINT.fullmatch(a.point):
         print(json.dumps({"result": "failed", "reason": "a restore names one listed backup key"}))
         return 1
     # A stopped run still cleans up (the finally below); a killed one is cleaned by the next run.
@@ -222,16 +250,43 @@ def main(argv: list) -> int:
     gateway = None
     try:
         run(["backup", "create", "--verify", "--to", "offsite", "--namespace", a.namespace], cli=cli)
-        run(["backup", "restore", "--from", "offsite", "--namespace", a.namespace, a.point, "--target", target], cli=cli)
-        state, assets, outside = state_asset(target)
+        if archive is None:
+            run(["backup", "restore", "--from", "offsite", "--namespace", a.namespace, a.point, "--target", target], cli=cli)
+        else:
+            run(["backup", "verify", archive], cli=cli)
+            run(["backup", "restore", archive, "--target", target], cli=cli)
+        source = []
+        state, assets, outside = state_asset(target, source)
         if a.switch and outside:
             raise Failed(f"the archive has {outside} parts outside the state folder; V0 restores the state folder only")
+        roots = ()
+        if archive is not None:
+            if not isinstance(source[0], str) or not os.path.isabs(source[0]) or source[0].rstrip("/") in ("", HOME):
+                raise Failed("the manifest does not name the state folder it came from")
+            roots = (source[0].rstrip("/"),)
         config = os.path.join(state, "openclaw.json")
         if not os.path.isfile(config):
             raise Failed("the restored state has no openclaw.json")
         with open(config, "rb") as f:
             original = f.read()
-        restored = moved(json.loads(original), state)
+        with open(os.path.join(LIVE, "openclaw.json")) as f:
+            live_config = json.load(f)
+        names = {}
+        if archive is not None:
+            # An import: the other machine's paths move to this box, and the
+            # box keeps its own Gateway settings and widget port.
+            imported = moved(json.loads(original), LIVE, roots)
+            if not isinstance(imported, dict):
+                raise Failed("the archive's config is not a JSON object")
+            plugins = imported.get("plugins")
+            names = {"plugins": key_names(plugins.get("entries") if isinstance(plugins, dict) else None),
+                     "channels": key_names(imported.get("channels"))}
+            imported["gateway"] = live_config.get("gateway", {})
+            port = (live_config.get("mcp") or {}).get("apps", {}).get("sandboxPort")
+            if port is not None:
+                imported.setdefault("mcp", {}).setdefault("apps", {})["sandboxPort"] = port
+            original = json.dumps(imported, indent=2).encode()
+        restored = moved(json.loads(original), state, roots)
         # The live sandboxPort is pinned to the tunnel's port. The throwaway
         # uses its own port plus one, so it never takes the live widget port.
         restored.get("mcp", {}).get("apps", {}).pop("sandboxPort", None)
@@ -242,6 +297,11 @@ def main(argv: list) -> int:
             raise Failed("the live config lists no agent, so there is nothing to compare")
         if a.switch and not restored_ids:
             raise Failed("the restored config lists no agent")
+        # One box is one agent (platform#199): an import brings exactly one.
+        if archive is not None and len(restored_ids) != 1:
+            raise Failed(f"the archive has {len(restored_ids)} agents; an import brings exactly 1")
+        if archive is not None and not AGENT_ID.fullmatch(restored_ids[0]):
+            raise Failed("the archive's agent id is not a stock agent id")
         # An older backup may hold other agents than today; only the gate compares them.
         if not a.switch and live_ids != restored_ids:
             raise Failed(f"restored agents ({len(restored_ids)}) differ from live agents ({len(live_ids)})")
@@ -255,7 +315,9 @@ def main(argv: list) -> int:
             gateway = None
             switch(state, original, cli)
         print(json.dumps({"result": "ok", "assets": assets, "state_files": files, "state_bytes": size,
-                          "agents": len(restored_ids), **({"switched": a.point} if a.switch else {})}))
+                          "agents": len(restored_ids),
+                          **({"switched": a.point} if a.switch and archive is None else {}),
+                          **({"imported": restored_ids[0], **names} if archive is not None else {})}))
         return 0
     except (Failed, OSError, ValueError, KeyError, subprocess.TimeoutExpired) as e:
         print(json.dumps({"result": "failed", "reason": str(e)}))

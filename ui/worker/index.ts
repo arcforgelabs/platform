@@ -29,7 +29,7 @@ import {
   type KeycloakEnv,
 } from './keycloak'
 import { handleAccounts } from './routes/accounts'
-import { handleBackups } from './routes/backups'
+import { handleBackups, IMPORT_PART, IMPORT_PART_BYTES } from './routes/backups'
 import { handleBilling } from './routes/billing'
 import { boxesOn, handleBoxes } from './routes/boxes'
 import { json, type Route, type RouteContext } from './routes/context'
@@ -66,6 +66,10 @@ const routes: Route[] = [
 ]
 
 const MAX_BODY = 8 * 1024
+// The end of an import upload lists up to 160 parts and their etags.
+const MAX_IMPORT_DONE_BODY = 32 * 1024
+const IMPORT_DONE_PATH =
+  /^\/api\/claws\/[bc][0-9a-hjkmnp-tv-z]{5}\/import\/[0-9a-f-]{36}\/done$/
 
 // Every write: from the console's own page, as JSON, small. Access already
 // checked the person; this stops a cross-site form post riding on the
@@ -79,9 +83,20 @@ function writeRefused(request: Request, env: Env): Response | null {
     return json({ error: 'forbidden' }, 403)
   const type = request.headers.get('content-type') ?? ''
   const length = Number(request.headers.get('content-length') ?? '0')
+  const path = new URL(request.url).pathname
+  // One part of an import upload (routes/backups.ts): raw bytes, which a
+  // cross-site form cannot send without a preflight.
+  if (request.method === 'PUT' && IMPORT_PART.test(path)) {
+    if (type !== 'application/octet-stream')
+      return json({ error: 'unsupported media type' }, 415)
+    if (!Number.isFinite(length) || length > IMPORT_PART_BYTES)
+      return json({ error: 'too large' }, 413)
+    return null
+  }
   if (request.method !== 'DELETE' && !type.startsWith('application/json'))
     return json({ error: 'unsupported media type' }, 415)
-  if (!Number.isFinite(length) || length > MAX_BODY)
+  const max = IMPORT_DONE_PATH.test(path) ? MAX_IMPORT_DONE_BODY : MAX_BODY
+  if (!Number.isFinite(length) || length > max)
     return json({ error: 'too large' }, 413)
   return null
 }

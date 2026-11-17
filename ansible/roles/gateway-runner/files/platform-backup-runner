@@ -17,8 +17,13 @@ ask (ui/worker/routes/backups.ts). Each tick of the timer:
      export  export        a plain stock archive, no box key (platform#1452)
      update  update        stock `openclaw update` on the box, then our box
                            settings and checks (the console's Update OpenClaw)
+     import  import        a stock archive the Owner or Admin uploaded becomes
+                           the box's agent (V0 import, its own box)
    An export goes to the console's export bucket in parts
    (/api/runner/backups/<id>/upload), then the ask is done with its object.
+   An import first comes from that bucket (/api/runner/backups/<id>/import)
+   to /var/lib/platform-customer-gateway/imports/<box id>, root only; the
+   ask is done or failed with the job's report (counts and names only).
    Any other kind fails. Restore is not a console job (Samuel, 17 November
    2026): Arc Forge support restores by hand in V0.5, automatic is V1. Delete:
    stock OpenClaw has none.
@@ -28,7 +33,8 @@ ask (ui/worker/routes/backups.ts). Each tick of the timer:
 A failed job reports failed. A lost call to the console leaves the ask
 running: the next tick finds it again, and every job is safe to run twice.
 The job's files are in /var/lib/platform-customer-gateway/backups/<box id>,
-root only; the export archive is removed after the upload.
+root only; the export archive is removed after the upload, and the import
+archive after the job.
 
 It stays off until its activation Deploy record: a reviewed pull request
 sets platform_backup_runner_enabled, and the role run then writes
@@ -39,6 +45,7 @@ the export archive.
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import urllib.error
@@ -58,11 +65,18 @@ CONSOLE = "https://platform.arcforge.au"
 ENABLED = "/etc/arcforge/platform/backup-runner.enabled"
 RUNNER_API_TOKEN = "/etc/arcforge/secrets/platform/order-runner/runner-api-token.json"
 OUT = "/var/lib/platform-customer-gateway/backups"
+IMPORTS = "/var/lib/platform-customer-gateway/imports"
+# The largest upload the console takes (ui/worker/routes/backups.ts IMPORT_MAX_BYTES).
+MAX_IMPORT = 5 * 1024 ** 3
+# The import report keeps these fields of restore-test.py's result line: counts and names.
+REPORT = {"result": str, "reason": str, "assets": int, "state_files": int, "state_bytes": int, "agents": int,
+          "imported": str, "plugins": list, "channels": list}
 PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 BOX_ID = re.compile(r"[bc][0-9abcdefghjkmnpqrstvwxyz]{5}")
 POINT = re.compile(r"(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z-[0-9a-f]{8}\.tar\.gz")
-MODES = {"on": "backup-on", "off": "backup-off", "now": "backup-now", "export": "export", "update": "update"}
+MODES = {"on": "backup-on", "off": "backup-off", "now": "backup-now", "export": "export", "update": "update",
+         "import": "import"}
 MAX_POINTS = 200
 
 
@@ -92,15 +106,57 @@ def call(method: str, url: str, headers: dict, data: bytes | None = None, conten
         raise Refused("the console did not answer JSON") from None
 
 
+def fetch(url: str, headers: dict, path: str, limit: int = MAX_IMPORT) -> int:
+    """One HTTPS download from the console into a new root-only file; returns its size."""
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args, **kwargs):
+            return None
+
+    request = urllib.request.Request(url, method="GET", headers=headers)
+    size = 0
+    try:
+        with urllib.request.build_opener(NoRedirect).open(request, timeout=300) as response, \
+                open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
+            while chunk := response.read(1024 * 1024):
+                size += len(chunk)
+                if size > limit:
+                    raise Refused("the uploaded archive is larger than the console takes")
+                f.write(chunk)
+    except urllib.error.HTTPError as error:
+        raise Refused(f"the console answered GET {url.removeprefix(CONSOLE)} with HTTP {error.code}") from None
+    return size
+
+
+def report_of(path: str) -> dict:
+    """The job's result line, cut to counts and names; a missing or odd file is a bare failure."""
+    try:
+        with open(path) as f:
+            line = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(line, dict):
+        return {}
+    out = {}
+    for key, kind in REPORT.items():
+        value = line.get(key)
+        if kind is list and isinstance(value, list):
+            out[key] = [v[:64] for v in value if isinstance(v, str)][:100]
+        elif kind is int and isinstance(value, int) and not isinstance(value, bool):
+            out[key] = value
+        elif kind is str and isinstance(value, str):
+            out[key] = value[:300]
+    return out
+
+
 class Console:
     """The backup half of the runner API (ui/worker/runner.ts)."""
 
-    def __init__(self, token: dict, send=call, base: str = CONSOLE):
+    def __init__(self, token: dict, send=call, base: str = CONSOLE, download=fetch):
         if not isinstance(token, dict) or set(token) != {"client_id", "client_secret"}:
             raise Refused("the runner API token file is not the expected form")
         self.headers = {"CF-Access-Client-Id": token["client_id"], "CF-Access-Client-Secret": token["client_secret"],
                         "User-Agent": "arcforge-platform-backup-runner"}
-        self.send, self.base = send, base
+        self.send, self.base, self.download = send, base, download
 
     def json(self, method, path, body):
         return self.send(method, self.base + path, self.headers, json.dumps(body).encode(), "application/json")
@@ -112,8 +168,12 @@ class Console:
             raise Refused("the runner API did not give a list of backup asks")
         return rows
 
-    def report(self, ask: str, state: str, obj: str | None = None) -> None:
-        self.json("POST", f"/api/runner/backups/{ask}", {"state": state, **({"object": obj} if obj else {})})
+    def report(self, ask: str, state: str, obj: str | None = None, report: dict | None = None) -> None:
+        self.json("POST", f"/api/runner/backups/{ask}",
+                  {"state": state, **({"object": obj} if obj else {}), **({"report": report} if report is not None else {})})
+
+    def fetch_import(self, ask: str, path: str) -> int:
+        return self.download(f"{self.base}/api/runner/backups/{ask}/import", self.headers, path)
 
     def box(self, box: str, state: str, points: list) -> None:
         self.json("POST", f"/api/runner/boxes/{box}/backups", {"state": state, "points": points})
@@ -168,7 +228,20 @@ def gateway(argv: list) -> int:
     return subprocess.run([GATEWAY_JOB, *argv], env=env, stdin=subprocess.DEVNULL).returncode
 
 
-def one(console: Console, ask: dict, job=gateway, out: str = OUT) -> str:
+def take_upload(console: Console, ask_id: str, box: str, imports: str) -> bool:
+    """The uploaded archive into a fresh root-only folder for the job; False if it is not there."""
+    folder = os.path.join(imports, box)
+    os.makedirs(imports, 0o700, exist_ok=True)
+    os.chmod(imports, 0o700)
+    shutil.rmtree(folder, ignore_errors=True)
+    os.makedirs(folder, 0o700)
+    try:
+        return console.fetch_import(ask_id, os.path.join(folder, "import.tar.gz")) > 0
+    except Refused:
+        return False
+
+
+def one(console: Console, ask: dict, job=gateway, out: str = OUT, imports: str = IMPORTS) -> str:
     """Run one ask; returns its end state."""
     ask_id, box, kind, point = ask.get("id"), ask.get("box_id"), ask.get("kind"), ask.get("point")
     if not isinstance(ask_id, str) or not UUID.fullmatch(ask_id) or not isinstance(box, str) or not BOX_ID.fullmatch(box):
@@ -178,7 +251,20 @@ def one(console: Console, ask: dict, job=gateway, out: str = OUT) -> str:
         return "failed"
     console.report(ask_id, "running")
     argv = [MODES[kind], box, "main"]
-    state, obj = ("done" if job(argv) == 0 else "failed"), None
+    report = None
+    if kind == "import" and not take_upload(console, ask_id, box, imports):
+        state, obj, report = "failed", None, {"result": "failed", "reason": "the uploaded archive could not be read"}
+    else:
+        state, obj = ("done" if job(argv) == 0 else "failed"), None
+    if kind == "import":
+        if report is None:
+            report = report_of(os.path.join(out, box, "import-report.json"))
+        if state == "done" and report.get("result") != "ok":
+            state = "failed"
+        for left in (os.path.join(out, box, "import.tar.gz"), os.path.join(out, box, "import-report.json")):
+            if os.path.exists(left):
+                os.unlink(left)
+        shutil.rmtree(os.path.join(imports, box), ignore_errors=True)
     archive = os.path.join(out, box, "export.tar.gz")
     try:
         if kind == "export" and state == "done":
@@ -197,13 +283,13 @@ def one(console: Console, ask: dict, job=gateway, out: str = OUT) -> str:
     seen = read_list(box, out)
     if seen is None and job(["backup-list", box, "main"]) == 0:
         seen = read_list(box, out)
-    console.report(ask_id, state, obj)
+    console.report(ask_id, state, obj, report)
     if seen is not None:
         console.box(box, *seen)
     return state
 
 
-def run(console: Console, job=gateway, out: str = OUT) -> int:
+def run(console: Console, job=gateway, out: str = OUT, imports: str = IMPORTS) -> int:
     ran = set()
     for ask in console.asks():
         # One job at a time on a box: the oldest first, the next one next tick.
@@ -211,7 +297,7 @@ def run(console: Console, job=gateway, out: str = OUT) -> int:
             continue
         ran.add(ask.get("box_id"))
         print(f"platform-backup-runner: {ask.get('kind')} on {ask.get('box_id')}: "
-              f"{one(console, ask, job, out)}", file=sys.stderr)
+              f"{one(console, ask, job, out, imports)}", file=sys.stderr)
     return 0
 
 
