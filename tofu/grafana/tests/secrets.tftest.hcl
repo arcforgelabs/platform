@@ -52,10 +52,10 @@ run "key_rules_email_at_30_days_and_page_on_the_date" {
   assert {
     condition = alltrue([
       for r in grafana_rule_group.group["security"].rule :
-      r.annotations.runbook == "https://github.com/arcforgelabs/platform/blob/main/tofu/grafana/README.md#grafana-cloud-spend" && r.labels.severity == "high"
+      r.annotations.runbook == "https://github.com/arcforgelabs/platform/blob/main/tofu/grafana/README.md#grafana-cloud-spend" && r.labels.severity == (r.name == "Grafana Cloud spend over limit" ? "critical" : "high")
       if startswith(r.name, "Grafana Cloud ")
     ])
-    error_message = "The Grafana Cloud spend rules link the spend runbook and send email only (high)."
+    error_message = "The Grafana Cloud spend rules link the spend runbook; only the spend limit pages (critical), the rest send email (high)."
   }
 
   assert {

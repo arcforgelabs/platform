@@ -49,6 +49,18 @@ variable "series_budget" {
   description = "Billed metric series above which a high alert goes out: a warning before the 10,000 that the Pro plan includes."
 }
 
+variable "plan_usd" {
+  type        = number
+  default     = 19
+  description = "Grafana Cloud Pro plan price in US dollars a month, added to the overage for the month's spend."
+}
+
+variable "spend_page_usd" {
+  type        = number
+  default     = 120
+  description = "Grafana Cloud spend this month (plan and overage) in US dollars above which a critical alert pages (Samuel, 17 Nov 2026)."
+}
+
 variable "overage_warn_usd" {
   type        = number
   default     = 5
