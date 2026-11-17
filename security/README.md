@@ -11,10 +11,13 @@ Each item has one home. The kind of item decides the home.
 | Kind of item | Home |
 | --- | --- |
 | Incident: a card or bank detail exposed, a key or token leaked, an attack alert on a server | A record in Grafana Incident |
-| Hardening task: a weak setting or a missing control that is not under attack now | An issue in this repository, label `security` |
-| Flaw in someone else's product that affects us | An issue in this repository, label `security` |
-| Flaw in our own published code | A private security advisory on the public repository (after go-public; until then, an issue here) |
+| Weak spot in an account or an outside service, for example a supplier setting or a sign-in policy | A record in Grafana Incident. Severity `Minor`. Labels `security` and `weakness` |
+| Weak spot in our own code or config that an attacker could use | A draft security advisory on the public repository, after go-public. Until then, an issue in this private repository, label `security` |
+| Flaw in someone else's product that affects us | A report to that vendor, and a Grafana Incident record (labels `security` and `weakness`) while it affects us |
+| Hardening task that is safe to show | A public issue, label `security` |
 | Repeatable response steps | A runbook in [`runbooks/`](runbooks/) |
+
+We build in public, so an issue is not a private place. If an item must stay private, it goes to Grafana Incident or to a draft advisory. The only exception is a code weak spot found before go-public: it stays an issue in this private repository until go-public, then it moves to a draft advisory and the issue closes.
 
 The `security` label is in `.github/labels.json`. The next `tofu/github` apply creates it.
 

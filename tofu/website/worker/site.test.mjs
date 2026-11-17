@@ -250,6 +250,13 @@ test("notify has the same five-an-hour limit and asks for a retry when the datab
   assert.equal((await handleNotify(post("/notify", notify), {}, NOW)).status, 503);
 });
 
+test("every notify product and news has a SendGrid list", () => {
+  const tfvars = readFileSync(new URL("../sendgrid.auto.tfvars", import.meta.url), "utf8");
+  const block = tfvars.match(/sendgrid_lists = \{([^}]*)\}/)[1];
+  const keys = [...block.matchAll(/^\s*"?([a-z-]+)"?\s*=/gm)].map((m) => m[1]);
+  assert.deepEqual(keys.sort(), [...NOTIFY_PRODUCTS, "news"].sort());
+});
+
 test("every catalogue box can take a notify request", () => {
   const boxes = JSON.parse(readFileSync(new URL("../../../catalogue/boxes.json", import.meta.url), "utf8"));
   for (const key of Object.keys(boxes)) assert.ok(NOTIFY_PRODUCTS.includes(key), key);

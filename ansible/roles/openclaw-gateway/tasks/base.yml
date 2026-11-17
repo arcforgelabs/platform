@@ -109,7 +109,7 @@
     validate: /usr/sbin/sshd -t -f %s
   notify: Restart ssh.socket
 
-# Ubuntu 26.04 starts sshd from ssh.socket, which owns the port. A change
+# Ubuntu 24.04 and 26.04 start sshd from ssh.socket, which owns the port. A change
 # needs daemon-reload and a socket restart (the handler).
 - name: Make ssh.socket listen on 2222 only
   ansible.builtin.copy:

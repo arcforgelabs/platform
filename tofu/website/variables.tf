@@ -86,8 +86,8 @@ variable "sendgrid_lists" {
   description = "SendGrid list id for each notify product and for news. Not secret: set in code after the SendGrid set-up."
 
   validation {
-    condition     = alltrue([for k, v in var.sendgrid_lists : contains(["personal", "team-server", "starter", "standard", "pro", "enterprise", "news"], k) && can(regex("^[0-9a-f-]{36}$", v))])
-    error_message = "Keys are a notify product (personal, team-server, starter, standard, pro, enterprise) or news; values are SendGrid list ids (UUIDs)."
+    condition     = alltrue([for k, v in var.sendgrid_lists : contains(["personal", "team-server", "starter", "standard", "pro", "free", "own-cloud", "enterprise", "news"], k) && can(regex("^[0-9a-f-]{36}$", v))])
+    error_message = "Keys are a notify product (personal, team-server, starter, standard, pro, free, own-cloud, enterprise) or news; values are SendGrid list ids (UUIDs)."
   }
 }
 
@@ -99,16 +99,20 @@ variable "sendgrid_webhook_key" {
 
 variable "sendgrid_dns_records" {
   type = list(object({
+    type  = optional(string, "CNAME")
     name  = string
     value = string
   }))
   default     = []
-  description = "The CNAME records SendGrid gives for the authenticated domain news.arcforge.au and its link branding. Not secret: set in code after the SendGrid set-up."
+  description = "The records SendGrid gives for the authenticated domain news.arcforge.au and its link branding (sendgrid.auto.tfvars). Not secret: set in code after the SendGrid set-up."
 
   validation {
     condition = alltrue([for r in var.sendgrid_dns_records :
-      can(regex("^[a-z0-9._-]+\\.news\\.arcforge\\.au$", r.name)) && can(regex("^[a-z0-9.-]+\\.sendgrid\\.net$", r.value))
+      can(regex("^[a-z0-9._-]+\\.news\\.arcforge\\.au$", r.name)) && (
+        (r.type == "CNAME" && can(regex("^([a-z0-9.-]+\\.)?(sendgrid\\.net|dcv\\.cloudflare\\.com)$", r.value))) ||
+        (r.type == "TXT" && startswith(r.name, "_cf-custom-hostname.") && can(regex("^[0-9a-f-]{36}$", r.value)))
+      )
     ])
-    error_message = "Each record is a name under news.arcforge.au that points to sendgrid.net."
+    error_message = "Each record is a name under news.arcforge.au: a CNAME to sendgrid.net or dcv.cloudflare.com, or the _cf-custom-hostname TXT (a UUID)."
   }
 }

@@ -7,6 +7,11 @@ mock_provider "cloudflare" {
   mock_data "cloudflare_zone" {
     defaults = { zone_id = "zone0000000000000000000000000000" }
   }
+  # No live mail policy here, so the plan makes it instead of adopting it
+  # (a test cannot import).
+  mock_data "cloudflare_dns_records" {
+    defaults = { result = [] }
+  }
   mock_resource "cloudflare_d1_database" {
     defaults = { id = "00000000-0000-4000-8000-000000000000" }
   }
@@ -29,8 +34,8 @@ run "serves_the_test_address_and_arcforge_au" {
   }
 
   assert {
-    condition     = length(cloudflare_workers_script.site.bindings) == 2
-    error_message = "The Worker has two bindings: the site bucket and the lead database."
+    condition     = length(cloudflare_workers_script.site.bindings) == 4 && contains([for b in cloudflare_workers_script.site.bindings : "${b.type}:${b.name}"], "plain_text:SENDGRID_LISTS") && contains([for b in cloudflare_workers_script.site.bindings : "${b.type}:${b.name}"], "plain_text:SENDGRID_WEBHOOK_KEY")
+    error_message = "With no key in the test, the Worker has four bindings: the site bucket, the lead database, and the SendGrid lists and webhook key from sendgrid.auto.tfvars."
   }
 
   assert {
@@ -64,8 +69,25 @@ run "serves_the_test_address_and_arcforge_au" {
   }
 
   assert {
-    condition     = length(cloudflare_workers_cron_trigger.sendgrid_sync.schedules) == 0 && length(cloudflare_dns_record.sendgrid) == 0 && length(cloudflare_dns_record.news_dmarc) == 0
-    error_message = "With no SendGrid values, no copy job and no news.arcforge.au records."
+    condition     = length(cloudflare_workers_cron_trigger.sendgrid_sync.schedules) == 0
+    error_message = "With no SendGrid key, no copy job."
+  }
+
+  assert {
+    condition = (
+      length(cloudflare_dns_record.sendgrid) == 7 && length(cloudflare_dns_record.news_dmarc) == 1 &&
+      cloudflare_dns_record.sendgrid["_cf-custom-hostname.url7962.news.arcforge.au"].type == "TXT" &&
+      cloudflare_dns_record.sendgrid["_cf-custom-hostname.url7962.news.arcforge.au"].content == "\"1cf237bc-02bf-471f-8f65-a0368f3e2621\"" &&
+      !cloudflare_dns_record.sendgrid["_cf-custom-hostname.url7962.news.arcforge.au"].proxied &&
+      cloudflare_dns_record.sendgrid["s1._domainkey.news.arcforge.au"].type == "CNAME" &&
+      !cloudflare_dns_record.sendgrid["s1._domainkey.news.arcforge.au"].proxied
+    )
+    error_message = "sendgrid.auto.tfvars gives the 7 SendGrid records (6 CNAME and 1 quoted TXT, none proxied) and the news DMARC record."
+  }
+
+  assert {
+    condition     = cloudflare_dns_record.root_dmarc.name == "_dmarc.arcforge.au" && cloudflare_dns_record.root_dmarc.content == "\"v=DMARC1; p=quarantine; rua=mailto:dmarc@arcforge.au,mailto:dmarc_agg@vali.email\""
+    error_message = "arcforge.au keeps p=quarantine and its own report address, and adds Valimail Monitor."
   }
 }
 
@@ -96,6 +118,11 @@ run "sendgrid_set_up" {
     condition     = cloudflare_dns_record.sendgrid["em000.news.arcforge.au"].type == "CNAME" && !cloudflare_dns_record.sendgrid["em000.news.arcforge.au"].proxied && cloudflare_dns_record.news_dmarc[0].name == "_dmarc.news.arcforge.au"
     error_message = "news.arcforge.au gets the SendGrid CNAMEs, not proxied, and its own mail policy."
   }
+
+  assert {
+    condition     = cloudflare_dns_record.news_dmarc[0].content == "\"v=DMARC1; p=quarantine; adkim=r; aspf=r; rua=mailto:dmarc_agg@vali.email\""
+    error_message = "news.arcforge.au keeps p=quarantine and sends its reports to Valimail Monitor."
+  }
 }
 
 run "sendgrid_records_stay_under_news" {
@@ -103,6 +130,16 @@ run "sendgrid_records_stay_under_news" {
 
   variables {
     sendgrid_dns_records = [{ name = "s1._domainkey.arcforge.au", value = "s1.domainkey.u000.wl000.sendgrid.net" }]
+  }
+
+  expect_failures = [var.sendgrid_dns_records]
+}
+
+run "sendgrid_txt_only_for_the_certificate" {
+  command = plan
+
+  variables {
+    sendgrid_dns_records = [{ type = "TXT", name = "em000.news.arcforge.au", value = "v=spf1 include:example.com ~all" }]
   }
 
   expect_failures = [var.sendgrid_dns_records]

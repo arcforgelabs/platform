@@ -44,6 +44,22 @@ Time it. The laptop is the pilot.
 9. **Sign in (Samuel's hands).** Claude, Codex, GitHub, browser. Pair Remote Control again. Never copy tokens from the old disk.
 10. **Prove (agent).** Run the audit playbook. Every "must" control is PASS. Record the time per step in the rebuild issue.
 
+## Sign-in state
+
+Samuel's rule (17 Nov 2026): a wipe of a workstation costs only one step, connect Bitwarden again. Access lives in robust systems, not on the disk.
+
+| Kind | Allowed on the disk | Target home |
+|---|---|---|
+| SSH keys | Public halves and YubiKey handles only | Bitwarden SSH agent, YubiKey |
+| Command-line and app sign-ins (GitHub, Docker, Claude, Codex, browsers) | Yes, in a keyring or the app's own cache | Sign in again after a wipe, with the Bitwarden passkey or a YubiKey |
+| Short admin sessions (`aws login`) | Only during the sitting; end it with `aws logout` | A gateway job with a short OpenBao role; the console through staff Keycloak |
+| Standing tokens and keys in plain files | No | OpenBao (platform keys), Bitwarden Secrets Manager (personal tools) |
+| Old exports and server backups with secrets | No | An archive encrypted to the three YubiKeys (`secrets/age-recipients`) |
+
+- A temporary route that works today may stay until its target works. It is never the target.
+- A new script or handoff that signs in on a workstation names its cache folder, how long the session lives, and its target route.
+- The nightly backup leaves out sign-in state (`workstation_backup_excludes`). Never restore or copy a token from a backup (step 9).
+
 ## Per-machine targets
 
 | Device | Disk today | Target | Machine-only limits |

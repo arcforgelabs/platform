@@ -635,6 +635,7 @@ class FakeGitHub:
         self.pr = None
         self.merged = False
         self.calls = []
+        self.comments = []  # comment bodies, in order
 
     def __call__(self, method, path, body=None):
         self.calls.append((method, path))
@@ -644,6 +645,7 @@ class FakeGitHub:
             self.issues.append({"number": 900 + len(self.issues), "body": body["body"], "labels": body["labels"]})
             return {"number": self.issues[-1]["number"]}
         if method == "POST" and path.endswith("/comments"):
+            self.comments.append(body["body"])
             return {}
         if method == "PATCH" and "/issues/" in path:
             assert body == {"state": "closed", "state_reason": "completed"}
@@ -1189,6 +1191,26 @@ class FakeTofu:
         return b""
 
 
+class ToolsMoved(unittest.TestCase):
+    def test_a_worker_that_waited_through_a_role_run_stops(self):
+        with tempfile.TemporaryDirectory() as d:
+            old, new = os.path.join(d, "releases", "a" * 40), os.path.join(d, "releases", "b" * 40)
+            os.makedirs(old)
+            os.makedirs(new)
+            current = os.path.join(d, "current")
+            os.symlink(old, current)
+            self.assertFalse(r.tools_moved(old, current))
+            os.remove(current)
+            os.symlink(new, current)
+            self.assertTrue(r.tools_moved(old, current))
+            self.assertFalse(r.tools_moved("/usr/local", current))
+
+    def test_the_check_runs_right_after_the_role_lock(self):
+        source = Path(r.__file__).read_text()
+        lock = source.index("role = rs.host_lock(rs.ROLE_LOCK, shared=True")
+        self.assertLess(source.index("if tools_moved():", lock), source.index("token_tool = ", lock))
+
+
 class BuildBox(unittest.TestCase):
     BOX = "bx4k9t"
 
@@ -1281,6 +1303,40 @@ class BuildBox(unittest.TestCase):
             self.assertEqual([c for c in tofu.calls if c[1] == "apply"], [(BOX_STATE, "apply"), ("tofu/console", "apply")])
             self.assertIn(("PATCH", f"/repos/{r.REPO}/issues/901"), gh.calls)
             self.assertEqual(api.reports[-1], (ORDER_A, "built", 9, self.BOX))
+
+    def test_an_order_before_stage_4_builds_at_the_newest_main_when_its_file_is_unchanged(self):
+        # Order 2a294471 stopped at stage 4 on a code fault: the reviewed fix on
+        # main must reach it, so stages 4, 7 and 8 use the newest main.
+        rendered = "id: c7k2mq\n"
+        for on_main, want in ((rendered, NEWEST), ("id: c7k2mq\nboxes: []\n", MERGE), (None, MERGE)):
+            with self.subTest(want=want, on_main=on_main), tempfile.TemporaryDirectory() as d:
+                if on_main is not None:
+                    os.makedirs(os.path.join(d, NEWEST[:1], r.CUSTOMERS))
+                    Path(d, NEWEST[:1], r.CUSTOMERS, "c7k2mq.yaml").write_text(on_main)
+                tofu = FakeTofu({BOX_STATE: [box_plan(self.BOX)], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
+                ran, keys = [], []
+                state = {"order": order(), "box": self.BOX, "build": "standard", "merge": MERGE, "record": 901,
+                         "rendered": rendered}
+                done, gh, api, kc = self.run_build(d, tofu, state=state,
+                                                   gateway=lambda mode, box, sha: ran.append(sha) or 0,
+                                                   backup=lambda box, sha: keys.append(sha))
+                self.assertEqual(done["build_sha"], want)
+                self.assertEqual({tree for stack, _, tree in tofu.trees if stack == BOX_STATE}, {os.path.join(d, want[:1])})
+                self.assertEqual((ran, keys), ([want, want], [want]))
+                said = [c for c in gh.comments if "builds at" in c]
+                self.assertEqual(len(said), 1 if want == NEWEST else 0)
+
+    def test_a_started_stage_4_keeps_its_commit(self):
+        # After stage 4 the order never moves to a newer main.
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, NEWEST[:1], r.CUSTOMERS))
+            Path(d, NEWEST[:1], r.CUSTOMERS, "c7k2mq.yaml").write_text("id: c7k2mq\n")
+            tofu = FakeTofu({BOX_STATE: [], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
+            ran = []
+            state = {"order": order(), "box": self.BOX, "build": "standard", "merge": MERGE, "record": 901,
+                     "rendered": "id: c7k2mq\n", "done": [4], "customers_plan": []}
+            done, gh, api, kc = self.run_build(d, tofu, state=state, gateway=lambda mode, box, sha: ran.append(sha) or 0)
+            self.assertEqual((done["build_sha"], ran), (MERGE, [MERGE, MERGE]))
 
     def test_a_plan_with_anything_else_is_never_applied(self):
         extra = [change('module.gateway["c0test"].module.host.linode_instance.gateway', ["update"], "linode_instance")]
@@ -1494,6 +1550,42 @@ class StopErrorLines(unittest.TestCase):
                 r.tofu_runner("/bin/false")("/unused", "tofu/customers@box-c235hc", "apply", "x.tfplan")
         self.assertIn("may not run", caught.exception.detail)
         self.assertIn("may not run", out.getvalue())
+
+    ANSIBLE_OUT = (
+        "TASK [openclaw-gateway : Show the team worktree plan] ****\n"
+        'ok: [c235hc] => {"msg": {"action": "refuse"}}\n'
+        "TASK [openclaw-gateway : Refuse a disk layout with no reviewed step] ****\n"
+        'fatal: [c235hc]: FAILED! => {"assertion": "x", "changed": false, "evaluated_to": false, '
+        '"msg": "No team worktree filesystem was made: root is not on a raid1 array."}\n'
+        "TASK [openclaw-gateway : Write the key] ****\n"
+        'fatal: [c235hc]: FAILED! => {"censored": "the output has been hidden", "changed": false}\n'
+        "TASK [openclaw-gateway : Read the token] ****\n"
+        'fatal: [c235hc]: FAILED! => {"changed": false, "msg": "bad token AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}\n'
+        "PLAY RECAP ****\nc235hc : ok=40 changed=0 unreachable=0 failed=1\n")
+
+    def test_a_failed_gateway_run_carries_the_failed_task_and_its_message(self):
+        got = r.ansible_error_lines(self.ANSIBLE_OUT).splitlines()
+        self.assertEqual(got[:2], ["TASK [openclaw-gateway : Refuse a disk layout with no reviewed step]",
+                                   "fatal: [c235hc]: FAILED! No team worktree filesystem was made: root is not on a raid1 array."])
+        self.assertEqual(got[2:4], ["TASK [openclaw-gateway : Write the key]", "fatal: [c235hc]: FAILED!"])
+        self.assertNotIn("A" * 32, "\n".join(got), "a secret-like message is left out")
+        self.assertNotIn("Show the team worktree plan", "\n".join(got), "only failed tasks")
+        self.assertEqual(r.ansible_error_lines("platform-customer-gateway: refused: ValueError: x\n"),
+                         "platform-customer-gateway: refused: ValueError: x")
+
+    def test_a_failed_gateway_run_stops_with_its_lines_and_the_journal_keeps_all(self):
+        import subprocess as sp
+        failed = sp.CompletedProcess([], 2, stdout=self.ANSIBLE_OUT.encode(), stderr=b"")
+        with mock.patch.object(sp, "run", return_value=failed), mock.patch.object(r.sys, "stderr", io.StringIO()), \
+                mock.patch.object(r.sys, "stdout", io.StringIO()) as out:
+            with self.assertRaises(r.Refused) as caught:
+                r.gateway_run(["/bin/false"], {}, "apply")
+        self.assertEqual(str(caught.exception), "platform-customer-gateway apply exited 2")
+        self.assertIn("root is not on a raid1 array", caught.exception.detail)
+        self.assertIn("PLAY RECAP", out.getvalue())
+        with mock.patch.object(sp, "run", return_value=sp.CompletedProcess([], 0, stdout=b"ok\n", stderr=b"")), \
+                mock.patch.object(r.sys, "stdout", io.StringIO()), mock.patch.object(r.sys, "stderr", io.StringIO()):
+            self.assertEqual(r.gateway_run(["/bin/true"], {}, "apply"), 0)
 
 
 if __name__ == "__main__":
