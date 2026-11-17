@@ -7,6 +7,11 @@
 #   export AWS_CONFIG_FILE="$HOME/.aws-arcforge/config" AWS_SHARED_CREDENTIALS_FILE="$HOME/.aws-arcforge/credentials"
 #   aws login --region ap-southeast-2
 #
+#   When the sitting ends, always run `aws logout`. `aws login` keeps a
+#   refresh token in the login cache on disk until then. This sign-in is a
+#   temporary route, not the target (Samuel, 17 Nov 2026): see
+#   docs/workstation-rebuild.md, "Sign-in state".
+#
 #   ROOT_EMAIL=<address> scripts/aws/ses-mail account
 #       Once: turn on AWS Organizations (all features) in this account, make
 #       the member account arcforge-mail for SES only, and turn on central

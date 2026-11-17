@@ -32,6 +32,11 @@ ClawRouter --Bedrock API key--> Bedrock, Sydney --au.* profile--> Sydney or Melb
   secret. The key goes only into a pipe.
 - No long-lived AWS access key exists. The root user has the YubiKey and is
   not used after the account is open.
+- End each sitting with `aws logout`. `aws login` keeps a refresh token in
+  the login cache on workstation-01 until the session ends (up to 12 hours).
+  This route is temporary. The target is a gateway job with a short OpenBao
+  AWS role, and the console through staff Keycloak
+  ([workstation rebuild, Sign-in state](../../docs/workstation-rebuild.md#sign-in-state)).
 
 ## Amazon SES: Keycloak sign-in mail
 
