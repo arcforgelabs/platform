@@ -635,6 +635,7 @@ class FakeGitHub:
         self.pr = None
         self.merged = False
         self.calls = []
+        self.comments = []  # comment bodies, in order
 
     def __call__(self, method, path, body=None):
         self.calls.append((method, path))
@@ -644,6 +645,7 @@ class FakeGitHub:
             self.issues.append({"number": 900 + len(self.issues), "body": body["body"], "labels": body["labels"]})
             return {"number": self.issues[-1]["number"]}
         if method == "POST" and path.endswith("/comments"):
+            self.comments.append(body["body"])
             return {}
         if method == "PATCH" and "/issues/" in path:
             assert body == {"state": "closed", "state_reason": "completed"}
@@ -1281,6 +1283,40 @@ class BuildBox(unittest.TestCase):
             self.assertEqual([c for c in tofu.calls if c[1] == "apply"], [(BOX_STATE, "apply"), ("tofu/console", "apply")])
             self.assertIn(("PATCH", f"/repos/{r.REPO}/issues/901"), gh.calls)
             self.assertEqual(api.reports[-1], (ORDER_A, "built", 9, self.BOX))
+
+    def test_an_order_before_stage_4_builds_at_the_newest_main_when_its_file_is_unchanged(self):
+        # Order 2a294471 stopped at stage 4 on a code fault: the reviewed fix on
+        # main must reach it, so stages 4, 7 and 8 use the newest main.
+        rendered = "id: c7k2mq\n"
+        for on_main, want in ((rendered, NEWEST), ("id: c7k2mq\nboxes: []\n", MERGE), (None, MERGE)):
+            with self.subTest(want=want, on_main=on_main), tempfile.TemporaryDirectory() as d:
+                if on_main is not None:
+                    os.makedirs(os.path.join(d, NEWEST[:1], r.CUSTOMERS))
+                    Path(d, NEWEST[:1], r.CUSTOMERS, "c7k2mq.yaml").write_text(on_main)
+                tofu = FakeTofu({BOX_STATE: [box_plan(self.BOX)], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
+                ran, keys = [], []
+                state = {"order": order(), "box": self.BOX, "build": "standard", "merge": MERGE, "record": 901,
+                         "rendered": rendered}
+                done, gh, api, kc = self.run_build(d, tofu, state=state,
+                                                   gateway=lambda mode, box, sha: ran.append(sha) or 0,
+                                                   backup=lambda box, sha: keys.append(sha))
+                self.assertEqual(done["build_sha"], want)
+                self.assertEqual({tree for stack, _, tree in tofu.trees if stack == BOX_STATE}, {os.path.join(d, want[:1])})
+                self.assertEqual((ran, keys), ([want, want], [want]))
+                said = [c for c in gh.comments if "builds at" in c]
+                self.assertEqual(len(said), 1 if want == NEWEST else 0)
+
+    def test_a_started_stage_4_keeps_its_commit(self):
+        # After stage 4 the order never moves to a newer main.
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, NEWEST[:1], r.CUSTOMERS))
+            Path(d, NEWEST[:1], r.CUSTOMERS, "c7k2mq.yaml").write_text("id: c7k2mq\n")
+            tofu = FakeTofu({BOX_STATE: [], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
+            ran = []
+            state = {"order": order(), "box": self.BOX, "build": "standard", "merge": MERGE, "record": 901,
+                     "rendered": "id: c7k2mq\n", "done": [4], "customers_plan": []}
+            done, gh, api, kc = self.run_build(d, tofu, state=state, gateway=lambda mode, box, sha: ran.append(sha) or 0)
+            self.assertEqual((done["build_sha"], ran), (MERGE, [MERGE, MERGE]))
 
     def test_a_plan_with_anything_else_is_never_applied(self):
         extra = [change('module.gateway["c0test"].module.host.linode_instance.gateway', ["update"], "linode_instance")]
