@@ -12,11 +12,15 @@
 # Only the names below are allowed; each has a row in docs/secrets/register.toml.
 # twilio/parent is one line: <account SID>-<Main API key SID>-<key secret>
 # (scripts/twilio/twilio-box).
+# cloudflare/backup-minter is the standing backup minter (#812 Route A). It goes
+# to secret/platform/cloudflare/backup-minter instead, where the gateway reads
+# it with its machine certificate and no approval (mint-token backup-key).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 case "${1:-}" in
-  cloudflare/master|linode/parent|twilio/parent) ;;
-  *) echo "usage: put-parent.sh cloudflare/master|linode/parent|twilio/parent" >&2; exit 2 ;;
+  cloudflare/master|linode/parent|twilio/parent) mount=kv-admin path="$1" ;;
+  cloudflare/backup-minter) mount=secret path="platform/$1" ;;
+  *) echo "usage: put-parent.sh cloudflare/master|linode/parent|twilio/parent|cloudflare/backup-minter" >&2; exit 2 ;;
 esac
 [ -n "${BAO_ADDR:-}" ] || { echo "error: set BAO_ADDR" >&2; exit 1; }
 for t in bao xclip python3; do
@@ -28,5 +32,5 @@ xclip -o -selection clipboard 2>/dev/null | grep -Eqx '[A-Za-z0-9_-]{20,200}' ||
 
 python3 scripts/openbao/staff-login.py
 trap 'bao token revoke -self >/dev/null 2>&1 || true; xclip -selection clipboard </dev/null' EXIT
-xclip -o -selection clipboard | tr -d '\n' | bao kv put -mount=kv-admin "$1" token=- >/dev/null
-echo "Put kv-admin/$1 (field token). The clipboard is clear. Tell the thread \"put\"."
+xclip -o -selection clipboard | tr -d '\n' | bao kv put -mount="$mount" "$path" token=- >/dev/null
+echo "Put $mount/$path (field token). The clipboard is clear. Tell the thread \"put\"."

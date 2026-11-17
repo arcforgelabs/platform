@@ -476,6 +476,14 @@ class Gates(unittest.TestCase):
         self.assertIn("path: " + r.ENABLED + "\n", remove)
         self.assertIn("state: absent", remove)
         self.assertTrue(remove.rstrip().endswith("when: not platform_order_runner_enabled"))
+        # The standing backup minter's marker follows its own reviewed switch (#812 Route A).
+        write, remove = task("Write the backup minter enabled marker"), task("Remove the backup minter enabled marker")
+        self.assertIn("dest: " + r.BACKUP_MINTER_ENABLED + "\n", write)
+        self.assertTrue(write.rstrip().endswith("when: platform_backup_minter_enabled"))
+        self.assertIn("path: " + r.BACKUP_MINTER_ENABLED + "\n", remove)
+        self.assertTrue(remove.rstrip().endswith("when: not platform_backup_minter_enabled"))
+        defaults = (FILES.parent / "defaults" / "main.yml").read_text()
+        self.assertIn("\nplatform_backup_minter_enabled: false\n", defaults)
         # The marker is there before a timer starts.
         self.assertLess(names.index("Write the order runner enabled marker"), names.index("Start (or stop) each order runner worker timer"))
         read = task("Read the order runner gates")
@@ -1184,7 +1192,7 @@ class FakeTofu:
 class BuildBox(unittest.TestCase):
     BOX = "bx4k9t"
 
-    def run_build(self, state_dir, tofu, gateway=lambda mode, box, sha: 0, backup=lambda box: None, state=None,
+    def run_build(self, state_dir, tofu, gateway=lambda mode, box, sha: 0, backup=lambda box, sha: None, state=None,
                   console_busy=False):
         gh, api, kc = FakeGitHub(), FakeAPI(), []
         gh.issues.append({"number": 901, "body": r.record_marker(ORDER_A)})
@@ -1325,7 +1333,7 @@ class BuildBox(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             key = os.path.join(d, "{box}-backup.env")
             tofu = FakeTofu({BOX_STATE: [box_plan(self.BOX)], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
-            backup = lambda box: r.attended_backup_key(box, key)
+            backup = lambda box, sha: r.attended_backup_key(box, key)
             with self.assertRaises(r.Wait):
                 _, gh, _, _ = self.run_build(d, tofu, backup=backup)
             saved = r.load_state(d, ORDER_A)
@@ -1341,6 +1349,40 @@ class BuildBox(unittest.TestCase):
             self.assertEqual(state["done"], [4, 5, 6, 7, 8, 9])
             self.assertEqual(api.reports[-1], (ORDER_A, "built", 9, self.BOX))
 
+    def test_stage_7_with_the_standing_minter_runs_the_fixed_job_with_no_person(self):
+        with tempfile.TemporaryDirectory() as d:
+            key = os.path.join(d, "{box}-backup.env")
+            enabled = os.path.join(d, "backup-minter.enabled")
+            ran = []
+
+            def job(argv):
+                ran.append(argv)
+                Path(key.format(box=argv[2])).write_text("")
+                return 0
+            backup = lambda box, sha: r.standing_backup_key(box, sha, job, enabled, key)
+            tofu = FakeTofu({BOX_STATE: [box_plan(self.BOX)], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
+            # Off: the attended wait, as before. No job runs.
+            with self.assertRaises(r.Wait):
+                self.run_build(d, tofu, backup=backup)
+            self.assertEqual(ran, [])
+            # On: the next tick mints with the fixed job at the order's merge commit, and the build goes on.
+            Path(enabled).write_text("platform_backup_minter_enabled\n")
+            state, gh, api, _ = self.run_build(d, tofu, backup=backup, state=r.load_state(d, ORDER_A))
+            self.assertEqual(ran, [[r.ORDER_SETUP, "backup-key", self.BOX, MERGE]])
+            self.assertEqual(state["done"], [4, 5, 6, 7, 8, 9])
+            # A key file that is there is the key: no second mint.
+            r.standing_backup_key(self.BOX, MERGE, job, enabled, key)
+            self.assertEqual(len(ran), 1)
+
+    def test_a_standing_mint_that_fails_or_leaves_no_file_stops_the_order(self):
+        with tempfile.TemporaryDirectory() as d:
+            key = os.path.join(d, "{box}-backup.env")
+            enabled = os.path.join(d, "backup-minter.enabled")
+            Path(enabled).write_text("")
+            for job, text in ((lambda argv: 3, "exited 3"), (lambda argv: 0, "not there")):
+                with self.subTest(text=text), self.assertRaisesRegex(Refused, text):
+                    r.standing_backup_key(self.BOX, MERGE, job, enabled, key)
+
     def test_stage_8_sets_the_router_policy_once_before_the_role_run(self):
         with tempfile.TemporaryDirectory() as d:
             tofu = FakeTofu({BOX_STATE: [box_plan(self.BOX)], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
@@ -1353,7 +1395,7 @@ class BuildBox(unittest.TestCase):
                 yield d
 
             deps = {"api": api, "gh": gh, "state": d, "checkout": checkout, "tofu": tofu,
-                    "keycloak_new_box": lambda *a: None, "backup_key": lambda box: None,
+                    "keycloak_new_box": lambda *a: None, "backup_key": lambda box, sha: None,
                     "router": lambda box, account, sku, dest: order_seen.append((box, account, sku)) or "policy set",
                     "gateway": lambda mode, box, sha: ran.append(mode) or 0}
             state = {"order": order(), "box": self.BOX, "build": "standard", "merge": MERGE, "record": 901}
@@ -1383,7 +1425,7 @@ class BuildBox(unittest.TestCase):
                 yield d
 
             deps = {"api": api, "gh": gh, "state": d, "checkout": checkout, "tofu": tofu, "now": lambda: next(clock),
-                    "keycloak_new_box": lambda *a: None, "backup_key": lambda box: None, "gateway": lambda *a: 0}
+                    "keycloak_new_box": lambda *a: None, "backup_key": lambda box, sha: None, "gateway": lambda *a: 0}
             done = r.build_box(state, deps)
             self.assertEqual(sorted(done["times"], key=lambda k: (k != "paid", k)), ["paid", "1", "3", "4", "5", "6", "7", "8", "9"])
             lines = r.timing_lines(done["times"])

@@ -517,6 +517,8 @@ class IntegrationTests(unittest.TestCase):
                  "order-state-setup": ("/usr/local/sbin/platform-order-setup", "state-setup"),
                  # More permission groups for the two console tokens; the files are fixed in the job.
                  "order-console-key-scopes": ("/usr/local/sbin/platform-order-setup", "console-key-scopes"),
+                 # #812: the standing backup minter's three checks; no caller value but the commit.
+                 "order-minter-check": ("/usr/local/sbin/platform-order-setup", "minter-check"),
                  # Stage 7: the box ID is the only caller value; it becomes its own argument.
                  "order-backup-key-c235hc": ("/usr/local/sbin/platform-order-setup", "backup-key", "c235hc")}
         for name, (owner, *mode) in fixed.items():
@@ -555,7 +557,9 @@ class IntegrationTests(unittest.TestCase):
                      "order-state-setup main", "order-state-setup " + sha + " 4", "order-batch " + sha,
                      "order-console-key-scopes main", "order-console-key-scopes " + sha + " --only-file plan/stripe.env",
                      "order-console-key-scopes-apply " + sha, "order-console-key-scopes plan/console.env " + sha,
-                     "order-rotate " + sha, "order-key-scopes " + sha):
+                     "order-rotate " + sha, "order-key-scopes " + sha,
+                     "order-minter-check main", "order-minter-check " + sha + " --bucket c235hc-gw-backups",
+                     "order-minter-check " + sha + " --allow-ip 0.0.0.0/0"):
             wire = "1166 " + tail
             with self.subTest(wire=wire), self.assertRaises(ValueError):
                 forced.commands(wire)
@@ -1080,6 +1084,7 @@ class GoGate(unittest.TestCase):
             "1166 order-state-setup " + sha: True, "1166 order-stripe-state-key " + sha: False,
             "1166 order-place-key-stripe-plan": True, "1166 order-remove-key-vultr-owner": True,
             "1166 order-backup-key-c0test " + sha: False, "1066 customer-check-c0test " + sha: False,
+            "1166 order-minter-check " + sha: True,
             "customer-apply c0test " + sha: False, "1191 keycloak-mail-delivery " + sha: False,
             "1191 keycloak-bootstrap-delivery " + sha: True, "1212 keycloak-host-key-scopes " + sha: True,
             "1212 bootstrap-apply-revoke " + sha: True,

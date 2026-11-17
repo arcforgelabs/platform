@@ -541,6 +541,10 @@ why = "stage 7 backup key of one ordered box, minted with Samuel's device approv
 owner = "Samuel"
 control = "Samuel's hardware-key device approval for this sitting; the approval names the job"
 
+[job."order-setup.minter-check"]
+lane = "named-go"
+why = "#812's three checks of the standing backup minter at Cloudflare: probe tokens made with the minter and deleted at once (a first run, and a delete). Samuel, card in the order runner thread, 17 Nov 2026 04:06 UTC: build the standing minter (Route A)"
+
 [job."order-setup.place-key"]
 lane = "named-go"
 why = "Arc gives one console-made key of the first team server order on the job's input; root writes it to the one fixed file of its slot. Samuel, 14 Nov 2026: \"you can do it in the jobs for this order of root. That's fine with me, so long as the result means that we get the team server up running today.\""

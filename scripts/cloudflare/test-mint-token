@@ -49,6 +49,8 @@ GROUPS = [
     {"id": "g-dns-write", "name": "DNS Write", "scopes": ["com.cloudflare.api.account.zone"]},
     {"id": "g-both", "name": "Account and Zone Read", "scopes": ["com.cloudflare.api.account", "com.cloudflare.api.account.zone"]},
     {"id": "g-svc-write", "name": "Access: Service Tokens Write", "scopes": ["com.cloudflare.api.account"]},
+    {"id": "g-item-write", "name": "Workers R2 Storage Bucket Item Write", "scopes": ["com.cloudflare.edge.r2.bucket"]},
+    {"id": "g-tokens-write", "name": "Account API Tokens Write", "scopes": ["com.cloudflare.api.account"]},
 ]
 
 FAKE_CURL = r'''#!/usr/bin/env python3
@@ -76,7 +78,15 @@ elif method == "GET" and "/tokens?" in url:
 elif method == "POST":
     body = sys.stdin.read()
     open(os.path.join(state, "post.json"), "w").write(body)
+    with open(os.path.join(state, "post.log"), "a") as f:
+        f.write(body + "\n")
     mode = os.environ.get("FAKE_POST", "")
+    # A member's token: Cloudflare refuses a group the member does not hold.
+    held = [g for g in os.environ.get("FAKE_REFUSE_GROUPS", "").split(",") if g]
+    if held and any(g["id"] in held for p in json.loads(body)["policies"] for g in p["permission_groups"]):
+        mode = "refuse"
+    if os.environ.get("FAKE_REFUSE_TEXT") and os.environ["FAKE_REFUSE_TEXT"] in body:
+        mode = "refuse"  # a member's role on some buckets only
     if mode == "refuse":  # Cloudflare's plain "no": nothing was made
         print(json.dumps({"success": False, "errors": [{"code": 9109, "message": "refused"}]}))
     elif mode == "drop":  # the reply was lost: the token may exist
@@ -1331,6 +1341,121 @@ class KeyWindowTest(unittest.TestCase):
                 mt.master_from_openbao(job_approval=True, path="kv-admin/data/linode/parent")
         # No socket: no window, and the job asks as before.
         self.assertIsNone(mt.master_from_window(os.path.join(tempfile.gettempdir(), "no-window-here", "socket")))
+
+
+class BackupMinterTest(MintTokenTest):
+    """#812 Route A: the standing backup minter, read by the gateway with no approval."""
+
+    def setUp(self):
+        super().setUp()
+        os.environ.pop("FAKE_REFUSE_GROUPS", None)
+        self.addCleanup(os.environ.pop, "FAKE_REFUSE_GROUPS", None)
+        self.reads = {"minter": 0, "master": 0}
+        for name, value in (("minter_from_openbao", "N" * 40), ("master_from_openbao", MASTER)):
+            real = getattr(mt, name)
+            key = name.split("_")[0]
+            setattr(mt, name, lambda *a, key=key, value=value, **k: self.reads.__setitem__(key, self.reads[key] + 1) or value)
+            self.addCleanup(setattr, mt, name, real)
+        real_env = mt.BACKUP_ENV
+        mt.BACKUP_ENV = os.path.join(self.secrets, "{box}-backup.env")
+        self.addCleanup(setattr, mt, "BACKUP_ENV", real_env)
+
+    def cli(self, argv):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            mt.main(argv, curl=self.curl, now=datetime(2026, 11, 17, 5, 0, tzinfo=timezone.utc))
+        return out.getvalue()
+
+    def test_backup_key_is_the_one_fixed_mint_with_the_minter_and_no_approval(self):
+        out = self.cli(["backup-key", "c235hc", "--allow-ip", "45.76.10.7/32", "--allow-ip", "2001:19f0:5801::7/128"])
+        self.assertEqual(self.reads, {"minter": 1, "master": 0})
+        self.assertNotIn("N" * 40, out + self.argv_log())
+        self.assert_no_secret_leak(out)
+        env = os.path.join(self.secrets, "c235hc-backup.env")
+        self.assertEqual(stat.S_IMODE(os.stat(env).st_mode), 0o600)
+        self.assertEqual(read(env).splitlines(), [
+            "r2_access_key_id=tok-new", f"r2_secret_access_key={hashlib.sha256(MINTED.encode()).hexdigest()}"])
+        body = json.loads(read(os.path.join(self.state, "post.json")))
+        self.assertEqual(body, {
+            "name": "c235hc-gw-backups",
+            "policies": [{"effect": "allow",
+                          "resources": {"com.cloudflare.edge.r2.bucket.fdc03af65091401927c0557d895df743_default_c235hc-gw-backups": "*"},
+                          "permission_groups": [{"id": "g-item-write"}]}],
+            "condition": {"request_ip": {"in": ["45.76.10.7/32", "2001:19f0:5801::7/128"]}}})
+
+    def test_backup_key_refuses_bad_input_before_the_minter_read(self):
+        open(os.path.join(self.secrets, "c0test-backup.env"), "w").close()
+        for argv in (["backup-key", "../etc", "--allow-ip", "45.76.10.7/32"],
+                     ["backup-key", "c235hc"],
+                     ["backup-key", "c235hc", "--allow-ip", "45.76.10.0/24"],
+                     ["backup-key", "c235hc", "--allow-ip", "10.0.0.1/32"],
+                     ["backup-key", "c235hc", "--allow-ip", "45.76.10.7/32", "--allow-ip", "45.76.10.8/32",
+                      "--allow-ip", "45.76.10.9/32"],
+                     ["backup-key", "c0test", "--allow-ip", "45.76.10.7/32"],  # the file is there
+                     ["--job-approval", "backup-key", "c235hc", "--allow-ip", "45.76.10.7/32"],
+                     ["--master", "stdin", "backup-key", "c235hc", "--allow-ip", "45.76.10.7/32"]):
+            with self.subTest(argv=argv), self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+                self.cli(argv)
+        self.assertEqual(self.reads, {"minter": 0, "master": 0})
+        self.assertEqual(self.argv_log(), "")
+
+    def test_minter_check_passes_when_cloudflare_holds_the_minter_to_its_rights(self):
+        # The member holds item write on gw-backups buckets only.
+        os.environ["FAKE_REFUSE_GROUPS"] = "g-r2-write,g-dns-write,g-tokens-write"
+        out = io.StringIO()
+        with self.assertRaises(SystemExit) as stop, redirect_stderr(io.StringIO()), redirect_stdout(out):
+            mt.main(["minter-check", "--allow-ip", "194.195.127.214/32"], curl=self.curl,
+                    now=datetime(2026, 11, 17, 5, 0, tzinfo=timezone.utc))
+        self.assertEqual(stop.exception.code, 4)
+        out = out.getvalue()
+        self.assertEqual(self.reads, {"minter": 1, "master": 0})
+        result = json.loads(out)
+        # Item write on a platform bucket is the same group: this fake member has it, so check 2 fails.
+        self.assertEqual(result["minter_check"], "fail")
+        self.assertEqual([(p["check"], p["result"], p["pass"]) for p in result["probes"]], [
+            ("1", "made, deleted", True), ("2", "made, deleted", False), ("2", "refused", True),
+            ("2", "refused", True), ("3", "refused", True)])
+        # Every token made is deleted at once, and each probe expires in 1 hour.
+        self.assertEqual(read(os.path.join(self.state, "deleted.log")).split(), ["tok-new", "tok-new"])
+        bodies = [json.loads(line) for line in read(os.path.join(self.state, "post.log")).splitlines()]
+        self.assertEqual({b["expires_on"] for b in bodies}, {"2026-11-17T06:00:00Z"})
+        self.assertEqual([b["name"] for b in bodies][:2], ["platform-minter-probe-1-20261117050000",
+                                                            "platform-minter-probe-2-20261117050000"])
+        self.assertNotIn("N" * 40, out + self.argv_log())
+
+    def test_minter_check_passes_only_when_every_probe_but_the_backup_key_is_refused(self):
+        os.environ["FAKE_REFUSE_GROUPS"] = "g-r2-write,g-dns-write,g-tokens-write"
+        os.environ["FAKE_REFUSE_TEXT"] = "arcforge-platform-deploy-log"
+        self.addCleanup(os.environ.pop, "FAKE_REFUSE_TEXT", None)
+        with redirect_stderr(io.StringIO()):
+            result = json.loads(self.cli(["minter-check", "--allow-ip", "194.195.127.214/32"]))
+        self.assertEqual(result["minter_check"], "pass")
+        self.assertEqual([p["result"] for p in result["probes"]],
+                         ["made, deleted", "refused", "refused", "refused", "refused"])
+        self.assertEqual(read(os.path.join(self.state, "deleted.log")).split(), ["tok-new"])
+
+    def test_minter_check_exit_code_and_a_group_that_is_not_offered(self):
+        os.environ["FAKE_REFUSE_GROUPS"] = "g-r2-write,g-dns-write"
+        refuse_bucket = [g for g in GROUPS if g["id"] != "g-tokens-write"]
+        write_json(os.path.join(self.state, "groups.json"), refuse_bucket)
+        with self.assertRaises(SystemExit) as stop, redirect_stderr(io.StringIO()):
+            self.cli(["minter-check", "--allow-ip", "194.195.127.214/32", "--bucket", "c235hc-gw-backups"])
+        self.assertEqual(stop.exception.code, 4)
+        # Not listed for the minter counts as "cannot": check 3 passes.
+        posts = read(os.path.join(self.state, "post.log")).splitlines()
+        self.assertEqual(len(posts), 4)
+
+    def test_minter_check_refuses_bad_input_before_the_read(self):
+        for argv in (["minter-check"], ["minter-check", "--allow-ip", "194.195.127.0/24"],
+                     ["minter-check", "--allow-ip", "194.195.127.214/32", "--bucket", "arcforge-docs"]):
+            with self.subTest(argv=argv), self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+                self.cli(argv)
+        self.assertEqual(self.reads, {"minter": 0, "master": 0})
+
+    def test_the_minter_probes_are_the_three_checks_of_812(self):
+        probes = mt.minter_probes("x-gw-backups")
+        self.assertEqual([(p[0], p[5]) for p in probes], [("1", True), ("2", False), ("2", False), ("2", False), ("3", False)])
+        self.assertEqual(mt.MINTER_PATH, "secret/data/platform/cloudflare/backup-minter")
 
 
 if __name__ == "__main__":
