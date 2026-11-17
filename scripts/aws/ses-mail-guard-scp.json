@@ -1,0 +1,45 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "NoTextOrVoiceMessages",
+      "Effect": "Deny",
+      "Action": [
+        "sns:SetSMSAttributes",
+        "sns:CreateSMSSandboxPhoneNumber",
+        "sns:VerifySMSSandboxPhoneNumber",
+        "sns:OptInPhoneNumber",
+        "sns:CreatePlatformApplication",
+        "sns:CreatePlatformEndpoint",
+        "sms-voice:*",
+        "mobiletargeting:*",
+        "social-messaging:*"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "AlertsGoByEmailOnly",
+      "Effect": "Deny",
+      "Action": "sns:Subscribe",
+      "Resource": "*",
+      "Condition": { "StringNotEquals": { "sns:Protocol": "email" } }
+    },
+    {
+      "Sid": "OnlyTheServicesSignInMailUses",
+      "Effect": "Deny",
+      "NotAction": [
+        "ses:*", "sns:*", "iam:*", "sts:*", "budgets:*", "ce:*", "cloudwatch:Get*", "cloudwatch:List*",
+        "cloudwatch:Describe*", "organizations:Describe*", "organizations:List*", "account:Get*",
+        "health:*", "support:*", "tag:Get*", "servicequotas:Get*", "servicequotas:List*"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "SydneyOnly",
+      "Effect": "Deny",
+      "Action": ["ses:*", "sns:*"],
+      "Resource": "*",
+      "Condition": { "StringNotEquals": { "aws:RequestedRegion": "ap-southeast-2" } }
+    }
+  ]
+}
