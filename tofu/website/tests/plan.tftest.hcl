@@ -7,6 +7,11 @@ mock_provider "cloudflare" {
   mock_data "cloudflare_zone" {
     defaults = { zone_id = "zone0000000000000000000000000000" }
   }
+  # No live mail policy here, so the plan makes it instead of adopting it
+  # (a test cannot import).
+  mock_data "cloudflare_dns_records" {
+    defaults = { result = [] }
+  }
   mock_resource "cloudflare_d1_database" {
     defaults = { id = "00000000-0000-4000-8000-000000000000" }
   }
@@ -79,6 +84,11 @@ run "serves_the_test_address_and_arcforge_au" {
     )
     error_message = "sendgrid.auto.tfvars gives the 7 SendGrid records (6 CNAME and 1 quoted TXT, none proxied) and the news DMARC record."
   }
+
+  assert {
+    condition     = cloudflare_dns_record.root_dmarc.name == "_dmarc.arcforge.au" && cloudflare_dns_record.root_dmarc.content == "\"v=DMARC1; p=quarantine; rua=mailto:dmarc@arcforge.au,mailto:dmarc_agg@vali.email\""
+    error_message = "arcforge.au keeps p=quarantine and its own report address, and adds Valimail Monitor."
+  }
 }
 
 run "sendgrid_set_up" {
@@ -107,6 +117,11 @@ run "sendgrid_set_up" {
   assert {
     condition     = cloudflare_dns_record.sendgrid["em000.news.arcforge.au"].type == "CNAME" && !cloudflare_dns_record.sendgrid["em000.news.arcforge.au"].proxied && cloudflare_dns_record.news_dmarc[0].name == "_dmarc.news.arcforge.au"
     error_message = "news.arcforge.au gets the SendGrid CNAMEs, not proxied, and its own mail policy."
+  }
+
+  assert {
+    condition     = cloudflare_dns_record.news_dmarc[0].content == "\"v=DMARC1; p=quarantine; adkim=r; aspf=r; rua=mailto:dmarc_agg@vali.email\""
+    error_message = "news.arcforge.au keeps p=quarantine and sends its reports to Valimail Monitor."
   }
 }
 
