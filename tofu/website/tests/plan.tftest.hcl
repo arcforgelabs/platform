@@ -29,8 +29,8 @@ run "serves_the_test_address_and_arcforge_au" {
   }
 
   assert {
-    condition     = length(cloudflare_workers_script.site.bindings) == 2
-    error_message = "The Worker has two bindings: the site bucket and the lead database."
+    condition     = length(cloudflare_workers_script.site.bindings) == 4 && contains([for b in cloudflare_workers_script.site.bindings : "${b.type}:${b.name}"], "plain_text:SENDGRID_LISTS") && contains([for b in cloudflare_workers_script.site.bindings : "${b.type}:${b.name}"], "plain_text:SENDGRID_WEBHOOK_KEY")
+    error_message = "With no key in the test, the Worker has four bindings: the site bucket, the lead database, and the SendGrid lists and webhook key from sendgrid.auto.tfvars."
   }
 
   assert {
