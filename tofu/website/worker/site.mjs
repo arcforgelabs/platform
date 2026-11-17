@@ -12,6 +12,7 @@
 //   that is not on sale yet, with its consent record. No mail is sent here.
 // - /unsubscribe?t=<token> stops all marketing mail to that address: a page
 //   with one button (GET) and the one-click POST that mail programs send.
+//   /unsubscribe with no link asks for the address and stops it the same way.
 // - A timed job copies new rows to Twilio SendGrid lists and our stops to its
 //   global unsubscribe list. POST /mail-events takes SendGrid's signed event
 //   webhook back: unsubscribes, spam reports and hard bounces stop the address.
@@ -508,6 +509,8 @@ function page(status, title, body) {
 
 export async function handleUnsubscribe(request, env, url = new URL(request.url)) {
   if (request.method !== "GET" && request.method !== "POST") return text(405, "Method not allowed\n", { Allow: "GET, POST" });
+  // No link: the person types the address (a bookmark, a footer, a reviewer).
+  if (!url.searchParams.has("t")) return handleUnsubscribeByEmail(request, env);
   const token = url.searchParams.get("t") || "";
   const unknown = () => page(404, "Link not found", "<p>This unsubscribe link is not known. Reply to any of our mails and we will stop them.</p>");
   if (!TOKEN.test(token)) return unknown();
@@ -528,6 +531,38 @@ export async function handleUnsubscribe(request, env, url = new URL(request.url)
     return page(200, "You are unsubscribed", "<p>We will send no more marketing mail to this address.</p>");
   } catch (error) {
     console.error(`unsubscribe: ${error && error.message}`);
+    return page(503, "Please try again", "<p>We could not record this just now. Please try again in a minute.</p>");
+  }
+}
+
+// /unsubscribe with no link: a form that takes the address. The answer is the
+// same whether or not the address is on the list, so the page tells nobody who
+// signed up. A stop is the safe direction, so no confirmation mail is needed;
+// the rate limit keeps one sender from stopping many addresses.
+export const UNSUBSCRIBE = { name: "unsubscribe" };
+const ASK_EMAIL = `<p>Type your email address. We stop all Arc Forge news and offer mail to it.</p><form method="post" action="/unsubscribe"><p><label>Email address<br><input type="email" name="email" required maxlength="200" autocomplete="email" style="font:inherit;width:100%;padding:.5rem;box-sizing:border-box"></label></p><button type="submit">Unsubscribe</button></form><p>Sign-in and account mail (password reset, account set-up) is not marketing mail. It still comes when you ask for it.</p>`;
+
+export async function handleUnsubscribeByEmail(request, env, nowMs = Date.now()) {
+  if (request.method === "GET") return page(200, "Unsubscribe", ASK_EMAIL);
+  const declared = Number(request.headers.get("Content-Length") || 0);
+  if (declared > MAX_BODY_BYTES) return page(413, "Too large", "<p>The form was too large.</p>");
+  const raw = await request.text();
+  if (new TextEncoder().encode(raw).length > MAX_BODY_BYTES) return page(413, "Too large", "<p>The form was too large.</p>");
+  const email = cut(str(parseBody(raw, "application/x-www-form-urlencoded", null).email).trim().toLowerCase(), 200);
+  if (!email.includes("@") || !email.split("@").pop().includes(".")) return page(400, "Unsubscribe", "<p>That is not an email address.</p>" + ASK_EMAIL);
+  try {
+    if (!env.DB) throw new Error("lead database is not bound");
+    await ensureNotifySchema(env.DB);
+    await checkRate(env.DB, UNSUBSCRIBE, request.headers.get("CF-Connecting-IP") || "", Math.floor(nowMs / 1000));
+    const result = await env.DB
+      .prepare("UPDATE notify_requests SET unsubscribed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), stop_reason = 'unsubscribe form', stop_synced_at = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE email = ? AND unsubscribed_at IS NULL")
+      .bind(email)
+      .run();
+    console.log(`NOTIFY_UNSUBSCRIBE ${JSON.stringify({ rows: result.meta?.changes ?? null, form: true })}`);
+    return page(200, "You are unsubscribed", "<p>If this address is on our list, we will send it no more marketing mail.</p>");
+  } catch (error) {
+    if (error instanceof FormError) return page(error.status, "Please try later", "<p>Too many tries from this network. Please try again in an hour, or reply to any of our mails.</p>");
+    console.error(`unsubscribe form: ${error && error.message}`);
     return page(503, "Please try again", "<p>We could not record this just now. Please try again in a minute.</p>");
   }
 }
