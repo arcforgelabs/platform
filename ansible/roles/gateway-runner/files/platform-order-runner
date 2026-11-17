@@ -181,16 +181,17 @@ SECRETISH = re.compile(r"(?i)token|secret|passw|private|bearer|authoriz|api[_-]?
 def error_lines(text: str, limit: int = 12, width: int = 200) -> str:
     """OpenTofu's diagnostic lines from its error output, safe to post.
 
-    Keeps the lines from the first "Error:" on (the box frame removed), drops
-    any line that can hold a secret (SECRETISH), and cuts to `limit` lines of
-    `width` characters. Empty when there is no "Error:" line. The full output
-    stays in the journal.
+    Keeps the lines from the first "Error:" on (the box frame removed); with
+    no "Error:" line (a refusal of platform-tofu or its sandbox, #1459), the
+    last `limit` lines. Drops any line that can hold a secret (SECRETISH) and
+    cuts to `limit` lines of `width` characters. The full output stays in the
+    journal.
     """
     lines = [re.sub(r"^[\s│╷╵]+", "", line).rstrip() for line in text.splitlines()]
+    lines = [line for line in lines if line]
     start = next((i for i, line in enumerate(lines) if line.startswith("Error:")), None)
-    if start is None:
-        return ""
-    kept = [line[:width] for line in lines[start:] if line and not SECRETISH.search(line)]
+    picked = lines[start:] if start is not None else lines[-limit:]
+    kept = [line[:width] for line in picked if not SECRETISH.search(line)]
     return "\n".join(kept[:limit])
 
 
@@ -1060,13 +1061,18 @@ def tofu_runner(path: str = TOFU):
     def tofu(dest, stack, *args, out=False):
         env = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/root",
                "LANG": "C.UTF-8", "PLATFORM_TOFU_JOB": "order-runner"}
+        # Both streams are read: platform-tofu and its sandbox print some
+        # refusals on stdout (#1459 stopped with no stderr "Error:" line).
         result = subprocess.run([path, "tofu", stack, *args], cwd=dest, env=env, stdin=subprocess.DEVNULL,
-                                stdout=subprocess.PIPE if out else None, stderr=subprocess.PIPE)
-        err = result.stderr.decode("utf-8", "replace") if isinstance(result.stderr, bytes) else (result.stderr or "")
-        sys.stderr.write(err)  # still in the journal, in full
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        def text(b):
+            return b.decode("utf-8", "replace") if isinstance(b, bytes) else (b or "")
+        err, said = text(result.stderr), ("" if out else text(result.stdout))
+        sys.stdout.write(said)  # still in the journal, in full
+        sys.stderr.write(err)
         if result.returncode:
-            raise Refused(f"tofu {args[0]} in {stack} exited {result.returncode}", error_lines(err))
-        return result.stdout
+            raise Refused(f"tofu {args[0]} in {stack} exited {result.returncode}", error_lines(said + "\n" + err))
+        return result.stdout if out else None
     return tofu
 
 
