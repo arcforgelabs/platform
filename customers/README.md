@@ -36,6 +36,7 @@ ID; add the display name only in private threads.
 
 ```yaml
 # customers/c7k2mq.yaml
+form: 1                        # the form of this file (docs/code-data-contract.md)
 id: c7k2mq                     # the same as the file name
 display_name: Acme Pty Ltd     # the name we use in chat; only here
 legal_name: Acme Holdings Group Pty Ltd  # optional: the registered company name; only here
@@ -71,6 +72,7 @@ one box named by its `id`, as above. `c0test.yaml` is version 1 and stays so.
 
 ```yaml
 # customers/c7k2mq.yaml  (version 2)
+form: 1
 id: c7k2mq                     # the account ID = the Keycloak Organization alias
 login: arcforge                # Arc Forge sign-in: the account's members, no staff list
 support_email: support@arcforge.au
@@ -106,6 +108,7 @@ the Keycloak account roles (Part 2) follow. Do not add a version 2 file or a
 
 | Field | Goes to |
 |---|---|
+| `form` | Nothing outside the checks. The form of the file: one top-level line. The code accepts the current form and the one before it; a file with no line is form 0 ([code and data contract](../docs/code-data-contract.md)). A tool refuses a file whose form its code does not accept |
 | `id` | Every resource name and both host names (version 2: the account ID; names take the box ID) |
 | `boxes` | Version 2 only: one Gateway per entry, keyed by box ID |
 | `display_name` | Nothing outside this folder. The name we use for the client. Must be unique. Optional with `login: arcforge` |

@@ -5,6 +5,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import shutil
 import tempfile
 import types
 import unittest
@@ -12,6 +13,7 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FILES = os.path.join(HERE, "..", "files")
+ROOT = os.path.join(HERE, "..", "..", "..", "..")
 
 
 def load(name, path):
@@ -52,6 +54,20 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
             with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run") as run:
                 self.assertEqual(pcg.main(argv), 1, argv)
             run.assert_not_called()
+
+    def test_refused_for_a_code_and_data_pair_the_code_does_not_support(self):
+        # docs/code-data-contract.md: the code commit's forms.py decides.
+        for customer_file, forms in (("form: 9\nid: c0test\nlogin: email_code\n", True),
+                                     ("id: c0test\nlogin: email_code\n", False)):
+            rs, work, secrets = self.fake(customer_file=customer_file, forms=forms)
+            with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run") as run:
+                self.assertEqual(pcg.main(["apply", "c0test", SHA]), 1, customer_file)
+            run.assert_not_called()
+        for customer_file in ("id: c0test\nlogin: email_code\n", "form: 1\nid: c0test\nlogin: email_code\n"):
+            with tempfile.TemporaryDirectory() as dest:
+                os.makedirs(os.path.join(dest, "scripts", "customers"))
+                shutil.copy(os.path.join(ROOT, "scripts", "customers", "forms.py"), os.path.join(dest, "scripts", "customers"))
+                self.assertIn(pcg.check_form(dest, customer_file), (0, 1))
 
     def test_refused_without_the_backup_key_or_the_tunnel_token(self):
         for backup, outputs in ((None, OUTPUTS), ("r2_access_key_id=id-1\n", OUTPUTS),
@@ -954,7 +970,8 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 pcg.keycloak_new_box(*args)
 
-    def fake(self, on_main_status="identical", backup="r2_access_key_id=id-1\nr2_secret_access_key=sec-1\n"):
+    def fake(self, on_main_status="identical", backup="r2_access_key_id=id-1\nr2_secret_access_key=sec-1\n",
+             customer_file="id: c0test\nlogin: email_code\n", forms=True):
         work = tempfile.mkdtemp()
         secrets = tempfile.mkdtemp()
         if backup is not None:
@@ -975,7 +992,11 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
             os.makedirs(os.path.join(dest, "ansible"), exist_ok=True)
             os.makedirs(os.path.join(dest, "customers"), exist_ok=True)
             with open(os.path.join(dest, "customers", "c0test.yaml"), "w") as f:
-                f.write("id: c0test\nlogin: email_code\n")
+                f.write(customer_file)
+            if forms:  # the code commit's form list, as on main
+                os.makedirs(os.path.join(dest, "scripts", "customers"), exist_ok=True)
+                shutil.copy(os.path.join(ROOT, "scripts", "customers", "forms.py"),
+                            os.path.join(dest, "scripts", "customers", "forms.py"))
 
         tools = types.SimpleNamespace(
             installation_token=lambda perms: "t",

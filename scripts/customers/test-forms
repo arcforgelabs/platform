@@ -1,0 +1,53 @@
+#!/usr/bin/env python3
+"""Tests for scripts/customers/forms.py (#1306 step 7c). Run: python3 -I scripts/customers/test-forms"""
+import importlib.machinery
+import importlib.util
+import pathlib
+import tempfile
+import unittest
+
+HERE = pathlib.Path(__file__).resolve().parent
+loader = importlib.machinery.SourceFileLoader("forms", str(HERE / "forms.py"))
+spec = importlib.util.spec_from_loader("forms", loader)
+forms = importlib.util.module_from_spec(spec)
+loader.exec_module(forms)
+
+
+class Forms(unittest.TestCase):
+    def test_this_code_accepts_the_current_and_the_previous_form(self):
+        self.assertEqual(forms.ACCEPTED, (forms.CURRENT, forms.CURRENT - 1))
+
+    def test_a_file_with_no_form_line_is_form_0(self):
+        self.assertEqual(forms.form_of("id: c7k2mq\nlogin: email_code\n"), 0)
+
+    def test_the_form_line_is_read_with_a_comment(self):
+        self.assertEqual(forms.form_of("form: 1  # the contract\nid: c7k2mq\n"), 1)
+
+    def test_a_nested_form_key_is_not_the_form(self):
+        self.assertEqual(forms.form_of("id: c7k2mq\nboxes:\n  c7k2mq:\n    form: 9\n"), 0)
+
+    def test_a_bad_or_double_form_line_is_refused(self):
+        for text in ("form: one\n", "form: 01\n", "form: 0\n", "form: 1\nform: 1\n", "form: -1\n"):
+            with self.subTest(text=text), self.assertRaises(forms.Unsupported):
+                forms.form_of(text)
+
+    def test_a_form_this_code_does_not_know_is_an_unsupported_pair(self):
+        with self.assertRaises(forms.Unsupported):
+            forms.check(f"form: {forms.CURRENT + 1}\nid: c7k2mq\n")
+
+    def test_the_folder_check_names_each_bad_file(self):
+        folder = pathlib.Path(tempfile.mkdtemp())
+        (folder / "c7k2mq.yaml").write_text(f"form: {forms.CURRENT}\nid: c7k2mq\n")
+        (folder / "cqrs00.yaml").write_text("id: cqrs00\n")
+        (folder / "c9zz00.yaml").write_text(f"form: {forms.CURRENT + 1}\nid: c9zz00\n")
+        self.assertEqual([name for name, _ in forms.check_folder(folder)], ["c9zz00.yaml"])
+        self.assertEqual(forms.main(["forms", "check", str(folder)]), 1)
+        (folder / "c9zz00.yaml").unlink()
+        self.assertEqual(forms.main(["forms", "check", str(folder)]), 0)
+
+    def test_every_file_in_this_repo_has_an_accepted_form(self):
+        self.assertEqual(forms.check_folder(HERE.parents[1] / "customers"), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

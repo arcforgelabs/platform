@@ -412,6 +412,28 @@ def box_file(dest: str, box: str) -> tuple[str, str]:
     return hits[0]
 
 
+def check_form(dest: str, text: str) -> int:
+    """The customer file's form, or ValueError when the code at dest does not
+    accept it: an unsupported code and data pair (docs/code-data-contract.md).
+
+    dest is the checkout of the code commit this run takes. Its
+    scripts/customers/forms.py is the one list of forms that code reads. It
+    runs from its source text, so no bytecode cache can stand in for it.
+    """
+    import types
+    path = os.path.join(dest, "scripts", "customers", "forms.py")
+    if not os.path.isfile(path):
+        raise ValueError("unsupported code and data pair: the code commit has no form list")
+    forms = types.ModuleType("customer_forms")
+    forms.__file__ = path
+    with open(path) as f:
+        exec(compile(f.read(), path, "exec"), forms.__dict__)
+    try:
+        return forms.check(text)
+    except ValueError as error:
+        raise ValueError(f"unsupported code and data pair: {error}") from None
+
+
 def file_login(text: str) -> str:
     """The top-level login: value of a customer file."""
     found = [m.group(1) for m in (re.fullmatch(r"login:\s*([a-z_]+)\s*(#.*)?", line) for line in text.splitlines()) if m]
@@ -753,6 +775,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                 account, text = box_file(dest, client)
             except ValueError:
                 raise ValueError(f"the host profile is not on main at {sha[:12]}") from None
+            check_form(dest, text)
             login = file_login(text)
         if team and mode in ("tunnel-proof", "tunnel-proof-cleanup"):
             # Existing main-only owner and locks, no stack apply/output.

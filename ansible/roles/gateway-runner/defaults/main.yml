@@ -3,6 +3,14 @@
 # fetch main from (runner.json).
 platform_runner_repo: arcforgelabs/platform
 
+# The tracker repo (Deploy records, as issues) and the customer-file repo
+# (customers/), as settings, not names in each tool (#1306 step 7a;
+# docs/code-data-contract.md). Both have the owner of platform_runner_repo.
+# Until the gateway fetches the data commit apart (#1306 step 9),
+# platform-github-token repos() refuses a data repo that is not the code repo.
+platform_tracker_repo: "{{ platform_runner_repo }}"
+platform_data_repo: "{{ platform_runner_repo }}"
+
 # Where things go on the host.
 platform_tools_dir: /opt/platform-tools
 platform_libexec_dir: /usr/local/libexec/platform-runner
