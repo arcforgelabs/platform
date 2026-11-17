@@ -60,6 +60,11 @@ openclaw_gateway_audit_max_warnings: 3
 # (merge-secrets.py sets openclaw_gateway_has_clawrouter_key). The key comes
 # from <box id>-router.env on the gateway (platform-clawrouter ensure-box).
 openclaw_gateway_clawrouter_url: https://clawrouter.arcforge.au
+# The plan's routing default (catalogue/router.json box_template.default_model,
+# Samuel 17 Nov 2026: OpenAI for V0, Luna until V1). A box with its router key
+# gets it as agents.defaults.model.primary unless the box already has a default
+# model (tasks/recommended-setup.yml keeps that). "" sets none.
+openclaw_gateway_clawrouter_model: openai/gpt-6-luna
 openclaw_gateway_has_clawrouter_key: false
 # ClawRouter audio transcription (tools.media). The stock adapter is in
 # 2026.11.5-beta.1 and later; stable 2026.11.3 and the pinned 2026.10.9 do not

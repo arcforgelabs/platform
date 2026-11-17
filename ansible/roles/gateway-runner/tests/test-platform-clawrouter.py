@@ -441,6 +441,19 @@ class Install(unittest.TestCase):
             self.assertIn(provider, template["providers"])
             self.assertIn(f'"{model}": {{ provider: "{provider}"', bundle)
 
+    def test_the_plan_routing_default_is_a_template_model_and_the_box_role_default(self):
+        # Samuel, 17 Nov 2026: OpenAI is the V0 provider; the plan's routing default is Luna until V1.
+        template = c.box_template(c.load_catalogue(str(REPO)))
+        self.assertEqual(template["default_model"], "openai/gpt-6-luna")
+        role = (REPO / "ansible/roles/openclaw-gateway/defaults/main.yml").read_text()
+        self.assertIn(f"openclaw_gateway_clawrouter_model: {template['default_model']}\n", role)
+
+    def test_a_default_model_outside_the_template_models_is_refused(self):
+        catalogue = {"_router": {"box_template": {"providers": ["openai"], "models": ["openai/gpt-4o-transcribe"],
+                                                  "default_model": "openai/gpt-6-luna"}}}
+        with self.assertRaises(c.Refused):
+            c.box_template(catalogue)
+
 
 class SetBoxEnabled(unittest.TestCase):
     POLICY = {"policyId": "box_c235hc", "enabled": True, "tenantId": "c235hc", "monthlyBudgetMicros": 5, "providers": ["openai"]}

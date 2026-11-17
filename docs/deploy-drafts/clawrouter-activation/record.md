@@ -85,8 +85,12 @@ NOT RUN. Each step needs the one before it.
    grant cannot serve every account. `ensure-box` sets the account's grant
    `tenants/<account id>/openai` (an api_key grant with that key) before the
    box policy, and keeps a usable one. The providers and models come from the
-   reviewed `box_template` in catalogue/router.json (start:
-   `openai/gpt-4o-transcribe` only), not from a policy in the router console.
+   reviewed `box_template` in catalogue/router.json (`openai/gpt-4o-transcribe`
+   and, from 17 Nov 2026, the plan's routing default `openai/gpt-6-luna`), not
+   from a policy in the router console. The box's role run sets
+   `agents.defaults.model.primary` to `clawrouter/openai/gpt-6-luna` when the
+   box has no default model of its own (Samuel 17 Nov 2026: OpenAI for V0,
+   Luna until V1, DeepSeek in V1).
    A box policy with no grant of its own could fall back to a Worker
    environment key; the grant first stops that.
 3. DONE in Deploy #1287 part E (before the router upgrade): Arc's
@@ -109,6 +113,8 @@ NOT RUN. Each step needs the one before it.
 ### Proof
 - On the box: `openclaw models list --all --provider clawrouter` lists the
   template's models; no key shows in the output.
+- On the box: `openclaw models status` shows the default model
+  `clawrouter/openai/gpt-6-luna`, and one short chat turn answers.
 - A short test clip through the box's normal media path gives a transcript;
   the router usage for `box_BOX` shows one `gpt-4o-transcribe` request.
 - A call with no key on `/v1/native/openai/v1/audio/transcriptions`: 401.
