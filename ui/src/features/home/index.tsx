@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router'
-import { Bot, Cpu, ExternalLink } from 'lucide-react'
+import { Bot, Cpu } from 'lucide-react'
 import { type Claw, demo, useMe, useClaws } from '@/lib/api'
 import { useBackups, useUsage } from '@/lib/console-api'
 import { ago, money } from '@/lib/format'
@@ -8,6 +8,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
+import { OpenClawMark } from '@/components/openclaw-mark'
 import { PixelIcon } from '@/components/pixel-icon'
 
 // Home, as the Blacksmith console's home: a greeting, one coloured card for
@@ -84,7 +85,7 @@ function Hero() {
               className='rounded-full bg-primary-foreground text-primary hover:bg-primary-foreground/90'
             >
               <a href={claw.url} target='_blank' rel='noopener noreferrer'>
-                <ExternalLink /> Open {claw.label}
+                <OpenClawMark className='size-4' /> Open {claw.label}
               </a>
             </Button>
           </div>

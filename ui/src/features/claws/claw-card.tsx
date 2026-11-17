@@ -1,15 +1,22 @@
-import { Download, ExternalLink } from 'lucide-react'
+import { Download, Ellipsis } from 'lucide-react'
 import { toast } from 'sonner'
 import { type Claw } from '@/lib/api'
 import { useExportClaw } from '@/lib/backups-api'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { OpenClawMark } from '@/components/openclaw-mark'
 import { PixelIcon } from '@/components/pixel-icon'
 
 // As the Blacksmith console's tiles and Run History rows: a pixel icon made
 // from the agent's name, the name, a status tag, the address and version in
-// mono chips, Open and Export, and a dashed status line at the foot (the
+// mono chips, Open (Export is in its more menu), and a dashed status line at the foot (the
 // same line as the sidebar's live box). Open is outlined: Create agent is
 // the page's one coloured action.
 export function ClawCard({ claw }: { claw: Claw }) {
@@ -77,6 +84,8 @@ export function ClawStatus({ claw }: { claw: Claw }) {
   )
 }
 
+// Open is the one action on the card, with the OpenClaw lobster. Export and
+// later actions sit in the "more" menu, so they do not compete with Open.
 export function ClawActions({
   claw,
   grow = true,
@@ -89,25 +98,36 @@ export function ClawActions({
     <>
       <Button asChild variant='outline' className={cn(grow && 'flex-1')}>
         <a href={claw.url} target='_blank' rel='noopener noreferrer'>
-          Open <ExternalLink />
+          <OpenClawMark className='size-[18px] text-primary' /> Open
         </a>
       </Button>
-      <Button
-        variant='outline'
-        disabled={exportClaw.isPending}
-        aria-label={`Export ${claw.label}`}
-        onClick={() =>
-          exportClaw.mutate(claw.name, {
-            onSuccess: () =>
-              toast.success(
-                'Export started. The download link shows on the Backups page.'
-              ),
-            onError: (e) => toast.error(e.message),
-          })
-        }
-      >
-        <Download /> Export
-      </Button>
+      <DropdownMenu modal={false}>
+        <DropdownMenuTrigger asChild>
+          <Button
+            variant='ghost'
+            size='icon'
+            aria-label={`More for ${claw.label}`}
+          >
+            <Ellipsis />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align='end'>
+          <DropdownMenuItem
+            disabled={exportClaw.isPending}
+            onSelect={() =>
+              exportClaw.mutate(claw.name, {
+                onSuccess: () =>
+                  toast.success(
+                    'Export started. The download link shows on the Backups page.'
+                  ),
+                onError: (e) => toast.error(e.message),
+              })
+            }
+          >
+            <Download /> Export a backup
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
     </>
   )
 }
