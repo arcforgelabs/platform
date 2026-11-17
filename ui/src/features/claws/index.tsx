@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { CollectionToolbar, NoMatch } from '@/components/collection-toolbar'
 import { Page, QueryView } from '@/components/page'
-import { ClawCard, cardLayout } from './claw-card'
+import { ClawCard } from './claw-card'
 import { ClawTable } from './claw-table'
 import { TwoStepNudge } from './two-step-nudge'
 
@@ -128,16 +128,7 @@ function Agents({
       ) : view === 'list' ? (
         <ClawTable claws={shown} />
       ) : (
-        <div
-          className={cn(
-            'grid gap-4',
-            cardLayout() === 'row'
-              ? 'max-w-5xl'
-              : cardLayout() === 'poster'
-                ? 'sm:grid-cols-2 xl:grid-cols-4'
-                : 'sm:grid-cols-2 lg:grid-cols-3'
-          )}
-        >
+        <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-3'>
           {shown.map((claw) => (
             <ClawCard key={claw.name} claw={claw} />
           ))}
