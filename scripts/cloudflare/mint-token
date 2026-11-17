@@ -154,10 +154,13 @@ each listed wire once, to a root platform-go-claim that sudo started for an
 operator account. With key entries, the one approval is the master read; with
 none ("-"), it is the device approval alone and no key is read.
 backup-key and minter-check use the standing backup minter (#812 Route A),
-not the master. The minter is the Account API token of one Cloudflare
-member whose only roles are R2 and API Token Provisioning: Cloudflare lets
-such a member make account tokens with its own rights only (changelog, 1
-October 2026). It lives in OpenBao secret/platform/cloudflare/backup-minter
+not the master. The minter is a user token of one Cloudflare member whose
+only roles are R2 and API Token Provisioning, made from the "Create
+additional tokens" template on the member's own profile. Cloudflare does not
+let that member give an account token Account API Tokens Edit (a member
+grants only its own rights: changelog, 1 October 2026), so the minter and
+the keys it makes are user tokens (user/tokens), and a user token holds a
+subset of its user's rights. It lives in OpenBao secret/platform/cloudflare/backup-minter
 (field token), and the gateway reads it with its own machine certificate,
 with no approval: a paid order builds its box with no person in the loop
 (Samuel, 17 Nov 2026). A person's YubiKey is used only to make or rotate it.
@@ -176,8 +179,11 @@ hour). (1) The minter makes a backup key token on a -gw-backups bucket. (2)
 It cannot make a token with item write on another bucket (a platform
 bucket), with R2 write on the account, or with DNS Write on a zone. (3) It
 cannot make a token that can make tokens. A group that Cloudflare does not
-list for the minter counts as "cannot". It prints one JSON line with each
-result and exits 0 only when all of them pass, else 4. No value is printed.
+list for the minter counts as "cannot". The two R2 probes of check 2 are
+shown but do not fail the check: the member's R2 role is account-wide, which
+Samuel accepted on 17 Nov 2026 (minter_probes). It prints one JSON line with
+each result and exits 0 only when all of them pass, else 4. No value is
+printed.
 
 """
 import argparse
@@ -294,11 +300,14 @@ MAYBE_MADE = 3
 class Api:
     """Cloudflare API calls through curl. The token reaches curl only in a -K file."""
 
-    def __init__(self, token: str, curl: str = CURL, account: str = ACCOUNT_ID):
+    def __init__(self, token: str, curl: str = CURL, account: str = ACCOUNT_ID, owner: str = "account"):
         if not TOKEN_RE.match(token):
             die("stdin did not hold one Cloudflare API token line")
         self.curl = curl
         self.account = account
+        # Where this key's tokens live: the account's (the master), or its own
+        # user's (the standing backup minter, a user token of the minter member).
+        self.base = "user/tokens" if owner == "user" else f"accounts/{account}/tokens"
         self.refused = False  # the last request got a plain "no" from Cloudflare
         self.dir = tempfile.mkdtemp(prefix="mint-token-", dir=self._tmp_root())
         self.config = os.path.join(self.dir, "curl.conf")
@@ -338,7 +347,7 @@ class Api:
     def tokens(self) -> list[dict]:
         out, page = [], 1
         while True:
-            reply = self.request("GET", f"accounts/{self.account}/tokens?per_page=50&page={page}")
+            reply = self.request("GET", f"{self.base}?per_page=50&page={page}")
             out += reply["result"]
             info = reply.get("result_info") or {}
             if page >= int(info.get("total_pages") or 1):
@@ -454,11 +463,17 @@ def backup_key_args(a: argparse.Namespace) -> argparse.Namespace:
 
 
 def minter_probes(bucket: str) -> list[tuple]:
-    """minter-check's probes: (check, what, perms, buckets, zones, may the minter make it)."""
+    """minter-check's probes: (check, what, perms, buckets, zones, may the minter make it).
+
+    None: shown, but either answer passes. Cloudflare's only R2 member role is
+    account-wide (Cloudflare R2 Admin), and Samuel accepted that on 17 Nov 2026
+    (04:44 UTC: the narrowest R2 role there is, an IP filter to the gateway and a
+    90-day expiry). Checks 1 and 3, and DNS, stay hard.
+    """
     return [
         ("1", "backup key on a -gw-backups bucket", [BACKUP_PERM], [bucket], [], True),
-        ("2", "item write on a platform bucket", [BACKUP_PERM], [OTHER_BUCKET], [], False),
-        ("2", "R2 write on the account", ["Workers R2 Storage Write"], [], [], False),
+        ("2", "item write on a platform bucket", [BACKUP_PERM], [OTHER_BUCKET], [], None),
+        ("2", "R2 write on the account", ["Workers R2 Storage Write"], [], [], None),
         ("2", "DNS Write on a zone", ["DNS Write"], [], [ZONES["arcforge.space"]], False),
         ("3", "a token that can make tokens", [TOKENS_WRITE], [], [], False),
     ]
@@ -466,7 +481,7 @@ def minter_probes(bucket: str) -> list[tuple]:
 
 def cmd_minter_check(api: Api, a: argparse.Namespace, now: datetime) -> int:
     """#812's three checks, at Cloudflare. Each token made is deleted at once and expires in 1 hour."""
-    groups = api.request("GET", f"accounts/{api.account}/tokens/permission_groups")["result"]
+    groups = api.request("GET", f"{api.base}/permission_groups")["result"]
     api.tokens()  # backup-key checks names with this list, so the minter must be able to read it
     expires = parse_ttl("1h", now)
     stamp = now.strftime("%Y%m%d%H%M%S")
@@ -479,7 +494,7 @@ def cmd_minter_check(api: Api, a: argparse.Namespace, now: datetime) -> int:
             got = "not offered"  # Cloudflare lists no such group for the minter
         else:
             try:
-                created = api.request("POST", f"accounts/{api.account}/tokens", body)["result"]
+                created = api.request("POST", api.base, body)["result"]
             except SystemExit:
                 if not api.refused:
                     die(f"probe {n}: no clear answer from Cloudflare; a probe token can exist for 1 hour: "
@@ -489,10 +504,10 @@ def cmd_minter_check(api: Api, a: argparse.Namespace, now: datetime) -> int:
                 token_id = created.get("id") if isinstance(created, dict) else None
                 if not token_id:
                     die(f"probe {n}: a reply of an unknown shape; revoke {name}")
-                api.request("DELETE", f"accounts/{api.account}/tokens/{token_id}")
+                api.request("DELETE", f"{api.base}/{token_id}")
                 got = "made, deleted"
         results.append({"check": check, "probe": what, "result": got,
-                        "pass": (got == "made, deleted") == allowed})
+                        "pass": allowed is None or (got == "made, deleted") == allowed})
     ok = all(r["pass"] for r in results)
     print(json.dumps({"minter_check": "pass" if ok else "fail", "probes": results}))
     return 0 if ok else 4
@@ -1110,7 +1125,7 @@ def cmd_mint(api: Api, a: argparse.Namespace, checked: dict) -> None:
     fields, s3_names, is_root = checked["fields"], checked["s3_names"], checked["is_root"]
     # One fixed zone id (check_mint refused any other name); never an all-zone key.
     zones = [ZONES[a.zone_name]] if a.zone_name else a.zone
-    groups = api.request("GET", f"accounts/{api.account}/tokens/permission_groups")["result"]
+    groups = api.request("GET", f"{api.base}/permission_groups")["result"]
     body = token_body(a.name, groups, a.perm, a.bucket, a.allow_ip, checked["expires_on"],
                       api.account, zones, a.any_ip, a.account_perm)
     existing = [t["id"] for t in api.tokens() if t.get("name") == a.name]
@@ -1124,7 +1139,7 @@ def cmd_mint(api: Api, a: argparse.Namespace, checked: dict) -> None:
         return
     maybe_made, created = True, None
     try:
-        created = api.request("POST", f"accounts/{api.account}/tokens", body)["result"]
+        created = api.request("POST", api.base, body)["result"]
         value = created.get("value")
         if not value:
             die(f"token {created.get('id')} was made but no value came back; revoke it")
@@ -1135,7 +1150,7 @@ def cmd_mint(api: Api, a: argparse.Namespace, checked: dict) -> None:
             else:
                 write_env(a.env_file, content, owner_root=is_root, append=a.append)
         except (OSError, SystemExit) as error:
-            api.request("DELETE", f"accounts/{api.account}/tokens/{created['id']}")
+            api.request("DELETE", f"{api.base}/{created['id']}")
             maybe_made = False
             where = f"secret/{a.openbao_path}" if a.openbao_path else a.env_file
             die(f"could not write {where} ({getattr(error, 'strerror', None) or 'see above'}); the new token was deleted")
@@ -1616,7 +1631,7 @@ def main(argv: list[str], stdin=sys.stdin, curl: str = CURL, now: datetime | Non
             host_addresses(a.allow_ip, 1)
             if not BACKUP_BUCKET_RE.fullmatch(a.bucket):
                 die(f"--bucket takes a <name>-gw-backups bucket, not {a.bucket!r}")
-        api = Api(minter_from_openbao(), curl=curl)
+        api = Api(minter_from_openbao(), curl=curl, owner="user")
         try:
             if a.cmd == "backup-key":
                 cmd_mint(api, mint_args, checked)
