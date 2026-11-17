@@ -71,6 +71,29 @@ workstation_backup_excludes:
   - "**/node_modules"
   - "**/target"
   - "**/.venv"
+  # Sign-in state and keys (Samuel's rule, 17 Nov 2026): a wipe costs only
+  # "connect Bitwarden again". Sign in again after a restore; never restore
+  # or copy a token from a backup (docs/workstation-rebuild.md step 9).
+  - .aws
+  - .aws-arcforge
+  - .azure
+  - .claude/.credentials.json
+  - .codex/auth.json
+  - .config/.wrangler
+  - .config/BraveSoftware
+  - .config/chromium
+  - .config/doctl
+  - .config/gcloud
+  - .config/gh
+  - .config/google-chrome
+  - .config/linode-cli
+  - .config/rclone
+  - .config/stripe
+  - .gnupg/private-keys-v1.d
+  - .mozilla
+  - ".openclaw*/credentials"
+  - ".openclaw*/**/credentials.sqlite"
+  - .vault-token
 
 # Dedicated disposable VM resources on Workforge.
 crabbox_project: arcforge-crabbox

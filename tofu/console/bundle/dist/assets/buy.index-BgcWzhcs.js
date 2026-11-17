@@ -1,1 +1,0 @@
-import{n as e}from"./checkout-BajGE78C.js";var t=e;export{t as component};

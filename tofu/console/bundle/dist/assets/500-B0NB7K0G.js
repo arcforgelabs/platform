@@ -1,1 +1,0 @@
-import{a as e}from"./index-Drgrr_6y.js";var t=e;export{t as component};
