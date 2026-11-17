@@ -12,12 +12,12 @@
       "type": "image/svg+xml"
     },
     {
-      "src": "/brand/icons/arc-forge-icon-dark-flat-192.png",
+      "src": "/icon-192.png",
       "sizes": "192x192",
       "type": "image/png"
     },
     {
-      "src": "/brand/icons/arc-forge-icon-dark-flat-512.png",
+      "src": "/icon-512.png",
       "sizes": "512x512",
       "type": "image/png"
     }
