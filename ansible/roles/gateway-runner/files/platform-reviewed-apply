@@ -86,6 +86,9 @@ IMPORTS = {
     # #1279: the hand-made Worker clawrouter-edge, adopted and upgraded to the
     # release in its bundle (one import with an update).
     "tofu/clawrouter-router": ("cloudflare_workers_script.edge",),
+    # #1491: the hand-made DMARC record of arcforge.au, adopted with one update
+    # (Valimail Monitor added as a report address; the policy stays).
+    "tofu/website": ("cloudflare_dns_record.root_dmarc",),
 }
 
 
