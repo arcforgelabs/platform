@@ -124,14 +124,16 @@ resource "cloudflare_workers_cron_trigger" "sendgrid_sync" {
 
 # news.arcforge.au: the marketing sending name, apart from the sign-in mail
 # name accounts.arcforge.au (Amazon SES, tofu/keycloak-host). SendGrid gives
-# these CNAMEs (DKIM keys s1 and s2, the return path, link branding).
+# these records: CNAMEs for the DKIM keys s1 and s2, the return path and link
+# branding, and the two records of the link branding's TLS certificate
+# (Cloudflare for SaaS: an _acme-challenge CNAME and a _cf-custom-hostname TXT).
 resource "cloudflare_dns_record" "sendgrid" {
-  for_each = { for r in var.sendgrid_dns_records : r.name => r.value }
+  for_each = { for r in var.sendgrid_dns_records : r.name => r }
 
   zone_id = data.cloudflare_zone.site.zone_id
   name    = each.key
-  type    = "CNAME"
-  content = each.value
+  type    = each.value.type
+  content = each.value.type == "TXT" ? "\"${each.value.value}\"" : each.value.value
   proxied = false
   ttl     = 1
   comment = "Twilio SendGrid: marketing mail from news.arcforge.au (tofu/website)"

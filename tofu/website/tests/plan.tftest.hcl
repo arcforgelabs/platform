@@ -64,8 +64,20 @@ run "serves_the_test_address_and_arcforge_au" {
   }
 
   assert {
-    condition     = length(cloudflare_workers_cron_trigger.sendgrid_sync.schedules) == 0 && length(cloudflare_dns_record.sendgrid) == 0 && length(cloudflare_dns_record.news_dmarc) == 0
-    error_message = "With no SendGrid values, no copy job and no news.arcforge.au records."
+    condition     = length(cloudflare_workers_cron_trigger.sendgrid_sync.schedules) == 0
+    error_message = "With no SendGrid key, no copy job."
+  }
+
+  assert {
+    condition = (
+      length(cloudflare_dns_record.sendgrid) == 7 && length(cloudflare_dns_record.news_dmarc) == 1 &&
+      cloudflare_dns_record.sendgrid["_cf-custom-hostname.url7962.news.arcforge.au"].type == "TXT" &&
+      cloudflare_dns_record.sendgrid["_cf-custom-hostname.url7962.news.arcforge.au"].content == "\"1cf237bc-02bf-471f-8f65-a0368f3e2621\"" &&
+      !cloudflare_dns_record.sendgrid["_cf-custom-hostname.url7962.news.arcforge.au"].proxied &&
+      cloudflare_dns_record.sendgrid["s1._domainkey.news.arcforge.au"].type == "CNAME" &&
+      !cloudflare_dns_record.sendgrid["s1._domainkey.news.arcforge.au"].proxied
+    )
+    error_message = "sendgrid.auto.tfvars gives the 7 SendGrid records (6 CNAME and 1 quoted TXT, none proxied) and the news DMARC record."
   }
 }
 
@@ -103,6 +115,16 @@ run "sendgrid_records_stay_under_news" {
 
   variables {
     sendgrid_dns_records = [{ name = "s1._domainkey.arcforge.au", value = "s1.domainkey.u000.wl000.sendgrid.net" }]
+  }
+
+  expect_failures = [var.sendgrid_dns_records]
+}
+
+run "sendgrid_txt_only_for_the_certificate" {
+  command = plan
+
+  variables {
+    sendgrid_dns_records = [{ type = "TXT", name = "em000.news.arcforge.au", value = "v=spf1 include:example.com ~all" }]
   }
 
   expect_failures = [var.sendgrid_dns_records]
