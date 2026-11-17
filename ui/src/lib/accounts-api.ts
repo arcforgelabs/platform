@@ -64,12 +64,12 @@ export function useProducts(account?: string) {
 }
 
 // The order names its account (or, for a first box, the new account's name)
-// and the buyer. Admission returns a durable reference, not a payment effect.
+// and the buyer. The Worker names the agent. Admission returns a durable
+// reference, not a payment effect.
 export const startOrder = (
   account: string | undefined,
   order: {
     sku: string
-    agent_name: string
     account_name?: string
     request_id: string
   }

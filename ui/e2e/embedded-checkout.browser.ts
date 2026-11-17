@@ -296,7 +296,6 @@ for (const width of [390, 1280]) {
         expect(csp).not.toContain('unsafe-eval')
         expect(csp).not.toContain('*')
         await page.getByRole('radio', { name: 'Personal' }).check()
-        await page.getByLabel('Agent name', { exact: true }).fill('Helper')
         await page.getByLabel('Account name', { exact: true }).fill('Example')
         await page.getByRole('button', { name: 'Continue to payment' }).click()
         await expect(page.getByRole('alert')).toContainText(
@@ -311,7 +310,6 @@ for (const width of [390, 1280]) {
         )
         await page.reload()
         await page.getByRole('radio', { name: 'Personal' }).check()
-        await page.getByLabel('Agent name', { exact: true }).fill('Helper')
         await page.getByLabel('Account name', { exact: true }).fill('Example')
         expect(
           await page.evaluate(() => sessionStorage.getItem('purchase-intent'))
@@ -418,9 +416,6 @@ for (const width of [390, 1280]) {
           .click()
         await expect(page).toHaveURL(/\/create-agent$/)
         await page.getByRole('radio', { name: 'Personal' }).check()
-        await page
-          .getByLabel('Agent name', { exact: true })
-          .fill('Second helper')
         await expect(
           page.getByLabel('Account name', { exact: true })
         ).toHaveCount(0)
@@ -435,9 +430,6 @@ for (const width of [390, 1280]) {
         // Navigating away before payment must resume this order, not create another.
         await page.goto(origin + '/create-agent')
         await page.getByRole('radio', { name: 'Personal' }).check()
-        await page
-          .getByLabel('Agent name', { exact: true })
-          .fill('Second helper')
         await page.getByRole('button', { name: 'Continue to payment' }).click()
         await expect(page).toHaveURL(secondUrl)
         await expect(page.locator('iframe')).toBeVisible()
@@ -474,9 +466,6 @@ for (const width of [390, 1280]) {
         paid = false
         await page.goto(origin + '/create-agent')
         await page.getByRole('radio', { name: 'Personal' }).check()
-        await page
-          .getByLabel('Agent name', { exact: true })
-          .fill('Second helper')
         await page.getByRole('button', { name: 'Continue to payment' }).click()
         await expect(page.locator('iframe')).toBeVisible()
         expect(new URL(page.url()).pathname.split('/').at(-1)).not.toBe(second)

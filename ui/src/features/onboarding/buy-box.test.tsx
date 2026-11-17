@@ -14,7 +14,7 @@ afterEach(() => {
 })
 
 describe('Create an agent', () => {
-  it('sends the plan and agent name for this account, then opens the same-origin durable order', async () => {
+  it('shows a short plan card, needs no agent name, and opens the same-origin durable order', async () => {
     const sent: unknown[] = []
     vi.stubGlobal(
       'fetch',
@@ -50,26 +50,23 @@ describe('Create an agent', () => {
       })
     )
     const s = await renderRoute('/accounts/c7k2mq/buy', { me })
-    const pay = s.getByRole('button', { name: 'Continue to payment' })
-    await expect.element(pay).toBeDisabled()
-    // The offer and the spend before payment: price, GST total, the AI
-    // allowance (never its cost: a share used, Samuel 16 Nov 2026),
-    // monthly billing and the way out.
+    // The offer and the spend before payment, in few words (Samuel, 17 Nov
+    // 2026): price, points, then the GST total and the AI limit in small
+    // print. AI use is never a cost (a share used, Samuel 16 Nov 2026).
+    const plan = s.getByRole('radio', { name: 'Personal' })
+    await expect.element(plan).toBeChecked()
     await expect
-      .element(s.getByRole('radio', { name: 'Personal' }))
+      .element(plan)
       .toHaveAccessibleDescription(
-        /^Your own managed AI agent\.\s*A\$865 a month \+ GST \(A\$951\.50 a month in total\)\s*Includes a monthly AI allowance\. AI use stops when it is used up\. The console shows how much you used, as a percentage\.$/
+        'A$865/mo + GST Your own managed AI agent Monthly AI allowance included Cancel any time A$951.50/mo with GST. AI use stops when the allowance is used up.'
       )
     await expect
-      .element(s.getByText(/Billed each month until you cancel/))
-      .toHaveTextContent(
-        'You can cancel any time in Billing. The plan stops at the end of the paid month.'
-      )
+      .element(s.getByRole('link', { name: 'Terms' }))
+      .toHaveAttribute('href', 'https://arcforge.au/terms')
     // A plan whose buy button would be refused is not listed.
     expect(s.getByRole('radio').elements()).toHaveLength(1)
-    await s.getByRole('radio', { name: 'Personal' }).click()
-    await s.getByLabelText('Agent name').fill('Acme helper')
-    await pay.click()
+    expect(s.getByLabelText('Agent name').elements()).toHaveLength(0)
+    await s.getByRole('button', { name: 'Continue to payment' }).click()
     await vi.waitFor(() =>
       expect(s.router.state.location.pathname).toBe(
         '/purchase/0b0e7d3c-1111-4222-8333-444455556666'
@@ -80,7 +77,6 @@ describe('Create an agent', () => {
         url: '/api/accounts/c7k2mq/orders',
         body: {
           sku: 'personal',
-          agent_name: 'Acme helper',
           request_id: expect.any(String),
         },
       },

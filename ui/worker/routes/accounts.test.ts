@@ -253,6 +253,26 @@ describe('orders bound to an account', () => {
     ])
   })
 
+  it('names the agent from the short list when the buyer does not, the same name on a retry', async () => {
+    const { dir, orders, created } = withRole('owner')
+    const unnamed = { request_id: ORDER, sku: 'personal' }
+    for (let i = 0; i < 2; i++)
+      expect(
+        (
+          await call(
+            dir,
+            orders,
+            '/api/accounts/c7k2mq/orders',
+            'POST',
+            unnamed
+          )
+        )?.status
+      ).toBe(201)
+    expect(
+      (created as { agentName: string }[]).map((o) => o.agentName)
+    ).toEqual(['Reef', 'Reef'])
+  })
+
   it.each(['admin', 'member'] as Role[])(
     'refuses a %s with 403',
     async (role) => {
