@@ -81,7 +81,7 @@ jobs:
       truncated: ${{ steps.event.outputs.truncated }}
     steps:
       - name: Check out the trusted stage script
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: |
@@ -94,7 +94,7 @@ jobs:
         run: echo "sha=$(git ls-tree HEAD vendor/openclaw | awk '{print $3}')" >> "$GITHUB_OUTPUT"
 
       - name: Check out trusted upstream scripts
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: openclaw/openclaw
           ref: ${{ steps.upstream.outputs.sha }}
@@ -159,7 +159,7 @@ jobs:
       # Default-branch checkout only: the policy and the stage script come
       # from trusted main, never from the pull request.
       - name: Check out the trusted Platform policy
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: |
@@ -173,7 +173,7 @@ jobs:
         run: echo "sha=$(git ls-tree HEAD vendor/openclaw | awk '{print $3}')" >> "$GITHUB_OUTPUT"
 
       - name: Check out trusted upstream scripts
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: openclaw/openclaw
           ref: ${{ steps.upstream.outputs.sha }}

@@ -30,12 +30,12 @@ jobs:
         run: |
           [[ "$CHECKER_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::checker_commit must be a 40-character commit"; exit 1; }
       - name: Check out the data under test
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: data
           persist-credentials: false
       - name: Check out the checker at the pinned commit
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: arcforgelabs/platform
           ref: ${{ inputs.checker_commit }}
