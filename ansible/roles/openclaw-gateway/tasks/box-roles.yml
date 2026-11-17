@@ -20,6 +20,15 @@
       users: "{{ openclaw_gateway_box_users.users | default([]) | map('lower') | unique | sort }}"
       support_email: "{{ openclaw_gateway_customer.support_email | lower }}"
 
+# A Vultr image has no /usr/local/libexec (c235hc, 17 November 2026).
+- name: Make the helper directory
+  ansible.builtin.file:
+    path: /usr/local/libexec
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
 - name: Install the role reconciler
   ansible.builtin.copy:
     src: provision-staff-roles.py
