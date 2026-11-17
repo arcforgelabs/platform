@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link, useSearch } from '@tanstack/react-router'
 import {
   Download,
   EllipsisVertical,
@@ -56,16 +57,28 @@ import { Page, QueryView } from '@/components/page'
 // details belong in the docs, not here.
 export function Backups() {
   const query = useBackups()
+  const { agent } = useSearch({ strict: false }) as { agent?: string }
   return (
     <Page title='Backups' description='Encrypted copies of each claw.'>
       <QueryView query={query} what='Backups'>
-        {(items) => (
-          <div className='grid max-w-3xl gap-4'>
-            {items.map((b) => (
-              <ClawBackupCard key={b.claw} backups={b} />
-            ))}
-          </div>
-        )}
+        {(items) => {
+          const shown = agent ? items.filter((b) => b.claw === agent) : items
+          return (
+            <div className='grid max-w-3xl gap-4'>
+              {agent && (
+                <Link
+                  to='/backups'
+                  className='text-sm text-muted-foreground hover:text-foreground'
+                >
+                  Show the backups of all agents
+                </Link>
+              )}
+              {shown.map((b) => (
+                <ClawBackupCard key={b.claw} backups={b} />
+              ))}
+            </div>
+          )
+        }}
       </QueryView>
     </Page>
   )

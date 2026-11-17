@@ -1,62 +1,102 @@
-import { Download, ExternalLink } from 'lucide-react'
-import { toast } from 'sonner'
+import { Link } from '@tanstack/react-router'
+import { ArchiveRestore, Ellipsis } from 'lucide-react'
 import { type Claw } from '@/lib/api'
-import { useExportClaw } from '@/lib/backups-api'
-import { initials } from '@/lib/format'
+import { useBackups } from '@/lib/console-api'
+import { ago } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
 import {
-  Card,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card'
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { OpenClawMark } from '@/components/openclaw-mark'
+import { PixelIcon } from '@/components/pixel-icon'
 
-// Name, address, a status dot, Open and Export. Every plan can export.
-// Open is outlined: Create agent is the page's one red action.
-export function ClawCard({ claw }: { claw: Claw }) {
+function StatusStrip({ claw }: { claw: Claw }) {
+  if (!claw.status) return null
+  const online = claw.status === 'online'
   return (
-    <Card className='gap-4'>
-      <CardHeader className='flex flex-row items-center gap-3'>
-        <div className='flex size-9 shrink-0 items-center justify-center rounded-md bg-foreground text-sm font-semibold text-background'>
-          {initials(claw.label)}
+    <div
+      aria-hidden
+      className={cn(
+        'h-[3px] opacity-80',
+        online
+          ? 'bg-[repeating-linear-gradient(90deg,var(--color-ok)_0_6px,transparent_6px_8px)]'
+          : 'bg-[repeating-linear-gradient(90deg,var(--color-warn)_0_6px,transparent_6px_8px)]'
+      )}
+    />
+  )
+}
+
+// The last backup of this agent, as "2 h", or undefined.
+function useLastBackup(name: string) {
+  const { data } = useBackups()
+  const times = data
+    ?.find((b) => b.claw === name)
+    ?.points.map((p) => p.at)
+    .sort()
+  const last = times?.[times.length - 1]
+  return last ? ago(last) : undefined
+}
+
+// The agent card, as Blacksmith's coming-soon heroes: the pixel icon made
+// from the agent's name sits large on an accent band, with the status tag;
+// a dashed live strip under the band; then the name, address, version, last
+// backup, and Open (View backups is in its more menu). Picked by Samuel on
+// 17 Nov 2026 from three drafts.
+export function ClawCard({ claw }: { claw: Claw }) {
+  const last = useLastBackup(claw.name)
+  return (
+    <Card className='gap-0 overflow-hidden py-0'>
+      <div className='relative flex h-36 items-center justify-center bg-primary/10 text-primary'>
+        <PixelIcon name={claw.name} className='size-24' />
+        <span className='absolute end-4 top-4'>
+          <ClawStatus claw={claw} />
+        </span>
+      </div>
+      <StatusStrip claw={claw} />
+      <div className='p-5'>
+        <h3 className='truncate text-xl leading-tight font-normal text-strong'>
+          {claw.label}
+        </h3>
+        <p className='mt-1 truncate font-mono text-xs text-muted-foreground'>
+          {new URL(claw.url).host}
+          {claw.version && ` · v${claw.version}`}
+        </p>
+        <p className='mt-1 text-xs text-muted-foreground'>
+          {last ? `Last backup ${last} ago` : 'No backup yet'}
+        </p>
+        <div className='mt-4 flex items-center gap-2'>
+          <ClawActions claw={claw} />
         </div>
-        <div className='min-w-0'>
-          <CardTitle className='truncate'>{claw.label}</CardTitle>
-          <CardDescription className='truncate font-mono text-xs'>
-            {new URL(claw.url).host}
-          </CardDescription>
-        </div>
-        <ClawStatus claw={claw} />
-      </CardHeader>
-      <CardFooter className='mt-auto gap-2'>
-        <ClawActions claw={claw} />
-      </CardFooter>
+      </div>
     </Card>
   )
 }
 
+// A small tag, as Blacksmith's "Peak" and "Coming soon" tags.
 export function ClawStatus({ claw }: { claw: Claw }) {
   if (!claw.status) return null
   const online = claw.status === 'online'
   return (
     <span
-      className='ms-auto flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground capitalize'
+      className='ms-auto flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs text-strong capitalize'
       title={claw.version ? `Version ${claw.version}` : undefined}
     >
       <span
         aria-hidden
-        className={cn(
-          'size-2 rounded-full',
-          online ? 'bg-emerald-500' : 'bg-amber-500'
-        )}
+        className={cn('size-1.5 rounded-full', online ? 'bg-ok' : 'bg-warn')}
       />
       {claw.status}
     </span>
   )
 }
 
+// Open is the one action on the card, with the OpenClaw lobster. View backups
+// (Export lives there) and later actions sit in the "more" menu, so they do not compete with Open.
 export function ClawActions({
   claw,
   grow = true,
@@ -64,30 +104,40 @@ export function ClawActions({
   claw: Claw
   grow?: boolean
 }) {
-  const exportClaw = useExportClaw()
   return (
     <>
-      <Button asChild variant='outline' className={cn(grow && 'flex-1')}>
+      {/* As the Home card's Open: a dark pill with the accent lobster and
+          accent text. */}
+      <Button
+        asChild
+        className={cn(
+          'rounded-full border border-primary/25 bg-background px-5 text-primary hover:bg-primary/10',
+          grow && 'min-w-32'
+        )}
+      >
         <a href={claw.url} target='_blank' rel='noopener noreferrer'>
-          Open <ExternalLink />
+          <OpenClawMark className='size-4' /> Open
         </a>
       </Button>
-      <Button
-        variant='outline'
-        disabled={exportClaw.isPending}
-        aria-label={`Export ${claw.label}`}
-        onClick={() =>
-          exportClaw.mutate(claw.name, {
-            onSuccess: () =>
-              toast.success(
-                'Export started. The download link shows on the Backups page.'
-              ),
-            onError: (e) => toast.error(e.message),
-          })
-        }
-      >
-        <Download /> Export
-      </Button>
+      <DropdownMenu modal={false}>
+        <DropdownMenuTrigger asChild>
+          <Button
+            variant='ghost'
+            size='icon'
+            className={cn('rounded-full', grow && 'ms-auto')}
+            aria-label={`More for ${claw.label}`}
+          >
+            <Ellipsis />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align='end'>
+          <DropdownMenuItem asChild>
+            <Link to='/backups' search={{ agent: claw.name }}>
+              <ArchiveRestore /> View backups
+            </Link>
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
     </>
   )
 }

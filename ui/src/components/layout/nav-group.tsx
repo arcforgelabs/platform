@@ -33,12 +33,14 @@ import {
   type NavGroup as NavGroupProps,
 } from './types'
 
-export function NavGroup({ title, items }: NavGroupProps) {
+export function NavGroup({ title, items, place }: NavGroupProps) {
   const { state, isMobile } = useSidebar()
   const href = useLocation({ select: (location) => location.href })
   return (
-    <SidebarGroup>
-      <SidebarGroupLabel>{title}</SidebarGroupLabel>
+    // No visible headings, as the Blacksmith console; the bottom group sits
+    // at the foot of the sidebar.
+    <SidebarGroup className={place === 'bottom' ? 'mt-auto' : undefined}>
+      <SidebarGroupLabel className='sr-only'>{title}</SidebarGroupLabel>
       <SidebarMenu>
         {items.map((item) => {
           const key = `${item.title}-${item.url}`
@@ -174,6 +176,9 @@ function SidebarMenuCollapsedDropdown({
 }
 
 function checkIsActive(href: string, item: NavItem, mainNav = false) {
+  const path = href.split('?')[0]
+  if (item.match?.some((p) => path === p || path.startsWith(`${p}/`)))
+    return true
   return (
     href === item.url || // /endpint?search=param
     href.split('?')[0] === item.url || // endpoint

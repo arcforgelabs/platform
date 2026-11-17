@@ -113,7 +113,7 @@ describe('SearchProvider and CommandMenu', () => {
 
     await userEvent.click(screen.getByRole('option', { name: 'Agents' }))
 
-    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/' })
+    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/agents' })
     await expect
       .element(screen.getByPlaceholder(COMMAND_MENU_PLACEHOLDER))
       .not.toBeInTheDocument()
@@ -125,7 +125,7 @@ describe('SearchProvider and CommandMenu', () => {
 
     await openCommandPalette(screen)
 
-    await userEvent.click(getByRole('option', { name: 'Billing' }))
+    await userEvent.click(getByRole('option', { name: 'Billing', exact: true }))
 
     expect(mocks.navigate).toHaveBeenCalledWith({ to: '/billing' })
     await expect
