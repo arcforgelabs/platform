@@ -15,7 +15,7 @@ afterEach(() => {
 
 // An account is made on purchase of a box, never on its own.
 describe('First box (a person with no account)', () => {
-  it('asks for a plan, an agent name and an account name, then opens the same-origin durable order', async () => {
+  it('asks for a plan and an account name, no agent name, then opens the same-origin durable order', async () => {
     const sent: unknown[] = []
     vi.stubGlobal(
       'fetch',
@@ -39,7 +39,6 @@ describe('First box (a person with no account)', () => {
       .not.toBeInTheDocument()
     const pay = s.getByRole('button', { name: 'Continue to payment' })
     await s.getByRole('radio', { name: 'Personal' }).click()
-    await s.getByLabelText('Agent name').fill('Helper')
     await expect.element(pay).toBeDisabled()
     await s.getByLabelText('Account name').fill('Acme')
     await pay.click()
@@ -53,7 +52,6 @@ describe('First box (a person with no account)', () => {
         url: '/api/orders',
         body: {
           sku: 'personal',
-          agent_name: 'Helper',
           account_name: 'Acme',
           request_id: expect.any(String),
         },
@@ -103,7 +101,6 @@ describe('First box (a person with no account)', () => {
     )
     const s = await renderRoute('/', { me: { ...base, accounts: [] } })
     await s.getByRole('radio', { name: 'Personal' }).click()
-    await s.getByLabelText('Agent name').fill('Helper')
     await s.getByLabelText('Account name').fill('Acme')
     await s.getByRole('button', { name: 'Continue to payment' }).click()
     await expect

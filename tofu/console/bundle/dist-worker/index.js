@@ -22871,7 +22871,31 @@ async function firstBox(request, ctx, orders, orderId) {
 }
 __name(firstBox, "firstBox");
 var AGENT_ERROR = "Name the agent with 1 to 40 letters, digits, spaces or dashes";
+var AGENT_NAMES = [
+  "Aspen",
+  "Banjo",
+  "Cove",
+  "Ember",
+  "Fern",
+  "Harbour",
+  "Juniper",
+  "Kestrel",
+  "Lark",
+  "Marlo",
+  "Nova",
+  "Quill",
+  "Reef",
+  "Sage",
+  "Tasman",
+  "Wren"
+];
+function defaultAgentName(requestId) {
+  return AGENT_NAMES[parseInt(requestId.slice(0, 8), 16) % AGENT_NAMES.length];
+}
+__name(defaultAgentName, "defaultAgentName");
 function agent(input2) {
+  if (input2.agent_name === void 0)
+    return defaultAgentName(input2.request_id);
   const name = typeof input2.agent_name === "string" ? input2.agent_name.trim() : "";
   return AGENT.test(name) ? name : null;
 }
