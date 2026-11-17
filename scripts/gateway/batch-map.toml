@@ -98,6 +98,7 @@ outside = "a script that a job fetches at its own commit, or that runs off the g
 [[rule]]
 paths = [
   "docs/**",
+  "security/**",
   ".github/**",
   ".agents/**",
   ".claude/**",
