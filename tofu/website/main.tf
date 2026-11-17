@@ -68,6 +68,7 @@ resource "cloudflare_workers_script" "site" {
     # Marketing mail (README, Marketing mail). Each binding is added only when
     # its value is set, so the first apply keeps the Worker as it was.
     length(var.sendgrid_lists) > 0 ? [{ type = "plain_text", name = "SENDGRID_LISTS", text = jsonencode(var.sendgrid_lists) }] : [],
+    length(var.sendgrid_sent) > 0 ? [{ type = "plain_text", name = "SENDGRID_SENT", text = jsonencode(var.sendgrid_sent) }] : [],
     var.sendgrid_webhook_key != "" ? [{ type = "plain_text", name = "SENDGRID_WEBHOOK_KEY", text = var.sendgrid_webhook_key }] : [],
     nonsensitive(var.sendgrid_api_key != "") ? [{ type = "secret_text", name = "SENDGRID_API_KEY", text = var.sendgrid_api_key }] : [],
   )

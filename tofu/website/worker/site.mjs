@@ -580,6 +580,18 @@ export const SYNC_BATCH = 500;
 export const STOP_EVENTS = new Set(["unsubscribe", "group_unsubscribe", "spamreport", "bounce"]);
 export const EVENT_MAX_AGE_SECONDS = 600;
 
+// Products whose one on-sale email has gone out (README, Marketing mail). The
+// consent says "Email me once", so a later sign-up for such a product never
+// joins its product list again; a ticked news box still adds it to News.
+function sentProducts(env) {
+  try {
+    const parsed = JSON.parse(env.SENDGRID_SENT || "[]");
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
 function lists(env) {
   try {
     const parsed = JSON.parse(env.SENDGRID_LISTS || "");
@@ -602,7 +614,8 @@ export async function syncSendGrid(env, fetchImpl = fetch) {
   const map = lists(env);
   if (!env.SENDGRID_API_KEY || !map || !env.DB) return { skipped: true };
   await ensureNotifySchema(env.DB);
-  const out = { added: 0, stopped: 0, no_list: 0 };
+  const sent = sentProducts(env);
+  const out = { added: 0, stopped: 0, no_list: 0, closed: 0 };
 
   // New or changed rows, grouped by list. A row whose product has no list yet
   // waits for the next run.
@@ -611,9 +624,13 @@ export async function syncSendGrid(env, fetchImpl = fetch) {
     .bind(SYNC_BATCH).all()).results || [];
   const groups = new Map();
   const done = [];
+  let nothing = 0; // rows marked as copied that join no list
   for (const row of rows) {
-    const ids = [map[row.product], row.news ? map.news : null].filter(Boolean);
     if (!map[row.product]) { out.no_list++; continue; }
+    const closed = sent.includes(row.product);
+    if (closed) out.closed++;
+    const ids = [closed ? null : map[row.product], row.news ? map.news : null].filter(Boolean);
+    if (!ids.length) { done.push(row.id); nothing++; continue; }
     const key = ids.join(",");
     if (!groups.has(key)) groups.set(key, { list_ids: ids, emails: [] });
     groups.get(key).emails.push(row.email);
@@ -624,7 +641,7 @@ export async function syncSendGrid(env, fetchImpl = fetch) {
   }
   if (done.length) {
     await env.DB.prepare(`UPDATE notify_requests SET synced_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id IN (${done.map(() => "?").join(",")})`).bind(...done).run();
-    out.added = done.length;
+    out.added = done.length - nothing;
   }
 
   // Stops made on our own page: SendGrid must never send to them again.
