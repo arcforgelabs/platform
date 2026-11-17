@@ -36,6 +36,8 @@ export type TeamMember = {
 export type Team = {
   // The account this list is for, and the viewer's live role in it.
   account?: { id: string; name: string; role: Role }
+  // Every account the viewer is in, for the account picker.
+  accounts?: { id: string; name: string }[]
   claws: { name: string; label: string }[]
   members: TeamMember[]
   // Null until billing gives a seat count.
@@ -60,15 +62,17 @@ type TeamWire = {
   signinRule?: SigninRule
 }
 
-// The first account on /api/me. No account: the page says "not connected".
-// A chooser for people in more than one account comes with the account menu.
-async function liveTeam(): Promise<Team> {
+// The account in the Team page's ?account=, else the first account on
+// /api/me (staff: Arc Forge's). No account: the page says "not connected".
+async function liveTeam(pick?: string): Promise<Team> {
   const me = await getJson<Me>('/api/me')
-  const account = me.accounts?.[0]
+  const accounts = me.accounts ?? []
+  const account = accounts.find((a) => a.id === pick) ?? accounts[0]
   if (!account) throw new ApiError(404)
   const wire = await getJson<TeamWire>(`/api/accounts/${account.id}/team`)
   return {
     account: { ...account, role: wire.role },
+    accounts: accounts.map(({ id, name }) => ({ id, name })),
     claws: wire.boxes.map((b) => ({ name: b.id, label: b.label })),
     seatsIncluded: wire.seatsIncluded,
     signinRule: wire.signinRule,
@@ -161,10 +165,20 @@ function demoOr<T>(data: T, path: string) {
   return () => (demo ? Promise.resolve(data) : getJson<T>(path))
 }
 
-export const useTeam = () =>
+// The Team page's query key: ['team'] for the first account, or
+// ['team', id] for the account picked in ?account=.
+export const teamKey = (account?: string) =>
+  account ? ['team', account] : ['team']
+
+// The account picked on the Team page now, from the address bar.
+export function pickedAccount(): string | undefined {
+  return new URLSearchParams(window.location.search).get('account') ?? undefined
+}
+
+export const useTeam = (account?: string) =>
   useQuery({
-    queryKey: ['team'],
-    queryFn: () => (demo ? Promise.resolve(demoTeam) : liveTeam()),
+    queryKey: teamKey(account),
+    queryFn: () => (demo ? Promise.resolve(demoTeam) : liveTeam(account)),
   })
 
 export const useUsage = () =>

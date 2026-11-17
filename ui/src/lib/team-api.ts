@@ -1,6 +1,11 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { demo, sendJson } from './api'
-import { type SigninRule, type Team } from './console-api'
+import {
+  pickedAccount,
+  type SigninRule,
+  type Team,
+  teamKey,
+} from './console-api'
 
 export type { Team } from './console-api'
 
@@ -18,7 +23,7 @@ export function useInvite() {
   return useMutation({
     mutationFn: async (input: InviteInput) => {
       if (!demo) {
-        const team = client.getQueryData<Team>(['team'])
+        const team = client.getQueryData<Team>(teamKey(pickedAccount()))
         if (!team?.account)
           throw new Error('The team list is unavailable. Reload and try again.')
         await sendJson('POST', `/api/accounts/${team.account.id}/invites`, {
@@ -27,7 +32,7 @@ export function useInvite() {
         await client.invalidateQueries({ queryKey: ['team'] })
         return team
       }
-      const team = client.getQueryData<Team>(['team'])
+      const team = client.getQueryData<Team>(teamKey(pickedAccount()))
       if (!team)
         throw new Error('The team list is unavailable. Reload and try again.')
       const email = input.email.trim().toLowerCase()
@@ -60,7 +65,7 @@ export function useInvite() {
           },
         ],
       }
-      client.setQueryData(['team'], next)
+      client.setQueryData(teamKey(pickedAccount()), next)
       return next
     },
   })
@@ -112,7 +117,7 @@ export function useSetSigninRule() {
   const client = useQueryClient()
   return useMutation({
     mutationFn: async (rule: SigninRule) => {
-      const team = client.getQueryData<Team>(['team'])
+      const team = client.getQueryData<Team>(teamKey(pickedAccount()))
       if (!team)
         throw new Error('The team list is unavailable. Reload and try again.')
       if (!demo) {
@@ -124,8 +129,32 @@ export function useSetSigninRule() {
         await client.invalidateQueries({ queryKey: ['team'] })
         return rule
       }
-      client.setQueryData(['team'], { ...team, signinRule: rule })
+      client.setQueryData(teamKey(pickedAccount()), {
+        ...team,
+        signinRule: rule,
+      })
       return rule
+    },
+  })
+}
+
+// Put a person on one box's user list, or take them off (level null). Owner
+// and Admin only; the Worker checks, and refuses a box of another account.
+// The box gets the list at its next gateway users run (applied: false).
+export function useSetBoxAccess() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: async (input: {
+      accountId: string
+      boxId: string
+      uid: string
+      level: 'operate' | 'administer' | null
+    }) => {
+      const path = `/api/accounts/${input.accountId}/boxes/${input.boxId}/users/${input.uid}`
+      if (input.level) await sendJson('PUT', path, { level: input.level })
+      else await sendJson('DELETE', path)
+      await client.invalidateQueries({ queryKey: ['team'] })
+      return input.level
     },
   })
 }
