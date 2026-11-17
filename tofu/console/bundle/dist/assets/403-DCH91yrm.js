@@ -1,0 +1,1 @@
+import{t as e}from"./forbidden-Dtvyaz6v.js";var t=e;export{t as component};
