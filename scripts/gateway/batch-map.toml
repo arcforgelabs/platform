@@ -100,6 +100,7 @@ paths = [
   "docs/**",
   "security/**",
   ".github/**",
+  "config/test-lines-allocations/**",
   ".agents/**",
   ".claude/**",
   "vendor/**",
