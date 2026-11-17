@@ -109,7 +109,8 @@ locals {
   loki = "grafanacloud-logs"
   prom = "grafanacloud-prom"
   # Grafana Cloud's own usage numbers (series, bytes) for the bill.
-  usage = "grafanacloud-usage"
+  usage         = "grafanacloud-usage"
+  spend_runbook = "https://github.com/arcforgelabs/platform/blob/main/tofu/grafana/README.md#grafana-cloud-spend"
 
   # Fields from each Wazuh alert line, as labels of the alert only (not of
   # the Loki stream).
@@ -241,26 +242,25 @@ locals {
     # month-to-date overage in US dollars over every product, from Grafana's
     # own usage feed. Grafana Cloud has no self-serve spend cap: these rules
     # and the Alloy sample limits (security-agent role) are the guard.
+    # Spend is "look today", so high (email), never the phone: a month's
+    # overage stays up until the month ends, and a critical rule on it paged
+    # every hour (17 Nov 2026). The overage rule fires only while the overage
+    # grows, so it stops once the cause is fixed.
     "Grafana Cloud series near allowance" = [
       local.usage,
       "max(grafanacloud_org_metrics_billable_series) > bool ${var.series_budget}",
       "high", "15m", "OK",
       "Grafana Cloud bills more than ${var.series_budget} metric series; the Pro plan includes 10,000",
       "gt",
+      { runbook = local.spend_runbook },
     ]
-    "Grafana Cloud overage started" = [
+    "Grafana Cloud overage growing" = [
       local.usage,
-      "max(grafanacloud_org_total_overage) > bool ${var.overage_warn_usd}",
+      "(max(grafanacloud_org_total_overage) > bool ${var.overage_warn_usd}) * (max(delta(grafanacloud_org_total_overage[6h])) > bool 1)",
       "high", "0s", "OK",
-      "Grafana Cloud overage this month is above ${var.overage_warn_usd} US dollars: spend is past the Pro plan",
+      "Grafana Cloud overage is above ${var.overage_warn_usd} US dollars this month and still grows",
       "gt",
-    ]
-    "Grafana Cloud overage over limit" = [
-      local.usage,
-      "max(grafanacloud_org_total_overage) > bool ${var.overage_page_usd}",
-      "critical", "0s", "OK",
-      "Grafana Cloud overage this month is above ${var.overage_page_usd} US dollars",
-      "gt",
+      { runbook = local.spend_runbook },
     ]
   }
 }
