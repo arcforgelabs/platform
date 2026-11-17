@@ -13,7 +13,7 @@ const claws: Claw[] = [
 
 describe('Agents page', () => {
   it('opens each agent at its own address in a new tab', async () => {
-    const s = await renderRoute('/', { claws })
+    const s = await renderRoute('/agents', { claws })
     await expect.element(s.getByText('Acme assistant')).toBeVisible()
     const open = s.getByRole('link', { name: 'Open' })
     await expect.element(open).toHaveAttribute('href', claws[0].url)
@@ -26,7 +26,7 @@ describe('Agents page', () => {
         status: 202,
       })
     )
-    const s = await renderRoute('/', { claws })
+    const s = await renderRoute('/agents', { claws })
     await s.getByRole('button', { name: 'Export Acme assistant' }).click()
     await expect.element(s.getByText(/^Export started/)).toBeVisible()
     expect(post.mock.calls[0][0]).toBe(`/api/claws/${claws[0].name}/export`)
@@ -34,7 +34,7 @@ describe('Agents page', () => {
   })
 
   it('tells a person with no agents how to get one', async () => {
-    const s = await renderRoute('/', {
+    const s = await renderRoute('/agents', {
       claws: [],
       me: {
         email: 'jordan@acme.example',
@@ -64,7 +64,7 @@ describe('Agents page', () => {
       ...claws,
       { name: 'ops', label: 'Acme ops', url: 'https://ops.example.test/' },
     ]
-    const s = await renderRoute('/', { claws: two })
+    const s = await renderRoute('/agents', { claws: two })
     await s.getByRole('searchbox').fill('ops')
     await expect.element(s.getByText('Acme ops')).toBeVisible()
     await expect.element(s.getByText('Acme assistant')).not.toBeInTheDocument()
@@ -87,7 +87,7 @@ describe('Agents page', () => {
       name: 'jordan',
       accountsUrl: 'https://accounts.example.test/realms/arcforge/account',
     }
-    const s = await renderRoute('/', { claws, me })
+    const s = await renderRoute('/agents', { claws, me })
     await expect
       .element(s.getByRole('link', { name: 'Set up' }))
       .toHaveAttribute('href', '/settings/security')
@@ -107,7 +107,7 @@ describe('Agents page', () => {
       accountsUrl: 'https://accounts.example.test/realms/arcforge/account',
       accounts: [{ id: 'c7k2mq', name: 'Acme', role: 'owner' as const }],
     }
-    const s = await renderRoute('/', { claws, me })
+    const s = await renderRoute('/agents', { claws, me })
     await expect
       .element(s.getByText('You are an Owner.', { exact: false }))
       .toBeVisible()
@@ -126,7 +126,7 @@ describe('Agents page', () => {
       secondStep: true,
       accounts: [{ id: 'c7k2mq', name: 'Acme', role: 'admin' as const }],
     }
-    const s = await renderRoute('/', { claws, me })
+    const s = await renderRoute('/agents', { claws, me })
     await expect.element(s.getByRole('heading').first()).toBeVisible()
     expect(s.getByRole('button', { name: 'Skip' }).elements()).toHaveLength(0)
   })

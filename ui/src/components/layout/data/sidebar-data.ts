@@ -5,6 +5,7 @@ import {
   Bot,
   CreditCard,
   FileText,
+  House,
   LifeBuoy,
   Palette,
   Settings,
@@ -21,7 +22,8 @@ export const sidebarData: SidebarData = {
     {
       title: 'Run',
       items: [
-        { title: 'Agents', url: '/', icon: Bot },
+        { title: 'Home', url: '/', icon: House },
+        { title: 'Agents', url: '/agents', icon: Bot },
         { title: 'Backups', url: '/backups', icon: ArchiveRestore },
         { title: 'Apps', url: '/apps', icon: AppWindow },
         { title: 'Reports', url: '/reports', icon: FileText },

@@ -2,55 +2,75 @@ import { Download, ExternalLink } from 'lucide-react'
 import { toast } from 'sonner'
 import { type Claw } from '@/lib/api'
 import { useExportClaw } from '@/lib/backups-api'
-import { initials } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
-import {
-  Card,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card'
+import { Card } from '@/components/ui/card'
+import { PixelIcon } from '@/components/pixel-icon'
 
-// Name, address, a status dot, Open and Export. Every plan can export.
-// Open is outlined: Create agent is the page's one red action.
+// As the Blacksmith console's tiles and Run History rows: a pixel icon made
+// from the agent's name, the name, a status tag, the address and version in
+// mono chips, Open and Export, and a dashed status line at the foot (the
+// same line as the sidebar's live box). Open is outlined: Create agent is
+// the page's one coloured action.
 export function ClawCard({ claw }: { claw: Claw }) {
+  const online = claw.status === 'online'
   return (
-    <Card className='gap-4'>
-      <CardHeader className='flex flex-row items-center gap-3'>
-        <div className='flex size-9 shrink-0 items-center justify-center rounded-md bg-foreground text-sm font-semibold text-background'>
-          {initials(claw.label)}
+    <Card className='gap-0 overflow-hidden py-0'>
+      <div className='flex items-start gap-4 p-5 pb-4'>
+        <div className='flex size-12 shrink-0 items-center justify-center rounded-lg border bg-background text-strong'>
+          <PixelIcon name={claw.name} className='size-9' />
         </div>
-        <div className='min-w-0'>
-          <CardTitle className='truncate'>{claw.label}</CardTitle>
-          <CardDescription className='truncate font-mono text-xs'>
-            {new URL(claw.url).host}
-          </CardDescription>
+        <div className='min-w-0 flex-1'>
+          <div className='flex items-start gap-2'>
+            <h3 className='truncate text-lg leading-tight font-normal text-strong'>
+              {claw.label}
+            </h3>
+            <ClawStatus claw={claw} />
+          </div>
+          <div className='mt-2 flex flex-wrap gap-1.5'>
+            <Chip>{new URL(claw.url).host}</Chip>
+            {claw.version && <Chip>v{claw.version}</Chip>}
+          </div>
         </div>
-        <ClawStatus claw={claw} />
-      </CardHeader>
-      <CardFooter className='mt-auto gap-2'>
+      </div>
+      <div className='flex gap-2 px-5 pb-4'>
         <ClawActions claw={claw} />
-      </CardFooter>
+      </div>
+      {claw.status && (
+        <div
+          aria-hidden
+          className={cn(
+            'h-[3px] opacity-80',
+            online
+              ? 'bg-[repeating-linear-gradient(90deg,var(--color-ok)_0_6px,transparent_6px_8px)]'
+              : 'bg-[repeating-linear-gradient(90deg,var(--color-warn)_0_6px,transparent_6px_8px)]'
+          )}
+        />
+      )}
     </Card>
   )
 }
 
+function Chip({ children }: { children: React.ReactNode }) {
+  return (
+    <span className='max-w-full truncate rounded-[5px] border px-1.5 py-px font-mono text-[11px] text-muted-foreground'>
+      {children}
+    </span>
+  )
+}
+
+// A small tag, as Blacksmith's "Peak" and "Coming soon" tags.
 export function ClawStatus({ claw }: { claw: Claw }) {
   if (!claw.status) return null
   const online = claw.status === 'online'
   return (
     <span
-      className='ms-auto flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground capitalize'
+      className='ms-auto flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs text-strong capitalize'
       title={claw.version ? `Version ${claw.version}` : undefined}
     >
       <span
         aria-hidden
-        className={cn(
-          'size-2 rounded-full',
-          online ? 'bg-emerald-500' : 'bg-amber-500'
-        )}
+        className={cn('size-1.5 rounded-full', online ? 'bg-ok' : 'bg-warn')}
       />
       {claw.status}
     </span>
