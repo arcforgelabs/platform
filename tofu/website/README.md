@@ -77,7 +77,12 @@ SendGrid signed event webhook -> POST /mail-events -> unsubscribed_at
   only. It cannot send mail: a send is a person's step in SendGrid, after
   Samuel says "send".
 - `sendgrid_lists`, `sendgrid_webhook_key` and `sendgrid_dns_records` are not
-  secret. They come from the SendGrid set-up and go in by pull request.
+  secret. They come from the SendGrid set-up and go in `sendgrid.auto.tfvars`
+  by pull request. The records are 6 CNAMEs (return path, DKIM s1 and s2, link
+  branding) and the TXT of the link branding's certificate; none is proxied.
+- The account is on SendGrid's free trial (Email API and Marketing Campaigns,
+  shared IP, so no IP warm-up) until 16 Jan 2027 (Samuel, 17 Nov 2026: "see
+  how far we can get with free / trial"). A paid plan is his choice.
 - `/mail-events` checks SendGrid's ECDSA signature and refuses a timestamp
   more than ten minutes away. Unsubscribe, group unsubscribe, spam report and
   hard bounce stop the address; a blocked (soft) bounce does not.
