@@ -231,8 +231,18 @@ cmd_guards() {
   # In the management account: the service control policy on the mail account.
   local root
   root="$(aws organizations list-roots --query 'Roots[0].Id' --output text)"
-  aws organizations describe-organization --query 'Organization.AvailablePolicyTypes' --output json | jq -e '.[] | select(.Type == "SERVICE_CONTROL_POLICY" and .Status == "ENABLED")' >/dev/null ||
+  # The root's own list decides: describe-organization's AvailablePolicyTypes
+  # can say ENABLED while the root has none (17 Nov 2026, Deploy #1450), and
+  # attach-policy then fails. Enabling is asynchronous: wait until it shows.
+  scp_on_root() {
+    aws organizations list-roots --output json |
+      jq -e --arg r "$root" '.Roots[] | select(.Id == $r) | .PolicyTypes[]? | select(.Type == "SERVICE_CONTROL_POLICY" and .Status == "ENABLED")' >/dev/null
+  }
+  if ! scp_on_root; then
     aws organizations enable-policy-type --root-id "$root" --policy-type SERVICE_CONTROL_POLICY >/dev/null
+    for _ in $(seq 1 30); do scp_on_root && break; sleep 2; done
+    scp_on_root || die "service control policies are not enabled on the root yet; run guards again in a minute"
+  fi
   pid="$(aws organizations list-policies --filter SERVICE_CONTROL_POLICY --output json | jq -r '.Policies[] | select(.Name == "ses-mail-guard") | .Id')"
   if [ -z "$pid" ]; then
     pid="$(aws organizations create-policy --type SERVICE_CONTROL_POLICY --name ses-mail-guard \
