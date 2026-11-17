@@ -109,7 +109,7 @@ describe('First box (a person with no account)', () => {
   })
 
   it('does not show for a person who has an account', async () => {
-    const s = await renderRoute('/', {
+    const s = await renderRoute('/agents', {
       me: {
         ...base,
         accounts: [{ id: 'c7k2mq', name: 'Acme', role: 'member' }],
@@ -125,7 +125,7 @@ describe('First box (a person with no account)', () => {
   })
 
   it('does not show while the Worker does not list accounts yet', async () => {
-    const s = await renderRoute('/', { me: base, claws: [] })
+    const s = await renderRoute('/agents', { me: base, claws: [] })
     await expect
       .element(s.getByRole('heading', { name: /^Agents/ }))
       .toBeVisible()
