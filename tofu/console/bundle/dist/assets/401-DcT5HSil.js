@@ -1,0 +1,1 @@
+import{t as e}from"./unauthorized-error-nK8_FTu4.js";var t=e;export{t as component};

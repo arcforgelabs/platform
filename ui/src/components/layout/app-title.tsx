@@ -1,6 +1,5 @@
 import { Link } from '@tanstack/react-router'
-import { X } from 'lucide-react'
-import { cn } from '@/lib/utils'
+import { PanelLeft, X } from 'lucide-react'
 import {
   SidebarMenu,
   SidebarMenuButton,
@@ -9,62 +8,76 @@ import {
 } from '@/components/ui/sidebar'
 import { ArcForgeMark } from '../arc-forge-mark'
 import { Button } from '../ui/button'
+import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 
+// The sidebar head, as the Blacksmith console: the open sidebar shows the
+// mark and the ARC FORGE word mark in Geist Pixel, with the collapse button
+// at its right. The icon rail shows only the mark; a click on it opens the
+// sidebar again, and a tooltip says so.
 export function AppTitle() {
-  const { setOpenMobile } = useSidebar()
+  const { setOpenMobile, state, isMobile, toggleSidebar } = useSidebar()
+
+  if (state === 'collapsed' && !isMobile) {
+    return (
+      <SidebarMenu>
+        <SidebarMenuItem>
+          <SidebarMenuButton
+            size='lg'
+            tooltip='Expand sidebar'
+            onClick={toggleSidebar}
+            className='justify-center'
+          >
+            <ArcForgeMark aria-hidden className='size-5! shrink-0' />
+            <span className='sr-only'>Expand sidebar</span>
+          </SidebarMenuButton>
+        </SidebarMenuItem>
+      </SidebarMenu>
+    )
+  }
+
   return (
     <SidebarMenu>
-      <SidebarMenuItem>
-        <SidebarMenuButton
-          size='lg'
-          className='gap-0 py-0 hover:bg-transparent active:bg-transparent'
-          asChild
+      <SidebarMenuItem className='flex h-12 items-center gap-1 ps-2'>
+        <Link
+          to='/'
+          onClick={() => setOpenMobile(false)}
+          aria-label='Arc Forge console home'
+          className='flex min-w-0 flex-1 items-center gap-2.5 rounded-md outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring'
         >
-          <div>
-            <Link
-              to='/'
-              onClick={() => setOpenMobile(false)}
-              className='flex flex-1 items-center gap-2.5 text-start text-sm leading-tight'
-            >
-              <ArcForgeMark aria-hidden className='size-7 shrink-0' />
-              <span className='grid'>
-                <span className='truncate font-bold'>Arc Forge</span>
-                <span className='truncate text-xs text-muted-foreground'>
-                  Platform console
-                </span>
-              </span>
-            </Link>
-            {/* The top bar has the sidebar button; this one closes the phone drawer. */}
-            <ToggleSidebar className='md:hidden' />
-          </div>
-        </SidebarMenuButton>
+          <ArcForgeMark aria-hidden className='size-6 shrink-0' />
+          <span className='truncate pt-px font-pixel text-2xl leading-none tracking-[0.02em] text-strong'>
+            ARC FORGE
+          </span>
+        </Link>
+        {isMobile ? (
+          // The phone drawer closes with a cross, as before.
+          <Button
+            variant='ghost'
+            size='icon'
+            className='size-8 scale-125'
+            onClick={() => setOpenMobile(false)}
+          >
+            <X />
+            <span className='sr-only'>Close navigation</span>
+          </Button>
+        ) : (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant='ghost'
+                size='icon'
+                data-slot='sidebar-trigger'
+                className='size-8 text-muted-foreground'
+                onClick={toggleSidebar}
+              >
+                <PanelLeft />
+                <span className='sr-only'>Collapse sidebar</span>
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side='right'>Collapse sidebar</TooltipContent>
+          </Tooltip>
+        )}
       </SidebarMenuItem>
     </SidebarMenu>
-  )
-}
-
-function ToggleSidebar({
-  className,
-  onClick,
-  ...props
-}: React.ComponentProps<typeof Button>) {
-  const { toggleSidebar } = useSidebar()
-
-  return (
-    <Button
-      data-sidebar='trigger'
-      data-slot='sidebar-trigger'
-      variant='ghost'
-      size='icon'
-      className={cn('aspect-square size-8 max-md:scale-125', className)}
-      onClick={(event) => {
-        onClick?.(event)
-        toggleSidebar()
-      }}
-      {...props}
-    >
-      <X />
-      <span className='sr-only'>Close navigation</span>
-    </Button>
   )
 }
