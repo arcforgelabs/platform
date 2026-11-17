@@ -38,11 +38,11 @@
   when: openclaw_gateway_profile != 'customer'
 
 # Recursive merge must not retain an old embedding key or session index when
-# Knowledge owns memory. Other plugin entries and unrelated config stay intact.
-- name: Replace legacy search settings for internal Knowledge memory
+# Knowledge owns memory (every box, Samuel 17 Nov 2026). Other plugin entries
+# and unrelated config stay intact.
+- name: Replace legacy search settings for Knowledge memory
   ansible.builtin.set_fact:
     openclaw_gateway_config_want: "{{ openclaw_gateway_config_want | combine({'memory': openclaw_gateway_recommended_setup.memory}) }}"
-  when: openclaw_gateway_profile != 'customer'
 
 - name: Check merged memory scope before stopping or writing the Gateway
   ansible.builtin.import_tasks: memory-scope.yml
