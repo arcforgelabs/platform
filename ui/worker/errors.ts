@@ -340,9 +340,47 @@ export async function reportWorkerError(
   env: ErrorsEnv,
   fetcher: typeof fetch = fetch
 ): Promise<void> {
+  await send(scrubEvent(workerEvent(error, path)), env, fetcher)
+}
+
+// A new purchase (Samuel, 17 Nov 2026: "I want to get a notification when
+// a purchase is made"). The Worker sends one Sentry message per paid order,
+// tagged notice=purchase, with its own issue per order (the fingerprint), so
+// Grafana's "New purchase" rule (tofu/grafana/sentry.tf) emails Samuel once
+// for each. It names the plan and the Stripe mode only: no person, no
+// account, no amount. Sentry is already the console's error path, so this
+// adds no supplier, no key and no cost past one Sentry event per order.
+export async function reportPurchase(
+  order: { id: string; sku: string; live: boolean },
+  env: ErrorsEnv,
+  fetcher: typeof fetch = fetch
+): Promise<void> {
+  const mode = order.live ? 'live' : 'test'
+  await send(
+    {
+      event_id: crypto.randomUUID().replace(/-/g, ''),
+      timestamp: Date.now() / 1000,
+      platform: 'javascript',
+      level: 'info',
+      logger: 'worker',
+      environment: 'production',
+      message: `New purchase (${mode}): ${order.sku}`,
+      fingerprint: ['purchase', order.id],
+      tags: { side: 'worker', notice: 'purchase', plan: order.sku, mode },
+    },
+    env,
+    fetcher
+  )
+}
+
+async function send(
+  body: Json,
+  env: ErrorsEnv,
+  fetcher: typeof fetch
+): Promise<void> {
   const target = parseDsn(env.SENTRY_DSN)
   if (!target) return
-  const event = JSON.stringify(scrubEvent(workerEvent(error, path)))
+  const event = JSON.stringify(body)
   const envelope =
     [
       JSON.stringify({ dsn: target.dsn, sent_at: new Date().toISOString() }),

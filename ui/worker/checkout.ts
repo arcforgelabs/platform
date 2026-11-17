@@ -1,6 +1,7 @@
 import Stripe from 'stripe'
 import { cancelWrite } from './cancel-feedback'
 import { creditEvent, meterOrder, type CreditsEnv } from './credits'
+import { reportPurchase, type ErrorsEnv } from './errors'
 
 // Optional until platform activation; missing bindings always fail closed.
 export interface CheckoutEnv {
@@ -671,9 +672,9 @@ async function webhook(
   // A signed reference is still not build authority. Backend re-fetches all facts.
   if (!orderId || !subscriptionId) reject(400, 'Missing order reference')
   const order = await db
-    .prepare('SELECT id FROM checkout_orders WHERE id = ?')
+    .prepare('SELECT id, sku FROM checkout_orders WHERE id = ?')
     .bind(orderId!)
-    .first()
+    .first<{ id: string; sku: string }>()
   if (!order) reject(400, 'Unknown order')
   const writes = [
     db
@@ -692,7 +693,8 @@ async function webhook(
   if (cancel) writes.push(cancel)
   // The first paid invoice marks the order paid (a record only: the build
   // still re-reads Stripe).
-  if (event.type === 'invoice.paid')
+  const marksPaid = event.type === 'invoice.paid' ? writes.length : -1
+  if (marksPaid >= 0)
     writes.push(
       db
         .prepare(
@@ -700,7 +702,15 @@ async function webhook(
         )
         .bind(Date.now(), orderId!)
     )
-  await db.batch(writes)
+  const done = await db.batch(writes)
+  // Tell Samuel once per order, when this event is the one that marked it
+  // paid (errors.ts reportPurchase). A Stripe retry finds paid_at set and
+  // sends nothing.
+  if (marksPaid >= 0 && done[marksPaid]?.meta?.changes === 1)
+    await reportPurchase(
+      { id: orderId!, sku: order!.sku, live },
+      env as ErrorsEnv
+    )
   if (event.type === 'invoice.paid') await openAccount(db, orderId!, accounts)
   // Failure after commit returns 503: Stripe retry or scheduled replay drains SAME queue.
   await flushCheckoutOutbox(env)
