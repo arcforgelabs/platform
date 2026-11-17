@@ -21,6 +21,12 @@ The logo mark (A + F) on a rounded tile, the same geometry as `ui/public/favicon
 
 Each has an SVG (1024) and PNGs at 512, 192, 180 (Apple touch) and 32 px, with transparent corners. **Default: `dark-flat`** (console and sign-in favicon, and the PNG icons in the console manifest). **Optional: `dark-spotlight`.** Keep all the other variants for other uses.
 
+## Square logos (`logos/`)
+
+The same 10 backgrounds as full-bleed squares, with no rounded corners, for profile pictures. The mark sits inside 80% of the circle, so a circle crop never cuts it. Each has an SVG (1024) and PNGs at 1024, 512, 400 and 192 px. `arc-forge-logo-square-sheet.png` shows each square and its circle crop.
+
+**For socials:** `dark-spotlight` or `red-spotlight`, or a fade (`dark-fade`, `red-fade`).
+
 ## Link previews (`link-preview/`)
 
 The Open Graph image of arcforge.au: the A and F of the logo start "ARC" and "FORGE", set in Arcforge Petch Bold (`docs/brand/arcforge-petch/`).
