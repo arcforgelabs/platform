@@ -211,14 +211,17 @@ def error_lines(text: str, limit: int = 12, width: int = 200) -> str:
     return "\n".join(kept[:limit])
 
 
-def ansible_error_lines(text: str, limit: int = 12, width: int = 200) -> str:
+def ansible_error_lines(text: str, limit: int = 16, width: int = 200, tail: int = 6) -> str:
     """The failed tasks of a platform-customer-gateway run, safe to post.
 
     For each failed task: its TASK line, then the host and Ansible's "msg"
-    (a no_log task says only that its output is hidden). Also a refusal of
-    platform-customer-gateway itself. With none, the last `limit` lines. The
-    same SECRETISH filter and cut as error_lines; the full output stays in
-    the journal (#1459: stage 8 stopped with "apply exited 2" and no cause).
+    (a no_log task says only that its output is hidden), then the last `tail`
+    lines of the command's stderr (else its stdout), indented: "The command
+    exited with a non-zero return code" alone names no cause (#1459, the
+    onboarding stop). Also a refusal of platform-customer-gateway itself.
+    With none, the last `limit` lines. The same SECRETISH filter and cut as
+    error_lines, line by line; the full output stays in the journal (#1459:
+    stage 8 stopped with "apply exited 2" and no cause).
     """
     lines = [line.rstrip() for line in text.splitlines() if line.strip()]
     picked, task = [], None
@@ -228,12 +231,19 @@ def ansible_error_lines(text: str, limit: int = 12, width: int = 200) -> str:
         elif line.startswith(("fatal:", "failed:")):
             head, _, body = line.partition(" => ")
             try:
-                msg = json.loads(body).get("msg", "")
-            except (ValueError, AttributeError):
-                msg = ""
+                result = json.loads(body)
+            except ValueError:
+                result = None
+            result = result if isinstance(result, dict) else {}
+            msg = result.get("msg", "")
             if task and task not in picked:
                 picked.append(task)
             picked.append(f"{head} {msg}".rstrip() if isinstance(msg, str) and msg else head)
+            for key in ("stderr_lines", "stdout_lines"):
+                output = [str(item).rstrip() for item in result.get(key) or [] if str(item).strip()]
+                if output:
+                    picked.extend(f"  {item.strip()}" for item in output[-tail:])
+                    break
         elif line.startswith("platform-customer-gateway: refused"):
             picked.append(line)
     picked = picked or lines[-limit:]
