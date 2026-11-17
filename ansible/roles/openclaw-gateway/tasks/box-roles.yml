@@ -1,0 +1,87 @@
+---
+# An Arc Forge sign-in box: the people the console puts on the box get their
+# role in OpenClaw. The console writes Keycloak's /boxes/<box>/administer and
+# /operate groups; platform-box-users-sync runs the users job, which writes
+# this roster. identityScopes alone cannot make an administrator: the
+# connection's scopes are cut to the durable profile role, and that is
+# member by default (#1459: the buyer of c235hc saw "Limited access").
+# A durable role needs the person's profile, which exists only after the
+# first sign-in, so a timer on the box sets it within a minute of that.
+- name: Write the box roster from the console's lists
+  ansible.builtin.copy:
+    dest: /etc/openclaw-box-roles.json
+    content: "{{ roster | to_nice_json }}\n"
+    owner: root
+    group: "{{ openclaw_gateway_user }}"
+    mode: "0640"
+  vars:
+    roster:
+      administrators: "{{ openclaw_gateway_box_users.administrators | default([]) | map('lower') | unique | sort }}"
+      users: "{{ openclaw_gateway_box_users.users | default([]) | map('lower') | unique | sort }}"
+      support_email: "{{ openclaw_gateway_customer.support_email | lower }}"
+
+- name: Install the role reconciler
+  ansible.builtin.copy:
+    src: provision-staff-roles.py
+    dest: /usr/local/libexec/openclaw-provision-staff-roles
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the box role service and timer
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ item.name }}"
+    content: "{{ item.content }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - name: openclaw-box-roles.service
+      content: |
+        [Unit]
+        Description=Give the box's people their console roles in OpenClaw
+        [Service]
+        Type=oneshot
+        User={{ openclaw_gateway_user }}
+        Environment=HOME={{ openclaw_gateway_home }}
+        ExecStart=/usr/bin/python3 /usr/local/libexec/openclaw-provision-staff-roles --box-roster /etc/openclaw-box-roles.json
+    - name: openclaw-box-roles.timer
+      content: |
+        [Unit]
+        Description=Give the box's people their console roles, every minute
+        [Timer]
+        OnBootSec=2min
+        OnUnitActiveSec=1min
+        [Install]
+        WantedBy=timers.target
+  loop_control:
+    label: "{{ item.name }}"
+  register: openclaw_gateway_box_roles_units
+
+- name: Start the box role timer
+  ansible.builtin.systemd_service:
+    name: openclaw-box-roles.timer
+    enabled: true
+    state: started
+    daemon_reload: "{{ openclaw_gateway_box_roles_units is changed }}"
+  # A check run writes no unit, so there is nothing to start yet.
+  when: not ansible_check_mode or openclaw_gateway_box_roles_units is not changed
+
+# Set the roles now too, so a person who already signed in does not wait for
+# the timer. A refusal here does not stop the run: the timer tries again.
+- name: Set the box roles now
+  ansible.builtin.command:
+    argv: [python3, /usr/local/libexec/openclaw-provision-staff-roles, --box-roster, /etc/openclaw-box-roles.json]
+    chdir: "{{ openclaw_gateway_home }}"
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env }}"
+  register: openclaw_gateway_box_roles_now
+  changed_when: "'PASS' in openclaw_gateway_box_roles_now.stdout"
+  failed_when: false
+  when: not ansible_check_mode
+
+- name: Show the box role result
+  ansible.builtin.debug:
+    msg: "{{ (openclaw_gateway_box_roles_now.stdout ~ ' ' ~ openclaw_gateway_box_roles_now.stderr) | trim or 'no change' }}"
+  when: not ansible_check_mode

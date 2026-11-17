@@ -63,6 +63,12 @@ STATE = "/var/lib/platform-box-users-sync"
 REF = "/etc/arcforge/platform/box-users-sync.ref"
 LOCK = "box-users-sync"
 RETRY = 3600
+# Part of each customer box's applied digest. Raise it when the users job
+# starts writing something new from the same lists: every customer box then
+# gets one users run at the next tick. 2: the box roles (box-roles.yml), so the
+# buyer of c235hc, who signed in before it existed, gets administrator (#1459).
+# Arc Forge's own boxes are left out: their run is a whole apply.
+USERS_FORM = 2
 CLIENT_ID = re.compile(r"c[a-z0-9]{5}")
 BOX_ID = re.compile(r"[bc][0-9abcdefghjkmnpqrstvwxyz]{5}")
 SHA = re.compile(r"[0-9a-f]{40}")
@@ -167,6 +173,11 @@ def role_commit(path: str = REF) -> str:
     return sha
 
 
+def with_form(lists: dict, internal: bool) -> dict:
+    """The lists a customer box's digest covers: USERS_FORM too. Not our own boxes."""
+    return lists if internal else {**lists, "form": USERS_FORM}
+
+
 def digest(lists: dict) -> str:
     return hashlib.sha256(json.dumps(lists, sort_keys=True).encode()).hexdigest()
 
@@ -252,7 +263,10 @@ def main(argv: list[str]) -> int:
         cmd = [internal[box][1], "apply", sha] if box in internal else [GATEWAY_JOB, "users", box, sha]
         return subprocess.run(cmd, env=env).returncode
 
-    failed = sync(boxes, pcg.keycloak_box_users, run_job, time.time())
+    def read_lists(account: str, box: str) -> dict:
+        return with_form(pcg.keycloak_box_users(account, box), box in internal)
+
+    failed = sync(boxes, read_lists, run_job, time.time())
     return 1 if failed else 0
 
 

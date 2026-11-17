@@ -174,6 +174,12 @@ class Commit(unittest.TestCase):
 
 
 class Install(unittest.TestCase):
+    def test_a_new_users_form_runs_each_customer_box_once_but_not_our_own(self):
+        lists = {"users": ["a@example.com"], "administrators": []}
+        self.assertNotEqual(s.digest(s.with_form(lists, False)), s.digest(lists),
+                            "a box last applied before the form gets one users run")
+        self.assertEqual(s.with_form(lists, True), lists, "our own box: its run is a whole apply")
+
     def test_takes_no_argument(self):
         with self.assertRaises(SystemExit):
             s.main(["platform-box-users-sync", "b4x9tz"])
