@@ -75,7 +75,7 @@ jobs:
           [[ -z "$RUN" || "$RUN" =~ ^[0-9]{1,20}$ ]] || { echo "::error::artifact_run_id must be a number"; exit 2; }
 
       - name: Check out the trusted checker from the default branch
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           path: checker
@@ -88,7 +88,7 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Check out the candidate as data (nothing in it runs)
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.head }}
           path: candidate

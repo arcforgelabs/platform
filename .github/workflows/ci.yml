@@ -82,7 +82,7 @@ jobs:
       # while it waits, and its own run then tests both merges at once.
       if: ${{ github.event_name == 'push' }}
       run: sleep 90
-    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
         fetch-depth: 0
@@ -185,7 +185,7 @@ jobs:
     - if: ${{ !cancelled() && needs.preflight.outputs.check_shard == 'true' }}
       env:
         STACKS: tofu/bootstrap tofu/customers tofu/docs-site tofu/github tofu/tailscale
-      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
     - if: ${{ !cancelled() && needs.preflight.outputs.check_shard == 'true' }}
@@ -232,7 +232,7 @@ jobs:
         python3 -I scripts/public-repo/import-manifest check
     # checks-box-policy (lane, scope in preflight)
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_box_policy == 'true' }}
-      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_box_policy == 'true' }}
@@ -246,7 +246,7 @@ jobs:
       run: python3 -I scripts/policy/test-retired-gateway-ip.py
     # check-docs (lane, scope in preflight)
     - if: ${{ !cancelled() && needs.preflight.outputs.check_docs == 'true' }}
-      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
     - if: ${{ !cancelled() && needs.preflight.outputs.check_docs == 'true' }}
@@ -257,7 +257,7 @@ jobs:
       run: python3 -I scripts/secrets/expiry-watch --check
     # checks-arc-a2a (lane, scope in preflight)
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_arc_a2a == 'true' }}
-      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_arc_a2a == 'true' }}
@@ -278,7 +278,7 @@ jobs:
         tofu -chdir=tofu/arc-a2a test
     # checks-clawrouter-access (lane, scope in preflight)
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_clawrouter_access == 'true' }}
-      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_clawrouter_access == 'true' }}
@@ -299,7 +299,7 @@ jobs:
         tofu -chdir=tofu/clawrouter-access test
     # checks-clawrouter-router (lane, scope in preflight)
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_clawrouter_router == 'true' }}
-      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_clawrouter_router == 'true' }}
@@ -319,7 +319,7 @@ jobs:
         tofu -chdir=tofu/clawrouter-router validate
     # checks-console (lane, scope in preflight)
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_console == 'true' }}
-      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_console == 'true' }}
@@ -348,7 +348,7 @@ jobs:
         python3 -I ansible/roles/gateway-runner/tests/test-platform-console.py
     # checks-clawsweeper-worker (lane, scope in preflight)
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_clawsweeper_worker == 'true' }}
-      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_clawsweeper_worker == 'true' }}
@@ -364,7 +364,7 @@ jobs:
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_clawsweeper_worker == 'true' }}
       run: corepack enable
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_clawsweeper_worker == 'true' }}
-      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
       with:
         node-version: 24
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_clawsweeper_worker == 'true' }}
@@ -377,7 +377,7 @@ jobs:
         tofu -chdir=tofu/clawsweeper-worker validate
     # checks-crabbox-coordinator (lane, scope in preflight)
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_crabbox_coordinator == 'true' }}
-      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_crabbox_coordinator == 'true' }}
@@ -401,7 +401,7 @@ jobs:
         tofu -chdir=tofu/crabbox-coordinator test
     # checks-docs-site (lane, scope in preflight)
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_docs_site == 'true' }}
-      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_docs_site == 'true' }}
@@ -425,7 +425,7 @@ jobs:
         tofu -chdir=tofu/docs-site test
     # checks-website (lane, scope in preflight)
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_website == 'true' }}
-      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_website == 'true' }}
@@ -449,7 +449,7 @@ jobs:
         tofu -chdir=tofu/website test
     # checks-edge-logs (lane, scope in preflight)
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_edge_logs == 'true' }}
-      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_edge_logs == 'true' }}
@@ -471,7 +471,7 @@ jobs:
         tofu -chdir=tofu/edge-logs test
     # checks-edge-rules (lane, scope in preflight)
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_edge_rules == 'true' }}
-      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_edge_rules == 'true' }}
@@ -493,7 +493,7 @@ jobs:
         tofu -chdir=tofu/edge-rules test
     # checks-zone-security (lane, scope in preflight)
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_zone_security == 'true' }}
-      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_zone_security == 'true' }}
@@ -517,7 +517,7 @@ jobs:
   # main run. Informational; platform/ci-gate stays the only merge gate.
     # checks-octopool (lane, scope in preflight)
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_octopool == 'true' }}
-      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_octopool == 'true' }}
@@ -554,7 +554,7 @@ jobs:
         python3 -I ansible/roles/gateway-runner/tests/test-platform-octopool.py
     # checks-keycloak (lane, scope in preflight)
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_keycloak == 'true' }}
-      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_keycloak == 'true' }}
@@ -589,7 +589,7 @@ jobs:
         python3 scripts/keycloak/test-profile-provider.py
     # checks-customers-tofu-test (lane, scope in preflight)
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_customers_tofu_test == 'true' }}
-      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_customers_tofu_test == 'true' }}
@@ -638,7 +638,7 @@ jobs:
           "$RUNNER_TEMP/customers-mock-plan.jsonl"
     # checks-estate-tofu-test (lane, scope in preflight)
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
-      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_estate_tofu_test == 'true' }}
@@ -748,7 +748,7 @@ jobs:
     runs-on: ${{ needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
-    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
     - name: Install Trivy from versions.yaml, by checksum
@@ -790,7 +790,7 @@ jobs:
     - name: Read the vendor/openclaw commit
       id: upstream
       run: echo "sha=$(git ls-tree HEAD vendor/openclaw | awk '{print $3}')" >> "$GITHUB_OUTPUT"
-    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         repository: openclaw/openclaw
         ref: ${{ steps.upstream.outputs.sha }}
@@ -831,7 +831,7 @@ jobs:
     runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
-    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
     - name: Test PR failure classification against main
@@ -991,11 +991,11 @@ jobs:
       run:
         working-directory: ui
     steps:
-    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
     - run: corepack enable
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
       with:
         node-version: 22
     - run: pnpm install --frozen-lockfile
@@ -1031,10 +1031,10 @@ jobs:
     runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
-    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
       with:
         node-version: 24
     - name: npm ci, test and build each plugin
@@ -1088,11 +1088,11 @@ jobs:
       KC_URL: http://localhost:8089
       KC_ADMIN_PASSWORD: local-test-only
     steps:
-    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
     - run: corepack enable
-    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
       with:
         node-version: 22
     - run: pnpm install --frozen-lockfile
@@ -1143,7 +1143,7 @@ jobs:
     runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
-    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
     - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
@@ -1184,7 +1184,7 @@ jobs:
       WAZUH_KEY_FPR: 0DCFCA5547B19D2A6099506096B3EE5F29111145
       GRAFANA_KEY_FPR: B53AE77BADB630A683046005963FA27710458545
     steps:
-    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
     - name: Free runner disk, only when it is low
@@ -1326,7 +1326,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
     - name: Device list, inventory and policy agree
@@ -1476,7 +1476,7 @@ jobs:
       failures_json: ${{ steps.report.outputs.failures_json }}
     steps:
     - name: Checkout CI failure reporter
-      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         # Fork event snapshots can predate the reporter; use the current trusted base.
         ref: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.sha || github.event.pull_request.base.ref }}
