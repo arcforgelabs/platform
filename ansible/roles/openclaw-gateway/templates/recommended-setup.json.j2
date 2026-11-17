@@ -129,6 +129,19 @@
 {%- if openclaw_gateway_clawrouter_model | default('') | length > 0 -%}
 {%- set _ = setup.agents.defaults.update({'model': {'primary': 'clawrouter/' ~ openclaw_gateway_clawrouter_model}}) -%}
 {%- endif -%}
+{#- Memory search through the router when the box has no OpenAI key of its
+    own: the stock openai-compatible bridge sends the router's model id
+    unchanged to <router>/v1/embeddings with the box key (upstream
+    docs/providers/clawrouter.md, Text embeddings for memory). No batch API:
+    the router serves inline /embeddings only. -#}
+{%- if openclaw_gateway_clawrouter_embedding_model | default('') | length > 0 and not openclaw_gateway_has_openai_key | bool -%}
+{%- set _ = setup.update({'memory': {'search': {
+  'provider': 'openai-compatible',
+  'model': openclaw_gateway_clawrouter_embedding_model,
+  'sources': ['memory', 'sessions'],
+  'remote': {'baseUrl': (openclaw_gateway_clawrouter_url | default('https://clawrouter.arcforge.au')) ~ '/v1/', 'apiKey': main_ref | combine({'id': '/clawrouter/apiKey'})},
+}}}) -%}
+{%- endif -%}
 {%- if openclaw_gateway_clawrouter_audio | default(false) | bool -%}
 {%- set _ = setup.tools.update({'media': {
   'models': [{'provider': 'clawrouter', 'model': 'gpt-4o-transcribe', 'capabilities': ['audio']}],

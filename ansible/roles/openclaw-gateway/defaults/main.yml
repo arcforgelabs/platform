@@ -65,6 +65,11 @@ openclaw_gateway_clawrouter_url: https://clawrouter.arcforge.au
 # gets it as agents.defaults.model.primary unless the box already has a default
 # model (tasks/recommended-setup.yml keeps that). "" sets none.
 openclaw_gateway_clawrouter_model: openai/gpt-6-luna
+# Memory search through the router (catalogue/router.json box_template, Samuel
+# 17 Nov 2026): OpenAI's best embedding model, on the stock openai-compatible
+# bridge (POST <router>/v1/embeddings with the box key). Only for a box with its
+# router key and no OpenAI key of its own. "" sets none.
+openclaw_gateway_clawrouter_embedding_model: openai/text-embedding-3-large
 openclaw_gateway_has_clawrouter_key: false
 # ClawRouter audio transcription (tools.media). The stock adapter is in
 # 2026.11.5-beta.1 and later; stable 2026.11.3 and the pinned 2026.10.9 do not

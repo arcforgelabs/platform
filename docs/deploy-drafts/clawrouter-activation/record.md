@@ -115,6 +115,9 @@ NOT RUN. Each step needs the one before it.
   template's models; no key shows in the output.
 - On the box: `openclaw models status` shows the default model
   `clawrouter/openai/gpt-6-luna`, and one short chat turn answers.
+- On the box (no OpenAI key of its own): `openclaw memory status --deep` shows
+  memory search on `openai/text-embedding-3-large` through the router, with no
+  error.
 - A short test clip through the box's normal media path gives a transcript;
   the router usage for `box_BOX` shows one `gpt-4o-transcribe` request.
 - A call with no key on `/v1/native/openai/v1/audio/transcriptions`: 401.

@@ -3,8 +3,8 @@
   "note": "Draft A$ per US$ for router budgets (Samuel 12 Nov 2026: draft prices, lock last).",
   "box_template": {
     "providers": ["openai"],
-    "models": ["openai/gpt-4o-transcribe", "openai/gpt-6-luna"],
+    "models": ["openai/gpt-4o-transcribe", "openai/gpt-6-luna", "openai/text-embedding-3-large"],
     "default_model": "openai/gpt-6-luna",
-    "note": "What every box policy may call (platform-clawrouter ensure-box), through the OpenAI project arcforge boxes. V0 provider is OpenAI (Samuel 17 Nov 2026). default_model is the plan's routing default: a box with a router key chats on it unless the box already has its own default model (openclaw-gateway openclaw_gateway_clawrouter_model must match). Luna until V1; DeepSeek comes in V1. A new provider or model is a reviewed change here; each id must be in the router's catalogue (test-platform-clawrouter)."
+    "note": "What every box policy may call (platform-clawrouter ensure-box), through the OpenAI project arcforge boxes. V0 provider is OpenAI (Samuel 17 Nov 2026). default_model is the plan's routing default: a box with a router key chats on it unless the box already has its own default model (openclaw-gateway openclaw_gateway_clawrouter_model must match). Luna until V1; DeepSeek comes in V1. text-embedding-3-large is the box's memory search when the box has no OpenAI key of its own (Samuel 17 Nov 2026: latest and best embeddings). A new provider or model is a reviewed change here; each id must be in the router's catalogue (test-platform-clawrouter)."
   }
 }
