@@ -6,7 +6,7 @@ import type { UserProfileFormFieldsProps } from 'keycloakify/login/UserProfileFo
 import type { PageProps } from 'keycloakify/login/pages/PageProps'
 import type { KcContext } from '../KcContext'
 import type { I18n } from '../i18n'
-import { primaryButton, quietLink } from '../ui'
+import { lead, primaryButton, quietLink } from '../ui'
 
 type Props = PageProps<Extract<KcContext, { pageId: 'register.ftl' }>, I18n> & {
   UserProfileFormFields: LazyOrNot<
@@ -41,7 +41,7 @@ export default function Register(props: Props) {
       headerNode='Make your sign-in'
       displayMessage={messagesPerField.exists('global')}
     >
-      <p className='mb-4'>Next, you choose your box.</p>
+      <p className={lead}>Next, you choose your box.</p>
       <form
         id='kc-register-form'
         action={url.registrationAction}

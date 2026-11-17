@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { PageProps } from 'keycloakify/login/pages/PageProps'
 import type { KcContext } from '../KcContext'
 import type { I18n } from '../i18n'
-import { primaryButton, quietLink, secondaryButton } from '../ui'
+import { lead, primaryButton, quietLink, secondaryButton } from '../ui'
 
 type Props = PageProps<
   Extract<KcContext, { pageId: 'login-recovery-authn-code-config.ftl' }>,
@@ -41,7 +41,7 @@ export default function LoginRecoveryAuthnCodeConfig(props: Props) {
       headerNode='Save your recovery codes'
       displayMessage={message?.type === 'error'}
     >
-      <p className='mb-4 text-muted-foreground'>
+      <p className={lead}>
         Each code signs you in once if you lose your phone. You see them only
         now.
       </p>

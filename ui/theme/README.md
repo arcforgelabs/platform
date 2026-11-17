@@ -18,11 +18,21 @@ and password stay the main action and passkey stays under it: a provider is
 an extra, never required. With no provider in the realm the page starts at
 the email form.
 
+Every step has the same shape, as Google, Microsoft, GitHub and Stripe do
+(Samuel, 17 Nov 2026): title, then the account chip once the email is known
+(initial, email, and a link to use another account), then one line that
+says what to do (`lead` in `src/login/ui.ts`), then the fields and one main
+button. A one-time code is six boxes in two halves (`src/login/CodeField.tsx`,
+input-otp): one real field behind them keeps paste, phone autofill and
+screen readers working. The sign-in code page sends itself on the last
+digit. A recovery code stays one plain field, because it is long.
+
 ## Run it
 
 ```sh
 pnpm dev                    # mock data: open /?page=login.ftl
                             # add &sso=google,microsoft,github for provider buttons
+                            # add &user=jordan@example.com for the account chip
 pnpm build:jar              # dist_keycloak/arcforge-keycloak-theme.jar
 ```
 

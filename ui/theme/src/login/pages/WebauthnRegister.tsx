@@ -1,7 +1,7 @@
 import type { PageProps } from 'keycloakify/login/pages/PageProps'
 import type { KcContext } from '../KcContext'
 import type { I18n } from '../i18n'
-import { primaryButton, quietLink } from '../ui'
+import { lead, primaryButton, quietLink } from '../ui'
 
 type Props = PageProps<
   Extract<KcContext, { pageId: 'webauthn-register.ftl' }>,
@@ -70,7 +70,7 @@ export default function WebauthnRegister(props: Props) {
       classes={classes}
       headerNode={msgStr('webauthn-registration-title')}
     >
-      <p className='mb-6 text-muted-foreground'>
+      <p className={lead}>
         Your device asks for your fingerprint, face or screen lock.
       </p>
       <form id='register' action={url.loginAction} method='post'>
