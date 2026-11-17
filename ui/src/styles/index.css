@@ -13,8 +13,21 @@
   src: url('../assets/fonts/GeistPixel-Square.woff2') format('woff2');
 }
 
+/* Tiny5, the pixel face for live counts (the sidebar live box), chosen by
+   Samuel on 17 November 2026. SIL Open Font License 1.1, from the npm
+   package @fontsource/tiny5 5.3.0 (Latin only); the license is beside the
+   file. */
+@font-face {
+  font-family: 'Tiny5';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('../assets/fonts/Tiny5-Regular-latin.woff2') format('woff2');
+}
+
 @theme {
   --font-pixel: 'Geist Pixel', var(--mono), monospace;
+  --font-tiny: 'Tiny5', var(--mono), monospace;
 }
 
 /* Dark follows the theme engine's resolved mode. */
