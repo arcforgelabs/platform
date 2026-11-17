@@ -29,7 +29,7 @@ export function AppTitle() {
                 onClick={toggleSidebar}
                 className='flex h-12 w-full items-center rounded-md text-strong outline-hidden hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring'
               >
-                <ArcForgeWordmarkAF aria-hidden className='h-9 w-auto' />
+                <ArcForgeWordmarkAF aria-hidden className='h-8 w-auto' />
                 <span className='sr-only'>Expand sidebar</span>
               </button>
             </TooltipTrigger>
@@ -49,7 +49,7 @@ export function AppTitle() {
           aria-label='Arc Forge console home'
           className='flex min-w-0 flex-1 items-center gap-2.5 rounded-md outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring'
         >
-          <ArcForgeWordmark aria-hidden className='h-9 w-auto text-strong' />
+          <ArcForgeWordmark aria-hidden className='h-8 w-auto text-strong' />
         </Link>
         {isMobile ? (
           // The phone drawer closes with a cross, as before.
