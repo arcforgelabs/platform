@@ -21,13 +21,16 @@ restore-test  apply, plus the restore gate: a fresh offsite
 backup-on, backup-off, export, restore, backup-list
               a backup job the box's Owner or Admin asked for in the console
               (platform#1052). The backup runner (platform-backup-runner, root)
-              starts them; no sudo rule names them. Each runs the role's
+              starts all but restore; no sudo rule names them. Each runs the role's
               backup-jobs tag (tasks/backup-jobs.yml) and leaves the box's
               backup list in /var/lib/platform-customer-gateway/backups/<box id>/list.json.
               export also leaves export.tar.gz there: a plain stock archive with
               no box key. restore takes one listed backup key; a safety backup,
               a throwaway check and the switch come first, then the config and
-              checks tags write our box settings on top.
+              checks tags write our box settings on top. The console does not
+              start restore (Samuel, 17 November 2026): it is for the V0.5
+              support lane, where Arc Forge support restores by hand; V1 makes
+              it automatic.
 model-login   stock `openclaw models auth login --provider openai --method
               device-code --set-default` on the host, as the OpenClaw user. It
               shows OpenAI's link and a one-time code; the sign-in stays in

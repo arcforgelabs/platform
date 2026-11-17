@@ -27,8 +27,9 @@ A typed key is the owner's choice: it travels in the archive and in any download
 | `platform-customer-gateway backup-now` | Built, proven on c0test |
 | `platform-customer-gateway restore-test` (throwaway copy, then removed) | Built |
 | Console Backups page, Export button (`ui/src/lib/backups-api.ts`) | Built, live routes |
-| Live routes (#1052): on, off, back up now, restore, export, download | Built, off until turned on (below) |
-| Restore a box from one of its backups (`restore-test.py --switch`) | Built, off until turned on |
+| Live routes (#1052): on, off, back up now, export, download | Built, off until turned on (below) |
+| Restore from the console | Not in V0: the console answers 501 and asks the customer to contact support |
+| Restore by Arc Forge support (`platform-customer-gateway restore`, `restore-test.py --switch`) | Job built; the support lane is V0.5 |
 | Delete one backup or all | Not in V0: stock OpenClaw has no delete; the console answers 501 |
 | Import a backup into another box | Not built |
 
@@ -93,14 +94,17 @@ with stock `openclaw backup restore`, or back into the console with Import.
 
 ```text
 Console (Owner or Admin)          Worker (D1, R2)                    Gateway                         Box
-  Back up now / Restore / ---> backup_requests row  <--- GET ---  platform-backup-runner ---> platform-customer-gateway
-  Export / On / Off             (one open ask a box)    POST --->  (timer, every minute)        <mode> <box> main
+  Back up now / On / Off  ---> backup_requests row  <--- GET ---  platform-backup-runner ---> platform-customer-gateway
+  Export                        (one open ask a box)    POST --->  (timer, every minute)        <mode> <box> main
   Download (one day)       <--- arcforge-box-exports <--- PUT parts (32 MiB) <--- export.tar.gz <--- backup create --output
 ```
 
 - One ask at a time on a box. The Worker records it with an audit row; the
   gateway pulls it with the runner API token it already holds. No new key.
-- Restore: safety backup, `backup restore` of the named key into a fresh
+- Restore (Samuel, 17 November 2026): automatic restore is V1, not V0. In
+  V0.5, Arc Forge support restores by hand for a customer, once the support
+  lanes are built and tested. The console does not start a restore; the
+  support lane will run this job: safety backup, `backup restore` of the named key into a fresh
   folder, throwaway check on a spare port, then the switch: `gateway stop`,
   the live folder to `~/.openclaw-before-restore`, the restored state in
   place, `doctor --fix --non-interactive`, `gateway start`, RPC check. A
@@ -114,14 +118,16 @@ To turn on, one Deploy record, in order: apply `tofu/bootstrap` (the bucket
 and its delete rule), then `tofu/console` with `box_exports = true`, then
 `platform_backup_runner_enabled: true` for the gateway in a reviewed pull
 request and its role run. Prove it on c0test: Back up now, Export and
-Download, then Restore to the newest backup.
+Download. Restore is proven in the V0.5 support lane, not here.
 
 ## Build order
 
 1. Prove what a backup holds: `backup create --dry-run --json` on c0test (paths only).
 2. Keys file out of the state folder (this pull request).
 3. Live routes for #1052.
-4. Rebuild from backup: add the switch to the restore job.
+4. Rebuild from backup: the switch is in the restore job. V0.5: Arc Forge
+   support runs it for a customer through tested support lanes. V1:
+   automatic restore in the console (Samuel, 17 November 2026).
 5. V0 import: upload a stock backup file, or pick a backup of another box in the same account; then the import report. Size and OpenClaw version limits apply; no key scan in V0.
 6. Move Arc to the team server with step 5 (#792). Twilio is a V1 addition, not on Arc now (Samuel, 17 November 2026).
 

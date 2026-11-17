@@ -14,12 +14,12 @@ ask (ui/worker/routes/backups.ts). Each tick of the timer:
      on      backup-on     the 6-hourly schedule again
      off     backup-off    no new scheduled backup
      now     backup-now    one verified offsite backup
-     restore restore       safety backup, the named backup, throwaway check,
-                           switch; our box settings on top (needs the key)
      export  export        a plain stock archive, no box key (platform#1452)
    An export goes to the console's export bucket in parts
    (/api/runner/backups/<id>/upload), then the ask is done with its object.
-   Any other kind (delete: stock OpenClaw has none) fails.
+   Any other kind fails. Restore is not a console job (Samuel, 17 November
+   2026): Arc Forge support restores by hand in V0.5, automatic is V1. Delete:
+   stock OpenClaw has none.
 3. POST /api/runner/boxes/<box id>/backups: on or off, and the backup keys in
    the box's folder (names and times only), so the console shows them.
 
@@ -60,7 +60,7 @@ PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 BOX_ID = re.compile(r"[bc][0-9abcdefghjkmnpqrstvwxyz]{5}")
 POINT = re.compile(r"(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z-[0-9a-f]{8}\.tar\.gz")
-MODES = {"on": "backup-on", "off": "backup-off", "now": "backup-now", "restore": "restore", "export": "export"}
+MODES = {"on": "backup-on", "off": "backup-off", "now": "backup-now", "export": "export"}
 MAX_POINTS = 200
 
 
@@ -171,12 +171,11 @@ def one(console: Console, ask: dict, job=gateway, out: str = OUT) -> str:
     ask_id, box, kind, point = ask.get("id"), ask.get("box_id"), ask.get("kind"), ask.get("point")
     if not isinstance(ask_id, str) or not UUID.fullmatch(ask_id) or not isinstance(box, str) or not BOX_ID.fullmatch(box):
         raise Refused("the runner API gave an ask that is not the expected form")
-    if kind not in MODES or (kind == "restore") != isinstance(point, str) \
-            or kind == "restore" and not POINT.fullmatch(point):
+    if kind not in MODES or point is not None:
         console.report(ask_id, "failed")
         return "failed"
     console.report(ask_id, "running")
-    argv = [MODES[kind], box, "main", *([point] if kind == "restore" else [])]
+    argv = [MODES[kind], box, "main"]
     state, obj = ("done" if job(argv) == 0 else "failed"), None
     archive = os.path.join(out, box, "export.tar.gz")
     try:

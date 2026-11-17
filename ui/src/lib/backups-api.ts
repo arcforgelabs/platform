@@ -26,7 +26,7 @@ function live(client: Client) {
   }
 }
 
-const point = (claw: string, kind: 'manual' | 'before-restore') => {
+const point = (claw: string, kind: 'manual') => {
   const at = new Date().toISOString()
   return { id: `${claw}-${kind}-${at}`, at, kind }
 }
@@ -54,35 +54,6 @@ export function useBackUpNow() {
       update(client, claw, (b) => ({
         ...b,
         points: [point(claw, 'manual'), ...b.points],
-      }))
-    },
-    ...live(client),
-  })
-}
-
-// The Worker checks the typed name again: confirm is what the person typed.
-export function useRestore() {
-  const client = useQueryClient()
-  return useMutation({
-    mutationFn: async ({
-      claw,
-      point: id,
-      confirm,
-    }: {
-      claw: string
-      point: string
-      confirm: string
-    }) => {
-      if (!demo)
-        return sendJson<Asked>('POST', path(claw, '/restore'), {
-          point: id,
-          confirm,
-        })
-      const safety = point(claw, 'before-restore')
-      update(client, claw, (b) => ({
-        ...b,
-        points: [safety, ...b.points],
-        restore: { state: 'running', point: id, at: safety.at },
       }))
     },
     ...live(client),

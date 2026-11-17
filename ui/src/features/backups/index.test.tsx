@@ -88,36 +88,12 @@ describe('Backups page', () => {
       .toEqual([{ url: '/api/backups/acme', method: 'DELETE', body: {} }])
   })
 
-  it('restores only after the claw name is typed', async () => {
-    const sent = worker()
+  it('offers no restore button: support restores in V0', async () => {
     const s = await renderRoute('/backups', { backups })
-    await s
-      .getByRole('button', { name: /^Restore / })
-      .first()
-      .click()
     await expect
-      .element(s.getByText(/A backup of the claw as it is/))
+      .element(s.getByText(/To restore a backup, contact Arc Forge support/))
       .toBeVisible()
-    const go = s.getByRole('button', { name: 'Restore', exact: true })
-    await expect.element(go).toBeDisabled()
-    await s.getByLabelText('Type Acme assistant to confirm').fill('Acme')
-    await expect.element(go).toBeDisabled()
-    await s
-      .getByLabelText('Type Acme assistant to confirm')
-      .fill('Acme assistant')
-    await expect.element(go).toBeEnabled()
-    await go.click()
-    await expect
-      .element(s.getByText('Restore of Acme assistant started'))
-      .toBeVisible()
-    // The Worker checks the typed name again.
-    expect(sent).toEqual([
-      {
-        url: '/api/backups/acme/restore',
-        method: 'POST',
-        body: { point: 'p0', confirm: 'Acme assistant' },
-      },
-    ])
+    expect(document.querySelector('[aria-label^="Restore "]')).toBeNull()
   })
 
   it('holds the buttons while a job runs on the claw', async () => {
@@ -126,9 +102,6 @@ describe('Backups page', () => {
     await expect.element(s.getByText('Backup running.')).toBeVisible()
     await expect
       .element(s.getByRole('button', { name: 'Back up now' }))
-      .toBeDisabled()
-    await expect
-      .element(s.getByRole('button', { name: /^Restore / }).first())
       .toBeDisabled()
   })
 

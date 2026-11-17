@@ -1,6 +1,5 @@
 import { useState } from 'react'
 import {
-  ArchiveRestore,
   Download,
   EllipsisVertical,
   PowerOff,
@@ -14,7 +13,6 @@ import {
   exportLink,
   useDeleteBackups,
   useExportClaw,
-  useRestore,
   useSetBackups,
 } from '@/lib/backups-api'
 import {
@@ -48,15 +46,13 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import { More } from '@/components/more'
 import { Page, QueryView } from '@/components/page'
 
 // Backups just work (Samuel, 11 Nov 2026): every plan has them, on by
 // default; the plan sets how long they are kept. The customer may turn them
-// off, restore, delete or download. Arc Forge holds the encryption key in
-// OpenBao, so there is no key for the customer to keep. Keep the page brief:
+// off, back up now or export; Arc Forge support restores in V0. Arc Forge holds the
+// encryption key in OpenBao, so there is no key for the customer to keep. Keep the page brief:
 // details belong in the docs, not here.
 export function Backups() {
   const query = useBackups()
@@ -81,9 +77,9 @@ const when = (iso: string) =>
     timeStyle: 'short',
   })
 
-type Ask =
-  | { kind: 'restore'; point: BackupPoint }
-  | { kind: 'delete'; point?: BackupPoint }
+// Restore is not in the console in V0 (Samuel, 17 November 2026): Arc Forge
+// support restores by hand in V0.5; automatic restore is V1.
+type Ask = { kind: 'delete'; point?: BackupPoint }
 
 const done = (message: string, after?: () => void) => ({
   onSuccess: () => {
@@ -105,7 +101,6 @@ function ClawBackupCard({ backups: b }: { backups: ClawBackups }) {
       key={p.id}
       point={p}
       busy={!!b.job}
-      onRestore={() => setAsk({ kind: 'restore', point: p })}
       onDelete={() => setAsk({ kind: 'delete', point: p })}
     />
   )
@@ -171,6 +166,9 @@ function ClawBackupCard({ backups: b }: { backups: ClawBackups }) {
                 <div className='grid gap-2'>{b.points.slice(1).map(row)}</div>
               </More>
             )}
+            <p className='text-sm text-muted-foreground'>
+              To restore a backup, contact Arc Forge support with its time.
+            </p>
             <div className='flex flex-wrap gap-2'>
               <Button
                 variant='outline'
@@ -230,9 +228,6 @@ function ClawBackupCard({ backups: b }: { backups: ClawBackups }) {
       <CardFooter className='text-xs text-muted-foreground'>
         Deleted with the claw if the plan ends.
       </CardFooter>
-      {ask?.kind === 'restore' && (
-        <RestoreDialog backups={b} point={ask.point} close={close} />
-      )}
       {ask?.kind === 'delete' && (
         <DeleteDialog backups={b} point={ask.point} close={close} />
       )}
@@ -296,12 +291,10 @@ function ExportRow({
 function PointRow({
   point,
   busy,
-  onRestore,
   onDelete,
 }: {
   point: BackupPoint
   busy: boolean
-  onRestore: () => void
   onDelete: () => void
 }) {
   const at = when(point.at)
@@ -313,19 +306,14 @@ function PointRow({
         {point.kind === 'before-restore' && ' · made before a restore'}
         {point.kind === 'manual' && ' · made by you'}
       </span>
-      <Button
-        variant='outline'
-        size='sm'
-        className='ms-auto'
-        disabled={busy}
-        onClick={onRestore}
-        aria-label={`Restore ${at}`}
-      >
-        <ArchiveRestore /> Restore
-      </Button>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant='ghost' size='icon' aria-label={`More for ${at}`}>
+          <Button
+            variant='ghost'
+            size='icon'
+            className='ms-auto'
+            aria-label={`More for ${at}`}
+          >
             <EllipsisVertical />
           </Button>
         </DropdownMenuTrigger>
@@ -340,60 +328,6 @@ function PointRow({
         </DropdownMenuContent>
       </DropdownMenu>
     </div>
-  )
-}
-
-// GitHub-style retype check: a restore replaces the claw's current state.
-function RestoreDialog({
-  backups: b,
-  point,
-  close,
-}: {
-  backups: ClawBackups
-  point: BackupPoint
-  close: () => void
-}) {
-  const restore = useRestore()
-  const [typed, setTyped] = useState('')
-  const ok = typed.trim() === b.label
-  return (
-    <AlertDialog open onOpenChange={(open) => !open && close()}>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>
-            Restore {b.label} to {when(point.at)}?
-          </AlertDialogTitle>
-          <AlertDialogDescription>
-            Changes made after it are replaced. A backup of the claw as it is
-            now is made first.
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <div className='grid gap-2'>
-          <Label htmlFor='restore-confirm'>Type {b.label} to confirm</Label>
-          <Input
-            id='restore-confirm'
-            autoComplete='off'
-            value={typed}
-            onChange={(e) => setTyped(e.target.value)}
-          />
-        </div>
-        <AlertDialogFooter>
-          <AlertDialogCancel>Cancel</AlertDialogCancel>
-          <Button
-            variant='destructive'
-            disabled={!ok || restore.isPending}
-            onClick={() =>
-              restore.mutate(
-                { claw: b.claw, point: point.id, confirm: typed.trim() },
-                done(`Restore of ${b.label} started`, close)
-              )
-            }
-          >
-            Restore
-          </Button>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
   )
 }
 

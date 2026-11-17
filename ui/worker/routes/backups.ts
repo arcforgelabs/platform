@@ -3,7 +3,8 @@
 //   GET    /api/backups                       the boxes the person manages
 //   POST   /api/backups/:box          {on}    turn the schedule on or off
 //   POST   /api/backups/:box/now              back up now
-//   POST   /api/backups/:box/restore  {point, confirm}
+//   POST   /api/backups/:box/restore          501 in V0: Arc Forge support
+//                                             restores (V0.5); automatic in V1
 //   DELETE /api/backups/:box[/:point]         501 in V0: stock OpenClaw has
 //                                             no delete; retention prunes
 //   POST   /api/claws/:box/export             a fresh plain archive
@@ -310,15 +311,17 @@ export const handleBackups: Route = async (request, ctx) => {
     if (m.now) return await ask(ctx, db, await managedBox(ctx, m.now[1]), 'now')
     if (m.exp)
       return await ask(ctx, db, await managedBox(ctx, m.exp[1]), 'export')
-    // Restore: the person types the box name, as the page asks.
-    const record = await managedBox(ctx, m.restore![1])
-    const value = await body(request)
-    only(value, ['point', 'confirm'])
-    if (typeof value.point !== 'string' || !POINT_KEY.test(value.point))
-      throw new BadRequest('Pick a backup to restore')
-    if (value.confirm !== record.name && value.confirm !== record.label)
-      throw new BadRequest('Type the box name to confirm')
-    return await ask(ctx, db, record, 'restore', value.point)
+    // Restore (Samuel, 17 November 2026): not in V0. Arc Forge support
+    // restores by hand in V0.5, through tested support lanes; automatic
+    // restore is V1. The route stays, so the answer is clear.
+    await managedBox(ctx, m.restore![1])
+    return json(
+      {
+        error:
+          'Restore is not in the console yet. Contact Arc Forge support and name the backup time; we restore it for you.',
+      },
+      501
+    )
   } catch (e) {
     if (e instanceof BadRequest) return json({ error: e.message }, 400)
     throw e

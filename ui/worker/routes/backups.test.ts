@@ -211,26 +211,22 @@ describe('backup routes', () => {
     expect(request).toMatch(/^[0-9a-f-]{36}$/)
   })
 
-  it('a restore needs a real backup key and the typed box name', async () => {
-    const path = '/api/backups/cqrs00/restore'
-    expect(
-      (await call(OWNER, path, 'POST', { point: 'latest', confirm: 'cqrs00' }))
-        .status
-    ).toBe(400)
-    const wrong = await call(OWNER, path, 'POST', {
+  it('restore is support only in V0: it says so and records no ask', async () => {
+    const res = await call(OWNER, '/api/backups/cqrs00/restore', 'POST', {
       point: POINT,
-      confirm: 'nope',
+      confirm: 'Quarry',
     })
-    expect(wrong.status).toBe(400)
-    expect(((await wrong.json()) as { error: string }).error).toBe(
-      'Type the box name to confirm'
+    expect(res.status).toBe(501)
+    expect(((await res.json()) as { error: string }).error).toMatch(
+      /Contact Arc Forge support/
     )
     expect(
-      (await call(OWNER, path, 'POST', { point: POINT, confirm: 'Quarry' }))
-        .status
-    ).toBe(202)
-    const [box] = (await (await call(OWNER, '/api/backups')).json()) as Listed[]
-    expect(box.restore).toMatchObject({ state: 'running', point: POINT })
+      (await call(USER, '/api/backups/cqrs00/restore', 'POST', {})).status
+    ).toBe(403)
+    const rows = await db
+      .prepare('SELECT count(*) AS n FROM backup_requests')
+      .first<{ n: number }>()
+    expect(rows!.n).toBe(0)
   })
 
   it('says delete is not available yet, and records no ask', async () => {

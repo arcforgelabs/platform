@@ -79,9 +79,9 @@ class BackupRunnerTests(unittest.TestCase):
         br.run(br.Console(TOKEN, send=console), job=self.job(**job), out=self.out)
         return console
 
-    def test_a_restore_runs_one_fixed_job_with_its_key_then_reports_and_lists(self):
-        c = self.tick([{"id": ASK, "box_id": "cqrs00", "kind": "restore", "point": KEY}])
-        self.assertEqual(self.jobs, [["restore", "cqrs00", "main", KEY]])
+    def test_an_ask_runs_one_fixed_job_then_reports_and_lists(self):
+        c = self.tick([{"id": ASK, "box_id": "cqrs00", "kind": "off", "point": None}])
+        self.assertEqual(self.jobs, [["backup-off", "cqrs00", "main"]])
         self.assertEqual(c.calls[1:], [
             ("POST", f"/api/runner/backups/{ASK}", {"state": "running"}),
             ("POST", f"/api/runner/backups/{ASK}", {"state": "done"}),
@@ -123,9 +123,10 @@ class BackupRunnerTests(unittest.TestCase):
         self.assertEqual(self.jobs, [])
         self.assertEqual(c.calls[1:], [("POST", f"/api/runner/backups/{ASK}", {"state": "failed"})])
 
-    def test_a_restore_without_a_listed_key_runs_nothing(self):
-        for point in (None, "latest", "../" + KEY):
-            self.tick([{"id": ASK, "box_id": "cqrs00", "kind": "restore", "point": point}])
+    def test_a_restore_ask_runs_nothing_support_restores_in_v0(self):
+        for point in (None, KEY):
+            c = self.tick([{"id": ASK, "box_id": "cqrs00", "kind": "restore", "point": point}])
+            self.assertEqual(c.calls[1:], [("POST", f"/api/runner/backups/{ASK}", {"state": "failed"})])
         self.assertEqual(self.jobs, [])
 
     def test_bad_data_from_the_console_stops_the_tick(self):

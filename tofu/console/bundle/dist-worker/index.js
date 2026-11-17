@@ -23172,14 +23172,14 @@ var handleBackups = /* @__PURE__ */ __name(async (request, ctx) => {
       return await download(ctx, db, await managedBox(ctx, m.dl[1]), m.dl[2]);
     }
     if (m.schedule) {
-      const record2 = await managedBox(ctx, m.schedule[1]);
+      const record = await managedBox(ctx, m.schedule[1]);
       if (method === "DELETE") return notYet();
       if (method !== "POST") return json({ error: "method not allowed" }, 405);
-      const value2 = await body2(request);
-      only(value2, ["on"]);
-      if (typeof value2.on !== "boolean")
+      const value = await body2(request);
+      only(value, ["on"]);
+      if (typeof value.on !== "boolean")
         throw new BadRequest('send {"on": true | false}');
-      return await ask(ctx, db, record2, value2.on ? "on" : "off");
+      return await ask(ctx, db, record, value.on ? "on" : "off");
     }
     if (m.one) {
       if (method !== "DELETE") return json({ error: "method not allowed" }, 405);
@@ -23190,14 +23190,13 @@ var handleBackups = /* @__PURE__ */ __name(async (request, ctx) => {
     if (m.now) return await ask(ctx, db, await managedBox(ctx, m.now[1]), "now");
     if (m.exp)
       return await ask(ctx, db, await managedBox(ctx, m.exp[1]), "export");
-    const record = await managedBox(ctx, m.restore[1]);
-    const value = await body2(request);
-    only(value, ["point", "confirm"]);
-    if (typeof value.point !== "string" || !POINT_KEY.test(value.point))
-      throw new BadRequest("Pick a backup to restore");
-    if (value.confirm !== record.name && value.confirm !== record.label)
-      throw new BadRequest("Type the box name to confirm");
-    return await ask(ctx, db, record, "restore", value.point);
+    await managedBox(ctx, m.restore[1]);
+    return json(
+      {
+        error: "Restore is not in the console yet. Contact Arc Forge support and name the backup time; we restore it for you."
+      },
+      501
+    );
   } catch (e) {
     if (e instanceof BadRequest) return json({ error: e.message }, 400);
     throw e;
