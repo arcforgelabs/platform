@@ -423,6 +423,12 @@ Its boxes are Arc Forge's own boxes (tofu/console `internal_boxes`); each box's
 stack takes its user list from this account's box groups when its
 `account_access` is on (tofu/work-gateway and tofu/maintenance-gateway READMEs).
 
+The same owner also gets the Golden Test account: Organization `c0test`, the
+fixed ID of the test box `customers/c0test.yaml` (login: arcforge). A purchase
+would make a new account ID, so this stack makes it. The owner is the only
+member it sets, once; after that the Owner invites people and picks the box's
+users in the console, and an apply keeps them.
+
 ## Public staff lifecycle and identity ownership (#727/#848)
 
 The public realm is ordinary application identity, including staff. It grants no
