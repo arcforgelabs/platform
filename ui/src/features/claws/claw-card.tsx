@@ -96,9 +96,17 @@ export function ClawActions({
   const exportClaw = useExportClaw()
   return (
     <>
-      <Button asChild variant='outline' className={cn(grow && 'flex-1')}>
+      {/* As the Home card's Open: a dark pill with the accent lobster and
+          accent text. */}
+      <Button
+        asChild
+        className={cn(
+          'rounded-full border border-primary/25 bg-background px-5 text-primary hover:bg-primary/10',
+          grow && 'min-w-32'
+        )}
+      >
         <a href={claw.url} target='_blank' rel='noopener noreferrer'>
-          <OpenClawMark className='size-[18px] text-primary' /> Open
+          <OpenClawMark className='size-4' /> Open
         </a>
       </Button>
       <DropdownMenu modal={false}>
@@ -106,6 +114,7 @@ export function ClawActions({
           <Button
             variant='ghost'
             size='icon'
+            className={cn('rounded-full', grow && 'ms-auto')}
             aria-label={`More for ${claw.label}`}
           >
             <Ellipsis />
