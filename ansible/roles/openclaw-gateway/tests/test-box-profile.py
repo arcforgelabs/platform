@@ -116,6 +116,8 @@ class Identity(unittest.TestCase):
             ('wrong host', 'prod-gw-cqrs00-01', self.box(), good),
             ('another account id as box id', 'prod-gw-cacme0-02', self.box(id='cacme0'), good),
             ('unknown build type', 'prod-gw-b4x9tz-02', self.box(build='metal'), good),
+            # The pinned OpenClaw refuses Cloudflare's email-code identity (c0test, 16 Nov 2026).
+            ('email code sign-in', 'prod-gw-cacme0-02', {'id': 'cacme0', 'instance': '02', 'login': 'email_code', 'agent_name': 'Acme', 'support_email': 'support@arcforge.example', 'staff': {'emails': ['ann@quarry.example']}}, good),
         ]:
             with self.subTest(name):
                 self.assertNotEqual(self.check(host, customer, users).returncode, 0)
