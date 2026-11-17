@@ -1,0 +1,389 @@
+import { Miniflare, convertV4MiniflareOptions } from 'miniflare'
+import { readFileSync } from 'node:fs'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { handleApi, type Env } from '../index'
+import type { AccountsDirectory, Role } from '../keycloak'
+import { handleRunner } from '../runner'
+
+const OWNER = '11111111-1111-4111-8111-111111111111'
+const ADMIN = '22222222-2222-4222-8222-222222222222'
+const USER = '33333333-3333-4333-8333-333333333333'
+const OUTSIDER = '55555555-5555-4555-8555-555555555555'
+const ORIGIN = 'https://platform.example'
+const POINT = '20261117T060000Z-a1b2c3d4.tar.gz'
+
+const records = [
+  {
+    name: 'cqrs00',
+    account: 'cqrs00',
+    label: 'Quarry',
+    hostname: 'cqrs00.arcforge.space',
+  },
+  {
+    name: 'b4x9tz',
+    account: 'cqrs00',
+    label: 'Sales',
+    hostname: 'b4x9tz.arcforge.space',
+  },
+  {
+    name: 'bzzz00',
+    account: 'czed00',
+    label: 'Zed',
+    hostname: 'bzzz00.arcforge.space',
+  },
+]
+
+let mf: Miniflare
+let db: D1Database
+let bucket: R2Bucket
+
+beforeAll(async () => {
+  mf = new Miniflare(
+    convertV4MiniflareOptions({
+      workers: [
+        {
+          name: 'backups-d1',
+          modules: true,
+          compatibilityDate: '2026-10-01',
+          script: 'export default { fetch() { return new Response("") } }',
+          d1Databases: { CHECKOUT_DB: 'backups' },
+          r2Buckets: { BOX_EXPORTS: 'exports' },
+        },
+      ],
+    })
+  )
+  db = (await mf.getD1Database(
+    'CHECKOUT_DB',
+    'backups-d1'
+  )) as unknown as D1Database
+  bucket = (await mf.getR2Bucket(
+    'BOX_EXPORTS',
+    'backups-d1'
+  )) as unknown as R2Bucket
+  for (const file of ['0003_account_audit.sql', '0010_box_backups.sql']) {
+    const sql = readFileSync(`worker/migrations/${file}`, 'utf8').replace(
+      /^--.*$/gm,
+      ''
+    )
+    await db.batch(
+      sql
+        .split(';')
+        .filter((s) => s.trim())
+        .map((s) => db.prepare(s))
+    )
+  }
+}, 60000)
+afterAll(async () => {
+  await mf?.dispose()
+})
+beforeEach(async () => {
+  await db.batch([
+    db.prepare('DELETE FROM backup_requests'),
+    db.prepare('DELETE FROM box_backups'),
+    db.prepare('DELETE FROM account_audit'),
+  ])
+})
+
+const roles: Record<string, Role> = {
+  [OWNER]: 'owner',
+  [ADMIN]: 'admin',
+  [USER]: 'member',
+}
+const dir = {
+  roleOf: async (account: string, uid: string) =>
+    account === 'cqrs00' ? (roles[uid] ?? null) : null,
+  accountsOf: async (uid: string) =>
+    roles[uid] ? [{ id: 'cqrs00', name: 'Quarry', role: roles[uid] }] : [],
+} as unknown as AccountsDirectory
+
+const env = (over: Partial<Env> = {}): Env =>
+  ({
+    ASSETS: {} as Fetcher,
+    CLAWS: {
+      get: async () => JSON.stringify(records),
+    } as unknown as KVNamespace,
+    ACCESS_TEAM_DOMAIN: 'https://team.cloudflareaccess.com',
+    ACCESS_AUD: 'aud',
+    CONSOLE_ORIGIN: ORIGIN,
+    CHECKOUT_DB: db,
+    BOX_EXPORTS: bucket,
+    RUNNER_ACCESS_AUD: 'runner-aud',
+    RUNNER_CLIENT_ID: 'runner.access',
+    ...over,
+  }) as unknown as Env
+
+function init(method: string, body?: unknown): RequestInit {
+  if (body === undefined) return { method, headers: { origin: ORIGIN } }
+  const text = JSON.stringify(body)
+  return {
+    method,
+    body: text,
+    headers: {
+      origin: ORIGIN,
+      'content-type': 'application/json',
+      'content-length': String(text.length),
+    },
+  }
+}
+
+const call = (
+  uid: string,
+  path: string,
+  method = 'GET',
+  body?: unknown,
+  e = env()
+) =>
+  handleApi(new Request(`${ORIGIN}${path}`, init(method, body)), e, {
+    verify: async () => ({
+      email: 'x@quarry.example',
+      name: 'x',
+      uid,
+      orgs: ['cqrs00'],
+    }),
+    directory: dir,
+  })
+
+const runner = (path: string, method = 'GET', body?: unknown) =>
+  handleRunner(new Request(`${ORIGIN}${path}`, init(method, body)), env(), {
+    verify: async () => {},
+  })
+
+type Listed = {
+  claw: string
+  state: string
+  points: { id: string }[]
+  job?: { kind: string; state: string }
+  restore?: { state: string; point: string }
+  export?: { id: string; state: string }
+}
+
+describe('backup routes', () => {
+  it('lists the boxes an Owner or Admin manages, on by default', async () => {
+    for (const uid of [OWNER, ADMIN]) {
+      const res = await call(uid, '/api/backups')
+      expect(res.status).toBe(200)
+      const boxes = (await res.json()) as Listed[]
+      expect(boxes.map((b) => b.claw)).toEqual(['cqrs00', 'b4x9tz'])
+      expect(boxes[0]).toMatchObject({ state: 'on', points: [] })
+    }
+    expect(await (await call(USER, '/api/backups')).json()).toEqual([])
+  })
+
+  it('a User or an outsider cannot act on a box; another account is not found', async () => {
+    expect(
+      (await call(USER, '/api/backups/cqrs00/now', 'POST', {})).status
+    ).toBe(403)
+    expect(
+      (await call(OUTSIDER, '/api/backups/cqrs00/now', 'POST', {})).status
+    ).toBe(404)
+    expect(
+      (await call(OWNER, '/api/backups/bzzz00/now', 'POST', {})).status
+    ).toBe(404)
+    expect(
+      (await call(OWNER, '/api/claws/bzzz00/export', 'POST', {})).status
+    ).toBe(404)
+    const rows = await db
+      .prepare('SELECT count(*) AS n FROM backup_requests')
+      .first<{ n: number }>()
+    expect(rows!.n).toBe(0)
+  })
+
+  it('records one ask at a time per box, with an audit row', async () => {
+    const res = await call(ADMIN, '/api/backups/cqrs00/now', 'POST', {})
+    expect(res.status).toBe(202)
+    const { request } = (await res.json()) as { request: string }
+    expect(
+      (await call(OWNER, '/api/backups/cqrs00', 'POST', { on: false })).status
+    ).toBe(409)
+    // Another box is free.
+    expect(
+      (await call(OWNER, '/api/backups/b4x9tz', 'POST', { on: false })).status
+    ).toBe(202)
+    const audit = await db
+      .prepare('SELECT action, target FROM account_audit ORDER BY at')
+      .all()
+    expect(audit.results).toEqual([
+      { action: 'backup.now', target: 'cqrs00' },
+      { action: 'backup.off', target: 'b4x9tz' },
+    ])
+    const [box] = (await (await call(OWNER, '/api/backups')).json()) as Listed[]
+    expect(box.job).toEqual({ kind: 'now', state: 'queued' })
+    expect(request).toMatch(/^[0-9a-f-]{36}$/)
+  })
+
+  it('a restore needs a real backup key and the typed box name', async () => {
+    const path = '/api/backups/cqrs00/restore'
+    expect(
+      (await call(OWNER, path, 'POST', { point: 'latest', confirm: 'cqrs00' }))
+        .status
+    ).toBe(400)
+    const wrong = await call(OWNER, path, 'POST', {
+      point: POINT,
+      confirm: 'nope',
+    })
+    expect(wrong.status).toBe(400)
+    expect(((await wrong.json()) as { error: string }).error).toBe(
+      'Type the box name to confirm'
+    )
+    expect(
+      (await call(OWNER, path, 'POST', { point: POINT, confirm: 'Quarry' }))
+        .status
+    ).toBe(202)
+    const [box] = (await (await call(OWNER, '/api/backups')).json()) as Listed[]
+    expect(box.restore).toMatchObject({ state: 'running', point: POINT })
+  })
+
+  it('says delete is not available yet, and records no ask', async () => {
+    const one = await call(OWNER, `/api/backups/cqrs00/${POINT}`, 'DELETE')
+    expect(one.status).toBe(501)
+    expect(((await one.json()) as { error: string }).error).toMatch(
+      /not available yet/
+    )
+    expect((await call(OWNER, '/api/backups/cqrs00', 'DELETE')).status).toBe(
+      501
+    )
+    // Still only for the box's Owners and Admins.
+    expect((await call(USER, '/api/backups/cqrs00', 'DELETE')).status).toBe(403)
+    const rows = await db
+      .prepare('SELECT count(*) AS n FROM backup_requests')
+      .first<{ n: number }>()
+    expect(rows!.n).toBe(0)
+  })
+})
+
+describe('backup runner routes and export download', () => {
+  it('the runner pulls asks, reports progress and the box list', async () => {
+    await call(OWNER, '/api/backups/cqrs00/now', 'POST', {})
+    const { requests } = (await (
+      await runner('/api/runner/backups')
+    ).json()) as {
+      requests: { id: string; box_id: string; kind: string }[]
+    }
+    expect(requests).toMatchObject([{ box_id: 'cqrs00', kind: 'now' }])
+    const id = requests[0].id
+    expect(
+      (await runner(`/api/runner/backups/${id}`, 'POST', { state: 'running' }))
+        .status
+    ).toBe(200)
+    expect(
+      (await runner(`/api/runner/backups/${id}`, 'POST', { state: 'done' }))
+        .status
+    ).toBe(200)
+    // Finished stays finished; the same report again is fine.
+    expect(
+      (await runner(`/api/runner/backups/${id}`, 'POST', { state: 'done' }))
+        .status
+    ).toBe(200)
+    expect(
+      (await runner(`/api/runner/backups/${id}`, 'POST', { state: 'failed' }))
+        .status
+    ).toBe(409)
+    const report = {
+      state: 'on',
+      points: [{ id: POINT, at: '2026-11-17T06:00:00Z', kind: 'manual' }],
+    }
+    expect(
+      (await runner('/api/runner/boxes/cqrs00/backups', 'POST', report)).status
+    ).toBe(200)
+    const bad = {
+      state: 'on',
+      points: [{ id: '../x', at: 'now', kind: 'manual' }],
+    }
+    expect(
+      (await runner('/api/runner/boxes/cqrs00/backups', 'POST', bad)).status
+    ).toBe(400)
+    const [box] = (await (await call(OWNER, '/api/backups')).json()) as Listed[]
+    expect(box.points.map((p) => p.id)).toEqual([POINT])
+    expect(box.job).toBeUndefined()
+  })
+
+  it('a done export downloads once the runner names its archive', async () => {
+    const { request } = (await (
+      await call(OWNER, '/api/claws/cqrs00/export', 'POST', {})
+    ).json()) as {
+      request: string
+    }
+    const path = `/api/claws/cqrs00/export/${request}`
+    expect((await call(OWNER, path)).status).toBe(404)
+    // A done export must name its own archive.
+    expect(
+      (
+        await runner(`/api/runner/backups/${request}`, 'POST', {
+          state: 'done',
+        })
+      ).status
+    ).toBe(400)
+    const other = 'exports/b4x9tz/' + request + '.tar.gz'
+    expect(
+      (
+        await runner(`/api/runner/backups/${request}`, 'POST', {
+          state: 'done',
+          object: other,
+        })
+      ).status
+    ).toBe(400)
+    const object = `exports/cqrs00/${request}.tar.gz`
+    const report = (body: unknown) =>
+      runner(`/api/runner/backups/${request}`, 'POST', body)
+    // Not in the bucket yet: not done.
+    expect((await report({ state: 'done', object })).status).toBe(400)
+    // An upload needs the ask running first.
+    const start = () =>
+      runner(`/api/runner/backups/${request}/upload`, 'POST', {})
+    expect((await start()).status).toBe(400)
+    expect((await report({ state: 'running' })).status).toBe(200)
+    const { upload, part_bytes } = (await (await start()).json()) as {
+      upload: string
+      part_bytes: number
+    }
+    expect(part_bytes).toBe(32 * 1024 * 1024)
+    const put = await handleRunner(
+      new Request(
+        `${ORIGIN}/api/runner/backups/${request}/upload/1?upload=${encodeURIComponent(upload)}`,
+        {
+          method: 'PUT',
+          body: 'synthetic archive',
+          headers: { 'content-length': '17' },
+        }
+      ),
+      env(),
+      { verify: async () => {} }
+    )
+    expect(put.status).toBe(200)
+    const { etag } = (await put.json()) as { etag: string }
+    const finish = (parts: unknown) =>
+      runner(`/api/runner/backups/${request}/upload/done`, 'POST', {
+        upload,
+        parts,
+      })
+    expect((await finish([{ part: 2, etag }])).status).toBe(400)
+    expect(await (await finish([{ part: 1, etag }])).json()).toEqual({ object })
+    expect((await report({ state: 'done', object })).status).toBe(200)
+    const res = await call(OWNER, path)
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-disposition')).toContain(
+      'cqrs00-openclaw-backup.tar.gz'
+    )
+    expect(await res.text()).toBe('synthetic archive')
+    expect((await call(USER, path)).status).toBe(403)
+    // After a day the link is gone.
+    await db
+      .prepare('UPDATE backup_requests SET updated_at = ? WHERE id = ?')
+      .bind(Date.now() - 25 * 60 * 60 * 1000, request)
+      .run()
+    expect((await call(OWNER, path)).status).toBe(404)
+    const [box] = (await (await call(OWNER, '/api/backups')).json()) as Listed[]
+    expect(box.export).toMatchObject({ id: request, state: 'expired' })
+  })
+
+  it('answers 404 with no database', async () => {
+    const res = await call(
+      OWNER,
+      '/api/backups',
+      'GET',
+      undefined,
+      env({ CHECKOUT_DB: undefined })
+    )
+    expect(res.status).toBe(404)
+  })
+})

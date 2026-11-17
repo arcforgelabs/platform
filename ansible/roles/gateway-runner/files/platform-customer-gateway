@@ -2,6 +2,8 @@
 """Run the OpenClaw Gateway playbook on one customer host, from a commit on main. Root only.
 
     sudo platform-customer-gateway check|apply|users|sandbox-test|backup-now|restore-test|model-login <box id> main|<40-character commit on main>
+    platform-customer-gateway backup-on|backup-off|export|backup-list <box id> main|<commit>
+    platform-customer-gateway restore <box id> main|<commit> <backup key>
 
 check         ansible-playbook playbooks/openclaw-gateway.yml -e customer=<box id> --check --diff
               (read-only: it takes the box lock shared, so checks on one box run together)
@@ -16,6 +18,16 @@ backup-now    a short apply (preflight, backups and checks tags), plus one stock
 restore-test  apply, plus the restore gate: a fresh offsite
               backup restores and answers as a throwaway Gateway on the host,
               which is then removed. It must pass before a customer goes live.
+backup-on, backup-off, export, restore, backup-list
+              a backup job the box's Owner or Admin asked for in the console
+              (platform#1052). The backup runner (platform-backup-runner, root)
+              starts them; no sudo rule names them. Each runs the role's
+              backup-jobs tag (tasks/backup-jobs.yml) and leaves the box's
+              backup list in /var/lib/platform-customer-gateway/backups/<box id>/list.json.
+              export also leaves export.tar.gz there: a plain stock archive with
+              no box key. restore takes one listed backup key; a safety backup,
+              a throwaway check and the switch come first, then the config and
+              checks tags write our box settings on top.
 model-login   stock `openclaw models auth login --provider openai --method
               device-code --set-default` on the host, as the OpenClaw user. It
               shows OpenAI's link and a one-time code; the sign-in stays in
@@ -99,7 +111,12 @@ CLIENT_ID = re.compile(r"c[a-z0-9]{5}")
 # A box: the account's client ID (version 1, or the first box) or b + 5.
 BOX_ID = re.compile(r"[bc][0-9abcdefghjkmnpqrstvwxyz]{5}")
 BILLING_LOCKS = "/var/lib/arcforge/billing-locks"
-MODES = ("check", "apply", "users", "sandbox-test", "backup-now", "restore-test", "model-login")
+MODES = ("check", "apply", "users", "sandbox-test", "backup-now", "restore-test", "model-login",
+         "backup-on", "backup-off", "export", "restore", "backup-list")
+# Console backup jobs (tasks/backup-jobs.yml): the mode and the job it runs.
+BACKUP_JOBS = {"backup-on": "on", "backup-off": "off", "export": "export", "restore": "restore", "backup-list": "list"}
+# A stock offsite backup key (docs/cli/backup.md).
+POINT = re.compile(r"\d{8}T\d{6}Z-[0-9a-f]{8}\.tar\.gz")
 DEPLOY_KEY = "/root/.ssh/customers-deploy"
 # Fixed: no argument of the operator reaches the host's shell.
 MODEL_LOGIN = ("sudo -n -u openclaw -H bash -lc 'export XDG_RUNTIME_DIR=/run/user/$(id -u);"
@@ -144,9 +161,12 @@ def load_role_self(path: str = ROLE_SELF):
     return module
 
 
-def parse(argv: list[str]) -> tuple[str, str, str]:
-    if len(argv) == 3 and argv[0] in MODES and BOX_ID.fullmatch(argv[1]) and REF.fullmatch(argv[2]):
-        return argv[0], argv[1], argv[2]
+def parse(argv: list[str]) -> tuple[str, str, str, str]:
+    if len(argv) == 3 and argv[0] in MODES and argv[0] != "restore" and BOX_ID.fullmatch(argv[1]) and REF.fullmatch(argv[2]):
+        return argv[0], argv[1], argv[2], ""
+    if len(argv) == 4 and argv[0] == "restore" and BOX_ID.fullmatch(argv[1]) and REF.fullmatch(argv[2]) \
+            and POINT.fullmatch(argv[3]):
+        return argv[0], argv[1], argv[2], argv[3]
     raise SystemExit(__doc__.split("\n\n")[1])
 
 
@@ -701,7 +721,8 @@ def team_layout(dest: str, env: dict) -> int:
 
 
 def main(argv: list[str]) -> int:
-    return run_gateway(*parse(argv))
+    mode, client, sha, point = parse(argv)
+    return run_gateway(mode, client, sha, point=point)
 
 
 # A short job (platform side-by-side step C): a mode that changes one area runs only the
@@ -710,24 +731,31 @@ def main(argv: list[str]) -> int:
 # runs config, so a rotated storage key or a new backup folder is in place before the
 # backup. Every other writing mode, and every team or maintenance run (their release and
 # source drift checks are in the openclaw area), runs the whole playbook.
-MODE_TAGS = {"users": "preflight,config,checks", "backup-now": "preflight,config,backups,checks"}
+MODE_TAGS = {"users": "preflight,config,checks", "backup-now": "preflight,config,backups,checks",
+             "backup-on": "preflight,backup-jobs", "backup-off": "preflight,backup-jobs",
+             "export": "preflight,backup-jobs", "backup-list": "preflight,backup-jobs",
+             "restore": "preflight,backup-jobs,config,checks"}
 # A read-only mode takes its box lock shared, so read-only runs on one box run together.
 # Every other mode writes and takes it alone.
 READ_MODES = ("check",)
 
 
-def run_gateway(mode: str, client: str, sha: str, maintenance: bool = False, team: bool = False) -> int:
+def run_gateway(mode: str, client: str, sha: str, maintenance: bool = False, team: bool = False,
+                point: str = "") -> int:
     made = []
     try:
-        return _run_gateway(mode, client, sha, maintenance, team, made)
+        return _run_gateway(mode, client, sha, maintenance, team, made, point)
     finally:
         for folder in made:
             shutil.rmtree(folder, ignore_errors=True)
 
 
-def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool, made: list) -> int:
+def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool, made: list, point: str = "") -> int:
     valid_target = client == TEAM_HOST if team else client == MAINTENANCE_HOST if maintenance else BOX_ID.fullmatch(client)
-    modes = (*MODES, "layout", "keys", "tunnel-proof", "tunnel-proof-cleanup") if team else (*MODES, "keys") if maintenance else MODES
+    base_modes = tuple(m for m in MODES if m not in BACKUP_JOBS)
+    modes = (*base_modes, "layout", "keys", "tunnel-proof", "tunnel-proof-cleanup") if team else (*base_modes, "keys") if maintenance else MODES
+    if mode == "restore" and not POINT.fullmatch(point) or mode != "restore" and point:
+        raise SystemExit("invalid Gateway deployment request")
     if maintenance and team or not valid_target or mode not in modes or not REF.fullmatch(sha):
         raise SystemExit("invalid Gateway deployment request")
     if os.geteuid() != 0:
@@ -851,6 +879,15 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
             extra["openclaw_gateway_backup_now"] = True
         if mode == "restore-test":
             extra["openclaw_gateway_restore_test"] = True
+        if mode in BACKUP_JOBS:
+            # The job's files on the gateway: a fresh root-only folder per box.
+            out = os.path.join(WORK, "backups", client)
+            shutil.rmtree(out, ignore_errors=True)
+            os.makedirs(out, 0o700)
+            os.chmod(os.path.dirname(out), 0o700)
+            extra.update(openclaw_gateway_backup_job=BACKUP_JOBS[mode], openclaw_gateway_backup_out=out)
+            if point:
+                extra["openclaw_gateway_restore_point"] = point
         playbook = "playbooks/team-gateway.yml" if team else "playbooks/maintenance-gateway.yml" if maintenance else "playbooks/openclaw-gateway.yml"
         cmd = ["ansible-playbook", playbook, "--extra-vars", json.dumps(extra), *users_args]
         if mode == "check":

@@ -26,6 +26,7 @@ variables {
   order_runner_api = false
   checkout_open    = false
   credits          = false
+  box_exports      = false
   # No Worker and no address, as before the first deployment.
   console_bundle_dir = ""
   serve_hostname     = false
@@ -655,4 +656,27 @@ run "sentry_address_must_be_sentry" {
   }
 
   expect_failures = [var.sentry_dsn]
+}
+
+run "no_export_bucket_when_off" {
+  command = plan
+  variables { console_bundle_dir = "tests/fixtures/bundle" }
+
+  assert {
+    condition     = !contains([for b in cloudflare_workers_script.console["console"].bindings : b.name], "BOX_EXPORTS")
+    error_message = "No BOX_EXPORTS binding until box_exports is true."
+  }
+}
+
+run "export_bucket_bound_when_on" {
+  command = plan
+  variables {
+    console_bundle_dir = "tests/fixtures/bundle"
+    box_exports        = true
+  }
+
+  assert {
+    condition     = one([for b in cloudflare_workers_script.console["console"].bindings : b.bucket_name if b.name == "BOX_EXPORTS"]) == "arcforge-box-exports"
+    error_message = "box_exports binds the bootstrap export bucket as the R2 binding BOX_EXPORTS."
+  }
 }

@@ -1,0 +1,1 @@
+import{n as e}from"./reports-DUbZe_Hy.js";var t=e;export{t as component};

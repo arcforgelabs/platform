@@ -913,6 +913,8 @@ var MATRIX = {
   "boxes.read": ["owner", "admin", "member"],
   "boxes.users.manage": ["owner", "admin"],
   "boxes.buy": ["owner"],
+  // Back up, restore, delete and export a box (routes/backups.ts).
+  "boxes.backups.manage": ["owner", "admin"],
   // The account's sign-in rule (keycloak.ts): the Owner's choice.
   "signin.manage": ["owner"],
   // The card, the invoices and a cancel (Stripe customer portal).
@@ -951,8 +953,8 @@ var headers = {
   "cache-control": "no-store",
   "x-content-type-options": "nosniff"
 };
-function json(body4, status2 = 200) {
-  return new Response(JSON.stringify(body4), { status: status2, headers });
+function json(body5, status2 = 200) {
+  return new Response(JSON.stringify(body5), { status: status2, headers });
 }
 __name(json, "json");
 
@@ -1407,12 +1409,12 @@ var HttpClientResponse = class {
   toJSON() {
     throw new Error("toJSON not implemented.");
   }
-  _parseResponseBody(body4) {
+  _parseResponseBody(body5) {
     try {
-      return JSON.parse(body4);
+      return JSON.parse(body5);
     } catch (e) {
       if (e instanceof Error) {
-        e.rawBody = body4;
+        e.rawBody = body5;
       }
       throw e;
     }
@@ -1535,11 +1537,11 @@ var FetchHttpClient = class _FetchHttpClient extends HttpClient {
     const url = new URL(`${isInsecureConnection ? "http" : "https"}://${host}${path}`);
     url.port = port;
     const methodHasPayload = method == "POST" || method == "PUT" || method == "PATCH";
-    const body4 = requestData || (methodHasPayload ? "" : void 0);
+    const body5 = requestData || (methodHasPayload ? "" : void 0);
     const { res, requestTimeout } = await this._fetchFn(url.toString(), {
       method,
       headers: parseHeadersForFetch(headers2),
-      body: body4
+      body: body5
     }, timeout);
     return new FetchHttpClientResponse(res, requestTimeout);
   }
@@ -1559,12 +1561,12 @@ var FetchHttpClientResponse = class _FetchHttpClientResponse extends HttpClientR
   dispose() {
     this._requestTimeout.release();
     this._requestTimeout.abort?.();
-    const body4 = this._res.body;
-    if (body4 && typeof body4.cancel === "function" && !body4.locked) {
-      body4.cancel().catch(() => {
+    const body5 = this._res.body;
+    if (body5 && typeof body5.cancel === "function" && !body5.locked) {
+      body5.cancel().catch(() => {
       });
-    } else if (body4 && typeof body4.destroy === "function") {
-      body4.destroy();
+    } else if (body5 && typeof body5.destroy === "function") {
+      body5.destroy();
     }
   }
   toStream(streamCompleteCallback) {
@@ -20935,14 +20937,14 @@ function configured(env) {
 }
 __name(configured, "configured");
 function metronomeClient(key) {
-  return async (method, path, body4) => {
+  return async (method, path, body5) => {
     const res = await fetch(METRONOME + path, {
       method,
       headers: {
         authorization: "Bearer " + key,
         "content-type": "application/json"
       },
-      body: body4 === void 0 ? void 0 : JSON.stringify(body4),
+      body: body5 === void 0 ? void 0 : JSON.stringify(body5),
       signal: AbortSignal.timeout(1e4)
     });
     const text3 = await res.text();
@@ -21003,12 +21005,12 @@ async function ensureContract(db, metronome, mc, accountId, now) {
   });
   if (made.status === 200) contract = text(at(made.data, "data", "id"));
   else if (made.status === 409) {
-    const list = await metronome("POST", "/v2/contracts/list", {
+    const list2 = await metronome("POST", "/v2/contracts/list", {
       customer_id: customer
     });
     contract = text(
       at(
-        rows(at(list.data, "data")).find(
+        rows(at(list2.data, "data")).find(
           (c) => at(c, "rate_card_id") === mc.rate_card_id
         ),
         "id"
@@ -21348,9 +21350,9 @@ function scrubEvent(event) {
     out.contexts = keep;
   }
   const crumbs = event.breadcrumbs;
-  const list = Array.isArray(crumbs) ? crumbs : isObject3(crumbs) ? crumbs.values : void 0;
-  if (Array.isArray(list))
-    out.breadcrumbs = list.filter(isObject3).filter((b) => b.category === "navigation").slice(-20).map((b) => {
+  const list2 = Array.isArray(crumbs) ? crumbs : isObject3(crumbs) ? crumbs.values : void 0;
+  if (Array.isArray(list2))
+    out.breadcrumbs = list2.filter(isObject3).filter((b) => b.category === "navigation").slice(-20).map((b) => {
       const data = isObject3(b.data) ? b.data : {};
       return {
         category: "navigation",
@@ -21361,8 +21363,8 @@ function scrubEvent(event) {
   return out;
 }
 __name(scrubEvent, "scrubEvent");
-function rewriteEnvelope(body4, dsn) {
-  const lines = body4.split("\n");
+function rewriteEnvelope(body5, dsn) {
+  const lines = body5.split("\n");
   let header;
   try {
     header = JSON.parse(lines[0]);
@@ -21441,9 +21443,9 @@ async function handleErrorReport(request, env, fetcher = fetch) {
     return new Response(null, { status: 413 });
   const target = parseDsn(env.SENTRY_DSN);
   if (!target) return new Response(null, { status: 204 });
-  const body4 = await readCapped(request, MAX_REPORT);
-  if (body4 === null) return new Response(null, { status: 413 });
-  const envelope = rewriteEnvelope(body4, target.dsn);
+  const body5 = await readCapped(request, MAX_REPORT);
+  if (body5 === null) return new Response(null, { status: 413 });
+  const envelope = rewriteEnvelope(body5, target.dsn);
   if (!envelope) return new Response(null, { status: 400 });
   const res = await forward(target, envelope, fetcher);
   return new Response(null, { status: res.ok ? 200 : 502 });
@@ -21497,10 +21499,10 @@ async function reportPurchase(order, env, fetcher = fetch) {
   );
 }
 __name(reportPurchase, "reportPurchase");
-async function send(body4, env, fetcher) {
+async function send(body5, env, fetcher) {
   const target = parseDsn(env.SENTRY_DSN);
   if (!target) return;
-  const event = JSON.stringify(body4);
+  const event = JSON.stringify(body5);
   const envelope = [
     JSON.stringify({ dsn: target.dsn, sent_at: (/* @__PURE__ */ new Date()).toISOString() }),
     JSON.stringify({
@@ -21605,11 +21607,11 @@ function checkoutTax(env, behaviour) {
 __name(checkoutTax, "checkoutTax");
 async function australiaRegistered(stripe) {
   try {
-    const list = await stripe.tax.registrations.list({
+    const list2 = await stripe.tax.registrations.list({
       status: "active",
       limit: 100
     });
-    return list.data.some((r) => r.country === "AU");
+    return list2.data.some((r) => r.country === "AU");
   } catch {
     return false;
   }
@@ -21729,8 +21731,8 @@ async function verifyHuman(request, env, token) {
       signal: AbortSignal.timeout(1e4)
     }
   );
-  const body4 = await result.json();
-  if (!result.ok || body4.success !== true || body4.hostname !== new URL(env.CHECKOUT_ORIGIN).hostname || body4.action !== "checkout")
+  const body5 = await result.json();
+  if (!result.ok || body5.success !== true || body5.hostname !== new URL(env.CHECKOUT_ORIGIN).hostname || body5.action !== "checkout")
     reject2(400, "Security check failed. Try again.");
 }
 __name(verifyHuman, "verifyHuman");
@@ -21989,12 +21991,12 @@ async function handleCheckout(request, env, accounts) {
     if (path === "/checkout/orders") {
       if (live)
         reject2(410, "Plans are in the console. Sign in and create an agent.");
-      const body4 = await input(request);
-      if (!body4 || Object.keys(body4).some((k) => !["sku", "turnstile_token"].includes(k)))
+      const body5 = await input(request);
+      if (!body5 || Object.keys(body5).some((k) => !["sku", "turnstile_token"].includes(k)))
         reject2(400, "Only a catalogue selection is accepted");
-      const product = catalogue(env).find((p) => p.sku === body4.sku);
+      const product = catalogue(env).find((p) => p.sku === body5.sku);
       if (!product) reject2(400, "Select an available product");
-      await verifyHuman(request, env, body4.turnstile_token);
+      await verifyHuman(request, env, body5.turnstile_token);
       const price = await stripe.prices.retrieve(product.price_id);
       if (price.livemode !== live || !price.active || price.type !== "recurring" || !shownPrice(product, price))
         reject2(503, "Subscription price unavailable");
@@ -22323,16 +22325,16 @@ var KeycloakDirectory = class _KeycloakDirectory {
       }
     );
     if (!res.ok) throw new KeycloakError(res.status, "token");
-    const body4 = await res.json();
+    const body5 = await res.json();
     this.token = {
-      value: body4.access_token,
-      until: this.now() + Math.max(0, body4.expires_in - 10) * 1e3
+      value: body5.access_token,
+      until: this.now() + Math.max(0, body5.expires_in - 10) * 1e3
     };
-    return body4.access_token;
+    return body5.access_token;
   }
   // One admin call on the Organizations API. Only this path family is
   // routed at the edge, so the Worker never builds any other path.
-  async call(method, path, body4, form) {
+  async call(method, path, body5, form) {
     const headers2 = {
       authorization: `Bearer ${await this.accessToken()}`,
       "cf-access-client-id": this.env.KEYCLOAK_ACCESS_CLIENT_ID,
@@ -22340,9 +22342,9 @@ var KeycloakDirectory = class _KeycloakDirectory {
     };
     let payload;
     if (form) payload = new URLSearchParams(form);
-    else if (body4 !== void 0) {
+    else if (body5 !== void 0) {
       headers2["content-type"] = "application/json";
-      payload = JSON.stringify(body4);
+      payload = JSON.stringify(body5);
     }
     return this.fetcher(
       `${this.env.KEYCLOAK_ADMIN_ORIGIN}/admin/realms/arcforge/organizations${path}`,
@@ -22352,7 +22354,7 @@ var KeycloakDirectory = class _KeycloakDirectory {
   // The second path family: one person's realm role mappings, for the
   // sign-in rule. The edge routes only .../role-mappings/realm and
   // .../role-mappings/realm/available for a user ID.
-  async roleMappings(method, uid, available = false, body4) {
+  async roleMappings(method, uid, available = false, body5) {
     if (!USER_ID.test(uid)) throw new KeycloakError(404, "no such person");
     return this.fetcher(
       `${this.env.KEYCLOAK_ADMIN_ORIGIN}/admin/realms/arcforge/users/${uid}/role-mappings/realm${available ? "/available" : ""}`,
@@ -22362,9 +22364,9 @@ var KeycloakDirectory = class _KeycloakDirectory {
           authorization: `Bearer ${await this.accessToken()}`,
           "cf-access-client-id": this.env.KEYCLOAK_ACCESS_CLIENT_ID,
           "cf-access-client-secret": this.env.KEYCLOAK_ACCESS_CLIENT_SECRET,
-          ...body4 ? { "content-type": "application/json" } : {}
+          ...body5 ? { "content-type": "application/json" } : {}
         },
-        body: body4 ? JSON.stringify(body4) : void 0
+        body: body5 ? JSON.stringify(body5) : void 0
       }
     );
   }
@@ -22969,6 +22971,239 @@ async function orderRoute(request, ctx, orders, accountId, orderId) {
 __name(orderRoute, "orderRoute");
 var handleAccounts = /* @__PURE__ */ __name((request, ctx) => accountsRoute((c) => ordersFrom(c.checkout ?? {}))(request, ctx), "handleAccounts");
 
+// worker/routes/backups.ts
+var BOX = "([bc][0-9a-hjkmnp-tv-z]{5})";
+var POINT_KEY = /^\d{8}T\d{6}Z-[0-9a-f]{8}\.tar\.gz$/;
+var POINT = "(\\d{8}T\\d{6}Z-[0-9a-f]{8}\\.tar\\.gz)";
+var UUID2 = "([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})";
+var LIST = /^\/api\/backups$/;
+var SCHEDULE = new RegExp(`^/api/backups/${BOX}$`);
+var NOW = new RegExp(`^/api/backups/${BOX}/now$`);
+var RESTORE = new RegExp(`^/api/backups/${BOX}/restore$`);
+var ONE = new RegExp(`^/api/backups/${BOX}/${POINT}$`);
+var EXPORT = new RegExp(`^/api/claws/${BOX}/export$`);
+var DOWNLOAD = new RegExp(`^/api/claws/${BOX}/export/${UUID2}$`);
+var EXPORT_LIFE_MS = 24 * 60 * 60 * 1e3;
+var BadRequest = class extends Error {
+  static {
+    __name(this, "BadRequest");
+  }
+};
+async function body2(request) {
+  let value;
+  try {
+    value = await request.json();
+  } catch {
+    value = null;
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    throw new BadRequest("send a JSON object");
+  return value;
+}
+__name(body2, "body");
+function only(value, keys) {
+  if (Object.keys(value).some((k) => !keys.includes(k)))
+    throw new BadRequest("unknown field");
+}
+__name(only, "only");
+async function managedBox(ctx, boxId) {
+  const record = parseClaws(await ctx.claws.get("claws")).find(
+    (r) => r.name === boxId && r.account
+  );
+  if (!record || !ctx.dir) throw new HttpError(404, "not found");
+  await authorize(
+    ctx.dir,
+    ctx.identity,
+    record.account,
+    "boxes.backups.manage"
+  );
+  return record;
+}
+__name(managedBox, "managedBox");
+async function openRequest(db, boxId) {
+  return db.prepare(
+    `SELECT id, kind, state FROM backup_requests
+        WHERE box_id = ? AND state IN ('queued', 'running') LIMIT 1`
+  ).bind(boxId).first();
+}
+__name(openRequest, "openRequest");
+async function ask(ctx, db, record, kind, point = null) {
+  const open2 = await openRequest(db, record.name);
+  if (open2)
+    return json(
+      {
+        error: "Another backup job is still running on this box. Try again when it ends."
+      },
+      409
+    );
+  const id = crypto.randomUUID();
+  const now = Date.now();
+  await db.prepare(
+    `INSERT INTO backup_requests
+         (id, account_id, box_id, kind, point, state, requested_by, requested_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?)`
+  ).bind(
+    id,
+    record.account,
+    record.name,
+    kind,
+    point,
+    ctx.identity.uid ?? "",
+    now,
+    now
+  ).run();
+  await audit(
+    ctx,
+    record.account,
+    `backup.${kind}`,
+    point ? `${record.name}/${point}` : record.name
+  );
+  return json({ request: id, state: "queued" }, 202);
+}
+__name(ask, "ask");
+function points(text3) {
+  if (!text3) return [];
+  try {
+    const list2 = JSON.parse(text3);
+    return Array.isArray(list2) ? list2 : [];
+  } catch {
+    return [];
+  }
+}
+__name(points, "points");
+async function list(ctx, db) {
+  if (!ctx.dir || !ctx.identity.uid) return json({ error: "not found" }, 404);
+  const managed = new Set(
+    (await ctx.dir.accountsOf(ctx.identity.uid)).filter((a) => a.role === "owner" || a.role === "admin").map((a) => a.id)
+  );
+  const boxes = parseClaws(await ctx.claws.get("claws")).filter((r) => r.account && managed.has(r.account)).sort((a, b) => (a.label || a.name).localeCompare(b.label || b.name));
+  const out = [];
+  for (const r of boxes) {
+    const seen = await db.prepare("SELECT state, points FROM box_backups WHERE box_id = ?").bind(r.name).first();
+    const recent = await db.prepare(
+      `SELECT id, kind, point, state, updated_at, object FROM backup_requests
+          WHERE box_id = ? ORDER BY requested_at DESC LIMIT 20`
+    ).bind(r.name).all();
+    const rows2 = recent.results;
+    const open2 = rows2.find((q) => q.state === "queued" || q.state === "running");
+    const restore = rows2.find((q) => q.kind === "restore");
+    const exported = rows2.find((q) => q.kind === "export");
+    out.push({
+      claw: r.name,
+      label: r.label || r.name,
+      // Every plan has backups, on by default (Samuel, 11 November 2026).
+      state: seen?.state ?? "on",
+      every: "6 h",
+      keeps: "7 daily, 4 weekly, 12 monthly",
+      points: points(seen?.points),
+      ...open2 ? { job: { kind: open2.kind, state: open2.state } } : {},
+      ...restore && restore.point ? {
+        restore: {
+          state: restore.state === "done" ? "done" : restore.state === "failed" ? "failed" : "running",
+          point: restore.point,
+          at: new Date(restore.updated_at).toISOString()
+        }
+      } : {},
+      ...exported ? {
+        export: {
+          id: exported.id,
+          state: exported.state === "done" && Date.now() - exported.updated_at > EXPORT_LIFE_MS ? "expired" : exported.state,
+          at: new Date(exported.updated_at).toISOString()
+        }
+      } : {}
+    });
+  }
+  return json(out);
+}
+__name(list, "list");
+async function download(ctx, db, record, requestId) {
+  const row = await db.prepare(
+    `SELECT state, updated_at, object FROM backup_requests
+        WHERE id = ? AND box_id = ? AND kind = 'export'`
+  ).bind(requestId, record.name).first();
+  if (!row || row.state !== "done" || !row.object || Date.now() - row.updated_at > EXPORT_LIFE_MS || !ctx.exports)
+    throw new HttpError(404, "not found");
+  const file = await ctx.exports.get(row.object);
+  if (!file) throw new HttpError(404, "not found");
+  await audit(
+    ctx,
+    record.account,
+    "backup.download",
+    `${record.name}/${requestId}`
+  );
+  return new Response(file.body, {
+    headers: {
+      "content-type": "application/gzip",
+      "content-disposition": `attachment; filename="${record.name}-openclaw-backup.tar.gz"`,
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff"
+    }
+  });
+}
+__name(download, "download");
+var notYet = /* @__PURE__ */ __name(() => json(
+  {
+    error: "Deleting backups is not available yet. Old backups are removed on schedule: 7 daily, 4 weekly, 12 monthly."
+  },
+  501
+), "notYet");
+var handleBackups = /* @__PURE__ */ __name(async (request, ctx) => {
+  const path = ctx.url.pathname;
+  const m = {
+    list: LIST.exec(path),
+    schedule: SCHEDULE.exec(path),
+    now: NOW.exec(path),
+    restore: RESTORE.exec(path),
+    one: ONE.exec(path),
+    exp: EXPORT.exec(path),
+    dl: DOWNLOAD.exec(path)
+  };
+  if (!Object.values(m).some(Boolean)) return null;
+  if (!ctx.db || !ctx.dir) return json({ error: "not connected" }, 404);
+  const db = ctx.db;
+  const method = request.method;
+  try {
+    if (m.list) {
+      if (method !== "GET") return json({ error: "method not allowed" }, 405);
+      return await list(ctx, db);
+    }
+    if (m.dl) {
+      if (method !== "GET") return json({ error: "method not allowed" }, 405);
+      return await download(ctx, db, await managedBox(ctx, m.dl[1]), m.dl[2]);
+    }
+    if (m.schedule) {
+      const record2 = await managedBox(ctx, m.schedule[1]);
+      if (method === "DELETE") return notYet();
+      if (method !== "POST") return json({ error: "method not allowed" }, 405);
+      const value2 = await body2(request);
+      only(value2, ["on"]);
+      if (typeof value2.on !== "boolean")
+        throw new BadRequest('send {"on": true | false}');
+      return await ask(ctx, db, record2, value2.on ? "on" : "off");
+    }
+    if (m.one) {
+      if (method !== "DELETE") return json({ error: "method not allowed" }, 405);
+      await managedBox(ctx, m.one[1]);
+      return notYet();
+    }
+    if (method !== "POST") return json({ error: "method not allowed" }, 405);
+    if (m.now) return await ask(ctx, db, await managedBox(ctx, m.now[1]), "now");
+    if (m.exp)
+      return await ask(ctx, db, await managedBox(ctx, m.exp[1]), "export");
+    const record = await managedBox(ctx, m.restore[1]);
+    const value = await body2(request);
+    only(value, ["point", "confirm"]);
+    if (typeof value.point !== "string" || !POINT_KEY.test(value.point))
+      throw new BadRequest("Pick a backup to restore");
+    if (value.confirm !== record.name && value.confirm !== record.label)
+      throw new BadRequest("Type the box name to confirm");
+    return await ask(ctx, db, record, "restore", value.point);
+  } catch (e) {
+    if (e instanceof BadRequest) return json({ error: e.message }, 400);
+    throw e;
+  }
+}, "handleBackups");
+
 // worker/routes/billing.ts
 var ACCOUNT_ID4 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
 var CONFIGURATION = /^bpc_[A-Za-z0-9]{1,64}$/;
@@ -23060,10 +23295,10 @@ var handleBilling = /* @__PURE__ */ __name((request, ctx) => billingRoute((c) =>
 
 // worker/routes/boxes.ts
 var ACCOUNT = "(c[0-9a-hjkmnp-tv-z]{5})";
-var BOX = "([bc][0-9a-hjkmnp-tv-z]{5})";
+var BOX2 = "([bc][0-9a-hjkmnp-tv-z]{5})";
 var UID2 = "([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})";
-var LIST = new RegExp(`^/api/accounts/${ACCOUNT}/boxes$`);
-var USER = new RegExp(`^/api/accounts/${ACCOUNT}/boxes/${BOX}/users/${UID2}$`);
+var LIST2 = new RegExp(`^/api/accounts/${ACCOUNT}/boxes$`);
+var USER = new RegExp(`^/api/accounts/${ACCOUNT}/boxes/${BOX2}/users/${UID2}$`);
 var LEVELS = ["operate", "administer"];
 async function accountBoxes(ctx, accountId) {
   const records = parseClaws(await ctx.claws.get("claws"));
@@ -23090,35 +23325,35 @@ function view(r, users) {
 }
 __name(view, "view");
 async function readLevel(request) {
-  let body4;
+  let body5;
   try {
-    body4 = await request.json();
+    body5 = await request.json();
   } catch {
-    throw new BadRequest('send {"level": "operate" | "administer"}');
+    throw new BadRequest2('send {"level": "operate" | "administer"}');
   }
-  const level = body4?.level;
-  if (typeof body4 !== "object" || body4 === null || Object.keys(body4).some((k) => k !== "level") || !LEVELS.includes(level))
-    throw new BadRequest('send {"level": "operate" | "administer"}');
+  const level = body5?.level;
+  if (typeof body5 !== "object" || body5 === null || Object.keys(body5).some((k) => k !== "level") || !LEVELS.includes(level))
+    throw new BadRequest2('send {"level": "operate" | "administer"}');
   return level;
 }
 __name(readLevel, "readLevel");
-var BadRequest = class extends Error {
+var BadRequest2 = class extends Error {
   static {
     __name(this, "BadRequest");
   }
 };
 var handleBoxes = /* @__PURE__ */ __name(async (request, ctx) => {
   const path = ctx.url.pathname;
-  const list = LIST.exec(path);
-  const user = list ? null : USER.exec(path);
-  if (!list && !user) return null;
+  const list2 = LIST2.exec(path);
+  const user = list2 ? null : USER.exec(path);
+  if (!list2 && !user) return null;
   if (!ctx.dir) return json({ error: "not connected" }, 404);
   const dir = ctx.dir;
   try {
-    if (list) {
+    if (list2) {
       if (request.method !== "GET")
         return json({ error: "method not allowed" }, 405);
-      const accountId2 = list[1];
+      const accountId2 = list2[1];
       const role = await authorize(dir, ctx.identity, accountId2, "boxes.read");
       const records = await accountBoxes(ctx, accountId2);
       const lists = await Promise.all(
@@ -23154,7 +23389,7 @@ var handleBoxes = /* @__PURE__ */ __name(async (request, ctx) => {
     });
     return json({ box: boxId, uid, level, applied: false });
   } catch (e) {
-    if (e instanceof BadRequest) return json({ error: e.message }, 400);
+    if (e instanceof BadRequest2) return json({ error: e.message }, 400);
     throw e;
   }
 }, "handleBoxes");
@@ -23400,8 +23635,8 @@ async function start(ctx, key, now, opts) {
 __name(start, "start");
 function subOf(token) {
   try {
-    const body4 = JSON.parse(dec.decode(fromB64url(token.split(".")[1])));
-    return typeof body4.sub === "string" ? body4.sub : null;
+    const body5 = JSON.parse(dec.decode(fromB64url(token.split(".")[1])));
+    return typeof body5.sub === "string" ? body5.sub : null;
   } catch {
     return null;
   }
@@ -23441,11 +23676,11 @@ async function done(request, ctx, key, now) {
     }
   );
   if (!res.ok) return back("error", [clearFlow]);
-  const body4 = await res.json();
-  const token = body4.access_token ?? "";
+  const body5 = await res.json();
+  const token = body5.access_token ?? "";
   const sub = subOf(token);
   if (!sub || sub !== ctx.identity.uid) return back("error", [clearFlow]);
-  const seconds = Math.max(0, Math.min(300, (body4.expires_in ?? 0) - 10));
+  const seconds = Math.max(0, Math.min(300, (body5.expires_in ?? 0) - 10));
   const held2 = { token, sub, exp: now + seconds * 1e3 };
   return back(shown, [
     clearFlow,
@@ -23591,7 +23826,7 @@ var PATHS = {
 };
 var EMAIL2 = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,63}$/;
 var ROLES = ["owner", "admin", "member"];
-async function body2(request) {
+async function body3(request) {
   try {
     const b = await request.json();
     if (b && typeof b === "object" && !Array.isArray(b))
@@ -23600,7 +23835,7 @@ async function body2(request) {
   }
   throw new HttpError(400, "body must be a JSON object");
 }
-__name(body2, "body");
+__name(body3, "body");
 async function boxesOf(ctx, accountId) {
   const all = parseClaws(await ctx.claws.get("claws"));
   return all.filter((b) => b.account === accountId).map((b) => ({ id: b.name, label: b.label }));
@@ -23669,7 +23904,7 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
     case "POST invites": {
       await authorize(dir, me, id, "members.invite");
       staffRoster(ctx, id);
-      const email = String((await body2(request)).email ?? "").trim().toLowerCase();
+      const email = String((await body3(request)).email ?? "").trim().toLowerCase();
       if (!EMAIL2.test(email)) throw new HttpError(400, "enter a valid email");
       await dir.invite(id, email);
       await audit(ctx, id, "member.invite", email);
@@ -23689,7 +23924,7 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
     }
     case "PUT role": {
       await authorize(dir, me, id, "owners.manage");
-      const role = (await body2(request)).role;
+      const role = (await body3(request)).role;
       if (!ROLES.includes(role))
         throw new HttpError(400, "unknown role");
       await dir.setRole(id, m[2], role);
@@ -23708,7 +23943,7 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
     }
     case "PUT signin": {
       await authorize(dir, me, id, "signin.manage");
-      const rule = (await body2(request)).rule;
+      const rule = (await body3(request)).rule;
       if (!SIGNIN_RULES.includes(rule))
         throw new HttpError(400, "unknown rule");
       await dir.setSigninRule(id, rule);
@@ -23721,39 +23956,50 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
 }, "handleTeam");
 
 // worker/runner.ts
-var UUID2 = "([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})";
+var UUID3 = "([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})";
 var BOX_ID2 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
-var ORDER = new RegExp(`^/api/runner/orders/${UUID2}$`);
+var ORDER = new RegExp(`^/api/runner/orders/${UUID3}$`);
+var BACKUP = new RegExp(`^/api/runner/backups/${UUID3}$`);
+var UPLOAD = new RegExp(`^/api/runner/backups/${UUID3}/upload$`);
+var PART = new RegExp(`^/api/runner/backups/${UUID3}/upload/(\\d{1,5})$`);
+var UPLOAD_DONE = new RegExp(`^/api/runner/backups/${UUID3}/upload/done$`);
+var PART_BYTES = 32 * 1024 * 1024;
+var MAX_PARTS = 1e4;
+var BOX_BACKUPS = /^\/api\/runner\/boxes\/([bc][0-9a-hjkmnp-tv-z]{5})\/backups$/;
+var EXPORT_OBJECT = /^exports\/[bc][0-9a-hjkmnp-tv-z]{5}\/[0-9a-f-]{36}\.tar\.gz$/;
+var POINT_KINDS = ["scheduled", "manual", "before-restore"];
+var MAX_POINTS = 200;
 var STATES = ["building", "built", "halted"];
 var MAX_BODY = 1024;
+var MAX_LIST_BODY = 32 * 1024;
 var PAGE2 = 20;
-var BadRequest2 = class extends Error {
+var BadRequest3 = class extends Error {
   static {
     __name(this, "BadRequest");
   }
 };
-async function body3(request) {
+async function body4(request, max = MAX_BODY) {
   const type = request.headers.get("content-type") ?? "";
   const length = Number(request.headers.get("content-length") ?? "NaN");
-  if (!type.startsWith("application/json")) throw new BadRequest2("send JSON");
-  if (!Number.isFinite(length) || length > MAX_BODY)
-    throw new BadRequest2("too large");
+  if (!type.startsWith("application/json")) throw new BadRequest3("send JSON");
+  if (!Number.isFinite(length) || length > max)
+    throw new BadRequest3("too large");
   let value;
   try {
     value = JSON.parse(await request.text());
   } catch {
-    throw new BadRequest2("send JSON");
+    throw new BadRequest3("send JSON");
   }
   if (typeof value !== "object" || value === null || Array.isArray(value))
-    throw new BadRequest2("send a JSON object");
+    throw new BadRequest3("send a JSON object");
   return value;
 }
-__name(body3, "body");
-function only(value, keys) {
+__name(body4, "body");
+function only2(value, keys) {
   if (Object.keys(value).some((k) => !keys.includes(k)))
-    throw new BadRequest2("unknown field");
+    throw new BadRequest3("unknown field");
 }
-__name(only, "only");
+__name(only2, "only");
 async function handleRunner(request, env, deps = {}) {
   if (!env.RUNNER_ACCESS_AUD || !env.RUNNER_CLIENT_ID || !env.CHECKOUT_DB)
     return json({ error: "not found" }, 404);
@@ -23779,11 +24025,62 @@ async function handleRunner(request, env, deps = {}) {
     if (order) {
       if (request.method !== "POST")
         return json({ error: "method not allowed" }, 405);
-      return await reportOrder(db, order[1], await body3(request));
+      return await reportOrder(db, order[1], await body4(request));
+    }
+    if (path === "/api/runner/backups") {
+      if (request.method !== "GET")
+        return json({ error: "method not allowed" }, 405);
+      return json({ requests: await openBackups(db) });
+    }
+    const backup = BACKUP.exec(path);
+    if (backup) {
+      if (request.method !== "POST")
+        return json({ error: "method not allowed" }, 405);
+      return await reportBackup(
+        db,
+        env.BOX_EXPORTS,
+        backup[1],
+        await body4(request)
+      );
+    }
+    const upload = UPLOAD.exec(path);
+    if (upload) {
+      if (request.method !== "POST")
+        return json({ error: "method not allowed" }, 405);
+      return await startUpload(db, env.BOX_EXPORTS, upload[1]);
+    }
+    const done2 = UPLOAD_DONE.exec(path);
+    if (done2) {
+      if (request.method !== "POST")
+        return json({ error: "method not allowed" }, 405);
+      return await finishUpload(
+        db,
+        env.BOX_EXPORTS,
+        done2[1],
+        await body4(request, MAX_LIST_BODY * 16)
+      );
+    }
+    const part = PART.exec(path);
+    if (part) {
+      if (request.method !== "PUT")
+        return json({ error: "method not allowed" }, 405);
+      return await putPart(
+        db,
+        env.BOX_EXPORTS,
+        part[1],
+        Number(part[2]),
+        request
+      );
+    }
+    const box = BOX_BACKUPS.exec(path);
+    if (box) {
+      if (request.method !== "POST")
+        return json({ error: "method not allowed" }, 405);
+      return await reportBox(db, box[1], await body4(request, MAX_LIST_BODY));
     }
     return json({ error: "not found" }, 404);
   } catch (e) {
-    if (e instanceof BadRequest2) return json({ error: e.message }, 400);
+    if (e instanceof BadRequest3) return json({ error: e.message }, 400);
     throw e;
   }
 }
@@ -23815,17 +24112,17 @@ async function openOrders(db) {
 }
 __name(openOrders, "openOrders");
 async function reportOrder(db, orderId, value) {
-  only(value, ["state", "stage", "box_id"]);
+  only2(value, ["state", "stage", "box_id"]);
   const { state, stage } = value;
   const boxId = value.box_id ?? null;
   if (!STATES.includes(state))
-    throw new BadRequest2("state is building, built or halted");
+    throw new BadRequest3("state is building, built or halted");
   if (typeof stage !== "number" || !Number.isInteger(stage) || stage < 0 || stage > 9)
-    throw new BadRequest2("stage is a whole number from 0 to 9");
+    throw new BadRequest3("stage is a whole number from 0 to 9");
   if (boxId !== null && (typeof boxId !== "string" || !BOX_ID2.test(boxId)))
-    throw new BadRequest2("invalid box id");
+    throw new BadRequest3("invalid box id");
   if (state === "built" && (boxId === null || stage !== 9))
-    throw new BadRequest2("a built order names its box at stage 9");
+    throw new BadRequest3("a built order names its box at stage 9");
   const paid = await db.prepare(
     `SELECT id FROM checkout_orders WHERE id = ? AND paid_at IS NOT NULL
          AND account_id IS NOT NULL AND created_by IS NOT NULL
@@ -23847,6 +24144,127 @@ async function reportOrder(db, orderId, value) {
   return json({ order_id: orderId, state, stage, box_id: boxId });
 }
 __name(reportOrder, "reportOrder");
+async function openBackups(db) {
+  const rows2 = await db.prepare(
+    `SELECT id, account_id, box_id, kind, point, state, requested_at
+         FROM backup_requests WHERE state IN ('queued', 'running')
+        ORDER BY requested_at, id LIMIT ?`
+  ).bind(PAGE2).all();
+  return rows2.results.map((r) => ({
+    id: r.id,
+    account_id: r.account_id,
+    box_id: r.box_id,
+    kind: r.kind,
+    point: r.point ?? null,
+    state: r.state,
+    requested_at: r.requested_at
+  }));
+}
+__name(openBackups, "openBackups");
+async function reportBackup(db, exports, id, value) {
+  only2(value, ["state", "object"]);
+  const { state } = value;
+  const object = value.object ?? null;
+  if (state !== "running" && state !== "done" && state !== "failed")
+    throw new BadRequest3("state is running, done or failed");
+  const row = await db.prepare(
+    "SELECT box_id, kind, state, object FROM backup_requests WHERE id = ?"
+  ).bind(id).first();
+  if (!row) return json({ error: "not found" }, 404);
+  if (object !== null) {
+    if (row.kind !== "export" || state !== "done" || typeof object !== "string" || !EXPORT_OBJECT.test(object) || !object.startsWith(`exports/${row.box_id}/${id}`))
+      throw new BadRequest3(
+        "object is the export archive of this ask, when done"
+      );
+  } else if (row.kind === "export" && state === "done")
+    throw new BadRequest3("a done export names its archive");
+  const finished = row.state === "done" || row.state === "failed";
+  if (!finished && typeof object === "string" && !await exports?.head(object))
+    throw new BadRequest3("the archive is not in the export bucket");
+  if (finished) {
+    if (row.state === state && row.object === object) return json({ id, state });
+    return json({ error: "the ask is finished" }, 409);
+  }
+  await db.prepare(
+    "UPDATE backup_requests SET state = ?, object = ?, updated_at = ? WHERE id = ?"
+  ).bind(state, object, Date.now(), id).run();
+  return json({ id, state });
+}
+__name(reportBackup, "reportBackup");
+async function reportBox(db, boxId, value) {
+  only2(value, ["state", "points"]);
+  if (value.state !== "on" && value.state !== "off")
+    throw new BadRequest3("state is on or off");
+  const list2 = value.points;
+  if (!Array.isArray(list2) || list2.length > MAX_POINTS)
+    throw new BadRequest3(`points is a list of at most ${MAX_POINTS}`);
+  const points2 = list2.map((p) => {
+    if (typeof p !== "object" || p === null || Array.isArray(p))
+      throw new BadRequest3("a point is {id, at, kind}");
+    const { id, at: at2, kind } = p;
+    if (Object.keys(p).some((k) => !["id", "at", "kind"].includes(k)) || typeof id !== "string" || !POINT_KEY.test(id) || typeof at2 !== "string" || Number.isNaN(Date.parse(at2)) || !POINT_KINDS.includes(kind))
+      throw new BadRequest3("a point is {id, at, kind}");
+    return { id, at: at2, kind };
+  });
+  await db.prepare(
+    `INSERT INTO box_backups (box_id, state, points, reported_at) VALUES (?1, ?2, ?3, ?4)
+       ON CONFLICT(box_id) DO UPDATE SET state = ?2, points = ?3, reported_at = ?4`
+  ).bind(boxId, value.state, JSON.stringify(points2), Date.now()).run();
+  return json({ box_id: boxId, state: value.state, points: points2.length });
+}
+__name(reportBox, "reportBox");
+async function exportAsk(db, id) {
+  const row = await db.prepare("SELECT box_id, kind, state FROM backup_requests WHERE id = ?").bind(id).first();
+  if (!row || row.kind !== "export") throw new BadRequest3("not an export ask");
+  if (row.state !== "running")
+    throw new BadRequest3("report the export running first");
+  return `exports/${row.box_id}/${id}.tar.gz`;
+}
+__name(exportAsk, "exportAsk");
+async function startUpload(db, exports, id) {
+  if (!exports) return json({ error: "not found" }, 404);
+  const key = await exportAsk(db, id);
+  const upload = await exports.createMultipartUpload(key, {
+    httpMetadata: { contentType: "application/gzip" }
+  });
+  return json({ upload: upload.uploadId, part_bytes: PART_BYTES });
+}
+__name(startUpload, "startUpload");
+async function putPart(db, exports, id, n, request) {
+  if (!exports) return json({ error: "not found" }, 404);
+  const uploadId = new URL(request.url).searchParams.get("upload") ?? "";
+  const length = Number(request.headers.get("content-length") ?? "NaN");
+  if (n < 1 || n > MAX_PARTS) throw new BadRequest3("part is 1 to 10000");
+  if (!uploadId || uploadId.length > 1024)
+    throw new BadRequest3("name the upload");
+  if (!Number.isInteger(length) || length < 1 || length > PART_BYTES)
+    throw new BadRequest3("a part is 1 byte to 32 MiB");
+  const key = await exportAsk(db, id);
+  const bytes = await request.arrayBuffer();
+  if (bytes.byteLength !== length) throw new BadRequest3("send the whole part");
+  const part = await exports.resumeMultipartUpload(key, uploadId).uploadPart(n, bytes);
+  return json({ part: part.partNumber, etag: part.etag });
+}
+__name(putPart, "putPart");
+async function finishUpload(db, exports, id, value) {
+  if (!exports) return json({ error: "not found" }, 404);
+  only2(value, ["upload", "parts"]);
+  const { upload, parts } = value;
+  if (typeof upload !== "string" || !upload || upload.length > 1024)
+    throw new BadRequest3("name the upload");
+  if (!Array.isArray(parts) || parts.length < 1 || parts.length > MAX_PARTS)
+    throw new BadRequest3("parts is a list of {part, etag}");
+  const list2 = parts.map((p, i) => {
+    const { part, etag } = p ?? {};
+    if (part !== i + 1 || typeof etag !== "string" || etag.length > 256)
+      throw new BadRequest3("parts is a list of {part, etag}, in order");
+    return { partNumber: part, etag };
+  });
+  const key = await exportAsk(db, id);
+  await exports.resumeMultipartUpload(key, upload).complete(list2);
+  return json({ object: key });
+}
+__name(finishUpload, "finishUpload");
 
 // worker/index.ts
 var routes = [
@@ -23857,6 +24275,7 @@ var routes = [
   handleCancelFeedback,
   handleTeam,
   handleBoxes,
+  handleBackups,
   handleMeAccount
 ];
 var MAX_BODY2 = 8 * 1024;
@@ -23899,6 +24318,7 @@ async function handleApi(request, env, deps = {}) {
     dir,
     db: env.CHECKOUT_DB,
     claws: env.CLAWS,
+    exports: env.BOX_EXPORTS,
     queue: env.PROVISIONING_QUEUE,
     checkout: env,
     staffAccount: env.STAFF_ACCOUNT_ID || void 0,

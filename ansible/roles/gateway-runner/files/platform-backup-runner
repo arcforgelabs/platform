@@ -1,0 +1,231 @@
+#!/usr/bin/python3 -I
+"""Run the backup jobs that a box's Owner or Admin asks for in the Platform console. Root only.
+
+    platform-backup-runner run
+
+platform#1052, docs/plans/agent-backup-import.md. The console only records an
+ask (ui/worker/routes/backups.ts). Each tick of the timer:
+
+1. GET /api/runner/backups: the asks not yet done, oldest first, with the
+   runner API's Access service token (the order runner's token, tofu/console
+   runner.tf). No new key.
+2. For each ask: POST /api/runner/backups/<id> {state: running}, then one
+   fixed job, `platform-customer-gateway <mode> <box id> main`:
+     on      backup-on     the 6-hourly schedule again
+     off     backup-off    no new scheduled backup
+     now     backup-now    one verified offsite backup
+     restore restore       safety backup, the named backup, throwaway check,
+                           switch; our box settings on top (needs the key)
+     export  export        a plain stock archive, no box key (platform#1452)
+   An export goes to the console's export bucket in parts
+   (/api/runner/backups/<id>/upload), then the ask is done with its object.
+   Any other kind (delete: stock OpenClaw has none) fails.
+3. POST /api/runner/boxes/<box id>/backups: on or off, and the backup keys in
+   the box's folder (names and times only), so the console shows them.
+
+A failed job reports failed. A lost call to the console leaves the ask
+running: the next tick finds it again, and every job is safe to run twice.
+The job's files are in /var/lib/platform-customer-gateway/backups/<box id>,
+root only; the export archive is removed after the upload.
+
+It stays off until its activation Deploy record: a reviewed pull request
+sets platform_backup_runner_enabled, and the role run then writes
+/etc/arcforge/platform/backup-runner.enabled and starts the timer. It sends
+no value of a key or a file to the console, only states, keys and bytes of
+the export archive.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+
+
+def tools_root(path: str) -> str:
+    parts = os.path.realpath(path).split("/")
+    shelf = (len(parts) > 5 and parts[1:4] == ["opt", "platform-tools", "releases"]
+             and len(parts[4]) == 40 and set(parts[4]) <= set("0123456789abcdef"))
+    return "/".join(parts[:5]) if shelf else "/usr/local"
+
+
+TOOLS = tools_root(__file__)
+GATEWAY_JOB = f"{TOOLS}/sbin/platform-customer-gateway"
+CONSOLE = "https://platform.arcforge.au"
+ENABLED = "/etc/arcforge/platform/backup-runner.enabled"
+RUNNER_API_TOKEN = "/etc/arcforge/secrets/platform/order-runner/runner-api-token.json"
+OUT = "/var/lib/platform-customer-gateway/backups"
+PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
+BOX_ID = re.compile(r"[bc][0-9abcdefghjkmnpqrstvwxyz]{5}")
+POINT = re.compile(r"(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z-[0-9a-f]{8}\.tar\.gz")
+MODES = {"on": "backup-on", "off": "backup-off", "now": "backup-now", "restore": "restore", "export": "export"}
+MAX_POINTS = 200
+
+
+class Refused(Exception):
+    pass
+
+
+def call(method: str, url: str, headers: dict, data: bytes | None = None, content_type: str = "") -> dict:
+    """One HTTPS call to the console. A redirect is an error: it would carry the token elsewhere."""
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args, **kwargs):
+            return None
+
+    headers = dict(headers)
+    if data is not None:
+        headers["Content-Type"] = content_type
+        headers["Content-Length"] = str(len(data))
+    request = urllib.request.Request(url, method=method, data=data, headers=headers)
+    try:
+        with urllib.request.build_opener(NoRedirect).open(request, timeout=300) as response:
+            raw = response.read()
+    except urllib.error.HTTPError as error:
+        raise Refused(f"the console answered {method} {url.split('?')[0].removeprefix(CONSOLE)} with HTTP {error.code}") from None
+    try:
+        return json.loads(raw) if raw else {}
+    except ValueError:
+        raise Refused("the console did not answer JSON") from None
+
+
+class Console:
+    """The backup half of the runner API (ui/worker/runner.ts)."""
+
+    def __init__(self, token: dict, send=call, base: str = CONSOLE):
+        if not isinstance(token, dict) or set(token) != {"client_id", "client_secret"}:
+            raise Refused("the runner API token file is not the expected form")
+        self.headers = {"CF-Access-Client-Id": token["client_id"], "CF-Access-Client-Secret": token["client_secret"],
+                        "User-Agent": "arcforge-platform-backup-runner"}
+        self.send, self.base = send, base
+
+    def json(self, method, path, body):
+        return self.send(method, self.base + path, self.headers, json.dumps(body).encode(), "application/json")
+
+    def asks(self) -> list:
+        answer = self.send("GET", self.base + "/api/runner/backups", self.headers)
+        rows = answer.get("requests") if isinstance(answer, dict) else None
+        if not isinstance(rows, list):
+            raise Refused("the runner API did not give a list of backup asks")
+        return rows
+
+    def report(self, ask: str, state: str, obj: str | None = None) -> None:
+        self.json("POST", f"/api/runner/backups/{ask}", {"state": state, **({"object": obj} if obj else {})})
+
+    def box(self, box: str, state: str, points: list) -> None:
+        self.json("POST", f"/api/runner/boxes/{box}/backups", {"state": state, "points": points})
+
+    def upload(self, ask: str, box: str, path: str) -> str:
+        """The archive in parts of the size the console names; returns its object name."""
+        start = self.json("POST", f"/api/runner/backups/{ask}/upload", {})
+        upload, size = start.get("upload"), start.get("part_bytes")
+        if not isinstance(upload, str) or not isinstance(size, int) or size < 5 * 1024 * 1024:
+            raise Refused("the console did not start an upload")
+        parts = []
+        with open(path, "rb") as f:
+            while chunk := f.read(size):
+                n = len(parts) + 1
+                query = urllib.request.quote(upload, safe="")
+                answer = self.send("PUT", f"{self.base}/api/runner/backups/{ask}/upload/{n}?upload={query}",
+                                   self.headers, chunk, "application/octet-stream")
+                if not isinstance(answer.get("etag"), str):
+                    raise Refused("the console did not take a part")
+                parts.append({"part": n, "etag": answer["etag"]})
+        if not parts:
+            raise Refused("the export archive is empty")
+        obj = self.json("POST", f"/api/runner/backups/{ask}/upload/done", {"upload": upload, "parts": parts}).get("object")
+        if obj != f"exports/{box}/{ask}.tar.gz":
+            raise Refused("the console named another object")
+        return obj
+
+
+def points(listed: str) -> list:
+    """Every stock backup key in `backup list --json`, newest first: names and times only."""
+    keys = sorted(set(m.group(0) for m in POINT.finditer(listed)), reverse=True)[:MAX_POINTS]
+    out = []
+    for key in keys:
+        y, mo, d, h, mi, s = POINT.fullmatch(key).groups()
+        out.append({"id": key, "at": f"{y}-{mo}-{d}T{h}:{mi}:{s}Z", "kind": "scheduled"})
+    return out
+
+
+def read_list(box: str, out: str = OUT) -> tuple[str, list] | None:
+    try:
+        with open(os.path.join(out, box, "list.json")) as f:
+            seen = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(seen, dict) or seen.get("state") not in ("on", "off") or not isinstance(seen.get("list"), str):
+        return None
+    return seen["state"], points(seen["list"])
+
+
+def gateway(argv: list) -> int:
+    env = {"PATH": PATH, "HOME": "/root", "LANG": "C.UTF-8"}
+    return subprocess.run([GATEWAY_JOB, *argv], env=env, stdin=subprocess.DEVNULL).returncode
+
+
+def one(console: Console, ask: dict, job=gateway, out: str = OUT) -> str:
+    """Run one ask; returns its end state."""
+    ask_id, box, kind, point = ask.get("id"), ask.get("box_id"), ask.get("kind"), ask.get("point")
+    if not isinstance(ask_id, str) or not UUID.fullmatch(ask_id) or not isinstance(box, str) or not BOX_ID.fullmatch(box):
+        raise Refused("the runner API gave an ask that is not the expected form")
+    if kind not in MODES or (kind == "restore") != isinstance(point, str) \
+            or kind == "restore" and not POINT.fullmatch(point):
+        console.report(ask_id, "failed")
+        return "failed"
+    console.report(ask_id, "running")
+    argv = [MODES[kind], box, "main", *([point] if kind == "restore" else [])]
+    state, obj = ("done" if job(argv) == 0 else "failed"), None
+    archive = os.path.join(out, box, "export.tar.gz")
+    try:
+        if kind == "export" and state == "done":
+            if not os.path.isfile(archive):
+                state = "failed"
+            else:
+                obj = console.upload(ask_id, box, archive)
+    finally:
+        if os.path.exists(archive):
+            os.unlink(archive)
+    # backup-now and a failed job leave no list: read it.
+    seen = read_list(box, out)
+    if seen is None and job(["backup-list", box, "main"]) == 0:
+        seen = read_list(box, out)
+    console.report(ask_id, state, obj)
+    if seen is not None:
+        console.box(box, *seen)
+    return state
+
+
+def run(console: Console, job=gateway, out: str = OUT) -> int:
+    ran = set()
+    for ask in console.asks():
+        # One job at a time on a box: the oldest first, the next one next tick.
+        if ask.get("box_id") in ran:
+            continue
+        ran.add(ask.get("box_id"))
+        print(f"platform-backup-runner: {ask.get('kind')} on {ask.get('box_id')}: "
+              f"{one(console, ask, job, out)}", file=sys.stderr)
+    return 0
+
+
+def main(argv: list) -> int:
+    if argv != ["run"]:
+        raise SystemExit(__doc__.split("\n\n")[1])
+    if os.geteuid() != 0:
+        raise SystemExit("run as root")
+    if not os.path.exists(ENABLED):
+        print("platform-backup-runner: off (no enabled marker)", file=sys.stderr)
+        return 0
+    try:
+        with open(RUNNER_API_TOKEN) as f:
+            console = Console(json.load(f))
+        return run(console)
+    except (Refused, OSError, ValueError) as error:
+        print(f"platform-backup-runner: refused: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

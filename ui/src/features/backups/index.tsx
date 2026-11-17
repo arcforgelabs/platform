@@ -11,8 +11,9 @@ import {
 import { toast } from 'sonner'
 import {
   useBackUpNow,
+  exportLink,
   useDeleteBackups,
-  useDownloadBackup,
+  useExportClaw,
   useRestore,
   useSetBackups,
 } from '@/lib/backups-api'
@@ -95,7 +96,7 @@ const done = (message: string, after?: () => void) => ({
 function ClawBackupCard({ backups: b }: { backups: ClawBackups }) {
   const set = useSetBackups()
   const now = useBackUpNow()
-  const download = useDownloadBackup()
+  const exportClaw = useExportClaw()
   const [ask, setAsk] = useState<Ask | null>(null)
   const close = () => setAsk(null)
   const latest = b.points[0]
@@ -103,13 +104,8 @@ function ClawBackupCard({ backups: b }: { backups: ClawBackups }) {
     <PointRow
       key={p.id}
       point={p}
+      busy={!!b.job}
       onRestore={() => setAsk({ kind: 'restore', point: p })}
-      onDownload={() =>
-        download.mutate(
-          { claw: b.claw, point: p.id },
-          done(`Download of ${when(p.at)} started`)
-        )
-      }
       onDelete={() => setAsk({ kind: 'delete', point: p })}
     />
   )
@@ -149,11 +145,18 @@ function ClawBackupCard({ backups: b }: { backups: ClawBackups }) {
           </div>
         ) : (
           <>
+            {b.job && b.job.kind !== 'restore' && (
+              <p className='rounded-md border px-3 py-2 text-sm'>
+                {jobText[b.job.kind]}
+              </p>
+            )}
             {b.restore && (
               <p className='rounded-md border px-3 py-2 text-sm'>
                 {b.restore.state === 'running'
                   ? 'Restore running. Your claw is back in a few minutes.'
-                  : 'Restore done.'}
+                  : b.restore.state === 'failed'
+                    ? 'Restore failed. Your claw runs as it was before.'
+                    : 'Restore done.'}
               </p>
             )}
             {latest ? (
@@ -172,7 +175,7 @@ function ClawBackupCard({ backups: b }: { backups: ClawBackups }) {
               <Button
                 variant='outline'
                 size='sm'
-                disabled={now.isPending}
+                disabled={now.isPending || !!b.job}
                 onClick={() =>
                   now.mutate(b.claw, done(`Backup of ${b.label} started`))
                 }
@@ -211,6 +214,18 @@ function ClawBackupCard({ backups: b }: { backups: ClawBackups }) {
             </div>
           </>
         )}
+        <ExportRow
+          backups={b}
+          pending={exportClaw.isPending}
+          onExport={() =>
+            exportClaw.mutate(
+              b.claw,
+              done(
+                'Export started. The download link shows here when it is ready.'
+              )
+            )
+          }
+        />
       </CardContent>
       <CardFooter className='text-xs text-muted-foreground'>
         Deleted with the claw if the plan ends.
@@ -225,15 +240,68 @@ function ClawBackupCard({ backups: b }: { backups: ClawBackups }) {
   )
 }
 
+const jobText: Record<NonNullable<ClawBackups['job']>['kind'], string> = {
+  on: 'Turning backups on.',
+  off: 'Turning backups off.',
+  now: 'Backup running.',
+  restore: 'Restore running.',
+  delete: 'Deleting backups.',
+  export: 'Export running.',
+}
+
+// Export: a plain stock OpenClaw archive of the claw as it is now. It holds
+// the agent data; box keys stay on the box. The link works for one day.
+function ExportRow({
+  backups: b,
+  pending,
+  onExport,
+}: {
+  backups: ClawBackups
+  pending: boolean
+  onExport: () => void
+}) {
+  const e = b.export
+  return (
+    <div className='flex flex-wrap items-center gap-2 border-t pt-3 text-sm'>
+      <span className='text-muted-foreground'>
+        {!e || e.state === 'expired'
+          ? 'Export a copy you can keep or move to another host.'
+          : e.state === 'done'
+            ? `Export ready · ${since(e.at)}`
+            : e.state === 'failed'
+              ? 'Export failed. Try again.'
+              : 'Export running.'}
+      </span>
+      {e?.state === 'done' ? (
+        <Button asChild variant='outline' size='sm' className='ms-auto'>
+          <a href={exportLink(b.claw, e.id)} download>
+            <Download /> Download
+          </a>
+        </Button>
+      ) : (
+        <Button
+          variant='outline'
+          size='sm'
+          className='ms-auto'
+          disabled={pending || !!b.job}
+          onClick={onExport}
+        >
+          <Download /> Export
+        </Button>
+      )}
+    </div>
+  )
+}
+
 function PointRow({
   point,
+  busy,
   onRestore,
-  onDownload,
   onDelete,
 }: {
   point: BackupPoint
+  busy: boolean
   onRestore: () => void
-  onDownload: () => void
   onDelete: () => void
 }) {
   const at = when(point.at)
@@ -249,6 +317,7 @@ function PointRow({
         variant='outline'
         size='sm'
         className='ms-auto'
+        disabled={busy}
         onClick={onRestore}
         aria-label={`Restore ${at}`}
       >
@@ -261,10 +330,11 @@ function PointRow({
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align='end'>
-          <DropdownMenuItem onSelect={onDownload}>
-            <Download /> Download
-          </DropdownMenuItem>
-          <DropdownMenuItem variant='destructive' onSelect={onDelete}>
+          <DropdownMenuItem
+            variant='destructive'
+            disabled={busy}
+            onSelect={onDelete}
+          >
             <Trash2 /> Delete
           </DropdownMenuItem>
         </DropdownMenuContent>
@@ -314,7 +384,7 @@ function RestoreDialog({
             disabled={!ok || restore.isPending}
             onClick={() =>
               restore.mutate(
-                { claw: b.claw, point: point.id },
+                { claw: b.claw, point: point.id, confirm: typed.trim() },
                 done(`Restore of ${b.label} started`, close)
               )
             }

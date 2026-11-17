@@ -61,6 +61,21 @@ class ShortJobs(unittest.TestCase):
             self.assertIn(name, listed)
         self.assertLess(listed.index("Write ~/.arcforge/secrets.json"), listed.index(BACKUPS[0]))
 
+    def test_a_backup_job_runs_its_own_tasks_and_a_restore_writes_our_settings_after(self):
+        # platform#1052: the jobs only on their own tag; a full apply never runs them.
+        job = ("The backup job is one the role knows", "List the box's backups")
+        self.assertNotIn(job[0], tasks("all"))
+        for mode in ("backup-on", "backup-off", "export", "backup-list"):
+            listed = tasks(mode_tags()[mode])
+            for name in ALWAYS + job:
+                self.assertIn(name, listed)
+            for name in CONFIG + BACKUPS:
+                self.assertNotIn(name, listed)
+        listed = tasks(mode_tags()["restore"])
+        for name in ALWAYS + job + CONFIG + CHECKS:
+            self.assertIn(name, listed)
+        self.assertLess(listed.index("Restore the named backup and switch to it"), listed.index(CONFIG[0]))
+
     def test_no_short_job_touches_the_tunnel_or_the_runtime(self):
         for mode, tags in mode_tags().items():
             listed = tasks(tags)

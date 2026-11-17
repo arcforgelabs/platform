@@ -26,9 +26,10 @@ A typed key is the owner's choice: it travels in the archive and in any download
 | Backup passphrase in OpenBao `platform/customers/<box id>/backup-recovery` | Built |
 | `platform-customer-gateway backup-now` | Built, proven on c0test |
 | `platform-customer-gateway restore-test` (throwaway copy, then removed) | Built |
-| Console Backups page, Export button (`ui/src/lib/backups-api.ts`) | Demo only |
-| Live routes (#1052) | Not built |
-| Rebuild a box from its newest backup | Not built |
+| Console Backups page, Export button (`ui/src/lib/backups-api.ts`) | Built, live routes |
+| Live routes (#1052): on, off, back up now, restore, export, download | Built, off until turned on (below) |
+| Restore a box from one of its backups (`restore-test.py --switch`) | Built, off until turned on |
+| Delete one backup or all | Not in V0: stock OpenClaw has no delete; the console answers 501 |
 | Import a backup into another box | Not built |
 
 ## Weak spot fixed first
@@ -87,6 +88,33 @@ Export is the same mechanism in reverse: stock `openclaw backup create
 Box keys are left behind (this pull request moves them out of the state
 folder), and that is accepted in V0. The archive imports on any OpenClaw host
 with stock `openclaw backup restore`, or back into the console with Import.
+
+## How #1052 runs (built, off)
+
+```text
+Console (Owner or Admin)          Worker (D1, R2)                    Gateway                         Box
+  Back up now / Restore / ---> backup_requests row  <--- GET ---  platform-backup-runner ---> platform-customer-gateway
+  Export / On / Off             (one open ask a box)    POST --->  (timer, every minute)        <mode> <box> main
+  Download (one day)       <--- arcforge-box-exports <--- PUT parts (32 MiB) <--- export.tar.gz <--- backup create --output
+```
+
+- One ask at a time on a box. The Worker records it with an audit row; the
+  gateway pulls it with the runner API token it already holds. No new key.
+- Restore: safety backup, `backup restore` of the named key into a fresh
+  folder, throwaway check on a spare port, then the switch: `gateway stop`,
+  the live folder to `~/.openclaw-before-restore`, the restored state in
+  place, `doctor --fix --non-interactive`, `gateway start`, RPC check. A
+  failure after the stop puts the old folder back. Then the role's config
+  and checks tags write our box settings on top.
+- Export: `backup create --verify --output` on the box, copied to the
+  gateway, sent to `arcforge-box-exports` in parts, removed from the box and
+  the gateway. R2 deletes it after 2 days; the link works for 1 day.
+
+To turn on, one Deploy record, in order: apply `tofu/bootstrap` (the bucket
+and its delete rule), then `tofu/console` with `box_exports = true`, then
+`platform_backup_runner_enabled: true` for the gateway in a reviewed pull
+request and its role run. Prove it on c0test: Back up now, Export and
+Download, then Restore to the newest backup.
 
 ## Build order
 

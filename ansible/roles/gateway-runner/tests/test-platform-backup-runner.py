@@ -1,0 +1,150 @@
+#!/usr/bin/env python3
+"""Offline tests for platform-backup-runner (platform#1052). No console, box or key.
+
+python3 -I ansible/roles/gateway-runner/tests/test-platform-backup-runner.py
+"""
+import importlib.machinery
+import importlib.util
+import json
+import os
+from pathlib import Path
+import shutil
+import tempfile
+import unittest
+from unittest import mock
+
+FILES = Path(__file__).resolve().parent.parent / "files"
+loader = importlib.machinery.SourceFileLoader("backup_runner", str(FILES / "platform-backup-runner"))
+br = importlib.util.module_from_spec(importlib.util.spec_from_loader("backup_runner", loader))
+loader.exec_module(br)
+
+ASK = "11111111-1111-4111-8111-111111111111"
+ASK2 = "22222222-2222-4222-8222-222222222222"
+KEY = "20261117T060000Z-a1b2c3d4.tar.gz"
+OLD = "20261116T000000Z-0000beef.tar.gz"
+TOKEN = {"client_id": "runner.access", "client_secret": "SYNTHETIC"}
+
+
+class FakeConsole:
+    """The runner API as ui/worker/runner.ts answers it; records each call."""
+
+    def __init__(self, asks):
+        self.asks, self.calls, self.parts = asks, [], []
+
+    def __call__(self, method, url, headers, data=None, content_type=""):
+        assert headers["CF-Access-Client-Id"] == "runner.access"
+        path = url.removeprefix(br.CONSOLE)
+        if method == "PUT":
+            self.parts.append(data)
+            self.calls.append((method, path.split("?")[0], len(data)))
+            return {"part": len(self.parts), "etag": f"e{len(self.parts)}"}
+        body = json.loads(data) if data else None
+        self.calls.append((method, path, body))
+        if path == "/api/runner/backups":
+            return {"requests": self.asks}
+        if path.endswith("/upload"):
+            return {"upload": "u-1", "part_bytes": 5 * 1024 * 1024}
+        if path.endswith("/upload/done"):
+            box = next(a["box_id"] for a in self.asks if a["id"] in path)
+            return {"object": f"exports/{box}/{path.split('/')[4]}.tar.gz"}
+        return {}
+
+
+class BackupRunnerTests(unittest.TestCase):
+    def setUp(self):
+        self.out = tempfile.mkdtemp()
+        self.jobs = []
+
+    def tearDown(self):
+        shutil.rmtree(self.out)
+
+    def job(self, rc=0, export_bytes=b"", listed=(KEY, OLD), state="on"):
+        def run(argv):
+            self.jobs.append(argv)
+            box = os.path.join(self.out, argv[1])
+            shutil.rmtree(box, ignore_errors=True)  # platform-customer-gateway: a fresh folder per job
+            os.makedirs(box)
+            if argv[0] == "backup-now":
+                return rc  # its tags write no list
+            with open(os.path.join(box, "list.json"), "w") as f:
+                json.dump({"state": state, "list": json.dumps({"backups": [{"key": k} for k in listed]})}, f)
+            if argv[0] == "export" and rc == 0:
+                with open(os.path.join(box, "export.tar.gz"), "wb") as f:
+                    f.write(export_bytes)
+            return rc
+        return run
+
+    def tick(self, asks, **job):
+        console = FakeConsole(asks)
+        br.run(br.Console(TOKEN, send=console), job=self.job(**job), out=self.out)
+        return console
+
+    def test_a_restore_runs_one_fixed_job_with_its_key_then_reports_and_lists(self):
+        c = self.tick([{"id": ASK, "box_id": "cqrs00", "kind": "restore", "point": KEY}])
+        self.assertEqual(self.jobs, [["restore", "cqrs00", "main", KEY]])
+        self.assertEqual(c.calls[1:], [
+            ("POST", f"/api/runner/backups/{ASK}", {"state": "running"}),
+            ("POST", f"/api/runner/backups/{ASK}", {"state": "done"}),
+            ("POST", "/api/runner/boxes/cqrs00/backups", {"state": "on", "points": [
+                {"id": KEY, "at": "2026-11-17T06:00:00Z", "kind": "scheduled"},
+                {"id": OLD, "at": "2026-11-16T00:00:00Z", "kind": "scheduled"}]}),
+        ])
+
+    def test_an_export_goes_up_in_parts_and_leaves_no_archive_on_the_gateway(self):
+        archive = os.urandom(5 * 1024 * 1024 + 10)
+        c = self.tick([{"id": ASK, "box_id": "cqrs00", "kind": "export", "point": None}], export_bytes=archive)
+        self.assertEqual(b"".join(c.parts), archive)
+        self.assertEqual([x[2] for x in c.calls if x[0] == "PUT"], [5 * 1024 * 1024, 10])
+        done = [x for x in c.calls if x[1].endswith("/upload/done")][0]
+        self.assertEqual(done[2], {"upload": "u-1", "parts": [{"part": 1, "etag": "e1"}, {"part": 2, "etag": "e2"}]})
+        self.assertIn(("POST", f"/api/runner/backups/{ASK}", {"state": "done", "object": f"exports/cqrs00/{ASK}.tar.gz"}),
+                      c.calls)
+        self.assertFalse(os.path.exists(os.path.join(self.out, "cqrs00", "export.tar.gz")))
+
+    def test_a_failed_upload_leaves_the_ask_running_for_the_next_tick(self):
+        console = FakeConsole([{"id": ASK, "box_id": "cqrs00", "kind": "export", "point": None}])
+        def refuse_part(method, url, headers, data=None, content_type=""):
+            if method == "PUT":
+                raise br.Refused("HTTP 500")
+            return console(method, url, headers, data, content_type)
+        with self.assertRaises(br.Refused):
+            br.run(br.Console(TOKEN, send=refuse_part), job=self.job(export_bytes=b"x"), out=self.out)
+        self.assertNotIn(("POST", f"/api/runner/backups/{ASK}", {"state": "failed"}), console.calls)
+        self.assertFalse(os.path.exists(os.path.join(self.out, "cqrs00", "export.tar.gz")))
+
+    def test_a_failed_job_reports_failed_and_backup_now_reads_the_list_after(self):
+        c = self.tick([{"id": ASK, "box_id": "cqrs00", "kind": "now", "point": None}], rc=1)
+        self.assertEqual(self.jobs, [["backup-now", "cqrs00", "main"], ["backup-list", "cqrs00", "main"]])
+        self.assertIn(("POST", f"/api/runner/backups/{ASK}", {"state": "failed"}), c.calls)
+
+    def test_one_job_at_a_time_on_a_box_and_an_unknown_kind_fails_without_a_job(self):
+        c = self.tick([{"id": ASK, "box_id": "cqrs00", "kind": "delete", "point": None},
+                       {"id": ASK2, "box_id": "cqrs00", "kind": "off", "point": None}])
+        self.assertEqual(self.jobs, [])
+        self.assertEqual(c.calls[1:], [("POST", f"/api/runner/backups/{ASK}", {"state": "failed"})])
+
+    def test_a_restore_without_a_listed_key_runs_nothing(self):
+        for point in (None, "latest", "../" + KEY):
+            self.tick([{"id": ASK, "box_id": "cqrs00", "kind": "restore", "point": point}])
+        self.assertEqual(self.jobs, [])
+
+    def test_bad_data_from_the_console_stops_the_tick(self):
+        for ask in ({"id": "x", "box_id": "cqrs00", "kind": "now"}, {"id": ASK, "box_id": "../x", "kind": "now"}):
+            with self.assertRaises(br.Refused):
+                self.tick([ask])
+        self.assertEqual(self.jobs, [])
+
+    def test_off_without_its_marker_and_root_only(self):
+        with mock.patch.object(br.os, "geteuid", return_value=1000), self.assertRaises(SystemExit):
+            br.main(["run"])
+        with mock.patch.object(br.os, "geteuid", return_value=0), \
+                mock.patch.object(br, "ENABLED", os.path.join(self.out, "none")), \
+                mock.patch.object(br, "Console") as console:
+            self.assertEqual(br.main(["run"]), 0)
+        console.assert_not_called()
+        with self.assertRaises(SystemExit):
+            br.main(["run", "--now"])
+
+
+if __name__ == "__main__":
+    unittest.main()

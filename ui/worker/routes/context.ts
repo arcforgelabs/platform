@@ -13,6 +13,9 @@ export type RouteContext = {
   db?: D1Database
   // The box list (KV key "claws", written by tofu/console).
   claws: KVNamespace
+  // Plain box exports (routes/backups.ts), written by the gateway's backup
+  // runner. Absent: export downloads answer 404.
+  exports?: R2Bucket
   // Hints for the gateway jobs (box.users, box.build, box.destroy).
   queue?: Queue<unknown>
   // Stripe and order bindings, for the order routes (Part 1).

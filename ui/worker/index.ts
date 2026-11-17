@@ -9,6 +9,7 @@
 //   order runner API (optional): var RUNNER_ACCESS_AUD, secret
 //   RUNNER_CLIENT_ID, and the D1 CHECKOUT_DB (runner.ts)
 //   error reports (optional): var SENTRY_DSN (errors.ts)
+//   box export downloads (optional): R2 binding BOX_EXPORTS (routes/backups.ts)
 import { AccessError, verifyAccess } from './access'
 import { HttpError } from './authz'
 import { handleCancelFeedback } from './cancel-feedback'
@@ -28,6 +29,7 @@ import {
   type KeycloakEnv,
 } from './keycloak'
 import { handleAccounts } from './routes/accounts'
+import { handleBackups } from './routes/backups'
 import { handleBilling } from './routes/billing'
 import { boxesOn, handleBoxes } from './routes/boxes'
 import { json, type Route, type RouteContext } from './routes/context'
@@ -46,6 +48,8 @@ export interface Env
   ACCOUNTS_URL?: string
   // The Arc Forge account: its members are staff (tofu/keycloak internal.tf).
   STAFF_ACCOUNT_ID?: string
+  // Plain box exports, written by the gateway's backup runner.
+  BOX_EXPORTS?: R2Bucket
 }
 
 // Each part of the account model owns one file; this list only joins them.
@@ -57,6 +61,7 @@ const routes: Route[] = [
   handleCancelFeedback,
   handleTeam,
   handleBoxes,
+  handleBackups,
   handleMeAccount,
 ]
 
@@ -116,6 +121,7 @@ export async function handleApi(
     dir,
     db: env.CHECKOUT_DB,
     claws: env.CLAWS,
+    exports: env.BOX_EXPORTS,
     queue: env.PROVISIONING_QUEUE as Queue<unknown> | undefined,
     checkout: env,
     staffAccount: env.STAFF_ACCOUNT_ID || undefined,
