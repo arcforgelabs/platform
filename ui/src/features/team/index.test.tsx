@@ -77,4 +77,82 @@ describe('Team page', () => {
       .toBeChecked()
     await expect.element(s.getByText('Invited')).toBeVisible()
   })
+
+  it('saves an agent switch to the box user list, and picks the account', async () => {
+    const writes: string[] = []
+    let fail = false
+    const accounts = [
+      { id: 'c235hc', name: 'Arc Forge', role: 'owner' },
+      { id: 'c0test', name: 'Golden Test', role: 'owner' },
+    ]
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      if (init?.method) {
+        writes.push(`${init.method} ${path} ${init.body}`)
+        return new Response(
+          JSON.stringify(fail ? { error: 'not a member' } : { applied: false }),
+          { status: fail ? 404 : 200 }
+        )
+      }
+      if (path === '/api/me') return new Response(JSON.stringify({ accounts }))
+      const id = path.split('/')[3]
+      return new Response(
+        JSON.stringify({
+          role: 'owner',
+          boxes: [{ id, label: id === 'c0test' ? 'Golden Test' : 'Team box' }],
+          seatsIncluded: null,
+          members: [
+            {
+              uid: U1,
+              email: 'sam@example.test',
+              name: 'Sam',
+              role: 'owner',
+              boxes: [],
+            },
+            {
+              uid: U2,
+              email: 'lou@example.test',
+              name: 'Lou',
+              role: 'member',
+              boxes: [id],
+            },
+          ],
+        })
+      )
+    })
+    const s = await renderRoute('/team', {})
+    await expect.element(s.getByLabelText('Account')).toHaveValue('c235hc')
+    await userEvent.selectOptions(s.getByLabelText('Account'), 'c0test')
+    await userEvent.click(s.getByText('Sam', { exact: true }))
+    const sam = s.getByRole('switch', { name: 'Sam can open Golden Test' })
+    await userEvent.click(sam)
+    // An Owner administers the agent; a Member only uses it.
+    await expect
+      .poll(() => writes)
+      .toContain(
+        `PUT /api/accounts/c0test/boxes/c0test/users/${U1} {"level":"administer"}`
+      )
+    await expect.element(sam).toBeChecked()
+
+    await userEvent.click(s.getByText('Lou', { exact: true }))
+    const lou = s.getByRole('switch', { name: 'Lou can open Golden Test' })
+    await userEvent.click(lou)
+    await expect
+      .poll(() => writes)
+      .toContain(`DELETE /api/accounts/c0test/boxes/c0test/users/${U2} {}`)
+    await userEvent.click(lou)
+    await expect
+      .poll(() => writes)
+      .toContain(
+        `PUT /api/accounts/c0test/boxes/c0test/users/${U2} {"level":"operate"}`
+      )
+
+    // A refusal puts the switch back.
+    fail = true
+    await userEvent.click(lou)
+    await expect.element(lou).toBeChecked()
+    await expect.element(s.getByText('Not saved: not a member')).toBeVisible()
+  })
 })
+
+const U1 = '11111111-1111-4111-8111-111111111111'
+const U2 = '22222222-2222-4222-8222-222222222222'
