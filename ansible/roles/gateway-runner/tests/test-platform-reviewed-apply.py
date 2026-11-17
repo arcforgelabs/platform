@@ -93,7 +93,12 @@ class Counts(unittest.TestCase):
                 ra.counts(plan(*rows, bad), "tofu/clawrouter-access")
         # After the apply, the import block is a no-op: a plan with no import still passes.
         self.assertEqual(ra.counts(plan(row(app, ["no-op"])), "tofu/clawrouter-access"), (0, 0))
-        self.assertEqual(set(ra.IMPORTS), {"tofu/clawrouter-access", "tofu/clawrouter-router"})
+        self.assertEqual(set(ra.IMPORTS), {"tofu/clawrouter-access", "tofu/clawrouter-router", "tofu/website"})
+        # The website DMARC import (#1491) passes with its one update, on its own stack only.
+        dmarc = plan(row("cloudflare_dns_record.root_dmarc", ["update"], importing={"id": "x"}))
+        self.assertEqual(ra.counts(dmarc, "tofu/website"), (0, 1))
+        with self.assertRaisesRegex(ra.Refused, "imports"):
+            ra.counts(dmarc, "tofu/console")
         self.assertTrue(set(ra.IMPORTS) <= set(ra.STACKS))
 
     def test_a_listed_delete_forget_or_move_passes_only_on_its_own_stack(self):
