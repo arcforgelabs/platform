@@ -229,20 +229,22 @@ describe('durable integrated checkout', () => {
     await expect(resumeAccountOrder(changed, i.uid, id)).rejects.toThrow()
     await db.prepare('DROP TRIGGER lose_session_ack').run()
     expect(await resumeAccountOrder(changed, i.uid, id)).toEqual({
-      state: 'embedded',
-      client_secret: 'synthetic-private',
-      publishable_key: 'pk_test_synthetic',
+      state: 'hosted',
+      url: 'https://checkout.stripe.com/c/existing',
     })
     expect(requests).toHaveLength(3)
     expect(new Set(requests.map((r) => r.key))).toEqual(
-      new Set(['checkout-v2-' + id])
+      new Set(['checkout-v3-' + id])
     )
     expect(new Set(requests.map((r) => r.body)).size).toBe(1)
+    // Stripe's own payment page (Samuel, 17 Nov 2026): back to the order
+    // page when paid, to the plan page on cancel.
     const params = new URLSearchParams(requests[0].body)
-    expect(params.get('ui_mode')).toBe('embedded_page')
-    expect(params.get('success_url')).toBeNull()
-    expect(params.get('cancel_url')).toBeNull()
-    expect(params.get('return_url')).toBe(origin + '/purchase/' + id)
+    expect(params.get('ui_mode')).toBe('hosted_page')
+    expect(params.get('success_url')).toBe(origin + '/purchase/' + id)
+    expect(params.get('cancel_url')).toBe(origin + '/')
+    expect(params.get('return_url')).toBeNull()
+    expect(params.get('redirect_on_completion')).toBeNull()
     expect(params.get('line_items[0][tax_rates][0]')).toBe('txr_original')
     expect(params.get('payment_method_collection')).toBe('if_required')
     expect(params.get('adaptive_pricing[enabled]')).toBe('false')
@@ -309,7 +311,7 @@ describe('durable integrated checkout', () => {
       .prepare('UPDATE checkout_orders SET account_id = ? WHERE id = ?')
       .bind('c7k2mq', id)
       .run()
-    expect((await resumeAccountOrder(e, i.uid, id)).state).toBe('embedded')
+    expect((await resumeAccountOrder(e, i.uid, id)).state).toBe('hosted')
     expect(await accountOrderStatus(e, 'c7k2mq', id)).toEqual({
       status: 'pending',
       setup: 'pending',
@@ -401,6 +403,44 @@ describe('durable integrated checkout', () => {
       rejectStatus(409)
     )
     expect(requests).toHaveLength(0)
+  })
+  it('sends an account order back to the plan page on cancel', async () => {
+    const e = env(),
+      i = input('c7k2mq')
+    const { order_id: id } = await createAccountOrder(e, i)
+    await resumeAccountOrder(e, i.uid, id, i.accountId!)
+    const params = new URLSearchParams(requests[0].body)
+    expect(params.get('success_url')).toBe(
+      origin + '/purchase/' + id + '?account=c7k2mq'
+    )
+    expect(params.get('cancel_url')).toBe(origin + '/create-agent')
+  })
+  it('keeps an embedded order made before the full Stripe page on its embedded form', async () => {
+    const e = env(),
+      id = crypto.randomUUID()
+    await db
+      .prepare(
+        "INSERT INTO checkout_orders(id,capability_hash,sku,price_id,created_at,origin,created_by,account_name,request_version,request_params,request_id,selection,request_livemode) VALUES (?,'h','personal','price_original',?,?,'buyer','Example',2,?,?,'[]',0)"
+      )
+      .bind(
+        id,
+        Date.now(),
+        origin,
+        JSON.stringify({
+          mode: 'subscription',
+          ui_mode: 'embedded_page',
+          metadata: { order_id: id },
+          return_url: origin + '/purchase/' + id,
+        }),
+        crypto.randomUUID()
+      )
+      .run()
+    expect(await resumeAccountOrder(e, 'buyer', id)).toEqual({
+      state: 'embedded',
+      client_secret: 'synthetic-private',
+      publishable_key: 'pk_test_synthetic',
+    })
+    expect(requests.map((r) => r.key)).toEqual(['checkout-v2-' + id])
   })
   it('keeps known legacy hosted sessions and refuses to replace unknown historical effects', async () => {
     const e = env(),

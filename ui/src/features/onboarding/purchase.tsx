@@ -44,7 +44,10 @@ export function Purchase({
         if (disposed) return
         setState(session.state)
         if (session.state === 'hosted') {
+          // Stripe's own payment page (Samuel, 17 Nov 2026). Stripe sends
+          // the buyer back to this order page when the payment is done.
           setHosted(session.url)
+          window.location.assign(session.url)
           return
         }
         if (session.state !== 'embedded') {
@@ -128,9 +131,16 @@ export function Purchase({
       )}
       {state === 'loading' && !error && <p>Loading payment…</p>}
       {hosted && (
-        <a href={hosted} referrerPolicy='no-referrer'>
-          Continue your existing Stripe checkout
-        </a>
+        <p>
+          Opening the Stripe payment page.{' '}
+          <a
+            href={hosted}
+            referrerPolicy='no-referrer'
+            className='underline underline-offset-2'
+          >
+            Continue to payment
+          </a>
+        </p>
       )}
       {error && (
         <div>

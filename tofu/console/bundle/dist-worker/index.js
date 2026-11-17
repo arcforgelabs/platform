@@ -21744,14 +21744,14 @@ async function createSession(order, env, returnPath = "/buy/status") {
   }
   if (Date.now() - order.created_at >= 23 * 36e5)
     reject2(409, "Order expired. Contact support before starting again.");
-  if (order.request_version === 2) {
+  if ((order.request_version ?? 1) >= 2) {
     if (order.request_livemode !== Number(live))
       reject2(409, "Order mode changed. Contact support.");
     if (!order.request_params) reject2(409, "Order needs support reconciliation");
     const session2 = await stripe.checkout.sessions.create(
       JSON.parse(order.request_params),
       {
-        idempotencyKey: "checkout-v2-" + order.id,
+        idempotencyKey: `checkout-v${order.request_version}-${order.id}`,
         apiVersion: "2026-10-28.endive"
       }
     );
@@ -22081,9 +22081,10 @@ async function createAccountOrder(env, input2) {
     reject2(503, "Subscription price unavailable");
   const id = crypto.randomUUID();
   const tax = checkoutTax(env, "exclusive");
+  const back2 = env.CHECKOUT_ORIGIN + "/purchase/" + id + (input2.accountId ? "?account=" + input2.accountId : "");
   const params = {
     mode: "subscription",
-    ui_mode: "embedded_page",
+    ui_mode: "hosted_page",
     line_items: [{ price: product.price_id, quantity: 1, ...tax.line }],
     ...tax.session,
     client_reference_id: id,
@@ -22092,11 +22093,11 @@ async function createAccountOrder(env, input2) {
     ...coupon ? { discounts: [{ coupon }] } : {},
     payment_method_collection: "if_required",
     adaptive_pricing: { enabled: false },
-    redirect_on_completion: "if_required",
-    return_url: env.CHECKOUT_ORIGIN + "/purchase/" + id + (input2.accountId ? "?account=" + input2.accountId : "")
+    success_url: back2,
+    cancel_url: env.CHECKOUT_ORIGIN + (input2.accountId ? "/create-agent" : "/")
   };
   await db.prepare(
-    "INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin, account_id, created_by, agent_name, account_name, coupon, request_version, request_params, request_id, selection, request_livemode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 2, ?, ?, ?, ?) ON CONFLICT(created_by, request_id) DO NOTHING"
+    "INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin, account_id, created_by, agent_name, account_name, coupon, request_version, request_params, request_id, selection, request_livemode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 3, ?, ?, ?, ?) ON CONFLICT(created_by, request_id) DO NOTHING"
   ).bind(
     id,
     await hash(crypto.randomUUID()),
@@ -22127,13 +22128,15 @@ async function resumeAccountOrder(env, uid, orderId, accountId) {
     accountId ? "SELECT * FROM checkout_orders WHERE id = ? AND account_id = ?" : "SELECT * FROM checkout_orders WHERE id = ? AND created_by = ? AND account_name IS NOT NULL"
   ).bind(orderId, accountId || uid).first();
   if (!order) reject2(404, "Order not found");
-  if (order.request_version !== 2 && !order.session_id)
+  const version = order.request_version ?? 1;
+  const embedded = version === 2;
+  if (version < 2 && !order.session_id)
     reject2(
       409,
       "Legacy checkout needs support reconciliation. Do not start another order."
     );
-  if (order.request_version === 2) {
-    publishableKey(env);
+  if (version >= 2) {
+    if (embedded) publishableKey(env);
     if (order.request_livemode !== Number(live))
       reject2(409, "Order mode changed. Contact support.");
   }
@@ -22143,14 +22146,12 @@ async function resumeAccountOrder(env, uid, orderId, accountId) {
   });
   if (session.livemode !== live || session.mode !== "subscription" || session.metadata?.order_id !== orderId || session.line_items?.data.length !== 1 || session.line_items.data[0].price?.id !== order.price_id || session.line_items.data[0].quantity !== 1)
     reject2(502, "Provider order mismatch");
-  if (order.request_version === 2 && session.ui_mode !== "embedded_page")
-    reject2(502, "Provider presentation mismatch");
-  if (order.request_version !== 2 && session.ui_mode !== "hosted_page")
+  if (session.ui_mode !== (embedded ? "embedded_page" : "hosted_page"))
     reject2(502, "Provider presentation mismatch");
   if (session.status === "complete") return { state: "complete" };
   if (session.status === "expired") return { state: "expired" };
   if (session.status !== "open") reject2(502, "Unexpected provider state");
-  if (order.request_version === 2) {
+  if (embedded) {
     if (session.ui_mode !== "embedded_page" || !session.client_secret)
       reject2(502, "Provider presentation mismatch");
     return {
