@@ -1,6 +1,7 @@
 @import 'tailwindcss';
 @import 'tw-animate-css';
 @import './theme.css';
+@import './arcforge-accent.css';
 
 /* Geist Pixel (Square), the Blacksmith-style display face, chosen by Samuel
    on 17 November 2026. Only for headline numbers, never for body text. SIL Open Font License 1.1, from the npm package geist 1.9.2;
