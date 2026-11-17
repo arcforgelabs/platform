@@ -33,7 +33,7 @@ variable "samuel_email" {
 
 variable "irm_enabled" {
   type        = bool
-  default     = false
+  default     = true
   description = "Grafana IRM phone push (irm.tf, README.md). False: the plan creates no IRM resource and adds no oncall block, and samuel-critical sends email only. Set true only after his phone steps and with var.irm_username set."
 }
 
