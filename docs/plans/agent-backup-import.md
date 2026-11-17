@@ -80,6 +80,14 @@ upload it, and see what is created. If secrets are left behind in V0, so be it.
 No key scan in V0. Plugin code is never in a backup; the report lists the
 plugins to install again.
 
+## V0 export (Samuel, 17 November 2026)
+
+Export is the same mechanism in reverse: stock `openclaw backup create
+--verify` on the box, then a short-lived download link to the plain archive.
+Box keys are left behind (this pull request moves them out of the state
+folder), and that is accepted in V0. The archive imports on any OpenClaw host
+with stock `openclaw backup restore`, or back into the console with Import.
+
 ## Build order
 
 1. Prove what a backup holds: `backup create --dry-run --json` on c0test (paths only).
@@ -87,6 +95,6 @@ plugins to install again.
 3. Live routes for #1052.
 4. Rebuild from backup: add the switch to the restore job.
 5. V0 import: upload a stock backup file, or pick a backup of another box in the same account; then the import report. Size and OpenClaw version limits apply; no key scan in V0.
-6. Move Arc to the team server with step 5 (#792). Arc's Twilio key is typed into Arc (Samuel, 17 November 2026), so it travels in Arc's backup.
+6. Move Arc to the team server with step 5 (#792). Twilio is a V1 addition, not on Arc now (Samuel, 17 November 2026).
 
 Page: the Agent Backup and Import explainer in the project design library.
