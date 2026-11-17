@@ -20,7 +20,7 @@ test('the sign-in page has no sign-up link while sign-up is off', async ({
     page.getByRole('heading', { name: 'Sign in', exact: true })
   ).toBeVisible()
   await expect(
-    page.getByRole('link', { name: 'Buy a box' })
+    page.getByRole('link', { name: 'Sign up', exact: true })
   ).toBeHidden()
 })
 
@@ -40,9 +40,9 @@ test.describe('with sign-up on', () => {
 
     await test.step('the sign-in page links to sign-up', async () => {
       await page.goto(signInUrl())
-      await page.getByRole('link', { name: 'Buy a box' }).click()
+      await page.getByRole('link', { name: 'Sign up', exact: true }).click()
       await expect(
-        page.getByRole('heading', { name: 'Make your sign-in' })
+        page.getByRole('heading', { name: 'Create your account' })
       ).toBeVisible()
     })
 
@@ -90,7 +90,7 @@ test.describe('with sign-up on', () => {
     await test.step('the same email cannot register twice', async () => {
       const p = await freshPage(browser)
       await p.goto(signInUrl())
-      await p.getByRole('link', { name: 'Buy a box' }).click()
+      await p.getByRole('link', { name: 'Sign up', exact: true }).click()
       await p.getByLabel('Email').fill(email)
       await p.getByLabel('First name').fill('Other')
       await p.getByLabel('Last name').fill('Person')
