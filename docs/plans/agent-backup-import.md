@@ -50,7 +50,7 @@ None was downloaded, because Download and Export are not live.
 | --- | --- | --- |
 | A backup of this box | Restore | Same box name, same keys |
 | A backup of another box in the same account | Import | Target box name, its own keys |
-| An archive file from outside | Import | Target box name; typed keys found in clear files move into the stock secret store |
+| A stock OpenClaw backup file you upload | Import | Target box name; any key that does not come across is left behind and listed in the report |
 
 One gateway job does all three, reusing `restore-test.py`:
 
@@ -64,13 +64,29 @@ One gateway job does all three, reusing `restore-test.py`:
 A move to another box stops the source box first and uses
 `--claim-namespace`, so two copies never share a backup folder or channel sign-ins.
 
+## V0 import (Samuel, 17 November 2026)
+
+The point: take a standard OpenClaw backup (stock `openclaw backup create`),
+upload it, and see what is created. If secrets are left behind in V0, so be it.
+
+1. Upload one `.tar.gz` made by stock `openclaw backup create`.
+2. The import job verifies, restores into a fresh folder, writes our box
+   settings and box keys on top, checks it on a spare port, then switches.
+3. The console shows an import report, counts and names only, no values:
+   agents, sessions, workspace files, skills, channels, plugins to install
+   again, and what was left behind (for example keys whose values did not
+   come across, or channel sign-ins that need a new pairing).
+
+No key scan in V0. Plugin code is never in a backup; the report lists the
+plugins to install again.
+
 ## Build order
 
 1. Prove what a backup holds: `backup create --dry-run --json` on c0test (paths only).
 2. Keys file out of the state folder (this pull request).
 3. Live routes for #1052.
 4. Rebuild from backup: add the switch to the restore job.
-5. Import, both sources in the first release (Samuel, 17 November 2026): a backup of another box in the same account, and an uploaded outside archive. An upload gets extra checks first: size and OpenClaw version limits, a scan for keys in clear files (moved into the stock secret store), and the box sandbox from the first start.
+5. V0 import: upload a stock backup file, or pick a backup of another box in the same account; then the import report. Size and OpenClaw version limits apply; no key scan in V0.
 6. Move Arc to the team server with step 5 (#792). Arc's Twilio key is typed into Arc (Samuel, 17 November 2026), so it travels in Arc's backup.
 
 Page: the Agent Backup and Import explainer in the project design library.
