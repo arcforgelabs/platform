@@ -89,6 +89,14 @@ Before an operator can plan it:
    A plan never deploys. Each apply is a separate explicit
    [manual gateway cut](../../docs/gateway-access.md#manual-deployment-cuts)
    for selected reviewed main source, a named target and a Deploy record.
+   One exception (#1439): a change to the shared state that touches only
+   Cloudflare Access rows (applications, groups and policies, and the two
+   listed address moves of the support group and the build token) can go
+   through Arc's bounded apply, `1118 tofu-apply-customers <SHA> <add>
+   <change>`. It is named-go: Samuel's go names it on the Deploy record. It
+   plans with the apply keys, and it stops on any other resource type, the
+   own state of a box, a delete or a replace, or counts that differ from the
+   record (`platform-reviewed-apply`, `ONLY_TYPES`).
 
 ## Tests
 
