@@ -1580,6 +1580,31 @@ class StopErrorLines(unittest.TestCase):
         self.assertEqual(r.ansible_error_lines("platform-customer-gateway: refused: ValueError: x\n"),
                          "platform-customer-gateway: refused: ValueError: x")
 
+    # ansible-core 2.21.5 (versions.yaml), a failed command: the cause is only in stderr_lines.
+    COMMAND_OUT = (
+        "TASK [openclaw-gateway : Onboard with the managed service, first time only] ****\n"
+        "[ERROR]: Task failed: Module failed: The command exited with a non-zero return code.\n"
+        'fatal: [prod-gw-c235hc-01]: FAILED! => {"changed": true, "cmd": ["openclaw", "onboard"], '
+        '"msg": "The command exited with a non-zero return code.", "rc": 1, '
+        '"stderr": "x", "stderr_lines": ["one", "two", "", "three", "four", "five", "six", '
+        '"Error: gateway service install failed: systemctl --user unavailable", '
+        '"auth token AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"], "stdout": "x", "stdout_lines": ["ignored"]}\n'
+        "TASK [openclaw-gateway : Read the version] ****\n"
+        'fatal: [prod-gw-c235hc-01]: FAILED! => {"msg": "The command exited with a non-zero return code.", '
+        '"rc": 1, "stderr": "", "stderr_lines": [], "stdout_lines": ["only stdout"]}\n'
+        "PLAY RECAP ****\n")
+
+    def test_a_failed_command_carries_the_tail_of_its_output(self):
+        got = r.ansible_error_lines(self.COMMAND_OUT).splitlines()
+        self.assertEqual(got[:2], ["TASK [openclaw-gateway : Onboard with the managed service, first time only]",
+                                   "fatal: [prod-gw-c235hc-01]: FAILED! The command exited with a non-zero return code."])
+        self.assertEqual(got[2:7], ["  three", "  four", "  five", "  six",
+                                    "  Error: gateway service install failed: systemctl --user unavailable"],
+                         "the last six non-empty stderr lines, less the secret-like one")
+        self.assertNotIn("A" * 32, "\n".join(got))
+        self.assertNotIn("ignored", "\n".join(got), "stdout only when stderr is empty")
+        self.assertEqual(got[-1], "  only stdout")
+
     def test_a_failed_gateway_run_stops_with_its_lines_and_the_journal_keeps_all(self):
         import subprocess as sp
         failed = sp.CompletedProcess([], 2, stdout=self.ANSIBLE_OUT.encode(), stderr=b"")
