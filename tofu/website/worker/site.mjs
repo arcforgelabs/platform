@@ -380,10 +380,13 @@ export async function handleForm(request, env, spec, nowMs = Date.now()) {
 
 // Products that can take a notify request: the catalogue/boxes.json keys
 // plus the offers that have no catalogue row yet: the website plans Starter,
-// Standard and Pro (16 Nov 2026) and enterprise. A test keeps this list and
+// Standard and Pro (16 Nov 2026), the bring-your-own-box offers Free and
+// Your cloud ("own-cloud", 17 Nov 2026), and enterprise. These extra keys are
+// notify-only: they have no catalogue row, so the order runner cannot build
+// them. A test keeps this list and
 // the catalogue the same. A product on sale keeps its key, so an old request
 // still names it.
-export const NOTIFY_PRODUCTS = ["personal", "team-server", "starter", "standard", "pro", "enterprise"];
+export const NOTIFY_PRODUCTS = ["personal", "team-server", "starter", "standard", "pro", "free", "own-cloud", "enterprise"];
 
 // The words beside the form. Change the text and the version together: each
 // row keeps the version the person saw.

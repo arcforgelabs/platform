@@ -253,10 +253,12 @@ test("notify has the same five-an-hour limit and asks for a retry when the datab
 test("every catalogue box can take a notify request", () => {
   const boxes = JSON.parse(readFileSync(new URL("../../../catalogue/boxes.json", import.meta.url), "utf8"));
   for (const key of Object.keys(boxes)) assert.ok(NOTIFY_PRODUCTS.includes(key), key);
+  // Free and Your cloud are notify-only: no catalogue row, so no build.
+  for (const key of ["free", "own-cloud"]) assert.ok(!(key in boxes), key);
 });
 
 test("the website plan forms can take a notify request", async () => {
-  for (const product of ["starter", "standard", "pro"]) {
+  for (const product of ["starter", "standard", "pro", "free", "own-cloud"]) {
     const e = env();
     assert.equal((await handleNotify(post("/notify", { ...notify, product }), e, NOW)).status, 200, product);
   }
