@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
-import site, { CONSENT, ENQUIRY, NOTIFY_PRODUCTS, TRIAL, candidates, cleanPath, derToRaw, handleForm, handleMailEvents, handleNotify, parseRedirects, syncSendGrid } from "./site.mjs";
+import site, { CONSENT, ENQUIRY, NOTIFY_PRODUCTS, TRIAL, candidates, cleanPath, derToRaw, RATE_LIMIT, handleForm, handleMailEvents, handleNotify, parseRedirects, syncSendGrid } from "./site.mjs";
 
 function bucket(files) {
   const object = (key, withBody) => {
@@ -404,4 +404,27 @@ test("the webhook refuses a bad or old signature and a missing key", async () =>
   const r = await site.fetch(await eventPost(s, stop, String(Math.floor(Date.now() / 1000))), e);
   assert.equal(r.status, 200);
   assert.equal(e.DB.raw.prepare("SELECT COUNT(*) AS n FROM notify_requests WHERE unsubscribed_at IS NOT NULL").get().n, 1);
+});
+
+test("/unsubscribe with no link asks for the address; POST stops it and says the same for any address", async () => {
+  const e = env();
+  await signedUp(e);
+  await signedUp(e, { product: "enterprise" });
+  let r = await get("/unsubscribe", undefined, e);
+  assert.equal(r.status, 200);
+  assert.match(await r.text(), /<input type="email" name="email"/);
+  const known = await get("/unsubscribe", { method: "POST", body: "email=ADA%40example.com", headers: { "Content-Type": "application/x-www-form-urlencoded", "CF-Connecting-IP": "203.0.113.9" } }, e);
+  const unknownAddress = await get("/unsubscribe", { method: "POST", body: "email=nobody%40example.com", headers: { "Content-Type": "application/x-www-form-urlencoded", "CF-Connecting-IP": "203.0.113.9" } }, e);
+  assert.equal(known.status, 200);
+  assert.equal(await known.text(), await unknownAddress.text());
+  const rows = e.DB.raw.prepare("SELECT stop_reason FROM notify_requests WHERE unsubscribed_at IS NOT NULL").all();
+  assert.deepEqual(rows.map((x) => x.stop_reason), ["unsubscribe form", "unsubscribe form"]);
+  assert.equal((await get("/unsubscribe", { method: "POST", body: "email=nope", headers: { "Content-Type": "application/x-www-form-urlencoded" } }, e)).status, 400);
+});
+
+test("the no-link form is rate limited per network", async () => {
+  const e = env();
+  const send = () => get("/unsubscribe", { method: "POST", body: "email=a%40example.com", headers: { "Content-Type": "application/x-www-form-urlencoded", "CF-Connecting-IP": "203.0.113.10" } }, e);
+  for (let i = 0; i < RATE_LIMIT; i++) assert.equal((await send()).status, 200);
+  assert.equal((await send()).status, 429);
 });

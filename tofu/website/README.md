@@ -54,6 +54,10 @@ The same as the Replit server, so no page or link changes:
   changes nothing (mail scanners open links). POST sets `unsubscribed_at` on
   every row of that address at once. A new tick on the form later signs up
   again with the same token.
+- `/unsubscribe` with no link: GET asks for the address. POST stops every row
+  of that address, with the same answer for an address that is not on the
+  list (the page shows nobody who signed up). Five sends an hour for each
+  network.
 
 ## Marketing mail
 
