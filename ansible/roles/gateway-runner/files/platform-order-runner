@@ -44,8 +44,11 @@ Stages of one order (the order ID, a UUID, is the idempotency key):
    check_console_plan (the box list only gains records, and this box is one
    of them).
 6. Keycloak: the box's two groups, the buyer in /boxes/<box>/administer.
-7. The box's backup key. Until the standing minter exists, an operator mints it with `mint-token` under this order's Deploy
-   record; the runner asks once on the record and waits (attended_backup_key).
+7. The box's backup key. With the standing backup minter on (#812 Route A,
+   BACKUP_MINTER_ENABLED), the runner runs platform-order-setup backup-key
+   itself: no person (standing_backup_key). Before that, an operator mints it
+   with `mint-token` under this order's Deploy record; the runner asks once on
+   the record and waits (attended_backup_key).
 8. platform-customer-gateway apply, then restore-test.
 9. Close the Deploy record with the commit, plan addresses, test result and
    the time of each stage (timing_lines), from the console's paid time.
@@ -995,6 +998,9 @@ def to_merge(row: dict, root: str, main_sha: str, deps: dict) -> dict:
 GATEWAY_JOB = f"{TOOLS}/sbin/platform-customer-gateway"
 CLAWROUTER_JOB = f"{TOOLS}/libexec/platform-runner/platform-clawrouter"
 CLAWROUTER_ENABLED = "/etc/arcforge/platform/clawrouter.enabled"
+ORDER_SETUP = f"{TOOLS}/sbin/platform-order-setup"
+# The role writes it from platform_backup_minter_enabled once the minter passed #812's checks.
+BACKUP_MINTER_ENABLED = "/etc/arcforge/platform/backup-minter.enabled"
 
 
 def box_state(box: str) -> str:
@@ -1091,7 +1097,7 @@ def build_box(state: dict, deps: dict) -> dict:
 
     checkout(sha): a context manager giving a fresh tree of main at that
     commit; tofu (tofu_runner); keycloak_new_box(account, box, uid);
-    backup_key(box); gateway(mode, box, sha) -> exit code; main() ->
+    backup_key(box, sha); gateway(mode, box, sha) -> exit code; main() ->
     the newest commit on main, and console_lock() -> a context manager that
     lets one order at a time run stage 5 and raises Wait when another order
     has it (both optional: one worker, the merge commit).
@@ -1122,7 +1128,7 @@ def build_box(state: dict, deps: dict) -> dict:
     def backup_key():
         begin(7)
         try:
-            deps["backup_key"](box)
+            deps["backup_key"](box, sha)
         except Wait:
             if not state.get("asked_backup_key"):
                 state["asked_backup_key"] = True
@@ -1215,6 +1221,27 @@ def attended_backup_key(box: str, path: str = BACKUP_ENV) -> None:
     """
     if not os.path.isfile(path.format(box=box)):
         raise Wait(f"the backup key of `{box}` is not minted yet")
+
+
+def standing_backup_key(box: str, sha: str, run, enabled: str = BACKUP_MINTER_ENABLED, path: str = BACKUP_ENV) -> None:
+    """Stage 7 with no person: the standing backup minter (#812 Route A).
+
+    run(argv) -> exit code runs platform-order-setup backup-key at the
+    order's merge commit; that job reads the box's state and mints with the
+    minter (mint-token backup-key). With the minter off, attended_backup_key.
+    A key file that is there is the key: no second mint. A failed mint is a
+    surprise (the order stops): it can leave a token with no file.
+    """
+    if os.path.isfile(path.format(box=box)):
+        return
+    if not os.path.exists(enabled):
+        attended_backup_key(box, path)
+        return
+    code = run([ORDER_SETUP, "backup-key", box, sha])
+    if code:
+        raise Refused(f"platform-order-setup backup-key exited {code}")
+    if not os.path.isfile(path.format(box=box)):
+        raise Refused("the backup key file is not there after the standing minter's mint")
 
 
 def mint_ask(box: str) -> str:
@@ -1521,6 +1548,10 @@ def run_once() -> int:
             env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}
             return subprocess.run([GATEWAY_JOB, mode, box, sha], env=env, stdin=subprocess.DEVNULL).returncode
 
+        def backup_key(box, sha):
+            env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}
+            standing_backup_key(box, sha, lambda argv: subprocess.run(argv, env=env, stdin=subprocess.DEVNULL).returncode)
+
         def lease(name):
             # Held by another worker: not a wait, the worker takes another order.
             try:
@@ -1550,7 +1581,7 @@ def run_once() -> int:
             "api": api, "gh": gh, "stripe": stripe, "owner": owner, "state": STATE, "halt": HALT,
             "choose": lambda: "".join(secrets.choice(alphabet) for _ in range(5)),
             "checkout": checkout, "tofu": tofu_runner(), "keycloak_new_box": pcg.keycloak_new_box,
-            "backup_key": attended_backup_key, "gateway": gateway, "router": router,
+            "backup_key": backup_key, "gateway": gateway, "router": router,
             "lease": lease, "release": os.close, "console_lock": console_lock, "main": newest_main,
         }
         main_sha = newest_main()
@@ -1599,7 +1630,7 @@ def preflight(root: str = "/") -> list:
     if not admitted:
         blocked.append("platform-tofu does not admit the order-runner job")
     # Stage 7 waits for an attended mint (attended_backup_key) until the
-    # standing minter exists: not a gate.
+    # standing minter is on (standing_backup_key): not a gate.
     return blocked
 
 

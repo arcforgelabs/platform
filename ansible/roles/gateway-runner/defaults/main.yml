@@ -138,6 +138,12 @@ platform_billing_watch_enabled: false
 # false stops the timers and removes the marker at the next role run.
 platform_order_runner_enabled: false
 
+# The standing backup minter (#812 Route A; tasks/order-runner.yml). Off: each
+# box's backup key needs a person's approval (stage 7 waits). Its activation
+# Deploy record sets it to true for the gateway in a reviewed pull request,
+# only after `1166 order-minter-check` passed. This default stays false.
+platform_backup_minter_enabled: false
+
 # How many orders build at the same time: one worker timer for each
 # (platform-order-runner@<n>). Each box has its own OpenTofu state and lock,
 # so the builds do not wait for each other. The max is only how many timers
