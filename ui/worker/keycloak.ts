@@ -655,13 +655,11 @@ export class KeycloakDirectory implements AccountsDirectory {
     const groups = await this.memberGroups(org, uid)
     if (!groups) throw new KeycloakError(404, 'not a member')
     const inside = new Set(groups.map((g) => g.path))
+    // Both groups always: the gateway's box user list
+    // (platform-customer-gateway) reads both and refuses a box that lacks one.
     for (const l of ['operate', 'administer'] as const) {
       const path = `boxes/${boxId}/${l}`
-      const g =
-        l === level
-          ? await this.ensureGroup(org, path)
-          : await this.group(org, path)
-      if (!g) continue
+      const g = await this.ensureGroup(org, path)
       const at = `/${org.id}/groups/${g.id}/members/${encodeURIComponent(uid)}`
       if (l === level) await this.ok(await this.call('PUT', at), 'set box user')
       // Keycloak answers 400 to leaving a group the person is not in.

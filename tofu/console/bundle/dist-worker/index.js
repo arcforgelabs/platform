@@ -22736,8 +22736,7 @@ var KeycloakDirectory = class _KeycloakDirectory {
     const inside = new Set(groups.map((g) => g.path));
     for (const l of ["operate", "administer"]) {
       const path = `boxes/${boxId}/${l}`;
-      const g = l === level ? await this.ensureGroup(org, path) : await this.group(org, path);
-      if (!g) continue;
+      const g = await this.ensureGroup(org, path);
       const at2 = `/${org.id}/groups/${g.id}/members/${encodeURIComponent(uid)}`;
       if (l === level) await this.ok(await this.call("PUT", at2), "set box user");
       else if (inside.has(`/${path}`))
