@@ -87,6 +87,11 @@
       "description": "A recorded gap reached its re-check date (platform#250)"
     },
     {
+      "name": "security",
+      "color": "b60205",
+      "description": "Security hardening or outside flaw; incidents go to Grafana Incident"
+    },
+    {
       "name": "step",
       "color": "1d76db",
       "description": "One step of a build-out track"

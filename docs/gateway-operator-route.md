@@ -217,7 +217,9 @@ Samuel's go on that record is the approval. Aegis and ordinary requests are
 refused on this certificate route (ordinary operators already have
 `platform-tofu apply`). Dedicated sudo grants only
 `platform-reviewed-apply tofu/<named stack> SHA <add> <change>`, never
-platform-tofu itself.
+platform-tofu itself. `0 0` is an output-only apply (#1415): it runs only
+when the plan changes an output and no resource, for example after an apply
+whose provider erred once its changes were made.
 
 The root helper takes the source as `platform-reviewed-plan` does (main
 ancestry, fresh private tree, shared role lock). It then runs platform-tofu

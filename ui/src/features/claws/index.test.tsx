@@ -86,10 +86,7 @@ describe('Agents page', () => {
     const s = await renderRoute('/', { claws, me })
     await expect
       .element(s.getByRole('link', { name: 'Set up' }))
-      .toHaveAttribute(
-        'href',
-        'https://accounts.example.test/realms/arcforge/account/account-security/signing-in'
-      )
+      .toHaveAttribute('href', '/settings/security')
     await s.getByRole('button', { name: 'Skip' }).click()
     await expect
       .element(s.getByText('Turn on two-step sign-in.'))

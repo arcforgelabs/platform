@@ -1,4 +1,7 @@
 <#import "template.ftl" as layout>
-<@layout.emailLayout title=msg("arcOrgInviteTitle", organization.name) button=msg("arcButton.orgInvite", organization.name) link=link>
-${kcSanitize(msg("arcOrgInviteLine", organization.name, linkExpirationFormatter(linkExpiration)))?no_esc}
+<#-- Keycloak needs a unique organisation name, so the stored name ends with
+     " (<account ID>)". The email shows only the name the customer typed. -->
+<#assign account = organization.name?remove_ending(" (" + organization.alias + ")")>
+<@layout.emailLayout title=msg("arcOrgInviteTitle", account) button=msg("arcButton.orgInvite", account) link=link>
+${kcSanitize(msg("arcOrgInviteLine", account, linkExpirationFormatter(linkExpiration)))?no_esc}
 </@layout.emailLayout>

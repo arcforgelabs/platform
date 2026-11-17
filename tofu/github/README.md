@@ -212,13 +212,12 @@ admission, product CI correctness or live application. No apply test exists.
 
 ## Security team (#1306 step 1h)
 
-`security-team.tf` makes the `security` team, the only code owner of the gate
+`security-team.tf` holds the `arcforgelabs-secops` team (made by hand on 16 Nov 2026; import blocks adopt it), the only code owner of the gate
 files (`.github/CODEOWNERS`). Samuel's account is its only member for now
 (16 Nov 2026); restricted accounts and other people join later, and only Samuel
 sends an invite. It is off (`security_team_enabled = false`) because the
 repository-scoped gateway credentials cannot manage an organization resource.
-After the team exists, change the gate lines of CODEOWNERS to
-`@arcforgelabs/security`. Required review for those paths waits for a member
+The gate lines of CODEOWNERS name `@arcforgelabs/arcforgelabs-secops`. Required review for those paths waits for a member
 who is not the author.
 
 ## New public repo (go-public step 8) — source ready, off

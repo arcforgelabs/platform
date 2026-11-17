@@ -35,6 +35,7 @@ jobs:
       pull-requests: read  # a main push finds the pull request it merged (reuse of its passes)
     outputs:
       box: ${{ steps.runner.outputs.box }}
+      blacksmith: ${{ steps.runner.outputs.blacksmith }}
       fingerprints: ${{ steps.scope.outputs.fingerprints }}
       reused: ${{ steps.scope.outputs.reused }}
       deferred: ${{ steps.scope.outputs.deferred }}
@@ -43,6 +44,7 @@ jobs:
       checks_box_policy: ${{ steps.scope.outputs.checks_box_policy }}
       checks_roles: ${{ steps.scope.outputs.checks_roles }}
       roles_openbao: ${{ steps.scope.outputs.roles_openbao }}
+      roles_tool_shelf: ${{ steps.scope.outputs.roles_tool_shelf }}
       check_docs: ${{ steps.scope.outputs.check_docs }}
       checks_arc_a2a: ${{ steps.scope.outputs.checks_arc_a2a }}
       checks_clawrouter_access: ${{ steps.scope.outputs.checks_clawrouter_access }}
@@ -79,22 +81,36 @@ jobs:
       # upstream's hybrid mode. This is routing, not a wall: a fork pull
       # request runs its own ci.yml. The fork wall is on the box (ci-slot
       # starts no runner while the repository allows forks).
+      #
+      # Bridge to go-public: when the repository variable PLATFORM_CI_RUNNER is
+      # blacksmith, the same first attempts run on Blacksmith's 2-vCPU runner,
+      # as upstream openclaw/openclaw ran its heavy lanes. Each lane takes the
+      # Ubuntu release of its GitHub fallback (ubuntu-latest is 26.04: 2604;
+      # ubuntu-24.04: 2404), so tool versions match on both. Re-runs and fork pull requests stay on GitHub's runners,
+      # so a Blacksmith fault never blocks a merge. The own box wins when both
+      # are on. Turn the variable off on go-public day.
       env:
         BOX: ${{ vars.PLATFORM_CI_BOX }}
+        RUNNER: ${{ vars.PLATFORM_CI_RUNNER }}
         ATTEMPT: ${{ github.run_attempt }}
         EVENT: ${{ github.event_name }}
         HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         REPO: ${{ github.repository }}
       run: |
-        box=false
-        if [ "$BOX" = on ] && [ "$ATTEMPT" = 1 ]; then
+        first=false
+        if [ "$ATTEMPT" = 1 ]; then
           case "$EVENT" in
-            push | workflow_dispatch) box=true ;;
-            pull_request) [ "$HEAD_REPO" = "$REPO" ] && box=true ;;
+            push | workflow_dispatch) first=true ;;
+            pull_request) [ "$HEAD_REPO" = "$REPO" ] && first=true ;;
           esac
         fi
+        box=false; blacksmith=false
+        if [ "$first" = true ] && [ "$BOX" = on ]; then box=true
+        elif [ "$first" = true ] && [ "$RUNNER" = blacksmith ]; then blacksmith=true
+        fi
         echo "box=$box" >> "$GITHUB_OUTPUT"
-        echo "heavy lanes on the own box: $box"
+        echo "blacksmith=$blacksmith" >> "$GITHUB_OUTPUT"
+        echo "heavy lanes on the own box: $box; on Blacksmith: $blacksmith"
     - name: Select lanes from changed paths
       id: scope
       env:
@@ -109,7 +125,7 @@ jobs:
         BASE: ${{ github.event_name == 'push' && github.event.before || github.event.pull_request.base.sha }}
         HEAD: ${{ github.event_name == 'push' && github.sha || github.event.pull_request.head.sha }}
         SCOPES: '{"check-shard": ["tofu/**", "versions.yaml", "docs/ssh-exceptions.md", "docs/tag-exceptions.md", "scripts/public-repo/**"], "security-fast": ["**"], "checks-box-policy": ["tofu/**", "ansible/**", "scripts/policy/**",
-          "docs/box-exceptions.md"], "checks-roles": ["ansible/**", "scripts/**", "versions.yaml", "catalogue/**", "docs/secrets/cloudflare-rotation.toml", "secrets/age-recipients/**", ".sops.yaml"], "roles-openbao": ["scripts/openbao/**", "ansible/roles/openbao/**", "ansible/roles/openbao-agent/**", "versions.yaml", "secrets/age-recipients/**", ".sops.yaml"], "check-docs": ["docs/**"], "checks-arc-a2a": ["tofu/arc-a2a/**"], "checks-clawrouter-access": ["tofu/clawrouter-access/**"], "checks-clawrouter-router": ["tofu/clawrouter-router/**"], "checks-console":
+          "docs/box-exceptions.md"], "checks-roles": ["ansible/**", "scripts/**", "versions.yaml", "catalogue/**", "docs/secrets/cloudflare-rotation.toml", "secrets/age-recipients/**", ".sops.yaml"], "roles-tool-shelf": ["ansible/roles/gateway-runner/**", "ansible/ansible.cfg", "versions.yaml", "scripts/install-ansible", "scripts/openbao/**", "scripts/staff-keycloak/**", "scripts/cloudflare/**", "scripts/linode/**", "scripts/twilio/**", "scripts/vultr/**", "scripts/gateway/**"], "roles-openbao": ["scripts/openbao/**", "ansible/roles/openbao/**", "ansible/roles/openbao-agent/**", "versions.yaml", "secrets/age-recipients/**", ".sops.yaml"], "check-docs": ["docs/**"], "checks-arc-a2a": ["tofu/arc-a2a/**"], "checks-clawrouter-access": ["tofu/clawrouter-access/**"], "checks-clawrouter-router": ["tofu/clawrouter-router/**"], "checks-console":
           ["tofu/console/**", "tofu/stripe/**", "customers/**", "scripts/console/**", "catalogue/**", "ui/worker/migrations/**", "ansible/roles/gateway-runner/files/platform-console", "ansible/roles/gateway-runner/tests/test-platform-console.py"], "checks-ui": ["ui/**", "tofu/console/bundle/**", "scripts/console/**"], "checks-extensions": ["extensions/**", "scripts/public-guard/**"], "checks-ui-sign-in": ["ui/theme/**", "ui/e2e/**", "ui/pnpm-lock.yaml", "tofu/keycloak/**", "ansible/roles/keycloak/**"], "checks-clawsweeper-worker": ["tofu/clawsweeper-worker/**", "scripts/clawsweeper/**"], "checks-crabbox-coordinator": ["tofu/crabbox-coordinator/**", "scripts/crabbox/**"], "checks-customers-tofu-test": ["versions.yaml",
           "scripts/install-ansible", "customers/**", "tofu/customers/**", "tofu/bootstrap/**", "tofu/modules/customer-gateway/**", "tofu/modules/team-server/**", "tofu/modules/gateway-host/**", "tofu/modules/gateway-edge/**", "tofu/maintenance-gateway/**",
           "scripts/customers/**", "ansible/roles/openclaw-gateway/**", "hosts/prod-arc-haven/memory/**", "hosts/prod-arc-maint-01/**", "hosts/prod-arc-haven-02/**", "ansible/playbooks/team-gateway.yml",
@@ -135,13 +151,21 @@ jobs:
       run: |
         python3 -I .github/scripts/test-order-runner-scope.py
         python3 -I .github/scripts/order-runner-scope.py
+    - name: Test-line budget, 400 net test lines a change (a warning, upstream's ratchet)
+      if: github.event_name == 'pull_request'
+      env:
+        BASE: ${{ github.event.pull_request.base.sha }}
+        HEAD: ${{ github.event.pull_request.head.sha }}
+      run: |
+        python3 -I .github/scripts/test-test-lines-budget.py
+        python3 -I .github/scripts/test-lines-budget.py "$BASE" "$HEAD"
   check-additional:
     # Upstream check-additional shape: the short lanes share one runner, so
     # GitHub rounds one job up to a whole minute, not sixteen. Each step keeps
     # its lane's preflight switch, and every selected lane runs after a failure.
     needs: preflight
     if: needs.preflight.outputs.check_shard == 'true' || needs.preflight.outputs.checks_box_policy == 'true' || needs.preflight.outputs.check_docs == 'true' || needs.preflight.outputs.checks_arc_a2a == 'true' || needs.preflight.outputs.checks_clawrouter_access == 'true' || needs.preflight.outputs.checks_clawrouter_router == 'true' || needs.preflight.outputs.checks_console == 'true' || needs.preflight.outputs.checks_clawsweeper_worker == 'true' || needs.preflight.outputs.checks_crabbox_coordinator == 'true' || needs.preflight.outputs.checks_docs_site == 'true' || needs.preflight.outputs.checks_edge_logs == 'true' || needs.preflight.outputs.checks_edge_rules == 'true' || needs.preflight.outputs.checks_zone_security == 'true' || needs.preflight.outputs.checks_website == 'true' || needs.preflight.outputs.checks_octopool == 'true' || needs.preflight.outputs.checks_keycloak == 'true' || needs.preflight.outputs.checks_customers_tofu_test == 'true' || needs.preflight.outputs.checks_estate_tofu_test == 'true'
-    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || 'ubuntu-latest' }}
+    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
     # check-shard (lane, scope in preflight)
@@ -703,7 +727,7 @@ jobs:
   security-fast:
     needs: preflight
     if: needs.preflight.outputs.security_fast == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -786,7 +810,7 @@ jobs:
   checks-roles:
     needs: preflight
     if: needs.preflight.outputs.checks_roles == 'true'
-    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || 'ubuntu-latest' }}
+    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -803,6 +827,9 @@ jobs:
       run: python3 -I ansible/roles/gateway-runner/tests/test-role-self.py
     - name: Each role run fills its own tool shelf before it moves current
       # Root, because the shelf tasks make root-owned files; only in a temporary folder.
+      # About 5 minutes. Runs only when its own inputs change (roles-tool-shelf:
+      # the role, Ansible, and every shelf source; test-ci-scope.py checks the list).
+      if: needs.preflight.outputs.roles_tool_shelf == 'true'
       run: sudo env "PATH=$PATH" PLATFORM_TEST_NO_SKIP=1 python3 -I ansible/roles/gateway-runner/tests/test-tool-shelf.py
     - name: platform-plan-source follows only GitHub's redirect for this repo and commit
       run: python3 -I ansible/roles/gateway-runner/tests/test-platform-plan-source.py
@@ -938,7 +965,7 @@ jobs:
     # Steps copied from that repo's ci.yml, run in ui/.
     needs: preflight
     if: needs.preflight.outputs.checks_ui == 'true'
-    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || 'ubuntu-latest' }}
+    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
     timeout-minutes: 20
     defaults:
       run:
@@ -981,7 +1008,7 @@ jobs:
     # rounds each job up to a whole minute.
     needs: preflight
     if: needs.preflight.outputs.checks_extensions == 'true'
-    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || 'ubuntu-latest' }}
+    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -1032,7 +1059,7 @@ jobs:
     # admin password is a throwaway value for this runner only.
     needs: preflight
     if: needs.preflight.outputs.checks_ui_sign_in == 'true'
-    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || 'ubuntu-latest' }}
+    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
     timeout-minutes: 20
     defaults:
       run:
@@ -1093,7 +1120,7 @@ jobs:
   checks-customers-recommended-setup:
     needs: preflight
     if: needs.preflight.outputs.checks_customers_recommended_setup == 'true'
-    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || 'ubuntu-latest' }}
+    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -1130,7 +1157,7 @@ jobs:
   checks-security-monitoring:
     needs: preflight
     if: needs.preflight.outputs.checks_security_monitoring == 'true'
-    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || 'ubuntu-24.04' }}
+    runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     timeout-minutes: 20
     env:
       WAZUH_KEY_FPR: 0DCFCA5547B19D2A6099506096B3EE5F29111145
@@ -1140,10 +1167,12 @@ jobs:
       with:
         persist-credentials: false
     - name: Free runner disk, only when it is low
-      # The delete takes about 115 seconds, so it runs only below 20 GB free.
+      # The delete takes about 140 seconds. A hosted runner starts with about
+      # 13 GB free; the Wazuh and Alloy packages take under 3 GB, so the delete
+      # runs only below 8 GB free. The last step prints the space that is left.
       run: |
         df -h /
-        if [ "$(df -BG --output=avail / | tail -n 1 | tr -dc 0-9)" -lt 20 ]; then
+        if [ "$(df -BG --output=avail / | tail -n 1 | tr -dc 0-9)" -lt 8 ]; then
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
           df -h /
         fi
@@ -1256,6 +1285,9 @@ jobs:
         PATH="$RUNNER_TEMP/venv/bin:$PATH" "$RUNNER_TEMP/venv/bin/python3" -I roles/security-agent/tests/test-check.py
         PATH="$RUNNER_TEMP/venv/bin:$PATH" ansible-playbook --syntax-check playbooks/security-monitoring.yml
         PATH="$RUNNER_TEMP/venv/bin:$PATH" ansible-lint roles/security-agent roles/wazuh-manager playbooks/security-monitoring.yml
+    - name: Space left at the end (the free-disk step needs 8 GB)
+      if: always()
+      run: df -h /
     - name: Mark these lane inputs as passed (unchanged-input reuse)
       if: ${{ success() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
       working-directory: .
@@ -1268,6 +1300,8 @@ jobs:
   checks-workstation:
     needs: preflight
     if: needs.preflight.outputs.checks_workstation == 'true'
+    # GitHub's runner only: this lane turns on a real ufw firewall, and
+    # Blacksmith's VM kernel has no ip6tables rt module for ufw's IPv6 rules.
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -1353,6 +1387,48 @@ jobs:
       with:
         path: ${{ runner.temp }}/lane-pass
         key: ci-lane-pass-v1-checks-workstation-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-workstation'] }}
+  lane-pass-markers:
+    # On a Blacksmith runner, actions/cache writes to Blacksmith's own cache,
+    # which preflight cannot see (it asks GitHub's caches API). This small
+    # GitHub job saves the markers of the lanes that passed there, so
+    # unchanged-input reuse keeps working while PLATFORM_CI_RUNNER is on.
+    needs: [preflight, checks-roles, checks-ui, checks-extensions, checks-ui-sign-in, checks-customers-recommended-setup, checks-security-monitoring]
+    if: ${{ always() && needs.preflight.outputs.blacksmith == 'true' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+    - name: Marker file
+      run: ': > "$RUNNER_TEMP/lane-pass"'
+    - if: needs.checks-roles.result == 'success'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/lane-pass
+        key: ci-lane-pass-v1-checks-roles-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-roles'] }}
+    - if: needs.checks-ui.result == 'success'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/lane-pass
+        key: ci-lane-pass-v1-checks-ui-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-ui'] }}
+    - if: needs.checks-extensions.result == 'success'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/lane-pass
+        key: ci-lane-pass-v1-checks-extensions-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-extensions'] }}
+    - if: needs.checks-ui-sign-in.result == 'success'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/lane-pass
+        key: ci-lane-pass-v1-checks-ui-sign-in-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-ui-sign-in'] }}
+    - if: needs.checks-customers-recommended-setup.result == 'success'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/lane-pass
+        key: ci-lane-pass-v1-checks-customers-recommended-setup-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-customers-recommended-setup'] }}
+    - if: needs.checks-security-monitoring.result == 'success'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/lane-pass
+        key: ci-lane-pass-v1-checks-security-monitoring-${{ fromJSON(needs.preflight.outputs.fingerprints)['checks-security-monitoring'] }}
   pr-failure-report:
     permissions:
       contents: read
