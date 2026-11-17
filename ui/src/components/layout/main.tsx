@@ -1,4 +1,5 @@
 import { cn } from '@/lib/utils'
+import { SectionTabs } from './section-sidebar'
 
 type MainProps = React.HTMLAttributes<HTMLElement> & {
   fixed?: boolean
@@ -6,7 +7,13 @@ type MainProps = React.HTMLAttributes<HTMLElement> & {
   ref?: React.Ref<HTMLElement>
 }
 
-export function Main({ fixed, className, fluid, ...props }: MainProps) {
+export function Main({
+  fixed,
+  className,
+  fluid,
+  children,
+  ...props
+}: MainProps) {
   return (
     <main
       data-layout={fixed ? 'fixed' : 'auto'}
@@ -23,6 +30,10 @@ export function Main({ fixed, className, fluid, ...props }: MainProps) {
         className
       )}
       {...props}
-    />
+    >
+      {/* Phones: a section's pages as tabs (desktop: the second sidebar). */}
+      <SectionTabs />
+      {children}
+    </main>
   )
 }
