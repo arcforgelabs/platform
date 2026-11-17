@@ -3,6 +3,7 @@
 
     sudo twilio-box plan|apply|release <box id> main|<40-character commit on main>
     sudo twilio-box list
+    twilio-box meter            (root; the platform-twilio-meter timer)
 
 The box's customer file on main at that commit is the source
 (docs/plans/customer-phone-numbers.md). Its phone block asks for the set-up:
@@ -24,6 +25,19 @@ release  only when the file at that commit has no phone block: releases every
          released number and a closed sub-account cannot be got back, so the
          Deploy record names this run before it.
 list     the arcforge-box- sub-accounts: name, status, number count. No secret.
+meter    (a timer, off until its Deploy record; needs no parent and no approval)
+         for each <box id>-twilio.env, the sub-account's own credentials read
+         its daily cost (Usage Records, category totalprice, US$) for the last
+         DAYS days. The part not yet sent becomes one Metronome event
+         "phone_usage" per day for the box's account (the customer file's
+         account ID), with properties box, cost_micro_usd and day.
+         transaction_id = twilio:<box>:<day>:<total so far>, so a repeat sends
+         nothing twice. The rate card turns US$ into the customer's A$ price.
+         Spend stop: when this month's cost passes catalogue/phone.json
+         cap_usd_month, the meter suspends the sub-account with its own
+         credentials (calls and the number stop; the number is kept) and the
+         run fails, so the unit's failure alerts. Only a person resumes it,
+         through a Deploy record: plan and apply refuse a suspended sub-account.
 
 Each run except list and plan's local checks reads the parent once: field
 token of OpenBao kv-admin/twilio/parent, after one staff-approve approval
@@ -47,7 +61,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.parse
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 
 def tools_root(path: str) -> str:
@@ -78,6 +94,15 @@ TOKEN_RE = re.compile(r"[0-9a-f]{32}")
 PREFIX = "arcforge-box-"
 ZONE = "arcforge.space"
 PHONE_KEYS = ("number", "bundle", "address")
+ENABLED = "/etc/arcforge/platform/twilio-meter.enabled"
+METRONOME = "https://api.metronome.com"
+# The gateway Metronome ingest key, shared with platform-clawrouter meter (register rows
+# metronome-sandbox-gateway-key, then metronome-live-gateway-key).
+METRONOME_KEY = "/etc/arcforge/secrets/platform/clawrouter/metronome-key"
+METER_STATE = "/var/lib/twilio-box/meter-sent.json"
+EVENT_TYPE = "phone_usage"
+DAYS = 3
+ENV_NAME = re.compile(r"([bc][0-9abcdefghjkmnpqrstvwxyz]{5})-twilio\.env")
 
 
 def die(message: str) -> "NoReturn":
@@ -152,6 +177,16 @@ class Api:
         self.parent_sid = m.group(1)
         self.curl = curl
         self.config = f'user = "{m.group(2)}:{m.group(3)}"\n'.encode()
+
+    @classmethod
+    def sub(cls, sid: str, token: str, curl: str = CURL) -> "Api":
+        """A box's own sub-account credentials (the meter: no parent read)."""
+        if not SID["account"].fullmatch(sid or "") or not TOKEN_RE.fullmatch(token or ""):
+            die("a box env file has no valid sub-account SID or auth token")
+        api = cls.__new__(cls)
+        api.parent_sid, api.curl = None, curl
+        api.config = f'user = "{sid}:{token}"\n'.encode()
+        return api
 
     def close(self) -> None:
         self.config = b""
@@ -302,6 +337,192 @@ def do_release(api: Api, box: str) -> list:
     return todo
 
 
+# ---- meter: usage to Metronome and the spend stop (sub-account credentials only) ----
+
+def read_env(path: str) -> tuple[str, str]:
+    with open(path) as f:
+        pairs = dict(line.partition("=")[::2] for line in f.read().splitlines() if "=" in line)
+    return pairs.get("TWILIO_ACCOUNT_SID", ""), pairs.get("TWILIO_AUTH_TOKEN", "")
+
+
+def micro_usd(record: dict) -> int:
+    """A usage record's price in microUSD. Twilio gives a decimal string."""
+    if (record.get("price_unit") or "").lower() != "usd":
+        die(f"a usage record is in {record.get('price_unit')!r}, not US$")
+    try:
+        value = Decimal(str(record.get("price") or "0"))
+    except InvalidOperation:
+        die("a usage record has no valid price")
+    if value < 0 or not value.is_finite():
+        die("a usage record has a negative price")
+    return int((value * 1_000_000).to_integral_value(ROUND_HALF_UP))
+
+
+def daily_cost(api: Api, sid: str, now: float) -> dict:
+    """{day: microUSD} for the last DAYS UTC days, today included."""
+    end = time.strftime("%Y-%m-%d", time.gmtime(now))
+    start = time.strftime("%Y-%m-%d", time.gmtime(now - (DAYS - 1) * 86400))
+    rows = api.request("GET", f"Accounts/{sid}/Usage/Records/Daily.json", query={
+        "Category": "totalprice", "StartDate": start, "EndDate": end, "PageSize": "100"}).get("usage_records") or []
+    totals = {}
+    for row in rows:
+        day = row.get("start_date") or ""
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day) or not start <= day <= end:
+            die("a usage record has no valid day in the window")
+        totals[day] = totals.get(day, 0) + micro_usd(row)
+    return totals
+
+
+def month_cost(api: Api, sid: str) -> int:
+    rows = api.request("GET", f"Accounts/{sid}/Usage/Records/ThisMonth.json",
+                       query={"Category": "totalprice"}).get("usage_records") or []
+    return sum(micro_usd(row) for row in rows)
+
+
+def usage_events(box: str, account: str, totals: dict, sent: dict, now: float) -> list:
+    today = time.strftime("%Y-%m-%d", time.gmtime(now))
+    events = []
+    for day in sorted(totals):
+        total, before = totals[day], sent.get(day, 0)
+        if total < before:
+            die(f"box {box}: the Twilio total for {day} went down")
+        if total == before:
+            continue
+        stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)) if day == today else day + "T23:59:59Z"
+        events.append({"transaction_id": f"twilio:{box}:{day}:{total}", "customer_id": account,
+                       "event_type": EVENT_TYPE, "timestamp": stamp,
+                       "properties": {"box": box, "cost_micro_usd": str(total - before), "day": day}})
+    return events
+
+
+def load_sent(path: str) -> dict:
+    try:
+        with open(path) as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        return {}
+    if not isinstance(data, dict):
+        die("the meter state cannot be read")
+    return data
+
+
+def save_sent(path: str, data: dict) -> None:
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    with open(os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        json.dump(data, f, sort_keys=True)
+    os.replace(path + ".tmp", path)
+
+
+def meter(api_for, account_of, cap_micros: int, ingest, state: str = METER_STATE,
+          now: "float | None" = None) -> tuple[int, list]:
+    """One pass over the box env files. Returns (events sent, boxes stopped)."""
+    now = time.time() if now is None else now
+    sent, count, stopped = load_sent(state), 0, []
+    names = sorted(os.listdir(SECRETS)) if os.path.isdir(SECRETS) else []
+    boxes = [m.group(1) for m in map(ENV_NAME.fullmatch, names) if m]
+    for box in boxes:
+        sid, token = read_env(env_path(box))
+        api = api_for(sid, token)
+        try:
+            totals = daily_cost(api, sid, now)
+            mine = {d: v for d, v in sent.get(box, {}).items() if d in totals}
+            events = usage_events(box, account_of(box), totals, mine, now)
+            if events:
+                ingest(events)
+                for event in events:
+                    day = event["properties"]["day"]
+                    mine[day] = mine.get(day, 0) + int(event["properties"]["cost_micro_usd"])
+                count += len(events)
+            sent[box] = mine
+            save_sent(state, sent)
+            spent = month_cost(api, sid)
+            if spent > cap_micros:
+                status = api.request("GET", f"Accounts/{sid}.json").get("status")
+                if status == "active":
+                    api.request("POST", f"Accounts/{sid}.json", form={"Status": "suspended"})
+                stopped.append(f"{box}: US${spent / 1e6:.2f} this month passes the cap of "
+                               f"US${cap_micros / 1e6:.2f}; sub-account {PREFIX}{box} is suspended")
+        finally:
+            api.close()
+    return count, stopped
+
+
+def cap_micros(root: str) -> int:
+    with open(os.path.join(root, "catalogue/phone.json")) as f:
+        cap = json.load(f).get("cap_usd_month")
+    if isinstance(cap, bool) or not isinstance(cap, (int, float)) or cap <= 0:
+        die("catalogue/phone.json cap_usd_month is not a positive number")
+    return int(Decimal(str(cap)) * 1_000_000)
+
+
+def metronome_ingest(key: str, curl: str = CURL):
+    """POST /v1/ingest; the key only in a curl config on a pipe."""
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{20,200}", key or ""):
+        die("the Metronome key file does not hold one key")
+    config = f'header = "Authorization: Bearer {key}"\n'.encode()
+
+    def ingest(events: list) -> None:
+        for start in range(0, len(events), 100):
+            read_end, write_end = os.pipe()
+            os.write(write_end, config)
+            os.close(write_end)
+            try:
+                run = subprocess.run([curl, "-q", "-sS", "--proto", "=https", "--max-time", "60", "-K", f"/dev/fd/{read_end}",
+                                      "-o", "/dev/null", "-w", "%{http_code}", "-H", "Content-Type: application/json",
+                                      "--data-binary", "@-", "-X", "POST", METRONOME + "/v1/ingest"],
+                                     input=json.dumps(events[start:start + 100]).encode(), capture_output=True,
+                                     check=False, pass_fds=(read_end,))
+            finally:
+                os.close(read_end)
+            status = run.stdout.decode(errors="replace").strip()
+            if run.returncode != 0 or not re.fullmatch(r"2\d\d", status):
+                die(f"Metronome ingest: curl exit {run.returncode}, HTTP {status or 'status missing'}")
+    return ingest
+
+
+def main_tree(rs):
+    """A fresh tree of main (the meter has no caller that gives a commit)."""
+    with open(rs.CONFIG) as f:
+        repo = json.load(f)["repo"]
+    token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
+    plan_source = rs.load("platform_plan_source", f"{rs.LIBEXEC}/platform-plan-source")
+    token = token_tool.installation_token({"contents": "read"})
+    sha = rs.resolve(token_tool.github, repo, token, "main")
+    os.makedirs(WORK, mode=0o700, exist_ok=True)
+    dest = tempfile.mkdtemp(prefix=f"meter-{sha[:12]}-", dir=WORK)
+    with plan_source.tarball(repo, token, sha) as stream:
+        base = repo.replace("/", "-")
+        rs.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+    return dest
+
+
+def run_meter(rs, curl: str = CURL) -> int:
+    if not os.path.exists(ENABLED):
+        print("twilio-box: the meter is not enabled (no activation Deploy record)")
+        return 3
+    # No role run swaps the tools or a box file while the meter reads.
+    rs.host_lock(rs.ROLE_LOCK, shared=True)
+    with open(METRONOME_KEY) as f:
+        ingest = metronome_ingest(f.read().strip(), curl)
+    root = main_tree(rs)
+    try:
+        cap = cap_micros(root)
+        gateway = load("platform-customer-gateway", CUSTOMER_GATEWAY)
+
+        def account_of(box: str) -> str:
+            try:
+                return gateway.box_file(root, box)[0]
+            except ValueError:
+                die(f"box {box} has a Twilio env file but no customer file on main; release it through a Deploy record")
+        count, stopped = meter(lambda sid, token: Api.sub(sid, token, curl), account_of, cap, ingest)
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+    print(f"twilio-box: sent {count} usage events")
+    for line in stopped:
+        print(f"twilio-box: SPEND STOP {line}", file=sys.stderr)
+    return 1 if stopped else 0
+
+
 def box_text(box: str, sha: str, rs) -> str:
     """The box's customer file at that commit on main, fetched as platform-customer-gateway does."""
     with open(rs.CONFIG) as f:
@@ -336,11 +557,16 @@ def parser() -> argparse.ArgumentParser:
         s.add_argument("box")
         s.add_argument("ref")
     sub.add_parser("list")
+    sub.add_parser("meter")
     return p
 
 
 def main(argv: list, parent=parent_from_openbao, curl: str = CURL, text=None, rs=None) -> None:
     a = parser().parse_args(argv)
+    if a.cmd == "meter":
+        if os.geteuid() != 0 and rs is None:
+            die("run as root")
+        sys.exit(run_meter(rs or load("platform-role-self", (ROLE_SELF,)), curl))
     if a.cmd != "list" and (not BOX_ID.fullmatch(a.box) or not REF.fullmatch(a.ref)):
         die("usage: twilio-box plan|apply|release <box id> main|<40-character commit>")
     if os.geteuid() != 0 and rs is None:

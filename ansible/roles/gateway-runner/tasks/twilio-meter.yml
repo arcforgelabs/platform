@@ -1,0 +1,62 @@
+---
+# The Twilio phone meter (twilio-box meter, docs/plans/customer-phone-numbers.md):
+# each phone box's Twilio cost to Metronome, and the spend stop that suspends
+# a sub-account past catalogue/phone.json cap_usd_month. Root only, not in any
+# sudo rule. Off until its activation Deploy record: a reviewed pull request
+# sets platform_twilio_meter_enabled for the gateway. twilio-box is on the
+# tool shelf (shelf.yml, platform_mint_scripts).
+
+- name: Install the Twilio meter units
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [platform-twilio-meter.service, platform-twilio-meter.timer]
+  register: platform_twilio_meter_units
+
+# The meter sends with the gateway Metronome key of platform-clawrouter. The
+# marker is written only when that key is a root-only file.
+- name: Check the Metronome key before the Twilio meter marker
+  ansible.builtin.stat:
+    path: /etc/arcforge/secrets/platform/clawrouter/metronome-key
+    get_checksum: false
+    get_mime: false
+  register: platform_twilio_meter_key
+
+- name: Decide whether the Twilio meter can be on
+  ansible.builtin.set_fact:
+    platform_twilio_meter_ready: >-
+      {{ platform_twilio_meter_enabled and platform_twilio_meter_key.stat.exists
+         and platform_twilio_meter_key.stat.isreg and platform_twilio_meter_key.stat.pw_name == 'root'
+         and (platform_twilio_meter_key.stat.mode | int(base=8)) is divisibleby(64) }}
+
+- name: Say why the Twilio meter stays off
+  ansible.builtin.debug:
+    msg: "platform_twilio_meter_enabled is true, but the Metronome key is not placed: the Twilio meter stays off"
+  when: platform_twilio_meter_enabled and not (platform_twilio_meter_ready | bool)
+
+# The meter service's marker (ConditionPathExists). Written from a reviewed
+# switch: operators have no root shell.
+- name: Write the Twilio meter enabled marker
+  ansible.builtin.copy:
+    content: "platform_twilio_meter_enabled\n"
+    dest: /etc/arcforge/platform/twilio-meter.enabled
+    owner: root
+    group: root
+    mode: "0644"
+  when: platform_twilio_meter_ready | bool
+
+- name: Remove the Twilio meter enabled marker
+  ansible.builtin.file:
+    path: /etc/arcforge/platform/twilio-meter.enabled
+    state: absent
+  when: not (platform_twilio_meter_ready | bool)
+
+- name: Start (or stop) the Twilio meter timer
+  ansible.builtin.systemd_service:
+    name: platform-twilio-meter.timer
+    enabled: "{{ platform_twilio_meter_ready | bool }}"
+    state: "{{ 'started' if platform_twilio_meter_ready | bool else 'stopped' }}"
+    daemon_reload: "{{ platform_twilio_meter_units is changed }}"

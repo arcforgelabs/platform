@@ -1,12 +1,13 @@
 # Box catalogue
 
-The order runner (`platform-order-runner`) reads these two files from main. Nothing else decides what a paid order builds.
+The order runner (`platform-order-runner`) reads these two files from main. Nothing else decides what a paid order builds. `twilio-box meter` reads `phone.json`.
 
 | File | What it holds |
 | --- | --- |
 | `boxes.json` | One entry per product name (the checkout `sku`): `label`, `build` (`standard` or `team-server`; the build types in `BUILDS` of the runner), `price_state`, `draft_price_aud_month` and optional `router_budget_aud_month` (the box's monthly model allowance on the shared ClawRouter; no field = no router policy). |
 | `credit-packs.json` | One entry per credit pack (the top-up `sku`): `label`, `price_state` and `price_cents` (A$ cents, GST inclusive, one-time). tofu/stripe makes its price; the commit is `price_cents / 1.1`, rounded. |
 | `promotions.json` | The deals: each is one Stripe coupon (tofu/stripe) with `percent_off`, `duration`, the `products` it covers and `max_redemptions`. Nobody types a code. Staff give an account a grant in the console database (`account_grants`); the checkout applies the coupon; the order runner accepts a free live order only when Stripe shows one of these coupons (Samuel, 13 November 2026). |
+| `phone.json` | `cap_usd_month`: the draft spend stop for one box's Twilio sub-account, in US$ (Twilio bills in US$). `twilio-box meter` suspends a sub-account whose cost this month passes it (docs/plans/customer-phone-numbers.md). |
 | `router.json` | `router_aud_per_usd`: the draft A$ per US$ that turns `router_budget_aud_month` into the router's microUSD budget (platform-clawrouter). `box_template`: the providers and models every box policy may call (`platform-clawrouter ensure-box`). |
 | `plan-copy.json` | The plan card's sub line (`summary`) for each product name. tofu/stripe makes it the Stripe product description; tofu/console gives it to the console plan list. It is not in `boxes.json`, because the order runner admits no other field there. |
 | `test-accounts.json` | The accounts for which a test-mode (sandbox) order may build a box. A test-mode payment is free, so no other account gets one. `c0test` is the golden test box; `c235hc` is Arc Forge itself. Live orders do not use this list. |

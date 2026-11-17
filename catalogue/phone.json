@@ -1,0 +1,4 @@
+{
+  "cap_usd_month": 50,
+  "note": "Draft spend stop per box phone sub-account (Samuel 12 Nov 2026: draft prices, lock last). When a box's Twilio cost this month passes it, twilio-box meter suspends that sub-account and its unit fails. US$ because Twilio bills the parent in US$. The customer's A$ price for phone use is the Metronome rate card, not this file."
+}

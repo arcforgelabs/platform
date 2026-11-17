@@ -74,8 +74,20 @@ method, url = args[args.index("-X") + 1], args[args.index("-X") + 2]
 path = urllib.parse.urlparse(url).path.split("/2010-04-01/")[1]
 form = dict(urllib.parse.parse_qsl(body))
 out, code = {}, 200
-if 'user = "SK' not in cfg:
+sub_user = cfg.startswith('user = "AC')
+owner = path.split("/")[1].removesuffix(".json") if "/" in path else ""
+if sub_user and not cfg.startswith('user = "' + owner + ":" + db.get("sub_tokens", {}).get(owner, "-") + '"'):
     out, code = {"code": 20003}, 401
+elif 'user = "SK' not in cfg and not sub_user:
+    out, code = {"code": 20003}, 401
+elif "/Usage/Records/Daily.json" in path:
+    q = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(url).query))
+    rows = [r for r in db["usage"][path.split("/")[1]]["daily"] if q["StartDate"] <= r["start_date"] <= q["EndDate"]]
+    out = {"usage_records": rows if q.get("Category") == "totalprice" else []}
+elif "/Usage/Records/ThisMonth.json" in path:
+    out = {"usage_records": [{"category": "totalprice", "price": db["usage"][path.split("/")[1]]["month"], "price_unit": "usd"}]}
+elif method == "GET" and path.startswith("Accounts/") and path.count("/") == 1:
+    out = next(a for a in db["accounts"] if a["sid"] == path.split("/")[1][:-5])
 elif method == "GET" and path == "Accounts.json":
     q = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(url).query))
     accs = [a for a in db["accounts"] if "FriendlyName" not in q or a["friendly_name"] == q["FriendlyName"]]
@@ -271,6 +283,81 @@ class TwilioBoxTest(unittest.TestCase):
         code, _, err = self.run_box(["apply", "c7k2mq", "main"], V1)
         self.assertEqual(code, 1)
         self.assertIn("suspended", err)
+
+
+    # ---- meter ----
+
+    def meter_setup(self, daily, month):
+        db = self.db()
+        db["accounts"].append({"sid": SUB_SID, "friendly_name": "arcforge-box-c7k2mq", "status": "active",
+                               "owner_account_sid": PARENT_SID})
+        db["sub_tokens"] = {SUB_SID: SUB_TOKEN}
+        db["usage"] = {SUB_SID: {"daily": daily, "month": month}}
+        self.db(db)
+        os.makedirs(tb.SECRETS, exist_ok=True)
+        with open(os.path.join(tb.SECRETS, "c7k2mq-twilio.env"), "w") as f:
+            f.write(f"TWILIO_ACCOUNT_SID={SUB_SID}\nTWILIO_AUTH_TOKEN={SUB_TOKEN}\n")
+        self.sent = []
+        self.state_file = os.path.join(self.tmp, "meter", "sent.json")
+
+    def meter_once(self, now, cap=50_000_000):
+        return tb.meter(lambda sid, token: tb.Api.sub(sid, token, self.curl), lambda box: "c7k2mq", cap,
+                        self.sent.extend, state=self.state_file, now=now)
+
+    def test_meter_sends_each_day_once_with_the_box_credentials(self):
+        now = 1794873600 + 3600  # 2026-11-17 01:00 UTC
+        self.meter_setup([{"start_date": "2026-11-16", "price": "1.25", "price_unit": "usd"},
+                          {"start_date": "2026-11-17", "price": "0.0105", "price_unit": "usd"}], "1.2605")
+        count, stopped = self.meter_once(now)
+        self.assertEqual((count, stopped), (2, []))
+        self.assertEqual([(e["customer_id"], e["event_type"], e["properties"]["day"], e["properties"]["cost_micro_usd"])
+                          for e in self.sent],
+                         [("c7k2mq", "phone_usage", "2026-11-16", "1250000"), ("c7k2mq", "phone_usage", "2026-11-17", "10500")])
+        self.assertEqual(self.sent[0]["transaction_id"], "twilio:c7k2mq:2026-11-16:1250000")
+        self.assertEqual(self.meter_once(now), (0, []))
+        db = self.db()
+        db["usage"][SUB_SID]["daily"][1]["price"] = "0.0305"
+        self.db(db)
+        self.assertEqual(self.meter_once(now + 600)[0], 1)
+        self.assertEqual(self.sent[-1]["properties"]["cost_micro_usd"], "20000")
+        self.assertEqual(self.reads, 0)
+        self.assertNotIn(SUB_TOKEN, read(os.path.join(self.state, "argv.log")))
+        self.assertEqual(stat.S_IMODE(os.stat(self.state_file).st_mode), 0o600)
+
+    def test_meter_suspends_a_box_past_its_cap(self):
+        now = 1794873600 + 3600
+        self.meter_setup([{"start_date": "2026-11-17", "price": "60.00", "price_unit": "usd"}], "60.00")
+        count, stopped = self.meter_once(now)
+        self.assertEqual(count, 1)
+        self.assertEqual(len(stopped), 1)
+        self.assertIn("suspended", stopped[0])
+        sub = [a for a in self.db()["accounts"] if a["sid"] == SUB_SID][0]
+        self.assertEqual(sub["status"], "suspended")
+        code, _, err = self.run_box(["apply", "c7k2mq", "main"], V1)
+        self.assertNotEqual(code, 0)
+        self.assertIn("suspended", err)
+
+    def test_meter_refuses_a_price_not_in_usd(self):
+        self.meter_setup([{"start_date": "2026-11-17", "price": "1.00", "price_unit": "aud"}], "1.00")
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.meter_once(1794873600 + 3600)
+        self.assertEqual(self.sent, [])
+
+    def test_metronome_key_only_on_a_pipe(self):
+        fake = os.path.join(self.tmp, "mcurl")
+        with open(fake, "w") as f:
+            f.write("#!/usr/bin/env python3\nimport json, os, sys\nargs = sys.argv[1:]\n"
+                    "cfg = open(args[args.index('-K') + 1]).read()\nbody = sys.stdin.read()\n"
+                    "open(os.environ['FAKE_STATE'] + '/m.log', 'w').write(json.dumps([args, cfg, body]))\n"
+                    "sys.stdout.write('200')\n")
+        os.chmod(fake, 0o755)
+        key = "mk_" + "z" * 40
+        tb.metronome_ingest(key, fake)([{"transaction_id": "t"}])
+        args, cfg, body = json.loads(read(os.path.join(self.state, "m.log")))
+        self.assertNotIn(key, json.dumps(args))
+        self.assertIn(key, cfg)
+        self.assertEqual(json.loads(body), [{"transaction_id": "t"}])
+        self.assertIn("https://api.metronome.com/v1/ingest", args)
 
 
 if __name__ == "__main__":
