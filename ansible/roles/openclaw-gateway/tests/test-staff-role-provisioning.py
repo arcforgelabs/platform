@@ -44,7 +44,7 @@ class StaffRoles(unittest.TestCase):
                 'auth': {'trustedProxy': {'allowUsers': IDENTITY['staff']['emails']}},
             }}))
             credential = 'SYNTHETIC-OWNER-CREDENTIAL'
-            (state / 'secrets.json').write_text(json.dumps({'gateway': {'password': credential}}))
+            (state.parent / '.arcforge').mkdir(); (state.parent / '.arcforge' / 'secrets.json').write_text(json.dumps({'gateway': {'password': credential}}))
             profiles = [dict(p) for p in PROFILES]
 
             def rpc(command, **kwargs):

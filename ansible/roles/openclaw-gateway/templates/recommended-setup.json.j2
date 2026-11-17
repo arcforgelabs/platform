@@ -1,5 +1,6 @@
 {#- The recommended setup (New Customer Gateway, phase 5). Only stock settings;
-    every secret is a file SecretRef into ~/.openclaw/secrets.json. -#}
+    every secret is a file SecretRef into ~/.arcforge/secrets.json, outside
+    the state folder so no backup takes it (platform#1052). -#}
 {%- set c = openclaw_gateway_identity -%}
 {%- set agent_id = openclaw_gateway_agent_id -%}
 {%- set main_ref = {'source': 'file', 'provider': 'main'} -%}
@@ -28,7 +29,7 @@
 {%- set _ = trusted_proxy.update({'allowUsers': box_allow or ['no-box-user@closed.invalid']}) -%}
 {%- endif -%}
 {%- set setup = {
-  'secrets': {'providers': {'main': {'source': 'file', 'path': '~/.openclaw/secrets.json', 'mode': 'json'}}},
+  'secrets': {'providers': {'main': {'source': 'file', 'path': '~/.arcforge/secrets.json', 'mode': 'json'}}},
   'gateway': {
     'mode': 'local',
     'bind': 'loopback',
@@ -87,7 +88,7 @@
 {%- endif -%}
 {#- Sandbox (platform#569, option B chosen 2 Nov 2026): every chat runs its
     shell and file tools in its own container with no network, so no chat can
-    read ~/.openclaw/secrets.json. 'rw' mounts the agent folder, because memory
+    read ~/.arcforge/secrets.json. 'rw' mounts the agent folder, because memory
     notes need a writable folder. The also-allow list gives sandboxed chats the
     Gateway-side tools (groups as in OpenClaw 2026.10.9); an entry also lifts the
     same name off the stock deny list. Only 'automations' from the automation
