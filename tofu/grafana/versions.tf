@@ -56,6 +56,13 @@ terraform {
 # stacks:read and accesspolicies:read/write/delete only, to make the
 # per-host Alloy tokens (apply/grafana.env). plan/grafana.env has its own
 # token with read scopes only (README.md, Read-only plan login).
+#
+# oncall_url: the IRM (OnCall) API address of this stack, from the IRM plugin
+# settings (jsonData.onCallApiUrl, read 17 Nov 2026). Not secret. The IRM
+# resources use it with the same service account token (GRAFANA_AUTH); no
+# OnCall API token is set, so personal notification rules stay out of code
+# (irm.tf).
 provider "grafana" {
-  url = "https://arcforgelabs.grafana.net"
+  url        = "https://arcforgelabs.grafana.net"
+  oncall_url = "https://oncall-prod-us-central-0.grafana.net/oncall"
 }

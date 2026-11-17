@@ -24,7 +24,7 @@ run "irm_gate_off_is_email_only" {
   }
 
   assert {
-    condition     = length(grafana_oncall_integration.arcforge_critical) == 0 && length(grafana_oncall_escalation_chain.samuel_critical) == 0 && length(grafana_oncall_user_notification_rule.samuel_push) == 0
+    condition     = length(grafana_oncall_integration.arcforge_critical) == 0 && length(grafana_oncall_escalation_chain.samuel_critical) == 0
     error_message = "With irm_enabled false, no IRM resource exists."
   }
 
@@ -70,11 +70,6 @@ run "irm_gate_on_pages_through_the_integration" {
   assert {
     condition     = grafana_oncall_escalation.wait[0].position == 1 && grafana_oncall_escalation.repeat[0].position == 2 && grafana_oncall_escalation.repeat[0].type == "repeat_escalation"
     error_message = "The chain waits, then repeats until acknowledged."
-  }
-
-  assert {
-    condition     = grafana_oncall_user_notification_rule.samuel_push[0].type == "notify_by_mobile_app_critical" && grafana_oncall_user_notification_rule.samuel_push[0].position == 0 && grafana_oncall_user_notification_rule.samuel_call[0].type == "notify_by_phone_call"
-    error_message = "Samuel's important rules: critical push first, then a phone call."
   }
 }
 
