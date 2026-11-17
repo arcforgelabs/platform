@@ -19,11 +19,16 @@
       {{ merged | combine({'gateway': merged.gateway | combine({'auth': openclaw_gateway_recommended_setup.gateway.auth})}) }}
 
 # The plan's routing default is a first default only: a default model the box
-# already has stays, so a person's own pick survives every role run.
+# already has stays, so a person's own pick survives every role run. A box
+# whose customer file says `model_default: plan` always takes the plan's
+# default: the test box c0test (#1515), whose old personal OpenAI sign-in is
+# gone, must chat through the router as a customer box does.
 - name: Keep the box's own default model
   ansible.builtin.set_fact:
     openclaw_gateway_config_want: "{{ openclaw_gateway_config_want | combine({'agents': {'defaults': {'model': openclaw_gateway_config_now.agents.defaults.model}}}, recursive=True) }}"
-  when: ((openclaw_gateway_config_now.agents | default({})).defaults | default({})).model | default(none) is not none
+  when:
+    - ((openclaw_gateway_config_now.agents | default({})).defaults | default({})).model | default(none) is not none
+    - (openclaw_gateway_customer | default({})).model_default | default('own') != 'plan'
 
 # Internal role policy has one owner: remove old custom definitions/GitHub
 # assignments rather than retaining a privilege beside the reviewed roster.

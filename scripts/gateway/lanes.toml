@@ -417,6 +417,10 @@ why = "read-only record of the router's policies, tenants and sanitized grants, 
 owner = "Samuel"
 control = "read-only; the record is root-only on the gateway"
 
+[job."clawrouter.ensure-box"]
+lane = "named-go"
+why = "gives the test box c0test its router policy (personal allowance, about A$20 a month at most) and key, as order stage 8 does for a paid box, so its sandbox test chats through the router (#1515); a new cost, so Samuel's go names it"
+
 [job."clawrouter.rotate-admin-token"]
 lane = "named-go"
 why = "changes the live router Worker's admin token hash (a new Worker version, same code) and writes the gateway's admin token; one device approval for a 1 hour Workers Scripts Write token's mint and revoke; Samuel's go names it on its Deploy record; Samuel chose \"Yes, as everyday infra\" on 15 Nov 2026 00:40 UTC"
