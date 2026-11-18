@@ -119,3 +119,58 @@ describe('box user lists', () => {
     ])
   })
 })
+
+describe('box support authority', () => {
+  it('round-trips the stock full group attribute without replacing other metadata', async () => {
+    let group = {
+      id: 'g1',
+      name: 'b4x9tz',
+      path: '/boxes/b4x9tz',
+      description: 'Keep this',
+      attributes: { other: ['keep'] } as Record<string, string[]>,
+    }
+    vi.stubGlobal(
+      'fetch',
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        if (url.endsWith('/token'))
+          return Response.json({ access_token: 't', expires_in: 60 })
+        if (url.includes('?q=alias'))
+          return Response.json([{ id: 'o1', alias: 'cqrs00', name: 'Quarry' }])
+        if (
+          url.endsWith(
+            '/groups/group-by-path/boxes/b4x9tz?briefRepresentation=false'
+          )
+        )
+          return Response.json(group)
+        if (url.endsWith('/groups/g1') && init?.method === 'PUT') {
+          group = { ...group, ...JSON.parse(String(init.body)) }
+          return new Response(null, { status: 204 })
+        }
+        throw new Error('Unexpected stock API request: ' + url)
+      }
+    )
+    const directory = directoryFrom(env)!
+    const grant = {
+      until: '2026-11-19T00:00:00.000Z',
+      at: '2026-11-18T00:00:00.000Z',
+      granted_by: '11111111-1111-4111-8111-111111111111',
+      reason: 'SSH proof',
+    }
+    await directory.setSupportGrant('cqrs00', 'b4x9tz', grant)
+    expect(await directory.supportGrant('cqrs00', 'b4x9tz')).toEqual(grant)
+    expect(group.attributes.other).toEqual(['keep'])
+    expect(group.description).toBe('Keep this')
+    await directory.setSupportGrant('cqrs00', 'b4x9tz', {
+      ...grant,
+      until: null,
+    })
+    expect(await directory.supportGrant('cqrs00', 'b4x9tz')).toMatchObject({
+      until: null,
+    })
+    group.attributes.support_grant = ['{"until":"forever"}']
+    await expect(directory.supportGrant('cqrs00', 'b4x9tz')).rejects.toThrow(
+      'invalid support grant'
+    )
+  })
+})

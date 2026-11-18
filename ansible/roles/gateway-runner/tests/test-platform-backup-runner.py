@@ -139,10 +139,10 @@ class BackupRunnerTests(unittest.TestCase):
         self.assertIn(("POST", f"/api/runner/backups/{ASK}", {"state": "failed"}), c.calls)
 
     def test_an_update_ask_runs_the_update_job_and_reports_no_backup_list(self):
-        for rc, state in ((0, "done"), (1, "failed")):
+        for kind, rc, state in (("update", 0, "done"), ("update", 1, "failed"), ("support", 0, "done"), ("support", 1, "failed")):
             self.jobs = []
-            c = self.tick([{"id": ASK, "box_id": "cqrs00", "kind": "update", "point": None}], rc=rc)
-            self.assertEqual(self.jobs, [["update", "cqrs00", "main"]])
+            c = self.tick([{"id": ASK, "box_id": "cqrs00", "kind": kind, "point": None}], rc=rc)
+            self.assertEqual(self.jobs, [[kind, "cqrs00", "main"]])
             self.assertEqual(c.calls[1:], [
                 ("POST", f"/api/runner/backups/{ASK}", {"state": "running"}),
                 ("POST", f"/api/runner/backups/{ASK}", {"state": state}),

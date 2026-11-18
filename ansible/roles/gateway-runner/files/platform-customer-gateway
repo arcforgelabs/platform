@@ -10,6 +10,8 @@ check         ansible-playbook playbooks/openclaw-gateway.yml -e customer=<box i
 apply         the same without --check
 users         a short apply: only the preflight, config and checks tags, the run a
               box user list change needs (customers/README.md, version 2)
+support       SSH trust and principals only, from the live Keycloak box grant;
+              no runtime, disk provisioning, box secret initialization or new sudo rule
 sandbox-test  apply, plus the real chat turns of the sandbox checks
 backup-now    a short apply (preflight, backups and checks tags), plus one stock
               `openclaw backup create --verify --to offsite`: a fresh, verified
@@ -126,7 +128,7 @@ CLIENT_ID = re.compile(r"c[a-z0-9]{5}")
 # A box: the account's client ID (version 1, or the first box) or b + 5.
 BOX_ID = re.compile(r"[bc][0-9abcdefghjkmnpqrstvwxyz]{5}")
 BILLING_LOCKS = "/var/lib/arcforge/billing-locks"
-MODES = ("check", "apply", "users", "sandbox-test", "backup-now", "restore-test", "model-login",
+MODES = ("check", "apply", "users", "support", "sandbox-test", "backup-now", "restore-test", "model-login",
          "backup-on", "backup-off", "export", "restore", "backup-list", "update", "import")
 # Console backup jobs (tasks/backup-jobs.yml): the mode and the job it runs.
 BACKUP_JOBS = {"backup-on": "on", "backup-off": "off", "export": "export", "import": "import", "restore": "restore",
@@ -543,6 +545,40 @@ def keycloak_org(account: str):
     return call, org
 
 
+def keycloak_support_expiry(account: str, box: str) -> str:
+    """The authoritative box grant, bounded at creation and on every apply.
+
+    Missing, ended, expired or corrupt grants close the principals file. A
+    failed Keycloak read refuses the run, never substitutes YAML authority.
+    """
+    from datetime import datetime, timedelta, timezone
+    if not CLIENT_ID.fullmatch(account) or not BOX_ID.fullmatch(box):
+        raise ValueError("invalid account or box id")
+    call, _ = keycloak_org(account)
+    group = call("GET", f"/groups/group-by-path/boxes/{box}?briefRepresentation=false", missing=True)
+    try:
+        raw = group.get("attributes", {}).get("support_grant", [])
+        if len(raw) != 1 or not isinstance(raw[0], str):
+            return ""
+        grant = json.loads(raw[0])
+        if set(grant) != {"until", "at", "granted_by", "reason"}:
+            return ""
+        if not UUID.fullmatch(grant["granted_by"]) or not 1 <= len(grant["reason"].strip()) <= 200:
+            return ""
+        dates = [grant["at"], grant["until"]]
+        if any(not isinstance(d, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z", d) for d in dates):
+            return ""
+        at, until = [datetime.fromisoformat(d.replace("Z", "+00:00")) for d in dates]
+        now = datetime.now(timezone.utc)
+        if not at <= now < until <= at + timedelta(days=7):
+            return ""
+        # OpenSSH accepts the expiry second itself (integer now <= end).
+        # Close conservatively before the requested millisecond deadline.
+        return (until - timedelta(seconds=1)).strftime("%Y%m%d%H%M%S")
+    except (AttributeError, TypeError, ValueError, KeyError):
+        return ""
+
+
 def keycloak_box_users(account: str, box: str) -> dict:
     """{users, administrators}: the box's Keycloak lists, or ValueError (fail closed).
 
@@ -747,7 +783,7 @@ def main(argv: list[str]) -> int:
 # runs config, so a rotated storage key or a new backup folder is in place before the
 # backup. Every other writing mode, and every team or maintenance run (their release and
 # source drift checks are in the openclaw area), runs the whole playbook.
-MODE_TAGS = {"users": "preflight,config,checks", "backup-now": "preflight,config,backups,checks",
+MODE_TAGS = {"support": "support", "users": "preflight,config,checks", "backup-now": "preflight,config,backups,checks",
              "backup-on": "preflight,backup-jobs", "backup-off": "preflight,backup-jobs",
              "export": "preflight,backup-jobs", "backup-list": "preflight,backup-jobs",
              "restore": "preflight,backup-jobs,config,checks",
@@ -773,7 +809,7 @@ def run_gateway(mode: str, client: str, sha: str, maintenance: bool = False, tea
 def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool, made: list, point: str = "") -> int:
     valid_target = client == TEAM_HOST if team else client == MAINTENANCE_HOST if maintenance else BOX_ID.fullmatch(client)
     # A team or maintenance host updates through its reviewed release pin, not this job.
-    base_modes = tuple(m for m in MODES if m not in BACKUP_JOBS and m != "update")
+    base_modes = tuple(m for m in MODES if m not in BACKUP_JOBS and m not in ("update", "support"))
     modes = (*base_modes, "layout", "keys", "tunnel-proof", "tunnel-proof-cleanup") if team else (*base_modes, "keys") if maintenance else MODES
     if mode == "restore" and not POINT.fullmatch(point) or mode != "restore" and point:
         raise SystemExit("invalid Gateway deployment request")
@@ -854,14 +890,16 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
             built = ((outputs.get("gateways") or {}).get("value") or {}).get(client) or {}
             if built.get("account", account) != account:
                 raise ValueError(f"tofu/customers built {client} for another account; apply tofu/customers first")
-            if login == "arcforge":
+            if login == "arcforge" and mode != "support":
                 box_users = keycloak_box_users(account, client)
-            secrets = {"tunnel_token": tunnel_token(outputs, client), **backup_keys(client),
+            secrets = {} if mode == "support" else {"tunnel_token": tunnel_token(outputs, client), **backup_keys(client),
                        **customer_backup(client, initialize=mode != "check"), **router_key(client),
                        **twilio_box(client)}
             run_env = ssh_env(outputs, env)
             ssh_ca = ssh_ca_key(outputs, client)
-            expiry = support_expiry(outputs, client)
+            expiry = keycloak_support_expiry(account, client) if login == "arcforge" else support_expiry(outputs, client)
+            if mode == "support" and (login != "arcforge" or not ssh_ca):
+                raise ValueError("support needs Arc Forge sign-in and an installed SSH CA")
     except rs.Refused as reason:
         print(f"platform-customer-gateway: refused: {reason}", file=sys.stderr)
         return 1
@@ -923,6 +961,9 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
             cmd += ["--check", "--diff"]
         if mode in MODE_TAGS and not (maintenance or team):
             cmd += ["--tags", MODE_TAGS[mode]]
+        if mode == "support":
+            # Base has always-tagged service-user mutations, not needed by SSH.
+            cmd += ["--skip-tags", "base"]
         return subprocess.run(cmd, cwd=os.path.join(dest, "ansible"), env=run_env).returncode
     finally:
         os.unlink(secrets_file)

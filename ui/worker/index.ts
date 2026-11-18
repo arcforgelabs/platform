@@ -36,6 +36,7 @@ import { json, type Route, type RouteContext } from './routes/context'
 import { handleCredits } from './routes/credits'
 import { handleGrants } from './routes/grants'
 import { handleMeAccount } from './routes/me-account'
+import { handleSupport } from './routes/support'
 import { handleTeam } from './routes/team'
 import { handleRunner, type RunnerEnv } from './runner'
 
@@ -61,6 +62,7 @@ const routes: Route[] = [
   handleCancelFeedback,
   handleTeam,
   handleBoxes,
+  handleSupport,
   handleBackups,
   handleMeAccount,
 ]

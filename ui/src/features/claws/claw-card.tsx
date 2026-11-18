@@ -16,6 +16,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { OpenClawMark } from '@/components/openclaw-mark'
 import { PixelIcon } from '@/components/pixel-icon'
+import { SupportAccess } from './support-access'
 
 function StatusStrip({ claw }: { claw: Claw }) {
   if (!claw.status) return null
@@ -92,7 +93,7 @@ export function ClawCard({ claw }: { claw: Claw }) {
             {updateText[update.state]}
           </p>
         )}
-        <div className='mt-4 flex items-center gap-2'>
+        <div className='mt-4 flex flex-wrap items-center gap-2'>
           <ClawActions claw={claw} />
         </div>
       </div>
@@ -185,6 +186,7 @@ export function ClawActions({
           )}
         </DropdownMenuContent>
       </DropdownMenu>
+      {managed && <SupportAccess box={claw.name} label={claw.label} />}
     </>
   )
 }
