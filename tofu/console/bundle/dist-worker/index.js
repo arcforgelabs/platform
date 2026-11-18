@@ -23330,6 +23330,7 @@ async function list(ctx, db) {
       every: "6 h",
       keeps: "7 daily, 4 weekly, 12 monthly",
       points: points(seen?.points),
+      importAvailable: Boolean(ctx.exports),
       ...open2 ? { job: { kind: open2.kind, state: open2.state } } : {},
       ...restore && restore.point ? {
         restore: {
