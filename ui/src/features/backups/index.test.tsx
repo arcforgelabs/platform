@@ -11,6 +11,7 @@ const backups: ClawBackups[] = [
     state: 'on',
     every: '6 h',
     keeps: '30 days',
+    importAvailable: true,
     points: [0, 1, 2].map((i) => ({
       id: `p${i}`,
       at: new Date(now - (2 + 6 * i) * 3600_000).toISOString(),
@@ -21,6 +22,7 @@ const backups: ClawBackups[] = [
     claw: 'ops',
     label: 'Acme ops',
     state: 'off',
+    importAvailable: true,
     every: '6 h',
     keeps: '30 days',
     points: [],
@@ -50,9 +52,9 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('Backups page', () => {
-  it('shows each claw, the newest backup first, and asks for no key', async () => {
-    const s = await renderRoute('/backups', { backups })
+describe('Agent tools', () => {
+  it('shows the newest backup first and asks for no key', async () => {
+    const s = await renderRoute('/agents?backup=acme', { backups })
     await expect.element(s.getByText('Acme assistant')).toBeVisible()
     await expect.element(s.getByText('2 h ago')).toBeVisible()
     await expect.element(s.getByText('Older backups (2)')).toBeVisible()
@@ -66,15 +68,15 @@ describe('Backups page', () => {
     const s = await renderRoute('/backups?agent=ops', { backups })
     await expect.element(s.getByText('Acme ops')).toBeVisible()
     await expect.element(s.getByText('Acme assistant')).not.toBeInTheDocument()
-    await s
-      .getByRole('link', { name: 'Show the backups of all agents' })
-      .click()
-    await expect.element(s.getByText('Acme assistant')).toBeVisible()
+    expect(s.router.state.location.pathname).toBe('/agents')
+    await expect
+      .element(s.getByRole('link', { name: 'Back to agents' }))
+      .toBeVisible()
   })
 
   it('turns backups back on with one button, no plan check', async () => {
     const sent = worker()
-    const s = await renderRoute('/backups', { backups })
+    const s = await renderRoute('/agents?backup=ops', { backups })
     await expect.element(s.getByText('Turned off')).toBeVisible()
     await s.getByRole('button', { name: 'Turn on backups' }).click()
     await expect
@@ -87,7 +89,7 @@ describe('Backups page', () => {
 
   it('asks before it deletes all backups', async () => {
     const sent = worker()
-    const s = await renderRoute('/backups', { backups })
+    const s = await renderRoute('/agents?backup=acme', { backups })
     await s.getByRole('button', { name: 'More for Acme assistant' }).click()
     await s.getByRole('menuitem', { name: 'Delete all backups' }).click()
     await expect
@@ -100,7 +102,7 @@ describe('Backups page', () => {
   })
 
   it('offers no restore button: support restores in V0', async () => {
-    const s = await renderRoute('/backups', { backups })
+    const s = await renderRoute('/agents?backup=acme', { backups })
     await expect
       .element(s.getByText(/To restore a backup, contact Arc Forge support/))
       .toBeVisible()
@@ -109,7 +111,7 @@ describe('Backups page', () => {
 
   it('holds the buttons while a job runs on the claw', async () => {
     const busy = [{ ...backups[0], job: { kind: 'now', state: 'running' } }]
-    const s = await renderRoute('/backups', { backups: busy })
+    const s = await renderRoute('/agents?backup=acme', { backups: busy })
     await expect.element(s.getByText('Backup running.')).toBeVisible()
     await expect
       .element(s.getByRole('button', { name: 'Back up now' }))
@@ -118,7 +120,7 @@ describe('Backups page', () => {
 
   it('exports, then shows a one-day download link', async () => {
     const sent = worker()
-    const s = await renderRoute('/backups', { backups })
+    const s = await renderRoute('/agents?backup=acme', { backups })
     await s.getByRole('button', { name: 'Export' }).first().click()
     await expect.poll(() => sent[0]?.url).toBe('/api/claws/acme/export')
     const ready = [
@@ -127,7 +129,7 @@ describe('Backups page', () => {
         export: { id: 'r1', state: 'done', at: new Date().toISOString() },
       },
     ]
-    const t = await renderRoute('/backups', { backups: ready })
+    const t = await renderRoute('/agents?backup=acme', { backups: ready })
     await expect
       .element(t.getByRole('link', { name: 'Download' }))
       .toHaveAttribute('href', '/api/claws/acme/export/r1')
@@ -153,8 +155,12 @@ describe('Backups page', () => {
         headers: { 'content-type': 'application/json' },
       })
     })
-    const s = await renderRoute('/backups', { backups })
-    await s.getByRole('button', { name: 'Import' }).first().click()
+    const s = await renderRoute('/agents?tool=import', { backups })
+    await expect
+      .element(s.getByRole('button', { name: 'Import', exact: true }))
+      .not.toBeInTheDocument()
+    await s.getByLabelText('Target agent').selectOptions('acme')
+    await s.getByRole('button', { name: 'Import', exact: true }).click()
     await expect
       .element(s.getByText(/openclaw backup create --verify --output/))
       .toBeVisible()
@@ -175,6 +181,18 @@ describe('Backups page', () => {
     ])
   })
 
+  it('shows no upload controls when archive storage is unavailable', async () => {
+    const s = await renderRoute('/agents?tool=import', {
+      backups: [{ ...backups[0], importAvailable: false }],
+    })
+    await expect
+      .element(s.getByText(/Import is not available yet/))
+      .toBeVisible()
+    await expect
+      .element(s.getByLabelText('Target agent'))
+      .not.toBeInTheDocument()
+  })
+
   it('shows the import report: names only, and the reason when it failed', async () => {
     const at = new Date().toISOString()
     const done = [
@@ -193,7 +211,8 @@ describe('Backups page', () => {
         },
       },
     ]
-    const s = await renderRoute('/backups', { backups: done })
+    const s = await renderRoute('/agents?tool=import', { backups: done })
+    await s.getByLabelText('Target agent').selectOptions('acme')
     await expect.element(s.getByText('Agent: main')).toBeVisible()
     await expect
       .element(s.getByText('Plugins to install again: voice-call'))
@@ -212,7 +231,9 @@ describe('Backups page', () => {
         },
       },
     ]
-    const t = await renderRoute('/backups', { backups: failed })
+    const t = await renderRoute('/agents?tool=import', { backups: failed })
+    await t.getByLabelText('Target agent').selectOptions('acme')
+    await t.getByLabelText('Target agent').selectOptions('acme')
     await expect
       .element(t.getByText(/Import failed. Your claw runs as it was before./))
       .toBeVisible()

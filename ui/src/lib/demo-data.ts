@@ -1,5 +1,4 @@
 import type {
-  CareApp,
   Billing,
   ClawBackups,
   SupportRequest,
@@ -78,27 +77,6 @@ export const demoUsage: Usage = {
     { key: 'Claude Haiku', requests: 336, tokens: 1_400_000, cost: 12.5 },
   ],
 }
-
-export const demoApps: CareApp[] = [
-  {
-    id: 'field',
-    name: 'Field',
-    url: 'https://quotes.acme.example/',
-    version: '2026.10.12 stable',
-    plan: {
-      name: 'Care, monthly',
-      renews: '2026-12-01',
-      requestsThisMonth: 3,
-      uptime30d: 99.98,
-    },
-  },
-  {
-    id: 'flow',
-    name: 'Flow',
-    url: 'https://jobs.acme.example/',
-    version: '2026.10.48 stable',
-  },
-]
 
 export const demoSupport: SupportRequest[] = [
   {
@@ -220,6 +198,7 @@ export const demoBackups: ClawBackups[] = [
     every: '6 h',
     keeps: '30 days',
     points: demoPoints('acme', 8),
+    importAvailable: true,
   },
   {
     claw: 'acme-ops',
@@ -228,5 +207,6 @@ export const demoBackups: ClawBackups[] = [
     every: '6 h',
     keeps: '2 days',
     points: [],
+    importAvailable: true,
   },
 ]

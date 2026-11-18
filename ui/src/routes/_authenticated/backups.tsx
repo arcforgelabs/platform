@@ -1,9 +1,14 @@
-import { createFileRoute } from '@tanstack/react-router'
-import { Backups } from '@/features/backups'
+import { createFileRoute, redirect } from '@tanstack/react-router'
 
-// ?agent=<name> shows that agent's backups only (from the agent card menu).
+// Keep bookmarks from the old agent menu without a standalone page.
 export const Route = createFileRoute('/_authenticated/backups')({
   validateSearch: (s: Record<string, unknown>): { agent?: string } =>
     typeof s.agent === 'string' && s.agent ? { agent: s.agent } : {},
-  component: Backups,
+  beforeLoad: ({ search }) => {
+    throw redirect({
+      to: '/agents',
+      search: { backup: search.agent },
+      replace: true,
+    })
+  },
 })

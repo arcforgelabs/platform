@@ -201,26 +201,26 @@ export function ClawActions({
           <OpenClawMark className='size-4' /> Open
         </a>
       </Button>
-      <DropdownMenu modal={false}>
-        <DropdownMenuTrigger asChild>
-          <Button
-            variant='ghost'
-            size='icon'
-            className={cn('rounded-full', grow && 'ms-auto')}
-            aria-label={`More for ${claw.label}`}
-          >
-            <Ellipsis />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align='end'>
-          <DropdownMenuItem asChild>
-            <Link to='/backups' search={{ agent: claw.name }}>
-              <ArchiveRestore /> View backups
-            </Link>
-          </DropdownMenuItem>
-          {/* Owners and Admins only. Stock `openclaw update` on the box's own
+      {managed && (
+        <DropdownMenu modal={false}>
+          <DropdownMenuTrigger asChild>
+            <Button
+              variant='ghost'
+              size='icon'
+              className={cn('rounded-full', grow && 'ms-auto')}
+              aria-label={`More for ${claw.label}`}
+            >
+              <Ellipsis />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align='end'>
+            <DropdownMenuItem asChild>
+              <Link to='/agents' search={{ backup: claw.name }}>
+                <ArchiveRestore /> View backups
+              </Link>
+            </DropdownMenuItem>
+            {/* Owners and Admins only. Stock `openclaw update` on the box's own
               channel; the agent restarts for about a minute. */}
-          {managed && (
             <DropdownMenuItem
               disabled={busy}
               onSelect={() =>
@@ -235,9 +235,9 @@ export function ClawActions({
             >
               <RefreshCw /> Update OpenClaw
             </DropdownMenuItem>
-          )}
-        </DropdownMenuContent>
-      </DropdownMenu>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
       {managed && <SupportAccess box={claw.name} label={claw.label} />}
     </>
   )

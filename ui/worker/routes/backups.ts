@@ -354,6 +354,7 @@ async function list(ctx: RouteContext, db: D1Database): Promise<Response> {
       every: '6 h',
       keeps: '7 daily, 4 weekly, 12 monthly',
       points: points(seen?.points),
+      importAvailable: Boolean(ctx.exports),
       ...(open ? { job: { kind: open.kind, state: open.state } } : {}),
       ...(restore && restore.point
         ? {

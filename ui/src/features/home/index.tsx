@@ -1,8 +1,8 @@
 import { Link } from '@tanstack/react-router'
 import { Bot, Cpu } from 'lucide-react'
 import { type Claw, demo, useMe, useClaws } from '@/lib/api'
-import { useBackups, useUsage } from '@/lib/console-api'
-import { ago, money } from '@/lib/format'
+import { useUsage } from '@/lib/console-api'
+import { money } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -39,7 +39,29 @@ export function Home() {
                 <AgentsTile />
                 <UsageTile />
               </div>
-              <Tiles />
+              <Link
+                to='/support'
+                className='flex items-center gap-5 rounded-xl border bg-card p-5 outline-hidden transition-colors hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring'
+              >
+                <Glyph
+                  rows={[
+                    '.####.',
+                    '##..##',
+                    '#.##.#',
+                    '#.##.#',
+                    '##..##',
+                    '.####.',
+                  ]}
+                />
+                <div>
+                  <span className='text-lg font-normal text-strong'>
+                    Support
+                  </span>
+                  <p className='mt-0.5 text-sm text-muted-foreground'>
+                    Ask the Arc Forge team. We answer by email.
+                  </p>
+                </div>
+              </Link>
             </div>
             <div className='hidden gap-4 lg:grid'>
               <AgentsTile />
@@ -113,12 +135,6 @@ function Hero() {
 }
 
 // Pixel glyphs for the tiles, 6 by 6, as Blacksmith's tile icons.
-const GLYPHS = {
-  backups: ['.####.', '#....#', '#.##.#', '#.##.#', '#....#', '.####.'],
-  reports: ['#####.', '#...##', '#.##.#', '#....#', '#.##.#', '######'],
-  support: ['.####.', '##..##', '#.##.#', '#.##.#', '##..##', '.####.'],
-} as const
-
 function Glyph({ rows }: { rows: readonly string[] }) {
   return (
     <div
@@ -140,79 +156,6 @@ function Glyph({ rows }: { rows: readonly string[] }) {
   )
 }
 
-function Tiles() {
-  const { data: backups } = useBackups()
-  const times = backups
-    ?.flatMap((b) => b.points)
-    .map((p) => p.at)
-    .sort()
-  const last = times?.[times.length - 1]
-  const on = backups?.filter((b) => b.state === 'on').length ?? 0
-  return (
-    <>
-      <Tile
-        to='/backups'
-        glyph={GLYPHS.backups}
-        title='Backups'
-        tag={backups && (on ? 'On' : 'Off')}
-        text={
-          last
-            ? `Last backup ${ago(last)}. Restore any kept day in one click.`
-            : 'Turn on nightly backups and restore any kept day.'
-        }
-      />
-      <Tile
-        to='/reports'
-        glyph={GLYPHS.reports}
-        title='Reports'
-        text='What your agents did each month, ready to send.'
-      />
-      <Tile
-        to='/support'
-        glyph={GLYPHS.support}
-        title='Support'
-        text='Ask the Arc Forge team. We answer by email.'
-      />
-    </>
-  )
-}
-
-function Tile({
-  to,
-  glyph,
-  title,
-  tag,
-  text,
-}: {
-  to: string
-  glyph: readonly string[]
-  title: string
-  tag?: string
-  text: string
-}) {
-  return (
-    <Link
-      to={to}
-      className='flex items-center gap-5 rounded-xl border bg-card p-5 outline-hidden transition-colors hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring'
-    >
-      <Glyph rows={glyph} />
-      <div className='min-w-0'>
-        <div className='flex items-center gap-2'>
-          <span className='text-lg font-normal text-strong'>{title}</span>
-          {tag && (
-            <span className='rounded-md border px-1.5 py-px text-[11px] text-muted-foreground'>
-              {tag}
-            </span>
-          )}
-        </div>
-        <p className='mt-0.5 text-sm text-muted-foreground'>{text}</p>
-      </div>
-    </Link>
-  )
-}
-
-// A stat tile, as Blacksmith's: the number in Arcforge Petch, a small
-// uppercase label with an icon, and a tag in the corner.
 function Stat({
   value,
   label,
