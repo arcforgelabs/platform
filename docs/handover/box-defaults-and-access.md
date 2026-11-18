@@ -31,6 +31,7 @@ allows it.
 | 17 Nov 23:48 | Use the most robust upstream path; if skills need brew, install brew by default on new boxes. |
 | 17 Nov 23:53 | Offer two modes at install: Limited Access (sandbox, with a minimum usable default: internet, summarize, Knowledge working) and Full Access (guardrails off). Not yet built; see "Open". |
 | 18 Nov 00:08 | Default access mode for new boxes: Limited Access (admin chats on the host; member chats sandboxed with internet). Full Access is an install option. |
+| 18 Nov 00:10 | The mode is an account setting (toggle in platform settings). The first box creation asks for it with two big cards (Limited left, selected first; Full right; a simple graphic, almost no words), then Next or Finish. The pick becomes the account default. Issue #1542. |
 | 17 Nov 23:58 to 18 Nov 00:00 | A support lane that opens the support grant from a simple console UI is V0 and first priority: Samuel must help other people's boxes and his own. |
 
 ## Done
