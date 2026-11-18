@@ -9,7 +9,7 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { CollectionToolbar, NoMatch } from '@/components/collection-toolbar'
 import { Page, QueryView } from '@/components/page'
 import { ClawCard } from './claw-card'
-import { ClawTable } from './claw-table'
+import { ClawList } from './claw-list'
 import { TwoStepNudge } from './two-step-nudge'
 
 type View = 'cards' | 'list'
@@ -126,7 +126,7 @@ function Agents({
           No agents are {filter} now.
         </div>
       ) : view === 'list' ? (
-        <ClawTable claws={shown} />
+        <ClawList claws={shown} />
       ) : (
         <div className='grid gap-4 sm:grid-cols-2 xl:grid-cols-4'>
           {shown.map((claw) => (

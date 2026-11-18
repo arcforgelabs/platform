@@ -64,36 +64,71 @@ const updateText = {
 // a dashed live strip under the band; then the name, address, version, last
 // backup, and Open (View backups is in its more menu). Picked by Samuel on
 // 17 Nov 2026 from three drafts.
-export function ClawCard({ claw }: { claw: Claw }) {
+export function ClawCard({
+  claw,
+  layout = 'poster',
+}: {
+  claw: Claw
+  layout?: 'poster' | 'row'
+}) {
+  const row = layout === 'row'
   const last = useLastBackup(claw.name)
   const { update } = useUpdateState(claw.name)
   return (
-    <Card className='gap-0 overflow-hidden py-0'>
-      <div className='relative flex h-36 items-center justify-center bg-primary/10 text-primary'>
-        <PixelIcon name={claw.name} className='size-24' />
-        <span className='absolute end-4 top-4'>
-          <ClawStatus claw={claw} />
-        </span>
-      </div>
-      <StatusStrip claw={claw} />
-      <div className='p-5'>
-        <h3 className='truncate text-xl leading-tight font-normal text-strong'>
-          {claw.label}
-        </h3>
-        <p className='mt-1 truncate font-mono text-xs text-muted-foreground'>
-          {new URL(claw.url).host}
-          {claw.version && ` · v${claw.version}`}
-        </p>
-        <p className='mt-1 text-xs text-muted-foreground'>
-          {last ? `Last backup ${last} ago` : 'No backup yet'}
-        </p>
-        {update && update.state !== 'done' && (
-          <p className='mt-1 text-xs text-muted-foreground'>
-            {updateText[update.state]}
-          </p>
+    <Card className={cn('gap-0 overflow-hidden py-0', row && 'sm:flex-row')}>
+      <div
+        className={cn(
+          'relative flex items-center justify-center bg-primary/10 text-primary',
+          row ? 'h-20 shrink-0 sm:h-auto sm:w-28' : 'h-36'
         )}
-        <div className='mt-4 flex items-center gap-2'>
-          <ClawActions claw={claw} />
+      >
+        <PixelIcon name={claw.name} className={row ? 'size-14' : 'size-24'} />
+        {!row && (
+          <span className='absolute end-4 top-4'>
+            <ClawStatus claw={claw} />
+          </span>
+        )}
+      </div>
+      {!row && <StatusStrip claw={claw} />}
+      <div
+        className={
+          row
+            ? 'flex min-w-0 flex-1 flex-wrap items-center gap-x-6 gap-y-3 p-4'
+            : 'p-5'
+        }
+      >
+        <div className={cn('min-w-0', row && 'flex-1')}>
+          <div className={cn(row && 'flex flex-wrap items-center gap-3')}>
+            <h3
+              className={cn(
+                'truncate leading-tight font-normal text-strong',
+                row ? 'text-lg' : 'text-xl'
+              )}
+            >
+              {claw.label}
+            </h3>
+            {row && <ClawStatus claw={claw} />}
+          </div>
+          <p className='mt-1 truncate font-mono text-xs text-muted-foreground'>
+            {new URL(claw.url).host}
+            {claw.version && ` · v${claw.version}`}
+          </p>
+          <p className='mt-1 text-xs text-muted-foreground'>
+            {last ? `Last backup ${last} ago` : 'No backup yet'}
+          </p>
+          {update && update.state !== 'done' && (
+            <p className='mt-1 text-xs text-muted-foreground'>
+              {updateText[update.state]}
+            </p>
+          )}
+        </div>
+        <div
+          className={cn(
+            'flex items-center gap-2',
+            row ? 'w-full sm:w-auto' : 'mt-4'
+          )}
+        >
+          <ClawActions claw={claw} grow={!row} />
         </div>
       </div>
     </Card>
