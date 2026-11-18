@@ -19,6 +19,8 @@ export default defineConfig(
       'e2e/report',
       '.wrangler',
       'src/components/ui',
+      // Frozen upstream Solid source; Console serves the exported SVGs.
+      'vendor/openclaw-lobsterdex/source/**',
     ],
   },
   {

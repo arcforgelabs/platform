@@ -901,6 +901,96 @@ async function verifyService(request, options) {
 }
 __name(verifyService, "verifyService");
 
+// vendor/openclaw-lobsterdex/shell-colors.json
+var shell_colors_default = {
+  crimson: "#ff4f40",
+  blue: "#4a7dfc",
+  gold: "#f4b840",
+  lumen: "#1d2f4e",
+  magma: "#241214",
+  oilslick: "#15171d",
+  aurora: "#dce6f0",
+  nebula: "#34255c",
+  banana: "#f7e27d",
+  mood: "var(--accent, #7f77dd)",
+  bee: "#f4c531",
+  rubberduck: "#ffd93b",
+  watermelon: "#3f9d63",
+  clawnstantine: "#7546a0",
+  clawiestardust: "#f4ddd1",
+  taylorpinch: "#efcc78",
+  clawtoodeetoo: "#e8edf1",
+  leonardodepinchy: "#ddc595",
+  shellvis: "#f0c49f",
+  alexandergrahamshell: "#d7c3a5",
+  clawtron: "#8d99a6",
+  selene: "#c9ced8",
+  geode: "#6b6474",
+  ghost: "#dce8f2",
+  glass: "#cfe4f4",
+  split: "#ff4f40",
+  sourdough: "#d9a662",
+  zombie: "#9db08a",
+  plush: "#e8967a",
+  balloon: "#ff5c8a",
+  cryptid: "#6e6257",
+  flatpack: "#d9c9a8",
+  tinfoil: "#9aa4ad",
+  actual: "#a63c28",
+  cottoncandy: "#f6a8c9",
+  disco: "#b8c4d8",
+  chimera: "#b0685a",
+  pixel: "#d84c3e",
+  blueprint: "#123a66",
+  phosphor: "#0d2415",
+  ascii: "var(--lob-ascii-ink, #d8dee6)",
+  portal: "#4a9df8",
+  notexture: "#ff00dc",
+  loading: "#3a4150",
+  eclipse: "#14161d",
+  heisenbug: "#262a33",
+  invisible: "rgba(127,140,160,0.07)",
+  retro: "#e8262c",
+  goldenretro: "#e8b422"
+};
+
+// worker/agent-appearance.ts
+var palettes = Object.keys(shell_colors_default);
+async function withAppearances(db, claws, records) {
+  if (!db || claws.length === 0) return claws;
+  const select = /* @__PURE__ */ __name(() => db.prepare(
+    "SELECT box_id, style, palette FROM agent_appearance WHERE box_id IN (SELECT value FROM json_each(?))"
+  ).bind(JSON.stringify(claws.map((c) => c.name))).all(), "select");
+  let saved = await select();
+  const known = new Set(saved.results.map((r) => r.box_id));
+  const missing = claws.filter((c) => !known.has(c.name));
+  if (missing.length) {
+    await db.batch(
+      missing.map(
+        (claw) => db.prepare(
+          `INSERT INTO agent_appearance (box_id, account_id, palette)
+       SELECT ?1, ?2, value FROM json_each(?3)
+       ORDER BY (SELECT COUNT(*) FROM agent_appearance WHERE account_id = ?2 AND palette = value), random()
+       LIMIT 1 ON CONFLICT(box_id) DO NOTHING`
+        ).bind(
+          claw.name,
+          records.find((r) => r.name === claw.name)?.account ?? "legacy",
+          JSON.stringify(palettes)
+        )
+      )
+    );
+    saved = await select();
+  }
+  const appearances = new Map(
+    saved.results.map(({ box_id, ...appearance }) => [box_id, appearance])
+  );
+  return claws.map((claw) => ({
+    ...claw,
+    appearance: appearances.get(claw.name)
+  }));
+}
+__name(withAppearances, "withAppearances");
+
 // worker/authz.ts
 var MATRIX = {
   "account.read": ["owner", "admin", "member"],
@@ -24698,7 +24788,13 @@ async function builtIn(url, env, ctx) {
     case "/api/me/claws": {
       const records = parseClaws(await env.CLAWS.get("claws"));
       const on = dir && identity.uid ? await boxesOn(dir, identity.uid, records) : [];
-      return json({ claws: clawsFor(identity.email, records, on) });
+      return json({
+        claws: await withAppearances(
+          env.CHECKOUT_DB,
+          clawsFor(identity.email, records, on),
+          records
+        )
+      });
     }
     default:
       return json({ error: "not found" }, 404);
