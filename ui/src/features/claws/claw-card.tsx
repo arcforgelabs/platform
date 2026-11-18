@@ -1,6 +1,7 @@
 import { Link } from '@tanstack/react-router'
 import { ArchiveRestore, Ellipsis, RefreshCw } from 'lucide-react'
 import { toast } from 'sonner'
+import { agentPalette } from '@/lib/agent-palette'
 import { type Claw } from '@/lib/api'
 import { useUpdateClaw } from '@/lib/backups-api'
 import { useBackups } from '@/lib/console-api'
@@ -14,11 +15,11 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { AgentAvatar } from '@/components/agent-avatar'
 import { OpenClawMark } from '@/components/openclaw-mark'
-import { PixelIcon } from '@/components/pixel-icon'
 import { SupportAccess } from './support-access'
 
-function StatusStrip({ claw }: { claw: Claw }) {
+function StatusStrip({ claw, row }: { claw: Claw; row: boolean }) {
   if (!claw.status) return null
   const online = claw.status === 'online'
   return (
@@ -26,6 +27,7 @@ function StatusStrip({ claw }: { claw: Claw }) {
       aria-hidden
       className={cn(
         'h-[3px] opacity-80',
+        row && 'absolute inset-x-0 bottom-0',
         online
           ? 'bg-[repeating-linear-gradient(90deg,var(--color-ok)_0_6px,transparent_6px_8px)]'
           : 'bg-[repeating-linear-gradient(90deg,var(--color-warn)_0_6px,transparent_6px_8px)]'
@@ -60,41 +62,91 @@ const updateText = {
   failed: 'Last OpenClaw update failed',
 } as const
 
-// The agent card, as Blacksmith's coming-soon heroes: the pixel icon made
-// from the agent's name sits large on an accent band, with the status tag;
+// The agent card: its lobster sits on a 10% shell-colour band. The optional
+// pixel style keeps the console accent band, with the status tag;
 // a dashed live strip under the band; then the name, address, version, last
 // backup, and Open (View backups is in its more menu). Picked by Samuel on
 // 17 Nov 2026 from three drafts.
-export function ClawCard({ claw }: { claw: Claw }) {
+export function ClawCard({
+  claw,
+  layout = 'poster',
+}: {
+  claw: Claw
+  layout?: 'poster' | 'row'
+}) {
+  const row = layout === 'row'
   const last = useLastBackup(claw.name)
   const { update } = useUpdateState(claw.name)
   return (
-    <Card className='gap-0 overflow-hidden py-0'>
-      <div className='relative flex h-36 items-center justify-center bg-primary/10 text-primary'>
-        <PixelIcon name={claw.name} className='size-24' />
-        <span className='absolute end-4 top-4'>
-          <ClawStatus claw={claw} />
-        </span>
-      </div>
-      <StatusStrip claw={claw} />
-      <div className='p-5'>
-        <h3 className='truncate text-xl leading-tight font-normal text-strong'>
-          {claw.label}
-        </h3>
-        <p className='mt-1 truncate font-mono text-xs text-muted-foreground'>
-          {new URL(claw.url).host}
-          {claw.version && ` · v${claw.version}`}
-        </p>
-        <p className='mt-1 text-xs text-muted-foreground'>
-          {last ? `Last backup ${last} ago` : 'No backup yet'}
-        </p>
-        {update && update.state !== 'done' && (
-          <p className='mt-1 text-xs text-muted-foreground'>
-            {updateText[update.state]}
-          </p>
+    <Card
+      className={cn(
+        'relative gap-0 overflow-hidden py-0',
+        row && 'sm:flex-row'
+      )}
+    >
+      <div
+        style={
+          claw.appearance?.style !== 'pixel'
+            ? {
+                backgroundColor:
+                  'color-mix(in srgb, ' +
+                  agentPalette(claw).shell +
+                  ' 10%, transparent)',
+              }
+            : undefined
+        }
+        className={cn(
+          'relative flex items-center justify-center bg-primary/10 text-primary',
+          row ? 'h-20 shrink-0 sm:h-auto sm:w-28' : 'h-36'
         )}
-        <div className='mt-4 flex flex-wrap items-center gap-2'>
-          <ClawActions claw={claw} />
+      >
+        <AgentAvatar claw={claw} className={row ? 'size-14' : 'size-24'} />
+        {!row && (
+          <span className='absolute end-4 top-4'>
+            <ClawStatus claw={claw} />
+          </span>
+        )}
+      </div>
+      <StatusStrip claw={claw} row={row} />
+      <div
+        className={
+          row
+            ? 'flex min-w-0 flex-1 flex-wrap items-center gap-x-6 gap-y-3 p-4'
+            : 'p-5'
+        }
+      >
+        <div className={cn('min-w-0', row && 'flex-1')}>
+          <div className={cn(row && 'flex flex-wrap items-center gap-3')}>
+            <h3
+              className={cn(
+                'truncate leading-tight font-normal text-strong',
+                row ? 'text-lg' : 'text-xl'
+              )}
+            >
+              {claw.label}
+            </h3>
+            {row && <ClawStatus claw={claw} />}
+          </div>
+          <p className='mt-1 truncate font-mono text-xs text-muted-foreground'>
+            {new URL(claw.url).host}
+            {claw.version && ` · v${claw.version}`}
+          </p>
+          <p className='mt-1 text-xs text-muted-foreground'>
+            {last ? `Last backup ${last} ago` : 'No backup yet'}
+          </p>
+          {update && update.state !== 'done' && (
+            <p className='mt-1 text-xs text-muted-foreground'>
+              {updateText[update.state]}
+            </p>
+          )}
+        </div>
+        <div
+          className={cn(
+            'flex max-w-full flex-wrap items-center gap-2',
+            row ? 'w-full sm:w-auto' : 'mt-4'
+          )}
+        >
+          <ClawActions claw={claw} grow={!row} />
         </div>
       </div>
     </Card>
@@ -107,7 +159,7 @@ export function ClawStatus({ claw }: { claw: Claw }) {
   const online = claw.status === 'online'
   return (
     <span
-      className='ms-auto flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs text-strong capitalize'
+      className='flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs text-strong capitalize'
       title={claw.version ? `Version ${claw.version}` : undefined}
     >
       <span

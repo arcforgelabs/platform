@@ -11,6 +11,7 @@
 //   error reports (optional): var SENTRY_DSN (errors.ts)
 //   box export downloads (optional): R2 binding BOX_EXPORTS (routes/backups.ts)
 import { AccessError, verifyAccess } from './access'
+import { withAppearances } from './agent-appearance'
 import { HttpError } from './authz'
 import { handleCancelFeedback } from './cancel-feedback'
 import {
@@ -202,7 +203,13 @@ async function builtIn(url: URL, env: Env, ctx: RouteContext) {
       const records = parseClaws(await env.CLAWS.get('claws'))
       const on =
         dir && identity.uid ? await boxesOn(dir, identity.uid, records) : []
-      return json({ claws: clawsFor(identity.email, records, on) })
+      return json({
+        claws: await withAppearances(
+          env.CHECKOUT_DB,
+          clawsFor(identity.email, records, on),
+          records
+        ),
+      })
     }
     default:
       return json({ error: 'not found' }, 404)

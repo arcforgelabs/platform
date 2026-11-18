@@ -104,7 +104,9 @@ describe('Agents page', () => {
     await expect.element(s.getByText('Acme assistant')).not.toBeInTheDocument()
 
     await s.getByRole('tab', { name: 'List' }).click()
-    await expect.element(s.getByRole('table')).toBeInTheDocument()
+    await expect
+      .element(s.getByRole('list', { name: 'Agents', exact: true }))
+      .toBeInTheDocument()
     expect(localStorage.getItem('agents-view')).toBe('list')
     localStorage.removeItem('agents-view')
 
