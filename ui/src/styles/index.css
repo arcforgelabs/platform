@@ -1,7 +1,6 @@
 @import 'tailwindcss';
 @import 'tw-animate-css';
 @import './theme.css';
-@import './arcforge-accent.css';
 
 /* Arcforge Petch Medium, our own angled face (docs/brand/arcforge-petch),
    for live numbers only: agent counts, the sidebar live box and the usage

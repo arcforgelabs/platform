@@ -165,15 +165,18 @@ test.beforeAll(async () => {
   await useUpstream()
 })
 
-test('the provider is a button above the email form, which stays the main action', async ({ page }) => {
+test('the sign-in form comes before the provider option', async ({ page }) => {
   await page.goto(signInUrl())
-  const button = page.getByRole('link', { name: 'Continue with Upstream' })
-  await expect(button).toBeVisible()
-  await expect(page.getByRole('separator')).toHaveText('or')
+  const provider = page.getByRole('link', { name: 'Continue with Upstream' })
+  const separator = page.getByRole('separator')
+  const submit = page.getByRole('button', { name: 'Sign in', exact: true })
   await expect(page.getByLabel('Username or email')).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible()
-  const [b, form] = await Promise.all([button.boundingBox(), page.getByLabel('Username or email').boundingBox()])
-  expect(b!.y).toBeLessThan(form!.y)
+  await expect(submit).toBeVisible()
+  await expect(separator).toHaveText('or')
+  await expect(provider).toBeVisible()
+  const [form, divider, option] = await Promise.all([submit.boundingBox(), separator.boundingBox(), provider.boundingBox()])
+  expect(form!.y + form!.height).toBeLessThan(divider!.y)
+  expect(divider!.y + divider!.height).toBeLessThan(option!.y)
 })
 
 test('a provider sign-in with no Arc Forge account makes no account', async ({ page }) => {
