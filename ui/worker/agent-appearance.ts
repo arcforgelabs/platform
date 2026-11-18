@@ -1,5 +1,7 @@
-import palettes from '../vendor/openclaw-lobsterdex/palettes.json'
+import shellColors from '../vendor/openclaw-lobsterdex/shell-colors.json'
 import type { Claw, ClawRecord } from './claws'
+
+const palettes = Object.keys(shellColors)
 
 type StoredAppearance = {
   box_id: string

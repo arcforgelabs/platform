@@ -33,7 +33,6 @@ try{
    return result
  },{moduleName,ids})
  for(const {id,svg} of exported) await writeFile(new URL('../../public/lobsterdex/'+id+'.svg',import.meta.url),svg+'\n')
- await writeFile(new URL('./palettes.json',import.meta.url),JSON.stringify(ids,null,2)+'\n')
  await writeFile(new URL('./shell-colors.json',import.meta.url),JSON.stringify(shellColors,null,2)+'\n')
  console.log('Exported '+exported.length+' upstream SVG characters')
 }finally{await browser.close();server.close()}

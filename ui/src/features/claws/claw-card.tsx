@@ -18,7 +18,7 @@ import {
 import { AgentAvatar } from '@/components/agent-avatar'
 import { OpenClawMark } from '@/components/openclaw-mark'
 
-function StatusStrip({ claw }: { claw: Claw }) {
+function StatusStrip({ claw, row }: { claw: Claw; row: boolean }) {
   if (!claw.status) return null
   const online = claw.status === 'online'
   return (
@@ -26,6 +26,7 @@ function StatusStrip({ claw }: { claw: Claw }) {
       aria-hidden
       className={cn(
         'h-[3px] opacity-80',
+        row && 'absolute inset-x-0 bottom-0',
         online
           ? 'bg-[repeating-linear-gradient(90deg,var(--color-ok)_0_6px,transparent_6px_8px)]'
           : 'bg-[repeating-linear-gradient(90deg,var(--color-warn)_0_6px,transparent_6px_8px)]'
@@ -76,7 +77,12 @@ export function ClawCard({
   const last = useLastBackup(claw.name)
   const { update } = useUpdateState(claw.name)
   return (
-    <Card className={cn('gap-0 overflow-hidden py-0', row && 'sm:flex-row')}>
+    <Card
+      className={cn(
+        'relative gap-0 overflow-hidden py-0',
+        row && 'sm:flex-row'
+      )}
+    >
       <div
         style={
           claw.appearance?.style !== 'pixel'
@@ -100,7 +106,7 @@ export function ClawCard({
           </span>
         )}
       </div>
-      {!row && <StatusStrip claw={claw} />}
+      <StatusStrip claw={claw} row={row} />
       <div
         className={
           row
@@ -152,7 +158,7 @@ export function ClawStatus({ claw }: { claw: Claw }) {
   const online = claw.status === 'online'
   return (
     <span
-      className='ms-auto flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs text-strong capitalize'
+      className='flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs text-strong capitalize'
       title={claw.version ? `Version ${claw.version}` : undefined}
     >
       <span
