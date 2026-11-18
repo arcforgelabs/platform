@@ -112,3 +112,17 @@ unknown value, resource, workspace, import, move, delete, replacement or
 count refuses. Customer Control UI restrictions remain unchanged. A second
 plan must be empty. Parent-owned Deploy #1557 retains activation and live
 acceptance; source tests are not an activation receipt.
+
+### Refused attachment shape
+
+A policy-attachment refusal includes bounded `shape` JSON: list counts capped
+at four, the first three entries' known field names/null fields, precedence
+categories (1, 2, null, other), trusted support-ID match and first-entry
+preservation booleans. IDs, arbitrary field names and values are never printed.
+This is refusal evidence, not a relaxation of the strict policy comparison.
+
+Cloudflare 5.27.0's [PoliciesModel](https://github.com/cloudflare/terraform-provider-cloudflare/blob/v5.27.0/internal/services/zero_trust_access_application/model.go#L236-L246)
+includes optional fields beyond id/precedence. A synthetic optional-null
+fixture reproduces the strict refusal; it does not establish the live cause.
+Deploy #1559's failed plan needs the new shape evidence before selecting any
+acceptance change. Parent owns a distinct plan job at reviewed diagnostic source.

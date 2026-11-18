@@ -144,6 +144,43 @@ class Applied(Exception):
     """The apply ran (or may have run) and then something was wrong."""
 
 
+def support_policy_shape(before, after, matches) -> str:
+    """Bounded refusal evidence only: no plan values, IDs or arbitrary keys.
+
+    Field names are from Cloudflare 5.27.0's PoliciesModel, not provider input.
+    Unknown field names and precedence values become booleans/categories.
+    """
+    fields = ("id", "precedence", "decision", "include", "name", "connection_rules", "exclude", "mfa_config", "require")
+    def size(value):
+        return min(len(value), 4) if isinstance(value, list) else None
+    def shape(value):
+        if not isinstance(value, list):
+            return {"list": False}
+        entries = []
+        for entry in value[:3]:
+            if not isinstance(entry, dict):
+                entries.append({"object": False})
+                continue
+            precedence = entry.get("precedence")
+            entries.append({
+                "fields": [key for key in fields if key in entry],
+                "null_fields": [key for key in fields if key in entry and entry[key] is None],
+                "other_fields": any(key not in fields for key in entry),
+                "precedence": (str(precedence) if type(precedence) is int and precedence in (1, 2)
+                               else "null" if precedence is None else "other"),
+                "trusted_support_id_match": len(matches) == 1 and isinstance(matches[0], str)
+                    and bool(matches[0]) and entry.get("id") == matches[0],
+            })
+        return {"count_capped_at_4": size(value), "entries_first_3": entries}
+    return json.dumps({
+        "support_matches_capped_at_4": size(matches),
+        "support_id_known": len(matches) == 1 and isinstance(matches[0], str) and bool(matches[0]),
+        "before": shape(before), "after": shape(after),
+        "first_entry_preserved": isinstance(before, list) and isinstance(after, list)
+            and bool(before) and bool(after) and before[0] == after[0],
+    }, sort_keys=True, separators=(",", ":"))
+
+
 def counts(plan: dict, stack: str = "") -> tuple[int, int]:
     """(add, change) of a plan that has only creates and updates, and only the imports, deletes, forgets and moves listed for the stack."""
     # A check block that fails is the stack's own stop rule (for example a
@@ -193,7 +230,8 @@ def counts(plan: dict, stack: str = "") -> tuple[int, int]:
                     or not isinstance(policies, list) or len(policies) != 1
                     or policies[0].get("precedence") != 1
                     or after.get("policies") != [*policies, {"id": matches[0], "precedence": 2}]):
-                raise Refused("support activation must preserve build and add only the existing support policy")
+                raise Refused("support activation must preserve build and add only the existing support policy; shape="
+                              + support_policy_shape(policies, after.get("policies"), matches))
         if stack in ONLY_TYPES and row.get("type") not in ONLY_TYPES[stack]:
             raise Refused(f"the plan changes {row['address']}; this stack's apply changes only {', '.join(ONLY_TYPES[stack])}")
         if len(actions) == 1 and (row["address"], actions[0]) in RETIRED.get(stack, ()) and body.get("importing") is None:
