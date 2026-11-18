@@ -101,15 +101,15 @@ run "no_ssh_route_by_default" {
   }
 }
 
-run "ssh_route_for_build_only" {
+run "ssh_route_for_build_and_support_certificates" {
   command = plan
   variables {
     ssh_hostname           = "cacme0-ssh.arcforge.space"
     build_service_token_id = "svc-token-build"
   }
   assert {
-    condition     = cloudflare_zero_trust_access_application.ssh[0].domain == "cacme0-ssh.arcforge.space" && length(cloudflare_zero_trust_access_application.ssh[0].policies) == 1
-    error_message = "SSH app on its own hostname, one policy."
+    condition     = cloudflare_zero_trust_access_application.ssh[0].domain == "cacme0-ssh.arcforge.space" && length(cloudflare_zero_trust_access_application.ssh[0].policies) == 2
+    error_message = "SSH app on its own hostname: build token and support certificates. The host gates support shells."
   }
   assert {
     condition     = cloudflare_zero_trust_access_application.ssh[0].allowed_idps == toset(["idp-otp"])
@@ -194,9 +194,9 @@ run "support_closed_after_the_grant_ends" {
   assert {
     condition = (
       length(cloudflare_zero_trust_access_application.gateway.policies) == 1 &&
-      length(cloudflare_zero_trust_access_application.ssh[0].policies) == 1
+      length(cloudflare_zero_trust_access_application.ssh[0].policies) == 2
     )
-    error_message = "Ended grant: support is off both apps at the next plan."
+    error_message = "Ended grant: no customer UI access; SSH still issues support certificates, gated by the host."
   }
   assert {
     condition     = output.support_ssh_expiry == ""

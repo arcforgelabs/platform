@@ -16,6 +16,7 @@ export type Permission =
   | 'owners.manage'
   | 'boxes.read'
   | 'boxes.users.manage'
+  | 'boxes.support.manage'
   | 'boxes.buy'
   | 'boxes.backups.manage'
   | 'signin.manage'
@@ -34,6 +35,7 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   'owners.manage': ['owner'],
   'boxes.read': ['owner', 'admin', 'member'],
   'boxes.users.manage': ['owner', 'admin'],
+  'boxes.support.manage': ['owner', 'admin'],
   'boxes.buy': ['owner'],
   // Back up, restore, delete and export a box (routes/backups.ts).
   'boxes.backups.manage': ['owner', 'admin'],

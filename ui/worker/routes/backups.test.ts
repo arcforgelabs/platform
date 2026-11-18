@@ -65,6 +65,7 @@ beforeAll(async () => {
     '0010_box_backups.sql',
     '0011_box_update_jobs.sql',
     '0012_box_imports.sql',
+    '0013_box_support_jobs.sql',
   ]) {
     const sql = readFileSync(`worker/migrations/${file}`, 'utf8').replace(
       /^--.*$/gm,
@@ -95,11 +96,16 @@ const roles: Record<string, Role> = {
   [USER]: 'member',
 }
 const dir = {
+  supportGrant: async () => supportGrant,
+  setSupportGrant: async (_account: string, _box: string, value: unknown) => {
+    supportGrant = value
+  },
   roleOf: async (account: string, uid: string) =>
     account === 'cqrs00' ? (roles[uid] ?? null) : null,
   accountsOf: async (uid: string) =>
     roles[uid] ? [{ id: 'cqrs00', name: 'Quarry', role: roles[uid] }] : [],
 } as unknown as AccountsDirectory
+let supportGrant: unknown = null
 
 const env = (over: Partial<Env> = {}): Env =>
   ({
@@ -582,5 +588,70 @@ describe('backup runner routes and export download', () => {
       env({ CHECKOUT_DB: undefined })
     )
     expect(res.status).toBe(404)
+  })
+})
+
+describe('support grants through the authenticated console and durable box runner', () => {
+  const path = '/api/claws/b4x9tz/support'
+  const grant = () => ({
+    until: new Date(Date.now() + 3600000).toISOString(),
+    reason: 'Investigate SSH',
+  })
+
+  it('stores an Owner/Admin grant, queues a short job and records End now without claiming host termination', async () => {
+    for (const uid of [OWNER, ADMIN]) {
+      const res = await call(uid, path, 'PUT', grant())
+      expect(res.status).toBe(202)
+      expect(supportGrant).toMatchObject({
+        granted_by: uid,
+        reason: 'Investigate SSH',
+      })
+    }
+    const asks = await handleRunner(
+      new Request(ORIGIN + '/api/runner/backups'),
+      env(),
+      { verify: async () => {} }
+    )
+    const queued = (await asks.json()) as {
+      requests: { id: string; kind: string }[]
+    }
+    expect(queued.requests).toHaveLength(2)
+    expect(queued.requests.every((r) => r.kind === 'support')).toBe(true)
+    const ended = await call(ADMIN, path, 'DELETE')
+    expect(ended.status).toBe(202)
+    expect(supportGrant).toMatchObject({ until: null, granted_by: ADMIN })
+    const state = await call(OWNER, path)
+    expect(await state.json()).toMatchObject({
+      grant: { until: null },
+      job: { state: 'queued' },
+      host_status: 'unverified',
+      events: expect.arrayContaining([
+        { actor_uid: ADMIN, action: 'support.end', at: expect.any(Number) },
+      ]),
+    })
+  })
+
+  it('refuses members, outsiders, another account box and invalid or overlong grants before storing anything', async () => {
+    supportGrant = null
+    for (const [uid, target, expected] of [
+      [USER, path, 403],
+      [OUTSIDER, path, 404],
+      [OWNER, '/api/claws/bzzz00/support', 404],
+    ] as const) {
+      expect((await call(uid, target, 'PUT', grant())).status).toBe(expected)
+      expect((await call(uid, target, 'DELETE')).status).toBe(expected)
+    }
+    for (const body of [
+      { ...grant(), until: new Date(Date.now() + 8 * 86400000).toISOString() },
+      { ...grant(), until: new Date(0).toISOString() },
+      { ...grant(), granted_by: ADMIN },
+      { ...grant(), reason: '' },
+    ]) {
+      expect((await call(OWNER, path, 'PUT', body)).status).toBe(400)
+    }
+    expect(supportGrant).toBeNull()
+    expect(
+      (await db.prepare('SELECT id FROM backup_requests').all()).results
+    ).toEqual([])
   })
 })

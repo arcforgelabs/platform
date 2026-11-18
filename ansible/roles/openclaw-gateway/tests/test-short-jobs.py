@@ -27,11 +27,11 @@ def mode_tags() -> dict:
     raise AssertionError("MODE_TAGS not found in platform-customer-gateway")
 
 
-def tasks(tags: str) -> str:
+def tasks(tags: str, skip: str = "") -> str:
     ansible = shutil.which("ansible-playbook")
     if ansible is None:
         raise unittest.SkipTest("ansible-playbook is required")
-    out = subprocess.run([ansible, "playbooks/openclaw-gateway.yml", "--list-tasks", "--tags", tags],
+    out = subprocess.run([ansible, "playbooks/openclaw-gateway.yml", "--list-tasks", "--tags", tags, *( ["--skip-tags", skip] if skip else [])],
                          cwd=ANSIBLE, capture_output=True, text=True)
     if out.returncode:
         raise AssertionError(out.stdout + out.stderr)
@@ -48,6 +48,13 @@ NEVER = ("Install the cloudflared service", "Leave the tailnet", "Install Node",
 
 
 class ShortJobs(unittest.TestCase):
+    def test_support_writes_the_principals_without_runtime_or_base_mutations(self):
+        listed = tasks(mode_tags()["support"], "base")
+        for name in ("Add one host for each box", "Check the support identity", "Allow only the support address's name as arcforge, until the grant ends"):
+            self.assertIn(name, listed)
+        for name in CONFIG + BACKUPS + CHECKS + NEVER + ("Make the OpenClaw service user", "Make the team worktree filesystem on a catalogue team server"):
+            self.assertNotIn(name, listed)
+
     def test_users_writes_the_config_and_nothing_else(self):
         listed = tasks(mode_tags()["users"])
         for name in ALWAYS + CONFIG + CHECKS:
