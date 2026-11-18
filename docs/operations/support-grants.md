@@ -119,10 +119,20 @@ A policy-attachment refusal includes bounded `shape` JSON: list counts capped
 at four, the first three entries' known field names/null fields, precedence
 categories (1, 2, null, other), trusted support-ID match and first-entry
 preservation booleans. IDs, arbitrary field names and values are never printed.
-This is refusal evidence, not a relaxation of the strict policy comparison.
+This is refusal evidence; policy values are not printed.
 
 Cloudflare 5.27.0's [PoliciesModel](https://github.com/cloudflare/terraform-provider-cloudflare/blob/v5.27.0/internal/services/zero_trust_access_application/model.go#L236-L246)
-includes optional fields beyond id/precedence. A synthetic optional-null
-fixture reproduces the strict refusal; it does not establish the live cause.
-Deploy #1559's failed plan needs the new shape evidence before selecting any
-acceptance change. Parent owns a distinct plan job at reviewed diagnostic source.
+includes seven optional fields beyond id/precedence. Deploy #1559's distinct
+plan job `20261118T040846Z-4dc2b6d8` at reviewed diagnostic source
+`f28c7b6cfe4205ba39420d90954a372964e6926b` measured precisely those seven
+fields as null on both entries, with the build entry preserved and the new
+entry matching the existing support ID at precedence 2. The strict new-entry
+dictionary comparison caused the refusal; nothing was applied.
+
+The new support reference accepts only the required trusted id and integer
+precedence 2 plus absent or null `decision, include, name, connection_rules,
+exclude, mfa_config, require`. No non-null value or other field is discarded.
+The existing build entry is compared unchanged and requires integer precedence
+1. No whole-list normalization occurs. The fixed plan scope, unknown-value
+refusal, source floors and state locks remain unchanged. This is source proof,
+not a successful live activation receipt; parent retains the distinct next job.
