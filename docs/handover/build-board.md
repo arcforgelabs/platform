@@ -1,6 +1,6 @@
 # Build board handover
 
-Status: handover, 18 November 2026, 00:20 UTC. For the next session that keeps the Platform build board current: an Arc session in OpenClaw, or a Claude session.
+Status: handover, 18 November 2026, 00:20 UTC (git ownership added 00:20 UTC). For the next session that keeps the Platform build board current: an Arc session in OpenClaw, or a Claude session.
 
 ## 1. What the board is
 
@@ -8,7 +8,8 @@ The build board ("Platform build progress") is Samuel's one progress page for th
 
 - **Git owns the board** (Samuel, 18 November 2026). A private GitHub repo (section 2) is the one source of truth. Every update is a git change: a commit, or a pull request where the repo needs one.
 - **Arc** makes the updates (Samuel's choice B). The team server serves only what git holds, behind Cloudflare Access. Never edit the served copy by hand.
-- A Claude session reads the latest version from the same repo.
+- **Arc or Claude can own it, and work can move between them** (Samuel). Both use the same steps: clone the private repo, patch, check, commit. No step needs one of them only. The team server pulls each new commit, so a commit from either one updates the served board.
+- A Claude session needs the private repo added to its environment (repository access). Arc needs a GitHub token for that repo only.
 - Old link (claude.ai, private to Samuel's account, last version v71): https://claude.ai/artifact/6SYW9TY3qsWQAgiC4tGkd6
 - Current board version: **v71** (claude.ai publish Version 81). The board version and the claude.ai version are two different counters. Only the board version shows on the page.
 - Samuel reads it on his phone first. He comments on parts of the page.
@@ -53,7 +54,7 @@ Do not edit by hand in a text editor. Write a small patch script that reads vers
 5. Commit the new version to the private repo. The team server then serves that commit at the same link. Nothing changes the board outside git.
 6. Tell Samuel in one short line: the new version and what changed.
 
-A Claude session that needs the latest board reads `build-board/progress.html` from the private repo. It does not publish a copy unless Samuel asks. If it does publish to the old claude.ai link: use the Artifact tool with `url` set to that link, and ignore the publish warning about the `db` capability (a false hit; never declare `db`).
+Arc and Claude use these same steps. The check scripts need Node and Playwright with Chromium. The old claude.ai link is not part of the flow. Publish there only if Samuel asks: use the Artifact tool with `url` set to that link, and ignore the publish warning about the `db` capability (a false hit; never declare `db`).
 
 ## 4. Style rules (from Samuel, firm)
 
