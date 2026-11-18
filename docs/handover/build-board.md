@@ -6,13 +6,22 @@ Status: handover, 18 November 2026, 00:20 UTC. For the next session that keeps t
 
 The build board ("Platform build progress") is Samuel's one progress page for the platform. It shows how close V0 is, who holds each next step, and what landed. It is a single HTML page.
 
-- Link (stable, private to Samuel's claude.ai account): https://claude.ai/artifact/6SYW9TY3qsWQAgiC4tGkd6
+- **Git owns the board** (Samuel, 18 November 2026). A private GitHub repo (section 2) is the one source of truth. Every update is a git change: a commit, or a pull request where the repo needs one.
+- **Arc** makes the updates (Samuel's choice B). The team server serves only what git holds, behind Cloudflare Access. Never edit the served copy by hand.
+- A Claude session reads the latest version from the same repo.
+- Old link (claude.ai, private to Samuel's account, last version v71): https://claude.ai/artifact/6SYW9TY3qsWQAgiC4tGkd6
 - Current board version: **v71** (claude.ai publish Version 81). The board version and the claude.ai version are two different counters. Only the board version shows on the page.
 - Samuel reads it on his phone first. He comments on parts of the page.
 
 ## 2. Where the source lives
 
-The page source is **not** in this repo. It names private work (customers, other companies, people) and this repo goes public (about 2 December 2026). Keep it out of git.
+The page source is **not** in this repo. It names private work (customers, other companies, people) and this repo goes public (about 2 December 2026). Keep it out of this repo.
+
+**Home from 18 November 2026: a private repo.** Use `arcforgelabs/artifacts` (private), folder `build-board/`, unless the platform and private data split names another private repo. Put there: `progress.html` (the current page), each `progress-vN.html`, the patch scripts, the fragments and the check scripts. Each new version is one commit: `build board vN: <what changed>`. Never put the board in a public repo.
+
+**Start-up for Arc (once):** copy the files below into the private repo, then make the team server serve `progress.html` from that repo (it pulls the newest commit), behind Cloudflare Access. Set this serving up as code, as other team server changes are. Tell Samuel the new link. Then publish one last version to the old claude.ai link that says where the board moved.
+
+Until the move, the files are here:
 
 | What | Where |
 |---|---|
@@ -41,17 +50,10 @@ Do not edit by hand in a text editor. Write a small patch script that reads vers
    - `node shotall.js $PWD/progress-vN.html $PWD/out dark`. Good result: only 2 `ERR_FILE_NOT_FOUND` errors, `missingEX: []`, `hscroll: false`.
    - `node shot2.js $PWD/progress-vN.html $PWD/out`: no errors on desk and phone.
    - Look at `out/fig-v0-dark.png` before you publish.
-5. Publish to the **same link**. From a Claude session: the Artifact tool with `url` set to the board link. Ignore the publish warning about the `db` capability: it is a false hit. Never declare `db`.
-6. Post one short line in the owning thread: the new version and what changed.
+5. Commit the new version to the private repo. The team server then serves that commit at the same link. Nothing changes the board outside git.
+6. Tell Samuel in one short line: the new version and what changed.
 
-### If you are an Arc session
-
-An OpenClaw session cannot publish to the claude.ai link. Two paths; Samuel picks:
-
-- **A.** Keep one Claude session only to publish. Arc makes the patch and the checks, and the Claude session publishes.
-- **B.** Arc serves the board from the team server behind Cloudflare Access, and the claude.ai link gets a last version that points there.
-
-Until Samuel picks, keep making versions and keep each file.
+A Claude session that needs the latest board reads `build-board/progress.html` from the private repo. It does not publish a copy unless Samuel asks. If it does publish to the old claude.ai link: use the Artifact tool with `url` set to that link, and ignore the publish warning about the `db` capability (a false hit; never declare `db`).
 
 ## 4. Style rules (from Samuel, firm)
 
@@ -65,7 +67,7 @@ Until Samuel picks, keep making versions and keep each file.
 
 ## 5. Comments on the board
 
-Samuel leaves comments on parts of the page.
+Samuel leaves comments on parts of the claude.ai page. On the team server page he sends them to Arc as messages.
 
 - Reply to each comment in its own comment thread.
 - Do not resolve a comment unless Samuel asks.
