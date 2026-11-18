@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { Link } from '@tanstack/react-router'
-import { LayoutGrid, List, Plus } from 'lucide-react'
+import { Link, useSearch } from '@tanstack/react-router'
+import { LayoutGrid, List, Plus, Upload } from 'lucide-react'
 import { type Claw, useClaws } from '@/lib/api'
 import { matches } from '@/lib/search'
 import { cn } from '@/lib/utils'
@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { CollectionToolbar, NoMatch } from '@/components/collection-toolbar'
 import { Page, QueryView } from '@/components/page'
+import { AgentBackups, AgentImport } from '@/features/backups'
 import { ClawCard } from './claw-card'
 import { ClawList } from './claw-list'
 import { TwoStepNudge } from './two-step-nudge'
@@ -26,6 +27,7 @@ function savedView(): View {
 
 // The code keeps the word claw; people see Agents, the OpenClaw word.
 export function Claws() {
+  const { backup, tool } = useSearch({ from: '/_authenticated/agents' })
   const query = useClaws()
   const [search, setSearch] = useState('')
   const [view, setView] = useState<View>(savedView)
@@ -41,6 +43,13 @@ export function Claws() {
     }
   }
 
+  if (backup || tool === 'import')
+    return (
+      <Page title='Agents'>
+        {backup ? <AgentBackups agent={backup} /> : <AgentImport />}
+      </Page>
+    )
+
   return (
     <Page title='Agents' description='Open an agent to start. No new password.'>
       <TwoStepNudge />
@@ -49,11 +58,23 @@ export function Claws() {
         onSearch={setSearch}
         label='Search agents by name or address'
         action={
-          <Button asChild>
-            <Link to='/create-agent'>
-              <Plus /> Create agent
-            </Link>
-          </Button>
+          <>
+            <Button asChild variant='outline'>
+              <Link
+                to='/agents'
+                search={{ tool: 'import' }}
+                aria-label='Import agent'
+              >
+                <Upload />{' '}
+                <span className='hidden sm:inline'>Import agent</span>
+              </Link>
+            </Button>
+            <Button asChild>
+              <Link to='/create-agent'>
+                <Plus /> Create agent
+              </Link>
+            </Button>
+          </>
         }
       >
         <Tabs value={view} onValueChange={pick}>

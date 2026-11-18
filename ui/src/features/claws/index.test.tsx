@@ -20,24 +20,34 @@ describe('Agents page', () => {
     await expect.element(open).toHaveAttribute('target', '_blank')
   })
 
-  it('links each agent to its own backups', async () => {
-    const s = await renderRoute('/agents', { claws })
+  it('opens backups for the selected agent from its menu', async () => {
+    const s = await renderRoute('/agents', {
+      claws,
+      backups: [
+        {
+          claw: 'acme',
+          label: 'Acme assistant',
+          state: 'on',
+          every: '6 h',
+          keeps: '30 days',
+          points: [],
+        },
+      ],
+    })
     await s.getByRole('button', { name: 'More for Acme assistant' }).click()
+    await s.getByRole('menuitem', { name: 'View backups' }).click()
     await expect
-      .element(s.getByRole('menuitem', { name: 'View backups' }))
-      .toHaveAttribute('href', `/backups?agent=${claws[0].name}`)
+      .element(s.getByRole('button', { name: 'Back up now' }))
+      .toBeVisible()
+    expect(s.router.state.location.pathname).toBe('/agents')
   })
 
-  it('offers no Update OpenClaw on an agent the person does not manage', async () => {
-    // A User: the Backups list holds no agent of theirs.
+  it('offers no management menu on an agent the person does not manage', async () => {
     const user = await renderRoute('/agents', { claws, backups: [] })
-    await user.getByRole('button', { name: 'More for Acme assistant' }).click()
+    await expect.element(user.getByRole('link', { name: 'Open' })).toBeVisible()
     await expect
-      .element(user.getByRole('menuitem', { name: 'View backups' }))
-      .toBeVisible()
-    expect(
-      user.getByRole('menuitem', { name: 'Update OpenClaw' }).elements()
-    ).toHaveLength(0)
+      .element(user.getByRole('button', { name: 'More for Acme assistant' }))
+      .not.toBeInTheDocument()
   })
 
   it('shows a running update and offers no second one meanwhile', async () => {

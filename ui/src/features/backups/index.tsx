@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link, useSearch } from '@tanstack/react-router'
+import { Link } from '@tanstack/react-router'
 import {
   Copy,
   Download,
@@ -51,40 +51,123 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { Label } from '@/components/ui/label'
 import { More } from '@/components/more'
-import { Page, QueryView } from '@/components/page'
+import { QueryView } from '@/components/page'
 
-// Backups just work (Samuel, 11 Nov 2026): every plan has them, on by
-// default; the plan sets how long they are kept. The customer may turn them
-// off, back up now or export; Arc Forge support restores in V0. Arc Forge holds the
-// encryption key in OpenBao, so there is no key for the customer to keep. Keep the page brief:
-// details belong in the docs, not here.
-export function Backups() {
-  const query = useBackups()
-  const { agent } = useSearch({ strict: false }) as { agent?: string }
+function BackToAgents() {
   return (
-    <Page title='Backups' description='Encrypted copies of each claw.'>
+    <Button asChild variant='outline' size='sm' className='mb-4'>
+      <Link to='/agents' search={{}}>
+        Back to agents
+      </Link>
+    </Button>
+  )
+}
+
+export function AgentBackups({ agent }: { agent: string }) {
+  const query = useBackups()
+  return (
+    <div className='max-w-3xl'>
+      <BackToAgents />
       <QueryView query={query} what='Backups'>
         {(items) => {
-          const shown = agent ? items.filter((b) => b.claw === agent) : items
-          return (
-            <div className='grid max-w-3xl gap-4'>
-              {agent && (
-                <Link
-                  to='/backups'
-                  className='text-sm text-muted-foreground hover:text-foreground'
-                >
-                  Show the backups of all agents
-                </Link>
-              )}
-              {shown.map((b) => (
-                <ClawBackupCard key={b.claw} backups={b} />
-              ))}
-            </div>
+          const backups = items.find((b) => b.claw === agent)
+          return backups ? (
+            <ClawBackupCard key={agent} backups={backups} />
+          ) : (
+            <p role='status'>Backups are not available for this agent.</p>
           )
         }}
       </QueryView>
-    </Page>
+    </div>
+  )
+}
+
+export function AgentImport() {
+  const query = useBackups()
+  const [target, setTarget] = useState('')
+  const [open, setOpen] = useState(false)
+  return (
+    <div className='max-w-3xl'>
+      <BackToAgents />
+      <Card>
+        <CardHeader>
+          <CardTitle>Import agent</CardTitle>
+          <CardDescription>
+            Import from an OpenClaw backup file. An import replaces the agent
+            you choose.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <QueryView query={query} what='Import targets'>
+            {(items) => {
+              const available = items.filter((b) => b.importAvailable)
+              const selected = available.find((b) => b.claw === target)
+              if (!items.length)
+                return (
+                  <p className='text-sm'>
+                    An account owner or admin must have an agent to import into.{' '}
+                    <Link to='/create-agent' className='underline'>
+                      Create an agent
+                    </Link>{' '}
+                    first if you need a new one.
+                  </p>
+                )
+              if (!available.length)
+                return (
+                  <p className='text-sm' role='status'>
+                    Import is not available yet. Contact Arc Forge support if
+                    you need to move an agent.
+                  </p>
+                )
+              return (
+                <div className='grid gap-3'>
+                  <p className='text-sm text-muted-foreground'>
+                    To keep your current agents,{' '}
+                    <Link to='/create-agent' className='underline'>
+                      create an agent
+                    </Link>{' '}
+                    first, then select it here.
+                  </p>
+                  <Label htmlFor='import-target'>Target agent</Label>
+                  <select
+                    id='import-target'
+                    className='w-full max-w-sm rounded-md border bg-background px-3 py-2 text-sm'
+                    value={selected?.claw ?? ''}
+                    onChange={(e) => setTarget(e.target.value)}
+                  >
+                    <option value='' disabled>
+                      Choose an agent
+                    </option>
+                    {available.map((b) => (
+                      <option key={b.claw} value={b.claw}>
+                        {b.label} ({b.claw})
+                      </option>
+                    ))}
+                  </select>
+                  {selected && (
+                    <>
+                      <ImportRow
+                        backups={selected}
+                        onImport={() => setOpen(true)}
+                      />
+                      {open && (
+                        <ImportDialog
+                          key={selected.claw}
+                          backups={selected}
+                          close={() => setOpen(false)}
+                        />
+                      )}
+                    </>
+                  )}
+                </div>
+              )
+            }}
+          </QueryView>
+        </CardContent>
+      </Card>
+    </div>
   )
 }
 
@@ -96,7 +179,7 @@ const when = (iso: string) =>
 
 // Restore is not in the console in V0 (Samuel, 17 November 2026): Arc Forge
 // support restores by hand in V0.5; automatic restore is V1.
-type Ask = { kind: 'delete'; point?: BackupPoint } | { kind: 'import' }
+type Ask = { point?: BackupPoint }
 
 const done = (message: string, after?: () => void) => ({
   onSuccess: () => {
@@ -118,7 +201,7 @@ function ClawBackupCard({ backups: b }: { backups: ClawBackups }) {
       key={p.id}
       point={p}
       busy={!!b.job}
-      onDelete={() => setAsk({ kind: 'delete', point: p })}
+      onDelete={() => setAsk({ point: p })}
     />
   )
 
@@ -220,7 +303,7 @@ function ClawBackupCard({ backups: b }: { backups: ClawBackups }) {
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     variant='destructive'
-                    onSelect={() => setAsk({ kind: 'delete' })}
+                    onSelect={() => setAsk({})}
                   >
                     <Trash2 /> Delete all backups
                   </DropdownMenuItem>
@@ -241,15 +324,11 @@ function ClawBackupCard({ backups: b }: { backups: ClawBackups }) {
             )
           }
         />
-        <ImportRow backups={b} onImport={() => setAsk({ kind: 'import' })} />
       </CardContent>
       <CardFooter className='text-xs text-muted-foreground'>
         Deleted with the claw if the plan ends.
       </CardFooter>
-      {ask?.kind === 'delete' && (
-        <DeleteDialog backups={b} point={ask.point} close={close} />
-      )}
-      {ask?.kind === 'import' && <ImportDialog backups={b} close={close} />}
+      {ask && <DeleteDialog backups={b} point={ask.point} close={close} />}
     </Card>
   )
 }
@@ -394,7 +473,7 @@ function ImportDialog({
       .catch(() => toast.error('Could not copy. Select the text instead.'))
   return (
     <AlertDialog open onOpenChange={(o) => !o && !imp.isPending && close()}>
-      <AlertDialogContent className='max-w-lg'>
+      <AlertDialogContent className='max-h-[calc(100dvh-2rem)] max-w-lg overflow-y-auto'>
         <AlertDialogHeader>
           <AlertDialogTitle>Import an agent into {b.label}</AlertDialogTitle>
           <AlertDialogDescription>

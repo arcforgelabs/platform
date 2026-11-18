@@ -1,8 +1,6 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { renderRoute } from '@/test/render-route'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { render } from 'vitest-browser-react'
 import { userEvent } from 'vitest/browser'
-import { SupportAccess } from './support-access'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -23,17 +21,40 @@ describe('support access controls', () => {
         events: [],
       })
     })
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
+    const s = await renderRoute('/agents', {
+      claws: [
+        {
+          name: 'c235hc',
+          label: 'Team server',
+          url: 'https://team.example.test',
+        },
+      ],
+      backups: [
+        {
+          claw: 'c235hc',
+          label: 'Team server',
+          state: 'on',
+          every: '6 h',
+          keeps: '30 days',
+          points: [],
+        },
+      ],
     })
-    const s = await render(
-      <QueryClientProvider client={client}>
-        <SupportAccess box='c235hc' label='Team server' />
-      </QueryClientProvider>
-    )
-    await userEvent.click(
-      s.getByRole('button', { name: 'Support access', exact: true })
-    )
+    const more = s.getByRole('button', { name: 'More for Team server' })
+    await expect.element(more).toBeVisible()
+    await expect
+      .element(s.getByRole('link', { name: 'Open', exact: true }))
+      .toBeVisible()
+    await expect
+      .element(s.getByRole('button', { name: 'Support access', exact: true }))
+      .not.toBeInTheDocument()
+    await more.click()
+    await s
+      .getByRole('menuitem', { name: 'Support access', exact: true })
+      .click()
+    await expect
+      .element(s.getByRole('dialog', { name: 'Support access — Team server' }))
+      .toBeVisible()
     await expect
       .element(
         s.getByText(
@@ -73,5 +94,7 @@ describe('support access controls', () => {
         })
       )
       .toBeVisible()
+    await userEvent.keyboard('{Escape}')
+    await expect.element(more).toHaveFocus()
   })
 })

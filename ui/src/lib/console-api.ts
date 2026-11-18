@@ -1,7 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { ApiError, demo, getJson, type Me } from './api'
 import {
-  demoApps,
   demoBackups,
   demoBilling,
   demoSupport,
@@ -10,7 +9,7 @@ import {
 } from './demo-data'
 
 // Types for the console pages after Claws. The Worker routes for these come
-// later (seats: Keycloak organisations; usage: ClawRouter; apps and billing:
+// later (seats: Keycloak organisations; usage: ClawRouter; billing:
 // Stripe; support: the support relay). Until a route exists it returns 404,
 // and the page says it is not connected yet.
 
@@ -107,19 +106,6 @@ export type Usage = {
   byModel: UsageRow[]
 }
 
-export type CareApp = {
-  id: string
-  name: string
-  url: string
-  version: string
-  plan?: {
-    name: string
-    renews: string
-    requestsThisMonth: number
-    uptime30d: number
-  }
-}
-
 export type SupportState = 'new' | 'fixing' | 'waiting' | 'live' | 'closed'
 
 export type SupportRequest = {
@@ -158,6 +144,7 @@ export type ClawBackups = {
   every: string
   keeps: string
   points: BackupPoint[]
+  importAvailable?: boolean
   // A job the gateway has not finished yet: one at a time per claw.
   job?: { kind: BackupJob; state: 'uploading' | 'queued' | 'running' }
   restore?: { state: 'running' | 'done' | 'failed'; point: string; at: string }
@@ -213,9 +200,6 @@ export const useTeam = (account?: string) =>
 
 export const useUsage = () =>
   useQuery({ queryKey: ['usage'], queryFn: demoOr(demoUsage, '/api/usage') })
-
-export const useApps = () =>
-  useQuery({ queryKey: ['apps'], queryFn: demoOr(demoApps, '/api/apps') })
 
 export const useSupport = () =>
   useQuery({

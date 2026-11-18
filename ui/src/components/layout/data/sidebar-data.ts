@@ -1,10 +1,7 @@
 import {
-  AppWindow,
-  ArchiveRestore,
   BarChart3,
   Bot,
   CreditCard,
-  FileText,
   House,
   LifeBuoy,
   Palette,
@@ -24,9 +21,6 @@ export const sidebarData: SidebarData = {
       items: [
         { title: 'Home', url: '/', icon: House },
         { title: 'Agents', url: '/agents', icon: Bot },
-        { title: 'Backups', url: '/backups', icon: ArchiveRestore },
-        { title: 'Apps', url: '/apps', icon: AppWindow },
-        { title: 'Reports', url: '/reports', icon: FileText },
         { title: 'Support', url: '/support', icon: LifeBuoy },
       ],
     },
