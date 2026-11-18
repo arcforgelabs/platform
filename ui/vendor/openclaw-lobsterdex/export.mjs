@@ -9,7 +9,8 @@ if (build.commit !== 'bc061f935bfd79ad09e3e98c6df9f2e8f1e28bea') throw Error('Wr
 const assets = join(root, 'dist/control-ui/assets')
 const moduleName = (await readdir(assets)).find(n => /^lobster-image-.*.js$/.test(n))
 const paletteSource = await readFile(new URL('./source/ui/src/components/lobster-pet-palettes.ts', import.meta.url), 'utf8')
-const ids = [...paletteSource.matchAll(/id: "([a-z]+)"/g)].map(m => m[1])
+const shellColors = Object.fromEntries([...paletteSource.matchAll(/id: "([a-z]+)", shell: "([^"]+)"/g)].map(m => [m[1], m[2]]))
+const ids = Object.keys(shellColors)
 const server = createServer(async (req,res)=>{
   try {
     if(req.url==='/') {res.setHeader('content-type','text/html');res.end('<!doctype html><html><body></body></html>');return}
@@ -33,5 +34,6 @@ try{
  },{moduleName,ids})
  for(const {id,svg} of exported) await writeFile(new URL('../../public/lobsterdex/'+id+'.svg',import.meta.url),svg+'\n')
  await writeFile(new URL('./palettes.json',import.meta.url),JSON.stringify(ids,null,2)+'\n')
+ await writeFile(new URL('./shell-colors.json',import.meta.url),JSON.stringify(shellColors,null,2)+'\n')
  console.log('Exported '+exported.length+' upstream SVG characters')
 }finally{await browser.close();server.close()}

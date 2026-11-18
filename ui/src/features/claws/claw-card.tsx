@@ -1,6 +1,7 @@
 import { Link } from '@tanstack/react-router'
 import { ArchiveRestore, Ellipsis, RefreshCw } from 'lucide-react'
 import { toast } from 'sonner'
+import { agentPalette } from '@/lib/agent-palette'
 import { type Claw } from '@/lib/api'
 import { useUpdateClaw } from '@/lib/backups-api'
 import { useBackups } from '@/lib/console-api'
@@ -59,8 +60,8 @@ const updateText = {
   failed: 'Last OpenClaw update failed',
 } as const
 
-// The agent card, as Blacksmith's coming-soon heroes: the pixel icon made
-// from the agent's name sits large on an accent band, with the status tag;
+// The agent card: its lobster sits on a 10% shell-colour band. The optional
+// pixel style keeps the console accent band, with the status tag;
 // a dashed live strip under the band; then the name, address, version, last
 // backup, and Open (View backups is in its more menu). Picked by Samuel on
 // 17 Nov 2026 from three drafts.
@@ -77,6 +78,16 @@ export function ClawCard({
   return (
     <Card className={cn('gap-0 overflow-hidden py-0', row && 'sm:flex-row')}>
       <div
+        style={
+          claw.appearance?.style !== 'pixel'
+            ? {
+                backgroundColor:
+                  'color-mix(in srgb, ' +
+                  agentPalette(claw).shell +
+                  ' 10%, transparent)',
+              }
+            : undefined
+        }
         className={cn(
           'relative flex items-center justify-center bg-primary/10 text-primary',
           row ? 'h-20 shrink-0 sm:h-auto sm:w-28' : 'h-36'

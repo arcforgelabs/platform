@@ -18,6 +18,8 @@ CHROMIUM_PATH=<chromium> node vendor/openclaw-lobsterdex/export.mjs <upstream-pa
 
 The exporter checks dist/build-info.json for the pinned commit. Supply an upstream package with its built Control UI assets. It uses that release's upstream loadLobsterImage export. Review the source and output before changing the revision. Regenerate SHA256SUMS after an intentional update.
 
+The export also derives shell-colors.json from the same upstream palette source. The avatar and its card image area use the same palette lookup. The image area mixes the shell colour at 10% with transparency. The optional pixel style retains the console accent colour.
+
 The regular platform build copies the committed SVG assets. It needs no upstream checkout and no OpenClaw process.
 
 ## Limits
