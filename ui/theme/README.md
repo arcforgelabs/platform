@@ -12,11 +12,10 @@ the frame, and `src/login/KcPage.tsx` maps Keycloak's class names to
 Tailwind classes. Keycloak's default CSS is off.
 
 The card sits at the optical centre (free space 2:3 above and below). On
-the sign-in page (`src/login/pages/Login.tsx`) every identity provider of
-the realm is a neutral "Continue with ..." button above an "or" line. Email
-and password stay the main action and passkey stays under it: a provider is
-an extra, never required. With no provider in the realm the page starts at
-the email form.
+the sign-in page (`src/login/pages/Login.tsx`), the email and password
+form comes first when the realm enables it. An "or" line separates the
+form from the available providers and passkey. The alternatives use neutral
+buttons in one stack with equal spacing.
 
 Every step has the same shape, as Google, Microsoft, GitHub and Stripe do
 (Samuel, 17 Nov 2026): title, then the account chip once the email is known
