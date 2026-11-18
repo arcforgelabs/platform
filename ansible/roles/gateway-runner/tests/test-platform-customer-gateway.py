@@ -861,6 +861,8 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
             if cmd[0] == pcg.PLATFORM_TOFU:
                 return types.SimpleNamespace(returncode=0, stdout=json.dumps(outputs or self.V2_OUTPUTS).encode())
             seen["cmd"] = cmd
+            if mode == "support":
+                return types.SimpleNamespace(returncode=0)
             users_file = cmd[5].removeprefix("@")
             seen["mode"] = os.stat(users_file).st_mode & 0o777
             with open(users_file) as f:
@@ -870,9 +872,21 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
 
         lists = users if users is not None else {"users": ["ann@quarry.example"], "administrators": ["bob@quarry.example"]}
         with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run", side_effect=run), \
-                mock.patch.object(pcg, "keycloak_box_users", return_value=lists) as kc:
+                mock.patch.object(pcg, "keycloak_box_users", return_value=lists) as kc, \
+                mock.patch.object(pcg, "keycloak_support_expiry", return_value=""):
             code = pcg.main([mode, "b4x9tz", SHA])
         return code, seen, kc, rs
+
+    def test_support_is_only_a_principals_job_and_never_initializes_box_secrets(self):
+        outputs = json.loads(json.dumps(self.V2_OUTPUTS))
+        outputs["gateways"]["value"]["b4x9tz"]["ssh_ca_key"] = "ssh-ed25519 AAAAAAAAAAAAAAAAAAAAAAAA"
+        with mock.patch.object(pcg, "router_key", side_effect=AssertionError("router read")), mock.patch.object(pcg, "twilio_box", side_effect=AssertionError("Twilio read")):
+            code, seen, kc, rs = self.run_v2("support", outputs=outputs)
+        self.assertEqual(code, 0)
+        kc.assert_not_called()
+        self.assertEqual(seen["cmd"][-4:], ["--tags", "support", "--skip-tags", "base"])
+        self.assertEqual(json.loads(seen["cmd"][3])["openclaw_gateway_support_expiry"], "")
+        self.assertIn(("customer-b4x9tz", False), rs.locks)
 
     def test_arcforge_box_gets_its_keycloak_list_in_a_private_file(self):
         for mode in ("apply", "users", "check"):
@@ -978,6 +992,26 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
             (f"{org}/groups/{self.ADMIN}/members", (200, admins if admins is not None else [
                 {"email": "bob@quarry.example", "enabled": True, "emailVerified": True}])),
         ]
+
+    def test_support_grant_reader_closes_missing_ended_expired_and_corrupt_grants(self):
+        from datetime import datetime, timedelta, timezone
+        now = datetime.now(timezone.utc)
+        stamp = lambda d: d.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        grant = {"at": stamp(now - timedelta(seconds=1)), "until": stamp(now + timedelta(hours=1)),
+                 "granted_by": "11111111-1111-4111-8111-111111111111", "reason": "SSH proof"}
+        for change, expected in [({}, (now + timedelta(hours=1, seconds=-1)).strftime("%Y%m%d%H%M%S")),
+                                 ({"until": None}, ""), ({"until": stamp(now - timedelta(seconds=1))}, ""),
+                                 ({"until": stamp(now + timedelta(days=8))}, ""), ({"granted_by": "bad"}, "")]:
+            group = {"attributes": {"support_grant": [json.dumps({**grant, **change})]}}
+            call = mock.Mock(return_value=group)
+            with self.subTest(change=change), mock.patch.object(pcg, "keycloak_org", return_value=(call, self.ORG)):
+                self.assertEqual(pcg.keycloak_support_expiry("cqrs00", "b4x9tz"), expected)
+            self.assertIn("briefRepresentation=false", call.call_args.args[1])
+        for group in (None, {}, {"attributes": {"support_grant": ["broken"]}}):
+            with mock.patch.object(pcg, "keycloak_org", return_value=(mock.Mock(return_value=group), self.ORG)):
+                self.assertEqual(pcg.keycloak_support_expiry("cqrs00", "b4x9tz"), "")
+        with mock.patch.object(pcg, "keycloak_org", side_effect=ValueError("offline")), self.assertRaises(ValueError):
+            pcg.keycloak_support_expiry("cqrs00", "b4x9tz")
 
     def test_keycloak_box_users_reads_the_two_box_groups(self):
         asked, bao, https = self.keycloak(self.replies())

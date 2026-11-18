@@ -82,7 +82,7 @@
 - name: Support sessions with Access short-lived certificates
   ansible.builtin.import_tasks: support-ssh.yml
   when: openclaw_gateway_profile == 'customer' and openclaw_gateway_ssh_ca | default('') | length > 0
-  tags: [tunnel]
+  tags: [tunnel, support]
 
 - name: Acceptance checks
   ansible.builtin.import_tasks: checks.yml

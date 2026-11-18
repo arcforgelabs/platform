@@ -1,7 +1,6 @@
 locals {
-  # Support access exists only while a grant is open. The
-  # check uses the plan time, so an expired grant closes at the next plan
-  # and apply.
+  # Legacy YAML grant output only. Console/Keycloak grants are enforced on
+  # the host; this value is not their effective access status.
   support_open = var.support_until == "always" || (var.support_until != null && try(timecmp(var.support_until, plantimestamp()) > 0, false))
 
   # One rule per address, or one for the domain.
@@ -86,8 +85,8 @@ resource "cloudflare_zero_trust_access_application" "gateway" {
 }
 
 # SSH through the tunnel: the gateway's build runs with the
-# shared service token, and Arc Forge support only while the customer's grant
-# is open. People get a short-lived certificate from Access for each session.
+# shared service token. Support-group people can obtain a short-lived
+# certificate, but the host accepts it only while its grant is open.
 resource "cloudflare_zero_trust_access_policy" "build" {
   count = var.ssh_hostname == "" ? 0 : 1
 
@@ -123,10 +122,10 @@ resource "cloudflare_zero_trust_access_application" "ssh" {
   app_launcher_visible = false
   session_duration     = "1h"
 
-  policies = concat(
-    [{ id = cloudflare_zero_trust_access_policy.build[0].id, precedence = 1 }],
-    local.support_open ? [{ id = cloudflare_zero_trust_access_policy.support.id, precedence = 2 }] : [],
-  )
+  policies = [
+    { id = cloudflare_zero_trust_access_policy.build[0].id, precedence = 1 },
+    { id = cloudflare_zero_trust_access_policy.support.id, precedence = 2 },
+  ]
 }
 
 # Access signs a short-lived SSH certificate for each support session. sshd

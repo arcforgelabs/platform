@@ -436,6 +436,30 @@ class IntegrationTests(unittest.TestCase):
                 self.assertEqual(forced.main(), 2)
                 run.assert_not_called()
 
+    def test_support_ssh_activation_is_fixed_haven_only_and_named_go(self):
+        sha = "e" * 40
+        cfg = {"gateway_host": "gateway.example", "openbao_addr": "https://bao.example",
+               "known_hosts": "/unused-fixture", "machine_token_file": "/unused-token"}
+        class CredentialBoundary(Exception):
+            pass
+        for mode in ("plan", "apply"):
+            wire = f"1534 support-ssh-{mode}-c235hc {sha}"
+            with patch.object(client, "trusted_file", side_effect=CredentialBoundary), self.assertRaises(CredentialBoundary):
+                client.request(wire, cfg)
+            with patch.object(client, "trusted_file") as read, self.assertRaises(client.Refused):
+                client.request(wire, dict(cfg, machine_identity="prod-arc-maint-01"))
+            read.assert_not_called()
+            rows = forced.route(wire)
+            self.assertEqual(forced.needs_go(rows), mode == "apply")
+            expected = ["support-plan", "tofu/customers@box-c235hc", sha] if mode == "plan" else [
+                "tofu/customers@box-c235hc", sha, "0", "1"]
+            self.assertEqual(list(rows[0][1:]), expected)
+            for changed in (wire.replace("c235hc", "c0test"), wire + " 0 1", wire.replace(sha, "main")):
+                with self.assertRaises(ValueError):
+                    forced.route(changed)
+                with self.assertRaises(client.Refused):
+                    client.request(changed, cfg)
+
     def test_retire_worker_is_haven_only_exact_target_and_sha(self):
         # #1047: one fixed job per retired Worker; no stack, address or option.
         sha = "b" * 40

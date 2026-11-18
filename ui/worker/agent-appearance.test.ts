@@ -21,7 +21,7 @@ beforeAll(async () => {
   )
   db = (await mf.getD1Database('DB', 'appearance')) as unknown as D1Database
   const sql = readFileSync(
-    'worker/migrations/0013_agent_appearance.sql',
+    'worker/migrations/0014_agent_appearance.sql',
     'utf8'
   ).replace(/^--.*$/gm, '')
   await db.batch(

@@ -17,6 +17,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { AgentAvatar } from '@/components/agent-avatar'
 import { OpenClawMark } from '@/components/openclaw-mark'
+import { SupportAccess } from './support-access'
 
 function StatusStrip({ claw, row }: { claw: Claw; row: boolean }) {
   if (!claw.status) return null
@@ -141,7 +142,7 @@ export function ClawCard({
         </div>
         <div
           className={cn(
-            'flex items-center gap-2',
+            'flex max-w-full flex-wrap items-center gap-2',
             row ? 'w-full sm:w-auto' : 'mt-4'
           )}
         >
@@ -237,6 +238,7 @@ export function ClawActions({
           )}
         </DropdownMenuContent>
       </DropdownMenu>
+      {managed && <SupportAccess box={claw.name} label={claw.label} />}
     </>
   )
 }
