@@ -2,6 +2,14 @@
 
 State on 18 November 2026, 00:10 UTC. For the Arc session that takes over this topic.
 
+## Top priority (Samuel, 18 Nov 00:19 UTC)
+
+Build the support access grant (#1534) first, before every other item here.
+It must work on our own team server (c235hc, build `team-server`) as well as
+on customer boxes. Reason: Arc Forge support must reach the team server
+reliably, so that we can support it and start to move this work onto the
+team server (Arc runs it there, not cloud sessions).
+
 ## Goal
 
 A new customer box works well with no hand step: Knowledge and Lossless on,
@@ -32,6 +40,7 @@ allows it.
 | 17 Nov 23:53 | Offer two modes at install: Limited Access (sandbox, with a minimum usable default: internet, summarize, Knowledge working) and Full Access (guardrails off). Not yet built; see "Open". |
 | 18 Nov 00:08 | Default access mode for new boxes: Limited Access (admin chats on the host; member chats sandboxed with internet). Full Access is an install option. |
 | 18 Nov 00:10 | The mode is an account setting (toggle in platform settings). The first box creation asks for it with two big cards (Limited left, selected first; Full right; a simple graphic, almost no words), then Next or Finish. The pick becomes the account default. Issue #1542. |
+| 18 Nov 00:19 | Support access grants are the top priority, so we can support the team server and start to move this work onto it. The team server (c235hc) is in scope for #1534. |
 | 17 Nov 23:58 to 18 Nov 00:00 | A support lane that opens the support grant from a simple console UI is V0 and first priority: Samuel must help other people's boxes and his own. |
 
 ## Done
@@ -82,7 +91,10 @@ allows it.
 
 ## Open, in order
 
-1. V0 support grant lane (#1534). Interim for c235hc: add `support_access:
+1. TOP PRIORITY: V0 support grant lane (#1534). The team server (c235hc) is
+   the first box to prove it on. Done means: Samuel opens a grant for the
+   team server from the console, support reaches it, the grant ends on time
+   or on "End now", and the record shows each step. Interim for c235hc: add `support_access:
    {until, granted_by, record}` to `customers/c235hc.yaml`, plan and apply
    `tofu/customers`, then a role run.
 2. Merge #1533 when Samuel types `Merge 1533`.
