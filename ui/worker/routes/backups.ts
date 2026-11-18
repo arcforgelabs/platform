@@ -11,6 +11,15 @@
 //   GET    /api/claws/:box/export/:request    download that archive
 //   POST   /api/claws/:box/update             stock `openclaw update` on the
 //                                             box, then its settings again
+//   POST   /api/claws/:box/import    {bytes}  start an upload of a stock archive
+//   PUT    /api/claws/:box/import/:request/:n?upload=  one part, raw bytes
+//   POST   /api/claws/:box/import/:request/done  {upload, parts}  queue it
+//
+// Import (V0, Samuel 17 November 2026): the person uploads one archive made
+// by stock `openclaw backup create` on their own machine. Its agent becomes
+// this box's agent (an imported agent lands in its own box). The gateway's
+// backup runner takes the upload to the box, which checks it and switches
+// with a safety backup first; the console shows the job's report.
 //
 // The console only records the ask (migrations/0010_box_backups.sql). The
 // gateway's backup runner pulls it (runner.ts) and runs the stock OpenClaw
@@ -37,11 +46,24 @@ const ONE = new RegExp(`^/api/backups/${BOX}/${POINT}$`)
 const EXPORT = new RegExp(`^/api/claws/${BOX}/export$`)
 const DOWNLOAD = new RegExp(`^/api/claws/${BOX}/export/${UUID}$`)
 const UPDATE = new RegExp(`^/api/claws/${BOX}/update$`)
+const IMPORT = new RegExp(`^/api/claws/${BOX}/import$`)
+export const IMPORT_PART = new RegExp(
+  `^/api/claws/${BOX}/import/${UUID}/(\\d{1,5})$`
+)
+const IMPORT_DONE = new RegExp(`^/api/claws/${BOX}/import/${UUID}/done$`)
+// The largest archive the console takes, and its parts: R2 multipart parts
+// of one size, read whole (uploadPart needs a known length).
+export const IMPORT_MAX_BYTES = 5 * 1024 ** 3
+export const IMPORT_PART_BYTES = 32 * 1024 * 1024
+const MAX_PARTS = Math.ceil(IMPORT_MAX_BYTES / IMPORT_PART_BYTES)
+// An upload that never finished stops holding the box after a day; the
+// bucket's lifecycle rule aborts its parts (tofu/bootstrap).
+const UPLOAD_LIFE_MS = 24 * 60 * 60 * 1000
 // A download link works for one day after the archive is made.
 export const EXPORT_LIFE_MS = 24 * 60 * 60 * 1000
 
 export type Kind =
-  'on' | 'off' | 'now' | 'restore' | 'delete' | 'export' | 'update'
+  'on' | 'off' | 'now' | 'restore' | 'delete' | 'export' | 'update' | 'import'
 type Point = { id: string; at: string; kind: string }
 
 class BadRequest extends Error {}
@@ -83,10 +105,17 @@ async function managedBox(
 }
 
 async function openRequest(db: D1Database, boxId: string) {
+  await db
+    .prepare(
+      `UPDATE backup_requests SET state = 'failed', updated_at = ?1
+        WHERE box_id = ?2 AND state = 'uploading' AND updated_at < ?3`
+    )
+    .bind(Date.now(), boxId, Date.now() - UPLOAD_LIFE_MS)
+    .run()
   return db
     .prepare(
       `SELECT id, kind, state FROM backup_requests
-        WHERE box_id = ? AND state IN ('queued', 'running') LIMIT 1`
+        WHERE box_id = ? AND state IN ('uploading', 'queued', 'running') LIMIT 1`
     )
     .bind(boxId)
     .first<{ id: string; kind: string; state: string }>()
@@ -97,7 +126,8 @@ async function ask(
   db: D1Database,
   record: ClawRecord,
   kind: Kind,
-  point: string | null = null
+  point: string | null = null,
+  start?: (id: string) => Promise<Record<string, unknown>>
 ): Promise<Response> {
   // One job at a time on a box: a restore must not race a backup.
   const open = await openRequest(db, record.name)
@@ -111,11 +141,12 @@ async function ask(
     )
   const id = crypto.randomUUID()
   const now = Date.now()
+  const extra = start ? await start(id) : {}
   await db
     .prepare(
       `INSERT INTO backup_requests
-         (id, account_id, box_id, kind, point, state, requested_by, requested_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?)`
+         (id, account_id, box_id, kind, point, state, requested_by, requested_at, updated_at, object)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .bind(
       id,
@@ -123,9 +154,11 @@ async function ask(
       record.name,
       kind,
       point,
+      start ? 'uploading' : 'queued',
       ctx.identity.uid ?? '',
       now,
-      now
+      now,
+      start ? importObject(record.name, id) : null
     )
     .run()
   await audit(
@@ -134,7 +167,133 @@ async function ask(
     kind === 'update' ? 'box.update' : `backup.${kind}`,
     point ? `${record.name}/${point}` : record.name
   )
+  if (start) return json({ request: id, state: 'uploading', ...extra }, 201)
   return json({ request: id, state: 'queued' }, 202)
+}
+
+// An upload's object name is fixed by its ask, in the export bucket.
+const importObject = (box: string, id: string) => `imports/${box}/${id}.tar.gz`
+
+function startImport(
+  ctx: RouteContext,
+  db: D1Database,
+  record: ClawRecord,
+  value: Record<string, unknown>
+): Promise<Response> {
+  only(value, ['bytes'])
+  const { bytes } = value
+  if (typeof bytes !== 'number' || !Number.isInteger(bytes) || bytes < 1)
+    throw new BadRequest('send {"bytes": the archive size}')
+  if (bytes > IMPORT_MAX_BYTES)
+    return Promise.resolve(
+      json({ error: 'The archive is larger than 5 GB.' }, 413)
+    )
+  const exports = ctx.exports
+  if (!exports) throw new HttpError(404, 'not found')
+  return ask(ctx, db, record, 'import', null, async (id) => {
+    const upload = await exports.createMultipartUpload(
+      importObject(record.name, id),
+      { httpMetadata: { contentType: 'application/gzip' } }
+    )
+    return { upload: upload.uploadId, part_bytes: IMPORT_PART_BYTES }
+  })
+}
+
+// The ask of an upload still in progress, for this box.
+async function uploading(db: D1Database, box: string, id: string) {
+  const row = await db
+    .prepare(
+      `SELECT state, object FROM backup_requests
+        WHERE id = ? AND box_id = ? AND kind = 'import'`
+    )
+    .bind(id, box)
+    .first<{ state: string; object: string }>()
+  if (!row) throw new HttpError(404, 'not found')
+  if (row.state !== 'uploading') throw new BadRequest('this upload is finished')
+  return row.object
+}
+
+async function putImportPart(
+  ctx: RouteContext,
+  db: D1Database,
+  record: ClawRecord,
+  id: string,
+  n: number,
+  request: Request
+): Promise<Response> {
+  const exports = ctx.exports
+  if (!exports) throw new HttpError(404, 'not found')
+  const uploadId = ctx.url.searchParams.get('upload') ?? ''
+  const length = Number(request.headers.get('content-length') ?? 'NaN')
+  if (n < 1 || n > MAX_PARTS) throw new BadRequest(`part is 1 to ${MAX_PARTS}`)
+  if (!uploadId || uploadId.length > 1024)
+    throw new BadRequest('name the upload')
+  if (!Number.isInteger(length) || length < 1 || length > IMPORT_PART_BYTES)
+    throw new BadRequest('a part is 1 byte to 32 MiB')
+  const key = await uploading(db, record.name, id)
+  const bytes = await request.arrayBuffer()
+  if (bytes.byteLength !== length) throw new BadRequest('send the whole part')
+  const part = await exports
+    .resumeMultipartUpload(key, uploadId)
+    .uploadPart(n, bytes)
+  return json({ part: part.partNumber, etag: part.etag })
+}
+
+async function finishImport(
+  ctx: RouteContext,
+  db: D1Database,
+  record: ClawRecord,
+  id: string,
+  value: Record<string, unknown>
+): Promise<Response> {
+  const exports = ctx.exports
+  if (!exports) throw new HttpError(404, 'not found')
+  only(value, ['upload', 'parts'])
+  const { upload, parts } = value
+  if (typeof upload !== 'string' || !upload || upload.length > 1024)
+    throw new BadRequest('name the upload')
+  if (!Array.isArray(parts) || parts.length < 1 || parts.length > MAX_PARTS)
+    throw new BadRequest('parts is a list of {part, etag}')
+  const list = parts.map((p, i) => {
+    const { part, etag } = (p ?? {}) as Record<string, unknown>
+    if (part !== i + 1 || typeof etag !== 'string' || etag.length > 256)
+      throw new BadRequest('parts is a list of {part, etag}, in order')
+    return { partNumber: part, etag }
+  })
+  const key = await uploading(db, record.name, id)
+  const done = await exports.resumeMultipartUpload(key, upload).complete(list)
+  if (done.size > IMPORT_MAX_BYTES) {
+    await exports.delete(key)
+    await db
+      .prepare(
+        `UPDATE backup_requests SET state = 'failed', updated_at = ? WHERE id = ?`
+      )
+      .bind(Date.now(), id)
+      .run()
+    return json({ error: 'The archive is larger than 5 GB.' }, 413)
+  }
+  await db
+    .prepare(
+      `UPDATE backup_requests SET state = 'queued', updated_at = ?
+        WHERE id = ? AND state = 'uploading'`
+    )
+    .bind(Date.now(), id)
+    .run()
+  await audit(ctx, record.account!, 'backup.import', `${record.name}/${id}`)
+  return json({ request: id, state: 'queued' }, 202)
+}
+
+// The import job's report: counts and names only, as the runner sent it.
+function report(text: string | null): Record<string, unknown> | null {
+  if (!text) return null
+  try {
+    const value = JSON.parse(text)
+    return typeof value === 'object' && value && !Array.isArray(value)
+      ? value
+      : null
+  } catch {
+    return null
+  }
 }
 
 function points(text: string | null | undefined): Point[] {
@@ -165,7 +324,7 @@ async function list(ctx: RouteContext, db: D1Database): Promise<Response> {
       .first<{ state: 'on' | 'off'; points: string }>()
     const recent = await db
       .prepare(
-        `SELECT id, kind, point, state, updated_at, object FROM backup_requests
+        `SELECT id, kind, point, state, updated_at, object, report FROM backup_requests
           WHERE box_id = ? ORDER BY requested_at DESC LIMIT 20`
       )
       .bind(r.name)
@@ -176,9 +335,14 @@ async function list(ctx: RouteContext, db: D1Database): Promise<Response> {
         state: string
         updated_at: number
         object: string | null
+        report: string | null
       }>()
     const rows = recent.results
-    const open = rows.find((q) => q.state === 'queued' || q.state === 'running')
+    const open = rows.find(
+      (q) =>
+        q.state === 'uploading' || q.state === 'queued' || q.state === 'running'
+    )
+    const imported = rows.find((q) => q.kind === 'import')
     const restore = rows.find((q) => q.kind === 'restore')
     const exported = rows.find((q) => q.kind === 'export')
     const updated = rows.find((q) => q.kind === 'update')
@@ -223,6 +387,16 @@ async function list(ctx: RouteContext, db: D1Database): Promise<Response> {
             update: {
               state: updated.state,
               at: new Date(updated.updated_at).toISOString(),
+            },
+          }
+        : {}),
+      ...(imported
+        ? {
+            import: {
+              id: imported.id,
+              state: imported.state,
+              at: new Date(imported.updated_at).toISOString(),
+              ...(imported.report ? { report: report(imported.report) } : {}),
             },
           }
         : {}),
@@ -292,6 +466,9 @@ export const handleBackups: Route = async (request, ctx) => {
     exp: EXPORT.exec(path),
     dl: DOWNLOAD.exec(path),
     update: UPDATE.exec(path),
+    imp: IMPORT.exec(path),
+    part: IMPORT_PART.exec(path),
+    impDone: IMPORT_DONE.exec(path),
   }
   if (!Object.values(m).some(Boolean)) return null
   // Fail closed until the order database and the Keycloak bindings exist.
@@ -322,7 +499,33 @@ export const handleBackups: Route = async (request, ctx) => {
       await managedBox(ctx, m.one[1])
       return notYet()
     }
+    if (m.part) {
+      if (method !== 'PUT') return json({ error: 'method not allowed' }, 405)
+      const record = await managedBox(ctx, m.part[1])
+      return await putImportPart(
+        ctx,
+        db,
+        record,
+        m.part[2],
+        Number(m.part[3]),
+        request
+      )
+    }
     if (method !== 'POST') return json({ error: 'method not allowed' }, 405)
+    if (m.imp) {
+      const record = await managedBox(ctx, m.imp[1])
+      return await startImport(ctx, db, record, await body(request))
+    }
+    if (m.impDone) {
+      const record = await managedBox(ctx, m.impDone[1])
+      return await finishImport(
+        ctx,
+        db,
+        record,
+        m.impDone[2],
+        await body(request)
+      )
+    }
     if (m.now) return await ask(ctx, db, await managedBox(ctx, m.now[1]), 'now')
     if (m.exp)
       return await ask(ctx, db, await managedBox(ctx, m.exp[1]), 'export')

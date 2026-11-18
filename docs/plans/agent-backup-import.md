@@ -31,7 +31,8 @@ A typed key is the owner's choice: it travels in the archive and in any download
 | Restore from the console | Not in V0: the console answers 501 and asks the customer to contact support |
 | Restore by Arc Forge support (`platform-customer-gateway restore`, `restore-test.py --switch`) | Job built; the support lane is V0.5 |
 | Delete one backup or all | Not in V0: stock OpenClaw has no delete; the console answers 501 |
-| Import a backup into another box | Not built |
+| Import a stock backup file into its own box (V0) | Built, off until turned on (below) |
+| Import a backup of another box in the same account | Not built |
 
 ## Weak spot fixed first
 
@@ -82,6 +83,56 @@ upload it, and see what is created. If secrets are left behind in V0, so be it.
 No key scan in V0. Plugin code is never in a backup; the report lists the
 plugins to install again.
 
+### How V0 import runs (built, off)
+
+Samuel, 17 November 2026: the user asks their own OpenClaw agent to make
+the file with stock tools, and the platform imports it as a new agent under
+the Cloudflare sign-in. An imported agent lands in **its own box** (decision
+card, 22:24 UTC): it fills a new or empty box. Stock OpenClaw restores whole
+state only; merge into a box that already has an agent is gated upstream
+(`docs/cli/migrate.md`, "Onboarding integration"), so that waits for V1.
+
+```text
+User's agent (stock CLI)        Console (Owner or Admin)         Worker (D1, R2)              Gateway                        Box
+  agents list                     Import > copy the steps
+  backup create --dry-run --json  choose the .tar.gz  --- parts (32 MiB) ---> imports/<box>/<ask>.tar.gz
+  backup create --verify          Replace the agent   --- done ----------->  ask queued   <--- GET  platform-backup-runner
+                                                                                         --- file --> imports/<box>  ---> import <box> main
+                                  report (names only) <--- report -----------  done/failed <--- POST         restore-test.py --archive --switch
+```
+
+1. **The user's agent makes the file.** The Import dialog shows four steps
+   to paste into the agent: `openclaw agents list` (one agent),
+   `openclaw backup create --dry-run --json` (every part inside
+   `~/.openclaw`), `openclaw backup create --verify --output
+   ~/Backups/openclaw`, then the path and size. Stock commands only
+   (`docs/cli/backup.md`, `docs/install/migrating.md`).
+2. **Upload.** The browser sends the file to the export bucket in 32 MiB
+   parts through the Worker (`/api/claws/<box>/import`), at most 5 GB. The
+   ask is `uploading` until the parts are whole, then `queued`. One job at a
+   time on a box; an upload left for a day frees the box.
+3. **Runner.** `platform-backup-runner` takes the file to
+   `/var/lib/platform-customer-gateway/imports/<box>` (root only) and runs
+   `platform-customer-gateway import <box> main` (tags preflight,
+   backup-jobs, config, backups, checks).
+4. **Box.** The archive goes to `~/.arcforge-import`, outside the state
+   folder. `restore-test.py --archive --switch`: safety backup offsite,
+   stock `backup verify` and `backup restore` into a fresh folder, refuse
+   unless exactly one agent and every part inside the state folder, move the
+   other machine's paths (manifest `sourcePath`) to this box, keep the box's
+   own `gateway` settings and widget port, throwaway check, then the switch
+   (as restore, with roll back). The box takes the archive's agent id: stock
+   OpenClaw cannot rename an agent. The id is kept in `~/.arcforge/agent-id`,
+   and every later role run reads it. The config, backups and checks tags
+   then write our settings, the box keys and our backup schedule on top.
+5. **Report.** Counts and names only: the agent id, plugin names to install
+   again (plugin code is never in a backup), channel names to check or pair
+   again, or the reason it failed. The upload is deleted from the bucket and
+   the gateway when the job ends; R2 deletes any left after 2 days.
+
+Typed keys in the file (model keys, channel tokens) travel with it, as V0
+accepts. No key scan in V0.
+
 ## V0 export (Samuel, 17 November 2026)
 
 Export is the same mechanism in reverse: stock `openclaw backup create
@@ -118,7 +169,8 @@ To turn on, one Deploy record, in order: apply `tofu/bootstrap` (the bucket
 and its delete rule), then `tofu/console` with `box_exports = true`, then
 `platform_backup_runner_enabled: true` for the gateway in a reviewed pull
 request and its role run. Prove it on c0test: Back up now, Export and
-Download. Restore is proven in the V0.5 support lane, not here.
+Download, then Import of that export into an empty test box. Restore is
+proven in the V0.5 support lane, not here.
 
 ## Build order
 
@@ -128,7 +180,7 @@ Download. Restore is proven in the V0.5 support lane, not here.
 4. Rebuild from backup: the switch is in the restore job. V0.5: Arc Forge
    support runs it for a customer through tested support lanes. V1:
    automatic restore in the console (Samuel, 17 November 2026).
-5. V0 import: upload a stock backup file, or pick a backup of another box in the same account; then the import report. Size and OpenClaw version limits apply; no key scan in V0.
+5. V0 import: upload a stock backup file into its own box, then the import report (built, off). A backup of another box in the same account is next. 5 GB limit; no key scan in V0.
 6. Move Arc to the team server with step 5 (#792). Twilio is a V1 addition, not on Arc now (Samuel, 17 November 2026).
 
 Page: the Agent Backup and Import explainer in the project design library.

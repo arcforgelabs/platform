@@ -1,5 +1,5 @@
 # The backup runner (platform#1052): the backup asks of the Platform console
-# (Back up now, Restore, Export, On and Off) run on their box. Root, no
+# (Back up now, Export, Import, On and Off) run on their box. Root, no
 # arguments but "run". It runs only after the role run of its activation
 # Deploy record writes the enabled marker (platform_backup_runner_enabled).
 [Unit]

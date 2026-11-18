@@ -336,20 +336,32 @@ test("the copy job adds new rows to their lists once, and copies our stops to th
   await signedUp(e, { product: "enterprise", email: "bob@example.com" });
   await signedUp(e, { product: "team-server", email: "cy@example.com" });
   const sg = fakeSendGrid();
-  assert.deepEqual(await syncSendGrid(e, sg.impl), { added: 2, stopped: 0, no_list: 1 });
+  assert.deepEqual(await syncSendGrid(e, sg.impl), { added: 2, stopped: 0, no_list: 1, closed: 0 });
   const puts = sg.calls.map((c) => [c.method, c.url, c.body.list_ids.join(","), c.body.contacts.map((x) => x.email).join(",")]).sort();
   assert.deepEqual(puts, [
     ["PUT", "https://api.sendgrid.com/v3/marketing/contacts", "list-ent", "bob@example.com"],
     ["PUT", "https://api.sendgrid.com/v3/marketing/contacts", "list-personal,list-news", "ada@example.com"]]);
   assert.equal(sg.calls[0].auth, "Bearer SG.test");
   const again = fakeSendGrid();
-  assert.deepEqual(await syncSendGrid(e, again.impl), { added: 0, stopped: 0, no_list: 1 });
+  assert.deepEqual(await syncSendGrid(e, again.impl), { added: 0, stopped: 0, no_list: 1, closed: 0 });
   const token = e.DB.raw.prepare("SELECT unsubscribe_token AS t FROM notify_requests WHERE product = 'personal'").get().t;
   await get(`/unsubscribe?t=${token}`, { method: "POST" }, e);
   const third = fakeSendGrid();
-  assert.deepEqual(await syncSendGrid(e, third.impl), { added: 0, stopped: 1, no_list: 1 });
+  assert.deepEqual(await syncSendGrid(e, third.impl), { added: 0, stopped: 1, no_list: 1, closed: 0 });
   assert.deepEqual(third.calls[0].body, { recipient_emails: ["ada@example.com"] });
   assert.equal(third.calls[0].url, "https://api.sendgrid.com/v3/asm/suppressions/global");
+});
+
+test("a product whose one email went out never gets new contacts; news still does", async () => {
+  const e = { ...env(), SENDGRID_API_KEY: "SG.test", SENDGRID_LISTS: LISTS, SENDGRID_SENT: JSON.stringify(["personal"]) };
+  await signedUp(e, { news: "yes" });
+  await signedUp(e, { email: "bob@example.com" });
+  const sg = fakeSendGrid();
+  assert.deepEqual(await syncSendGrid(e, sg.impl), { added: 1, stopped: 0, no_list: 0, closed: 2 });
+  assert.deepEqual(sg.calls.map((c) => [c.body.list_ids.join(","), c.body.contacts.map((x) => x.email).join(",")]), [["list-news", "ada@example.com"]]);
+  const again = fakeSendGrid();
+  assert.deepEqual(await syncSendGrid(e, again.impl), { added: 0, stopped: 0, no_list: 0, closed: 0 });
+  assert.equal(again.calls.length, 0);
 });
 
 test("a SendGrid error leaves the rows to try again", async () => {

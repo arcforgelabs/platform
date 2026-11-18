@@ -8,7 +8,7 @@
 - name: The backup job is one the role knows
   ansible.builtin.assert:
     that:
-      - openclaw_gateway_backup_job in ['on', 'off', 'export', 'restore', 'list']
+      - openclaw_gateway_backup_job in ['on', 'off', 'export', 'restore', 'import', 'list']
       - openclaw_gateway_backup_out is match('^/var/lib/platform-customer-gateway/backups/[bc][0-9a-hjkmnp-tv-z]{5}$')
       - openclaw_gateway_backup_job != 'restore' or openclaw_gateway_restore_point is match('^\d{8}T\d{6}Z-[0-9a-f]{8}\.tar\.gz$')
     fail_msg: "invalid backup job"
@@ -96,7 +96,7 @@
     owner: root
     group: root
     mode: "0755"
-  when: openclaw_gateway_backup_job == 'restore'
+  when: openclaw_gateway_backup_job in ['restore', 'import']
 
 - name: Restore the named backup and switch to it
   ansible.builtin.command:
@@ -121,6 +121,79 @@
     fail_msg: "Restore: {{ gate.reason | default('no result line') }}"
     success_msg: "Restore: {{ gate }}"
   when: openclaw_gateway_backup_job == 'restore'
+
+# Import (V0, Samuel 17 November 2026; the agent lands in its own box): a
+# stock archive that the box's Owner or Admin uploaded, made on another
+# machine by `openclaw backup create`. The backup runner put it on the
+# gateway; it goes to the box outside the state folder, restore-test.py
+# --archive checks and switches to it, and the box keeps the archive's
+# agent id. This run's config, backups and checks tags then write our box
+# settings, the box keys and the backup schedule on top. The upload is
+# removed from the box, also on a failure. The gateway gets a report with
+# counts and names only.
+- name: Import an uploaded stock archive
+  when: openclaw_gateway_backup_job == 'import'
+  block:
+    - name: Make a fresh import folder outside the state folder
+      ansible.builtin.file:
+        path: "{{ openclaw_gateway_home }}/.arcforge-import"
+        state: "{{ item }}"
+        owner: "{{ openclaw_gateway_user }}"
+        mode: "0700"
+      loop: [absent, directory]
+
+    - name: Copy the uploaded archive to the box
+      ansible.builtin.copy:
+        src: "{{ openclaw_gateway_backup_out }}/import.tar.gz"
+        dest: "{{ openclaw_gateway_home }}/.arcforge-import/import.tar.gz"
+        owner: "{{ openclaw_gateway_user }}"
+        mode: "0600"
+
+    - name: Check the archive and switch to it
+      ansible.builtin.command:
+        argv: [/usr/local/bin/openclaw-restore-test, --namespace, "{{ inventory_hostname }}",
+               --port, "{{ openclaw_gateway_restore_test_port }}",
+               --archive, "{{ openclaw_gateway_home }}/.arcforge-import/import.tar.gz", --switch,
+               --cli-json, "{{ openclaw_gateway_cli | to_json }}"]
+        chdir: "{{ openclaw_gateway_home }}"
+      become: true
+      become_user: "{{ openclaw_gateway_user }}"
+      environment: "{{ openclaw_gateway_env }}"
+      register: openclaw_gateway_import
+      changed_when: true
+      failed_when: false
+
+    - name: Give the import report to the gateway
+      ansible.builtin.copy:
+        content: "{{ openclaw_gateway_import.stdout_lines | last | default('{}') }}"
+        dest: "{{ openclaw_gateway_backup_out }}/import-report.json"
+        mode: "0600"
+      delegate_to: localhost
+      become: false
+
+    - name: The import went live
+      vars:
+        gate: "{{ openclaw_gateway_import.stdout_lines | last | default('{}') | from_json }}"
+      ansible.builtin.assert:
+        that: openclaw_gateway_import.rc == 0 and gate.result == 'ok'
+        fail_msg: "Import: {{ gate.reason | default('no result line') }}"
+        success_msg: "Import: {{ gate.imported }}"
+
+    - name: Keep the imported agent's id for every later run
+      ansible.builtin.copy:
+        content: "{{ (openclaw_gateway_import.stdout_lines | last | from_json).imported }}\n"
+        dest: "{{ openclaw_gateway_home }}/.arcforge/agent-id"
+        owner: "{{ openclaw_gateway_user }}"
+        mode: "0600"
+
+    - name: The rest of this run configures the imported agent
+      ansible.builtin.set_fact:
+        openclaw_gateway_agent_id: "{{ (openclaw_gateway_import.stdout_lines | last | from_json).imported }}"
+  always:
+    - name: Remove the upload from the box
+      ansible.builtin.file:
+        path: "{{ openclaw_gateway_home }}/.arcforge-import"
+        state: absent
 
 # Every job ends with the list the console shows: schedule on or off, and
 # the backup keys in the box's folder (names and times only).

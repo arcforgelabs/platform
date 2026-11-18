@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Offline tests for platform-clawrouter (per-box router budget, usage to Metronome). No credentials."""
+import contextlib
 import hashlib
 import importlib.machinery
 import importlib.util
@@ -7,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import types
 import unittest
 
 FILES = Path(__file__).resolve().parent.parent / "files"
@@ -352,7 +354,7 @@ class AccessToken(unittest.TestCase):
             with self.assertRaises(c.Refused):
                 c.admin_token(bad)
 
-    def run_main(self, argv, tree):
+    def run_main(self, argv, tree, main_tree=None):
         seen = {}
 
         def access(root):
@@ -367,14 +369,26 @@ class AccessToken(unittest.TestCase):
             enabled, admin = os.path.join(d, "enabled"), os.path.join(d, "admin-token")
             Path(enabled).write_text("")
             Path(admin).write_text("t" * 32 + "\n")
-            old = (c.ENABLED, c.ADMIN_TOKEN, c.access_token, c.ensure_box, c.os.geteuid)
+            locks = seen.setdefault("locks", [])
+            fake_rs = types.SimpleNamespace(ROLE_LOCK="role", host_lock=lambda name, shared=False: locks.append((name, shared)))
+
+            @contextlib.contextmanager
+            def fresh_main():
+                seen["fresh"] = True
+                yield main_tree
+
+            old = (c.ENABLED, c.ADMIN_TOKEN, c.access_token, c.ensure_box, c.os.geteuid, c.load_module, c.tree_of_main)
             c.ENABLED, c.ADMIN_TOKEN, c.access_token, c.ensure_box, c.os.geteuid = enabled, admin, access, ensure, lambda: 0
-            os.environ["PLATFORM_CHECKOUT"] = tree
+            c.load_module, c.tree_of_main = (lambda *a: fake_rs), fresh_main
+            if tree is not None:
+                os.environ["PLATFORM_CHECKOUT"] = tree
             try:
                 code = c.main(argv)
             finally:
-                c.ENABLED, c.ADMIN_TOKEN, c.access_token, c.ensure_box, c.os.geteuid = old
-                del os.environ["PLATFORM_CHECKOUT"]
+                c.ENABLED, c.ADMIN_TOKEN, c.access_token, c.ensure_box, c.os.geteuid, c.load_module, c.tree_of_main = old
+                os.environ.pop("PLATFORM_CHECKOUT", None)
+        if not locks:
+            del seen["locks"]
         return code, seen
 
     def test_ensure_box_sends_the_token_of_the_stack_and_the_admin_token(self):
@@ -383,6 +397,19 @@ class AccessToken(unittest.TestCase):
         self.assertEqual(seen["tree"], str(REPO))
         self.assertEqual(seen["router"].headers, {"Authorization": "Bearer " + "t" * 32, "CF-Access-Client-Id": "id.access",
                                                   "CF-Access-Client-Secret": "s" * 32})
+
+    def test_with_no_checkout_ensure_box_takes_a_fresh_tree_of_main_under_the_admin_lock(self):
+        # Arc's route (#1515): sudo passes no PLATFORM_CHECKOUT.
+        code, seen = self.run_main(["platform-clawrouter", "ensure-box", "c0test", "c0test", "personal"], None, str(REPO))
+        self.assertEqual(code, 0)
+        self.assertTrue(seen["fresh"])
+        self.assertEqual(seen["tree"], str(REPO))
+        self.assertEqual(seen["locks"], [("clawrouter-admin", False), ("role", True)])
+        # The order runner's checkout still wins: no fresh tree, no lock.
+        code, seen = self.run_main(["platform-clawrouter", "ensure-box", "bx4k9t", "c7k2mq", "team-server"], str(REPO))
+        self.assertEqual(code, 0)
+        self.assertNotIn("fresh", seen)
+        self.assertNotIn("locks", seen)
 
     def test_a_product_with_no_allowance_reads_no_token(self):
         with tempfile.TemporaryDirectory() as tree:

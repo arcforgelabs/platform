@@ -64,6 +64,7 @@ beforeAll(async () => {
     '0003_account_audit.sql',
     '0010_box_backups.sql',
     '0011_box_update_jobs.sql',
+    '0012_box_imports.sql',
   ]) {
     const sql = readFileSync(`worker/migrations/${file}`, 'utf8').replace(
       /^--.*$/gm,
@@ -160,7 +161,37 @@ type Listed = {
   restore?: { state: string; point: string }
   export?: { id: string; state: string }
   update?: { state: string; at: string }
+  import?: { id: string; state: string; report?: Record<string, unknown> }
 }
+
+// One import part from the person's browser: raw bytes, from the console.
+const putPart = (
+  path: string,
+  bytes: string,
+  type = 'application/octet-stream',
+  uid = OWNER
+) =>
+  handleApi(
+    new Request(`${ORIGIN}${path}`, {
+      method: 'PUT',
+      body: bytes,
+      headers: {
+        origin: ORIGIN,
+        'content-type': type,
+        'content-length': String(bytes.length),
+      },
+    }),
+    env(),
+    {
+      verify: async () => ({
+        email: 'x@quarry.example',
+        name: 'x',
+        uid,
+        orgs: ['cqrs00'],
+      }),
+      directory: dir,
+    }
+  )
 
 describe('backup routes', () => {
   it('lists the boxes an Owner or Admin manages, on by default', async () => {
@@ -415,6 +446,131 @@ describe('backup runner routes and export download', () => {
     expect((await call(OWNER, path)).status).toBe(404)
     const [box] = (await (await call(OWNER, '/api/backups')).json()) as Listed[]
     expect(box.export).toMatchObject({ id: request, state: 'expired' })
+  })
+
+  it('an Owner uploads a stock archive; the runner takes it, reports, and the upload goes', async () => {
+    const start = await call(OWNER, '/api/claws/b4x9tz/import', 'POST', {
+      bytes: 22,
+    })
+    expect(start.status).toBe(201)
+    const { request, upload, part_bytes } = (await start.json()) as {
+      request: string
+      upload: string
+      part_bytes: number
+    }
+    expect(part_bytes).toBe(32 * 1024 * 1024)
+    // Not the runner's yet: the upload is not whole.
+    let open = (await (await runner('/api/runner/backups')).json()) as {
+      requests: { id: string }[]
+    }
+    expect(open.requests).toEqual([])
+    // Another job on the box waits for the upload.
+    expect(
+      (await call(OWNER, '/api/backups/b4x9tz/now', 'POST', {})).status
+    ).toBe(409)
+    const part = `/api/claws/b4x9tz/import/${request}/1?upload=${encodeURIComponent(upload)}`
+    // A cross-site form cannot send a part.
+    expect((await putPart(part, 'x', 'text/plain')).status).toBe(415)
+    expect((await putPart(part, 'x', undefined, USER)).status).toBe(403)
+    const put = await putPart(part, 'synthetic stock archive')
+    expect(put.status).toBe(200)
+    const { etag } = (await put.json()) as { etag: string }
+    const done = await call(
+      OWNER,
+      `/api/claws/b4x9tz/import/${request}/done`,
+      'POST',
+      { upload, parts: [{ part: 1, etag }] }
+    )
+    expect(done.status).toBe(202)
+    const object = `imports/b4x9tz/${request}.tar.gz`
+    expect(await bucket.head(object)).not.toBeNull()
+    open = (await (await runner('/api/runner/backups')).json()) as {
+      requests: { id: string; kind: string }[]
+    }
+    expect(open.requests).toMatchObject([{ id: request, kind: 'import' }])
+    const get = () => runner(`/api/runner/backups/${request}/import`)
+    // The archive goes only to a running ask.
+    expect((await get()).status).toBe(409)
+    const report = (body: unknown) =>
+      runner(`/api/runner/backups/${request}`, 'POST', body)
+    expect((await report({ state: 'running' })).status).toBe(200)
+    const archive = await get()
+    expect(archive.status).toBe(200)
+    expect(await archive.text()).toBe('synthetic stock archive')
+    // An import names no object, and only a finished one carries a report.
+    expect(
+      (
+        await report({
+          state: 'done',
+          object: `exports/b4x9tz/${request}.tar.gz`,
+        })
+      ).status
+    ).toBe(400)
+    expect(
+      (await report({ state: 'running', report: { result: 'ok' } })).status
+    ).toBe(400)
+    const result = {
+      result: 'ok',
+      imported: 'main',
+      agents: 1,
+      plugins: ['voice-call'],
+      channels: ['telegram'],
+    }
+    expect((await report({ state: 'done', report: result })).status).toBe(200)
+    expect(await bucket.head(object)).toBeNull()
+    expect((await get()).status).toBe(409)
+    const boxes = (await (await call(OWNER, '/api/backups')).json()) as Listed[]
+    expect(boxes.find((b) => b.claw === 'b4x9tz')!.import).toMatchObject({
+      id: request,
+      state: 'done',
+      report: result,
+    })
+    const audit = await db
+      .prepare(
+        `SELECT action FROM account_audit WHERE action = 'backup.import'`
+      )
+      .all()
+    expect(audit.results.length).toBe(2)
+  })
+
+  it('an import is for an Owner or Admin, at most 5 GB, and a stale upload frees the box', async () => {
+    expect(
+      (await call(USER, '/api/claws/cqrs00/import', 'POST', { bytes: 1 }))
+        .status
+    ).toBe(403)
+    expect(
+      (
+        await call(OWNER, '/api/claws/cqrs00/import', 'POST', {
+          bytes: 5 * 1024 ** 3 + 1,
+        })
+      ).status
+    ).toBe(413)
+    expect(
+      (await call(OWNER, '/api/claws/cqrs00/import', 'POST', { bytes: 0 }))
+        .status
+    ).toBe(400)
+    const first = await call(ADMIN, '/api/claws/cqrs00/import', 'POST', {
+      bytes: 10,
+    })
+    expect(first.status).toBe(201)
+    expect(
+      (await call(OWNER, '/api/claws/cqrs00/import', 'POST', { bytes: 10 }))
+        .status
+    ).toBe(409)
+    const { request } = (await first.json()) as { request: string }
+    await db
+      .prepare('UPDATE backup_requests SET updated_at = ? WHERE id = ?')
+      .bind(Date.now() - 25 * 60 * 60 * 1000, request)
+      .run()
+    expect(
+      (await call(OWNER, '/api/claws/cqrs00/import', 'POST', { bytes: 10 }))
+        .status
+    ).toBe(201)
+    const old = await db
+      .prepare('SELECT state FROM backup_requests WHERE id = ?')
+      .bind(request)
+      .first<{ state: string }>()
+    expect(old!.state).toBe('failed')
   })
 
   it('answers 404 with no database', async () => {

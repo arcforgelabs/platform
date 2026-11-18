@@ -2,7 +2,7 @@
 """Run the OpenClaw Gateway playbook on one customer host, from a commit on main. Root only.
 
     sudo platform-customer-gateway check|apply|users|sandbox-test|backup-now|restore-test|model-login <box id> main|<40-character commit on main>
-    platform-customer-gateway backup-on|backup-off|export|backup-list|update <box id> main|<commit>
+    platform-customer-gateway backup-on|backup-off|export|backup-list|update|import <box id> main|<commit>
     platform-customer-gateway restore <box id> main|<commit> <backup key>
 
 check         ansible-playbook playbooks/openclaw-gateway.yml -e customer=<box id> --check --diff
@@ -18,14 +18,20 @@ backup-now    a short apply (preflight, backups and checks tags), plus one stock
 restore-test  apply, plus the restore gate: a fresh offsite
               backup restores and answers as a throwaway Gateway on the host,
               which is then removed. It must pass before a customer goes live.
-backup-on, backup-off, export, restore, backup-list
+backup-on, backup-off, export, import, restore, backup-list
               a backup job the box's Owner or Admin asked for in the console
               (platform#1052). The backup runner (platform-backup-runner, root)
               starts all but restore; no sudo rule names them. Each runs the role's
               backup-jobs tag (tasks/backup-jobs.yml) and leaves the box's
               backup list in /var/lib/platform-customer-gateway/backups/<box id>/list.json.
               export also leaves export.tar.gz there: a plain stock archive with
-              no box key. restore takes one listed backup key; a safety backup,
+              no box key. import takes the stock archive the backup runner left
+              in /var/lib/platform-customer-gateway/imports/<box id>/import.tar.gz
+              (an Owner or Admin uploaded it): a safety backup, stock verify,
+              a throwaway check and the switch, then the config, backups and
+              checks tags write our box settings on top; import-report.json
+              (counts and names only) is left beside list.json. The box takes
+              the archive's agent id. restore takes one listed backup key; a safety backup,
               a throwaway check and the switch come first, then the config and
               checks tags write our box settings on top. The console does not
               start restore (Samuel, 17 November 2026): it is for the V0.5
@@ -121,9 +127,10 @@ CLIENT_ID = re.compile(r"c[a-z0-9]{5}")
 BOX_ID = re.compile(r"[bc][0-9abcdefghjkmnpqrstvwxyz]{5}")
 BILLING_LOCKS = "/var/lib/arcforge/billing-locks"
 MODES = ("check", "apply", "users", "sandbox-test", "backup-now", "restore-test", "model-login",
-         "backup-on", "backup-off", "export", "restore", "backup-list", "update")
+         "backup-on", "backup-off", "export", "restore", "backup-list", "update", "import")
 # Console backup jobs (tasks/backup-jobs.yml): the mode and the job it runs.
-BACKUP_JOBS = {"backup-on": "on", "backup-off": "off", "export": "export", "restore": "restore", "backup-list": "list"}
+BACKUP_JOBS = {"backup-on": "on", "backup-off": "off", "export": "export", "import": "import", "restore": "restore",
+               "backup-list": "list"}
 # A stock offsite backup key (docs/cli/backup.md).
 POINT = re.compile(r"\d{8}T\d{6}Z-[0-9a-f]{8}\.tar\.gz")
 DEPLOY_KEY = "/root/.ssh/customers-deploy"
@@ -745,7 +752,9 @@ MODE_TAGS = {"users": "preflight,config,checks", "backup-now": "preflight,config
              "export": "preflight,backup-jobs", "backup-list": "preflight,backup-jobs",
              "restore": "preflight,backup-jobs,config,checks",
              # Stock `openclaw update`, then our box settings on the new version.
-             "update": "preflight,update,config,checks"}
+             "update": "preflight,update,config,checks",
+             # The imported state has no backup schedule of ours: backups adds it again.
+             "import": "preflight,backup-jobs,config,backups,checks"}
 # A read-only mode takes its box lock shared, so read-only runs on one box run together.
 # Every other mode writes and takes it alone.
 READ_MODES = ("check",)
@@ -899,6 +908,12 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
             shutil.rmtree(out, ignore_errors=True)
             os.makedirs(out, 0o700)
             os.chmod(os.path.dirname(out), 0o700)
+            if mode == "import":
+                # The uploaded archive waits for its job here (platform-backup-runner).
+                upload = os.path.join(WORK, "imports", client, "import.tar.gz")
+                if os.path.islink(upload) or not os.path.isfile(upload):
+                    raise SystemExit("no uploaded archive for this box")
+                os.rename(upload, os.path.join(out, "import.tar.gz"))
             extra.update(openclaw_gateway_backup_job=BACKUP_JOBS[mode], openclaw_gateway_backup_out=out)
             if point:
                 extra["openclaw_gateway_restore_point"] = point

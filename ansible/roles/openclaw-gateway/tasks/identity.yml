@@ -135,6 +135,25 @@
          | regex_replace('[^a-z0-9_-]+', '-') | regex_replace('^-+|-+$', ''))[:64]) }}
     openclaw_gateway_cli: [bash, -lc, 'exec openclaw "$@"', openclaw]
 
+# An imported agent keeps its own id (platform-customer-gateway import,
+# docs/plans/agent-backup-import.md): stock OpenClaw cannot rename an agent,
+# so the box takes the archive's id. The import job writes it to the keys
+# folder, outside the state folder, and every later run reads it here.
+- name: Read the id of an imported agent
+  ansible.builtin.slurp:
+    src: "{{ openclaw_gateway_home }}/.arcforge/agent-id"
+  register: openclaw_gateway_imported_agent
+  failed_when: false
+  when: openclaw_gateway_profile == 'customer'
+
+- name: The box's agent is the imported one
+  ansible.builtin.set_fact:
+    openclaw_gateway_agent_id: "{{ openclaw_gateway_imported_agent.content | b64decode | trim }}"
+  when:
+    - openclaw_gateway_profile == 'customer'
+    - openclaw_gateway_imported_agent.content is defined
+    - openclaw_gateway_imported_agent.content | b64decode | trim is match('^[a-z0-9][a-z0-9_-]{0,63}$')
+
 - name: Use the team's verified source entry point, not an older package on PATH
   ansible.builtin.set_fact:
     openclaw_gateway_cli: [node, "{{ openclaw_gateway_source_dir }}/dist/entry.js"]

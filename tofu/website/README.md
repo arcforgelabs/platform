@@ -95,6 +95,12 @@ SendGrid signed event webhook -> POST /mail-events -> unsubscribed_at
   Forge and its address (Spam Act 2003, sections 17 and 18).
 - The privacy page must name SendGrid (United States) before the first send
   (Australian Privacy Principle 8).
+- One email only: the notify consent says "Email me once when this is on
+  sale". After a product's on-sale email goes out, the pull request that
+  records the send adds that product to `sendgrid_sent`. The copy job then
+  adds no new contacts to that product's list (a ticked news box still adds
+  the person to News). News goes at most once a month to the News list only.
+  The drafts, the calendar and the send steps are in `docs/marketing/`.
 
 Set-up order: SendGrid account and key (Arc, seat browser); Arc places the
 key with the key slots `website-sendgrid-plan` and `website-sendgrid-apply`

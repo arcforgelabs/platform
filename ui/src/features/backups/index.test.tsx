@@ -1,5 +1,6 @@
 import { renderRoute } from '@/test/render-route'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { userEvent } from 'vitest/browser'
 import type { ClawBackups } from '@/lib/console-api'
 
 const now = Date.now()
@@ -130,5 +131,91 @@ describe('Backups page', () => {
     await expect
       .element(t.getByRole('link', { name: 'Download' }))
       .toHaveAttribute('href', '/api/claws/acme/export/r1')
+  })
+
+  it('imports a stock backup file in parts, with the steps for the agent', async () => {
+    const sent: { url: string; method: string; type: string | null }[] = []
+    vi.spyOn(window, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input)
+      const method = init?.method ?? 'GET'
+      const type = new Headers(init?.headers).get('content-type')
+      if (method !== 'GET') sent.push({ url, method, type })
+      const data =
+        method === 'GET'
+          ? backups
+          : url.endsWith('/import')
+            ? { request: 'q1', upload: 'u1', part_bytes: 4 }
+            : method === 'PUT'
+              ? { part: 1, etag: `e${sent.length}` }
+              : { request: 'q1', state: 'queued' }
+      return new Response(JSON.stringify(data), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    })
+    const s = await renderRoute('/backups', { backups })
+    await s.getByRole('button', { name: 'Import' }).first().click()
+    await expect
+      .element(s.getByText(/openclaw backup create --verify --output/))
+      .toBeVisible()
+    const replace = s.getByRole('button', { name: 'Replace the agent' })
+    await expect.element(replace).toBeDisabled()
+    const file = new File(['0123456789'], 'agent.tar.gz', {
+      type: 'application/gzip',
+    })
+    await userEvent.upload(s.getByLabelText('2. Choose the .tar.gz file'), file)
+    await replace.click()
+    await expect.poll(() => sent.length).toBe(5)
+    expect(sent.map((x) => [x.method, x.url.split('?')[0], x.type])).toEqual([
+      ['POST', '/api/claws/acme/import', 'application/json'],
+      ['PUT', '/api/claws/acme/import/q1/1', 'application/octet-stream'],
+      ['PUT', '/api/claws/acme/import/q1/2', 'application/octet-stream'],
+      ['PUT', '/api/claws/acme/import/q1/3', 'application/octet-stream'],
+      ['POST', '/api/claws/acme/import/q1/done', 'application/json'],
+    ])
+  })
+
+  it('shows the import report: names only, and the reason when it failed', async () => {
+    const at = new Date().toISOString()
+    const done = [
+      {
+        ...backups[0],
+        import: {
+          id: 'q1',
+          state: 'done' as const,
+          at,
+          report: {
+            result: 'ok' as const,
+            imported: 'main',
+            plugins: ['voice-call'],
+            channels: ['telegram'],
+          },
+        },
+      },
+    ]
+    const s = await renderRoute('/backups', { backups: done })
+    await expect.element(s.getByText('Agent: main')).toBeVisible()
+    await expect
+      .element(s.getByText('Plugins to install again: voice-call'))
+      .toBeVisible()
+    const failed = [
+      {
+        ...backups[0],
+        import: {
+          id: 'q2',
+          state: 'failed' as const,
+          at,
+          report: {
+            result: 'failed' as const,
+            reason: 'the archive has 2 agents; an import brings exactly 1',
+          },
+        },
+      },
+    ]
+    const t = await renderRoute('/backups', { backups: failed })
+    await expect
+      .element(t.getByText(/Import failed. Your claw runs as it was before./))
+      .toBeVisible()
+    await expect.element(t.getByText(/2 agents/)).toBeVisible()
   })
 })
