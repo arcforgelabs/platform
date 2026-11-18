@@ -36,7 +36,7 @@ Do not edit by hand in a text editor. Write a small patch script that reads vers
    - The critical path (`i === 12` in 3 places marks the active step).
    - Holds (`var DOORS = [`), Who clears each hold, the road (`var STOPS = [`, `var TODAY = [`), and What waits on what. Each is a fragment you swap whole.
    - The status line (`Status at ... · version N`), the merged pull request count, and the alt text of each changed chart.
-3. Add facts at the end, before the last `})();\n</script>\n<script>\n/* ExCanvas`. A fact is `E(key, title, label, definition, [lines])`. To keep an old text, use `EX[key].d` or `EX[key].x`. Every `data-ex` key on the page needs a fact.
+3. Add facts at the end: just before the `})();` that closes the last facts script, above the `/* ExCanvas` script. A fact is `E(key, title, label, definition, [lines])`. To keep an old text, use `EX[key].d` or `EX[key].x`. Every `data-ex` key on the page needs a fact.
 4. Run the checks (Playwright, Chromium):
    - `node shotall.js $PWD/progress-vN.html $PWD/out dark`. Good result: only 2 `ERR_FILE_NOT_FOUND` errors, `missingEX: []`, `hscroll: false`.
    - `node shot2.js $PWD/progress-vN.html $PWD/out`: no errors on desk and phone.
