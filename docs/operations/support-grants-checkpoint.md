@@ -60,3 +60,13 @@ See support-grants.md for exact owners, limitations and cut dependencies.
   explicitly not certified.
 - Managed publisher readiness timed out twice after five seconds. No publish
   request was submitted, no PR opened, and no live action occurred.
+
+## Reviewed source and artifact handoff
+
+Reviewed source commit 228473ba was rebased patch-identically to
+67c081e1e51e183a04f7ef3fc7a0682ffbde9d3a on canonical
+49ac24b136292da408c1bb8f6b86f93a81db198c (range-diff equality).
+Canonical check-bundle, repeated after refresh with the same bounded heap,
+passed byte-for-byte. The generated bundle is restored for the artifact commit.
+Refreshed smoke: wrapper 49, box runner 12 and real stock-sshd 1 all pass;
+all migration checksums pass. No deployment or provider write occurred.
