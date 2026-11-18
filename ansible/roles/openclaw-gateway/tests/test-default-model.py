@@ -24,7 +24,7 @@ LAST = "Keep the box's own default model"
 
 
 class DefaultModel(unittest.TestCase):
-    def want(self, saved, has_key=True, customer=None):
+    def want(self, saved, has_key=True, customer=None, profile="customer"):
         tasks = yaml.safe_load((ROLE / 'tasks/recommended-setup.yml').read_text())
         names = [t.get('name') for t in tasks]
         self.assertIn(LAST, names)
@@ -45,6 +45,7 @@ class DefaultModel(unittest.TestCase):
             'vars_files': [str(ROLE / 'tests/recommended-setup-vars.yml')],
             'vars': {'openclaw_gateway_home': str(work), 'openclaw_gateway_has_clawrouter_key': has_key,
                      'openclaw_gateway_clawrouter_model': defaults['openclaw_gateway_clawrouter_model'],
+                     'openclaw_gateway_profile': profile,
                      **({'openclaw_gateway_customer': customer} if customer is not None else {})},
             'tasks': tasks}]))
         env = {**os.environ, 'ANSIBLE_LOCALHOST_WARNING': 'false', 'ANSIBLE_NOCOLOR': '1'}
@@ -74,6 +75,35 @@ class DefaultModel(unittest.TestCase):
     def test_a_box_with_no_router_key_gets_no_model(self):
         want = self.want({'gateway': {'auth': {}}}, has_key=False)
         self.assertNotIn('model', want['agents']['defaults'])
+
+    def test_metrics_only_merge_removes_legacy_export_routes_on_every_profile(self):
+        # Exercise the real merge, not just the template. A recursive merge
+        # must not retain old remote routes or exporter credentials.
+        expected = {
+            'enabled': True, 'metrics': True, 'traces': False, 'logs': False,
+            'captureContent': False, 'protocol': 'http/protobuf',
+            'endpoint': 'http://127.0.0.1:4318',
+            'metricsEndpoint': 'http://127.0.0.1:4318/v1/metrics',
+            'flushIntervalMs': 60000,
+        }
+        saved = {'gateway': {'auth': {}}, 'diagnostics': {
+            'enabled': False, 'flags': ['synthetic.local'], 'otel': {
+                'enabled': True, 'traces': True, 'logs': True, 'captureContent': True,
+                'endpoint': 'https://synthetic.invalid',
+                'metricsEndpoint': 'https://synthetic.invalid/metrics',
+                'tracesEndpoint': 'https://synthetic.invalid/traces',
+                'logsEndpoint': 'https://synthetic.invalid/logs',
+                'headers': {'authorization': 'SYNTHETIC'},
+                'logsExporter': 'both', 'metricNamePrefix': 'legacy.',
+            }}, 'plugins': {'entries': {'unrelated': {'enabled': False}}}}
+        for profile in ('customer', 'internal', 'team'):
+            with self.subTest(profile=profile):
+                want = self.want(saved, profile=profile)
+                self.assertEqual(want['diagnostics']['otel'], expected)
+                self.assertTrue(want['diagnostics']['enabled'])
+                self.assertEqual(want['diagnostics']['flags'], ['synthetic.local'])
+                self.assertTrue(want['plugins']['entries']['diagnostics-otel']['enabled'])
+                self.assertEqual(want['plugins']['entries']['unrelated'], {'enabled': False})
 
 
 if __name__ == '__main__':

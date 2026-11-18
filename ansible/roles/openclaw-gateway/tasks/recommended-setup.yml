@@ -11,12 +11,15 @@
 - name: Merge the recommended settings into it
   ansible.builtin.set_fact:
     openclaw_gateway_config_now: "{{ openclaw_gateway_config_raw.content | b64decode | from_json }}"
-    # gateway.auth is replaced whole, not merged: onboarding writes a token,
-    # and trusted-proxy refuses to start while a token is also set.
+    # Replace gateway.auth and diagnostics.otel whole. Legacy signal endpoints
+    # or headers must not survive and bypass the local metrics-only route.
     openclaw_gateway_config_want: >-
       {%- set merged = (openclaw_gateway_config_raw.content | b64decode | from_json)
          | combine(openclaw_gateway_recommended_setup, recursive=True, list_merge='replace') -%}
-      {{ merged | combine({'gateway': merged.gateway | combine({'auth': openclaw_gateway_recommended_setup.gateway.auth})}) }}
+      {{ merged | combine({
+           'gateway': merged.gateway | combine({'auth': openclaw_gateway_recommended_setup.gateway.auth}),
+           'diagnostics': merged.diagnostics | combine({'otel': openclaw_gateway_recommended_setup.diagnostics.otel})
+         }) }}
 
 # The plan's routing default is a first default only: a default model the box
 # already has stays, so a person's own pick survives every role run. A box

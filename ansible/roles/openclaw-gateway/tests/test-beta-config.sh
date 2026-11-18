@@ -9,7 +9,7 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 npm install --prefix "$work/oc" --no-audit --no-fund --ignore-scripts --silent "openclaw@$version"
 # Install through the pinned runtime in a synthetic HOME, not the active Gateway.
-# Knowledge is bundled. Only Lossless needs a package install.
+# Knowledge is bundled. External plugins use the reviewed package versions.
 plugin_home="$work/plugin-home"
 mkdir -p "$plugin_home/.openclaw"
 printf '{}\n' > "$plugin_home/.openclaw/openclaw.json"
@@ -17,6 +17,9 @@ lossless_version="$(awk '$1 == "openclaw_gateway_lossless_version:" {gsub(/"/, "
 HOME="$plugin_home" OPENCLAW_STATE_DIR="$plugin_home/.openclaw" OPENCLAW_CONFIG_PATH="$plugin_home/.openclaw/openclaw.json" \
   node "$work/oc/node_modules/openclaw/openclaw.mjs" plugins install \
   "npm:@martian-engineering/lossless-claw@$lossless_version" --force --pin --no-enable --accept-capabilities
+HOME="$plugin_home" OPENCLAW_STATE_DIR="$plugin_home/.openclaw" OPENCLAW_CONFIG_PATH="$plugin_home/.openclaw/openclaw.json" \
+  node "$work/oc/node_modules/openclaw/openclaw.mjs" plugins install \
+  "npm:@openclaw/diagnostics-otel@$version" --force --pin --no-enable --accept-capabilities
 for key in false true; do
   home="$plugin_home"
   ANSIBLE_LOCALHOST_WARNING=false ansible localhost -c local -i localhost, \

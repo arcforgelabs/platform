@@ -143,3 +143,7 @@ openclaw_gateway_brew_env:
 # Memory on every box: Knowledge ships with the pinned OpenClaw package.
 # Lossless is an external package; source review owns version changes.
 openclaw_gateway_lossless_version: "1.2.0"
+# Box health metrics (platform#1543). The rendered setup locks traces, logs
+# and content capture off. Use the reviewed host release, including its beta
+# suffix. A stable-only plugin API pin rejects the older internal profiles.
+openclaw_gateway_diagnostics_otel_version: "{{ openclaw_gateway_version }}"

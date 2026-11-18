@@ -15,14 +15,17 @@ npm install --prefix "$work/oc" --no-audit --no-fund --ignore-scripts --silent "
 openclaw=("node" "$work/oc/node_modules/openclaw/openclaw.mjs")
 echo "OpenClaw: $("${openclaw[@]}" --version 2>/dev/null | tail -n 1)"
 
-# Every box has Lossless (tasks/plugins.yml): install the reviewed package
-# once, through the pinned runtime in a synthetic HOME. Knowledge is bundled.
+# Install the external plugins through the pinned runtime in a synthetic HOME.
+# Knowledge is bundled. The OTEL package uses this same reviewed release.
 base="$work/base"
 mkdir -p "$base/.openclaw"
 printf '{}\n' > "$base/.openclaw/openclaw.json"
 lossless_version="$(awk '$1 == "openclaw_gateway_lossless_version:" {gsub(/"/, "", $2); print $2}' "$role/defaults/main.yml")"
 HOME="$base" OPENCLAW_STATE_DIR="$base/.openclaw" OPENCLAW_CONFIG_PATH="$base/.openclaw/openclaw.json" \
   "${openclaw[@]}" plugins install "npm:@martian-engineering/lossless-claw@$lossless_version" \
+  --force --pin --no-enable --accept-capabilities >/dev/null
+HOME="$base" OPENCLAW_STATE_DIR="$base/.openclaw" OPENCLAW_CONFIG_PATH="$base/.openclaw/openclaw.json" \
+  "${openclaw[@]}" plugins install "npm:@openclaw/diagnostics-otel@$version" \
   --force --pin --no-enable --accept-capabilities >/dev/null
 
 # Put the rendered setup on top of the installed plugin, as the real merge
