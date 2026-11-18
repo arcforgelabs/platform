@@ -314,11 +314,50 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
             self.assertEqual(os.listdir(out), [], "a file of the last job is still there")
             self.assertEqual(os.stat(out).st_mode & 0o777, 0o700)
 
+    def test_an_import_moves_the_uploaded_archive_into_its_job_folder(self):
+        rs, work, secrets = self.fake()
+        seen = {}
+        upload = os.path.join(work, "imports", "c0test")
+        os.makedirs(upload)
+        with open(os.path.join(upload, "import.tar.gz"), "w") as f:
+            f.write("a stock archive")
+
+        def run(cmd, **kw):
+            if cmd[0] == pcg.PLATFORM_TOFU:
+                return types.SimpleNamespace(returncode=0, stdout=json.dumps(OUTPUTS).encode())
+            seen.update(cmd=cmd, files=os.listdir(os.path.join(work, "backups", "c0test")))
+            return types.SimpleNamespace(returncode=0)
+
+        with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run", side_effect=run):
+            self.assertEqual(pcg.main(["import", "c0test", "main"]), 0)
+        self.assertEqual(seen["cmd"][4:], ["--tags", "preflight,backup-jobs,config,backups,checks"])
+        extra = json.loads(seen["cmd"][3])
+        self.assertEqual(extra["openclaw_gateway_backup_job"], "import")
+        self.assertNotIn("openclaw_gateway_restore_point", extra)
+        self.assertEqual(seen["files"], ["import.tar.gz"])
+        self.assertEqual(os.listdir(upload), [])
+
+    def test_an_import_with_no_upload_runs_nothing(self):
+        rs, work, secrets = self.fake()
+        ran = []
+
+        def run(cmd, **kw):
+            if cmd[0] == pcg.PLATFORM_TOFU:
+                return types.SimpleNamespace(returncode=0, stdout=json.dumps(OUTPUTS).encode())
+            ran.append(cmd)
+            return types.SimpleNamespace(returncode=0)
+
+        with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run", side_effect=run):
+            with self.assertRaises(SystemExit):
+                pcg.main(["import", "c0test", "main"])
+        self.assertFalse([c for c in ran if c[0] == "ansible-playbook"])
+
     def test_a_restore_takes_exactly_one_listed_backup_key(self):
         with mock.patch.object(pcg.os, "geteuid", return_value=0):
             for argv in (["restore", "c0test", "main"], ["restore", "c0test", "main", "latest"],
                          ["restore", "c0test", "main", "../20261117T060000Z-a1b2c3d4.tar.gz"],
-                         ["export", "c0test", "main", "20261117T060000Z-a1b2c3d4.tar.gz"]):
+                         ["export", "c0test", "main", "20261117T060000Z-a1b2c3d4.tar.gz"],
+                         ["import", "c0test", "main", "20261117T060000Z-a1b2c3d4.tar.gz"]):
                 with self.assertRaises(SystemExit, msg=argv):
                     pcg.main(argv)
         for target in ("maintenance", "team"):

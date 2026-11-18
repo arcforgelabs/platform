@@ -91,7 +91,7 @@ openclaw_gateway_restore_test_port: 19789
 openclaw_gateway_update_now: false
 
 # A backup job from the console (tasks/backup-jobs.yml): on, off, export,
-# restore or list. platform-customer-gateway sets it with the folder on the
+# import, restore or list. platform-customer-gateway sets it with the folder on the
 # gateway for the job's files, and the backup key for a restore.
 openclaw_gateway_backup_job: ""
 openclaw_gateway_backup_out: ""

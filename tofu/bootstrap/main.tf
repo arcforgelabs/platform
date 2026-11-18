@@ -138,6 +138,8 @@ resource "cloudflare_r2_bucket_lifecycle" "edge_logs" {
 # arcforge-edge-logs: the bucket and its lifecycle rule need an account-wide
 # R2 right. An export is a stock OpenClaw archive with no box key; its
 # download link works for one day, and R2 deletes each object after 2 days.
+# An import upload (imports/<box>/<ask>.tar.gz) waits here for its job; the
+# console deletes it when the job ends, and this rule if it never ran.
 # No other key: the console Worker writes it through its binding.
 resource "cloudflare_r2_bucket" "box_exports" {
   account_id    = var.account_id
@@ -157,7 +159,7 @@ resource "cloudflare_r2_bucket_lifecycle" "box_exports" {
     delete_objects_transition = {
       condition = { type = "Age", max_age = 2 * 24 * 60 * 60 }
     }
-    # An export upload the runner did not finish.
+    # An export or import upload that was not finished.
     abort_multipart_uploads_transition = {
       condition = { type = "Age", max_age = 24 * 60 * 60 }
     }

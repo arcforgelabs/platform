@@ -53,12 +53,14 @@ class FakeConsole:
 class BackupRunnerTests(unittest.TestCase):
     def setUp(self):
         self.out = tempfile.mkdtemp()
+        self.imports = tempfile.mkdtemp()
         self.jobs = []
 
     def tearDown(self):
         shutil.rmtree(self.out)
+        shutil.rmtree(self.imports)
 
-    def job(self, rc=0, export_bytes=b"", listed=(KEY, OLD), state="on"):
+    def job(self, rc=0, export_bytes=b"", listed=(KEY, OLD), state="on", result=None):
         def run(argv):
             self.jobs.append(argv)
             box = os.path.join(self.out, argv[1])
@@ -68,15 +70,34 @@ class BackupRunnerTests(unittest.TestCase):
                 return rc  # its tags write no list
             with open(os.path.join(box, "list.json"), "w") as f:
                 json.dump({"state": state, "list": json.dumps({"backups": [{"key": k} for k in listed]})}, f)
+            if argv[0] == "import":
+                # platform-customer-gateway moves the upload into the job folder; the role leaves its report.
+                os.rename(os.path.join(self.imports, argv[1], "import.tar.gz"), os.path.join(box, "import.tar.gz"))
+                with open(os.path.join(box, "import-report.json"), "w") as f:
+                    json.dump(result if result is not None else {
+                        "result": "ok", "assets": 2, "state_files": 40, "state_bytes": 9000, "agents": 1,
+                        "imported": "main", "plugins": ["voice-call"], "channels": ["telegram"],
+                        "extra": "never reported"}, f)
             if argv[0] == "export" and rc == 0:
                 with open(os.path.join(box, "export.tar.gz"), "wb") as f:
                     f.write(export_bytes)
             return rc
         return run
 
-    def tick(self, asks, **job):
+    def tick(self, asks, download=None, **job):
         console = FakeConsole(asks)
-        br.run(br.Console(TOKEN, send=console), job=self.job(**job), out=self.out)
+        self.downloads = []
+
+        def fetch(url, headers, path):
+            self.downloads.append((url.removeprefix(br.CONSOLE), oct(os.stat(os.path.dirname(path)).st_mode & 0o777)))
+            if download is not None:
+                raise download
+            with open(path, "wb") as f:
+                f.write(b"stock archive")
+            return 13
+
+        br.run(br.Console(TOKEN, send=console, download=fetch), job=self.job(**job), out=self.out,
+               imports=self.imports)
         return console
 
     def test_an_ask_runs_one_fixed_job_then_reports_and_lists(self):
@@ -138,6 +159,31 @@ class BackupRunnerTests(unittest.TestCase):
             c = self.tick([{"id": ASK, "box_id": "cqrs00", "kind": "restore", "point": point}])
             self.assertEqual(c.calls[1:], [("POST", f"/api/runner/backups/{ASK}", {"state": "failed"})])
         self.assertEqual(self.jobs, [])
+
+    def test_an_import_downloads_the_upload_runs_the_job_and_reports_counts_and_names(self):
+        c = self.tick([{"id": ASK, "box_id": "cqrs00", "kind": "import", "point": None}])
+        self.assertEqual(self.downloads, [(f"/api/runner/backups/{ASK}/import", "0o700")])
+        self.assertEqual(self.jobs, [["import", "cqrs00", "main"]])
+        self.assertIn(("POST", f"/api/runner/backups/{ASK}", {"state": "done", "report": {
+            "result": "ok", "assets": 2, "state_files": 40, "state_bytes": 9000, "agents": 1,
+            "imported": "main", "plugins": ["voice-call"], "channels": ["telegram"]}}), c.calls)
+        # No copy of the upload stays on the gateway.
+        self.assertEqual(os.listdir(self.imports), [])
+        self.assertEqual(sorted(os.listdir(os.path.join(self.out, "cqrs00"))), ["list.json"])
+
+    def test_an_import_the_box_refused_reports_failed_with_its_reason(self):
+        c = self.tick([{"id": ASK, "box_id": "cqrs00", "kind": "import", "point": None}], rc=2,
+                      result={"result": "failed", "reason": "the archive has 2 agents; an import brings exactly 1"})
+        self.assertIn(("POST", f"/api/runner/backups/{ASK}", {"state": "failed", "report": {
+            "result": "failed", "reason": "the archive has 2 agents; an import brings exactly 1"}}), c.calls)
+        self.assertEqual(os.listdir(self.imports), [])
+
+    def test_an_import_whose_upload_cannot_be_read_runs_no_job(self):
+        c = self.tick([{"id": ASK, "box_id": "cqrs00", "kind": "import", "point": None}],
+                      download=br.Refused("HTTP 404"))
+        self.assertEqual(self.jobs, [["backup-list", "cqrs00", "main"]])
+        self.assertIn(("POST", f"/api/runner/backups/{ASK}", {"state": "failed", "report": {
+            "result": "failed", "reason": "the uploaded archive could not be read"}}), c.calls)
 
     def test_bad_data_from_the_console_stops_the_tick(self):
         for ask in ({"id": "x", "box_id": "cqrs00", "kind": "now"}, {"id": ASK, "box_id": "../x", "kind": "now"}):
