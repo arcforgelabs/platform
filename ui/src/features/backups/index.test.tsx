@@ -217,6 +217,7 @@ describe('Agent tools', () => {
     await expect
       .element(s.getByText('Plugins to install again: voice-call'))
       .toBeVisible()
+    await s.unmount()
     const failed = [
       {
         ...backups[0],
@@ -232,7 +233,6 @@ describe('Agent tools', () => {
       },
     ]
     const t = await renderRoute('/agents?tool=import', { backups: failed })
-    await t.getByLabelText('Target agent').selectOptions('acme')
     await t.getByLabelText('Target agent').selectOptions('acme')
     await expect
       .element(t.getByText(/Import failed. Your claw runs as it was before./))
