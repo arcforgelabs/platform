@@ -13,3 +13,4 @@ openclaw_gateway_r2_account_id: "00000000000000000000000000000000"
 openclaw_gateway_bucket: c0test-gw-backups
 openclaw_gateway_backup_prefix: openclaw
 openclaw_gateway_has_openai_key: false
+openclaw_gateway_sandbox_image: openclaw-sandbox:bookworm-slim

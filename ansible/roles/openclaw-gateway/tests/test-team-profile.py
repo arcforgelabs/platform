@@ -41,7 +41,47 @@ class TeamProfile(unittest.TestCase):
         self.assertEqual(config['gateway']['roles']['default'], 'unassigned')
         self.assertEqual(config['gateway']['roles']['definitions']['member']['agents'], ['roboforge'])
         self.assertNotIn('assignments', config['gateway']['roles'])
-        self.assertEqual(config['agents']['defaults']['sandbox']['docker']['network'], 'none')
+        self.assertEqual(config['agents']['defaults']['sandbox']['docker'], {
+            'network': 'none', 'image': values['openclaw_gateway_sandbox_image'],
+        })
+
+    def test_image_check_uses_configured_image_and_refuses_missing_image(self):
+        tasks = yaml.safe_load((ROLE / 'tasks/checks.yml').read_text())
+        first = next(i for i, task in enumerate(tasks)
+                     if task['name'] == 'Read the sandbox image the agent uses')
+        checks = tasks[first:first + 2]
+        with tempfile.TemporaryDirectory(prefix='sandbox-image-') as tmp:
+            root = Path(tmp)
+            cli = root / 'openclaw'
+            cli.write_text('#!' + sys.executable + '\n' +
+                "import sys\nassert sys.argv[1:] == ['config', 'get', 'agents.defaults.sandbox.docker.image']\n" +
+                "print('  example/sandbox:configured  ')\n")
+            docker = root / 'docker'
+            docker.write_text('#!' + sys.executable + '\n' +
+                "import os, sys\nfrom pathlib import Path\n" +
+                "assert sys.argv[1:] == ['image', 'inspect', '--format', '{{.Id}}', 'example/sandbox:configured']\n" +
+                "Path(os.environ['IMAGE_SEEN']).touch()\n" +
+                "sys.exit(0 if os.environ['IMAGE_PRESENT'] == 'yes' else 1)\n")
+            cli.chmod(0o700)
+            docker.chmod(0o700)
+            plays = []
+            for present in ['yes', 'no']:
+                seen = root / (present + '.seen')
+                plays.append({'hosts': 'localhost', 'connection': 'local', 'gather_facts': False,
+                    'vars': {'ansible_become': False, 'openclaw_gateway_user': os.environ.get('USER', 'deploy'),
+                             'openclaw_gateway_cli': [str(cli)], 'openclaw_gateway_env': {}},
+                    'environment': {'PATH': str(root) + ':' + os.environ['PATH'],
+                                    'IMAGE_PRESENT': present, 'IMAGE_SEEN': str(seen)},
+                    'tasks': [{'ansible.builtin.set_fact': {'refused': False}},
+                              {'block': checks, 'rescue': [{'ansible.builtin.set_fact': {'refused': True}}]},
+                              {'ansible.builtin.assert': {'that': 'refused == ' + ('false' if present == 'yes' else 'true')}}]})
+            play = root / 'checks.json'
+            play.write_text(json.dumps(plays))
+            result = subprocess.run([shutil.which('ansible-playbook'), '-i', 'localhost,', str(play)],
+                capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertTrue((root / 'yes.seen').exists())
+            self.assertTrue((root / 'no.seen').exists())
 
     def test_startup_guard_is_root_owned_and_has_no_home_fallback(self):
         import configparser
