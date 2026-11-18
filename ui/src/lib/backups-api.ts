@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { demo, sendJson } from './api'
+import { ApiError, demo, sendJson } from './api'
 import { type ClawBackups } from './console-api'
 
 // Turn on or off, back up now, restore, delete and export. The Worker
@@ -131,3 +131,77 @@ export function useUpdateClaw() {
 
 export const exportLink = (claw: string, request: string) =>
   `/api/claws/${encodeURIComponent(claw)}/export/${encodeURIComponent(request)}`
+
+// Import (V0): one archive made by stock `openclaw backup create` on another
+// machine. Its agent replaces this claw's agent, after a safety backup. The
+// browser sends the file in parts of the size the Worker names
+// (worker/routes/backups.ts), then the gateway's backup runner does the job.
+type Started = { request: string; upload: string; part_bytes: number }
+
+export const importPath = (claw: string, rest = '') =>
+  `/api/claws/${encodeURIComponent(claw)}/import${rest}`
+
+export function useImportClaw() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: async ({
+      claw,
+      file,
+      onProgress,
+    }: {
+      claw: string
+      file: File
+      onProgress?: (sent: number) => void
+    }) => {
+      if (demo) {
+        update(client, claw, (b) => ({
+          ...b,
+          import: { id: 'demo', state: 'queued', at: new Date().toISOString() },
+        }))
+        return
+      }
+      const start = await sendJson<Started>('POST', importPath(claw), {
+        bytes: file.size,
+      })
+      const parts: { part: number; etag: string }[] = []
+      for (let at = 0, n = 1; at < file.size; at += start.part_bytes, n++) {
+        const chunk = file.slice(at, at + start.part_bytes)
+        const res = await fetch(
+          importPath(
+            claw,
+            `/${start.request}/${n}?upload=${encodeURIComponent(start.upload)}`
+          ),
+          {
+            method: 'PUT',
+            credentials: 'same-origin',
+            headers: {
+              accept: 'application/json',
+              'content-type': 'application/octet-stream',
+            },
+            body: chunk,
+          }
+        )
+        const data = (await res.json().catch(() => ({}))) as {
+          etag?: string
+          error?: string
+        }
+        if (!res.ok || !data.etag) {
+          const e = new ApiError(res.status)
+          if (data.error) e.message = data.error
+          throw e
+        }
+        parts.push({ part: n, etag: data.etag })
+        onProgress?.(Math.min(file.size, at + chunk.size))
+      }
+      return sendJson<Asked>(
+        'POST',
+        importPath(claw, `/${start.request}/done`),
+        {
+          upload: start.upload,
+          parts,
+        }
+      )
+    },
+    ...live(client),
+  })
+}

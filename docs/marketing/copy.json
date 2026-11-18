@@ -1,0 +1,269 @@
+{
+  "_rules": [
+    "Draft copy. Nothing here is sent. Every send needs Samuel's own line: send <email id>.",
+    "Jordan scans: short lines, features per price, no long text.",
+    "Never write: coding words, accountant-specific words, OpenClaw, Flow, 'data stays in Australia'.",
+    "Prices come from the live pricing page on the send day. A Draft price in this file is checked again before the send.",
+    "On-sale emails go once to that product's list only. Consent wording notify-2026-11-16: 'Email me once when this is on sale.'",
+    "News goes only to the News list, at most once a month. Consent: 'Also email me Arc Forge news and offers, at most once a month.'",
+    "Customers hear about new features only through the News list and the console. No feature notes by account mail (Samuel, 17 Nov 2026)."
+  ],
+  "sender": {
+    "from_name": "Arc Forge",
+    "from_mailbox": "hello",
+    "from_domain": "news.arcforge.au",
+    "reply_to_mailbox": "hello",
+    "reply_to_domain": "arcforge.au",
+    "unsubscribe_group": "Arc Forge marketing (35186)",
+    "postal_address": "OPEN: Samuel picks on the decision card"
+  },
+  "utm": "utm_source=sendgrid&utm_medium=email&utm_campaign={campaign}",
+  "onsale": {
+    "team-server": {
+      "plan": "Ultra",
+      "list": "team-server",
+      "price_state": "live",
+      "subject": "Ultra is on sale",
+      "preheader": "An AI assistant for every person on your team. 100 people included.",
+      "tagline": "An AI assistant for every person on your team.",
+      "rows": [
+        [
+          "People",
+          "100 included"
+        ],
+        [
+          "Jobs at once",
+          "48 (30 big)"
+        ],
+        [
+          "AI use",
+          "Heavy, whole team"
+        ],
+        [
+          "Price",
+          "A$13,940 a month + GST"
+        ]
+      ],
+      "cta": "Start with Ultra",
+      "url": "https://arcforge.au/pricing",
+      "social": "Ultra is on sale: an AI assistant for every person on your team, on its own server. 100 people included. arcforge.au/pricing"
+    },
+    "starter": {
+      "plan": "Starter",
+      "list": "starter",
+      "price_state": "draft",
+      "subject": "Starter is on sale",
+      "preheader": "Clear the daily admin. 3 people included.",
+      "tagline": "Clear the daily admin.",
+      "rows": [
+        [
+          "People",
+          "3 included"
+        ],
+        [
+          "Jobs at once",
+          "8 (2 big)"
+        ],
+        [
+          "AI use",
+          "Light"
+        ],
+        [
+          "Price",
+          "A$589 a month + GST"
+        ]
+      ],
+      "cta": "Start with Starter",
+      "url": "https://arcforge.au/pricing",
+      "social": "Starter is on sale: clear the daily admin with your own AI agent on its own server. 3 people included. arcforge.au/pricing"
+    },
+    "standard": {
+      "plan": "Standard",
+      "list": "standard",
+      "price_state": "draft",
+      "subject": "Standard is on sale",
+      "preheader": "An extra pair of hands, all day. 10 people included.",
+      "tagline": "An extra pair of hands, all day.",
+      "rows": [
+        [
+          "People",
+          "10 included"
+        ],
+        [
+          "Jobs at once",
+          "8 (6 big)"
+        ],
+        [
+          "AI use",
+          "Full working day"
+        ],
+        [
+          "Price",
+          "A$1,450 a month + GST"
+        ]
+      ],
+      "cta": "Start with Standard",
+      "url": "https://arcforge.au/pricing",
+      "social": "Standard is on sale: an extra pair of hands, all day. 10 people included. arcforge.au/pricing"
+    },
+    "pro": {
+      "plan": "Pro",
+      "list": "pro",
+      "price_state": "draft",
+      "subject": "Pro is on sale",
+      "preheader": "Automate the jobs you repeat every week. 10 people included.",
+      "tagline": "Automate the jobs you repeat every week.",
+      "rows": [
+        [
+          "People",
+          "10 included"
+        ],
+        [
+          "Jobs at once",
+          "16 (14 big)"
+        ],
+        [
+          "AI use",
+          "Heavy"
+        ],
+        [
+          "Price",
+          "A$2,505 a month + GST"
+        ]
+      ],
+      "cta": "Start with Pro",
+      "url": "https://arcforge.au/pricing",
+      "social": "Pro is on sale: automate the jobs you repeat every week. 10 people included. arcforge.au/pricing"
+    },
+    "free": {
+      "plan": "Free",
+      "list": "free",
+      "price_state": "draft",
+      "subject": "Free is ready: run it on your own server",
+      "preheader": "Free for one person. You pay your server supplier.",
+      "tagline": "Run it on your own server or computer.",
+      "rows": [
+        [
+          "People",
+          "Just you"
+        ],
+        [
+          "Server",
+          "Yours, from your supplier"
+        ],
+        [
+          "AI",
+          "Your own AI key"
+        ],
+        [
+          "Price",
+          "Free"
+        ]
+      ],
+      "cta": "Start for free",
+      "url": "https://arcforge.au/pricing",
+      "social": "Free is ready: run your own AI agent on your own server or computer, with our console and sign-in gate. arcforge.au/pricing"
+    },
+    "own-cloud": {
+      "plan": "Your cloud",
+      "list": "own-cloud",
+      "price_state": "draft",
+      "subject": "Your cloud is on sale",
+      "preheader": "Your team, your supplier account, our console.",
+      "tagline": "Your team, your supplier account, our console.",
+      "rows": [
+        [
+          "People",
+          "A$58 each a month + GST"
+        ],
+        [
+          "Server",
+          "Yours, from your supplier"
+        ],
+        [
+          "Backups",
+          "Add-on"
+        ],
+        [
+          "Support",
+          "Email support"
+        ]
+      ],
+      "cta": "Start with Your cloud",
+      "url": "https://arcforge.au/pricing",
+      "social": "Your cloud is on sale: your team, your server supplier account, our console and sign-in gate. A$58 a person a month + GST. arcforge.au/pricing"
+    },
+    "personal": {
+      "plan": "Personal",
+      "list": "personal",
+      "price_state": "open",
+      "subject": "Your own AI agent is on sale",
+      "preheader": "Your own managed AI agent, on its own server.",
+      "tagline": "Your own managed AI agent.",
+      "rows": [
+        [
+          "People",
+          "Just you"
+        ],
+        [
+          "Server",
+          "Its own server"
+        ],
+        [
+          "Updates",
+          "We keep it running"
+        ],
+        [
+          "Price",
+          "Set on the sale day"
+        ]
+      ],
+      "cta": "Start your agent",
+      "url": "https://arcforge.au/pricing",
+      "social": "Your own managed AI agent is on sale, on its own server. We keep it running. arcforge.au/pricing"
+    }
+  },
+  "news": {
+    "news-2026-12": {
+      "subject": "Arc Forge news: we are open",
+      "preheader": "Ultra is on sale, and what comes next.",
+      "send_slot": "Tuesday 8 December 2026, 10:30 am Adelaide time",
+      "items": [
+        {
+          "gate": "live",
+          "title": "Ultra is on sale",
+          "text": "An AI assistant for every person on your team. 100 people included.",
+          "link": "https://arcforge.au/pricing"
+        },
+        {
+          "gate": "platform#1413 live",
+          "title": "Add more people",
+          "text": "Owners and admins add a person for A$58 a month.",
+          "link": "https://arcforge.au/pricing"
+        },
+        {
+          "gate": "backup and export Deploy record done",
+          "title": "Back up and export your agent",
+          "text": "Make a backup or take a copy of your agent from the console.",
+          "link": "https://arcforge.au"
+        },
+        {
+          "gate": "platform repository public",
+          "title": "Our platform code is public",
+          "text": "See how we build and run your server.",
+          "link": "https://github.com/arcforgelabs/platform"
+        },
+        {
+          "gate": "live",
+          "title": "Coming soon",
+          "text": "Starter, Standard, Pro, Free and Your cloud. Press Notify me to hear first.",
+          "link": "https://arcforge.au/pricing"
+        }
+      ]
+    }
+  },
+  "enterprise_reply": {
+    "subject": "Your Arc Forge enquiry",
+    "body": "Hi {first_name},\n\nThanks for asking about Arc Forge for your business. I am Samuel, and I run Arc Forge.\n\nCan we talk for 20 minutes this week? Reply with two times that suit you, or tell me:\n\n1. How many people will use the agent?\n2. Do you need more than one server, or special security?\n3. When do you want to start?\n\nI reply within one working day.\n\nSamuel\nArc Forge · arcforge.au"
+  }
+}

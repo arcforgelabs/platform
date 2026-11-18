@@ -867,6 +867,17 @@ def load_catalogue(root: str) -> dict:
     return catalogue
 
 
+def ensure_from(root: str, token: str, argv: list) -> int:
+    catalogue = load_catalogue(root)
+    # A product with no allowance gets no policy: ensure_box makes no call
+    # to the router then, so the Access token is not read.
+    router = None
+    if budget_micros(argv[4], catalogue) is not None:
+        router = Router({"admin_token": token, **access_token(root)})
+    print("platform-clawrouter: " + ensure_box(router, argv[2], argv[3], argv[4], catalogue))
+    return 0
+
+
 def main(argv: list) -> int:
     usage = __doc__.split("\n\n")[1]
     if len(argv) < 2 or argv[1] not in ("ensure-box", "meter", "snapshot", "rotate-admin-token", "reset-grants") \
@@ -920,16 +931,17 @@ def main(argv: list) -> int:
             print(f"platform-clawrouter: sent {meter(router, metronome_ingest(key))} usage events")
             return 0
         root = os.environ.get("PLATFORM_CHECKOUT", "")
-        if not root:
-            raise Refused("no checkout of main (PLATFORM_CHECKOUT)")
-        catalogue = load_catalogue(root)
-        # A product with no allowance gets no policy: ensure_box makes no call
-        # to the router then, so the Access token is not read.
-        router = None
-        if budget_micros(argv[4], catalogue) is not None:
-            router = Router({"admin_token": token, **access_token(root)})
-        print("platform-clawrouter: " + ensure_box(router, argv[2], argv[3], argv[4], catalogue))
-        return 0
+        if root:
+            # The order runner's own checkout of the order's main commit.
+            return ensure_from(root, token, argv)
+        # Arc's route (1287 clawrouter-ensure-box-c0test, #1515): sudo passes
+        # no checkout, so take a fresh tree of main, as the snapshot does. One
+        # admin change at a time, and no role run swaps the tools meanwhile.
+        rs = load_module("platform_role_self", ROLE_SELF)
+        rs.host_lock("clawrouter-admin")
+        rs.host_lock(rs.ROLE_LOCK, shared=True)
+        with tree_of_main() as root:
+            return ensure_from(root, token, argv)
     except Exception as error:
         reason = str(error) if isinstance(error, (Refused, HTTPError)) else type(error).__name__
         print(f"platform-clawrouter: stopped: {reason}")

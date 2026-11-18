@@ -12,6 +12,8 @@
 //   POST /api/runner/backups/:id/upload             start an export upload
 //   PUT  /api/runner/backups/:id/upload/:n?upload=  one part, raw bytes
 //   POST /api/runner/backups/:id/upload/done        {upload, parts}
+//   GET  /api/runner/backups/:id/import             the archive an Owner or
+//                                                   Admin uploaded for import
 //
 // An export archive reaches the export bucket in parts of at most 32 MiB, so
 // no request passes the Workers body limit and the gateway holds no bucket
@@ -45,6 +47,9 @@ const BACKUP = new RegExp(`^/api/runner/backups/${UUID}$`)
 const UPLOAD = new RegExp(`^/api/runner/backups/${UUID}/upload$`)
 const PART = new RegExp(`^/api/runner/backups/${UUID}/upload/(\\d{1,5})$`)
 const UPLOAD_DONE = new RegExp(`^/api/runner/backups/${UUID}/upload/done$`)
+const IMPORT_GET = new RegExp(`^/api/runner/backups/${UUID}/import$`)
+// The import job's report: counts and names only (platform-backup-runner REPORT).
+const MAX_REPORT = 8 * 1024
 // R2: every part but the last has the same size, at least 5 MiB.
 // 32 MiB: a part is read whole, well inside the Worker's 128 MB memory.
 export const PART_BYTES = 32 * 1024 * 1024
@@ -125,6 +130,12 @@ export async function handleRunner(
       if (request.method !== 'GET')
         return json({ error: 'method not allowed' }, 405)
       return json({ requests: await openBackups(db) })
+    }
+    const imp = IMPORT_GET.exec(path)
+    if (imp) {
+      if (request.method !== 'GET')
+        return json({ error: 'method not allowed' }, 405)
+      return await importArchive(db, env.BOX_EXPORTS, imp[1])
     }
     const backup = BACKUP.exec(path)
     if (backup) {
@@ -298,14 +309,15 @@ async function reportBackup(
   id: string,
   value: Record<string, unknown>
 ): Promise<Response> {
-  only(value, ['state', 'object'])
+  only(value, ['state', 'object', 'report'])
   const { state } = value
   const object = value.object ?? null
+  const report = value.report ?? null
   if (state !== 'running' && state !== 'done' && state !== 'failed')
     throw new BadRequest('state is running, done or failed')
   const row = await db
     .prepare(
-      'SELECT box_id, kind, state, object FROM backup_requests WHERE id = ?'
+      'SELECT box_id, kind, state, object, report FROM backup_requests WHERE id = ?'
     )
     .bind(id)
     .first<{
@@ -313,8 +325,40 @@ async function reportBackup(
       kind: string
       state: string
       object: string | null
+      report: string | null
     }>()
   if (!row) return json({ error: 'not found' }, 404)
+  let reportText: string | null = null
+  if (report !== null) {
+    reportText = JSON.stringify(report)
+    if (
+      row.kind !== 'import' ||
+      state === 'running' ||
+      typeof report !== 'object' ||
+      Array.isArray(report) ||
+      reportText.length > MAX_REPORT
+    )
+      throw new BadRequest("report is the finished import job's report")
+  }
+  if (row.kind === 'import') {
+    if (object !== null) throw new BadRequest('an import names no object')
+    const finished = row.state === 'done' || row.state === 'failed'
+    if (finished) {
+      if (row.state === state) return json({ id, state })
+      return json({ error: 'the ask is finished' }, 409)
+    }
+    if (row.state !== 'queued' && row.state !== 'running')
+      return json({ error: 'the upload is not finished' }, 409)
+    await db
+      .prepare(
+        'UPDATE backup_requests SET state = ?, report = ?, updated_at = ? WHERE id = ?'
+      )
+      .bind(state, reportText, Date.now(), id)
+      .run()
+    // The upload holds the person's agent data: it goes once the job ends.
+    if (state !== 'running' && row.object) await exports?.delete(row.object)
+    return json({ id, state })
+  }
   if (object !== null) {
     if (
       row.kind !== 'export' ||
@@ -343,6 +387,36 @@ async function reportBackup(
     .bind(state, object, Date.now(), id)
     .run()
   return json({ id, state })
+}
+
+// The uploaded archive of a running import ask, for the runner to take to
+// the box (routes/backups.ts writes imports/<box>/<request id>.tar.gz).
+async function importArchive(
+  db: D1Database,
+  exports: R2Bucket | undefined,
+  id: string
+): Promise<Response> {
+  if (!exports) return json({ error: 'not found' }, 404)
+  const row = await db
+    .prepare(
+      'SELECT box_id, kind, state, object FROM backup_requests WHERE id = ?'
+    )
+    .bind(id)
+    .first<{ box_id: string; kind: string; state: string; object: string }>()
+  if (!row || row.kind !== 'import') return json({ error: 'not found' }, 404)
+  if (row.state !== 'running')
+    return json({ error: 'report the import running first' }, 409)
+  if (row.object !== `imports/${row.box_id}/${id}.tar.gz`)
+    return json({ error: 'not found' }, 404)
+  const file = await exports.get(row.object)
+  if (!file) return json({ error: 'not found' }, 404)
+  return new Response(file.body, {
+    headers: {
+      'content-type': 'application/gzip',
+      'content-length': String(file.size),
+      'cache-control': 'no-store',
+    },
+  })
 }
 
 // What the runner saw on a box: schedule on or off, and its backups.

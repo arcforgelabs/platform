@@ -159,7 +159,7 @@ export type ClawBackups = {
   keeps: string
   points: BackupPoint[]
   // A job the gateway has not finished yet: one at a time per claw.
-  job?: { kind: BackupJob; state: 'queued' | 'running' }
+  job?: { kind: BackupJob; state: 'uploading' | 'queued' | 'running' }
   restore?: { state: 'running' | 'done' | 'failed'; point: string; at: string }
   // The latest export; a done one downloads for one day.
   export?: {
@@ -169,10 +169,27 @@ export type ClawBackups = {
   }
   // The latest Update OpenClaw job.
   update?: { state: 'queued' | 'running' | 'done' | 'failed'; at: string }
+  // The latest import of a stock archive into this claw (its agent is
+  // replaced). report: counts and names only, when the job has ended.
+  import?: {
+    id: string
+    state: 'uploading' | 'queued' | 'running' | 'done' | 'failed'
+    at: string
+    report?: ImportReport
+  }
+}
+
+export type ImportReport = {
+  result?: 'ok' | 'failed'
+  reason?: string
+  imported?: string
+  plugins?: string[]
+  channels?: string[]
+  state_files?: number
 }
 
 export type BackupJob =
-  'on' | 'off' | 'now' | 'restore' | 'delete' | 'export' | 'update'
+  'on' | 'off' | 'now' | 'restore' | 'delete' | 'export' | 'update' | 'import'
 
 function demoOr<T>(data: T, path: string) {
   return () => (demo ? Promise.resolve(data) : getJson<T>(path))

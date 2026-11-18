@@ -22983,6 +22983,15 @@ var ONE = new RegExp(`^/api/backups/${BOX}/${POINT}$`);
 var EXPORT = new RegExp(`^/api/claws/${BOX}/export$`);
 var DOWNLOAD = new RegExp(`^/api/claws/${BOX}/export/${UUID2}$`);
 var UPDATE = new RegExp(`^/api/claws/${BOX}/update$`);
+var IMPORT = new RegExp(`^/api/claws/${BOX}/import$`);
+var IMPORT_PART = new RegExp(
+  `^/api/claws/${BOX}/import/${UUID2}/(\\d{1,5})$`
+);
+var IMPORT_DONE = new RegExp(`^/api/claws/${BOX}/import/${UUID2}/done$`);
+var IMPORT_MAX_BYTES = 5 * 1024 ** 3;
+var IMPORT_PART_BYTES = 32 * 1024 * 1024;
+var MAX_PARTS = Math.ceil(IMPORT_MAX_BYTES / IMPORT_PART_BYTES);
+var UPLOAD_LIFE_MS = 24 * 60 * 60 * 1e3;
 var EXPORT_LIFE_MS = 24 * 60 * 60 * 1e3;
 var BadRequest = class extends Error {
   static {
@@ -23021,13 +23030,17 @@ async function managedBox(ctx, boxId) {
 }
 __name(managedBox, "managedBox");
 async function openRequest(db, boxId) {
+  await db.prepare(
+    `UPDATE backup_requests SET state = 'failed', updated_at = ?1
+        WHERE box_id = ?2 AND state = 'uploading' AND updated_at < ?3`
+  ).bind(Date.now(), boxId, Date.now() - UPLOAD_LIFE_MS).run();
   return db.prepare(
     `SELECT id, kind, state FROM backup_requests
-        WHERE box_id = ? AND state IN ('queued', 'running') LIMIT 1`
+        WHERE box_id = ? AND state IN ('uploading', 'queued', 'running') LIMIT 1`
   ).bind(boxId).first();
 }
 __name(openRequest, "openRequest");
-async function ask(ctx, db, record, kind, point = null) {
+async function ask(ctx, db, record, kind, point = null, start2) {
   const open2 = await openRequest(db, record.name);
   if (open2)
     return json(
@@ -23038,19 +23051,22 @@ async function ask(ctx, db, record, kind, point = null) {
     );
   const id = crypto.randomUUID();
   const now = Date.now();
+  const extra = start2 ? await start2(id) : {};
   await db.prepare(
     `INSERT INTO backup_requests
-         (id, account_id, box_id, kind, point, state, requested_by, requested_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?)`
+         (id, account_id, box_id, kind, point, state, requested_by, requested_at, updated_at, object)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).bind(
     id,
     record.account,
     record.name,
     kind,
     point,
+    start2 ? "uploading" : "queued",
     ctx.identity.uid ?? "",
     now,
-    now
+    now,
+    start2 ? importObject(record.name, id) : null
   ).run();
   await audit(
     ctx,
@@ -23058,9 +23074,100 @@ async function ask(ctx, db, record, kind, point = null) {
     kind === "update" ? "box.update" : `backup.${kind}`,
     point ? `${record.name}/${point}` : record.name
   );
+  if (start2) return json({ request: id, state: "uploading", ...extra }, 201);
   return json({ request: id, state: "queued" }, 202);
 }
 __name(ask, "ask");
+var importObject = /* @__PURE__ */ __name((box, id) => `imports/${box}/${id}.tar.gz`, "importObject");
+function startImport(ctx, db, record, value) {
+  only(value, ["bytes"]);
+  const { bytes } = value;
+  if (typeof bytes !== "number" || !Number.isInteger(bytes) || bytes < 1)
+    throw new BadRequest('send {"bytes": the archive size}');
+  if (bytes > IMPORT_MAX_BYTES)
+    return Promise.resolve(
+      json({ error: "The archive is larger than 5 GB." }, 413)
+    );
+  const exports = ctx.exports;
+  if (!exports) throw new HttpError(404, "not found");
+  return ask(ctx, db, record, "import", null, async (id) => {
+    const upload = await exports.createMultipartUpload(
+      importObject(record.name, id),
+      { httpMetadata: { contentType: "application/gzip" } }
+    );
+    return { upload: upload.uploadId, part_bytes: IMPORT_PART_BYTES };
+  });
+}
+__name(startImport, "startImport");
+async function uploading(db, box, id) {
+  const row = await db.prepare(
+    `SELECT state, object FROM backup_requests
+        WHERE id = ? AND box_id = ? AND kind = 'import'`
+  ).bind(id, box).first();
+  if (!row) throw new HttpError(404, "not found");
+  if (row.state !== "uploading") throw new BadRequest("this upload is finished");
+  return row.object;
+}
+__name(uploading, "uploading");
+async function putImportPart(ctx, db, record, id, n, request) {
+  const exports = ctx.exports;
+  if (!exports) throw new HttpError(404, "not found");
+  const uploadId = ctx.url.searchParams.get("upload") ?? "";
+  const length = Number(request.headers.get("content-length") ?? "NaN");
+  if (n < 1 || n > MAX_PARTS) throw new BadRequest(`part is 1 to ${MAX_PARTS}`);
+  if (!uploadId || uploadId.length > 1024)
+    throw new BadRequest("name the upload");
+  if (!Number.isInteger(length) || length < 1 || length > IMPORT_PART_BYTES)
+    throw new BadRequest("a part is 1 byte to 32 MiB");
+  const key = await uploading(db, record.name, id);
+  const bytes = await request.arrayBuffer();
+  if (bytes.byteLength !== length) throw new BadRequest("send the whole part");
+  const part = await exports.resumeMultipartUpload(key, uploadId).uploadPart(n, bytes);
+  return json({ part: part.partNumber, etag: part.etag });
+}
+__name(putImportPart, "putImportPart");
+async function finishImport(ctx, db, record, id, value) {
+  const exports = ctx.exports;
+  if (!exports) throw new HttpError(404, "not found");
+  only(value, ["upload", "parts"]);
+  const { upload, parts } = value;
+  if (typeof upload !== "string" || !upload || upload.length > 1024)
+    throw new BadRequest("name the upload");
+  if (!Array.isArray(parts) || parts.length < 1 || parts.length > MAX_PARTS)
+    throw new BadRequest("parts is a list of {part, etag}");
+  const list2 = parts.map((p, i) => {
+    const { part, etag } = p ?? {};
+    if (part !== i + 1 || typeof etag !== "string" || etag.length > 256)
+      throw new BadRequest("parts is a list of {part, etag}, in order");
+    return { partNumber: part, etag };
+  });
+  const key = await uploading(db, record.name, id);
+  const done2 = await exports.resumeMultipartUpload(key, upload).complete(list2);
+  if (done2.size > IMPORT_MAX_BYTES) {
+    await exports.delete(key);
+    await db.prepare(
+      `UPDATE backup_requests SET state = 'failed', updated_at = ? WHERE id = ?`
+    ).bind(Date.now(), id).run();
+    return json({ error: "The archive is larger than 5 GB." }, 413);
+  }
+  await db.prepare(
+    `UPDATE backup_requests SET state = 'queued', updated_at = ?
+        WHERE id = ? AND state = 'uploading'`
+  ).bind(Date.now(), id).run();
+  await audit(ctx, record.account, "backup.import", `${record.name}/${id}`);
+  return json({ request: id, state: "queued" }, 202);
+}
+__name(finishImport, "finishImport");
+function report(text3) {
+  if (!text3) return null;
+  try {
+    const value = JSON.parse(text3);
+    return typeof value === "object" && value && !Array.isArray(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+__name(report, "report");
 function points(text3) {
   if (!text3) return [];
   try {
@@ -23081,11 +23188,14 @@ async function list(ctx, db) {
   for (const r of boxes) {
     const seen = await db.prepare("SELECT state, points FROM box_backups WHERE box_id = ?").bind(r.name).first();
     const recent = await db.prepare(
-      `SELECT id, kind, point, state, updated_at, object FROM backup_requests
+      `SELECT id, kind, point, state, updated_at, object, report FROM backup_requests
           WHERE box_id = ? ORDER BY requested_at DESC LIMIT 20`
     ).bind(r.name).all();
     const rows2 = recent.results;
-    const open2 = rows2.find((q) => q.state === "queued" || q.state === "running");
+    const open2 = rows2.find(
+      (q) => q.state === "uploading" || q.state === "queued" || q.state === "running"
+    );
+    const imported = rows2.find((q) => q.kind === "import");
     const restore = rows2.find((q) => q.kind === "restore");
     const exported = rows2.find((q) => q.kind === "export");
     const updated = rows2.find((q) => q.kind === "update");
@@ -23116,6 +23226,14 @@ async function list(ctx, db) {
         update: {
           state: updated.state,
           at: new Date(updated.updated_at).toISOString()
+        }
+      } : {},
+      ...imported ? {
+        import: {
+          id: imported.id,
+          state: imported.state,
+          at: new Date(imported.updated_at).toISOString(),
+          ...imported.report ? { report: report(imported.report) } : {}
         }
       } : {}
     });
@@ -23164,7 +23282,10 @@ var handleBackups = /* @__PURE__ */ __name(async (request, ctx) => {
     one: ONE.exec(path),
     exp: EXPORT.exec(path),
     dl: DOWNLOAD.exec(path),
-    update: UPDATE.exec(path)
+    update: UPDATE.exec(path),
+    imp: IMPORT.exec(path),
+    part: IMPORT_PART.exec(path),
+    impDone: IMPORT_DONE.exec(path)
   };
   if (!Object.values(m).some(Boolean)) return null;
   if (!ctx.db || !ctx.dir) return json({ error: "not connected" }, 404);
@@ -23194,7 +23315,33 @@ var handleBackups = /* @__PURE__ */ __name(async (request, ctx) => {
       await managedBox(ctx, m.one[1]);
       return notYet();
     }
+    if (m.part) {
+      if (method !== "PUT") return json({ error: "method not allowed" }, 405);
+      const record = await managedBox(ctx, m.part[1]);
+      return await putImportPart(
+        ctx,
+        db,
+        record,
+        m.part[2],
+        Number(m.part[3]),
+        request
+      );
+    }
     if (method !== "POST") return json({ error: "method not allowed" }, 405);
+    if (m.imp) {
+      const record = await managedBox(ctx, m.imp[1]);
+      return await startImport(ctx, db, record, await body2(request));
+    }
+    if (m.impDone) {
+      const record = await managedBox(ctx, m.impDone[1]);
+      return await finishImport(
+        ctx,
+        db,
+        record,
+        m.impDone[2],
+        await body2(request)
+      );
+    }
     if (m.now) return await ask(ctx, db, await managedBox(ctx, m.now[1]), "now");
     if (m.exp)
       return await ask(ctx, db, await managedBox(ctx, m.exp[1]), "export");
@@ -23972,8 +24119,10 @@ var BACKUP = new RegExp(`^/api/runner/backups/${UUID3}$`);
 var UPLOAD = new RegExp(`^/api/runner/backups/${UUID3}/upload$`);
 var PART = new RegExp(`^/api/runner/backups/${UUID3}/upload/(\\d{1,5})$`);
 var UPLOAD_DONE = new RegExp(`^/api/runner/backups/${UUID3}/upload/done$`);
+var IMPORT_GET = new RegExp(`^/api/runner/backups/${UUID3}/import$`);
+var MAX_REPORT2 = 8 * 1024;
 var PART_BYTES = 32 * 1024 * 1024;
-var MAX_PARTS = 1e4;
+var MAX_PARTS2 = 1e4;
 var BOX_BACKUPS = /^\/api\/runner\/boxes\/([bc][0-9a-hjkmnp-tv-z]{5})\/backups$/;
 var EXPORT_OBJECT = /^exports\/[bc][0-9a-hjkmnp-tv-z]{5}\/[0-9a-f-]{36}\.tar\.gz$/;
 var POINT_KINDS = ["scheduled", "manual", "before-restore"];
@@ -24040,6 +24189,12 @@ async function handleRunner(request, env, deps = {}) {
       if (request.method !== "GET")
         return json({ error: "method not allowed" }, 405);
       return json({ requests: await openBackups(db) });
+    }
+    const imp = IMPORT_GET.exec(path);
+    if (imp) {
+      if (request.method !== "GET")
+        return json({ error: "method not allowed" }, 405);
+      return await importArchive(db, env.BOX_EXPORTS, imp[1]);
     }
     const backup = BACKUP.exec(path);
     if (backup) {
@@ -24171,15 +24326,37 @@ async function openBackups(db) {
 }
 __name(openBackups, "openBackups");
 async function reportBackup(db, exports, id, value) {
-  only2(value, ["state", "object"]);
+  only2(value, ["state", "object", "report"]);
   const { state } = value;
   const object = value.object ?? null;
+  const report2 = value.report ?? null;
   if (state !== "running" && state !== "done" && state !== "failed")
     throw new BadRequest3("state is running, done or failed");
   const row = await db.prepare(
-    "SELECT box_id, kind, state, object FROM backup_requests WHERE id = ?"
+    "SELECT box_id, kind, state, object, report FROM backup_requests WHERE id = ?"
   ).bind(id).first();
   if (!row) return json({ error: "not found" }, 404);
+  let reportText = null;
+  if (report2 !== null) {
+    reportText = JSON.stringify(report2);
+    if (row.kind !== "import" || state === "running" || typeof report2 !== "object" || Array.isArray(report2) || reportText.length > MAX_REPORT2)
+      throw new BadRequest3("report is the finished import job's report");
+  }
+  if (row.kind === "import") {
+    if (object !== null) throw new BadRequest3("an import names no object");
+    const finished2 = row.state === "done" || row.state === "failed";
+    if (finished2) {
+      if (row.state === state) return json({ id, state });
+      return json({ error: "the ask is finished" }, 409);
+    }
+    if (row.state !== "queued" && row.state !== "running")
+      return json({ error: "the upload is not finished" }, 409);
+    await db.prepare(
+      "UPDATE backup_requests SET state = ?, report = ?, updated_at = ? WHERE id = ?"
+    ).bind(state, reportText, Date.now(), id).run();
+    if (state !== "running" && row.object) await exports?.delete(row.object);
+    return json({ id, state });
+  }
   if (object !== null) {
     if (row.kind !== "export" || state !== "done" || typeof object !== "string" || !EXPORT_OBJECT.test(object) || !object.startsWith(`exports/${row.box_id}/${id}`))
       throw new BadRequest3(
@@ -24200,6 +24377,27 @@ async function reportBackup(db, exports, id, value) {
   return json({ id, state });
 }
 __name(reportBackup, "reportBackup");
+async function importArchive(db, exports, id) {
+  if (!exports) return json({ error: "not found" }, 404);
+  const row = await db.prepare(
+    "SELECT box_id, kind, state, object FROM backup_requests WHERE id = ?"
+  ).bind(id).first();
+  if (!row || row.kind !== "import") return json({ error: "not found" }, 404);
+  if (row.state !== "running")
+    return json({ error: "report the import running first" }, 409);
+  if (row.object !== `imports/${row.box_id}/${id}.tar.gz`)
+    return json({ error: "not found" }, 404);
+  const file = await exports.get(row.object);
+  if (!file) return json({ error: "not found" }, 404);
+  return new Response(file.body, {
+    headers: {
+      "content-type": "application/gzip",
+      "content-length": String(file.size),
+      "cache-control": "no-store"
+    }
+  });
+}
+__name(importArchive, "importArchive");
 async function reportBox(db, boxId, value) {
   only2(value, ["state", "points"]);
   if (value.state !== "on" && value.state !== "off")
@@ -24243,7 +24441,7 @@ async function putPart(db, exports, id, n, request) {
   if (!exports) return json({ error: "not found" }, 404);
   const uploadId = new URL(request.url).searchParams.get("upload") ?? "";
   const length = Number(request.headers.get("content-length") ?? "NaN");
-  if (n < 1 || n > MAX_PARTS) throw new BadRequest3("part is 1 to 10000");
+  if (n < 1 || n > MAX_PARTS2) throw new BadRequest3("part is 1 to 10000");
   if (!uploadId || uploadId.length > 1024)
     throw new BadRequest3("name the upload");
   if (!Number.isInteger(length) || length < 1 || length > PART_BYTES)
@@ -24261,7 +24459,7 @@ async function finishUpload(db, exports, id, value) {
   const { upload, parts } = value;
   if (typeof upload !== "string" || !upload || upload.length > 1024)
     throw new BadRequest3("name the upload");
-  if (!Array.isArray(parts) || parts.length < 1 || parts.length > MAX_PARTS)
+  if (!Array.isArray(parts) || parts.length < 1 || parts.length > MAX_PARTS2)
     throw new BadRequest3("parts is a list of {part, etag}");
   const list2 = parts.map((p, i) => {
     const { part, etag } = p ?? {};
@@ -24288,6 +24486,8 @@ var routes = [
   handleMeAccount
 ];
 var MAX_BODY2 = 8 * 1024;
+var MAX_IMPORT_DONE_BODY = 32 * 1024;
+var IMPORT_DONE_PATH = /^\/api\/claws\/[bc][0-9a-hjkmnp-tv-z]{5}\/import\/[0-9a-f-]{36}\/done$/;
 function writeRefused(request, env) {
   if (request.method === "GET" || request.method === "HEAD") return null;
   if (!["POST", "PUT", "DELETE"].includes(request.method))
@@ -24297,17 +24497,26 @@ function writeRefused(request, env) {
     return json({ error: "forbidden" }, 403);
   const type = request.headers.get("content-type") ?? "";
   const length = Number(request.headers.get("content-length") ?? "0");
+  const path = new URL(request.url).pathname;
+  if (request.method === "PUT" && IMPORT_PART.test(path)) {
+    if (type !== "application/octet-stream")
+      return json({ error: "unsupported media type" }, 415);
+    if (!Number.isFinite(length) || length > IMPORT_PART_BYTES)
+      return json({ error: "too large" }, 413);
+    return null;
+  }
   if (request.method !== "DELETE" && !type.startsWith("application/json"))
     return json({ error: "unsupported media type" }, 415);
-  if (!Number.isFinite(length) || length > MAX_BODY2)
+  const max = IMPORT_DONE_PATH.test(path) ? MAX_IMPORT_DONE_BODY : MAX_BODY2;
+  if (!Number.isFinite(length) || length > max)
     return json({ error: "too large" }, 413);
   return null;
 }
 __name(writeRefused, "writeRefused");
 async function handleApi(request, env, deps = {}) {
   const url = new URL(request.url);
-  const report = url.pathname === "/api/errors";
-  const refused = report ? null : writeRefused(request, env);
+  const report2 = url.pathname === "/api/errors";
+  const refused = report2 ? null : writeRefused(request, env);
   if (refused) return refused;
   let identity;
   try {
@@ -24319,7 +24528,7 @@ async function handleApi(request, env, deps = {}) {
     if (e instanceof AccessError) return json({ error: "not signed in" }, 401);
     throw e;
   }
-  if (report) return handleErrorReport(request, env, deps.fetcher);
+  if (report2) return handleErrorReport(request, env, deps.fetcher);
   const dir = deps.directory === void 0 ? directoryFrom(env) : deps.directory;
   const ctx = {
     url,
