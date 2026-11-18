@@ -97,6 +97,7 @@ Never ask him to copy a value, paste at a prompt, or run a command.
 |---|---|
 | Order of all steps | the master build order issue (private tracker) |
 | Live and current state, dated | [state.md](state.md) |
+| Samuel's build board: source, update steps, rules | [build-board.md](build-board.md) |
 | Every long-lived key: owner, expiry, rotation | [docs/secrets/register.toml](../secrets/register.toml) |
 | Secret values | OpenBao (prod-forge-openbao). SOPS in `secrets/` for bootstrap only. Stack keys are files in `/etc/arcforge/secrets/platform/` on the gateway. |
 | Who may run what on the gateway | `ansible/roles/gateway-runner/templates/sudoers-operators.j2` and `platform_mint_scripts` in its `defaults/main.yml` |
