@@ -30,6 +30,7 @@ allows it.
 | 17 Nov 23:27 | Same for Lossless (`@martian-engineering/lossless-claw`). |
 | 17 Nov 23:48 | Use the most robust upstream path; if skills need brew, install brew by default on new boxes. |
 | 17 Nov 23:53 | Offer two modes at install: Limited Access (sandbox, with a minimum usable default: internet, summarize, Knowledge working) and Full Access (guardrails off). Not yet built; see "Open". |
+| 18 Nov 00:08 | Default access mode for new boxes: Limited Access (admin chats on the host; member chats sandboxed with internet). Full Access is an install option. |
 | 17 Nov 23:58 to 18 Nov 00:00 | A support lane that opens the support grant from a simple console UI is V0 and first priority: Samuel must help other people's boxes and his own. |
 
 ## Done
@@ -84,7 +85,7 @@ allows it.
    {until, granted_by, record}` to `customers/c235hc.yaml`, plan and apply
    `tofu/customers`, then a role run.
 2. Merge #1533 when Samuel types `Merge 1533`.
-3. Access modes: Samuel picks the default. Proposal (not approved):
+3. Access modes: Samuel chose Limited Access as the default (18 Nov 00:08). Build it:
    Limited Access = agent sandbox `off`, member role `sandbox: required`
    with Docker `bridge` network, administrators on the host (Knowledge,
    scribes, brew work for them; members get internet but not Knowledge).
