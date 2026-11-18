@@ -5,9 +5,9 @@ import { Button } from '@/components/ui/button'
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -19,8 +19,19 @@ type Support = {
 }
 
 // No optimistic "access open/closed": a requested grant is not a host receipt.
-export function SupportAccess({ box, label }: { box: string; label: string }) {
-  const [open, setOpen] = useState(false)
+export function SupportAccess({
+  box,
+  label,
+  open,
+  onOpenChange,
+  onCloseAutoFocus,
+}: {
+  box: string
+  label: string
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  onCloseAutoFocus: (event: Event) => void
+}) {
   const [until, setUntil] = useState('')
   const [reason, setReason] = useState('')
   const path = '/api/claws/' + encodeURIComponent(box) + '/support'
@@ -48,18 +59,18 @@ export function SupportAccess({ box, label }: { box: string; label: string }) {
     onSettled: () => query.refetch(),
   })
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button variant='outline'>Support access</Button>
-      </DialogTrigger>
-      <DialogContent className='max-h-[90dvh] overflow-y-auto'>
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent
+        className='max-h-[90dvh] overflow-y-auto'
+        onCloseAutoFocus={onCloseAutoFocus}
+      >
         <DialogHeader>
           <DialogTitle className='pe-6'>Support access — {label}</DialogTitle>
+          <DialogDescription className='text-foreground'>
+            Allow Arc Forge support to use SSH on this box. This does not give
+            access to the customer app.
+          </DialogDescription>
         </DialogHeader>
-        <p className='text-sm'>
-          Allow Arc Forge support to use SSH on this box. This does not give
-          access to the customer app.
-        </p>
         <p className='text-sm'>
           Ending or expiry blocks new SSH connections only. Existing sessions
           and multiplexed connections can continue. Contact support if these

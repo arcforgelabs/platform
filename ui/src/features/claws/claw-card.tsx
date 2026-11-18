@@ -1,5 +1,6 @@
+import { useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
-import { ArchiveRestore, Ellipsis, RefreshCw } from 'lucide-react'
+import { ArchiveRestore, Ellipsis, RefreshCw, Shield } from 'lucide-react'
 import { toast } from 'sonner'
 import { agentPalette } from '@/lib/agent-palette'
 import { type Claw } from '@/lib/api'
@@ -171,8 +172,7 @@ export function ClawStatus({ claw }: { claw: Claw }) {
   )
 }
 
-// Open is the one action on the card, with the OpenClaw lobster. View backups
-// (Export lives there) and later actions sit in the "more" menu, so they do not compete with Open.
+// Open is the primary action. The three-dot menu holds management tools.
 export function ClawActions({
   claw,
   grow = true,
@@ -182,6 +182,8 @@ export function ClawActions({
 }) {
   const { managed, update } = useUpdateState(claw.name)
   const updateClaw = useUpdateClaw()
+  const [supportOpen, setSupportOpen] = useState(false)
+  const menuButton = useRef<HTMLButtonElement>(null)
   const busy =
     updateClaw.isPending ||
     update?.state === 'queued' ||
@@ -201,44 +203,64 @@ export function ClawActions({
           <OpenClawMark className='size-4' /> Open
         </a>
       </Button>
-      <DropdownMenu modal={false}>
-        <DropdownMenuTrigger asChild>
-          <Button
-            variant='ghost'
-            size='icon'
-            className={cn('rounded-full', grow && 'ms-auto')}
-            aria-label={`More for ${claw.label}`}
-          >
-            <Ellipsis />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align='end'>
-          <DropdownMenuItem asChild>
-            <Link to='/backups' search={{ agent: claw.name }}>
-              <ArchiveRestore /> View backups
-            </Link>
-          </DropdownMenuItem>
-          {/* Owners and Admins only. Stock `openclaw update` on the box's own
-              channel; the agent restarts for about a minute. */}
-          {managed && (
-            <DropdownMenuItem
-              disabled={busy}
-              onSelect={() =>
-                updateClaw.mutate(claw.name, {
-                  onSuccess: () =>
-                    toast.success(
-                      `Update asked for ${claw.label}. It restarts for about a minute when the update runs.`
-                    ),
-                  onError: (e: Error) => toast.error(e.message),
-                })
-              }
+      {managed && (
+        <>
+          <DropdownMenu modal={false}>
+            <DropdownMenuTrigger asChild>
+              <Button
+                ref={menuButton}
+                variant='ghost'
+                size='icon'
+                className={cn('rounded-full', grow && 'ms-auto')}
+                aria-label={`More for ${claw.label}`}
+              >
+                <Ellipsis />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align='end'
+              onCloseAutoFocus={(e) => {
+                if (supportOpen) e.preventDefault()
+              }}
             >
-              <RefreshCw /> Update OpenClaw
-            </DropdownMenuItem>
-          )}
-        </DropdownMenuContent>
-      </DropdownMenu>
-      {managed && <SupportAccess box={claw.name} label={claw.label} />}
+              <DropdownMenuItem asChild>
+                <Link to='/agents' search={{ backup: claw.name }}>
+                  <ArchiveRestore /> View backups
+                </Link>
+              </DropdownMenuItem>
+              {/* Owners and Admins only. Stock `openclaw update` on the box's own
+              channel; the agent restarts for about a minute. */}
+              <DropdownMenuItem
+                disabled={busy}
+                onSelect={() =>
+                  updateClaw.mutate(claw.name, {
+                    onSuccess: () =>
+                      toast.success(
+                        `Update asked for ${claw.label}. It restarts for about a minute when the update runs.`
+                      ),
+                    onError: (e: Error) => toast.error(e.message),
+                  })
+                }
+              >
+                <RefreshCw /> Update OpenClaw
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setSupportOpen(true)}>
+                <Shield /> Support access
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <SupportAccess
+            box={claw.name}
+            label={claw.label}
+            open={supportOpen}
+            onOpenChange={setSupportOpen}
+            onCloseAutoFocus={(e) => {
+              e.preventDefault()
+              menuButton.current?.focus()
+            }}
+          />
+        </>
+      )}
     </>
   )
 }

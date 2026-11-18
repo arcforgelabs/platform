@@ -206,9 +206,32 @@ describe('backup routes', () => {
       expect(res.status).toBe(200)
       const boxes = (await res.json()) as Listed[]
       expect(boxes.map((b) => b.claw)).toEqual(['cqrs00', 'b4x9tz'])
-      expect(boxes[0]).toMatchObject({ state: 'on', points: [] })
+      expect(boxes[0]).toMatchObject({
+        state: 'on',
+        points: [],
+        importAvailable: true,
+      })
     }
     expect(await (await call(USER, '/api/backups')).json()).toEqual([])
+  })
+
+  it('reports import unavailable without archive storage and rejects the upload', async () => {
+    const withoutStorage = env({ BOX_EXPORTS: undefined })
+    const [box] = (await (
+      await call(OWNER, '/api/backups', 'GET', undefined, withoutStorage)
+    ).json()) as Listed[]
+    expect(box).toMatchObject({ importAvailable: false })
+    expect(
+      (
+        await call(
+          OWNER,
+          `/api/claws/${box.claw}/import`,
+          'POST',
+          { bytes: 20 },
+          withoutStorage
+        )
+      ).status
+    ).toBe(404)
   })
 
   it('a User or an outsider cannot act on a box; another account is not found', async () => {

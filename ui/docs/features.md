@@ -50,9 +50,8 @@ The sign-in tests run on a real Keycloak 26.8.1 with a realm that copies
 | Export an agent (every plan)            | Agents, `/` → Export                 | stock `openclaw backup create` | `src/features/claws/index.test.tsx` | Demo |
 | Find an agent; cards or a list         | Agents, `/` → search, view switch    | none (the view stays on this device) | `src/features/claws/index.test.tsx`                         | Live    |
 | Create an agent                         | Agents, `/` → Create agent           | the Buy page, `/buy`                 | `src/features/claws/index.test.tsx`                         | Live    |
-| Back up (on by default), restore, delete or download | Backups, `/backups` | `/api/backups` and backup routes | `src/features/backups/index.test.tsx` | Demo |
-| See my apps and care plans              | Apps, `/apps`                        | `/api/apps` (Stripe)                 | `src/features/apps/index.test.tsx`                          | Demo    |
-| Start or change a care plan             | Apps, `/apps` → Details              | Stripe checkout                      | none                                                        | Planned |
+| Manage backups for one agent | Agents → More → View backups | `/api/backups` and backup routes | `src/features/backups/index.test.tsx` | Live backup controls; restore through Support |
+| Import an archive into a selected agent | Agents → Import agent | `/api/claws/:box/import` | `src/features/backups/index.test.tsx` | Requires archive storage |
 | See support requests and progress       | Support, `/support`                  | `/api/support` (support relay)       | `src/features/support/index.test.tsx`                       | Demo    |
 | Preview a new support request           | Support, `/support`                  | demo cache only; relay deferred      | `src/features/support/new-request.test.tsx`                 | Demo    |
 | Add a support note                      | Support, `/support`                  | support relay                        | none                                                        | Planned |
@@ -66,7 +65,6 @@ The sign-in tests run on a real Keycloak 26.8.1 with a realm that copies
 | Know Arc Forge staff; open the Arc Forge account first | profile menu, Team | `/api/me` `staff` (`STAFF_ACCOUNT_ID`) | `worker/index.test.ts`, `worker/routes/team.test.ts` | Built, not live |
 | Suggest two-step sign-in, with Skip      | Agents, `/`                           | `/api/me` `accountsUrl`              | `src/features/claws/index.test.tsx`                         | Live    |
 | Change the theme on this device         | Appearance, `/settings/appearance`   | none (browser only)                  | `src/features/settings/appearance/appearance.test.tsx`      | Live    |
-| Preview reports and delivery opt-in      | `/reports`, `/reports/<period>`       | `/api/reports`, `/api/report-preferences` reads; demo writes | `src/features/reports/index.test.tsx`, `e2e/demo-reports.browser.ts` | Demo |
 | Sign out                                | profile menu                         | `/cdn-cgi/access/logout`             | none                                                        | Live    |
 
 ### Customer accounts
