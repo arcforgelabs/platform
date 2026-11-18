@@ -10,6 +10,9 @@ four commands on its named stacks. Only the platform-tofu boundary is replaced.
 import importlib.machinery
 import importlib.util
 import json
+import copy
+import os
+import tempfile
 from pathlib import Path
 import re
 import subprocess
@@ -191,6 +194,66 @@ class Customers(unittest.TestCase):
             run.assert_not_called()
 
 
+class SupportOwnState(unittest.TestCase):
+    """The activation may only add the existing support attachment to SSH."""
+
+    def shown(self):
+        before = {"domain": "c235hc-ssh.example", "policies": [{"id": "build", "precedence": 1}]}
+        after = dict(before, policies=[*before["policies"], {"id": "support", "precedence": 2}])
+        shown = plan(typed(ra.SUPPORT_SSH, ["update"]))
+        shown["resource_changes"][0]["change"].update(before=before, after=after, after_unknown={"id": False})
+        shown["planned_values"] = {"root_module": {"child_modules": [{"resources": [{
+            "address": 'module.team_server["c235hc"].module.edge.cloudflare_zero_trust_access_policy.support',
+            "values": {"id": "support"}}]}]}}
+        return shown
+
+    def test_saved_support_plan_and_distinct_authority_escapes(self):
+        shown = self.shown()
+        self.assertEqual(ra.counts(shown, ra.SUPPORT_STACK), (0, 1))
+        bad = []
+        for address in (ra.SUPPORT_SSH.replace("c235hc", "c0test"), ra.SUPPORT_SSH.replace("ssh[0]", "gateway")):
+            x = copy.deepcopy(shown); x["resource_changes"][0]["address"] = address; bad.append(x)
+        for actions in (["create"], ["delete"], ["delete", "create"], ["forget"]):
+            x = copy.deepcopy(shown); x["resource_changes"][0]["change"]["actions"] = actions; bad.append(x)
+        for field, value in (("domain", "open.example"), ("policies", [{"id": "outsider", "precedence": 1}])):
+            x = copy.deepcopy(shown); x["resource_changes"][0]["change"]["after"][field] = value; bad.append(x)
+        x = copy.deepcopy(shown); x["resource_changes"][0]["change"]["after_unknown"] = {"policies": True}; bad.append(x)
+        x = copy.deepcopy(shown); x["resource_changes"].append(typed("linode_instance.host", ["update"])); bad.append(x)
+        for x in bad:
+            with self.subTest(plan=x), self.assertRaises(ra.Refused):
+                ra.counts(x, ra.SUPPORT_STACK)
+
+    def test_exact_saved_plan_apply_records_floor_and_reconciles(self):
+        calls = []
+        shown = [self.shown(), plan()]
+        ra.SOURCE_SHA = SHA
+        ra.STATE_LOCK = 8
+        ra.RS = types.SimpleNamespace(PATH="/usr/bin:/bin", record=lambda sha, path: calls.append(("floor", sha)))
+        def boundary(argv, **kwargs):
+            self.assertEqual(argv[2], "tofu/customers@box-c235hc")
+            self.assertEqual(kwargs["pass_fds"], (8,))
+            calls.append((argv[3],))
+            return subprocess.CompletedProcess(argv, 0, stdout=json.dumps(shown.pop(0)) if argv[3] == "show" else "")
+        with patch.object(ra.subprocess, "run", side_effect=boundary):
+            self.assertEqual(ra.run(ra.SUPPORT_STACK, (0, 1), "/unused"), 0)
+        self.assertEqual(calls, [("init",), ("plan",), ("show",), ("floor", SHA), ("apply",), ("plan",), ("show",)])
+
+    def test_real_shell_lock_handoff_rejects_a_different_state(self):
+        text = (FILES / "platform-tofu").read_text()
+        fn = text[text.index("\nlock() {") + 1:text.index("# After init, never before")]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "customers@box-c235hc.lock"
+            with path.open("w") as held:
+                __import__("fcntl").flock(held, __import__("fcntl").LOCK_EX)
+                script = ('die() { exit 7; }; root_dir() { :; }; role_shared() { :; }; no_apply_running() { :; }; '
+                          + fn + 'lock customers')
+                env = dict(os.environ, LOCK_DIR=directory, workspace="box-c235hc",
+                           PLATFORM_TOFU_JOB="reviewed-apply", PLATFORM_TOFU_STATE_LOCK=str(held.fileno()))
+                self.assertEqual(subprocess.run(["bash", "-c", script], env=env, pass_fds=(held.fileno(),)).returncode, 0)
+                env["LOCK_DIR"] = directory + "/wrong"
+                self.assertEqual(subprocess.run(["bash", "-c", script], env=env, pass_fds=(held.fileno(),)).returncode, 7)
+
+
 class Run(unittest.TestCase):
     def setUp(self):
         ra.RS = types.SimpleNamespace(PATH="/usr/bin:/bin")
@@ -366,6 +429,9 @@ class PlatformTofuGate(unittest.TestCase):
         own = subprocess.run(["bash", "-c", "workspace=box-c0test; " + self.fn + 'reviewed_apply_args "$@"', "x",
                               "tofu/customers", *args]).returncode
         self.assertNotEqual(own, 0)
+        fixed = subprocess.run(["bash", "-c", "workspace=box-c235hc; " + self.fn + 'reviewed_apply_args "$@"', "x",
+                                "tofu/customers", *args]).returncode
+        self.assertEqual(fixed, 0)
 
     def test_stack_lists_match(self):
         text = (FILES / "platform-tofu").read_text()
