@@ -16,6 +16,7 @@ export type ClawRecord = {
 }
 
 export type Claw = {
+  appearance?: { style: 'lobster' | 'pixel'; palette: string }
   name: string
   label: string
   url: string

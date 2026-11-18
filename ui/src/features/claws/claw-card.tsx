@@ -14,8 +14,8 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { AgentAvatar } from '@/components/agent-avatar'
 import { OpenClawMark } from '@/components/openclaw-mark'
-import { PixelIcon } from '@/components/pixel-icon'
 
 function StatusStrip({ claw }: { claw: Claw }) {
   if (!claw.status) return null
@@ -82,7 +82,7 @@ export function ClawCard({
           row ? 'h-20 shrink-0 sm:h-auto sm:w-28' : 'h-36'
         )}
       >
-        <PixelIcon name={claw.name} className={row ? 'size-14' : 'size-24'} />
+        <AgentAvatar claw={claw} className={row ? 'size-14' : 'size-24'} />
         {!row && (
           <span className='absolute end-4 top-4'>
             <ClawStatus claw={claw} />

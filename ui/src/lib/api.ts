@@ -13,6 +13,7 @@ export type Me = {
 }
 
 export type Claw = {
+  appearance?: { style: 'lobster' | 'pixel'; palette: string }
   name: string
   label: string
   url: string
@@ -39,6 +40,7 @@ const demoMe: Me = {
 const demoClaws: Claw[] = [
   {
     name: 'acme',
+    appearance: { style: 'lobster', palette: 'blue' },
     label: 'Acme assistant',
     url: 'https://acme.arcforge.space/',
     status: 'online',
@@ -46,6 +48,7 @@ const demoClaws: Claw[] = [
   },
   {
     name: 'acme-ops',
+    appearance: { style: 'lobster', palette: 'clawtoodeetoo' },
     label: 'Acme ops',
     url: 'https://acme-ops.arcforge.space/',
     status: 'online',

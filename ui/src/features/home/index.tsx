@@ -6,10 +6,10 @@ import { ago, money } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { AgentAvatar } from '@/components/agent-avatar'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { OpenClawMark } from '@/components/openclaw-mark'
-import { PixelIcon } from '@/components/pixel-icon'
 
 // Home, as the Blacksmith console's home: a greeting, one coloured card for
 // the main thing to do (open your agent), tiles with pixel icons for the
@@ -65,10 +65,12 @@ function Hero() {
     claws?.find((c) => c.status === 'online') ?? claws?.[0]
   return (
     <div className='relative flex min-h-52 flex-col justify-end overflow-hidden rounded-xl bg-primary p-6 pt-24 text-primary-foreground sm:pt-6'>
-      <PixelIcon
-        name={claw?.name ?? 'arc forge'}
-        className='absolute end-6 top-6 size-14 opacity-90 sm:size-24'
-      />
+      {claw && (
+        <AgentAvatar
+          claw={claw}
+          className='absolute end-6 top-6 size-14 opacity-90 sm:size-24'
+        />
+      )}
       {claw ? (
         <>
           <h2 className='text-2xl font-normal'>
