@@ -89,3 +89,26 @@ session events are in the box journal/Wazuh path, not falsely one unified log.
    a fresh support certificate connection, End now and a fresh-connection
    refusal; then natural host expiry without a job and retained events. Show
    any pre-existing session separately. No source test substitutes for this.
+
+## Bounded first-box Access activation
+
+The shared-state `1118 tofu-apply-customers` route cannot select a box
+workspace. For c235hc only, the existing reviewed-apply owner accepts these
+fixed certificate wires after the reviewed tools are installed:
+
+- `1534 support-ssh-plan-c235hc SHA`: plan with the existing apply keys; prints
+  addresses/counts only, no apply. This is not the read-only-key plan route.
+- `1534 support-ssh-apply-c235hc SHA`: named-go, fixed 0 add / 1 update.
+
+Both use `tofu/customers@box-c235hc`, the canonical per-state lock across the
+whole saved-plan transaction, reviewed main source, installed-tool floor and
+the existing per-state applied floor. The floor advances before apply, even
+if the provider then fails. No older-commit override is admitted.
+
+The one permitted update is the existing team-server SSH application: retain
+the build policy at precedence 1 and add the existing support policy at 2.
+The guard resolves that policy from the same saved plan. Any other field,
+unknown value, resource, workspace, import, move, delete, replacement or
+count refuses. Customer Control UI restrictions remain unchanged. A second
+plan must be empty. Parent-owned Deploy #1557 retains activation and live
+acceptance; source tests are not an activation receipt.

@@ -451,6 +451,16 @@ why = "serves arcforge.au from the Worker arcforge-website: Actions secrets, the
 lane = "named-go"
 why = "changes Cloudflare Access rows of the tofu/customers shared state only (the support group, the build token, and the sign-in apps and staff group of the test box); any other resource type, the own state of a box, a delete or a replace stops the run (#1439); Samuel's go names each apply on its Deploy record"
 
+[job."reviewed-apply.support-plan"]
+lane = "no-stop"
+why = "reports the c235hc own-state support SSH plan only (#1534); never applies"
+owner = "Samuel"
+control = "fixed state, reviewed main and installed/state floors, canonical state lock; prints addresses/counts only"
+
+[job."reviewed-apply.support-c235hc"]
+lane = "named-go"
+why = "updates only the existing c235hc SSH app policy attachments in its own state (#1534), exactly 0 add/1 change; the Deploy record and exact-wire go remain required"
+
 [job."reviewed-apply.apply-edge-rules"]
 lane = "named-go"
 why = "changes the zone custom and rate-limit rules for arcforge.au (tofu/edge-rules); first use is the sign-up challenge before self sign-up (#1399); Samuel's go names each apply on its Deploy record"

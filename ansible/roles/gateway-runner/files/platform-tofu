@@ -294,8 +294,8 @@ reviewed_apply_args() { # <stack> <tofu args...>: return 0 only for an allowed c
   local stack="$1" plan='reviewed\.tfplan'
   shift
   case "$stack" in tofu/prod-forge-openbao | tofu/grafana | tofu/stripe | tofu/console | tofu/clawrouter-access | tofu/clawrouter-router | tofu/keycloak | tofu/keycloak-host | tofu/vultr-identities | tofu/ci-runner | tofu/website | tofu/edge-rules) ;;
-    # The shared state only (#1439): never the own state of a box.
-    tofu/customers) [ -z "${workspace:-}" ] || return 1 ;;
+    # Shared Access rows (#1439), or the fixed c235hc SSH support job (#1534).
+    tofu/customers) [ -z "${workspace:-}" ] || [ "${workspace:-}" = box-c235hc ] || return 1 ;;
     *) return 1 ;;
   esac
   local a IFS=' '
@@ -487,6 +487,18 @@ role_shared() { # a gateway role run (platform-role-self) holds it alone (#527)
 lock() { # one OpenTofu run per state on this host: a stack, or one box's own state
   local key="$1${workspace:+@$workspace}"
   root_dir "$LOCK_DIR"
+  # The fixed support wrapper holds this exact state's lock across init,
+  # plan validation, apply and the second plan. Verify its inherited FD,
+  # never a caller-provided path or a different state's lock.
+  if [ "${PLATFORM_TOFU_JOB:-}" = reviewed-apply ] && [ "$workspace" = box-c235hc ]; then
+    local fd="${PLATFORM_TOFU_STATE_LOCK:-}"
+    [[ "$fd" =~ ^[0-9]+$ ]] || die "support state lock is missing"
+    [ "$(readlink /proc/self/fd/$fd)" = "$LOCK_DIR/$key.lock" ] || die "wrong support state lock"
+    flock -n -x "$fd" || die "support state lock is not held"
+    role_shared
+    no_apply_running "$1"
+    return
+  fi
   # The stack first, then the role lock shared: a run that waits in line
   # for its stack does not hold the role lock, so a role run waits only for
   # runs that really run. A role run takes no stack lock, so no deadlock.

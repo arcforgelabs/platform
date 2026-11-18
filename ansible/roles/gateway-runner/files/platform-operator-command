@@ -64,7 +64,7 @@ UNGATED = frozenset((
     "openbao.snapshot-check", "openbao.staff", "openbao.transit-check", "openbao.unseal-open",
     "openbao.unseal-playbook", "openbao.unseal-playbook-check", "order-setup.backup-key",
     "order-setup.stripe-state-key", "order-setup.stripe-state-keys", "place-key.place", "reviewed-apply.apply",
-    "reviewed-apply.count", "reviewed-plan.plan", "role-self.run", "role-self.tools", "stack-setup.keys",
+    "reviewed-apply.count", "reviewed-apply.support-plan", "reviewed-plan.plan", "role-self.run", "role-self.tools", "stack-setup.keys",
     "stack-setup.state-key", "staff-keycloak.apply", "staff-keycloak.check", "team-gateway.apply",
     "team-gateway.check", "team-gateway.layout", "tofu.list-outputs", "tofu.new-state-key", "tofu.plan",
     "wazuh.agents", "wazuh.agents-check", "wazuh.manager", "wazuh.manager-check", "wazuh.status", "workstation.apply",
@@ -95,6 +95,8 @@ def lane_key(rows):
     if name == "reviewed-plan":
         return "reviewed-plan.plan"
     if name == "reviewed-apply":
+        if "tofu/customers@box-c235hc" in args:
+            return "reviewed-apply.support-plan" if args[0] == "support-plan" else "reviewed-apply.support-c235hc"
         return "reviewed-apply.count" if args[0] == "count" else (
             "reviewed-apply.apply-" + args[0][5:] if args[0][5:] in NAMED_GO_APPLY else "reviewed-apply.apply")
     if name == "role-self":
@@ -133,6 +135,11 @@ def sitting_rows(original):
 
 
 def route(original):
+    support = re.fullmatch(r"1534 support-ssh-(plan|apply)-c235hc ([0-9a-f]{40})", original)
+    if support:
+        args = ("support-plan", "tofu/customers@box-c235hc", support[2]) if support[1] == "plan" else (
+            "tofu/customers@box-c235hc", support[2], "0", "1")
+        return [("/usr/local/sbin/platform-reviewed-apply", *args)]
     plan = re.fullmatch(r"tofu-plan-(arc-a2a|ci-runner|clawrouter-access|clawrouter-router|clawsweeper-worker|console|crabbox-coordinator|customers|docs-site|edge-logs|edge-rules|estate|gateway-widgets|github|grafana|keycloak|keycloak-host|maintenance-gateway|oce-canary|octopool|prod-forge-gateway|prod-forge-openbao|retire|staff-keycloak|staff-keycloak-host|stripe|tailscale|vultr-identities|wazuh-host|website|work-gateway|xforge-p4-backup|zone-security) ([0-9a-f]{40})", original)
     if plan:
         return [("/usr/local/sbin/platform-reviewed-plan", "tofu/" + plan[1], plan[2])]
