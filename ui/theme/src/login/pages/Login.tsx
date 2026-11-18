@@ -11,12 +11,8 @@ type Props = PageProps<Extract<KcContext, { pageId: 'login.ftl' }>, I18n>
 
 const webAuthnButtonId = 'authenticateWebAuthnButton'
 
-// The sign-in page. Each identity provider of the realm is one full-width
-// button at the top, then an "or" line, then email and password, then
-// passkey. Providers are extras: many people have no GitHub or Google
-// account, so "Sign in" with email stays the main (red) action and every
-// provider button is neutral. With no provider, the page starts at the
-// email form. Keycloakify's default page put the providers under the form.
+// Keycloak owns the form and the available sign-in methods. Show the native
+// form first and group the other methods below it.
 export default function Login(props: Props) {
   const { kcContext, i18n, doUseDefaultCss, Template, classes } = props
   const {
@@ -36,7 +32,7 @@ export default function Login(props: Props) {
   useScript({ webAuthnButtonId, kcContext, i18n })
 
   const providers = social?.providers ?? []
-  const hasSso = providers.length > 0
+  const hasAlternatives = providers.length > 0 || enableWebAuthnConditionalUI
   const hasError = messagesPerField.existsError('username', 'password')
   const error = hasError ? (
     <span
@@ -68,32 +64,46 @@ export default function Login(props: Props) {
           </a>
         </span>
       }
+      socialProvidersNode={
+        hasAlternatives && (
+          <div id='kc-social-providers'>
+            {realm.password && <Divider>or</Divider>}
+            <ul className='flex flex-col gap-2'>
+              {providers.map((p) => (
+                <li key={p.alias} className='flex'>
+                  <a
+                    id={`social-${p.alias}`}
+                    href={p.loginUrl}
+                    className={secondaryButton}
+                  >
+                    {providerIcon(p.providerId)}
+                    <span>
+                      Continue with{' '}
+                      <span dangerouslySetInnerHTML={{ __html: kcSanitize(p.displayName) }} />
+                    </span>
+                  </a>
+                </li>
+              ))}
+              {enableWebAuthnConditionalUI && (
+                <li className='flex'>
+                  <button
+                    id={webAuthnButtonId}
+                    type='button'
+                    className={secondaryButton}
+                  >
+                    <PasskeyIcon />
+                    {msgStr('passkey-doAuthenticate')}
+                  </button>
+                </li>
+              )}
+            </ul>
+          </div>
+        )
+      }
     >
       <p className={lead}>
         Use your Arc Forge account to continue.
       </p>
-      {hasSso && (
-        <div id='kc-social-providers'>
-          <ul className='flex flex-col gap-2'>
-            {providers.map((p) => (
-              <li key={p.alias}>
-                <a
-                  id={`social-${p.alias}`}
-                  href={p.loginUrl}
-                  className={secondaryButton}
-                >
-                  {providerIcon(p.providerId)}
-                  <span>
-                    Continue with{' '}
-                    <span dangerouslySetInnerHTML={{ __html: kcSanitize(p.displayName) }} />
-                  </span>
-                </a>
-              </li>
-            ))}
-          </ul>
-          {realm.password && <Divider>or</Divider>}
-        </div>
-      )}
 
       {realm.password && (
         <form
@@ -121,7 +131,7 @@ export default function Login(props: Props) {
                 name='username'
                 defaultValue={login.username ?? ''}
                 type='text'
-                autoFocus={!hasSso}
+                autoFocus={providers.length === 0}
                 autoComplete={
                   enableWebAuthnConditionalUI ? 'username webauthn' : 'username'
                 }
@@ -201,14 +211,6 @@ export default function Login(props: Props) {
                 ))}
               </form>
             )}
-          <button
-            id={webAuthnButtonId}
-            type='button'
-            className={`${secondaryButton} mt-2`}
-          >
-            <PasskeyIcon />
-            {msgStr('passkey-doAuthenticate')}
-          </button>
         </>
       )}
     </Template>

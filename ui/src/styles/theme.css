@@ -3,10 +3,11 @@
    Settings > Appearance page and src/lib/theme.ts pick one. Arc Forge is the
    Knot family, in dark by default.
 
-   This file only maps the upstream tokens onto the shadcn/ui names, so every
-   shadcn component follows the chosen theme. Never write a colour here. */
+   Both Console and Accounts import this file. Arc Forge colour overrides
+   belong in arcforge-accent.css, not in page styles. */
 @import './openclaw/base.css';
 @import './openclaw/theme-cards.css';
+@import './arcforge-accent.css';
 
 :root {
   --background: var(--bg-content);
