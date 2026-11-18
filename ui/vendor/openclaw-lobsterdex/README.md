@@ -24,4 +24,4 @@ The regular platform build copies the committed SVG assets. It needs no upstream
 
 ## Limits
 
-Without the optional console database, cards show the upstream crimson lobster. That minimal install does not store random assignments. Migrate the database before deploying the Worker. Migration 0013 owns only agent appearance. No live change occurs during export.
+Without the optional console database, cards show the upstream crimson lobster. That minimal install does not store random assignments. Migrate the database before deploying the Worker. Migration 0014 owns only agent appearance. No live change occurs during export.
