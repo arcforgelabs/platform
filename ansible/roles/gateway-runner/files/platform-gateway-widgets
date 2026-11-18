@@ -2,6 +2,7 @@
 """Fixed Arc #1184 route for Gandalf #1164. Root only; no live authority implied.
 
 platform-gateway-widgets state-key|bootstrap-plan|bootstrap|mint|setup|finish-mint|remint|plan|apply|reconcile|clear-bootstrap-marker FULL_MAIN_SHA
+platform-gateway-widgets export-storage-plan|export-storage-apply FULL_MAIN_SHA
 Only state-key returns SOPS ciphertext. All other output is names/status only.
 setup runs bootstrap, then mint, under one device approval for the listed
 steps (the two 1 hour tokens, their two revokes, the four 90 day keys).
@@ -60,6 +61,12 @@ ACCOUNT = "fdc03af65091401927c0557d895df743"
 IP = "194.195.127.214/32"
 BOOTSTRAP_TOKEN = "platform-1184-bootstrap"
 BOOTSTRAP_ADDRESS = 'cloudflare_r2_bucket.state["gateway-widgets"]'
+EXPORT_BUCKET = "arcforge-box-exports"
+EXPORT_ADDRESS = "cloudflare_r2_bucket.box_exports"
+EXPORT_LIFECYCLE = "cloudflare_r2_bucket_lifecycle.box_exports"
+EXPORT_MODES = ("export-storage-plan", "export-storage-apply")
+EXPORT_SOURCE_DIR = Path("/var/lib/platform-tofu-source")
+BOOTSTRAP_FLOOR = Path("/var/lib/platform-tofu-applied/bootstrap")
 DNS_ADDRESS = "cloudflare_dns_record.gandalf_widgets"
 TUNNEL_ADDRESS = "cloudflare_zero_trust_tunnel_cloudflared_config.gandalf"
 TUNNEL_ID = "6597e99e-3abb-4856-a430-f5b984eabc82"
@@ -394,12 +401,15 @@ def remint():
     (JOB / "remint.pending").unlink()
     print(json.dumps({"mode": "remint", "minted": [step[1] for step in todo if step[0] == "mint"], "kept": "R2 state keys"}))
 
-def tofu(dest, stack, *args, read_only=False):
+def tofu(dest, stack, *args, read_only=False, state_lock=None):
     env = {"PATH": RS.PATH, "HOME": "/root", "LANG": "C.UTF-8", "PLATFORM_TOFU_JOB": "gateway-widgets"}
     if read_only:
         env["PLATFORM_WIDGETS_PLAN"] = "1"
+    if state_lock is not None:
+        env["PLATFORM_TOFU_STATE_LOCK"] = str(state_lock)
     result = subprocess.run([TOFU, "tofu", stack, *args], cwd=dest, env=env,
-                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                            pass_fds=() if state_lock is None else (state_lock,))
     if result.returncode:
         raise Refused("tofu stopped; outcome may be partial; reconcile before retry")
     return json.loads(result.stdout) if args[0] == "show" else None
@@ -463,6 +473,89 @@ def stack_run(dest, bootstrap=False, apply=False):
     print(json.dumps(receipt))
 
 
+def export_plan_count(plan, *, empty=False):
+    """Full refreshed bootstrap plan, not a target-filtered plan."""
+    if (plan.get("errored") or plan.get("complete") is False or plan.get("deferred_changes")
+            or plan.get("resource_drift") or plan.get("action_invocations")
+            or any(row.get("status") in ("fail", "error") for row in plan.get("checks") or [])
+            or any(row["actions"] != ["no-op"] for row in (plan.get("output_changes") or {}).values())):
+        raise Refused("export storage requires a complete plan with no drift or other effects")
+
+    def non_null(value):
+        # Provider 5.27 materializes omitted optional rule attributes as null.
+        if isinstance(value, dict):
+            return {key: non_null(item) for key, item in value.items() if item is not None}
+        if isinstance(value, list):
+            return [non_null(item) for item in value]
+        return value
+
+    actions_by_address = {}
+    for row in plan["resource_changes"]:
+        address, body = row["address"], row["change"]
+        actions = body["actions"]
+        if body.get("importing") is not None or row.get("previous_address"):
+            raise Refused("export storage plan imports or moves a resource")
+        if address not in (EXPORT_ADDRESS, EXPORT_LIFECYCLE):
+            if actions != ["no-op"]:
+                raise Refused("export storage plan changes an unrelated resource")
+            continue
+        if address in actions_by_address or row.get("mode") != "managed" or actions not in (["no-op"], ["create"]):
+            raise Refused("export storage permits only the two exact creates or no change")
+        actions_by_address[address] = actions
+        expected = {"account_id": ACCOUNT, "jurisdiction": "default"}
+        unknown = body.get("after_unknown") or {}
+        if address == EXPORT_ADDRESS:
+            expected.update(name=EXPORT_BUCKET, storage_class="Standard")
+            if actions == ["create"]:
+                expected["location"] = "oc"  # best-effort hint, not a guarantee after creation
+            unknown = {k: v for k, v in unknown.items() if k not in ("id", "creation_date")}
+        else:
+            expected.update(bucket_name=EXPORT_BUCKET, rules=[{
+                "id": "delete-after-2-days", "enabled": True, "conditions": {"prefix": ""},
+                "delete_objects_transition": {"condition": {"type": "Age", "max_age": 172800}},
+                "abort_multipart_uploads_transition": {"condition": {"type": "Age", "max_age": 86400}},
+            }])
+        # after_unknown uses empty/false leaves even for known nested values.
+        def has_unknown(value):
+            if isinstance(value, dict):
+                return any(map(has_unknown, value.values()))
+            if isinstance(value, list):
+                return any(map(has_unknown, value))
+            return bool(value)
+
+        if has_unknown(unknown) or any(non_null(body["after"].get(k)) != v for k, v in expected.items()):
+            raise Refused("export storage identity or lifecycle differs from the fixed contract")
+
+    if actions_by_address == {EXPORT_ADDRESS: ["no-op"], EXPORT_LIFECYCLE: ["no-op"]}:
+        return 0
+    if not empty and actions_by_address == {EXPORT_ADDRESS: ["create"], EXPORT_LIFECYCLE: ["create"]}:
+        return 2
+    raise Refused("export storage plan is not exactly two creates or verified no change")
+
+
+def export_storage_run(dest, apply, state_lock, sha):
+    def bootstrap_tofu(*args):
+        return tofu(dest, "tofu/bootstrap", *args, state_lock=state_lock)
+
+    def refreshed_plan():
+        bootstrap_tofu("plan", "-input=false", "-no-color", "-out=widgets.tfplan")
+        return bootstrap_tofu("show", "-json", "widgets.tfplan")
+
+    bootstrap_tofu("init", "-input=false", "-lockfile=readonly", "-no-color")
+    count = export_plan_count(refreshed_plan())
+    receipt = {"stack": "tofu/bootstrap", "create": [EXPORT_ADDRESS, EXPORT_LIFECYCLE] if count else [],
+               "plan": [count, 0, 0], "refreshed": True, "applied": False}
+    if apply and count:
+        marker = JOB / "bootstrap-apply.pending"
+        exclusive(marker, f"Deploy #1552: reconcile export storage apply at {sha} before retry\n".encode())
+        RS.record(sha, str(BOOTSTRAP_FLOOR))
+        bootstrap_tofu("apply", "-input=false", "-no-color", "widgets.tfplan")
+        export_plan_count(refreshed_plan(), empty=True)
+        marker.unlink()
+        receipt.update(applied=True, post_apply_plan=[0, 0, 0])
+    print(json.dumps(receipt), flush=True)
+
+
 def bootstrap_files():
     path, state = JOB / "bootstrap.env", JOB / "bootstrap-state.env"
     if any(os.path.lexists(p) for p in (path, state)):
@@ -470,10 +563,10 @@ def bootstrap_files():
     return path, state
 
 
-def bootstrap_mints(name):
+def bootstrap_mints(name, *, provider_right="Write"):
     # Account-wide R2 administration is unavoidable for bucket creation. It is
     # short-lived, never a retained credential, separate from bootstrap S3.
-    return [mint_args(name, JOB / "bootstrap.env", ["--perm", "Workers R2 Storage Write"], "cf", "1h"),
+    return [mint_args(name, JOB / "bootstrap.env", ["--perm", f"Workers R2 Storage {provider_right}"], "cf", "1h"),
             mint_args(name + "-state", JOB / "bootstrap-state.env",
                       ["--perm", "Workers R2 Storage Bucket Item Write", "--bucket", "arcforge-platform-tfstate-bootstrap"],
                       "s3", "1h")]
@@ -486,13 +579,13 @@ def bootstrap_revoke(token_name):
     return ["revoke", token_name, "--only-ip", IP, "--missing-ok"]
 
 
-def bootstrap(dest, apply=True, name=None):
+def bootstrap(dest, apply=True, name=None, *, export=None):
     marker = JOB / "bootstrap.pending"
     path, state = bootstrap_files()
     # A new random suffix cannot revoke another job's or an unknown preexisting token.
     name = name or BOOTSTRAP_TOKEN + "-" + uuid.uuid4().hex
     exclusive(marker, json.dumps({"tokens": [name, name + "-state"], "ttl": "1h"}).encode())
-    first, second = bootstrap_mints(name)
+    first, second = bootstrap_mints(name, provider_right="Read" if export is not None and not apply else "Write")
     try:
         attended(first)
         values = env_values(path)
@@ -501,7 +594,10 @@ def bootstrap(dest, apply=True, name=None):
         # This file is ours, never the existing bootstrap environment.
         with open(path, "wb") as f:
             f.write(env_bytes(values))
-        stack_run(dest, bootstrap=True, apply=apply)
+        if export is None:
+            stack_run(dest, bootstrap=True, apply=apply)
+        else:
+            export_storage_run(dest, apply, *export)
     finally:
         # Also attempt revoke after mint failure/unknown result. Failure keeps the
         # journal; no later job or blind re-mint is admitted. TTL is a backstop.
@@ -519,6 +615,18 @@ def bootstrap(dest, apply=True, name=None):
         if revoke_failed:
             raise Refused("bootstrap revoke incomplete; retained journal requires reconciliation")
         marker.unlink()
+
+
+def export_storage(dest, apply, state_lock, sha):
+    global BATCH
+    name = BOOTSTRAP_TOKEN + "-" + uuid.uuid4().hex
+    BATCH = Batch(bootstrap_mints(name, provider_right="Write" if apply else "Read")
+                  + [bootstrap_revoke(name), bootstrap_revoke(name + "-state")])
+    try:
+        bootstrap(dest, apply=apply, name=name, export=(state_lock, sha))
+    finally:
+        BATCH.close()
+        BATCH = None
 
 
 def pending_report():
@@ -662,7 +770,7 @@ def end_earlier_bootstrap():
     raise Refused("the tokens of an earlier run are ended; run setup again")
 
 
-def run(mode, dest):
+def run(mode, dest, *, export=None):
     JOB.mkdir(mode=0o700, exist_ok=True)
     info = JOB.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077:
@@ -676,13 +784,15 @@ def run(mode, dest):
         finish_mint()
         return 0
     if pending:
-        raise Refused("pending operation: reconcile on Deploy #1184 before retry")
+        raise Refused("pending operation: reconcile the original Deploy (#1184 or #1552) before retry")
     if mode == "setup":
         setup(dest)
     elif mode == "state-key":
         sys.stdout.buffer.write(state_key(dest))
     elif mode in ("bootstrap-plan", "bootstrap"):
         bootstrap(dest, apply=mode == "bootstrap")
+    elif mode in EXPORT_MODES:
+        export_storage(dest, mode == "export-storage-apply", *export)
     elif mode == "mint":
         mint_stack()
     elif mode == "remint":
@@ -692,9 +802,21 @@ def run(mode, dest):
     return 0
 
 
+def export_source_dir():
+    # Like platform-tofu-source: providers run from this tree, not from /run
+    # (noexec). Check before acquiring any GitHub or Cloudflare credential.
+    EXPORT_SOURCE_DIR.mkdir(mode=0o700, exist_ok=True)
+    st = EXPORT_SOURCE_DIR.lstat()
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != 0 or st.st_mode & 0o077:
+        raise Refused("export source directory is not root-only")
+    if os.statvfs(EXPORT_SOURCE_DIR).f_flag & os.ST_NOEXEC:
+        raise Refused("export source directory is on a noexec mount")
+    return EXPORT_SOURCE_DIR
+
+
 def main(argv):
     global RS
-    if (len(argv) != 2 or argv[0] not in ("state-key", "bootstrap-plan", "bootstrap", "mint", "setup", "finish-mint", "remint", "plan", "apply", "reconcile", "clear-bootstrap-marker")
+    if (len(argv) != 2 or argv[0] not in ("state-key", "bootstrap-plan", "bootstrap", "mint", "setup", "finish-mint", "remint", "plan", "apply", "reconcile", "clear-bootstrap-marker", *EXPORT_MODES)
             or not re.fullmatch(r"[0-9a-f]{40}", argv[1])):
         raise SystemExit(__doc__)
     if os.geteuid() != 0:
@@ -703,8 +825,12 @@ def main(argv):
     RS = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
     loader.exec_module(RS)
     locks = []
+    export = argv[0] in EXPORT_MODES
+    deploy = 1552 if export else 1184
     try:
         locks.append(RS.host_lock("gateway-widgets-job", lock_dir=RS.LOCK_DIR))
+        if export:
+            locks.append(RS.host_lock("bootstrap", lock_dir=RS.LOCK_DIR))
         locks.append(RS.host_lock(RS.ROLE_LOCK, shared=True, lock_dir=RS.LOCK_DIR))
         with open(RS.CONFIG) as source:
             if json.load(source)["repo"] != REPO:
@@ -712,22 +838,32 @@ def main(argv):
         if argv[0] in ("reconcile", "clear-bootstrap-marker"):
             # No source checkout and no GitHub read: they must work when all else is stopped.
             return reconcile() if argv[0] == "reconcile" else clear_bootstrap_marker()
+        source_dir = export_source_dir() if export else RS.LOCK_DIR
         token_tool = RS.load("platform_github_token", f"{RS.LIBEXEC}/platform-github-token")
         plan_source = RS.load("platform_plan_source", f"{RS.LIBEXEC}/platform-plan-source")
         token = token_tool.installation_token({"contents": "read"})
         sha = RS.resolve(token_tool.github, REPO, token, argv[1])
-        with tempfile.TemporaryDirectory(prefix="gateway-widgets-", dir=RS.LOCK_DIR) as dest:
+        if export:
+            BOOTSTRAP_FLOOR.parent.mkdir(mode=0o700, exist_ok=True)
+            st = BOOTSTRAP_FLOOR.parent.lstat()
+            if not stat.S_ISDIR(st.st_mode) or st.st_uid != 0 or st.st_mode & 0o077:
+                raise Refused("state floor directory is not root-only")
+            floor = str(BOOTSTRAP_FLOOR)
+            RS.not_older(token_tool.github, REPO, token, sha, path=floor, fallback=floor, shelves="/nonexistent")
+            RS.not_older(token_tool.github, REPO, token, sha)
+        with tempfile.TemporaryDirectory(prefix="gateway-widgets-", dir=source_dir) as dest:
             with plan_source.tarball(REPO, token, sha) as stream:
                 base = REPO.replace("/", "-")
                 RS.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
             print(f"platform-gateway-widgets: {argv[0]} from main {sha}", file=sys.stderr)
-            result = run(argv[0], dest)
+            result = run(argv[0], dest, export=(locks[1], sha) if export else None)
             if argv[0] != "state-key":
                 print(json.dumps({"source": sha, "mode": argv[0], "status": "complete"}))
             return result
     except Exception as error:
-        # Even parsers/transport errors can contain key material. Never echo them.
-        print(f"platform-gateway-widgets: stopped ({type(error).__name__}); reconcile Deploy #1184 before retry", file=sys.stderr)
+        # The fixed export refusals carry no values; parser and transport errors can.
+        reason = f"refused: {error}" if export and isinstance(error, Refused) else f"stopped ({type(error).__name__})"
+        print(f"platform-gateway-widgets: {reason}; reconcile Deploy #{deploy} before retry", file=sys.stderr)
         return 1
     finally:
         for fd in reversed(locks):

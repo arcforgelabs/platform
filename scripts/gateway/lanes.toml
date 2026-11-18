@@ -473,6 +473,16 @@ why = "changes the customer sign-in realm; an in-place update can lock people ou
 lane = "named-go"
 why = "changes the box and tunnel of the customer sign-in; Samuel's go names it on the Deploy record"
 
+[job."gateway-widgets.export-storage-plan"]
+lane = "one-sitting"
+why = "full refreshed bootstrap plan for arcforge-box-exports and its lifecycle (#1552); no apply"
+owner = "Samuel"
+control = "reviewed main at the installed and state floors, attended short-lived R2 read, bootstrap state lock, fixed plan scope and counts"
+
+[job."gateway-widgets.export-storage-apply"]
+lane = "named-go"
+why = "first setup of temporary box archive storage (#1552); only the two fixed creates or a verified no-op, with no console binding"
+
 [job."gateway-widgets.reconcile"]
 lane = "one-sitting"
 why = "read-only report of a stopped widgets job; one device approval for the token list"
