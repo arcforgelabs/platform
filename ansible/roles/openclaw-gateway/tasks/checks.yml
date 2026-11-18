@@ -59,6 +59,27 @@
     quiet: true
   tags: [checks]
 
+# Check the configured image, not an upstream default that can change.
+- name: Read the sandbox image the agent uses
+  ansible.builtin.command:
+    argv: "{{ openclaw_gateway_cli + ['config', 'get', 'agents.defaults.sandbox.docker.image'] }}"
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env }}"
+  register: openclaw_gateway_sandbox_image_set
+  changed_when: false
+  check_mode: false
+  tags: [checks]
+
+- name: The sandbox image the agent uses is on the box
+  ansible.builtin.command:
+    argv: [docker, image, inspect, --format, "{{ '{{.Id}}' }}", "{{ openclaw_gateway_sandbox_image_set.stdout | trim }}"]
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  changed_when: false
+  check_mode: false
+  tags: [checks]
+
 - name: Explain the main chat's sandbox
   ansible.builtin.command:
     argv: "{{ openclaw_gateway_cli + ['sandbox', 'explain', '--json'] }}"
