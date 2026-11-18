@@ -91,6 +91,17 @@ variable "sendgrid_lists" {
   }
 }
 
+variable "sendgrid_sent" {
+  type        = list(string)
+  default     = []
+  description = "Notify products whose one on-sale email has gone out. The consent says \"Email me once\", so the copy job adds no new contacts to those product lists. Add a product in the same pull request that records its send."
+
+  validation {
+    condition     = alltrue([for p in var.sendgrid_sent : contains(["personal", "team-server", "starter", "standard", "pro", "free", "own-cloud"], p)])
+    error_message = "Each entry is a notify product that has an on-sale email (personal, team-server, starter, standard, pro, free, own-cloud)."
+  }
+}
+
 variable "sendgrid_webhook_key" {
   type        = string
   default     = ""
