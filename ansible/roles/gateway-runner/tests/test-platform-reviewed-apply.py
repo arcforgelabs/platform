@@ -238,6 +238,36 @@ class SupportOwnState(unittest.TestCase):
             self.assertEqual(ra.run(ra.SUPPORT_STACK, (0, 1), "/unused"), 0)
         self.assertEqual(calls, [("init",), ("plan",), ("show",), ("floor", SHA), ("apply",), ("plan",), ("show",)])
 
+    def test_refusal_distinguishes_policy_shapes_without_disclosing_values(self):
+        # Cloudflare v5.27.0 PoliciesModel has these optional fields. This
+        # synthetic shape is schema-derived, not evidence of the live plan.
+        optional = ("decision", "include", "name", "connection_rules", "exclude", "mfa_config", "require")
+        shown = self.shown()
+        shown["resource_changes"][0]["change"]["after"]["policies"][1].update(dict.fromkeys(optional))
+        with self.assertRaises(ra.Refused) as error:
+            ra.counts(shown, ra.SUPPORT_STACK)
+        detail = json.loads(str(error.exception).split("; shape=", 1)[1])
+        self.assertTrue(detail["support_id_known"])
+        self.assertEqual(detail["before"]["count_capped_at_4"], 1)
+        self.assertEqual(detail["after"]["count_capped_at_4"], 2)
+        added = detail["after"]["entries_first_3"][1]
+        self.assertTrue(added["trusted_support_id_match"])
+        self.assertEqual(added["precedence"], "2")
+        self.assertCountEqual(added["null_fields"], optional)
+        # The original strict comparison still refuses optional-null fields.
+        sentinel = "DO-NOT-DISCLOSE-PRIVATE-VALUE"
+        many = [{"id": sentinel, "precedence": sentinel, sentinel: sentinel, "name": sentinel}] * 100
+        encoded = ra.support_policy_shape(many, many, [sentinel, sentinel])
+        self.assertNotIn(sentinel, encoded)
+        self.assertLess(len(encoded), 3000)
+        redacted = json.loads(encoded)
+        self.assertFalse(redacted["support_id_known"])
+        self.assertEqual(redacted["before"]["count_capped_at_4"], 4)
+        self.assertEqual(len(redacted["after"]["entries_first_3"]), 3)
+        self.assertEqual(redacted["after"]["entries_first_3"][0]["precedence"], "other")
+        self.assertTrue(redacted["after"]["entries_first_3"][0]["other_fields"])
+        self.assertEqual(json.loads(ra.support_policy_shape(None, [], []))["before"], {"list": False})
+
     def test_real_shell_lock_handoff_rejects_a_different_state(self):
         text = (FILES / "platform-tofu").read_text()
         fn = text[text.index("\nlock() {") + 1:text.index("# After init, never before")]
