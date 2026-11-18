@@ -243,7 +243,10 @@ class SupportOwnState(unittest.TestCase):
         # synthetic shape is schema-derived, not evidence of the live plan.
         optional = ("decision", "include", "name", "connection_rules", "exclude", "mfa_config", "require")
         shown = self.shown()
-        shown["resource_changes"][0]["change"]["after"]["policies"][1].update(dict.fromkeys(optional))
+        # Refuse a non-null inline field, even when all the others are null.
+        added = shown["resource_changes"][0]["change"]["after"]["policies"][1]
+        added.update(dict.fromkeys(optional))
+        added["name"] = "inline-policy"
         with self.assertRaises(ra.Refused) as error:
             ra.counts(shown, ra.SUPPORT_STACK)
         detail = json.loads(str(error.exception).split("; shape=", 1)[1])
@@ -253,8 +256,7 @@ class SupportOwnState(unittest.TestCase):
         added = detail["after"]["entries_first_3"][1]
         self.assertTrue(added["trusted_support_id_match"])
         self.assertEqual(added["precedence"], "2")
-        self.assertCountEqual(added["null_fields"], optional)
-        # The original strict comparison still refuses optional-null fields.
+        self.assertCountEqual(added["null_fields"], [field for field in optional if field != "name"])
         sentinel = "DO-NOT-DISCLOSE-PRIVATE-VALUE"
         many = [{"id": sentinel, "precedence": sentinel, sentinel: sentinel, "name": sentinel}] * 100
         encoded = ra.support_policy_shape(many, many, [sentinel, sentinel])
@@ -267,6 +269,41 @@ class SupportOwnState(unittest.TestCase):
         self.assertEqual(redacted["after"]["entries_first_3"][0]["precedence"], "other")
         self.assertTrue(redacted["after"]["entries_first_3"][0]["other_fields"])
         self.assertEqual(json.loads(ra.support_policy_shape(None, [], []))["before"], {"list": False})
+
+    def test_measured_optional_null_shape_preserves_exact_security_boundary(self):
+        # Measured bounded receipt: Deploy #1559 job 20261118T040846Z-4dc2b6d8.
+        optional = ("decision", "include", "name", "connection_rules", "exclude", "mfa_config", "require")
+        shown = self.shown()
+        body = shown["resource_changes"][0]["change"]
+        body["before"] = copy.deepcopy(body["before"])
+        for entry in [*body["before"]["policies"], *body["after"]["policies"]]:
+            entry.update(dict.fromkeys(optional))
+        self.assertEqual(ra.counts(shown, ra.SUPPORT_STACK), (0, 1))
+        mixed = copy.deepcopy(shown)
+        for field in optional:
+            del mixed["resource_changes"][0]["change"]["after"]["policies"][1][field]
+            self.assertEqual(ra.counts(mixed, ra.SUPPORT_STACK), (0, 1))
+        # Each schema field must be absent or precisely null, never merely falsy.
+        for field in optional:
+            for value in (False, "", [], {}, "inline"):
+                bad = copy.deepcopy(shown)
+                bad["resource_changes"][0]["change"]["after"]["policies"][1][field] = value
+                with self.subTest(field=field, value=value), self.assertRaises(ra.Refused):
+                    ra.counts(bad, ra.SUPPORT_STACK)
+        for index, field, value in ((1, "extra", None), (1, "id", "outsider"),
+                                    (1, "precedence", 2.0), (1, "precedence", True),
+                                    (0, "precedence", 1.0), (0, "precedence", True),
+                                    (0, "name", "changed-build"), (0, "id", "changed-build")):
+            bad = copy.deepcopy(shown)
+            bad["resource_changes"][0]["change"]["after"]["policies"][index][field] = value
+            if index == 0 and field == "precedence":
+                bad["resource_changes"][0]["change"]["before"]["policies"][0][field] = value
+            with self.subTest(index=index, field=field, value=value), self.assertRaises(ra.Refused):
+                ra.counts(bad, ra.SUPPORT_STACK)
+        bad = copy.deepcopy(shown)
+        bad["resource_changes"][0]["change"]["after"]["policies"][0]["precedence"] = 1.0
+        with self.assertRaises(ra.Refused):
+            ra.counts(bad, ra.SUPPORT_STACK)
 
     def test_real_shell_lock_handoff_rejects_a_different_state(self):
         text = (FILES / "platform-tofu").read_text()

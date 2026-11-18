@@ -226,10 +226,21 @@ def counts(plan: dict, stack: str = "") -> tuple[int, int]:
             matches = [r.get("values", {}).get("id") for r in resources(
                 plan.get("planned_values", {}).get("root_module", {})) if r.get("address") == support]
             policies = before.get("policies")
+            attachments = after.get("policies")
+            # Cloudflare 5.27.0 materializes these omitted schema attributes
+            # as null. Only the new reference may have this exact null padding;
+            # preserve the build entry byte-for-byte and reject other fields.
+            optional = ("decision", "include", "name", "connection_rules", "exclude", "mfa_config", "require")
             if (len(matches) != 1 or not isinstance(matches[0], str) or not matches[0]
                     or not isinstance(policies, list) or len(policies) != 1
-                    or policies[0].get("precedence") != 1
-                    or after.get("policies") != [*policies, {"id": matches[0], "precedence": 2}]):
+                    or not isinstance(policies[0], dict)
+                    or type(policies[0].get("precedence")) is not int or policies[0]["precedence"] != 1
+                    or not isinstance(attachments, list) or len(attachments) != 2 or attachments[0] != policies[0]
+                    or type(attachments[0].get("precedence")) is not int
+                    or not isinstance(attachments[1], dict)
+                    or type(attachments[1].get("precedence")) is not int or attachments[1]["precedence"] != 2
+                    or {k: v for k, v in attachments[1].items() if k not in optional or v is not None}
+                        != {"id": matches[0], "precedence": 2}):
                 raise Refused("support activation must preserve build and add only the existing support policy; shape="
                               + support_policy_shape(policies, after.get("policies"), matches))
         if stack in ONLY_TYPES and row.get("type") not in ONLY_TYPES[stack]:
