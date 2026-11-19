@@ -1,0 +1,39 @@
+name: Offline guest root proof
+
+on:
+  pull_request:
+    paths:
+      - 'scripts/guest-root/**'
+      - '.github/workflows/guest-root-proof.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  boot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Ubuntu test packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends busybox-static cpio qemu-system-x86
+      - name: Check the evidence index contract
+        run: python3 -I scripts/guest-root/test-containment-evidence.py
+      - name: Boot the fixed guest without network or disks
+        shell: bash
+        run: |
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          cd "$work"
+          pkg=$(apt-cache depends linux-image-generic | awk '/Depends: linux-image-[0-9]/{print $2; exit}')
+          test -n "$pkg"
+          apt-get download "$pkg"
+          dpkg-deb -x ./*.deb kernel
+          git -C "$GITHUB_WORKSPACE" rev-parse HEAD
+          dpkg-deb -f ./*.deb Package Version
+          qemu-system-x86_64 --version
+          "$GITHUB_WORKSPACE/scripts/guest-root/test-guest-root" --opt-in "$work/kernel/boot/vmlinuz-${pkg#linux-image-}"
