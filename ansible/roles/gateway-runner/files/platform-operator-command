@@ -203,6 +203,9 @@ def route(original):
     check = re.fullmatch(r"1066 customer-check-c0test ([0-9a-f]{40})", original)
     if check:
         return [("/usr/local/sbin/platform-customer-gateway", "check", "c0test", check[1])]
+    bubblewrap = re.fullmatch(r"customer-bubblewrap-only c235hc ([0-9a-f]{40})", original)
+    if bubblewrap:
+        return [("/usr/local/sbin/platform-customer-gateway", "bubblewrap-only", "c235hc", bubblewrap[1])]
     # Deploy gate step 4: no-stop job types (scripts/gateway/lanes.toml), Haven only.
     box = re.fullmatch(r"customer-(check|apply|users|sandbox-test|backup-now|restore-test) ([bc][0-9abcdefghjkmnpqrstvwxyz]{5}) ([0-9a-f]{40})", original)
     if box:

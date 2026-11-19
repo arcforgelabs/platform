@@ -32,6 +32,32 @@ class IntegrationTests(unittest.TestCase):
         identity.start()
         self.addCleanup(identity.stop)
 
+    def test_bubblewrap_job_is_fixed_to_c235hc_and_named_go(self):
+        sha = "a" * 40
+        wire = "customer-bubblewrap-only c235hc " + sha
+        rows = forced.commands(wire)
+        self.assertEqual(rows, [("/usr/local/sbin/platform-customer-gateway", "bubblewrap-only", "c235hc", sha)])
+        self.assertTrue(forced.needs_go(rows))
+        rule = "arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-customer-gateway ^bubblewrap-only c235hc [0-9a-f]{40}$"
+        sudoers = (ROOT / "ansible/roles/gateway-runner/templates/openclaw-operator-sudoers.j2").read_text()
+        self.assertIn(rule, sudoers.split("{% if platform_cert_operator.account == 'arc-operator' %}", 1)[1].split("{% endif %}", 1)[0].splitlines())
+        with patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": wire}), patch.object(forced.sys, "argv", ["selector"]), \
+                patch.object(forced.subprocess, "run", return_value=subprocess.CompletedProcess([], 5)) as run:
+            self.assertEqual(forced.main(), 5)
+            self.assertEqual(run.call_args.args[0], ["/usr/bin/sudo", "-n", forced.GO_CLAIM, forced.go_hash(wire)])
+            self.assertEqual(run.call_count, 1)  # denial never invokes the root owner
+        for bad in (wire + " --reinstall", wire.replace("c235hc", "c0test"), wire.replace(sha, "main")):
+            with self.assertRaises(ValueError):
+                forced.commands(bad)
+            with self.assertRaisesRegex(client.Refused, "invalid command"):
+                client.request(bad, {})
+        for form in (wire, "admit " + wire, "job-start-as arc " + wire):
+            with self.assertRaisesRegex(client.Refused, "Haven only"):
+                client.request(form, {"machine_identity": "prod-arc-maint-01"})
+            # Reaches trusted gateway configuration lookup, not credentials or transport.
+            with self.assertRaisesRegex(KeyError, "gateway_host"):
+                client.request(form, {})
+
     def fixture(self, directory):
         base = Path(directory) / "pickups"
         base.mkdir(mode=0o755)

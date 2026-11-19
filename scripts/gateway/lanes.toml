@@ -141,6 +141,12 @@ why = "box set-up at reviewed main"
 owner = "Samuel"
 control = "runs only reviewed main at a named commit; a Deploy record names the job"
 
+[job."customer-gateway.bubblewrap-only"]
+lane = "named-go"
+why = "one-time bubblewrap package repair on c235hc without applying the customer role"
+owner = "Samuel"
+control = "exact wire admitted on the Deploy record and spent once in a named-go window; c235hc and bubblewrap are fixed"
+
 [job."customer-gateway.users"]
 lane = "no-stop"
 why = "box user list from the sign-in server"

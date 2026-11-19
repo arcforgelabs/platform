@@ -1,0 +1,38 @@
+name: Bubblewrap worker proof
+
+# Deliberately runs on drafts: this is focused, secretless behavior evidence,
+# not the broad CI gate. Never route it to a self-hosted runner.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/bubblewrap-worker-proof.yml
+      - ansible/roles/gateway-runner/files/platform-customer-gateway
+      - ansible/roles/gateway-runner/tests/bubblewrap-worker-proof.sh
+
+permissions:
+  contents: read
+
+jobs:
+  transaction:
+    name: Ubuntu 24.04 (${{ matrix.scenario }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [single-install, dependency-refusal]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Exercise the exact worker in a disposable container
+        env:
+          SCENARIO: ${{ matrix.scenario }}
+        run: |
+          git rev-parse HEAD
+          time docker run --rm --security-opt=no-new-privileges --pids-limit=128 \
+            --cap-drop=ALL --cap-add=CHOWN --cap-add=DAC_OVERRIDE --cap-add=FOWNER \
+            --cap-add=SETUID --cap-add=SETGID \
+            --mount "type=bind,src=$PWD/ansible/roles/gateway-runner,dst=/role,readonly" \
+            ubuntu@sha256:c4a8d5503dfb2a3eb8ab5f807da5bc69a85730fb49b5cfca2330194ebcc41c7b \
+            bash /role/tests/bubblewrap-worker-proof.sh "$SCENARIO"

@@ -41,6 +41,75 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
                 with self.assertRaises(SystemExit, msg=argv):
                     pcg.main(argv)
 
+    def test_package_job_only_uses_the_pinned_box_and_exclusive_box_lock(self):
+        for matches in (False, True):
+            rs, work, secrets = self.fake(customer_file="id: c235hc\nlogin: arcforge\n")
+            unpack = rs.unpack
+            reviewed_source = os.path.join(work, "reviewed-owner")
+            with open(pcg.__file__) as source, open(reviewed_source, "w") as reviewed:
+                text = source.read()
+                reviewed.write(text if matches else text.replace("already installed", "different worker"))
+            # An in-flight process still holds its old literal after the shelf moves.
+            current = os.path.join(work, "current-owner")
+            os.symlink(reviewed_source, current)
+
+            def prepare(stream, dest, tops):
+                unpack(stream, dest, tops)
+                os.rename(os.path.join(dest, "customers/c0test.yaml"), os.path.join(dest, "customers/c235hc.yaml"))
+                path = os.path.join(dest, "ansible/roles/gateway-runner/files/platform-customer-gateway")
+                os.makedirs(os.path.dirname(path))
+                shutil.copy(reviewed_source, path)
+
+            def run(cmd, **kw):
+                self.assertEqual(rs.locks, [("customer-c235hc", False), ("gateway-role", True)])
+                self.assertEqual(cmd[-2:], ["arcforge@c235hc-ssh.arcforge.space", "sudo -n /usr/bin/python3 -I -"])
+                self.assertIn("StrictHostKeyChecking=yes", cmd)
+                self.assertNotIn("svc-secret-1", " ".join(cmd))
+                self.assertEqual(kw["env"]["TUNNEL_SERVICE_TOKEN_SECRET"], "svc-secret-1")
+                self.assertTrue(kw["input"])
+                return types.SimpleNamespace(returncode=13)
+
+            rs.unpack = prepare
+            outputs = {**OUTPUTS, "gateways": {"value": {"c235hc": {"account": "c235hc"}}}}
+            with self.patched(rs, work, secrets), mock.patch.object(pcg, "__file__", current), \
+                    mock.patch.object(pcg, "customer_outputs", return_value=outputs), \
+                    mock.patch.object(pcg.subprocess, "run", side_effect=run) as ssh:
+                self.assertEqual(pcg.main(["bubblewrap-only", "c235hc", SHA]), 13 if matches else 1)
+                self.assertEqual(ssh.call_count, int(matches))
+
+    def test_package_worker_commits_only_a_clean_single_install_under_lock(self):
+        for case in ("install", "installed", "dirty", "untrusted", "mixed", "broken", "extra"):
+            with self.subTest(case=case):
+                events = []
+
+                @contextlib.contextmanager
+                def lock():
+                    events.append("lock")
+                    yield
+                    events.append("unlock")
+
+                pkg = types.SimpleNamespace(is_installed=case == "installed", marked_install=True, mark_install=mock.Mock(),
+                    candidate=types.SimpleNamespace(origins=[types.SimpleNamespace(trusted=case != "untrusted", origin="Ubuntu")]))
+                if case == "mixed":
+                    pkg.candidate.origins.append(types.SimpleNamespace(trusted=True, origin="Other"))
+                cache = mock.MagicMock(broken_count=int(case == "broken"))
+                cache.__getitem__.side_effect = {"bubblewrap": pkg}.__getitem__
+                cache.get_changes.return_value = [pkg, object()] if case == "extra" else [pkg]
+                cache.commit.side_effect = lambda **kw: events.append(("commit", kw["allow_unauthenticated"])) or True
+                modules = {"apt": types.SimpleNamespace(Cache=lambda **kw: cache), "apt_pkg": types.SimpleNamespace(SystemLock=lock),
+                           "subprocess": types.SimpleNamespace(STDOUT=object(),
+                               check_output=lambda *a, **kw: b"pending" if case == "dirty" else b"",
+                               run=lambda cmd, **kw: events.append(cmd[-2:]))}
+                with mock.patch.dict(pcg.sys.modules, modules), mock.patch.dict(pcg.os.environ):
+                    if case in ("install", "installed"):
+                        exec(pcg.BUBBLEWRAP_ONLY, {})
+                        expected = [("commit", False)] if case == "install" else []
+                        self.assertEqual(events, ["lock", *expected, ["/usr/bin/bwrap", "--version"], "unlock"])
+                    else:
+                        with self.assertRaisesRegex(SystemExit, "stopped before install"):
+                            exec(pcg.BUBBLEWRAP_ONLY, {})
+                        cache.commit.assert_not_called()
+
     def test_root_only(self):
         with mock.patch.object(pcg.os, "geteuid", return_value=1000), \
                 mock.patch.object(pcg.subprocess, "run") as run:
