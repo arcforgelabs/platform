@@ -1,6 +1,8 @@
 name: Synthetic support session proof
 
 on:
+  push:
+    branches: [openclaw/support-shutdown-ci-proof]
   pull_request:
     types: [opened, reopened, synchronize, ready_for_review]
     paths:
@@ -14,7 +16,7 @@ permissions:
 
 jobs:
   synthetic:
-    if: ${{ !github.event.pull_request.draft }}
+    if: ${{ github.event_name == 'push' || !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
