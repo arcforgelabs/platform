@@ -4,7 +4,7 @@ Description=Host cutoff for the active managed support grant
 [Service]
 Type=notify
 NotifyAccess=main
-ExecStart=/usr/bin/python3 -I /usr/local/libexec/arc-support-lease.py
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/arc-support-lease.py /run/arc-support.lease
 LoadCredential=lease:/run/arc-support.lease
 DynamicUser=yes
 NoNewPrivileges=yes

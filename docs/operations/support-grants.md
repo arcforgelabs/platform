@@ -145,41 +145,57 @@ handler still defaults to `/usr/bin/false`. Ordinary SSH and the Console End
 now job are unchanged. This is a cutoff for the managed path only, not an
 established-session guarantee for the current SSH path.
 
-The host runs one managed grant generation at a time. Before listening on the
-root-only socket, systemd requires the lease service to be ready. It reads one
-root-staged `/run/arc-support.lease` snapshot via `LoadCredential=`. The
-snapshot is one ASCII line: 32 lowercase hex generation characters, Linux
-boot ID, soft deadline and hard deadline (both absolute `CLOCK_BOOTTIME`
-nanoseconds), separated by single spaces and terminated by a newline. The
-snapshot is a verifier result, not independent grant authority. Missing,
-malformed, wrong-boot, elapsed and overlong leases fail closed. The guard
-never reloads the source or renews: cutoff starts at the earlier deadline,
-with a maximum initial soft window of 27 seconds. A systemd runtime limit
-also bounds the service if the guard stalls; that fallback is not a claim
-that the original deadline is met during a stall.
+The serialized `support` job reads the same Keycloak grant as the human gate.
+`ui/worker/keycloak.ts` stores exactly `{until, at, granted_by, reason}`;
+`keycloak_support_expiry` in `platform-customer-gateway` returns only the
+human SSH expiry or an empty string. Neither that grant nor the queued job
+binds a managed agent, privilege, enrolled instance or generation. The job
+therefore sends only `closed` or `unbound` to the identity-checked host role,
+which removes `/run/arc-support.lease` if present after the existing SSH tasks.
+Neither decision stages, starts or extends a lease. The Console and human SSH
+logic are unchanged. An unsuccessful read/job or unreachable host may not
+withdraw the source; the independent local cutoff is still required.
 
-The socket is bound to this lease activation; each accepted connection is
-bound to the socket and uses its own non-root service cgroup. On lease exit,
-systemd closes the listener and stops those cgroups (two seconds of TERM
-then KILL grace). This does not affect an unrelated unit or stop work handed
-off outside those cgroups. The service status names the generation but is
-not proof of all cgroups being empty.
+The synthetic host boundary uses a root-staged snapshot via `LoadCredential=`.
+It is one ASCII line: 32 lowercase hex generation characters, Linux boot ID,
+soft deadline and hard deadline (absolute `CLOCK_BOOTTIME` nanoseconds),
+separated by single spaces and terminated by a newline. The guard refuses
+missing, malformed, wrong-boot, elapsed and overlong snapshots. It reads the
+copied deadlines once (maximum initial soft window: 27 seconds). Withdrawal
+or atomic replacement of the source ends the current activation; the guard
+does not reload or grant authority from a replacement.
+
+At the earlier of the soft deadline and three seconds before the hard
+deadline, the guard exits to start systemd teardown. The three seconds budget
+includes two seconds of TERM grace and one second for manager propagation;
+leases without that remaining hard-deadline budget never signal ready. The
+previous code began teardown at the hard deadline itself, so a TERM-resistant
+process could remain alive past it. The new budget is not a guarantee under
+suspend, scheduling/manager stalls or unkillable tasks; `RuntimeMaxSec` is a
+fallback, not an absolute hard-deadline guarantee. The socket is bound to the
+lease, and accepted workloads run in separate non-root cgroups bound to the
+socket. Work handed off outside those cgroups is not covered.
 
 The [hosted synthetic job](../../.github/workflows/support-session-proof.yml)
-replaces only the workload handler. It checks that missing/stale authority
-cannot open the listener, two admitted workloads and detached children exit
-without an End now request, and an unrelated unit survives. A separate test
-exercises the guard's real credential/notify interface. The stock-SSH fixture
-still proves its separate admission behavior and limitation.
+uses a fixed handler and checks pidfds for both workloads and detached
+children by the original hard deadline, rather than counting the stop request
+or listener EOF as proof of exit. It also checks that an unrelated unit
+survives. Removal, guard exit, manager stop requests and job success are not
+closure receipts.
 
-**Before enabling:** the existing grant owner must supply an authenticated,
-fresh decision bound to the exact enrolled box instance, agent, privilege
-profile and generation. The privileged host admission owner must atomically
-stage the result and serialize activation: do not swap the snapshot under a
-running listener, match each connection to its active generation before
-handoff, drain old units before any replacement, and never restart a running
-generation as a renewal. Still needed: bounded authenticated in-generation
-renewal without moving the original hard deadline; revocation by generation
-with independent cgroup closure receipt; and an actual least-privilege SSH
-handler with isolated grant signing. No rollout or integrated SSH proof is
-implied by the synthetic fixture.
+**Before enabling:**
+
+- **Admission:** the existing authority must supply an authenticated decision
+  for the exact enrolled instance, named agent, privilege and generation.
+  There is no production staging writer, generation check at connection
+  handoff, least-privilege SSH handler or isolated per-grant signing. The guard
+  checks snapshot syntax and boot, not whether the generation is authorized.
+  Stage atomically under host serialization and drain prior connections before
+  replacement; the current root-only synthetic socket is not admission.
+- **Renewal:** no writer or renewal exists. A fresh, same-generation decision
+  would need to extend only the soft deadline within the original hard limit,
+  refuse stale/closed/mismatched decisions and fail closed on partitions.
+  Restarting the guard is not renewal.
+- **Receipt:** no authenticated per-generation host observation of listener
+  closure and empty managed cgroups reaches Console or Wazuh. The integrated
+  online End now, partition and process-deadline proofs remain outstanding.

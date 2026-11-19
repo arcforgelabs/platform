@@ -29,7 +29,7 @@ class Stop(unittest.TestCase):
             self.assertNotEqual(denied.returncode, 0, 'listener started without a lease')
             credential = Path('/run/arc-support.lease')
             boot = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
-            deadline = time.clock_gettime_ns(time.CLOCK_BOOTTIME) + 3_000_000_000
+            deadline = time.clock_gettime_ns(time.CLOCK_BOOTTIME) + 4_500_000_000
             with os.fdopen(os.open(credential, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w') as snapshot:
                 snapshot.write(f'{"a" * 32} {boot} {deadline} {deadline}\n')
             stack.callback(credential.unlink)
@@ -60,22 +60,23 @@ class Stop(unittest.TestCase):
             self.assertFalse(dead.poll(0))
             self.assertFalse(select.select([control_fd], [], [], 0)[0])
             # No stop request or authority service participates after admission.
-            for peer in peers:
-                self.assertEqual(peer.recv(1), b'')
             reaped = set()
-            stop_by = deadline + 4_000_000_000
             while len(reaped) < 4:
-                timeout_ms = max(0, (stop_by - time.clock_gettime_ns(time.CLOCK_BOOTTIME)) // 1_000_000)
+                timeout_ms = max(0, (deadline - time.clock_gettime_ns(time.CLOCK_BOOTTIME)) // 1_000_000)
                 events = dead.poll(timeout_ms)
                 if not events:
                     break
                 for fd, _ in events:
                     reaped.add(fd)
                     dead.unregister(fd)
-            self.assertEqual(len(reaped), 4)
-            self.assertGreaterEqual(time.clock_gettime_ns(time.CLOCK_BOOTTIME), deadline)
+            observed = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+            self.assertEqual(len(reaped), 4, 'managed processes still live at the hard deadline')
+            self.assertLessEqual(observed, deadline, 'process exits not observed by the hard deadline')
+            print(f'All four process exits observed {(deadline - observed) / 1e6:.0f}ms before hard deadline')
+            for peer in peers:
+                self.assertEqual(peer.recv(1), b'')
             self.assertFalse(select.select([control_fd], [], [], 0)[0], "unrelated process exited")
-            # A stale root-staged snapshot also cannot reopen the listener.
+            # A snapshot past its stop-start cutoff also cannot reopen the listener.
             start = subprocess.run(['systemctl', 'start', 'arc-support.socket'], timeout=15)
             self.assertNotEqual(start.returncode, 0)
             with socket.socket(socket.AF_UNIX) as fresh:

@@ -844,7 +844,7 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             pcg.box_file(dest, "b4x9tz")
 
-    def run_v2(self, mode, outputs=None, users=None):
+    def run_v2(self, mode, outputs=None, users=None, grant_expiry=""):
         rs, work, secrets = self.fake()
         with open(os.path.join(secrets, "b4x9tz-backup.env"), "w") as f:
             f.write("r2_access_key_id=id-2\nr2_secret_access_key=sec-2\n")
@@ -873,7 +873,7 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
         lists = users if users is not None else {"users": ["ann@quarry.example"], "administrators": ["bob@quarry.example"]}
         with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run", side_effect=run), \
                 mock.patch.object(pcg, "keycloak_box_users", return_value=lists) as kc, \
-                mock.patch.object(pcg, "keycloak_support_expiry", return_value=""):
+                mock.patch.object(pcg, "keycloak_support_expiry", return_value=grant_expiry):
             code = pcg.main([mode, "b4x9tz", SHA])
         return code, seen, kc, rs
 
@@ -887,6 +887,17 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
         self.assertEqual(seen["cmd"][-4:], ["--tags", "support", "--skip-tags", "base"])
         self.assertEqual(json.loads(seen["cmd"][3])["openclaw_gateway_support_expiry"], "")
         self.assertIn(("customer-b4x9tz", False), rs.locks)
+
+    def test_short_job_projects_denial_only_even_for_an_open_human_grant(self):
+        outputs = json.loads(json.dumps(self.V2_OUTPUTS))
+        outputs["gateways"]["value"]["b4x9tz"]["ssh_ca_key"] = "ssh-ed25519 AAAAAAAAAAAAAAAAAAAAAAAA"
+        for expiry, denial in (("", "closed"), ("20271112000000", "unbound")):
+            with self.subTest(denial=denial):
+                code, seen, _, _ = self.run_v2("support", outputs=outputs, grant_expiry=expiry)
+                self.assertEqual(code, 0)
+                extra = json.loads(seen["cmd"][3])
+                self.assertEqual(extra.get("openclaw_gateway_managed_support_denial"), denial)
+                self.assertEqual(extra["openclaw_gateway_support_expiry"], expiry)
 
     def test_arcforge_box_gets_its_keycloak_list_in_a_private_file(self):
         for mode in ("apply", "users", "check"):

@@ -2,6 +2,7 @@
 Description=Local managed support session boundary
 BindsTo=arc-support-lease.service
 After=arc-support-lease.service
+AssertPathExists=/run/arc-support.lease
 
 [Socket]
 Accept=yes

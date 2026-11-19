@@ -932,6 +932,10 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                 extra["openclaw_gateway_ssh_ca"] = ssh_ca
                 # Empty: no open grant, so sshd accepts no support certificate.
                 extra["openclaw_gateway_support_expiry"] = expiry
+                if mode == "support":
+                    # The authenticated box grant is human-only. Even an open
+                    # grant lacks a managed agent, instance and generation.
+                    extra["openclaw_gateway_managed_support_denial"] = "unbound" if expiry else "closed"
         if mode == "sandbox-test":
             extra["openclaw_gateway_sandbox_test"] = True
         if mode == "backup-now":

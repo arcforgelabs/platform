@@ -84,3 +84,12 @@
     mode: "0644"
     validate: /usr/sbin/sshd -t -f %s
   notify: Reload a running sshd
+
+# Only the serialized short job projects this deny-only result. This never
+# installs, starts, or renews the managed service. The guard notices removal;
+# successful removal is not an observation that all processes have stopped.
+- name: Withdraw the managed support lease source ({{ openclaw_gateway_managed_support_denial | default('not requested') }})
+  ansible.builtin.file:
+    path: /run/arc-support.lease
+    state: absent
+  when: openclaw_gateway_managed_support_denial | default('') in ['closed', 'unbound']
