@@ -1,6 +1,7 @@
 [Unit]
 Description=Managed support connection %i
-PartOf=arc-support.socket
+BindsTo=arc-support.socket
+After=arc-support.socket
 CollectMode=inactive-or-failed
 
 [Service]

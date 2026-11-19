@@ -30,17 +30,21 @@ jobs:
           test -x /usr/sbin/sshd
           sudo install -d -m 0755 /run/sshd
           /usr/bin/python3 ansible/roles/openclaw-gateway/tests/test-support-ssh.py -v
-      - name: Managed connection teardown (VM system manager, synthetic handler)
+      - name: Host lease input and deadline proof
+        working-directory: components/support-session
+        run: /usr/bin/time -f 'wall=%es' /usr/bin/python3 -I tests/test-lease.py -v
+      - name: Managed lease teardown (VM system manager, synthetic handler)
         working-directory: components/support-session
         env:
           PROOF_RUNNER: ${{ runner.environment }}
         run: |
           test "$PROOF_RUNNER" = github-hosted
           test -e /sys/fs/cgroup/cgroup.controllers
-          sudo install -m 0644 arc-support.socket arc-support@.service /run/systemd/system/
+          sudo install -m 0644 arc-support.socket arc-support@.service arc-support-lease.service /run/systemd/system/
+          sudo install -D -m 0644 arc-support-lease.py /usr/local/libexec/arc-support-lease.py
           sudo install -m 0644 tests/session.py /run/arc-support-proof.py
           sudo install -d /run/systemd/system/arc-support@.service.d
           printf '%s\n' '[Service]' 'ExecStart=' 'ExecStart=/usr/bin/python3 -I /run/arc-support-proof.py' |
             sudo tee /run/systemd/system/arc-support@.service.d/proof.conf >/dev/null
           sudo systemctl daemon-reload
-          sudo --preserve-env=PROOF_RUNNER /usr/bin/python3 -I tests/test-stop.py -v
+          sudo --preserve-env=PROOF_RUNNER /usr/bin/time -f 'wall=%es' /usr/bin/python3 -I tests/test-stop.py -v

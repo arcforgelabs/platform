@@ -137,21 +137,49 @@ The existing build entry is compared unchanged and requires integer precedence
 refusal, source floors and state locks remain unchanged. This is source proof,
 not a successful live activation receipt; parent retains the distinct next job.
 
-## Isolated managed-session shutdown proof (#1534)
+## Default-off managed-session cutoff (#1534)
 
-The [managed socket and service](../../components/support-session/) are not
-installed or enabled by a role. The root-only Unix socket has no network
-listener. Each accepted connection gets a separate systemd service cgroup
-and a non-root dynamic identity; its default handler is `/usr/bin/false`.
-Stopping `arc-support.socket` removes the listener and propagates stop to
-its instances via `PartOf=`. systemd terminates the entire cgroup, including
-children in different process sessions, escalating to SIGKILL after two seconds.
-This covers processes in these units, not work handed to other services.
+The [managed socket and services](../../components/support-session/) are not
+installed or enabled by a role. There is no network listener and the session
+handler still defaults to `/usr/bin/false`. Ordinary SSH and the Console End
+now job are unchanged. This is a cutoff for the managed path only, not an
+established-session guarantee for the current SSH path.
 
-The [synthetic PR job](../../.github/workflows/support-session-proof.yml)
-replaces only the handler on a disposable GitHub-hosted Ubuntu VM. It checks
-two established connections, their detached children, connection closure and
-refusal to reconnect after stop. Its separate unprivileged stock-SSH fixture
-checks the existing admission gate, **not** systemd teardown. Neither End now
-nor expiry calls the socket stop today. There is no support protocol, agent
-access path, production unit installation or change to ordinary SSH here.
+The host runs one managed grant generation at a time. Before listening on the
+root-only socket, systemd requires the lease service to be ready. It reads one
+root-staged `/run/arc-support.lease` snapshot via `LoadCredential=`. The
+snapshot is one ASCII line: 32 lowercase hex generation characters, Linux
+boot ID, soft deadline and hard deadline (both absolute `CLOCK_BOOTTIME`
+nanoseconds), separated by single spaces and terminated by a newline. The
+snapshot is a verifier result, not independent grant authority. Missing,
+malformed, wrong-boot, elapsed and overlong leases fail closed. The guard
+never reloads the source or renews: cutoff starts at the earlier deadline,
+with a maximum initial soft window of 27 seconds. A systemd runtime limit
+also bounds the service if the guard stalls; that fallback is not a claim
+that the original deadline is met during a stall.
+
+The socket is bound to this lease activation; each accepted connection is
+bound to the socket and uses its own non-root service cgroup. On lease exit,
+systemd closes the listener and stops those cgroups (two seconds of TERM
+then KILL grace). This does not affect an unrelated unit or stop work handed
+off outside those cgroups. The service status names the generation but is
+not proof of all cgroups being empty.
+
+The [hosted synthetic job](../../.github/workflows/support-session-proof.yml)
+replaces only the workload handler. It checks that missing/stale authority
+cannot open the listener, two admitted workloads and detached children exit
+without an End now request, and an unrelated unit survives. A separate test
+exercises the guard's real credential/notify interface. The stock-SSH fixture
+still proves its separate admission behavior and limitation.
+
+**Before enabling:** the existing grant owner must supply an authenticated,
+fresh decision bound to the exact enrolled box instance, agent, privilege
+profile and generation. The privileged host admission owner must atomically
+stage the result and serialize activation: do not swap the snapshot under a
+running listener, match each connection to its active generation before
+handoff, drain old units before any replacement, and never restart a running
+generation as a renewal. Still needed: bounded authenticated in-generation
+renewal without moving the original hard deadline; revocation by generation
+with independent cgroup closure receipt; and an actual least-privilege SSH
+handler with isolated grant signing. No rollout or integrated SSH proof is
+implied by the synthetic fixture.

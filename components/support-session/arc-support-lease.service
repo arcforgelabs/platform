@@ -1,0 +1,15 @@
+[Unit]
+Description=Host cutoff for the active managed support grant
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/arc-support-lease.py
+LoadCredential=lease:/run/arc-support.lease
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectControlGroups=yes
+CapabilityBoundingSet=
+TimeoutStartSec=2s
+# Independent backstop if the guard process stalls. No restart or renewal.
+RuntimeMaxSec=27s

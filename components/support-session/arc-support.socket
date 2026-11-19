@@ -1,5 +1,7 @@
 [Unit]
 Description=Local managed support session boundary
+BindsTo=arc-support-lease.service
+After=arc-support-lease.service
 
 [Socket]
 Accept=yes
