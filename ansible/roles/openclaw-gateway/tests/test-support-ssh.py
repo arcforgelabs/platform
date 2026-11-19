@@ -32,7 +32,7 @@ class SupportSSH(unittest.TestCase):
         env = jinja2.Environment(undefined=jinja2.StrictUndefined)
         with tempfile.TemporaryDirectory(prefix='support-sshd-') as tmp:
             root = Path(tmp)
-            for key in ('host', 'ca', 'client'):
+            for key in ('host', 'replacement-host', 'ca', 'client'):
                 subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', str(root / key)], check=True)
             subprocess.run(['ssh-keygen', '-q', '-s', str(root / 'ca'), '-I', 'support-1534', '-n', 'support',
                             '-V', '-1m:+10m', str(root / 'client.pub')], check=True)
@@ -64,9 +64,16 @@ UsePAM no
 ''')
             with (root / 'log').open('w+') as log:
                 server = subprocess.Popen([sshd, '-D', '-e', '-f', str(config)], stdout=log, stderr=log)
+                known = root / 'known_hosts'
+
+                def pin(name):
+                    key = (root / (name + '.pub')).read_text()
+                    known.write_text(f'[127.0.0.1]:{port} {key}')
+
                 ssh = ['ssh', '-F', '/dev/null', '-p', str(port), '-i', str(root / 'client'),
                        '-o', 'IdentityAgent=none', '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes',
-                       '-o', 'StrictHostKeyChecking=no', '-o', 'UserKnownHostsFile=/dev/null',
+                       '-o', 'StrictHostKeyChecking=yes', '-o', f'UserKnownHostsFile={known}',
+                       '-o', 'GlobalKnownHostsFile=/dev/null',
                        '-o', 'ControlMaster=no', '-o', 'ConnectTimeout=3', getpass.getuser() + '@127.0.0.1']
                 try:
                     time.sleep(.3)
@@ -77,6 +84,11 @@ UsePAM no
                     # Same conservative integer-second boundary as the runner.
                     host_expiry = (until - timedelta(seconds=1)).strftime('%Y%m%d%H%M%S')
                     write_grant(host_expiry)
+                    pin('replacement-host')
+                    refused = subprocess.run(ssh + ['true'], capture_output=True, timeout=5)
+                    self.assertEqual(refused.returncode, 255)
+                    self.assertIn(b'Host key verification failed', refused.stderr)
+                    pin('host')
                     alive = subprocess.Popen(ssh + ['echo READY; sleep 11; echo SURVIVED'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
                     self.assertEqual(alive.stdout.readline().strip(), 'READY')
                     self.assertEqual(subprocess.run(ssh + ['true'], capture_output=True).returncode, 0)
