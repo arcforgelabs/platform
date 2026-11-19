@@ -13,6 +13,8 @@ export type RouteContext = {
   db?: D1Database
   // The box list (KV key "claws", written by tofu/console).
   claws: KVNamespace
+  // Optional, exact enrollment used only for managed grant metadata.
+  managedSupportEnrollment?: string
   // Plain box exports (routes/backups.ts), written by the gateway's backup
   // runner. Absent: export downloads answer 404.
   exports?: R2Bucket

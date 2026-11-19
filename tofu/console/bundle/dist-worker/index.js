@@ -22346,6 +22346,64 @@ function clawsFor(email, records, on = []) {
 }
 __name(clawsFor, "clawsFor");
 
+// worker/support-binding.ts
+var NAME = /^[a-z][a-z0-9-]{0,62}$/;
+var INSTANCE = /^[0-9a-f]{32}$/;
+var BOX = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
+var ACCOUNT = /^c[0-9a-hjkmnp-tv-z]{5}$/;
+var managedGeneration = /* @__PURE__ */ __name((value) => matches(value, INSTANCE), "managedGeneration");
+var SUPPORT_WINDOW_MS = 7 * 24 * 60 * 60 * 1e3;
+function object(value, keys) {
+  return typeof value === "object" && value !== null && !Array.isArray(value) && Object.keys(value).sort().join(",") === keys;
+}
+__name(object, "object");
+function matches(value, pattern) {
+  return typeof value === "string" && pattern.test(value) && !/\s/.test(value);
+}
+__name(matches, "matches");
+function managedTarget(value) {
+  return object(value, "instance,profile,workload") && matches(value.instance, INSTANCE) && matches(value.profile, NAME) && matches(value.workload, NAME);
+}
+__name(managedTarget, "managedTarget");
+function enrolledTarget(value) {
+  let parsed;
+  try {
+    parsed = JSON.parse(value ?? "null");
+  } catch {
+    return null;
+  }
+  if (!object(parsed, "account,box,instance,profile,workload")) return null;
+  const { account: account2, box, ...target } = parsed;
+  if (!matches(account2, ACCOUNT) || !matches(box, BOX) || !managedTarget(target))
+    return null;
+  return { account: account2, box, ...target };
+}
+__name(enrolledTarget, "enrolledTarget");
+function sameTarget(a, b) {
+  return a.instance === b.instance && a.workload === b.workload && a.profile === b.profile;
+}
+__name(sameTarget, "sameTarget");
+function matchesBinding(raw, expected) {
+  if (!Array.isArray(raw) || raw.length !== 1 || typeof raw[0] !== "string")
+    return false;
+  try {
+    const value = JSON.parse(raw[0]);
+    if (!object(value, "account,box,generation,instance,profile,workload"))
+      return false;
+    const { account: account2, box, generation, ...target } = value;
+    return account2 === expected.account && box === expected.box && generation === expected.generation && managedGeneration(generation) && managedTarget(target) && sameTarget(target, expected);
+  } catch {
+    return false;
+  }
+}
+__name(matchesBinding, "matchesBinding");
+function supportTime(value) {
+  if (typeof value !== "string") return NaN;
+  const time = Date.parse(value);
+  return Number.isFinite(time) && new Date(time).toISOString() === value ? time : NaN;
+}
+__name(supportTime, "supportTime");
+
 // worker/keycloak.ts
 var SIGNIN_RULES = [
   "none",
@@ -22808,33 +22866,54 @@ var KeycloakDirectory = class _KeycloakDirectory {
     throw new KeycloakError(501, "remove member is not built yet");
   }
   // The box group owns its grant, next to its users.
-  async supportGrant(accountId, boxId) {
+  async supportGrant(accountId, boxId, expected) {
     if (!BOX_ID.test(boxId)) throw new KeycloakError(404, "no such box");
     const org = await this.mustOrg(accountId);
     const group = await this.group(org, `boxes/${boxId}`, true);
-    const raw = group?.attributes?.support_grant?.[0];
+    const values = group?.attributes?.support_grant;
+    if (expected && (expected.account !== accountId || expected.box !== boxId || !Array.isArray(values) || values.length !== 1 || typeof values[0] !== "string" || !matchesBinding(group?.attributes?.managed_support_binding, expected)))
+      return null;
+    const raw = values?.[0];
     if (!raw) return null;
     try {
       const grant = JSON.parse(raw);
       if (!grant || typeof grant !== "object" || Array.isArray(grant) || Object.keys(grant).sort().join(",") !== "at,granted_by,reason,until" || typeof grant.at !== "string" || !Number.isFinite(Date.parse(grant.at)) || typeof grant.granted_by !== "string" || !USER_ID.test(grant.granted_by) || typeof grant.reason !== "string" || grant.until !== null && (typeof grant.until !== "string" || !Number.isFinite(Date.parse(grant.until))))
         throw new Error("invalid support grant");
+      if (expected) {
+        const at2 = supportTime(grant.at);
+        const until = supportTime(grant.until);
+        const now = Date.now();
+        if (!(at2 <= now && now < until && until <= at2 + SUPPORT_WINDOW_MS) || !grant.reason.trim() || grant.reason.length > 200)
+          return null;
+      }
       return grant;
     } catch {
+      if (expected) return null;
       throw new KeycloakError(502, "invalid support grant");
     }
   }
-  async setSupportGrant(accountId, boxId, grant) {
+  async setSupportGrant(accountId, boxId, grant, binding) {
     if (!BOX_ID.test(boxId)) throw new KeycloakError(404, "no such box");
+    const encodedBinding = binding && JSON.stringify(binding);
+    if (binding && (!grant.until || !matchesBinding([encodedBinding], {
+      ...binding,
+      account: accountId,
+      box: boxId
+    })))
+      throw new KeycloakError(400, "invalid managed binding");
     const org = await this.mustOrg(accountId);
     const group = await this.group(org, `boxes/${boxId}`, true) ?? await this.ensureGroup(org, `boxes/${boxId}`);
+    const attributes = {
+      ...group.attributes,
+      support_grant: [JSON.stringify(grant)]
+    };
+    if (encodedBinding) attributes.managed_support_binding = [encodedBinding];
+    else delete attributes.managed_support_binding;
     await this.ok(
       await this.call("PUT", `/${org.id}/groups/${group.id}`, {
         name: group.name,
         description: group.description,
-        attributes: {
-          ...group.attributes,
-          support_grant: [JSON.stringify(grant)]
-        }
+        attributes
       }),
       "set support grant"
     );
@@ -22897,14 +22976,14 @@ __name(audit, "audit");
 
 // worker/routes/accounts.ts
 var MAX_OWNED = 5;
-var NAME = /^[\p{L}\p{N}][\p{L}\p{N} .,'&()+-]{0,59}$/u;
+var NAME2 = /^[\p{L}\p{N}][\p{L}\p{N} .,'&()+-]{0,59}$/u;
 var AGENT = /^[A-Za-z0-9][A-Za-z0-9 -]{0,39}$/;
 var ACCOUNT_ID3 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
 var ORDER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 function accountName2(raw) {
   if (typeof raw !== "string") return null;
   const name = raw.normalize("NFC").trim().replace(/\s+/g, " ");
-  return NAME.test(name) ? name : null;
+  return NAME2.test(name) ? name : null;
 }
 __name(accountName2, "accountName");
 function ordersFrom(env) {
@@ -23094,23 +23173,23 @@ __name(orderRoute, "orderRoute");
 var handleAccounts = /* @__PURE__ */ __name((request, ctx) => accountsRoute((c) => ordersFrom(c.checkout ?? {}))(request, ctx), "handleAccounts");
 
 // worker/routes/backups.ts
-var BOX = "([bc][0-9a-hjkmnp-tv-z]{5})";
+var BOX2 = "([bc][0-9a-hjkmnp-tv-z]{5})";
 var POINT_KEY = /^\d{8}T\d{6}Z-[0-9a-f]{8}\.tar\.gz$/;
 var POINT = "(\\d{8}T\\d{6}Z-[0-9a-f]{8}\\.tar\\.gz)";
 var UUID2 = "([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})";
 var LIST = /^\/api\/backups$/;
-var SCHEDULE = new RegExp(`^/api/backups/${BOX}$`);
-var NOW = new RegExp(`^/api/backups/${BOX}/now$`);
-var RESTORE = new RegExp(`^/api/backups/${BOX}/restore$`);
-var ONE = new RegExp(`^/api/backups/${BOX}/${POINT}$`);
-var EXPORT = new RegExp(`^/api/claws/${BOX}/export$`);
-var DOWNLOAD = new RegExp(`^/api/claws/${BOX}/export/${UUID2}$`);
-var UPDATE = new RegExp(`^/api/claws/${BOX}/update$`);
-var IMPORT = new RegExp(`^/api/claws/${BOX}/import$`);
+var SCHEDULE = new RegExp(`^/api/backups/${BOX2}$`);
+var NOW = new RegExp(`^/api/backups/${BOX2}/now$`);
+var RESTORE = new RegExp(`^/api/backups/${BOX2}/restore$`);
+var ONE = new RegExp(`^/api/backups/${BOX2}/${POINT}$`);
+var EXPORT = new RegExp(`^/api/claws/${BOX2}/export$`);
+var DOWNLOAD = new RegExp(`^/api/claws/${BOX2}/export/${UUID2}$`);
+var UPDATE = new RegExp(`^/api/claws/${BOX2}/update$`);
+var IMPORT = new RegExp(`^/api/claws/${BOX2}/import$`);
 var IMPORT_PART = new RegExp(
-  `^/api/claws/${BOX}/import/${UUID2}/(\\d{1,5})$`
+  `^/api/claws/${BOX2}/import/${UUID2}/(\\d{1,5})$`
 );
-var IMPORT_DONE = new RegExp(`^/api/claws/${BOX}/import/${UUID2}/done$`);
+var IMPORT_DONE = new RegExp(`^/api/claws/${BOX2}/import/${UUID2}/done$`);
 var IMPORT_MAX_BYTES = 5 * 1024 ** 3;
 var IMPORT_PART_BYTES = 32 * 1024 * 1024;
 var MAX_PARTS = Math.ceil(IMPORT_MAX_BYTES / IMPORT_PART_BYTES);
@@ -23574,11 +23653,11 @@ var handleBilling = /* @__PURE__ */ __name((request, ctx) => billingRoute((c) =>
 ), "handleBilling");
 
 // worker/routes/boxes.ts
-var ACCOUNT = "(c[0-9a-hjkmnp-tv-z]{5})";
-var BOX2 = "([bc][0-9a-hjkmnp-tv-z]{5})";
+var ACCOUNT2 = "(c[0-9a-hjkmnp-tv-z]{5})";
+var BOX3 = "([bc][0-9a-hjkmnp-tv-z]{5})";
 var UID2 = "([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})";
-var LIST2 = new RegExp(`^/api/accounts/${ACCOUNT}/boxes$`);
-var USER = new RegExp(`^/api/accounts/${ACCOUNT}/boxes/${BOX2}/users/${UID2}$`);
+var LIST2 = new RegExp(`^/api/accounts/${ACCOUNT2}/boxes$`);
+var USER = new RegExp(`^/api/accounts/${ACCOUNT2}/boxes/${BOX3}/users/${UID2}$`);
 var LEVELS = ["operate", "administer"];
 async function accountBoxes(ctx, accountId) {
   const records = parseClaws(await ctx.claws.get("claws"));
@@ -23731,7 +23810,7 @@ var handleCredits = /* @__PURE__ */ __name((request, ctx) => creditsRoute((c) =>
 
 // worker/routes/grants.ts
 var ACCOUNT_ID6 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
-var NAME2 = /^[a-z][a-z0-9-]{0,39}$/;
+var NAME3 = /^[a-z][a-z0-9-]{0,39}$/;
 var handleGrants = /* @__PURE__ */ __name(async (request, ctx) => {
   const match = /^\/api\/staff\/accounts\/([^/]+)\/grants(?:\/([^/]+))?$/.exec(
     ctx.url.pathname
@@ -23750,7 +23829,7 @@ var handleGrants = /* @__PURE__ */ __name(async (request, ctx) => {
     ).bind(accountId).all();
     return json({ grants: rows2.results });
   }
-  if (!NAME2.test(sku)) throw new HttpError(404, "not found");
+  if (!NAME3.test(sku)) throw new HttpError(404, "not found");
   if (request.method === "DELETE") {
     await ctx.db.prepare("DELETE FROM account_grants WHERE account_id = ? AND sku = ?").bind(accountId, sku).run();
     await audit(ctx, accountId, "grant.remove", sku);
@@ -23765,7 +23844,7 @@ var handleGrants = /* @__PURE__ */ __name(async (request, ctx) => {
     input2 = null;
   }
   const promotion = input2 && typeof input2 === "object" ? input2.promotion : null;
-  if (typeof promotion !== "string" || !NAME2.test(promotion) || Object.keys(input2).length !== 1)
+  if (typeof promotion !== "string" || !NAME3.test(promotion) || Object.keys(input2).length !== 1)
     throw new HttpError(400, "Give one promotion name");
   const known = coupons(ctx.checkout ?? {})[promotion];
   if (!known || !known.products.includes(sku))
@@ -24095,18 +24174,36 @@ var handleMeAccount = /* @__PURE__ */ __name(async (request, ctx) => {
 
 // worker/routes/support.ts
 var PATH = /^\/api\/claws\/([bc][0-9a-hjkmnp-tv-z]{5})\/support$/;
-var WEEK = 7 * 24 * 60 * 60 * 1e3;
 var handleSupport = /* @__PURE__ */ __name(async (request, ctx) => {
   const match = PATH.exec(ctx.url.pathname);
   if (!match) return null;
   if (!ctx.dir || !ctx.db) return json({ error: "not connected" }, 404);
-  const record = parseClaws(await ctx.claws.get("claws")).find(
-    (r) => r.name === match[1] && r.account
+  const records = parseClaws(await ctx.claws.get("claws")).filter(
+    (r) => r.name === match[1]
   );
+  const record = records.find((r) => r.account);
   if (!record?.account) throw new HttpError(404, "not found");
   await authorize(ctx.dir, ctx.identity, record.account, "boxes.support.manage");
   const db = ctx.db;
+  const enrolled = enrolledTarget(ctx.managedSupportEnrollment);
+  const target = records.length === 1 && enrolled?.account === record.account && enrolled.box === record.name ? enrolled : null;
   if (request.method === "GET") {
+    if (ctx.url.searchParams.has("managed_generation")) {
+      const generations = ctx.url.searchParams.getAll("managed_generation");
+      const [generation] = generations;
+      if (!target || generations.length !== 1 || !managedGeneration(generation))
+        throw new HttpError(404, "no current managed binding");
+      const grant3 = await ctx.dir.supportGrant(record.account, record.name, {
+        ...target,
+        generation
+      });
+      if (!grant3) throw new HttpError(404, "no current managed binding");
+      return json({
+        grant: grant3,
+        managed_binding: { ...target, generation },
+        host_status: "unverified"
+      });
+    }
     const grant2 = await ctx.dir.supportGrant(record.account, record.name);
     const events = await db.prepare(
       "SELECT actor_uid, action, at FROM account_audit WHERE account_id = ? AND target = ? AND action IN ('support.grant', 'support.end') ORDER BY at DESC, id DESC LIMIT 10"
@@ -24125,6 +24222,7 @@ var handleSupport = /* @__PURE__ */ __name(async (request, ctx) => {
     return json({ error: "method not allowed" }, 405);
   let until = null;
   let reason = "";
+  let binding;
   const now = Date.now();
   if (request.method === "PUT") {
     let value;
@@ -24134,11 +24232,21 @@ var handleSupport = /* @__PURE__ */ __name(async (request, ctx) => {
       throw new HttpError(400, "send {until, reason}");
     }
     const v = value;
-    if (!v || Array.isArray(v) || typeof v !== "object" || Object.keys(v).some((k) => !["until", "reason"].includes(k)) || typeof v.until !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(v.until) || !Number.isFinite(Date.parse(v.until)) || Date.parse(v.until) <= now || Date.parse(v.until) > now + WEEK || typeof v.reason !== "string" || !v.reason.trim() || v.reason.length > 200) {
+    if (!v || Array.isArray(v) || typeof v !== "object" || Object.keys(v).some((k) => !["until", "reason", "managed"].includes(k)) || typeof v.until !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(v.until) || !Number.isFinite(Date.parse(v.until)) || Date.parse(v.until) <= now || Date.parse(v.until) > now + SUPPORT_WINDOW_MS || typeof v.reason !== "string" || !v.reason.trim() || v.reason.length > 200) {
       throw new HttpError(
         400,
         "Set an end within 7 days and a reason (1\u2013200 characters)."
       );
+    }
+    if (Object.hasOwn(v, "managed")) {
+      if (!managedTarget(v.managed) || !Number.isFinite(supportTime(v.until)))
+        throw new HttpError(400, "invalid managed target");
+      if (!target || !sameTarget(v.managed, target))
+        throw new HttpError(404, "managed target not enrolled");
+      binding = {
+        ...target,
+        generation: crypto.randomUUID().replaceAll("-", "")
+      };
     }
     until = new Date(v.until).toISOString();
     reason = v.reason.trim();
@@ -24149,7 +24257,7 @@ var handleSupport = /* @__PURE__ */ __name(async (request, ctx) => {
     granted_by: ctx.identity.uid,
     at: new Date(now).toISOString()
   };
-  await ctx.dir.setSupportGrant(record.account, record.name, grant);
+  await ctx.dir.setSupportGrant(record.account, record.name, grant, binding);
   const id = crypto.randomUUID();
   await db.batch([
     db.prepare(
@@ -24166,7 +24274,13 @@ var handleSupport = /* @__PURE__ */ __name(async (request, ctx) => {
     )
   ]);
   return json(
-    { grant, request: id, state: "queued", host_status: "unverified" },
+    {
+      grant,
+      ...binding && { managed_binding: binding },
+      request: id,
+      state: "queued",
+      host_status: "unverified"
+    },
     202
   );
 }, "handleSupport");
@@ -24530,7 +24644,7 @@ __name(openBackups, "openBackups");
 async function reportBackup(db, exports, id, value) {
   only2(value, ["state", "object", "report"]);
   const { state } = value;
-  const object = value.object ?? null;
+  const object2 = value.object ?? null;
   const report2 = value.report ?? null;
   if (state !== "running" && state !== "done" && state !== "failed")
     throw new BadRequest3("state is running, done or failed");
@@ -24545,7 +24659,7 @@ async function reportBackup(db, exports, id, value) {
       throw new BadRequest3("report is the finished import job's report");
   }
   if (row.kind === "import") {
-    if (object !== null) throw new BadRequest3("an import names no object");
+    if (object2 !== null) throw new BadRequest3("an import names no object");
     const finished2 = row.state === "done" || row.state === "failed";
     if (finished2) {
       if (row.state === state) return json({ id, state });
@@ -24559,23 +24673,23 @@ async function reportBackup(db, exports, id, value) {
     if (state !== "running" && row.object) await exports?.delete(row.object);
     return json({ id, state });
   }
-  if (object !== null) {
-    if (row.kind !== "export" || state !== "done" || typeof object !== "string" || !EXPORT_OBJECT.test(object) || !object.startsWith(`exports/${row.box_id}/${id}`))
+  if (object2 !== null) {
+    if (row.kind !== "export" || state !== "done" || typeof object2 !== "string" || !EXPORT_OBJECT.test(object2) || !object2.startsWith(`exports/${row.box_id}/${id}`))
       throw new BadRequest3(
         "object is the export archive of this ask, when done"
       );
   } else if (row.kind === "export" && state === "done")
     throw new BadRequest3("a done export names its archive");
   const finished = row.state === "done" || row.state === "failed";
-  if (!finished && typeof object === "string" && !await exports?.head(object))
+  if (!finished && typeof object2 === "string" && !await exports?.head(object2))
     throw new BadRequest3("the archive is not in the export bucket");
   if (finished) {
-    if (row.state === state && row.object === object) return json({ id, state });
+    if (row.state === state && row.object === object2) return json({ id, state });
     return json({ error: "the ask is finished" }, 409);
   }
   await db.prepare(
     "UPDATE backup_requests SET state = ?, object = ?, updated_at = ? WHERE id = ?"
-  ).bind(state, object, Date.now(), id).run();
+  ).bind(state, object2, Date.now(), id).run();
   return json({ id, state });
 }
 __name(reportBackup, "reportBackup");
@@ -24739,6 +24853,7 @@ async function handleApi(request, env, deps = {}) {
     dir,
     db: env.CHECKOUT_DB,
     claws: env.CLAWS,
+    managedSupportEnrollment: env.MANAGED_SUPPORT_ENROLLMENT,
     exports: env.BOX_EXPORTS,
     queue: env.PROVISIONING_QUEUE,
     checkout: env,

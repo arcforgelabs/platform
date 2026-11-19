@@ -52,6 +52,7 @@ export interface Env
   STAFF_ACCOUNT_ID?: string
   // Plain box exports, written by the gateway's backup runner.
   BOX_EXPORTS?: R2Bucket
+  MANAGED_SUPPORT_ENROLLMENT?: string
 }
 
 // Each part of the account model owns one file; this list only joins them.
@@ -139,6 +140,7 @@ export async function handleApi(
     dir,
     db: env.CHECKOUT_DB,
     claws: env.CLAWS,
+    managedSupportEnrollment: env.MANAGED_SUPPORT_ENROLLMENT,
     exports: env.BOX_EXPORTS,
     queue: env.PROVISIONING_QUEUE as Queue<unknown> | undefined,
     checkout: env,

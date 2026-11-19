@@ -145,16 +145,35 @@ handler still defaults to `/usr/bin/false`. Ordinary SSH and the Console End
 now job are unchanged. This is a cutoff for the managed path only, not an
 established-session guarantee for the current SSH path.
 
-The serialized `support` job reads the same Keycloak grant as the human gate.
-`ui/worker/keycloak.ts` stores exactly `{until, at, granted_by, reason}`;
-`keycloak_support_expiry` in `platform-customer-gateway` returns only the
-human SSH expiry or an empty string. Neither that grant nor the queued job
-binds a managed agent, privilege, enrolled instance or generation. The job
-therefore sends only `closed` or `unbound` to the identity-checked host role,
-which removes `/run/arc-support.lease` if present after the existing SSH tasks.
-Neither decision stages, starts or extends a lease. The Console and human SSH
-logic are unchanged. An unsuccessful read/job or unreachable host may not
-withdraw the source; the independent local cutoff is still required.
+The serialized `support` job still reads only the human `support_grant`
+attribute and sends `closed` or `unbound` to the identity-checked role,
+which removes `/run/arc-support.lease` if present. Neither decision stages,
+starts or extends a lease. An unsuccessful read/job or unreachable host may
+not withdraw the source; the independent local cutoff is still required.
+
+### Console binding metadata (default off)
+
+The Worker can annotate an explicit existing human grant PUT with `managed:
+{instance, workload, profile}`. There is no managed-only grant or new Console
+UI action in this slice. This variant still performs the usual human grant
+and queues the same human support job. It is refused unless the Worker has
+one exact `MANAGED_SUPPORT_ENROLLMENT` tuple (`account`, `box`, `instance`,
+`workload`, `profile`) and the live account authorization and box mapping
+agree. No binding is configured in deployment. Instance is a separately
+assigned 32-character lowercase hex enrollment ID, not a box name or a
+hostname; a rebuild must get a new instance ID. Workload and profile are
+exact names, not globs or permissions by themselves.
+
+The Worker generates a fresh generation on every bound PUT. It stores the
+binding as a single `managed_support_binding` attribute in the same group
+update as the unchanged four-field `support_grant`; plain PUT and End now
+remove the binding. An authenticated Console read with `managed_generation`
+compares the exact configured tuple and generation against a fresh full
+Keycloak group read and requires a valid current grant window. It returns no
+binding for missing, ambiguous, malformed, stale or mismatched state. The
+response still reports `host_status: unverified`. It is a point-in-time
+Console observation, not a workload-authenticated decision, lease, or host
+closure receipt. No runner, signer, or host reads this metadata.
 
 The synthetic host boundary uses a root-staged snapshot via `LoadCredential=`.
 It is one ASCII line: 32 lowercase hex generation characters, Linux boot ID,
@@ -187,7 +206,10 @@ closure receipts.
 
 - **Admission:** the existing authority must supply an authenticated decision
   for the exact enrolled instance, named agent, privilege and generation.
-  There is no production staging writer, generation check at connection
+  The Console metadata check is not that decision. Keycloak group PUT has
+  no compare-and-set here; before admission, prove ordering and fencing for
+  concurrent re-grants, End now, and rollback. There is no production
+  staging writer, generation check at connection
   handoff, least-privilege SSH handler or isolated per-grant signing. The guard
   checks snapshot syntax and boot, not whether the generation is authorized.
   Stage atomically under host serialization and drain prior connections before

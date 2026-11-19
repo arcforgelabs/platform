@@ -1,6 +1,15 @@
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare'
 import { readFileSync } from 'node:fs'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest'
 import { handleApi, type Env } from '../index'
 import type { AccountsDirectory, Role } from '../keycloak'
 import { handleRunner } from '../runner'
@@ -676,5 +685,222 @@ describe('support grants through the authenticated console and durable box runne
     expect(
       (await db.prepare('SELECT id FROM backup_requests').all()).results
     ).toEqual([])
+  })
+})
+
+describe('managed support binding through Console and the Keycloak group API', () => {
+  const path = '/api/claws/b4x9tz/support'
+  const at = '2026-11-19T12:00:00.000Z'
+  const until = '2026-11-19T13:00:00.000Z'
+  const managed = {
+    instance: 'a'.repeat(32),
+    workload: 'named-support-agent',
+    profile: 'diagnostics',
+  }
+  const enrollment = { account: 'cqrs00', box: 'b4x9tz', ...managed }
+  const expectedGrant = { until, at, reason: 'Investigate', granted_by: OWNER }
+  let attributes: Record<string, string[]>
+  let groupUnavailable: boolean
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(at))
+    attributes = { other: ['preserve'] }
+    groupUnavailable = false
+    vi.stubGlobal(
+      'fetch',
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(String(input))
+        if (url.pathname.endsWith('/token'))
+          return Response.json({
+            access_token: 'local-fixture',
+            expires_in: 60,
+          })
+        if (url.searchParams.get('q') === 'alias:cqrs00')
+          return Response.json([
+            { id: 'org', alias: 'cqrs00', name: 'Fixture' },
+          ])
+        if (url.pathname.endsWith('/org/members/' + OWNER + '/groups'))
+          return Response.json([{ path: '/owners' }])
+        if (url.pathname.endsWith('/org/members/' + USER + '/groups'))
+          return Response.json([])
+        if (
+          url.pathname.endsWith('/org/groups/group-by-path/boxes/b4x9tz') &&
+          url.searchParams.get('briefRepresentation') === 'false'
+        )
+          return groupUnavailable
+            ? new Response(null, { status: 503 })
+            : Response.json({ id: 'box-group', name: 'b4x9tz', attributes })
+        if (
+          url.pathname.endsWith('/org/groups/box-group') &&
+          init?.method === 'PUT'
+        ) {
+          attributes = JSON.parse(String(init.body)).attributes as Record<
+            string,
+            string[]
+          >
+          return new Response(null, { status: 204 })
+        }
+        throw new Error('Unexpected fixture request: ' + url)
+      }
+    )
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  const api = (
+    method: string,
+    body?: unknown,
+    options: Partial<Env> = {},
+    suffix = '',
+    uid = OWNER
+  ) =>
+    handleApi(
+      new Request(ORIGIN + path + suffix, init(method, body)),
+      env({
+        KEYCLOAK_ADMIN_ORIGIN: 'https://admin.example',
+        KEYCLOAK_ISSUER: 'https://accounts.example/realms/example',
+        KEYCLOAK_CLIENT_ID: 'console',
+        KEYCLOAK_CLIENT_SECRET: 'local-fixture',
+        KEYCLOAK_ACCESS_CLIENT_ID: 'local-fixture',
+        KEYCLOAK_ACCESS_CLIENT_SECRET: 'local-fixture',
+        MANAGED_SUPPORT_ENROLLMENT: JSON.stringify(enrollment),
+        ...options,
+      }),
+      {
+        verify: async () => ({
+          email: 'owner@example.test',
+          name: 'Owner',
+          uid,
+          orgs: ['cqrs00'],
+        }),
+      }
+    )
+  const open = (override: Record<string, unknown> = {}) =>
+    api('PUT', { until, reason: 'Investigate', managed, ...override })
+  const check = (generation: string, options?: Partial<Env>) =>
+    api('GET', undefined, options, '?managed_generation=' + generation)
+
+  it('keeps the human contract and refuses absent/malformed enrollment or any non-exact target without writing', async () => {
+    for (const config of [
+      undefined,
+      'not-json',
+      JSON.stringify({ ...enrollment, account: 'czed00' }),
+      JSON.stringify({ ...enrollment, box: 'bzzz00' }),
+    ]) {
+      expect(
+        (
+          await api(
+            'PUT',
+            { until, reason: 'Investigate', managed },
+            { MANAGED_SUPPORT_ENROLLMENT: config }
+          )
+        ).status
+      ).toBe(404)
+    }
+    for (const mismatch of [
+      { instance: 'b'.repeat(32) },
+      { workload: 'another-agent' },
+      { profile: 'other-profile' },
+    ])
+      expect(
+        (await open({ managed: { ...managed, ...mismatch } })).status
+      ).toBe(404)
+    for (const invalid of [
+      null,
+      { ...managed, workload: '*' },
+      { ...managed, generation: 'b'.repeat(32) },
+    ])
+      expect((await open({ managed: invalid })).status).toBe(400)
+    expect(
+      (
+        await api(
+          'PUT',
+          { until, reason: 'Investigate', managed },
+          {},
+          '',
+          USER
+        )
+      ).status
+    ).toBe(403)
+    expect(attributes).toEqual({ other: ['preserve'] })
+    expect(
+      (await db.prepare('SELECT id FROM backup_requests').all()).results
+    ).toEqual([])
+    const human = await api(
+      'PUT',
+      { until, reason: 'Investigate' },
+      { MANAGED_SUPPORT_ENROLLMENT: undefined }
+    )
+    expect(human.status).toBe(202)
+    expect(JSON.parse(attributes.support_grant[0])).toEqual(expectedGrant)
+    expect((await check('a'.repeat(32))).status).toBe(404)
+  })
+
+  it('checks a live, exact generation and rejects corrupt, replaced, expired or ended state', async () => {
+    const first = await open()
+    expect(first.status).toBe(202)
+    const receipt = (await first.json()) as {
+      managed_binding: { generation: string }
+    }
+    const generation = receipt.managed_binding.generation
+    expect(generation).toMatch(/^[0-9a-f]{32}$/)
+    const active = await check(generation)
+    expect(active.status).toBe(200)
+    expect(await active.json()).toEqual({
+      grant: expectedGrant,
+      managed_binding: { ...enrollment, generation },
+      host_status: 'unverified',
+    })
+    expect(attributes.other).toEqual(['preserve'])
+    expect(JSON.parse(attributes.support_grant[0])).toEqual(expectedGrant)
+    expect(
+      (await check(generation, { MANAGED_SUPPORT_ENROLLMENT: undefined }))
+        .status
+    ).toBe(404)
+    expect(
+      (
+        await check(generation, {
+          MANAGED_SUPPORT_ENROLLMENT: JSON.stringify({
+            ...enrollment,
+            instance: 'b'.repeat(32),
+          }),
+        })
+      ).status
+    ).toBe(404)
+    const original = attributes.managed_support_binding
+    for (const broken of [
+      'not-json',
+      JSON.stringify({ ...enrollment, account: 'czed00', generation }),
+    ]) {
+      attributes.managed_support_binding = [broken]
+      expect((await check(generation)).status).toBe(404)
+    }
+    attributes.managed_support_binding = [...original, ...original]
+    expect((await check(generation)).status).toBe(404)
+    attributes.managed_support_binding = original
+    groupUnavailable = true
+    expect((await check(generation)).status).toBe(502)
+    groupUnavailable = false
+    vi.setSystemTime(new Date(until))
+    expect((await check(generation)).status).toBe(404)
+    vi.setSystemTime(new Date(at))
+    // Same millisecond and same request still creates a separate generation.
+    const replacement = await open()
+    expect(replacement.status).toBe(202)
+    const next = ((await replacement.json()) as typeof receipt).managed_binding
+      .generation
+    expect((await check(generation)).status).toBe(404)
+    expect((await check(next)).status).toBe(200)
+    expect((await api('DELETE')).status).toBe(202)
+    expect((await check(next)).status).toBe(404)
+    expect(attributes.managed_support_binding).toBeUndefined()
+    expect(JSON.parse(attributes.support_grant[0])).toEqual({
+      ...expectedGrant,
+      until: null,
+      reason: '',
+    })
   })
 })

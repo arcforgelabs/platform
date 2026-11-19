@@ -16,6 +16,12 @@
 // Worker gives each member the role of the strictest rule among all their
 // accounts, on a second narrow path (users/<id>/role-mappings/realm), where
 // the key can map these two roles and no other.
+import {
+  matchesBinding,
+  supportTime,
+  SUPPORT_WINDOW_MS,
+  type ManagedBinding,
+} from './support-binding'
 
 export type Role = 'owner' | 'admin' | 'member'
 export type BoxLevel = 'operate' | 'administer'
@@ -71,11 +77,16 @@ export interface AccountsDirectory {
   // the rule role that now applies to them.
   setSigninRule(accountId: string, rule: SigninRule): Promise<void>
   boxUsers(accountId: string, boxId: string): Promise<BoxUser[]>
-  supportGrant(accountId: string, boxId: string): Promise<SupportGrant | null>
+  supportGrant(
+    accountId: string,
+    boxId: string,
+    expected?: ManagedBinding
+  ): Promise<SupportGrant | null>
   setSupportGrant(
     accountId: string,
     boxId: string,
-    grant: SupportGrant
+    grant: SupportGrant,
+    binding?: ManagedBinding
   ): Promise<void>
   setBoxUser(
     accountId: string,
@@ -656,12 +667,24 @@ export class KeycloakDirectory implements AccountsDirectory {
   // The box group owns its grant, next to its users.
   async supportGrant(
     accountId: string,
-    boxId: string
+    boxId: string,
+    expected?: ManagedBinding
   ): Promise<SupportGrant | null> {
     if (!BOX_ID.test(boxId)) throw new KeycloakError(404, 'no such box')
     const org = await this.mustOrg(accountId)
     const group = await this.group(org, `boxes/${boxId}`, true)
-    const raw = group?.attributes?.support_grant?.[0]
+    const values = group?.attributes?.support_grant
+    if (
+      expected &&
+      (expected.account !== accountId ||
+        expected.box !== boxId ||
+        !Array.isArray(values) ||
+        values.length !== 1 ||
+        typeof values[0] !== 'string' ||
+        !matchesBinding(group?.attributes?.managed_support_binding, expected))
+    )
+      return null
+    const raw = values?.[0]
     if (!raw) return null
     try {
       const grant = JSON.parse(raw) as Partial<SupportGrant> | null
@@ -680,8 +703,20 @@ export class KeycloakDirectory implements AccountsDirectory {
             !Number.isFinite(Date.parse(grant.until))))
       )
         throw new Error('invalid support grant')
+      if (expected) {
+        const at = supportTime(grant.at)
+        const until = supportTime(grant.until)
+        const now = Date.now()
+        if (
+          !(at <= now && now < until && until <= at + SUPPORT_WINDOW_MS) ||
+          !grant.reason.trim() ||
+          grant.reason.length > 200
+        )
+          return null
+      }
       return grant as SupportGrant
     } catch {
+      if (expected) return null
       throw new KeycloakError(502, 'invalid support grant')
     }
   }
@@ -689,21 +724,37 @@ export class KeycloakDirectory implements AccountsDirectory {
   async setSupportGrant(
     accountId: string,
     boxId: string,
-    grant: SupportGrant
+    grant: SupportGrant,
+    binding?: ManagedBinding
   ): Promise<void> {
     if (!BOX_ID.test(boxId)) throw new KeycloakError(404, 'no such box')
+    const encodedBinding = binding && JSON.stringify(binding)
+    if (
+      binding &&
+      (!grant.until ||
+        !matchesBinding([encodedBinding], {
+          ...binding,
+          account: accountId,
+          box: boxId,
+        }))
+    )
+      throw new KeycloakError(400, 'invalid managed binding')
     const org = await this.mustOrg(accountId)
     const group =
       (await this.group(org, `boxes/${boxId}`, true)) ??
       (await this.ensureGroup(org, `boxes/${boxId}`))
+    const attributes: Record<string, string[]> = {
+      ...group.attributes,
+      support_grant: [JSON.stringify(grant)],
+    }
+    // Same group write as the human grant; any plain PUT or End now drops the binding.
+    if (encodedBinding) attributes.managed_support_binding = [encodedBinding]
+    else delete attributes.managed_support_binding
     await this.ok(
       await this.call('PUT', `/${org.id}/groups/${group.id}`, {
         name: group.name,
         description: group.description,
-        attributes: {
-          ...group.attributes,
-          support_grant: [JSON.stringify(grant)],
-        },
+        attributes,
       }),
       'set support grant'
     )

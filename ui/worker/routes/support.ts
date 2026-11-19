@@ -2,22 +2,54 @@
 import { authorize, HttpError } from '../authz'
 import { parseClaws } from '../claws'
 import type { SupportGrant } from '../keycloak'
+import {
+  enrolledTarget,
+  managedGeneration,
+  managedTarget,
+  sameTarget,
+  supportTime,
+  SUPPORT_WINDOW_MS,
+  type ManagedBinding,
+} from '../support-binding'
 import { json, type Route } from './context'
 
 const PATH = /^\/api\/claws\/([bc][0-9a-hjkmnp-tv-z]{5})\/support$/
-const WEEK = 7 * 24 * 60 * 60 * 1000
 
 export const handleSupport: Route = async (request, ctx) => {
   const match = PATH.exec(ctx.url.pathname)
   if (!match) return null
   if (!ctx.dir || !ctx.db) return json({ error: 'not connected' }, 404)
-  const record = parseClaws(await ctx.claws.get('claws')).find(
-    (r) => r.name === match[1] && r.account
+  const records = parseClaws(await ctx.claws.get('claws')).filter(
+    (r) => r.name === match[1]
   )
+  const record = records.find((r) => r.account)
   if (!record?.account) throw new HttpError(404, 'not found')
   await authorize(ctx.dir, ctx.identity, record.account, 'boxes.support.manage')
   const db = ctx.db
+  const enrolled = enrolledTarget(ctx.managedSupportEnrollment)
+  const target =
+    records.length === 1 &&
+    enrolled?.account === record.account &&
+    enrolled.box === record.name
+      ? enrolled
+      : null
   if (request.method === 'GET') {
+    if (ctx.url.searchParams.has('managed_generation')) {
+      const generations = ctx.url.searchParams.getAll('managed_generation')
+      const [generation] = generations
+      if (!target || generations.length !== 1 || !managedGeneration(generation))
+        throw new HttpError(404, 'no current managed binding')
+      const grant = await ctx.dir.supportGrant(record.account, record.name, {
+        ...target,
+        generation,
+      })
+      if (!grant) throw new HttpError(404, 'no current managed binding')
+      return json({
+        grant,
+        managed_binding: { ...target, generation },
+        host_status: 'unverified',
+      })
+    }
     const grant = await ctx.dir.supportGrant(record.account, record.name)
     const events = await db
       .prepare(
@@ -42,6 +74,7 @@ export const handleSupport: Route = async (request, ctx) => {
     return json({ error: 'method not allowed' }, 405)
   let until: string | null = null
   let reason = ''
+  let binding: ManagedBinding | undefined
   const now = Date.now()
   if (request.method === 'PUT') {
     let value: unknown
@@ -55,12 +88,12 @@ export const handleSupport: Route = async (request, ctx) => {
       !v ||
       Array.isArray(v) ||
       typeof v !== 'object' ||
-      Object.keys(v).some((k) => !['until', 'reason'].includes(k)) ||
+      Object.keys(v).some((k) => !['until', 'reason', 'managed'].includes(k)) ||
       typeof v.until !== 'string' ||
       !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(v.until) ||
       !Number.isFinite(Date.parse(v.until)) ||
       Date.parse(v.until) <= now ||
-      Date.parse(v.until) > now + WEEK ||
+      Date.parse(v.until) > now + SUPPORT_WINDOW_MS ||
       typeof v.reason !== 'string' ||
       !v.reason.trim() ||
       v.reason.length > 200
@@ -69,6 +102,16 @@ export const handleSupport: Route = async (request, ctx) => {
         400,
         'Set an end within 7 days and a reason (1–200 characters).'
       )
+    }
+    if (Object.hasOwn(v, 'managed')) {
+      if (!managedTarget(v.managed) || !Number.isFinite(supportTime(v.until)))
+        throw new HttpError(400, 'invalid managed target')
+      if (!target || !sameTarget(v.managed, target))
+        throw new HttpError(404, 'managed target not enrolled')
+      binding = {
+        ...target,
+        generation: crypto.randomUUID().replaceAll('-', ''),
+      }
     }
     until = new Date(v.until).toISOString()
     reason = v.reason.trim()
@@ -81,7 +124,7 @@ export const handleSupport: Route = async (request, ctx) => {
   }
   // If queueing fails after saving, a repeat is safe. Never say End now
   // closed the host before the job has run.
-  await ctx.dir.setSupportGrant(record.account, record.name, grant)
+  await ctx.dir.setSupportGrant(record.account, record.name, grant, binding)
   const id = crypto.randomUUID()
   await db.batch([
     db
@@ -102,7 +145,13 @@ export const handleSupport: Route = async (request, ctx) => {
       ),
   ])
   return json(
-    { grant, request: id, state: 'queued', host_status: 'unverified' },
+    {
+      grant,
+      ...(binding && { managed_binding: binding }),
+      request: id,
+      state: 'queued',
+      host_status: 'unverified',
+    },
     202
   )
 }
