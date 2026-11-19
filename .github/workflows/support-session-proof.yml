@@ -1,0 +1,44 @@
+name: Synthetic support session proof
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+    paths:
+      - .github/workflows/support-session-proof.yml
+      - components/support-session/**
+      - ansible/roles/openclaw-gateway/tasks/support-ssh.yml
+      - ansible/roles/openclaw-gateway/tests/test-support-ssh.py
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Stock SSH grant proof (unprivileged, loopback)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y openssh-server python3-yaml python3-jinja2
+          test -x /usr/sbin/sshd
+          sudo install -d -m 0755 /run/sshd
+          /usr/bin/python3 ansible/roles/openclaw-gateway/tests/test-support-ssh.py -v
+      - name: Managed connection teardown (VM system manager, synthetic handler)
+        working-directory: components/support-session
+        env:
+          PROOF_RUNNER: ${{ runner.environment }}
+        run: |
+          test "$PROOF_RUNNER" = github-hosted
+          test -e /sys/fs/cgroup/cgroup.controllers
+          sudo install -m 0644 arc-support.socket arc-support@.service /run/systemd/system/
+          sudo install -m 0644 tests/session.py /run/arc-support-proof.py
+          sudo install -d /run/systemd/system/arc-support@.service.d
+          printf '%s\n' '[Service]' 'ExecStart=' 'ExecStart=/usr/bin/python3 -I /run/arc-support-proof.py' |
+            sudo tee /run/systemd/system/arc-support@.service.d/proof.conf >/dev/null
+          sudo systemctl daemon-reload
+          sudo --preserve-env=PROOF_RUNNER /usr/bin/python3 -I tests/test-stop.py -v

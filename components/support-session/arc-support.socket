@@ -1,0 +1,8 @@
+[Unit]
+Description=Local managed support session boundary
+
+[Socket]
+Accept=yes
+ListenStream=/run/arc-support.sock
+SocketMode=0600
+RemoveOnStop=yes

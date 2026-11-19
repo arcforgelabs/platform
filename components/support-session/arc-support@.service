@@ -1,0 +1,17 @@
+[Unit]
+Description=Managed support connection %i
+PartOf=arc-support.socket
+CollectMode=inactive-or-failed
+
+[Service]
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectControlGroups=yes
+CapabilityBoundingSet=
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+# No protocol, shell or authentication handler is provided.
+ExecStart=/usr/bin/false
+KillMode=control-group
+TimeoutStopSec=2s

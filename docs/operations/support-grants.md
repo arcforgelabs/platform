@@ -47,7 +47,7 @@ without a job. Neither action terminates an established shell or an SSH
 multiplexer; further channels on an existing authenticated connection can
 continue. The disposable stock-sshd test proves this limitation as well as
 fresh-connection refusal. Session termination would be a distinct security
-operation and is not implemented here.
+operation and is not wired to this SSH path.
 
 ## Records and explicit remaining work
 
@@ -136,3 +136,22 @@ The existing build entry is compared unchanged and requires integer precedence
 1. No whole-list normalization occurs. The fixed plan scope, unknown-value
 refusal, source floors and state locks remain unchanged. This is source proof,
 not a successful live activation receipt; parent retains the distinct next job.
+
+## Isolated managed-session shutdown proof (#1534)
+
+The [managed socket and service](../../components/support-session/) are not
+installed or enabled by a role. The root-only Unix socket has no network
+listener. Each accepted connection gets a separate systemd service cgroup
+and a non-root dynamic identity; its default handler is `/usr/bin/false`.
+Stopping `arc-support.socket` removes the listener and propagates stop to
+its instances via `PartOf=`. systemd terminates the entire cgroup, including
+children in different process sessions, escalating to SIGKILL after two seconds.
+This covers processes in these units, not work handed to other services.
+
+The [synthetic PR job](../../.github/workflows/support-session-proof.yml)
+replaces only the handler on a disposable GitHub-hosted Ubuntu VM. It checks
+two established connections, their detached children, connection closure and
+refusal to reconnect after stop. Its separate unprivileged stock-SSH fixture
+checks the existing admission gate, **not** systemd teardown. Neither End now
+nor expiry calls the socket stop today. There is no support protocol, agent
+access path, production unit installation or change to ordinary SSH here.
