@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import select
 import socket
+import time
 import subprocess
 import unittest
 
@@ -56,6 +57,50 @@ class Stop(unittest.TestCase):
             with socket.socket(socket.AF_UNIX) as fresh:
                 with self.assertRaises((FileNotFoundError, ConnectionRefusedError)):
                     fresh.connect(path)
+
+
+    def test_host_deadline_stops_only_the_target_connection(self):
+        with ExitStack() as stack:
+            subprocess.run(['systemctl', 'start', 'arc-support.socket'], check=True, timeout=15)
+            stack.callback(subprocess.run, ['systemctl', 'stop', 'arc-support.socket'], check=True, timeout=15)
+
+            def connect():
+                peer = stack.enter_context(socket.socket(socket.AF_UNIX))
+                peer.settimeout(10)
+                peer.connect('/run/arc-support.sock')
+                stream = stack.enter_context(peer.makefile('rb'))
+                _, parent, child = map(int, stream.readline().split())
+                cgroup = Path(f'/proc/{parent}/cgroup').read_text().strip()
+                unit = cgroup.rsplit('/', 1)[-1]
+                self.assertRegex(unit, r'^arc-support@.+\.service$')
+                fds = []
+                for pid in (parent, child):
+                    fd = os.pidfd_open(pid)
+                    stack.callback(os.close, fd)
+                    fds.append(fd)
+                return peer, unit, fds
+
+            target, unit, target_fds = connect()
+            _, control_unit, control_fds = connect()
+            self.assertNotEqual(unit, control_unit)
+            self.assertFalse(select.select(target_fds + control_fds, [], [], 0)[0])
+
+            # Arm a local deadline on only this connection. No customer action
+            # or live authority service participates after the timer is queued.
+            timer = 'arc-support-proof-deadline'
+            subprocess.run([
+                'systemd-run', '--quiet', f'--unit={timer}', '--on-active=1s',
+                '--timer-property=AccuracySec=100ms', '--property=Type=oneshot',
+                '/usr/bin/systemctl', 'stop', unit,
+            ], check=True, timeout=15)
+            stack.callback(subprocess.run, ['systemctl', 'stop', f'{timer}.timer',
+                                            f'{timer}.service'], check=True, timeout=15)
+            deadline = time.monotonic() + 8
+            target.settimeout(max(0.001, deadline - time.monotonic()))
+            self.assertEqual(target.recv(1), b'')
+            for fd in target_fds:
+                self.assertTrue(select.select([fd], [], [], max(0, deadline - time.monotonic()))[0])
+            self.assertFalse(select.select(control_fds, [], [], 0)[0], 'other connection exited')
 
 
 if __name__ == '__main__':
