@@ -91,10 +91,18 @@ class Stop(unittest.TestCase):
             subprocess.run([
                 'systemd-run', '--quiet', f'--unit={timer}', '--on-active=1s',
                 '--timer-property=AccuracySec=100ms', '--property=Type=oneshot',
+                '--property=RemainAfterExit=yes',
                 '/usr/bin/systemctl', 'stop', unit,
             ], check=True, timeout=15)
-            stack.callback(subprocess.run, ['systemctl', 'stop', f'{timer}.timer',
-                                            f'{timer}.service'], check=True, timeout=15)
+            def stop_timer():
+                for suffix in ('timer', 'service'):
+                    result = subprocess.run(['systemctl', 'stop', f'{timer}.{suffix}'],
+                                            capture_output=True, text=True, timeout=15)
+                    # systemd may already have collected the transient unit.
+                    if result.returncode not in (0, 5):
+                        raise RuntimeError(result.stderr.strip())
+
+            stack.callback(stop_timer)
             deadline = time.monotonic() + 8
             target.settimeout(max(0.001, deadline - time.monotonic()))
             self.assertEqual(target.recv(1), b'')
