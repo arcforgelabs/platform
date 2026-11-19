@@ -1,7 +1,8 @@
 ---
 - name: Install the base packages
   ansible.builtin.apt:
-    name: [acl, ca-certificates, curl, gnupg, jq, docker.io, python3-debian, unattended-upgrades]
+    # Native Codex uses the host's bwrap to start its Linux sandbox.
+    name: [acl, bubblewrap, ca-certificates, curl, gnupg, jq, docker.io, python3-debian, unattended-upgrades]
     state: present
     update_cache: true
     cache_valid_time: 3600
