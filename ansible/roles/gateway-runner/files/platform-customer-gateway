@@ -4,6 +4,7 @@
     sudo platform-customer-gateway check|apply|users|sandbox-test|backup-now|restore-test|model-login <box id> main|<40-character commit on main>
     platform-customer-gateway backup-on|backup-off|export|backup-list|update|import <box id> main|<commit>
     platform-customer-gateway restore <box id> main|<commit> <backup key>
+    platform-customer-gateway bubblewrap-only c235hc <40-character commit on main>
 
 check         ansible-playbook playbooks/openclaw-gateway.yml -e customer=<box id> --check --diff
               (read-only: it takes the box lock shared, so checks on one box run together)
@@ -90,6 +91,7 @@ platform/customers/<client id>/backup-recovery: the first run that is not a
 check makes it once, so a rebuilt host reads its old backups.
 Internal runtime delivery uses /run and is removed on success or failure.
 """
+import ast
 import contextlib
 import glob
 import importlib.machinery
@@ -139,6 +141,38 @@ DEPLOY_KEY = "/root/.ssh/customers-deploy"
 # Fixed: no argument of the operator reaches the host's shell.
 MODEL_LOGIN = ("sudo -n -u openclaw -H bash -lc 'export XDG_RUNTIME_DIR=/run/user/$(id -u);"
                " exec openclaw models auth login --provider openai --method device-code --set-default'")
+# Only installed shelf bytes are sent to the box, never the operator's stdin
+# or code from the requested checkout. No role, handlers or service control.
+BUBBLEWRAP_ONLY = """\
+import os
+import subprocess
+import apt
+import apt_pkg
+
+os.environ.update(DEBIAN_FRONTEND="noninteractive", NEEDRESTART_SUSPEND="1")
+with apt_pkg.SystemLock():
+    audit = subprocess.check_output(["/usr/bin/dpkg", "--audit"], stderr=subprocess.STDOUT)
+    if audit.strip():
+        raise SystemExit("bubblewrap-only: dpkg is not clean; stopped before install")
+    cache = apt.Cache(memonly=True)
+    pkg = cache["bubblewrap"]
+    if pkg.is_installed:
+        action = "already installed"
+    else:
+        origins = pkg.candidate.origins if pkg.candidate is not None else []
+        if not origins or not all(o.trusted and o.origin == "Ubuntu" for o in origins):
+            raise SystemExit("bubblewrap-only: candidate is not exclusively from trusted Ubuntu sources; stopped before install")
+        pkg.mark_install(auto_fix=False, auto_inst=False)
+        if cache.broken_count or cache.get_changes() != [pkg] or not pkg.marked_install:
+            raise SystemExit("bubblewrap-only: not a single-package install; stopped before install")
+        # Commit this exact marked set under the same APT frontend lock.
+        if not cache.commit(allow_unauthenticated=False):
+            raise SystemExit("bubblewrap-only: package commit did not complete")
+        action = "installed"
+    subprocess.run(["/usr/bin/bwrap", "--version"], check=True)
+    print("bubblewrap-only:", action)
+"""
+
 VALUE = re.compile(r"[\x21-\x7e]{1,4096}")
 SSH_ZONE = "arcforge.space"
 PROXY = "ProxyCommand=cloudflared access ssh --hostname %h"
@@ -180,6 +214,8 @@ def load_role_self(path: str = ROLE_SELF):
 
 
 def parse(argv: list[str]) -> tuple[str, str, str, str]:
+    if len(argv) == 3 and argv[:2] == ["bubblewrap-only", "c235hc"] and re.fullmatch(r"[0-9a-f]{40}", argv[2]):
+        return argv[0], argv[1], argv[2], ""
     if len(argv) == 3 and argv[0] in MODES and argv[0] != "restore" and BOX_ID.fullmatch(argv[1]) and REF.fullmatch(argv[2]):
         return argv[0], argv[1], argv[2], ""
     if len(argv) == 4 and argv[0] == "restore" and BOX_ID.fullmatch(argv[1]) and REF.fullmatch(argv[2]) \
@@ -813,7 +849,8 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
     modes = (*base_modes, "layout", "keys", "tunnel-proof", "tunnel-proof-cleanup") if team else (*base_modes, "keys") if maintenance else MODES
     if mode == "restore" and not POINT.fullmatch(point) or mode != "restore" and point:
         raise SystemExit("invalid Gateway deployment request")
-    if maintenance and team or not valid_target or mode not in modes or not REF.fullmatch(sha):
+    package_job = mode == "bubblewrap-only" and not (maintenance or team) and client == "c235hc" and sha != "main"
+    if maintenance and team or not valid_target or (mode not in modes and not package_job) or not REF.fullmatch(sha):
         raise SystemExit("invalid Gateway deployment request")
     if os.geteuid() != 0:
         raise SystemExit("run as root")
@@ -862,6 +899,24 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                 raise ValueError(f"the host profile is not on main at {sha[:12]}") from None
             check_form(dest, text)
             login = file_login(text)
+        if package_job:
+            reviewed = os.path.join(dest, "ansible/roles/gateway-runner/files/platform-customer-gateway")
+            # Bind the actual in-memory payload, not __file__ through the mutable shelf link.
+            with open(reviewed, "rb") as source:
+                literals = [node.value for node in ast.parse(source.read()).body
+                            if isinstance(node, ast.Assign) and any(isinstance(target, ast.Name)
+                                and target.id == "BUBBLEWRAP_ONLY" for target in node.targets)]
+            if len(literals) != 1 or not isinstance(literals[0], ast.Constant) or literals[0].value != BUBBLEWRAP_ONLY:
+                raise ValueError("running package worker differs from reviewed main")
+            outputs = customer_outputs(dest, env, client)
+            built = ((outputs.get("gateways") or {}).get("value") or {}).get(client)
+            if not built or built.get("account", client) != account:
+                raise ValueError("c235hc is not built for the reviewed account")
+            print(f"platform-customer-gateway: {mode} {client} from main's code at {sha[:12]}", file=sys.stderr)
+            return subprocess.run(["/usr/bin/ssh", "-T", "-i", DEPLOY_KEY, "-o", "BatchMode=yes",
+                                   "-o", "IdentitiesOnly=yes", "-o", "StrictHostKeyChecking=yes", "-o", PROXY,
+                                   "arcforge@c235hc-ssh.arcforge.space", "sudo -n /usr/bin/python3 -I -"],
+                                  input=BUBBLEWRAP_ONLY, text=True, env=ssh_env(outputs, env)).returncode
         if team and mode in ("tunnel-proof", "tunnel-proof-cleanup"):
             # Existing main-only owner and locks, no stack apply/output.
             return subprocess.run(["/usr/bin/python3", "-I", "scripts/cloudflare/team-tunnel-proof.py",

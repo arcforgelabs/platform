@@ -207,6 +207,45 @@ accounts. It fills the tool shelf of that commit beside other jobs, and
 refuses with nothing done if the rest of the role would change; that commit
 then needs a full `role-run SHA`.
 
+### c235hc bubblewrap package repair (Deploy #1574)
+
+`customer-bubblewrap-only c235hc SHA` is a named-go job on Haven/Arc only.
+`SHA` is a full reviewed main commit. There are no caller-selected packages,
+flags, shell commands or inputs. The owner takes `customer-c235hc` exclusively,
+then `gateway-role` shared, validates the reviewed manifest and built account,
+and checks that the running worker matches the literal worker in that commit. The existing
+customer deploy identity connects through the box's Access tunnel with strict
+host-key checking. A missing pin is a stop, not permission to enroll a key here.
+
+The fixed worker uses the box's Ubuntu `python3-apt` and existing APT lists;
+it does not refresh them or bootstrap dependencies. Under the APT frontend lock,
+it refuses a dirty dpkg state or a transaction other than one new `bubblewrap`
+advertised only by trusted Ubuntu sources. An installed package is left alone. Success prints
+`bwrap --version` and whether the package was installed or already present. APT
+runs the distro package's normal maintainer scripts; automatic `needrestart`
+is suspended for this transaction. The job has no Gateway restart path and does
+not run the customer role, change its drift guard, or touch any plugin or Homebrew
+configuration.
+
+1. After independent review, required CI and merge, admit a **separate gateway
+   role installation Deploy** at the reviewed main SHA. `tools-run` alone is
+   insufficient: the unprivileged selector and Arc-only sudo template are role
+   tasks outside `shelf`. Use the existing admitted `role-run SHA` to install
+   these and the new customer owner shelf. Do not weaken the tools-only guard.
+   Verify the installed selector, sudo rule and current owner/shelf against the
+   chosen source; use the reviewed client from the same source.
+2. On #1574 record the fresh fingerprint for `customer-gateway.bubblewrap-only`
+   and the exact wire. There is no
+   separate package dry-run wire: record that the exact transaction is checked
+   under lock immediately before commit. The old customer check is not a plan
+   for this job. Run `admit customer-bubblewrap-only c235hc SHA` without writes;
+   verify it names the expected owner and passes the sudo check. Obtain fresh
+   named go and the exact-wire device-approved sitting before starting the job.
+3. Retain the detached job ID, reviewed SHA and sanitized package/version result.
+   An unsuccessful or unknown outcome requires reconciliation with the same job
+   ID before any new approval or attempt. No customer apply or restart follows
+   from this approval.
+
 ### Bounded reviewed apply (#1118)
 
 `1118 tofu-apply-<stack> SHA <add> <change>` lets Haven/Arc apply one named
