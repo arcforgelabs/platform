@@ -11,8 +11,20 @@ import unittest
 class Stop(unittest.TestCase):
     def test_stop_socket_revokes_established_workloads(self):
         path = '/run/arc-support.sock'
-        subprocess.run(['systemctl', 'start', 'arc-support.socket'], check=True)
         with ExitStack() as stack:
+            control = 'arc-support-proof-control.service'
+            subprocess.run([
+                'systemd-run', '--quiet', f'--unit={control}',
+                '--property=Type=exec', '--property=DynamicUser=yes', '/usr/bin/sleep', '90',
+            ], check=True, timeout=15)
+            stack.callback(subprocess.run, ['systemctl', 'stop', control], check=True, timeout=15)
+            control_pid = int(subprocess.check_output([
+                'systemctl', 'show', '--property=MainPID', '--value', control,
+            ], timeout=15))
+            self.assertGreater(control_pid, 0)
+            control_fd = os.pidfd_open(control_pid)
+            stack.callback(os.close, control_fd)
+            subprocess.run(['systemctl', 'start', 'arc-support.socket'], check=True, timeout=15)
             stack.callback(subprocess.run, ['systemctl', 'stop', 'arc-support.socket'], check=True)
             peers = []
             groups = set()
@@ -35,10 +47,12 @@ class Stop(unittest.TestCase):
                     dead.register(fd, select.POLLIN)
             self.assertEqual(len(groups), 2)
             self.assertFalse(dead.poll(0))
+            self.assertFalse(select.select([control_fd], [], [], 0)[0])
             subprocess.run(['systemctl', 'stop', 'arc-support.socket'], check=True, timeout=15)
             for peer in peers:
                 self.assertEqual(peer.recv(1), b'')
             self.assertEqual(len(dead.poll(0)), 4)
+            self.assertFalse(select.select([control_fd], [], [], 0)[0], "unrelated process exited")
             with socket.socket(socket.AF_UNIX) as fresh:
                 with self.assertRaises((FileNotFoundError, ConnectionRefusedError)):
                     fresh.connect(path)
