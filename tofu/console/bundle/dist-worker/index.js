@@ -1004,6 +1004,7 @@ var MATRIX = {
   "boxes.users.manage": ["owner", "admin"],
   "boxes.support.manage": ["owner", "admin"],
   "boxes.buy": ["owner"],
+  "local-gateways.manage": ["owner"],
   // Back up, restore, delete and export a box (routes/backups.ts).
   "boxes.backups.manage": ["owner", "admin"],
   // The account's sign-in rule (keycloak.ts): the Owner's choice.
@@ -22928,7 +22929,7 @@ async function body(request) {
 }
 __name(body, "body");
 function accountsRoute(orders) {
-  const route = /* @__PURE__ */ __name(async (request, ctx) => {
+  const route2 = /* @__PURE__ */ __name(async (request, ctx) => {
     const path = ctx.url.pathname;
     const order = path.match(
       /^\/api\/accounts\/([^/]+)\/orders(?:\/([^/]+)(\/session)?)?$/
@@ -22966,7 +22967,7 @@ function accountsRoute(orders) {
       );
     }
   }, "route");
-  return route;
+  return route2;
 }
 __name(accountsRoute, "accountsRoute");
 async function firstBox(request, ctx, orders, orderId) {
@@ -23514,7 +23515,7 @@ function portalFrom(env) {
 }
 __name(portalFrom, "portalFrom");
 function billingRoute(portal) {
-  const route = /* @__PURE__ */ __name(async (request, ctx) => {
+  const route2 = /* @__PURE__ */ __name(async (request, ctx) => {
     const m = /^\/api\/accounts\/([^/]+)\/billing\/portal$/.exec(
       ctx.url.pathname
     );
@@ -23565,7 +23566,7 @@ function billingRoute(portal) {
     await audit(ctx, accountId, "billing.portal", order.id);
     return json({ url });
   }, "route");
-  return route;
+  return route2;
 }
 __name(billingRoute, "billingRoute");
 var handleBilling = /* @__PURE__ */ __name((request, ctx) => billingRoute((c) => portalFrom(c.checkout ?? {}))(
@@ -23688,7 +23689,7 @@ function topUpsFrom(env) {
 }
 __name(topUpsFrom, "topUpsFrom");
 function creditsRoute(topUps) {
-  const route = /* @__PURE__ */ __name(async (request, ctx) => {
+  const route2 = /* @__PURE__ */ __name(async (request, ctx) => {
     const m = ctx.url.pathname.match(/^\/api\/accounts\/([^/]+)\/topups$/);
     if (!m) return null;
     if (!ctx.dir || !ctx.identity.uid)
@@ -23721,7 +23722,7 @@ function creditsRoute(topUps) {
       throw e;
     }
   }, "route");
-  return route;
+  return route2;
 }
 __name(creditsRoute, "creditsRoute");
 var handleCredits = /* @__PURE__ */ __name((request, ctx) => creditsRoute((c) => topUpsFrom(c.checkout ?? {}))(
@@ -23776,6 +23777,101 @@ var handleGrants = /* @__PURE__ */ __name(async (request, ctx) => {
   await audit(ctx, accountId, "grant.set", sku + " " + promotion);
   return json({ ok: true });
 }, "handleGrants");
+
+// worker/routes/local-gateways.ts
+var route = /^\/api\/accounts\/([a-zA-Z0-9_-]+)\/local-gateways(?:\/([0-9a-f-]{36}))?$/;
+function decode2(value, size) {
+  if (!/^[A-Za-z0-9_-]+$/.test(value)) throw new Error("invalid encoding");
+  const bytes = Uint8Array.from(
+    atob(value.replaceAll("-", "+").replaceAll("_", "/")),
+    (char) => char.charCodeAt(0)
+  );
+  if (bytes.length !== size || btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "") !== value)
+    throw new Error("invalid encoding");
+  return bytes;
+}
+__name(decode2, "decode");
+var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
+  const match = route.exec(ctx.url.pathname);
+  if (!match) return null;
+  const [, account2, id] = match;
+  const { db, dir, identity } = ctx;
+  if (!db || !dir || !identity.uid) return json({ error: "not found" }, 404);
+  if (request.method === "GET" && !id) {
+    await authorize(dir, identity, account2, "boxes.read");
+    const { results } = await db.prepare(
+      "SELECT id, name, paired_at FROM local_gateways WHERE account_id = ? AND revoked_at IS NULL ORDER BY paired_at DESC"
+    ).bind(account2).all();
+    return json(results);
+  }
+  if (request.method === "POST" && !id) {
+    await authorize(dir, identity, account2, "local-gateways.manage");
+    const now = Date.now();
+    const pairing = crypto.randomUUID();
+    await db.prepare(
+      "DELETE FROM local_gateway_pairings WHERE expires_at <= ? AND id NOT IN (SELECT id FROM local_gateways)"
+    ).bind(now).run();
+    await db.prepare(
+      "INSERT INTO local_gateway_pairings (id, account_id, owner_id, expires_at) VALUES (?, ?, ?, ?)"
+    ).bind(pairing, account2, identity.uid, now + 5 * 6e4).run();
+    return json({ pairing, account: account2 }, 201);
+  }
+  if (request.method === "PUT" && id) {
+    await authorize(dir, identity, account2, "local-gateways.manage");
+    let key;
+    let name;
+    try {
+      const proof = await request.json();
+      if (proof.version !== 1 || typeof proof.key !== "string" || typeof proof.signature !== "string" || typeof proof.name !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9 ._-]{0,63}$/.test(proof.name))
+        return json({ error: "Invalid pairing response." }, 400);
+      key = proof.key;
+      name = proof.name;
+      const publicKey = await crypto.subtle.importKey(
+        "raw",
+        decode2(key, 32),
+        "Ed25519",
+        false,
+        ["verify"]
+      );
+      const challenge = new TextEncoder().encode(
+        JSON.stringify(["arcforge-local-v1", account2, id, name])
+      );
+      if (!await crypto.subtle.verify(
+        "Ed25519",
+        publicKey,
+        decode2(proof.signature, 64),
+        challenge
+      ))
+        return json({ error: "Invalid pairing response." }, 400);
+    } catch {
+      return json({ error: "Invalid pairing response." }, 400);
+    }
+    const now = Date.now();
+    const result = await db.prepare(
+      `INSERT OR IGNORE INTO local_gateways
+        (id, account_id, name, connector_key, paired_at)
+       SELECT id, account_id, ?, ?, ? FROM local_gateway_pairings
+       WHERE id = ? AND account_id = ? AND owner_id = ? AND expires_at > ?`
+    ).bind(name, key, now, id, account2, identity.uid, now).run();
+    if (!result.meta.changes)
+      return json(
+        {
+          error: "Pairing expired or already used, or this connector is already paired."
+        },
+        409
+      );
+    return json({ id, name, paired_at: now }, 201);
+  }
+  if (request.method === "DELETE" && id) {
+    await authorize(dir, identity, account2, "local-gateways.manage");
+    const result = await db.prepare(
+      "UPDATE local_gateways SET revoked_at = ? WHERE id = ? AND account_id = ? AND revoked_at IS NULL"
+    ).bind(Date.now(), id, account2).run();
+    if (!result.meta.changes) return json({ error: "not found" }, 404);
+    return json({ disconnected: true });
+  }
+  return json({ error: "method not allowed" }, 405);
+}, "handleLocalGateways");
 
 // worker/routes/me-account.ts
 var CLIENT_ID = "console-account";
@@ -24686,7 +24782,8 @@ var routes = [
   handleBoxes,
   handleSupport,
   handleBackups,
-  handleMeAccount
+  handleMeAccount,
+  handleLocalGateways
 ];
 var MAX_BODY2 = 8 * 1024;
 var MAX_IMPORT_DONE_BODY = 32 * 1024;
@@ -24746,8 +24843,8 @@ async function handleApi(request, env, deps = {}) {
     meAccount: env.KEYCLOAK_ISSUER && env.KEYCLOAK_CLIENT_SECRET ? { issuer: env.KEYCLOAK_ISSUER, keySource: env.KEYCLOAK_CLIENT_SECRET } : void 0
   };
   try {
-    for (const route of routes) {
-      const res = await route(request, ctx);
+    for (const route2 of routes) {
+      const res = await route2(request, ctx);
       if (res) return res;
     }
     if (request.method !== "GET") return json({ error: "not found" }, 404);

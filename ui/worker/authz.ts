@@ -18,6 +18,7 @@ export type Permission =
   | 'boxes.users.manage'
   | 'boxes.support.manage'
   | 'boxes.buy'
+  | 'local-gateways.manage'
   | 'boxes.backups.manage'
   | 'signin.manage'
   | 'billing.manage'
@@ -37,6 +38,7 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   'boxes.users.manage': ['owner', 'admin'],
   'boxes.support.manage': ['owner', 'admin'],
   'boxes.buy': ['owner'],
+  'local-gateways.manage': ['owner'],
   // Back up, restore, delete and export a box (routes/backups.ts).
   'boxes.backups.manage': ['owner', 'admin'],
   // The account's sign-in rule (keycloak.ts): the Owner's choice.
