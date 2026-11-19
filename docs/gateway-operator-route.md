@@ -227,6 +227,16 @@ is suspended for this transaction. The job has no Gateway restart path and does
 not run the customer role, change its drift guard, or touch any plugin or Homebrew
 configuration.
 
+The `Bubblewrap worker proof` PR workflow runs the literal worker bytes through
+`/usr/bin/python3 -I -` in two disposable Ubuntu 24.04 containers on GitHub-hosted
+runners, including on drafts. The install case uses the signed Ubuntu archive and
+checks that `bubblewrap` is the only package change. The refusal case uses a local
+synthetic candidate that requires one absent dependency, then checks that dpkg
+inventory and journal and APT automatic marks are unchanged. The logs identify
+the checkout, worker digest, package plan, outcome and duration. This is package
+transaction evidence only: it does not exercise the gateway admission, Access
+SSH, the live box's APT lists, or sandbox startup.
+
 1. After independent review, required CI and merge, admit a **separate gateway
    role installation Deploy** at the reviewed main SHA. `tools-run` alone is
    insufficient: the unprivileged selector and Arc-only sudo template are role
