@@ -43,8 +43,8 @@ existing behavior.
    fingerprint and deadline. Reserve approval durably before signing, and
    record an issuance only when its outcome is certain. A lost result stays
    blocked; retries may only recover the original issuance.
-4. Atomically consume a known issuance against the same current and applied
-   generation at final admission. An update ordered first denies admission;
+4. Atomically consume a known issuance against the current enrollment revision
+   and applied grant generation at final admission and check both on renewal. An update ordered first denies admission;
    an update ordered afterward stops renewal and requests closure of that
    scope. A crashed admission may burn the permit, never reopen it.
 5. Arm the host-local cutoff before execution. Expiry must not exceed the
@@ -60,14 +60,52 @@ existing behavior.
 The test-only integration uses one local transactional authority and separate
 synthetic verifiers for workload, attended approval and host applied state.
 It does not implement production attestation, Keycloak mutation interception,
-OpenBao signing, an SSH handler, or authenticated delivery over a network.
+OpenBao signing, or authenticated delivery over a network.
 
-The isolated harness reuses the local lease guard from Samuel's
-[draft #1571 at `6ef1502b68d7`](https://github.com/arcforgelabs/platform/blob/6ef1502b68d7ff527208303714b5ffde1252c8e9/components/support-session/arc-support-lease.py).
-The guard observes a synthetic withdrawal or a local deadline. The draft's
-systemd units are not installed or enabled here; guard exit is not proof of
-SSH disconnection or whole-scope teardown. [Previous platform proof](https://github.com/arcforgelabs/platform/pull/1571)
-remains the reference for the scoped systemd mechanism.
+The disabled [support-session component](../../components/support-session)
+adapts the local lease guard from Samuel's
+[draft #1571](https://github.com/arcforgelabs/platform/blob/6ef1502b68d7ff527208303714b5ffde1252c8e9/components/support-session/arc-support-lease.py).
+It uses a dedicated stock sshd and systemd control group per activation.
+The guard must be ready before sshd starts. When the guard stops, systemd
+stops sshd and its control group, not the host's shared SSH service.
+
+Use a new, root-owned scope directory under a root-controlled parent for each
+activation. The staging owner writes the immutable `lease` (enrollment
+revision, grant generation, boot ID, initial and hard BOOTTIME deadlines in
+nanoseconds), `applied` (the two revisions), and a reviewed `sshd_config` pinned
+to the approved key, account and listener. The staging owner atomically
+replaces or removes `applied` on withdrawal. Any missing or changed record
+stops the guard. Do not reuse a scope ID or delete its startup marker while
+that activation can still be addressed.
+
+Authenticated delivery is off unless the guard unit sets
+`ARC_SUPPORT_PUBLISHER_UID` to a dedicated non-root UID. The staging owner keeps
+the scope non-writable by that UID and grants its group traversal to the
+root-owned `in` Unix socket. The publisher UID must not be the SSH account or
+be shared with other workloads. The guard uses Linux `SO_PEERCRED` on a
+`SOCK_SEQPACKET` socket; it does not trust identity supplied in a message.
+
+Send one packet with the scope ID, enrollment revision, grant generation,
+boot ID and absolute BOOTTIME deadline in nanoseconds, separated by spaces
+and ending in a newline. The first valid packet must arrive before the staged
+initial cutoff and systemd start timeout. Its deadline cannot exceed that
+cutoff. Later deadlines must increase, arrive before the previous cutoff,
+and fit both the 27-second freshness cap and the staged hard deadline minus
+the teardown allowance. `OK` acknowledges this guard's local acceptance;
+`NO` refuses the request. A missing reply is not proof of acceptance. Neither
+a file rewrite nor restarting the guard can extend the lease. This local
+protocol does not verify the publisher's upstream authorization or attest
+the machine. The units have no installer or default listener.
+
+Run `python3 -B components/support-session/test-ssh-cutoff.py -v` in a
+disposable Linux environment with stock OpenSSH and a systemd user manager.
+The fixture uses actual Unix peer credentials and packet delivery, checks
+refusal before first delivery and after stale or invalid requests, and
+demonstrates that an open SSH session survives the original deadline after
+renewal. It then checks that enrollment withdrawal kills a detached child
+without closing an unrelated session, and that loss of renewal at the renewed
+deadline closes a separate session. It does not prove upstream delivery,
+authenticated apply staging, or a production teardown SLA.
 
 Before activation: obtain recorded acceptance from the actual grant, issuer
 and CA owners; prove every authoritative mutation path participates; verify the
