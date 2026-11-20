@@ -45,6 +45,42 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
                 with self.assertRaises(SystemExit, msg=argv):
                     pcg.main(argv)
 
+    def test_binding_input_uses_plan_credentials_and_only_named_own_state_output(self):
+        wrapper = (Path(FILES) / "platform-tofu").read_text()
+        start = wrapper.index("roboforge_binding_input() {")
+        function = wrapper[start:wrapper.index("\n}", start) + 2]
+        stubs = """
+set -eu
+workspace=""
+usage() { exit 64; }
+root_tree() { echo root-tree >&2; }
+lock() { echo "lock $1 $workspace" >&2; }
+load_env() { echo "credentials $*" >&2; }
+box_state() { export TF_WORKSPACE="$workspace"; }
+tofu() {
+    echo "tofu $* workspace=${TF_WORKSPACE:-unset}" >&2
+    if [ "$1" = init ]; then echo "OpenTofu initialized"; else echo '{"c235hc":{}}'; fi
+}
+"""
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "tofu/customers").mkdir(parents=True)
+            script = stubs + function + '\nroboforge_binding_input "$@"'
+            for args in ([], ["another-workspace"]):
+                result = subprocess.run(["bash", "-c", script, "test", *args], cwd=folder,
+                                        env={"PATH": "/usr/bin:/bin"}, stdout=subprocess.PIPE,
+                                        stderr=subprocess.PIPE, text=True)
+                if args:
+                    self.assertEqual((result.returncode, result.stdout, result.stderr), (64, "", ""))
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(json.loads(result.stdout), {"c235hc": {}})
+                    self.assertEqual(result.stderr.splitlines(), [
+                        "root-tree", "lock customers box-c235hc", "credentials plan customers",
+                        "tofu init -input=false -lockfile=readonly -no-color workspace=unset",
+                        "OpenTofu initialized",
+                        "tofu output -json gateways workspace=box-c235hc",
+                    ])
+
     def test_roboforge_binding_reads_only_own_state_and_filters_receipt(self):
         server = "12345678-1234-1234-1234-123456789abc"
         box = dict(account="c235hc", host="prod-gw-c235hc-01", server_id=server,
@@ -63,14 +99,13 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
                     os.rename(os.path.join(dest, "customers/c0test.yaml"), os.path.join(dest, "customers/c235hc.yaml"))
 
                 rs.unpack = prepare
-                outputs = {"gateways": {"value": {"c235hc": {**box, **change}}},
-                           "host_secrets": {"value": "SYNTHETIC-NOT-FOR-RECEIPT"}}
+                outputs = {"c235hc": {**box, **change, "access_aud": "SYNTHETIC-NOT-FOR-RECEIPT"}}
                 result = types.SimpleNamespace(stdout=json.dumps(outputs), returncode=0)
                 output = __import__("io").StringIO()
                 with self.patched(rs, work, secrets), contextlib.redirect_stdout(output), \
                         mock.patch.object(pcg.subprocess, "run", return_value=result) as run:
                     self.assertEqual(pcg.main(["roboforge-binding", "c235hc", SHA]), int(bool(change)))
-                self.assertEqual(run.call_args.args[0], [pcg.PLATFORM_TOFU, "output", "tofu/customers@box-c235hc"])
+                self.assertEqual(run.call_args.args[0], [pcg.PLATFORM_TOFU, "roboforge-binding-input"])
                 self.assertEqual(run.call_count, 1)
                 self.assertEqual(rs.locks, [("customer-c235hc", True), ("gateway-role", True)])
                 self.assertEqual(os.listdir(os.path.join(work, "c235hc")), [])

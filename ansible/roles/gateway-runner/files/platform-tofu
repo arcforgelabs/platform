@@ -11,6 +11,7 @@
 #   platform-tofu output tofu/<stack>         root, from a script too, in a
 #                                             root-only tree only: init, then
 #                                             `tofu output -json` (mint scripts)
+#   platform-tofu roboforge-binding-input    root job; read only gateways in box-c235hc
 #   platform-tofu c0test-health-inputs       root job, reviewed root-only tree;
 #                                             read the fixed target and its Access token
 #   platform-tofu list-outputs tofu/<stack>   root or an operator, in the plan
@@ -711,6 +712,19 @@ output() {
   tofu output -json
 }
 
+# Read only the non-secret gateway metadata from the internal Team box's own state.
+roboforge_binding_input() {
+  [ $# -eq 0 ] && [ -z "$workspace" ] || usage
+  workspace=box-c235hc
+  root_tree
+  lock customers
+  load_env plan customers
+  cd tofu/customers
+  tofu init -input=false -lockfile=readonly -no-color >&2
+  box_state
+  tofu output -json gateways
+}
+
 # Private pipe to the health owner. Never admit this through operator sudo.
 # c0test and the build token are both in the shared state. Only plan keys are
 # used, and the named reads avoid returning host_secrets to the owner.
@@ -805,6 +819,7 @@ case "$mode" in
   apply) apply "$@" ;;
   tofu) raw "$@" ;;
   output) output "$@" ;;
+  roboforge-binding-input) roboforge_binding_input "$@" ;;
   c0test-health-inputs) c0test_health_inputs "$@" ;;
   list-outputs) list_outputs "$@" ;;
   destroy-target) destroy_target "$@" ;;
