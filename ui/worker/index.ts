@@ -36,6 +36,7 @@ import { boxesOn, handleBoxes } from './routes/boxes'
 import { json, type Route, type RouteContext } from './routes/context'
 import { handleCredits } from './routes/credits'
 import { handleGrants } from './routes/grants'
+import { handleLocalGateways } from './routes/local-gateways'
 import { handleMeAccount } from './routes/me-account'
 import { handleSupport } from './routes/support'
 import { handleTeam } from './routes/team'
@@ -66,6 +67,7 @@ const routes: Route[] = [
   handleSupport,
   handleBackups,
   handleMeAccount,
+  handleLocalGateways,
 ]
 
 const MAX_BODY = 8 * 1024

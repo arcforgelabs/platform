@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Link, useSearch } from '@tanstack/react-router'
 import { LayoutGrid, List, Plus, Upload } from 'lucide-react'
+import { useAccounts } from '@/lib/accounts-api'
 import { type Claw, useClaws } from '@/lib/api'
 import { matches } from '@/lib/search'
 import { cn } from '@/lib/utils'
@@ -9,6 +10,7 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { CollectionToolbar, NoMatch } from '@/components/collection-toolbar'
 import { Page, QueryView } from '@/components/page'
 import { AgentBackups, AgentImport } from '@/features/backups'
+import { LocalGateway } from '@/features/onboarding/local-gateway'
 import { ClawCard } from './claw-card'
 import { ClawList } from './claw-list'
 import { TwoStepNudge } from './two-step-nudge'
@@ -29,6 +31,7 @@ function savedView(): View {
 export function Claws() {
   const { backup, tool } = useSearch({ from: '/_authenticated/agents' })
   const query = useClaws()
+  const { data: accounts } = useAccounts()
   const [search, setSearch] = useState('')
   const [view, setView] = useState<View>(savedView)
   const [filter, setFilter] = useState<Filter>('all')
@@ -53,6 +56,29 @@ export function Claws() {
   return (
     <Page title='Agents' description='Open an agent to start. No new password.'>
       <TwoStepNudge />
+      <section
+        aria-labelledby='local-gateway-heading'
+        className='mb-6 rounded-xl border'
+      >
+        <h2
+          id='local-gateway-heading'
+          className='px-4 pt-4 text-lg font-semibold'
+        >
+          Local Gateways
+        </h2>
+        <p className='px-4 text-sm text-muted-foreground'>
+          Gateways running on your own Linux machines. Pairing does not give Arc
+          Forge control of the host.
+        </p>
+        {accounts?.map((account) => (
+          <LocalGateway
+            key={account.id}
+            account={account.id}
+            accountName={account.name}
+            canManage={account.role === 'owner'}
+          />
+        ))}
+      </section>
       <CollectionToolbar
         search={search}
         onSearch={setSearch}
