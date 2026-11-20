@@ -1,0 +1,8 @@
+[Unit]
+Description=Arc support lease guard (%i)
+
+[Service]
+Type=notify
+TimeoutStartSec=5s
+LoadCredential=lease:%t/arc-support/%i/lease
+ExecStart=/usr/bin/python3 -I /usr/libexec/arc-support/arc-support-lease.py %t/arc-support/%i

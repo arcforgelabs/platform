@@ -1,4 +1,4 @@
-"""Enforce the deadlines of one root-staged grant snapshot; never grant access."""
+"""Enforce one root-staged enrollment and grant lease; never grant access."""
 
 import os
 from pathlib import Path
@@ -18,18 +18,35 @@ def boot_now():
     return time.clock_gettime_ns(time.CLOCK_BOOTTIME)
 
 
-def main(snapshot):
+def read_record(path):
+    with path.open('rb') as stream:
+        return os.fstat(stream.fileno()), stream.read(256)
+
+
+def unchanged(path, prior):
+    identity, record = read_record(path)
+    previous, contents = prior
+    return (identity.st_dev, identity.st_ino, record) == (previous.st_dev, previous.st_ino, contents)
+
+
+def main(scope):
+    snapshot = scope / 'lease'
+    applied = scope / 'applied'
     try:
         # LoadCredential is a copy. The root-owned source may only withdraw
-        # this activation, never move its generation or deadlines forward.
-        identity = snapshot.stat()
+        # this activation, never move its revisions or deadlines forward.
+        lease_state = read_record(snapshot)
+        applied_state = read_record(applied)
         credential = Path(os.environ['CREDENTIALS_DIRECTORY']) / 'lease'
-        with credential.open('rb') as source:
-            record = source.read(256)
-        match = re.fullmatch(rb'([0-9a-f]{32}) ([0-9a-f-]{36}) ([0-9]{1,20}) ([0-9]{1,20})\n', record)
+        _, record = read_record(credential)
+        match = re.fullmatch(
+            rb'([0-9a-f]{32}) ([0-9a-f]{32}) ([0-9a-f-]{36}) ([0-9]{1,20}) ([0-9]{1,20})\n', record
+        )
         if match is None:
             raise ValueError
-        generation, boot, soft, hard = match.groups()
+        enrollment, generation, boot, soft, hard = match.groups()
+        if lease_state[1] != record or applied_state[1] != enrollment + b' ' + generation + b'\n':
+            raise ValueError
         if boot != Path('/proc/sys/kernel/random/boot_id').read_bytes().strip():
             raise ValueError
         now = boot_now()
@@ -48,10 +65,9 @@ def main(snapshot):
 
     while (remaining := cutoff - boot_now()) > 0:
         try:
-            current = snapshot.stat()
+            if not unchanged(snapshot, lease_state) or not unchanged(applied, applied_state):
+                break
         except OSError:
-            break
-        if (current.st_dev, current.st_ino) != (identity.st_dev, identity.st_ino):
             break
         # CLOCK_BOOTTIME includes suspend; re-read it even after a short sleep.
         time.sleep(min(remaining / SECOND, 0.1))
