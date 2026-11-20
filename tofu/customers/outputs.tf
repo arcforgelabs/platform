@@ -14,6 +14,7 @@ output "gateways" {
       support_open    = g.support_open
       support_expiry  = g.support_ssh_expiry
       linode_id       = g.linode_id
+      server_id       = try(g.server_id, null)
       public_ips      = g.public_ips
       tunnel_id       = g.tunnel_id
       access_app_id   = g.access_app_id

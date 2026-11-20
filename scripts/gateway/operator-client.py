@@ -169,7 +169,7 @@ def request(command, config, data=None):
     plan = re.fullmatch(r"tofu-plan-(arc-a2a|ci-runner|clawrouter-access|clawrouter-router|clawsweeper-worker|console|crabbox-coordinator|customers|docs-site|edge-logs|edge-rules|estate|gateway-widgets|github|grafana|keycloak|keycloak-host|maintenance-gateway|oce-canary|octopool|prod-forge-gateway|prod-forge-openbao|retire|staff-keycloak|staff-keycloak-host|stripe|tailscale|vultr-identities|wazuh-host|website|work-gateway|xforge-p4-backup|zone-security) [0-9a-f]{40}", command_checked)
     # Deploy gate step 4: customer and infrastructure jobs (scripts/gateway/lanes.toml), Haven only.
     lane = re.fullmatch(r"(customer-(check|apply|users|sandbox-test|backup-now|restore-test) [bc][0-9abcdefghjkmnpqrstvwxyz]{5}|staff-keycloak-(check|apply)|keycloak-(playbook|staff-status)|openbao-(playbook-check|raft-playbook-check|unseal-playbook-check|agent-check|agent|raft-check|snapshot-check|transit-check|gate)) [0-9a-f]{40}", command_checked)
-    lane = lane or re.fullmatch(r"customer-bubblewrap-only c235hc [0-9a-f]{40}", command_checked)
+    lane = lane or re.fullmatch(r"(?:customer-bubblewrap-only c235hc|1585 roboforge-(?:binding|install|withdraw)) [0-9a-f]{40}", command_checked)
     # #1184: Gandalf only; no caller stack, path, target or counts.
     # #1196: first set-up of one named stack, Haven only. #1193: tools only, both machines.
     setup = re.fullmatch(r"1196 stack-(state-key|keys)-(clawrouter-access|clawrouter-router|website) [0-9a-f]{40}", command_checked)
@@ -201,7 +201,7 @@ def request(command, config, data=None):
     apply = apply or re.fullmatch(r"1534 support-ssh-(plan|apply)-c235hc [0-9a-f]{40}", command_checked)
     # #1191: the counts of a plan with the apply keys, never an apply, Haven only.
     apply = apply or re.fullmatch(r"1191 tofu-count-(keycloak|keycloak-host) [0-9a-f]{40}", command_checked)
-    # #1515: the fixed service-state observation, Haven only.
+    # Fixed c0test service-state observation, Arc or RoboForge.
     health = re.fullmatch(r"customer-health c0test [0-9a-f]{40}", command_checked)
     # #1066: the read-only check run of the test box, Haven only.
     check = re.fullmatch(r"1066 customer-check-c0test [0-9a-f]{40}", command_checked)
@@ -223,13 +223,16 @@ def request(command, config, data=None):
     # Owner-installed selection only: role, principal and account are inseparable.
     identities = {
         "prod-arc-haven": ("openclaw", "arc-platform-operator", "arc-operator"),
+        "prod-gw-c235hc-01": ("roboforge", "roboforge-platform-operator", "roboforge-operator"),
         "prod-arc-maint-01": ("aegis", "aegis-platform-operator", "aegis-operator"),
     }
     identity = config.get("machine_identity", "prod-arc-haven")
     if identity not in identities:
         raise Refused("unrecognized installed machine identity")
-    if health and identity != "prod-arc-haven":
-        raise Refused("health route is Haven only")
+    if identity == "prod-gw-c235hc-01" and not (health or reads):
+        raise Refused("RoboForge is c0test health only")
+    if health and identity not in ("prod-arc-haven", "prod-gw-c235hc-01"):
+        raise Refused("health route is Arc/RoboForge only")
     if (setup or mail or widgets or plan or lane or apply or retire or cleanup or check or order) and identity != "prod-arc-haven":
         raise Refused("plan, apply, retire, widgets, set-up, mail delivery, check and order routes are Haven only")
     signing_role, principal, account = identities[identity]

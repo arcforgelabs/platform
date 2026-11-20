@@ -4,6 +4,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import shutil
 import ssl
 import types
 from pathlib import Path
@@ -63,6 +64,8 @@ class CertificateTests(unittest.TestCase):
         cls.token = cls.api("auth/token/create", {"policies": ["arc-read"], "no_default_policy": True})["auth"]["client_token"]
         cls.api("sys/policies/acl/aegis-machine", {"policy": (ROOT / "scripts/openbao/policies/aegis-machine.hcl").read_text()})
         cls.aegis_token = cls.api("auth/token/create", {"policies": ["aegis-machine"], "no_default_policy": True})["auth"]["client_token"]
+        cls.api("sys/policies/acl/roboforge-machine", {"policy": (ROOT / "scripts/openbao/policies/roboforge-machine.hcl").read_text()})
+        cls.roboforge_token = cls.api("auth/token/create", {"policies": ["roboforge-machine"], "no_default_policy": True})["auth"]["client_token"]
         subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(cls.dir / "client")], check=True)
         cls.public = (cls.dir / "client.pub").read_text()
 
@@ -86,8 +89,68 @@ class CertificateTests(unittest.TestCase):
 
     @classmethod
     def configure(cls):
-        subprocess.run(["bash", str(ROOT / "scripts/openbao/configure-operator-ssh.sh")], env=cls.env,
+        cls.bootstrap = cls.dir / "source"
+        shutil.copytree(ROOT / "scripts/openbao", cls.bootstrap / "scripts/openbao", dirs_exist_ok=True)
+        enrollment = cls.bootstrap / "hosts/prod-gw-c235hc-01"
+        enrollment.mkdir(parents=True, exist_ok=True)
+        (enrollment / "operator-enrollment.json").write_text("{}")
+        subprocess.run(["bash", str(cls.bootstrap / "scripts/openbao/configure-operator-ssh.sh")], env=cls.env,
                        check=True, capture_output=True, timeout=10)
+
+    def test_withdrawal_cuts_only_roboforge_tokens_leaves_and_signer(self):
+        # Separate source checkout fixture; never add the withdrawal marker to
+        # the real checkout. Run the same staff owner twice to prove reconciliation.
+        with tempfile.TemporaryDirectory() as source:
+            scripts = Path(source) / "scripts/openbao"
+            shutil.copytree(self.bootstrap, source, dirs_exist_ok=True)
+            subprocess.run(["bao", "auth", "enable", "cert"], check=True,
+                           capture_output=True, env=self.env)
+            staff = ["bash", str(scripts / "configure-staff.sh")]
+            subprocess.run(staff, check=True, capture_output=True, env=self.env)
+            identity = "prod-gw-c235hc-01"
+            leaf = self.api(f"pki-machines/issue/{identity}", {"common_name": identity})["data"]
+            haven = self.api("pki-machines/issue/prod-arc-haven", {"common_name": "prod-arc-haven"})["data"]
+            pem = self.dir / "withdrawal-fixture.pem"
+            pem.write_text(leaf["certificate"] + "\n" + leaf["private_key"])
+            context = ssl.create_default_context(cafile=self.env["BAO_CACERT"])
+            context.load_cert_chain(pem)
+            url = self.url + "/v1/auth/cert/login"
+            def login():
+                request = urllib.request.Request(url, data=json.dumps({"name": identity}).encode())
+                with urllib.request.urlopen(request, context=context, timeout=5) as response:
+                    return json.load(response)["auth"]["client_token"]
+            token = login()
+            key = subprocess.check_output(["bao", "read", "-field=public_key", "ssh-operators/config/ca"], env=self.env)
+            (scripts / "roboforge-withdrawn").write_text(identity + "\n")
+            try:
+                for pins_broken in (True, False):
+                    env = dict(self.env)
+                    if pins_broken:
+                        bad_pins = Path(source) / "broken-staff-pins.json"
+                        bad_pins.write_text("{}")
+                        env["OPENBAO_STAFF_JWT_FILE"] = str(bad_pins)
+                    completed = subprocess.run(staff, capture_output=True, text=True, env=env)
+                    if pins_broken:
+                        self.assertNotEqual(completed.returncode, 0)
+                        self.assertIn("RoboForge cert auth, issuer, signer and policy cut off", completed.stdout)
+                        self.assertIn("needs bound_issuer", completed.stderr)
+                    else:
+                        self.assertEqual(completed.returncode, 0, completed.stderr)
+                    with self.assertRaises(urllib.error.HTTPError):
+                        login()
+                    with self.assertRaises(urllib.error.HTTPError):
+                        self.api("auth/token/lookup-self", token=token)
+                    with self.assertRaises(urllib.error.HTTPError):
+                        self.api(f"pki-machines/issue/{identity}", {"common_name": identity})
+                    with self.assertRaises(urllib.error.HTTPError):
+                        self.api("ssh-operators/roles/roboforge")
+                    self.assertGreater(self.api("pki-machines/cert/" + leaf["serial_number"])["data"]["revocation_time"], 0)
+                    self.assertEqual(self.api("pki-machines/cert/" + haven["serial_number"])["data"]["revocation_time"], 0)
+                    self.assertEqual(subprocess.check_output(["bao", "read", "-field=public_key", "ssh-operators/config/ca"], env=self.env), key)
+                    self.api("ssh-operators/sign/openclaw", {"public_key": self.public}, self.token)
+            finally:
+                subprocess.run(["bash", str(self.bootstrap / "scripts/openbao/configure-staff.sh")],
+                               check=True, capture_output=True, env=self.env)
 
     def test_signer_limits_and_private_ca_administration_denied(self):
         signed = self.api("ssh-operators/sign/openclaw", {"public_key": self.public,
@@ -125,7 +188,11 @@ class CertificateTests(unittest.TestCase):
         known.chmod(0o644)
         for identity, token, principal, account, sibling in [
                 ("prod-arc-haven", self.token, "arc-platform-operator", "arc-operator", "prod-arc-maint-01"),
-                ("prod-arc-maint-01", self.aegis_token, "aegis-platform-operator", "aegis-operator", "prod-arc-haven")]:
+                ("prod-arc-maint-01", self.aegis_token, "aegis-platform-operator", "aegis-operator", "prod-arc-haven"),
+                ("prod-gw-c235hc-01", self.roboforge_token, "roboforge-platform-operator", "roboforge-operator", "prod-arc-haven")]:
+            request_wire = ("customer-health c0test " if identity == "prod-gw-c235hc-01" else "846 team-check ") + "a" * 40
+            owner = "platform-customer-gateway" if identity == "prod-gw-c235hc-01" else "platform-team-gateway"
+            owner_args = ["health", "c0test"] if identity == "prod-gw-c235hc-01" else ["check"]
             token_file.write_text(token)
             token_file.chmod(0o600)
             config = dict(machine_identity=identity, machine_token_file=str(token_file),
@@ -142,19 +209,19 @@ class CertificateTests(unittest.TestCase):
                 principals = decoded.split("Principals:", 1)[1].split("Critical Options:", 1)[0].split()
                 self.assertEqual(principals, [principal])
                 wire = argv[-1]
-                self.assertEqual(wire, "846 team-check " + "a" * 40)
+                self.assertEqual(wire, request_wire)
                 def sudo(args, **kwargs):
-                    self.assertEqual(args, ["/usr/bin/sudo", "-n", "/usr/local/sbin/platform-team-gateway", "check", "a" * 40])
+                    self.assertEqual(args, ["/usr/bin/sudo", "-n", "/usr/local/sbin/" + owner, *owner_args, "a" * 40])
                     self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
                     return subprocess.CompletedProcess(args, 0)
                 with patch.object(command.pwd, "getpwuid", return_value=types.SimpleNamespace(pw_name=account)), patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": wire}), patch.object(command.sys, "argv", ["selector"]), patch.object(command.subprocess, "run", side_effect=sudo):
                     self.assertEqual(command.main(), 0)
                 return b"synthetic-account-boundary"
             with self.subTest(identity=identity), patch.object(module, "capture", side_effect=transport):
-                self.assertEqual(module.request("846 team-check " + "a" * 40, config), b"synthetic-account-boundary")
+                self.assertEqual(module.request(request_wire, config), b"synthetic-account-boundary")
                 # Selecting the sibling tuple cannot make this machine token sign its role.
                 with self.assertRaises(urllib.error.HTTPError) as error:
-                    module.request("846 team-check " + "a" * 40, dict(config, machine_identity=sibling))
+                    module.request(request_wire, dict(config, machine_identity=sibling))
                 self.assertEqual(error.exception.code, 403)
                 with self.assertRaises(module.Refused):
                     module.request("role-run " + "a" * 40, dict(config, machine_identity="other"))
@@ -177,6 +244,28 @@ class CertificateTests(unittest.TestCase):
                            ("secret/data/arc/keys", None), ("kv-admin/data/cloudflare/master", None)]:
             with self.subTest(path=path), self.assertRaises(urllib.error.HTTPError) as error:
                 self.api(path, body, self.aegis_token)
+            self.assertEqual(error.exception.code, 403)
+
+    def test_roboforge_signer_isolated_and_role_limits_unchanged(self):
+        for path, body in [
+                ("ssh-operators/sign/openclaw", {"public_key": self.public}),
+                ("ssh-operators/sign/aegis", {"public_key": self.public}),
+                ("secret/data/arc/keys", None),
+                ("pki-machines/issue/prod-arc-haven", {"common_name": "prod-arc-haven"}),
+                ("ssh-operators/roles/roboforge", {"allowed_users": "*"})]:
+            with self.subTest(path=path), self.assertRaises(urllib.error.HTTPError) as error:
+                self.api(path, body, self.roboforge_token)
+            self.assertEqual(error.exception.code, 403)
+        for body in [{"valid_principals": "arc-platform-operator"},
+                     {"valid_principals": "roboforge-platform-operator", "ttl": "6m"},
+                     {"valid_principals": "roboforge-platform-operator", "extensions": {"permit-pty": ""}},
+                     {"valid_principals": "roboforge-platform-operator", "cert_type": "host"}]:
+            with self.subTest(body=body), self.assertRaises(urllib.error.HTTPError) as error:
+                self.api("ssh-operators/sign/roboforge", {"public_key": self.public, **body}, self.roboforge_token)
+            self.assertEqual(error.exception.code, 400)
+        for sibling in (self.token, self.aegis_token):
+            with self.assertRaises(urllib.error.HTTPError) as error:
+                self.api("ssh-operators/sign/roboforge", {"public_key": self.public}, sibling)
             self.assertEqual(error.exception.code, 403)
 
     def test_ca_is_preserved_and_long_ttl_cannot_escape_role_maximum(self):
@@ -234,7 +323,9 @@ class CommandTests(unittest.TestCase):
             play = Path(work) / "play.json"
             for variables, allowed in [({}, True),
                     ({"platform_aegis_operator_enabled": True, "platform_aegis_operator_ca": "invalid"}, False),
-                    ({"platform_aegis_operator_enabled": True, "platform_aegis_operator_revoke": True}, False)]:
+                    ({"platform_aegis_operator_enabled": True, "platform_aegis_operator_revoke": True}, False),
+                    ({"platform_roboforge_operator_enabled": True, "platform_roboforge_operator_ca": "invalid"}, False),
+                    ({"platform_roboforge_operator_enabled": True, "platform_roboforge_operator_revoke": True}, False)]:
                 play.write_text(json.dumps([dict(hosts="all", gather_facts=False,
                     vars_files=[str(ROLE / "defaults/main.yml")],
                     tasks=[{"ansible.builtin.include_tasks": str(ROLE / "tasks/operator-cert.yml")}])]))
@@ -249,7 +340,8 @@ class CommandTests(unittest.TestCase):
             hostkey = str(Path(work) / "host")
             subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", hostkey], check=True)
             identities = [dict(account="arc-operator", file="openclaw-operator"),
-                          dict(account="aegis-operator", file="aegis-operator")]
+                          dict(account="aegis-operator", file="aegis-operator"),
+                          dict(account="roboforge-operator", file="roboforge-operator")]
             def render(name, identity):
                 return Template((ROLE / ("templates/openclaw-operator-" + name + ".j2")).read_text()).render(
                     ansible_managed="synthetic", platform_cert_operator=identity)
@@ -282,16 +374,24 @@ class CommandTests(unittest.TestCase):
                         for rule in line.split("NOPASSWD:", 1)[1].split(", "):
                             path, _, args = rule.strip().partition(" ")
                             grants.append((path, args))
+                    if row["account"] == "roboforge-operator":
+                        self.assertEqual(len(grants), 1)
+                        path, pattern = grants[0]
+                        self.assertEqual(path, "/usr/local/sbin/platform-customer-gateway")
+                        for target in ("c0test", "c235hc"):
+                            for mode in ("health", "check", "apply", "model-login"):
+                                self.assertEqual(bool(re.fullmatch(pattern, mode + " " + target + " " + "a" * 40)),
+                                                 mode == "health" and target == "c0test")
                     for mode in ("check", "layout", "apply", "sandbox-test", "restore-test", "keys", "model-login", "destroy", "provider-plan", "provider-list-outputs"):
                         for ref in ("a" * 40, "A" * 40, "a" * 39, "main", "a" * 40 + " --tags=all"):
                             allowed = any(path == "/usr/local/sbin/platform-team-gateway" and re.fullmatch(args, mode + " " + ref)
                                           for path, args in grants)
-                            self.assertEqual(bool(allowed), mode in ("check", "layout", "apply", "sandbox-test", "restore-test") and ref == "a" * 40)
+                            self.assertEqual(bool(allowed), row["account"] != "roboforge-operator" and mode in ("check", "layout", "apply", "sandbox-test", "restore-test") and ref == "a" * 40)
 
             self.assertIn("forcecommand none", effective("samuel"))
             self.assertIn("forcecommand none", effective("root"))
             # Revoking either identity cannot remove the sibling's enabled match.
-            for revoked, retained in (identities, identities[::-1]):
+            for revoked, retained in ((a, b) for a in identities for b in identities if a != b):
                 config.write_text(render("revoked-sshd", revoked) + "\n" + render("sshd", retained))
                 self.assertIn("denyusers " + revoked["account"], effective(revoked["account"]))
                 retained_lines = effective(retained["account"])

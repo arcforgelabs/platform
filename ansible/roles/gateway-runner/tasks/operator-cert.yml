@@ -16,5 +16,11 @@
       enabled: "{{ platform_aegis_operator_enabled }}"
       revoke: "{{ platform_aegis_operator_revoke }}"
       ca: "{{ platform_aegis_operator_ca }}"
+    - account: roboforge-operator
+      principal: roboforge-platform-operator
+      file: roboforge-operator
+      enabled: "{{ platform_roboforge_operator_enabled }}"
+      revoke: "{{ platform_roboforge_operator_revoke }}"
+      ca: "{{ platform_roboforge_operator_ca }}"
   loop_control:
     loop_var: platform_cert_operator

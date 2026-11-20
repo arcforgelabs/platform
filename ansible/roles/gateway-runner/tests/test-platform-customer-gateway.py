@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Offline tests for platform-customer-gateway: python3 ansible/roles/gateway-runner/tests/test-platform-customer-gateway.py"""
+import base64
 import contextlib
 import importlib.machinery
 import importlib.util
@@ -43,6 +44,105 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
                          ["check", "-e", SHA], ["apply", "../c0te", SHA]):
                 with self.assertRaises(SystemExit, msg=argv):
                     pcg.main(argv)
+
+    def test_roboforge_binding_reads_only_own_state_and_filters_receipt(self):
+        server = "12345678-1234-1234-1234-123456789abc"
+        box = dict(account="c235hc", host="prod-gw-c235hc-01", server_id=server,
+                   linode_id=None, ssh_hostname="c235hc-ssh.arcforge.space")
+        for change in ({}, {"account": "other"}, {"host": "prod-gw-c235hc-02"},
+                       {"server_id": "not-an-instance"}, {"server_id": None},
+                       {"ssh_hostname": "other.example"}, {"linode_id": 100}):
+            with self.subTest(change=change):
+                rs, work, secrets = self.fake(customer_file="id: c235hc\nlogin: arcforge\n")
+                self.addCleanup(shutil.rmtree, work)
+                self.addCleanup(shutil.rmtree, secrets)
+                unpack = rs.unpack
+
+                def prepare(stream, dest, tops):
+                    unpack(stream, dest, tops)
+                    os.rename(os.path.join(dest, "customers/c0test.yaml"), os.path.join(dest, "customers/c235hc.yaml"))
+
+                rs.unpack = prepare
+                outputs = {"gateways": {"value": {"c235hc": {**box, **change}}},
+                           "host_secrets": {"value": "SYNTHETIC-NOT-FOR-RECEIPT"}}
+                result = types.SimpleNamespace(stdout=json.dumps(outputs), returncode=0)
+                output = __import__("io").StringIO()
+                with self.patched(rs, work, secrets), contextlib.redirect_stdout(output), \
+                        mock.patch.object(pcg.subprocess, "run", return_value=result) as run:
+                    self.assertEqual(pcg.main(["roboforge-binding", "c235hc", SHA]), int(bool(change)))
+                self.assertEqual(run.call_args.args[0], [pcg.PLATFORM_TOFU, "output", "tofu/customers@box-c235hc"])
+                self.assertEqual(run.call_count, 1)
+                self.assertEqual(rs.locks, [("customer-c235hc", True), ("gateway-role", True)])
+                self.assertEqual(os.listdir(os.path.join(work, "c235hc")), [])
+                if change:
+                    self.assertFalse(output.getvalue())
+                else:
+                    self.assertEqual(json.loads(output.getvalue()), dict(box="c235hc", account="c235hc",
+                                     host="prod-gw-c235hc-01", server_id=server, source=SHA))
+        for argv in (["roboforge-binding", "c0test", SHA], ["roboforge-binding", "c235hc", "main"],
+                     ["roboforge-binding", "c235hc", SHA, "--other"]):
+            with self.assertRaises(SystemExit):
+                pcg.main(argv)
+
+    def test_roboforge_agent_refuses_missing_mismatched_or_withdrawn_source_before_transport(self):
+        with tempfile.TemporaryDirectory() as work:
+            folder = os.path.join(work, "hosts", "prod-gw-c235hc-01")
+            os.makedirs(folder)
+            binding = {"host": "prod-gw-c235hc-01", "server_id": "12345678-1234-1234-1234-123456789abc"}
+            approval = os.path.join(folder, "operator-enrollment.json")
+            with mock.patch.object(pcg.subprocess, "run") as run:
+                with self.assertRaisesRegex(ValueError, "no reviewed"):
+                    pcg.run_roboforge_agent(work, {}, binding, withdraw=False)
+                for replacement in ({"server_id": "another-instance"}, {"gateway_host_key": "ssh-ed25519 " + "A" * 68},
+                                    {"extra_ansible_vars": "--limit all"}):
+                    record = {**binding, "gateway_host_key": "ssh-ed25519 " + base64.b64encode(b"\0\0\0\x0bssh-ed25519\0\0\0\x20" + b"\xa9" * 32).decode()}
+                    del record["host"]
+                    with open(approval, "w") as stream:
+                        json.dump({**record, **replacement}, stream)
+                    with self.assertRaisesRegex(ValueError, "does not match"):
+                        pcg.run_roboforge_agent(work, {}, binding, withdraw=False)
+                with open(approval, "w") as stream:
+                    json.dump(record, stream)
+                os.makedirs(os.path.join(work, "scripts/openbao"))
+                with open(os.path.join(work, "scripts/openbao/roboforge-withdrawn"), "w") as stream:
+                    stream.write(binding["host"])
+                with self.assertRaisesRegex(ValueError, "withdrawal is declared"):
+                    pcg.run_roboforge_agent(work, {}, binding, withdraw=False)
+                run.assert_not_called()
+
+            def invoke(cmd, **kwargs):
+                if cmd[0] == pcg.PLATFORM_TOFU:
+                    self.assertEqual(cmd[1:], ["output", "tofu/customers"])
+                    return types.SimpleNamespace(returncode=0, stdout=json.dumps(OUTPUTS))
+                self.assertEqual(cmd[0:2], ["ansible-playbook", "-i"])
+                self.assertEqual(cmd[3:], ["playbooks/roboforge-agent.yml"])
+                self.assertTrue(kwargs["env"]["TUNNEL_SERVICE_TOKEN_SECRET"])
+                self.assertIn("StrictHostKeyChecking=yes", kwargs["env"]["ANSIBLE_SSH_ARGS"])
+                self.assertIs(kwargs["stdout"], pcg.subprocess.DEVNULL)
+                with open(cmd[2]) as stream:
+                    hosts = json.load(stream)["all"]["hosts"]
+                self.assertEqual(set(hosts), {binding["host"]})
+                vars = hosts[binding["host"]]
+                self.assertEqual(vars["roboforge_withdraw"], withdraw)
+                self.assertEqual(vars["ansible_host"], "c235hc-ssh.arcforge.space")
+                self.assertEqual(vars["roboforge_server_id"], binding["server_id"])
+                return types.SimpleNamespace(returncode=0)
+
+            for withdraw in (True, False):
+                if not withdraw:
+                    os.unlink(os.path.join(work, "scripts/openbao/roboforge-withdrawn"))
+                with mock.patch.object(pcg.subprocess, "run", side_effect=invoke) as run:
+                    self.assertEqual(pcg.run_roboforge_agent(work, {}, binding, withdraw=withdraw), 0)
+                    self.assertEqual(run.call_count, 2)
+
+    def test_install_refuses_after_withdrawal_without_opening_source_or_transport(self):
+        rs, work, secrets = self.fake(backup=None)
+        rs.roboforge_withdrawn = lambda: True
+        rs.resolve = mock.Mock(side_effect=AssertionError("must not resolve stale source"))
+        with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run") as run:
+            self.assertEqual(pcg.main(["roboforge-install", "c235hc", SHA]), 1)
+        rs.resolve.assert_not_called()
+        run.assert_not_called()
 
     def test_health_ignores_broken_config_and_never_runs_role_or_reads_box_secrets(self):
         for state in (dict(LoadState="loaded", ActiveState="active", SubState="running", Result="success"),

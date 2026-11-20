@@ -1,5 +1,9 @@
 # {{ ansible_managed }}
 Defaults:{{ platform_cert_operator.account }} env_reset, !requiretty
+{% if platform_cert_operator.account == 'roboforge-operator' %}
+# #1585: only service-state observation on the golden test host, never a role/check/apply.
+roboforge-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-customer-gateway ^health c0test [0-9a-f]{40}$
+{% else %}
 # Forced entrypoint validates the fixed job and full SHA before these owners run.
 {{ platform_cert_operator.account }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-self ^[0-9a-f]{40}$, /usr/local/sbin/platform-role-self ^tools [0-9a-f]{40}$, /usr/local/sbin/platform-wazuh ^manager [0-9a-f]{40}( --check)?$, /usr/local/sbin/platform-wazuh ^agents prod-forge-gateway [0-9a-f]{40}( --check)?$, /usr/local/sbin/platform-wazuh ^agents prod-keycloak [0-9a-f]{40}( --check)?$, /usr/local/sbin/platform-wazuh ^agents prod-staff-keycloak [0-9a-f]{40}( --check)?$, /usr/local/sbin/platform-wazuh ^agents prod-forge-openbao(-2|-3|-4|-5|-unseal)? [0-9a-f]{40}( --check)?$, /usr/local/sbin/platform-wazuh status, /usr/local/sbin/platform-wazuh alloy-pause
 {{ platform_cert_operator.account }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-device-pickup ^[1-9][0-9]*$
@@ -25,6 +29,7 @@ arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-stack-setup ^(state-k
 arc-operator ALL=(root) NOPASSWD: /usr/local/libexec/platform-runner/platform-clawrouter ^(snapshot|rotate-admin-token|ensure-box c0test c0test personal)$
 # Read-only check run of the test box only (#1066); never apply or another box.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-customer-gateway ^check c0test [0-9a-f]{40}$
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-customer-gateway ^roboforge-(binding|install|withdraw) c235hc [0-9a-f]{40}$
 # #1515: inspect service state only, without running the customer role.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-customer-gateway ^health c0test [0-9a-f]{40}$
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-customer-gateway ^bubblewrap-only c235hc [0-9a-f]{40}$
@@ -69,4 +74,6 @@ arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-order-setup ^remove-k
 {% if platform_cert_operator.account in ('arc-operator', 'aegis-operator') %}
 # Scope 846 is not approval; the Deploy record and the code locks still apply.
 {{ platform_cert_operator.account }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-team-gateway ^(check|layout|apply|sandbox-test|restore-test|tunnel-proof|tunnel-proof-cleanup) [0-9a-f]{40}$
+{% endif %}
+
 {% endif %}

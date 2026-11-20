@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Authenticate the reviewed host key via OpenSSH key exchange, without
+# presenting any user credential or running a remote command.
+set -euo pipefail
+[ "$#" = 3 ] || exit 2
+host="$1"
+port="$2"
+trace="$(LC_ALL=C timeout 12 /usr/bin/ssh -F /dev/null -v -N -T -p "$port" \
+    -o BatchMode=yes -o ConnectTimeout=8 -o ConnectionAttempts=1 \
+    -o StrictHostKeyChecking=yes -o HostKeyAlgorithms=ssh-ed25519 \
+    -o "UserKnownHostsFile=$3" \
+    -o GlobalKnownHostsFile=/dev/null -o UpdateHostKeys=no \
+    -o IdentitiesOnly=yes -o IdentityAgent=none -o IdentityFile=none \
+    -o PreferredAuthentications=none -o GSSAPIAuthentication=no \
+    -o ClearAllForwardings=yes -o ForwardAgent=no \
+    "roboforge-operator@$host" </dev/null 2>&1)" && exit 1
+# OpenSSH emits this only after the server proves possession of the pinned key
+# and accepts the encrypted ssh-userauth service. Fail earlier errors closed.
+trace="${trace//$'\r'/}"
+grep -qx 'debug1: SSH2_MSG_SERVICE_ACCEPT received' <<<"$trace"
+grep -qE '^debug1: Authentications that can continue: .+$' <<<"$trace"

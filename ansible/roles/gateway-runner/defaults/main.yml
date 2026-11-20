@@ -346,3 +346,8 @@ platform_mint_scripts:
 platform_aegis_operator_enabled: false
 platform_aegis_operator_revoke: false
 platform_aegis_operator_ca: ""
+
+# Independent RoboForge trust (#1585): dormant until a reviewed activation.
+platform_roboforge_operator_enabled: false
+platform_roboforge_operator_revoke: false
+platform_roboforge_operator_ca: ""
