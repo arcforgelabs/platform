@@ -19,4 +19,6 @@ bao write ssh-operators/roles/openclaw @"$REPO/scripts/openbao/operator-ssh-role
 # Same stock constraints, distinct principal and signing path. Never alias Haven.
 jq '.allowed_users = "aegis-platform-operator" | .default_user = "aegis-platform-operator"' \
   "$REPO/scripts/openbao/operator-ssh-role.json" | bao write ssh-operators/roles/aegis - >/dev/null
+jq '.allowed_users = "roboforge-platform-operator" | .default_user = "roboforge-platform-operator"' \
+  "$REPO/scripts/openbao/operator-ssh-role.json" | bao write ssh-operators/roles/roboforge - >/dev/null
 say "OpenClaw SSH role configured; CA private key stays in OpenBao"

@@ -32,6 +32,30 @@ class IntegrationTests(unittest.TestCase):
         identity.start()
         self.addCleanup(identity.stop)
 
+    def test_roboforge_health_only_before_credentials(self):
+        sha = "a" * 40
+        wire = "customer-health c0test " + sha
+        config = {"machine_identity": "prod-gw-c235hc-01"}
+        for form in (wire, "admit " + wire, "job-start-as robo " + wire):
+            with self.assertRaisesRegex(KeyError, "gateway_host"):
+                client.request(form, config)
+        for form in ("wazuh-status", "role-run " + sha, "tools-run " + sha,
+                     "846 team-check " + sha, "customer-check c0test " + sha,
+                     "sitting - - | customer-apply c0test " + sha):
+            with self.assertRaisesRegex(client.Refused, "health only"):
+                client.request(form, config)
+        rows = forced.commands(wire)
+        self.assertTrue(forced.admitted(rows, "roboforge-operator"))
+        self.assertFalse(forced.admitted(rows, "aegis-operator"))
+        self.assertFalse(forced.needs_go(rows))
+        for form in ("wazuh-status", "role-run " + sha, "tools-run " + sha):
+            self.assertFalse(forced.admitted(forced.commands(form), "roboforge-operator"))
+        for bad in (wire.replace("c0test", "c235hc"), wire.replace(sha, "main"), wire + " --deep"):
+            with self.assertRaises(ValueError):
+                forced.commands(bad)
+            with self.assertRaises(client.Refused):
+                client.request(bad, config)
+
     def test_bubblewrap_job_is_fixed_to_c235hc_and_named_go(self):
         sha = "a" * 40
         wire = "customer-bubblewrap-only c235hc " + sha

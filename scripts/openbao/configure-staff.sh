@@ -107,7 +107,7 @@ bao write "$alias_path" name=staff-approve mount_accessor="$mint_accessor" canon
 # machine renews it with its own token (ansible/roles/openbao-agent).
 # <machine name>:<policy>:<no default policy>. Keep Haven's existing grants;
 # Aegis gets only its own renewal policy, not arc-read or default's cubbyhole.
-machines=(prod-arc-haven:arc-read:false prod-arc-maint-01:aegis-machine:true)
+machines=(prod-arc-haven:arc-read:false prod-arc-maint-01:aegis-machine:true prod-gw-c235hc-01:roboforge-machine:true)
 if ! bao secrets list -format=json | jq -e 'has("pki-machines/")' >/dev/null; then
   bao secrets enable -path=pki-machines -max-lease-ttl=87600h pki >/dev/null
 fi

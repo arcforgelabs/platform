@@ -15,7 +15,7 @@ import time
 
 ROOT = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parents[2]
 ANSIBLE = os.environ.get('ANSIBLE_PLAYBOOK', 'ansible-playbook')
-HAVEN, AEGIS = 'prod-arc-haven', 'prod-arc-maint-01'
+HAVEN, AEGIS, ROBOFORGE = 'prod-arc-haven', 'prod-arc-maint-01', 'prod-gw-c235hc-01'
 
 
 def run(argv, **kw):
@@ -46,11 +46,11 @@ with tempfile.TemporaryDirectory(prefix='agent-admission-') as tmp:
         run(['bao', 'auth', 'enable', 'cert'], env=env)
         # Exercise the actual role owner; no production endpoint or root token.
         run([str(ROOT / 'scripts/openbao/configure-staff.sh')], env=env)
-        for name in (HAVEN, AEGIS):
+        for name in (HAVEN, AEGIS, ROBOFORGE):
             configured = json.loads(run(['bao', 'read', '-format=json', f'auth/cert/certs/{name}'], env=env).stdout)
             assert configured['data']['token_explicit_max_ttl'] == 3600, 'machine token hard cap missing'
         print('PASS source-owned hard one-hour token caps', flush=True)
-        for name in (HAVEN, AEGIS):
+        for name in (HAVEN, AEGIS, ROBOFORGE):
             run(['openssl', 'req', '-x509', '-newkey', 'ec', '-pkeyopt',
                  'ec_paramgen_curve:prime256v1', '-nodes', '-days', '1', '-subj', f'/CN={name}',
                  '-keyout', str(work / f'{name}.key'), '-out', str(work / f'{name}.crt')])
@@ -91,6 +91,14 @@ with tempfile.TemporaryDirectory(prefix='agent-admission-') as tmp:
 
         role(HAVEN, 'arc-read', True)
         role(AEGIS, 'aegis-machine')
+        role(ROBOFORGE, 'roboforge-machine')
+        check('valid RoboForge', ROBOFORGE, ROBOFORGE, True)
+        check('Haven certificate on RoboForge', ROBOFORGE, HAVEN, False)
+        check('RoboForge disabled by default', ROBOFORGE, ROBOFORGE, False, enabled=None)
+        check('RoboForge secret template refused', ROBOFORGE, ROBOFORGE, False, templates=[dict(path='/unused', entries=[])])
+        role(ROBOFORGE, 'arc-read', True)
+        check('RoboForge refuses Haven policies', ROBOFORGE, ROBOFORGE, False)
+        role(ROBOFORGE, 'roboforge-machine')
         check('valid Haven with existing defaults', HAVEN, HAVEN, True, enabled=None)
         check('valid Aegis', AEGIS, AEGIS, True)
         check('Haven certificate on Aegis', AEGIS, HAVEN, False)
@@ -156,7 +164,7 @@ with tempfile.TemporaryDirectory(prefix='agent-admission-') as tmp:
              str(ROOT / 'ansible/roles/openbao-agent'), str(config),
              f'openbao_agent_name={HAVEN}', f'openbao_agent_addr={env["BAO_ADDR"]}',
              f'openbao_agent_dir={agent_dir}', f'openbao_agent_token_file={sink}',
-             f'openbao_agent_ca_cert={env["BAO_CACERT"]}'], env=env)
+             f'openbao_agent_ca_cert={env["BAO_CACERT"]}', 'openbao_agent_proxy_port:=0'], env=env)
         config.write_text(config.read_text().replace('/run/openbao-agent/agent.pid', str(agent_dir / 'agent.pid')))
         with (agent_dir / 'agent.log').open('w') as agent_log:
             agent = subprocess.Popen(['bao', 'agent', f'-config={config}'],
