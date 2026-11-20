@@ -4,7 +4,7 @@
     sudo platform-customer-gateway check|apply|users|sandbox-test|backup-now|restore-test|model-login <box id> main|<40-character commit on main>
     platform-customer-gateway backup-on|backup-off|export|backup-list|update|import <box id> main|<commit>
     platform-customer-gateway restore <box id> main|<commit> <backup key>
-    platform-customer-gateway roboforge-binding|roboforge-install|roboforge-withdraw c235hc <40-character commit on main>
+    platform-customer-gateway roboforge-provider-compare|roboforge-binding|roboforge-install|roboforge-withdraw c235hc <40-character commit on main>
     platform-customer-gateway health c0test <40-character commit on main>
     platform-customer-gateway bubblewrap-only c235hc <40-character commit on main>
 
@@ -1088,13 +1088,14 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                 server_id = compare_roboforge_provider(dest, env)
                 # Unique, owner-only evidence, never an enrollment input. A later
                 # failed observation cannot turn an older receipt into a new one.
+                observation = random_secrets.token_hex(16)
                 with tempfile.NamedTemporaryFile(mode="w", dir=target_work, delete=False,
                                                  prefix=".pending-binding-") as receipt:
-                    json.dump({"box": client, "source": sha, "server_id": server_id}, receipt)
+                    json.dump({"observation": observation, "box": client, "source": sha, "server_id": server_id}, receipt)
                     receipt.flush()
                     os.fsync(receipt.fileno())
-                os.rename(receipt.name, receipt.name.replace("/.pending-binding-", "/binding-receipt-"))
-                print(json.dumps({"box": client, "provider_host_match": True, "source": sha}))
+                os.rename(receipt.name, os.path.join(target_work, f"binding-receipt-{observation}"))
+                print(json.dumps({"box": client, "observation": observation, "provider_host_match": True, "source": sha}))
                 return 0
             binding = roboforge_binding(dest, env)
             if mode == "roboforge-binding":

@@ -211,7 +211,7 @@ def route(original):
     if receipt:
         args = (receipt[1],) if receipt[1] else ()
         return [(BACKUP_RUNNER, "support-receipt-1534", *args)]
-    roboforge = re.fullmatch(r"1585 (roboforge-(?:binding|install|withdraw)) ([0-9a-f]{40})", original)
+    roboforge = re.fullmatch(r"1585 (roboforge-(?:binding|provider-compare|install|withdraw)) ([0-9a-f]{40})", original)
     if roboforge:
         return [("/usr/local/sbin/platform-customer-gateway", roboforge[1], "c235hc", roboforge[2])]
     health = re.fullmatch(r"customer-health c0test ([0-9a-f]{40})", original)

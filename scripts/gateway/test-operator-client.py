@@ -138,9 +138,9 @@ class IntegrationTests(unittest.TestCase):
             with self.assertRaisesRegex(client.Refused, "invalid command"):
                 client.request(bad, {})
 
-    def test_instance_writes_need_exact_named_go_and_remain_arc_only(self):
+    def test_instance_compare_and_writes_need_exact_named_go_and_remain_arc_only(self):
         sha = "a" * 40
-        for mode in ("roboforge-install", "roboforge-withdraw"):
+        for mode in ("roboforge-provider-compare", "roboforge-install", "roboforge-withdraw"):
             wire = f"1585 {mode} {sha}"
             rows = forced.commands(wire)
             self.assertEqual(rows, [("/usr/local/sbin/platform-customer-gateway", mode, "c235hc", sha)])
