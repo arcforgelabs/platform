@@ -100,6 +100,54 @@ class BackupRunnerTests(unittest.TestCase):
                imports=self.imports)
         return console
 
+    def test_support_receipt_sends_only_the_fixed_get_and_allowlists_output(self):
+        row = {
+            "request_id": ASK, "box_id": "c235hc", "kind": "support", "state": "done",
+            "requested_at": 1795089547000, "updated_at": 1795089548000,
+        }
+        endpoint = br.CONSOLE + "/api/runner/support-receipt-1534"
+        for request_id in (None, ASK):
+            lookup = "candidate" if request_id is None else "matched"
+            send = mock.Mock(return_value={"lookup": lookup, "request": {**row, "report": "private"}})
+            console = br.Console(TOKEN, send=send)
+            self.assertEqual(console.support_receipt(request_id), {"lookup": lookup, "request": row})
+            send.assert_called_once_with("GET", endpoint + ("/" + ASK if request_id else ""), console.headers)
+        for request_id in (None, ASK2):
+            with self.assertRaises(br.Refused):
+                console.support_receipt(request_id)
+        for bad in ("run", "c0test", ASK + "?kind=now", ASK + "/upload"):
+            send.reset_mock()
+            with self.assertRaises(br.Refused):
+                console.support_receipt(bad)
+            send.assert_not_called()
+        for field, value in (("box_id", "c0test"), ("kind", "export"), ("state", "private"), ("updated_at", True)):
+            with self.subTest(field=field):
+                send.return_value = {"lookup": "matched", "request": {**row, field: value}}
+                with self.assertRaises(br.Refused):
+                    console.support_receipt(ASK)
+
+    def test_support_receipt_cli_does_not_run_the_queue(self):
+        with mock.patch.object(br.os, "geteuid", return_value=0), \
+                mock.patch("builtins.open", mock.mock_open(read_data=json.dumps(TOKEN))) as token, \
+                mock.patch.object(br, "Console") as console, \
+                mock.patch.object(br, "run") as run, mock.patch("builtins.print") as output:
+            console.return_value.support_receipt.return_value = {"lookup": "ambiguous"}
+            self.assertEqual(br.main(["support-receipt-1534", ASK]), 0)
+            token.assert_called_once_with(br.RUNNER_API_TOKEN)
+            console.return_value.support_receipt.assert_called_once_with(ASK)
+            self.assertEqual(json.loads(output.call_args.args[0]), {"lookup": "ambiguous"})
+            with self.assertRaises(SystemExit):
+                br.main(["support-receipt-1534", "run"])
+            run.assert_not_called()
+
+    def test_support_receipt_never_prints_malformed_credential_detail(self):
+        with mock.patch.object(br.os, "geteuid", return_value=0), \
+                mock.patch("builtins.open", mock.mock_open(read_data=json.dumps(TOKEN))), \
+                mock.patch.object(br.Console, "support_receipt", side_effect=ValueError("SYNTHETIC header detail")), \
+                mock.patch("builtins.print") as output:
+            self.assertEqual(br.main(["support-receipt-1534", ASK]), 1)
+            output.assert_called_once_with("platform-backup-runner: refused: support receipt unavailable", file=br.sys.stderr)
+
     def test_an_ask_runs_one_fixed_job_then_reports_and_lists(self):
         c = self.tick([{"id": ASK, "box_id": "cqrs00", "kind": "off", "point": None}])
         self.assertEqual(self.jobs, [["backup-off", "cqrs00", "main"]])

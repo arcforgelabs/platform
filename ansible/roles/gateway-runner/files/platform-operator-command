@@ -50,6 +50,8 @@ ENV = {"PATH": "/opt/platform-tools/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin
 # The claim spends the turn before the tool runs: admit first, and a job that stops after
 # its claim needs a new sitting.
 GO_CLAIM = "/usr/local/sbin/platform-go-claim"
+BACKUP_RUNNER = "/usr/local/libexec/platform-runner/platform-backup-runner"
+SUPPORT_UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
 NO_GO = ("/usr/local/sbin/platform-device-pickup", "/usr/local/sbin/platform-team-gateway")
 # The no-stop and one-sitting rows of lanes.toml (a test keeps the two the same).
 UNGATED = frozenset((
@@ -113,6 +115,8 @@ def lane_key(rows):
 
 
 def needs_go(rows):
+    if rows[0][:2] == (BACKUP_RUNNER, "support-receipt-1534"):
+        return False
     return rows[0][0] not in NO_GO and lane_key(rows) not in UNGATED
 
 
@@ -203,6 +207,10 @@ def route(original):
     check = re.fullmatch(r"1066 customer-check-c0test ([0-9a-f]{40})", original)
     if check:
         return [("/usr/local/sbin/platform-customer-gateway", "check", "c0test", check[1])]
+    receipt = re.fullmatch(r"support-receipt-1534(?: (" + SUPPORT_UUID + r"))?", original)
+    if receipt:
+        args = (receipt[1],) if receipt[1] else ()
+        return [(BACKUP_RUNNER, "support-receipt-1534", *args)]
     health = re.fullmatch(r"customer-health c0test ([0-9a-f]{40})", original)
     if health:
         return [("/usr/local/sbin/platform-customer-gateway", "health", "c0test", health[1])]
@@ -303,6 +311,8 @@ def route(original):
 
 def admitted(rows, account):
     """OS account is authoritative; caller environment cannot impersonate Haven."""
+    if rows[0][0] == BACKUP_RUNNER:
+        return account == "roboforge-operator" and rows[0][1] == "support-receipt-1534"
     return account in ("arc-operator", "aegis-operator") and (rows[0][0] not in HAVEN_ONLY or account == "arc-operator")
 
 
@@ -488,8 +498,9 @@ def started_by(directory):
 
 def start_job(inner, account, caller=None):
     rows = commands(inner)
-    # A detached job has no session: the private pickup and the key input job never run as one.
-    if rows[0][0] == "/usr/local/sbin/platform-device-pickup" or takes_input(rows) or not admitted(rows, account):
+    # The receipt and private pickup must not be retained as detached job output.
+    foreground = ("/usr/local/sbin/platform-device-pickup", BACKUP_RUNNER)
+    if rows[0][0] in foreground or takes_input(rows) or not admitted(rows, account):
         raise ValueError("this command cannot run as a detached job")
     root = job_root(account)
     prune(root)

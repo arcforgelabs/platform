@@ -32,6 +32,45 @@ class IntegrationTests(unittest.TestCase):
         identity.start()
         self.addCleanup(identity.stop)
 
+    def test_support_receipt_dispatch_is_roboforge_only_and_never_detached(self):
+        request_id = "11111111-1111-4111-8111-111111111111"
+        for args in ((), (request_id,)):
+            wire = " ".join(("support-receipt-1534", *args))
+            row = (forced.BACKUP_RUNNER, "support-receipt-1534", *args)
+            rows = forced.commands(wire)
+            self.assertEqual(rows, [row])
+            self.assertIsNone(forced.gate(wire, rows))
+            for account, permitted in (("roboforge-operator", True), ("arc-operator", False), ("aegis-operator", False)):
+                with self.subTest(wire=wire, account=account), \
+                        patch.object(forced.pwd, "getpwuid", return_value=types.SimpleNamespace(pw_name=account)), \
+                        patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": wire}), \
+                        patch.object(forced.sys, "argv", ["selector"]), \
+                        patch.object(forced.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
+                    self.assertEqual(forced.main(), 0 if permitted else 2)
+                    if permitted:
+                        self.assertEqual(run.call_args.args[0], ["/usr/bin/sudo", "-n", *row])
+                        self.assertEqual(run.call_args.kwargs["stdin"], subprocess.DEVNULL)
+                    else:
+                        run.assert_not_called()
+        for wire in ("job-start support-receipt-1534", "job-start-as fixture support-receipt-1534 " + request_id):
+            with self.subTest(wire=wire), patch.object(forced, "job_root") as root, \
+                    patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": wire}), \
+                    patch.object(forced.sys, "argv", ["selector"]):
+                self.assertEqual(forced.main(), 2)
+                root.assert_not_called()
+        # The enrollment change may later admit this account to job-* dispatch.
+        with patch.object(forced, "job_root") as root, self.assertRaises(ValueError):
+            forced.start_job("support-receipt-1534 " + request_id, "roboforge-operator")
+        root.assert_not_called()
+        robot = {"machine_identity": "prod-gw-c235hc-01"}
+        for wire in ("support-receipt-1534 c0test", "support-receipt-1534 run",
+                     "support-receipt-1534 " + request_id + " --write",
+                     "job-start support-receipt-1534", "role-run " + "a" * 40):
+            with self.subTest(wire=wire), self.assertRaises(client.Refused):
+                client.request(wire, robot)
+        with self.assertRaises(client.Refused):
+            client.request("support-receipt-1534", {})
+
     def test_health_job_is_fixed_to_c0test_and_arc(self):
         sha = "a" * 40
         wire = "customer-health c0test " + sha

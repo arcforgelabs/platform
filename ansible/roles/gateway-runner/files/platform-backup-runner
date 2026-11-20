@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -I
 """Run the backup jobs that a box's Owner or Admin asks for in the Platform console. Root only.
 
-    platform-backup-runner run
+    platform-backup-runner run | support-receipt-1534 [request-uuid]
 
 platform#1052, docs/plans/agent-backup-import.md. The console only records an
 ask (ui/worker/routes/backups.ts). Each tick of the timer:
@@ -161,6 +161,31 @@ class Console:
     def json(self, method, path, body):
         return self.send(method, self.base + path, self.headers, json.dumps(body).encode(), "application/json")
 
+    def support_receipt(self, request_id: str | None) -> dict:
+        path = "/api/runner/support-receipt-1534"
+        if request_id is not None:
+            if not UUID.fullmatch(request_id):
+                raise Refused("invalid request UUID")
+            path += "/" + request_id
+        answer = self.send("GET", self.base + path, self.headers)
+        if not isinstance(answer, dict):
+            raise Refused("invalid support receipt response")
+        lookup = answer.get("lookup")
+        if lookup in ("not_found", "ambiguous", "unconfirmed_grant"):
+            return {"lookup": lookup}
+        expected_lookup = "candidate" if request_id is None else "matched"
+        row = answer.get("request")
+        if (lookup != expected_lookup or not isinstance(row, dict)
+                or not UUID.fullmatch(row.get("request_id") if isinstance(row.get("request_id"), str) else "")
+                or (request_id is not None and row["request_id"] != request_id)
+                or row.get("box_id") != "c235hc" or row.get("kind") != "support"
+                or row.get("state") not in ("queued", "running", "done", "failed")
+                or type(row.get("requested_at")) is not int
+                or type(row.get("updated_at")) is not int):
+            raise Refused("invalid support receipt response")
+        fields = ("request_id", "box_id", "kind", "state", "requested_at", "updated_at")
+        return {"lookup": expected_lookup, "request": {field: row[field] for field in fields}}
+
     def asks(self) -> list:
         answer = self.send("GET", self.base + "/api/runner/backups", self.headers)
         rows = answer.get("requests") if isinstance(answer, dict) else None
@@ -302,19 +327,28 @@ def run(console: Console, job=gateway, out: str = OUT, imports: str = IMPORTS) -
 
 
 def main(argv: list) -> int:
-    if argv != ["run"]:
+    receipt = (
+        argv[:1] == ["support-receipt-1534"]
+        and (len(argv) == 1 or (len(argv) == 2 and UUID.fullmatch(argv[1])))
+    )
+    if argv != ["run"] and not receipt:
         raise SystemExit(__doc__.split("\n\n")[1])
     if os.geteuid() != 0:
         raise SystemExit("run as root")
-    if not os.path.exists(ENABLED):
+    if not receipt and not os.path.exists(ENABLED):
         print("platform-backup-runner: off (no enabled marker)", file=sys.stderr)
         return 0
     try:
         with open(RUNNER_API_TOKEN) as f:
             console = Console(json.load(f))
+        if receipt:
+            print(json.dumps(console.support_receipt(argv[1] if len(argv) == 2 else None)))
+            return 0
         return run(console)
     except (Refused, OSError, ValueError) as error:
-        print(f"platform-backup-runner: refused: {error}", file=sys.stderr)
+        # Exceptions produced by malformed transport headers can quote values.
+        detail = "support receipt unavailable" if receipt else str(error)
+        print(f"platform-backup-runner: refused: {detail}", file=sys.stderr)
         return 1
 
 

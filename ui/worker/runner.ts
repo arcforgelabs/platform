@@ -42,6 +42,9 @@ export interface RunnerEnv extends CheckoutEnv {
 const UUID =
   '([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})'
 const BOX_ID = /^[bc][0-9a-hjkmnp-tv-z]{5}$/
+const SUPPORT_RECEIPT = new RegExp(
+  `^/api/runner/support-receipt-1534(?:/${UUID})?$`
+)
 const ORDER = new RegExp(`^/api/runner/orders/${UUID}$`)
 const BACKUP = new RegExp(`^/api/runner/backups/${UUID}$`)
 const UPLOAD = new RegExp(`^/api/runner/backups/${UUID}/upload$`)
@@ -66,6 +69,43 @@ const MAX_BODY = 1024
 // A box's backup list: up to 200 points of about 90 bytes each.
 const MAX_LIST_BODY = 32 * 1024
 const PAGE = 20
+
+const RECEIPT_START = Date.parse('2026-11-19T00:00:00Z')
+// The saved/queued receipt was posted at 11:59:07 UTC. Its second is
+// inclusive; its timestamp is not the submission time.
+const RECEIPT_END = Date.parse('2026-11-19T11:59:08Z')
+
+async function supportReceipt(db: D1Database, requestId: string | null) {
+  const { results } = await db
+    .prepare(
+      `WITH candidates AS (
+        SELECT id AS request_id, account_id, box_id, kind, state,
+               requested_by, requested_at, updated_at
+        FROM backup_requests
+        WHERE account_id = 'c235hc' AND box_id = 'c235hc' AND kind = 'support'
+          AND requested_at >= ?1 AND requested_at < ?2
+          AND (?3 IS NULL OR id = ?3)
+        LIMIT 2
+      )
+      SELECT c.request_id, c.box_id, c.kind, c.state, c.requested_at, c.updated_at,
+             COUNT(a.id) = 1 AND MAX(a.action) = 'support.grant' AS grant_matches
+      FROM candidates c
+      LEFT JOIN account_audit a
+        ON a.account_id = c.account_id AND a.target = c.box_id
+        AND a.actor_uid = c.requested_by AND a.at = c.requested_at
+        AND a.action IN ('support.grant', 'support.end')
+      GROUP BY c.request_id`
+    )
+    .bind(RECEIPT_START, RECEIPT_END, requestId)
+    .all<{ request_id: string; grant_matches: number | null }>()
+  if (results.length === 0) return json({ lookup: 'not_found' })
+  if (results.length > 1) return json({ lookup: 'ambiguous' })
+  const { grant_matches, ...request } = results[0]
+  if (grant_matches !== 1 || !new RegExp(`^${UUID}$`).test(request.request_id))
+    return json({ lookup: 'unconfirmed_grant' })
+  // An audit match is not independent evidence of the original UUID.
+  return json({ lookup: requestId === null ? 'candidate' : 'matched', request })
+}
 
 class BadRequest extends Error {}
 
@@ -113,8 +153,16 @@ export async function handleRunner(
     throw e
   }
   const db = env.CHECKOUT_DB
-  const path = new URL(request.url).pathname
+  const url = new URL(request.url)
+  const path = url.pathname
   try {
+    const receipt = SUPPORT_RECEIPT.exec(path)
+    if (receipt) {
+      if (request.method !== 'GET')
+        return json({ error: 'method not allowed' }, 405)
+      if (url.search) return json({ error: 'query not allowed' }, 400)
+      return await supportReceipt(db, receipt[1] ?? null)
+    }
     if (path === '/api/runner/orders') {
       if (request.method !== 'GET')
         return json({ error: 'method not allowed' }, 405)
