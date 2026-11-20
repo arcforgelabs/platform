@@ -3,6 +3,8 @@ Defaults:{{ platform_cert_operator.account }} env_reset, !requiretty
 {% if platform_cert_operator.account == 'roboforge-operator' %}
 # #1585: only service-state observation on the golden test host, never a role/check/apply.
 roboforge-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-customer-gateway ^health c0test [0-9a-f]{40}$
+# #1534: read the one historical support receipt; never run the backup queue.
+roboforge-operator ALL=(root) NOPASSWD: /usr/local/libexec/platform-runner/platform-backup-runner ^support-receipt-1534( [0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})?$
 {% else %}
 # Forced entrypoint validates the fixed job and full SHA before these owners run.
 {{ platform_cert_operator.account }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-self ^[0-9a-f]{40}$, /usr/local/sbin/platform-role-self ^tools [0-9a-f]{40}$, /usr/local/sbin/platform-wazuh ^manager [0-9a-f]{40}( --check)?$, /usr/local/sbin/platform-wazuh ^agents prod-forge-gateway [0-9a-f]{40}( --check)?$, /usr/local/sbin/platform-wazuh ^agents prod-keycloak [0-9a-f]{40}( --check)?$, /usr/local/sbin/platform-wazuh ^agents prod-staff-keycloak [0-9a-f]{40}( --check)?$, /usr/local/sbin/platform-wazuh ^agents prod-forge-openbao(-2|-3|-4|-5|-unseal)? [0-9a-f]{40}( --check)?$, /usr/local/sbin/platform-wazuh status, /usr/local/sbin/platform-wazuh alloy-pause
