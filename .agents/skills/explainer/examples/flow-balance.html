@@ -1,0 +1,84 @@
+<!-- explainer:theme-style -->
+<style>
+#ex-balance{--flow:var(--ex-accent,var(--accent,#007d78));--out:#8b4a00;color:var(--ex-text,var(--text,CanvasText));font:16px/1.45 var(--font-body,system-ui,sans-serif);padding:clamp(14px,3vw,28px);container-type:inline-size;overflow-wrap:anywhere}
+#ex-balance *{box-sizing:border-box}#ex-balance [hidden]{display:none!important}
+#ex-balance h2,#ex-balance h3{color:inherit;line-height:1.2;margin:0 0 10px}#ex-balance h2{font-size:clamp(22px,3vw,30px)}#ex-balance h3{font-size:18px}
+#ex-balance p{margin:8px 0}#ex-balance .note{font-size:13px;color:var(--ex-muted,var(--muted,CanvasText))}
+#ex-balance .choices{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0}#ex-balance button,#ex-balance select{font:inherit;color:inherit;background:var(--ex-card,var(--card,Canvas));border:1px solid var(--ex-border,var(--border,ButtonText));padding:10px 14px;border-radius:7px;min-height:44px;cursor:pointer}
+#ex-balance button[aria-pressed=true]{border:2px solid var(--flow);font-weight:700}#ex-balance :focus-visible{outline:3px solid var(--flow);outline-offset:3px}
+#ex-balance .scene{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:24px;align-items:start;margin:18px 0}#ex-balance figure{margin:0;min-width:0}
+#ex-balance .scroll{overflow:auto;border-bottom:1px solid var(--ex-border,var(--border,ButtonText));padding-bottom:10px}#ex-balance svg{display:block;width:100%;height:auto;color:inherit}
+#ex-balance .apparatus{min-width:440px}#ex-balance .plot{min-width:320px}#ex-balance svg text{font:14px var(--font-body,system-ui,sans-serif);fill:currentColor}
+#ex-balance svg .big{font-size:24px;font-weight:700}#ex-balance .in{color:var(--flow)}#ex-balance .out{color:var(--out)}
+#ex-balance .metric{font-variant-numeric:tabular-nums;font-family:var(--font-mono,monospace);font-size:24px;font-weight:700}
+#ex-balance .scale{display:grid;grid-template-columns:55px minmax(0,1fr) 76px;gap:10px;align-items:center;margin:12px 0}
+#ex-balance .rail{height:12px;background:var(--ex-card,var(--card,Canvas));border:1px solid var(--ex-border,var(--border,ButtonText));border-radius:3px;overflow:hidden}
+#ex-balance .fill{display:block;height:100%;background:currentColor}#ex-balance .readout{border-left:3px solid var(--flow);padding-left:14px;margin:18px 0}
+#ex-balance .time{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:16px 0}#ex-balance input{accent-color:var(--flow);min-height:44px;max-width:100%}
+#ex-balance details{border-top:1px solid var(--ex-border,var(--border,ButtonText));margin-top:18px;padding-top:10px}#ex-balance summary{min-height:44px;padding:10px 0;cursor:pointer;font-weight:600}
+#ex-balance a{color:var(--flow)}#ex-balance .themes{display:flex;gap:10px;align-items:center;margin-top:18px}
+@container(max-width:760px){#ex-balance .scene{grid-template-columns:1fr}}
+@container(max-width:480px){#ex-balance .apparatus,#ex-balance .plot{min-width:0}#ex-balance .apparatus text{font-size:22px}#ex-balance .apparatus .big{font-size:28px}#ex-balance .plot text{font-size:17px}}
+@media(prefers-color-scheme:dark){#ex-balance{--out:#efb26a}}
+@media(prefers-reduced-motion:no-preference){#ex-balance .moving{stroke-dasharray:5 9;animation:ex-balance-flow 1.8s linear infinite}@keyframes ex-balance-flow{to{stroke-dashoffset:-28}}}
+#ex-balance[data-explainer-theme="night"]{--out:#efb26a}
+#ex-balance[data-explainer-theme="paper"],#ex-balance[data-explainer-theme="sepia"]{--out:#8b4a00}
+@media print{#ex-balance .choices,#ex-balance .time,#ex-balance .themes{display:none}}
+</style>
+<section id="ex-balance" data-explainer-root aria-label="Tank flow example">
+<h2 id="balance-answer">Outflow exceeds inflow.</h2>
+<p class="note">Calculated example · not measured equipment</p>
+<div class="choices" data-controls hidden role="group" aria-label="Compare flow rates">
+<button type="button" data-mode="fall" aria-pressed="true">Level falls</button><button type="button" data-mode="hold" aria-pressed="false">Level holds</button><button type="button" data-mode="rise" aria-pressed="false">Level rises</button>
+</div>
+<div class="scene">
+<figure aria-label="Tank cutaway and flows">
+<div class="scroll" tabindex="0" role="region" aria-label="Tank diagram; scroll horizontally if needed">
+<svg class="apparatus" viewBox="0 0 480 286" role="img" aria-labelledby="balance-tank-title balance-tank-desc">
+<title id="balance-tank-title">Tank with an inlet and outlet</title><desc id="balance-tank-desc">The tank starts with 40 litres. Inflow is 2 litres per minute. Outflow is 6 litres per minute.</desc>
+<defs><marker id="balance-arrow-in" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0 0 L6 3 L0 6" fill="none" stroke="var(--flow)" stroke-width="1.6"/></marker><marker id="balance-arrow-out" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0 0 L6 3 L0 6" fill="none" stroke="var(--out)" stroke-width="1.6"/></marker></defs>
+<path d="M24 70H176V108" fill="none" stroke="currentColor" opacity=".18" stroke-width="10"/>
+<g class="in"><path class="moving" d="M24 70H176V108" fill="none" stroke="currentColor" stroke-width="3" marker-end="url(#balance-arrow-in)"/><text x="24" y="36" style="fill:currentColor" id="balance-in-label">In · 2 L/min</text></g>
+<rect x="151" y="174.4" width="178" height="57.6" id="balance-water" fill="var(--flow)" opacity=".22"/>
+<path d="M150 86V232H330V86" fill="none" stroke="currentColor" stroke-width="2.5"/>
+<path d="M151 174.4H329" id="balance-surface" stroke="var(--flow)" stroke-width="2"/>
+<path d="M330 205H414V239H458" fill="none" stroke="currentColor" opacity=".18" stroke-width="10"/>
+<g class="out"><path class="moving" d="M330 205H414V239H458" fill="none" stroke="currentColor" stroke-width="3" marker-end="url(#balance-arrow-out)"/><text x="470" y="180" text-anchor="end" style="fill:currentColor" id="balance-out-label">Out · 6 L/min</text></g>
+<text x="240" y="129" text-anchor="middle" class="big" id="balance-volume">40 L</text><text x="240" y="264" text-anchor="middle">Tank · capacity 100 L</text>
+<path d="M136 88V232M131 88H141M131 232H141M131 160H141" fill="none" stroke="currentColor" opacity=".45"/>
+<text x="122" y="94" text-anchor="end">100 L</text><text x="122" y="237" text-anchor="end">0 L</text>
+</svg></div>
+<figcaption class="note">Concept cutaway. Pipe positions are illustrative.</figcaption>
+</figure>
+<figure aria-label="Tank volume over ten minutes">
+<h3>Same flows. Ten minutes.</h3>
+<div class="scroll" tabindex="0" role="region" aria-label="Volume chart; scroll horizontally if needed">
+<svg class="plot" viewBox="0 0 360 250" role="img" aria-labelledby="balance-plot-title balance-plot-desc">
+<title id="balance-plot-title">Calculated tank volume over time</title><desc id="balance-plot-desc">Volume falls from 40 litres at zero minutes to zero litres at ten minutes.</desc>
+<path d="M48 30H330M48 110H330M48 190H330" fill="none" stroke="currentColor" opacity=".15"/>
+<path d="M48 25V190H334" fill="none" stroke="currentColor" opacity=".6"/>
+<text x="38" y="35" text-anchor="end">80</text><text x="38" y="115" text-anchor="end">40</text><text x="38" y="195" text-anchor="end">0</text>
+<text x="48" y="218" text-anchor="middle">0</text><text x="189" y="218" text-anchor="middle">5</text><text x="330" y="218" text-anchor="middle">10</text>
+<text x="49" y="16">Volume (L)</text><text x="330" y="242" text-anchor="end">Time (min)</text>
+<path id="balance-trend" d="M48 110L330 190" fill="none" stroke="var(--flow)" stroke-width="3"/>
+<path id="balance-cursor" d="M48 110V190" stroke="currentColor" opacity=".4" stroke-dasharray="3 4"/><circle id="balance-dot" cx="48" cy="110" r="5" fill="var(--flow)" stroke="var(--ex-surface,var(--surface,Canvas))" stroke-width="2"/>
+</svg></div>
+<figcaption class="note">Calculated from the <a href="#balance-model">flow balance</a>. No forecast data.</figcaption>
+</figure>
+</div>
+<div aria-label="Flow comparison, scale zero to six litres per minute">
+<div class="scale in"><span>In</span><div class="rail" aria-hidden="true"><span class="fill" id="balance-in-bar" style="width:33.333%"></span></div><strong id="balance-in-value">2 L/min</strong></div>
+<div class="scale out"><span>Out</span><div class="rail" aria-hidden="true"><span class="fill" id="balance-out-bar" style="width:100%"></span></div><strong id="balance-out-value">6 L/min</strong></div>
+<p class="note">Both bars use the same scale: 0–6 L/min.</p>
+</div>
+<div class="time" data-time-controls hidden><label for="balance-time">Elapsed time</label><input id="balance-time" type="range" min="0" max="10" value="0" step="1"><output id="balance-time-value" for="balance-time">0 min</output></div>
+<div class="readout" role="status" aria-live="polite"><span class="metric" id="balance-change">−4 L/min</span><p id="balance-result">The tank loses 4 litres each minute.</p></div>
+<details id="balance-model"><summary>Definition, calculation and limits</summary><p>A flow balance compares what enters with what leaves.</p><p>Volume = 40 L + (inflow − outflow) × elapsed time.</p><p>Assumptions: constant flows, no leaks, capacity 100 L. This example uses only 0–10 minutes.</p><p>The real outlet flow can change with the water level. This simplified example does not model that effect.</p><p>All values are synthetic. They are not equipment specifications.</p></details>
+<div class="themes" data-theme-controls hidden><label for="balance-theme">Theme</label><select id="balance-theme" data-explainer-theme-picker><option value="inherit" selected>Use OpenClaw theme</option><option value="paper">Paper</option><option value="night">Night</option><option value="sepia">Sepia</option></select></div>
+</section>
+<!-- explainer:theme-script -->
+<script>
+(()=>{const root=document.getElementById('ex-balance');if(!root)return;const q=s=>root.querySelector(s);const modes={fall:{input:2,output:6,title:'Outflow exceeds inflow.'},hold:{input:4,output:4,title:'Equal flows keep the level steady.'},rise:{input:6,output:2,title:'Inflow exceeds outflow.'}};let selected='fall';
+function update(){const m=modes[selected];const t=Number(q('#balance-time').value);const delta=m.input-m.output;const volume=40+delta*t;const end=40+delta*10;const x=48+t*28.2;const y=190-volume*2;const set=(s,v)=>{q(s).textContent=v;};set('#balance-answer',m.title);set('#balance-in-label','In · '+m.input+' L/min');set('#balance-out-label','Out · '+m.output+' L/min');set('#balance-in-value',m.input+' L/min');set('#balance-out-value',m.output+' L/min');set('#balance-volume',volume+' L');set('#balance-time-value',t+' min');set('#balance-change',(delta>0?'+':delta<0?'−':'')+Math.abs(delta)+' L/min');set('#balance-result',delta<0?'The tank loses 4 litres each minute.':delta>0?'The tank gains 4 litres each minute.':'The volume stays at 40 litres.');q('#balance-in-bar').style.width=m.input/6*100+'%';q('#balance-out-bar').style.width=m.output/6*100+'%';const h=volume*1.44;q('#balance-water').setAttribute('y',232-h);q('#balance-water').setAttribute('height',h);q('#balance-surface').setAttribute('d','M151 '+(232-h)+'H329');q('#balance-trend').setAttribute('d','M48 110L330 '+(190-end*2));q('#balance-dot').setAttribute('cx',x);q('#balance-dot').setAttribute('cy',y);q('#balance-cursor').setAttribute('d','M'+x+' '+y+'V190');set('#balance-tank-desc','At '+t+' minutes, the tank contains '+volume+' litres. Inflow '+m.input+' litres per minute. Outflow '+m.output+' litres per minute.');set('#balance-plot-desc','Volume '+(delta<0?'falls':delta>0?'rises':'stays level')+' from 40 litres to '+end+' litres over ten minutes.');root.querySelectorAll('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mode===selected)));}
+root.querySelectorAll('[data-mode]').forEach(b=>b.addEventListener('click',()=>{selected=b.dataset.mode;update();}));q('#balance-time').addEventListener('input',update);root.querySelectorAll('[data-controls],[data-time-controls],[data-theme-controls]').forEach(el=>el.hidden=false);update();})();
+</script>

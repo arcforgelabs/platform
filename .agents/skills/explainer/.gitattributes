@@ -1,0 +1,2 @@
+# Preserve retained vendor bytes and their recorded hashes.
+assets/vendors/library/*.svg -whitespace

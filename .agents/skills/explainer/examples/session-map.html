@@ -1,0 +1,107 @@
+<!-- explainer:theme-style -->
+<style>
+#explainer-session-map {font-family:var(--font-body,system-ui,sans-serif);color:var(--ex-text,var(--text,#18283b));line-height:1.55;padding:clamp(12px,3vw,28px);container-type:inline-size;overflow-wrap:anywhere}
+#explainer-session-map * {box-sizing:border-box}
+#explainer-session-map [hidden] {display:none!important}
+#explainer-session-map h2 {font-size:clamp(1.3rem,4vw,1.9rem);line-height:1.2;margin:0 0 12px}
+#explainer-session-map h3 {font-size:1.1rem;margin:0 0 8px}
+#explainer-session-map h2,#explainer-session-map h3 {color:var(--ex-text,var(--text,#18283b))}
+#explainer-session-map p {max-width:68ch;margin:8px 0 16px}
+#explainer-session-map .lead {font-size:1.08rem}
+#explainer-session-map .scope {color:var(--ex-muted,var(--muted,#46586c));font-size:.9rem}
+#explainer-session-map .toolbar {display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:16px 0}
+#explainer-session-map select,#explainer-session-map button {font:inherit;color:var(--ex-text,var(--text,#18283b));background:var(--ex-card,var(--card,#fff));border:1px solid var(--ex-border,var(--border,#718096));border-radius:8px;padding:10px;min-height:44px;max-width:100%;white-space:normal;text-align:left;cursor:pointer}
+#explainer-session-map button:focus-visible,#explainer-session-map select:focus-visible,#explainer-session-map summary:focus-visible,#explainer-session-map a:focus-visible {outline:3px solid var(--ex-accent,var(--accent,#1556a1));outline-offset:3px}
+#explainer-session-map .path {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;padding:0;list-style:none;margin:18px 0}
+#explainer-session-map .path li {position:relative;padding:14px 36px 14px 14px;border:1px solid var(--ex-border,var(--border,#718096));border-radius:10px;min-width:0}
+#explainer-session-map .path li:not(:last-child)::after {content:"→";position:absolute;right:8px;top:34%;font-size:20px;color:var(--ex-accent,var(--accent,#1556a1))}
+#explainer-session-map .path strong {display:block;margin-bottom:6px}
+#explainer-session-map .number {font-weight:700;color:var(--ex-accent,var(--accent,#1556a1))}
+#explainer-session-map .views {display:flex;flex-wrap:wrap;gap:8px;margin:20px 0}
+#explainer-session-map [aria-pressed=true] {border:2px solid var(--ex-accent,var(--accent,#1556a1));font-weight:700}
+#explainer-session-map .detail {border-left:3px solid var(--ex-accent,var(--accent,#1556a1));padding:0 0 0 16px;margin:20px 0}
+#explainer-session-map details {margin-top:22px;border-top:1px solid var(--ex-border,var(--border,#718096));padding-top:14px}
+#explainer-session-map summary {cursor:pointer;font-weight:600;min-height:44px;padding:8px 0}
+#explainer-session-map a {color:var(--ex-accent,var(--accent,#1556a1));text-decoration:underline}
+#explainer-session-map ul {padding-left:22px}
+@container (max-width:580px) {#explainer-session-map .path {grid-template-columns:1fr} #explainer-session-map .path li {padding:14px 14px 34px} #explainer-session-map .path li:not(:last-child)::after {content:"↓";right:50%;top:auto;bottom:2px}}
+@media print {#explainer-session-map .views,#explainer-session-map .toolbar,#explainer-session-map [data-follow-up] {display:none!important} #explainer-session-map .detail[hidden] {display:block!important}}
+</style>
+<section id="explainer-session-map" data-explainer-root aria-label="An explanation in its session">
+  <h2>Show an explanation in chat</h2>
+  <p class="lead">Send fragment text. Then check the actual viewer.</p>
+  <p class="scope">Instruction example. These controls start no work.</p>
+  <div class="toolbar" data-theme-controls hidden>
+    <label for="session-map-theme">Theme</label>
+    <select id="session-map-theme" data-explainer-theme-picker><option value="inherit" selected>Use OpenClaw theme</option><option value="paper">Paper</option><option value="night">Night</option><option value="sepia">Sepia</option></select>
+  </div>
+  <ol class="path" aria-label="Explanation sequence">
+    <li><span class="number">1</span><strong>Write a fragment</strong>HTML + SVG. No document shell.</li>
+    <li><span class="number">2</span><strong>Call show_widget</strong>widget_code = fragment text</li>
+    <li><span class="number">3</span><strong>Check the viewer</strong>Read labels. Test controls.</li>
+  </ol>
+  <div class="views" data-view-controls aria-label="Select an explanation" hidden>
+    <button type="button" data-view="native" aria-pressed="true" aria-controls="session-native">Session view</button>
+    <button type="button" data-view="portable" aria-pressed="false" aria-controls="session-portable">Portable file</button>
+    <button type="button" data-view="evidence" aria-pressed="false" aria-controls="session-evidence">Evidence and actions</button>
+  </div>
+  <section class="detail" id="session-native" data-panel="native">
+    <h3>Native session view</h3>
+    <p>OpenClaw adds the shell, theme and session bridge.</p>
+    <ul><li>Pass text, not a file path.</li><li>Keep the outer background transparent.</li><li>Do not pin without a dashboard request.</li></ul>
+  </section>
+  <section class="detail" id="session-portable" data-panel="portable">
+    <h3>Portable file</h3>
+    <p>Need an offline copy? Build a standalone HTML file.</p>
+    <p>Offline: local controls only. No session messages.</p>
+  </section>
+  <section class="detail" id="session-evidence" data-panel="evidence">
+    <h3>Evidence and actions</h3>
+    <p>Source links open the evidence. View controls grant no permission.</p>
+    <button type="button" data-follow-up hidden>Ask Arc about this view</button>
+    <p data-follow-up-status role="status">Ask in chat when the session bridge is absent.</p>
+  </section>
+  <details><summary>Source contracts and limits</summary>
+    <p>Hosted does not mean viewer-tested.</p>
+    <ul><li><a href="https://docs.openclaw.ai/tools/show-widget" target="_blank" rel="noopener noreferrer">Widget and session contract</a></li><li><a href="https://docs.openclaw.ai/web/control-ui/chat" target="_blank" rel="noopener noreferrer">Chat and file surfaces</a></li></ul>
+    <p>Scripts disabled? All three views remain readable.</p>
+  </details>
+</section>
+<!-- explainer:theme-script -->
+<script>
+(() => {
+  const root = document.getElementById('explainer-session-map');
+  if (!root || root.dataset.viewsReady) return;
+  root.dataset.viewsReady = 'true';
+  const buttons = [...root.querySelectorAll('[data-view]')];
+  const panels = [...root.querySelectorAll('[data-panel]')];
+  let selected = 'native';
+  function show(name) {
+    selected = name;
+    buttons.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.view === name)));
+    panels.forEach(panel => { panel.hidden = panel.dataset.panel !== name; });
+  }
+  buttons.forEach(button => button.addEventListener('click', () => show(button.dataset.view)));
+  root.querySelector('[data-view-controls]').hidden = false;
+  root.querySelector('[data-theme-controls]').hidden = false;
+  show(selected);
+  const ask = root.querySelector('[data-follow-up]');
+  const status = root.querySelector('[data-follow-up-status]');
+  const send = globalThis.openclaw?.prompt?.send;
+  if (typeof send === 'function') {
+    ask.hidden = false;
+    status.textContent = 'Click to ask. This grants no permission.';
+    ask.addEventListener('click', async () => {
+      ask.disabled = true;
+      try {
+        const result = await globalThis.openclaw.prompt.send('Explain the ' + selected + ' view in the session explanation. Identify its limits. Do not start new work.');
+        status.textContent = result === false
+          ? 'The question was not accepted. Ask in the conversation instead.'
+          : 'Question submitted. Check the conversation.';
+      } catch {
+        status.textContent = 'The question was not accepted. Ask in the conversation instead.';
+      } finally { ask.disabled = false; }
+    });
+  }
+})();
+</script>
