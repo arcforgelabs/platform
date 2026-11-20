@@ -1,23 +1,21 @@
 # Arc Forge Platform Vision
 
-Run an OpenClaw agent without setting up a server. If you already run OpenClaw, connect it without moving it.
+An OpenClaw agent should do useful work without you having to keep it running. Arc Forge handles setup and upkeep, helps connect the tools you already use, and helps fix workflows when they break. You decide what the agent can access and when it has to ask.
 
-Choose **Cloud (Recommended)** if you want Arc Forge to run the Gateway. Choose **Local** if you run the Gateway and want to keep it where it is. We help with the agent and the tools it uses, not just the server.
-
-We’re building for businesses first. The first job is to get an agent doing useful work in the tools a team already uses. You don’t need to be a business to use Platform.
+We’re building for businesses first, but Platform isn’t just for businesses.
 
 Start with the [README](README.md) for the repo map or the [contribution guide](CONTRIBUTING.md) if you’re making a change.
 
 ## Priorities, in order
 
 1. **Keep access clear.** Show who can use or manage each Gateway, what an agent can do on its own, and what needs approval. Keep each customer’s data and credentials separate.
-2. **Make the first run work.** Get from setup to a working agent on Cloud or Local. When setup fails, say what went wrong and what to do next.
+2. **Make the first run work.** Get from setup to a working agent. When setup fails, say what went wrong and what to do next.
 3. **Make agents useful in daily work.** Connect the tools people already use. Show what ran, what failed, and how to pick up where it stopped.
 4. **Make updates and restores boring.** Know what changed and where. Test restores rather than assuming a backup is enough.
 
 ## Security and operations
 
-Console sign-in, Gateway access and host support are separate grants. Connecting a Local Gateway does not give Arc Forge host-management access. Getting help does not grant blanket access.
+Console sign-in, Gateway access and host support are separate grants. Getting help does not grant blanket access.
 
 - This repository is the source of truth for Arc Forge infrastructure. Every provider resource, cluster workload and host setting we operate should be defined in code here.
 - Production changes come from merged pull requests with independent review and required checks. An admitted operator cuts each deployment separately from reviewed main source for a named target and Deploy record. Merge alone never deploys. Each deploy leaves an immutable record keyed by commit.
@@ -36,6 +34,6 @@ OpenClaw owns the assistant runtime. Platform owns enrollment, billing, managed 
 
 ## What we won't do
 
-We won't build a competing assistant runtime, require Arc Forge hosting to use OpenClaw, or keep customers by making it hard to leave.
+We won't build a competing assistant runtime or make it hard to take your agent and its data elsewhere.
 
 See the [build board handover](docs/handover/build-board.md) for progress tracking.
