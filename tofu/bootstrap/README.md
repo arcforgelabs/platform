@@ -10,6 +10,7 @@ Cloudflare account `fdc03af65091401927c0557d895df743`, location hint `oc`.
 | `arcforge-docs` | The docs site's build output (`tofu/docs-site`). Here because making a bucket needs an account-wide R2 right, which no key that stays on the gateway may hold. | None: any docs push fills it again. |
 | `arcforge-platform-deploy-log` | One record for each plan, apply, reconcile and bypass, keyed by commit | R2 bucket lock: no record can be deleted or overwritten for 400 days while the rule stands. `prevent_destroy` on the bucket and on the lock. |
 | `arcforge-edge-logs` | Cloudflare edge logs that Logpush writes for Wazuh (`tofu/edge-logs`, #191). Here for the same reason as `arcforge-docs`. | None. A lifecycle rule deletes each object after 30 days; Wazuh keeps its own copy. |
+| `arcforge-box-exports` | Temporary box archives, including pending import uploads | Expire objects after 2 days and abort incomplete multipart uploads after 1 day. See [the fixed storage cut](#box-export-storage-deploy-1552). |
 | `arcforge-openbao-snapshots` | OpenBao Raft snapshots, hourly, `<host>/YYYY/MM/DD/` (`ansible/roles/openbao`, #193) | R2 bucket lock: 35 days. `prevent_destroy` on the bucket and on the lock. Written by the OpenBao host's R2 writer key (object write on this bucket only) |
 | `arcforge-tailnet-logs` | Tailscale network flow logs, streamed (#194) | R2 bucket lock: 365 days. `prevent_destroy` on the bucket and on the lock. Written by a stream token with object write on this bucket only |
 | `arcforge-keycloak-backups` | Customer Keycloak nightly encrypted `pg_dump` (prod-keycloak, #171) | R2 bucket lock: 35 days. `prevent_destroy` on the bucket and on the lock. Written by a key with object write on this bucket only, kept in OpenBao at `secret/keycloak-customer/r2-backup` (kv-v2 mount `secret/`) |
@@ -154,6 +155,38 @@ Steps 1 to 3 make no Cloudflare change.
    does both. A dead token left in that file stops every `mint-token rotate`.
 7. Open any pull request. The `plan` job must run on the gateway and show
    `No changes.` for `tofu/bootstrap`. That is the gate of the bootstrap step.
+
+## Box export storage (Deploy #1552)
+
+Source merge does not install or run the route. After independent review and
+required CI, cut the full gateway role at a reviewed main SHA (`role-run SHA`)
+with its Deploy record; a tools-only run cannot install a sudoers change. Use
+the matching reviewed Haven operator client, then rehearse with
+`admit 1552 export-storage-plan SHA` and `admit 1552 export-storage-apply SHA`.
+Neither admission runs the job. A missing route or credential is a stop, not a
+reason to run a general bootstrap apply.
+
+1. Run `1552 export-storage-plan SHA` under Deploy #1552 (one-sitting). The job
+   stages reviewed main in the root-only OpenTofu source directory on an
+   executable mount, then refreshes the entire bootstrap state. It returns exactly `2 add, 0 change,
+   0 destroy` for the bucket and lifecycle, or `0/0/0` only when both already
+   match. It refuses partial setup, unrelated drift or changes, imports,
+   moves, replacements and deletes. An unmanaged bucket is not adopted by
+   this route; any Cloudflare name conflict requires separate reconciliation.
+2. If the plan is `2/0/0`, record the evidence and use the queue with the
+   exact named-go wire `1552 export-storage-apply SHA` and `--plan 2,0,0`.
+   The job checks a fresh saved plan under the bootstrap state lock, applies
+   only that file, and requires a second full plan of `0/0/0`. If rehearsal
+   found both resources already match, record that and do not apply.
+3. Both modes reuse the #1184 bootstrap batch's one device approval for two
+   one-hour, gateway-restricted tokens and both revokes. Plan uses provider
+   R2 Read; apply uses provider R2 Write. Both use a separate S3 key scoped to
+   the bootstrap state bucket for its lock. Nothing is copied to a workstation
+   or to `apply/bootstrap.env`. A stopped job leaves the existing bootstrap
+   journal for reconciliation. A pending apply requires checking the original
+   receipt and state before retry, even if token cleanup completed.
+
+Storage verification does not enable `BOX_EXPORTS` or change the console.
 
 ## Way back
 

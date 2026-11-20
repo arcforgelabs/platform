@@ -192,6 +192,7 @@ def request(command, config, data=None):
     # #1212/#1166: the console's two Keycloak admin keys into OpenBao, Haven only.
     mail = mail or re.fullmatch(r"1212 (keycloak-console-handoff|keycloak-host-key-scopes|bootstrap-apply-revoke) [0-9a-f]{40}", command_checked)
     widgets = re.fullmatch(r"1184 widgets-(state-key|bootstrap-plan|bootstrap|mint|setup|finish-mint|remint|plan|apply|reconcile|clear-bootstrap-marker) [0-9a-f]{40}", command_checked)
+    widgets = widgets or re.fullmatch(r"1552 export-storage-(plan|apply) [0-9a-f]{40}", command_checked)
     # #1266: exact legacy Stripe cleanup; installed source manifest, Haven only.
     cleanup = re.fullmatch(r"1266 stripe-cleanup-(check|apply) [0-9a-f]{40}", command_checked)
     # #1047: the fixed retired-Worker delete, Haven only like the plan route.

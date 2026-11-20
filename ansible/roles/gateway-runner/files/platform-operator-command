@@ -56,7 +56,7 @@ UNGATED = frozenset((
     "batch.plan", "batch.run", "batch.status", "batch.timer-off", "clawrouter.snapshot", "console.migrate",
     "customer-gateway.apply", "customer-gateway.backup-now", "customer-gateway.check", "customer-gateway.model-login",
     "customer-gateway.restore-test", "customer-gateway.sandbox-test", "customer-gateway.users",
-    "gateway-widgets.clear-bootstrap-marker", "gateway-widgets.reconcile",
+    "gateway-widgets.clear-bootstrap-marker", "gateway-widgets.export-storage-plan", "gateway-widgets.reconcile",
     "keycloak.mail-delivery", "keycloak.playbook", "keycloak.staff-status", "maintenance-gateway.apply", "maintenance-gateway.check", "maintenance-gateway.keys",
     "mint-token.batch", "mint-token.window", "openbao.agent", "openbao.agent-check", "openbao.arc-keys",
     "openbao.drill", "openbao.gate", "openbao.playbook", "openbao.playbook-check", "openbao.raft-check",
@@ -174,6 +174,9 @@ def route(original):
     widgets = re.fullmatch(r"1184 widgets-(state-key|bootstrap-plan|bootstrap|mint|setup|finish-mint|remint|plan|apply|reconcile|clear-bootstrap-marker) ([0-9a-f]{40})", original)
     if widgets:
         return [("/usr/local/sbin/platform-gateway-widgets", *widgets.groups())]
+    storage = re.fullmatch(r"1552 (export-storage-(?:plan|apply)) ([0-9a-f]{40})", original)
+    if storage:
+        return [("/usr/local/sbin/platform-gateway-widgets", *storage.groups())]
     cleanup = re.fullmatch(r"1266 stripe-cleanup-(check|apply) ([0-9a-f]{40})", original)
     if cleanup:
         return [("/usr/local/sbin/platform-stripe-cleanup", *cleanup.groups())]

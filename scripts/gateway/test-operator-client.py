@@ -486,6 +486,29 @@ class IntegrationTests(unittest.TestCase):
                 with self.assertRaises(client.Refused):
                     client.request(changed, cfg)
 
+    def test_export_storage_is_haven_only_with_fixed_target_and_apply_go(self):
+        sha = "b" * 40
+        cfg = {"gateway_host": "gateway.example", "openbao_addr": "https://bao.example",
+               "known_hosts": "/unused-fixture", "machine_token_file": "/unused-token"}
+        class CredentialBoundary(Exception):
+            pass
+        for mode in ("plan", "apply"):
+            wire = f"1552 export-storage-{mode} {sha}"
+            with patch.object(client, "trusted_file", side_effect=CredentialBoundary), self.assertRaises(CredentialBoundary):
+                client.request(wire, cfg)
+            for changed, config in ((wire, dict(cfg, machine_identity="prod-arc-maint-01")),
+                                    (wire.replace(sha, "main"), cfg), (wire + " 2 0", cfg),
+                                    (wire + " -target=other", cfg)):
+                with patch.object(client, "trusted_file") as read, self.assertRaises(client.Refused):
+                    client.request(changed, config)
+                read.assert_not_called()
+                if changed != wire:
+                    with self.assertRaises(ValueError):
+                        forced.route(changed)
+            rows = forced.route(wire)
+            self.assertEqual(rows, [("/usr/local/sbin/platform-gateway-widgets", f"export-storage-{mode}", sha)])
+            self.assertEqual(forced.needs_go(rows), mode == "apply")
+
     def test_retire_worker_is_haven_only_exact_target_and_sha(self):
         # #1047: one fixed job per retired Worker; no stack, address or option.
         sha = "b" * 40

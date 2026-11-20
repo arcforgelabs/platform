@@ -49,7 +49,44 @@ def edge():
     return plan(TUNNEL, DNS)
 
 
+def exports(action):
+    rows = [
+        ("cloudflare_r2_bucket.box_exports", {"name": "arcforge-box-exports", "location": "oc", "storage_class": "Standard"}),
+        ("cloudflare_r2_bucket_lifecycle.box_exports", {"bucket_name": "arcforge-box-exports", "rules": [{
+            "id": "delete-after-2-days", "enabled": True, "conditions": {"prefix": ""},
+            "delete_objects_transition": {"condition": {"type": "Age", "max_age": 172800, "date": None}},
+            "abort_multipart_uploads_transition": {"condition": {"type": "Age", "max_age": 86400}},
+            "storage_class_transitions": None,
+        }]}),
+    ]
+    return plan(*({"address": address, "mode": "managed", "change": {"actions": [action], "after": {
+        "account_id": "fdc03af65091401927c0557d895df743", "jurisdiction": "default", **values,
+    }}} for address, values in rows))
+
+
 class PlanGate(unittest.TestCase):
+    def test_export_plan_rejects_partial_wrong_lifecycle_or_unrelated_effects(self):
+        self.assertEqual(w.export_plan_count(exports("create")), 2)
+        self.assertEqual(w.export_plan_count(exports("no-op"), empty=True), 0)
+        def modified(fn):
+            bad = exports("create")
+            fn(bad["resource_changes"])
+            return bad
+        for bad in (exports("delete"), exports("update"), plan(),
+                    modified(lambda r: r.pop(0)), modified(lambda r: r.append(r[0])),
+                    modified(lambda r: r[0]["change"].update(actions=["delete", "create"])),
+                    modified(lambda r: r[1]["change"].update(importing={"id": "other"})),
+                    modified(lambda r: r[1].update(previous_address="old.resource")),
+                    modified(lambda r: r[1]["change"].update(after_unknown={"rules": True})),
+                    modified(lambda r: r[1]["change"]["after"].update(bucket_name="wrong")),
+                    modified(lambda r: r[1]["change"]["after"]["rules"][0]["delete_objects_transition"]["condition"].update(max_age=86400)),
+                    modified(lambda r: r[1]["change"]["after"]["rules"][0].pop("abort_multipart_uploads_transition")),
+                    modified(lambda r: r.append(copy.deepcopy(BUCKET))),
+                    {**exports("create"), "resource_drift": [BUCKET]},
+                    {**exports("create"), "output_changes": {"unexpected": {"actions": ["create"]}}}):
+            with self.subTest(bad=bad), self.assertRaises(w.Refused):
+                w.export_plan_count(bad)
+
     def test_exact_create_then_no_change_and_reject_other_effects(self):
         for bootstrap, good in ((False, [TUNNEL, DNS]), (True, [BUCKET])):
             w.check_plan(plan(*good), bootstrap)
@@ -453,6 +490,31 @@ class CustodyAndEffects(unittest.TestCase):
         self.assertEqual(lines[8], "platform-gateway-widgets: this one approval covers step 8 of 8: mint platform-gateway-widgets-apply")
         self.assertNotIn("synthetic-", stderr.getvalue())
 
+    def test_export_storage_refuses_before_apply_and_replans_the_same_saved_plan_after_apply(self):
+        for mode, plans, expected, pending in (
+            ("plan", [exports("create")], ["init", "plan", "show"], False),
+            ("apply", [exports("no-op")], ["init", "plan", "show"], False),
+            ("apply", [exports("update")], ["init", "plan", "show"], False),
+            ("apply", [exports("create"), exports("no-op")], ["init", "plan", "show", "apply", "plan", "show"], False),
+            ("apply", [exports("create"), exports("create")], ["init", "plan", "show", "apply", "plan", "show"], True),
+        ):
+            self.calls.clear()
+            refused = pending or plans[0] == exports("update")
+            with self.subTest(mode=mode, refused=refused), patch.object(w.subprocess, "Popen", self.batch_child()), \
+                 self.owned_job(), patch.object(w.RS, "record", create=True), redirect_stderr(io.StringIO()), \
+                 patch.object(w.subprocess, "run", side_effect=self.boundary(plans)):
+                if refused:
+                    with self.assertRaises(w.Refused):
+                        w.run("export-storage-" + mode, self.root, export=(9, SHA))
+                else:
+                    w.run("export-storage-" + mode, self.root, export=(9, SHA))
+            self.assertEqual([call[3] for call in self.calls], expected)
+            self.assertEqual(len(self.children), 1)
+            steps = self.children[0].ran
+            self.assertIn("Workers R2 Storage Read" if mode == "plan" else "Workers R2 Storage Write", steps[0])
+            self.assertEqual([step[0] for step in steps], ["mint", "mint", "revoke", "revoke"])
+            self.assertEqual(sorted(os.listdir(w.JOB)), ["bootstrap-apply.pending"] if pending else [])
+
     def test_setup_refuses_before_the_approval_and_never_runs_an_unlisted_step(self):
         w.exclusive(self.root / "apply/gateway-widgets.env", b"KEEP=1\n")
         with patch.object(w.subprocess, "Popen", self.batch_child()), self.owned_job(), \
@@ -637,6 +699,18 @@ class CustodyAndEffects(unittest.TestCase):
 
 
 class IndependentGates(unittest.TestCase):
+    def test_export_sources_must_be_private_and_allow_provider_execution(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(w, "EXPORT_SOURCE_DIR", Path(directory) / "source"):
+            w.EXPORT_SOURCE_DIR.mkdir(mode=0o700)
+            st = list(w.EXPORT_SOURCE_DIR.stat()); st[4] = 0
+            with patch.object(Path, "lstat", return_value=os.stat_result(st)), \
+                 patch.object(w.os, "statvfs", return_value=types.SimpleNamespace(f_flag=os.ST_NOEXEC)), \
+                 self.assertRaisesRegex(w.Refused, "noexec mount"):
+                w.export_source_dir()
+            w.EXPORT_SOURCE_DIR.chmod(0o755)
+            with self.assertRaisesRegex(w.Refused, "not root-only"):
+                w.export_source_dir()
+
     def test_tofu_gate_admits_only_fixed_saved_plan_calls_and_no_workspace(self):
         source = (FILES / "platform-tofu").read_text()
         fn = source.split("# >>> widgets-args\n")[1].split("# <<< widgets-args")[0]
@@ -661,6 +735,10 @@ class IndependentGates(unittest.TestCase):
         for account in ("arc-operator", "aegis-operator"):
             text = template.render(ansible_managed="fixture", platform_cert_operator={"account": account})
             rules = [line.split("platform-gateway-widgets ", 1)[1] for line in text.splitlines() if "NOPASSWD: /usr/local/sbin/platform-gateway-widgets " in line]
+            for args, exact in (("export-storage-plan " + SHA, True), ("export-storage-apply " + SHA, True),
+                                ("export-storage-plan main", False), ("export-storage-apply " + SHA + " 2 0", False)):
+                self.assertEqual(any(re.fullmatch(rule.strip("^$"), args) for rule in rules),
+                                 exact and account == "arc-operator")
             for args in ("plan " + SHA, "apply " + SHA, "reconcile " + SHA, "clear-bootstrap-marker " + SHA, "setup " + SHA, "setup main", "setup " + SHA + " --retry",
                          "finish-mint " + SHA, "finish-mint main", "finish-mint " + SHA + " --force",
                          "plan main", "reconcile main", "reconcile " + SHA + " clear",

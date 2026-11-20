@@ -487,14 +487,15 @@ role_shared() { # a gateway role run (platform-role-self) holds it alone (#527)
 lock() { # one OpenTofu run per state on this host: a stack, or one box's own state
   local key="$1${workspace:+@$workspace}"
   root_dir "$LOCK_DIR"
-  # The fixed support wrapper holds this exact state's lock across init,
+  # The fixed support and export storage wrappers hold the exact lock across init,
   # plan validation, apply and the second plan. Verify its inherited FD,
   # never a caller-provided path or a different state's lock.
-  if [ "${PLATFORM_TOFU_JOB:-}" = reviewed-apply ] && [ "$workspace" = box-c235hc ]; then
+  if { [ "${PLATFORM_TOFU_JOB:-}" = reviewed-apply ] && [ "$workspace" = box-c235hc ]; } ||
+     { [ "${PLATFORM_TOFU_JOB:-}" = gateway-widgets ] && [ "$key" = bootstrap ] && [ -n "${PLATFORM_TOFU_STATE_LOCK:-}" ]; }; then
     local fd="${PLATFORM_TOFU_STATE_LOCK:-}"
-    [[ "$fd" =~ ^[0-9]+$ ]] || die "support state lock is missing"
-    [ "$(readlink /proc/self/fd/$fd)" = "$LOCK_DIR/$key.lock" ] || die "wrong support state lock"
-    flock -n -x "$fd" || die "support state lock is not held"
+    [[ "$fd" =~ ^[0-9]+$ ]] || die "inherited state lock is missing"
+    [ "$(readlink /proc/self/fd/$fd)" = "$LOCK_DIR/$key.lock" ] || die "wrong inherited state lock"
+    flock -n -x "$fd" || die "inherited state lock is not held"
     role_shared
     no_apply_running "$1"
     return

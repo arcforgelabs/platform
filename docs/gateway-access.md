@@ -420,6 +420,11 @@ case it changes nothing and prints why. It revokes nothing and retries
 nothing; a revoke is a later reviewed step.
 Source support is NOT a live go. See the [ordered setup and uncertainty
 contract](../tofu/gateway-widgets/README.md#first-setup).
+The Arc-only `1552 export-storage-plan|export-storage-apply SHA` commands
+reuse that bootstrap credential custody for the export bucket and lifecycle
+only. Plan is one-sitting; apply is named-go, with exactly `2/0/0` or a
+verified no-op. See [the storage cut](../tofu/bootstrap/README.md#box-export-storage-deploy-1552)
+for admission, exact scope and the post-apply gate.
 The separate Arc-only `1166 console-migrate|console-stripe-values|console-runner-token|console-account-values|console-metronome-values SHA`
 and `1166 order-vultr-keys|order-stripe-state-key|order-state-buckets|order-stripe-state-keys|order-state-setup|order-console-key-scopes SHA`
 and `1166 order-backup-key-<box id> SHA` run root-owned platform-console and
