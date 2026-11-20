@@ -1,15 +1,19 @@
 # Arc Forge Platform Vision
 
-**Arc Forge helps businesses, families and individuals put OpenClaw to work.** We build for businesses first because we expect them to see a direct financial return from work their agents help them do. That gives them a reason to pay us and gives us a way to keep building and supporting the platform for everyone.
+Run an OpenClaw agent without setting up a server. If you already run OpenClaw, connect it without moving it.
 
-We make OpenClaw easier to use without making it less capable or less yours. We can set it up, run it, help it fit the way you work or live, and be there when you need help with the agent—not just the server. You can get more hands-on whenever you want, on our platform or on infrastructure you choose.
+Choose **Cloud (Recommended)** if you want Arc Forge to run the Gateway. Choose **Local** if you run the Gateway and want to keep it where it is. We help with the agent and the tools it uses, not just the server.
 
-## Priorities
+We’re building for businesses first. The first job is to get an agent doing useful work in the tools a team already uses. You don’t need to be a business to use Platform.
 
-1. **Protect customer control and data.** Make permissions clear and keep customer data and credentials separate. Safe defaults should prevent surprises, not impose arbitrary limits.
-2. **Make setup and daily use reliable.** Choose Cloud when you want Arc Forge to operate the Gateway, or Local when you want to connect a Gateway you operate yourself.
-3. **Help agents do useful work.** Connect them to the tools and routines people already use. Make it clear what the agent can do on its own, what needs approval and who can help when a workflow stops working.
-4. **Make changes and recovery dependable.** Know what changed and where, and prove that it can be recovered before expanding the service.
+Start with the [README](README.md) for the repo map or the [contribution guide](CONTRIBUTING.md) if you’re making a change.
+
+## Priorities, in order
+
+1. **Keep access clear.** Show who can use or manage each Gateway, what an agent can do on its own, and what needs approval. Keep each customer’s data and credentials separate.
+2. **Make the first run work.** Get from setup to a working agent on Cloud or Local. When setup fails, say what went wrong and what to do next.
+3. **Make agents useful in daily work.** Connect the tools people already use. Show what ran, what failed, and how to pick up where it stopped.
+4. **Make updates and restores boring.** Know what changed and where. Test restores rather than assuming a backup is enough.
 
 ## Security and operations
 
@@ -34,4 +38,4 @@ OpenClaw owns the assistant runtime. Platform owns enrollment, billing, managed 
 
 We won't build a competing assistant runtime, require Arc Forge hosting to use OpenClaw, or keep customers by making it hard to leave.
 
-See the [README](README.md) for the repository map and the [build board handover](docs/handover/build-board.md) for progress tracking.
+See the [build board handover](docs/handover/build-board.md) for progress tracking.
