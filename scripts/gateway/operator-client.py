@@ -201,6 +201,8 @@ def request(command, config, data=None):
     apply = apply or re.fullmatch(r"1534 support-ssh-(plan|apply)-c235hc [0-9a-f]{40}", command_checked)
     # #1191: the counts of a plan with the apply keys, never an apply, Haven only.
     apply = apply or re.fullmatch(r"1191 tofu-count-(keycloak|keycloak-host) [0-9a-f]{40}", command_checked)
+    # #1515: the fixed service-state observation, Haven only.
+    health = re.fullmatch(r"customer-health c0test [0-9a-f]{40}", command_checked)
     # #1066: the read-only check run of the test box, Haven only.
     check = re.fullmatch(r"1066 customer-check-c0test [0-9a-f]{40}", command_checked)
     # #1166: the fixed jobs of the first team server order, Haven only.
@@ -216,7 +218,7 @@ def request(command, config, data=None):
     status = command_checked in ("wazuh-status", "wazuh-alloy-pause")
     # Piece E: the batch run, its dry run, its status and the timer switch; both machines.
     batch = re.fullmatch(r"batch-(status|timer-off)|batch-timer-on [1-9][0-9]{0,6}|batch-plan [0-9a-f]{40}|batch-run [1-9][0-9]{0,6} [0-9a-f]{40}", command_checked)
-    if not batch and not reads and not mail and not setup and not tools and not widgets and not plan and not lane and not apply and not retire and not cleanup and not check and not order and not job and not team and not status and not (pickup and int(pickup[1]) <= 4194304):
+    if not health and not batch and not reads and not mail and not setup and not tools and not widgets and not plan and not lane and not apply and not retire and not cleanup and not check and not order and not job and not team and not status and not (pickup and int(pickup[1]) <= 4194304):
         raise Refused("invalid command")
     # Owner-installed selection only: role, principal and account are inseparable.
     identities = {
@@ -226,6 +228,8 @@ def request(command, config, data=None):
     identity = config.get("machine_identity", "prod-arc-haven")
     if identity not in identities:
         raise Refused("unrecognized installed machine identity")
+    if health and identity != "prod-arc-haven":
+        raise Refused("health route is Haven only")
     if (setup or mail or widgets or plan or lane or apply or retire or cleanup or check or order) and identity != "prod-arc-haven":
         raise Refused("plan, apply, retire, widgets, set-up, mail delivery, check and order routes are Haven only")
     signing_role, principal, account = identities[identity]

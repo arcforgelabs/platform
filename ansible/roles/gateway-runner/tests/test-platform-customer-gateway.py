@@ -3,9 +3,12 @@
 import contextlib
 import importlib.machinery
 import importlib.util
+import io
+from pathlib import Path
 import json
 import os
 import shutil
+import subprocess
 import tempfile
 import types
 import unittest
@@ -40,6 +43,108 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
                          ["check", "-e", SHA], ["apply", "../c0te", SHA]):
                 with self.assertRaises(SystemExit, msg=argv):
                     pcg.main(argv)
+
+    def test_health_ignores_broken_config_and_never_runs_role_or_reads_box_secrets(self):
+        for state in (dict(LoadState="loaded", ActiveState="active", SubState="running", Result="success"),
+                      dict(LoadState="loaded", ActiveState="inactive", SubState="dead", Result="success"),
+                      dict(LoadState="loaded", ActiveState="failed", SubState="failed", Result="exit-code")):
+            rs, work, secrets = self.fake(backup=None)
+            unpack = rs.unpack
+            def prepare(stream, dest, tops):
+                unpack(stream, dest, tops)
+                path = os.path.join(dest, "ansible/roles/gateway-runner/files/platform-customer-gateway")
+                os.makedirs(os.path.dirname(path))
+                shutil.copy(pcg.__file__, path)
+                # Deliberately invalid runtime config: the health path never reads it.
+                with open(os.path.join(dest, "openclaw.json"), "w") as f:
+                    f.write("{ broken config")
+            rs.unpack = prepare
+            calls = []
+            def run(cmd, **kw):
+                calls.append(cmd)
+                if cmd == [pcg.PLATFORM_TOFU, "c0test-health-inputs"]:
+                    self.assertEqual(kw["stderr"], subprocess.DEVNULL)
+                    self.assertNotIn("TUNNEL_SERVICE_TOKEN_SECRET", kw["env"])
+                    return subprocess.CompletedProcess(cmd, 0, json.dumps({
+                        "account": "c0test", "ssh_hostname": "c0test-ssh.arcforge.space",
+                        "build_service_token": OUTPUTS["build_service_token"],
+                    }).encode())
+                self.assertEqual(cmd[-2:], ["arcforge@c0test-ssh.arcforge.space", "sudo -n /usr/bin/python3 -I -"])
+                self.assertIn("StrictHostKeyChecking=yes", cmd)
+                self.assertIn("UpdateHostKeys=no", cmd)
+                self.assertIn(pcg.PROXY, cmd)
+                self.assertEqual(kw["env"]["TUNNEL_SERVICE_TOKEN_SECRET"], "svc-secret-1")
+                self.assertNotIn("svc-secret-1", " ".join(cmd))
+                self.assertEqual(kw["timeout"], 45)
+                kw["stdout"].write(json.dumps(state).encode())
+                return types.SimpleNamespace(returncode=0)
+            output = io.StringIO()
+            with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run", side_effect=run), \
+                    contextlib.redirect_stdout(output):
+                self.assertEqual(pcg.main(["health", "c0test", SHA]), 0)
+            self.assertEqual(len(calls), 2)
+            receipt = json.loads(output.getvalue())
+            self.assertEqual(receipt["state"], state)
+            self.assertEqual(receipt["source"], SHA)
+            self.assertRegex(receipt["observed_at"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+00:00$")
+            self.assertEqual(rs.locks, [("customer-c0test", True), ("gateway-role", True)])
+            self.assertEqual(getattr(self, "custody_calls", []), [])
+            self.assertEqual(os.listdir(os.path.join(work, "c0test")), [])
+
+    def test_health_inputs_read_only_the_fixed_shared_state_outputs(self):
+        shell = Path(FILES, "platform-tofu").read_text()
+        owner = shell.split("c0test_health_inputs() {", 1)[1].split("\n}\n", 1)[0]
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            (work / "tofu/customers").mkdir(parents=True)
+            (work / "scratch").mkdir()
+            fixture = """
+set -eu
+workspace=""
+tmp="$PWD/scratch"
+root_tree() { :; }
+lock() { [ "$*" = customers ]; }
+load_env() { [ "$*" = "plan customers" ]; }
+tofu() {
+    case "$*" in
+        "init -input=false -lockfile=readonly -no-color") ;;
+        "output -json gateways")
+            echo '{"c0test":{"account":"c0test","ssh_hostname":"c0test-ssh.arcforge.space","extra":"do not include"},"another":{"extra":"ignore"}}' ;;
+        "output -json build_service_token")
+            echo '{"client_id":"synthetic-id","client_secret":"synthetic-secret","extra":"do not include"}' ;;
+        *) exit 42 ;;
+    esac
+}
+"""
+            run = subprocess.run(["/usr/bin/bash", "-c", fixture + "c0test_health_inputs() {" + owner + "\n}\nc0test_health_inputs"],
+                                 cwd=work, capture_output=True, text=True, timeout=10, check=True)
+        self.assertEqual(json.loads(run.stdout), {
+            "account": "c0test", "ssh_hostname": "c0test-ssh.arcforge.space",
+            "build_service_token": {"value": {"client_id": "synthetic-id", "client_secret": "synthetic-secret"}},
+        })
+
+    def test_health_worker_observes_systemd_not_openclaw_and_filters_diagnostics(self):
+        import pwd
+        for code, stdout, expected in (
+                (0, b"LoadState=loaded\nActiveState=inactive\nSubState=dead\nResult=success\n", "inactive"),
+                (0, b"LoadState=loaded\nActiveState=failed\nSubState=failed\nResult=exit-code\n", "failed"),
+                (1, b"SYNTHETIC-SECRET", "unavailable"),
+                (0, b"LoadState=SYNTHETIC-SECRET\n", "unavailable")):
+            def run(cmd, **kw):
+                self.assertEqual(cmd[-4:], ["show", "openclaw-gateway.service", "--property=LoadState,ActiveState,SubState,Result", "--no-pager"])
+                self.assertIn("--user", cmd)
+                self.assertEqual(kw["stderr"], subprocess.DEVNULL)
+                self.assertEqual(kw["stdin"], subprocess.DEVNULL)
+                return types.SimpleNamespace(returncode=code, stdout=stdout)
+            output = io.StringIO()
+            with mock.patch.object(pwd, "getpwnam", return_value=types.SimpleNamespace(pw_uid=1001)), \
+                    mock.patch.object(subprocess, "run", side_effect=run), contextlib.redirect_stdout(output):
+                try:
+                    exec(compile(pcg.HEALTH_ONLY, "health-worker", "exec"), {})
+                except SystemExit as stopped:
+                    self.assertEqual(stopped.code, 1)
+            self.assertIn(expected, output.getvalue())
+            self.assertNotIn("SYNTHETIC-SECRET", output.getvalue())
 
     def test_package_job_only_uses_the_pinned_box_and_exclusive_box_lock(self):
         for matches in (False, True):
