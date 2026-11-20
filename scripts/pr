@@ -84,7 +84,49 @@ def observe(pr, draft_ok=False):
             "author": data["user"]["login"], "base": base["sha"], "head": head["sha"]}
 
 
-def require_gate(head):
+DRAFT_STEP = "A draft pull request starts its test run when it is marked ready"
+LANE_STEP = "Every selected lane passed"
+
+
+def select_ready_gate(pr, head, checks):
+    # Check-runs "latest" is per suite. Use the workflow inventory as well:
+    # the current run may not have created its gate job yet.
+    endpoint = f"actions/workflows/ci.yml/runs?head_sha={head}&event=pull_request&per_page=100"
+    pages = api(endpoint, "--paginate")
+    runs = [run for page in pages for run in page["workflow_runs"]]
+    by_suite = {check["check_suite"]["id"]: check for check in checks}
+    require(len(runs) == pages[0]["total_count"] == len(checks) == len(by_suite)
+            and {run["check_suite_id"] for run in runs} == set(by_suite)
+            and len({run["run_number"] for run in runs}) == len(runs),
+            "incomplete or ambiguous CI run inventory")
+    ordered = sorted(runs, key=lambda run: run["run_number"])
+    for run in ordered:
+        check = by_suite[run["check_suite_id"]]
+        conclusion = check["conclusion"]
+        ready = conclusion == "success"
+        require(ready or run is not ordered[-1], f"{GATE} is not successful on {head}")
+        require(run["path"] == ".github/workflows/ci.yml" and run["event"] == "pull_request"
+                and run["repository"]["id"] == REPO_ID and run["head_sha"] == head
+                and [item["number"] for item in run["pull_requests"]] == [pr]
+                and run["status"] == "completed" and run["conclusion"] == conclusion
+                and check["conclusion"] == conclusion, "CI run is not a proven draft/ready transition")
+        job = api(f"actions/jobs/{check['id']}")
+        require(job["id"] == check["id"] and job["run_id"] == run["id"]
+                and job["run_attempt"] == run["run_attempt"] and job["head_sha"] == head
+                and job["name"] == GATE and job["status"] == "completed"
+                and job["conclusion"] == conclusion, "CI gate job identity mismatch")
+        steps = job["steps"]
+        outcomes = [(step["name"], step["conclusion"]) for step in steps]
+        require(outcomes.count((DRAFT_STEP, "skipped" if ready else "failure")) == 1
+                and outcomes.count((LANE_STEP, "success" if ready else "skipped")) == 1
+                and sum(name == DRAFT_STEP for name, _ in outcomes) == 1
+                and sum(name == LANE_STEP for name, _ in outcomes) == 1
+                and all(result in ("success", "skipped") for name, result in outcomes
+                        if name != DRAFT_STEP), "CI gate steps do not prove draft/ready transition")
+    return [by_suite[ordered[-1]["check_suite_id"]]["id"]]
+
+
+def require_gate(pr, head):
     rules = api("rules/branches/main?per_page=100", "--paginate")
     required = {(check["context"], check.get("integration_id"))
                 for page in rules for rule in page if rule["type"] == "required_status_checks"
@@ -94,9 +136,9 @@ def require_gate(head):
     checks = [check for page in pages for check in page["check_runs"]
               if check["name"] == GATE and check["app"]["id"] == APP]
     require(checks and all(check["head_sha"] == head and check["status"] == "completed"
-                           and check["conclusion"] == "success" for check in checks),
+                           and check["conclusion"] in ("success", "failure") for check in checks),
             f"{GATE} is missing or not successful on {head}")
-    return sorted(check["id"] for check in checks)
+    return select_ready_gate(pr, head, checks)
 
 
 def write_new(path, record):
@@ -216,7 +258,7 @@ def stage(args, paths, worktree, artifacts):
             and evidence["reviewer"].casefold() != current["author"].casefold(),
             "prepared receipt or review evidence does not match this PR")
     require(not attempt.exists(), f"merge intent already exists; reconcile before retrying: {attempt}")
-    checks = require_gate(head)
+    checks = require_gate(args.pr, head)
     body = args.body_file.resolve(strict=True)
     require(body.is_file() and body.stat().st_size and args.subject.strip(),
             "a nonempty regular body file and subject are required")
