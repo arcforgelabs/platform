@@ -19,7 +19,14 @@ jobs:
   docker-session-smoke:
     # Keep this separate from platform/ci-gate: failures stay visible but do not gate merges.
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
-    runs-on: ubuntu-24.04
+    # Match Platform CI's Blacksmith switch and keep forks and reruns on GitHub.
+    # Never run this Docker fixture on Platform's persistent self-hosted box.
+    runs-on: >-
+      ${{ vars.PLATFORM_CI_RUNNER == 'blacksmith' &&
+          vars.PLATFORM_CI_BOX != 'on' &&
+          github.run_attempt == '1' &&
+          (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+          && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
