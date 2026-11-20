@@ -820,6 +820,20 @@ case "$mode" in
   tofu) raw "$@" ;;
   output) output "$@" ;;
   roboforge-binding-input) roboforge_binding_input "$@" ;;
+  roboforge-provider-id)
+    [ $# -eq 0 ] && [ -z "$workspace" ] || usage
+    root_tree
+    python3 -I scripts/vultr/roboforge-binding.py <"$SECRETS/plan/estate.env"
+    ;;
+  roboforge-build-transport)
+    [ $# -eq 0 ] && [ -z "$workspace" ] || usage
+    root_tree
+    lock customers
+    load_env plan customers
+    cd tofu/customers
+    tofu init -input=false -lockfile=readonly -no-color >&2
+    tofu output -json build_service_token
+    ;;
   c0test-health-inputs) c0test_health_inputs "$@" ;;
   list-outputs) list_outputs "$@" ;;
   destroy-target) destroy_target "$@" ;;
