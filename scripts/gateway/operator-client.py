@@ -201,8 +201,9 @@ def request(command, config, data=None):
     apply = apply or re.fullmatch(r"1534 support-ssh-(plan|apply)-c235hc [0-9a-f]{40}", command_checked)
     # #1191: the counts of a plan with the apply keys, never an apply, Haven only.
     apply = apply or re.fullmatch(r"1191 tofu-count-(keycloak|keycloak-host) [0-9a-f]{40}", command_checked)
-    # #1066: the read-only check run of the test box, Haven only.
+    # Fixed c0test service-state observation, Arc or RoboForge.
     health = re.fullmatch(r"customer-health c0test [0-9a-f]{40}", command_checked)
+    # #1066: the read-only check run of the test box, Haven only.
     check = re.fullmatch(r"1066 customer-check-c0test [0-9a-f]{40}", command_checked)
     # #1166: the fixed jobs of the first team server order, Haven only.
     order = re.fullmatch(r"1166 (console-(migrate|stripe-values|runner-token|account-values|metronome-values)|order-(vultr-keys|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes|minter-check|backup-key-[bc][0-9a-hjkmnp-tv-z]{5})) [0-9a-f]{40}", command_checked)

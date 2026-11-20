@@ -161,6 +161,28 @@ below: a Deploy record, `role-run SHA`, then the three read-only requests.
 They change nothing; a plan that shows a change for `c0test` is reported, not
 applied.
 
+### c0test Gateway service state (#1515)
+
+`customer-health c0test SHA` is an Arc/Haven-only, no-stop job bound to a full
+reviewed main SHA. It uses the existing customer deploy identity and strict
+host-key pin without updating it. The root-only transport lookup uses plan keys
+and reads only the shared state's c0test binding and build token. The route
+does not depend on RoboForge enrollment. The fixed worker
+reads only the Gateway's systemd user-unit state, even when OpenClaw config is
+invalid. The receipt contains a UTC observation timestamp, source SHA and the
+enumerated load, active, substate and result fields. It proves service state,
+not application readiness, CLI/plugin health, shell isolation or restore.
+
+After review, required CI and merge, open a separate Deploy record to install
+the reviewed gateway role on prod-forge-gateway. The admitted Arc operator runs
+`role-run SHA` because both the forced selector and its sudo rule change
+(`tools-run` cannot install them). With the matching client on Haven, run
+`admit customer-health c0test SHA` first. Submit `job-start customer-health
+c0test SHA` once, retain its ID, and read it with `job-read ID 0` (continue from
+`next` as needed). Record the job ID and sanitized result on #1515. Reconcile a failed or
+uncertain job by its existing ID before any new attempt. This does not run the
+customer role or authorize a c0test apply or restart.
+
 ### ClawRouter snapshot and admin token (#1287)
 
 `1287 clawrouter-snapshot` and `1287 clawrouter-rotate-admin-token` let

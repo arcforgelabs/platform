@@ -32,6 +32,29 @@ class IntegrationTests(unittest.TestCase):
         identity.start()
         self.addCleanup(identity.stop)
 
+    def test_health_job_is_fixed_to_c0test_and_arc(self):
+        sha = "a" * 40
+        wire = "customer-health c0test " + sha
+        rows = forced.commands(wire)
+        self.assertEqual(rows, [("/usr/local/sbin/platform-customer-gateway", "health", "c0test", sha)])
+        self.assertTrue(forced.admitted(rows, "arc-operator"))
+        self.assertFalse(forced.admitted(rows, "aegis-operator"))
+        self.assertFalse(forced.needs_go(rows))
+        rule = "arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-customer-gateway ^health c0test [0-9a-f]{40}$"
+        sudoers = (ROOT / "ansible/roles/gateway-runner/templates/openclaw-operator-sudoers.j2").read_text()
+        arc_rules = sudoers.split("{% if platform_cert_operator.account == 'arc-operator' %}", 1)[1].split("{% endif %}", 1)[0]
+        self.assertIn(rule, arc_rules.splitlines())
+        for form in (wire, "admit " + wire, "job-start-as arc " + wire):
+            with self.assertRaisesRegex(client.Refused, "Arc/RoboForge only"):
+                client.request(form, {"machine_identity": "prod-arc-maint-01"})
+            with self.assertRaisesRegex(KeyError, "gateway_host"):
+                client.request(form, {"machine_identity": "prod-arc-haven"})
+        for bad in (wire.replace("c0test", "c235hc"), wire.replace(sha, "main"), wire + " --deep"):
+            with self.assertRaises(ValueError):
+                forced.commands(bad)
+            with self.assertRaisesRegex(client.Refused, "invalid command"):
+                client.request(bad, {})
+
     def test_roboforge_health_only_before_credentials(self):
         sha = "a" * 40
         wire = "customer-health c0test " + sha

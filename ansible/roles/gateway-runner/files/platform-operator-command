@@ -135,9 +135,6 @@ def sitting_rows(original):
 
 
 def route(original):
-    health = re.fullmatch(r"customer-health c0test ([0-9a-f]{40})", original)
-    if health:
-        return [("/usr/local/sbin/platform-customer-gateway", "health", "c0test", health[1])]
     support = re.fullmatch(r"1534 support-ssh-(plan|apply)-c235hc ([0-9a-f]{40})", original)
     if support:
         args = ("support-plan", "tofu/customers@box-c235hc", support[2]) if support[1] == "plan" else (
@@ -209,6 +206,9 @@ def route(original):
     roboforge = re.fullmatch(r"1585 (roboforge-(?:binding|install|withdraw)) ([0-9a-f]{40})", original)
     if roboforge:
         return [("/usr/local/sbin/platform-customer-gateway", roboforge[1], "c235hc", roboforge[2])]
+    health = re.fullmatch(r"customer-health c0test ([0-9a-f]{40})", original)
+    if health:
+        return [("/usr/local/sbin/platform-customer-gateway", "health", "c0test", health[1])]
     bubblewrap = re.fullmatch(r"customer-bubblewrap-only c235hc ([0-9a-f]{40})", original)
     if bubblewrap:
         return [("/usr/local/sbin/platform-customer-gateway", "bubblewrap-only", "c235hc", bubblewrap[1])]
