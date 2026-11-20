@@ -18,22 +18,25 @@ Start with the [README](README.md) for the repo map or the [contribution guide](
 Console sign-in, Gateway access and host support are separate grants. Getting help does not grant blanket access.
 
 - This repository holds the code that builds and runs Arc Forge Platform. Hardware inventory and records about specific machines belong in a separate system built for that purpose.
-- Merging updates `main`. It does not deploy to production. An authorized operator starts each deployment manually through the gateway and names the reviewed `main` commit, the target, and the Deploy record. Independent review and required checks still apply. Each deployment leaves an immutable record keyed to its commit.
-- Agents work through pull requests and issues within the approved goal. Routine delivery does not need repeated approval. Samuel decides new scope, secret-access grants and high-level security operations that require his YubiKey.
-- We rehearse rebuilding Platform from code, backups and the sealed recovery kit. Production does not depend on any one workstation. No unencrypted secret value belongs in this repository.
+- Merging updates `main`. An authorized operator starts each deployment manually through the gateway and names the reviewed `main` commit, the target, and the Deploy record. Independent review and required checks still apply. Each deployment leaves an immutable record keyed to its commit.
+- Agents work through pull requests and issues within the approved goal. Routine delivery does not need repeated approval.
+- We rehearse rebuilding Platform from code, backups and the sealed recovery kit. Production does not depend on any one environment.
+- No unencrypted secret value belongs in this repository.
 
 See the [operations runbooks](docs/operations/README.md) for procedures.
 
 ## Following upstream
 
-OpenClaw owns the assistant runtime. Platform owns enrollment, billing, managed operations and support. Use stock OpenClaw and its supported contracts where practical so customers can take on more control without changing runtimes.
+OpenClaw owns the assistant runtime. Platform owns configuration and supporting services. Use stock OpenClaw, its contracts and ecosystem tools where practical.
 
-- Use the stock updater and preserve the owner's chosen update channel. Use stock backup archives for portability; Platform owns access to managed storage, transfer and restore verification.
+- Use the stock updater and preserve the user's chosen update channel. Use stock backup archives for portability; Platform owns access to managed storage, transfer and restore verification.
 - Use supported configuration for defaults, plugins for integrations and skills for repeatable agent work. Reuse shared workflows where their contracts fit. Keep Platform-specific access, deployment and recovery rules here.
 - Propose broadly useful fixes and contracts upstream with approval. For each necessary difference, record why it exists, who owns it and what would let us retire it. For GitHub workflow differences, use the [alignment register](docs/github-alignment/register.toml).
 
-## What we won't do
+## What we won't do (for now)
 
-We won't build a competing assistant runtime or make it hard to take your agent and its data elsewhere.
+- We won't build a competing assistant runtime
+- We wont create a competing agent control interface
+- Make it hard to take your agents data elsewhere.
 
 See the [build board handover](docs/handover/build-board.md) for progress tracking.
