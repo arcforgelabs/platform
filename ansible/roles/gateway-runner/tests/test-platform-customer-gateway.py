@@ -115,6 +115,40 @@ tofu() {
                 self.assertIn("StrictHostKeyChecking=yes", final_call.kwargs["env"]["ANSIBLE_SSH_ARGS"])
                 self.assertEqual(os.listdir(dest), [])
 
+    def test_provider_observations_identify_only_their_own_private_receipts(self):
+        server = "12345678-1234-1234-1234-123456789abc"
+        rs, work, secrets = self.fake(customer_file="id: c235hc\nlogin: arcforge\n")
+        self.addCleanup(shutil.rmtree, work)
+        self.addCleanup(shutil.rmtree, secrets)
+        unpack = rs.unpack
+
+        def prepare(stream, dest, tops):
+            unpack(stream, dest, tops)
+            (Path(dest) / "customers/c0test.yaml").rename(Path(dest) / "customers/c235hc.yaml")
+
+        rs.unpack = prepare
+        receipts = Path(work) / "c235hc"
+        seen = set()
+        with self.patched(rs, work, secrets), mock.patch.object(
+                pcg, "compare_roboforge_provider", side_effect=[server, server, ValueError("mismatch")]):
+            for expected_exit in (0, 0, 1):
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output):
+                    self.assertEqual(pcg.main(["roboforge-provider-compare", "c235hc", SHA]), expected_exit)
+                if expected_exit:
+                    self.assertEqual(output.getvalue(), "")
+                    continue
+                public = json.loads(output.getvalue())
+                ref = public["observation"]
+                self.assertRegex(ref, r"^[0-9a-f]{32}$")
+                self.assertNotIn(ref, seen)
+                seen.add(ref)
+                self.assertEqual(public, dict(observation=ref, box="c235hc", source=SHA, provider_host_match=True))
+                private = receipts / f"binding-receipt-{ref}"
+                self.assertEqual(private.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(json.loads(private.read_text()), dict(observation=ref, box="c235hc", source=SHA, server_id=server))
+        self.assertEqual({p.name for p in receipts.iterdir()}, {f"binding-receipt-{ref}" for ref in seen})
+
     def test_roboforge_binding_reads_only_own_state_and_filters_receipt(self):
         server = "12345678-1234-1234-1234-123456789abc"
         box = dict(account="c235hc", host="prod-gw-c235hc-01", server_id=server,

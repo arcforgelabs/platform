@@ -153,6 +153,10 @@ why = "inspect the fixed Team instance binding before enrollment"
 owner = "Samuel"
 control = "reviewed main, c235hc own-state output only; no provider write or host connection"
 
+[job."customer-gateway.roboforge-provider-compare"]
+lane = "named-go"
+why = "compare the fixed c235hc provider record and pinned build host; return only an observation reference"
+
 [job."customer-gateway.roboforge-install"]
 lane = "named-go"
 why = "install the Agent and bounded client on the exact reviewed Team instance"
