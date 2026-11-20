@@ -74,7 +74,10 @@ so required CI runs, then use `merge-run` only when that exact head passes.
 No auto-merge or administrative route is available in the wrapper.
 
 The protected client must admit the merge without an unprotected fallback.
-Private repository reads may use Octopool's normal caller-authenticated route.
+Private repository reads use Octopool's caller-authenticated route. The
+protected client loads its effective rewrite policy and selects the transport;
+a valid empty policy can select native GitHub CLI dispatch inside Octopool.
+Do not invoke raw GitHub CLI or require REST for ordinary landing.
 If the protected writer refuses the request, retain the intent and reconcile the
 remote state before another attempt. Do not substitute raw GitHub CLI.
 

@@ -223,7 +223,7 @@ def stage(args, paths, worktree, artifacts):
     caller = api_path("user")
     # Do not use caller-authenticated reads as evidence of protected write admission.
     writer = api_path("user", no_fallback=True)
-    repository = api_path(f"repos/{REPO}", no_fallback=True)
+    repository = api_path(f"repos/{REPO}")
     permissions = repository.get("permissions") or {}
     require(type(writer.get("id")) is int and writer["id"] > 0
             and writer["id"] == caller.get("id")

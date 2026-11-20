@@ -33,7 +33,7 @@ elif args[:2] == ["gh", "api"]:
         print(json.dumps({"login": "fixture-writer",
                           "id": config.get("writerId", 123) if strict else 123}))
     elif endpoint == "repos/arcforgelabs/platform":
-        assert os.environ.get("OCTOPOOL_NO_FALLBACK") == "1"
+        assert not strict, "private repository metadata is a caller-authenticated read"
         print(json.dumps({"id": 1409878220, "full_name": "arcforgelabs/platform",
                           "permissions": config.get("writerPermissions", {"push": True})}))
     elif endpoint.endswith("/pulls/1"):
