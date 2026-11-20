@@ -179,9 +179,7 @@ the provider authorizes. Confirm routes and DNS with the origin owners.
   node token and stable Mesh IP are not an exact-server binding. Do not use a
   replicated node or a subnet connector on this customer box.
 
-**Owners:** Samuel owns the Cloudflare account; Platform SecOps owns review of
-the operator boundary. Arc retains initial bootstrap through the existing
-prod-forge-gateway deployment owner. For the Vultr UUID, obtain the ID of
+For the Vultr UUID, obtain the ID of
 `vultr_bare_metal_server.gateway` for c235hc from its own customer stack
 (`tofu/customers@box-c235hc`); reconcile against the Vultr bare-metal inventory
 and the pinned host's cloud-init instance ID. If the output is not yet in
