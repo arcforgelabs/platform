@@ -15,7 +15,7 @@ GATE = "platform/ci-gate"
 BACKEND = r"""#!/usr/bin/env python3
 import json, os, sys
 from pathlib import Path
-root = Path.cwd()
+root = Path(os.environ["HOME"])
 config = json.loads((root / "fixture.json").read_text())
 args = sys.argv[1:]
 if args[:3] == ["gh", "pr", "merge"]:
@@ -78,14 +78,14 @@ class Workflow(unittest.TestCase):
 import os, sys
 args = sys.argv[1:]
 if "fetch" in args:
-    args[args.index("origin")] = "."
+    args[args.index("origin")] = os.environ["HOME"]
 os.execv({real_git!r}, ["git", *args])
 """)
         git_shim.chmod(0o700)
         backend = self.root / "octopool"
         backend.write_text(BACKEND)
         backend.chmod(0o700)
-        self.artifacts = self.root / ".local/platform-pr/1"
+        self.artifacts = self.root / ".git/platform-pr/1"
         self.dispatch = self.root / "dispatch.json"
         self.config = {
             "writerAuth": True,
@@ -147,6 +147,27 @@ os.execv({real_git!r}, ["git", *args])
         self.assertFalse(self.dispatch.exists())
         self.assertFalse((self.artifacts / "merge-intent.json").exists())
 
+    def test_linked_worktree_shares_merge_intent(self):
+        self.prepare()
+        self.assertEqual(self.merge().returncode, 0)
+        linked = self.root / "linked"
+        self.git("worktree", "add", "--detach", str(linked), "main")
+        result = subprocess.run(
+            [str(SCRIPT), "merge-run", "1", "--expected-head", self.head,
+             "--subject", "Reviewed fixture", "--body-file", str(self.root / "body.md")],
+            cwd=linked, env=self.env, text=True, capture_output=True, timeout=15)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("merge intent already exists", result.stderr)
+
+    def test_review_init_retains_distinct_merge_bases(self):
+        self.prepare_review_only()
+        self.config["pr"]["base"]["sha"] = self.head
+        self.save_config()
+        result = self.call("review-init", "1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["mergeBase"], self.head)
+        self.assertEqual(len(list(self.artifacts.glob(f"review-{self.head}-*.json"))), 2)
+
     def test_wrong_origin(self):
         self.prepare()
         self.git("remote", "set-url", "origin", "https://github.com/example/wrong")
@@ -182,8 +203,8 @@ os.execv({real_git!r}, ["git", *args])
         result = self.call("review-init", "1")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.git("-C", str(self.root / ".worktrees/pr-1"), "rev-parse", "HEAD"), new_head)
-        self.assertTrue((self.artifacts / f"review-{old_head}.json").exists())
-        self.assertTrue((self.artifacts / f"review-{new_head}.json").exists())
+        self.assertTrue(list(self.artifacts.glob(f"review-{old_head}-*.json")))
+        self.assertTrue(list(self.artifacts.glob(f"review-{new_head}-*.json")))
 
     def prepare_review_only(self):
         result = self.call("workspace", "1")
@@ -216,7 +237,7 @@ os.execv({real_git!r}, ["git", *args])
                            "--review-evidence", "review.json")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("review evidence", result.stderr)
-        self.assertFalse((self.artifacts / f"prepared-{self.head}.json").exists())
+        self.assertFalse(list(self.artifacts.glob(f"prepared-{self.head}-*.json")))
 
     def test_prepare_rejects_report_for_different_head(self):
         result = self.call("workspace", "1")
@@ -231,7 +252,7 @@ os.execv({real_git!r}, ["git", *args])
         result = self.call("prepare-run", "1", "--expected-head", self.head,
                            "--review-evidence", "review.json")
         self.assertNotEqual(result.returncode, 0)
-        self.assertFalse((self.artifacts / f"prepared-{self.head}.json").exists())
+        self.assertFalse(list(self.artifacts.glob(f"prepared-{self.head}-*.json")))
 
     def test_changed_head(self):
         self.prepare()

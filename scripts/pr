@@ -120,7 +120,7 @@ def run(args):
             "untrusted Platform origin")
     worktree = (root / ".worktrees" / f"pr-{args.pr}").resolve()
     require(worktree.is_relative_to(root), "PR worktree path escapes the canonical repository")
-    artifacts = root / ".local" / "platform-pr" / str(args.pr)
+    artifacts = common / "platform-pr" / str(args.pr)
     require(artifacts.resolve() == artifacts, "PR artifact path must not redirect")
     paths = {"canonicalRoot": str(root), "commonGitDir": str(common),
              "worktree": str(worktree), "artifactDirectory": str(artifacts)}
@@ -136,8 +136,6 @@ def run(args):
 def stage(args, paths, worktree, artifacts):
     current = observe(args.pr, draft_ok=args.stage == "review-init")
     head = current["head"]
-    review_file = artifacts / f"review-{head}.json"
-    prepared_file = artifacts / f"prepared-{head}.json"
     attempt = artifacts / "merge-intent.json"
     if args.stage == "review-init":
         # Fetch the PR through trusted origin. Do not check out contributor files:
@@ -162,18 +160,24 @@ def stage(args, paths, worktree, artifacts):
             git("-C", str(worktree), "update-ref", "--no-deref", "HEAD", head)
         require(git("-C", str(worktree), "rev-parse", "HEAD") == head,
                 "review worktree head changed during review-init")
+        review_file = artifacts / f'review-{head}-{current["mergeBase"]}.json'
         if not review_file.exists():
             write_new(review_file, current)
-        require(json.loads(review_file.read_text()) == current, "review baseline changed")
+        prior = json.loads(review_file.read_text())
+        require(all(prior.get(key) == value for key, value in current.items() if key != "base"),
+                "review baseline changed")
         return {**paths, **current}
 
     require(head == args.expected_head, "PR head changed; review the new revision")
-    review = json.loads(review_file.read_text())
-    require(all(review.get(key) == current[key] for key in ("repository", "pr", "head", "url")),
-            "review receipt does not match this PR")
     git("fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "origin", "refs/heads/main")
-    require(git("merge-base", current["base"], head) == review["mergeBase"],
-            "review merge base changed")
+    merge_base = git("merge-base", current["base"], head)
+    review_file = artifacts / f"review-{head}-{merge_base}.json"
+    prepared_file = artifacts / f"prepared-{head}-{merge_base}.json"
+    require(review_file.is_file(), "no review receipt for this head and merge base; run review-init")
+    review = json.loads(review_file.read_text())
+    require(review.get("mergeBase") == merge_base
+            and all(review.get(key) == current[key] for key in ("repository", "pr", "head", "url")),
+            "review receipt does not match this PR")
     if args.stage == "prepare-run":
         evidence_path = args.review_evidence.resolve(strict=True)
         require(evidence_path.is_file(), "review evidence must be a regular file")
@@ -211,6 +215,7 @@ def stage(args, paths, worktree, artifacts):
             and evidence["reviewer"].strip()
             and evidence["reviewer"].casefold() != current["author"].casefold(),
             "prepared receipt or review evidence does not match this PR")
+    require(not attempt.exists(), f"merge intent already exists; reconcile before retrying: {attempt}")
     checks = require_gate(head)
     body = args.body_file.resolve(strict=True)
     require(body.is_file() and body.stat().st_size and args.subject.strip(),
