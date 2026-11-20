@@ -62,7 +62,7 @@ class ScopedSSH(unittest.TestCase):
 
     def scope(self, name):
         directory = self.keys / name
-        directory.mkdir()
+        directory.mkdir(mode=0o700)
         with socket.socket() as sock:
             sock.bind(('127.0.0.1', 0))
             port = sock.getsockname()[1]
@@ -86,6 +86,32 @@ class ScopedSSH(unittest.TestCase):
             '-o', 'ConnectTimeout=2', f'{user}@127.0.0.1',
         ]
         return directory, ssh
+
+    def enable_receiver(self, scope, uid):
+        unit = self.keys.parent.parent / 'systemd/user' / f'{self.guard}@{scope.name}.service.d'
+        unit.mkdir()
+        config = unit / 'publisher.conf'
+        self.addCleanup(unit.rmdir)
+        self.addCleanup(config.unlink)
+        config.write_text(f'[Service]\nEnvironment=ARC_SUPPORT_PUBLISHER_UID={uid}\n')
+        systemctl('daemon-reload')
+        systemctl('start', '--no-block', f'{self.server}@{scope.name}.service')
+
+    def publish(self, scope, record):
+        with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as connection:
+            connection.settimeout(2)
+            timeout = time.monotonic() + 2
+            while True:
+                try:
+                    connection.connect(str(scope / 'in'))
+                    break
+                except (FileNotFoundError, ConnectionRefusedError):
+                    if time.monotonic() >= timeout:
+                        raise
+                    time.sleep(0.01)
+            if record is not None:
+                connection.sendall(record.encode())
+            return connection.recv(16)
 
     def start(self, name):
         result = systemctl('start', f'{self.server}@{name}.service', check=False)
@@ -113,14 +139,39 @@ class ScopedSSH(unittest.TestCase):
     def test_withdrawal_stops_only_the_established_scope(self):
         revoked, ssh = self.scope('revoked')
         unrelated, other_ssh = self.scope('unrelated')
+        wrong_peer, wrong_ssh = self.scope('wrong-peer')
         enrollment, grant = '1' * 32, '2' * 32
         boot = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
         now = boot_now()
         soft, hard = now + 18 * SECOND, now + 22 * SECOND
-        for scope, revision in ((revoked, enrollment), (unrelated, '3' * 32)):
+        for scope, revision in ((revoked, enrollment), (unrelated, '3' * 32),
+                                (wrong_peer, enrollment)):
             (scope / 'lease').write_text(f'{revision} {grant} {boot} {soft} {hard}\n')
             (scope / 'applied').write_text(f'{revision} {grant}\n')
-            self.start(scope.name)
+        self.start(unrelated.name)  # Existing, default-off behavior.
+        self.assertFalse((unrelated / 'in').exists())
+        self.enable_receiver(wrong_peer, os.getuid() + 1)
+        self.assertEqual(self.publish(wrong_peer, None), b'NO\n')
+        refused = subprocess.run(wrong_ssh + ['true'], text=True, capture_output=True, timeout=4)
+        self.assertIn('Connection refused', refused.stderr)
+        systemctl('stop', f'{self.server}@{wrong_peer.name}.service',
+                  f'{self.guard}@{wrong_peer.name}.service')
+
+        self.enable_receiver(revoked, os.getuid())
+        initial = boot_now() + 3 * SECOND
+        prefix = f'{revoked.name} {enrollment} {grant} {boot}'
+        self.assertEqual(self.publish(revoked, f'unrelated {enrollment} {grant} {boot} {initial}\n'),
+                         b'NO\n')
+        refused = subprocess.run(ssh + ['true'], text=True, capture_output=True, timeout=4)
+        self.assertIn('Connection refused', refused.stderr)
+        self.assertEqual(self.publish(revoked, f'{prefix} {initial}\n'), b'OK\n')
+        self.start(revoked.name)
+        renewed = boot_now() + 11 * SECOND
+        self.assertEqual(self.publish(revoked, f'{prefix} {renewed}\n'), b'OK\n')
+        self.assertEqual(self.publish(revoked, f'{prefix} {renewed}\n'), b'NO\n')
+        stale = f'{revoked.name} {enrollment} {"9" * 32} {boot}'
+        self.assertEqual(self.publish(revoked, f'{stale} {renewed + SECOND}\n'), b'NO\n')
+        self.assertEqual(self.publish(revoked, f'{prefix} {hard}\n'), b'NO\n')
 
         # Detach from the SSH process group and ignore TERM. The service cgroup
         # must kill this process; exiting the login shell is not enough.
@@ -141,7 +192,11 @@ class ScopedSSH(unittest.TestCase):
             sessions.callback(os.close, child_fd)
             self.assertFalse(select.select([child_fd], [], [], 0)[0])
 
-            # Stand in only for the trusted host publisher; do not stop any
+            time.sleep(max(0, (initial - boot_now()) / SECOND) + 0.1)
+            self.assertIsNone(connection.poll(), 'session ended at the original deadline')
+            self.assertFalse(select.select([child_fd], [], [], 0)[0])
+
+            # Stand in only for the trusted staging owner; do not stop any
             # unit directly. Enrollment changes; the applied grant does not.
             update = revoked / 'next'
             update.write_text(f'revoked {grant}\n')
@@ -150,7 +205,7 @@ class ScopedSSH(unittest.TestCase):
             connection.communicate(timeout=4)
             self.assertNotEqual(connection.returncode, 0)
             self.assertTrue(select.select([child_fd], [], [], 4)[0], 'SSH child survived')
-            self.assertLess(boot_now(), min(soft, withdrawal + 5 * SECOND))
+            self.assertLess(boot_now(), min(renewed, withdrawal + 5 * SECOND))
             other.stdin.write('STILL OPEN\n')
             other.stdin.flush()
             out, error = other.communicate(timeout=3)
@@ -166,6 +221,33 @@ class ScopedSSH(unittest.TestCase):
         fresh = subprocess.run(ssh + ['true'], text=True, capture_output=True, timeout=4)
         self.assertNotEqual(fresh.returncode, 0)
         self.assertIn('Connection refused', fresh.stderr)
+
+    def test_authenticated_lease_expires_without_renewal(self):
+        scope, ssh = self.scope('expired')
+        enrollment, grant = '1' * 32, '2' * 32
+        boot = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+        soft, hard = boot_now() + 12 * SECOND, boot_now() + 18 * SECOND
+        (scope / 'lease').write_text(f'{enrollment} {grant} {boot} {soft} {hard}\n')
+        (scope / 'applied').write_text(f'{enrollment} {grant}\n')
+        self.enable_receiver(scope, os.getuid())
+        prefix = f'{scope.name} {enrollment} {grant} {boot}'
+        initial = boot_now() + 3 * SECOND
+        self.assertEqual(self.publish(scope, f'{prefix} {initial}\n'), b'OK\n')
+        self.start(scope.name)
+        with ExitStack() as sessions:
+            connection, ready = self.session(sessions, ssh, 'echo READY; read -r line')
+            self.assertEqual(ready, 'READY')
+            renewed = boot_now() + 4 * SECOND
+            self.assertEqual(self.publish(scope, f'{prefix} {renewed}\n'), b'OK\n')
+            self.assertEqual(self.publish(scope, f'{prefix} {renewed - SECOND}\n'), b'NO\n')
+            connection.wait(timeout=7)
+            self.assertNotEqual(connection.returncode, 0)
+            self.assertGreaterEqual(boot_now(), renewed)
+            self.assertLess(boot_now(), renewed + 3 * SECOND)
+        # Same staged record, same boot, unchanged authority: it still cannot
+        # be resumed after its local lease expired.
+        restart = systemctl('start', f'{self.server}@{scope.name}.service', check=False)
+        self.assertNotEqual(restart.returncode, 0, restart.stderr)
 
 
 if __name__ == '__main__':

@@ -69,25 +69,43 @@ It uses a dedicated stock sshd and systemd control group per activation.
 The guard must be ready before sshd starts. When the guard stops, systemd
 stops sshd and its control group, not the host's shared SSH service.
 
-A future authenticated host publisher must use a new, private root-owned scope
-directory for each activation. It stages an immutable `lease` (enrollment
-revision, grant generation, boot ID, soft and hard BOOTTIME deadlines in
-nanoseconds), an `applied` record (the two revisions), and a reviewed
-`sshd_config` pinned to the approved key, account and listener. Each state
-record is one space-separated, newline-terminated line. On withdrawal the
-publisher must invalidate `applied` by atomic replacement or removal before
-releasing the scope. Never reuse a revoked scope ID. The guard closes the
-scope on a missing, changed, or mismatched record; writing a later deadline is
-not renewal. These units have no installer, default listener or activation
-path.
+Use a new, root-owned scope directory under a root-controlled parent for each
+activation. The staging owner writes the immutable `lease` (enrollment
+revision, grant generation, boot ID, initial and hard BOOTTIME deadlines in
+nanoseconds), `applied` (the two revisions), and a reviewed `sshd_config` pinned
+to the approved key, account and listener. The staging owner atomically
+replaces or removes `applied` on withdrawal. Any missing or changed record
+stops the guard. Do not reuse a scope ID or delete its startup marker while
+that activation can still be addressed.
 
-Run `python3 -B components/support-session/test-ssh-cutoff.py -v` on a
+Authenticated delivery is off unless the guard unit sets
+`ARC_SUPPORT_PUBLISHER_UID` to a dedicated non-root UID. The staging owner keeps
+the scope non-writable by that UID and grants its group traversal to the
+root-owned `in` Unix socket. The publisher UID must not be the SSH account or
+be shared with other workloads. The guard uses Linux `SO_PEERCRED` on a
+`SOCK_SEQPACKET` socket; it does not trust identity supplied in a message.
+
+Send one packet with the scope ID, enrollment revision, grant generation,
+boot ID and absolute BOOTTIME deadline in nanoseconds, separated by spaces
+and ending in a newline. The first valid packet must arrive before the staged
+initial cutoff and systemd start timeout. Its deadline cannot exceed that
+cutoff. Later deadlines must increase, arrive before the previous cutoff,
+and fit both the 27-second freshness cap and the staged hard deadline minus
+the teardown allowance. `OK` acknowledges this guard's local acceptance;
+`NO` refuses the request. A missing reply is not proof of acceptance. Neither
+a file rewrite nor restarting the guard can extend the lease. This local
+protocol does not verify the publisher's upstream authorization or attest
+the machine. The units have no installer or default listener.
+
+Run `python3 -B components/support-session/test-ssh-cutoff.py -v` in a
 disposable Linux environment with stock OpenSSH and a systemd user manager.
-The fixture changes enrollment while leaving the grant unchanged; it verifies
-that the SSH client and a detached child stop while a separate connection still
-responds. It also checks refusal to start a fresh listener with a later lease
-for the revoked enrollment. The fixture stands in for the publisher; it does
-not prove authenticated renewal, apply delivery, or a production teardown SLA.
+The fixture uses actual Unix peer credentials and packet delivery, checks
+refusal before first delivery and after stale or invalid requests, and
+demonstrates that an open SSH session survives the original deadline after
+renewal. It then checks that enrollment withdrawal kills a detached child
+without closing an unrelated session, and that loss of renewal at the renewed
+deadline closes a separate session. It does not prove upstream delivery,
+authenticated apply staging, or a production teardown SLA.
 
 Before activation: obtain recorded acceptance from the actual grant, issuer
 and CA owners; prove every authoritative mutation path participates; verify the
