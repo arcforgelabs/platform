@@ -43,8 +43,11 @@ def api_path(path, *options, no_fallback=False):
     env = os.environ.copy()
     if no_fallback:
         env["OCTOPOOL_NO_FALLBACK"] = "1"
+    else:
+        # Only fixed, read-only API calls use the documented private read route.
+        env.pop("OCTOPOOL_NO_FALLBACK", None)
     response = subprocess.check_output(
-        ["octopool", "gh", "api", "--hostname", "github.com",
+        ["octopool", "gh", "api", "--method", "GET", "--hostname", "github.com",
          "-H", "Cache-Control: no-cache", *options, path], text=True, env=env).strip()
     if "--paginate" not in options:
         return json.loads(response)
@@ -62,12 +65,18 @@ def api(endpoint, *options, no_fallback=False):
     return api_path(f"repos/{REPO}/{endpoint}", *options, no_fallback=no_fallback)
 
 
-def observe(pr, draft_ok=False, no_fallback=False):
-    data = api(f"pulls/{pr}", no_fallback=no_fallback)
-    base, head = data["base"], data["head"]
+def read_pr(pr):
+    data = api(f"pulls/{pr}")
+    base = data["base"]
     require(data["number"] == pr and data["html_url"] == f"{URL}/pull/{pr}"
             and base["repo"]["id"] == REPO_ID and base["repo"]["full_name"] == REPO
             and base["ref"] == "main", "wrong PR or base repository")
+    return data
+
+
+def observe(pr, draft_ok=False):
+    data = read_pr(pr)
+    base, head = data["base"], data["head"]
     require(data["state"] == "open" and (draft_ok or not data["draft"]),
             "PR must be open and ready")
     require(oid(base["sha"]) and oid(head["sha"]), "invalid PR revision")
@@ -206,13 +215,19 @@ def stage(args, paths, worktree, artifacts):
     body = args.body_file.resolve(strict=True)
     require(body.is_file() and body.stat().st_size and args.subject.strip(),
             "a nonempty regular body file and subject are required")
+    caller = api_path("user")
+    # Do not use caller-authenticated reads as evidence of protected write admission.
     writer = api_path("user", no_fallback=True)
     repository = api_path(f"repos/{REPO}", no_fallback=True)
     permissions = repository.get("permissions") or {}
-    require(writer.get("login") and repository.get("id") == REPO_ID
+    require(type(writer.get("id")) is int and writer["id"] > 0
+            and writer["id"] == caller.get("id")
+            and writer.get("login") and writer["login"] == caller.get("login")
+            and repository.get("id") == REPO_ID
+            and repository.get("full_name") == REPO
             and (permissions.get("admin") or permissions.get("maintain") or permissions.get("push")),
             "protected Octopool writer lacks Platform repository write capability")
-    require(observe(args.pr, no_fallback=True) == current, "PR changed before merge")
+    require(observe(args.pr) == current, "PR changed before merge")
     try:
         write_new(attempt, {**prepared, "currentBase": current["base"], "gate": GATE,
                             "checkRunIds": checks, "method": "squash", "writer": writer["login"]})
@@ -223,7 +238,7 @@ def stage(args, paths, worktree, artifacts):
                              "--subject", args.subject, "--body-file", str(body)],
                             env={**os.environ, "OCTOPOOL_NO_FALLBACK": "1"})
     require(result.returncode == 0, f"merge did not return success; reconcile {attempt}")
-    landed = api(f"pulls/{args.pr}", no_fallback=True)
+    landed = read_pr(args.pr)
     require(landed["merged"] and landed["head"]["sha"] == head and oid(landed["merge_commit_sha"]),
             f"merge outcome unverified; reconcile {attempt}")
     result = {"url": current["url"], "reviewedHead": head, "checkRunIds": checks,

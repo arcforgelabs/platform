@@ -22,15 +22,19 @@ if args[:3] == ["gh", "pr", "merge"]:
     assert os.environ.get("OCTOPOOL_NO_FALLBACK") == "1"
     (root / "dispatch.json").write_text(json.dumps(args))
 elif args[:2] == ["gh", "api"]:
+    assert args[2:4] == ["--method", "GET"]
     endpoint = args[-1]
+    strict = os.environ.get("OCTOPOOL_NO_FALLBACK") == "1"
+    if endpoint != "user" and endpoint != "repos/arcforgelabs/platform":
+        assert not strict, "private reads require caller-authenticated fallback"
     if endpoint == "user":
-        assert os.environ.get("OCTOPOOL_NO_FALLBACK") == "1"
-        if not config.get("writerAuth", True):
+        if strict and not config.get("writerAuth", True):
             sys.exit("not logged in")
-        print(json.dumps({"login": "fixture-writer"}))
+        print(json.dumps({"login": "fixture-writer",
+                          "id": config.get("writerId", 123) if strict else 123}))
     elif endpoint == "repos/arcforgelabs/platform":
         assert os.environ.get("OCTOPOOL_NO_FALLBACK") == "1"
-        print(json.dumps({"id": 1409878220,
+        print(json.dumps({"id": 1409878220, "full_name": "arcforgelabs/platform",
                           "permissions": config.get("writerPermissions", {"push": True})}))
     elif endpoint.endswith("/pulls/1"):
         pr = config["pr"]
@@ -55,7 +59,7 @@ class Workflow(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.env = {"PATH": f"{self.root}:{os.defpath}", "HOME": temp.name,
-                    "GIT_CONFIG_NOSYSTEM": "1"}
+                    "GIT_CONFIG_NOSYSTEM": "1", "OCTOPOOL_NO_FALLBACK": "1"}
         self.git("init", "-b", "main")
         self.git("config", "user.name", "Fixture")
         self.git("config", "user.email", "fixture@example.invalid")
@@ -265,6 +269,13 @@ os.execv({real_git!r}, ["git", *args])
     def test_read_only_writer_refuses_before_intent(self):
         self.prepare()
         self.config["writerPermissions"] = {"pull": True, "push": False}
+        self.save_config()
+        self.refused("protected Octopool writer lacks Platform repository write capability")
+        self.assertFalse((self.artifacts / "merge-intent.json").exists())
+
+    def test_mismatched_writer_identity_refuses_before_intent(self):
+        self.prepare()
+        self.config["writerId"] = 456
         self.save_config()
         self.refused("protected Octopool writer lacks Platform repository write capability")
         self.assertFalse((self.artifacts / "merge-intent.json").exists())
