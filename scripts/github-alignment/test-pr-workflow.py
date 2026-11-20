@@ -40,6 +40,11 @@ elif args[:2] == ["gh", "api"]:
         pr = config["pr"]
         pr.update(merged=(root / "dispatch.json").exists(), merge_commit_sha="c" * 40)
         print(json.dumps(pr))
+    elif "/actions/workflows/ci.yml/runs?" in endpoint:
+        runs = config["runs"]
+        print(json.dumps({"total_count": len(runs), "workflow_runs": runs}))
+    elif "/actions/jobs/" in endpoint:
+        print(json.dumps(config["jobs"][endpoint.split("/")[-1]]))
     elif "/rules/" in endpoint:
         for page in config["rules"]:
             print(json.dumps(page))
@@ -95,11 +100,10 @@ os.execv({real_git!r}, ["git", *args])
                             "repo": {"id": 1409878220, "full_name": "arcforgelabs/platform"}}},
             "rules": [[{"type": "required_status_checks", "parameters": {
                 "required_status_checks": [{"context": GATE, "integration_id": 15368}]}}]],
-            "checks": [{"id": 2, "name": GATE, "app": {"id": 15368}, "head_sha": self.head,
-                        "status": "completed", "conclusion": "success"}],
+
         }
         (self.root / "body.md").write_text("Reviewed fixture")
-        self.save_config()
+        self.gate_history([(2, "success")])
 
     def save_config(self):
         (self.root / "fixture.json").write_text(json.dumps(self.config))
@@ -146,6 +150,75 @@ os.execv({real_git!r}, ["git", *args])
         self.assertIn(message, result.stderr)
         self.assertFalse(self.dispatch.exists())
         self.assertFalse((self.artifacts / "merge-intent.json").exists())
+
+    def gate_history(self, history):
+        self.config["checks"] = []
+        self.config["runs"] = []
+        self.config["jobs"] = {}
+        for number, result in history:
+            ready = result == "success"
+            common = {"head_sha": self.head, "status": "completed", "conclusion": result}
+            suite = number + 100
+            run = number + 200
+            self.config["checks"].append(dict(common, id=number, name=GATE,
+                                              app={"id": 15368}, check_suite={"id": suite}))
+            self.config["runs"].append(dict(common, id=run, run_number=number, run_attempt=1,
+                                            check_suite_id=suite, repository={"id": 1409878220},
+                                            path=".github/workflows/ci.yml", event="pull_request",
+                                            pull_requests=[{"number": 1}]))
+            self.config["jobs"][str(number)] = dict(common, id=number, run_id=run, run_attempt=1,
+                name=GATE, steps=[
+                    {"name": "Every selected lane passed", "conclusion": "success" if ready else "skipped"},
+                    {"name": "A draft pull request starts its test run when it is marked ready",
+                     "conclusion": "skipped" if ready else "failure"}])
+        self.save_config()
+
+    def test_superseded_draft(self):
+        self.gate_history([(1559, "failure"), (1560, "success")])
+        self.prepare()
+        result = self.merge()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["checkRunIds"], [1560])
+
+    def test_two_ready_successes_after_draft(self):
+        self.gate_history([(1559, "failure"), (1560, "success"), (1561, "success")])
+        self.prepare()
+        result = self.merge()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["checkRunIds"], [1561])
+
+    def test_green_job_before_new_run_or_attempt(self):
+        self.prepare()
+        green = self.config["runs"][0]
+        queued = dict(green, id=999, run_number=3, check_suite_id=1010,
+                      status="queued", conclusion=None)
+        self.config["runs"].append(queued)
+        self.save_config()
+        self.refused("incomplete or ambiguous")
+        self.config["runs"].pop()
+        green["run_attempt"] += 1
+        self.save_config()
+        self.refused("job identity mismatch")
+
+    def test_unproven_draft_transition(self):
+        self.prepare()
+        for scenario in ("newer failure", "pending", "missing", "wrong PR", "other failure"):
+            with self.subTest(scenario=scenario):
+                self.gate_history([(1559, "failure"), (1560, "success")])
+                if scenario == "newer failure":
+                    self.config["runs"][0]["run_number"] = 1561
+                elif scenario == "pending":
+                    self.config["runs"][1]["status"] = "queued"
+                elif scenario == "missing":
+                    self.config["runs"].append(dict(self.config["runs"][1], run_number=1561))
+                elif scenario == "wrong PR":
+                    self.config["runs"][0]["pull_requests"] = [{"number": 2}]
+                else:
+                    self.config["jobs"]["1559"]["steps"].append({"name": "Other", "conclusion": "failure"})
+                self.save_config()
+                self.assertNotEqual(self.merge().returncode, 0)
+                self.assertFalse(self.dispatch.exists())
+                self.assertFalse((self.artifacts / "merge-intent.json").exists())
 
     def test_linked_worktree_shares_merge_intent(self):
         self.prepare()
