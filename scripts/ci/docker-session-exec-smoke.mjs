@@ -79,14 +79,25 @@ async function freePort() {
 
 function start(label, args, childEnv) {
   const stop = new AbortController();
-  let stopped = false;
+  let outcome;
+  let startupOutput = "";
+  let capturingStartup = true;
+  const captureStartup = (chunk) => {
+    if (capturingStartup) {
+      startupOutput = (startupOutput + chunk).slice(-8_192);
+    }
+  };
   const completion = runManagedCommand({
     bin: process.execPath,
     args,
     cwd,
     env: childEnv,
     shell: false,
-    stdio: "ignore",
+    stdio: ["ignore", "pipe", "pipe"],
+    onReady(child) {
+      child.stdout.on("data", captureStartup);
+      child.stderr.on("data", captureStartup);
+    },
     signal: AbortSignal.any([stop.signal, cancellation.signal]),
     onSignal: () => cancellation.abort(new Error("Interrupted")),
     abortKillGraceMs: 2_000,
@@ -94,28 +105,56 @@ function start(label, args, childEnv) {
     requireProcessTreeExit: true,
   }).then(
     (code) => {
-      stopped = true;
-      return { code };
+      outcome = { code };
+      return outcome;
     },
     (error) => {
-      stopped = true;
-      return { error };
+      outcome = { error };
+      return outcome;
     },
   );
   children.push({ label, stop, completion });
-  return () => assert(!stopped, `${label} exited before readiness`);
+  return {
+    assertRunning() {
+      if (!outcome) {
+        return;
+      }
+      // This is pre-readiness output from a synthetic, credential-free child.
+      // Keep only bounded error lines, never the raw log or generated config.
+      const detail = startupOutput
+        .split(/\r?\n/u)
+        .filter((line) =>
+          /error|failed|invalid|refused|blocked|cannot|could not|requires|^\s*- (?:agents|gateway|models|plugins|tools)[.:]/iu.test(line),
+        )
+        .slice(-8)
+        .map((line) =>
+          line
+            .replaceAll(root, "<fixture>")
+            .replaceAll("synthetic-fixture", "<mock-key>")
+            .slice(0, 350),
+        )
+        .join(" | ");
+      const status = outcome.code ?? outcome.error?.code ?? "unknown";
+      throw new Error(`${label} exited before readiness (${status})${detail ? `: ${detail}` : ""}`);
+    },
+    ready() {
+      capturingStartup = false;
+      startupOutput = "";
+    },
+  };
 }
 
-async function waitForHttp(port, route, assertRunning) {
+async function waitForHttp(port, route, child) {
   const deadline = Date.now() + 120_000;
   while (Date.now() < deadline) {
     cancellation.signal.throwIfAborted();
-    assertRunning();
+    child.assertRunning();
     const response = await fetch(`http://127.0.0.1:${port}/${route}`, {
       signal: AbortSignal.timeout(1_000),
     }).catch(() => null);
     await response?.body?.cancel();
     if (response?.ok) {
+      child.ready();
       return;
     }
     await delay(200, undefined, { signal: cancellation.signal });
@@ -383,7 +422,7 @@ try {
     },
   };
 } catch (error) {
-  // Do not print transcripts, model inputs, Gateway logs, or child environments.
+  // Do not print transcripts, model inputs, raw child logs, or child environments.
   console.error(`Docker smoke failed at ${stage}: ${error.message.split("\n")[0]}`);
   process.exitCode = 1;
 } finally {
