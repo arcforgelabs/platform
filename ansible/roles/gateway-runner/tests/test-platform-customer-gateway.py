@@ -41,6 +41,67 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
                 with self.assertRaises(SystemExit, msg=argv):
                     pcg.main(argv)
 
+    def test_health_ignores_broken_config_and_never_runs_role_or_reads_box_secrets(self):
+        for state in (dict(LoadState="loaded", ActiveState="active", SubState="running", Result="success"),
+                      dict(LoadState="loaded", ActiveState="inactive", SubState="dead", Result="success"),
+                      dict(LoadState="loaded", ActiveState="failed", SubState="failed", Result="exit-code")):
+            rs, work, secrets = self.fake(backup=None)
+            unpack = rs.unpack
+            def prepare(stream, dest, tops):
+                unpack(stream, dest, tops)
+                path = os.path.join(dest, "ansible/roles/gateway-runner/files/platform-customer-gateway")
+                os.makedirs(os.path.dirname(path))
+                shutil.copy(pcg.__file__, path)
+                # Deliberately invalid runtime config: the health path never reads it.
+                with open(os.path.join(dest, "openclaw.json"), "w") as f:
+                    f.write("{ broken config")
+            rs.unpack = prepare
+            calls = []
+            def run(cmd, **kw):
+                calls.append(cmd)
+                self.assertEqual(cmd[-2:], ["arcforge@c0test-ssh.arcforge.space", "sudo -n /usr/bin/python3 -I -"])
+                self.assertIn("StrictHostKeyChecking=yes", cmd)
+                self.assertIn(pcg.PROXY, cmd)
+                self.assertEqual(kw["env"]["TUNNEL_SERVICE_TOKEN_SECRET"], "svc-secret-1")
+                self.assertNotIn("svc-secret-1", " ".join(cmd))
+                self.assertEqual(kw["timeout"], 45)
+                kw["stdout"].write(json.dumps(state).encode())
+                return types.SimpleNamespace(returncode=0)
+            output = __import__("io").StringIO()
+            with self.patched(rs, work, secrets), mock.patch.object(pcg, "customer_outputs", return_value=OUTPUTS), \
+                    mock.patch.object(pcg.subprocess, "run", side_effect=run), contextlib.redirect_stdout(output):
+                self.assertEqual(pcg.main(["health", "c0test", SHA]), 0)
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(json.loads(output.getvalue())["state"], state)
+            self.assertEqual(rs.locks, [("customer-c0test", True), ("gateway-role", True)])
+            self.assertEqual(getattr(self, "custody_calls", []), [])
+            self.assertEqual(os.listdir(os.path.join(work, "c0test")), [])
+
+    def test_health_worker_observes_systemd_not_openclaw_and_filters_diagnostics(self):
+        import io
+        import subprocess
+        import pwd
+        for code, stdout, expected in (
+                (0, b"LoadState=loaded\nActiveState=inactive\nSubState=dead\nResult=success\n", "inactive"),
+                (0, b"LoadState=loaded\nActiveState=failed\nSubState=failed\nResult=exit-code\n", "failed"),
+                (1, b"SYNTHETIC-SECRET", "unavailable"),
+                (0, b"LoadState=SYNTHETIC-SECRET\n", "unavailable")):
+            def run(cmd, **kw):
+                self.assertEqual(cmd[-4:], ["show", "openclaw-gateway.service", "--property=LoadState,ActiveState,SubState,Result", "--no-pager"])
+                self.assertIn("--user", cmd)
+                self.assertEqual(kw["stderr"], subprocess.DEVNULL)
+                self.assertEqual(kw["stdin"], subprocess.DEVNULL)
+                return types.SimpleNamespace(returncode=code, stdout=stdout)
+            output = io.StringIO()
+            with mock.patch.object(pwd, "getpwnam", return_value=types.SimpleNamespace(pw_uid=1001)), \
+                    mock.patch.object(subprocess, "run", side_effect=run), contextlib.redirect_stdout(output):
+                try:
+                    exec(compile(pcg.HEALTH_ONLY, "health-worker", "exec"), {})
+                except SystemExit as stopped:
+                    self.assertEqual(stopped.code, 1)
+            self.assertIn(expected, output.getvalue())
+            self.assertNotIn("SYNTHETIC-SECRET", output.getvalue())
+
     def test_package_job_only_uses_the_pinned_box_and_exclusive_box_lock(self):
         for matches in (False, True):
             rs, work, secrets = self.fake(customer_file="id: c235hc\nlogin: arcforge\n")

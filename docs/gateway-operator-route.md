@@ -105,6 +105,13 @@ Merged reviewed source, required checks, the staff-setup YubiKey ceremony,
 controller installation, separate first enrollment and live private-route
 acceptance remain activation gates owned by the delivery coordinator.
 
+## RoboForge current team-server source (#1585)
+
+See [RoboForge machine identity](roboforge-machine-identity.md) for the independent
+CN/signer/account, c0test-only service-state operation, activation order and
+missing first-enrollment/installer routes. Everything defaults dormant; this is
+not Aegis enablement or a completed live access fix.
+
 ## Stage A activation order
 
 Stage A gives Arc on Haven a working route to the fixed commands below. Each

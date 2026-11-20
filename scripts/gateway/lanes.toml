@@ -129,6 +129,12 @@ why = "read-only"
 owner = "Samuel"
 control = "runs in the plan sandbox with the plan keys only (#1312)"
 
+[job."customer-gateway.health"]
+lane = "no-stop"
+why = "fixed c0test service-state observation (#1585)"
+owner = "Samuel"
+control = "reviewed main, shared locks, strict existing host pin, no config/CLI/role or service writes; bounded enumerated output"
+
 [job."customer-gateway.check"]
 lane = "no-stop"
 why = "dry run"
