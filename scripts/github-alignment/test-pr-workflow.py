@@ -43,6 +43,8 @@ elif args[:2] == ["gh", "api"]:
     elif "/actions/workflows/ci.yml/runs?" in endpoint:
         runs = config["runs"]
         print(json.dumps({"total_count": len(runs), "workflow_runs": runs}))
+    elif endpoint.endswith("/actions/runs/201/attempts/1/jobs?per_page=100"):
+        print(json.dumps(config["draftJobs"]))
     elif "/actions/jobs/" in endpoint:
         print(json.dumps(config["jobs"][endpoint.split("/")[-1]]))
     elif "/rules/" in endpoint:
@@ -179,6 +181,43 @@ os.execv({real_git!r}, ["git", *args])
         result = self.merge()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)["checkRunIds"], [1560])
+
+    def cancelled_history(self):
+        self.gate_history([(1, "failure"), (2, "success")])
+        self.config["runs"][0]["conclusion"] = "cancelled"
+        gate = self.config["jobs"]["1"]
+        names = ("preflight checks-roles checks-security-monitoring checks-ui pr-failure-report "
+                 "checks-extensions lane-pass-markers checks-ui-sign-in check-additional "
+                 "checks-workstation security-fast checks-customers-recommended-setup").split()
+        jobs = [gate] + [dict(gate, name=name, id=i, conclusion="skipped", steps=[])
+                         for i, name in enumerate(names, 10)]
+        self.config["draftJobs"] = {"total_count": len(jobs), "jobs": jobs}
+        self.save_config()
+        return jobs
+
+    def test_cancelled_draft(self):
+        self.cancelled_history()
+        self.prepare()
+        result = self.merge()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["checkRunIds"], [2])
+
+    def test_cancelled_draft_requires_complete_skipped_siblings(self):
+        self.prepare()
+        for override in ({"name": "unknown"}, {"name": GATE}, {"conclusion": "failure"},
+                         {"conclusion": "cancelled"}, {"status": "queued"}, {"run_attempt": 2},
+                         {"id": 1}, {"steps": [{"conclusion": "success"}]}):
+            with self.subTest(override=override):
+                self.cancelled_history()[1].update(override)
+                self.save_config()
+                self.refused("cancelled draft")
+        self.cancelled_history().pop()
+        self.save_config()
+        self.refused("cancelled draft")
+        self.cancelled_history()
+        self.config["runs"][1]["conclusion"] = "cancelled"
+        self.save_config()
+        self.refused("not a proven draft/ready")
 
     def test_two_ready_successes_after_draft(self):
         self.gate_history([(1559, "failure"), (1560, "success"), (1561, "success")])
