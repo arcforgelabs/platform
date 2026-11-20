@@ -96,17 +96,36 @@ def main(scope, stack):
         # this activation, never move its revisions or deadlines forward.
         lease_state = read_record(snapshot)
         applied_state = read_record(applied)
-        credential = Path(os.environ['CREDENTIALS_DIRECTORY']) / 'lease'
-        _, record = read_record(credential)
+        credentials = Path(os.environ['CREDENTIALS_DIRECTORY'])
+        _, record = read_record(credentials / 'lease')
+        if lease_state[1] != record:
+            raise ValueError
+
+        publisher = os.environ.get('ARC_SUPPORT_PUBLISHER_UID')
+        local_boot = Path('/proc/sys/kernel/random/boot_id').read_bytes().strip()
+        scope_prefix = scope.name.encode() + b' '
+        if publisher is not None:
+            # The host apply owner supplies this credential independently of
+            # both the lease and the publisher, after checking the pinned host.
+            _, host_record = read_record(credentials / 'host-instance')
+            host_pin = re.fullmatch(
+                rb'([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}) ([0-9a-f-]{36})\n',
+                host_record,
+            )
+            if host_pin is None or host_pin[2] != local_boot:
+                raise ValueError
+            scope_prefix = host_pin[1] + b' ' + scope_prefix
+            if not record.startswith(scope_prefix):
+                raise ValueError
+            record = record[len(scope_prefix):]
+
         match = re.fullmatch(
             rb'([0-9a-f]{32}) ([0-9a-f]{32}) ([0-9a-f-]{36}) ([0-9]{1,20}) ([0-9]{1,20})\n', record
         )
         if match is None:
             raise ValueError
         enrollment, generation, boot, soft, hard = match.groups()
-        if lease_state[1] != record or applied_state[1] != enrollment + b' ' + generation + b'\n':
-            raise ValueError
-        if boot != Path('/proc/sys/kernel/random/boot_id').read_bytes().strip():
+        if applied_state[1] != enrollment + b' ' + generation + b'\n' or boot != local_boot:
             raise ValueError
         now = boot_now()
         soft, hard = int(soft), int(hard)
@@ -116,13 +135,12 @@ def main(scope, stack):
         def current():
             return unchanged(snapshot, lease_state) and unchanged(applied, applied_state)
 
-        publisher = os.environ.get('ARC_SUPPORT_PUBLISHER_UID')
         receiver = None
         if publisher is not None:
             if not re.fullmatch(r'[1-9][0-9]{0,9}', publisher) or int(publisher) >= 2**32 - 1:
                 raise ValueError
             uid = int(publisher)
-            prefix = b' '.join((scope.name.encode(), enrollment, generation, boot)) + b' '
+            prefix = scope_prefix + b' '.join((enrollment, generation, boot)) + b' '
             receiver = open_receiver(stack, scope)
             while boot_now() < cutoff and current():
                 initial = receive(receiver, uid, prefix, cutoff, cutoff, current)

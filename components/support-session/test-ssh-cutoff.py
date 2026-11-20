@@ -15,6 +15,9 @@ import unittest
 
 HERE = Path(__file__).resolve().parent
 SECOND = 1_000_000_000
+HOST_INSTANCE = '17171717-1717-1717-1717-171717171717'
+OTHER_INSTANCE = '91919191-9191-9191-9191-919191919191'
+BOOT_ID = Path('/proc/sys/kernel/random/boot_id')
 
 
 def systemctl(*args, check=True):
@@ -39,6 +42,9 @@ class ScopedSSH(unittest.TestCase):
         root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix='proof-', dir=parent)))
         self.prefix = root.name
         self.keys = root
+        self.boot = BOOT_ID.read_text().strip()
+        self.host_credential = root / 'host-instance'
+        self.host_credential.write_text(f'{HOST_INSTANCE} {self.boot}\n')
         self.guard = f'arc-support-lease-{self.prefix}'
         self.server = f'arc-support-sshd-{self.prefix}'
         units = runtime / 'systemd/user'
@@ -87,15 +93,19 @@ class ScopedSSH(unittest.TestCase):
         ]
         return directory, ssh
 
-    def enable_receiver(self, scope, uid):
+    def enable_receiver(self, scope, uid, *, start=True):
         unit = self.keys.parent.parent / 'systemd/user' / f'{self.guard}@{scope.name}.service.d'
         unit.mkdir()
         config = unit / 'publisher.conf'
         self.addCleanup(unit.rmdir)
         self.addCleanup(config.unlink)
-        config.write_text(f'[Service]\nEnvironment=ARC_SUPPORT_PUBLISHER_UID={uid}\n')
+        config.write_text(
+            f'[Service]\nEnvironment=ARC_SUPPORT_PUBLISHER_UID={uid}\n'
+            f'LoadCredential=host-instance:{self.host_credential}\n',
+        )
         systemctl('daemon-reload')
-        systemctl('start', '--no-block', f'{self.server}@{scope.name}.service')
+        if start:
+            systemctl('start', '--no-block', f'{self.server}@{scope.name}.service')
 
     def publish(self, scope, record):
         with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as connection:
@@ -141,12 +151,13 @@ class ScopedSSH(unittest.TestCase):
         unrelated, other_ssh = self.scope('unrelated')
         wrong_peer, wrong_ssh = self.scope('wrong-peer')
         enrollment, grant = '1' * 32, '2' * 32
-        boot = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+        boot = self.boot
         now = boot_now()
         soft, hard = now + 18 * SECOND, now + 22 * SECOND
         for scope, revision in ((revoked, enrollment), (unrelated, '3' * 32),
                                 (wrong_peer, enrollment)):
-            (scope / 'lease').write_text(f'{revision} {grant} {boot} {soft} {hard}\n')
+            host_scope = '' if scope == unrelated else f'{HOST_INSTANCE} {scope.name} '
+            (scope / 'lease').write_text(f'{host_scope}{revision} {grant} {boot} {soft} {hard}\n')
             (scope / 'applied').write_text(f'{revision} {grant}\n')
         self.start(unrelated.name)  # Existing, default-off behavior.
         self.assertFalse((unrelated / 'in').exists())
@@ -159,8 +170,10 @@ class ScopedSSH(unittest.TestCase):
 
         self.enable_receiver(revoked, os.getuid())
         initial = boot_now() + 3 * SECOND
-        prefix = f'{revoked.name} {enrollment} {grant} {boot}'
-        self.assertEqual(self.publish(revoked, f'unrelated {enrollment} {grant} {boot} {initial}\n'),
+        prefix = f'{HOST_INSTANCE} {revoked.name} {enrollment} {grant} {boot}'
+        self.assertEqual(self.publish(revoked, f'{OTHER_INSTANCE} {revoked.name} {enrollment} {grant} {boot} {initial}\n'),
+                         b'NO\n')
+        self.assertEqual(self.publish(revoked, f'{HOST_INSTANCE} unrelated {enrollment} {grant} {boot} {initial}\n'),
                          b'NO\n')
         refused = subprocess.run(ssh + ['true'], text=True, capture_output=True, timeout=4)
         self.assertIn('Connection refused', refused.stderr)
@@ -169,7 +182,7 @@ class ScopedSSH(unittest.TestCase):
         renewed = boot_now() + 11 * SECOND
         self.assertEqual(self.publish(revoked, f'{prefix} {renewed}\n'), b'OK\n')
         self.assertEqual(self.publish(revoked, f'{prefix} {renewed}\n'), b'NO\n')
-        stale = f'{revoked.name} {enrollment} {"9" * 32} {boot}'
+        stale = f'{HOST_INSTANCE} {revoked.name} {enrollment} {"9" * 32} {boot}'
         self.assertEqual(self.publish(revoked, f'{stale} {renewed + SECOND}\n'), b'NO\n')
         self.assertEqual(self.publish(revoked, f'{prefix} {hard}\n'), b'NO\n')
 
@@ -214,7 +227,7 @@ class ScopedSSH(unittest.TestCase):
         # A later deadline for the withdrawn enrollment cannot reopen the listener.
         now = boot_now()
         (revoked / 'lease').write_text(
-            f'{enrollment} {grant} {boot} {now + 20 * SECOND} {now + 24 * SECOND}\n',
+            f'{prefix} {now + 20 * SECOND} {now + 24 * SECOND}\n',
         )
         restart = systemctl('start', f'{self.server}@revoked.service', check=False)
         self.assertNotEqual(restart.returncode, 0, restart.stderr)
@@ -222,15 +235,45 @@ class ScopedSSH(unittest.TestCase):
         self.assertNotEqual(fresh.returncode, 0)
         self.assertIn('Connection refused', fresh.stderr)
 
+    def test_mismatched_stage_cannot_start_the_receiver_or_ssh(self):
+        enrollment, grant, stale = '1' * 32, '2' * 32, '9' * 32
+        other_boot = '00000000-0000-0000-0000-000000000000'
+        cases = {
+            'wrong-host': (OTHER_INSTANCE, 'wrong-host', enrollment, grant, self.boot),
+            'scope': (HOST_INSTANCE, 'different-scope', enrollment, grant, self.boot),
+            'boot': (HOST_INSTANCE, 'boot', enrollment, grant, other_boot),
+            'enrollment': (HOST_INSTANCE, 'enrollment', stale, grant, self.boot),
+            'grant': (HOST_INSTANCE, 'grant', enrollment, stale, self.boot),
+            'stale-pin': (HOST_INSTANCE, 'stale-pin', enrollment, grant, self.boot),
+            'missing-pin': (HOST_INSTANCE, 'missing-pin', enrollment, grant, self.boot),
+        }
+        for name, fields in cases.items():
+            with self.subTest(name=name):
+                scope, ssh = self.scope(name)
+                now = boot_now()
+                (scope / 'lease').write_text(
+                    ' '.join(fields) + f' {now + 12 * SECOND} {now + 18 * SECOND}\n',
+                )
+                (scope / 'applied').write_text(f'{enrollment} {grant}\n')
+                if name == 'stale-pin':
+                    self.host_credential.write_text(f'{HOST_INSTANCE} {other_boot}\n')
+                elif name == 'missing-pin':
+                    self.host_credential.unlink()
+                self.enable_receiver(scope, os.getuid(), start=False)
+                result = systemctl('start', f'{self.server}@{name}.service', check=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse((scope / 'started').exists())
+                refused = subprocess.run(ssh + ['true'], text=True, capture_output=True, timeout=4)
+                self.assertIn('Connection refused', refused.stderr)
+
     def test_authenticated_lease_expires_without_renewal(self):
         scope, ssh = self.scope('expired')
         enrollment, grant = '1' * 32, '2' * 32
-        boot = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
         soft, hard = boot_now() + 12 * SECOND, boot_now() + 18 * SECOND
-        (scope / 'lease').write_text(f'{enrollment} {grant} {boot} {soft} {hard}\n')
+        prefix = f'{HOST_INSTANCE} {scope.name} {enrollment} {grant} {self.boot}'
+        (scope / 'lease').write_text(f'{prefix} {soft} {hard}\n')
         (scope / 'applied').write_text(f'{enrollment} {grant}\n')
         self.enable_receiver(scope, os.getuid())
-        prefix = f'{scope.name} {enrollment} {grant} {boot}'
         initial = boot_now() + 3 * SECOND
         self.assertEqual(self.publish(scope, f'{prefix} {initial}\n'), b'OK\n')
         self.start(scope.name)
