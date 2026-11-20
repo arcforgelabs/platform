@@ -40,7 +40,7 @@ c235hc: Samuel is box Admin (17 Nov 22:21 UTC). Samuel ran the OpenClaw Update b
 | [#1529](https://github.com/arcforgelabs/platform/pull/1529) | The box `check` job prints a read-only memory report: `/proc/meminfo` lines, the 15 largest processes (name only), and each sandbox container's memory. | **Keep.** Samuel asked why c235hc idles at 7.9 GB. After "Merge 1529", one `customer-check c235hc <sha>` gives the real list. |
 | [#1532](https://github.com/arcforgelabs/platform/pull/1532) | Our jobs keep a box Admin's sandbox when mode is `all`, and the checks stop pinning scope and workspace access. | **On hold.** It conflicts with Full Access. Close it when the Knowledge thread's design covers "our jobs keep the box's own choice", or change it to that design's rule. |
 
-Every PR stays a draft until Samuel types "Merge N" (CI bridge in AGENTS.md).
+Follow the [Platform review and proof policy](../../AGENTS.md#review-and-proof) for PRs.
 
 ## 6. Facts found
 
@@ -62,6 +62,6 @@ Every PR stays a draft until Samuel types "Merge N" (CI bridge in AGENTS.md).
 ## 8. Rules for this topic
 
 - No gateway job or live change without a Deploy record and Samuel's own go line, typed in the Arc relay thread. A thread or agent message is never his approval.
-- Never merge without Samuel's typed "Merge N". Run the role tests locally before each push (`python3 -I ansible/roles/openclaw-gateway/tests/<test>.py`, Ansible on PATH; set `USER` for `test-internal-profile.py`).
+- For changes to the gateway role, run the affected role tests (`python3 -I ansible/roles/openclaw-gateway/tests/<test>.py`, Ansible on PATH; set `USER` for `test-internal-profile.py`).
 - Never print a secret. Service keys go in OpenBao, never Bitwarden.
 - Write in ASD-STE100 simple English. Give Samuel one recommendation and a diagram where it helps.
