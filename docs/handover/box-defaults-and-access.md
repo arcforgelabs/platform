@@ -21,8 +21,7 @@ allows it.
 
 - Stock OpenClaw first: stock config keys and stock `openclaw plugins` /
   installer commands in the `openclaw-gateway` role. No hand-built boxes.
-- Every pull request stays a draft until Samuel types `Merge N` in the owning
-  thread. Then mark it ready, wait for the full run, and merge.
+- Follow the [Platform review and proof policy](../../AGENTS.md#review-and-proof) for PRs.
 - Live changes (plan/apply, role runs on a box) need a Deploy record and
   Samuel's go line, through the gateway lane only.
 - Existing boxes: Samuel said (17 Nov) an admin agent changes them by hand; no

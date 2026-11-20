@@ -87,7 +87,7 @@ The steps that are not done yet go in one Deploy record (`docs/tracking.md`). Ru
 
 ## Rules that apply here
 
-- A merge needs Samuel's own typed "Merge N". Keep each PR a draft until then.
+- Follow the [Platform review and proof policy](../../AGENTS.md#review-and-proof) for PRs.
 - A live change needs a Deploy record and Samuel's go.
 - Never print a secret.
 - Keep a downloaded or uploaded archive off chat and logs: it holds the user's agent data and typed keys.
