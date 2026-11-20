@@ -213,12 +213,7 @@ admission, product CI correctness or live application. No apply test exists.
 ## Security team (#1306 step 1h)
 
 `security-team.tf` holds the `arcforgelabs-secops` team (made by hand on 16 Nov 2026; import blocks adopt it), the only code owner of the gate
-files (`.github/CODEOWNERS`). Samuel's account is its only member for now
-(16 Nov 2026); restricted accounts and other people join later, and only Samuel
-sends an invite. It is off (`security_team_enabled = false`) because the
-repository-scoped gateway credentials cannot manage an organization resource.
-The gate lines of CODEOWNERS name `@arcforgelabs/arcforgelabs-secops`. Required review for those paths waits for a member
-who is not the author.
+files (`.github/CODEOWNERS`). The SecOps handle is unstaffed. It flags security-sensitive changes and reserves a route for future external reviews; it does not assign Samuel as a reviewer. The organization resource is unmanaged here (`security_team_enabled = false`) because the repository-scoped gateway credentials cannot manage it. Keep the CI gate for non-maintainers and security warning tags. Do not infer an approval requirement from the handle.
 
 ## New public repo (go-public step 8) — source ready, off
 
