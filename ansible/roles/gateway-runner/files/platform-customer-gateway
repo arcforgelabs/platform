@@ -300,14 +300,14 @@ def roboforge_binding(dest: str, env: dict) -> dict:
     """Read the fixed box's own state; never fall back to shared or print raw output."""
     try:
         outcome = subprocess.run(
-            [PLATFORM_TOFU, "output", "tofu/customers@box-c235hc"],
+            [PLATFORM_TOFU, "roboforge-binding-input"],
             cwd=dest, env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=120)
     except subprocess.TimeoutExpired:
         raise ValueError("c235hc own-state read timed out") from None
     if outcome.returncode:
         raise ValueError("c235hc own-state read failed")
     try:
-        boxes = json.loads(outcome.stdout)["gateways"]["value"]
+        boxes = json.loads(outcome.stdout)
         box = boxes["c235hc"]
         if (set(boxes) != {"c235hc"} or box["account"] != "c235hc" or box["host"] != "prod-gw-c235hc-01"
                 or box["ssh_hostname"] != "c235hc-ssh.arcforge.space" or box["linode_id"] is not None):

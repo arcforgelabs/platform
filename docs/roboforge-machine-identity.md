@@ -97,7 +97,8 @@ inventory or arbitrary command. They are Arc-only; the RoboForge account still
 has only the read-only c0test health wire.
 
 - `1585 roboforge-binding SHA` reads only `tofu/customers@box-c235hc` and
-  returns the box, account, provider server ID, hostname and source. It never
+  reads the named gateways output using plan credentials, and returns only the
+  box, account, provider server ID, hostname and source. It never
   opens SSH or echoes the state. An older state that does not have the
   `server_id` output refuses; this read does not refresh or apply state.
 - `1585 roboforge-install SHA` is named-go. It requires a reviewed
@@ -145,8 +146,26 @@ decision to restore enrollment. No receipt is cleared automatically.
 The existing Team tunnel carries inbound build/support connections. Its
 connector does not carry new connections originating on the Team server.
 Publishing OpenBao or operator SSH as an Access TCP hostname would be a
-second public entry point, even with an Access policy. #986 still forbids
-customer tailnet enrollment, including for temporary support.
+new public entry point, even with an Access policy.
+
+c235hc is Arc Forge’s internal team server, not a third-party customer.
+Its network baseline still comes from the [Team module](../tofu/modules/team-server/README.md):
+the customer order runner selects the bare-metal build, which has customer
+Access ingress and no tailnet. [#986](https://github.com/arcforgelabs/platform/issues/986)
+says “No customer box is on our tailnet, so a stolen customer box cannot
+reach our machines.” Keep that default for the shared build. Internal
+ownership is a reason to authorize one workload separately, not a reason to
+trust the whole box as a deploy runner or to change every Team order.
+
+- **Not implemented in this source:** the outbound client, route, allow
+  policy, and exact-instance enrollment record. The enrollment and
+  withdrawal mechanisms are present; the RoboForge operator is default-off.
+- **Not verified live:** authoritative Vultr instance binding, operator SSH
+  host key, a policy that distinguishes this registration from another
+  registration, and effective allow, deny and withdrawal behavior.
+  [Deploy #1597](https://github.com/arcforgelabs/platform/issues/1597) proves
+  the health helper through Arc, not this route or the RoboForge identity.
+- **Authority:** [Samuel’s decision for #1585](https://github.com/arcforgelabs/platform/issues/1585#issuecomment-7036483291) approves the standing grant for the verified c235hc instance only. The customer baseline is unchanged. Approval is not evidence of activation.
 
 **Candidate:** an outbound [Cloudflare One Client on headless Linux](https://developers.cloudflare.com/cloudflare-one/tutorials/deploy-client-headless-linux/),
 with [private routing](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/private-net/)
@@ -190,13 +209,35 @@ host key configured on prod-forge-gateway's operator listener (normally
 existing owner-managed pin. It is not the SSH certificate CA, the c235hc
 build-transport pin, or the result of an untrusted network key scan.
 
-**Decision if required:** If #986's Cloudflare-only policy does not already
-allow this outbound client, approve only a proof for the named Vultr instance
-and the six private endpoints above, with per-instance withdrawal, no tailnet
-membership and no new public listener. If the exact-instance proof fails,
-leave it unactivated and use the existing Arc operator route for the separate
-#1515 health delivery. No client, connector, network grant, enrollment record
-or policy exception is added by this source cut.
+**Recommendation: one standing workload grant.** Persist the registration,
+not an SSH session or a deploy credential. Scope an infrastructure-side
+connector to host routes for the five configured voters (the stock Agent
+fails over between them) and the operator listener. In the [network policy](https://developers.cloudflare.com/cloudflare-one/traffic-controls/network-policies/),
+pair each destination with its port: TCP 8200 for the voters, TCP 2222
+only for the gateway. Do not allow both ports across all six hosts. Deny
+other private traffic for this registration, and ensure no broader rule
+allows another registration to use these routes. Keep existing ingress
+and ordinary customer policies unchanged.
+
+Bind the registration to the verified instance via the pinned build path.
+Record the registration ID for withdrawal; do not assume that an ID in logs
+is an enforceable traffic selector. Qualify the selector and effective policy
+order against a second registration. Neither a hostname nor a shared token
+is sufficient. On rebuild, registration replacement or address reassignment,
+remove the old allow before the identifier can be reused; do not inherit it.
+Prove a fresh connection after a client restart without issuing a new grant.
+On withdrawal, verify a previously allowed fresh request fails, independently
+of token expiry, and confirm sibling identities and customer ingress still
+work. A completed withdrawal must not silently re-enable the grant; any
+later enrollment is a separate forward change, not rollback.
+
+**Approved destinations:** `prod-forge-openbao`, `prod-forge-openbao-2`,
+`prod-forge-openbao-3`, `prod-forge-openbao-4`, and `prod-forge-openbao-5`
+on TCP 8200 only; `prod-forge-gateway` on TCP 2222 only. Compromise while
+enrolled exposes the listeners and any usable RoboForge credential on the
+box. The gateway still limits that credential to the fixed c0test read;
+there is no shell, deploy authority or customer fleet grant. Leave the allow
+off until registration exclusivity and independent cutoff are demonstrated.
 
 ## Withdrawal
 
