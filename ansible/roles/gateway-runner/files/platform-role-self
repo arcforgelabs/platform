@@ -177,6 +177,40 @@ def record(sha: str, path: str = INSTALLED) -> None:
     os.replace(temp, path)
 
 
+ROBOFORGE_WITHDRAWN = "/etc/arcforge/platform/roboforge-withdrawn"
+ROBOFORGE_IDENTITY = "prod-gw-c235hc-01"
+
+
+def roboforge_withdrawn() -> bool:
+    # Presence, including malformed state, must never allow a new enrollment.
+    return os.path.lexists(ROBOFORGE_WITHDRAWN)
+
+
+def latch_roboforge_withdrawal() -> None:
+    """Latch outside selected source; only a separately reviewed transition may clear it."""
+    if not roboforge_withdrawn():
+        record(ROBOFORGE_IDENTITY, ROBOFORGE_WITHDRAWN)
+        fd = os.open(os.path.dirname(ROBOFORGE_WITHDRAWN), os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
+def require_roboforge_staff_source(dest: str) -> None:
+    """With the OpenBao lock held, refuse any staff tree that could restore access."""
+    marker = os.path.join(dest, "scripts/openbao/roboforge-withdrawn")
+    if os.path.lexists(marker):
+        if os.path.islink(marker) or not os.path.isfile(marker):
+            raise Refused("invalid RoboForge withdrawal marker")
+        with open(marker) as stream:
+            if stream.read() != ROBOFORGE_IDENTITY + "\n":
+                raise Refused("invalid RoboForge withdrawal marker")
+        latch_roboforge_withdrawal()
+    elif roboforge_withdrawn():
+        raise Refused("RoboForge withdrawal is latched; use reviewed withdrawal-aware staff source")
+
+
 def resolve(github, repo: str, token: str, ref: str) -> str:
     """The commit to run: main's newest commit for "main", read once, or the
     given commit when it is on main. Every later step uses the commit, so one

@@ -38,7 +38,11 @@ esac
 IFS= read -r key || true
 [[ "$key" =~ ^[A-Za-z0-9+/]{20,}={0,2}$ ]] || die "stdin is not a base64 recovery key; nothing done"
 if [ "$mode" = staff ]; then
-  "$REPO/scripts/openbao/configure-staff.sh" --check
+  # A reviewed RoboForge withdrawal must cut access even when unrelated
+  # staff JWT pins fail preflight; configure-staff runs cutoff first.
+  if [ ! -f "$REPO/scripts/openbao/roboforge-withdrawn" ]; then
+    "$REPO/scripts/openbao/configure-staff.sh" --check
+  fi
 elif [ "$mode" = strayroot ]; then
   :
 else

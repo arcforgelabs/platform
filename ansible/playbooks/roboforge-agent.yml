@@ -1,0 +1,236 @@
+---
+# Only platform-customer-gateway's fixed #1585 job supplies the inventory.
+- name: Manage the RoboForge Agent on the bound Team instance
+  hosts: prod-gw-c235hc-01
+  gather_facts: false
+  become: true
+  no_log: true
+  vars:
+    openbao_agent_enabled: true
+    openbao_agent_prepare_only: true
+    openbao_agent_proxy_port: 0
+    openbao_agent_token_readers: [openclaw]
+    openbao_agent_addr: "{{ roboforge_healthy_voters[0].item }}"
+    openbao_agent_addrs: "{{ roboforge_origins }}"
+  tasks:
+    - name: Verify the provisioned hostname and provider instance ID
+      block:
+        - name: Read the static hostname
+          ansible.builtin.command:
+            argv: [/usr/bin/hostnamectl, --static]
+          register: roboforge_hostname
+          changed_when: false
+        - name: Read the provisioned instance ID
+          ansible.builtin.command:
+            argv: [/usr/bin/cloud-init, query, instance_id]
+          register: roboforge_instance
+          changed_when: false
+        - name: Require the exact hostname and instance ID
+          ansible.builtin.assert:
+            that:
+              - roboforge_hostname.stdout == inventory_hostname
+              - roboforge_instance.stdout == roboforge_server_id
+
+    - name: Check both private destinations before issuing anything
+      when: not roboforge_withdraw
+      block:
+        - name: Verify an OpenBao voter over end-to-end HTTPS
+          ansible.builtin.uri:
+            url: "{{ item }}/v1/sys/health"
+            use_proxy: false
+            follow_redirects: none
+            status_code: [200, 429]
+            timeout: 5
+          loop: "{{ roboforge_origins }}"
+          register: roboforge_voters
+          ignore_errors: true
+
+        - name: Select the reachable voters
+          ansible.builtin.set_fact:
+            roboforge_healthy_voters: "{{ roboforge_voters.results | selectattr('status', 'defined') | selectattr('status', 'in', [200, 429]) | list }}"
+
+        - name: Require an unsealed voter
+          ansible.builtin.assert:
+            that: roboforge_healthy_voters | length > 0
+
+        - name: Inspect existing Agent custody before touching this host
+          ansible.builtin.stat:
+            path: "{{ item }}"
+          loop:
+            - /etc/openbao-agent/machine.pem
+            - /etc/openbao-agent/machine.crt
+            - /etc/openbao-agent/machine.key
+            - /var/lib/roboforge-agent-enrollment/withdrawn
+            - /var/lib/roboforge-agent-enrollment/reconcile-issuer
+            - /var/lib/roboforge-agent-enrollment/pending
+            - /var/lib/roboforge-agent-enrollment/enrolled
+            - /run/openbao-agent/token
+            - /run/roboforge-agent-enrollment
+          register: roboforge_existing
+
+        - name: Check whether the Agent is already running
+          ansible.builtin.command:
+            argv: [/usr/bin/systemctl, is-active, openbao-agent.service]
+          register: roboforge_agent_activity
+          changed_when: false
+          failed_when: roboforge_agent_activity.rc not in [3, 4]
+
+        - name: Refuse to replace active or unreconciled custody
+          ansible.builtin.assert:
+            that: roboforge_existing.results | selectattr('stat.exists') | list | length == 0
+
+        - name: Create root-only enrollment state and the systemd drop-in directory
+          ansible.builtin.file:
+            path: "{{ item.path }}"
+            state: directory
+            owner: root
+            group: root
+            mode: "{{ item.mode }}"
+          loop:
+            - {path: /var/lib/roboforge-agent-enrollment, mode: "0700"}
+            - {path: /etc/systemd/system/openbao-agent.service.d, mode: "0755"}
+            - {path: /usr/local/libexec, mode: "0755"}
+
+        - name: Install the reviewed operator client
+          ansible.builtin.copy:
+            src: "{{ playbook_dir }}/../../scripts/gateway/operator-client.py"
+            dest: /usr/local/libexec/roboforge-operator-client.py
+            owner: root
+            group: root
+            mode: "0644"
+
+        - name: Install public trust and route settings
+          ansible.builtin.copy:
+            content: "{{ item.content }}"
+            dest: "/etc/arcforge/{{ item.name }}"
+            owner: root
+            group: root
+            mode: "0644"
+          loop:
+            - name: roboforge-operator-known-hosts
+              content: "[{{ roboforge_gateway }}]:2222 {{ roboforge_gateway_key }}\n"
+            - name: roboforge-operator.json
+              content: >-
+                {{ {'machine_identity': inventory_hostname,
+                    'gateway_host': roboforge_gateway,
+                    'known_hosts': '/etc/arcforge/roboforge-operator-known-hosts',
+                    'machine_token_file': '/run/openbao-agent/token',
+                    'openbao_addr': roboforge_origins} | to_nice_json }}
+
+        - name: Verify the pinned operator host through encrypted SSH key exchange
+          ansible.builtin.script:
+            cmd: "../files/roboforge-verify-operator-ssh {{ roboforge_gateway }} 2222 /etc/arcforge/roboforge-operator-known-hosts"
+          changed_when: false
+
+        - name: Install the fixed enrollment owner and Agent admission guard
+          ansible.builtin.copy:
+            src: "{{ item.src }}"
+            dest: "{{ item.dest }}"
+            owner: root
+            group: root
+            mode: "{{ item.mode }}"
+          loop:
+            - {src: ../files/roboforge-agent-enrollment, dest: /usr/local/libexec/roboforge-agent-enrollment, mode: "0755"}
+            - {src: ../files/roboforge-agent-guard.conf, dest: /etc/systemd/system/openbao-agent.service.d/roboforge.conf, mode: "0644"}
+
+        - name: Prepare the stock Agent without starting it or issuing a certificate
+          ansible.builtin.include_role:
+            name: openbao-agent
+
+        - name: Issue one first leaf and record its public serial on the controller
+          ansible.builtin.command:
+            argv: ["{{ playbook_dir }}/../../scripts/openbao/issue-machine-cert.sh", prod-gw-c235hc-01]
+          delegate_to: localhost
+          become: false
+          register: roboforge_leaf
+          environment:
+            PLATFORM_ROBOFORGE_ISSUE_RECEIPT: "{{ lookup('ansible.builtin.env', 'PLATFORM_ROBOFORGE_ISSUE_RECEIPT') }}"
+
+        - name: Hand the leaf through pipelined stdin to host-owned activation
+          ansible.builtin.command:
+            argv:
+              - /usr/bin/systemd-run
+              - --unit=roboforge-agent-enrollment
+              - --pipe
+              - --wait
+              - --quiet
+              - --property=RuntimeDirectory=roboforge-agent-enrollment
+              - --property=RuntimeDirectoryMode=0700
+              - --property=RuntimeMaxSec=90
+              - --property=TimeoutStopSec=40
+              - --property=LimitCORE=0
+              - --property=ExecStopPost=/usr/local/libexec/roboforge-agent-enrollment rollback
+              - /usr/local/libexec/roboforge-agent-enrollment
+              - activate
+            stdin: "{{ (roboforge_leaf.stdout | from_json).certificate }}\n{{ (roboforge_leaf.stdout | from_json).private_key }}"
+          vars:
+            ansible_pipelining: true
+
+    - name: Withdraw host-local Agent and client custody
+      when: roboforge_withdraw
+      block:
+        - name: Create root-only withdrawal state and helper directory
+          ansible.builtin.file:
+            path: "{{ item.path }}"
+            mode: "{{ item.mode }}"
+            state: directory
+            owner: root
+            group: root
+          loop:
+            - {path: /var/lib/roboforge-agent-enrollment, mode: "0700"}
+            - {path: /usr/local/libexec, mode: "0755"}
+
+        - name: Install the fixed owner even when no Agent was previously installed
+          ansible.builtin.copy:
+            src: ../files/roboforge-agent-enrollment
+            dest: /usr/local/libexec/roboforge-agent-enrollment
+            owner: root
+            group: root
+            mode: "0755"
+
+        - name: Latch withdrawal on the bound host before removing custody
+          ansible.builtin.command:
+            argv: [/usr/local/libexec/roboforge-agent-enrollment, mark-withdrawn]
+
+        - name: Stop the transient enrollment before removing its guard
+          ansible.builtin.command:
+            argv: [/usr/bin/systemctl, stop, roboforge-agent-enrollment.service]
+          register: roboforge_stop_attempt
+          failed_when: >-
+            roboforge_stop_attempt.rc != 0 and
+            'not loaded' not in roboforge_stop_attempt.stderr
+          changed_when: roboforge_stop_attempt.rc == 0
+
+        - name: Reconcile pending custody before generic host cleanup
+          ansible.builtin.command:
+            argv: [/usr/local/libexec/roboforge-agent-enrollment, rollback]
+
+        - name: Inspect the Agent units installed by this role
+          ansible.builtin.stat:
+            path: "/etc/systemd/system/{{ item }}"
+          loop: [openbao-agent-failover.timer, openbao-agent-failover.service, openbao-agent.service]
+          register: roboforge_units
+
+        - name: Stop the timer and its worker before stopping the Agent
+          ansible.builtin.systemd_service:
+            name: "{{ item.item }}"
+            enabled: "{{ false if item.item != 'openbao-agent-failover.service' else omit }}"
+            state: stopped
+          loop: "{{ roboforge_units.results }}"
+          when: item.stat.exists
+
+        - name: Remove only the Agent's local custody and this client
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: absent
+          loop:
+            - /etc/openbao-agent/machine.pem
+            - /etc/openbao-agent/machine.crt
+            - /etc/openbao-agent/machine.key
+            - /etc/openbao-agent/agent.hcl
+            - /var/lib/roboforge-agent-enrollment/enrolled
+            - /run/openbao-agent/token
+            - /run/openbao-agent/addr.env
+            - /etc/arcforge/roboforge-operator.json
+            - /etc/arcforge/roboforge-operator-known-hosts
+            - /usr/local/libexec/roboforge-operator-client.py

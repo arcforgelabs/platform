@@ -234,7 +234,9 @@ def main(argv: list[str]) -> int:
         return publish_all(sha)
     rs = load_role_self()
     try:
-        rs.host_lock("openbao")  # target first: a waiter holds no role lock
+        openbao_lock = rs.host_lock("openbao")  # target first: a waiter holds no role lock
+        staff_write = step in ("staff", "raft-staff")
+        issuer_lock = rs.host_lock("roboforge-issuer") if staff_write else None
         rs.host_lock(rs.ROLE_LOCK, shared=True)
         import json
         with open(rs.CONFIG) as f:
@@ -243,6 +245,9 @@ def main(argv: list[str]) -> int:
         plan_source = rs.load("platform_plan_source", f"{rs.LIBEXEC}/platform-plan-source")
         token = token_tool.installation_token({"contents": "read"})
         sha = rs.resolve(token_tool.github, repo, token, sha)
+        if staff_write:
+            # Old staff scripts could recreate the machine role and signer.
+            rs.not_older(token_tool.github, repo, token, sha)
         os.makedirs(WORK, mode=0o700, exist_ok=True)
         dest = os.path.join(WORK, "src", sha)
         shutil.rmtree(dest, ignore_errors=True)
@@ -250,6 +255,8 @@ def main(argv: list[str]) -> int:
         with plan_source.tarball(repo, token, sha) as stream:
             base = repo.replace("/", "-")
             rs.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+        if staff_write:
+            rs.require_roboforge_staff_source(dest)
         out = os.path.join(WORK, "out", f"{sha}-{step}")
         if step == "drill-token-mint":
             credential = os.path.join(out, "secrets", "openbao", "drill-transit-token.sops.yaml")
@@ -277,7 +284,8 @@ def main(argv: list[str]) -> int:
     if step in DRILL_HOST:
         return drill_host(step, dest, env)
     cwd, cmd = STEPS[step]
-    rc = subprocess.run(cmd, cwd=os.path.join(dest, cwd), env=env).returncode
+    inherited_locks = (openbao_lock, issuer_lock) if staff_write else ()
+    rc = subprocess.run(cmd, cwd=os.path.join(dest, cwd), env=env, pass_fds=inherited_locks).returncode
     return 1 if publish(out) and rc == 0 else rc
 
 

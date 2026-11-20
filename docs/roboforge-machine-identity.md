@@ -67,55 +67,156 @@ its Deploy record. Dependencies below are not permission to bypass a refusal.
    pins and openclaw service identity. A human support grant is not an agent
    credential.
 2. Through the existing admitted gateway staff ceremony, run the reviewed
-   platform-openbao staff SHA owner with Samuel's YubiKey approval. It installs
-   this policy/CN/signer without replacing the CA. Record only verified public
+   platform-openbao staff SHA owner with Samuel's YubiKey approval and the
+   separately reviewed exact-instance record. Without that record the staff
+   setup does not grant RoboForge issuance, auth or signing. Record only verified public
    CA fingerprint/source, no leaf keys.
-3. Resolve the network enrollment gap below first. The existing Tailscale
-   owner documents the missing route; no speculative tag, grant or device is
-   added. Proposed least-privilege egress is only OpenBao TCP 8200 and gateway
-   OpenSSH TCP 2222. It needs independent review of the current no-customer-
-   tailnet contract; do not widen tag:customer or alias Haven/Aegis. Infrastructure
-   reaches c235hc through existing Access; no inbound team SSH grant is needed.
-4. Supply the missing exact-instance Agent installer below in reviewed source.
-   Use it to install the stock Agent and deliver a NEW first certificate through
-   the existing issuer, using no_log in-memory custody. Admit CN/key/policy before
-   Agent activation; verify token ownership and the openclaw reader. Starting or
-   restarting that Agent is a separate admitted effect; no Gateway restart.
+3. Resolve the private path below without adding a tailnet join or a public
+   hostname for OpenBao. Validate allow and deny at the actual connection owner.
+4. Once the connection is ready, the fixed Agent-only wire below installs the
+   stock Agent and client. The pinned operator handshake and client staging
+   precede first issuance. The host-local activation checks the actual Agent
+   token before making it readable. It never restarts the OpenClaw Gateway.
 5. A reviewed activation PR sets only RoboForge enable/public CA. Existing Arc
    role-run SHA installs account/selector/sudo/owner shelf on prod-forge-gateway;
    tools-run alone is insufficient. Keep Aegis disabled. Verify complete effective
    sshd/sudo restrictions, fingerprints, public CA and ordinary operator access.
-6. Install/use the same reviewed client with owner-controlled non-secret config
-   on c235hc: exact identity, gateway host, pinned known_hosts, HTTPS OpenBao
-   voter origins and /run/openbao-agent/token. The stock sink stays
-   openbao-agent:openbao-token 0640; no token in config or copied elsewhere.
+6. Use the installed client and root-owned config on c235hc. A new OpenClaw-user
+   process must inherit the authorized supplementary token group; do not restart
+   the Gateway to change an existing process's credentials.
 7. From the actual team server request admit customer-health c0test SHA, then
    one job-start-as roboforge customer-health c0test SHA. Retain/read the job
    ID to done. Prove shell/plain-key/wrong-principal/forwarding/Arc-job denials.
    Unknown/lost means reconcile, never blind retry. Record real transport/account,
    source, sanitized state and receipt. Only that closes live proof; no #1515 replay.
 
-## Concrete missing routes — not a solved access blocker
+## Fixed operations for the initial admitted operator
 
-**No current team tailnet enrollment:** tofu/modules/team-server README, main.tf
-and cloud-init explicitly provide NO tailnet; Access is its only inbound route.
-This tuple cannot reach private OpenBao/gateway origins without enrollment.
-The existing #986 isolation contract actively removes customer tailnet
-enrollment, so neither an ad-hoc join nor an inert policy-only grant solves it.
-No public OpenBao listener or alternate denied route is introduced. Smallest proposed next
-route: an exact-instance gateway-owned installation over existing Access/build
-transport, using stock Tailscale and an admitted controlled enrollment owner,
-with quarantine/tag contract and existing plan limits verified. Never invent a
-join credential, copy Haven enrollment or broaden customer-wide egress.
+All wires take a full reviewed main SHA and have no caller-supplied target,
+inventory or arbitrary command. They are Arc-only; the RoboForge account still
+has only the read-only c0test health wire.
 
-**No first-Agent installer targets c235hc:** platform-openbao agent runs
-playbooks/openbao-agent.yml on openbao_agents (currently Haven), not the pending
-group. Customer lifecycle has no Agent-only mode. Enabling the pending row alone
-does nothing. Smallest proposed source follow-up: fixed c235hc/instance-bound
-Agent-only mode on platform-customer-gateway, retaining reviewed-main,
-account/state, strict-pin Access transport and no_log issuer delegation, without
-customer role/apply or Gateway restart. Also install reviewed client/non-secret
-owner-controlled config. A generic shell/playbook override is not a substitute.
+- `1585 roboforge-binding SHA` reads only `tofu/customers@box-c235hc` and
+  returns the box, account, provider server ID, hostname and source. It never
+  opens SSH or echoes the state. An older state that does not have the
+  `server_id` output refuses; this read does not refresh or apply state.
+- `1585 roboforge-install SHA` is named-go. It requires a reviewed
+  `hosts/prod-gw-c235hc-01/operator-enrollment.json` with the exact Vultr
+  `server_id` and the trusted Ed25519 `gateway_host_key`. No such record is
+  shipped here. The play connects through the existing build Access transport
+  with its enrolled host pin, and checks the static hostname and cloud-init
+  Vultr instance ID before any remote mutation. It verifies HTTPS to an unsealed
+  voter and proves the operator SSH host key via a separate pinned OpenSSH
+  handshake before the issuer runs. Neither proves route isolation or signed
+  operation admission.
+- `1585 roboforge-withdraw SHA` is named-go and uses the same instance and
+  host pin, without requiring the OpenBao path. It stops the Agent and failover
+  units and removes the fixed local key, token, and client files. It does not
+  remove packages or touch OpenClaw Gateway.
 
-These owners need implementation and independent review before live activation.
-This PR intentionally does not claim #1585 is delivered.
+### Failed or interrupted first issuance
+
+The controller records the attempt time and, when returned, the public leaf
+serial in root-only /var/lib/platform-customer-gateway/roboforge-issue.receipt.
+The issuer itself holds a dedicated lock through the request and logout;
+staff cutoff and host withdrawal take the same lock. A missing serial means
+the issuer result is unknown, not that it issued nothing.
+The 15-minute bootstrap leaf goes through pipelined SSH stdin, not Ansible
+copy-content staging. The target receives it in root-only volatile storage and
+writes only the Agent's final mode-0600 PEM to disk. The shared Haven/Aegis
+role still uses the stock no-log Ansible copy and is not covered by this claim.
+
+The target systemd transaction runs independently of the SSH caller. Pending
+custody cannot expose a token to OpenClaw. A failed or timed-out activation
+stops the Agent, attempts self-revocation and removes its uncommitted PEM; on
+a power loss the boot guard refuses startup and clears pending custody.
+An absent sink, unconfirmed revocation or stop failure leaves a separate
+issuer reconciliation marker; local cleanup alone does not prove revocation. A lost
+reply can instead mean activation committed: check host state rather than
+repeat issuance or overwrite healthy custody. If only token directory
+publication or timer enablement failed, reconcile the committed service and
+its startup guard through the admitted owner, without issuing another key.
+Staff reconciles the issuer
+receipt, outstanding certs and accessors before any separately reviewed
+decision to restore enrollment. No receipt is cleared automatically.
+
+## Remaining private connection
+
+The existing Team tunnel carries inbound build/support connections. Its
+connector does not carry new connections originating on the Team server.
+Publishing OpenBao or operator SSH as an Access TCP hostname would be a
+second public entry point, even with an Access policy. #986 still forbids
+customer tailnet enrollment, including for temporary support.
+
+**Candidate:** an outbound [Cloudflare One Client on headless Linux](https://developers.cloudflare.com/cloudflare-one/tutorials/deploy-client-headless-linux/),
+with [private routing](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/private-net/)
+at the infrastructure side and Gateway policies that default-deny this device
+outside the exact OpenBao voters (TCP 8200) and operator SSH (TCP 2222). Preserve
+the origin TLS names and certificates and the pinned native SSH host key; do
+not enable TLS interception, advertise customer routes, or grant access to
+a whole subnet. A split-tunnel profile chooses traffic to send, not traffic
+the provider authorizes. Confirm routes and DNS with the origin owners.
+
+- A unique, short-lived enrollment token narrows initial custody. It is still
+  reusable while valid, and service-token devices do not have per-user policy
+  selectors. Do not grant access on token identity or a self-reported hostname.
+  Bind the one enrolled device to the verified Vultr instance during bootstrap;
+  require a policy selector tied to that registration, such as its exclusive
+  virtual source IP with reassignment handled, or a [Linux client certificate
+  posture check](https://developers.cloudflare.com/cloudflare-one/reusable-components/posture-checks/client-checks/client-certificate/)
+  backed by an issuance scope exclusive to that instance. Posture alone is not
+  hardware attestation. If the grant cannot distinguish a second registration,
+  or the organization requires non-copyable machine identity and cannot prove
+  it, keep the route disabled.
+- Remove the instance's allow rule before deleting its exact
+  [Cloudflare registration](https://developers.cloudflare.com/api/resources/zero_trust/subresources/devices/subresources/registrations/methods/revoke/);
+  retire the dedicated bootstrap token to prevent re-enrollment. Prove a new
+  connection fails, check existing sessions explicitly, and show that sibling
+  devices and existing customer ingress still work. Keep this withdrawal
+  separate from OpenBao and SSH trust withdrawal.
+- [Cloudflare Mesh node](https://developers.cloudflare.com/mesh/concepts/) is
+  bidirectional and supports multiple replicas under one node identity. Its
+  node token and stable Mesh IP are not an exact-server binding. Do not use a
+  replicated node or a subnet connector on this customer box.
+
+**Owners:** Samuel owns the Cloudflare account; Platform SecOps owns review of
+the operator boundary. Arc retains initial bootstrap through the existing
+prod-forge-gateway deployment owner. For the Vultr UUID, obtain the ID of
+`vultr_bare_metal_server.gateway` for c235hc from its own customer stack
+(`tofu/customers@box-c235hc`); reconcile against the Vultr bare-metal inventory
+and the pinned host's cloud-init instance ID. If the output is not yet in
+state, use the Vultr inventory through its owner; do not apply to obtain a
+read-only observation. For the SSH public host pin, use the actual Ed25519
+host key configured on prod-forge-gateway's operator listener (normally
+`/etc/ssh/ssh_host_ed25519_key.pub`), verified by the gateway owner against an
+existing owner-managed pin. It is not the SSH certificate CA, the c235hc
+build-transport pin, or the result of an untrusted network key scan.
+
+**Decision if required:** If #986's Cloudflare-only policy does not already
+allow this outbound client, approve only a proof for the named Vultr instance
+and the six private endpoints above, with per-instance withdrawal, no tailnet
+membership and no new public listener. If the exact-instance proof fails,
+leave it unactivated and use the existing Arc operator route for the separate
+#1515 health delivery. No client, connector, network grant, enrollment record
+or policy exception is added by this source cut.
+
+## Withdrawal
+
+Reconcile retained jobs first; denial does not cancel running jobs. For the
+separate SSH account, normal role reconciliation requires both
+`enabled=false` and `revoke=true`. For OpenBao, put the exact hostname in the
+reviewed `scripts/openbao/roboforge-withdrawn` marker and run the existing
+staff ceremony at that reviewed SHA. It removes only the RoboForge cert-auth,
+issuance and signer roles and policy, revokes matching token accessors and PKI
+leaves, and preserves both shared CAs and sibling identities. Cutoff runs
+before JWT pin validation and other staff writes and is reported separately
+from cleanup. If later staff validation fails, the cutoff is not undone. The installed
+staff launcher refuses revisions older than its installed source floor. Once
+withdrawal is declared or the fixed host withdrawal is requested, a root-owned
+latch outside source survives later checkouts; staff source without the
+withdrawal declaration cannot run and install always refuses. The host also
+latches withdrawal before removing local custody and refuses a queued
+activation or service start independently of the controller. No clear or
+re-enrollment operation is provided. Already-signed SSH certificates are handled by removing account
+trust, not by rotating the shared CA. Use the fixed host withdrawal operation
+and the eventual network owner's exact-instance withdrawal separately.

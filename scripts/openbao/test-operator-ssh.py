@@ -4,6 +4,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import shutil
 import ssl
 import types
 from pathlib import Path
@@ -88,8 +89,68 @@ class CertificateTests(unittest.TestCase):
 
     @classmethod
     def configure(cls):
-        subprocess.run(["bash", str(ROOT / "scripts/openbao/configure-operator-ssh.sh")], env=cls.env,
+        cls.bootstrap = cls.dir / "source"
+        shutil.copytree(ROOT / "scripts/openbao", cls.bootstrap / "scripts/openbao", dirs_exist_ok=True)
+        enrollment = cls.bootstrap / "hosts/prod-gw-c235hc-01"
+        enrollment.mkdir(parents=True, exist_ok=True)
+        (enrollment / "operator-enrollment.json").write_text("{}")
+        subprocess.run(["bash", str(cls.bootstrap / "scripts/openbao/configure-operator-ssh.sh")], env=cls.env,
                        check=True, capture_output=True, timeout=10)
+
+    def test_withdrawal_cuts_only_roboforge_tokens_leaves_and_signer(self):
+        # Separate source checkout fixture; never add the withdrawal marker to
+        # the real checkout. Run the same staff owner twice to prove reconciliation.
+        with tempfile.TemporaryDirectory() as source:
+            scripts = Path(source) / "scripts/openbao"
+            shutil.copytree(self.bootstrap, source, dirs_exist_ok=True)
+            subprocess.run(["bao", "auth", "enable", "cert"], check=True,
+                           capture_output=True, env=self.env)
+            staff = ["bash", str(scripts / "configure-staff.sh")]
+            subprocess.run(staff, check=True, capture_output=True, env=self.env)
+            identity = "prod-gw-c235hc-01"
+            leaf = self.api(f"pki-machines/issue/{identity}", {"common_name": identity})["data"]
+            haven = self.api("pki-machines/issue/prod-arc-haven", {"common_name": "prod-arc-haven"})["data"]
+            pem = self.dir / "withdrawal-fixture.pem"
+            pem.write_text(leaf["certificate"] + "\n" + leaf["private_key"])
+            context = ssl.create_default_context(cafile=self.env["BAO_CACERT"])
+            context.load_cert_chain(pem)
+            url = self.url + "/v1/auth/cert/login"
+            def login():
+                request = urllib.request.Request(url, data=json.dumps({"name": identity}).encode())
+                with urllib.request.urlopen(request, context=context, timeout=5) as response:
+                    return json.load(response)["auth"]["client_token"]
+            token = login()
+            key = subprocess.check_output(["bao", "read", "-field=public_key", "ssh-operators/config/ca"], env=self.env)
+            (scripts / "roboforge-withdrawn").write_text(identity + "\n")
+            try:
+                for pins_broken in (True, False):
+                    env = dict(self.env)
+                    if pins_broken:
+                        bad_pins = Path(source) / "broken-staff-pins.json"
+                        bad_pins.write_text("{}")
+                        env["OPENBAO_STAFF_JWT_FILE"] = str(bad_pins)
+                    completed = subprocess.run(staff, capture_output=True, text=True, env=env)
+                    if pins_broken:
+                        self.assertNotEqual(completed.returncode, 0)
+                        self.assertIn("RoboForge cert auth, issuer, signer and policy cut off", completed.stdout)
+                        self.assertIn("needs bound_issuer", completed.stderr)
+                    else:
+                        self.assertEqual(completed.returncode, 0, completed.stderr)
+                    with self.assertRaises(urllib.error.HTTPError):
+                        login()
+                    with self.assertRaises(urllib.error.HTTPError):
+                        self.api("auth/token/lookup-self", token=token)
+                    with self.assertRaises(urllib.error.HTTPError):
+                        self.api(f"pki-machines/issue/{identity}", {"common_name": identity})
+                    with self.assertRaises(urllib.error.HTTPError):
+                        self.api("ssh-operators/roles/roboforge")
+                    self.assertGreater(self.api("pki-machines/cert/" + leaf["serial_number"])["data"]["revocation_time"], 0)
+                    self.assertEqual(self.api("pki-machines/cert/" + haven["serial_number"])["data"]["revocation_time"], 0)
+                    self.assertEqual(subprocess.check_output(["bao", "read", "-field=public_key", "ssh-operators/config/ca"], env=self.env), key)
+                    self.api("ssh-operators/sign/openclaw", {"public_key": self.public}, self.token)
+            finally:
+                subprocess.run(["bash", str(self.bootstrap / "scripts/openbao/configure-staff.sh")],
+                               check=True, capture_output=True, env=self.env)
 
     def test_signer_limits_and_private_ca_administration_denied(self):
         signed = self.api("ssh-operators/sign/openclaw", {"public_key": self.public,

@@ -7,6 +7,7 @@ The optional tree enables red/green against a trusted archived base.
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import subprocess
 import sys
@@ -45,7 +46,12 @@ with tempfile.TemporaryDirectory(prefix='agent-admission-') as tmp:
             time.sleep(.05)
         run(['bao', 'auth', 'enable', 'cert'], env=env)
         # Exercise the actual role owner; no production endpoint or root token.
-        run([str(ROOT / 'scripts/openbao/configure-staff.sh')], env=env)
+        source = work / 'source'
+        shutil.copytree(ROOT / 'scripts/openbao', source / 'scripts/openbao')
+        enrollment = source / 'hosts' / ROBOFORGE
+        enrollment.mkdir(parents=True)
+        (enrollment / 'operator-enrollment.json').write_text('{}')
+        run([str(source / 'scripts/openbao/configure-staff.sh')], env=env)
         for name in (HAVEN, AEGIS, ROBOFORGE):
             configured = json.loads(run(['bao', 'read', '-format=json', f'auth/cert/certs/{name}'], env=env).stdout)
             assert configured['data']['token_explicit_max_ttl'] == 3600, 'machine token hard cap missing'

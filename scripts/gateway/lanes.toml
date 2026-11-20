@@ -147,6 +147,24 @@ why = "box set-up at reviewed main"
 owner = "Samuel"
 control = "runs only reviewed main at a named commit; a Deploy record names the job"
 
+[job."customer-gateway.roboforge-binding"]
+lane = "no-stop"
+why = "inspect the fixed Team instance binding before enrollment"
+owner = "Samuel"
+control = "reviewed main, c235hc own-state output only; no provider write or host connection"
+
+[job."customer-gateway.roboforge-install"]
+lane = "named-go"
+why = "install the Agent and bounded client on the exact reviewed Team instance"
+owner = "Samuel"
+control = "fixed host and strict pin; requires instance and private-path checks before issuance"
+
+[job."customer-gateway.roboforge-withdraw"]
+lane = "named-go"
+why = "stop the Agent and withdraw host-local custody on the exact reviewed Team instance"
+owner = "Samuel"
+control = "fixed host and strict pin; no other customer service or provider change"
+
 [job."customer-gateway.bubblewrap-only"]
 lane = "named-go"
 why = "one-time bubblewrap package repair on c235hc without applying the customer role"

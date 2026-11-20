@@ -56,6 +56,39 @@ class IntegrationTests(unittest.TestCase):
             with self.assertRaises(client.Refused):
                 client.request(bad, config)
 
+    def test_instance_binding_is_a_fixed_arc_read(self):
+        sha = "a" * 40
+        wire = "1585 roboforge-binding " + sha
+        rows = forced.commands(wire)
+        self.assertEqual(rows, [("/usr/local/sbin/platform-customer-gateway", "roboforge-binding", "c235hc", sha)])
+        self.assertFalse(forced.needs_go(rows))
+        self.assertTrue(forced.admitted(rows, "arc-operator"))
+        self.assertFalse(forced.admitted(rows, "aegis-operator"))
+        self.assertFalse(forced.admitted(rows, "roboforge-operator"))
+        with self.assertRaisesRegex(KeyError, "gateway_host"):
+            client.request(wire, {"machine_identity": "prod-arc-haven"})
+        for bad in (wire + " c0test", wire.replace(sha, "main"), wire.replace(sha, sha[:7])):
+            with self.assertRaises(ValueError):
+                forced.commands(bad)
+            with self.assertRaisesRegex(client.Refused, "invalid command"):
+                client.request(bad, {})
+
+    def test_instance_writes_need_exact_named_go_and_remain_arc_only(self):
+        sha = "a" * 40
+        for mode in ("roboforge-install", "roboforge-withdraw"):
+            wire = f"1585 {mode} {sha}"
+            rows = forced.commands(wire)
+            self.assertEqual(rows, [("/usr/local/sbin/platform-customer-gateway", mode, "c235hc", sha)])
+            self.assertEqual(forced.gate(wire, rows), (forced.GO_CLAIM, forced.go_hash(wire)))
+            self.assertTrue(forced.admitted(rows, "arc-operator"))
+            self.assertFalse(forced.admitted(rows, "aegis-operator"))
+            self.assertFalse(forced.admitted(rows, "roboforge-operator"))
+            with self.assertRaisesRegex(client.Refused, "health only"):
+                client.request(wire, {"machine_identity": "prod-gw-c235hc-01"})
+            for invalid in (f"1585 {mode} main", f"1585 {mode} c0test {sha}"):
+                with self.assertRaises(ValueError):
+                    forced.commands(invalid)
+
     def test_bubblewrap_job_is_fixed_to_c235hc_and_named_go(self):
         sha = "a" * 40
         wire = "customer-bubblewrap-only c235hc " + sha
