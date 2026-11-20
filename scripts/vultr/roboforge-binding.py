@@ -21,15 +21,13 @@ def unique_server(page):
     return matches[0]["id"]
 
 
-def observe(profile):
-    keys = [line.rstrip("\n").partition("=")[2] for line in profile
-            if line.startswith("TF_VAR_vultr_api_key=")]
-    if len(keys) != 1 or not keys[0]:
-        raise ValueError("no unique customer plan read credential")
+def observe(key):
+    if not key or not key.isascii() or not key.isprintable():
+        raise ValueError("invalid read credential")
     conn = http.client.HTTPSConnection("api.vultr.com", timeout=20)
     try:
         conn.request("GET", "/v2/bare-metals?per_page=500",
-                     headers={"Authorization": "Bearer " + keys[0]})
+                     headers={"Authorization": "Bearer " + key})
         response = conn.getresponse()
         if response.status != 200:
             raise ValueError("provider read refused")
@@ -46,6 +44,6 @@ if __name__ == "__main__":
     try:
         if len(sys.argv) != 1:
             raise ValueError("no arguments accepted")
-        print(observe(sys.stdin))
+        print(observe(sys.stdin.read().removesuffix("\n")))
     except (ValueError, TypeError, KeyError, OSError, http.client.HTTPException):
         sys.exit("c235hc provider binding unavailable")
