@@ -253,7 +253,7 @@ def load_role_self(path: str = ROLE_SELF):
     return module
 
 
-ROBOFORGE_MODES = ("roboforge-binding", "roboforge-install", "roboforge-withdraw")
+ROBOFORGE_MODES = ("roboforge-provider-compare", "roboforge-binding", "roboforge-install", "roboforge-withdraw")
 
 
 def parse(argv: list[str]) -> tuple[str, str, str, str]:
@@ -330,6 +330,47 @@ def valid_roboforge_host_key(key: object) -> bool:
     return len(wire) == 51 and wire.startswith(b"\0\0\0\x0bssh-ed25519\0\0\0\x20")
 
 
+ROBOFORGE_SSH_ARGS = (
+    "-F /dev/null -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none "
+    "-o StrictHostKeyChecking=yes -o UserKnownHostsFile=/root/.ssh/known_hosts "
+    "-o GlobalKnownHostsFile=/dev/null -o ForwardAgent=no -o ClearAllForwardings=yes "
+    "-o ControlMaster=no -o ControlPath=none -o ConnectTimeout=15 "
+    f"-o '{PROXY}'"
+)
+
+
+def compare_roboforge_provider(dest: str, env: dict) -> str:
+    """Root owner only. Return success only after the pinned host comparison."""
+    host = "prod-gw-c235hc-01"
+    def private_read(mode):
+        result = subprocess.run([PLATFORM_TOFU, mode], cwd=dest, env=env,
+                                capture_output=True, timeout=120)
+        if result.returncode:
+            raise ValueError("c235hc comparison input unavailable")
+        return result.stdout
+
+    server_id = private_read("roboforge-provider-id").decode("ascii").strip()
+    if not UUID.fullmatch(server_id):
+        raise ValueError("invalid provider binding")
+    transport = json.loads(private_read("roboforge-build-transport"))
+    inventory = {"all": {"hosts": {host: {
+        "ansible_host": "c235hc-ssh.arcforge.space", "ansible_user": "arcforge",
+        "ansible_ssh_private_key_file": DEPLOY_KEY, "roboforge_server_id": server_id,
+    }}}}
+    run_env = ssh_env({"build_service_token": {"value": transport}}, env)
+    run_env.update(ANSIBLE_SSH_ARGS=ROBOFORGE_SSH_ARGS, ANSIBLE_HOST_KEY_CHECKING="true",
+                   ANSIBLE_INVENTORY_UNPARSED_FAILED="true", ANSIBLE_HOST_PATTERN_MISMATCH="error")
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".json", dir=dest) as stream:
+        json.dump(inventory, stream)
+        stream.flush()
+        result = subprocess.run(["ansible-playbook", "-i", stream.name, "playbooks/roboforge-instance-check.yml"],
+                                cwd=os.path.join(dest, "ansible"), env=run_env, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
+    if result.returncode:
+        raise ValueError("c235hc pinned host comparison failed")
+    return server_id
+
+
 def run_roboforge_agent(dest: str, env: dict, binding: dict, *, withdraw: bool, lock_fds: tuple[int, ...] = ()) -> int:
     # This record comes only from reviewed source. No live pin discovery, target
     # override, generic inventory or caller-provided Ansible variables.
@@ -358,18 +399,11 @@ def run_roboforge_agent(dest: str, env: dict, binding: dict, *, withdraw: bool, 
     with tempfile.NamedTemporaryFile(mode="w", suffix=".json", dir=dest) as stream:
         json.dump(inventory, stream)
         stream.flush()
-        ssh_args = (
-            "-F /dev/null -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none "
-            "-o StrictHostKeyChecking=yes -o UserKnownHostsFile=/root/.ssh/known_hosts "
-            "-o GlobalKnownHostsFile=/dev/null -o ForwardAgent=no -o ClearAllForwardings=yes "
-            "-o ControlMaster=no -o ControlPath=none -o ConnectTimeout=15 "
-            f"-o '{PROXY}'"
-        )
         outputs = subprocess.run([PLATFORM_TOFU, "output", "tofu/customers"], cwd=dest, env=env,
                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=120)
         if outputs.returncode:
             raise ValueError("customer build transport credentials unavailable")
-        run_env = {**ssh_env(json.loads(outputs.stdout), env), "ANSIBLE_SSH_ARGS": ssh_args,
+        run_env = {**ssh_env(json.loads(outputs.stdout), env), "ANSIBLE_SSH_ARGS": ROBOFORGE_SSH_ARGS,
                    "ANSIBLE_INVENTORY_UNPARSED_FAILED": "true", "ANSIBLE_HOST_PATTERN_MISMATCH": "error"}
         if not withdraw:
             run_env.update(PLATFORM_ROBOFORGE_ISSUE_RECEIPT=ROBOFORGE_ISSUE_RECEIPT,
@@ -962,7 +996,7 @@ MODE_TAGS = {"support": "support", "users": "preflight,config,checks", "backup-n
              "import": "preflight,backup-jobs,config,backups,checks"}
 # A read-only mode takes its box lock shared, so read-only runs on one box run together.
 # Every other mode writes and takes it alone.
-READ_MODES = ("check", "health", "roboforge-binding")
+READ_MODES = ("roboforge-provider-compare", "check", "health", "roboforge-binding")
 
 
 def run_gateway(mode: str, client: str, sha: str, maintenance: bool = False, team: bool = False,
@@ -996,7 +1030,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
         # A role run alone; one writing run per box, read-only runs together.
         rs.host_lock(f"team-{client}" if team else f"maintenance-{client}" if maintenance else f"customer-{client}",
                      shared=mode in READ_MODES)  # target first: a waiter holds no role lock
-        roboforge_write = roboforge_job and mode != "roboforge-binding"
+        roboforge_write = roboforge_job and mode not in READ_MODES
         lock_fds = (rs.host_lock("openbao"),) if roboforge_write else ()
         if roboforge_write and mode == "roboforge-withdraw":
             lock_fds += (rs.host_lock("roboforge-issuer"),)
@@ -1050,6 +1084,18 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
         if roboforge_job:
             if account != "c235hc" or login != "arcforge":
                 raise ValueError("c235hc manifest does not match the reviewed owner")
+            if mode == "roboforge-provider-compare":
+                server_id = compare_roboforge_provider(dest, env)
+                # Unique, owner-only evidence, never an enrollment input. A later
+                # failed observation cannot turn an older receipt into a new one.
+                with tempfile.NamedTemporaryFile(mode="w", dir=target_work, delete=False,
+                                                 prefix=".pending-binding-") as receipt:
+                    json.dump({"box": client, "source": sha, "server_id": server_id}, receipt)
+                    receipt.flush()
+                    os.fsync(receipt.fileno())
+                os.rename(receipt.name, receipt.name.replace("/.pending-binding-", "/binding-receipt-"))
+                print(json.dumps({"box": client, "provider_host_match": True, "source": sha}))
+                return 0
             binding = roboforge_binding(dest, env)
             if mode == "roboforge-binding":
                 print(json.dumps({**binding, "source": sha}, sort_keys=True))

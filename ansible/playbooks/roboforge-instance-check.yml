@@ -1,0 +1,10 @@
+---
+# Owner supplies fixed pinned inventory and the provider-observed UUID.
+# No facts, enrollment, or destination probes.
+- name: Compare the Team host with the provider observation
+  hosts: prod-gw-c235hc-01
+  gather_facts: false
+  become: false
+  no_log: true
+  tasks:
+    - ansible.builtin.import_tasks: tasks/roboforge-instance-check.yml

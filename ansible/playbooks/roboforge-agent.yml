@@ -13,23 +13,7 @@
     openbao_agent_addr: "{{ roboforge_healthy_voters[0].item }}"
     openbao_agent_addrs: "{{ roboforge_origins }}"
   tasks:
-    - name: Verify the provisioned hostname and provider instance ID
-      block:
-        - name: Read the static hostname
-          ansible.builtin.command:
-            argv: [/usr/bin/hostnamectl, --static]
-          register: roboforge_hostname
-          changed_when: false
-        - name: Read the provisioned instance ID
-          ansible.builtin.command:
-            argv: [/usr/bin/cloud-init, query, instance_id]
-          register: roboforge_instance
-          changed_when: false
-        - name: Require the exact hostname and instance ID
-          ansible.builtin.assert:
-            that:
-              - roboforge_hostname.stdout == inventory_hostname
-              - roboforge_instance.stdout == roboforge_server_id
+    - ansible.builtin.import_tasks: tasks/roboforge-instance-check.yml
 
     - name: Check both private destinations before issuing anything
       when: not roboforge_withdraw

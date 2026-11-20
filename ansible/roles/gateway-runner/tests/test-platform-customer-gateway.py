@@ -81,6 +81,40 @@ tofu() {
                         "tofu output -json gateways workspace=box-c235hc",
                     ])
 
+    def test_provider_binding_requires_one_exact_match_and_complete_inventory(self):
+        adapter = load("provider_binding", os.path.join(ROOT, "scripts/vultr/roboforge-binding.py"))
+        row = {"label": adapter.HOST, "id": "12345678-1234-1234-1234-123456789abc"}
+        for rows, total, cursor, valid in [
+            ([row], 1, "", True), ([], 0, "", False), ([row, row], 2, "", False),
+            ([row], 2, "", False), ([row], 1, "more", False),
+            ([{**row, "id": "invalid"}], 1, "", False),
+            ([{**row, "label": "other"}], 1, "", False),
+        ]:
+            page = {"bare_metals": rows, "meta": {"total": total, "links": {"next": cursor}}}
+            with self.subTest(page=page):
+                if valid:
+                    self.assertEqual(adapter.unique_server(page), row["id"])
+                else:
+                    with self.assertRaises(ValueError):
+                        adapter.unique_server(page)
+
+    def test_provider_compare_fails_on_host_refusal_and_never_runs_enrollment(self):
+        for exit_code in (0, 2, 4):
+            with self.subTest(exit_code=exit_code), tempfile.TemporaryDirectory() as dest:
+                results = [types.SimpleNamespace(returncode=0, stdout=b"12345678-1234-1234-1234-123456789abc"),
+                           types.SimpleNamespace(returncode=0, stdout=b'{"client_id":"fake","client_secret":"fake"}'),
+                           types.SimpleNamespace(returncode=exit_code)]
+                with mock.patch.object(pcg.subprocess, "run", side_effect=results) as run:
+                    if exit_code:
+                        with self.assertRaisesRegex(ValueError, "pinned host comparison failed"):
+                            pcg.compare_roboforge_provider(dest, {})
+                    else:
+                        pcg.compare_roboforge_provider(dest, {})
+                final_call = run.call_args
+                self.assertEqual(final_call.args[0][-1], "playbooks/roboforge-instance-check.yml")
+                self.assertIn("StrictHostKeyChecking=yes", final_call.kwargs["env"]["ANSIBLE_SSH_ARGS"])
+                self.assertEqual(os.listdir(dest), [])
+
     def test_roboforge_binding_reads_only_own_state_and_filters_receipt(self):
         server = "12345678-1234-1234-1234-123456789abc"
         box = dict(account="c235hc", host="prod-gw-c235hc-01", server_id=server,

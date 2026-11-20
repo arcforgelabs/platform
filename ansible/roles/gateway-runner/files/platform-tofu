@@ -820,6 +820,30 @@ case "$mode" in
   tofu) raw "$@" ;;
   output) output "$@" ;;
   roboforge-binding-input) roboforge_binding_input "$@" ;;
+  roboforge-provider-id)
+    [ $# -eq 0 ] && [ -z "$workspace" ] || usage
+    root_tree
+    # Do not pass the rest of the customer plan profile into the adapter.
+    provider_key=""
+    count=0
+    while IFS='=' read -r name value || [ -n "$name" ]; do
+      if [ "$name" = TF_VAR_vultr_api_key ]; then
+        count=$((count + 1))
+        provider_key="$value"
+      fi
+    done <"$SECRETS/plan/customers.env"
+    [ "$count" = 1 ] && [ -n "$provider_key" ] || die "no unique customer plan read credential"
+    python3 -I scripts/vultr/roboforge-binding.py <<<"$provider_key"
+    ;;
+  roboforge-build-transport)
+    [ $# -eq 0 ] && [ -z "$workspace" ] || usage
+    root_tree
+    lock customers
+    load_env plan customers
+    cd tofu/customers
+    tofu init -input=false -lockfile=readonly -no-color >&2
+    tofu output -json build_service_token
+    ;;
   c0test-health-inputs) c0test_health_inputs "$@" ;;
   list-outputs) list_outputs "$@" ;;
   destroy-target) destroy_target "$@" ;;
