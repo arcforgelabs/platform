@@ -17,10 +17,10 @@ Start with the [README](README.md) for the repo map or the [contribution guide](
 
 Console sign-in, Gateway access and host support are separate grants. Getting help does not grant blanket access.
 
-- This repository is the source of truth for Arc Forge infrastructure. Every provider resource, cluster workload and host setting we operate should be defined in code here.
+- This repository holds the code that builds and runs Arc Forge Platform. Hardware inventory and records about specific machines belong in a separate system built for that purpose.
 - Production changes come from merged pull requests with independent review and required checks. An admitted operator cuts each deployment separately from reviewed main source for a named target and Deploy record. Merge alone never deploys. Each deploy leaves an immutable record keyed by commit.
 - Agents work through pull requests and issues within the approved goal. Routine delivery does not need repeated approval. Samuel decides new scope, secret-access grants and high-level security operations that require his YubiKey.
-- We rehearse rebuilding production from this repository, backups and the sealed recovery kit. Production does not depend on any one workstation. No unencrypted secret value belongs in this repository.
+- We rehearse rebuilding Platform from code, backups and the sealed recovery kit. Production does not depend on any one workstation. No unencrypted secret value belongs in this repository.
 
 See the [operations runbooks](docs/operations/README.md) for procedures.
 
