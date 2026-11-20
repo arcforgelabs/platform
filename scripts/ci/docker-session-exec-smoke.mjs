@@ -224,7 +224,6 @@ try {
     agents: {
       defaults: {
         workspace,
-        heartbeat: { every: "0m" },
         // Off deliberately: the authenticated role must supply the requirement.
         sandbox: {
           mode: "off",
@@ -256,6 +255,7 @@ try {
     tools: { allow: ["exec"], codeMode: { enabled: false }, elevated: { enabled: false } },
   };
   applyMockOpenAiModelConfig(cfg, { mockPort });
+  cfg.agents.defaults.modelPolicy = { allow: [cfg.agents.defaults.model.primary] };
   await fs.writeFile(configPath, JSON.stringify(cfg), { mode: 0o600 });
   const item = {
     id: "fc_docker_smoke",
