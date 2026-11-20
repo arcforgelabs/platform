@@ -25,7 +25,7 @@ def observe(profile):
     keys = [line.rstrip("\n").partition("=")[2] for line in profile
             if line.startswith("TF_VAR_vultr_api_key=")]
     if len(keys) != 1 or not keys[0]:
-        raise ValueError("no unique estate read credential")
+        raise ValueError("no unique customer plan read credential")
     conn = http.client.HTTPSConnection("api.vultr.com", timeout=20)
     try:
         conn.request("GET", "/v2/bare-metals?per_page=500",

@@ -823,7 +823,7 @@ case "$mode" in
   roboforge-provider-id)
     [ $# -eq 0 ] && [ -z "$workspace" ] || usage
     root_tree
-    python3 -I scripts/vultr/roboforge-binding.py <"$SECRETS/plan/estate.env"
+    python3 -I scripts/vultr/roboforge-binding.py <"$SECRETS/plan/customers.env"
     ;;
   roboforge-build-transport)
     [ $# -eq 0 ] && [ -z "$workspace" ] || usage
