@@ -840,6 +840,7 @@ jobs:
       run: python3 -I scripts/github-alignment/test-pr-workflow.py
     - name: Install the versions.yaml Ansible core by checksum
       run: |
+        sudo apt-get update -qq
         sudo apt-get install -y -qq python3-venv python3-yaml python3-jinja2 python3-cryptography python3-packaging python3-resolvelib
         python3 scripts/install-ansible "$RUNNER_TEMP/venv"
         echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
@@ -1152,6 +1153,7 @@ jobs:
         node-version: '24'
     - name: Recommended setup passes the pinned OpenClaw release
       run: |
+        sudo apt-get update -qq
         sudo apt-get install -y -qq python3-venv python3-yaml python3-jinja2 python3-cryptography python3-packaging python3-resolvelib
         python3 scripts/install-ansible "$RUNNER_TEMP/venv"
         PATH="$RUNNER_TEMP/venv/bin:$PATH" bash ansible/roles/openclaw-gateway/tests/test-recommended-setup.sh
@@ -1298,6 +1300,7 @@ jobs:
         tofu -chdir=tofu/grafana test
     - name: Lint the Ansible roles
       run: |
+        sudo apt-get update -qq
         sudo apt-get install -y -qq python3-venv python3-yaml python3-jinja2 python3-cryptography python3-packaging python3-resolvelib
         python3 scripts/install-ansible "$RUNNER_TEMP/venv"
         lint="$(python3 -c "import yaml; print(yaml.safe_load(open('versions.yaml'))['python']['ansible-lint']['version'])")"
@@ -1355,6 +1358,7 @@ jobs:
         sudo "$e" status "$img" | grep -qx 'passphrase slots: 1 (recommended: 0 after finish)'
     - name: Recommended setup jobs applied to the runner, twice, then audited
       run: |
+        sudo apt-get update -qq
         sudo apt-get install -y -qq python3-venv python3-yaml python3-jinja2 python3-cryptography python3-packaging python3-resolvelib
         python3 scripts/install-ansible "$RUNNER_TEMP/venv"
         sudo env PATH="$RUNNER_TEMP/venv/bin:$PATH" WORKSTATION_TEST_THROWAWAY=yes ansible/roles/workstation/tests/test-local.sh
