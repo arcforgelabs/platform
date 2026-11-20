@@ -84,6 +84,29 @@ class PlatformOpenbaoTests(unittest.TestCase):
             self.assertEqual(po.main(["bootstrap", SHA]), 1)
         self.assertFalse(os.path.exists(os.path.join(work, "out")))
 
+    def test_staff_rejects_old_revision_and_missing_post_withdrawal_declaration(self):
+        installed = load("fixture_role_self", os.path.join(FILES, "platform-role-self"))
+        for step in ("staff", "raft-staff"):
+            with tempfile.TemporaryDirectory() as folder:
+                rs, work = self.fake_role_self()
+                rs.Refused = installed.Refused
+                rs.not_older = mock.Mock(side_effect=installed.Refused("older than installed"))
+                rs.require_roboforge_staff_source = installed.require_roboforge_staff_source
+                with (
+                    self.patched(rs, work),
+                    mock.patch.object(po.subprocess, "run") as run,
+                    mock.patch.object(installed, "ROBOFORGE_WITHDRAWN", os.path.join(folder, "withdrawn")),
+                ):
+                    self.assertEqual(po.main([step, SHA]), 1)
+                    rs.not_older.side_effect = None
+                    withdrawal_source = os.path.join(folder, "scripts/openbao")
+                    os.makedirs(withdrawal_source)
+                    with open(os.path.join(withdrawal_source, "roboforge-withdrawn"), "w") as f:
+                        f.write("prod-gw-c235hc-01\n")
+                    installed.require_roboforge_staff_source(folder)
+                    self.assertEqual(po.main([step, "b" * 40]), 1)
+                    run.assert_not_called()
+
     def drill_host_calls(self, step, workspace):
         calls = []
 

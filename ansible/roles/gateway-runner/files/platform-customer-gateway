@@ -4,6 +4,7 @@
     sudo platform-customer-gateway check|apply|users|sandbox-test|backup-now|restore-test|model-login <box id> main|<40-character commit on main>
     platform-customer-gateway backup-on|backup-off|export|backup-list|update|import <box id> main|<commit>
     platform-customer-gateway restore <box id> main|<commit> <backup key>
+    platform-customer-gateway roboforge-binding|roboforge-install|roboforge-withdraw c235hc <40-character commit on main>
     platform-customer-gateway health c0test <40-character commit on main>
     platform-customer-gateway bubblewrap-only c235hc <40-character commit on main>
 
@@ -93,6 +94,8 @@ check makes it once, so a rebuilt host reads its old backups.
 Internal runtime delivery uses /run and is removed on success or failure.
 """
 import ast
+import base64
+import binascii
 import contextlib
 from datetime import datetime, timezone
 import glob
@@ -125,6 +128,7 @@ TOOLS = tools_root(__file__)
 
 ROLE_SELF = f"{TOOLS}/sbin/platform-role-self"
 WORK = "/var/lib/platform-customer-gateway"
+ROBOFORGE_ISSUE_RECEIPT = f"{WORK}/roboforge-issue.receipt"
 SECRETS = "/etc/arcforge/secrets/customers"
 PLATFORM_TOFU = f"{TOOLS}/sbin/platform-tofu"
 REF = re.compile(r"main|[0-9a-f]{40}")
@@ -249,10 +253,14 @@ def load_role_self(path: str = ROLE_SELF):
     return module
 
 
+ROBOFORGE_MODES = ("roboforge-binding", "roboforge-install", "roboforge-withdraw")
+
+
 def parse(argv: list[str]) -> tuple[str, str, str, str]:
     if len(argv) == 3 and argv[:2] == ["health", "c0test"] and re.fullmatch(r"[0-9a-f]{40}", argv[2]):
         return argv[0], argv[1], argv[2], ""
-    if len(argv) == 3 and argv[:2] == ["bubblewrap-only", "c235hc"] and re.fullmatch(r"[0-9a-f]{40}", argv[2]):
+    if (len(argv) == 3 and argv[0] in ("bubblewrap-only", *ROBOFORGE_MODES)
+            and argv[1] == "c235hc" and re.fullmatch(r"[0-9a-f]{40}", argv[2])):
         return argv[0], argv[1], argv[2], ""
     if len(argv) == 3 and argv[0] in MODES and argv[0] != "restore" and BOX_ID.fullmatch(argv[1]) and REF.fullmatch(argv[2]):
         return argv[0], argv[1], argv[2], ""
@@ -286,6 +294,93 @@ def customer_outputs(dest: str, env: dict, client: str) -> dict:
             entry = outputs.setdefault(name, {})
             entry["value"] = {**(entry.get("value") or {}), client: value}
     return outputs
+
+
+def roboforge_binding(dest: str, env: dict) -> dict:
+    """Read the fixed box's own state; never fall back to shared or print raw output."""
+    try:
+        outcome = subprocess.run(
+            [PLATFORM_TOFU, "output", "tofu/customers@box-c235hc"],
+            cwd=dest, env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=120)
+    except subprocess.TimeoutExpired:
+        raise ValueError("c235hc own-state read timed out") from None
+    if outcome.returncode:
+        raise ValueError("c235hc own-state read failed")
+    try:
+        boxes = json.loads(outcome.stdout)["gateways"]["value"]
+        box = boxes["c235hc"]
+        if (set(boxes) != {"c235hc"} or box["account"] != "c235hc" or box["host"] != "prod-gw-c235hc-01"
+                or box["ssh_hostname"] != "c235hc-ssh.arcforge.space" or box["linode_id"] is not None):
+            raise ValueError
+        server = box["server_id"]
+        if not isinstance(server, str) or not UUID.fullmatch(server):
+            raise ValueError
+    except (KeyError, TypeError, ValueError):
+        raise ValueError("c235hc own-state binding is absent or does not match the reviewed Team instance") from None
+    return {"box": "c235hc", "account": "c235hc", "host": box["host"], "server_id": server}
+
+
+def valid_roboforge_host_key(key: object) -> bool:
+    if not isinstance(key, str) or not re.fullmatch(r"ssh-ed25519 [A-Za-z0-9+/]{68}", key):
+        return False
+    try:
+        wire = base64.b64decode(key.split()[1], validate=True)
+    except binascii.Error:
+        return False
+    return len(wire) == 51 and wire.startswith(b"\0\0\0\x0bssh-ed25519\0\0\0\x20")
+
+
+def run_roboforge_agent(dest: str, env: dict, binding: dict, *, withdraw: bool, lock_fds: tuple[int, ...] = ()) -> int:
+    # This record comes only from reviewed source. No live pin discovery, target
+    # override, generic inventory or caller-provided Ansible variables.
+    manifest = os.path.join(dest, "hosts", binding["host"], "operator-enrollment.json")
+    if not os.path.isfile(manifest):
+        raise ValueError("no reviewed c235hc instance and operator host pin")
+    with open(manifest) as stream:
+        approved = json.load(stream)
+    if (not isinstance(approved, dict) or set(approved) != {"server_id", "gateway_host_key"}
+            or approved["server_id"] != binding["server_id"]
+            or not valid_roboforge_host_key(approved["gateway_host_key"])):
+        raise ValueError("reviewed c235hc enrollment record does not match the state and host pin")
+    if not withdraw and os.path.exists(os.path.join(dest, "scripts/openbao/roboforge-withdrawn")):
+        raise ValueError("RoboForge withdrawal is declared in the reviewed source")
+    gateway = "prod-forge-gateway.tail652898.ts.net"
+    voters = ("prod-forge-openbao", *(f"prod-forge-openbao-{n}" for n in range(2, 6)))
+    inventory = {"all": {"hosts": {binding["host"]: {
+        "ansible_host": "c235hc-ssh.arcforge.space", "ansible_user": "arcforge",
+        "ansible_ssh_private_key_file": DEPLOY_KEY,
+        "roboforge_server_id": binding["server_id"],
+        "roboforge_gateway": gateway,
+        "roboforge_gateway_key": approved["gateway_host_key"],
+        "roboforge_origins": [f"https://{voter}.tail652898.ts.net:8200" for voter in voters],
+        "roboforge_withdraw": withdraw,
+    }}}}
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".json", dir=dest) as stream:
+        json.dump(inventory, stream)
+        stream.flush()
+        ssh_args = (
+            "-F /dev/null -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none "
+            "-o StrictHostKeyChecking=yes -o UserKnownHostsFile=/root/.ssh/known_hosts "
+            "-o GlobalKnownHostsFile=/dev/null -o ForwardAgent=no -o ClearAllForwardings=yes "
+            "-o ControlMaster=no -o ControlPath=none -o ConnectTimeout=15 "
+            f"-o '{PROXY}'"
+        )
+        outputs = subprocess.run([PLATFORM_TOFU, "output", "tofu/customers"], cwd=dest, env=env,
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=120)
+        if outputs.returncode:
+            raise ValueError("customer build transport credentials unavailable")
+        run_env = {**ssh_env(json.loads(outputs.stdout), env), "ANSIBLE_SSH_ARGS": ssh_args,
+                   "ANSIBLE_INVENTORY_UNPARSED_FAILED": "true", "ANSIBLE_HOST_PATTERN_MISMATCH": "error"}
+        if not withdraw:
+            run_env.update(PLATFORM_ROBOFORGE_ISSUE_RECEIPT=ROBOFORGE_ISSUE_RECEIPT,
+                           ANSIBLE_KEEP_REMOTE_FILES="false", ANSIBLE_PIPELINING="true")
+        result = subprocess.run(["ansible-playbook", "-i", stream.name, "playbooks/roboforge-agent.yml"],
+                                cwd=os.path.join(dest, "ansible"), env=run_env,
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, timeout=600, pass_fds=lock_fds)
+    if result.returncode:
+        raise ValueError("c235hc Agent job did not complete; reconcile host and the root-only issuer receipt before retry")
+    return 0
 
 
 def tunnel_token(outputs: dict, client: str) -> str:
@@ -867,7 +962,7 @@ MODE_TAGS = {"support": "support", "users": "preflight,config,checks", "backup-n
              "import": "preflight,backup-jobs,config,backups,checks"}
 # A read-only mode takes its box lock shared, so read-only runs on one box run together.
 # Every other mode writes and takes it alone.
-READ_MODES = ("check", "health")
+READ_MODES = ("check", "health", "roboforge-binding")
 
 
 def run_gateway(mode: str, client: str, sha: str, maintenance: bool = False, team: bool = False,
@@ -889,7 +984,9 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
         raise SystemExit("invalid Gateway deployment request")
     package_job = mode == "bubblewrap-only" and not (maintenance or team) and client == "c235hc" and sha != "main"
     health_job = mode == "health" and not (maintenance or team) and client == "c0test" and sha != "main"
-    if maintenance and team or not valid_target or (mode not in modes and not package_job and not health_job) or not REF.fullmatch(sha):
+    roboforge_job = mode in ROBOFORGE_MODES and not (maintenance or team) and client == "c235hc" and sha != "main"
+    if (maintenance and team or not valid_target or not REF.fullmatch(sha)
+            or (mode not in modes and not (package_job or health_job or roboforge_job))):
         raise SystemExit("invalid Gateway deployment request")
     if os.geteuid() != 0:
         raise SystemExit("run as root")
@@ -899,15 +996,25 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
         # A role run alone; one writing run per box, read-only runs together.
         rs.host_lock(f"team-{client}" if team else f"maintenance-{client}" if maintenance else f"customer-{client}",
                      shared=mode in READ_MODES)  # target first: a waiter holds no role lock
+        roboforge_write = roboforge_job and mode != "roboforge-binding"
+        lock_fds = (rs.host_lock("openbao"),) if roboforge_write else ()
+        if roboforge_write and mode == "roboforge-withdraw":
+            lock_fds += (rs.host_lock("roboforge-issuer"),)
         rs.host_lock(rs.ROLE_LOCK, shared=True)
+        if roboforge_job and mode == "roboforge-install" and rs.roboforge_withdrawn():
+            raise ValueError("RoboForge withdrawal is latched outside the selected source")
+        if roboforge_job and mode == "roboforge-install" and os.path.lexists(ROBOFORGE_ISSUE_RECEIPT):
+            raise ValueError("RoboForge issuance was already attempted; reconcile the root-only issuer receipt")
         with open(rs.CONFIG) as f:
             repo = json.load(f)["repo"]
-        if health_job and repo != "arcforgelabs/platform":
-            raise ValueError("health source must be arcforgelabs/platform")
+        if (health_job or roboforge_job) and repo != "arcforgelabs/platform":
+            raise ValueError("health and enrollment source must be arcforgelabs/platform")
         token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
         plan_source = rs.load("platform_plan_source", f"{rs.LIBEXEC}/platform-plan-source")
         token = token_tool.installation_token({"contents": "read"})
         sha = rs.resolve(token_tool.github, repo, token, sha)
+        if roboforge_write:
+            rs.not_older(token_tool.github, repo, token, sha)
         os.makedirs(WORK, mode=0o700, exist_ok=True)
         # Per-target locks must also have per-target source directories.
         # A maintenance run cannot remove a customer's concurrent checkout.
@@ -940,6 +1047,21 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                 raise ValueError(f"the host profile is not on main at {sha[:12]}") from None
             check_form(dest, text)
             login = file_login(text)
+        if roboforge_job:
+            if account != "c235hc" or login != "arcforge":
+                raise ValueError("c235hc manifest does not match the reviewed owner")
+            binding = roboforge_binding(dest, env)
+            if mode == "roboforge-binding":
+                print(json.dumps({**binding, "source": sha}, sort_keys=True))
+                return 0
+            if mode == "roboforge-withdraw":
+                rs.latch_roboforge_withdrawal()
+            try:
+                run_roboforge_agent(dest, env, binding, withdraw=mode == "roboforge-withdraw", lock_fds=lock_fds)
+            except subprocess.TimeoutExpired:
+                raise ValueError("c235hc Agent job timed out; reconcile before retry") from None
+            print(json.dumps({**binding, "source": sha, "operation": mode}, sort_keys=True))
+            return 0
         if health_job:
             reviewed = os.path.join(dest, "ansible/roles/gateway-runner/files/platform-customer-gateway")
             with open(reviewed, "rb") as source:

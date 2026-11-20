@@ -56,8 +56,8 @@ NO_GO = ("/usr/local/sbin/platform-device-pickup", "/usr/local/sbin/platform-tea
 # The no-stop and one-sitting rows of lanes.toml (a test keeps the two the same).
 UNGATED = frozenset((
     "batch.plan", "batch.run", "batch.status", "batch.timer-off", "clawrouter.snapshot", "console.migrate",
-    "customer-gateway.apply", "customer-gateway.backup-now", "customer-gateway.check", "customer-gateway.health", "customer-gateway.model-login",
-    "customer-gateway.restore-test", "customer-gateway.sandbox-test", "customer-gateway.users",
+    "customer-gateway.health", "customer-gateway.apply", "customer-gateway.backup-now", "customer-gateway.check", "customer-gateway.model-login",
+    "customer-gateway.roboforge-binding", "customer-gateway.restore-test", "customer-gateway.sandbox-test", "customer-gateway.users",
     "gateway-widgets.clear-bootstrap-marker", "gateway-widgets.reconcile",
     "keycloak.mail-delivery", "keycloak.playbook", "keycloak.staff-status", "maintenance-gateway.apply", "maintenance-gateway.check", "maintenance-gateway.keys",
     "mint-token.batch", "mint-token.window", "openbao.agent", "openbao.agent-check", "openbao.arc-keys",
@@ -211,6 +211,9 @@ def route(original):
     if receipt:
         args = (receipt[1],) if receipt[1] else ()
         return [(BACKUP_RUNNER, "support-receipt-1534", *args)]
+    roboforge = re.fullmatch(r"1585 (roboforge-(?:binding|install|withdraw)) ([0-9a-f]{40})", original)
+    if roboforge:
+        return [("/usr/local/sbin/platform-customer-gateway", roboforge[1], "c235hc", roboforge[2])]
     health = re.fullmatch(r"customer-health c0test ([0-9a-f]{40})", original)
     if health:
         return [("/usr/local/sbin/platform-customer-gateway", "health", "c0test", health[1])]
@@ -313,6 +316,9 @@ def admitted(rows, account):
     """OS account is authoritative; caller environment cannot impersonate Haven."""
     if rows[0][0] == BACKUP_RUNNER:
         return account == "roboforge-operator" and rows[0][1] == "support-receipt-1534"
+    if account == "roboforge-operator":
+        return len(rows) == 1 and len(rows[0]) == 4 and rows[0][:3] == (
+            "/usr/local/sbin/platform-customer-gateway", "health", "c0test") and bool(re.fullmatch(r"[0-9a-f]{40}", rows[0][3]))
     return account in ("arc-operator", "aegis-operator") and (rows[0][0] not in HAVEN_ONLY or account == "arc-operator")
 
 
@@ -575,7 +581,7 @@ def main():
     original = os.environ.get("SSH_ORIGINAL_COMMAND", "")
     account = pwd.getpwuid(os.getuid()).pw_name
     if original.startswith("job-"):
-        if account not in ("arc-operator", "aegis-operator"):
+        if account not in ("arc-operator", "aegis-operator", "roboforge-operator"):
             print("operator account refused", file=sys.stderr)
             return 2
         try:

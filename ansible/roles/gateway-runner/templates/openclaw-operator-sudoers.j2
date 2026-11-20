@@ -1,6 +1,8 @@
 # {{ ansible_managed }}
 Defaults:{{ platform_cert_operator.account }} env_reset, !requiretty
 {% if platform_cert_operator.account == 'roboforge-operator' %}
+# #1585: only service-state observation on the golden test host, never a role/check/apply.
+roboforge-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-customer-gateway ^health c0test [0-9a-f]{40}$
 # #1534: read the one historical support receipt; never run the backup queue.
 roboforge-operator ALL=(root) NOPASSWD: /usr/local/libexec/platform-runner/platform-backup-runner ^support-receipt-1534( [0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})?$
 {% else %}
@@ -29,6 +31,7 @@ arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-stack-setup ^(state-k
 arc-operator ALL=(root) NOPASSWD: /usr/local/libexec/platform-runner/platform-clawrouter ^(snapshot|rotate-admin-token|ensure-box c0test c0test personal)$
 # Read-only check run of the test box only (#1066); never apply or another box.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-customer-gateway ^check c0test [0-9a-f]{40}$
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-customer-gateway ^roboforge-(binding|install|withdraw) c235hc [0-9a-f]{40}$
 # #1515: inspect service state only, without running the customer role.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-customer-gateway ^health c0test [0-9a-f]{40}$
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-customer-gateway ^bubblewrap-only c235hc [0-9a-f]{40}$

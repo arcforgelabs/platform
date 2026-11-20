@@ -18,6 +18,20 @@
 need_tools jq openssl
 [ "$#" = 0 ] || { [ "$#" = 1 ] && [ "$1" = --check ]; } || die "use configure-staff.sh [--check]"
 
+roboforge_state="$REPO/scripts/openbao/roboforge-withdrawn"
+roboforge_enrollment="$REPO/hosts/prod-gw-c235hc-01/operator-enrollment.json"
+if [ "${1:-}" != --check ]; then
+  need_tools bao
+  [ -n "${BAO_TOKEN:-}" ] || die "needs a root token in BAO_TOKEN; run staff-setup.sh"
+  if [ -e "$roboforge_state" ]; then
+    [ "$(cat "$roboforge_state")" = prod-gw-c235hc-01 ] || die "invalid RoboForge withdrawal marker"
+    bash "$REPO/scripts/openbao/withdraw-roboforge.sh" cutoff
+    if ! bash "$REPO/scripts/openbao/withdraw-roboforge.sh" cleanup; then
+      die "RoboForge cutoff complete; reconcile remaining tokens or leaves before retry"
+    fi
+  fi
+fi
+
 pins="${OPENBAO_STAFF_JWT_FILE:-$REPO/scripts/openbao/staff-jwt.json}"
 jq -e '
   (.bound_issuer | type == "string" and startswith("https://")) and
@@ -37,10 +51,12 @@ if [ "${1:-}" = --check ]; then
   exit 0
 fi
 
-need_tools bao
-[ -n "${BAO_TOKEN:-}" ] || die "needs a root token in BAO_TOKEN; run staff-setup.sh"
-
+roboforge_enabled=false
+if [ ! -e "$roboforge_state" ] && [ -f "$roboforge_enrollment" ]; then
+  roboforge_enabled=true
+fi
 for p in "$REPO"/scripts/openbao/policies/*.hcl; do
+  if [ "$roboforge_enabled" = false ] && [ "$(basename "$p")" = roboforge-machine.hcl ]; then continue; fi
   bao policy write "$(basename "$p" .hcl)" "$p" >/dev/null
 done
 if ! bao auth list -format=json | jq -e 'has("jwt-staff/")' >/dev/null; then
@@ -108,6 +124,9 @@ bao write "$alias_path" name=staff-approve mount_accessor="$mint_accessor" canon
 # <machine name>:<policy>:<no default policy>. Keep Haven's existing grants;
 # Aegis gets only its own renewal policy, not arc-read or default's cubbyhole.
 machines=(prod-arc-haven:arc-read:false prod-arc-maint-01:aegis-machine:true)
+if [ "$roboforge_enabled" = true ]; then
+  machines+=(prod-gw-c235hc-01:roboforge-machine:true)
+fi
 if ! bao secrets list -format=json | jq -e 'has("pki-machines/")' >/dev/null; then
   bao secrets enable -path=pki-machines -max-lease-ttl=87600h pki >/dev/null
 fi

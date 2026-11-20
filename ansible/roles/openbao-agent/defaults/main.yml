@@ -39,3 +39,5 @@ openbao_agent_kv_mount: secret
 #   path: /run/openbao-agent/<name>.env
 #   entries: [{env: NAME, secret: <path under the mount>, field: <field>}]
 openbao_agent_env_files: []
+# The dedicated RoboForge transaction owns first issuance and service startup.
+openbao_agent_prepare_only: false
