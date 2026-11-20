@@ -130,6 +130,20 @@ class SupportPilotTests(unittest.TestCase):
         with self.assertRaises(model.Denied):
             restarted.admit(self.revision, generation, "approval", "ephemeral-key")
 
+    def test_withdrawal_fences_delayed_initial_enrollment(self):
+        generation, deadline = self.grant()
+        withdrawn = self.pilot.replace_enrollment(self.revision, withdraw=True)
+        restarted = self.open_pilot(enabled=True)
+        with self.assertRaisesRegex(model.Denied, "not a current enrollment"):
+            restarted.replace_enrollment(None)
+        receipt = model.proof(self.host, "applied", self.target, withdrawn, generation, deadline)
+        with self.assertRaises(model.Denied):
+            restarted.acknowledge(withdrawn, generation, deadline, receipt)
+        replacement = restarted.replace_enrollment(withdrawn)
+        self.assertEqual(len({self.revision, withdrawn, replacement}), 3)
+        receipt = model.proof(self.host, "applied", self.target, replacement, generation, deadline)
+        restarted.acknowledge(replacement, generation, deadline, receipt)
+
     def test_ordered_withdrawal_closes_the_reused_local_guard(self):
         self.assert_scoped_withdrawal()
 
@@ -151,7 +165,7 @@ class SupportPilotTests(unittest.TestCase):
             if withdraw_enrollment:
                 self.reserve(generation, deadline, approval="unused")
                 self.pilot.confirm_issuance("unused", deadline)
-                self.pilot.replace_enrollment(self.revision, withdraw=True)
+                withdrawn = self.pilot.replace_enrollment(self.revision, withdraw=True)
                 with self.assertRaisesRegex(model.Denied, "no current applied"):
                     self.pilot.admit(self.revision, generation, "unused", "ephemeral-key")
                 with self.assertRaises(model.Denied):
@@ -174,7 +188,7 @@ class SupportPilotTests(unittest.TestCase):
             self.assertEqual(process.returncode, 0, error.decode())
             self.pilot.confirm_closed("approval")
             if withdraw_enrollment:
-                replacement = self.pilot.replace_enrollment(None)
+                replacement = self.pilot.replace_enrollment(withdrawn)
                 receipt = model.proof(self.host, "applied", self.target,
                                       replacement, generation, deadline)
                 self.pilot.acknowledge(replacement, generation, deadline, receipt)

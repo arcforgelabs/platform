@@ -41,14 +41,14 @@ class Pilot:
             db.execute("""CREATE TABLE IF NOT EXISTS grant_state (
                 slot INTEGER PRIMARY KEY CHECK (slot = 1), target TEXT NOT NULL,
                 generation TEXT, deadline INTEGER, pending INTEGER NOT NULL, applied INTEGER NOT NULL,
-                revision TEXT
+                revision TEXT, enrolled INTEGER NOT NULL
             )""")
             db.execute("""CREATE TABLE IF NOT EXISTS issuance (
                 approval TEXT PRIMARY KEY, generation TEXT NOT NULL, revision TEXT NOT NULL,
                 keyprint TEXT NOT NULL,
                 deadline INTEGER NOT NULL, state TEXT NOT NULL
             )""")
-            db.execute("INSERT OR IGNORE INTO grant_state VALUES (1, ?, NULL, NULL, 0, 0, NULL)",
+            db.execute("INSERT OR IGNORE INTO grant_state VALUES (1, ?, NULL, NULL, 0, 0, NULL, 0)",
                        (canonical(target),))
             if db.execute("SELECT target FROM grant_state").fetchone()[0] != canonical(target):
                 raise Denied("database belongs to a different pinned host")
@@ -65,10 +65,10 @@ class Pilot:
 
     def replace_enrollment(self, expected_revision, *, withdraw=False):
         """Synthetic authority transition; preserve the underlying grant."""
-        revision = None if withdraw else uuid.uuid4().hex
+        revision = uuid.uuid4().hex
         with self.transaction() as db:
-            count = db.execute("""UPDATE grant_state SET revision = ?, applied = 0
-                WHERE revision IS ?""", (revision, expected_revision)).rowcount
+            count = db.execute("""UPDATE grant_state SET revision = ?, enrolled = ?, applied = 0
+                WHERE revision IS ?""", (revision, not withdraw, expected_revision)).rowcount
             if count != 1:
                 raise Denied("not a current enrollment")
         return revision
@@ -98,7 +98,8 @@ class Pilot:
         self.verify(self.host, receipt, "applied", self.target, revision, generation, deadline)
         with self.transaction() as db:
             count = db.execute("""UPDATE grant_state SET applied = 1
-                WHERE revision = ? AND generation = ? AND deadline = ? AND deadline > ? AND pending = 0""",
+                WHERE enrolled = 1 AND revision = ? AND generation = ?
+                AND deadline = ? AND deadline > ? AND pending = 0""",
                 (revision, generation, deadline, self.clock())).rowcount
             if count != 1:
                 raise Denied("not a current committed grant")
@@ -110,7 +111,7 @@ class Pilot:
 
     def current(self, db, revision, generation):
         row = db.execute("""SELECT deadline FROM grant_state
-            WHERE revision = ? AND generation = ? AND applied = 1 AND deadline > ?""",
+            WHERE enrolled = 1 AND revision = ? AND generation = ? AND applied = 1 AND deadline > ?""",
             (revision, generation, self.clock())).fetchone()
         if not self.enabled or row is None:
             raise Denied("pilot has no current applied grant")
