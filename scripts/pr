@@ -1,0 +1,259 @@
+#!/usr/bin/env python3
+"""Platform port of OpenClaw scripts/pr's ordinary, immediate landing path."""
+
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+REPO = "arcforgelabs/platform"
+REPO_ID = 1409878220
+URL = f"https://github.com/{REPO}"
+ORIGINS = {URL, f"{URL}.git", f"git@github.com:{REPO}.git",
+           f"ssh://git@github.com/{REPO}.git"}
+GATE = "platform/ci-gate"
+APP = 15368
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def oid(value):
+    return isinstance(value, str) and re.fullmatch("[0-9a-f]{40}", value)
+
+
+def output(*command):
+    return subprocess.check_output(command, text=True).strip()
+
+
+def git(*args):
+    # Do not let a repository hook or replacement ref alter review identity.
+    return output("git", "--no-replace-objects", "-c", "core.hooksPath=/dev/null", *args)
+
+
+def api_path(path, *options, no_fallback=False):
+    # Octopool owns GitHub transport, credentials and rewrite policy.
+    env = os.environ.copy()
+    if no_fallback:
+        env["OCTOPOOL_NO_FALLBACK"] = "1"
+    response = subprocess.check_output(
+        ["octopool", "gh", "api", "--hostname", "github.com",
+         "-H", "Cache-Control: no-cache", *options, path], text=True, env=env).strip()
+    if "--paginate" not in options:
+        return json.loads(response)
+    # gh 2.45 has --paginate but not --slurp; pages are consecutive JSON values.
+    pages = []
+    decoder = json.JSONDecoder()
+    while response:
+        page, end = decoder.raw_decode(response)
+        pages.append(page)
+        response = response[end:].lstrip()
+    return pages
+
+
+def api(endpoint, *options, no_fallback=False):
+    return api_path(f"repos/{REPO}/{endpoint}", *options, no_fallback=no_fallback)
+
+
+def observe(pr, draft_ok=False, no_fallback=False):
+    data = api(f"pulls/{pr}", no_fallback=no_fallback)
+    base, head = data["base"], data["head"]
+    require(data["number"] == pr and data["html_url"] == f"{URL}/pull/{pr}"
+            and base["repo"]["id"] == REPO_ID and base["repo"]["full_name"] == REPO
+            and base["ref"] == "main", "wrong PR or base repository")
+    require(data["state"] == "open" and (draft_ok or not data["draft"]),
+            "PR must be open and ready")
+    require(oid(base["sha"]) and oid(head["sha"]), "invalid PR revision")
+    return {"repository": REPO, "pr": pr, "url": data["html_url"],
+            "author": data["user"]["login"], "base": base["sha"], "head": head["sha"]}
+
+
+def require_gate(head):
+    rules = api("rules/branches/main?per_page=100", "--paginate")
+    required = {(check["context"], check.get("integration_id"))
+                for page in rules for rule in page if rule["type"] == "required_status_checks"
+                for check in rule["parameters"]["required_status_checks"]}
+    require(required == {(GATE, APP)}, "live required-check rules differ from Platform policy")
+    pages = api(f"commits/{head}/check-runs?filter=latest&per_page=100", "--paginate")
+    checks = [check for page in pages for check in page["check_runs"]
+              if check["name"] == GATE and check["app"]["id"] == APP]
+    require(checks and all(check["head_sha"] == head and check["status"] == "completed"
+                           and check["conclusion"] == "success" for check in checks),
+            f"{GATE} is missing or not successful on {head}")
+    return sorted(check["id"] for check in checks)
+
+
+def write_new(path, record):
+    # Exclusive, private receipts: no accidental overwrite or automatic retry.
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as file:
+        json.dump(record, file, indent=2)
+        file.write("\n")
+        file.flush()
+        os.fsync(file.fileno())
+
+
+def run(args):
+    # Match upstream workspace preflight: resolve physical paths before any
+    # provider calls, locks, dependency work or checkout creation.
+    common = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir")).resolve()
+    root = Path(git("rev-parse", "--show-toplevel")).resolve()
+    require(common.name == ".git" and root.is_dir(),
+            "expected the root of a non-bare Platform checkout")
+    require(git("remote", "get-url", "--all", "origin") in ORIGINS
+            and git("remote", "get-url", "--all", "--push", "origin") in ORIGINS,
+            "untrusted Platform origin")
+    worktree = (root / ".worktrees" / f"pr-{args.pr}").resolve()
+    require(worktree.is_relative_to(root), "PR worktree path escapes the canonical repository")
+    artifacts = root / ".local" / "platform-pr" / str(args.pr)
+    require(artifacts.resolve() == artifacts, "PR artifact path must not redirect")
+    paths = {"canonicalRoot": str(root), "commonGitDir": str(common),
+             "worktree": str(worktree), "artifactDirectory": str(artifacts)}
+    if args.stage == "workspace":
+        return paths
+
+    artifacts.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (artifacts / "lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return stage(args, paths, worktree, artifacts)
+
+
+def stage(args, paths, worktree, artifacts):
+    current = observe(args.pr, draft_ok=args.stage == "review-init")
+    head = current["head"]
+    review_file = artifacts / f"review-{head}.json"
+    prepared_file = artifacts / f"prepared-{head}.json"
+    attempt = artifacts / "merge-intent.json"
+    if args.stage == "review-init":
+        # Fetch the PR through trusted origin. Do not check out contributor files:
+        # review the Git objects without filters, hooks or project tooling.
+        review_ref = f"refs/platform/pr-review/{args.pr}/{head}"
+        git("-c", "remote.origin.uploadpack=git-upload-pack", "fetch", "--no-tags",
+            "--no-recurse-submodules", "--no-write-fetch-head", "origin",
+            "refs/heads/main", f"refs/pull/{args.pr}/head:{review_ref}")
+        require(git("rev-parse", review_ref) == head, "PR head changed during fetch")
+        require(observe(args.pr, draft_ok=True) == current, "PR changed during review-init")
+        current["mergeBase"] = git("merge-base", current["base"], head)
+        if not worktree.exists():
+            git("worktree", "add", "--detach", "--no-checkout", str(worktree), head)
+        require(Path(git("-C", str(worktree), "rev-parse", "--show-toplevel")).resolve() == worktree
+                and Path(git("-C", str(worktree), "rev-parse", "--path-format=absolute",
+                             "--git-common-dir")).resolve() == Path(paths["commonGitDir"])
+                and git("-C", str(worktree), "rev-parse", "--abbrev-ref", "HEAD") == "HEAD",
+                "review worktree is not a detached worktree of this repository")
+        if git("-C", str(worktree), "rev-parse", "HEAD") != head:
+            require(not git("-C", str(worktree), "status", "--porcelain", "--untracked-files=all"),
+                    "stale review worktree contains local changes; preserve and inspect it")
+            git("-C", str(worktree), "update-ref", "--no-deref", "HEAD", head)
+        require(git("-C", str(worktree), "rev-parse", "HEAD") == head,
+                "review worktree head changed during review-init")
+        if not review_file.exists():
+            write_new(review_file, current)
+        require(json.loads(review_file.read_text()) == current, "review baseline changed")
+        return {**paths, **current}
+
+    require(head == args.expected_head, "PR head changed; review the new revision")
+    review = json.loads(review_file.read_text())
+    require(all(review.get(key) == current[key] for key in ("repository", "pr", "head", "url")),
+            "review receipt does not match this PR")
+    git("fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "origin", "refs/heads/main")
+    require(git("merge-base", current["base"], head) == review["mergeBase"],
+            "review merge base changed")
+    if args.stage == "prepare-run":
+        evidence_path = args.review_evidence.resolve(strict=True)
+        require(evidence_path.is_file(), "review evidence must be a regular file")
+        evidence_bytes = evidence_path.read_bytes()
+        evidence = json.loads(evidence_bytes)
+        require(isinstance(evidence, dict)
+                and evidence.get("reviewedHead") == head
+                and evidence.get("mergeBase") == review["mergeBase"]
+                and evidence.get("verdict") == "approve"
+                and isinstance(evidence.get("reviewer"), str)
+                and evidence["reviewer"].strip()
+                and evidence["reviewer"].casefold() != current["author"].casefold()
+                and isinstance(evidence.get("reviewedAt"), str)
+                and evidence["reviewedAt"].strip()
+                and isinstance(evidence.get("summary"), str)
+                and evidence["summary"].strip()
+                and isinstance(evidence.get("findings"), list),
+                "independent review evidence must approve this head and merge base, identify a reviewer other than the PR author, and include a summary/findings")
+        review_evidence = json.dumps(evidence, sort_keys=True, separators=(",", ":")).encode()
+        prepared = {**review, "reviewEvidence": evidence,
+                    "reviewEvidenceSha256": hashlib.sha256(review_evidence).hexdigest()}
+        write_new(prepared_file, prepared)
+        return prepared
+
+    prepared = json.loads(prepared_file.read_text())
+    evidence = prepared.get("reviewEvidence")
+    evidence_hash = hashlib.sha256(json.dumps(evidence, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    require(all(prepared.get(key) == value for key, value in review.items())
+            and isinstance(evidence, dict)
+            and prepared.get("reviewEvidenceSha256") == evidence_hash
+            and evidence.get("reviewedHead") == head
+            and evidence.get("mergeBase") == review["mergeBase"]
+            and evidence.get("verdict") == "approve"
+            and isinstance(evidence.get("reviewer"), str)
+            and evidence["reviewer"].strip()
+            and evidence["reviewer"].casefold() != current["author"].casefold(),
+            "prepared receipt or review evidence does not match this PR")
+    checks = require_gate(head)
+    body = args.body_file.resolve(strict=True)
+    require(body.is_file() and body.stat().st_size and args.subject.strip(),
+            "a nonempty regular body file and subject are required")
+    writer = api_path("user", no_fallback=True)
+    repository = api_path(f"repos/{REPO}", no_fallback=True)
+    permissions = repository.get("permissions") or {}
+    require(writer.get("login") and repository.get("id") == REPO_ID
+            and (permissions.get("admin") or permissions.get("maintain") or permissions.get("push")),
+            "protected Octopool writer lacks Platform repository write capability")
+    require(observe(args.pr, no_fallback=True) == current, "PR changed before merge")
+    try:
+        write_new(attempt, {**prepared, "currentBase": current["base"], "gate": GATE,
+                            "checkRunIds": checks, "method": "squash", "writer": writer["login"]})
+    except FileExistsError:
+        raise ValueError(f"merge intent already exists; reconcile before retrying: {attempt}") from None
+    result = subprocess.run(["octopool", "gh", "pr", "merge", str(args.pr), "-R", REPO,
+                             "--squash", "--match-head-commit", head,
+                             "--subject", args.subject, "--body-file", str(body)],
+                            env={**os.environ, "OCTOPOOL_NO_FALLBACK": "1"})
+    require(result.returncode == 0, f"merge did not return success; reconcile {attempt}")
+    landed = api(f"pulls/{args.pr}", no_fallback=True)
+    require(landed["merged"] and landed["head"]["sha"] == head and oid(landed["merge_commit_sha"]),
+            f"merge outcome unverified; reconcile {attempt}")
+    result = {"url": current["url"], "reviewedHead": head, "checkRunIds": checks,
+              "mergeCommit": landed["merge_commit_sha"]}
+    write_new(artifacts / "merge-observed.json", result)
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    stages = parser.add_subparsers(dest="stage", required=True)
+    for name in ("workspace", "review-init", "prepare-run", "merge-run"):
+        command = stages.add_parser(name)
+        command.add_argument("pr", type=int)
+        if name in ("prepare-run", "merge-run"):
+            command.add_argument("--expected-head", required=True)
+        if name == "prepare-run":
+            command.add_argument("--review-evidence", required=True, type=Path)
+        if name == "merge-run":
+            command.add_argument("--subject", required=True)
+            command.add_argument("--body-file", required=True, type=Path)
+    args = parser.parse_args()
+    try:
+        require(args.pr > 0, "PR number must be positive")
+        require(not hasattr(args, "expected_head") or oid(args.expected_head),
+                "expected head must be a full lowercase SHA")
+        print(json.dumps(run(args), indent=2))
+    except (ValueError, OSError, KeyError, TypeError, subprocess.CalledProcessError) as error:
+        parser.exit(1, f"scripts/pr: {error}\n")
+
+
+if __name__ == "__main__":
+    main()
