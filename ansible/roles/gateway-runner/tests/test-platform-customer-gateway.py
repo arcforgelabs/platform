@@ -1483,5 +1483,12 @@ tofu() {
         return {"backup_passphrase": "SYNTHETIC-CUSTOMER-RECOVERY"}
 
 
+def load_tests(loader, tests, pattern):
+    # Include the offline pilot proof in the existing gateway CI entry point.
+    pilot_cases = load("support_pilot_cases", os.path.join(HERE, "support-pilot-cases.py"))
+    tests.addTests(loader.loadTestsFromModule(pilot_cases))
+    return tests
+
+
 if __name__ == "__main__":
     unittest.main()
