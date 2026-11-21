@@ -3,13 +3,14 @@
     "label": "Personal claw",
     "build": "standard",
     "price_state": "draft",
-    "draft_price_aud_month": 865
+    "draft_price_aud_month": 865,
+    "router_budget_aud_month": 20
   },
   "team-server": {
-    "label": "Team server",
+    "label": "Ultra",
     "build": "team-server",
-    "price_state": "draft",
-    "draft_price_aud_month": 11465,
-    "router_budget_aud_month": 200
+    "price_state": "locked",
+    "draft_price_aud_month": 13940,
+    "router_budget_aud_month": 2010
   }
 }

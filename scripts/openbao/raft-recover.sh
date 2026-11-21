@@ -15,13 +15,13 @@
 #   1. Preflight, read-only: no voter is active (else stop: nothing to
 #      repair), the transit unseal box is active, each voter has its Raft
 #      data, no peers.json, and room for a copy.
-#   2. Stop OpenBao on all three voters.
+#   2. Stop OpenBao on every voter (OPENBAO_NODES).
 #   3. On each: COPY the Raft folder aside (cp -a, never moved or deleted),
-#      then write raft/peers.json with the three voters at their tailnet
+#      then write raft/peers.json with every voter at its tailnet
 #      names. OpenBao reads it once at start, applies it and deletes it.
-#   4. Start all three (-2, -3, then main), wait for one active node and
-#      for all three to unseal.
-#   5. Wait for three voters, each at its own tailnet name, and one leader.
+#   4. Start them all (the others, then main), wait for one active node and
+#      for every voter to unseal.
+#   5. Wait for every voter, each at its own tailnet name, and one leader.
 #
 # A stop part way starts again each voter it stopped and prints what it did.
 # A rerun resumes from a voter stopped with this step's peers.json. It never
@@ -39,7 +39,9 @@
 . "$(dirname "$0")/lib.sh"
 
 [ "$#" = 0 ] || die "raft-recover takes no arguments"
-RECOVER_NODES=(prod-forge-openbao prod-forge-openbao-2 prod-forge-openbao-3)
+# Every Raft voter (OPENBAO_NODES in lib.sh, main first), as raft-check expects.
+read -r -a RECOVER_NODES <<<"$OPENBAO_NODES"
+count="${#RECOVER_NODES[@]}"
 need_tools jq curl bao
 if [ -z "${OPENBAO_RECOVER_PEERS:-}" ]; then
   need_root
@@ -149,7 +151,7 @@ for n in "${RECOVER_NODES[@]}"; do
   code="$(on "$n" "curl --silent --output /dev/null --write-out '%{http_code}' --max-time 5 $q_unseal || true")" || code=000
   [ "$code" = 200 ] || die "the transit unseal box answers $code to $n, not 200 (active): it could not unseal after a restart; nothing done"
 done
-say "unseal box: active, seen from all three voters"
+say "unseal box: active, seen from all $count voters"
 for n in "${RECOVER_NODES[@]}"; do
   [ "${state[$n]}" != resume ] || continue
   q="$(printf '%q' "$(data_dir "$n")")"
@@ -159,7 +161,7 @@ used=\$(du -sk \"\$d\" | cut -f1); free=\$(df -Pk \"\$(dirname \"\$d\")\" | awk 
 echo \"data \$used KiB, free \$free KiB\"" | sed "s/^/$n: /" ||
     die "$n failed the preflight (above); nothing done"
 done
-say "preflight ok: no active voter; three voters to set at $(jq -r '[.[].address] | join(", ")' <<<"$peers_json")"
+say "preflight ok: no active voter; $count voters to set at $(jq -r '[.[].address] | join(", ")' <<<"$peers_json")"
 
 # --- 2-3. Stop, copy aside, write peers.json --------------------------------
 stopped=()
@@ -212,7 +214,7 @@ mv \"\$d/raft/peers.json.new\" \"\$d/raft/peers.json\"" || die "writing peers.js
   written+=("$n")
 done
 
-# --- 4. Start all three: -2, -3, then main -----------------------------------
+# --- 4. Start them all: the others, then main -----------------------------------
 # Raft's election rule keeps a voter with an older log (main) from winning.
 for n in "${RECOVER_NODES[@]:1}" "${RECOVER_NODES[0]}"; do
   on "$n" "systemctl start openbao" || die "OpenBao on $n did not start"
@@ -236,7 +238,7 @@ for n in "${RECOVER_NODES[@]}"; do
   done
   [ "$code" = 429 ] || [ "$code" = 200 ] || die "$n did not unseal within $wait_s s (sys/health $code)"
 done
-say "all three voters unsealed"
+say "all $count voters unsealed"
 
 # --- 5. Three voters at their tailnet names ----------------------------------
 leader_api="$(api "$active")"
@@ -248,9 +250,9 @@ export BAO_TOKEN
 peers=''
 for _ in $(seq "$wait_s"); do
   peers="$(BAO_ADDR="$leader_api" bao operator raft list-peers -format=json 2>/dev/null)" || peers=''
-  if [ -n "$peers" ] && jq -e --argjson want "$peers_json" '
+  if [ -n "$peers" ] && jq -e --argjson want "$peers_json" --argjson count "$count" '
       .data.config.servers as $s |
-      ($s | length) == 3 and ([$s[] | select(.leader == true)] | length) == 1 and
+      ($s | length) == $count and ([$s[] | select(.leader == true)] | length) == 1 and
       all($want[]; . as $w | any($s[]; .node_id == $w.id and .address == $w.address and .voter == true))
     ' <<<"$peers" >/dev/null; then
     printf 'Node\tAddress\tLeader\tVoter\n'
@@ -259,10 +261,10 @@ for _ in $(seq "$wait_s"); do
       q="$(printf '%q' "$(data_dir "$n")")"
       on "$n" "[ ! -e $q/raft/peers.json ]" || say "WARNING: $n still has raft/peers.json; OpenBao did not apply it"
     done
-    say "recovered: three voters, each at its tailnet name; one active node (#1216, #1168)"
+    say "recovered: $count voters, each at its tailnet name; one active node (#1216, #1168)"
     exit 0
   fi
   sleep 1
 done
 [ -z "$peers" ] || jq -r '.data.config.servers[] | [.node_id, .address, .leader, .voter] | @tsv' <<<"$peers" >&2
-die "the peer table did not show three voters at their tailnet names within $wait_s s"
+die "the peer table did not show $count voters at their tailnet names within $wait_s s"

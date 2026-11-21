@@ -8,7 +8,7 @@ describe('Billing page', () => {
     const s = await renderRoute('/billing', { billing: demoBilling })
     await expect.element(s.getByText('Business', { exact: true })).toBeVisible()
     await expect
-      .element(s.getByRole('button', { name: 'Manage billing' }))
+      .element(s.getByRole('button', { name: 'Manage billing or cancel' }))
       .toBeVisible()
     await expect.element(s.getByText('1 Oct 2026')).not.toBeInTheDocument()
 

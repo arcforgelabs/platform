@@ -4,12 +4,15 @@ import { QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider, createRouter } from '@tanstack/react-router'
 // Styles
 import { toast } from 'sonner'
+import { reactErrorHooks, startErrorReports } from '@/lib/error-reports'
 import { createQueryClient } from '@/lib/session'
 import { DirectionProvider } from './context/direction-provider'
 import { ThemeProvider } from './context/theme-provider'
 // Generated Routes
 import { routeTree } from './routeTree.gen'
 import './styles/index.css'
+
+startErrorReports()
 
 const queryClient = createQueryClient({
   storage: sessionStorage,
@@ -38,7 +41,7 @@ declare module '@tanstack/react-router' {
 // Render the app
 const rootElement = document.getElementById('root')!
 if (!rootElement.innerHTML) {
-  const root = ReactDOM.createRoot(rootElement)
+  const root = ReactDOM.createRoot(rootElement, reactErrorHooks)
   root.render(
     <StrictMode>
       <QueryClientProvider client={queryClient}>

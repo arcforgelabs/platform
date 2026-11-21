@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline tests for the Internal test-box sweep (platform#804): python3 -I scripts/testbox/test-testbox
+"""Offline tests for the Internal test-box sweep: python3 -I scripts/testbox/test-testbox
 
 No provider is called: Crabbox, Ansible and root are faked. Each test is a
 refusal or a promise that the sweep makes before it spends money.

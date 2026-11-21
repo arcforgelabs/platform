@@ -46,7 +46,7 @@ variable "zone_name" {
 
 variable "mail_from" {
   type        = string
-  description = "Sender of sign-in mail, on the sign-in host so that people see one name for the page and the mail (platform#549). Cloudflare Email Service sends it."
+  description = "Sender of sign-in mail, on the sign-in host so that people see one name for the page and the mail. Cloudflare Email Service or Amazon SES sends it (var.mail_relay)."
   default     = "noreply@accounts.arcforge.au"
 
   validation {
@@ -58,7 +58,7 @@ variable "mail_from" {
 variable "mail_token" {
   type        = string
   sensitive   = true
-  description = "Cloudflare API token with Email Sending Write on this account only: the SMTP password for smtp.mx.cloudflare.net (the user name is the literal api_token). Minted on prod-forge-gateway with mint-token into OpenBao secret/keycloak-customer/mail; `platform-keycloak realm` sets it as TF_VAR_mail_token. Keycloak keeps it in its realm, and it sits in this stack's encrypted state."
+  description = "Cloudflare API token with Email Sending Write on this account only: the SMTP password for smtp.mx.cloudflare.net while mail_relay is cloudflare (the user name is the literal api_token). Minted on prod-forge-gateway with mint-token into OpenBao secret/keycloak-customer/mail; `platform-keycloak realm` sets it as TF_VAR_mail_token. Keycloak keeps it in its realm, and it sits in this stack's encrypted state."
 
   validation {
     condition     = length(var.mail_token) > 0
@@ -72,8 +72,62 @@ variable "console_hostname" {
   default     = ""
 }
 
+# Its own variable, so the account page client is made without the
+# confidential console client that console_hostname turns on. Same default
+# as tofu/console var.hostname.
+variable "account_page_hostname" {
+  type        = string
+  description = "The console address that the console's account page returns to (tofu/console var.hostname). Empty: no account page client."
+  default     = "platform.arcforge.au"
+
+  validation {
+    condition     = var.account_page_hostname == "" || can(regex("^[a-z0-9.-]+$", var.account_page_hostname))
+    error_message = "Give a host name only, for example platform.arcforge.au."
+  }
+}
+
 variable "recovery_codes_enabled" {
   type        = bool
   description = "Let people in the arcforge realm set up and renew their own recovery codes, as a second factor if they lose their authenticator. Never forced. false turns the option off for everyone."
   default     = true
+}
+
+# ---- Amazon SES in Sydney (mail-ses.tf) ----
+# scripts/aws/ses-mail builds the SES side in AWS (no AWS provider here, so
+# no Keycloak run needs an AWS sign-in). tofu/keycloak-host adds its DNS
+# records. This stack has only the switch.
+
+variable "mail_relay" {
+  type        = string
+  description = "Where Keycloak sends sign-in mail: ses (Amazon SES Sydney on port 2587, which hosts do not block; used once the SES SMTP key is placed, Cloudflare until then) or cloudflare (smtp.mx.cloudflare.net:465)."
+  default     = "ses"
+
+  validation {
+    condition     = contains(["cloudflare", "ses"], var.mail_relay)
+    error_message = "mail_relay is cloudflare or ses."
+  }
+}
+
+variable "ses_smtp_username" {
+  type        = string
+  sensitive   = true
+  description = "The SES SMTP user name (the access key id of IAM user keycloak-ses-smtp). `scripts/aws/ses-mail smtp-key` places it in plan/ and apply/keycloak.env. Empty until then."
+  default     = ""
+
+  validation {
+    condition     = var.ses_smtp_username == "" || can(regex("^AKIA[A-Z0-9]{16}$", var.ses_smtp_username))
+    error_message = "The SES SMTP user name is an AKIA access key id."
+  }
+}
+
+variable "ses_smtp_password" {
+  type        = string
+  sensitive   = true
+  description = "The SES SMTP password for Sydney, made from that key by `scripts/aws/ses-mail smtp-key` and placed next to the user name. Register row keycloak-ses-smtp-key."
+  default     = ""
+
+  validation {
+    condition     = var.ses_smtp_password == "" || can(regex("^[A-Za-z0-9+/]{44}$", var.ses_smtp_password))
+    error_message = "The SES SMTP password is 44 base64 characters."
+  }
 }

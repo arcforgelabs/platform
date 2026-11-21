@@ -2,13 +2,15 @@ name: Workflow Sanity
 
 # Upstream openclaw/openclaw .github/workflows/workflow-sanity.yml, job
 # actionlint. Upstream openclaw checks its workflows with actionlint and zizmor
-# (platform#250, register row `wfsec`). Both run on every change to a
+# (register row `wfsec`). Both run on every change to a
 # workflow. Both are pinned: actionlint by release checksum, zizmor by
 # wheel hash. They stay out of versions.yaml, whose tools the gateway
 # installs.
 
 on:
   pull_request:
+    # A draft pull request starts no test run (ci.yml); marking it ready does.
+    types: [opened, reopened, synchronize, ready_for_review]
     paths:
       - .github/workflows/**
       - .github/actionlint.yaml
@@ -24,10 +26,11 @@ permissions:
 
 jobs:
   actionlint:
-    runs-on: ubuntu-latest
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    runs-on: ubuntu-slim
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: actionlint

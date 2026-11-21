@@ -7,11 +7,26 @@
   ansible.builtin.import_tasks: preflight.yml
   tags: [preflight]
 
+# A backup job (platform-customer-gateway backup-on, backup-off, export,
+# restore, backup-list) runs before config, so a restore gets our box
+# settings written on top. Only those modes give this tag.
+- name: Backup job the console asked for
+  ansible.builtin.import_tasks: backup-jobs.yml
+  when: openclaw_gateway_backup_job | length > 0
+  tags: [backup-jobs, never]
+
+# Update OpenClaw (platform-customer-gateway update): only that mode gives
+# this tag. Before config, so our box settings are written on the new version.
+- name: Update OpenClaw, as the console asked
+  ansible.builtin.import_tasks: update.yml
+  when: openclaw_gateway_update_now | bool
+  tags: [update, never]
+
 - name: Base setup
   ansible.builtin.import_tasks: base.yml
   tags: [base]
 
-- name: Only root may reach the metadata service on customer hosts (platform#986)
+- name: Only root may reach the metadata service on customer hosts
   ansible.builtin.import_tasks: metadata-guard.yml
   when: openclaw_gateway_profile == 'customer'
   tags: [base]
@@ -25,9 +40,20 @@
   ansible.builtin.import_tasks: openclaw.yml
   tags: [openclaw]
 
-- name: Internal memory plugins
+- name: Install the explicit Octopool client on the enrolled team Gateway
+  ansible.builtin.import_tasks: octopool.yml
+  when:
+    - openclaw_gateway_customer.id | default('') == 'c235hc'
+    - inventory_hostname == 'prod-gw-c235hc-01'
+    - ansible_architecture == 'x86_64'
+  tags: [octopool]
+
+- name: Homebrew for skill installers
+  ansible.builtin.import_tasks: brew.yml
+  tags: [openclaw]
+
+- name: Memory plugins (Knowledge is bundled; Lossless is installed)
   ansible.builtin.import_tasks: plugins.yml
-  when: openclaw_gateway_profile != 'customer'
   tags: [config]
 
 - name: Secrets file
@@ -51,15 +77,20 @@
   when: openclaw_gateway_profile != 'customer'
   tags: [config]
 
-- name: Customer hosts leave the tailnet (platform#986)
+- name: Box roles from the console's lists
+  ansible.builtin.import_tasks: box-roles.yml
+  when: openclaw_gateway_profile == 'customer' and openclaw_gateway_customer.login == 'arcforge'
+  tags: [config]
+
+- name: Customer hosts leave the tailnet
   ansible.builtin.import_tasks: no-tailnet.yml
   when: openclaw_gateway_profile == 'customer'
   tags: [tunnel]
 
-- name: Support sessions with Access short-lived certificates (platform#986)
+- name: Support sessions with Access short-lived certificates
   ansible.builtin.import_tasks: support-ssh.yml
   when: openclaw_gateway_profile == 'customer' and openclaw_gateway_ssh_ca | default('') | length > 0
-  tags: [tunnel]
+  tags: [tunnel, support]
 
 - name: Acceptance checks
   ansible.builtin.import_tasks: checks.yml

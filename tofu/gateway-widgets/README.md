@@ -2,12 +2,15 @@
 
 Platform #1164 repairs widget origins on hand-built Gateways.
 Gandalf goes first. Wit needs a later window.
-This stack creates only Gandalf's proxied sandbox CNAME.
-It does not own the existing tunnel, chat record, Access application or customer data.
+This stack creates Gandalf's tunnel rules in code and its proxied sandbox CNAME.
+This is the bridge Samuel chose on 15 Nov 2026: the rules move from a file on
+the box to Cloudflare, the gateway-edge way (chat, the sandbox, then a 404).
+It does not own the tunnel itself, the chat record, the Access application or
+customer data. The plan stops if another name in arcforge.au points to the tunnel.
 The rebuild remains #117.
 
 Use [the cut runbook](../../docs/plans/gandalf-widgets-1164.md).
-Install and verify ingress before DNS. Otherwise the widget name could reach chat.
+The rules are made before the CNAME (depends_on). Otherwise the widget name could reach chat.
 Use reviewed merged source, a Deploy record and the admitted gateway commands.
 
 ## First setup
@@ -20,8 +23,14 @@ existing admit prefix), with a full 40-character lowercase reviewed main SHA:
     1184 widgets-bootstrap-plan SHA
     1184 widgets-bootstrap SHA
     1184 widgets-mint SHA
+    1184 widgets-setup SHA
+    1184 widgets-finish-mint SHA
     1184 widgets-plan SHA
     1184 widgets-apply SHA
+    1184 widgets-remint SHA
+
+widgets-remint gives the plan and apply keys the tunnel right
+(docs/gateway-access.md).
 
 No path, stack, target, count, flags, Wit or Aegis variant is admitted. Merge
 installs or activates nothing. Independent review/CI, an admitted role run,
@@ -72,6 +81,21 @@ uses the existing stack lock and saved-plan state serial check.
    attended master read; no all-zone credential is minted. Existing env files
    are refused/preserved. A partial mint/install retains a pending marker and
    its custody; it never automatically remints, rotates or overwrites.
+
+7. widgets-setup runs steps 4 (bootstrap, with apply) and 6 (mint) in one
+   job under ONE device approval, with the `mint-token --job-approval batch`
+   protocol of platform-order-setup. Before the sign-in the job prints the
+   eight listed steps: the two one-hour mints, their two revokes, and the
+   four 90-day mints. mint-token runs only those steps, in that order; a step
+   that did not start never runs. Every refusal that needs no approval comes
+   first (existing widget env files, unknown bootstrap key files, any pending
+   marker). The revokes use `--missing-ok`: the names are this job's own random
+   ones, so a token that was never made does not stop the revoke. If the only
+   pending file is `bootstrap.pending` in its one shape, setup instead ends
+   the two tokens it names (one approval for the two revokes), removes the
+   marker and runs nothing else; run setup again. Every other pending file
+   still blocks the route. Lane named-go: it is a first run that makes a
+   bucket and four long-lived keys.
 
 | File | DNS token | Separate S3 token |
 | --- | --- | --- |

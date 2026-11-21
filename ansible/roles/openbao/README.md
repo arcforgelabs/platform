@@ -1,11 +1,10 @@
 # Role: openbao
 
-Configures the three production Raft voters, led initially by `prod-forge-openbao` (platform#25) and the transit unseal box
-`prod-forge-openbao-unseal` (platform#675). Both hosts come from
+Configures the five production Raft voters (three until voters 4 and 5 are built), led initially by `prod-forge-openbao` and the transit unseal box
+`prod-forge-openbao-unseal`. Both hosts come from
 [`tofu/prod-forge-openbao`](../../../tofu/prod-forge-openbao/README.md).
 `openbao_seal` picks the seal: `static` (the default, the main host),
-`migrate` and then `transit` (the main host's seal move to the unseal box,
-platform#675), or `shamir` (the unseal box only; set in the inventory group
+`migrate` and then `transit` (the main host's seal move to the unseal box), or `shamir` (the unseal box only; set in the inventory group
 `openbao_unseal`, run by `playbooks/openbao-unseal.yml`). New voters -2 and -3 require transit from first start; the first task rejects static/migrate/shamir there.
 
 | Part | How |
@@ -38,7 +37,7 @@ The recipients are in [`.sops.yaml`](../../../.sops.yaml).
 
 The snapshot key writes to `arcforge-openbao-snapshots` only.
 The role writes its endpoint to `/etc/openbao/backup/r2.env` and its credentials to `/etc/openbao/backup/r2.curlrc`.
-The audit job uses a separate key, `openbao-audit-writer` ([platform#219](https://github.com/arcforgelabs/platform/issues/219)).
+The audit job uses a separate key, `openbao-audit-writer`.
 It writes only under `arcforge-platform-deploy-log/openbao-audit/`, from the public addresses of `prod-forge-openbao` only.
 The unseal box has its own key, `openbao-unseal-r2-writer` (#675): object write on both buckets, from the unseal box's addresses only. The inventory points both of its R2 files at `unseal-r2-writer.sops.yaml`. Each host's key works only from that host, so one stolen key cannot write from another place.
 The role writes its endpoint to `/etc/openbao/backup/r2-audit.env` and its credentials to `/etc/openbao/backup/r2-audit.curlrc`.
@@ -187,7 +186,7 @@ production voters into one backup domain, independently from unseal/drill.
 
 Deploy/queue source and explicit unrun/bootstrap/restore gates:
 [docs/deploy-drafts/openbao-raft](../../../docs/deploy-drafts/openbao-raft/record.md).
-The platform#675 follow-up **Transit-sealed isolated restore drill** remains a live gate, not a claim that the old
+The follow-up **Transit-sealed isolated restore drill** remains a live gate, not a claim that the old
 static-only drill works. No resources or credentials were created by this source.
 
 

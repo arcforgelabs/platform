@@ -1,0 +1,4 @@
+# Keyed-hash deny list (scripts/public-guard/denylist.py). No names here:
+# each line is HMAC-SHA256 of one folded term. Rebuild with `denylist.py build`.
+# Empty until the key holder builds it (public-guard-deny-key in
+# docs/secrets/register.toml). Every check refuses while it is empty.

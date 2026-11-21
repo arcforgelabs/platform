@@ -1,6 +1,6 @@
 # edge-rules
 
-Cloudflare edge rules for the zone `arcforge.au` (platform#191). The first
+Cloudflare edge rules for the zone `arcforge.au`. The first
 rules protect the customer sign-in, `accounts.arcforge.au` (customer Keycloak,
 `tofu/keycloak-host` in PR #171). Not applied yet.
 

@@ -101,15 +101,15 @@ run "no_ssh_route_by_default" {
   }
 }
 
-run "ssh_route_for_build_only" {
+run "ssh_route_for_build_and_support_certificates" {
   command = plan
   variables {
     ssh_hostname           = "cacme0-ssh.arcforge.space"
     build_service_token_id = "svc-token-build"
   }
   assert {
-    condition     = cloudflare_zero_trust_access_application.ssh[0].domain == "cacme0-ssh.arcforge.space" && length(cloudflare_zero_trust_access_application.ssh[0].policies) == 1
-    error_message = "SSH app on its own hostname, one policy."
+    condition     = cloudflare_zero_trust_access_application.ssh[0].domain == "cacme0-ssh.arcforge.space" && length(cloudflare_zero_trust_access_application.ssh[0].policies) == 2
+    error_message = "SSH app on its own hostname: build token and support certificates. The host gates support shells."
   }
   assert {
     condition     = cloudflare_zero_trust_access_application.ssh[0].allowed_idps == toset(["idp-otp"])
@@ -194,9 +194,9 @@ run "support_closed_after_the_grant_ends" {
   assert {
     condition = (
       length(cloudflare_zero_trust_access_application.gateway.policies) == 1 &&
-      length(cloudflare_zero_trust_access_application.ssh[0].policies) == 1
+      length(cloudflare_zero_trust_access_application.ssh[0].policies) == 2
     )
-    error_message = "Ended grant: support is off both apps at the next plan."
+    error_message = "Ended grant: no customer UI access; SSH still issues support certificates, gated by the host."
   }
   assert {
     condition     = output.support_ssh_expiry == ""
@@ -223,7 +223,7 @@ run "token_built_in_code_with_a_tunnel_secret" {
   }
   assert {
     condition     = length(data.cloudflare_zero_trust_tunnel_cloudflared_token.gateway) == 0
-    error_message = "With a tunnel secret, a plan never reads the token from Cloudflare (platform#633)."
+    error_message = "With a tunnel secret, a plan never reads the token from Cloudflare."
   }
   assert {
     condition = nonsensitive(jsondecode(base64decode(output.host_secrets.tunnel_token))) == {
@@ -276,4 +276,37 @@ run "account_claim_with_staff_addresses_is_refused" {
   }
 
   expect_failures = [cloudflare_zero_trust_access_group.staff]
+}
+
+# Twilio voice route: its own DNS record, only /voice/ paths, to the plugin on
+# loopback, and no Access app (Twilio cannot sign in; the plugin checks the
+# Twilio signature).
+run "voice_route" {
+  command = plan
+
+  variables {
+    voice_hostname = "cacme0-voice.arcforge.space"
+  }
+
+  assert {
+    condition     = contains(keys(cloudflare_dns_record.gateway), "cacme0-voice.arcforge.space")
+    error_message = "The voice host has its DNS record on the tunnel."
+  }
+  assert {
+    condition     = length([for r in cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress : r if r.hostname == "cacme0-voice.arcforge.space" && r.path == "^/voice/" && r.service == "http://localhost:3334"]) == 1
+    error_message = "Only /voice/ paths of the voice host reach the plugin on loopback."
+  }
+  assert {
+    condition     = cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress[length(cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress) - 1].service == "http_status:404"
+    error_message = "Every other request still ends at the 404 rule."
+  }
+}
+
+run "no_voice_route_by_default" {
+  command = plan
+
+  assert {
+    condition     = length([for r in cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress : r if try(strcontains(r.hostname, "-voice."), false)]) == 0
+    error_message = "No voice route unless the caller asks for one."
+  }
 }

@@ -9,12 +9,12 @@ Gateway apply remains the **default**, provided **R1** is in.
 
 Related in-flight work (do not merge this design into those stacks yet):
 
-- platform [#100](https://github.com/arcforgelabs/platform/pull/100) — `tofu/tailscale` + `tofu/xforge-b2` move (stores a write OAuth client on the gateway today; this design **rejects** that for policy writes)
-- platform [#130](https://github.com/arcforgelabs/platform/pull/130) — Haven SSH `tcp:2222` grant (stacked on #100)
-- platform [#128](https://github.com/arcforgelabs/platform/pull/128), [#133](https://github.com/arcforgelabs/platform/pull/133) — Haven / WireGuard-out runbooks
-- platform [#18](https://github.com/arcforgelabs/platform/issues/18) — GitOps 3 · First real stack
+- platform #100 — `tofu/tailscale` + `tofu/xforge-b2` move (stores a write OAuth client on the gateway today; this design **rejects** that for policy writes)
+- platform #130 — Haven SSH `tcp:2222` grant (stacked on #100)
+- platform #128, #133 — Haven / WireGuard-out runbooks
+- platform #18 — GitOps 3 · First real stack
 
-This note does **not** edit `docs/architecture/maps/` or [#131](https://github.com/arcforgelabs/platform/pull/131).
+This note does **not** edit `docs/architecture/maps/` or #131.
 
 ---
 

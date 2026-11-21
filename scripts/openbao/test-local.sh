@@ -184,7 +184,7 @@ else
   pass=$((pass + 1)); say "ok    a non-snapshot file fails check_snapshot"
 fi
 
-# Staff and Arc sign-in (platform#220): staff-setup.sh gets the recovery key
+# Staff and Arc sign-in: staff-setup.sh gets the recovery key
 # on stdin, as `platform-openbao staff` does, with synthetic ES256 pins.
 for k in staff other; do
   openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$work/$k.key" 2>/dev/null
@@ -225,7 +225,7 @@ else
   fail=$((fail + 1))
 fi
 
-# Machine sign-in (platform#220): the gateway issues Arc's first certificate,
+# Machine sign-in: the gateway issues Arc's first certificate,
 # then the stock Agent, with the role's own settings file, signs in, keeps a
 # token file and renews the certificate.
 machine=prod-arc-haven

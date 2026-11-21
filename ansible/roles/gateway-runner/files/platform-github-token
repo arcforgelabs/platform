@@ -13,6 +13,9 @@ the one in /etc/arcforge/platform/runner.json, or another repo of the same
 owner named before a colon (tofu/docs-site sets arcforgelabs/docs's secrets).
 The App must be installed on that repo. It goes to stdout only, never to argv or a
 file.
+
+runner.json also names the tracker repo (Deploy records) and the customer-file
+repo (data), tracker_repo and data_repo (#1306 step 7a). repos() reads them.
 """
 import base64
 import json
@@ -89,6 +92,35 @@ def installation_token(permissions: dict, repo: str | None = None) -> str:
 
 
 REPO_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
+FULL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
+
+
+def repos(config: dict | None = None) -> dict:
+    """{"code", "tracker", "data"}: the three repos of runner.json, as owner/name.
+
+    code is repo: the code the gateway runs. tracker is tracker_repo: where
+    Deploy records are issues. data is data_repo: where customers/ lives. A
+    missing key is the code repo (a runner.json from before #1306 step 7a).
+    All three have one owner, because one App installation serves them.
+
+    The data repo is the code repo until the gateway fetches the data commit
+    apart from the code commit (#1306 step 9). Until then a tool that reads
+    customers/ reads it from the code checkout, so another data repo is
+    refused here, not half used.
+    """
+    if config is None:
+        with open(CONFIG) as f:
+            config = json.load(f)
+    code = config["repo"]
+    out = {"code": code, "tracker": config.get("tracker_repo", code), "data": config.get("data_repo", code)}
+    for role, name in out.items():
+        if not isinstance(name, str) or not FULL_RE.fullmatch(name) or name.split("/")[1] in (".", ".."):
+            raise ValueError(f"runner.json has an invalid {role} repo")
+    if len({name.split("/")[0].lower() for name in out.values()}) != 1:
+        raise ValueError("runner.json names repos of more than one owner")
+    if out["data"] != code:
+        raise ValueError("a data repo apart from the code repo needs the data checkout (#1306 step 9)")
+    return out
 
 
 def parse(spec: str) -> tuple[str | None, dict]:

@@ -8,13 +8,15 @@ An Owner or admin puts a person on a box, or takes them off, in the Platform
 console. The console writes Keycloak only: the account Organization's groups
 /boxes/<box id>/operate and /administer. This job finds the change and runs
 the box's gateway job, which writes OpenClaw allowUsers and the administrators
-on the box (platform#1078, design review 3.5):
+on the box (design review 3.5):
 
 1. the commit of the last gateway role run (REF, which the role writes):
-   a merge deploys nothing (platform#960), so the code an automatic run uses
+   a merge deploys nothing, so the code an automatic run uses
    is the code an operator last cut, never newer main;
 2. every box of every customers/<client id>.yaml with login: arcforge at
-   that commit (a box added later is synced after the next role run);
+   that commit. A box the order runner built after that role run is synced
+   at the commit its own build ran (the order's gateway_sha, stage 8), so a
+   new box needs no role run for its people: that code already ran on it;
 3. for each box, its two Keycloak lists (platform-customer-gateway's own
    reader: enabled, verified people only; it fails closed);
 4. when the lists differ from the last lists this job applied to that box,
@@ -60,9 +62,17 @@ TOOLS = tools_root(__file__)
 ROLE_SELF = f"{TOOLS}/sbin/platform-role-self"
 GATEWAY_JOB = f"{TOOLS}/sbin/platform-customer-gateway"
 STATE = "/var/lib/platform-box-users-sync"
+# The order runner's own state: one <order id>.json per order (root, 0700).
+ORDERS = "/var/lib/platform-order-runner"
 REF = "/etc/arcforge/platform/box-users-sync.ref"
 LOCK = "box-users-sync"
 RETRY = 3600
+# Part of each customer box's applied digest. Raise it when the users job
+# starts writing something new from the same lists: every customer box then
+# gets one users run at the next tick. 2: the box roles (box-roles.yml), so the
+# buyer of c235hc, who signed in before it existed, gets administrator (#1459).
+# Arc Forge's own boxes are left out: their run is a whole apply.
+USERS_FORM = 2
 CLIENT_ID = re.compile(r"c[a-z0-9]{5}")
 BOX_ID = re.compile(r"[bc][0-9abcdefghjkmnpqrstvwxyz]{5}")
 SHA = re.compile(r"[0-9a-f]{40}")
@@ -155,6 +165,56 @@ def internal_boxes(github, repo: str, token: str, sha: str, pcg) -> dict:
     return out
 
 
+def built_boxes(orders: str = ORDERS) -> dict:
+    """{box: (account, commit)} for each box the order runner finished.
+
+    The commit is the one its stage 8 role run used (gateway_sha). Only a
+    finished order (stage 9 done) counts. A file that cannot be read, or has
+    an odd shape, is left out: it gives no run.
+    """
+    out = {}
+    try:
+        names = sorted(os.listdir(orders))
+    except OSError:
+        return out
+    for name in names:
+        if not name.endswith(".json"):
+            continue
+        try:
+            with open(os.path.join(orders, name)) as f:
+                state = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(state, dict) or not isinstance(state.get("done"), list) or 9 not in state["done"]:
+            continue
+        order = state.get("order") if isinstance(state.get("order"), dict) else {}
+        box, account, sha = state.get("box"), order.get("account_id"), state.get("gateway_sha")
+        if (isinstance(box, str) and BOX_ID.fullmatch(box) and isinstance(account, str)
+                and CLIENT_ID.fullmatch(account) and isinstance(sha, str) and SHA.fullmatch(sha)):
+            out[box] = (account, sha)
+    return out
+
+
+def later_boxes(github, repo: str, token: str, known: set, built: dict) -> dict:
+    """{(account, box): commit} for each built box that the role run commit
+    does not list, when its build commit lists it with login: arcforge."""
+    by_commit = {}
+    for box, (account, sha) in built.items():
+        if box not in known:
+            by_commit.setdefault(sha, []).append((account, box))
+    out = {}
+    for sha, pairs in sorted(by_commit.items()):
+        try:
+            listed = set(boxes_on_main(github, repo, token, sha))
+        except Exception:  # GitHub: try again next tick.
+            say(f"{', '.join(b for _, b in pairs)}: build commit {sha[:12]} is unreadable; not synced")
+            continue
+        for pair in pairs:
+            if pair in listed:
+                out[pair] = sha
+    return out
+
+
 def role_commit(path: str = REF) -> str:
     """The 40-character commit the last role run came from, or ValueError."""
     try:
@@ -165,6 +225,11 @@ def role_commit(path: str = REF) -> str:
     if not SHA.fullmatch(sha):
         raise ValueError(f"{path} holds no role-run commit")
     return sha
+
+
+def with_form(lists: dict, internal: bool) -> dict:
+    """The lists a customer box's digest covers: USERS_FORM too. Not our own boxes."""
+    return lists if internal else {**lists, "form": USERS_FORM}
 
 
 def digest(lists: dict) -> str:
@@ -247,12 +312,18 @@ def main(argv: list[str]) -> int:
     internal = internal_boxes(token_tool.github, repo, token, sha, pcg)
     # A customer file can never hold one of our box IDs (client-id reserves them).
     boxes = [pair for pair in boxes if pair[1] not in internal] + [(account, box) for box, (account, _) in internal.items()]
+    later = later_boxes(token_tool.github, repo, token, {box for _, box in boxes}, built_boxes())
+    boxes += sorted(later)
+    commits = {box: at for (_, box), at in later.items()}
 
     def run_job(box: str) -> int:
-        cmd = [internal[box][1], "apply", sha] if box in internal else [GATEWAY_JOB, "users", box, sha]
+        cmd = [internal[box][1], "apply", sha] if box in internal else [GATEWAY_JOB, "users", box, commits.get(box, sha)]
         return subprocess.run(cmd, env=env).returncode
 
-    failed = sync(boxes, pcg.keycloak_box_users, run_job, time.time())
+    def read_lists(account: str, box: str) -> dict:
+        return with_form(pcg.keycloak_box_users(account, box), box in internal)
+
+    failed = sync(boxes, read_lists, run_job, time.time())
     return 1 if failed else 0
 
 

@@ -32,28 +32,28 @@ variable "identities" {
   # Vultr adds subscriptions_view to a user that gets subscriptions, so the
   # code lists it too; without it every plan wants to take it away again.
   default = {
-    # tofu/estate (platform#199): lists servers, changes nothing.
+    # tofu/estate: lists servers, changes nothing.
     estate-read = {
       purpose  = "tofu/estate plan: list the main account's servers"
       acl      = ["subscriptions_view"]
       env_file = "plan/estate.env"
       env_name = "TF_VAR_vultr_api_key"
     }
-    # tofu/work-gateway (platform#176, #199): the GPU work gateway.
+    # tofu/work-gateway: the GPU work gateway.
     work-gateway = {
       purpose  = "tofu/work-gateway apply: the Vultr work gateway and its firewall"
       acl      = ["provisioning", "subscriptions", "subscriptions_view", "firewall"]
       env_file = "apply/work-gateway.env"
       env_name = "VULTR_API_KEY"
     }
-    # tofu/wazuh-host (platform#185, PR #189): wazuh-1 and its firewall.
+    # tofu/wazuh-host: wazuh-1 and its firewall.
     wazuh-host = {
       purpose  = "tofu/wazuh-host apply: wazuh-1 and its firewall"
       acl      = ["provisioning", "subscriptions", "subscriptions_view", "firewall"]
       env_file = "apply/wazuh-host.env"
       env_name = "VULTR_API_KEY"
     }
-    # scripts/testbox (platform#804): stock Crabbox makes and deletes one
+    # scripts/testbox: stock Crabbox makes and deletes one
     # Internal test box per plan. No firewall: Crabbox makes none.
     testbox = {
       purpose  = "scripts/testbox sweep: Crabbox makes and deletes Internal test boxes"
@@ -61,7 +61,7 @@ variable "identities" {
       env_file = "apply/testbox.env"
       env_name = "VULTR_API_KEY"
     }
-    # tofu/customers (platform#1097): a team server box is one bare metal
+    # tofu/customers: a team server box is one bare metal
     # host (tofu/modules/team-server). No firewall ACL: Vultr has no firewall
     # group for bare metal. The stack reads the key as a variable, so a plan
     # with no team server runs with no key placed.
@@ -76,6 +76,20 @@ variable "identities" {
       acl      = ["provisioning", "subscriptions", "subscriptions_view"]
       env_file = "apply/customers.env"
       env_name = "TF_VAR_vultr_api_key"
+    }
+    # tofu/ci-runner: the own CI runner box ci-runner-1 and
+    # its firewall group.
+    ci-runner-read = {
+      purpose  = "tofu/ci-runner plan: read ci-runner-1"
+      acl      = ["subscriptions_view"]
+      env_file = "plan/ci-runner.env"
+      env_name = "VULTR_API_KEY"
+    }
+    ci-runner = {
+      purpose  = "tofu/ci-runner apply: ci-runner-1 and its firewall"
+      acl      = ["provisioning", "subscriptions", "subscriptions_view", "firewall"]
+      env_file = "apply/ci-runner.env"
+      env_name = "VULTR_API_KEY"
     }
   }
 

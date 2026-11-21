@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Proof that the YubiKey unlocks what SOPS locks, which you can see with your
-# own eyes, with no real secret (platform#244). Run it in a PIN window:
+# own eyes, with no real secret. Run it in a PIN window:
 #
 #   scripts/yubikey-pin-window "YubiKey round trip, test word only" \
 #     --check "The test word in step 1 and step 4 is the same" -- \

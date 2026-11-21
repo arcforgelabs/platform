@@ -1,15 +1,19 @@
 #!/usr/bin/env bash
-# Customer Keycloak deploy steps (platform#170, #215 step 5.1). Root on
+# Customer Keycloak deploy steps. Root on
 # prod-forge-gateway only, through `sudo platform-keycloak <step> <commit>`,
 # which runs this file from that commit on main.
 #
 #   gateway-deploy.sh keys       put the tunnel token (tofu/keycloak-host
 #                                output) and a new admin client secret in
 #                                OpenBao, each once; check the R2 key is there
-#   gateway-deploy.sh playbook   run playbooks/keycloak.yml with the keys
+#   gateway-deploy.sh playbook   fetch the pinned theme JAR, then run
+#                                playbooks/keycloak.yml with the keys
 #   gateway-deploy.sh realm      apply with durable arcforge management
-#   gateway-deploy.sh mail-delivery  copy the mail token from OpenBao into
-#                                plan/ and apply/keycloak.env (#1191)
+#   gateway-deploy.sh mail-delivery  copy the management client and the mail
+#                                token from OpenBao into plan/ and
+#                                apply/keycloak.env (#1191)
+#   gateway-deploy.sh console-handoff  the console's two Keycloak admin keys
+#                                from state outputs into OpenBao (#1212)
 #   migrate-management/check-management/retire-bootstrap: explicit cutover
 #   master-events: master audit policy during bootstrap/private recovery
 #
@@ -27,11 +31,20 @@
 KV="${KEYCLOAK_KV:-keycloak-customer}"
 PLATFORM_TOFU="${PLATFORM_TOFU:-/usr/local/sbin/platform-tofu}"
 RUN_DIR="${KEYCLOAK_RUN_DIR:-/run}"
+# platform-tofu apply runs one named commit of main (#1306 step 1b), not this
+# tree. platform-keycloak unpacks this tree in a folder named by its commit,
+# so the apply runs the same commit as this script.
+COMMIT="${KEYCLOAK_COMMIT:-$(basename "$REPO")}"
+tofu_apply() { # <stack>
+  [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || die "this tree is not in a folder named by its commit; run it through platform-keycloak; nothing applied"
+  "$PLATFORM_TOFU" apply "$1" "$COMMIT"
+}
+FETCH_THEME="${KEYCLOAK_FETCH_THEME:-$REPO/scripts/keycloak/fetch-theme.py}"
 
-usage() { die "usage: gateway-deploy.sh keys|playbook|realm|mail-delivery|migrate-management|check-management|retire-bootstrap|master-events|profile-schema|profile-schema-bootstrap|profile-review|profile-adopt|staff-status|staff-invite"; }
+usage() { die "usage: gateway-deploy.sh keys|playbook|realm|mail-delivery|bootstrap-delivery|bootstrap-regrant|management-handoff|console-handoff|migrate-management|check-management|retire-bootstrap|master-events|profile-schema|profile-schema-bootstrap|profile-review|profile-adopt|staff-status|staff-invite"; }
 [ $# -eq 1 ] || usage
 step="$1"
-case "$step" in keys | playbook | realm | mail-delivery | migrate-management | check-management | retire-bootstrap | master-events | profile-schema | profile-schema-bootstrap | profile-review | profile-adopt | staff-status | staff-invite) ;; *) usage ;; esac
+case "$step" in keys | playbook | realm | mail-delivery | bootstrap-delivery | bootstrap-regrant | management-handoff | console-handoff | migrate-management | check-management | retire-bootstrap | master-events | profile-schema | profile-schema-bootstrap | profile-review | profile-adopt | staff-status | staff-invite) ;; *) usage ;; esac
 
 need_root
 # Local artifact operations neither read credentials nor contact a provider.
@@ -100,7 +113,12 @@ playbook() {
         r2_access_key_id: ($k | rtrimstr("\n")), r2_secret_access_key: ($s | rtrimstr("\n"))}' \
       >"$run/host.json"
   )
+  # The theme JAR is on a release of the private repo: fetched here with a
+  # read-only token, checked against the role's pin, copied to the box.
+  "$FETCH_THEME" "$REPO/ansible/roles/keycloak/defaults/main.yml" "$run/theme.jar" ||
+    die "could not fetch the pinned theme JAR; nothing changed on the box"
   (cd "$REPO/ansible" && ansible-playbook playbooks/keycloak.yml --diff \
+    -e "keycloak_theme_jar=$run/theme.jar" \
     -e "keycloak_controller_secrets=$run/host.json")
 }
 
@@ -139,6 +157,9 @@ import tempfile
 root = pathlib.Path(os.environ.get("KEYCLOAK_SECRETS_DIR", "/etc/arcforge/secrets/platform"))
 names = sys.argv[2:]
 drop = set(sys.argv[1].split()) | set(names)
+modes = os.environ.get("KEYCLOAK_DELIVER_MODES", "plan apply").split()
+if modes not in (["plan", "apply"], ["apply"]):
+    raise SystemExit("delivery modes must be plan and apply, or apply only")
 paths = [root / mode / "keycloak.env" for mode in ("plan", "apply")]
 # Validate both existing files and every value before changing either file.
 for path in paths:
@@ -152,7 +173,8 @@ for name, value in values.items():
 for path in paths:
     lines = [line for line in path.read_text().splitlines()
              if line.split("=", 1)[0] not in drop]
-    lines += [f"{name}={value}" for name, value in values.items()]
+    if path.parent.name in modes:
+        lines += [f"{name}={value}" for name, value in values.items()]
     fd, name = tempfile.mkstemp(prefix=".keycloak-delivery-", dir=path.parent)
     try:
         with os.fdopen(fd, "w") as f:
@@ -163,15 +185,129 @@ for path in paths:
     finally:
         if os.path.exists(name):
             os.unlink(name)
-print("delivered " + " ".join(names) + " to plan/keycloak.env and apply/keycloak.env")
+print("delivered " + " ".join(names) + " to " + " and ".join(m + "/keycloak.env" for m in modes)
+      + ("; removed them from plan/keycloak.env" if modes == ["apply"] else ""))
 PY
 }
 
 # The plan and apply routes (platform-reviewed-plan, platform-reviewed-apply,
-# #1191) read only these files. Run again after the mail token is rotated.
+# #1191) read only these files, so this copies there the two inputs that the
+# realm step takes from OpenBao: the durable management client (as
+# migrate-management does) and the mail token. Run again after either is
+# rotated.
 mail_delivery() {
+  management_env
   mail_env
-  deliver_env "" TF_VAR_mail_token
+  deliver_env "KEYCLOAK_CLIENT_ID KEYCLOAK_CLIENT_SECRET KEYCLOAK_ACCESS_TOKEN" \
+    TF_VAR_management_auth_realm TF_VAR_management_client_id TF_VAR_management_client_secret TF_VAR_mail_token
+}
+
+# The first apply that makes the durable management client (#1191). It is
+# not in OpenBao yet, so the only principal is the existing master bootstrap
+# client. This puts that client in apply/keycloak.env ONLY (the count and the
+# reviewed apply read it; the plan file gets none) and the mail token in both
+# files. Run the count, the reviewed apply with Samuel's go, then
+# management-handoff, which puts the durable client in place of this one.
+# Refused once the durable client is in OpenBao: then mail-delivery is the step.
+bootstrap_delivery() {
+  has management-client && die "secret/$KV/management-client exists: use mail-delivery; nothing delivered"
+  bootstrap_env
+  mail_env
+  deliver_env "KEYCLOAK_CLIENT_ID KEYCLOAK_CLIENT_SECRET KEYCLOAK_ACCESS_TOKEN" TF_VAR_mail_token
+  KEYCLOAK_DELIVER_MODES=apply deliver_env "" \
+    TF_VAR_management_auth_realm TF_VAR_management_client_id TF_VAR_management_client_secret
+  say "bootstrap client in apply/keycloak.env only, until management-handoff"
+}
+
+# A new realm-management role for the durable client (#1357). Keycloak refuses
+# to let a client grant itself an admin role it does not hold, so the reviewed
+# apply that adds it runs once with the master bootstrap client, the same way
+# the first apply did: this puts that client in apply/keycloak.env ONLY (the
+# plan file gets none; the mail token stays). Run the count, the reviewed apply
+# with Samuel's go, then management-handoff, which keeps the stored durable
+# client and puts it back in both files. Refused before the durable client
+# exists: then bootstrap-delivery is the step.
+bootstrap_regrant() {
+  has management-client || die "no secret/$KV/management-client: use bootstrap-delivery; nothing delivered"
+  bootstrap_env
+  KEYCLOAK_DELIVER_MODES=apply deliver_env "" \
+    TF_VAR_management_auth_realm TF_VAR_management_client_id TF_VAR_management_client_secret
+  say "bootstrap client in apply/keycloak.env only, until management-handoff"
+}
+
+# After the reviewed apply that made platform-management: its secret from
+# the state output to OpenBao (check-and-set 0; the same value is kept, any
+# other value stops), a check that it reaches the arcforge realm and gets
+# HTTP 403 for master, then the durable client in both key files in place of
+# the bootstrap client. This is migrate-management without its ungated apply
+# and its terminal plan: the next count is the full plan. Names only.
+management_handoff() {
+  run="$(mktemp -d "$RUN_DIR/platform-keycloak.XXXXXX")"
+  chmod 0700 "$run"
+  (
+    umask 077
+    "$PLATFORM_TOFU" output tofu/keycloak |
+      jq -er '.management_client_secret.value | select(type == "string" and length > 0 and (test("[\\r\\n]") | not))' \
+        >"$run/durable-secret" ||
+      die "no management_client_secret output: run the reviewed apply of tofu/keycloak first; nothing changed"
+    if has management-client; then
+      [ "$(field management-client secret)" = "$(cat "$run/durable-secret")" ] ||
+        die "secret/$KV/management-client holds another value; not overwritten; nothing delivered"
+      say "management client: already in OpenBao with the same value, kept"
+    else
+      tr -d '\n' <"$run/durable-secret" | bao kv put -mount=secret -cas=0 "$KV/management-client" secret=- >/dev/null ||
+        die "could not store the management client; the bootstrap client stays in apply/keycloak.env"
+      say "management client: stored at secret/$KV/management-client"
+    fi
+    rm -f "$run/durable-secret"
+  )
+  management_access
+  deliver_env "KEYCLOAK_CLIENT_ID KEYCLOAK_CLIENT_SECRET KEYCLOAK_ACCESS_TOKEN" \
+    TF_VAR_management_auth_realm TF_VAR_management_client_id TF_VAR_management_client_secret TF_VAR_mail_token
+  say "durable client in place of the bootstrap client; bootstrap NOT retired; run the count again for the full plan"
+}
+
+# The console's two keys for the Keycloak admin API, from encrypted state to
+# OpenBao (#1212, #1166): the console-accounts client (tofu/keycloak) and the
+# Access service token of the admin route (tofu/keycloak-host). Each path gets
+# exactly client_id and client_secret, written once with check-and-set 0. A
+# second run keeps a path that holds the same values and stops on a path that
+# holds other values: rotation is its own reviewed step. Names only.
+console_handoff() {
+  run="$(mktemp -d "$RUN_DIR/platform-keycloak.XXXXXX")"
+  chmod 0700 "$run"
+  (
+    umask 077
+    "$PLATFORM_TOFU" output tofu/keycloak >"$run/keycloak.json" ||
+      die "could not read tofu/keycloak outputs; nothing written"
+    "$PLATFORM_TOFU" output tofu/keycloak-host >"$run/host.json" ||
+      die "could not read tofu/keycloak-host outputs; nothing written"
+    jq -ce '.console_accounts_client.value | select(type == "object") | {client_id, client_secret}' \
+      "$run/keycloak.json" >"$run/console-accounts-client" ||
+      die "no console_accounts_client output: apply tofu/keycloak first; nothing written"
+    jq -ce '.admin_api_service_token.value | select(type == "object") | {client_id, client_secret}' \
+      "$run/host.json" >"$run/admin-api-token" ||
+      die "no admin_api_service_token output: apply tofu/keycloak-host with the admin route first; nothing written"
+    rm -f "$run/keycloak.json" "$run/host.json"
+    local f
+    for f in console-accounts-client admin-api-token; do
+      jq -e 'all(.[]; type == "string" and length > 0 and (test("[\\r\\n]") | not))' "$run/$f" >/dev/null ||
+        die "the $f output is not two plain values; nothing written"
+    done
+    for f in console-accounts-client admin-api-token; do
+      if has "$f"; then
+        bao kv get -mount=secret -format=json "$KV/$f" | jq -cS '.data.data' >"$run/$f.stored"
+        if [ "$(jq -cS . "$run/$f")" = "$(cat "$run/$f.stored")" ]; then
+          say "$f: already in OpenBao with the same values, kept"
+          continue
+        fi
+        die "$f: OpenBao holds other values; not overwritten (rotation is a separate reviewed step)"
+      fi
+      bao kv put -mount=secret -cas=0 "$KV/$f" - <"$run/$f" >/dev/null ||
+        die "could not store $f"
+      say "$f: stored at secret/$KV/$f (client_id, client_secret)"
+    done
+  )
 }
 
 bootstrap_env() {
@@ -185,7 +321,7 @@ bootstrap_env() {
 realm() {
   management_env
   mail_env
-  "$PLATFORM_TOFU" apply tofu/keycloak
+  tofu_apply tofu/keycloak
 }
 
 # Fixed private origin. Secrets and bearer headers travel in 0600 files,
@@ -270,12 +406,12 @@ staff() {
     if ! status="$(curl --silent --show-error --connect-timeout 10 --max-time 30 \
       --request PUT --header "@$run/header" --header 'Content-Type: application/json' \
       --data-binary "@$run/actions.json" --output "$run/invite-response" --write-out '%{http_code}' \
-      "https://prod-keycloak.tail652898.ts.net/admin/realms/arcforge/users/$subject/execute-actions-email?lifespan=900")"; then
+      "https://prod-keycloak.tail652898.ts.net/admin/realms/arcforge/users/$subject/execute-actions-email?lifespan=3600")"; then
       die "invitation outcome uncertain; do not retry; inspect Keycloak/mail events and recipient first"
     fi
     [ "$status" = 204 ] ||
       die "invitation not confirmed (HTTP $status); do not retry; inspect Keycloak/mail events and recipient first"
-    say "Keycloak accepted staff action email for subject $subject (900 seconds); delivery and enrollment not yet proven"
+    say "Keycloak accepted staff action email for subject $subject (3600 seconds); delivery and enrollment not yet proven"
   done < <(jq -r 'to_entries[] | [.key, .value.subject] | @tsv' "$run/selected.json")
   if [ "$step" = staff-status ]; then jq -s . "$run/status.jsonl"; fi
 }
@@ -290,7 +426,8 @@ profile_schema() {
   python3 "$REPO/scripts/keycloak/store-profile-schema.py" <"$run/profile.json"
 }
 
-check_management() {
+# The durable client reaches the arcforge realm and is refused master.
+management_access() {
   management_env
   mail_env
   admin_session
@@ -301,6 +438,10 @@ check_management() {
     --output "$run/master-denial.json" --write-out '%{http_code}' \
     --header "@$run/header" https://prod-keycloak.tail652898.ts.net/admin/realms/master)"
   [ "$status" = 403 ] || die "management credential must receive HTTP 403 for master (got $status)"
+}
+
+check_management() {
+  management_access
   # Real full refresh/plan: all current resources must be reachable. A leftover
   # master-events resource fails here rather than tempting a wider role grant.
   "$PLATFORM_TOFU" tofu tofu/keycloak init -input=false -lockfile=readonly
@@ -311,9 +452,13 @@ check_management() {
 migrate_management() {
   bootstrap_env
   mail_env
-  "$PLATFORM_TOFU" apply tofu/keycloak
+  tofu_apply tofu/keycloak
   if ! has management-client; then
     run="$(mktemp -d "$RUN_DIR/platform-keycloak.XXXXXX")"
+    # The apply ran in its own fetched tree, which is gone. This tree needs
+    # its own init before OpenTofu reads state.
+    "$PLATFORM_TOFU" tofu tofu/keycloak init -input=false -lockfile=readonly >&2 ||
+      die "tofu init of tofu/keycloak failed; bootstrap retained"
     "$PLATFORM_TOFU" tofu tofu/keycloak output -raw management_client_secret >"$run/durable-secret" ||
       die "could not read durable credential; bootstrap retained"
     [ -s "$run/durable-secret" ] || die "empty durable credential; bootstrap retained"
@@ -385,6 +530,10 @@ case "$step" in
   check-management) check_management ;;
   retire-bootstrap) retire_bootstrap ;;
   mail-delivery) mail_delivery ;;
+  bootstrap-delivery) bootstrap_delivery ;;
+  bootstrap-regrant) bootstrap_regrant ;;
+  management-handoff) management_handoff ;;
+  console-handoff) console_handoff ;;
   master-events) master_events ;;
   profile-schema | profile-schema-bootstrap) profile_schema ;;
   staff-status | staff-invite) staff ;;

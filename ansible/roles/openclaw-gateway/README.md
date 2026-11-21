@@ -1,6 +1,6 @@
 # openclaw-gateway
 
-The inside of one customer OpenClaw Gateway host (platform#117): stock
+The inside of one customer OpenClaw Gateway host: stock
 OpenClaw from upstream, set to the recommended setup, behind Cloudflare Access.
 It copies the hand-built reference, prod-golden (18 October 2026, New
 Customer Gateway page, phases 2 to 6). `tofu/customers` builds the host
@@ -10,7 +10,7 @@ Run it on prod-forge-gateway from a copy of a merged commit. It reaches each
 host's sshd through the host's own Cloudflare tunnel as `arcforge`
 (`<client id>-ssh.arcforge.space`, `cloudflared access ssh` with the build
 service token that `platform-customer-gateway` puts in the run's environment).
-Customer hosts are not on the tailnet (platform#986):
+Customer hosts are not on the tailnet:
 
 ```bash
 cd ansible
@@ -21,21 +21,35 @@ ansible-playbook playbooks/openclaw-gateway.yml --diff
 | Tasks | What |
 |---|---|
 | `base.yml` | `arcforge` admin (key only, passwordless sudo), `openclaw` service user (docker group, linger), Docker from Ubuntu, 2 GB swap, unattended upgrades, sshd on 2222 only with root login off (`ssh.socket` drop-in, daemon-reload and socket restart) |
-| `openclaw.yml` | Node 24 from NodeSource as root (key checked by fingerprint), then as `openclaw`: `install.sh --no-onboard --version 2026.10.9 --verify`, `openclaw onboard --non-interactive --accept-risk --auth-choice skip --install-daemon --agent-name <agent>`, and the upstream sandbox image `openclaw-sandbox:bookworm-slim` from its inline Dockerfile (`files/sandbox.Dockerfile`) |
-| `secrets.yml` | `~/.openclaw/secrets.json`, mode 600: the Gateway password (made once on the host), the R2 key pair (from the gateway's store) and the backup passphrase from OpenBao custody (every profile, below). Values go in on stdin with `no_log`, never in argv |
-| `recommended-setup.yml` | The recommended settings (`templates/recommended-setup.json.j2`) merged into the config in one write with the Gateway stopped, then `config validate` and mode 600. Every chat runs its shell in its own Docker sandbox with the agent folder writable and no network; the Gateway-side tools that sandboxed chats may call are in `tools.sandbox.tools.alsoAllow` (platform#569). Memory search is added once a person has put the OpenAI key in the secrets file |
+| `openclaw.yml` | Node 24 from NodeSource and the GitHub CLI (`gh`) from GitHub's apt repo as root (each key checked by fingerprint; `gh` is installed only, never signed in, so each user connects their own GitHub account in OpenClaw), then as `openclaw`: `install.sh --no-onboard --version <openclaw_gateway_version> --verify` (2026.11.5), `openclaw onboard --non-interactive --accept-risk --auth-choice skip --install-daemon --agent-name <agent>`, and the upstream sandbox image `openclaw-sandbox:bookworm-slim` from its inline Dockerfile (`files/sandbox.Dockerfile`) |
+| `brew.yml` | Homebrew for skill installers (bundled skills such as summarize offer only a brew install): the build packages, then the official Homebrew installer, pinned to a commit and sha256 (`openclaw_gateway_brew_installer_*`), as `openclaw` with no sudo, at the upstream prefix `/home/linuxbrew/.linuxbrew` that `openclaw` owns. OpenClaw finds brew there itself. Analytics off. First time only; short jobs never run it |
+| `secrets.yml` | `~/.arcforge/secrets.json`, mode 600, outside the state folder so no backup or Export takes it (a file at the old `~/.openclaw/secrets.json` moves there once): the Gateway password (made once on the host), the R2 key pair (from the gateway's store) and the backup passphrase from OpenBao custody (every profile, below). Values go in on stdin with `no_log`, never in argv |
+| `recommended-setup.yml` | The recommended settings (`templates/recommended-setup.json.j2`) merged into the config in one write with the Gateway stopped, then `config validate` and mode 600. Every chat runs its shell in its own Docker sandbox with the agent folder writable and no network; the Gateway-side tools that sandboxed chats may call are in `tools.sandbox.tools.alsoAllow`. Memory is Knowledge plus Lossless on every box (see Memory below) |
 | `backups.yml` | `storage init offsite`, `storage test offsite`, then once `backup enable --to offsite --every 6h --keep-daily 7 --keep-weekly 4 --keep-monthly 12`. |
 | `cloudflared.yml` | `/etc/cloudflared/token` (root only), `cloudflared.service` with `tunnel run --token-file` |
-| `no-tailnet.yml` | Customer profile only (platform#986): if Tailscale is on the host, `tailscale logout`, then purge the package, its source and its key. The run comes through the tunnel, so this does not cut it off |
-| `support-ssh.yml` | Customer profile with an SSH route (platform#986): sshd trusts the Access short-lived certificate CA (`openclaw_gateway_ssh_ca`, from the customers stack outputs), and as `arcforge` accepts only the support address's name. The principals line carries OpenSSH `expiry-time` from `openclaw_gateway_support_expiry` (UTC), so the host refuses support certificates after the grant ends with no run. No open grant: the principals file is empty |
-| `metadata-guard.yml` | Customer profile only (platform#986), before OpenClaw is installed: only root may reach the Linode metadata service, which holds the first-boot user data with the tunnel token. Rules and unit come from `tofu/modules/gateway-host` (one source with cloud-init); the run checks that the table is loaded |
-| `checks.yml` | `gateway status --deep --require-rpc`; `security audit --json` with no critical finding and at most three warnings; `sandbox explain` for the main chat, a new chat and a scheduled job's run (platform#569); no listener outside loopback except sshd (and tailscaled on internal hosts). With `openclaw_gateway_sandbox_test` (`platform-customer-gateway sandbox-test`): a Gateway restart so it applies the saved model sign-in, then a real chat turn through the signed-in model: a shell probe that must see no secrets file and no network. With `openclaw_gateway_backup_now` (`platform-customer-gateway backup-now`): one stock `backup create --verify --to offsite`, then `backup list --from offsite`; the console's Back up now (platform#1052). With `openclaw_gateway_restore_test` (`platform-customer-gateway restore-test`), the restore gate (platform#486): `files/restore-test.py` (installed as `/usr/local/bin/openclaw-restore-test`) makes a verified offsite backup, restores the newest one into a fresh folder, starts it as a throwaway Gateway on loopback port 19789 with channels and automations off, needs `gateway status --require-rpc` and the same agent ids as the live config, then stops it and removes the folder. It prints counts only |
+| `no-tailnet.yml` | Customer profile only: if Tailscale is on the host, `tailscale logout`, then purge the package, its source and its key. The run comes through the tunnel, so this does not cut it off |
+| `support-ssh.yml` | Customer profile with an SSH route: sshd trusts the Access short-lived certificate CA (`openclaw_gateway_ssh_ca`, from the customers stack outputs), and as `arcforge` accepts only the support address's name. The principals line carries OpenSSH `expiry-time` from `openclaw_gateway_support_expiry` (UTC), so the host refuses support certificates after the grant ends with no run. No open grant: the principals file is empty |
+| `box-roles.yml` | Customer profile with `login: arcforge`: writes `/etc/openclaw-box-roles.json` from the console's box lists and runs `openclaw-box-roles.timer` every minute. Each signed-in person gets the durable role `administrator` (administer group or support address) or `member` (operate group); a profile on neither list gets `observer`. `identityScopes` alone cannot make an administrator, because connection scopes are cut to the durable role |
+| `update.yml` | Only in `platform-customer-gateway update` (tags `update`, `never`; the console's "Update OpenClaw" through the box job runner): stock `openclaw update --yes` as the service user, on the box's own update channel, before the config and checks tags. A full set-up never runs it |
+| `metadata-guard.yml` | Customer profile only, before OpenClaw is installed: only root may reach the Linode metadata service, which holds the first-boot user data with the tunnel token. Rules and unit come from `tofu/modules/gateway-host` (one source with cloud-init); the run checks that the table is loaded |
+| `checks.yml` | `gateway status --deep --require-rpc`; `security audit --json` with no critical finding and at most three warnings; `sandbox explain` for the main chat, a new chat and a scheduled job's run; no listener outside loopback except sshd (and tailscaled on internal hosts). With `openclaw_gateway_sandbox_test` (`platform-customer-gateway sandbox-test`): a Gateway restart so it applies the saved model sign-in, then a real chat turn through the signed-in model: a shell probe that must see no secrets file and no network. With `openclaw_gateway_backup_now` (`platform-customer-gateway backup-now`): one stock `backup create --verify --to offsite`, then `backup list --from offsite`; the console's Back up now. With `openclaw_gateway_restore_test` (`platform-customer-gateway restore-test`), the restore gate: `files/restore-test.py` (installed as `/usr/local/bin/openclaw-restore-test`) makes a verified offsite backup, restores the newest one into a fresh folder, starts it as a throwaway Gateway on loopback port 19789 with channels and automations off, needs `gateway status --require-rpc` and the same agent ids as the live config, then stops it and removes the folder. It prints counts only |
+
+## Memory: Knowledge and Lossless on every box
+
+Every box, customer and internal, gets the same memory setup (Samuel, 17
+November 2026, V1). `plugins.yml` installs the reviewed Lossless package with
+the stock `openclaw plugins install` and refuses version drift. The
+recommended setup gives the stock slots `memory: knowledge` (bundled
+Knowledge, its maintenance on the box's time zone) and
+`contextEngine: lossless-claw`, turns `memory-core` off and keeps memory
+search to saved notes. Knowledge needs no embedding key. A role run moves an
+existing box to this setup; memory-core notes stay on disk.
 
 The playbook also checks from the gateway that the address answers 302 to
 the Access login.
 
 The role rejects explicit or cross-conversation-implied session sources with cold
-storage (platform#791), including per-agent/default recall and binding isolation.
+storage, including per-agent/default recall and binding isolation.
 Retired agents.list rosters fail closed for migration. It checks the merged target before
 any setup stop/write, then reads the saved config in checks.yml. The focused
 memory-scope tag is read-only and makes no Gateway call. Session-memory defaults
@@ -96,13 +110,13 @@ users` runs `preflight,config,checks` and `backup-now` runs
 `preflight,config,backups,checks`; every other mode runs every tag.
 `tests/test-short-jobs.py` lists the tasks of each set. A short job does not
 run `no-tailnet.yml`, so its listener check allows tailscaled on a customer
-host built before platform#986, as a check run does.
+host built before the tunnel-only change, as a check run does.
 
 ## Check mode
 
 Every command that changes the host is skipped in check mode; the config
 write shows its diff. A clean nightly `--check` means the host matches the
-code. The nightly job itself is open in platform#117 (#21).
+code. The nightly job itself is not built yet.
 
 ## Not proven yet
 
@@ -145,8 +159,8 @@ before their first sign-in. If it does not, the user sync sets the role with
 The model OAuth sign-in: a person approves OpenAI's one-time code that
 `sudo -n platform-customer-gateway model-login <client id> <commit>` shows
 (stock `openclaw models auth login --provider openai --method device-code`).
-The customer's OpenAI embeddings key and, on a version 1 `email_code` box,
-each person's first sign-in and role (`users.setRole`).
+On a version 1 `email_code` box, each person's first sign-in and role
+(`users.setRole`). No embeddings key: Knowledge searches by keyword.
 
 ## Backup passphrase
 
@@ -168,7 +182,7 @@ backups (Samuel, 11 November 2026). The customer handles no key.
 ## Team server box (source only)
 
 A customer box whose customer file entry has `build: team-server`
-(platform#1097; only the order runner writes it) keeps the customer profile:
+(only the order runner writes it) keeps the customer profile:
 the same sign-in, box users, support access, no tailnet and stock package
 install. `openclaw_gateway_team_storage` adds the team storage rules to it:
 preflight refuses any host change until root is ext4 and
@@ -185,14 +199,19 @@ one plan. The run log shows the disks (`tasks/team-disks.yml`) and the plan.
 | The Btrfs mount exists | Nothing |
 | Our filesystem exists, not mounted | Adds the fstab line and mounts it |
 | Two or more empty disks of one size | Btrfs raid1 on them, label `openclaw-worktrees` |
-| Mirrored root uses the whole disks | A Btrfs image file on root (`/var/lib/openclaw-worktrees.img`), only when `openclaw_gateway_team_worktrees_image_gib` is above 0 and root keeps 32 GiB free |
+| Mirrored root uses the whole disks | A Btrfs image file on root (`/var/lib/openclaw-worktrees.img`) of `openclaw_gateway_team_worktrees_image_gib` (400 GiB), only when root keeps 32 GiB free after it |
 | Root disks have unpartitioned space | Refuses: no partition step is written |
 | Root is not on raid1, or anything else | Refuses |
 
 A refusal changes nothing on the host. `mkfs.btrfs` runs without force, so it
-refuses a device that holds a filesystem. The layout of a Vultr `raid1`
-install is not proven on a real host: the first order shows it, and the
-image size stays 0 (refuse) until Samuel approves that layout.
+refuses a device that holds a filesystem. The image size is approved for
+the one catalogue plan, `vbm-6c-32gb-amd` (2 x 960 GB NVMe, about 894 GiB in
+Vultr `raid1`): 400 GiB of worktrees, and root keeps about 450 GiB. So a paid
+order passes this step with no person. The Vultr `raid1` layout is not yet
+seen on a real host. If the first order shows another layout (unpartitioned
+space, spare disks of two sizes, root not on raid1), the step refuses and
+changes nothing, and that layout needs its own reviewed step. Set the size
+to 0 to stop every image.
 
 ## Internal team profile (source only)
 

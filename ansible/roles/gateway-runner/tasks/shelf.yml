@@ -84,7 +84,7 @@
 # The box user sync (box-users-sync.yml) runs this role run's commit, so a
 # tools-only role run moves it too. platform-role-self unpacks main at
 # /var/lib/platform-role/<commit>; anything else (a test checkout) writes an
-# empty file, and the sync then runs nothing (platform#960: a merge deploys
+# empty file, and the sync then runs nothing (a merge deploys
 # nothing).
 - name: Pin the box user sync to this role run's commit
   ansible.builtin.copy:

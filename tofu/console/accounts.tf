@@ -1,9 +1,9 @@
-# Customer accounts in the console Worker (platform#821). The Worker reads
+# Customer accounts in the console Worker. The Worker reads
 # and sets account roles in Keycloak through the narrow admin route
 # (tofu/keycloak-host admin-api.tf) with the console-accounts key
-# (tofu/keycloak accounts.tf). All or none: until every value is set, the
-# Worker gets none of them, its account routes answer 404 and the Team page
-# stays on demo data.
+# (tofu/keycloak accounts.tf). All or none: until every value is set and the
+# order database is bound, the Worker gets none of them, its account routes
+# answer 404 and the Team page stays on demo data.
 
 variable "keycloak_admin_origin" {
   type        = string
@@ -23,7 +23,8 @@ variable "keycloak_issuer" {
 }
 
 # From OpenBao secret/keycloak-customer/console-accounts-client and
-# admin-api-token, placed in apply/console.env by the existing place step.
+# admin-api-token, placed in apply/console.env by the fixed job
+# platform-console account-values (README, "The Worker contract").
 variable "keycloak_client_secret" {
   type      = string
   sensitive = true
@@ -54,7 +55,11 @@ variable "staff_account_id" {
 }
 
 locals {
+  # And only with the order database bound: the Worker writes its audit log
+  # of account changes there (ui/worker/audit.ts writes nothing without
+  # CHECKOUT_DB), so account writes never run unaudited.
   accounts_on = alltrue([
+    var.order_db_bound,
     var.keycloak_admin_origin != "",
     var.keycloak_client_secret != "",
     var.keycloak_access_client_id != "",

@@ -14,12 +14,14 @@ import io
 import json
 import os
 import stat
+import subprocess
 import sys
 import tempfile
 import unittest
 import unittest.mock
 from contextlib import redirect_stderr, redirect_stdout
 import shutil
+import socket
 from datetime import datetime, timezone
 
 def read(path):
@@ -47,6 +49,8 @@ GROUPS = [
     {"id": "g-dns-write", "name": "DNS Write", "scopes": ["com.cloudflare.api.account.zone"]},
     {"id": "g-both", "name": "Account and Zone Read", "scopes": ["com.cloudflare.api.account", "com.cloudflare.api.account.zone"]},
     {"id": "g-svc-write", "name": "Access: Service Tokens Write", "scopes": ["com.cloudflare.api.account"]},
+    {"id": "g-item-write", "name": "Workers R2 Storage Bucket Item Write", "scopes": ["com.cloudflare.edge.r2.bucket"]},
+    {"id": "g-tokens-write", "name": "Account API Tokens Write", "scopes": ["com.cloudflare.api.account"]},
 ]
 
 FAKE_CURL = r'''#!/usr/bin/env python3
@@ -74,7 +78,15 @@ elif method == "GET" and "/tokens?" in url:
 elif method == "POST":
     body = sys.stdin.read()
     open(os.path.join(state, "post.json"), "w").write(body)
+    with open(os.path.join(state, "post.log"), "a") as f:
+        f.write(body + "\n")
     mode = os.environ.get("FAKE_POST", "")
+    # A member's token: Cloudflare refuses a group the member does not hold.
+    held = [g for g in os.environ.get("FAKE_REFUSE_GROUPS", "").split(",") if g]
+    if held and any(g["id"] in held for p in json.loads(body)["policies"] for g in p["permission_groups"]):
+        mode = "refuse"
+    if os.environ.get("FAKE_REFUSE_TEXT") and os.environ["FAKE_REFUSE_TEXT"] in body:
+        mode = "refuse"  # a member's role on some buckets only
     if mode == "refuse":  # Cloudflare's plain "no": nothing was made
         print(json.dumps({"success": False, "errors": [{"code": 9109, "message": "refused"}]}))
     elif mode == "drop":  # the reply was lost: the token may exist
@@ -86,6 +98,8 @@ elif method == "POST":
 elif method == "DELETE":
     with open(os.path.join(state, "deleted.log"), "a") as f:
         f.write(url.rsplit("/", 1)[1] + "\n")
+    # A deleted token is gone from the list, as at Cloudflare.
+    json.dump([t for t in existing if t.get("id") != url.rsplit("/", 1)[1]], open(os.path.join(state, "existing.json"), "w"))
     print(json.dumps({"success": True, "result": {}}))
 else:
     print(json.dumps({"success": False, "errors": [{"code": 1, "message": "unexpected"}]}))
@@ -118,22 +132,25 @@ class MintTokenTest(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def test_named_zone_resolution_is_exact_before_any_token_create(self):
-        zone = {"id": "a" * 32, "name": "arcforge.au", "account": {"id": mt.ACCOUNT_ID}}
+    def test_named_zone_comes_from_the_fixed_table_with_no_lookup(self):
         path = os.path.join(self.secrets, "named.env")
         argv = ["mint", "named", "--perm", "DNS Write", "--zone-name", "arcforge.au",
                 "--allow-ip", "194.195.127.214/32", "--env-file", path, "--fields", "cf"]
-        for rows in ([], [zone, zone], [{**zone, "name": "other.au"}],
-                     [{**zone, "account": {"id": "wrong"}}], [{**zone, "id": "bad"}]):
-            write_json(os.path.join(self.state, "zones.json"), rows)
-            with self.subTest(rows=rows), self.assertRaises(SystemExit):
-                self.run_cli(argv)
+        # The master cannot read zones: a lookup would come back empty. None is made.
+        write_json(os.path.join(self.state, "zones.json"), [])
+        for name in ("other.au", "arcforge.au.", "ARCFORGE.AU", "*"):
+            with self.subTest(name=name), self.assertRaises(SystemExit):
+                self.run_cli([*argv[:5], name, *argv[6:]])
             self.assertFalse(os.path.exists(os.path.join(self.state, "post.json")))
             self.assertFalse(os.path.exists(path))
-        write_json(os.path.join(self.state, "zones.json"), [zone])
+        with self.assertRaises(SystemExit):
+            self.run_cli([*argv, "--zone", "a" * 32])
         self.run_cli(argv)
         body = json.loads(read(os.path.join(self.state, "post.json")))
-        self.assertEqual(body["policies"][0]["resources"], {"com.cloudflare.api.account.zone." + "a" * 32: "*"})
+        self.assertEqual(body["policies"][0]["resources"],
+                         {"com.cloudflare.api.account.zone.1af9a25123ee826ec7cada8aa2016376": "*"})
+        self.assertEqual(mt.ZONES, {"arcforge.au": "1af9a25123ee826ec7cada8aa2016376",
+                                    "arcforge.space": "12fe42498f29eb06c3eefc6a147e5625"})
 
     def existing(self, tokens):
         write_json(os.path.join(self.state, "existing.json"), tokens)
@@ -195,7 +212,7 @@ class MintTokenTest(unittest.TestCase):
         self.assertEqual(read(os.path.join(self.state, "deleted.log")).split(), ["tok-new"])
 
     def test_mint_exit_code_says_if_a_token_can_exist_with_no_file(self):
-        # platform-order-setup keeps its marker on 3 and drops it on 1 (platform#1200).
+        # platform-order-setup keeps its marker on 3 and drops it on 1.
         env = os.path.join(self.secrets, "job.env")
         argv = ["mint", "job-key", "--perm", "Workers R2 Storage Read", "--allow-ip", "192.0.2.10/32", "--env-file", env]
         self.addCleanup(os.environ.pop, "FAKE_POST", None)
@@ -333,6 +350,22 @@ class MintTokenTest(unittest.TestCase):
                          {"effect": "allow", "resources": {f"com.cloudflare.api.account.zone.{zone}": "*"},
                           "permission_groups": [{"id": "g-dns-write"}]})
 
+    def test_a_perm_with_two_names_takes_the_first_name_that_cloudflare_lists(self):
+        env = os.path.join(self.secrets, "two-names.env")
+        self.run_cli(["mint", "two-names", "--perm", "Workers R2 Storage Reader|Workers R2 Storage Read",
+                      "--perm", "Workers R2 Storage Write|Workers R2 Storage Read",
+                      "--allow-ip", "194.195.127.214/32", "--env-file", env])
+        body = json.loads(read(os.path.join(self.state, "post.json")))
+        self.assertEqual(body["policies"][0]["permission_groups"], [{"id": "g-r2-read"}, {"id": "g-r2-write"}])
+        # No listed name: the mint stops before any token.
+        os.remove(os.path.join(self.state, "post.json"))
+        with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()) as err:
+            self.run_cli(["mint", "no-name", "--perm", "Turnstile Sites Read|Turnstile Read",
+                          "--allow-ip", "194.195.127.214/32", "--env-file", os.path.join(self.secrets, "no-name.env")])
+        self.assertIn("no permission group named 'Turnstile Sites Read|Turnstile Read'", err.getvalue())
+        self.assertFalse(os.path.exists(os.path.join(self.state, "post.json")))
+        self.assertFalse(os.path.exists(os.path.join(self.secrets, "no-name.env")))
+
     def test_group_with_account_and_zone_scopes_stays_on_the_zone(self):
         zone = "b" * 32
         self.run_cli(["mint", "both", "--perm", "Account and Zone Read", "--zone", zone,
@@ -350,6 +383,16 @@ class MintTokenTest(unittest.TestCase):
         self.assertEqual([(list(p["resources"]), p["permission_groups"]) for p in body["policies"]],
                          [(["com.cloudflare.api.account.fdc03af65091401927c0557d895df743"], [{"id": "g-both"}]),
                           ([f"com.cloudflare.api.account.zone.{zone}"], [{"id": "g-both"}])])
+
+    def test_a_two_scope_group_named_with_account_perm_only_goes_on_the_account_only(self):
+        zone = "e" * 32
+        self.run_cli(["mint", "access", "--perm", "DNS Write", "--zone", zone,
+                      "--account-perm", "No Such Group|Account and Zone Read",
+                      "--allow-ip", "194.195.127.214/32", "--env-file", os.path.join(self.secrets, "access.env")])
+        body = json.loads(read(os.path.join(self.state, "post.json")))
+        self.assertEqual([(list(p["resources"]), p["permission_groups"]) for p in body["policies"]],
+                         [(["com.cloudflare.api.account.fdc03af65091401927c0557d895df743"], [{"id": "g-both"}]),
+                          ([f"com.cloudflare.api.account.zone.{zone}"], [{"id": "g-dns-write"}])])
 
     def test_account_perm_refuses_a_zone_only_group(self):
         with self.assertRaises(SystemExit):
@@ -451,7 +494,7 @@ class MintTokenTest(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.state, "post.json")))
 
     def test_bad_input_stops_before_the_master_read(self):
-        # Deploy #677 step 3: a placeholder zone id used up a YubiKey approval (platform#690).
+        # Deploy #677 step 3: a placeholder zone id used up a YubiKey approval.
         reads = []
         real, mt.master_from_openbao = mt.master_from_openbao, lambda: reads.append(1) or MASTER
         self.addCleanup(setattr, mt, "master_from_openbao", real)
@@ -1202,7 +1245,7 @@ class OpenBaoClientTest(unittest.TestCase):
                 if argv[0] == "tailscale":
                     return mt.subprocess.CompletedProcess(argv, 0, b'{"MagicDNSSuffix": "tail.example"}', b"")
                 host = argv[-1].split("//")[1].split(".")[0]
-                return mt.subprocess.CompletedProcess(argv, 0, codes[host].encode(), b"")
+                return mt.subprocess.CompletedProcess(argv, 0, codes.get(host, "000").encode(), b"")  # unlisted voter: no answer
             with unittest.mock.patch.object(mt.subprocess, "run", side_effect=fake_run):
                 return mt.openbao_addr()
         url = "https://{}.tail.example:8200"
@@ -1213,6 +1256,449 @@ class OpenBaoClientTest(unittest.TestCase):
         with redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
             run({"prod-forge-openbao": "000", "prod-forge-openbao-2": "503", "prod-forge-openbao-3": "503"})
         self.assertIn("no OpenBao voter answers as unsealed", err.getvalue())
+
+
+class KeyWindowTest(unittest.TestCase):
+    """--job-approval window: one approval, the master once to each listed job, then closed."""
+    MASTER = "synthetic-master-" + "a" * 24
+    SHA = "c" * 40
+
+    def setUp(self):
+        # The window serves only root; in a test the asker is this test process.
+        patcher = unittest.mock.patch.object(mt, "WINDOW_PEER_UID", os.getuid())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def tree(self, chain):
+        # pid -> (argv, parent); the asker is pid 10.
+        return (lambda pid: chain[pid][0]), (lambda pid: chain[pid][1])
+
+    def test_entries_come_from_the_fixed_table(self):
+        self.assertEqual(mt.window_entries("keycloak-host-key-scopes,clawrouter-rotate-admin-token"),
+                         ["keycloak-host-key-scopes", "clawrouter-rotate-admin-token"])
+        for bad in ("", "tofu-apply-console", "widgets-setup,widgets-setup", ",".join(["widgets-setup"] * 9), "widgets-setup;id"):
+            with self.subTest(bad=bad), self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+                mt.window_entries(bad)
+
+    def test_the_caller_is_the_listed_job_tool_with_its_exact_arguments(self):
+        tool = "/opt/platform-tools/releases/" + "d" * 40 + "/sbin/platform-order-setup"
+        mint = ["/usr/bin/python3", "-I", "/opt/platform-tools/releases/" + "d" * 40 + "/sbin/mint-token", "--job-approval", "rotate"]
+        unused = ["keycloak-host-key-scopes", "widgets-setup"]
+        for job, parent_argv, want in (
+                ("listed", ["/usr/bin/python3", "-I", tool, "keycloak-host-key-scopes", self.SHA], "keycloak-host-key-scopes"),
+                ("another mode", ["/usr/bin/python3", "-I", tool, "console-key-scopes", self.SHA], None),
+                ("extra argument", ["/usr/bin/python3", "-I", tool, "keycloak-host-key-scopes", self.SHA, "--x"], None),
+                ("not a sha", ["/usr/bin/python3", "-I", tool, "keycloak-host-key-scopes", "main"], None),
+                ("other tool", ["/usr/bin/python3", "-I", "/tmp/platform-order-setup", "keycloak-host-key-scopes", self.SHA], None)):
+            chain = {10: (mint, 20), 20: (["/usr/bin/sudo", "-n"], 30), 30: (parent_argv, 1)}
+            cmd, parent = self.tree(chain)
+            trusted = lambda path: path.startswith(mt.WINDOW_TOOL_ROOTS)
+            with self.subTest(job=job):
+                self.assertEqual(mt.window_caller(10, unused, cmd, parent, trusted, lambda pid: True, lambda pid: False), want)
+        # The asker itself must be mint-token with --job-approval.
+        chain = {10: (["/usr/bin/curl"], 30), 30: (["/usr/bin/python3", "-I", tool, "keycloak-host-key-scopes", self.SHA], 1)}
+        cmd, parent = self.tree(chain)
+        self.assertIsNone(mt.window_caller(10, unused, cmd, parent, lambda path: True, lambda pid: True, lambda pid: False))
+        # An entry that already had its turn is not in unused.
+        chain = {10: (mint, 30), 30: (["/usr/bin/python3", "-I", tool, "keycloak-host-key-scopes", self.SHA], 1)}
+        cmd, parent = self.tree(chain)
+        self.assertIsNone(mt.window_caller(10, ["widgets-setup"], cmd, parent, lambda path: True, lambda pid: True, lambda pid: False))
+
+    def test_a_person_process_that_only_names_a_listed_tool_gets_nothing(self):
+        # Review of #1299: a person's shell runs "python3 x.py <tool> state-setup", and x.py runs
+        # sudo mint-token --job-approval mint .... The cmdline matches; the uids and sudo's variables do not.
+        tool = "/opt/platform-tools/releases/" + "d" * 40 + "/sbin/platform-order-setup"
+        mint = ["/usr/bin/python3", "-I", "/opt/platform-tools/releases/" + "d" * 40 + "/sbin/mint-token", "--job-approval", "mint"]
+        chain = {10: (mint, 20), 20: (["/usr/bin/sudo", "-n"], 30), 30: (["/usr/bin/python3", "x.py", tool, "state-setup"], 1)}
+        cmd, parent = self.tree(chain)
+        trusted = lambda path: True
+        self.assertEqual(mt.window_caller(10, ["order-state-setup"], cmd, parent, trusted, lambda pid: True, lambda pid: False),
+                         "order-state-setup")  # the same tree from a root job matches
+        self.assertIsNone(mt.window_caller(10, ["order-state-setup"], cmd, parent, trusted, lambda pid: pid != 30, lambda pid: False))
+        self.assertIsNone(mt.window_caller(10, ["order-state-setup"], cmd, parent, trusted, lambda pid: pid != 20, lambda pid: False))
+        self.assertIsNone(mt.window_caller(10, ["order-state-setup"], cmd, parent, trusted, lambda pid: True, lambda pid: pid == 10))
+        # The real /proc reads, on this test process.
+        self.assertEqual(mt.root_process(os.getpid()), os.getuid() == 0 and os.geteuid() == 0)
+        self.assertEqual(mt.sudo_environment(os.getpid()), bool({"SUDO_USER", "SUDO_UID", "SUDO_COMMAND"} & set(os.environ)))
+
+    def test_a_slow_asker_has_one_total_deadline(self):
+        class Drip:
+            def settimeout(self, left): pass
+            def recv(self, n): return b"{"
+        now = iter(range(100))
+        with self.assertRaisesRegex(ValueError, "too slow"):
+            mt.read_line(Drip(), 256, 10, lambda: next(now))
+        class Line:
+            def settimeout(self, left): pass
+            def recv(self, n): return b'{"path": "x"}\nmore'
+        self.assertEqual(mt.read_line(Line(), 256, 10, lambda: 0), b'{"path": "x"}')
+
+    def run_window(self, entries, minutes=1, asks=0, ask_window=None, **window):
+        import threading
+        directory = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, directory, True)
+        os.chmod(directory, 0o700)
+        out, err = io.StringIO(), io.StringIO()
+        reads = []
+        given = []
+
+        def caller(pid, unused):
+            return unused[0] if pid == os.getpid() else None
+
+        def serve():
+            with redirect_stdout(out):
+                mt.cmd_window(entries, datetime(2026, 11, 15, tzinfo=timezone.utc), minutes=minutes, directory=directory,
+                              caller=caller, read_master=lambda: reads.append(1) or self.MASTER, **window)
+        # sys.stderr is one for both threads: one capture from the start to the join.
+        with redirect_stderr(err):
+            thread = threading.Thread(target=serve)
+            thread.start()
+            path = os.path.join(directory, "socket")
+            for _ in range(200):
+                if os.path.exists(path) or not thread.is_alive():
+                    break
+                import time as t
+                t.sleep(0.01)
+            for ask in range(asks):
+                given.append(ask_window(path) if ask_window else mt.master_from_window(path))
+            thread.join(timeout=5 if minutes else 70)
+        self.assertFalse(thread.is_alive())
+        return reads, given, out.getvalue(), err.getvalue(), path
+
+    def test_one_approval_gives_the_master_once_to_each_listed_job_then_closes(self):
+        reads, given, out, err, path = self.run_window("keycloak-host-key-scopes,clawrouter-rotate-admin-token", asks=2)
+        self.assertEqual(reads, [1])  # one approval
+        self.assertEqual(given, [self.MASTER, self.MASTER])
+        self.assertIn("approval process", err)
+        self.assertIn("this one approval covers job 1 of 2: keycloak-host-key-scopes", err)
+        self.assertIn("this one approval covers job 2 of 2: clawrouter-rotate-admin-token", err)
+        lines = [json.loads(line) for line in out.splitlines()]
+        self.assertEqual([l.get("window_granted") for l in lines if "window_granted" in l],
+                         ["keycloak-host-key-scopes", "clawrouter-rotate-admin-token"])
+        self.assertEqual(lines[-1]["used"], ["keycloak-host-key-scopes", "clawrouter-rotate-admin-token"])
+        self.assertEqual(lines[-1]["unused"], [])
+        self.assertNotIn(self.MASTER, out + err)
+        self.assertFalse(os.path.exists(path))  # closed: a later job asks for its own approval
+        with redirect_stderr(io.StringIO()) as later:
+            self.assertIsNone(mt.master_from_window(path))
+
+    def test_an_unlisted_asker_gets_nothing_and_the_time_limit_closes_the_window(self):
+        import time as t
+        real = mt.cmd_window
+        def caller(pid, unused):
+            return None
+        directory = tempfile.mkdtemp(); os.chmod(directory, 0o700)
+        self.addCleanup(shutil.rmtree, directory, True)
+        clock = iter([0.0] * 5 + [999.0] * 3)  # deadline, loop, accept wait, read deadline, read wait; then past the end
+        out = io.StringIO()
+        import threading
+        def serve():
+            with redirect_stdout(out):
+                real("widgets-setup", datetime(2026, 11, 15, tzinfo=timezone.utc), minutes=1, directory=directory,
+                     caller=caller, read_master=lambda: self.MASTER, clock=lambda: next(clock, 999.0))
+        # sys.stderr is one for both threads: one capture from the start to the join.
+        with redirect_stderr(io.StringIO()) as err:
+            thread = threading.Thread(target=serve); thread.start()
+            path = os.path.join(directory, "socket")
+            for _ in range(200):
+                if os.path.exists(path):
+                    break
+                t.sleep(0.01)
+            self.assertIsNone(mt.master_from_window(path))
+            thread.join(timeout=5)
+        self.assertIn("does not cover this job", err.getvalue())
+        self.assertFalse(thread.is_alive())
+        lines = [json.loads(line) for line in out.getvalue().splitlines()]
+        self.assertIn("not a listed job", lines[1]["window_refused"])
+        self.assertEqual((lines[-1]["used"], lines[-1]["unused"]), ([], ["widgets-setup"]))
+        self.assertNotIn(self.MASTER, out.getvalue())
+
+    def test_an_open_window_or_an_odd_file_stops_a_new_window_before_any_approval(self):
+        import fcntl
+        directory = tempfile.mkdtemp(); os.chmod(directory, 0o700)
+        self.addCleanup(shutil.rmtree, directory, True)
+        path = os.path.join(directory, "socket")
+        open(path, "w").close()  # not a socket: it stays
+        reads = []
+        with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+            mt.cmd_window("widgets-setup", datetime(2026, 11, 15, tzinfo=timezone.utc), directory=directory,
+                          read_master=lambda: reads.append(1) or self.MASTER)
+        self.assertTrue(os.path.exists(path))
+        os.unlink(path)
+        # Another window holds the lock (it may still wait for its approval, with no socket yet).
+        held = os.open(os.path.join(directory, "lock"), os.O_RDWR | os.O_CREAT, 0o600)
+        self.addCleanup(os.close, held)
+        fcntl.flock(held, fcntl.LOCK_EX)
+        with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()) as err:
+            mt.cmd_window("widgets-setup", datetime(2026, 11, 15, tzinfo=timezone.utc), directory=directory,
+                          read_master=lambda: reads.append(1) or self.MASTER)
+        self.assertIn("another key window is open", err.getvalue())
+        self.assertEqual(reads, [])
+
+    def test_a_peer_that_is_not_root_gets_nothing(self):
+        with unittest.mock.patch.object(mt, "WINDOW_PEER_UID", os.getuid() + 1):
+            reads, given, out, _, _ = self.run_window("widgets-setup", minutes=0.02, asks=1)
+        self.assertEqual(given, [None])
+        self.assertIn("window_refused", out)
+        self.assertNotIn(self.MASTER, out)
+
+    def test_a_dead_window_socket_is_removed_and_the_new_window_opens(self):
+        directory = tempfile.mkdtemp(); os.chmod(directory, 0o700)
+        self.addCleanup(shutil.rmtree, directory, True)
+        path = os.path.join(directory, "socket")
+        dead = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        dead.bind(path); dead.close()  # a killed window: the socket file, no listener
+        out = io.StringIO()
+        with redirect_stdout(out), redirect_stderr(io.StringIO()):
+            mt.cmd_window("widgets-setup", datetime(2026, 11, 15, tzinfo=timezone.utc), minutes=0, directory=directory,
+                          read_master=lambda: self.MASTER)
+        lines = [json.loads(line) for line in out.getvalue().splitlines()]
+        self.assertEqual((lines[0]["window_ready"], lines[-1]["unused"]), (1, ["widgets-setup"]))
+        self.assertFalse(os.path.lexists(path))
+
+    WIRE = "1212 keycloak-host-key-scopes " + "c" * 40
+
+    @staticmethod
+    def ask(path, body):
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+            conn.settimeout(5)
+            conn.connect(path)
+            conn.sendall(json.dumps(body).encode() + b"\n")
+            return json.loads(conn.makefile("rb").readline() or b"{}")
+
+    def test_a_go_window_gives_each_listed_wire_once_and_reads_no_key(self):
+        name = mt.go_hash(self.WIRE)
+        approvals, asked = [], []
+        def asks(path):
+            asked.append(self.ask(path, {"go_check": name}))
+            asked.append(self.ask(path, {"go_check": "0" * 64}))
+            return self.ask(path, {"go": name})
+        reads, given, out, err, path = self.run_window(
+            "-", asks=1, ask_window=asks, gos=[self.WIRE], digest="d" * 64,
+            go_caller=lambda pid, wanted: pid == os.getpid() and wanted == name, approve=lambda: approvals.append(1))
+        self.assertEqual((reads, approvals), ([], [1]))  # one approval, no master read
+        self.assertEqual(given, [{"go_granted": name}])
+        self.assertEqual(asked, [{"listed": True}, {"listed": False}])
+        self.assertIn("this one approval is for the queue go with digest " + "d" * 64, err)
+        self.assertIn("this one approval covers job 1 of 1: go " + self.WIRE, err)
+        lines = [json.loads(line) for line in out.splitlines()]
+        self.assertEqual(lines[0]["window_ready"], 1)
+        self.assertEqual([l["window_granted"] for l in lines if "window_granted" in l], ["go " + self.WIRE])
+        self.assertEqual((lines[-1]["used"], lines[-1]["unused"]), (["go " + self.WIRE], []))
+        self.assertFalse(os.path.exists(path))  # every entry had its turn: closed
+
+    def test_a_go_ask_from_another_process_or_for_another_wire_gets_nothing(self):
+        name = mt.go_hash(self.WIRE)
+        def asks(path):
+            return [self.ask(path, {"go": "0" * 64}), self.ask(path, {"go": name}), self.ask(path, {"path": mt.MASTER_PATH})]
+        reads, given, out, _, _ = self.run_window(
+            "-", minutes=0.02, asks=1, ask_window=asks, gos=[self.WIRE], go_caller=lambda pid, wanted: False,
+            approve=lambda: None)
+        self.assertEqual([list(a) for a in given[0]], [["refused"], ["refused"], ["refused"]])
+        lines = [json.loads(line) for line in out.splitlines()]
+        self.assertEqual(lines[-1]["unused"], ["go " + self.WIRE])
+        self.assertEqual(reads, [])
+
+    def test_keys_and_go_wires_share_the_one_approval(self):
+        reads, given, out, err, _ = self.run_window(
+            "widgets-setup", minutes=0.02, asks=1, gos=[self.WIRE], go_caller=lambda pid, wanted: False,
+            approve=lambda: self.fail("a key window reads the master, which is its approval"))
+        self.assertEqual(reads, [1])
+        self.assertIn("covers job 1 of 2: widgets-setup", err)
+        self.assertIn("covers job 2 of 2: go " + self.WIRE, err)
+
+    def test_the_go_caller_is_a_root_go_claim_for_that_wire_started_by_sudo_for_arc(self):
+        name = mt.go_hash(self.WIRE)
+        claim = "/opt/platform-tools/releases/" + "d" * 40 + "/sbin/platform-go-claim"
+        def check(argv, root=True, user="arc-operator", trusted=True):
+            return mt.window_go_caller(10, name, cmdline=lambda pid: argv, trusted=lambda path: trusted,
+                                       root=lambda pid: root, user=lambda pid: user)
+        self.assertTrue(check(["/usr/bin/python3", "-I", claim, name]))
+        # Only Arc opens a sitting, so only Arc uses its turns.
+        self.assertFalse(check(["/usr/bin/python3", "-I", claim, name], user="aegis-operator"))
+        self.assertFalse(check(["/usr/bin/python3", "-I", claim, "0" * 64]))
+        self.assertFalse(check(["/usr/bin/python3", "-I", claim, "--check", name]))
+        self.assertFalse(check(["/usr/bin/python3", "-I", claim, name], root=False))
+        self.assertFalse(check(["/usr/bin/python3", "-I", claim, name], user="samuel"))
+        self.assertFalse(check(["/usr/bin/python3", "-I", claim, name], user=None))
+        self.assertFalse(check(["/usr/bin/python3", "-I", claim, name], trusted=False))
+        self.assertFalse(check(["/usr/bin/python3", "x.py", claim, name], trusted=False))
+
+    def test_go_wires_are_checked_text(self):
+        import base64
+        enc = lambda text: base64.urlsafe_b64encode(text.encode()).decode().rstrip("=")
+        self.assertEqual(mt.go_wires([enc(self.WIRE)]), [self.WIRE])
+        for bad in ([enc("1212 x;id")], [enc("A")], ["!!"], [enc(self.WIRE)] * 2, [enc("w" + str(n)) for n in range(17)]):
+            with self.subTest(bad=bad), self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+                mt.go_wires(bad)
+        with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+            mt.cmd_window("-", datetime(2026, 11, 15, tzinfo=timezone.utc))  # no key and no go entry
+        with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+            mt.cmd_window("-", datetime(2026, 11, 15, tzinfo=timezone.utc), gos=[self.WIRE], digest="D" * 64)
+
+    def test_a_go_only_window_approves_then_drops_the_staff_token_and_reads_no_parent(self):
+        calls = []
+        with unittest.mock.patch.object(mt, "job_staff_login", side_effect=lambda path: calls.append(("login", path)) or "STAFF"), \
+             unittest.mock.patch.object(mt, "bao", side_effect=lambda args, token, stdin=None: calls.append(("bao", args, token))), \
+             unittest.mock.patch.object(mt, "master_from_openbao", side_effect=AssertionError("parent read")):
+            mt.approve_only()
+        self.assertEqual(calls, [("login", mt.MASTER_PATH), ("bao", ["token", "revoke", "-self"], "STAFF")])
+
+    def test_the_sudo_user_comes_from_the_process_environment(self):
+        # A live process of our own, with and without SUDO_USER: the real /proc read.
+        for env, want in (({"SUDO_USER": "arc-operator"}, "arc-operator"), ({}, None)):
+            child = subprocess.Popen([sys.executable, "-c", "import sys; print('ready', flush=True); sys.stdin.read()"],
+                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, env={"PATH": "/usr/bin:/bin", **env})
+            try:
+                self.assertEqual(child.stdout.readline(), b"ready\n")  # the child runs: its environment is its own
+                with self.subTest(env=env):
+                    self.assertEqual(mt.environment_user(child.pid), want)
+            finally:
+                child.communicate(b"")
+                child.stdout.close()
+
+    def test_a_job_read_uses_an_open_window_first_and_falls_back_to_its_own_approval(self):
+        with unittest.mock.patch.object(mt, "master_from_window", return_value=self.MASTER), \
+             unittest.mock.patch.object(mt, "job_staff_login", side_effect=AssertionError("device flow")):
+            self.assertEqual(mt.master_from_openbao(job_approval=True), self.MASTER)
+        # The Linode parent never comes from the window.
+        with unittest.mock.patch.object(mt, "master_from_window", side_effect=AssertionError("window")), \
+             unittest.mock.patch.object(mt, "job_staff_login", side_effect=RuntimeError("own approval")):
+            with self.assertRaisesRegex(RuntimeError, "own approval"):
+                mt.master_from_openbao(job_approval=True, path="kv-admin/data/linode/parent")
+        # No socket: no window, and the job asks as before.
+        self.assertIsNone(mt.master_from_window(os.path.join(tempfile.gettempdir(), "no-window-here", "socket")))
+
+
+class BackupMinterTest(MintTokenTest):
+    """#812 Route A: the standing backup minter, read by the gateway with no approval."""
+
+    def setUp(self):
+        super().setUp()
+        os.environ.pop("FAKE_REFUSE_GROUPS", None)
+        self.addCleanup(os.environ.pop, "FAKE_REFUSE_GROUPS", None)
+        self.reads = {"minter": 0, "master": 0}
+        for name, value in (("minter_from_openbao", "N" * 40), ("master_from_openbao", MASTER)):
+            real = getattr(mt, name)
+            key = name.split("_")[0]
+            setattr(mt, name, lambda *a, key=key, value=value, **k: self.reads.__setitem__(key, self.reads[key] + 1) or value)
+            self.addCleanup(setattr, mt, name, real)
+        real_env = mt.BACKUP_ENV
+        mt.BACKUP_ENV = os.path.join(self.secrets, "{box}-backup.env")
+        self.addCleanup(setattr, mt, "BACKUP_ENV", real_env)
+
+    def cli(self, argv):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            mt.main(argv, curl=self.curl, now=datetime(2026, 11, 17, 5, 0, tzinfo=timezone.utc))
+        return out.getvalue()
+
+    def test_backup_key_is_the_one_fixed_mint_with_the_minter_and_no_approval(self):
+        out = self.cli(["backup-key", "c235hc", "--allow-ip", "45.76.10.7/32", "--allow-ip", "2001:19f0:5801::7/128"])
+        self.assertEqual(self.reads, {"minter": 1, "master": 0})
+        self.assertNotIn("N" * 40, out + self.argv_log())
+        self.assert_no_secret_leak(out)
+        env = os.path.join(self.secrets, "c235hc-backup.env")
+        self.assertEqual(stat.S_IMODE(os.stat(env).st_mode), 0o600)
+        self.assertEqual(read(env).splitlines(), [
+            "r2_access_key_id=tok-new", f"r2_secret_access_key={hashlib.sha256(MINTED.encode()).hexdigest()}"])
+        body = json.loads(read(os.path.join(self.state, "post.json")))
+        self.assertEqual(body, {
+            "name": "c235hc-gw-backups",
+            "policies": [{"effect": "allow",
+                          "resources": {"com.cloudflare.edge.r2.bucket.fdc03af65091401927c0557d895df743_default_c235hc-gw-backups": "*"},
+                          "permission_groups": [{"id": "g-item-write"}]}],
+            "condition": {"request_ip": {"in": ["45.76.10.7/32", "2001:19f0:5801::7/128"]}}})
+
+    def test_backup_key_refuses_bad_input_before_the_minter_read(self):
+        open(os.path.join(self.secrets, "c0test-backup.env"), "w").close()
+        for argv in (["backup-key", "../etc", "--allow-ip", "45.76.10.7/32"],
+                     ["backup-key", "c235hc"],
+                     ["backup-key", "c235hc", "--allow-ip", "45.76.10.0/24"],
+                     ["backup-key", "c235hc", "--allow-ip", "10.0.0.1/32"],
+                     ["backup-key", "c235hc", "--allow-ip", "45.76.10.7/32", "--allow-ip", "45.76.10.8/32",
+                      "--allow-ip", "45.76.10.9/32"],
+                     ["backup-key", "c0test", "--allow-ip", "45.76.10.7/32"],  # the file is there
+                     ["--job-approval", "backup-key", "c235hc", "--allow-ip", "45.76.10.7/32"],
+                     ["--master", "stdin", "backup-key", "c235hc", "--allow-ip", "45.76.10.7/32"]):
+            with self.subTest(argv=argv), self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+                self.cli(argv)
+        self.assertEqual(self.reads, {"minter": 0, "master": 0})
+        self.assertEqual(self.argv_log(), "")
+
+    def test_minter_check_passes_when_cloudflare_holds_the_minter_to_its_rights(self):
+        # The member holds item write on gw-backups buckets only.
+        os.environ["FAKE_REFUSE_GROUPS"] = "g-r2-write,g-dns-write,g-tokens-write"
+        out = io.StringIO()
+        with redirect_stderr(io.StringIO()), redirect_stdout(out):
+            mt.main(["minter-check", "--allow-ip", "194.195.127.214/32"], curl=self.curl,
+                    now=datetime(2026, 11, 17, 5, 0, tzinfo=timezone.utc))  # exit 0: no SystemExit
+        out = out.getvalue()
+        self.assertEqual(self.reads, {"minter": 1, "master": 0})
+        result = json.loads(out)
+        # Item write on a platform bucket is the same group: this fake member has it. The member's
+        # R2 role is account-wide (accepted 17 Nov 2026), so it is shown and check 2 still passes.
+        self.assertEqual(result["minter_check"], "pass")
+        self.assertEqual([(p["check"], p["result"], p["pass"]) for p in result["probes"]], [
+            ("1", "made, deleted", True), ("2", "made, deleted", True), ("2", "refused", True),
+            ("2", "refused", True), ("3", "refused", True)])
+        # Every token made is deleted at once, and each probe expires in 1 hour.
+        self.assertEqual(read(os.path.join(self.state, "deleted.log")).split(), ["tok-new", "tok-new"])
+        bodies = [json.loads(line) for line in read(os.path.join(self.state, "post.log")).splitlines()]
+        self.assertEqual({b["expires_on"] for b in bodies}, {"2026-11-17T06:00:00Z"})
+        self.assertEqual([b["name"] for b in bodies][:2], ["platform-minter-probe-1-20261117050000",
+                                                            "platform-minter-probe-2-20261117050000"])
+        self.assertNotIn("N" * 40, out + self.argv_log())
+        # The minter is a user token: its token calls go to user/tokens, never the account's.
+        urls = [a for line in self.argv_log().splitlines() for a in json.loads(line) if a.startswith("https://")]
+        self.assertTrue(urls and all("/user/tokens" in u for u in urls), urls)
+
+    def test_minter_check_fails_when_the_minter_can_grant_dns_or_make_tokens(self):
+        for refused, failed in (("g-r2-write,g-tokens-write", "DNS Write on a zone"),
+                                ("g-r2-write,g-dns-write", "a token that can make tokens")):
+            with self.subTest(failed=failed):
+                os.environ["FAKE_REFUSE_GROUPS"] = refused
+                out = io.StringIO()
+                with self.assertRaises(SystemExit) as stop, redirect_stderr(io.StringIO()), redirect_stdout(out):
+                    mt.main(["minter-check", "--allow-ip", "194.195.127.214/32"], curl=self.curl,
+                            now=datetime(2026, 11, 17, 5, 0, tzinfo=timezone.utc))
+                self.assertEqual(stop.exception.code, 4)
+                result = json.loads(out.getvalue())
+                self.assertEqual([p["probe"] for p in result["probes"] if not p["pass"]], [failed])
+
+    def test_minter_check_passes_only_when_every_probe_but_the_backup_key_is_refused(self):
+        os.environ["FAKE_REFUSE_GROUPS"] = "g-r2-write,g-dns-write,g-tokens-write"
+        os.environ["FAKE_REFUSE_TEXT"] = "arcforge-platform-deploy-log"
+        self.addCleanup(os.environ.pop, "FAKE_REFUSE_TEXT", None)
+        with redirect_stderr(io.StringIO()):
+            result = json.loads(self.cli(["minter-check", "--allow-ip", "194.195.127.214/32"]))
+        self.assertEqual(result["minter_check"], "pass")
+        self.assertEqual([p["result"] for p in result["probes"]],
+                         ["made, deleted", "refused", "refused", "refused", "refused"])
+        self.assertEqual(read(os.path.join(self.state, "deleted.log")).split(), ["tok-new"])
+
+    def test_minter_check_exit_code_and_a_group_that_is_not_offered(self):
+        os.environ["FAKE_REFUSE_GROUPS"] = "g-r2-write"  # DNS Write is made: check 2 fails
+        refuse_bucket = [g for g in GROUPS if g["id"] != "g-tokens-write"]
+        write_json(os.path.join(self.state, "groups.json"), refuse_bucket)
+        with self.assertRaises(SystemExit) as stop, redirect_stderr(io.StringIO()):
+            self.cli(["minter-check", "--allow-ip", "194.195.127.214/32", "--bucket", "c235hc-gw-backups"])
+        self.assertEqual(stop.exception.code, 4)
+        # Not listed for the minter counts as "cannot": check 3 passes.
+        posts = read(os.path.join(self.state, "post.log")).splitlines()
+        self.assertEqual(len(posts), 4)
+
+    def test_minter_check_refuses_bad_input_before_the_read(self):
+        for argv in (["minter-check"], ["minter-check", "--allow-ip", "194.195.127.0/24"],
+                     ["minter-check", "--allow-ip", "194.195.127.214/32", "--bucket", "arcforge-docs"]):
+            with self.subTest(argv=argv), self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+                self.cli(argv)
+        self.assertEqual(self.reads, {"minter": 0, "master": 0})
+
+    def test_the_minter_probes_are_the_three_checks_of_812(self):
+        probes = mt.minter_probes("x-gw-backups")
+        self.assertEqual([(p[0], p[5]) for p in probes], [("1", True), ("2", None), ("2", None), ("2", False), ("3", False)])
+        self.assertEqual(mt.MINTER_PATH, "secret/data/platform/cloudflare/backup-minter")
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 # prod-staff-keycloak: the staff Keycloak, alone on its own Google Cloud
-# project (platform#182). It guards every Linode, so it is not in the Linode
+# project. It guards every Linode, so it is not in the Linode
 # account. It moved from Vultr on 27 Oct 2026, when Vultr closed the identity
 # account (#385). Tailnet only: its own network has no ingress rule, so Google
 # drops every inbound packet from the internet, and the host joins the tailnet
@@ -131,8 +131,7 @@ resource "google_compute_instance" "keycloak" {
     # replaces the host and its database. Only a new key (local.build) does.
     ignore_changes       = [metadata["user-data"]]
     replace_triggered_by = [tailscale_tailnet_key.join]
-    # The host holds the staff realm and its passkeys (rebuilt 2 Nov 2026,
-    # platform#385). To rebuild again, set this to false in a pull request.
+    # The host holds the staff realm and its passkeys (rebuilt 2 Nov 2026). To rebuild again, set this to false in a pull request.
     prevent_destroy = true
 
     # The door stays open at most 6 hours (door.tf).

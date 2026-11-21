@@ -36,6 +36,10 @@ beforeAll(async () => {
     '0002_order_account.sql',
     '0003_account_audit.sql',
     '0005_order_runner.sql',
+    '0010_box_backups.sql',
+    '0011_box_update_jobs.sql',
+    '0012_box_imports.sql',
+    '0013_box_support_jobs.sql',
   ]) {
     const sql = readFileSync(`worker/migrations/${file}`, 'utf8').replace(
       /^--.*$/gm,
@@ -55,6 +59,8 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await db.batch([
+    db.prepare('DELETE FROM backup_requests'),
+    db.prepare('DELETE FROM account_audit'),
     db.prepare('DELETE FROM runner_orders'),
     db.prepare('DELETE FROM stripe_events'),
     db.prepare('DELETE FROM checkout_orders'),
@@ -103,6 +109,135 @@ const call = (
   }
   return handleRunner(new Request(`${ORIGIN}${path}`, init), e, { verify })
 }
+
+describe('historical c235hc support receipt', () => {
+  const path = '/api/runner/support-receipt-1534'
+  const first = Date.parse('2026-11-19T00:00:00Z')
+  const last = Date.parse('2026-11-19T11:59:07.999Z')
+
+  async function seed(
+    id: string,
+    at: number,
+    account = 'c235hc',
+    box = 'c235hc',
+    kind = 'support',
+    action = 'support.grant',
+    auditAt = at
+  ) {
+    await db.batch([
+      db
+        .prepare(
+          `INSERT INTO backup_requests
+         (id, account_id, box_id, kind, state, requested_by, requested_at, updated_at, report)
+         VALUES (?, ?, ?, ?, 'done', ?, ?, ?, 'private report')`
+        )
+        .bind(id, account, box, kind, BUYER, at, last + 1000),
+      db
+        .prepare(
+          `INSERT INTO account_audit (account_id, actor_uid, action, target, at)
+         VALUES (?, ?, ?, ?, ?)`
+        )
+        .bind(account, BUYER, action, box, auditAt),
+    ])
+  }
+
+  it('returns only metadata for the fixed job and accepts a matching UUID', async () => {
+    await seed(ORDER, last)
+    const expected = {
+      lookup: 'matched',
+      request: {
+        request_id: ORDER,
+        box_id: 'c235hc',
+        kind: 'support',
+        state: 'done',
+        requested_at: last,
+        updated_at: last + 1000,
+      },
+    }
+    expect(await (await call(path)).json()).toEqual({
+      ...expected,
+      lookup: 'candidate',
+    })
+    expect(await (await call(`${path}/${ORDER}`)).json()).toEqual(expected)
+    expect(await (await call(`${path}/${UNPAID}`)).json()).toEqual({
+      lookup: 'not_found',
+    })
+  })
+
+  it.each([
+    [first - 1, 'c235hc', 'c235hc', 'support'],
+    [last + 1, 'c235hc', 'c235hc', 'support'],
+    [first, 'cqrs00', 'c235hc', 'support'],
+    [first, 'c235hc', 'cqrs00', 'support'],
+    [first, 'c235hc', 'c235hc', 'now'],
+  ])(
+    'refuses a row outside the fixed scope (%s %s %s %s)',
+    async (at, account, box, kind) => {
+      await seed(ORDER, at, account, box, kind)
+      expect(await (await call(path)).json()).toEqual({ lookup: 'not_found' })
+      expect(await (await call(`${path}/${ORDER}`)).json()).toEqual({
+        lookup: 'not_found',
+      })
+    }
+  )
+
+  it('refuses ambiguity without a retained UUID and never selects newest', async () => {
+    await seed(ORDER, first)
+    await seed(UNPAID, last)
+    expect(await (await call(path)).json()).toEqual({ lookup: 'ambiguous' })
+    const answer = await (await call(`${path}/${ORDER}`)).json()
+    expect(answer).toMatchObject({
+      lookup: 'matched',
+      request: { request_id: ORDER },
+    })
+  })
+
+  it('refuses an end event, a time mismatch, and colliding audit evidence', async () => {
+    await seed(ORDER, first, 'c235hc', 'c235hc', 'support', 'support.end')
+    await seed(
+      UNPAID,
+      last,
+      'c235hc',
+      'c235hc',
+      'support',
+      'support.grant',
+      last - 1
+    )
+    for (const id of [ORDER, UNPAID]) {
+      expect(await (await call(`${path}/${id}`)).json()).toEqual({
+        lookup: 'unconfirmed_grant',
+      })
+    }
+    await db
+      .prepare(
+        `INSERT INTO account_audit (account_id, actor_uid, action, target, at)
+        VALUES ('c235hc', ?, 'support.grant', 'c235hc', ?)`
+      )
+      .bind(BUYER, first)
+      .run()
+    expect(await (await call(`${path}/${ORDER}`)).json()).toEqual({
+      lookup: 'unconfirmed_grant',
+    })
+  })
+
+  it('refuses writes, caller filters, malformed IDs and unverified clients', async () => {
+    for (const p of [path, `${path}/${ORDER}`]) {
+      for (const method of ['PUT', 'POST', 'PATCH', 'DELETE']) {
+        expect((await call(p, method)).status).toBe(405)
+      }
+    }
+    expect((await call(`${path}?box=c235hc`)).status).toBe(400)
+    expect((await call(`${path}/not-a-uuid`)).status).toBe(404)
+    const reject = async () => {
+      throw new AccessError('bad runner identity')
+    }
+    expect((await call(path, 'GET', undefined, env(), reject)).status).toBe(403)
+    expect(await (await call(path)).json()).toEqual({ lookup: 'not_found' })
+    expect(
+      await db.prepare('SELECT COUNT(*) FROM account_audit').first('COUNT(*)')
+    ).toBe(0)
+  })
+})
 
 describe('runner API access', () => {
   it('answers 404 until the runner app, its token and the order table exist', async () => {

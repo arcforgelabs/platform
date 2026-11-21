@@ -9,7 +9,7 @@ output "widget_hostname" {
 }
 
 output "host" {
-  description = "Vultr label and OS host name. The host is not on the tailnet (platform#986)."
+  description = "Vultr label and OS host name. The host is not on the tailnet."
   value       = vultr_bare_metal_server.gateway.label
 }
 

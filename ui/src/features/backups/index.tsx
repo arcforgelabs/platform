@@ -1,24 +1,28 @@
 import { useState } from 'react'
+import { Link } from '@tanstack/react-router'
 import {
-  ArchiveRestore,
+  Copy,
   Download,
   EllipsisVertical,
   PowerOff,
   Save,
   ShieldCheck,
   Trash2,
+  Upload,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import {
   useBackUpNow,
+  exportLink,
   useDeleteBackups,
-  useDownloadBackup,
-  useRestore,
+  useExportClaw,
+  useImportClaw,
   useSetBackups,
 } from '@/lib/backups-api'
 import {
   type BackupPoint,
   type ClawBackups,
+  type ImportReport,
   useBackups,
 } from '@/lib/console-api'
 import { since } from '@/lib/format'
@@ -47,30 +51,123 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { More } from '@/components/more'
-import { Page, QueryView } from '@/components/page'
+import { QueryView } from '@/components/page'
 
-// Backups just work (Samuel, 11 Nov 2026): every plan has them, on by
-// default; the plan sets how long they are kept. The customer may turn them
-// off, restore, delete or download. Arc Forge holds the encryption key in
-// OpenBao, so there is no key for the customer to keep. Keep the page brief:
-// details belong in the docs, not here.
-export function Backups() {
+function BackToAgents() {
+  return (
+    <Button asChild variant='outline' size='sm' className='mb-4'>
+      <Link to='/agents' search={{}}>
+        Back to agents
+      </Link>
+    </Button>
+  )
+}
+
+export function AgentBackups({ agent }: { agent: string }) {
   const query = useBackups()
   return (
-    <Page title='Backups' description='Encrypted copies of each claw.'>
+    <div className='max-w-3xl'>
+      <BackToAgents />
       <QueryView query={query} what='Backups'>
-        {(items) => (
-          <div className='grid max-w-3xl gap-4'>
-            {items.map((b) => (
-              <ClawBackupCard key={b.claw} backups={b} />
-            ))}
-          </div>
-        )}
+        {(items) => {
+          const backups = items.find((b) => b.claw === agent)
+          return backups ? (
+            <ClawBackupCard key={agent} backups={backups} />
+          ) : (
+            <p role='status'>Backups are not available for this agent.</p>
+          )
+        }}
       </QueryView>
-    </Page>
+    </div>
+  )
+}
+
+export function AgentImport() {
+  const query = useBackups()
+  const [target, setTarget] = useState('')
+  const [open, setOpen] = useState(false)
+  return (
+    <div className='max-w-3xl'>
+      <BackToAgents />
+      <Card>
+        <CardHeader>
+          <CardTitle>Import agent</CardTitle>
+          <CardDescription>
+            Import from an OpenClaw backup file. An import replaces the agent
+            you choose.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <QueryView query={query} what='Import targets'>
+            {(items) => {
+              const available = items.filter((b) => b.importAvailable)
+              const selected = available.find((b) => b.claw === target)
+              if (!items.length)
+                return (
+                  <p className='text-sm'>
+                    An account owner or admin must have an agent to import into.{' '}
+                    <Link to='/create-agent' className='underline'>
+                      Create an agent
+                    </Link>{' '}
+                    first if you need a new one.
+                  </p>
+                )
+              if (!available.length)
+                return (
+                  <p className='text-sm' role='status'>
+                    Import is not available yet. Contact Arc Forge support if
+                    you need to move an agent.
+                  </p>
+                )
+              return (
+                <div className='grid gap-3'>
+                  <p className='text-sm text-muted-foreground'>
+                    To keep your current agents,{' '}
+                    <Link to='/create-agent' className='underline'>
+                      create an agent
+                    </Link>{' '}
+                    first, then select it here.
+                  </p>
+                  <Label htmlFor='import-target'>Target agent</Label>
+                  <select
+                    id='import-target'
+                    className='w-full max-w-sm rounded-md border bg-background px-3 py-2 text-sm'
+                    value={selected?.claw ?? ''}
+                    onChange={(e) => setTarget(e.target.value)}
+                  >
+                    <option value='' disabled>
+                      Choose an agent
+                    </option>
+                    {available.map((b) => (
+                      <option key={b.claw} value={b.claw}>
+                        {b.label} ({b.claw})
+                      </option>
+                    ))}
+                  </select>
+                  {selected && (
+                    <>
+                      <ImportRow
+                        backups={selected}
+                        onImport={() => setOpen(true)}
+                      />
+                      {open && (
+                        <ImportDialog
+                          key={selected.claw}
+                          backups={selected}
+                          close={() => setOpen(false)}
+                        />
+                      )}
+                    </>
+                  )}
+                </div>
+              )
+            }}
+          </QueryView>
+        </CardContent>
+      </Card>
+    </div>
   )
 }
 
@@ -80,9 +177,9 @@ const when = (iso: string) =>
     timeStyle: 'short',
   })
 
-type Ask =
-  | { kind: 'restore'; point: BackupPoint }
-  | { kind: 'delete'; point?: BackupPoint }
+// Restore is not in the console in V0 (Samuel, 17 November 2026): Arc Forge
+// support restores by hand in V0.5; automatic restore is V1.
+type Ask = { point?: BackupPoint }
 
 const done = (message: string, after?: () => void) => ({
   onSuccess: () => {
@@ -95,7 +192,7 @@ const done = (message: string, after?: () => void) => ({
 function ClawBackupCard({ backups: b }: { backups: ClawBackups }) {
   const set = useSetBackups()
   const now = useBackUpNow()
-  const download = useDownloadBackup()
+  const exportClaw = useExportClaw()
   const [ask, setAsk] = useState<Ask | null>(null)
   const close = () => setAsk(null)
   const latest = b.points[0]
@@ -103,14 +200,8 @@ function ClawBackupCard({ backups: b }: { backups: ClawBackups }) {
     <PointRow
       key={p.id}
       point={p}
-      onRestore={() => setAsk({ kind: 'restore', point: p })}
-      onDownload={() =>
-        download.mutate(
-          { claw: b.claw, point: p.id },
-          done(`Download of ${when(p.at)} started`)
-        )
-      }
-      onDelete={() => setAsk({ kind: 'delete', point: p })}
+      busy={!!b.job}
+      onDelete={() => setAsk({ point: p })}
     />
   )
 
@@ -149,11 +240,18 @@ function ClawBackupCard({ backups: b }: { backups: ClawBackups }) {
           </div>
         ) : (
           <>
+            {b.job && b.job.kind !== 'restore' && b.job.kind !== 'import' && (
+              <p className='rounded-md border px-3 py-2 text-sm'>
+                {jobText[b.job.kind]}
+              </p>
+            )}
             {b.restore && (
               <p className='rounded-md border px-3 py-2 text-sm'>
                 {b.restore.state === 'running'
                   ? 'Restore running. Your claw is back in a few minutes.'
-                  : 'Restore done.'}
+                  : b.restore.state === 'failed'
+                    ? 'Restore failed. Your claw runs as it was before.'
+                    : 'Restore done.'}
               </p>
             )}
             {latest ? (
@@ -168,11 +266,14 @@ function ClawBackupCard({ backups: b }: { backups: ClawBackups }) {
                 <div className='grid gap-2'>{b.points.slice(1).map(row)}</div>
               </More>
             )}
+            <p className='text-sm text-muted-foreground'>
+              To restore a backup, contact Arc Forge support with its time.
+            </p>
             <div className='flex flex-wrap gap-2'>
               <Button
                 variant='outline'
                 size='sm'
-                disabled={now.isPending}
+                disabled={now.isPending || !!b.job}
                 onClick={() =>
                   now.mutate(b.claw, done(`Backup of ${b.label} started`))
                 }
@@ -202,7 +303,7 @@ function ClawBackupCard({ backups: b }: { backups: ClawBackups }) {
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     variant='destructive'
-                    onSelect={() => setAsk({ kind: 'delete' })}
+                    onSelect={() => setAsk({})}
                   >
                     <Trash2 /> Delete all backups
                   </DropdownMenuItem>
@@ -211,29 +312,235 @@ function ClawBackupCard({ backups: b }: { backups: ClawBackups }) {
             </div>
           </>
         )}
+        <ExportRow
+          backups={b}
+          pending={exportClaw.isPending}
+          onExport={() =>
+            exportClaw.mutate(
+              b.claw,
+              done(
+                'Export started. The download link shows here when it is ready.'
+              )
+            )
+          }
+        />
       </CardContent>
       <CardFooter className='text-xs text-muted-foreground'>
         Deleted with the claw if the plan ends.
       </CardFooter>
-      {ask?.kind === 'restore' && (
-        <RestoreDialog backups={b} point={ask.point} close={close} />
-      )}
-      {ask?.kind === 'delete' && (
-        <DeleteDialog backups={b} point={ask.point} close={close} />
-      )}
+      {ask && <DeleteDialog backups={b} point={ask.point} close={close} />}
     </Card>
+  )
+}
+
+const jobText: Record<NonNullable<ClawBackups['job']>['kind'], string> = {
+  on: 'Turning backups on.',
+  off: 'Turning backups off.',
+  now: 'Backup running.',
+  restore: 'Restore running.',
+  delete: 'Deleting backups.',
+  export: 'Export running.',
+  update: 'OpenClaw update running. A backup can start when it ends.',
+  import: 'Import running. Your claw is back in a few minutes.',
+}
+
+// Export: a plain stock OpenClaw archive of the claw as it is now. It holds
+// the agent data; box keys stay on the box. The link works for one day.
+function ExportRow({
+  backups: b,
+  pending,
+  onExport,
+}: {
+  backups: ClawBackups
+  pending: boolean
+  onExport: () => void
+}) {
+  const e = b.export
+  return (
+    <div className='flex flex-wrap items-center gap-2 border-t pt-3 text-sm'>
+      <span className='text-muted-foreground'>
+        {!e || e.state === 'expired'
+          ? 'Export a copy you can keep or move to another host.'
+          : e.state === 'done'
+            ? `Export ready · ${since(e.at)}`
+            : e.state === 'failed'
+              ? 'Export failed. Try again.'
+              : 'Export running.'}
+      </span>
+      {e?.state === 'done' ? (
+        <Button asChild variant='outline' size='sm' className='ms-auto'>
+          <a href={exportLink(b.claw, e.id)} download>
+            <Download /> Download
+          </a>
+        </Button>
+      ) : (
+        <Button
+          variant='outline'
+          size='sm'
+          className='ms-auto'
+          disabled={pending || !!b.job}
+          onClick={onExport}
+        >
+          <Download /> Export
+        </Button>
+      )}
+    </div>
+  )
+}
+
+// Import (V0, Samuel 17 November 2026): an agent from a stock OpenClaw
+// backup file lands in its own claw, so it replaces this claw's agent. A
+// safety backup comes first; the report has names and counts only.
+function ImportRow({
+  backups: b,
+  onImport,
+}: {
+  backups: ClawBackups
+  onImport: () => void
+}) {
+  const i = b.import
+  const open =
+    i &&
+    (i.state === 'uploading' || i.state === 'queued' || i.state === 'running')
+  return (
+    <div className='grid gap-2 border-t pt-3 text-sm'>
+      <div className='flex flex-wrap items-center gap-2'>
+        <span className='text-muted-foreground'>
+          {open
+            ? jobText.import
+            : i?.state === 'done'
+              ? `Agent imported · ${since(i.at)}`
+              : i?.state === 'failed'
+                ? 'Import failed. Your claw runs as it was before.'
+                : 'Bring in an agent from an OpenClaw backup file.'}
+        </span>
+        <Button
+          variant='outline'
+          size='sm'
+          className='ms-auto'
+          disabled={!!b.job || !!open}
+          onClick={onImport}
+        >
+          <Upload /> Import
+        </Button>
+      </div>
+      {i?.report && !open && <ImportResult report={i.report} />}
+    </div>
+  )
+}
+
+function ImportResult({ report: r }: { report: ImportReport }) {
+  if (r.result !== 'ok')
+    return r.reason ? (
+      <p className='text-muted-foreground'>Reason: {r.reason}.</p>
+    ) : null
+  return (
+    <ul className='grid gap-1 text-muted-foreground'>
+      {r.imported && <li>Agent: {r.imported}</li>}
+      {!!r.plugins?.length && (
+        <li>Plugins to install again: {r.plugins.join(', ')}</li>
+      )}
+      {!!r.channels?.length && (
+        <li>Channels to check or pair again: {r.channels.join(', ')}</li>
+      )}
+    </ul>
+  )
+}
+
+// The steps a person gives their own OpenClaw agent: stock commands only
+// (OpenClaw docs/cli/backup.md and docs/install/migrating.md).
+export const EXPORT_PROMPT = `Make a backup file of yourself that I can import into Arc Forge. Use only stock OpenClaw commands.
+1. Run "openclaw agents list". Tell me your agent id. An import brings exactly one agent.
+2. Run "openclaw backup create --dry-run --json". Every part must be inside the state folder (~/.openclaw). If your workspace or config is outside it, stop and tell me.
+3. Run "openclaw backup create --verify --output ~/Backups/openclaw".
+4. Tell me the path and the size of the new .tar.gz file. Do not open or change it.`
+
+function ImportDialog({
+  backups: b,
+  close,
+}: {
+  backups: ClawBackups
+  close: () => void
+}) {
+  const imp = useImportClaw()
+  const [file, setFile] = useState<File | null>(null)
+  const [sent, setSent] = useState(0)
+  const tooBig = !!file && file.size > 5 * 1024 ** 3
+  const copy = () =>
+    navigator.clipboard
+      .writeText(EXPORT_PROMPT)
+      .then(() => toast.success('Steps copied'))
+      .catch(() => toast.error('Could not copy. Select the text instead.'))
+  return (
+    <AlertDialog open onOpenChange={(o) => !o && !imp.isPending && close()}>
+      <AlertDialogContent className='max-h-[calc(100dvh-2rem)] max-w-lg overflow-y-auto'>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Import an agent into {b.label}</AlertDialogTitle>
+          <AlertDialogDescription>
+            The agent in the file replaces the agent of this claw. A backup of
+            this claw is made first. The file holds the agent's sign-ins and
+            keys: keep it private.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <div className='grid gap-2 text-sm'>
+          <p className='font-medium'>1. Ask your agent to make the file</p>
+          <pre className='max-h-40 overflow-auto rounded-md border bg-muted p-2 text-xs whitespace-pre-wrap'>
+            {EXPORT_PROMPT}
+          </pre>
+          <div>
+            <Button variant='outline' size='sm' onClick={copy}>
+              <Copy /> Copy the steps
+            </Button>
+          </div>
+          <label className='mt-2 font-medium' htmlFor={`import-${b.claw}`}>
+            2. Choose the .tar.gz file
+          </label>
+          <input
+            id={`import-${b.claw}`}
+            type='file'
+            accept='.tar.gz,application/gzip'
+            disabled={imp.isPending}
+            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+          />
+          {tooBig && (
+            <p className='text-destructive'>The file is larger than 5 GB.</p>
+          )}
+          {imp.isPending && file && (
+            <p className='text-muted-foreground'>
+              Sending {Math.floor((sent / file.size) * 100)}%
+            </p>
+          )}
+        </div>
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={imp.isPending}>Cancel</AlertDialogCancel>
+          <Button
+            disabled={!file || tooBig || imp.isPending}
+            onClick={() =>
+              file &&
+              imp.mutate(
+                { claw: b.claw, file, onProgress: setSent },
+                done(
+                  'Import started. The result shows here when it is done.',
+                  close
+                )
+              )
+            }
+          >
+            <Upload /> Replace the agent
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   )
 }
 
 function PointRow({
   point,
-  onRestore,
-  onDownload,
+  busy,
   onDelete,
 }: {
   point: BackupPoint
-  onRestore: () => void
-  onDownload: () => void
+  busy: boolean
   onDelete: () => void
 }) {
   const at = when(point.at)
@@ -245,85 +552,28 @@ function PointRow({
         {point.kind === 'before-restore' && ' · made before a restore'}
         {point.kind === 'manual' && ' · made by you'}
       </span>
-      <Button
-        variant='outline'
-        size='sm'
-        className='ms-auto'
-        onClick={onRestore}
-        aria-label={`Restore ${at}`}
-      >
-        <ArchiveRestore /> Restore
-      </Button>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant='ghost' size='icon' aria-label={`More for ${at}`}>
+          <Button
+            variant='ghost'
+            size='icon'
+            className='ms-auto'
+            aria-label={`More for ${at}`}
+          >
             <EllipsisVertical />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align='end'>
-          <DropdownMenuItem onSelect={onDownload}>
-            <Download /> Download
-          </DropdownMenuItem>
-          <DropdownMenuItem variant='destructive' onSelect={onDelete}>
+          <DropdownMenuItem
+            variant='destructive'
+            disabled={busy}
+            onSelect={onDelete}
+          >
             <Trash2 /> Delete
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
     </div>
-  )
-}
-
-// GitHub-style retype check: a restore replaces the claw's current state.
-function RestoreDialog({
-  backups: b,
-  point,
-  close,
-}: {
-  backups: ClawBackups
-  point: BackupPoint
-  close: () => void
-}) {
-  const restore = useRestore()
-  const [typed, setTyped] = useState('')
-  const ok = typed.trim() === b.label
-  return (
-    <AlertDialog open onOpenChange={(open) => !open && close()}>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>
-            Restore {b.label} to {when(point.at)}?
-          </AlertDialogTitle>
-          <AlertDialogDescription>
-            Changes made after it are replaced. A backup of the claw as it is
-            now is made first.
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <div className='grid gap-2'>
-          <Label htmlFor='restore-confirm'>Type {b.label} to confirm</Label>
-          <Input
-            id='restore-confirm'
-            autoComplete='off'
-            value={typed}
-            onChange={(e) => setTyped(e.target.value)}
-          />
-        </div>
-        <AlertDialogFooter>
-          <AlertDialogCancel>Cancel</AlertDialogCancel>
-          <Button
-            variant='destructive'
-            disabled={!ok || restore.isPending}
-            onClick={() =>
-              restore.mutate(
-                { claw: b.claw, point: point.id },
-                done(`Restore of ${b.label} started`, close)
-              )
-            }
-          >
-            Restore
-          </Button>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
   )
 }
 

@@ -26,7 +26,13 @@ async function adminToken() {
 }
 
 export async function admin(path: string, init: RequestInit = {}) {
-  const res = await fetch(`${KC}/admin/realms/arcforge${path}`, {
+  return adminAt('arcforge', path, init)
+}
+
+// The admin API of any realm of the test Keycloak ('' for the realm list).
+export async function adminAt(realm: string, path: string, init: RequestInit = {}) {
+  const base = realm ? `${KC}/admin/realms/${realm}` : `${KC}/admin/realms`
+  const res = await fetch(`${base}${path}`, {
     ...init,
     headers: {
       authorization: `Bearer ${await adminToken()}`,
@@ -112,18 +118,18 @@ export async function useArcforgeBrowserFlow() {
 // Run after useArcforgeBrowserFlow.
 export const SECOND_STEP_ROLE = 'signin-second-step'
 export const SECURITY_KEY_ROLE = 'signin-security-key'
-const AMR = 'default.reference.value'
+export const AMR = 'default.reference.value'
 // How long a step counts in the amr claim: the realm's longest session (10
 // hours). With no age, Keycloak 26.8.1 drops a step done more than a moment
 // before the token (proved), so the claim came out empty.
-const AMR_AGE = { 'default.reference.maxAge': '36000' }
+export const AMR_AGE = { 'default.reference.maxAge': '36000' }
 
 async function flowExecutions(flow: string) {
   return (await (
     await admin(`/authentication/flows/${encodeURIComponent(flow)}/executions`)
   ).json()) as (Execution & { index: number; flowId?: string; authenticationFlow?: boolean })[]
 }
-async function addExecution(
+export async function addExecution(
   flow: string,
   provider: string,
   requirement: string,
@@ -137,14 +143,14 @@ async function addExecution(
   await admin(path, { method: 'PUT', body: JSON.stringify({ ...e, requirement }) })
   return id
 }
-async function addSubflow(parent: string, alias: string) {
+export async function addSubflow(parent: string, alias: string, requirement = 'CONDITIONAL') {
   const path = `/authentication/flows/${encodeURIComponent(parent)}/executions`
   await admin(`${path}/flow`, {
     method: 'POST',
     body: JSON.stringify({ alias, type: 'basic-flow', provider: 'basic-flow', description: alias }),
   })
   const e = (await flowExecutions(parent)).find((x) => x.displayName === alias) as Execution
-  await admin(path, { method: 'PUT', body: JSON.stringify({ ...e, requirement: 'CONDITIONAL' }) })
+  await admin(path, { method: 'PUT', body: JSON.stringify({ ...e, requirement }) })
 }
 async function configure(id: string, alias: string, config: Record<string, string>) {
   await admin(`/authentication/executions/${id}/config`, {
@@ -152,7 +158,7 @@ async function configure(id: string, alias: string, config: Record<string, strin
     body: JSON.stringify({ alias, config }),
   })
 }
-async function roleCondition(flow: string, role: string, negate: boolean, alias: string) {
+export async function roleCondition(flow: string, role: string, negate: boolean, alias: string) {
   return addExecution(flow, 'conditional-user-role', 'REQUIRED', [alias, { condUserRole: role, negate: String(negate) }])
 }
 async function toTop(id: string, times: number) {
@@ -191,13 +197,13 @@ export async function useSigninRules() {
   await roleCondition(rule, SECOND_STEP_ROLE, false, 'arcforge-rule-second-step')
   await roleCondition(rule, SECURITY_KEY_ROLE, true, 'arcforge-rule-not-key')
   await addExecution(rule, 'conditional-credential', 'REQUIRED', ['arcforge-rule-not-passkey', { credentials: 'webauthn-passwordless', included: 'false' }])
-  const has = 'arcforge browser second step rule, set up'
+  const has = 'arcforge browser second step rule set up'
   await addSubflow(rule, has)
   await addExecution(has, 'conditional-user-configured', 'REQUIRED')
   await addExecution(has, 'auth-otp-form', 'ALTERNATIVE', ['arcforge-amr-rule-otp', { [AMR]: 'otp', ...AMR_AGE }])
   await addExecution(has, 'webauthn-authenticator', 'ALTERNATIVE', ['arcforge-amr-rule-hwk', { [AMR]: 'hwk', ...AMR_AGE }])
   await addExecution(has, 'auth-recovery-authn-code-form', 'ALTERNATIVE')
-  const none = 'arcforge browser second step rule, none yet'
+  const none = 'arcforge browser second step rule none yet'
   await addSubflow(rule, none)
   // "No second step used yet" (Keycloak's sub-flow-executed condition would
   // also work, but with it the amr claim comes out empty: 26.8.1, proved).
@@ -247,12 +253,17 @@ export async function amr(page: Page) {
 // Self sign-up as tofu/keycloak sets it when self_registration_enabled is
 // true: registration on, email as the username, the email check on. Also
 // the user profile rule of tofu/keycloak/profile.tf (email and username
-// editable by admins only), to prove sign-up still takes the typed email.
+// editable by admins only, no required name), to prove sign-up still takes
+// the typed email.
 // Returns a function that puts the realm back as realm-arcforge.json has it.
 export async function useSelfSignUp() {
   const realm = (await (await admin('')).json()) as Record<string, unknown>
   const profile = (await (await admin('/users/profile')).json()) as {
-    attributes: { name: string; permissions?: { edit: string[] } }[]
+    attributes: {
+      name: string
+      permissions?: { edit: string[] }
+      required?: unknown
+    }[]
   }
   const before = {
     registrationAllowed: realm.registrationAllowed,
@@ -260,9 +271,12 @@ export async function useSelfSignUp() {
     verifyEmail: realm.verifyEmail,
   }
   const adminOnly = structuredClone(profile)
-  for (const a of adminOnly.attributes)
+  for (const a of adminOnly.attributes) {
     if (['email', 'username'].includes(a.name) && a.permissions)
       a.permissions.edit = ['admin']
+    // As tofu/keycloak profile.tf: the name is never required.
+    if (['firstName', 'lastName'].includes(a.name)) delete a.required
+  }
   await admin('/users/profile', {
     method: 'PUT',
     body: JSON.stringify(adminOnly),
@@ -361,7 +375,10 @@ export function signInUrl(kcAction?: string) {
 // that the demo page loaded.
 export async function expectConsole(page: Page) {
   await page.waitForURL((u) => u.href.startsWith(CONSOLE))
-  await expect(page.getByRole('heading', { name: /^Agents/ })).toBeVisible()
+  // The console lands on Home, which greets the person.
+  await expect(
+    page.getByRole('heading', { name: /^Good (morning|afternoon|evening)/ })
+  ).toBeVisible()
   const params = new URL(page.url()).searchParams
   expect(params.get('error')).toBeNull()
   expect(params.get('code')).toBeTruthy()
@@ -375,7 +392,7 @@ export async function password(
 ) {
   await page.goto(signInUrl(kcAction))
   await expect(
-    page.getByRole('heading', { name: 'Sign in to Arc Forge' })
+    page.getByRole('heading', { name: 'Sign in', exact: true })
   ).toBeVisible()
   await page.getByLabel('Username or email').fill(username)
   await page.getByLabel('Password', { exact: true }).fill(pw)
@@ -432,7 +449,7 @@ export async function codeSignIn(
   await page
     .getByLabel('Code from your authenticator app')
     .fill(await nextCode(key))
-  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  // The code page sends itself on the last digit.
 }
 
 function base32(s: string) {

@@ -26,13 +26,15 @@ BAO_TOKEN="$(gateway_login)"
 export BAO_TOKEN
 trap 'bao token revoke -self >/dev/null 2>&1 || true' EXIT
 peers="$(bao operator raft list-peers -format=json)"
-[ "$mode" = addresses ] || jq -e '
+# The expected voters are OPENBAO_NODES (lib.sh), the one list every client uses.
+expected="$(printf '%s
+' $OPENBAO_NODES | jq -R . | jq -s 'sort')"
+[ "$mode" = addresses ] || jq -e --argjson expected "$expected" '
   .data.config.servers as $s |
-  ($s | length) == 3 and
-  ([$s[].node_id] | sort) == ["prod-forge-openbao", "prod-forge-openbao-2", "prod-forge-openbao-3"] and
+  ([$s[].node_id] | sort) == $expected and
   all($s[]; .voter == true) and
   ([$s[] | select(.leader == true)] | length) == 1
-' <<<"$peers" >/dev/null || die "expected exactly three named Raft voters and one leader; nothing changed"
+' <<<"$peers" >/dev/null || die "expected exactly the voters $OPENBAO_NODES and one leader; nothing changed"
 if ! jq -e --arg suffix "$suffix" '
   all(.data.config.servers[]; .address == (.node_id + "." + $suffix + ":8201"))
 ' <<<"$peers" >/dev/null; then

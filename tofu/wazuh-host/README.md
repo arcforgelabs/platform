@@ -1,8 +1,5 @@
 # Wazuh host
 
-Related: [arcforgelabs/platform#185](https://github.com/arcforgelabs/platform/issues/185),
-[arcforgelabs/platform#399](https://github.com/arcforgelabs/platform/issues/399),
-[arcforgelabs/platform#215](https://github.com/arcforgelabs/platform/issues/215).
 
 Build `2026-10-28a` is live since 3 Nov 2026 (Deploy #399). First boot
 stopped at the password step; `platform-wazuh finish` completed it on
@@ -34,7 +31,7 @@ This stack does not automate deletion or add credentials.
 
 The task handover says Samuel removed the old `wazuh-1` device.
 Before the approved rebuild, confirm that no device still owns that name.
-If a stale device exists, record its identifier and tag in arcforgelabs/platform#399.
+If a stale device exists, record its identifier and tag in the Deploy record.
 Get Samuel's go for that named deletion.
 Use the existing approved access path to remove it before replacement.
 Do not delete a device by hostname alone.

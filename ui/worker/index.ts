@@ -8,8 +8,12 @@
 //   KEYCLOAK_ACCESS_CLIENT_SECRET (keycloak.ts)
 //   order runner API (optional): var RUNNER_ACCESS_AUD, secret
 //   RUNNER_CLIENT_ID, and the D1 CHECKOUT_DB (runner.ts)
+//   error reports (optional): var SENTRY_DSN (errors.ts)
+//   box export downloads (optional): R2 binding BOX_EXPORTS (routes/backups.ts)
 import { AccessError, verifyAccess } from './access'
+import { withAppearances } from './agent-appearance'
 import { HttpError } from './authz'
+import { handleCancelFeedback } from './cancel-feedback'
 import {
   handleCheckout,
   flushCheckoutOutbox,
@@ -17,6 +21,7 @@ import {
 } from './checkout'
 import { clawsFor, parseClaws } from './claws'
 import type { CreditsEnv } from './credits'
+import { handleErrorReport, reportWorkerError, type ErrorsEnv } from './errors'
 import {
   ConflictError,
   KeycloakError,
@@ -25,14 +30,20 @@ import {
   type KeycloakEnv,
 } from './keycloak'
 import { handleAccounts } from './routes/accounts'
+import { handleBackups, IMPORT_PART, IMPORT_PART_BYTES } from './routes/backups'
+import { handleBilling } from './routes/billing'
 import { boxesOn, handleBoxes } from './routes/boxes'
 import { json, type Route, type RouteContext } from './routes/context'
 import { handleCredits } from './routes/credits'
 import { handleGrants } from './routes/grants'
+import { handleLocalGateways } from './routes/local-gateways'
+import { handleMeAccount } from './routes/me-account'
+import { handleSupport } from './routes/support'
 import { handleTeam } from './routes/team'
 import { handleRunner, type RunnerEnv } from './runner'
 
-export interface Env extends CheckoutEnv, CreditsEnv, KeycloakEnv, RunnerEnv {
+export interface Env
+  extends CheckoutEnv, CreditsEnv, ErrorsEnv, KeycloakEnv, RunnerEnv {
   ASSETS: Fetcher
   CLAWS: KVNamespace
   ACCESS_TEAM_DOMAIN: string
@@ -40,18 +51,30 @@ export interface Env extends CheckoutEnv, CreditsEnv, KeycloakEnv, RunnerEnv {
   ACCOUNTS_URL?: string
   // The Arc Forge account: its members are staff (tofu/keycloak internal.tf).
   STAFF_ACCOUNT_ID?: string
+  // Plain box exports, written by the gateway's backup runner.
+  BOX_EXPORTS?: R2Bucket
 }
 
 // Each part of the account model owns one file; this list only joins them.
 const routes: Route[] = [
   handleAccounts,
   handleCredits,
+  handleBilling,
   handleGrants,
+  handleCancelFeedback,
   handleTeam,
   handleBoxes,
+  handleSupport,
+  handleBackups,
+  handleMeAccount,
+  handleLocalGateways,
 ]
 
 const MAX_BODY = 8 * 1024
+// The end of an import upload lists up to 160 parts and their etags.
+const MAX_IMPORT_DONE_BODY = 32 * 1024
+const IMPORT_DONE_PATH =
+  /^\/api\/claws\/[bc][0-9a-hjkmnp-tv-z]{5}\/import\/[0-9a-f-]{36}\/done$/
 
 // Every write: from the console's own page, as JSON, small. Access already
 // checked the person; this stops a cross-site form post riding on the
@@ -65,9 +88,20 @@ function writeRefused(request: Request, env: Env): Response | null {
     return json({ error: 'forbidden' }, 403)
   const type = request.headers.get('content-type') ?? ''
   const length = Number(request.headers.get('content-length') ?? '0')
+  const path = new URL(request.url).pathname
+  // One part of an import upload (routes/backups.ts): raw bytes, which a
+  // cross-site form cannot send without a preflight.
+  if (request.method === 'PUT' && IMPORT_PART.test(path)) {
+    if (type !== 'application/octet-stream')
+      return json({ error: 'unsupported media type' }, 415)
+    if (!Number.isFinite(length) || length > IMPORT_PART_BYTES)
+      return json({ error: 'too large' }, 413)
+    return null
+  }
   if (request.method !== 'DELETE' && !type.startsWith('application/json'))
     return json({ error: 'unsupported media type' }, 415)
-  if (!Number.isFinite(length) || length > MAX_BODY)
+  const max = IMPORT_DONE_PATH.test(path) ? MAX_IMPORT_DONE_BODY : MAX_BODY
+  if (!Number.isFinite(length) || length > max)
     return json({ error: 'too large' }, 413)
   return null
 }
@@ -78,10 +112,14 @@ export async function handleApi(
   deps: {
     verify?: typeof verifyAccess
     directory?: AccountsDirectory | null
+    fetcher?: typeof fetch
   } = {}
 ): Promise<Response> {
   const url = new URL(request.url)
-  const refused = writeRefused(request, env)
+  // Error reports come as a Sentry envelope (plain text), so they skip the
+  // JSON write rule; errors.ts checks the origin and the size instead.
+  const report = url.pathname === '/api/errors'
+  const refused = report ? null : writeRefused(request, env)
   if (refused) return refused
 
   let identity
@@ -94,6 +132,7 @@ export async function handleApi(
     if (e instanceof AccessError) return json({ error: 'not signed in' }, 401)
     throw e
   }
+  if (report) return handleErrorReport(request, env, deps.fetcher)
 
   const dir = deps.directory === undefined ? directoryFrom(env) : deps.directory
   const ctx: RouteContext = {
@@ -102,9 +141,14 @@ export async function handleApi(
     dir,
     db: env.CHECKOUT_DB,
     claws: env.CLAWS,
+    exports: env.BOX_EXPORTS,
     queue: env.PROVISIONING_QUEUE as Queue<unknown> | undefined,
     checkout: env,
     staffAccount: env.STAFF_ACCOUNT_ID || undefined,
+    meAccount:
+      env.KEYCLOAK_ISSUER && env.KEYCLOAK_CLIENT_SECRET
+        ? { issuer: env.KEYCLOAK_ISSUER, keySource: env.KEYCLOAK_CLIENT_SECRET }
+        : undefined,
   }
   try {
     for (const route of routes) {
@@ -161,22 +205,31 @@ async function builtIn(url: URL, env: Env, ctx: RouteContext) {
       const records = parseClaws(await env.CLAWS.get('claws'))
       const on =
         dir && identity.uid ? await boxesOn(dir, identity.uid, records) : []
-      return json({ claws: clawsFor(identity.email, records, on) })
+      return json({
+        claws: await withAppearances(
+          env.CHECKOUT_DB,
+          clawsFor(identity.email, records, on),
+          records
+        ),
+      })
     }
     default:
       return json({ error: 'not found' }, 404)
   }
 }
 
-// Every response: only our own scripts, no framing, no referrer to the
+// Every response: our scripts and the exact Stripe origins, no framing of the
+// console, no referrer to the
 // claws a person opens. Styles allow inline, for the style tags the UI
 // library adds.
 const security = {
   'content-security-policy': [
     "default-src 'self'",
-    "script-src 'self'",
+    "script-src 'self' https://js.stripe.com https://checkout.stripe.com",
     "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data:",
+    "img-src 'self' data: https://stripe.com https://checkout.stripe.com",
+    'frame-src https://js.stripe.com https://hooks.stripe.com https://checkout.stripe.com',
+    "connect-src 'self' https://api.stripe.com https://checkout.stripe.com https://js.stripe.com",
     "font-src 'self' data:",
     "object-src 'none'",
     "base-uri 'none'",
@@ -189,18 +242,35 @@ const security = {
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(
+    request: Request,
+    env: Env,
+    ctx?: ExecutionContext
+  ): Promise<Response> {
     const url = new URL(request.url)
-    // The runner API has its own Access app and token (runner.ts): it never
-    // takes a person's sign-in, and a person's route never takes the token.
-    const res = url.pathname.startsWith('/api/runner/')
-      ? await handleRunner(request, env)
-      : url.pathname.startsWith('/api/')
-        ? await handleApi(request, env)
-        : url.pathname.startsWith('/checkout/') ||
-            url.pathname === '/webhooks/stripe'
-          ? await handleCheckout(request, env, directoryFrom(env) ?? undefined)
-          : await env.ASSETS.fetch(request)
+    let res: Response
+    try {
+      // The runner API has its own Access app and token (runner.ts): it never
+      // takes a person's sign-in, and a person's route never takes the token.
+      res = url.pathname.startsWith('/api/runner/')
+        ? await handleRunner(request, env)
+        : url.pathname.startsWith('/api/')
+          ? await handleApi(request, env)
+          : url.pathname.startsWith('/checkout/') ||
+              url.pathname === '/webhooks/stripe'
+            ? await handleCheckout(
+                request,
+                env,
+                directoryFrom(env) ?? undefined
+              )
+            : await env.ASSETS.fetch(request)
+    } catch (e) {
+      // An error no route handled: report it (path only), then answer 500.
+      const sent = reportWorkerError(e, url.pathname, env)
+      if (ctx) ctx.waitUntil(sent)
+      else await sent
+      res = json({ error: 'internal error' }, 500)
+    }
     const out = new Response(res.body, res)
     for (const [k, v] of Object.entries(security)) out.headers.set(k, v)
     if (
@@ -211,13 +281,27 @@ export default {
       out.headers.set(
         'content-security-policy',
         security['content-security-policy'].replace(
-          "script-src 'self'",
-          "script-src 'self' https://challenges.cloudflare.com"
-        ) +
-          "; frame-src https://challenges.cloudflare.com; connect-src 'self' https://challenges.cloudflare.com"
+          "script-src 'self' https://js.stripe.com https://checkout.stripe.com",
+          "script-src 'self' https://js.stripe.com https://checkout.stripe.com https://challenges.cloudflare.com"
+        )
+      )
+      out.headers.set(
+        'content-security-policy',
+        out.headers
+          .get('content-security-policy')!
+          .replace('frame-src ', 'frame-src https://challenges.cloudflare.com ')
+          .replace(
+            'connect-src ',
+            'connect-src https://challenges.cloudflare.com '
+          )
       )
       out.headers.set('cache-control', 'no-store')
     }
+    if (
+      !url.pathname.startsWith('/assets/') &&
+      !url.pathname.startsWith('/fonts/')
+    )
+      out.headers.set('cache-control', 'no-store')
     return out
   },
   async scheduled(_event: ScheduledController, env: Env) {

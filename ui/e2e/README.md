@@ -51,6 +51,10 @@ default, passkey, recovery codes) and passkey settings. Differences:
   sets it, with the `profile.tf` rule that only admins edit email and
   username, and puts the realm back after.
 
+- `identity-providers.spec.ts` makes a second realm, `upstream`, as a
+  stand-in for Google, Microsoft or GitHub, and the two provider flows of
+  `tofu/keycloak/identity-providers.tf` through the admin API.
+
 When `tofu/keycloak` changes, change this file in the same way.
 
 ## Run it locally
@@ -70,3 +74,16 @@ pnpm test:sign-in
 ```
 
 The test builds the console demo into `dist-e2e/` and serves it on port 4173.
+
+## Authenticated claw checkout on the Stripe page (synthetic)
+
+Run pnpm build, then pnpm test:checkout:embedded (the name is from the
+embedded form; since 17 November 2026 the console sends the buyer to the full
+Stripe page, faked here at checkout.stripe.com). This bounded 390/1280 proof
+uses the built UI, real Worker document CSP and Origin guard, native D1 and
+explicit synthetic identity/directory/Stripe boundaries. It covers first and
+existing-account purchases, lost admission/provider responses, same-order
+reload, Create agent routing, revoked Owner access, secret-free status/storage,
+and separate payment/setup states. It is not real Access/Keycloak sign-in or
+Stripe sandbox acceptance; those remain activation gates. No real card, customer
+record or provider request is used. Do not enable checkout from fixture success.

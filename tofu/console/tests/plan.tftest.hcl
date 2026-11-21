@@ -9,16 +9,27 @@ mock_provider "cloudflare" {
   mock_data "cloudflare_zero_trust_access_identity_providers" {
     defaults = {
       result = [
-        { id = "idp-otp", type = "onetimepin", name = "One-time PIN", config = { apps_domain = null, attributes = null, auth_url = null, authorization_server_id = null, centrify_account = null, centrify_app_id = null, certs_url = null, claims = null, client_id = null, client_secret = null, conditional_access_enabled = null, directory_id = null, email_attribute_name = null, email_claim_name = null, enable_encryption = null, force_authn = null, header_attributes = null, idp_public_certs = null, issuer_url = null, max_sso_url_length = null, okta_account = null, onelogin_account = null, ping_env_id = null, pkce_enabled = null, prompt = null, redirect_url = null, restrict_to_account_members = null, scopes = null, sign_request = null, sso_target_url = null, support_groups = null, token_url = null, use_login_hint = null }, read_only = false, saml_certificate_set = null, saml_certificate_set_id = null, scim_config = { enabled = null, identity_update_behavior = null, scim_base_url = null, seat_deprovision = null, secret = null, user_deprovision = null } },
-        { id = "idp-arcforge", type = "oidc", name = "Arc Forge sign-in", config = { apps_domain = null, attributes = null, auth_url = null, authorization_server_id = null, centrify_account = null, centrify_app_id = null, certs_url = null, claims = null, client_id = null, client_secret = null, conditional_access_enabled = null, directory_id = null, email_attribute_name = null, email_claim_name = null, enable_encryption = null, force_authn = null, header_attributes = null, idp_public_certs = null, issuer_url = null, max_sso_url_length = null, okta_account = null, onelogin_account = null, ping_env_id = null, pkce_enabled = null, prompt = null, redirect_url = null, restrict_to_account_members = null, scopes = null, sign_request = null, sso_target_url = null, support_groups = null, token_url = null, use_login_hint = null }, read_only = false, saml_certificate_set = null, saml_certificate_set_id = null, scim_config = { enabled = null, identity_update_behavior = null, scim_base_url = null, seat_deprovision = null, secret = null, user_deprovision = null } },
+        { id = "idp-otp", type = "onetimepin", name = "One-time PIN", config = { apps_domain = null, attributes = null, auth_url = null, authorization_server_id = null, centrify_account = null, centrify_app_id = null, certs_url = null, claims = null, client_id = null, client_secret = null, conditional_access_enabled = null, directory_id = null, email_attribute_name = null, email_claim_name = null, enable_encryption = null, force_authn = null, header_attributes = null, idp_public_certs = null, issuer_url = null, login_page_auto_prompt = null, max_sso_url_length = null, okta_account = null, onelogin_account = null, ping_env_id = null, pkce_enabled = null, prompt = null, redirect_url = null, restrict_to_account_members = null, scopes = null, sign_request = null, sso_target_url = null, support_groups = null, token_url = null, use_login_hint = null }, read_only = false, saml_certificate_set = null, saml_certificate_set_id = null, scim_config = { enabled = null, identity_update_behavior = null, scim_base_url = null, seat_deprovision = null, secret = null, user_deprovision = null } },
+        { id = "idp-arcforge", type = "oidc", name = "Arc Forge sign-in", config = { apps_domain = null, attributes = null, auth_url = null, authorization_server_id = null, centrify_account = null, centrify_app_id = null, certs_url = null, claims = null, client_id = null, client_secret = null, conditional_access_enabled = null, directory_id = null, email_attribute_name = null, email_claim_name = null, enable_encryption = null, force_authn = null, header_attributes = null, idp_public_certs = null, issuer_url = null, login_page_auto_prompt = null, max_sso_url_length = null, okta_account = null, onelogin_account = null, ping_env_id = null, pkce_enabled = null, prompt = null, redirect_url = null, restrict_to_account_members = null, scopes = null, sign_request = null, sso_target_url = null, support_groups = null, token_url = null, use_login_hint = null }, read_only = false, saml_certificate_set = null, saml_certificate_set_id = null, scim_config = { enabled = null, identity_update_behavior = null, scim_base_url = null, seat_deprovision = null, secret = null, user_deprovision = null } },
       ]
     }
   }
 }
 
+# Every switch is off here, whatever its default is: each run turns on what
+# it tests. tests/live.tftest.hcl plans the defaults, as the gateway does.
 variables {
   state_passphrase = "test-passphrase-that-is-long-enough-000"
   customers_dir    = "tests/fixtures/customers"
+  order_db         = false
+  order_db_bound   = false
+  order_runner_api = false
+  checkout_open    = false
+  credits          = false
+  box_exports      = false
+  # No Worker and no address, as before the first deployment.
+  console_bundle_dir = ""
+  serve_hostname     = false
 }
 
 run "console_behind_arc_forge_sign_in" {
@@ -76,8 +87,8 @@ run "worker_from_the_bundle" {
   }
 
   assert {
-    condition     = toset([for b in cloudflare_workers_script.console["console"].bindings : b.name]) == toset(["ASSETS", "CLAWS", "ACCESS_TEAM_DOMAIN", "ACCESS_AUD", "ACCOUNTS_URL"])
-    error_message = "The Worker gets its static assets, the claw list, the two Access values and the account page address, and nothing else: no secret in v1."
+    condition     = toset([for b in cloudflare_workers_script.console["console"].bindings : b.name]) == toset(["ASSETS", "CLAWS", "ACCESS_TEAM_DOMAIN", "ACCESS_AUD", "ACCOUNTS_URL", "SENTRY_DSN", "CONSOLE_ORIGIN"])
+    error_message = "The Worker gets its static assets, the claw list, the two Access values and the account page address, the error-report address and origin, and nothing else: no secret in v1."
   }
 
   assert {
@@ -130,10 +141,29 @@ run "account_routes_only_with_every_value" {
   }
 }
 
+run "no_account_routes_without_the_audit_log" {
+  command = plan
+
+  variables {
+    console_bundle_dir            = "tests/fixtures/bundle"
+    keycloak_admin_origin         = "https://accounts-admin.arcforge.au"
+    keycloak_client_secret        = "test-client-secret"
+    keycloak_access_client_id     = "test-id.access"
+    keycloak_access_client_secret = "test-access-secret"
+  }
+
+  assert {
+    condition     = !contains([for b in cloudflare_workers_script.console["console"].bindings : b.name], "KEYCLOAK_ADMIN_ORIGIN")
+    error_message = "Every account value but no bound order database: no account bindings, so no account write runs without its audit log."
+  }
+}
+
 run "account_routes_with_their_bindings" {
   command = plan
 
   variables {
+    order_db                      = true
+    order_db_bound                = true
     console_bundle_dir            = "tests/fixtures/bundle"
     keycloak_admin_origin         = "https://accounts-admin.arcforge.au"
     keycloak_client_secret        = "test-client-secret"
@@ -155,6 +185,8 @@ run "account_routes_with_their_bindings" {
 run "staff_account_only_with_the_account_routes" {
   command = plan
   variables {
+    order_db                      = true
+    order_db_bound                = true
     console_bundle_dir            = "tests/fixtures/bundle"
     keycloak_admin_origin         = "https://accounts-admin.arcforge.au"
     keycloak_client_secret        = "synthetic"
@@ -184,7 +216,7 @@ run "no_internal_boxes_without_the_arc_forge_account" {
   }
 }
 
-run "no_runner_api_by_default" {
+run "no_runner_api_when_off" {
   command = plan
   variables { console_bundle_dir = "tests/fixtures/bundle" }
 
@@ -217,7 +249,7 @@ run "runner_api_behind_its_own_service_token" {
   }
 }
 
-run "no_order_database_by_default" {
+run "no_order_database_when_off" {
   command = plan
   variables {
     console_bundle_dir = "tests/fixtures/bundle"
@@ -269,14 +301,14 @@ run "no_binding_without_a_database" {
   expect_failures = [var.order_db_bound]
 }
 
-run "no_public_checkout_by_default" {
+run "no_public_checkout_when_off" {
   command = plan
   variables {
     console_bundle_dir = "tests/fixtures/bundle"
   }
 
   assert {
-    condition     = length(cloudflare_zero_trust_access_application.checkout_public) == 0 && length(cloudflare_turnstile_widget.checkout) == 0 && !contains([for b in cloudflare_workers_script.console["console"].bindings : b.name], "STRIPE_SECRET_KEY") && cloudflare_workers_script.console["console"].assets.config.run_worker_first == ["/api/*"]
+    condition     = length(cloudflare_zero_trust_access_application.checkout_public) == 0 && length(cloudflare_turnstile_widget.checkout) == 0 && !contains([for b in cloudflare_workers_script.console["console"].bindings : b.name], "STRIPE_SECRET_KEY") && cloudflare_workers_script.console["console"].assets.config.run_worker_first == ["/*"]
     error_message = "No public path, Turnstile widget or Stripe value until checkout_open is true."
   }
 }
@@ -284,14 +316,32 @@ run "no_public_checkout_by_default" {
 run "public_checkout_with_every_value" {
   command = plan
   variables {
-    console_bundle_dir    = "tests/fixtures/bundle"
-    order_db              = true
-    order_db_bound        = true
-    checkout_open         = true
-    checkout_price_ids    = { personal = "price_test1" }
-    stripe_secret_key     = "rk_test_fixture"
-    stripe_webhook_secret = "whsec_fixture"
-    checkout_coupons      = { arcforge-team-server = { coupon = "co_fixture1", products = ["team-server"] } }
+    console_bundle_dir     = "tests/fixtures/bundle"
+    order_db               = true
+    order_db_bound         = true
+    checkout_open          = true
+    checkout_price_ids     = { personal = "price_test1" }
+    stripe_secret_key      = "rk_test_fixture"
+    stripe_publishable_key = "pk_test_synthetic"
+    stripe_webhook_secret  = "whsec_fixture"
+    checkout_coupons       = { arcforge-team-server = { coupon = "co_fixture1", products = ["team-server"] } }
+    gst_tax_rates          = { exclusive = "txr_fixtureex", inclusive = "txr_fixtureinc" }
+    portal_configuration   = "bpc_fixture1"
+  }
+
+  assert {
+    condition     = one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "PORTAL_CONFIGURATION"]) == "bpc_fixture1"
+    error_message = "The portal binding is tofu/stripe's portal_configuration_id output."
+  }
+
+  assert {
+    condition     = jsondecode(one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "GST_TAX_RATES"])) == { exclusive = "txr_fixtureex", inclusive = "txr_fixtureinc" }
+    error_message = "The GST binding is tofu/stripe's gst_tax_rates output."
+  }
+
+  assert {
+    condition     = one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "STRIPE_TAX"]) == "automatic"
+    error_message = "Stripe Tax decides GST from the billing address by default (Samuel, 16 Nov 2026)."
   }
 
   assert {
@@ -300,8 +350,8 @@ run "public_checkout_with_every_value" {
   }
 
   assert {
-    condition     = jsondecode(one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "CHECKOUT_CATALOGUE"])) == [{ sku = "personal", label = "Personal claw", price_id = "price_test1", price_state = "draft" }]
-    error_message = "The catalogue binding lists each priced product with its catalogue label and price state."
+    condition     = jsondecode(one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "CHECKOUT_CATALOGUE"])) == [{ sku = "personal", label = "Personal claw", price_id = "price_test1", price_state = "draft", price_aud_month = jsondecode(file("../../catalogue/boxes.json")).personal.draft_price_aud_month, router_budget_aud_month = jsondecode(file("../../catalogue/boxes.json")).personal.router_budget_aud_month, summary = jsondecode(file("../../catalogue/plan-copy.json")).personal.summary }]
+    error_message = "The catalogue binding lists each priced product with its catalogue label, price state, monthly price and AI spend limit."
   }
 
   assert {
@@ -310,8 +360,13 @@ run "public_checkout_with_every_value" {
   }
 
   assert {
-    condition     = contains(cloudflare_workers_script.console["console"].assets.config.run_worker_first, "/checkout/*") && contains(cloudflare_workers_script.console["console"].assets.config.run_worker_first, "/buy")
+    condition     = cloudflare_workers_script.console["console"].assets.config.run_worker_first == ["/*"]
     error_message = "The Worker answers the checkout routes and the buy pages before the static files."
+  }
+
+  assert {
+    condition     = one([for b in cloudflare_workers_script.console["console"].bindings : b.type if b.name == "STRIPE_PUBLISHABLE_KEY"]) == "plain_text" && one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "STRIPE_PUBLISHABLE_KEY"]) == "pk_test_synthetic"
+    error_message = "The public Stripe.js key is an explicit non-secret binding, never a secret lookup."
   }
 
   # Go-live drips in (Samuel, 13 Nov 2026): the Worker gets each product's
@@ -333,6 +388,49 @@ run "a_restricted_live_key_is_accepted" {
     stripe_secret_key     = "rk_live_fixture"
     stripe_webhook_secret = "whsec_fixture"
   }
+
+  # Before stripe-values places the tax rates there is no GST binding, and
+  # the Worker sells live only a fully waived order.
+  assert {
+    condition     = length([for b in cloudflare_workers_script.console["console"].bindings : b if b.name == "GST_TAX_RATES"]) == 0
+    error_message = "No GST binding until tofu/stripe's tax rates are placed."
+  }
+}
+
+run "stripe_tax_off_gives_the_fixed_rate_only" {
+  command = plan
+  variables {
+    console_bundle_dir    = "tests/fixtures/bundle"
+    order_db              = true
+    order_db_bound        = true
+    checkout_open         = true
+    checkout_price_ids    = { personal = "price_test1" }
+    stripe_secret_key     = "rk_test_fixture"
+    stripe_webhook_secret = "whsec_fixture"
+    gst_tax_rates         = { exclusive = "txr_fixtureex", inclusive = "txr_fixtureinc" }
+    stripe_tax            = false
+  }
+
+  assert {
+    condition     = length([for b in cloudflare_workers_script.console["console"].bindings : b if b.name == "STRIPE_TAX"]) == 0 && length([for b in cloudflare_workers_script.console["console"].bindings : b if b.name == "GST_TAX_RATES"]) == 1
+    error_message = "stripe_tax = false gives no STRIPE_TAX binding: the fixed GST rate goes on every line."
+  }
+}
+
+run "gst_tax_rates_must_be_stripe_ids" {
+  command = plan
+  variables {
+    gst_tax_rates = { exclusive = "10", inclusive = "txr_ok" }
+  }
+  expect_failures = [var.gst_tax_rates]
+}
+
+run "portal_configuration_must_be_a_stripe_id" {
+  command = plan
+  variables {
+    portal_configuration = "cs_evil"
+  }
+  expect_failures = [var.portal_configuration]
 }
 
 run "no_checkout_without_its_values" {
@@ -366,7 +464,7 @@ run "only_catalogue_products_on_sale" {
   expect_failures = [terraform_data.catalogue_check]
 }
 
-run "no_credits_by_default" {
+run "no_credits_when_off" {
   command = plan
   variables {
     console_bundle_dir = "tests/fixtures/bundle"
@@ -403,6 +501,41 @@ run "credits_with_every_value" {
     condition     = jsondecode(one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "METRONOME_CONFIG"])).credit_type_id == "00000000-0000-4000-8000-000000000003" && one([for b in cloudflare_workers_script.console["console"].bindings : b.type if b.name == "METRONOME_API_KEY"]) == "secret_text"
     error_message = "The Metronome IDs are plain text; the Metronome key is a secret binding."
   }
+
+  assert {
+    condition     = keys(jsondecode(one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "METRONOME_CONFIG"]))) == ["credit_product_id", "credit_type_id", "rate_card_id"]
+    error_message = "Three IDs give the same binding as before: no null AI or allowance product."
+  }
+}
+
+run "metronome_values_gives_the_ai_allowance_products" {
+  command = plan
+  variables {
+    console_bundle_dir    = "tests/fixtures/bundle"
+    order_db              = true
+    order_db_bound        = true
+    checkout_open         = true
+    checkout_price_ids    = { personal = "price_test1" }
+    stripe_secret_key     = "rk_test_fixture"
+    stripe_webhook_secret = "whsec_fixture"
+    credits               = true
+    credit_packs          = [{ sku = "credits-50", label = "A$50 of credit", price_id = "price_test50", price_cents = 5000, commit_cents = 4545 }]
+    metronome_config      = { rate_card_id = "00000000-0000-4000-8000-000000000001", credit_product_id = "00000000-0000-4000-8000-000000000002", credit_type_id = "00000000-0000-4000-8000-000000000003", ai_product_id = "00000000-0000-4000-8000-000000000004", allowance_product_id = "00000000-0000-4000-8000-000000000005" }
+    metronome_api_key     = "fixture-metronome-key"
+  }
+
+  assert {
+    condition     = jsondecode(one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "METRONOME_CONFIG"])).allowance_product_id == "00000000-0000-4000-8000-000000000005" && jsondecode(one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "METRONOME_CONFIG"])).ai_product_id == "00000000-0000-4000-8000-000000000004"
+    error_message = "The Worker gets the AI use and plan AI allowance products."
+  }
+}
+
+run "no_ai_product_without_its_allowance_product" {
+  command = plan
+  variables {
+    metronome_config = { rate_card_id = "00000000-0000-4000-8000-000000000001", credit_product_id = "00000000-0000-4000-8000-000000000002", credit_type_id = "00000000-0000-4000-8000-000000000003", ai_product_id = "00000000-0000-4000-8000-000000000004" }
+  }
+  expect_failures = [var.metronome_config]
 }
 
 run "no_credits_without_checkout" {
@@ -421,4 +554,129 @@ run "no_pack_with_gst_in_the_commit" {
     credit_packs = [{ sku = "credits-50", label = "A$50 of credit", price_id = "price_test50", price_cents = 5000, commit_cents = 5000 }]
   }
   expect_failures = [var.credit_packs]
+}
+
+run "credits_mode_is_sandbox_or_live" {
+  command = plan
+  variables {
+    credits_mode = "production"
+  }
+  expect_failures = [var.credits_mode]
+}
+
+run "embedded_payment_documents_are_worker_first" {
+  command = plan
+  variables {
+    console_bundle_dir = "tests/fixtures/bundle"
+  }
+  assert {
+    condition     = cloudflare_workers_script.console["console"].assets.config.run_worker_first == ["/*"]
+    error_message = "Every initial document and SPA shell must carry the Worker's exact-origin Stripe CSP."
+  }
+}
+
+run "embedded_public_key_is_plain_text_and_activation_stays_closed" {
+  command = plan
+  variables {
+    console_bundle_dir     = "tests/fixtures/bundle"
+    stripe_publishable_key = "pk_test_synthetic"
+  }
+  assert {
+    condition     = !contains([for b in cloudflare_workers_script.console["console"].bindings : b.name], "STRIPE_PUBLISHABLE_KEY") && !var.checkout_open && !var.credits
+    error_message = "A public key alone must not activate checkout or credits."
+  }
+}
+
+run "invalid_embedded_public_key_refused" {
+  command = plan
+  variables {
+    stripe_publishable_key = "sk_test_not_a_public_key"
+  }
+  expect_failures = [var.stripe_publishable_key]
+}
+
+run "no_error_reports_without_the_address" {
+  command = plan
+
+  variables {
+    console_bundle_dir = "tests/fixtures/bundle"
+    sentry_dsn         = ""
+  }
+
+  assert {
+    condition     = !contains([for b in cloudflare_workers_script.console["console"].bindings : b.name], "SENTRY_DSN")
+    error_message = "Without sentry_dsn the Worker gets no Sentry address."
+  }
+}
+
+run "error_reports_with_the_sentry_address" {
+  command = plan
+
+  variables {
+    console_bundle_dir = "tests/fixtures/bundle"
+    sentry_dsn         = "https://0123abcd@o1.ingest.us.sentry.io/4512"
+  }
+
+  assert {
+    condition     = one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "SENTRY_DSN"]) == "https://0123abcd@o1.ingest.us.sentry.io/4512"
+    error_message = "sentry_dsn becomes the Worker's plain SENTRY_DSN."
+  }
+
+  assert {
+    condition     = one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "CONSOLE_ORIGIN"]) == "https://platform.arcforge.au"
+    error_message = "Without the account routes, the error route still gets CONSOLE_ORIGIN, or every page report is refused."
+  }
+}
+
+run "error_reports_with_the_account_routes_bind_one_origin" {
+  command = plan
+
+  variables {
+    order_db                      = true
+    order_db_bound                = true
+    console_bundle_dir            = "tests/fixtures/bundle"
+    keycloak_admin_origin         = "https://accounts-admin.arcforge.au"
+    keycloak_client_secret        = "test-client-secret"
+    keycloak_access_client_id     = "test-id.access"
+    keycloak_access_client_secret = "test-access-secret"
+    sentry_dsn                    = "https://0123abcd@o1.ingest.us.sentry.io/4512"
+  }
+
+  assert {
+    condition     = length([for b in cloudflare_workers_script.console["console"].bindings : b if b.name == "CONSOLE_ORIGIN"]) == 1
+    error_message = "The account routes and the error route share one CONSOLE_ORIGIN binding."
+  }
+}
+
+run "sentry_address_must_be_sentry" {
+  command = plan
+
+  variables {
+    sentry_dsn = "https://key@evil.example/1"
+  }
+
+  expect_failures = [var.sentry_dsn]
+}
+
+run "no_export_bucket_when_off" {
+  command = plan
+  variables { console_bundle_dir = "tests/fixtures/bundle" }
+
+  assert {
+    condition     = !contains([for b in cloudflare_workers_script.console["console"].bindings : b.name], "BOX_EXPORTS")
+    error_message = "No BOX_EXPORTS binding until box_exports is true."
+  }
+}
+
+run "export_bucket_bound_when_on" {
+  command = plan
+  variables {
+    console_bundle_dir = "tests/fixtures/bundle"
+    box_exports        = true
+  }
+
+  assert {
+    condition     = one([for b in cloudflare_workers_script.console["console"].bindings : b.bucket_name if b.name == "BOX_EXPORTS"]) == "arcforge-box-exports"
+    error_message = "box_exports binds the bootstrap export bucket as the R2 binding BOX_EXPORTS."
+  }
 }

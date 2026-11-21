@@ -17,7 +17,7 @@
 # python3-yaml.
 - name: Install the packages the tools need
   ansible.builtin.apt:
-    # rsync and ssh-keygen: Crabbox syncs and signs in to test boxes with them (platform#804).
+    # rsync and ssh-keygen: Crabbox syncs and signs in to test boxes with them.
     name: [unzip, libpcsclite1, python3-yaml, rsync, openssh-client]
     state: present
 
@@ -100,6 +100,12 @@
 
 - name: Install the order runner (off until its activation Deploy record)
   ansible.builtin.include_tasks: order-runner.yml
+
+- name: Install the backup runner (off until its activation Deploy record)
+  ansible.builtin.include_tasks: backup-runner.yml
+
+- name: Install the missed payment lock (off until the go-live Deploy record)
+  ansible.builtin.include_tasks: billing-watch.yml
 
 - name: Install the ClawRouter job (off until its activation Deploy record)
   ansible.builtin.include_tasks: clawrouter.yml

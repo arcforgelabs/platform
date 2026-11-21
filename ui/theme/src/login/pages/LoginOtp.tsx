@@ -3,12 +3,13 @@ import { kcSanitize } from 'keycloakify/lib/kcSanitize'
 import type { PageProps } from 'keycloakify/login/pages/PageProps'
 import type { KcContext } from '../KcContext'
 import type { I18n } from '../i18n'
-import { codeInput, primaryButton, summary } from '../ui'
+import { CodeField } from '../CodeField'
+import { lead, primaryButton, summary } from '../ui'
 
 type Props = PageProps<Extract<KcContext, { pageId: 'login-otp.ftl' }>, I18n>
 
-// One code box. A person with more than one code app picks it under
-// "Use a different device".
+// The code boxes, sent when the last digit is in. A person with more than
+// one code app picks it under "Use a different device".
 export default function LoginOtp(props: Props) {
   const { kcContext, i18n, doUseDefaultCss, Template, classes } = props
   const { otpLogin, url, messagesPerField } = kcContext
@@ -24,6 +25,7 @@ export default function LoginOtp(props: Props) {
       displayMessage={!messagesPerField.existsError('totp')}
       headerNode='Enter your code'
     >
+      <p className={lead}>Open your authenticator app and enter the code it shows.</p>
       <form
         id='kc-otp-login-form'
         action={url.loginAction}
@@ -31,34 +33,26 @@ export default function LoginOtp(props: Props) {
         onSubmit={() => setIsSubmitting(true)}
         className='flex flex-col gap-4'
       >
-        <div className='flex flex-col gap-1.5'>
-          <label htmlFor='otp' className='text-sm font-medium'>
-            Code from your authenticator app
-          </label>
-          <input
-            id='otp'
-            name='otp'
-            type='text'
-            inputMode='numeric'
-            autoComplete='one-time-code'
-            pattern='[0-9]*'
-            placeholder='123456'
-            autoFocus
-            required
-            className={codeInput}
-            aria-invalid={messagesPerField.existsError('totp')}
+        <CodeField
+          id='otp'
+          name='otp'
+          label='Code from your authenticator app'
+          invalid={messagesPerField.existsError('totp')}
+          describedBy={
+            messagesPerField.existsError('totp') ? 'input-error-otp-code' : undefined
+          }
+          submitWhenFull
+        />
+        {messagesPerField.existsError('totp') && (
+          <span
+            id='input-error-otp-code'
+            className='-mt-2 text-sm text-destructive'
+            aria-live='polite'
+            dangerouslySetInnerHTML={{
+              __html: kcSanitize(messagesPerField.get('totp')),
+            }}
           />
-          {messagesPerField.existsError('totp') && (
-            <span
-              id='input-error-otp-code'
-              className='text-sm text-destructive'
-              aria-live='polite'
-              dangerouslySetInnerHTML={{
-                __html: kcSanitize(messagesPerField.get('totp')),
-              }}
-            />
-          )}
-        </div>
+        )}
 
         {devices.length > 1 && (
           <details className='text-sm'>

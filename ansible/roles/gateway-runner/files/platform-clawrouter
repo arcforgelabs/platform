@@ -3,6 +3,9 @@
 
     platform-clawrouter ensure-box <box id> <account id> <sku>
     platform-clawrouter meter
+    platform-clawrouter snapshot
+    platform-clawrouter rotate-admin-token
+    platform-clawrouter reset-grants
 
 Samuel, 11 Nov 2026 (ClawRouter as an account feature): day one is ONE shared
 router that Arc Forge runs (clawrouter.arcforge.au), one tenant per account and
@@ -12,18 +15,46 @@ ensure-box (the order runner calls it at stage 8, before the box's role run):
   1. the box's monthly model allowance comes from catalogue/boxes.json on main
      (router_budget_aud_month, a draft price) at the catalogue's draft rate
      router_aud_per_usd; a product with no allowance gets no policy;
-  2. PUT /v1/admin/policies/box_<box id>: the providers and models of the
-     template policy staff keep in the router console (TEMPLATE), tenant = the
+  2. the account's OpenAI grant, when the template allows provider openai:
+     PUT /v1/admin/upstream-grants/tenants/<account id>/openai, an api_key
+     grant with the key of the OpenAI project "arcforge boxes" (OPENAI_KEY).
+     The router keeps a grant per policy or per tenant only (upstream
+     resolveGrantPool, release v0.5.0), so each account gets its own copy and
+     every box of the account uses it. A usable grant that is there is kept.
+     It is set before the policy: a box policy with no grant of its own could
+     fall back to a Worker environment key;
+  3. PUT /v1/admin/policies/box_<box id>: the providers and models of the
+     reviewed template in catalogue/router.json (box_template; no policy in
+     the router console), tenant = the
      account, a monthly budget in microUSD, budgetMode reserve (a hard stop;
      soft fails open), no retained request content;
-  3. one proxy key box_<box id>_key for that policy. The raw key is made here,
-     only its SHA-256 goes to the router, and the key goes to
+     An existing box policy keeps every other field (daily and weekly caps,
+     fixed tariff, token role, routing): a full PUT clears what it omits.
+  4. one proxy key box_<box id>_key for that policy. The router reads a key
+     as clawrouter-live-<credential id>-<secret> and stores the SHA-256 of
+     the secret part only (upstream worker/utils.ts and proxy-auth.ts,
+     release v0.5.0). The secret is made here and only its SHA-256 goes to the
+     router; the whole key goes to
      /etc/arcforge/secrets/customers/<box id>-router.env (root 0600) for the
      box's role run. A key that is already there is kept.
 
 meter (a timer, off until its Deploy record):
   for each box_ policy, the daily cost per UTC day from
   GET /v1/admin/upstream-grants/usage (router accounting prices, microUSD).
+  The router's window is the last DAYS x 24 hours, not whole days: its first
+  day is cut and shrinks between polls. Only days the window covers from
+  00:00 UTC count; the cut first day is skipped (it was sent whole while it
+  was still covered).
+  The record of what was sent is STATE/sent.json. It lives only on this
+  gateway's disk, so a rebuilt gateway has none. With no sent.json the meter
+  sends nothing and stops, unless STATE/start names how to begin (the role
+  writes it from platform_clawrouter_meter_start for one run):
+    fresh     the first activation: every day in the window is sent;
+    baseline  after a rebuild: the router's totals now count as sent, so
+              nothing is sent twice. The use between the last send and the
+              rebuild is not billed (gateway outage review, 17 Nov 2026).
+  The marker is used once: it is removed after sent.json is written, and a
+  marker beside an existing sent.json is removed unused.
   The part not yet sent becomes one Metronome event "router_usage" for the
   account (Metronome ingest alias = account ID) with properties box and
   cost_micro_usd. transaction_id = router:<policy>:<day>:<total so far>, so a
@@ -37,9 +68,37 @@ job reads the Access token at run time from the stack's outputs
 (`platform-tofu output tofu/clawrouter-access`, in a tree of main), so no
 file on the gateway holds a copy and a replaced token needs no hand step.
 
-Files (names only; never printed; each is one line, placed with place-key):
+snapshot (read only; run before a router upgrade): policies, tenants and the
+  sanitized grant list (the router returns no secret values) to
+  /var/lib/platform-clawrouter/snapshots/<UTC time>.json (root 0600). It
+  is a record to rebuild from, not a restore: credential secrets and ledger
+  balances are not in it. It needs no activation marker.
+
+rotate-admin-token (attended; the router upgrade record #1287 and the
+  activation record, step 3): a new admin token is made here, and only its
+  SHA-256 goes to the Worker secret CLAWROUTER_ADMIN_TOKEN_SHA256 (upstream
+  authorizeAdmin compares sha256Hex(bearer) with it). The secret change
+  needs Workers Scripts Write: ONE device approval covers a batch of a
+  1 hour token's mint and revoke (the batch protocol of platform-order-setup),
+  bound to this gateway's address, in a root-only job folder. The new token
+  is written as admin-token.new before the change and moved over admin-token
+  after it; then an admin read through Access must answer. A run that did
+  not finish leaves either the token's name (the next run's batch revokes it
+  first) or admin-token.new (the next run keeps it if the router takes it,
+  with no approval). It needs no activation marker.
+
+reset-grants (attended; after replace-key of the OpenAI boxes key): every
+  account with a box policy, or with a grant this job made (label
+  GRANT_LABEL), gets its grant tenants/<account id>/openai set again from
+  OPENAI_KEY (PUT ?mode=replace). The key file is read and checked before the
+  first write. A stop part way is safe to run again. Then the old key is
+  revoked at OpenAI (record step). Needs the activation marker.
+
+Files (names only; never printed; each is one line, placed with place-key,
+but the admin token, which rotate-admin-token writes):
   /etc/arcforge/secrets/platform/clawrouter/admin-token     the router's admin token
   /etc/arcforge/secrets/platform/clawrouter/metronome-key   (sandbox)
+  /etc/arcforge/secrets/platform/clawrouter/openai-boxes-key the OpenAI project "arcforge boxes" key
   /etc/arcforge/platform/clawrouter.enabled                  (activation)
 Errors print their type or HTTP status only: provider bodies can echo secrets.
 """
@@ -49,10 +108,12 @@ import json
 import os
 import re
 import secrets
+import stat
 import subprocess
 import sys
 import tempfile
 import time
+import uuid
 import urllib.error
 import urllib.request
 
@@ -81,10 +142,12 @@ METRONOME = "https://api.metronome.com"
 SECRETS = "/etc/arcforge/secrets/platform/clawrouter"
 ADMIN_TOKEN = SECRETS + "/admin-token"
 METRONOME_KEY = SECRETS + "/metronome-key"
+OPENAI_KEY = SECRETS + "/openai-boxes-key"
+OPENAI_KEY_FORM = re.compile(r"sk-[A-Za-z0-9_-]{20,400}")  # place-key clawrouter/openai-boxes-key
+GRANT_LABEL = "Arc Forge boxes (OpenAI project arcforge boxes)"
 ENABLED = "/etc/arcforge/platform/clawrouter.enabled"
 KEY_ENV = "/etc/arcforge/secrets/customers/{box}-router.env"
 STATE = "/var/lib/platform-clawrouter"
-TEMPLATE = "arcforge_box_template"
 POLICY_PREFIX = "box_"
 EVENT_TYPE = "router_usage"
 DAYS = 3  # re-read the last days: late usage still settles
@@ -92,6 +155,18 @@ BOX_ID = re.compile(r"[bc][0-9a-hjkmnp-tv-z]{5}")
 ACCOUNT_ID = re.compile(r"c[0-9a-hjkmnp-tv-z]{5}")
 SKU = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+KEY_PREFIX = "clawrouter-live-"
+CREDENTIAL_ID = re.compile(r"box_[bc][0-9a-hjkmnp-tv-z]{5}_key")
+SECRET = re.compile(r"[0-9a-f]{64}")
+SNAPSHOTS = STATE + "/snapshots"
+MINT = f"{TOOLS}/sbin/mint-token"
+CLOUDFLARE = "https://api.cloudflare.com/client/v4"
+ACCOUNT = "fdc03af65091401927c0557d895df743"  # tofu/clawrouter-router var.account_id
+SCRIPT = "clawrouter-edge"
+ADMIN_SECRET = "CLAWROUTER_ADMIN_TOKEN_SHA256"
+GATEWAY_IP = "194.195.127.214/32"  # the gateway's egress, as platform-stack-setup
+ROTATE_JOB = SECRETS + "/rotate-job"
+ROTATE_TOKEN = re.compile(r"platform-clawrouter-admin-[0-9a-f]{32}")
 
 
 class Refused(Exception):
@@ -135,15 +210,34 @@ def budget_micros(sku: str, catalogue: dict) -> int | None:
     return int(round(aud / rate * 1_000_000))
 
 
-def box_policy(template: dict, box: str, account: str, budget: int) -> dict:
-    """The box policy: the template's providers and models, nothing else of it."""
+def box_template(catalogue: dict) -> dict:
+    """The reviewed providers and models every box policy gets (catalogue/router.json)."""
+    router = catalogue.get("_router")
+    template = router.get("box_template") if isinstance(router, dict) else None
+    if not isinstance(template, dict):
+        raise Refused("catalogue/router.json has no box_template")
+    default = template.get("default_model")
+    if default is not None and default not in (template.get("models") or []):
+        raise Refused("the template's default_model is not one of its models")
+    return template
+
+
+def box_policy(template: dict, box: str, account: str, budget: int, old: dict | None = None) -> dict:
+    """The box policy: the template's providers and models, nothing else of it.
+
+    The router's policy PUT is a full write: a field it does not get becomes
+    null or its default. So an existing box policy is the base, and only the
+    fields Platform owns are set on it.
+    """
     providers = template.get("providers")
     if not isinstance(providers, list) or not providers or not all(isinstance(p, str) for p in providers):
         raise Refused("the template policy has no provider list")
     models = template.get("models")
     if models is not None and not isinstance(models, list):
         raise Refused("the template policy's models are not a list")
+    base = {k: v for k, v in (old or {}).items() if k != "policyId"}
     return {
+        **base,
         "enabled": True,
         "providers": providers,
         "models": models,
@@ -184,6 +278,17 @@ class Router:
         return [p for p in rows if isinstance(p, dict) and isinstance(p.get("policyId"), str)]
 
 
+def wire_key(credential: str, secret: str) -> str:
+    """The key as the router reads it: prefix, credential id, hyphen, secret.
+
+    The credential id has underscores and no hyphen, and the secret is hex,
+    so the first hyphen after the id splits them with no doubt.
+    """
+    if not CREDENTIAL_ID.fullmatch(credential) or not SECRET.fullmatch(secret):
+        raise Refused("invalid key parts")
+    return f"{KEY_PREFIX}{credential}-{secret}"
+
+
 def write_key(path: str, key: str) -> None:
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
     tmp = path + ".tmp"
@@ -192,27 +297,87 @@ def write_key(path: str, key: str) -> None:
     os.replace(tmp, path)
 
 
+def openai_key_text(path: str) -> str:
+    """The OpenAI boxes key: the one line of its file, never printed."""
+    try:
+        text = private_text(path)
+    except FileNotFoundError:
+        raise Refused("no OpenAI boxes key (activation record step 1 places it)") from None
+    value = text.strip("\n")
+    if not OPENAI_KEY_FORM.fullmatch(value):
+        raise Refused("the OpenAI boxes key file is not one key")
+    return value
+
+
+def ensure_grant(router: Router, account: str, key_path: str = OPENAI_KEY) -> str:
+    """The account's OpenAI grant on the router: kept when usable, else set."""
+    key = f"oauth/tenants/{account}/openai"
+    reply = router.get("/v1/admin/upstream-grants")
+    rows = reply.get("grants") if isinstance(reply, dict) else None
+    if not isinstance(rows, list):
+        raise Refused("the router gave no grant list")
+    row = next((g for g in rows if isinstance(g, dict) and g.get("key") == key), None)
+    if row is not None and row.get("usable") is True and row.get("provider") == "openai":
+        return "OpenAI grant kept"
+    # replace: a fresh credential over a revoked or broken grant, no merge.
+    router.put(f"/v1/admin/upstream-grants/tenants/{account}/openai?mode=replace",
+               {"provider": "openai", "kind": "api_key", "credential": openai_key_text(key_path),
+                "label": GRANT_LABEL, "enabled": True})
+    return "OpenAI grant set"
+
+
+def reset_grants(router: Router, key_path: str = OPENAI_KEY) -> str:
+    """Set every account's OpenAI grant again from the placed key (a rotation)."""
+    value = openai_key_text(key_path)
+    accounts = {p.get("tenantId") for p in router.policies() if p["policyId"].startswith(POLICY_PREFIX)}
+    reply = router.get("/v1/admin/upstream-grants")
+    rows = reply.get("grants") if isinstance(reply, dict) else None
+    if not isinstance(rows, list):
+        raise Refused("the router gave no grant list")
+    for row in rows:
+        key = row.get("key") if isinstance(row, dict) else None
+        parts = key.split("/") if isinstance(key, str) else []
+        if len(parts) == 4 and parts[:2] == ["oauth", "tenants"] and parts[3] == "openai" \
+                and row.get("label") == GRANT_LABEL:
+            accounts.add(parts[2])
+    accounts = sorted(a for a in accounts if isinstance(a, str) and ACCOUNT_ID.fullmatch(a))
+    done = 0
+    for account in accounts:
+        try:
+            router.put(f"/v1/admin/upstream-grants/tenants/{account}/openai?mode=replace",
+                       {"provider": "openai", "kind": "api_key", "credential": value,
+                        "label": GRANT_LABEL, "enabled": True})
+        except HTTPError as error:
+            raise Refused(f"{error} at account {account}; {done} of {len(accounts)} set; run it again") from None
+        done += 1
+    return f"OpenAI grant set again for {done} accounts"
+
+
 def ensure_box(router: Router, box: str, account: str, sku: str, catalogue: dict,
-               key_env: str = KEY_ENV, new_secret=lambda: "cr_" + secrets.token_urlsafe(32)) -> str:
+               key_env: str = KEY_ENV, new_secret=lambda: secrets.token_hex(32),
+               openai_key: str = OPENAI_KEY) -> str:
     """Make or update the box's policy and key. Returns what it did."""
     if not BOX_ID.fullmatch(box) or not ACCOUNT_ID.fullmatch(account) or not SKU.fullmatch(sku):
         raise Refused("invalid box, account or product")
     budget = budget_micros(sku, catalogue)
     if budget is None:
         return "no router allowance for this product"
+    template = box_template(catalogue)
     rows = {p["policyId"]: p for p in router.policies()}
-    if TEMPLATE not in rows:
-        raise Refused(f"the router has no template policy {TEMPLATE}")
     policy_id = POLICY_PREFIX + box
     old = rows.get(policy_id)
     if old is not None and old.get("tenantId") not in (None, account):
         raise Refused("the box policy belongs to another account")
-    router.put(f"/v1/admin/policies/{policy_id}", box_policy(rows[TEMPLATE], box, account, budget))
+    body = box_policy(template, box, account, budget, old)
+    grant = ensure_grant(router, account, openai_key) if "openai" in body["providers"] else "no OpenAI grant"
+    router.put(f"/v1/admin/policies/{policy_id}", body)
     path = key_env.format(box=box)
     if os.path.isfile(path):
-        return f"policy {policy_id} set ({budget} microUSD a month); key kept"
-    key = new_secret()
-    digest = hashlib.sha256(key.encode()).hexdigest()
+        return f"{grant}; policy {policy_id} set ({budget} microUSD a month); key kept"
+    secret = new_secret()
+    if not SECRET.fullmatch(secret):
+        raise Refused("the new key secret is not of the expected form")
+    digest = hashlib.sha256(secret.encode()).hexdigest()
     credential = policy_id + "_key"
     try:
         router.post("/v1/admin/credentials", {"credentialId": credential, "policyId": policy_id,
@@ -221,18 +386,57 @@ def ensure_box(router: Router, box: str, account: str, sku: str, catalogue: dict
         if error.status != 409:
             raise
         # The key was made, but its file was lost: give it a new secret.
-        router.post(f"/v1/admin/credentials/{credential}/rotate", {"secretSha256": digest})
-    write_key(path, key)
-    return f"policy {policy_id} set ({budget} microUSD a month); key made"
+        # Rotate only changes the secret of an active key; a revoked or
+        # inactive key answers 409 and needs a staff decision, not a retry.
+        try:
+            router.post(f"/v1/admin/credentials/{credential}/rotate", {"secretSha256": digest})
+        except HTTPError as again:
+            if again.status == 409:
+                raise Refused(f"key {credential} exists but is not active; staff must check it") from None
+            raise
+    write_key(path, wire_key(credential, secret))
+    return f"{grant}; policy {policy_id} set ({budget} microUSD a month); key made"
+
+
+def set_box_enabled(router: Router, box: str, enabled: bool) -> str:
+    """Turn a box's policy on or off (platform-billing-watch: a missed payment).
+
+    Off, the box's key spends nothing; every other field stays. A box with
+    no policy (a product with no allowance) has nothing to switch.
+    """
+    if not BOX_ID.fullmatch(box):
+        raise Refused("invalid box")
+    policy_id = POLICY_PREFIX + box
+    rows = {p["policyId"]: p for p in router.policies()}
+    old = rows.get(policy_id)
+    if old is None:
+        return f"no router policy for {box}"
+    if old.get("enabled") is enabled:
+        return f"policy {policy_id} already {'on' if enabled else 'off'}"
+    body = {**{k: v for k, v in old.items() if k != "policyId"}, "enabled": enabled}
+    # The router returns an all-provider policy as providers [] and wants
+    # allProviders true with it on a write (the reply does not carry it).
+    if body.get("providers") == []:
+        body["allProviders"] = True
+    router.put(f"/v1/admin/policies/{policy_id}", body)
+    return f"policy {policy_id} {'on' if enabled else 'off'}"
 
 
 # ---- Usage to Metronome -----------------------------------------------------
 
 def daily_cost(reply: dict) -> dict:
-    """{day: microUSD} from an upstream-grants usage reply (rows per model/lane)."""
+    """{day: microUSD} from an upstream-grants usage reply (rows per model/lane).
+
+    Only days the reply's window covers from 00:00 UTC: the window starts at
+    `since` (now minus whole 24-hour days), so its first day is cut.
+    """
     rows = reply.get("daily") if isinstance(reply, dict) else None
+    since = reply.get("since") if isinstance(reply, dict) else None
     if not isinstance(rows, list):
         raise Refused("the router gave no daily usage")
+    if isinstance(since, bool) or not isinstance(since, int) or since < 0:
+        raise Refused("the router gave no usage window start")
+    first = time.strftime("%Y-%m-%d", time.gmtime((since + 86_399_999) // 86_400_000 * 86_400))
     totals = {}
     for row in rows:
         day, cost = (row.get("day"), row.get("costMicros")) if isinstance(row, dict) else (None, None)
@@ -240,6 +444,8 @@ def daily_cost(reply: dict) -> dict:
             raise Refused("a usage row has no UTC day")
         if isinstance(cost, bool) or not isinstance(cost, int) or cost < 0:
             raise Refused("a usage row has no whole microUSD cost")
+        if day < first:
+            continue
         totals[day] = totals.get(day, 0) + cost
     return totals
 
@@ -269,12 +475,16 @@ def usage_events(policy: dict, totals: dict, sent: dict, now: float) -> list:
     return events
 
 
-def load_sent(state_dir: str) -> dict:
+START_MODES = ("fresh", "baseline")
+
+
+def load_sent(state_dir: str) -> dict | None:
+    """What was sent, or None when this gateway has no record (a first run or a rebuild)."""
     try:
         with open(os.path.join(state_dir, "sent.json")) as f:
             data = json.load(f)
     except FileNotFoundError:
-        return {}
+        return None
     if not isinstance(data, dict):
         raise Refused("the meter state cannot be read")
     return data
@@ -291,7 +501,21 @@ def save_sent(state_dir: str, data: dict) -> None:
 def meter(router: Router, ingest, state_dir: str = STATE, now: float | None = None) -> int:
     """One pass. ingest(events) sends one batch to Metronome. Returns events sent."""
     now = time.time() if now is None else now
-    sent = load_sent(state_dir)
+    sent, marker = load_sent(state_dir), os.path.join(state_dir, "start")
+    try:
+        with open(marker) as f:
+            start = f.read().strip()
+    except FileNotFoundError:
+        start = None
+    if sent is not None:
+        if start is not None:
+            os.unlink(marker)  # A record exists: the marker is not needed.
+        start = None
+    elif start not in START_MODES:
+        raise Refused("no meter record (sent.json) on this gateway: nothing sent, so no usage is sent twice. "
+                      "Set platform_clawrouter_meter_start (fresh or baseline) for one role run")
+    else:
+        sent = {}
     count = 0
     for policy in router.policies():
         policy_id = policy["policyId"]
@@ -299,7 +523,11 @@ def meter(router: Router, ingest, state_dir: str = STATE, now: float | None = No
             continue
         reply = router.get(f"/v1/admin/upstream-grants/usage?scope=policies&scopeId={policy_id}&days={DAYS}")
         totals = daily_cost(reply)
-        # Days the router no longer returns leave the state.
+        if start == "baseline":
+            # After a rebuild: what the router holds now counts as sent.
+            sent[policy_id] = dict(totals)
+            continue
+        # Days the window no longer covers whole leave the state.
         mine = {d: v for d, v in sent.get(policy_id, {}).items() if d in totals}
         events = usage_events(policy, totals, mine, now)
         if not events:
@@ -311,7 +539,36 @@ def meter(router: Router, ingest, state_dir: str = STATE, now: float | None = No
         sent[policy_id] = mine
         save_sent(state_dir, sent)
         count += len(events)
+    if start is not None:
+        # The first record is whole on disk before the marker goes.
+        save_sent(state_dir, sent)
+        os.unlink(marker)
     return count
+
+
+def snapshot(router: Router, out_dir: str = SNAPSHOTS, now: float | None = None) -> str:
+    """Read policies, tenants and sanitized grants; write them root-only."""
+    now = time.time() if now is None else now
+    record = {"taken": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)), "router": ROUTER}
+    for name, path in (("policies", "/v1/admin/policies"), ("tenants", "/v1/admin/tenants"),
+                       ("grants", "/v1/admin/upstream-grants")):
+        reply = router.get(path)
+        rows = reply.get(name) if isinstance(reply, dict) else None
+        if not isinstance(rows, list):
+            raise Refused(f"the router gave no {name} list")
+        record[name] = rows
+    # Grants are sanitized by the router; a stray secret-looking field still
+    # stops the write rather than land on disk.
+    for grant in record["grants"]:
+        if isinstance(grant, dict) and set(grant) & {"credential", "credentials", "accessToken", "refreshToken"}:
+            raise Refused("a grant row carries a credential field")
+    os.makedirs(out_dir, mode=0o700, exist_ok=True)
+    path = os.path.join(out_dir, time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(now)) + ".json")
+    with open(os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
+        json.dump(record, f, sort_keys=True)
+    os.replace(path + ".tmp", path)
+    return f"snapshot of {len(record['policies'])} policies, {len(record['tenants'])} tenants, " \
+           f"{len(record['grants'])} grants in {path}"
 
 
 def metronome_ingest(key: str, call=https, base: str = METRONOME):
@@ -321,6 +578,224 @@ def metronome_ingest(key: str, call=https, base: str = METRONOME):
         for start in range(0, len(events), 100):
             call("POST", base + "/v1/ingest", headers, events[start:start + 100])
     return ingest
+
+
+# ---- Admin token rotation ---------------------------------------------------
+
+class Stopped(Refused):
+    """A listed mint or revoke did not end well; mint-token's exit code says where."""
+
+    def __init__(self, code, where, action):
+        left = {"mint": "the 1 hour token can exist; the next run revokes it first",
+                "revoke": "the 1 hour token can still exist; the next run revokes it first"}[action]
+        super().__init__(f"an attended {action} stopped{where} with exit {code}; {left}")
+
+
+class Batch:
+    """One device approval for a listed batch of mint and revoke steps.
+
+    The protocol of platform-order-setup: the whole list goes to mint-token
+    first; it checks and prints every step before the sign-in and says when
+    the person has approved. step() asks for the next listed step and waits
+    for its end, so the job works between two steps. A step that is not the
+    next listed one is refused, and a listed step that did not start never runs."""
+
+    def __init__(self, steps, mint=None, path=None):
+        self.steps, self.done, self.child = [list(step) for step in steps], 0, None
+        self.where, self.action = "", "mint"
+        self.mint, self.path = mint or MINT, path
+
+    def start(self):
+        self.child = subprocess.Popen([self.mint, "--job-approval", "batch"], stdin=subprocess.PIPE,
+                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                      env={"PATH": self.path or os.environ.get("PATH", ""), "LANG": "C.UTF-8"})
+        print(f"platform-clawrouter: approval process {self.child.pid}", file=sys.stderr, flush=True)
+        for number, step in enumerate(self.steps, 1):
+            print(f"platform-clawrouter: this one approval covers step {number} of {len(self.steps)}: {step[0]} {step[1]}",
+                  file=sys.stderr, flush=True)
+        self.send(json.dumps(self.steps).encode() + b"\n")
+
+    def send(self, line):
+        try:
+            self.child.stdin.write(line)
+            self.child.stdin.flush()
+        except (OSError, ValueError):
+            raise self.stopped() from None
+
+    def stopped(self, ended=True):
+        self.close()
+        return Stopped(self.child.returncode if ended else None, self.where, self.action)
+
+    def step(self, args):
+        if self.done >= len(self.steps) or list(args) != self.steps[self.done]:
+            raise Refused("a step is not the next step of the approved list; nothing ran for it")
+        self.action = args[0]
+        if self.child is None:
+            self.where = " at the approval, before step 1"
+            self.start()
+            self.expect({"batch_ready": len(self.steps)})
+        self.where = f" at step {self.done + 1} of {len(self.steps)} ({args[0]})"
+        self.send(b"next\n")
+        self.expect({"batch_step": self.done + 1, "of": len(self.steps), "done": args[0]})
+        self.done += 1
+
+    def expect(self, answer):
+        line = self.child.stdout.readline()
+        try:
+            given = json.loads(line)
+        except ValueError:
+            given = None
+        if given != answer:
+            raise self.stopped(ended=not line)
+
+    def close(self):
+        if self.child is None:
+            return
+        for stream in (self.child.stdin, self.child.stdout):
+            try:
+                stream.close()
+            except (OSError, ValueError):
+                pass
+        self.child.wait()
+
+
+def root_folder(path: str) -> None:
+    os.makedirs(path, mode=0o700, exist_ok=True)
+    info = os.lstat(path)
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+        raise Refused("the job folder is not a root-only folder")
+
+
+def exclusive(path: str, text: str) -> None:
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+
+
+def private_text(path: str) -> str:
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    with os.fdopen(fd) as f:
+        info = os.fstat(f.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+            raise Refused("a key file is not a root-only file")
+        return f.read()
+
+
+def env_token(path: str) -> str:
+    """CLOUDFLARE_API_TOKEN from the 1 hour token's env file."""
+    for line in private_text(path).splitlines():
+        name, _, value = line.partition("=")
+        if name == "CLOUDFLARE_API_TOKEN" and HEADER_SECRET.fullmatch(value):
+            return value
+    raise Refused("the 1 hour token file has no Cloudflare token")
+
+
+def put_admin_secret(cf_token: str, digest: str, call=https) -> None:
+    """Set the Worker secret to the new token's SHA-256 (a new version, same code)."""
+    reply = call("PUT", f"{CLOUDFLARE}/accounts/{ACCOUNT}/workers/scripts/{SCRIPT}/secrets",
+                 {"Authorization": "Bearer " + cf_token},
+                 {"name": ADMIN_SECRET, "text": digest, "type": "secret_text"})
+    if not isinstance(reply, dict) or reply.get("success") is not True:
+        raise Refused("Cloudflare did not confirm the secret change")
+
+
+def admin_reads(check, token: str, tries: int = 6, wait: float = 5.0, sleep=time.sleep) -> bool:
+    """True when the router takes the token (a new Worker version needs seconds), False on 401."""
+    for attempt in range(tries):
+        try:
+            check(token)
+            return True
+        except HTTPError as error:
+            if error.status != 401:
+                raise
+        if attempt + 1 < tries:
+            sleep(wait)
+    return False
+
+
+def mint_step(name: str, path: str) -> list:
+    # Workers Scripts Write on the account: the secret change. 1 hour, this
+    # gateway's address only, into this job's own root-only file.
+    return ["mint", name, "--perm", "Workers Scripts Write", "--ttl", "1h", "--allow-ip", GATEWAY_IP,
+            "--env-file", path, "--fields", "cf"]
+
+
+def revoke_step(name: str) -> list:
+    return ["revoke", name, "--only-ip", GATEWAY_IP, "--missing-ok"]
+
+
+def rotate_admin_token(check, job: str = ROTATE_JOB, token_path: str = ADMIN_TOKEN, batch=Batch,
+                       put=put_admin_secret, new_token=lambda: secrets.token_hex(32),
+                       name: str | None = None, sleep=time.sleep) -> str:
+    """Make a new router admin token and set its hash on the Worker. Returns what it did.
+
+    check(token) reads /v1/admin/policies through Access with that token and
+    raises HTTPError on a refusal."""
+    root_folder(job)
+    new, marker, key_file = token_path + ".new", os.path.join(job, "token.pending"), os.path.join(job, "token.env")
+    if os.path.lexists(new):
+        # An earlier run made this token and may have set its hash: keep it if the router takes it.
+        held = admin_token(private_text(new))
+        if admin_reads(check, held, tries=1, sleep=sleep):
+            os.replace(new, token_path)
+            return "kept the new admin token of an earlier run (the router takes it); no approval was asked"
+        os.unlink(new)
+    if os.path.lexists(key_file):
+        os.unlink(key_file)  # an earlier run's 1 hour key; its token is revoked below
+    earlier = None
+    if os.path.lexists(marker):
+        try:
+            earlier = json.loads(private_text(marker)).get("token")
+        except ValueError:
+            earlier = None
+        if earlier is not None and not (isinstance(earlier, str) and ROTATE_TOKEN.fullmatch(earlier)):
+            raise Refused("the job marker names no token of this job")
+        os.unlink(marker)
+    name = name or "platform-clawrouter-admin-" + uuid.uuid4().hex
+    steps = ([revoke_step(earlier)] if earlier else []) + [mint_step(name, key_file), revoke_step(name)]
+    run = batch(steps)
+    # The marker is whole on disk before a token can exist: a run that ends anywhere after
+    # this leaves the name for the next run's revoke, and the 1 hour life is the backstop.
+    exclusive(marker, json.dumps({"token": name, "ttl": "1h"}))
+    token = new_token()
+    if not SECRET.fullmatch(token):
+        raise Refused("the new admin token is not of the expected form")
+    digest = hashlib.sha256(token.encode()).hexdigest()
+    changed = False
+    try:
+        if earlier:
+            run.step(revoke_step(earlier))
+        exclusive(new, token + "\n")
+        run.step(mint_step(name, key_file))
+        try:
+            put(env_token(key_file), digest)
+        except HTTPError as error:
+            if 400 <= error.status < 500:
+                os.unlink(new)  # refused: the old hash stays, so does the old token
+                raise Refused(f"Cloudflare refused the secret change (HTTP {error.status}); nothing changed") from None
+            raise Refused(f"the secret change gave HTTP {error.status}; its result is not known; "
+                          "admin-token.new is kept and the next run checks it") from None
+        changed = True
+        os.replace(new, token_path)
+    except Refused:
+        raise
+    except Exception as error:
+        # A transport error can hide whether the change landed: admin-token.new
+        # stays (if there), and the next run keeps it only if the router takes it.
+        raise Refused(f"stopped ({type(error).__name__}){' after the secret change' if changed else ''}; "
+                      "admin-token.new, if there, is checked by the next run") from None
+    finally:
+        if os.path.lexists(key_file):
+            os.unlink(key_file)  # the write key never stays on disk
+        if run.done == len(steps) - 1:
+            run.step(revoke_step(name))
+            os.unlink(marker)
+        run.close()
+    if not admin_reads(check, token, sleep=sleep):
+        raise Refused("the Worker secret is set, but the router does not take the new token yet; run again to check")
+    return "admin token rotated; the 1 hour token is revoked; admin read through Access: 200"
 
 
 # ---- Host wiring ------------------------------------------------------------
@@ -392,21 +867,62 @@ def load_catalogue(root: str) -> dict:
     return catalogue
 
 
+def ensure_from(root: str, token: str, argv: list) -> int:
+    catalogue = load_catalogue(root)
+    # A product with no allowance gets no policy: ensure_box makes no call
+    # to the router then, so the Access token is not read.
+    router = None
+    if budget_micros(argv[4], catalogue) is not None:
+        router = Router({"admin_token": token, **access_token(root)})
+    print("platform-clawrouter: " + ensure_box(router, argv[2], argv[3], argv[4], catalogue))
+    return 0
+
+
 def main(argv: list) -> int:
     usage = __doc__.split("\n\n")[1]
-    if len(argv) < 2 or argv[1] not in ("ensure-box", "meter") or (argv[1] == "ensure-box") != (len(argv) == 5) \
-            or (argv[1] == "meter" and len(argv) != 2):
+    if len(argv) < 2 or argv[1] not in ("ensure-box", "meter", "snapshot", "rotate-admin-token", "reset-grants") \
+            or (argv[1] == "ensure-box") != (len(argv) == 5) \
+            or (argv[1] in ("meter", "snapshot", "rotate-admin-token", "reset-grants") and len(argv) != 2):
         print(usage, file=sys.stderr)
         return 2
     if os.geteuid() != 0:
         print("platform-clawrouter: root only", file=sys.stderr)
         return 2
-    if not os.path.exists(ENABLED):
+    if argv[1] not in ("snapshot", "rotate-admin-token") and not os.path.exists(ENABLED):
         print("platform-clawrouter: not enabled (no activation Deploy record)")
         return 3
     try:
+        if argv[1] == "rotate-admin-token":
+            rs = load_module("platform_role_self", ROLE_SELF)
+            # One rotation at a time, and no role run changes the tools while it runs.
+            rs.host_lock("clawrouter-admin")
+            rs.host_lock(rs.ROLE_LOCK, shared=True)
+            with tree_of_main() as root:
+                access = access_token(root)
+
+            def check(value):
+                Router({"admin_token": value, **access}).policies()
+            print("platform-clawrouter: " + rotate_admin_token(check, batch=lambda steps: Batch(steps, path=rs.PATH)), flush=True)
+            return 0
         with open(ADMIN_TOKEN) as f:
             token = admin_token(f.read())
+        if argv[1] == "reset-grants":
+            # One admin change at a time, and no role run swaps the tools meanwhile.
+            rs = load_module("platform_role_self", ROLE_SELF)
+            rs.host_lock("clawrouter-admin")
+            rs.host_lock(rs.ROLE_LOCK, shared=True)
+            with tree_of_main() as root:
+                router = Router({"admin_token": token, **access_token(root)})
+            print("platform-clawrouter: " + reset_grants(router), flush=True)
+            return 0
+        if argv[1] == "snapshot":
+            # No role run swaps the tools while the snapshot reads (Arc's route, #1287).
+            rs = load_module("platform_role_self", ROLE_SELF)
+            rs.host_lock(rs.ROLE_LOCK, shared=True)
+            with tree_of_main() as root:
+                router = Router({"admin_token": token, **access_token(root)})
+            print("platform-clawrouter: " + snapshot(router))
+            return 0
         if argv[1] == "meter":
             with open(METRONOME_KEY) as f:
                 key = f.read().strip()
@@ -415,16 +931,17 @@ def main(argv: list) -> int:
             print(f"platform-clawrouter: sent {meter(router, metronome_ingest(key))} usage events")
             return 0
         root = os.environ.get("PLATFORM_CHECKOUT", "")
-        if not root:
-            raise Refused("no checkout of main (PLATFORM_CHECKOUT)")
-        catalogue = load_catalogue(root)
-        # A product with no allowance gets no policy: ensure_box makes no call
-        # to the router then, so the Access token is not read.
-        router = None
-        if budget_micros(argv[4], catalogue) is not None:
-            router = Router({"admin_token": token, **access_token(root)})
-        print("platform-clawrouter: " + ensure_box(router, argv[2], argv[3], argv[4], catalogue))
-        return 0
+        if root:
+            # The order runner's own checkout of the order's main commit.
+            return ensure_from(root, token, argv)
+        # Arc's route (1287 clawrouter-ensure-box-c0test, #1515): sudo passes
+        # no checkout, so take a fresh tree of main, as the snapshot does. One
+        # admin change at a time, and no role run swaps the tools meanwhile.
+        rs = load_module("platform_role_self", ROLE_SELF)
+        rs.host_lock("clawrouter-admin")
+        rs.host_lock(rs.ROLE_LOCK, shared=True)
+        with tree_of_main() as root:
+            return ensure_from(root, token, argv)
     except Exception as error:
         reason = str(error) if isinstance(error, (Refused, HTTPError)) else type(error).__name__
         print(f"platform-clawrouter: stopped: {reason}")

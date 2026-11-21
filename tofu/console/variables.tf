@@ -47,18 +47,29 @@ variable "zone_name" {
 
 variable "console_bundle_dir" {
   type        = string
-  description = "The bundle built from ui/ (dist/ and dist-worker/), checked by CI. platform-tofu sets it; empty means no Worker."
-  default     = ""
+  description = "The bundle built from ui/ (dist/ and dist-worker/), checked by CI. The default is the bundle of this commit (bundle/), since the first deployment; empty means no Worker."
+  default     = "bundle"
 }
 
 variable "serve_hostname" {
   type        = bool
-  description = "Attach the Worker to the console address. Keep false until the Worker passes its test on the Access app."
-  default     = false
+  description = "Attach the Worker to the console address. The Access app is made first, so the address is never open. true since the first deployment; false takes the address away and keeps the Worker."
+  default     = true
 }
 
 variable "accounts_url" {
   type        = string
   description = "Keycloak's account pages for the arcforge realm (tofu/keycloak). The console's Sign-in and security page links to Signing in there."
   default     = "https://accounts.arcforge.au/realms/arcforge/account"
+}
+
+variable "sentry_dsn" {
+  type        = string
+  description = "The Sentry project address (DSN) for console error reports (ui/worker/errors.ts). Not a secret: it only lets a sender add events. Empty: the Worker sends no report."
+  default     = "https://5ba561f696b449358f652e5a0c7b42c0@o4512102038372352.ingest.us.sentry.io/4512439208378368"
+
+  validation {
+    condition     = var.sentry_dsn == "" || can(regex("^https://[0-9a-f]+@[a-z0-9.-]+\\.sentry\\.io/[0-9]+$", var.sentry_dsn))
+    error_message = "sentry_dsn is empty or a Sentry address: https://<key>@<host>.sentry.io/<project id>."
+  }
 }

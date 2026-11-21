@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Put the transit unseal box prod-forge-openbao-unseal back to uninitialised
-# after an unseal-init that stopped part way (platform#675). Runs on
+# after an unseal-init that stopped part way. Runs on
 # prod-forge-gateway:
 #
 #   sudo platform-openbao unseal-reset <commit on main>

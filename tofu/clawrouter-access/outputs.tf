@@ -1,11 +1,6 @@
-output "people_aud" {
-  description = "Access audience tag of the dashboard app. The router checks Access tokens against its configured audience; its owner sets it at the Deploy record."
-  value       = cloudflare_zero_trust_access_application.people.aud
-}
-
-output "admin_aud" {
-  description = "Access audience tag of the admin interface app."
-  value       = cloudflare_zero_trust_access_application.admin.aud
+output "console_aud" {
+  description = "Access audience tag of the one app. It is the tag of the adopted hand-built app, so the router's configured audience does not change."
+  value       = cloudflare_zero_trust_access_application.console.aud
 }
 
 # platform-clawrouter reads these two at run time (`platform-tofu output
@@ -23,7 +18,7 @@ output "gateway_access_client_secret" {
 }
 
 # Names, IDs and paths only: no secret. The plan prints this list, which is
-# the authenticated read that platform#1173 needs.
+# the authenticated read that the rules check needs.
 output "access_apps_on_host" {
   description = "Every Access app on the router's host: id, name, paths and policy names."
   value       = local.apps_on_host

@@ -77,7 +77,8 @@
 # Missing/expired certificates use the existing gateway issuer. Wrong target
 # names or mismatched keys have already failed admission; never replace those
 # silently. The gateway uses its own OpenBao sign-in.
-# The key goes to the host in this task's memory only.
+# For existing consumers the no-log copy can stage files; first RoboForge
+# enrollment uses its separate pipelined systemd activation instead.
 - name: Issue a certificate on the gateway
   ansible.builtin.command:
     argv: ["{{ playbook_dir }}/../../scripts/openbao/issue-machine-cert.sh", "{{ openbao_agent_name }}"]
@@ -86,7 +87,7 @@
   become: false
   changed_when: true
   no_log: true
-  when: openbao_agent_cert_ok.rc != 0 and not ansible_check_mode
+  when: not openbao_agent_prepare_only and openbao_agent_cert_ok.rc != 0 and not ansible_check_mode
 
 - name: Write the certificate and its key
   ansible.builtin.copy:
@@ -145,6 +146,7 @@
     group: root
     mode: "0644"
   loop: [openbao-agent-failover.service, openbao-agent-failover.timer]
+  register: openbao_agent_failover_units
 
 - name: Start the OpenBao Agent
   ansible.builtin.systemd_service:
@@ -152,6 +154,7 @@
     state: started
     enabled: true
     daemon_reload: true
+  when: not openbao_agent_prepare_only
 
 - name: Apply a pending restart before the check
   ansible.builtin.meta: flush_handlers
@@ -160,7 +163,7 @@
   ansible.builtin.wait_for:
     path: "{{ openbao_agent_token_file }}"
     timeout: 60
-  when: not ansible_check_mode
+  when: not openbao_agent_prepare_only and not ansible_check_mode
 
 - name: Check that the token works and holds only this machine's policy
   ansible.builtin.shell: >-
@@ -174,7 +177,7 @@
   register: openbao_agent_policies
   changed_when: false
   failed_when: openbao_agent_policies.rc != 0
-  when: not ansible_check_mode
+  when: not openbao_agent_prepare_only and not ansible_check_mode
 
 # After the check: the Agent now runs from the unit with the picker, so the
 # first timer run finds its address file.
@@ -184,3 +187,6 @@
     state: started
     enabled: true
     daemon_reload: true
+  # A dry run writes no unit file. On a machine that does not have the timer
+  # yet, systemd cannot find it, so the dry run skips this start (#1246 check 4).
+  when: not openbao_agent_prepare_only and not (ansible_check_mode and openbao_agent_failover_units is changed)

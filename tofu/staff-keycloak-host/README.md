@@ -1,6 +1,6 @@
 # staff-keycloak-host
 
-The box for the staff Keycloak (platform#182): one Keycloak, alone in its own
+The box for the staff Keycloak: one Keycloak, alone in its own
 Google Cloud project. It guards Linode Cloud Manager sign-in, so it is **not**
 in the Linode account. It is not the OpenBao host. Google Cloud Sydney
 (`australia-southeast1-b`), `e2-small` (2 shared vCPU, 2 GB), a 20 GB disk,
@@ -33,7 +33,7 @@ internet ──X──> own network, no ingress rule ──X──> nftables (ta
    `tailscale0` only tcp 22 and 8443. Port 9000 (health, metrics) and 5432
    stay local.
    Metrics include per-realm, per-client user event counts (never tagged
-   by user) and request-time buckets at 250 ms (platform#185).
+   by user) and request-time buckets at 250 ms.
 2. Tailscale, after the apt key fingerprint check, as `tag:staff-keycloak`.
    **No `--ssh`**: Tailscale SSH stays off (security#11). The gateway uses
    normal sshd with its deploy key, on the tailnet only, and the key carries
@@ -54,8 +54,8 @@ internet ──X──> own network, no ingress rule ──X──> nftables (ta
 7. A nightly `pg_dump` (kept 14 days) before the daily snapshot.
 8. The Arc Forge theme JAR from the console release `keycloak_theme_release`,
    checked against `keycloak_theme_sha256`, in `/etc/staff-keycloak/providers`
-   (mounted read-only). It holds the sign-in email theme `arcforge`
-   (platform#575). The running host (built 2 Nov 2026) got it later from
+   (mounted read-only). It holds the sign-in email theme `arcforge`.
+  The running host (built 2 Nov 2026) got it later from
    `ansible/roles/staff-keycloak` over the door; both realms in
    `tofu/staff-keycloak` use it as `email_theme`.
 
@@ -77,7 +77,7 @@ internet ──X──> own network, no ingress rule ──X──> nftables (ta
 `platform-tofu plan` reads only `plan/staff-keycloak-host.env`.
 It does not read the apply file. Both files need
 `TAILSCALE_OAUTH_CLIENT_ID` and `TAILSCALE_OAUTH_CLIENT_SECRET`.
-The apply-only setup left plan without these values (arcforgelabs/platform#385).
+The apply-only setup left plan without these values.
 The Google token refresh does not place Tailscale credentials.
 
 | File under `/etc/arcforge/secrets/platform/` | Client scope | Purpose |
@@ -131,7 +131,7 @@ On workstation-01, from the repository root with this fix:
    sudo platform-tofu plan tofu/staff-keycloak-host
    ```
 
-Record the result in [arcforgelabs/platform#385](https://github.com/arcforgelabs/platform/issues/385).
+Record the result in the rebuild issue.
 Stop after plan. A rebuild needs separate approval and a Deploy record.
 
 Credentials (names only, root 0600 on prod-forge-gateway in
@@ -165,7 +165,7 @@ as root on every Linode, and it needs the same YubiKey:
 
 ## Door
 
-`door.tf` (platform#599, step 2) lets an update or repair reach the live host
+`door.tf` (step 2) lets an update or repair reach the live host
 without a rebuild. `door-startup.sh` is the instance `startup-script`. Google's
 guest agent runs it as root at every boot. It installs a timer that copies the
 metadata value `door-key` into `/etc/ssh/door/root` once a minute, and removes
@@ -177,7 +177,7 @@ With Samuel's go and a Deploy record, after `scripts/gcp/place-token apply`
 
 1. Open: a pull request sets `door_until` (UTC, at most 6 hours after the
    plan; the plan stops otherwise). After the merge, one plain
-   `platform-tofu apply tofu/staff-keycloak-host` puts prod-forge-gateway's key
+   `platform-tofu apply tofu/staff-keycloak-host <main commit>` puts prod-forge-gateway's key
    in metadata, with that OpenSSH `expiry-time`. Within a minute the gateway
    gets in.
 2. Close: the key stops working at `door_until` by itself. A pull request sets
@@ -195,7 +195,7 @@ right, through the one-hour token. The host has no service account.
 
 ## Off-box copy
 
-platform#599 step 3. Each night, after `staff-keycloak-dump` (16:30 UTC),
+Each night, after `staff-keycloak-dump` (16:30 UTC),
 `staff-keycloak-upload` (16:45 UTC) seals the newest dump to Samuel's three
 YubiKeys only (his choice, 3 Nov 2026) and uploads it to the R2 bucket
 `arcforge-staff-keycloak-backups` (tofu/bootstrap, Oceania, 35-day lock). The
@@ -203,7 +203,7 @@ gateway and agents cannot open a copy; each restore needs a YubiKey tap. The
 `staff-keycloak` role (ansible/roles/staff-keycloak) installs it, run over the
 door. With Samuel's go and a Deploy record:
 
-1. `platform-tofu apply tofu/bootstrap` makes the bucket and its lock.
+1. `platform-tofu apply tofu/bootstrap <main commit>` makes the bucket and its lock.
 2. After the role run (step 3 makes its root-only folder), the writer key,
    for that bucket only. The master comes from OpenBao after one
    staff-approve YubiKey approval (scripts/openbao/staff-approve.sh):
@@ -236,8 +236,8 @@ metric. The host also still writes `/var/lib/staff-keycloak-upload.last`.
 
 ### Restore drill from R2
 
-Proves a sealed copy in R2 brings back every passkey and signing key
-(platform#721). No door. With Samuel's go and a Deploy record:
+Proves a sealed copy in R2 brings back every passkey and signing key.
+No door. With Samuel's go and a Deploy record:
 
 1. On prod-forge-gateway, a read key for one hour, for this bucket and the
    gateway's IPv4 only (one staff-approve YubiKey approval):
@@ -286,21 +286,21 @@ restore the dump from before the update (sealed copy in R2, YubiKey tap).
 
 ## Restore drill
 
-`drill.tf` (platform#599, step 1) proves the database comes back from a disk
+`drill.tf` (step 1) proves the database comes back from a disk
 snapshot, with no door into the live host. With Samuel's go and a Deploy record,
 after `scripts/gcp/place-token apply` (identity@, YubiKey):
 
 1. A pull request sets `restore_drill` to `true`. After the merge,
-   `platform-tofu apply tofu/staff-keycloak-host` makes a fresh snapshot of the
+   `platform-tofu apply tofu/staff-keycloak-host <main commit>` makes a fresh snapshot of the
    live disk, a disk from it, and a scratch machine with no public address. The
    network has no NAT, so the copy reaches nothing. Its first boot stops
    Tailscale and Keycloak, then prints counts only (people and credentials per
    realm, key providers, newest nightly dump) to serial port 1.
-2. About five minutes later, `platform-tofu apply tofu/staff-keycloak-host`
+2. About five minutes later, `platform-tofu apply tofu/staff-keycloak-host <main commit>`
    again (no changes). Its Outputs show `restore_drill_report`. Pass:
    `result PASS: <n> staff passkeys restored`.
 3. The same hour, a pull request sets `restore_drill` back to `false`. After
-   the merge, one plain `platform-tofu apply tofu/staff-keycloak-host` whose
+   the merge, one plain `platform-tofu apply tofu/staff-keycloak-host <main commit>` whose
    plan destroys only `google_compute_instance.drill[0]`,
    `google_compute_disk.drill[0]` and `google_compute_snapshot.drill[0]`. The
    copy holds the realm's private signing keys; with the default back at
@@ -308,7 +308,7 @@ after `scripts/gcp/place-token apply` (identity@, YubiKey):
 
 ## Way back
 
-For the rebuild after #425 (platform#385), no realm data is on the failed host.
+For the rebuild after #425, no realm data is on the failed host.
 With Samuel's go and a Deploy record:
 
 1. Delete the old `prod-staff-keycloak` device in the [Tailscale console](https://login.tailscale.com/admin/machines).
@@ -344,8 +344,7 @@ Deploy record names each step.
 
 ## Paper recovery (later)
 
-Paper recovery is printed later, once an offsite place exists (platform#215,
-step 6.2). Adding it needs no reinstall and no change to this stack:
+Paper recovery is printed later, once an offsite place exists (step 6.2). Adding it needs no reinstall and no change to this stack:
 
 - Keycloak gets no recovery codes. Every sign-in stays a YubiKey passkey, so
   there is nothing on this host to print.
@@ -355,7 +354,7 @@ step 6.2). Adding it needs no reinstall and no change to this stack:
   with a YubiKey. Before the build, check that identity@ has no unused backup
   codes or weaker sign-in; if it does, handle it then (#215).
 - This stack's state passphrase is a SOPS file. The repository paper key
-  (`.sops.yaml`, platform#12) is added to it by `sops updatekeys`, with every
+  (`.sops.yaml`) is added to it by `sops updatekeys`, with every
   other SOPS file.
 - Until then, losing all three YubiKeys means a rebuild from this code. Samuel
   accepts that risk (26 Oct 2026).

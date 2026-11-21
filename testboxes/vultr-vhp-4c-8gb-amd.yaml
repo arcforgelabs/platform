@@ -1,4 +1,4 @@
-# Internal test box (platform#804). One plan, synthetic data only.
+# Internal test box. One plan, synthetic data only.
 id: vultr-vhp-4c-8gb-amd
 group: internal
 type: test

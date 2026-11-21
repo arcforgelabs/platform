@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Staff and machine sign-in to OpenBao (platform#220, design #193). The one
+# Staff and machine sign-in to OpenBao (design #193). The one
 # owner of auth/jwt-staff (its pinned public keys and role), of the machine
 # CA pki-machines/ with its cert roles, and of the policies.
 #
@@ -17,6 +17,20 @@
 
 need_tools jq openssl
 [ "$#" = 0 ] || { [ "$#" = 1 ] && [ "$1" = --check ]; } || die "use configure-staff.sh [--check]"
+
+roboforge_state="$REPO/scripts/openbao/roboforge-withdrawn"
+roboforge_enrollment="$REPO/hosts/prod-gw-c235hc-01/operator-enrollment.json"
+if [ "${1:-}" != --check ]; then
+  need_tools bao
+  [ -n "${BAO_TOKEN:-}" ] || die "needs a root token in BAO_TOKEN; run staff-setup.sh"
+  if [ -e "$roboforge_state" ]; then
+    [ "$(cat "$roboforge_state")" = prod-gw-c235hc-01 ] || die "invalid RoboForge withdrawal marker"
+    bash "$REPO/scripts/openbao/withdraw-roboforge.sh" cutoff
+    if ! bash "$REPO/scripts/openbao/withdraw-roboforge.sh" cleanup; then
+      die "RoboForge cutoff complete; reconcile remaining tokens or leaves before retry"
+    fi
+  fi
+fi
 
 pins="${OPENBAO_STAFF_JWT_FILE:-$REPO/scripts/openbao/staff-jwt.json}"
 jq -e '
@@ -37,17 +51,19 @@ if [ "${1:-}" = --check ]; then
   exit 0
 fi
 
-need_tools bao
-[ -n "${BAO_TOKEN:-}" ] || die "needs a root token in BAO_TOKEN; run staff-setup.sh"
-
+roboforge_enabled=false
+if [ ! -e "$roboforge_state" ] && [ -f "$roboforge_enrollment" ]; then
+  roboforge_enabled=true
+fi
 for p in "$REPO"/scripts/openbao/policies/*.hcl; do
+  if [ "$roboforge_enabled" = false ] && [ "$(basename "$p")" = roboforge-machine.hcl ]; then continue; fi
   bao policy write "$(basename "$p" .hcl)" "$p" >/dev/null
 done
 if ! bao auth list -format=json | jq -e 'has("jwt-staff/")' >/dev/null; then
   bao auth enable -path=jwt-staff jwt >/dev/null
 fi
 printf '%s' "$config" | bao write auth/jwt-staff/config - >/dev/null
-# Vendor parent keys (platform#244): a read needs a staff approval (the
+# Vendor parent keys: a read needs a staff approval (the
 # control group in platform-gateway.hcl).
 if ! bao secrets list -format=json | jq -e 'has("kv-admin/")' >/dev/null; then
   bao secrets enable -path=kv-admin -version=2 kv >/dev/null
@@ -113,7 +129,7 @@ alias_path=identity/group-alias
 if [ -n "$mint_alias" ]; then alias_path="$alias_path/id/$mint_alias"; fi
 bao write "$alias_path" name=staff-approve mount_accessor="$mint_accessor" canonical_id="$mint_id" >/dev/null
 
-# Machine sign-in (platform#220, Samuel 2 Nov 2026: people sign in with
+# Machine sign-in (Samuel 2 Nov 2026: people sign in with
 # Keycloak, machines with certificates). pki-machines/ is a CA that never
 # leaves OpenBao. Each machine gets a pki role that issues only its own name,
 # and a cert role that maps that name to one policy. The gateway issues the
@@ -124,6 +140,9 @@ bao write "$alias_path" name=staff-approve mount_accessor="$mint_accessor" canon
 # The gateway's stack-key reader (#756) gets only its own policy as well.
 machines=(prod-arc-haven:arc-read:false prod-arc-maint-01:aegis-machine:true
   prod-forge-gateway-stacks:stack-key-reader:true)
+if [ "$roboforge_enabled" = true ]; then
+  machines+=(prod-gw-c235hc-01:roboforge-machine:true)
+fi
 if ! bao secrets list -format=json | jq -e 'has("pki-machines/")' >/dev/null; then
   bao secrets enable -path=pki-machines -max-lease-ttl=87600h pki >/dev/null
 fi
@@ -152,7 +171,7 @@ say "auth/jwt-staff roles: $(bao list -format=json auth/jwt-staff/role | jq -r '
 # Explicit mode: normal staff setup must not require undeployed voters.
 # Public certificates cross SSH; snapshot private keys stay on their hosts.
 if [ "${OPENBAO_REGISTER_RAFT_CERTS:-0}" = 1 ]; then
-  for host in prod-forge-openbao-2 prod-forge-openbao-3; do
+  for host in prod-forge-openbao-2 prod-forge-openbao-3 prod-forge-openbao-4 prod-forge-openbao-5; do
     cert="$(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -i /root/.ssh/openbao-deploy "root@$host" cat /etc/openbao/client/snapshot.crt)"
     printf '%s\n' "$cert" | openssl x509 -noout >/dev/null || die "invalid snapshot certificate from $host"
     printf '%s\n' "$cert" | jq -Rs --arg name "openbao-snapshot-$host" '{display_name: $name, certificate: ., token_policies: ["raft-snapshot"], token_ttl: "10m", token_max_ttl: "30m"}' | bao write "auth/cert/certs/openbao-snapshot-$host" \

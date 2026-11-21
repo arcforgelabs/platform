@@ -64,6 +64,10 @@ commit and runs the existing gateway command with a Deploy record
 A weekly dev deploy may be automated later. That needs its own decision,
 because no merge may start a deploy.
 
+The sign-in theme JAR is released by the manual workflow Accounts Theme Release attaches it to a
+platform release `accounts-theme-v<version>` (not a `v*` tag), and the
+Keycloak roles pin its SHA-256. See `ui/theme/README.md`, Deploy.
+
 ## Cut a beta
 
 1. Pick one `main` commit with a green `platform/ci-gate`.

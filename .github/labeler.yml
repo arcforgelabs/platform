@@ -1,4 +1,4 @@
-# Path label rules (platform#250, register row `labels`). Same shape as
+# Path label rules (register row `labels`). Same shape as
 # upstream openclaw's .github/labeler.yml. .github/workflows/labeler.yml
 # applies them to each pull request.
 # Every label here must exist in .github/labels.json.
@@ -45,6 +45,10 @@
   - changed-files:
       - any-glob-to-any-file:
           - "tofu/clawrouter-access/**"
+"stack: clawrouter-router":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "tofu/clawrouter-router/**"
 "stack: crabbox-coordinator":
   - changed-files:
       - any-glob-to-any-file:
@@ -61,6 +65,10 @@
   - changed-files:
       - any-glob-to-any-file:
           - "tofu/docs-site/**"
+"stack: website":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "tofu/website/**"
 "stack: edge-logs":
   - changed-files:
       - any-glob-to-any-file:

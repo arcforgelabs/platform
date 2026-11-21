@@ -1,7 +1,7 @@
 # customer-gateway
 
 Everything outside the host for one customer OpenClaw Gateway, and the host
-itself (platform#117). Names follow `customers/README.md` (platform#514). `tofu/customers` calls it once per box:
+itself. Names follow `customers/README.md`. `tofu/customers` calls it once per box:
 once per version 1 `customers/<client id>.yaml`, and once per entry under
 `boxes` in a version 2 file. `box_id` is null for an account's first box,
 which keeps the client ID, so every name takes `coalesce(box_id, client_id)`.
@@ -12,15 +12,15 @@ With `login = "arcforge"` there is no staff list: the Access group is one
 | File | Resources |
 |---|---|
 | `edge.tf` | Shared ../gateway-edge owner; preserves the customer staff/support Access policies, remotely managed UI/widget tunnel, two proxied DNS records and private backup bucket through moved blocks |
-| `host.tf` | Shared ../gateway-host module, with moved blocks for existing addresses. No tailnet (platform#986): the tunnel token goes in at first boot and cloudflared starts, so the tunnel is the only way in. Cloud Firewall (drop all inbound, allow outbound); Linode `prod-gw-<box id>-<instance>` (g6-standard-2, ap-southeast, Ubuntu 26.04, Backup Service, the gateway's `customers-deploy` key only, no stored root password, tags `customer`, `env:prod`, `role:gw`, `client:<client id>`, and `box:<box id>` for a `b` box) |
+| `host.tf` | Shared ../gateway-host module, with moved blocks for existing addresses. No tailnet: the tunnel token goes in at first boot and cloudflared starts, so the tunnel is the only way in. Cloud Firewall (drop all inbound, allow outbound); Linode `prod-gw-<box id>-<instance>` (g6-standard-2, ap-southeast, Ubuntu 26.04, Backup Service, the gateway's `customers-deploy` key only, no stored root password, tags `customer`, `env:prod`, `role:gw`, `client:<client id>`, and `box:<box id>` for a `b` box) |
 | `../gateway-host/cloud-init.yaml.tftpl` | First boot: user `arcforge` (key only, passwordless sudo), sshd on 2222 with root login off (`ssh.socket` drop-in, `daemon-reload`, socket restart), cloudflared from its package repo after a fingerprint check, the tunnel token (root only) and `cloudflared.service` started. No Tailscale |
 
 ## Outputs
 
 Ids and host names only, plus one `host_secrets` output marked `sensitive`:
 the tunnel token. OpenTofu never prints a sensitive output. Nothing reads it yet: the
-runner step that moves it into the host's secrets file is open in
-platform#117.
+runner step that moves it into the host's secrets file is not built
+yet.
 
 ## Not here
 

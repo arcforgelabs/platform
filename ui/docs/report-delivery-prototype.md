@@ -29,24 +29,9 @@ structured props. Custom HTML authoring is unavailable in this task. A portal
 is not a static file viewer by itself. Full task width is a layout option,
 not permission to inject arbitrary full-bleed HTML into a dashboard.
 
-## Prototype and reproduction
+## Prototype status
 
-Run VITE_DEMO=1 pnpm dev --host 127.0.0.1. Open /reports, then the sample period.
-The actual console renders synthetic data from src/lib/reports-api.ts.
-The period page exposes the candidate native report JSON behind Native report
-payload. Its console renderer is a mock, not the stock Gateway renderer.
-The opt-in switch starts off, updates only the local query cache and resets on
-reload. It performs no delivery or schedule setup. No extra server is required.
-
-The browser regression owner is e2e/demo-reports.browser.ts. Run
-pnpm test:demo-reports. It crosses the normal query freshness boundary before
-navigation and checks consent retention, reload reset and zero network writes.
-The initial seeded UI test missed refetch resets; the real browser test failed
-on commit 2098f2f before the demo-only freshness fix. The shared page query
-client now owns freshness and retention for every editable demo preview.
-Reports uses that owner, without its former per-feature freshness override.
-The unseeded e2e/demo-state.browser.ts also crosses real 11.5-second waits for
-invites, support and model settings. Run pnpm test:demo-state.
+The Reports prototype and demo browser test were removed in #1565. See this document's Git history for the recorded demo proof.
 
 ## Security and tenant boundaries
 

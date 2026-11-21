@@ -1,4 +1,4 @@
-# Keycloak boxes (platform#185; the standard check set is in #185 comment
+# Keycloak boxes (the standard check set is in #185 comment
 # 6415054012): prod-staff-keycloak (staff sign-in) and prod-keycloak
 # (customer sign-in). Alloy on each box scrapes Keycloak's management port and
 # probes readiness and the certificate (ansible/roles/security-agent,
@@ -172,6 +172,7 @@ resource "grafana_rule_group" "keycloak_event_log" {
     data {
       ref_id         = "A"
       datasource_uid = local.prom
+      query_type     = "instant"
       relative_time_range {
         from = 3600
         to   = 0
@@ -187,6 +188,7 @@ resource "grafana_rule_group" "keycloak_event_log" {
     data {
       ref_id         = "B"
       datasource_uid = local.loki
+      query_type     = "instant"
       relative_time_range {
         from = 3600
         to   = 0

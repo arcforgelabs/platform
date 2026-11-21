@@ -13,7 +13,9 @@ import Stripe from 'stripe'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import {
   Rejection,
+  accountProducts,
   createAccountOrder,
+  gstRates,
   openAccount,
   type CheckoutEnv,
 } from './checkout'
@@ -21,6 +23,7 @@ import {
 const origin = 'https://console.example'
 const secret = 'whsec_synthetic'
 const received: unknown[] = []
+const sentry: string[] = []
 let mf: Miniflare
 let reconfigure: (
   override: Partial<
@@ -137,6 +140,7 @@ beforeAll(async () => {
           STRIPE_SECRET_KEY: 'sk_test_synthetic',
           STRIPE_WEBHOOK_SECRET: secret,
           TURNSTILE_SECRET_KEY: 'synthetic',
+          SENTRY_DSN: 'https://abc123@o1.ingest.us.sentry.io/4512',
           CHECKOUT_CATALOGUE: JSON.stringify([
             {
               sku: 'synthetic',
@@ -153,6 +157,10 @@ beforeAll(async () => {
               hostname: 'console.example',
               action: 'checkout',
             })
+          if (url.hostname === 'o1.ingest.us.sentry.io') {
+            sentry.push(await request.text())
+            return new RuntimeResponse(null, { status: 200 })
+          }
           if (url.hostname !== 'api.stripe.com')
             throw new Error('Unexpected external network: ' + url.hostname)
           stripeRequests++
@@ -288,6 +296,7 @@ beforeAll(async () => {
     '0001_checkout.sql',
     '0002_order_account.sql',
     '0003_account_audit.sql',
+    '0009_cancel_feedback.sql',
   ]) {
     const migration = readFileSync(`worker/migrations/${file}`, 'utf8').replace(
       /^--.*$/gm,
@@ -585,11 +594,83 @@ describe.sequential(
           body: payload,
         })
       }
+      const notices = () =>
+        sentry
+          .map((e) => JSON.parse(e.trim().split('\n')[2]))
+          .filter((e) => e.tags?.notice === 'purchase')
+      expect(notices()).toEqual([])
       expect((await invoice('evt_paid_1')).status).toBe(200)
       const first = (await paidAt())!.paid_at
       expect(first).toBeTypeOf('number')
       expect((await invoice('evt_paid_2')).status).toBe(200)
       expect((await paidAt())!.paid_at).toBe(first)
+      // Samuel hears of the purchase once (Grafana "New purchase"), with
+      // the plan and the mode only: no person, account or amount.
+      expect(notices()).toEqual([
+        {
+          event_id: expect.stringMatching(/^[0-9a-f]{32}$/),
+          timestamp: expect.any(Number),
+          platform: 'javascript',
+          level: 'info',
+          logger: 'worker',
+          environment: 'production',
+          message: 'New purchase (test): synthetic',
+          fingerprint: ['purchase', orderId],
+          tags: {
+            side: 'worker',
+            notice: 'purchase',
+            plan: 'synthetic',
+            mode: 'test',
+          },
+        },
+      ])
+    })
+    it('saves why the customer left with the receipt of the cancel event', async () => {
+      const payload = JSON.stringify({
+        id: 'evt_cancel',
+        object: 'event',
+        type: 'customer.subscription.deleted',
+        livemode: false,
+        created: 1794700000,
+        data: {
+          object: {
+            id: 'sub_synthetic',
+            object: 'subscription',
+            livemode: false,
+            metadata: { order_id: orderId },
+            canceled_at: 1794700000,
+            ended_at: 1794700000,
+            cancellation_details: {
+              feedback: 'switched_service',
+              comment: 'Moved to another host',
+              reason: 'cancellation_requested',
+            },
+          },
+        },
+      })
+      const signature = await Stripe.webhooks.generateTestHeaderStringAsync({
+        payload,
+        secret,
+      })
+      const res = await mf.dispatchFetch(origin + '/webhooks/stripe', {
+        method: 'POST',
+        headers: { 'stripe-signature': signature },
+        body: payload,
+      })
+      expect(res.status).toBe(200)
+      expect(
+        await db
+          .prepare(
+            'SELECT order_id, feedback, comment, ended_at FROM cancel_feedback WHERE subscription_id = ?'
+          )
+          .bind('sub_synthetic')
+          .first()
+      ).toEqual({
+        order_id: orderId,
+        feedback: 'switched_service',
+        comment: 'Moved to another host',
+        ended_at: 1794700000000,
+      })
     })
     it('makes the account of a first box when it is paid, once, and fails closed without Keycloak', async () => {
       const first = crypto.randomUUID()
@@ -663,8 +744,8 @@ describe.sequential(
         expect((await getStatus()).status).toBe(503)
         expect(stripeRequests).toBe(before)
       }
-      // A restricted live key: a draft price is not on sale without a
-      // grant (refused before Turnstile or Stripe), and a sandbox event is
+      // A restricted live key: the anonymous order route is closed
+      // (refused before Turnstile or Stripe), and a sandbox event is
       // refused.
       {
         const before = stripeRequests
@@ -687,8 +768,34 @@ describe.sequential(
           sku: 'synthetic',
           turnstile_token: 'synthetic',
         })
-        expect(anonymous.status).toBe(403)
+        expect(anonymous.status).toBe(410)
         expect((await event('evt_sandbox_in_live')).status).toBe(400)
+        expect(stripeRequests).toBe(before)
+      }
+      // A locked price does not sell live here either: live plans sell
+      // only in the console, with the price and cancel terms on screen.
+      {
+        const before = stripeRequests
+        await reconfigure({
+          bindings: {
+            CHECKOUT_ORIGIN: origin,
+            STRIPE_SECRET_KEY: 'rk_live_synthetic',
+            STRIPE_WEBHOOK_SECRET: secret,
+            CHECKOUT_CATALOGUE: JSON.stringify([
+              {
+                sku: 'synthetic',
+                label: 'Synthetic',
+                price_id: 'price_synthetic',
+                price_state: 'locked',
+              },
+            ]),
+          },
+        })
+        const anonymous = await post('/checkout/orders', {
+          sku: 'synthetic',
+          turnstile_token: 'synthetic',
+        })
+        expect(anonymous.status).toBe(410)
         expect(stripeRequests).toBe(before)
       }
       await reconfigure({
@@ -736,9 +843,19 @@ describe.sequential(
 // Grants (Samuel, 13 Nov 2026): the console database says what an account
 // may buy at a discount, and the checkout applies the coupon itself.
 describe('account order with a grant', () => {
-  function setup(live: boolean, grants: Record<string, string>, state: string) {
+  function setup(
+    live: boolean,
+    grants: Record<string, string>,
+    state: string,
+    gst = true,
+    waiver: { percent_off: number | null; duration: string } = {
+      percent_off: 100,
+      duration: 'forever',
+    }
+  ) {
     const rows: unknown[][] = []
     const sent: URLSearchParams[] = []
+    let saved: Record<string, unknown> | null = null
     const db = {
       prepare(sql: string) {
         let args: unknown[] = []
@@ -748,13 +865,37 @@ describe('account order with a grant', () => {
             return statement
           },
           async first() {
+            if (sql.includes('checkout_orders')) return saved
             const promotion = grants[args[0] + '/' + args[1]]
             return sql.includes('account_grants') && promotion
               ? { promotion }
               : null
           },
+          async all() {
+            const results = Object.entries(grants)
+              .filter(([k]) => k.startsWith(args[0] + '/'))
+              .map(([k, promotion]) => ({ sku: k.split('/')[1], promotion }))
+            return { results }
+          },
           async run() {
             rows.push([sql, ...args])
+            if (sql.startsWith('INSERT INTO checkout_orders')) {
+              saved = { id: args[0], selection: args[13] }
+              const snapshot = JSON.parse(String(args[11]))
+              const body = new URLSearchParams()
+              if (snapshot.discounts)
+                body.set('discounts[0][coupon]', snapshot.discounts[0].coupon)
+              body.set(
+                'payment_method_collection',
+                snapshot.payment_method_collection
+              )
+              if (snapshot.line_items[0].tax_rates)
+                body.set(
+                  'line_items[0][tax_rates][0]',
+                  snapshot.line_items[0].tax_rates[0]
+                )
+              sent.push(body)
+            }
             return {}
           },
         }
@@ -770,6 +911,8 @@ describe('account order with a grant', () => {
           livemode: live,
           type: 'recurring',
         })
+      if (url.pathname === '/v1/coupons/co_ours')
+        return Response.json({ id: 'co_ours', livemode: live, ...waiver })
       const body = new URLSearchParams(String(init?.body))
       sent.push(body)
       return Response.json({
@@ -780,6 +923,7 @@ describe('account order with a grant', () => {
       })
     })
     const env: CheckoutEnv = {
+      STRIPE_PUBLISHABLE_KEY: live ? 'pk_live_synthetic' : 'pk_test_synthetic',
       STRIPE_SECRET_KEY: live ? 'rk_live_synthetic' : 'rk_test_synthetic',
       STRIPE_WEBHOOK_SECRET: 'whsec_synthetic',
       CHECKOUT_ORIGIN: 'https://console.example',
@@ -797,6 +941,14 @@ describe('account order with a grant', () => {
         ours: { coupon: 'co_ours', products: ['team-server'] },
         other: { coupon: 'co_other', products: ['personal'] },
       }),
+      ...(gst
+        ? {
+            GST_TAX_RATES: JSON.stringify({
+              exclusive: 'txr_ex',
+              inclusive: 'txr_inc',
+            }),
+          }
+        : {}),
     }
     const order = (accountId: string | null) =>
       createAccountOrder(env, {
@@ -804,13 +956,31 @@ describe('account order with a grant', () => {
         uid: 'u-1',
         sku: 'team-server',
         agentName: 'Arc',
+        requestId: crypto.randomUUID(),
       }).then(
         () => 200,
         (e) => (e instanceof Rejection ? e.status : -1)
       )
-    return { order, rows, sent }
+    return { order, rows, sent, env }
   }
   afterAll(() => vi.unstubAllGlobals())
+
+  it('shows a live draft plan for sale only to an account whose grant covers it', async () => {
+    const onSale = async (t: { env: CheckoutEnv }, account: string | null) =>
+      (await accountProducts(t.env, account))[0].on_sale
+    const t = setup(
+      true,
+      { 'c235hc/team-server': 'ours', 'other/team-server': 'other' },
+      'draft'
+    )
+    expect(await onSale(t, 'c235hc')).toBe(true)
+    // The grant's coupon covers another product only.
+    expect(await onSale(t, 'other')).toBe(false)
+    // A first box has no account, so no grant.
+    expect(await onSale(t, null)).toBe(false)
+    expect(await onSale(setup(true, {}, 'locked'), null)).toBe(true)
+    expect(await onSale(setup(false, {}, 'draft'), null)).toBe(true)
+  })
 
   it('puts the coupon of the grant on the session; no code is typed', async () => {
     const t = setup(true, { 'c235hc/team-server': 'ours' }, 'draft')
@@ -820,7 +990,7 @@ describe('account order with a grant', () => {
     expect(t.sent[0].get('allow_promotion_codes')).toBeNull()
     expect(t.sent[0].get('payment_method_collection')).toBe('if_required')
     // The coupon is fixed on the order row, for an exact replay.
-    expect(t.rows[0].at(-1)).toBe('co_ours')
+    expect(t.rows[0][11]).toBe('co_ours')
   })
 
   it('sells a draft price live only with a grant that covers the product', async () => {
@@ -842,7 +1012,56 @@ describe('account order with a grant', () => {
     const t = setup(true, {}, 'locked')
     expect(await t.order('c7k2mq')).toBe(200)
     expect(t.sent[0].get('discounts[0][coupon]')).toBeNull()
-    expect(t.rows[0].at(-1)).toBeNull()
+    expect(t.rows[0][11]).toBeNull()
+  })
+
+  it('adds GST 10% on top of the ex GST box price', async () => {
+    const t = setup(true, {}, 'locked')
+    expect(await t.order('c7k2mq')).toBe(200)
+    expect(t.sent[0].get('line_items[0][tax_rates][0]')).toBe('txr_ex')
+  })
+
+  it('refuses a live paid sale with no GST tax rate, before any order row', async () => {
+    const t = setup(true, {}, 'locked', false)
+    expect(await t.order('c7k2mq')).toBe(503)
+    expect(t.sent).toHaveLength(0)
+    expect(t.rows).toHaveLength(0)
+  })
+
+  it('still sells a fully waived live order before the tax rate is placed', async () => {
+    const t = setup(true, { 'c235hc/team-server': 'ours' }, 'draft', false)
+    expect(await t.order('c235hc')).toBe(200)
+    expect(t.sent[0].get('line_items[0][tax_rates][0]')).toBeNull()
+  })
+
+  it('refuses a live part discount or a first-invoice waiver with no GST tax rate', async () => {
+    for (const waiver of [
+      { percent_off: 50, duration: 'forever' },
+      { percent_off: 100, duration: 'once' },
+      { percent_off: null, duration: 'forever' },
+    ]) {
+      const t = setup(
+        true,
+        { 'c235hc/team-server': 'ours' },
+        'draft',
+        false,
+        waiver
+      )
+      expect(await t.order('c235hc')).toBe(503)
+      expect(t.sent).toHaveLength(0)
+      expect(t.rows).toHaveLength(0)
+    }
+  })
+
+  it('fails closed on a bad GST tax rate value', async () => {
+    for (const bad of [
+      '{',
+      '{}',
+      '{"exclusive":"txr_a"}',
+      '{"exclusive":"x","inclusive":"txr_b"}',
+    ])
+      expect(() => gstRates({ GST_TAX_RATES: bad })).toThrow(Rejection)
+    expect(gstRates({})).toBeNull()
   })
 
   it('keeps the sandbox open for a draft price', async () => {

@@ -1,4 +1,4 @@
-# The console's D1 order database (platform#1078): paid orders, the runner's
+# The console's D1 order database: paid orders, the runner's
 # record of each order, the account audit and credit rows. Its tables are
 # ui/worker/migrations, applied in their pinned order (SHA256SUMS) by the
 # installed gateway job platform-console migrate (scripts/console/migrate.py).
@@ -11,13 +11,15 @@
 variable "order_db" {
   type        = bool
   description = "Make the console's D1 order database."
-  default     = false
+  default     = true
 }
 
 variable "order_db_bound" {
   type        = bool
   description = "Bind the order database to the Worker as CHECKOUT_DB. Set only after the migrate job verified every migration."
-  default     = false
+  # true since Deploy #1294 (#1166 step 12): the migrate job verified 0001 to
+  # 0007 on Deploy #1265; that record runs 0008 before its apply.
+  default = true
 
   validation {
     condition     = !var.order_db_bound || var.order_db

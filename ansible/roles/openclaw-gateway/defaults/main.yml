@@ -10,8 +10,15 @@ openclaw_gateway_repo_root: "{{ playbook_dir }}/../.."
 # goes in argv or a log.
 openclaw_gateway_controller_secrets: ""
 
-# Upstream's installer and version (New Customer Gateway, phase 3).
-openclaw_gateway_version: 2026.10.9
+# Upstream's installer and version (New Customer Gateway, phase 3). Only a
+# box's first install uses it; after that the box's own update owns the
+# version. New boxes get the newest stable (Samuel, 17 November 2026): the
+# OpenClaw stable workflow opens a pull request when npm's `latest` is newer.
+openclaw_gateway_version: 2026.11.5
+# true only when the pinned OpenClaw accepts Cloudflare's email-code identity
+# (Access IdP type onetimepin). No release does yet (checked 16 Nov 2026 up to
+# 2026.11.5-beta.4); tasks/identity.yml refuses a login: email_code box until then.
+openclaw_gateway_email_code_ready: false
 openclaw_gateway_installer_url: https://openclaw.ai/install.sh
 openclaw_gateway_cache_dir: /var/cache/openclaw-gateway
 
@@ -28,6 +35,16 @@ openclaw_gateway_swap_size_mb: 2048
 openclaw_gateway_node_major: 24
 openclaw_gateway_nodesource_key_url: https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key
 openclaw_gateway_nodesource_key_fpr: 6F71F525282841EEDAF851B42F59B5F99B1BE0B4 # gitleaks:allow (public key fingerprint)
+
+# GitHub CLI (`gh`) from GitHub's own apt repo, as root, so the stock OpenClaw
+# GitHub connect flow finds it on the Gateway host. No sign-in and no key: each
+# user connects their own account in OpenClaw. The keyring holds two primary
+# keys, the expired 2022 key and the 2026 key that signs the repo now (read from
+# cli.github.com on 2026-11-17). apt trusts it only when the list is exactly this.
+openclaw_gateway_gh_key_url: https://cli.github.com/packages/githubcli-archive-keyring.gpg
+openclaw_gateway_gh_key_fprs: # gitleaks:allow (public key fingerprints)
+  - 2C6106201985B60E6C7AC87323F3D4EA75716059
+  - 7F38BBB59D064DBCB3D84D725612B36462313325
 
 # Cloudflare Access, as tofu/customers makes it.
 openclaw_gateway_zone: arcforge.space
@@ -50,6 +67,24 @@ openclaw_gateway_backup_args: [--to, offsite, --every, 6h, --keep-daily, "7", --
 # or any critical finding, fails the role.
 openclaw_gateway_audit_max_warnings: 3
 
+# The shared ClawRouter (Samuel, 11 Nov 2026: day one is one router that Arc
+# Forge runs). A box gets models.providers.clawrouter and ClawRouter audio
+# transcription only when its key is in ~/.arcforge/secrets.json
+# (merge-secrets.py sets openclaw_gateway_has_clawrouter_key). The key comes
+# from <box id>-router.env on the gateway (platform-clawrouter ensure-box).
+openclaw_gateway_clawrouter_url: https://clawrouter.arcforge.au
+# The plan's routing default (catalogue/router.json box_template.default_model,
+# Samuel 17 Nov 2026: OpenAI for V0, Luna until V1). A box with its router key
+# gets it as agents.defaults.model.primary unless the box already has a default
+# model (tasks/recommended-setup.yml keeps that). "" sets none.
+openclaw_gateway_clawrouter_model: openai/gpt-6-luna
+openclaw_gateway_has_clawrouter_key: false
+# ClawRouter audio transcription (tools.media). The stock adapter is in
+# 2026.11.5-beta.1 and later; stable 2026.11.3 and 2026.10.9 do not
+# have it (checked 14 Nov 2026 in each package's clawrouter plugin manifest).
+# Turn it on for a host whose OpenClaw has the adapter.
+openclaw_gateway_clawrouter_audio: false
+
 # true runs the real chat turns in checks.yml (platform-customer-gateway
 # sandbox-test). They need the model sign-in and spend model tokens.
 openclaw_gateway_sandbox_test: false
@@ -61,6 +96,17 @@ openclaw_gateway_backup_now: false
 openclaw_gateway_restore_test: false
 openclaw_gateway_restore_test_port: 19789
 
+# true runs stock `openclaw update` first (tasks/update.yml), only in
+# platform-customer-gateway update: the console's "Update OpenClaw".
+openclaw_gateway_update_now: false
+
+# A backup job from the console (tasks/backup-jobs.yml): on, off, export,
+# import, restore or list. platform-customer-gateway sets it with the folder on the
+# gateway for the job's files, and the backup key for a restore.
+openclaw_gateway_backup_job: ""
+openclaw_gateway_backup_out: ""
+openclaw_gateway_restore_point: ""
+
 # Internal hosts use their own profile, not customers/<id>.yaml.
 # Existing customer calls keep their current version and identity.
 openclaw_gateway_profile: customer
@@ -68,17 +114,32 @@ openclaw_gateway_internal: {}
 # Team storage: root on ext4, worktrees on a separate noatime Btrfs mount, the
 # service guard and stock worktreeRoot. On for the internal team profile and
 # for a customer box whose customer file entry has build: team-server (the
-# order runner writes it from the catalogue, platform#1097).
+# order runner writes it from the catalogue).
 openclaw_gateway_team_storage: "{{ openclaw_gateway_profile == 'team' or (openclaw_gateway_customer | default({})).build | default('standard') == 'team-server' }}"
 # Catalogue team server only. When mirrored root uses the whole disks, the
 # worktree filesystem is a Btrfs image file of this size on root. 0 = not
 # approved: the layout step refuses that host (tasks/team-layout.yml).
-openclaw_gateway_team_worktrees_image_gib: 0
+# 400 GiB fits the one catalogue plan, vbm-6c-32gb-amd (2 x 960 GB NVMe in
+# Vultr raid1, about 894 GiB): root keeps about 450 GiB for the box's own
+# data, far above the 32 GiB reserve that the plan checks.
+openclaw_gateway_team_worktrees_image_gib: 400
 openclaw_gateway_update_channel: ""
 # Team only: a reviewed official main commit, built by the stock git installer.
 openclaw_gateway_source_revision: ""
 openclaw_gateway_source_dir: "{{ openclaw_gateway_home }}/openclaw"
 
-# Internal recommended setup. Knowledge ships with the pinned OpenClaw package.
+# Homebrew on every box (tasks/brew.yml), at the upstream Linux prefix.
+# The installer is pinned to a Homebrew/install commit and its sha256 (read
+# 17 Nov 2026); a bump is a reviewed change. brew itself then installs the
+# latest stable Homebrew/brew release and updates itself.
+openclaw_gateway_brew_prefix: /home/linuxbrew/.linuxbrew
+openclaw_gateway_brew_installer_commit: e5b3c5834e3932c8aaa42deef4794076c9b0cbf0
+openclaw_gateway_brew_installer_sha256: 5f333bbe53bc490e51e7ccb1df8779b3dd6ee73a1a7379efda216edb08ccb148
+openclaw_gateway_brew_env:
+  NONINTERACTIVE: "1"
+  HOMEBREW_NO_SUDO: "1"
+  HOMEBREW_NO_ANALYTICS: "1"
+
+# Memory on every box: Knowledge ships with the pinned OpenClaw package.
 # Lossless is an external package; source review owns version changes.
 openclaw_gateway_lossless_version: "1.2.0"

@@ -1,6 +1,7 @@
 import type { PageProps } from 'keycloakify/login/pages/PageProps'
 import type { KcContext } from '../KcContext'
 import type { I18n } from '../i18n'
+import { lead } from '../ui'
 
 type Props = PageProps<
   Extract<KcContext, { pageId: 'select-authenticator.ftl' }>,
@@ -40,6 +41,7 @@ export default function SelectAuthenticator(props: Props) {
       classes={classes}
       headerNode='Choose how to sign in'
     >
+      <p className={lead}>Pick another way to confirm it is you.</p>
       <form
         id='kc-select-credential-form'
         action={url.loginAction}

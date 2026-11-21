@@ -1,6 +1,6 @@
 # Security monitoring: Wazuh and Grafana Cloud
 
-Tracking issue: platform#185. Source: Samuel's Security handover of 26 Oct 2026 (`arcforgelabs/security`, `plans/wazuh-grafana-monitoring.md`).
+Source: Samuel's Security handover of 26 Oct 2026 ([`security/plans/wazuh-grafana-monitoring.md`](../../../security/plans/wazuh-grafana-monitoring.md)).
 
 Wazuh detects. Grafana Cloud is the one pager. Everything is code in this repo.
 
@@ -28,7 +28,7 @@ Wazuh detects. Grafana Cloud is the one pager. Everything is code in this repo.
 | Rules, inputs, retention, poller, archive | this role | `ansible-playbook playbooks/security-monitoring.yml` on the gateway |
 | Wazuh agent + Alloy on each server | `ansible/roles/security-agent` | same playbook |
 | Agent keys | made on `wazuh-1` by `manage_agents`, moved in memory by the security-agent role | same playbook |
-| Grafana Alloy tokens (one per host, metrics and logs write only) | `tofu/grafana/alloy.tf` | `platform-tofu apply tofu/grafana` |
+| Grafana Alloy tokens (one per host, metrics and logs write only) | `tofu/grafana/alloy.tf` | `platform-tofu apply tofu/grafana <main commit>` |
 | Alert rules, contact points, notification tree | `tofu/grafana/security.tf` (routing tree and gate test: `tofu/grafana/README.md`) | same |
 | Grafana IRM phone pager (off until `irm_enabled`) | `tofu/grafana/irm.tf` | same, after Samuel's phone steps |
 | Archive bucket and lock | `tofu/bootstrap` | bootstrap apply (its token is revoked after) |
@@ -53,8 +53,8 @@ Rule: Wazuh and the alert path start and keep working with Tailscale down to its
 | Alloy on the OpenBao box | OpenBao metrics | loopback 127.0.0.1:8200, no tailnet grant | `security-agent` `openbao.alloy` |
 | Alloy on a Keycloak box | Keycloak management port 9000 | loopback or the box's own tailnet name | inventory |
 | Person-device list (rule 100417) | Tailscale device list | `tailscale status` on the gateway, no extra key | `tasks/main.yml` |
-| Operator-device list (rule 100302: untagged nodes and `tag:workstation`) | Tailscale device list | same read | `tasks/main.yml` |
-| Cloud audit poller | Linode, Cloudflare, Tailscale audit logs | one read-only token each, in SOPS (gateway + YubiKeys) | `secrets/wazuh/cloud-audit*.sops.yaml` |
+| Operator-device list (rules 100302, 100304, 100305: untagged nodes and `tag:workstation`) | Tailscale device list | same read | `tasks/main.yml` |
+| Cloud audit poller | Linode, Cloudflare, Tailscale audit logs; Linode open support tickets and host restarts (rules 100127, 100128: a one-host fault shows only as a Linode ticket, 17 Nov 2026) | one read-only token each, in SOPS (gateway + YubiKeys) | `secrets/wazuh/cloud-audit*.sops.yaml` |
 | Tailscale token mints with no alert (rule 100266) | the cloud audit's own client and `wazuh_manager_tailscale_known_token_clients` | client ids, not secrets | `defaults/main.yml` |
 | Archive | R2 bucket `arcforge-wazuh-archive` | write-only key, bucket only, `wazuh-1`'s address only, in SOPS | `secrets/wazuh/r2-archive.sops.yaml` |
 
@@ -80,7 +80,7 @@ OpenBao: the Wazuh `admin` and `wazuh-wui` passwords, the Grafana break-glass lo
 | 12 | Samuel | Phone steps for the Grafana IRM app (`tofu/grafana/README.md`). Then a pull request sets `irm_enabled`, an apply with a Deploy record, and the phone gate test |
 | Later | | Cloudflare and Tailscale poller sources (handover day 4), Keycloak sign-in (step 9), customer hosts (step 10, separate yes) |
 
-## arcforge.au DNS (platform#203)
+## arcforge.au DNS
 
 arcforge.au is Tier 0: its records can prove domain ownership to recover Google identity@.
 
@@ -96,7 +96,7 @@ The poller reads the zone from each record's `metadata.zone_name`; check it agai
 
 ## Keycloak boxes
 
-Standard check set: platform#185 comment 6415054012. Both boxes: `prod-staff-keycloak` (staff sign-in) and `prod-keycloak` (customer sign-in).
+Standard check set, on both boxes: `prod-staff-keycloak` (staff sign-in) and `prod-keycloak` (customer sign-in).
 
 | Part | Code |
 |---|---|
@@ -115,7 +115,8 @@ Staff box after lock-down (PR #204: no standing path from `prod-forge-gateway`):
 |---|---|---|
 | Any SSH sign-in on `prod-staff-keycloak` (the gateway key expires 2 hours after the build) | 100301 | critical |
 | SSH sign-in on any box, not `arcforge`, not from the gateway | 100300 | critical |
-| Gateway operator path: `samuel` from an operator device, or `arc-operator` with the OpenBao `ssh-operators` certificate (Samuel, 12 Nov 2026) | 100302, 100303 | high (12): email, no phone page |
+| Gateway operator path: `forge-agent` (the workstation-01 agents) from an operator device, `samuel` from an operator device with a key that is not his YubiKey key, or `arc-operator` with the OpenBao `ssh-operators` certificate (Samuel, 12 Nov 2026; #1106) | 100304, 100302, 100303 | high (12): email, no phone page |
+| Gateway operator path: `samuel` from an operator device with his YubiKey-held key (the rule pins the fingerprint of the `samuel` key in the inventory; PIN and touch for each new sign-in, #1106) | 100305 | record only (10): no email, no phone page |
 | User or client created or deleted, role or group granted, by anyone, `tofu-admin` included | 100425 | critical |
 | Sign-in flow, identity provider or realm change | 100424 | critical |
 | Other admin change by a master admin's `tofu-admin` session | 100426 | evidence (8) |
@@ -148,7 +149,7 @@ Refinements 4 and 5 (Bitwarden event log and canary item) wait on Samuel: they n
 
 ## Tests in this repo
 
-- `tests/test-rules.py`: 106 synthetic events through a real Wazuh 4.14.9 manager (logtest socket; file integrity events through analysisd's queue socket, because logtest does not decode them).
+- `tests/test-rules.py`: 126 synthetic events through a real Wazuh 4.14.9 manager, after a check of the gateway operator keys in the inventory (logtest socket; file integrity events through analysisd's queue socket, because logtest does not decode them).
 - `tests/test-cloud-audit.py`: the poller against fake provider replies.
 - The `checks-security-monitoring` job in `.github/workflows/ci.yml` runs both, validates the Alloy configs and the two stacks, runs the `tofu/grafana` tests, and lints both roles.
 

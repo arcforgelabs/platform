@@ -6,6 +6,18 @@
 //
 //   GET  /api/runner/orders       paid orders not yet built
 //   POST /api/runner/orders/:id   {state, stage, box_id}
+//   GET  /api/runner/backups      backup asks not yet done (routes/backups.ts)
+//   POST /api/runner/backups/:id  {state, object?}
+//   POST /api/runner/boxes/:box/backups  {state, points}  what the box has
+//   POST /api/runner/backups/:id/upload             start an export upload
+//   PUT  /api/runner/backups/:id/upload/:n?upload=  one part, raw bytes
+//   POST /api/runner/backups/:id/upload/done        {upload, parts}
+//   GET  /api/runner/backups/:id/import             the archive an Owner or
+//                                                   Admin uploaded for import
+//
+// An export archive reaches the export bucket in parts of at most 32 MiB, so
+// no request passes the Workers body limit and the gateway holds no bucket
+// key: the runner token is the only key (tofu/console runner.tf).
 //
 // Nothing here is build authority. The runner checks each order again with
 // Stripe and Keycloak (platform-order-runner, stage 1). These routes only
@@ -14,6 +26,7 @@
 // gateway reads the Keycloak groups itself (docs/gateway-access.md).
 import { AccessError, verifyService } from './access'
 import type { CheckoutEnv } from './checkout'
+import { POINT_KEY } from './routes/backups'
 import { json } from './routes/context'
 
 export interface RunnerEnv extends CheckoutEnv {
@@ -22,23 +35,88 @@ export interface RunnerEnv extends CheckoutEnv {
   // service token's client ID. With either unset the API answers 404.
   RUNNER_ACCESS_AUD?: string
   RUNNER_CLIENT_ID?: string
+  // tofu/console exports.tf: plain export archives, kept one day.
+  BOX_EXPORTS?: R2Bucket
 }
 
 const UUID =
   '([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})'
 const BOX_ID = /^[bc][0-9a-hjkmnp-tv-z]{5}$/
+const SUPPORT_RECEIPT = new RegExp(
+  `^/api/runner/support-receipt-1534(?:/${UUID})?$`
+)
 const ORDER = new RegExp(`^/api/runner/orders/${UUID}$`)
+const BACKUP = new RegExp(`^/api/runner/backups/${UUID}$`)
+const UPLOAD = new RegExp(`^/api/runner/backups/${UUID}/upload$`)
+const PART = new RegExp(`^/api/runner/backups/${UUID}/upload/(\\d{1,5})$`)
+const UPLOAD_DONE = new RegExp(`^/api/runner/backups/${UUID}/upload/done$`)
+const IMPORT_GET = new RegExp(`^/api/runner/backups/${UUID}/import$`)
+// The import job's report: counts and names only (platform-backup-runner REPORT).
+const MAX_REPORT = 8 * 1024
+// R2: every part but the last has the same size, at least 5 MiB.
+// 32 MiB: a part is read whole, well inside the Worker's 128 MB memory.
+export const PART_BYTES = 32 * 1024 * 1024
+const MAX_PARTS = 10000
+const BOX_BACKUPS =
+  /^\/api\/runner\/boxes\/([bc][0-9a-hjkmnp-tv-z]{5})\/backups$/
+// A plain export in the export bucket: exports/<box>/<request id>.tar.gz
+const EXPORT_OBJECT =
+  /^exports\/[bc][0-9a-hjkmnp-tv-z]{5}\/[0-9a-f-]{36}\.tar\.gz$/
+const POINT_KINDS = ['scheduled', 'manual', 'before-restore'] as const
+const MAX_POINTS = 200
 const STATES = ['building', 'built', 'halted'] as const
 const MAX_BODY = 1024
+// A box's backup list: up to 200 points of about 90 bytes each.
+const MAX_LIST_BODY = 32 * 1024
 const PAGE = 20
+
+const RECEIPT_START = Date.parse('2026-11-19T00:00:00Z')
+// The saved/queued receipt was posted at 11:59:07 UTC. Its second is
+// inclusive; its timestamp is not the submission time.
+const RECEIPT_END = Date.parse('2026-11-19T11:59:08Z')
+
+async function supportReceipt(db: D1Database, requestId: string | null) {
+  const { results } = await db
+    .prepare(
+      `WITH candidates AS (
+        SELECT id AS request_id, account_id, box_id, kind, state,
+               requested_by, requested_at, updated_at
+        FROM backup_requests
+        WHERE account_id = 'c235hc' AND box_id = 'c235hc' AND kind = 'support'
+          AND requested_at >= ?1 AND requested_at < ?2
+          AND (?3 IS NULL OR id = ?3)
+        LIMIT 2
+      )
+      SELECT c.request_id, c.box_id, c.kind, c.state, c.requested_at, c.updated_at,
+             COUNT(a.id) = 1 AND MAX(a.action) = 'support.grant' AS grant_matches
+      FROM candidates c
+      LEFT JOIN account_audit a
+        ON a.account_id = c.account_id AND a.target = c.box_id
+        AND a.actor_uid = c.requested_by AND a.at = c.requested_at
+        AND a.action IN ('support.grant', 'support.end')
+      GROUP BY c.request_id`
+    )
+    .bind(RECEIPT_START, RECEIPT_END, requestId)
+    .all<{ request_id: string; grant_matches: number | null }>()
+  if (results.length === 0) return json({ lookup: 'not_found' })
+  if (results.length > 1) return json({ lookup: 'ambiguous' })
+  const { grant_matches, ...request } = results[0]
+  if (grant_matches !== 1 || !new RegExp(`^${UUID}$`).test(request.request_id))
+    return json({ lookup: 'unconfirmed_grant' })
+  // An audit match is not independent evidence of the original UUID.
+  return json({ lookup: requestId === null ? 'candidate' : 'matched', request })
+}
 
 class BadRequest extends Error {}
 
-async function body(request: Request): Promise<Record<string, unknown>> {
+async function body(
+  request: Request,
+  max = MAX_BODY
+): Promise<Record<string, unknown>> {
   const type = request.headers.get('content-type') ?? ''
   const length = Number(request.headers.get('content-length') ?? 'NaN')
   if (!type.startsWith('application/json')) throw new BadRequest('send JSON')
-  if (!Number.isFinite(length) || length > MAX_BODY)
+  if (!Number.isFinite(length) || length > max)
     throw new BadRequest('too large')
   let value: unknown
   try {
@@ -75,8 +153,16 @@ export async function handleRunner(
     throw e
   }
   const db = env.CHECKOUT_DB
-  const path = new URL(request.url).pathname
+  const url = new URL(request.url)
+  const path = url.pathname
   try {
+    const receipt = SUPPORT_RECEIPT.exec(path)
+    if (receipt) {
+      if (request.method !== 'GET')
+        return json({ error: 'method not allowed' }, 405)
+      if (url.search) return json({ error: 'query not allowed' }, 400)
+      return await supportReceipt(db, receipt[1] ?? null)
+    }
     if (path === '/api/runner/orders') {
       if (request.method !== 'GET')
         return json({ error: 'method not allowed' }, 405)
@@ -87,6 +173,63 @@ export async function handleRunner(
       if (request.method !== 'POST')
         return json({ error: 'method not allowed' }, 405)
       return await reportOrder(db, order[1], await body(request))
+    }
+    if (path === '/api/runner/backups') {
+      if (request.method !== 'GET')
+        return json({ error: 'method not allowed' }, 405)
+      return json({ requests: await openBackups(db) })
+    }
+    const imp = IMPORT_GET.exec(path)
+    if (imp) {
+      if (request.method !== 'GET')
+        return json({ error: 'method not allowed' }, 405)
+      return await importArchive(db, env.BOX_EXPORTS, imp[1])
+    }
+    const backup = BACKUP.exec(path)
+    if (backup) {
+      if (request.method !== 'POST')
+        return json({ error: 'method not allowed' }, 405)
+      return await reportBackup(
+        db,
+        env.BOX_EXPORTS,
+        backup[1],
+        await body(request)
+      )
+    }
+    const upload = UPLOAD.exec(path)
+    if (upload) {
+      if (request.method !== 'POST')
+        return json({ error: 'method not allowed' }, 405)
+      return await startUpload(db, env.BOX_EXPORTS, upload[1])
+    }
+    const done = UPLOAD_DONE.exec(path)
+    if (done) {
+      if (request.method !== 'POST')
+        return json({ error: 'method not allowed' }, 405)
+      return await finishUpload(
+        db,
+        env.BOX_EXPORTS,
+        done[1],
+        await body(request, MAX_LIST_BODY * 16)
+      )
+    }
+    const part = PART.exec(path)
+    if (part) {
+      if (request.method !== 'PUT')
+        return json({ error: 'method not allowed' }, 405)
+      return await putPart(
+        db,
+        env.BOX_EXPORTS,
+        part[1],
+        Number(part[2]),
+        request
+      )
+    }
+    const box = BOX_BACKUPS.exec(path)
+    if (box) {
+      if (request.method !== 'POST')
+        return json({ error: 'method not allowed' }, 405)
+      return await reportBox(db, box[1], await body(request, MAX_LIST_BODY))
     }
     return json({ error: 'not found' }, 404)
   } catch (e) {
@@ -181,4 +324,256 @@ async function reportOrder(
   if (!done.meta.changes)
     return json({ error: 'the order is built, or names another box' }, 409)
   return json({ order_id: orderId, state, stage, box_id: boxId })
+}
+
+// Backup asks the runner has not finished, oldest first. A running ask
+// stays listed, so a runner that died mid-job finds it again; the job on
+// the box is safe to run twice (a restore keeps its own safety backup).
+async function openBackups(db: D1Database) {
+  const rows = await db
+    .prepare(
+      `SELECT id, account_id, box_id, kind, point, state, requested_at
+         FROM backup_requests WHERE state IN ('queued', 'running')
+        ORDER BY requested_at, id LIMIT ?`
+    )
+    .bind(PAGE)
+    .all()
+  return rows.results.map((r) => ({
+    id: r.id,
+    account_id: r.account_id,
+    box_id: r.box_id,
+    kind: r.kind,
+    point: r.point ?? null,
+    state: r.state,
+    requested_at: r.requested_at,
+  }))
+}
+
+// queued -> running -> done or failed. A finished ask stays finished: only
+// the same report again is accepted (a retry after a lost answer).
+async function reportBackup(
+  db: D1Database,
+  exports: R2Bucket | undefined,
+  id: string,
+  value: Record<string, unknown>
+): Promise<Response> {
+  only(value, ['state', 'object', 'report'])
+  const { state } = value
+  const object = value.object ?? null
+  const report = value.report ?? null
+  if (state !== 'running' && state !== 'done' && state !== 'failed')
+    throw new BadRequest('state is running, done or failed')
+  const row = await db
+    .prepare(
+      'SELECT box_id, kind, state, object, report FROM backup_requests WHERE id = ?'
+    )
+    .bind(id)
+    .first<{
+      box_id: string
+      kind: string
+      state: string
+      object: string | null
+      report: string | null
+    }>()
+  if (!row) return json({ error: 'not found' }, 404)
+  let reportText: string | null = null
+  if (report !== null) {
+    reportText = JSON.stringify(report)
+    if (
+      row.kind !== 'import' ||
+      state === 'running' ||
+      typeof report !== 'object' ||
+      Array.isArray(report) ||
+      reportText.length > MAX_REPORT
+    )
+      throw new BadRequest("report is the finished import job's report")
+  }
+  if (row.kind === 'import') {
+    if (object !== null) throw new BadRequest('an import names no object')
+    const finished = row.state === 'done' || row.state === 'failed'
+    if (finished) {
+      if (row.state === state) return json({ id, state })
+      return json({ error: 'the ask is finished' }, 409)
+    }
+    if (row.state !== 'queued' && row.state !== 'running')
+      return json({ error: 'the upload is not finished' }, 409)
+    await db
+      .prepare(
+        'UPDATE backup_requests SET state = ?, report = ?, updated_at = ? WHERE id = ?'
+      )
+      .bind(state, reportText, Date.now(), id)
+      .run()
+    // The upload holds the person's agent data: it goes once the job ends.
+    if (state !== 'running' && row.object) await exports?.delete(row.object)
+    return json({ id, state })
+  }
+  if (object !== null) {
+    if (
+      row.kind !== 'export' ||
+      state !== 'done' ||
+      typeof object !== 'string' ||
+      !EXPORT_OBJECT.test(object) ||
+      !object.startsWith(`exports/${row.box_id}/${id}`)
+    )
+      throw new BadRequest(
+        'object is the export archive of this ask, when done'
+      )
+  } else if (row.kind === 'export' && state === 'done')
+    throw new BadRequest('a done export names its archive')
+  const finished = row.state === 'done' || row.state === 'failed'
+  // A done export's archive must be in the bucket.
+  if (!finished && typeof object === 'string' && !(await exports?.head(object)))
+    throw new BadRequest('the archive is not in the export bucket')
+  if (finished) {
+    if (row.state === state && row.object === object) return json({ id, state })
+    return json({ error: 'the ask is finished' }, 409)
+  }
+  await db
+    .prepare(
+      'UPDATE backup_requests SET state = ?, object = ?, updated_at = ? WHERE id = ?'
+    )
+    .bind(state, object, Date.now(), id)
+    .run()
+  return json({ id, state })
+}
+
+// The uploaded archive of a running import ask, for the runner to take to
+// the box (routes/backups.ts writes imports/<box>/<request id>.tar.gz).
+async function importArchive(
+  db: D1Database,
+  exports: R2Bucket | undefined,
+  id: string
+): Promise<Response> {
+  if (!exports) return json({ error: 'not found' }, 404)
+  const row = await db
+    .prepare(
+      'SELECT box_id, kind, state, object FROM backup_requests WHERE id = ?'
+    )
+    .bind(id)
+    .first<{ box_id: string; kind: string; state: string; object: string }>()
+  if (!row || row.kind !== 'import') return json({ error: 'not found' }, 404)
+  if (row.state !== 'running')
+    return json({ error: 'report the import running first' }, 409)
+  if (row.object !== `imports/${row.box_id}/${id}.tar.gz`)
+    return json({ error: 'not found' }, 404)
+  const file = await exports.get(row.object)
+  if (!file) return json({ error: 'not found' }, 404)
+  return new Response(file.body, {
+    headers: {
+      'content-type': 'application/gzip',
+      'content-length': String(file.size),
+      'cache-control': 'no-store',
+    },
+  })
+}
+
+// What the runner saw on a box: schedule on or off, and its backups.
+async function reportBox(
+  db: D1Database,
+  boxId: string,
+  value: Record<string, unknown>
+): Promise<Response> {
+  only(value, ['state', 'points'])
+  if (value.state !== 'on' && value.state !== 'off')
+    throw new BadRequest('state is on or off')
+  const list = value.points
+  if (!Array.isArray(list) || list.length > MAX_POINTS)
+    throw new BadRequest(`points is a list of at most ${MAX_POINTS}`)
+  const points = list.map((p) => {
+    if (typeof p !== 'object' || p === null || Array.isArray(p))
+      throw new BadRequest('a point is {id, at, kind}')
+    const { id, at, kind } = p as Record<string, unknown>
+    if (
+      Object.keys(p).some((k) => !['id', 'at', 'kind'].includes(k)) ||
+      typeof id !== 'string' ||
+      !POINT_KEY.test(id) ||
+      typeof at !== 'string' ||
+      Number.isNaN(Date.parse(at)) ||
+      !POINT_KINDS.includes(kind as (typeof POINT_KINDS)[number])
+    )
+      throw new BadRequest('a point is {id, at, kind}')
+    return { id, at, kind }
+  })
+  await db
+    .prepare(
+      `INSERT INTO box_backups (box_id, state, points, reported_at) VALUES (?1, ?2, ?3, ?4)
+       ON CONFLICT(box_id) DO UPDATE SET state = ?2, points = ?3, reported_at = ?4`
+    )
+    .bind(boxId, value.state, JSON.stringify(points), Date.now())
+    .run()
+  return json({ box_id: boxId, state: value.state, points: points.length })
+}
+
+// An export upload belongs to one running export ask. Its object name is
+// fixed by the ask: exports/<box>/<request id>.tar.gz.
+async function exportAsk(db: D1Database, id: string) {
+  const row = await db
+    .prepare('SELECT box_id, kind, state FROM backup_requests WHERE id = ?')
+    .bind(id)
+    .first<{ box_id: string; kind: string; state: string }>()
+  if (!row || row.kind !== 'export') throw new BadRequest('not an export ask')
+  if (row.state !== 'running')
+    throw new BadRequest('report the export running first')
+  return `exports/${row.box_id}/${id}.tar.gz`
+}
+
+async function startUpload(
+  db: D1Database,
+  exports: R2Bucket | undefined,
+  id: string
+): Promise<Response> {
+  if (!exports) return json({ error: 'not found' }, 404)
+  const key = await exportAsk(db, id)
+  const upload = await exports.createMultipartUpload(key, {
+    httpMetadata: { contentType: 'application/gzip' },
+  })
+  return json({ upload: upload.uploadId, part_bytes: PART_BYTES })
+}
+
+async function putPart(
+  db: D1Database,
+  exports: R2Bucket | undefined,
+  id: string,
+  n: number,
+  request: Request
+): Promise<Response> {
+  if (!exports) return json({ error: 'not found' }, 404)
+  const uploadId = new URL(request.url).searchParams.get('upload') ?? ''
+  const length = Number(request.headers.get('content-length') ?? 'NaN')
+  if (n < 1 || n > MAX_PARTS) throw new BadRequest('part is 1 to 10000')
+  if (!uploadId || uploadId.length > 1024)
+    throw new BadRequest('name the upload')
+  if (!Number.isInteger(length) || length < 1 || length > PART_BYTES)
+    throw new BadRequest('a part is 1 byte to 32 MiB')
+  const key = await exportAsk(db, id)
+  const bytes = await request.arrayBuffer()
+  if (bytes.byteLength !== length) throw new BadRequest('send the whole part')
+  const part = await exports
+    .resumeMultipartUpload(key, uploadId)
+    .uploadPart(n, bytes)
+  return json({ part: part.partNumber, etag: part.etag })
+}
+
+async function finishUpload(
+  db: D1Database,
+  exports: R2Bucket | undefined,
+  id: string,
+  value: Record<string, unknown>
+): Promise<Response> {
+  if (!exports) return json({ error: 'not found' }, 404)
+  only(value, ['upload', 'parts'])
+  const { upload, parts } = value
+  if (typeof upload !== 'string' || !upload || upload.length > 1024)
+    throw new BadRequest('name the upload')
+  if (!Array.isArray(parts) || parts.length < 1 || parts.length > MAX_PARTS)
+    throw new BadRequest('parts is a list of {part, etag}')
+  const list = parts.map((p, i) => {
+    const { part, etag } = (p ?? {}) as Record<string, unknown>
+    if (part !== i + 1 || typeof etag !== 'string' || etag.length > 256)
+      throw new BadRequest('parts is a list of {part, etag}, in order')
+    return { partNumber: part, etag }
+  })
+  const key = await exportAsk(db, id)
+  await exports.resumeMultipartUpload(key, upload).complete(list)
+  return json({ object: key })
 }

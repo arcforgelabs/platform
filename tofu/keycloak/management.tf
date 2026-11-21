@@ -38,20 +38,24 @@ resource "keycloak_openid_client" "management" {
   }
 }
 
+# Wait for the management client on first creation, not every realm update.
+# Realm changes must not defer these lookups and replace role assignments.
 data "keycloak_openid_client" "realm_management" {
-  realm_id  = keycloak_realm.arcforge.id
+  realm_id  = keycloak_openid_client.management.realm_id
   client_id = "realm-management"
 }
 
 # Realm configuration (flows, profile, events), client/scopes and users/groups
-# are this stack's responsibility. Do not grant realm-admin's extra powers.
+# are this stack's responsibility, and so are the Google and GitHub sign-in
+# providers (manage-identity-providers, #1357). Do not grant realm-admin's
+# extra powers.
 locals {
-  management_roles = toset(["manage-realm", "manage-clients", "manage-users", "manage-events"])
+  management_roles = toset(["manage-realm", "manage-clients", "manage-users", "manage-events", "manage-identity-providers"])
 }
 
 data "keycloak_role" "management" {
   for_each  = local.management_roles
-  realm_id  = keycloak_realm.arcforge.id
+  realm_id  = keycloak_openid_client.management.realm_id
   client_id = data.keycloak_openid_client.realm_management.id
   name      = each.value
 }

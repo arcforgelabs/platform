@@ -1,0 +1,277 @@
+#!/usr/bin/env python3
+"""Tests for twilio/twilio-box. No network: a fake curl answers like Twilio.
+
+    python3 scripts/twilio/test-twilio-box
+
+Checks that the parent key never reaches argv, stdout or a request body; that
+the sub-account token goes only into the env file, mode 0600; that apply makes
+one sub-account and buys only the number the file names; that a second apply
+changes nothing; that release needs a file with no phone block; and that bad
+phone blocks are refused before any Twilio call.
+"""
+import importlib.machinery
+import importlib.util
+import io
+import json
+import os
+import stat
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+loader = importlib.machinery.SourceFileLoader("twilio_box", os.path.join(HERE, "twilio-box"))
+tb = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+loader.exec_module(tb)
+
+PARENT_SID = "AC" + "a" * 32
+KEY_SID = "SK" + "b" * 32
+SECRET = "S3cretS3cretS3cretS3cretS3cret00"
+PARENT = f"{PARENT_SID}-{KEY_SID}-{SECRET}"
+SUB_SID = "AC" + "c" * 32
+SUB_TOKEN = "d" * 32
+BUNDLE = "BU" + "e" * 32
+ADDRESS = "AD" + "f" * 32
+NUMBER = "+61871234567"
+
+V1 = f"""id: c7k2mq
+display_name: Acme Pty Ltd
+login: email_code
+agent_name: Acme
+phone:
+  number: "{NUMBER}"
+  bundle: {BUNDLE}
+  address: {ADDRESS}
+"""
+V1_BARE = "id: c7k2mq\nlogin: email_code\nagent_name: Acme\nphone: {}\n"
+V1_NONE = "id: c7k2mq\nlogin: email_code\nagent_name: Acme\n"
+V2 = f"""id: cqrs00
+login: arcforge
+boxes:
+  cqrs00:
+    agent_name: Quarry
+  b4x9tz:  # sales
+    agent_name: Sales
+    phone:
+      number: "{NUMBER}"
+      bundle: {BUNDLE}
+      address: {ADDRESS}
+"""
+
+FAKE_CURL = r'''#!/usr/bin/env python3
+import json, os, sys, urllib.parse
+state = os.environ["FAKE_STATE"]
+args = sys.argv[1:]
+with open(os.path.join(state, "argv.log"), "a") as f:
+    f.write(json.dumps(args) + "\n")
+cfg = open(args[args.index("-K") + 1]).read()
+db = json.load(open(os.path.join(state, "db.json")))
+body = sys.stdin.read() if "--data-binary" in args else ""
+with open(os.path.join(state, "body.log"), "a") as f:
+    f.write(body + "\n")
+method, url = args[args.index("-X") + 1], args[args.index("-X") + 2]
+path = urllib.parse.urlparse(url).path.split("/2010-04-01/")[1]
+form = dict(urllib.parse.parse_qsl(body))
+out, code = {}, 200
+if 'user = "SK' not in cfg:
+    out, code = {"code": 20003}, 401
+elif method == "GET" and path == "Accounts.json":
+    q = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(url).query))
+    accs = [a for a in db["accounts"] if "FriendlyName" not in q or a["friendly_name"] == q["FriendlyName"]]
+    out = {"accounts": accs}
+elif method == "POST" and path == "Accounts.json":
+    a = {"sid": db["next_sub"], "friendly_name": form["FriendlyName"], "status": "active",
+         "owner_account_sid": db["parent"], "auth_token": db["next_token"]}
+    db["accounts"].append(a); out, code = a, 201
+elif path.endswith("/IncomingPhoneNumbers.json"):
+    sub = path.split("/")[1]
+    if method == "GET":
+        out = {"incoming_phone_numbers": db["numbers"].get(sub, [])}
+    else:
+        n = {"sid": "PN" + "1" * 32, "phone_number": form["PhoneNumber"], "voice_url": form["VoiceUrl"],
+             "voice_method": form["VoiceMethod"], "bundle_sid": form["BundleSid"]}
+        db["numbers"].setdefault(sub, []).append(n); out, code = n, 201
+elif "/IncomingPhoneNumbers/" in path:
+    sub, pn = path.split("/")[1], path.split("/")[3][:-5]
+    if method == "DELETE":
+        db["numbers"][sub] = [n for n in db["numbers"][sub] if n["sid"] != pn]; out, code = None, 204
+    else:
+        for n in db["numbers"][sub]:
+            if n["sid"] == pn: n.update(voice_url=form["VoiceUrl"], voice_method=form["VoiceMethod"]); out = n
+elif method == "POST" and path.startswith("Accounts/"):
+    sid = path.split("/")[1][:-5]
+    for a in db["accounts"]:
+        if a["sid"] == sid: a["status"] = form["Status"]; out = a
+else:
+    out, code = {"code": 20404}, 404
+json.dump(db, open(os.path.join(state, "db.json"), "w"))
+sys.stdout.write(("" if out is None else json.dumps(out)) + "\n" + str(code))
+'''
+
+
+def read(path):
+    with open(path) as f:
+        return f.read()
+
+
+class FakeRoleSelf:
+    ROLE_LOCK = "role"
+
+    def __init__(self):
+        self.locks = []
+
+    def host_lock(self, name, shared=False):
+        self.locks.append((name, shared))
+
+
+class TwilioBoxTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.state = os.path.join(self.tmp, "state")
+        os.makedirs(self.state)
+        self.curl = os.path.join(self.tmp, "curl")
+        with open(self.curl, "w") as f:
+            f.write(FAKE_CURL)
+        os.chmod(self.curl, 0o755)
+        os.environ["FAKE_STATE"] = self.state
+        self.db({"parent": PARENT_SID, "next_sub": SUB_SID, "next_token": SUB_TOKEN, "accounts": [
+            {"sid": PARENT_SID, "friendly_name": "Arc Forge", "status": "active", "owner_account_sid": PARENT_SID}],
+            "numbers": {}})
+        tb.SECRETS = os.path.join(self.tmp, "secrets")
+        self.reads = 0
+
+    def db(self, value=None):
+        path = os.path.join(self.state, "db.json")
+        if value is not None:
+            with open(path, "w") as f:
+                json.dump(value, f)
+        with open(path) as f:
+            return json.load(f)
+
+    def parent(self):
+        self.reads += 1
+        return PARENT
+
+    def run_box(self, argv, text):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            try:
+                tb.main(argv, parent=self.parent, curl=self.curl, text=lambda box, ref: text, rs=FakeRoleSelf())
+                code = 0
+            except SystemExit as e:
+                code = e.code
+        return code, out.getvalue(), err.getvalue()
+
+    def logs(self):
+        texts = []
+        for name in ("argv.log", "body.log"):
+            p = os.path.join(self.state, name)
+            texts.append(read(p) if os.path.exists(p) else "")
+        return "".join(texts)
+
+    def test_apply_makes_sub_account_and_number_then_nothing(self):
+        code, out, err = self.run_box(["apply", "c7k2mq", "main"], V1)
+        self.assertEqual(code, 0, err)
+        db = self.db()
+        sub = [a for a in db["accounts"] if a["friendly_name"] == "arcforge-box-c7k2mq"]
+        self.assertEqual(len(sub), 1)
+        nums = db["numbers"][SUB_SID]
+        self.assertEqual([(n["phone_number"], n["voice_url"], n["bundle_sid"]) for n in nums],
+                         [(NUMBER, "https://c7k2mq-voice.arcforge.space/voice/webhook", BUNDLE)])
+        env = os.path.join(tb.SECRETS, "c7k2mq-twilio.env")
+        self.assertEqual(stat.S_IMODE(os.stat(env).st_mode), 0o600)
+        self.assertEqual(read(env), f"TWILIO_ACCOUNT_SID={SUB_SID}\nTWILIO_AUTH_TOKEN={SUB_TOKEN}\n")
+        for secret in (SECRET, SUB_TOKEN):
+            self.assertNotIn(secret, out + err)
+        self.assertNotIn(SECRET, self.logs())
+        code, out, err = self.run_box(["apply", "c7k2mq", "main"], V1)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)["changes"], ["none"])
+        self.assertEqual(len(self.db()["numbers"][SUB_SID]), 1)
+
+    def test_bare_phone_makes_only_the_sub_account(self):
+        code, _, err = self.run_box(["apply", "c7k2mq", "main"], V1_BARE)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.db()["numbers"].get(SUB_SID, []), [])
+        self.assertTrue(os.path.exists(os.path.join(tb.SECRETS, "c7k2mq-twilio.env")))
+
+    def test_plan_changes_nothing(self):
+        code, out, err = self.run_box(["plan", "c7k2mq", "main"], V1)
+        self.assertEqual(code, 0, err)
+        self.assertIn("make sub-account arcforge-box-c7k2mq", json.loads(out)["changes"])
+        self.assertEqual(len(self.db()["accounts"]), 1)
+        self.assertFalse(os.path.exists(os.path.join(tb.SECRETS, "c7k2mq-twilio.env")))
+
+    def test_v2_box_block(self):
+        self.assertEqual(tb.phone_block(V2, "b4x9tz"), {"number": NUMBER, "bundle": BUNDLE, "address": ADDRESS})
+        self.assertIsNone(tb.phone_block(V2, "cqrs00"))
+
+    def test_webhook_drift_is_set_back(self):
+        self.run_box(["apply", "c7k2mq", "main"], V1)
+        db = self.db()
+        db["numbers"][SUB_SID][0]["voice_url"] = "https://voice.example.com/old"
+        self.db(db)
+        code, out, err = self.run_box(["apply", "c7k2mq", "main"], V1)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.db()["numbers"][SUB_SID][0]["voice_url"], "https://c7k2mq-voice.arcforge.space/voice/webhook")
+
+    def test_release_needs_no_phone_block(self):
+        self.run_box(["apply", "c7k2mq", "main"], V1)
+        code, _, err = self.run_box(["release", "c7k2mq", "main"], V1)
+        self.assertEqual(code, 1)
+        self.assertIn("still has a phone block", err)
+        code, _, err = self.run_box(["release", "c7k2mq", "main"], V1_NONE)
+        self.assertEqual(code, 0, err)
+        db = self.db()
+        self.assertEqual(db["numbers"][SUB_SID], [])
+        self.assertEqual([a["status"] for a in db["accounts"] if a["sid"] == SUB_SID], ["closed"])
+        self.assertFalse(os.path.exists(os.path.join(tb.SECRETS, "c7k2mq-twilio.env")))
+
+    def test_extra_number_stops_apply(self):
+        self.run_box(["apply", "c7k2mq", "main"], V1)
+        db = self.db()
+        db["numbers"][SUB_SID].append({"sid": "PN" + "2" * 32, "phone_number": "+61870000000"})
+        self.db(db)
+        code, _, err = self.run_box(["apply", "c7k2mq", "main"], V1)
+        self.assertEqual(code, 1)
+        self.assertIn("does not name", err)
+
+    def test_bad_blocks_refused_before_parent(self):
+        bad = [V1.replace(NUMBER, "+15550001234"), V1.replace(BUNDLE, "BUnot"),
+               V1_BARE.replace("phone: {}", "phone:\n  number: \"+61871234567\""),
+               V1.replace("  address:", "  secret:")]
+        for text in bad:
+            code, _, _ = self.run_box(["apply", "c7k2mq", "main"], text)
+            self.assertEqual(code, 1, text)
+        code, _, err = self.run_box(["apply", "c7k2mq", "main"], V1_NONE)
+        self.assertEqual(code, 1)
+        self.assertEqual(self.reads, 0)
+        self.assertEqual(self.logs(), "")
+
+    def test_bad_arguments(self):
+        for argv in (["apply", "C7K2MQ", "main"], ["apply", "c7k2mq", "HEAD"], ["apply", "c7k2mq", "main;id"]):
+            code, _, _ = self.run_box(argv, V1)
+            self.assertEqual(code, 1)
+        self.assertEqual(self.reads, 0)
+
+    def test_bad_parent_refused(self):
+        self.parent = lambda: "not-a-key"
+        code, _, err = self.run_box(["plan", "c7k2mq", "main"], V1)
+        self.assertEqual(code, 1)
+        self.assertIn("kv-admin/twilio/parent", err)
+
+    def test_suspended_sub_account_stops(self):
+        self.run_box(["apply", "c7k2mq", "main"], V1)
+        db = self.db()
+        for a in db["accounts"]:
+            if a["sid"] == SUB_SID:
+                a["status"] = "suspended"
+        self.db(db)
+        code, _, err = self.run_box(["apply", "c7k2mq", "main"], V1)
+        self.assertEqual(code, 1)
+        self.assertIn("suspended", err)
+
+
+if __name__ == "__main__":
+    unittest.main()

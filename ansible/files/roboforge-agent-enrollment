@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# Runs only as root on the bound Team host. The transient systemd job owns
+# rollback even if the playbook, its SSH transport, or the controller exits.
+set -euo pipefail
+umask 077
+config=/etc/openbao-agent
+runtime=/run/openbao-agent
+attempt=/run/roboforge-agent-enrollment
+state=/var/lib/roboforge-agent-enrollment
+pending="$state/pending"
+committed="$state/enrolled"
+
+voter() {
+    local address
+    IFS= read -r address <"$runtime/addr.env"
+    case "$address" in
+        BAO_ADDR=https://prod-forge-openbao.tail652898.ts.net:8200|BAO_ADDR=https://prod-forge-openbao-[2-5].tail652898.ts.net:8200)
+            printf '%s\n' "${address#BAO_ADDR=}" ;;
+        *) return 1 ;;
+    esac
+}
+
+revoke_token() {
+    [ -s "$runtime/token" ] || return 1
+    local address
+    address="$(voter)" || return 1
+    BAO_ADDR="$address" BAO_TOKEN="$(cat "$runtime/token")" timeout 8 bao token revoke -self >/dev/null 2>&1
+}
+
+record_unconfirmed_issuer() {
+    touch "$state/reconcile-issuer"
+    sync -f "$state"
+    logger -t roboforge-agent-enrollment 'pending token revocation unconfirmed; staff reconciliation required'
+}
+
+erase_pending() {
+    rm -f -- "$config/machine.pem" "$runtime/token" "$runtime/addr.env"
+    sync -f "$config"
+    rm -f -- "$pending"
+    sync -f "$state"
+}
+
+lock_enrollment() {
+    exec 9>"$state/lock"
+    flock -x 9
+}
+
+case "${1:-}" in
+    mark-withdrawn)
+        lock_enrollment
+        if [ -f "$pending" ]; then
+            record_unconfirmed_issuer
+        fi
+        touch "$state/withdrawn"
+        sync -f "$state"
+        ;;
+    guard)
+        # On boot there is no live transient unit. Retain issuer evidence
+        # before removing pending custody, including after a withdrawal.
+        if [ -f "$pending" ] && [ ! -d "$attempt" ]; then
+            record_unconfirmed_issuer
+            erase_pending
+        fi
+        [ ! -e "$state/withdrawn" ] || exit 1
+        [ -f "$committed" ] && exit 0
+        [ -d "$attempt" ] && [ -f "$pending" ]
+        ;;
+    rollback)
+        lock_enrollment
+        [ -f "$pending" ] && [ ! -e "$committed" ] || exit 0
+        # The token is never exposed to the application while pending.
+        stop_failed=0
+        systemctl stop openbao-agent-failover.timer openbao-agent-failover.service || stop_failed=1
+        systemctl stop openbao-agent.service || stop_failed=1
+        # If stop fails, keep the pending marker for boot recovery.
+        if [ "$stop_failed" != 0 ]; then
+            record_unconfirmed_issuer
+            systemctl kill --signal=KILL openbao-agent.service || true
+            rm -f -- "$config/machine.pem"
+            exit 1
+        fi
+        if ! revoke_token; then
+            record_unconfirmed_issuer
+        fi
+        erase_pending
+        ;;
+    activate)
+        lock_enrollment
+        [ ! -e "$state/withdrawn" ] && [ ! -e "$state/reconcile-issuer" ] || exit 1
+        [ -d "$attempt" ] && [ ! -e "$pending" ] && [ ! -e "$committed" ] &&
+            [ ! -e "$config/machine.pem" ] || exit 1
+        systemctl is-active --quiet openbao-agent.service && exit 1
+        cat >"$attempt/machine.pem"
+        subject="$(openssl x509 -in "$attempt/machine.pem" -noout -subject -nameopt RFC2253)"
+        [ "$subject" = subject=CN=prod-gw-c235hc-01 ]
+        openssl x509 -checkend 0 -noout -in "$attempt/machine.pem" >/dev/null
+        openssl x509 -in "$attempt/machine.pem" -noout -pubkey >"$attempt/cert.pub"
+        openssl pkey -in "$attempt/machine.pem" -pubout | cmp -s "$attempt/cert.pub" -
+        # A reboot stops the Agent. On the next boot the enabled unit's
+        # guard removes pending custody before the Agent could run.
+        systemctl enable openbao-agent.service
+        touch "$pending"
+        sync -f "$state"
+        install -m0600 -o openbao-agent -g openbao-token "$attempt/machine.pem" "$config/machine.pem"
+        systemctl start openbao-agent.service
+        # The runtime directory is 0700 while pending. Wait for, and
+        # check, the actual Agent token before letting the app read it.
+        for ((i=0; i<45; i++)); do
+            [ -s "$runtime/token" ] && break
+            sleep 1
+        done
+        address="$(voter)"
+        BAO_ADDR="$address" BAO_TOKEN="$(cat "$runtime/token")" timeout 8 bao token lookup -format=json |
+            jq -e '(.data.policies + (.data.identity_policies // []) | unique | sort) == ["roboforge-machine"]
+                and .data.explicit_max_ttl > 0 and .data.explicit_max_ttl <= 3600' >/dev/null
+        systemctl is-active --quiet openbao-agent.service
+        # Commit point. No cleanup is allowed against this healthy Agent
+        # even if the controller loses the reply to this transaction.
+        sync -f "$config"
+        mv -T -- "$pending" "$committed"
+        sync -f "$state"
+        chmod 0750 "$runtime"
+        systemctl enable --now openbao-agent-failover.timer
+        ;;
+    *) exit 2 ;;
+esac

@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
 """Offline tests for platform-customer-gateway: python3 ansible/roles/gateway-runner/tests/test-platform-customer-gateway.py"""
+import base64
 import contextlib
 import importlib.machinery
 import importlib.util
+import io
+from pathlib import Path
 import json
 import os
+import shutil
+import subprocess
 import tempfile
 import types
 import unittest
@@ -12,6 +17,7 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FILES = os.path.join(HERE, "..", "files")
+ROOT = os.path.join(HERE, "..", "..", "..", "..")
 
 
 def load(name, path):
@@ -39,6 +45,379 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
                 with self.assertRaises(SystemExit, msg=argv):
                     pcg.main(argv)
 
+    def test_binding_input_uses_plan_credentials_and_only_named_own_state_output(self):
+        wrapper = (Path(FILES) / "platform-tofu").read_text()
+        start = wrapper.index("roboforge_binding_input() {")
+        function = wrapper[start:wrapper.index("\n}", start) + 2]
+        stubs = """
+set -eu
+workspace=""
+usage() { exit 64; }
+root_tree() { echo root-tree >&2; }
+lock() { echo "lock $1 $workspace" >&2; }
+load_env() { echo "credentials $*" >&2; }
+box_state() { export TF_WORKSPACE="$workspace"; }
+tofu() {
+    echo "tofu $* workspace=${TF_WORKSPACE:-unset}" >&2
+    if [ "$1" = init ]; then echo "OpenTofu initialized"; else echo '{"c235hc":{}}'; fi
+}
+"""
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "tofu/customers").mkdir(parents=True)
+            script = stubs + function + '\nroboforge_binding_input "$@"'
+            for args in ([], ["another-workspace"]):
+                result = subprocess.run(["bash", "-c", script, "test", *args], cwd=folder,
+                                        env={"PATH": "/usr/bin:/bin"}, stdout=subprocess.PIPE,
+                                        stderr=subprocess.PIPE, text=True)
+                if args:
+                    self.assertEqual((result.returncode, result.stdout, result.stderr), (64, "", ""))
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(json.loads(result.stdout), {"c235hc": {}})
+                    self.assertEqual(result.stderr.splitlines(), [
+                        "root-tree", "lock customers box-c235hc", "credentials plan customers",
+                        "tofu init -input=false -lockfile=readonly -no-color workspace=unset",
+                        "OpenTofu initialized",
+                        "tofu output -json gateways workspace=box-c235hc",
+                    ])
+
+    def test_provider_binding_requires_one_exact_match_and_complete_inventory(self):
+        adapter = load("provider_binding", os.path.join(ROOT, "scripts/vultr/roboforge-binding.py"))
+        row = {"label": adapter.HOST, "id": "12345678-1234-1234-1234-123456789abc"}
+        for rows, total, cursor, valid in [
+            ([row], 1, "", True), ([], 0, "", False), ([row, row], 2, "", False),
+            ([row], 2, "", False), ([row], 1, "more", False),
+            ([{**row, "id": "invalid"}], 1, "", False),
+            ([{**row, "label": "other"}], 1, "", False),
+        ]:
+            page = {"bare_metals": rows, "meta": {"total": total, "links": {"next": cursor}}}
+            with self.subTest(page=page):
+                if valid:
+                    self.assertEqual(adapter.unique_server(page), row["id"])
+                else:
+                    with self.assertRaises(ValueError):
+                        adapter.unique_server(page)
+
+    def test_provider_compare_fails_on_host_refusal_and_never_runs_enrollment(self):
+        for exit_code in (0, 2, 4):
+            with self.subTest(exit_code=exit_code), tempfile.TemporaryDirectory() as dest:
+                results = [types.SimpleNamespace(returncode=0, stdout=b"12345678-1234-1234-1234-123456789abc"),
+                           types.SimpleNamespace(returncode=0, stdout=b'{"client_id":"fake","client_secret":"fake"}'),
+                           types.SimpleNamespace(returncode=exit_code)]
+                with mock.patch.object(pcg.subprocess, "run", side_effect=results) as run:
+                    if exit_code:
+                        with self.assertRaisesRegex(ValueError, "pinned host comparison failed"):
+                            pcg.compare_roboforge_provider(dest, {})
+                    else:
+                        pcg.compare_roboforge_provider(dest, {})
+                final_call = run.call_args
+                self.assertEqual(final_call.args[0][-1], "playbooks/roboforge-instance-check.yml")
+                self.assertIn("StrictHostKeyChecking=yes", final_call.kwargs["env"]["ANSIBLE_SSH_ARGS"])
+                self.assertEqual(os.listdir(dest), [])
+
+    def test_provider_observations_identify_only_their_own_private_receipts(self):
+        server = "12345678-1234-1234-1234-123456789abc"
+        rs, work, secrets = self.fake(customer_file="id: c235hc\nlogin: arcforge\n")
+        self.addCleanup(shutil.rmtree, work)
+        self.addCleanup(shutil.rmtree, secrets)
+        unpack = rs.unpack
+
+        def prepare(stream, dest, tops):
+            unpack(stream, dest, tops)
+            (Path(dest) / "customers/c0test.yaml").rename(Path(dest) / "customers/c235hc.yaml")
+
+        rs.unpack = prepare
+        receipts = Path(work) / "c235hc"
+        seen = set()
+        with self.patched(rs, work, secrets), mock.patch.object(
+                pcg, "compare_roboforge_provider", side_effect=[server, server, ValueError("mismatch")]):
+            for expected_exit in (0, 0, 1):
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output):
+                    self.assertEqual(pcg.main(["roboforge-provider-compare", "c235hc", SHA]), expected_exit)
+                if expected_exit:
+                    self.assertEqual(output.getvalue(), "")
+                    continue
+                public = json.loads(output.getvalue())
+                ref = public["observation"]
+                self.assertRegex(ref, r"^[0-9a-f]{32}$")
+                self.assertNotIn(ref, seen)
+                seen.add(ref)
+                self.assertEqual(public, dict(observation=ref, box="c235hc", source=SHA, provider_host_match=True))
+                private = receipts / f"binding-receipt-{ref}"
+                self.assertEqual(private.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(json.loads(private.read_text()), dict(observation=ref, box="c235hc", source=SHA, server_id=server))
+        self.assertEqual({p.name for p in receipts.iterdir()}, {f"binding-receipt-{ref}" for ref in seen})
+
+    def test_roboforge_binding_reads_only_own_state_and_filters_receipt(self):
+        server = "12345678-1234-1234-1234-123456789abc"
+        box = dict(account="c235hc", host="prod-gw-c235hc-01", server_id=server,
+                   linode_id=None, ssh_hostname="c235hc-ssh.arcforge.space")
+        for change in ({}, {"account": "other"}, {"host": "prod-gw-c235hc-02"},
+                       {"server_id": "not-an-instance"}, {"server_id": None},
+                       {"ssh_hostname": "other.example"}, {"linode_id": 100}):
+            with self.subTest(change=change):
+                rs, work, secrets = self.fake(customer_file="id: c235hc\nlogin: arcforge\n")
+                self.addCleanup(shutil.rmtree, work)
+                self.addCleanup(shutil.rmtree, secrets)
+                unpack = rs.unpack
+
+                def prepare(stream, dest, tops):
+                    unpack(stream, dest, tops)
+                    os.rename(os.path.join(dest, "customers/c0test.yaml"), os.path.join(dest, "customers/c235hc.yaml"))
+
+                rs.unpack = prepare
+                outputs = {"c235hc": {**box, **change, "access_aud": "SYNTHETIC-NOT-FOR-RECEIPT"}}
+                result = types.SimpleNamespace(stdout=json.dumps(outputs), returncode=0)
+                output = __import__("io").StringIO()
+                with self.patched(rs, work, secrets), contextlib.redirect_stdout(output), \
+                        mock.patch.object(pcg.subprocess, "run", return_value=result) as run:
+                    self.assertEqual(pcg.main(["roboforge-binding", "c235hc", SHA]), int(bool(change)))
+                self.assertEqual(run.call_args.args[0], [pcg.PLATFORM_TOFU, "roboforge-binding-input"])
+                self.assertEqual(run.call_count, 1)
+                self.assertEqual(rs.locks, [("customer-c235hc", True), ("gateway-role", True)])
+                self.assertEqual(os.listdir(os.path.join(work, "c235hc")), [])
+                if change:
+                    self.assertFalse(output.getvalue())
+                else:
+                    self.assertEqual(json.loads(output.getvalue()), dict(box="c235hc", account="c235hc",
+                                     host="prod-gw-c235hc-01", server_id=server, source=SHA))
+        for argv in (["roboforge-binding", "c0test", SHA], ["roboforge-binding", "c235hc", "main"],
+                     ["roboforge-binding", "c235hc", SHA, "--other"]):
+            with self.assertRaises(SystemExit):
+                pcg.main(argv)
+
+    def test_roboforge_agent_refuses_missing_mismatched_or_withdrawn_source_before_transport(self):
+        with tempfile.TemporaryDirectory() as work:
+            folder = os.path.join(work, "hosts", "prod-gw-c235hc-01")
+            os.makedirs(folder)
+            binding = {"host": "prod-gw-c235hc-01", "server_id": "12345678-1234-1234-1234-123456789abc"}
+            approval = os.path.join(folder, "operator-enrollment.json")
+            with mock.patch.object(pcg.subprocess, "run") as run:
+                with self.assertRaisesRegex(ValueError, "no reviewed"):
+                    pcg.run_roboforge_agent(work, {}, binding, withdraw=False)
+                for replacement in ({"server_id": "another-instance"}, {"gateway_host_key": "ssh-ed25519 " + "A" * 68},
+                                    {"extra_ansible_vars": "--limit all"}):
+                    record = {**binding, "gateway_host_key": "ssh-ed25519 " + base64.b64encode(b"\0\0\0\x0bssh-ed25519\0\0\0\x20" + b"\xa9" * 32).decode()}
+                    del record["host"]
+                    with open(approval, "w") as stream:
+                        json.dump({**record, **replacement}, stream)
+                    with self.assertRaisesRegex(ValueError, "does not match"):
+                        pcg.run_roboforge_agent(work, {}, binding, withdraw=False)
+                with open(approval, "w") as stream:
+                    json.dump(record, stream)
+                os.makedirs(os.path.join(work, "scripts/openbao"))
+                with open(os.path.join(work, "scripts/openbao/roboforge-withdrawn"), "w") as stream:
+                    stream.write(binding["host"])
+                with self.assertRaisesRegex(ValueError, "withdrawal is declared"):
+                    pcg.run_roboforge_agent(work, {}, binding, withdraw=False)
+                run.assert_not_called()
+
+            def invoke(cmd, **kwargs):
+                if cmd[0] == pcg.PLATFORM_TOFU:
+                    self.assertEqual(cmd[1:], ["output", "tofu/customers"])
+                    return types.SimpleNamespace(returncode=0, stdout=json.dumps(OUTPUTS))
+                self.assertEqual(cmd[0:2], ["ansible-playbook", "-i"])
+                self.assertEqual(cmd[3:], ["playbooks/roboforge-agent.yml"])
+                self.assertTrue(kwargs["env"]["TUNNEL_SERVICE_TOKEN_SECRET"])
+                self.assertIn("StrictHostKeyChecking=yes", kwargs["env"]["ANSIBLE_SSH_ARGS"])
+                self.assertIs(kwargs["stdout"], pcg.subprocess.DEVNULL)
+                with open(cmd[2]) as stream:
+                    hosts = json.load(stream)["all"]["hosts"]
+                self.assertEqual(set(hosts), {binding["host"]})
+                vars = hosts[binding["host"]]
+                self.assertEqual(vars["roboforge_withdraw"], withdraw)
+                self.assertEqual(vars["ansible_host"], "c235hc-ssh.arcforge.space")
+                self.assertEqual(vars["roboforge_server_id"], binding["server_id"])
+                return types.SimpleNamespace(returncode=0)
+
+            for withdraw in (True, False):
+                if not withdraw:
+                    os.unlink(os.path.join(work, "scripts/openbao/roboforge-withdrawn"))
+                with mock.patch.object(pcg.subprocess, "run", side_effect=invoke) as run:
+                    self.assertEqual(pcg.run_roboforge_agent(work, {}, binding, withdraw=withdraw), 0)
+                    self.assertEqual(run.call_count, 2)
+
+    def test_install_refuses_after_withdrawal_without_opening_source_or_transport(self):
+        rs, work, secrets = self.fake(backup=None)
+        rs.roboforge_withdrawn = lambda: True
+        rs.resolve = mock.Mock(side_effect=AssertionError("must not resolve stale source"))
+        with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run") as run:
+            self.assertEqual(pcg.main(["roboforge-install", "c235hc", SHA]), 1)
+        rs.resolve.assert_not_called()
+        run.assert_not_called()
+
+    def test_health_ignores_broken_config_and_never_runs_role_or_reads_box_secrets(self):
+        for state in (dict(LoadState="loaded", ActiveState="active", SubState="running", Result="success"),
+                      dict(LoadState="loaded", ActiveState="inactive", SubState="dead", Result="success"),
+                      dict(LoadState="loaded", ActiveState="failed", SubState="failed", Result="exit-code")):
+            rs, work, secrets = self.fake(backup=None)
+            unpack = rs.unpack
+            def prepare(stream, dest, tops):
+                unpack(stream, dest, tops)
+                path = os.path.join(dest, "ansible/roles/gateway-runner/files/platform-customer-gateway")
+                os.makedirs(os.path.dirname(path))
+                shutil.copy(pcg.__file__, path)
+                # Deliberately invalid runtime config: the health path never reads it.
+                with open(os.path.join(dest, "openclaw.json"), "w") as f:
+                    f.write("{ broken config")
+            rs.unpack = prepare
+            calls = []
+            def run(cmd, **kw):
+                calls.append(cmd)
+                if cmd == [pcg.PLATFORM_TOFU, "c0test-health-inputs"]:
+                    self.assertEqual(kw["stderr"], subprocess.DEVNULL)
+                    self.assertNotIn("TUNNEL_SERVICE_TOKEN_SECRET", kw["env"])
+                    return subprocess.CompletedProcess(cmd, 0, json.dumps({
+                        "account": "c0test", "ssh_hostname": "c0test-ssh.arcforge.space",
+                        "build_service_token": OUTPUTS["build_service_token"],
+                    }).encode())
+                self.assertEqual(cmd[-2:], ["arcforge@c0test-ssh.arcforge.space", "sudo -n /usr/bin/python3 -I -"])
+                self.assertIn("StrictHostKeyChecking=yes", cmd)
+                self.assertIn("UpdateHostKeys=no", cmd)
+                self.assertIn(pcg.PROXY, cmd)
+                self.assertEqual(kw["env"]["TUNNEL_SERVICE_TOKEN_SECRET"], "svc-secret-1")
+                self.assertNotIn("svc-secret-1", " ".join(cmd))
+                self.assertEqual(kw["timeout"], 45)
+                kw["stdout"].write(json.dumps(state).encode())
+                return types.SimpleNamespace(returncode=0)
+            output = io.StringIO()
+            with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run", side_effect=run), \
+                    contextlib.redirect_stdout(output):
+                self.assertEqual(pcg.main(["health", "c0test", SHA]), 0)
+            self.assertEqual(len(calls), 2)
+            receipt = json.loads(output.getvalue())
+            self.assertEqual(receipt["state"], state)
+            self.assertEqual(receipt["source"], SHA)
+            self.assertRegex(receipt["observed_at"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+00:00$")
+            self.assertEqual(rs.locks, [("customer-c0test", True), ("gateway-role", True)])
+            self.assertEqual(getattr(self, "custody_calls", []), [])
+            self.assertEqual(os.listdir(os.path.join(work, "c0test")), [])
+
+    def test_health_inputs_read_only_the_fixed_shared_state_outputs(self):
+        shell = Path(FILES, "platform-tofu").read_text()
+        owner = shell.split("c0test_health_inputs() {", 1)[1].split("\n}\n", 1)[0]
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            (work / "tofu/customers").mkdir(parents=True)
+            (work / "scratch").mkdir()
+            fixture = """
+set -eu
+workspace=""
+tmp="$PWD/scratch"
+root_tree() { :; }
+lock() { [ "$*" = customers ]; }
+load_env() { [ "$*" = "plan customers" ]; }
+tofu() {
+    case "$*" in
+        "init -input=false -lockfile=readonly -no-color") ;;
+        "output -json gateways")
+            echo '{"c0test":{"account":"c0test","ssh_hostname":"c0test-ssh.arcforge.space","extra":"do not include"},"another":{"extra":"ignore"}}' ;;
+        "output -json build_service_token")
+            echo '{"client_id":"synthetic-id","client_secret":"synthetic-secret","extra":"do not include"}' ;;
+        *) exit 42 ;;
+    esac
+}
+"""
+            run = subprocess.run(["/usr/bin/bash", "-c", fixture + "c0test_health_inputs() {" + owner + "\n}\nc0test_health_inputs"],
+                                 cwd=work, capture_output=True, text=True, timeout=10, check=True)
+        self.assertEqual(json.loads(run.stdout), {
+            "account": "c0test", "ssh_hostname": "c0test-ssh.arcforge.space",
+            "build_service_token": {"value": {"client_id": "synthetic-id", "client_secret": "synthetic-secret"}},
+        })
+
+    def test_health_worker_observes_systemd_not_openclaw_and_filters_diagnostics(self):
+        import pwd
+        for code, stdout, expected in (
+                (0, b"LoadState=loaded\nActiveState=inactive\nSubState=dead\nResult=success\n", "inactive"),
+                (0, b"LoadState=loaded\nActiveState=failed\nSubState=failed\nResult=exit-code\n", "failed"),
+                (1, b"SYNTHETIC-SECRET", "unavailable"),
+                (0, b"LoadState=SYNTHETIC-SECRET\n", "unavailable")):
+            def run(cmd, **kw):
+                self.assertEqual(cmd[-4:], ["show", "openclaw-gateway.service", "--property=LoadState,ActiveState,SubState,Result", "--no-pager"])
+                self.assertIn("--user", cmd)
+                self.assertEqual(kw["stderr"], subprocess.DEVNULL)
+                self.assertEqual(kw["stdin"], subprocess.DEVNULL)
+                return types.SimpleNamespace(returncode=code, stdout=stdout)
+            output = io.StringIO()
+            with mock.patch.object(pwd, "getpwnam", return_value=types.SimpleNamespace(pw_uid=1001)), \
+                    mock.patch.object(subprocess, "run", side_effect=run), contextlib.redirect_stdout(output):
+                try:
+                    exec(compile(pcg.HEALTH_ONLY, "health-worker", "exec"), {})
+                except SystemExit as stopped:
+                    self.assertEqual(stopped.code, 1)
+            self.assertIn(expected, output.getvalue())
+            self.assertNotIn("SYNTHETIC-SECRET", output.getvalue())
+
+    def test_package_job_only_uses_the_pinned_box_and_exclusive_box_lock(self):
+        for matches in (False, True):
+            rs, work, secrets = self.fake(customer_file="id: c235hc\nlogin: arcforge\n")
+            unpack = rs.unpack
+            reviewed_source = os.path.join(work, "reviewed-owner")
+            with open(pcg.__file__) as source, open(reviewed_source, "w") as reviewed:
+                text = source.read()
+                reviewed.write(text if matches else text.replace("already installed", "different worker"))
+            # An in-flight process still holds its old literal after the shelf moves.
+            current = os.path.join(work, "current-owner")
+            os.symlink(reviewed_source, current)
+
+            def prepare(stream, dest, tops):
+                unpack(stream, dest, tops)
+                os.rename(os.path.join(dest, "customers/c0test.yaml"), os.path.join(dest, "customers/c235hc.yaml"))
+                path = os.path.join(dest, "ansible/roles/gateway-runner/files/platform-customer-gateway")
+                os.makedirs(os.path.dirname(path))
+                shutil.copy(reviewed_source, path)
+
+            def run(cmd, **kw):
+                self.assertEqual(rs.locks, [("customer-c235hc", False), ("gateway-role", True)])
+                self.assertEqual(cmd[-2:], ["arcforge@c235hc-ssh.arcforge.space", "sudo -n /usr/bin/python3 -I -"])
+                self.assertIn("StrictHostKeyChecking=yes", cmd)
+                self.assertNotIn("svc-secret-1", " ".join(cmd))
+                self.assertEqual(kw["env"]["TUNNEL_SERVICE_TOKEN_SECRET"], "svc-secret-1")
+                self.assertTrue(kw["input"])
+                return types.SimpleNamespace(returncode=13)
+
+            rs.unpack = prepare
+            outputs = {**OUTPUTS, "gateways": {"value": {"c235hc": {"account": "c235hc"}}}}
+            with self.patched(rs, work, secrets), mock.patch.object(pcg, "__file__", current), \
+                    mock.patch.object(pcg, "customer_outputs", return_value=outputs), \
+                    mock.patch.object(pcg.subprocess, "run", side_effect=run) as ssh:
+                self.assertEqual(pcg.main(["bubblewrap-only", "c235hc", SHA]), 13 if matches else 1)
+                self.assertEqual(ssh.call_count, int(matches))
+
+    def test_package_worker_commits_only_a_clean_single_install_under_lock(self):
+        for case in ("install", "installed", "dirty", "untrusted", "mixed", "broken", "extra"):
+            with self.subTest(case=case):
+                events = []
+
+                @contextlib.contextmanager
+                def lock():
+                    events.append("lock")
+                    yield
+                    events.append("unlock")
+
+                pkg = types.SimpleNamespace(is_installed=case == "installed", marked_install=True, mark_install=mock.Mock(),
+                    candidate=types.SimpleNamespace(origins=[types.SimpleNamespace(trusted=case != "untrusted", origin="Ubuntu")]))
+                if case == "mixed":
+                    pkg.candidate.origins.append(types.SimpleNamespace(trusted=True, origin="Other"))
+                cache = mock.MagicMock(broken_count=int(case == "broken"))
+                cache.__getitem__.side_effect = {"bubblewrap": pkg}.__getitem__
+                cache.get_changes.return_value = [pkg, object()] if case == "extra" else [pkg]
+                cache.commit.side_effect = lambda **kw: events.append(("commit", kw["allow_unauthenticated"])) or True
+                modules = {"apt": types.SimpleNamespace(Cache=lambda **kw: cache), "apt_pkg": types.SimpleNamespace(SystemLock=lock),
+                           "subprocess": types.SimpleNamespace(STDOUT=object(),
+                               check_output=lambda *a, **kw: b"pending" if case == "dirty" else b"",
+                               run=lambda cmd, **kw: events.append(cmd[-2:]))}
+                with mock.patch.dict(pcg.sys.modules, modules), mock.patch.dict(pcg.os.environ):
+                    if case in ("install", "installed"):
+                        exec(pcg.BUBBLEWRAP_ONLY, {})
+                        expected = [("commit", False)] if case == "install" else []
+                        self.assertEqual(events, ["lock", *expected, ["/usr/bin/bwrap", "--version"], "unlock"])
+                    else:
+                        with self.assertRaisesRegex(SystemExit, "stopped before install"):
+                            exec(pcg.BUBBLEWRAP_ONLY, {})
+                        cache.commit.assert_not_called()
+
     def test_root_only(self):
         with mock.patch.object(pcg.os, "geteuid", return_value=1000), \
                 mock.patch.object(pcg.subprocess, "run") as run:
@@ -53,6 +432,20 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
                 self.assertEqual(pcg.main(argv), 1, argv)
             run.assert_not_called()
 
+    def test_refused_for_a_code_and_data_pair_the_code_does_not_support(self):
+        # docs/code-data-contract.md: the code commit's forms.py decides.
+        for customer_file, forms in (("form: 9\nid: c0test\nlogin: email_code\n", True),
+                                     ("id: c0test\nlogin: email_code\n", False)):
+            rs, work, secrets = self.fake(customer_file=customer_file, forms=forms)
+            with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run") as run:
+                self.assertEqual(pcg.main(["apply", "c0test", SHA]), 1, customer_file)
+            run.assert_not_called()
+        for customer_file in ("id: c0test\nlogin: email_code\n", "form: 1\nid: c0test\nlogin: email_code\n"):
+            with tempfile.TemporaryDirectory() as dest:
+                os.makedirs(os.path.join(dest, "scripts", "customers"))
+                shutil.copy(os.path.join(ROOT, "scripts", "customers", "forms.py"), os.path.join(dest, "scripts", "customers"))
+                self.assertIn(pcg.check_form(dest, customer_file), (0, 1))
+
     def test_refused_without_the_backup_key_or_the_tunnel_token(self):
         for backup, outputs in ((None, OUTPUTS), ("r2_access_key_id=id-1\n", OUTPUTS),
                                 ("r2_access_key_id=id-1\nr2_secret_access_key=sec-1\n", {"host_secrets": {"value": {}}})):
@@ -65,6 +458,60 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
 
             with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run", side_effect=run):
                 self.assertEqual(pcg.main(["apply", "c0test", SHA]), 1, backup)
+
+    def test_the_box_router_key_goes_to_the_secrets_file_only_when_the_router_made_one(self):
+        for router, expect in ((None, None), ("CLAWROUTER_API_KEY=cr_synthetic-box-key\n", "cr_synthetic-box-key"),
+                               ("CLAWROUTER_API_KEY=\n", "refused"), ("OTHER=x\n", "refused")):
+            rs, work, secrets = self.fake()
+            if router is not None:
+                with open(os.path.join(secrets, "c0test-router.env"), "w") as f:
+                    f.write(router)
+            seen = {}
+
+            def run(cmd, **kw):
+                if cmd[0] == pcg.PLATFORM_TOFU:
+                    return types.SimpleNamespace(returncode=0, stdout=json.dumps(OUTPUTS).encode())
+                with open(json.loads(cmd[3])["openclaw_gateway_controller_secrets"]) as f:
+                    seen["secrets"] = json.load(f)
+                self.assertNotIn("cr_synthetic", " ".join(cmd))
+                return types.SimpleNamespace(returncode=0)
+
+            with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run", side_effect=run):
+                code = pcg.main(["check", "c0test", SHA])
+            if expect == "refused":
+                self.assertEqual(code, 1, router)
+                self.assertNotIn("secrets", seen)
+            else:
+                self.assertEqual(code, 0, router)
+                self.assertEqual(seen["secrets"].get("clawrouter_api_key"), expect)
+
+    def test_the_box_twilio_token_goes_to_the_secrets_file_only_when_twilio_box_made_one(self):
+        sid, token = "AC" + "1" * 32, "f" * 32
+        for env, expect in ((None, None), (f"TWILIO_ACCOUNT_SID={sid}\nTWILIO_AUTH_TOKEN={token}\n", token),
+                            (f"TWILIO_ACCOUNT_SID={sid}\n", "refused"), ("TWILIO_AUTH_TOKEN=x\n", "refused")):
+            rs, work, secrets = self.fake()
+            if env is not None:
+                with open(os.path.join(secrets, "c0test-twilio.env"), "w") as f:
+                    f.write(env)
+            seen = {}
+
+            def run(cmd, **kw):
+                if cmd[0] == pcg.PLATFORM_TOFU:
+                    return types.SimpleNamespace(returncode=0, stdout=json.dumps(OUTPUTS).encode())
+                with open(json.loads(cmd[3])["openclaw_gateway_controller_secrets"]) as f:
+                    seen["secrets"] = json.load(f)
+                self.assertNotIn(token, " ".join(cmd))
+                return types.SimpleNamespace(returncode=0)
+
+            with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run", side_effect=run):
+                code = pcg.main(["check", "c0test", SHA])
+            if expect == "refused":
+                self.assertEqual(code, 1, env)
+                self.assertNotIn("secrets", seen)
+            else:
+                self.assertEqual(code, 0, env)
+                self.assertEqual(seen["secrets"].get("twilio_auth_token"), expect)
+                self.assertEqual(seen["secrets"].get("twilio_account_sid"), sid if expect else None)
 
     def test_runs_the_fixed_playbook_for_one_customer_with_secrets_in_a_file_never_in_argv(self):
         rs, work, secrets = self.fake()
@@ -101,7 +548,7 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
         self.assertEqual(self.custody_calls, [("c0test", False)])
         self.assertNotIn("sec-1", " ".join(seen["cmd"]))
         self.assertNotIn("tun-1", " ".join(seen["cmd"]))
-        # platform#986: the build service token reaches cloudflared only
+        # The build service token reaches cloudflared only
         # through the run's environment, never argv or the secrets file.
         self.assertEqual(seen["env"]["TUNNEL_SERVICE_TOKEN_ID"], "svc-id-1.access")
         self.assertEqual(seen["env"]["TUNNEL_SERVICE_TOKEN_SECRET"], "svc-secret-1")
@@ -212,6 +659,88 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
         self.assertIs(extra["openclaw_gateway_backup_now"], True)
         self.assertIn(("customer-c0test", False), rs.locks)
         self.assertNotIn("openclaw_gateway_restore_test", extra)
+
+    def test_backup_jobs_run_the_backup_jobs_tag_with_their_own_folder(self):
+        # platform#1052: one console ask, one fixed mode; restore takes one listed key.
+        for argv, job, tags in ((["backup-on", "c0test", "main"], "on", "preflight,backup-jobs"),
+                                (["backup-off", "c0test", "main"], "off", "preflight,backup-jobs"),
+                                (["export", "c0test", "main"], "export", "preflight,backup-jobs"),
+                                (["backup-list", "c0test", "main"], "list", "preflight,backup-jobs"),
+                                (["restore", "c0test", "main", "20261117T060000Z-a1b2c3d4.tar.gz"], "restore",
+                                 "preflight,backup-jobs,config,checks")):
+            rs, work, secrets = self.fake()
+            seen = {}
+            out = os.path.join(work, "backups", "c0test")
+            os.makedirs(out)
+            with open(os.path.join(out, "export.tar.gz"), "w") as f:
+                f.write("an old export")
+
+            def run(cmd, **kw):
+                if cmd[0] == pcg.PLATFORM_TOFU:
+                    return types.SimpleNamespace(returncode=0, stdout=json.dumps(OUTPUTS).encode())
+                seen.update(cmd=cmd)
+                return types.SimpleNamespace(returncode=0)
+
+            with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run", side_effect=run):
+                self.assertEqual(pcg.main(argv), 0, argv)
+            self.assertEqual(seen["cmd"][4:], ["--tags", tags])
+            extra = json.loads(seen["cmd"][3])
+            self.assertEqual((extra["openclaw_gateway_backup_job"], extra["openclaw_gateway_backup_out"]), (job, out))
+            self.assertEqual(extra.get("openclaw_gateway_restore_point"),
+                             "20261117T060000Z-a1b2c3d4.tar.gz" if job == "restore" else None)
+            self.assertEqual(os.listdir(out), [], "a file of the last job is still there")
+            self.assertEqual(os.stat(out).st_mode & 0o777, 0o700)
+
+    def test_an_import_moves_the_uploaded_archive_into_its_job_folder(self):
+        rs, work, secrets = self.fake()
+        seen = {}
+        upload = os.path.join(work, "imports", "c0test")
+        os.makedirs(upload)
+        with open(os.path.join(upload, "import.tar.gz"), "w") as f:
+            f.write("a stock archive")
+
+        def run(cmd, **kw):
+            if cmd[0] == pcg.PLATFORM_TOFU:
+                return types.SimpleNamespace(returncode=0, stdout=json.dumps(OUTPUTS).encode())
+            seen.update(cmd=cmd, files=os.listdir(os.path.join(work, "backups", "c0test")))
+            return types.SimpleNamespace(returncode=0)
+
+        with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run", side_effect=run):
+            self.assertEqual(pcg.main(["import", "c0test", "main"]), 0)
+        self.assertEqual(seen["cmd"][4:], ["--tags", "preflight,backup-jobs,config,backups,checks"])
+        extra = json.loads(seen["cmd"][3])
+        self.assertEqual(extra["openclaw_gateway_backup_job"], "import")
+        self.assertNotIn("openclaw_gateway_restore_point", extra)
+        self.assertEqual(seen["files"], ["import.tar.gz"])
+        self.assertEqual(os.listdir(upload), [])
+
+    def test_an_import_with_no_upload_runs_nothing(self):
+        rs, work, secrets = self.fake()
+        ran = []
+
+        def run(cmd, **kw):
+            if cmd[0] == pcg.PLATFORM_TOFU:
+                return types.SimpleNamespace(returncode=0, stdout=json.dumps(OUTPUTS).encode())
+            ran.append(cmd)
+            return types.SimpleNamespace(returncode=0)
+
+        with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run", side_effect=run):
+            with self.assertRaises(SystemExit):
+                pcg.main(["import", "c0test", "main"])
+        self.assertFalse([c for c in ran if c[0] == "ansible-playbook"])
+
+    def test_a_restore_takes_exactly_one_listed_backup_key(self):
+        with mock.patch.object(pcg.os, "geteuid", return_value=0):
+            for argv in (["restore", "c0test", "main"], ["restore", "c0test", "main", "latest"],
+                         ["restore", "c0test", "main", "../20261117T060000Z-a1b2c3d4.tar.gz"],
+                         ["export", "c0test", "main", "20261117T060000Z-a1b2c3d4.tar.gz"],
+                         ["import", "c0test", "main", "20261117T060000Z-a1b2c3d4.tar.gz"]):
+                with self.assertRaises(SystemExit, msg=argv):
+                    pcg.main(argv)
+        for target in ("maintenance", "team"):
+            with self.assertRaises(SystemExit):
+                pcg.run_gateway("export", pcg.MAINTENANCE_HOST if target == "maintenance" else pcg.TEAM_HOST, SHA,
+                                maintenance=target == "maintenance", team=target == "team")
 
     def test_a_writing_run_uses_the_fixed_checkout_and_removes_left_read_checkouts(self):
         rs, work, secrets = self.fake()
@@ -709,6 +1238,8 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
             if cmd[0] == pcg.PLATFORM_TOFU:
                 return types.SimpleNamespace(returncode=0, stdout=json.dumps(outputs or self.V2_OUTPUTS).encode())
             seen["cmd"] = cmd
+            if mode == "support":
+                return types.SimpleNamespace(returncode=0)
             users_file = cmd[5].removeprefix("@")
             seen["mode"] = os.stat(users_file).st_mode & 0o777
             with open(users_file) as f:
@@ -718,9 +1249,21 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
 
         lists = users if users is not None else {"users": ["ann@quarry.example"], "administrators": ["bob@quarry.example"]}
         with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run", side_effect=run), \
-                mock.patch.object(pcg, "keycloak_box_users", return_value=lists) as kc:
+                mock.patch.object(pcg, "keycloak_box_users", return_value=lists) as kc, \
+                mock.patch.object(pcg, "keycloak_support_expiry", return_value=""):
             code = pcg.main([mode, "b4x9tz", SHA])
         return code, seen, kc, rs
+
+    def test_support_is_only_a_principals_job_and_never_initializes_box_secrets(self):
+        outputs = json.loads(json.dumps(self.V2_OUTPUTS))
+        outputs["gateways"]["value"]["b4x9tz"]["ssh_ca_key"] = "ssh-ed25519 AAAAAAAAAAAAAAAAAAAAAAAA"
+        with mock.patch.object(pcg, "router_key", side_effect=AssertionError("router read")), mock.patch.object(pcg, "twilio_box", side_effect=AssertionError("Twilio read")):
+            code, seen, kc, rs = self.run_v2("support", outputs=outputs)
+        self.assertEqual(code, 0)
+        kc.assert_not_called()
+        self.assertEqual(seen["cmd"][-4:], ["--tags", "support", "--skip-tags", "base"])
+        self.assertEqual(json.loads(seen["cmd"][3])["openclaw_gateway_support_expiry"], "")
+        self.assertIn(("customer-b4x9tz", False), rs.locks)
 
     def test_arcforge_box_gets_its_keycloak_list_in_a_private_file(self):
         for mode in ("apply", "users", "check"):
@@ -740,6 +1283,19 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
             if mode == "apply":
                 self.assertEqual(len(seen["cmd"]), 6, "apply runs the whole playbook")
         self.assertEqual(seen["cmd"][6:], ["--check", "--diff"])
+
+    def test_update_runs_stock_update_then_our_box_settings_on_a_customer_box_only(self):
+        code, seen, kc, rs = self.run_v2("update")
+        self.assertEqual(code, 0)
+        self.assertIs(json.loads(seen["cmd"][3])["openclaw_gateway_update_now"], True)
+        self.assertEqual(seen["cmd"][6:], ["--tags", "preflight,update,config,checks"])
+        self.assertIn(("customer-b4x9tz", False), rs.locks)
+        # A team or maintenance host keeps its reviewed release pin.
+        for host, team in ((pcg.TEAM_HOST, True), (pcg.MAINTENANCE_HOST, False)):
+            with mock.patch.object(pcg, "load_role_self") as owner:
+                with self.assertRaises(SystemExit):
+                    pcg.run_gateway("update", host, SHA, team=team, maintenance=not team)
+                owner.assert_not_called()
 
     def test_box_built_for_another_account_is_refused(self):
         outputs = json.loads(json.dumps(self.V2_OUTPUTS))
@@ -814,6 +1370,26 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
                 {"email": "bob@quarry.example", "enabled": True, "emailVerified": True}])),
         ]
 
+    def test_support_grant_reader_closes_missing_ended_expired_and_corrupt_grants(self):
+        from datetime import datetime, timedelta, timezone
+        now = datetime.now(timezone.utc)
+        stamp = lambda d: d.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        grant = {"at": stamp(now - timedelta(seconds=1)), "until": stamp(now + timedelta(hours=1)),
+                 "granted_by": "11111111-1111-4111-8111-111111111111", "reason": "SSH proof"}
+        for change, expected in [({}, (now + timedelta(hours=1, seconds=-1)).strftime("%Y%m%d%H%M%S")),
+                                 ({"until": None}, ""), ({"until": stamp(now - timedelta(seconds=1))}, ""),
+                                 ({"until": stamp(now + timedelta(days=8))}, ""), ({"granted_by": "bad"}, "")]:
+            group = {"attributes": {"support_grant": [json.dumps({**grant, **change})]}}
+            call = mock.Mock(return_value=group)
+            with self.subTest(change=change), mock.patch.object(pcg, "keycloak_org", return_value=(call, self.ORG)):
+                self.assertEqual(pcg.keycloak_support_expiry("cqrs00", "b4x9tz"), expected)
+            self.assertIn("briefRepresentation=false", call.call_args.args[1])
+        for group in (None, {}, {"attributes": {"support_grant": ["broken"]}}):
+            with mock.patch.object(pcg, "keycloak_org", return_value=(mock.Mock(return_value=group), self.ORG)):
+                self.assertEqual(pcg.keycloak_support_expiry("cqrs00", "b4x9tz"), "")
+        with mock.patch.object(pcg, "keycloak_org", side_effect=ValueError("offline")), self.assertRaises(ValueError):
+            pcg.keycloak_support_expiry("cqrs00", "b4x9tz")
+
     def test_keycloak_box_users_reads_the_two_box_groups(self):
         asked, bao, https = self.keycloak(self.replies())
         with bao, https:
@@ -826,6 +1402,17 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
         asked, bao, https = self.keycloak(self.replies(operate=[], admins=[]))
         with bao, https:
             self.assertEqual(pcg.keycloak_box_users("cqrs00", "b4x9tz"), {"users": [], "administrators": []})
+
+    def test_a_billing_lock_empties_the_lists_without_asking_keycloak(self):
+        asked, bao, https = self.keycloak(self.replies())
+        with tempfile.TemporaryDirectory() as locks, bao, https, mock.patch.object(pcg, "BILLING_LOCKS", locks):
+            marker = os.path.join(locks, "b4x9tz")
+            with open(marker, "w") as f:
+                f.write('{"since": 1}')
+            self.assertEqual(pcg.keycloak_box_users("cqrs00", "b4x9tz"), {"users": [], "administrators": []})
+            self.assertEqual(asked, [])
+            os.unlink(marker)
+            self.assertEqual(pcg.keycloak_box_users("cqrs00", "b4x9tz")["administrators"], ["bob@quarry.example"])
 
     def test_keycloak_box_users_fails_closed(self):
         for name, replies in [
@@ -889,7 +1476,8 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 pcg.keycloak_new_box(*args)
 
-    def fake(self, on_main_status="identical", backup="r2_access_key_id=id-1\nr2_secret_access_key=sec-1\n"):
+    def fake(self, on_main_status="identical", backup="r2_access_key_id=id-1\nr2_secret_access_key=sec-1\n",
+             customer_file="id: c0test\nlogin: email_code\n", forms=True):
         work = tempfile.mkdtemp()
         secrets = tempfile.mkdtemp()
         if backup is not None:
@@ -910,7 +1498,11 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
             os.makedirs(os.path.join(dest, "ansible"), exist_ok=True)
             os.makedirs(os.path.join(dest, "customers"), exist_ok=True)
             with open(os.path.join(dest, "customers", "c0test.yaml"), "w") as f:
-                f.write("id: c0test\nlogin: email_code\n")
+                f.write(customer_file)
+            if forms:  # the code commit's form list, as on main
+                os.makedirs(os.path.join(dest, "scripts", "customers"), exist_ok=True)
+                shutil.copy(os.path.join(ROOT, "scripts", "customers", "forms.py"),
+                            os.path.join(dest, "scripts", "customers", "forms.py"))
 
         tools = types.SimpleNamespace(
             installation_token=lambda perms: "t",
@@ -957,6 +1549,13 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
     def custody(self, client, initialize):
         self.custody_calls = getattr(self, "custody_calls", []) + [(client, initialize)]
         return {"backup_passphrase": "SYNTHETIC-CUSTOMER-RECOVERY"}
+
+
+def load_tests(loader, tests, pattern):
+    # Include the offline pilot proof in the existing gateway CI entry point.
+    pilot_cases = load("support_pilot_cases", os.path.join(HERE, "support-pilot-cases.py"))
+    tests.addTests(loader.loadTestsFromModule(pilot_cases))
+    return tests
 
 
 if __name__ == "__main__":

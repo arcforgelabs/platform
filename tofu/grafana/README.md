@@ -1,7 +1,5 @@
 # Grafana Cloud alerts
 
-Related: [arcforgelabs/platform#155](https://github.com/arcforgelabs/platform/issues/155),
-[arcforgelabs/platform#185](https://github.com/arcforgelabs/platform/issues/185).
 
 This stack is the rule engine and the router for Arc Forge's own alerts, on
 Grafana Cloud stack `arcforgelabs`. Some hand-made parts are still outside it
@@ -12,17 +10,19 @@ Design: "Grafana phone pager" (12 Nov 2026). It supersedes
 [`docs/plans/monitoring-plan.md`](../../docs/plans/monitoring-plan.md).
 
 The state is encrypted and the stack is class main: plan and apply only on
-prod-forge-gateway with `sudo -n platform-tofu plan|apply tofu/grafana`, with a
+prod-forge-gateway with `sudo -n platform-tofu plan tofu/grafana` and
+`sudo -n platform-tofu apply tofu/grafana <main commit>`, with a
 Deploy record ([tracking](../../docs/tracking.md)).
 
 | File | What it holds |
 |---|---|
 | `security.tf` | Contact points, the notification tree, the security rules and the rule group for all folders |
-| `irm.tf` | Grafana IRM: integration, escalation chain, Samuel's personal rules. Off until `irm_enabled` |
+| `irm.tf` | Grafana IRM: integration and escalation chain (Samuel's personal rules are hand-set, Phone hand steps). Off until `irm_enabled` |
+| `sentry.tf` | Sentry data source and the console rules (Sentry gate below). Off until `sentry_enabled` |
 | `keycloak.tf`, `health.tf`, `synthetic.tf` | Keycloak, host health and Synthetic Monitoring rules |
 | `secrets.tf` | Key expiry rules from the secret register (Key expiry family below) |
 | `alloy.tf` | One write-only push token per host for Grafana Alloy |
-| `tests/irm.tftest.hcl`, `tests/secrets.tftest.hcl` | Plan tests against a fake provider (`tofu test`, no credential) |
+| `tests/irm.tftest.hcl`, `tests/secrets.tftest.hcl`, `tests/sentry.tftest.hcl` | Plan tests against a fake provider (`tofu test`, no credential) |
 
 ## Routing tree
 
@@ -41,9 +41,37 @@ Grafana alert rule (label severity)
   +-- severity=high ------> samuel-high --> email "[high]"
   |     group by alertname, wait 30s, group 5m, repeat 12h
   +-- severity=warning ---> samuel-high --> email "[warning]"
-  |     group by alertname, wait 5m, group 24h, repeat 24h
+  |     group by alertname, wait 5m, group 1d, repeat 1d
   +-- no severity label --> root route: samuel-high
+        (severity=info, "New purchase", falls here: email "[info]")
 ```
+
+## Grafana Cloud spend
+
+Grafana Cloud Pro includes 10,000 metric series. Each 1,000 more cost US$6.50
+a month, billed on the 95th percentile of the month. Grafana Cloud has no
+self-serve spend cap, so two guards stand in for one:
+
+- Alerts in `security.tf`. Two are high (email):
+  "Grafana Cloud series near allowance" (billed series over
+  `var.series_budget`) and "Grafana Cloud overage growing" (the month's
+  overage is over `var.overage_warn_usd` and rose more than US$1 in 6 hours).
+  One is critical (phone), at Samuel's request (17 Nov 2026):
+  "Grafana Cloud spend over limit" (plan `var.plan_usd` plus overage is over
+  `var.spend_page_usd`, US$120). Acknowledge it in IRM after you act; it
+  stays above the limit until the month resets.
+- A `sample_limit` on every Alloy scrape
+  (`ansible/roles/security-agent/files/alloy`). A scrape over its limit
+  fails, and "Alloy scrape failing" names the box and the job.
+
+When one fires:
+
+1. Find the source: in Explore, `sort_desc(count by (job, host) ({collector="alloy"}))`
+   on `grafanacloud-prom`, and the billed numbers on `grafanacloud-usage`.
+2. Cut it at the source in the Alloy files (a keep rule or a longer scrape
+   interval), by pull request, then a security-agent role run.
+3. Adaptive Metrics recommendations are a second step, reviewed against the
+   alert rules. Do not use "Apply all".
 
 ## Severities
 
@@ -82,7 +110,8 @@ field) and date. The runbook is the secret register README.
 "Key register not read" has the no-data state OK. Its query finds a timer
 that never started. The second half of the query is 1 while the gateway's
 Alloy sends `up`. A no-data state of Alerting would also fire each time the
-gateway's Alloy is silent. "Host silent" already pages for that. It would
+gateway's Alloy is silent. "Host silent" (high, 15 minutes) and "Gateway
+silent" (critical, 5 minutes, security.tf) already cover that. It would
 also fire before Alloy runs on the gateway (Deploy #728). So a silent
 gateway pages once, and this rule waits for Alloy.
 
@@ -104,7 +133,7 @@ Expected at the first read:
 
 | Variable | Default | Use |
 |---|---|---|
-| `irm_enabled` | `false` | False: the plan creates no IRM resource and adds no `oncall` block. `samuel-critical` sends email only. |
+| `irm_enabled` | `true` (since Order step 10) | False: the plan creates no IRM resource and adds no `oncall` block. `samuel-critical` sends email only. Set it false to turn the pager off. |
 | `irm_username` | `""` | Samuel's Grafana login. It is not secret, but it stays out of git like `samuel_email`. The plan stops when `irm_enabled` is true and this is empty. |
 
 Samuel places `TF_VAR_irm_username` from his workstation, as for
@@ -168,7 +197,7 @@ in Grafana, the IRM app and the email.
 
 ## Permissions
 
-IRM resources need IRM roles on the existing Grafana service account
+IRM resources need IRM roles on the existing Grafana service account `tofu-grafana-apply`
 (`grafana-tokens` in [`docs/secrets/register.toml`](../../docs/secrets/register.toml)).
 No new key. Do not give it more than this list:
 
@@ -176,13 +205,28 @@ No new key. Do not give it more than this list:
 |---|---|
 | Integrations Editor | `grafana_oncall_integration` and its default route |
 | Escalation Chains Editor | `grafana_oncall_escalation_chain`, `grafana_oncall_escalation` |
-| User Settings Admin | `data.grafana_oncall_user` and Samuel's `grafana_oncall_user_notification_rule` rows |
+| User Settings Admin | `data.grafana_oncall_user` (the chain pages Samuel by this user) |
 
 Samuel adds these roles in the Grafana console before the first plan with
 `irm_enabled = true`. A missing role can show at plan (the user lookup, and
 the refresh after the first apply) or at apply (create). If a plan or apply
 asks for a role not in this list, stop and ask Samuel. Do not widen the
 account to get past the refusal.
+
+### Read-only plan login
+
+`plan/grafana.env` holds its own Grafana Cloud access policy token
+(`grafana-plan-cloud-read` in the register). Without it, `tofu-plan-grafana`
+stops at `data.grafana_cloud_stack.this`. The apply token in
+`apply/grafana.env` never goes into the plan file (`place-key --copy`
+refuses it).
+
+| # | Who | Step |
+|---|---|---|
+| 1 | Arc (browser, `/desktop` on a seat where Samuel is signed in to Grafana Cloud) | Grafana Cloud portal, Administration, Access policies: new policy `tofu-grafana-plan`, realm the organization (the Cloud API reads the stack and its access policies there), scopes `stacks:read`, `accesspolicies:read` and `stack-plugins:read` only. Add a token `tofu-grafana-plan` that expires in 12 months |
+| 2 | Arc | From the seat clipboard: `xclip -o -selection clipboard \| ssh prod-forge-gateway sudo -n place-key plan/grafana.env GRAFANA_CLOUD_ACCESS_POLICY_TOKEN`. Then clear the clipboard |
+| 3 | Agent | A pull request moves the register row to `live`, with `made` and `expires` |
+| 4 | Arc | `tofu-plan-grafana <main commit>` reads the stack. If the plan asks for a scope not in step 1, stop and ask Samuel. Do not widen the policy |
 
 ## Order
 
@@ -195,7 +239,7 @@ account to get past the refusal.
 | 5 | Agent | Done in code: `platform-wazuh alloy-pause` (Arc: `wazuh-alloy-pause`) stops Alloy on wazuh-1 for a fixed 20 minutes. wazuh-1's own timer starts it again. 20, not 15: the rule counts 15 minutes of lines, and Alloy sends the missed lines when it starts, so a 15-minute pause can end before the rule fires. Gate test 6 uses it. |
 | 6 | Agent | Run the gateway-runner role on the merge commit (`sudo -n platform-role-self <merge commit>`), with a Deploy record. This installs the new `place-key`, which accepts `TF_VAR_irm_username`. |
 | 7 | Agent | Watch the Wazuh high and critical volume by email for 24 hours. Include the gateway file watch (see below). |
-| 8 | Samuel | On the billing page of the stack, confirm that the IRM users included in Pro cover him. The expected extra cost is US$0, but this is not confirmed. Add the IRM roles above. |
+| 8 | Samuel | On the billing page of the stack, confirm that the IRM users included in Pro cover him. Add the IRM roles above. Done 12 Nov 2026: Cloud Pro includes 3 Grafana and IRM users (US$0 extra for him), and the roles are on `tofu-grafana-apply`. |
 | 9 | Samuel | Phone hand steps below. Then place `TF_VAR_irm_username` (IRM gate above). |
 | 10 | Agent | A pull request sets `irm_enabled = true`. Plan by hand, then apply, with a Deploy record. |
 | 11 | Samuel and agent | Gate tests 1 to 14 below, on the same Deploy record. Do not call the pager live before each of these lines passes, the OpenBao lines too. Gate tests 15 to 17 are for the key family (step 15). |
@@ -233,8 +277,9 @@ dynamic user, so it adds no line to `/etc/passwd` or `/etc/group`.
 4. In the app settings, turn on "Override Do Not Disturb" for important notifications.
 5. In your IRM profile, add your phone number and verify it (for the phone call step).
 6. Send the in-app test notification, with Do Not Disturb on. It must arrive.
-7. After the apply, check your important notification rules. They must be exactly: critical push, wait 5 minutes, phone call. Other important rules are not code. Import them and remove them by pull request.
-8. After each page: acknowledge it to stop the chain. When you have dealt with it, resolve the alert group in the app. Nothing resolves it for you.
+7. Set your important notification rules on the IRM web page (your user page, Important notifications): critical push ("Mobile push important"), wait 5 minutes, phone call. They are not code: the provider manages personal rules only with a separate IRM API token, and Samuel chose no new key for them (17 Nov 2026). The phone app cannot delete a step; use the web page.
+8. After the apply, check the important list again. It must be exactly: critical push, wait 5 minutes, phone call (gate test 2).
+9. After each page: acknowledge it to stop the chain. When you have dealt with it, resolve the alert group in the app. Nothing resolves it for you.
 
 ## Gate test
 
@@ -259,6 +304,36 @@ Record each line on one Deploy record.
 | 15 | Key family: the first register read after the role run (Order step 14). In Grafana Explore, query `arcforge_secret_register_rows` and `arcforge_secret_register_last_run_timestamp_seconds` for host `prod-forge-gateway` | The rows equal the count from `expiry-watch --check` at that commit. The last run is less than 1 hour old. `arcforge_secret_next_date_timestamp_seconds` has only the labels id, vendor, owner, kind, state, why and date (and the Alloy labels) |
 | 16 | A real row with a next date 30 days away or less. If none exists at test time, do test 17 with a date 10 days ahead first | One `[high] Key due within 30 days` email that names the key id, owner, why and date |
 | 17 | A forced near date: a pull request adds `check_by` with the day before the test to one live row that Samuel chooses (an early check of that key), then a role run. Then revert it by pull request and run the role again | "Key past its date" about 10 minutes after the first read: email, and a page once IRM is on. Samuel acknowledges the page in the app: IRM gets no resolve message. Expect a critical email each hour until the second role run. Then the alert resolves in Grafana. To keep it to email, do this test before step 10 |
+
+## Sentry gate
+
+Samuel chose on 14 November 2026: console errors go to Sentry, and Grafana
+reads Sentry and sends the alerts. The console side is `ui/worker/errors.ts`
+and `tofu/console` `sentry_dsn`. This stack adds, when `sentry_enabled` is
+true:
+
+| Part | What it does |
+|---|---|
+| Plugin `grafana-sentry-datasource` | The official Sentry data source, from the Grafana catalogue (`sentry_plugin_version`) |
+| Data source `Sentry` (uid `arcforge-sentry`) | Reads organisation `arcforgelabs` with a read-only token |
+| Folder `arcforge-console`, rule "Console error" | A console issue Sentry first saw in the last 15 minutes, not a purchase notice: `high`, email |
+| Rule "New purchase" | A paid order: the console Worker sends one Sentry message per order (tag `notice:purchase`, plan and live/test mode only). `info`, email by the root route |
+| Rule "Sentry use past the upgrade line" | More than 2,500 errors kept in 30 days, all projects: `warning`. Samuel's rule: then ask to move to the Sentry Team plan |
+
+Order (one Deploy record, after this change merges):
+
+| # | Who | Step |
+|---|---|---|
+| 1 | Arc (browser) | In Sentry, make project `console` (platform JavaScript React, team `arc-forge-labs`). Copy its numeric id and its address (Settings, Client Keys). Neither is secret |
+| 2 | Arc (browser) | In Sentry: Settings, Developer Settings, Custom Integrations, new internal integration `Grafana`, Read on Project, Issue & Event and Organization only. Make a token. Place it with `place-key plan/grafana.env TF_VAR_sentry_read_token` and the same for `apply/grafana.env` (64 hex, or with the `sntryi_` prefix; needs a gateway-runner role run on the merge commit for the new `place-key`). Record row `sentry-grafana-read` |
+| 3 | Samuel (console click) | Grafana Cloud portal: the access policy of `GRAFANA_CLOUD_ACCESS_POLICY_TOKEN` adds `stack-plugins:read` and `stack-plugins:write`. Same token, no new key |
+| 4 | Samuel (console click) | Grafana: service account `tofu-grafana-apply` adds the role Data sources Writer. No new key |
+| 5 | Agent | A pull request sets `sentry_enabled = true` and `sentry_console_project_id`, and `tofu/console` `sentry_dsn`. Plan here: expected 4 add (plugin, data source, folder, rule group), nothing else |
+| 6 | Arc | Apply `tofu/grafana`, then `tofu/console` (its plan: the Worker gets `SENTRY_DSN`) |
+| 7 | Samuel and Arc | Test: in the console, open a page that throws a test error (or let Arc run one from the browser console). Sentry shows one issue in `console` with no email, cookie or query string. Within 20 minutes a `[high] Console error` email arrives |
+
+Undo: `sentry_enabled = false` and empty `sentry_dsn`, plan and apply both
+stacks. Then delete the integration token in Sentry.
 
 ## Retire after phone test
 

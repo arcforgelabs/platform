@@ -15,6 +15,17 @@ const alertTone = {
 
 // The page frame for every sign-in page: mark, card, message, footer.
 // Based on keycloakify/login/Template (MIT), restyled for Arc Forge.
+// The footer links wait for V1: the privacy and service status pages are
+// not ready (Samuel, 15 Nov 2026). Turn them on in V1 by setting this to
+// true.
+const showFooterLinks = false
+const footerLinks = showFooterLinks
+  ? [
+      { href: 'https://arcforge.au/privacy', label: 'Privacy' },
+      { href: 'https://status.arcforge.au', label: 'Service status' },
+    ]
+  : []
+
 export default function Template(props: TemplateProps<KcContext, I18n>) {
   const {
     displayInfo = false,
@@ -43,35 +54,58 @@ export default function Template(props: TemplateProps<KcContext, I18n>) {
     auth !== undefined && auth.showUsername && !auth.showResetCredentials
 
   return (
-    <div className='flex min-h-svh flex-col items-center bg-background px-4 py-10 text-foreground'>
-      <a
-        href={url.loginRestartFlowUrl}
-        className='mb-8 flex items-center gap-2.5 font-semibold tracking-tight'
-        aria-label='Arc Forge'
-      >
-        <ArcForgeMark aria-hidden className='size-8' />
-        Arc Forge
-      </a>
+    // Optical centre: the free space splits 2:3 above and below, so the
+    // card sits a little above the middle, where the eye puts the centre.
+    <div className='flex min-h-svh flex-col items-center bg-background px-4 text-foreground'>
+      <div aria-hidden className='min-h-8 flex-[2]' />
 
       <main className='w-full max-w-sm rounded-xl border bg-card p-6 text-card-foreground shadow-sm sm:p-8'>
-        <header className='mb-6'>
-          {showUsername ? (
-            <div className='flex items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm'>
+        <a
+          href={url.loginRestartFlowUrl}
+          className='mb-6 flex w-fit items-center gap-2 text-sm font-semibold tracking-tight'
+          aria-label='Arc Forge'
+        >
+          <ArcForgeMark aria-hidden className='size-6' />
+          Arc Forge
+        </a>
+
+        {/* Every step has a title (Google, Microsoft, GitHub, Stripe). After
+            the email step, the account chip sits under it: the person sees
+            which account this is, and the chip is the way to change it. */}
+        <header className='mb-6 flex flex-col items-start gap-3'>
+          <h1 id='kc-page-title' className='text-xl font-semibold'>
+            {headerNode}
+          </h1>
+          {showUsername && (
+            <a
+              id='reset-login'
+              href={url.loginRestartFlowUrl}
+              title='Use another account'
+              className='inline-flex max-w-full items-center gap-2 rounded-full border py-1 ps-1 pe-2.5 text-sm transition-colors hover:bg-accent'
+            >
+              <span
+                aria-hidden
+                className='grid size-6 shrink-0 place-items-center rounded-full bg-muted text-xs font-medium uppercase'
+              >
+                {(auth.attemptedUsername ?? '').trim().charAt(0)}
+              </span>
               <span id='kc-attempted-username' className='truncate'>
                 {auth.attemptedUsername}
               </span>
-              <a
-                id='reset-login'
-                href={url.loginRestartFlowUrl}
-                className='shrink-0 text-muted-foreground underline-offset-4 hover:text-foreground hover:underline'
+              <span className='sr-only'>, use another account</span>
+              <svg
+                aria-hidden
+                viewBox='0 0 24 24'
+                className='size-4 shrink-0 text-muted-foreground'
+                fill='none'
+                stroke='currentColor'
+                strokeWidth='2'
+                strokeLinecap='round'
+                strokeLinejoin='round'
               >
-                {msg('restartLoginTooltip')}
-              </a>
-            </div>
-          ) : (
-            <h1 id='kc-page-title' className='text-xl font-semibold'>
-              {headerNode}
-            </h1>
+                <path d='m6 9 6 6 6-6' />
+              </svg>
+            </a>
           )}
         </header>
 
@@ -114,15 +148,16 @@ export default function Template(props: TemplateProps<KcContext, I18n>) {
         )}
       </main>
 
-      <footer className='mt-8 flex flex-col items-center gap-3 text-xs text-muted-foreground'>
-        <div className='flex gap-4'>
-        <a href='https://arcforge.au/privacy' className='hover:text-foreground'>
-          Privacy
-        </a>
-        <a href='https://status.arcforge.au' className='hover:text-foreground'>
-          Service status
-        </a>
-        </div>
+      <footer className='mt-6 flex flex-col items-center gap-3 text-xs text-muted-foreground'>
+        {footerLinks.length !== 0 && (
+          <div className='flex gap-4'>
+            {footerLinks.map(({ href, label }) => (
+              <a key={href} href={href} className='hover:text-foreground'>
+                {label}
+              </a>
+            ))}
+          </div>
+        )}
         {enabledLanguages.length > 1 && (
           <nav
             aria-label={msgStr('languages')}
@@ -141,6 +176,8 @@ export default function Template(props: TemplateProps<KcContext, I18n>) {
           </nav>
         )}
       </footer>
+
+      <div aria-hidden className='min-h-8 flex-[3]' />
     </div>
   )
 }

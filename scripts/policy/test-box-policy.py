@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bad boxes that the box gate must stop (platform#254).
+"""Bad boxes that the box gate must stop.
 
     python3 -I scripts/policy/test-box-policy.py
 

@@ -901,6 +901,96 @@ async function verifyService(request, options) {
 }
 __name(verifyService, "verifyService");
 
+// vendor/openclaw-lobsterdex/shell-colors.json
+var shell_colors_default = {
+  crimson: "#ff4f40",
+  blue: "#4a7dfc",
+  gold: "#f4b840",
+  lumen: "#1d2f4e",
+  magma: "#241214",
+  oilslick: "#15171d",
+  aurora: "#dce6f0",
+  nebula: "#34255c",
+  banana: "#f7e27d",
+  mood: "var(--accent, #7f77dd)",
+  bee: "#f4c531",
+  rubberduck: "#ffd93b",
+  watermelon: "#3f9d63",
+  clawnstantine: "#7546a0",
+  clawiestardust: "#f4ddd1",
+  taylorpinch: "#efcc78",
+  clawtoodeetoo: "#e8edf1",
+  leonardodepinchy: "#ddc595",
+  shellvis: "#f0c49f",
+  alexandergrahamshell: "#d7c3a5",
+  clawtron: "#8d99a6",
+  selene: "#c9ced8",
+  geode: "#6b6474",
+  ghost: "#dce8f2",
+  glass: "#cfe4f4",
+  split: "#ff4f40",
+  sourdough: "#d9a662",
+  zombie: "#9db08a",
+  plush: "#e8967a",
+  balloon: "#ff5c8a",
+  cryptid: "#6e6257",
+  flatpack: "#d9c9a8",
+  tinfoil: "#9aa4ad",
+  actual: "#a63c28",
+  cottoncandy: "#f6a8c9",
+  disco: "#b8c4d8",
+  chimera: "#b0685a",
+  pixel: "#d84c3e",
+  blueprint: "#123a66",
+  phosphor: "#0d2415",
+  ascii: "var(--lob-ascii-ink, #d8dee6)",
+  portal: "#4a9df8",
+  notexture: "#ff00dc",
+  loading: "#3a4150",
+  eclipse: "#14161d",
+  heisenbug: "#262a33",
+  invisible: "rgba(127,140,160,0.07)",
+  retro: "#e8262c",
+  goldenretro: "#e8b422"
+};
+
+// worker/agent-appearance.ts
+var palettes = Object.keys(shell_colors_default);
+async function withAppearances(db, claws, records) {
+  if (!db || claws.length === 0) return claws;
+  const select = /* @__PURE__ */ __name(() => db.prepare(
+    "SELECT box_id, style, palette FROM agent_appearance WHERE box_id IN (SELECT value FROM json_each(?))"
+  ).bind(JSON.stringify(claws.map((c) => c.name))).all(), "select");
+  let saved = await select();
+  const known = new Set(saved.results.map((r) => r.box_id));
+  const missing = claws.filter((c) => !known.has(c.name));
+  if (missing.length) {
+    await db.batch(
+      missing.map(
+        (claw) => db.prepare(
+          `INSERT INTO agent_appearance (box_id, account_id, palette)
+       SELECT ?1, ?2, value FROM json_each(?3)
+       ORDER BY (SELECT COUNT(*) FROM agent_appearance WHERE account_id = ?2 AND palette = value), random()
+       LIMIT 1 ON CONFLICT(box_id) DO NOTHING`
+        ).bind(
+          claw.name,
+          records.find((r) => r.name === claw.name)?.account ?? "legacy",
+          JSON.stringify(palettes)
+        )
+      )
+    );
+    saved = await select();
+  }
+  const appearances = new Map(
+    saved.results.map(({ box_id, ...appearance }) => [box_id, appearance])
+  );
+  return claws.map((claw) => ({
+    ...claw,
+    appearance: appearances.get(claw.name)
+  }));
+}
+__name(withAppearances, "withAppearances");
+
 // worker/authz.ts
 var MATRIX = {
   "account.read": ["owner", "admin", "member"],
@@ -912,9 +1002,15 @@ var MATRIX = {
   "owners.manage": ["owner"],
   "boxes.read": ["owner", "admin", "member"],
   "boxes.users.manage": ["owner", "admin"],
+  "boxes.support.manage": ["owner", "admin"],
   "boxes.buy": ["owner"],
+  "local-gateways.manage": ["owner"],
+  // Back up, restore, delete and export a box (routes/backups.ts).
+  "boxes.backups.manage": ["owner", "admin"],
   // The account's sign-in rule (keycloak.ts): the Owner's choice.
-  "signin.manage": ["owner"]
+  "signin.manage": ["owner"],
+  // The card, the invoices and a cancel (Stripe customer portal).
+  "billing.manage": ["owner"]
 };
 function allowed(role, permission) {
   return MATRIX[permission].includes(role);
@@ -943,7 +1039,102 @@ function mayRemove(caller, target) {
 }
 __name(mayRemove, "mayRemove");
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/Types.js
+// worker/routes/context.ts
+var headers = {
+  "content-type": "application/json; charset=utf-8",
+  "cache-control": "no-store",
+  "x-content-type-options": "nosniff"
+};
+function json(body5, status2 = 200) {
+  return new Response(JSON.stringify(body5), { status: status2, headers });
+}
+__name(json, "json");
+
+// worker/cancel-feedback.ts
+var CANCEL_REASONS = [
+  ["too_expensive", "It costs too much"],
+  ["missing_features", "It does not have a feature I need"],
+  ["switched_service", "I found an alternative"],
+  ["unused", "I do not use it enough"],
+  ["too_complex", "It is difficult to use"],
+  ["customer_service", "Customer service was less than expected"],
+  ["low_quality", "Quality was less than expected"],
+  ["other", "Other reason"]
+];
+var KNOWN = new Set(CANCEL_REASONS.map(([value]) => value));
+var COMMENT_MAX = 5e3;
+function cancellationDetails(feedback, comment) {
+  const details = {};
+  if (typeof feedback === "string" && KNOWN.has(feedback))
+    details.feedback = feedback;
+  if (typeof comment === "string" && comment.trim())
+    details.comment = comment.trim().slice(0, COMMENT_MAX);
+  return details;
+}
+__name(cancellationDetails, "cancellationDetails");
+function cancelWrite(db, event, orderId) {
+  if (event.type !== "customer.subscription.updated" && event.type !== "customer.subscription.deleted")
+    return null;
+  const sub = event.data.object;
+  const ended = event.type === "customer.subscription.deleted";
+  if (!ended && !sub.cancel_at && !sub.cancel_at_period_end && !sub.canceled_at)
+    return null;
+  const asked = cancellationDetails(
+    sub.cancellation_details?.feedback,
+    sub.cancellation_details?.comment
+  );
+  const requested = (sub.canceled_at ?? event.created) * 1e3;
+  return db.prepare(
+    `INSERT INTO cancel_feedback(subscription_id, order_id, account_id, feedback, comment, reason, requested_at, ended_at, event_id)
+       VALUES (?, ?, (SELECT account_id FROM checkout_orders WHERE id = ?), ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(subscription_id) DO UPDATE SET
+         feedback = COALESCE(excluded.feedback, feedback),
+         comment = COALESCE(excluded.comment, comment),
+         reason = COALESCE(excluded.reason, reason),
+         account_id = COALESCE(account_id, excluded.account_id),
+         ended_at = COALESCE(ended_at, excluded.ended_at),
+         event_id = excluded.event_id`
+  ).bind(
+    sub.id,
+    orderId,
+    orderId,
+    asked.feedback ?? null,
+    asked.comment ?? null,
+    sub.cancellation_details?.reason ?? null,
+    requested,
+    ended ? (sub.ended_at ?? event.created) * 1e3 : null,
+    event.id
+  );
+}
+__name(cancelWrite, "cancelWrite");
+var handleCancelFeedback = /* @__PURE__ */ __name(async (request, ctx) => {
+  if (ctx.url.pathname !== "/api/staff/cancel-feedback") return null;
+  if (!ctx.dir || !ctx.staffAccount || !ctx.db)
+    return json({ error: "not found" }, 404);
+  await authorize(ctx.dir, ctx.identity, ctx.staffAccount, "owners.manage");
+  if (request.method !== "GET")
+    return json({ error: "method not allowed" }, 405);
+  const counts = await ctx.db.prepare(
+    "SELECT feedback, count(*) AS count FROM cancel_feedback GROUP BY feedback"
+  ).all();
+  const by = new Map(counts.results.map((r) => [r.feedback, r.count]));
+  const recent = await ctx.db.prepare(
+    "SELECT account_id, feedback, comment, reason, requested_at, ended_at FROM cancel_feedback ORDER BY requested_at DESC LIMIT 50"
+  ).all();
+  return json({
+    reasons: [
+      ...CANCEL_REASONS.map(([feedback, label]) => ({
+        feedback,
+        label,
+        count: by.get(feedback) ?? 0
+      })),
+      { feedback: null, label: "No answer", count: by.get(null) ?? 0 }
+    ],
+    recent: recent.results
+  });
+}, "handleCancelFeedback");
+
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/Types.js
 var DEFAULT_BASE_ADDRESSES = {
   api: "api.stripe.com",
   files: "files.stripe.com",
@@ -951,7 +1142,7 @@ var DEFAULT_BASE_ADDRESSES = {
   meter_events: "meter-events.stripe.com"
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/utils.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/utils.js
 function queryStringifyRequestData(data) {
   return stringifyRequestData(data);
 }
@@ -1100,7 +1291,7 @@ function normalizeHeaders(obj) {
 }
 __name(normalizeHeaders, "normalizeHeaders");
 function normalizeHeader(header) {
-  return header.split("-").map((text2) => text2.charAt(0).toUpperCase() + text2.substr(1).toLowerCase()).join("-");
+  return header.split("-").map((text3) => text3.charAt(0).toUpperCase() + text3.substr(1).toLowerCase()).join("-");
 }
 __name(normalizeHeader, "normalizeHeader");
 function pascalToCamelCase(name) {
@@ -1254,7 +1445,7 @@ ${callerFrames}`;
 }
 __name(attachCallSiteToError, "attachCallSiteToError");
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/net/HttpClient.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/net/HttpClient.js
 var HttpClient = class _HttpClient {
   static {
     __name(this, "HttpClient");
@@ -1310,12 +1501,12 @@ var HttpClientResponse = class {
   toJSON() {
     throw new Error("toJSON not implemented.");
   }
-  _parseResponseBody(body4) {
+  _parseResponseBody(body5) {
     try {
-      return JSON.parse(body4);
+      return JSON.parse(body5);
     } catch (e) {
       if (e instanceof Error) {
-        e.rawBody = body4;
+        e.rawBody = body5;
       }
       throw e;
     }
@@ -1332,7 +1523,7 @@ var HttpClientResponseBodyError = class extends Error {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/net/FetchHttpClient.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/net/FetchHttpClient.js
 var NOOP_REQUEST_TIMEOUT = {
   guard: /* @__PURE__ */ __name((promise) => promise, "guard"),
   release: /* @__PURE__ */ __name(() => {
@@ -1438,11 +1629,11 @@ var FetchHttpClient = class _FetchHttpClient extends HttpClient {
     const url = new URL(`${isInsecureConnection ? "http" : "https"}://${host}${path}`);
     url.port = port;
     const methodHasPayload = method == "POST" || method == "PUT" || method == "PATCH";
-    const body4 = requestData || (methodHasPayload ? "" : void 0);
+    const body5 = requestData || (methodHasPayload ? "" : void 0);
     const { res, requestTimeout } = await this._fetchFn(url.toString(), {
       method,
       headers: parseHeadersForFetch(headers2),
-      body: body4
+      body: body5
     }, timeout);
     return new FetchHttpClientResponse(res, requestTimeout);
   }
@@ -1462,12 +1653,12 @@ var FetchHttpClientResponse = class _FetchHttpClientResponse extends HttpClientR
   dispose() {
     this._requestTimeout.release();
     this._requestTimeout.abort?.();
-    const body4 = this._res.body;
-    if (body4 && typeof body4.cancel === "function" && !body4.locked) {
-      body4.cancel().catch(() => {
+    const body5 = this._res.body;
+    if (body5 && typeof body5.cancel === "function" && !body5.locked) {
+      body5.cancel().catch(() => {
       });
-    } else if (body4 && typeof body4.destroy === "function") {
-      body4.destroy();
+    } else if (body5 && typeof body5.destroy === "function") {
+      body5.destroy();
     }
   }
   toStream(streamCompleteCallback) {
@@ -1476,15 +1667,15 @@ var FetchHttpClientResponse = class _FetchHttpClientResponse extends HttpClientR
     return this._res.body;
   }
   async toJSON() {
-    let text2;
+    let text3;
     try {
-      text2 = await this._requestTimeout.guard(this._res.text());
+      text3 = await this._requestTimeout.guard(this._res.text());
     } catch (e) {
       throw HttpClient.makeResponseBodyError(e);
     } finally {
       this._requestTimeout.release();
     }
-    return this._parseResponseBody(text2);
+    return this._parseResponseBody(text3);
   }
   static _transformHeadersToObject(headers2) {
     const headersObj = {};
@@ -1498,7 +1689,7 @@ var FetchHttpClientResponse = class _FetchHttpClientResponse extends HttpClientR
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/crypto/CryptoProvider.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/crypto/CryptoProvider.js
 var CryptoProvider = class {
   static {
     __name(this, "CryptoProvider");
@@ -1541,7 +1732,7 @@ var CryptoProviderOnlySupportsAsyncError = class extends Error {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/crypto/SubtleCryptoProvider.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/crypto/SubtleCryptoProvider.js
 var SubtleCryptoProvider = class extends CryptoProvider {
   static {
     __name(this, "SubtleCryptoProvider");
@@ -1579,7 +1770,7 @@ for (let i = 0; i < byteHexMapping.length; i++) {
   byteHexMapping[i] = i.toString(16).padStart(2, "0");
 }
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/platform/PlatformFunctions.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/platform/PlatformFunctions.js
 var PlatformFunctions = class {
   static {
     __name(this, "PlatformFunctions");
@@ -1711,7 +1902,7 @@ var PlatformFunctions = class {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/StripeEmitter.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/StripeEmitter.js
 var _StripeEvent = class extends Event {
   static {
     __name(this, "_StripeEvent");
@@ -1755,7 +1946,7 @@ var StripeEmitter = class {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/platform/WebPlatformFunctions.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/platform/WebPlatformFunctions.js
 var WebPlatformFunctions = class extends PlatformFunctions {
   static {
     __name(this, "WebPlatformFunctions");
@@ -1789,7 +1980,7 @@ var WebPlatformFunctions = class extends PlatformFunctions {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/Decimal.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/Decimal.js
 var ROUNDING_PRESETS = {
   "ubb-usage-count": { mode: "significant-figures", value: 15 },
   "v1-api": { mode: "decimal-places", value: 12 }
@@ -2496,7 +2687,7 @@ var Decimal = {
   zero: new DecimalImpl(0n, 0)
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/Error.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/Error.js
 var Error_exports = {};
 __export(Error_exports, {
   AlreadyCanceledError: () => AlreadyCanceledError,
@@ -2965,7 +3156,7 @@ var VerificationNotInitiatedError = class extends StripeError {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/RequestSender.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/RequestSender.js
 var STRIPE_NOTICE_SUPPRESSION_MESSAGE = "To suppress Stripe notices in test and sandbox environments, set the STRIPE_SUPPRESS_NOTICES environment variable to true.";
 var RequestSender = class _RequestSender {
   static {
@@ -3391,7 +3582,7 @@ ${STRIPE_NOTICE_SUPPRESSION_MESSAGE}`);
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/V2Coercion.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/V2Coercion.js
 var coerceV2RequestDiscriminatedUnion = /* @__PURE__ */ __name((data, schema) => {
   if (typeof data !== "object" || Array.isArray(data)) {
     return data;
@@ -3507,7 +3698,7 @@ var coerceV2ResponseData = /* @__PURE__ */ __name((data, schema) => {
   }
 }, "coerceV2ResponseData");
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/autoPagination.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/autoPagination.js
 var V1Iterator = class {
   static {
     __name(this, "V1Iterator");
@@ -3816,7 +4007,7 @@ function wrapAsyncIteratorWithCallback(asyncIteratorNext, onItem) {
 }
 __name(wrapAsyncIteratorWithCallback, "wrapAsyncIteratorWithCallback");
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/StripeResource.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/StripeResource.js
 var StripeResource = class {
   static {
     __name(this, "StripeResource");
@@ -3906,7 +4097,7 @@ var StripeResource = class {
 };
 StripeResource.MAX_BUFFERED_REQUEST_METRICS = 100;
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/StripeContext.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/StripeContext.js
 var StripeContext = class _StripeContext {
   static {
     __name(this, "StripeContext");
@@ -3959,7 +4150,7 @@ var StripeContext = class _StripeContext {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/Webhooks.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/Webhooks.js
 function createWebhooks(platformFunctions) {
   function buildEvent(jsonPayload) {
     if (jsonPayload && jsonPayload.object === "v2.core.event") {
@@ -4163,11 +4354,11 @@ function createWebhooks(platformFunctions) {
 }
 __name(createWebhooks, "createWebhooks");
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/apiVersion.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/apiVersion.js
 var ApiVersion = "2026-10-28.endive";
 var ApiMajorVersion = "endive";
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources.js
 var resources_exports = {};
 __export(resources_exports, {
   Account: () => AccountResource3,
@@ -4250,7 +4441,7 @@ __export(resources_exports, {
   WebhookEndpoints: () => WebhookEndpointResource
 });
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/ResourceNamespace.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/ResourceNamespace.js
 function ResourceNamespace(stripe, resources) {
   for (const name in resources) {
     if (!Object.prototype.hasOwnProperty.call(resources, name)) {
@@ -4269,7 +4460,7 @@ function resourceNamespace(namespace, resources) {
 }
 __name(resourceNamespace, "resourceNamespace");
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/V2/Core/AccountLinks.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/V2/Core/AccountLinks.js
 var AccountLinkResource = class extends StripeResource {
   static {
     __name(this, "AccountLinkResource");
@@ -4283,7 +4474,7 @@ var AccountLinkResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/V2/Core/AccountTokens.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/V2/Core/AccountTokens.js
 var AccountTokenResource = class extends StripeResource {
   static {
     __name(this, "AccountTokenResource");
@@ -4328,7 +4519,7 @@ var AccountTokenResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/FinancialConnections/Accounts.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/FinancialConnections/Accounts.js
 var AccountResource = class extends StripeResource {
   static {
     __name(this, "AccountResource");
@@ -4381,7 +4572,7 @@ var AccountResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/V2/Core/Accounts/Persons.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/V2/Core/Accounts/Persons.js
 var PersonResource = class extends StripeResource {
   static {
     __name(this, "PersonResource");
@@ -4490,7 +4681,7 @@ var PersonResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/V2/Core/Accounts/PersonTokens.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/V2/Core/Accounts/PersonTokens.js
 var PersonTokenResource = class extends StripeResource {
   static {
     __name(this, "PersonTokenResource");
@@ -4522,7 +4713,7 @@ var PersonTokenResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/V2/Core/Accounts.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/V2/Core/Accounts.js
 var AccountResource2 = class extends StripeResource {
   static {
     __name(this, "AccountResource");
@@ -4717,7 +4908,7 @@ var AccountResource2 = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Entitlements/ActiveEntitlements.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Entitlements/ActiveEntitlements.js
 var ActiveEntitlementResource = class extends StripeResource {
   static {
     __name(this, "ActiveEntitlementResource");
@@ -4738,7 +4929,7 @@ var ActiveEntitlementResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/V2/MoneyManagement/Adjustments.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/V2/MoneyManagement/Adjustments.js
 var AdjustmentResource = class extends StripeResource {
   static {
     __name(this, "AdjustmentResource");
@@ -4759,7 +4950,7 @@ var AdjustmentResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Billing/Alerts.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Billing/Alerts.js
 var AlertResource = class extends StripeResource {
   static {
     __name(this, "AlertResource");
@@ -4804,7 +4995,7 @@ var AlertResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Tax/Associations.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Tax/Associations.js
 var AssociationResource = class extends StripeResource {
   static {
     __name(this, "AssociationResource");
@@ -4817,7 +5008,7 @@ var AssociationResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/ThreeDSecure/Authentications.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/ThreeDSecure/Authentications.js
 var AuthenticationResource = class extends StripeResource {
   static {
     __name(this, "AuthenticationResource");
@@ -4859,7 +5050,7 @@ var AuthenticationResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Issuing/Authorizations.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Issuing/Authorizations.js
 var AuthorizationResource = class extends StripeResource {
   static {
     __name(this, "AuthorizationResource");
@@ -5732,7 +5923,7 @@ var AuthorizationResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/TestHelpers/Issuing/Authorizations.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/TestHelpers/Issuing/Authorizations.js
 var AuthorizationResource2 = class extends StripeResource {
   static {
     __name(this, "AuthorizationResource");
@@ -7049,7 +7240,7 @@ var AuthorizationResource2 = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Tax/Calculations.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Tax/Calculations.js
 var CalculationResource = class extends StripeResource {
   static {
     __name(this, "CalculationResource");
@@ -7076,7 +7267,7 @@ var CalculationResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Issuing/Cardholders.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Issuing/Cardholders.js
 var CardholderResource = class extends StripeResource {
   static {
     __name(this, "CardholderResource");
@@ -7109,7 +7300,7 @@ var CardholderResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Issuing/Cards.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Issuing/Cards.js
 var CardResource = class extends StripeResource {
   static {
     __name(this, "CardResource");
@@ -7142,7 +7333,7 @@ var CardResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/TestHelpers/Issuing/Cards.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/TestHelpers/Issuing/Cards.js
 var CardResource2 = class extends StripeResource {
   static {
     __name(this, "CardResource");
@@ -7179,7 +7370,7 @@ var CardResource2 = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/BillingPortal/Configurations.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/BillingPortal/Configurations.js
 var ConfigurationResource = class extends StripeResource {
   static {
     __name(this, "ConfigurationResource");
@@ -7212,7 +7403,7 @@ var ConfigurationResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Terminal/Configurations.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Terminal/Configurations.js
 var ConfigurationResource2 = class extends StripeResource {
   static {
     __name(this, "ConfigurationResource");
@@ -7251,7 +7442,7 @@ var ConfigurationResource2 = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/TestHelpers/ConfirmationTokens.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/TestHelpers/ConfirmationTokens.js
 var ConfirmationTokenResource = class extends StripeResource {
   static {
     __name(this, "ConfirmationTokenResource");
@@ -7264,7 +7455,7 @@ var ConfirmationTokenResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Terminal/ConnectionTokens.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Terminal/ConnectionTokens.js
 var ConnectionTokenResource = class extends StripeResource {
   static {
     __name(this, "ConnectionTokenResource");
@@ -7277,7 +7468,7 @@ var ConnectionTokenResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Billing/CreditBalanceSummary.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Billing/CreditBalanceSummary.js
 var CreditBalanceSummaryResource = class extends StripeResource {
   static {
     __name(this, "CreditBalanceSummaryResource");
@@ -7290,7 +7481,7 @@ var CreditBalanceSummaryResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Billing/CreditBalanceTransactions.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Billing/CreditBalanceTransactions.js
 var CreditBalanceTransactionResource = class extends StripeResource {
   static {
     __name(this, "CreditBalanceTransactionResource");
@@ -7311,7 +7502,7 @@ var CreditBalanceTransactionResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Billing/CreditGrants.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Billing/CreditGrants.js
 var CreditGrantResource = class extends StripeResource {
   static {
     __name(this, "CreditGrantResource");
@@ -7356,7 +7547,7 @@ var CreditGrantResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Treasury/CreditReversals.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Treasury/CreditReversals.js
 var CreditReversalResource = class extends StripeResource {
   static {
     __name(this, "CreditReversalResource");
@@ -7383,7 +7574,7 @@ var CreditReversalResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/TestHelpers/Customers.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/TestHelpers/Customers.js
 var CustomerResource = class extends StripeResource {
   static {
     __name(this, "CustomerResource");
@@ -7396,7 +7587,7 @@ var CustomerResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Treasury/DebitReversals.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Treasury/DebitReversals.js
 var DebitReversalResource = class extends StripeResource {
   static {
     __name(this, "DebitReversalResource");
@@ -7423,7 +7614,7 @@ var DebitReversalResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Issuing/Disputes.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Issuing/Disputes.js
 var DisputeResource = class extends StripeResource {
   static {
     __name(this, "DisputeResource");
@@ -7462,7 +7653,7 @@ var DisputeResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Radar/EarlyFraudWarnings.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Radar/EarlyFraudWarnings.js
 var EarlyFraudWarningResource = class extends StripeResource {
   static {
     __name(this, "EarlyFraudWarningResource");
@@ -7485,7 +7676,7 @@ var EarlyFraudWarningResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/V2/Core/EventDestinations.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/V2/Core/EventDestinations.js
 var EventDestinationResource = class extends StripeResource {
   static {
     __name(this, "EventDestinationResource");
@@ -7542,7 +7733,7 @@ var EventDestinationResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/V2/Core/Events.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/V2/Core/Events.js
 var EventResource = class extends StripeResource {
   static {
     __name(this, "EventResource");
@@ -7599,7 +7790,7 @@ var EventResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Entitlements/Features.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Entitlements/Features.js
 var FeatureResource = class extends StripeResource {
   static {
     __name(this, "FeatureResource");
@@ -7632,7 +7823,7 @@ var FeatureResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Billing/FeedbackOptions.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Billing/FeedbackOptions.js
 var FeedbackOptionResource = class extends StripeResource {
   static {
     __name(this, "FeedbackOptionResource");
@@ -7671,7 +7862,7 @@ var FeedbackOptionResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Treasury/FinancialAccounts.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Treasury/FinancialAccounts.js
 var FinancialAccountResource = class extends StripeResource {
   static {
     __name(this, "FinancialAccountResource");
@@ -7722,7 +7913,7 @@ var FinancialAccountResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/V2/MoneyManagement/FinancialAccounts.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/V2/MoneyManagement/FinancialAccounts.js
 var FinancialAccountResource2 = class extends StripeResource {
   static {
     __name(this, "FinancialAccountResource");
@@ -7749,7 +7940,7 @@ var FinancialAccountResource2 = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/V2/MoneyManagement/FinancialAddresses.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/V2/MoneyManagement/FinancialAddresses.js
 var FinancialAddressResource = class extends StripeResource {
   static {
     __name(this, "FinancialAddressResource");
@@ -7778,7 +7969,7 @@ var FinancialAddressResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/V2/MoneyManagement/TestHelpers/FinancialAddresses.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/V2/MoneyManagement/TestHelpers/FinancialAddresses.js
 var FinancialAddressResource2 = class extends StripeResource {
   static {
     __name(this, "FinancialAddressResource");
@@ -7792,7 +7983,7 @@ var FinancialAddressResource2 = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/V2/Core/Vault/GbBankAccounts.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/V2/Core/Vault/GbBankAccounts.js
 var GbBankAccountResource = class extends StripeResource {
   static {
     __name(this, "GbBankAccountResource");
@@ -7839,7 +8030,7 @@ var GbBankAccountResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/V2/Commerce/ProductCatalog/Imports.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/V2/Commerce/ProductCatalog/Imports.js
 var ImportResource = class extends StripeResource {
   static {
     __name(this, "ImportResource");
@@ -7993,7 +8184,7 @@ var ImportResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/TestHelpers/Treasury/InboundTransfers.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/TestHelpers/Treasury/InboundTransfers.js
 var InboundTransferResource = class extends StripeResource {
   static {
     __name(this, "InboundTransferResource");
@@ -8018,7 +8209,7 @@ var InboundTransferResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Treasury/InboundTransfers.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Treasury/InboundTransfers.js
 var InboundTransferResource2 = class extends StripeResource {
   static {
     __name(this, "InboundTransferResource");
@@ -8051,7 +8242,7 @@ var InboundTransferResource2 = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/V2/MoneyManagement/InboundTransfers.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/V2/MoneyManagement/InboundTransfers.js
 var InboundTransferResource3 = class extends StripeResource {
   static {
     __name(this, "InboundTransferResource");
@@ -8079,7 +8270,7 @@ var InboundTransferResource3 = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Apps/Installs.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Apps/Installs.js
 var InstallResource = class extends StripeResource {
   static {
     __name(this, "InstallResource");
@@ -8118,7 +8309,7 @@ var InstallResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Tax/Locations.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Tax/Locations.js
 var LocationResource = class extends StripeResource {
   static {
     __name(this, "LocationResource");
@@ -8149,7 +8340,7 @@ var LocationResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Terminal/Locations.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Terminal/Locations.js
 var LocationResource2 = class extends StripeResource {
   static {
     __name(this, "LocationResource");
@@ -8189,7 +8380,7 @@ var LocationResource2 = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Billing/MeterEventAdjustments.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Billing/MeterEventAdjustments.js
 var MeterEventAdjustmentResource = class extends StripeResource {
   static {
     __name(this, "MeterEventAdjustmentResource");
@@ -8202,7 +8393,7 @@ var MeterEventAdjustmentResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/V2/Billing/MeterEventAdjustments.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/V2/Billing/MeterEventAdjustments.js
 var MeterEventAdjustmentResource2 = class extends StripeResource {
   static {
     __name(this, "MeterEventAdjustmentResource");
@@ -8215,7 +8406,7 @@ var MeterEventAdjustmentResource2 = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/V2/Billing/MeterEventSession.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/V2/Billing/MeterEventSession.js
 var MeterEventSessionResource = class extends StripeResource {
   static {
     __name(this, "MeterEventSessionResource");
@@ -8228,7 +8419,7 @@ var MeterEventSessionResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/V2/Billing/MeterEventStream.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/V2/Billing/MeterEventStream.js
 var MeterEventStreamResource = class extends StripeResource {
   static {
     __name(this, "MeterEventStreamResource");
@@ -8244,7 +8435,7 @@ var MeterEventStreamResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Billing/MeterEvents.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Billing/MeterEvents.js
 var MeterEventResource = class extends StripeResource {
   static {
     __name(this, "MeterEventResource");
@@ -8257,7 +8448,7 @@ var MeterEventResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/V2/Billing/MeterEvents.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/V2/Billing/MeterEvents.js
 var MeterEventResource2 = class extends StripeResource {
   static {
     __name(this, "MeterEventResource");
@@ -8270,7 +8461,7 @@ var MeterEventResource2 = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Billing/Meters.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Billing/Meters.js
 var MeterResource = class extends StripeResource {
   static {
     __name(this, "MeterResource");
@@ -8323,7 +8514,7 @@ var MeterResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/V2/TestHelpers/MoneyManagement.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/V2/TestHelpers/MoneyManagement.js
 var MoneyManagementResource = class extends StripeResource {
   static {
     __name(this, "MoneyManagementResource");
@@ -8336,7 +8527,7 @@ var MoneyManagementResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Terminal/OnboardingLinks.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Terminal/OnboardingLinks.js
 var OnboardingLinkResource = class extends StripeResource {
   static {
     __name(this, "OnboardingLinkResource");
@@ -8349,7 +8540,7 @@ var OnboardingLinkResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Climate/Orders.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Climate/Orders.js
 var OrderResource = class extends StripeResource {
   static {
     __name(this, "OrderResource");
@@ -8429,7 +8620,7 @@ var OrderResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/TestHelpers/Treasury/OutboundPayments.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/TestHelpers/Treasury/OutboundPayments.js
 var OutboundPaymentResource = class extends StripeResource {
   static {
     __name(this, "OutboundPaymentResource");
@@ -8460,7 +8651,7 @@ var OutboundPaymentResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Treasury/OutboundPayments.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Treasury/OutboundPayments.js
 var OutboundPaymentResource2 = class extends StripeResource {
   static {
     __name(this, "OutboundPaymentResource");
@@ -8493,7 +8684,7 @@ var OutboundPaymentResource2 = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/V2/MoneyManagement/OutboundPayments.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/V2/MoneyManagement/OutboundPayments.js
 var OutboundPaymentResource3 = class extends StripeResource {
   static {
     __name(this, "OutboundPaymentResource");
@@ -8534,7 +8725,7 @@ var OutboundPaymentResource3 = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/V2/MoneyManagement/OutboundSetupIntents.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/V2/MoneyManagement/OutboundSetupIntents.js
 var OutboundSetupIntentResource = class extends StripeResource {
   static {
     __name(this, "OutboundSetupIntentResource");
@@ -8581,7 +8772,7 @@ var OutboundSetupIntentResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/TestHelpers/Treasury/OutboundTransfers.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/TestHelpers/Treasury/OutboundTransfers.js
 var OutboundTransferResource = class extends StripeResource {
   static {
     __name(this, "OutboundTransferResource");
@@ -8612,7 +8803,7 @@ var OutboundTransferResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Treasury/OutboundTransfers.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Treasury/OutboundTransfers.js
 var OutboundTransferResource2 = class extends StripeResource {
   static {
     __name(this, "OutboundTransferResource");
@@ -8645,7 +8836,7 @@ var OutboundTransferResource2 = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Radar/PaymentEvaluations.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Radar/PaymentEvaluations.js
 var PaymentEvaluationResource = class extends StripeResource {
   static {
     __name(this, "PaymentEvaluationResource");
@@ -8658,7 +8849,7 @@ var PaymentEvaluationResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/V2/MoneyManagement/PayoutIntents.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/V2/MoneyManagement/PayoutIntents.js
 var PayoutIntentResource = class extends StripeResource {
   static {
     __name(this, "PayoutIntentResource");
@@ -8723,7 +8914,7 @@ var PayoutIntentResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/V2/MoneyManagement/PayoutMethods.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/V2/MoneyManagement/PayoutMethods.js
 var PayoutMethodResource = class extends StripeResource {
   static {
     __name(this, "PayoutMethodResource");
@@ -8765,7 +8956,7 @@ var PayoutMethodResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/V2/MoneyManagement/PayoutMethodsBankAccountSpec.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/V2/MoneyManagement/PayoutMethodsBankAccountSpec.js
 var PayoutMethodsBankAccountSpecResource = class extends StripeResource {
   static {
     __name(this, "PayoutMethodsBankAccountSpecResource");
@@ -8780,7 +8971,7 @@ var PayoutMethodsBankAccountSpecResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Issuing/PersonalizationDesigns.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Issuing/PersonalizationDesigns.js
 var PersonalizationDesignResource = class extends StripeResource {
   static {
     __name(this, "PersonalizationDesignResource");
@@ -8813,7 +9004,7 @@ var PersonalizationDesignResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/TestHelpers/Issuing/PersonalizationDesigns.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/TestHelpers/Issuing/PersonalizationDesigns.js
 var PersonalizationDesignResource2 = class extends StripeResource {
   static {
     __name(this, "PersonalizationDesignResource");
@@ -8838,7 +9029,7 @@ var PersonalizationDesignResource2 = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Issuing/PhysicalBundles.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Issuing/PhysicalBundles.js
 var PhysicalBundleResource = class extends StripeResource {
   static {
     __name(this, "PhysicalBundleResource");
@@ -8859,7 +9050,7 @@ var PhysicalBundleResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Climate/Products.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Climate/Products.js
 var ProductResource = class extends StripeResource {
   static {
     __name(this, "ProductResource");
@@ -8897,7 +9088,7 @@ var ProductResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Terminal/Readers.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Terminal/Readers.js
 var ReaderResource = class extends StripeResource {
   static {
     __name(this, "ReaderResource");
@@ -8984,7 +9175,7 @@ var ReaderResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/TestHelpers/Terminal/Readers.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/TestHelpers/Terminal/Readers.js
 var ReaderResource2 = class extends StripeResource {
   static {
     __name(this, "ReaderResource");
@@ -9009,7 +9200,7 @@ var ReaderResource2 = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/TestHelpers/Treasury/ReceivedCredits.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/TestHelpers/Treasury/ReceivedCredits.js
 var ReceivedCreditResource = class extends StripeResource {
   static {
     __name(this, "ReceivedCreditResource");
@@ -9022,7 +9213,7 @@ var ReceivedCreditResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Treasury/ReceivedCredits.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Treasury/ReceivedCredits.js
 var ReceivedCreditResource2 = class extends StripeResource {
   static {
     __name(this, "ReceivedCreditResource");
@@ -9043,7 +9234,7 @@ var ReceivedCreditResource2 = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/V2/MoneyManagement/ReceivedCredits.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/V2/MoneyManagement/ReceivedCredits.js
 var ReceivedCreditResource3 = class extends StripeResource {
   static {
     __name(this, "ReceivedCreditResource");
@@ -9064,7 +9255,7 @@ var ReceivedCreditResource3 = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/TestHelpers/Treasury/ReceivedDebits.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/TestHelpers/Treasury/ReceivedDebits.js
 var ReceivedDebitResource = class extends StripeResource {
   static {
     __name(this, "ReceivedDebitResource");
@@ -9077,7 +9268,7 @@ var ReceivedDebitResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Treasury/ReceivedDebits.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Treasury/ReceivedDebits.js
 var ReceivedDebitResource2 = class extends StripeResource {
   static {
     __name(this, "ReceivedDebitResource");
@@ -9098,7 +9289,7 @@ var ReceivedDebitResource2 = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/V2/MoneyManagement/RecipientVerifications.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/V2/MoneyManagement/RecipientVerifications.js
 var RecipientVerificationResource = class extends StripeResource {
   static {
     __name(this, "RecipientVerificationResource");
@@ -9123,7 +9314,7 @@ var RecipientVerificationResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/TestHelpers/Refunds.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/TestHelpers/Refunds.js
 var RefundResource = class extends StripeResource {
   static {
     __name(this, "RefundResource");
@@ -9136,7 +9327,7 @@ var RefundResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Tax/Registrations.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Tax/Registrations.js
 var RegistrationResource = class extends StripeResource {
   static {
     __name(this, "RegistrationResource");
@@ -9171,7 +9362,7 @@ var RegistrationResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Reporting/ReportRuns.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Reporting/ReportRuns.js
 var ReportRunResource = class extends StripeResource {
   static {
     __name(this, "ReportRunResource");
@@ -9198,7 +9389,7 @@ var ReportRunResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Reporting/ReportTypes.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Reporting/ReportTypes.js
 var ReportTypeResource = class extends StripeResource {
   static {
     __name(this, "ReportTypeResource");
@@ -9219,7 +9410,7 @@ var ReportTypeResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Forwarding/Requests.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Forwarding/Requests.js
 var RequestResource = class extends StripeResource {
   static {
     __name(this, "RequestResource");
@@ -9246,7 +9437,7 @@ var RequestResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Sigma/ScheduledQueryRuns.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Sigma/ScheduledQueryRuns.js
 var ScheduledQueryRunResource = class extends StripeResource {
   static {
     __name(this, "ScheduledQueryRunResource");
@@ -9267,7 +9458,7 @@ var ScheduledQueryRunResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Apps/Secrets.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Apps/Secrets.js
 var SecretResource = class extends StripeResource {
   static {
     __name(this, "SecretResource");
@@ -9300,7 +9491,7 @@ var SecretResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/BillingPortal/Sessions.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/BillingPortal/Sessions.js
 var SessionResource = class extends StripeResource {
   static {
     __name(this, "SessionResource");
@@ -9313,7 +9504,7 @@ var SessionResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Checkout/Sessions.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Checkout/Sessions.js
 var SessionResource2 = class extends StripeResource {
   static {
     __name(this, "SessionResource");
@@ -9884,7 +10075,7 @@ var SessionResource2 = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/FinancialConnections/Sessions.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/FinancialConnections/Sessions.js
 var SessionResource3 = class extends StripeResource {
   static {
     __name(this, "SessionResource");
@@ -9903,7 +10094,7 @@ var SessionResource3 = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Tax/Settings.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Tax/Settings.js
 var SettingResource = class extends StripeResource {
   static {
     __name(this, "SettingResource");
@@ -9922,7 +10113,7 @@ var SettingResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Climate/Suppliers.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Climate/Suppliers.js
 var SupplierResource = class extends StripeResource {
   static {
     __name(this, "SupplierResource");
@@ -9943,7 +10134,7 @@ var SupplierResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/TestHelpers/TestClocks.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/TestHelpers/TestClocks.js
 var TestClockResource = class extends StripeResource {
   static {
     __name(this, "TestClockResource");
@@ -9982,7 +10173,7 @@ var TestClockResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Issuing/Tokens.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Issuing/Tokens.js
 var TokenResource = class extends StripeResource {
   static {
     __name(this, "TokenResource");
@@ -10009,7 +10200,7 @@ var TokenResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Treasury/TransactionEntries.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Treasury/TransactionEntries.js
 var TransactionEntryResource = class extends StripeResource {
   static {
     __name(this, "TransactionEntryResource");
@@ -10409,7 +10600,7 @@ var TransactionEntryResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/V2/MoneyManagement/TransactionEntries.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/V2/MoneyManagement/TransactionEntries.js
 var TransactionEntryResource2 = class extends StripeResource {
   static {
     __name(this, "TransactionEntryResource");
@@ -10430,7 +10621,7 @@ var TransactionEntryResource2 = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/FinancialConnections/Transactions.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/FinancialConnections/Transactions.js
 var TransactionResource = class extends StripeResource {
   static {
     __name(this, "TransactionResource");
@@ -10451,7 +10642,7 @@ var TransactionResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Issuing/Transactions.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Issuing/Transactions.js
 var TransactionResource2 = class extends StripeResource {
   static {
     __name(this, "TransactionResource");
@@ -10734,7 +10925,7 @@ var TransactionResource2 = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Tax/Transactions.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Tax/Transactions.js
 var TransactionResource3 = class extends StripeResource {
   static {
     __name(this, "TransactionResource");
@@ -10767,7 +10958,7 @@ var TransactionResource3 = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/TestHelpers/Issuing/Transactions.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/TestHelpers/Issuing/Transactions.js
 var TransactionResource4 = class extends StripeResource {
   static {
     __name(this, "TransactionResource");
@@ -11147,7 +11338,7 @@ var TransactionResource4 = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Treasury/Transactions.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Treasury/Transactions.js
 var TransactionResource5 = class extends StripeResource {
   static {
     __name(this, "TransactionResource");
@@ -11599,7 +11790,7 @@ var TransactionResource5 = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/V2/MoneyManagement/Transactions.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/V2/MoneyManagement/Transactions.js
 var TransactionResource6 = class extends StripeResource {
   static {
     __name(this, "TransactionResource");
@@ -11632,7 +11823,7 @@ var TransactionResource6 = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/ProductCatalog/TrialOffers.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/ProductCatalog/TrialOffers.js
 var TrialOfferResource = class extends StripeResource {
   static {
     __name(this, "TrialOfferResource");
@@ -11665,7 +11856,7 @@ var TrialOfferResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/V2/Core/Vault/UsBankAccounts.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/V2/Core/Vault/UsBankAccounts.js
 var UsBankAccountResource = class extends StripeResource {
   static {
     __name(this, "UsBankAccountResource");
@@ -11741,7 +11932,7 @@ var UsBankAccountResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Radar/ValueListItems.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Radar/ValueListItems.js
 var ValueListItemResource = class extends StripeResource {
   static {
     __name(this, "ValueListItemResource");
@@ -11774,7 +11965,7 @@ var ValueListItemResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Radar/ValueLists.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Radar/ValueLists.js
 var ValueListResource = class extends StripeResource {
   static {
     __name(this, "ValueListResource");
@@ -11813,7 +12004,7 @@ var ValueListResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Identity/VerificationReports.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Identity/VerificationReports.js
 var VerificationReportResource = class extends StripeResource {
   static {
     __name(this, "VerificationReportResource");
@@ -11834,7 +12025,7 @@ var VerificationReportResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Identity/VerificationSessions.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Identity/VerificationSessions.js
 var VerificationSessionResource = class extends StripeResource {
   static {
     __name(this, "VerificationSessionResource");
@@ -11911,7 +12102,7 @@ var VerificationSessionResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Accounts.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Accounts.js
 var AccountResource3 = class extends StripeResource {
   static {
     __name(this, "AccountResource");
@@ -12100,7 +12291,7 @@ var AccountResource3 = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/AccountLinks.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/AccountLinks.js
 var AccountLinkResource2 = class extends StripeResource {
   static {
     __name(this, "AccountLinkResource");
@@ -12113,7 +12304,7 @@ var AccountLinkResource2 = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/AccountSessions.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/AccountSessions.js
 var AccountSessionResource = class extends StripeResource {
   static {
     __name(this, "AccountSessionResource");
@@ -12126,7 +12317,7 @@ var AccountSessionResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/ApplePayDomains.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/ApplePayDomains.js
 var ApplePayDomainResource = class extends StripeResource {
   static {
     __name(this, "ApplePayDomainResource");
@@ -12159,7 +12350,7 @@ var ApplePayDomainResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/ApplicationFees.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/ApplicationFees.js
 var ApplicationFeeResource = class extends StripeResource {
   static {
     __name(this, "ApplicationFeeResource");
@@ -12216,7 +12407,7 @@ var ApplicationFeeResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Balance.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Balance.js
 var BalanceResource = class extends StripeResource {
   static {
     __name(this, "BalanceResource");
@@ -12230,7 +12421,7 @@ var BalanceResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/BalanceSettings.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/BalanceSettings.js
 var BalanceSettingResource = class extends StripeResource {
   static {
     __name(this, "BalanceSettingResource");
@@ -12251,7 +12442,7 @@ var BalanceSettingResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/BalanceTransactions.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/BalanceTransactions.js
 var BalanceTransactionResource = class extends StripeResource {
   static {
     __name(this, "BalanceTransactionResource");
@@ -12276,7 +12467,7 @@ var BalanceTransactionResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Charges.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Charges.js
 var ChargeResource = class extends StripeResource {
   static {
     __name(this, "ChargeResource");
@@ -12326,7 +12517,7 @@ var ChargeResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/ConfirmationTokens.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/ConfirmationTokens.js
 var ConfirmationTokenResource2 = class extends StripeResource {
   static {
     __name(this, "ConfirmationTokenResource");
@@ -12339,7 +12530,7 @@ var ConfirmationTokenResource2 = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/CountrySpecs.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/CountrySpecs.js
 var CountrySpecResource = class extends StripeResource {
   static {
     __name(this, "CountrySpecResource");
@@ -12360,7 +12551,7 @@ var CountrySpecResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Coupons.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Coupons.js
 var CouponResource = class extends StripeResource {
   static {
     __name(this, "CouponResource");
@@ -12401,7 +12592,7 @@ var CouponResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/CreditNotes.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/CreditNotes.js
 var CreditNoteResource = class extends StripeResource {
   static {
     __name(this, "CreditNoteResource");
@@ -12691,7 +12882,7 @@ var CreditNoteResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Customers.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Customers.js
 var CustomerResource2 = class extends StripeResource {
   static {
     __name(this, "CustomerResource");
@@ -13357,7 +13548,7 @@ var CustomerResource2 = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/CustomerSessions.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/CustomerSessions.js
 var CustomerSessionResource = class extends StripeResource {
   static {
     __name(this, "CustomerSessionResource");
@@ -13370,7 +13561,7 @@ var CustomerSessionResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Disputes.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Disputes.js
 var DisputeResource2 = class extends StripeResource {
   static {
     __name(this, "DisputeResource");
@@ -13407,7 +13598,7 @@ var DisputeResource2 = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/EphemeralKeys.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/EphemeralKeys.js
 var EphemeralKeyResource = class extends StripeResource {
   static {
     __name(this, "EphemeralKeyResource");
@@ -13429,7 +13620,7 @@ var EphemeralKeyResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Events.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Events.js
 var EventResource2 = class extends StripeResource {
   static {
     __name(this, "EventResource");
@@ -13450,7 +13641,7 @@ var EventResource2 = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/ExchangeRates.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/ExchangeRates.js
 var ExchangeRateResource = class extends StripeResource {
   static {
     __name(this, "ExchangeRateResource");
@@ -13477,7 +13668,7 @@ var ExchangeRateResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/multipart.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/multipart.js
 var multipartDataGenerator = /* @__PURE__ */ __name((data, headers2, segmentBoundary) => {
   headers2["Content-Type"] = `multipart/form-data; boundary=${segmentBoundary}`;
   const textEncoder = new TextEncoder();
@@ -13540,7 +13731,7 @@ function multipartRequestDataProcessor(method, data, headers2, callback) {
 }
 __name(multipartRequestDataProcessor, "multipartRequestDataProcessor");
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Files.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Files.js
 var FileResource = class extends StripeResource {
   static {
     __name(this, "FileResource");
@@ -13578,7 +13769,7 @@ var FileResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/FileLinks.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/FileLinks.js
 var FileLinkResource = class extends StripeResource {
   static {
     __name(this, "FileLinkResource");
@@ -13611,7 +13802,7 @@ var FileLinkResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Invoices.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Invoices.js
 var InvoiceResource = class extends StripeResource {
   static {
     __name(this, "InvoiceResource");
@@ -14478,7 +14669,7 @@ var InvoiceResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/InvoiceItems.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/InvoiceItems.js
 var InvoiceItemResource = class extends StripeResource {
   static {
     __name(this, "InvoiceItemResource");
@@ -14622,7 +14813,7 @@ var InvoiceItemResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/InvoicePayments.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/InvoicePayments.js
 var InvoicePaymentResource = class extends StripeResource {
   static {
     __name(this, "InvoicePaymentResource");
@@ -14643,7 +14834,7 @@ var InvoicePaymentResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/InvoiceRenderingTemplates.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/InvoiceRenderingTemplates.js
 var InvoiceRenderingTemplateResource = class extends StripeResource {
   static {
     __name(this, "InvoiceRenderingTemplateResource");
@@ -14676,7 +14867,7 @@ var InvoiceRenderingTemplateResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Mandates.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Mandates.js
 var MandateResource = class extends StripeResource {
   static {
     __name(this, "MandateResource");
@@ -14689,7 +14880,7 @@ var MandateResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/OAuth.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/OAuth.js
 var OAuthResource = class extends StripeResource {
   static {
     __name(this, "OAuthResource");
@@ -14732,7 +14923,7 @@ var OAuthResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/PaymentAttemptRecords.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/PaymentAttemptRecords.js
 var PaymentAttemptRecordResource = class extends StripeResource {
   static {
     __name(this, "PaymentAttemptRecordResource");
@@ -14753,7 +14944,7 @@ var PaymentAttemptRecordResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/PaymentIntents.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/PaymentIntents.js
 var PaymentIntentResource = class extends StripeResource {
   static {
     __name(this, "PaymentIntentResource");
@@ -14922,7 +15113,7 @@ var PaymentIntentResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/PaymentLinks.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/PaymentLinks.js
 var PaymentLinkResource = class extends StripeResource {
   static {
     __name(this, "PaymentLinkResource");
@@ -15356,7 +15547,7 @@ var PaymentLinkResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/PaymentMethods.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/PaymentMethods.js
 var PaymentMethodResource = class extends StripeResource {
   static {
     __name(this, "PaymentMethodResource");
@@ -15415,7 +15606,7 @@ var PaymentMethodResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/PaymentMethodConfigurations.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/PaymentMethodConfigurations.js
 var PaymentMethodConfigurationResource = class extends StripeResource {
   static {
     __name(this, "PaymentMethodConfigurationResource");
@@ -15448,7 +15639,7 @@ var PaymentMethodConfigurationResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/PaymentMethodDomains.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/PaymentMethodDomains.js
 var PaymentMethodDomainResource = class extends StripeResource {
   static {
     __name(this, "PaymentMethodDomainResource");
@@ -15492,7 +15683,7 @@ var PaymentMethodDomainResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/PaymentRecords.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/PaymentRecords.js
 var PaymentRecordResource = class extends StripeResource {
   static {
     __name(this, "PaymentRecordResource");
@@ -15562,7 +15753,7 @@ var PaymentRecordResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Payouts.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Payouts.js
 var PayoutResource = class extends StripeResource {
   static {
     __name(this, "PayoutResource");
@@ -15613,7 +15804,7 @@ var PayoutResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Plans.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Plans.js
 var PlanResource = class extends StripeResource {
   static {
     __name(this, "PlanResource");
@@ -15770,7 +15961,7 @@ var PlanResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Prices.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Prices.js
 var PriceResource = class extends StripeResource {
   static {
     __name(this, "PriceResource");
@@ -16133,7 +16324,7 @@ var PriceResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Products.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Products.js
 var ProductResource2 = class extends StripeResource {
   static {
     __name(this, "ProductResource");
@@ -16240,7 +16431,7 @@ var ProductResource2 = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/PromotionCodes.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/PromotionCodes.js
 var PromotionCodeResource = class extends StripeResource {
   static {
     __name(this, "PromotionCodeResource");
@@ -16273,7 +16464,7 @@ var PromotionCodeResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Quotes.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Quotes.js
 var QuoteResource = class extends StripeResource {
   static {
     __name(this, "QuoteResource");
@@ -17147,7 +17338,7 @@ var QuoteResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Refunds.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Refunds.js
 var RefundResource2 = class extends StripeResource {
   static {
     __name(this, "RefundResource");
@@ -17200,7 +17391,7 @@ var RefundResource2 = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Reviews.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Reviews.js
 var ReviewResource = class extends StripeResource {
   static {
     __name(this, "ReviewResource");
@@ -17227,7 +17418,7 @@ var ReviewResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/SetupAttempts.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/SetupAttempts.js
 var SetupAttemptResource = class extends StripeResource {
   static {
     __name(this, "SetupAttemptResource");
@@ -17242,7 +17433,7 @@ var SetupAttemptResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/SetupIntents.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/SetupIntents.js
 var SetupIntentResource = class extends StripeResource {
   static {
     __name(this, "SetupIntentResource");
@@ -17315,7 +17506,7 @@ var SetupIntentResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/ShippingRates.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/ShippingRates.js
 var ShippingRateResource = class extends StripeResource {
   static {
     __name(this, "ShippingRateResource");
@@ -17348,7 +17539,7 @@ var ShippingRateResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Sources.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Sources.js
 var SourceResource = class extends StripeResource {
   static {
     __name(this, "SourceResource");
@@ -17389,7 +17580,7 @@ var SourceResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Subscriptions.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Subscriptions.js
 var SubscriptionResource = class extends StripeResource {
   static {
     __name(this, "SubscriptionResource");
@@ -18438,7 +18629,7 @@ var SubscriptionResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/SubscriptionItems.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/SubscriptionItems.js
 var SubscriptionItemResource = class extends StripeResource {
   static {
     __name(this, "SubscriptionItemResource");
@@ -18838,7 +19029,7 @@ var SubscriptionItemResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/SubscriptionSchedules.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/SubscriptionSchedules.js
 var SubscriptionScheduleResource = class extends StripeResource {
   static {
     __name(this, "SubscriptionScheduleResource");
@@ -18967,7 +19158,7 @@ var SubscriptionScheduleResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/TaxCodes.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/TaxCodes.js
 var TaxCodeResource = class extends StripeResource {
   static {
     __name(this, "TaxCodeResource");
@@ -18988,7 +19179,7 @@ var TaxCodeResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/TaxIds.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/TaxIds.js
 var TaxIdResource = class extends StripeResource {
   static {
     __name(this, "TaxIdResource");
@@ -19021,7 +19212,7 @@ var TaxIdResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/TaxRates.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/TaxRates.js
 var TaxRateResource = class extends StripeResource {
   static {
     __name(this, "TaxRateResource");
@@ -19054,7 +19245,7 @@ var TaxRateResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Tokens.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Tokens.js
 var TokenResource2 = class extends StripeResource {
   static {
     __name(this, "TokenResource");
@@ -19074,7 +19265,7 @@ var TokenResource2 = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Topups.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Topups.js
 var TopupResource = class extends StripeResource {
   static {
     __name(this, "TopupResource");
@@ -19113,7 +19304,7 @@ var TopupResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Transfers.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Transfers.js
 var TransferResource = class extends StripeResource {
   static {
     __name(this, "TransferResource");
@@ -19180,7 +19371,7 @@ var TransferResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/WebhookEndpoints.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/WebhookEndpoints.js
 var WebhookEndpointResource = class extends StripeResource {
   static {
     __name(this, "WebhookEndpointResource");
@@ -19219,7 +19410,7 @@ var WebhookEndpointResource = class extends StripeResource {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources.js
 var Apps = resourceNamespace("apps", {
   Installs: InstallResource,
   Secrets: SecretResource
@@ -19386,7 +19577,7 @@ var V2 = resourceNamespace("v2", {
   })
 });
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/StripeEventNotificationHandler.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/StripeEventNotificationHandler.js
 var KNOWN_EVENT_TYPES = /* @__PURE__ */ new Set([
   // event-types: The beginning of the section generated from our OpenAPI spec
   "v1.account.application.authorized",
@@ -19809,7 +20000,7 @@ var StripeEventNotificationHandlerWithoutVerification = class extends BaseEventN
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Apps/index.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Apps/index.js
 var Apps2 = class {
   static {
     __name(this, "Apps");
@@ -19821,7 +20012,7 @@ var Apps2 = class {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Billing/index.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Billing/index.js
 var Billing2 = class {
   static {
     __name(this, "Billing");
@@ -19839,7 +20030,7 @@ var Billing2 = class {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/BillingPortal/index.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/BillingPortal/index.js
 var BillingPortal2 = class {
   static {
     __name(this, "BillingPortal");
@@ -19851,7 +20042,7 @@ var BillingPortal2 = class {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Checkout/index.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Checkout/index.js
 var Checkout2 = class {
   static {
     __name(this, "Checkout");
@@ -19862,7 +20053,7 @@ var Checkout2 = class {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Climate/index.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Climate/index.js
 var Climate2 = class {
   static {
     __name(this, "Climate");
@@ -19875,7 +20066,7 @@ var Climate2 = class {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Entitlements/index.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Entitlements/index.js
 var Entitlements2 = class {
   static {
     __name(this, "Entitlements");
@@ -19887,7 +20078,7 @@ var Entitlements2 = class {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/FinancialConnections/index.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/FinancialConnections/index.js
 var FinancialConnections2 = class {
   static {
     __name(this, "FinancialConnections");
@@ -19900,7 +20091,7 @@ var FinancialConnections2 = class {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Forwarding/index.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Forwarding/index.js
 var Forwarding2 = class {
   static {
     __name(this, "Forwarding");
@@ -19911,7 +20102,7 @@ var Forwarding2 = class {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Identity/index.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Identity/index.js
 var Identity2 = class {
   static {
     __name(this, "Identity");
@@ -19923,7 +20114,7 @@ var Identity2 = class {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Issuing/index.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Issuing/index.js
 var Issuing2 = class {
   static {
     __name(this, "Issuing");
@@ -19941,7 +20132,7 @@ var Issuing2 = class {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/ProductCatalog/index.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/ProductCatalog/index.js
 var ProductCatalog2 = class {
   static {
     __name(this, "ProductCatalog");
@@ -19952,7 +20143,7 @@ var ProductCatalog2 = class {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Radar/index.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Radar/index.js
 var Radar2 = class {
   static {
     __name(this, "Radar");
@@ -19966,7 +20157,7 @@ var Radar2 = class {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Reporting/index.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Reporting/index.js
 var Reporting2 = class {
   static {
     __name(this, "Reporting");
@@ -19978,7 +20169,7 @@ var Reporting2 = class {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Sigma/index.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Sigma/index.js
 var Sigma2 = class {
   static {
     __name(this, "Sigma");
@@ -19989,7 +20180,7 @@ var Sigma2 = class {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Tax/index.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Tax/index.js
 var Tax2 = class {
   static {
     __name(this, "Tax");
@@ -20005,7 +20196,7 @@ var Tax2 = class {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Terminal/index.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Terminal/index.js
 var Terminal2 = class {
   static {
     __name(this, "Terminal");
@@ -20020,7 +20211,7 @@ var Terminal2 = class {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/TestHelpers/Issuing/index.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/TestHelpers/Issuing/index.js
 var Issuing3 = class {
   static {
     __name(this, "Issuing");
@@ -20034,7 +20225,7 @@ var Issuing3 = class {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/TestHelpers/Terminal/index.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/TestHelpers/Terminal/index.js
 var Terminal3 = class {
   static {
     __name(this, "Terminal");
@@ -20045,7 +20236,7 @@ var Terminal3 = class {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/TestHelpers/Treasury/index.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/TestHelpers/Treasury/index.js
 var Treasury2 = class {
   static {
     __name(this, "Treasury");
@@ -20060,7 +20251,7 @@ var Treasury2 = class {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/TestHelpers/index.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/TestHelpers/index.js
 var TestHelpers2 = class {
   static {
     __name(this, "TestHelpers");
@@ -20077,7 +20268,7 @@ var TestHelpers2 = class {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/ThreeDSecure/index.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/ThreeDSecure/index.js
 var ThreeDSecure2 = class {
   static {
     __name(this, "ThreeDSecure");
@@ -20088,7 +20279,7 @@ var ThreeDSecure2 = class {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/Treasury/index.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/Treasury/index.js
 var Treasury3 = class {
   static {
     __name(this, "Treasury");
@@ -20108,7 +20299,7 @@ var Treasury3 = class {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/V2/Billing/index.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/V2/Billing/index.js
 var Billing3 = class {
   static {
     __name(this, "Billing");
@@ -20122,7 +20313,7 @@ var Billing3 = class {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/V2/Commerce/ProductCatalog/index.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/V2/Commerce/ProductCatalog/index.js
 var ProductCatalog3 = class {
   static {
     __name(this, "ProductCatalog");
@@ -20133,7 +20324,7 @@ var ProductCatalog3 = class {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/V2/Commerce/index.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/V2/Commerce/index.js
 var Commerce = class {
   static {
     __name(this, "Commerce");
@@ -20144,7 +20335,7 @@ var Commerce = class {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/V2/Core/Vault/index.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/V2/Core/Vault/index.js
 var Vault = class {
   static {
     __name(this, "Vault");
@@ -20156,7 +20347,7 @@ var Vault = class {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/V2/Core/index.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/V2/Core/index.js
 var Core = class {
   static {
     __name(this, "Core");
@@ -20172,7 +20363,7 @@ var Core = class {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/V2/MoneyManagement/TestHelpers/index.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/V2/MoneyManagement/TestHelpers/index.js
 var TestHelpers3 = class {
   static {
     __name(this, "TestHelpers");
@@ -20183,7 +20374,7 @@ var TestHelpers3 = class {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/V2/MoneyManagement/index.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/V2/MoneyManagement/index.js
 var MoneyManagement = class {
   static {
     __name(this, "MoneyManagement");
@@ -20207,7 +20398,7 @@ var MoneyManagement = class {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/V2/TestHelpers/index.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/V2/TestHelpers/index.js
 var TestHelpers4 = class {
   static {
     __name(this, "TestHelpers");
@@ -20218,7 +20409,7 @@ var TestHelpers4 = class {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/resources/V2/index.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/resources/V2/index.js
 var V22 = class {
   static {
     __name(this, "V2");
@@ -20233,7 +20424,7 @@ var V22 = class {
   }
 };
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/stripe.core.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/stripe.core.js
 var DEFAULT_HOST = "api.stripe.com";
 var DEFAULT_PORT = "443";
 var DEFAULT_BASE_PATH = "/v1/";
@@ -20620,8 +20811,8 @@ var Stripe = class _Stripe {
       return {};
     }
     const isString = typeof config === "string";
-    const isObject3 = config === Object(config) && !Array.isArray(config);
-    if (!isObject3 && !isString) {
+    const isObject4 = config === Object(config) && !Array.isArray(config);
+    if (!isObject4 && !isString) {
       throw new Error("Config must either be an object or a string");
     }
     if (isString) {
@@ -20779,11 +20970,20 @@ Stripe.errors = Error_exports;
 Stripe.Decimal = Decimal;
 Stripe._requestSenderFactory = defaultRequestSenderFactory;
 
-// node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/stripe.esm.worker.js
+// node_modules/.pnpm/stripe@23.1.0_@types+node@26.6.6/node_modules/stripe/esm/stripe.esm.worker.js
 Stripe.initialize(new WebPlatformFunctions());
 var stripe_esm_worker_default = Stripe;
 
 // worker/credits.ts
+function creditsMode(env) {
+  const key = env.STRIPE_SECRET_KEY || "";
+  if (env.CREDITS_MODE === "sandbox" && /^(?:sk|rk)_test_.+/.test(key))
+    return false;
+  if (env.CREDITS_MODE === "live" && /^rk_live_.+/.test(key) && (stripeTax(env) || gstRates(env)))
+    return true;
+  return null;
+}
+__name(creditsMode, "creditsMode");
 var METRONOME = "https://api.metronome.com";
 var LIFE_YEARS = 2;
 var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -20812,9 +21012,11 @@ function configured(env) {
   } catch {
     mc = null;
   }
-  if (env.CREDITS_MODE !== "sandbox" || !/^(?:sk|rk)_test_.+/.test(env.STRIPE_SECRET_KEY || "") || !env.CHECKOUT_DB || !env.STRIPE_WEBHOOK_SECRET || !env.METRONOME_API_KEY || !env.CHECKOUT_ORIGIN?.startsWith("https://") || !mc || !UUID.test(mc.rate_card_id) || !UUID.test(mc.credit_product_id) || !UUID.test(mc.credit_type_id))
+  const live = creditsMode(env);
+  if (live === null || !env.CHECKOUT_DB || !env.STRIPE_WEBHOOK_SECRET || !env.METRONOME_API_KEY || !env.CHECKOUT_ORIGIN?.startsWith("https://") || !mc || !UUID.test(mc.rate_card_id) || !UUID.test(mc.credit_product_id) || !UUID.test(mc.credit_type_id) || mc.ai_product_id == null !== (mc.allowance_product_id == null) || mc.ai_product_id != null && !UUID.test(mc.ai_product_id) || mc.allowance_product_id != null && !UUID.test(mc.allowance_product_id))
     reject(503, "Credits are not configured");
   return {
+    live,
     db: env.CHECKOUT_DB,
     mc,
     stripe: new stripe_esm_worker_default(env.STRIPE_SECRET_KEY, {
@@ -20827,20 +21029,20 @@ function configured(env) {
 }
 __name(configured, "configured");
 function metronomeClient(key) {
-  return async (method, path, body4) => {
+  return async (method, path, body5) => {
     const res = await fetch(METRONOME + path, {
       method,
       headers: {
         authorization: "Bearer " + key,
         "content-type": "application/json"
       },
-      body: body4 === void 0 ? void 0 : JSON.stringify(body4),
+      body: body5 === void 0 ? void 0 : JSON.stringify(body5),
       signal: AbortSignal.timeout(1e4)
     });
-    const text2 = await res.text();
+    const text3 = await res.text();
     let data;
     try {
-      data = text2 ? JSON.parse(text2) : null;
+      data = text3 ? JSON.parse(text3) : null;
     } catch {
       data = null;
     }
@@ -20895,12 +21097,12 @@ async function ensureContract(db, metronome, mc, accountId, now) {
   });
   if (made.status === 200) contract = text(at(made.data, "data", "id"));
   else if (made.status === 409) {
-    const list = await metronome("POST", "/v2/contracts/list", {
+    const list2 = await metronome("POST", "/v2/contracts/list", {
       customer_id: customer
     });
     contract = text(
       at(
-        rows(at(list.data, "data")).find(
+        rows(at(list2.data, "data")).find(
           (c) => at(c, "rate_card_id") === mc.rate_card_id
         ),
         "id"
@@ -20914,13 +21116,79 @@ async function ensureContract(db, metronome, mc, accountId, now) {
   return { customer, contract };
 }
 __name(ensureContract, "ensureContract");
+async function meterOrder(env, orderId, month, now = Date.now()) {
+  let c;
+  try {
+    c = configured(env);
+  } catch {
+    return "skipped";
+  }
+  let owner2 = null;
+  try {
+    owner2 = await c.db.prepare("SELECT account_id, sku FROM checkout_orders WHERE id = ?").bind(orderId).first();
+    if (!owner2?.account_id) return "skipped";
+    const ids = await ensureContract(
+      c.db,
+      c.metronome,
+      c.mc,
+      owner2.account_id,
+      now
+    );
+    const amount2 = allowanceDue(env, c.mc, owner2.sku);
+    if (month && amount2)
+      await addAllowance(c.metronome, c.mc, ids, month, amount2);
+    return "made";
+  } catch {
+    if (month && owner2?.account_id && allowanceDue(env, c.mc, owner2.sku))
+      reject(503, "AI allowance not added yet");
+    return "failed";
+  }
+}
+__name(meterOrder, "meterOrder");
+function allowanceDue(env, mc, sku) {
+  return mc.ai_product_id && mc.allowance_product_id ? planAllowance(env, sku) : null;
+}
+__name(allowanceDue, "allowanceDue");
+async function addAllowance(metronome, mc, ids, month, amount2) {
+  const start2 = hour(month.start);
+  const end = hour(month.end);
+  if (end <= start2) reject(502, "The paid month has no period");
+  const edit = await metronome("POST", "/v2/contracts/edit", {
+    customer_id: ids.customer,
+    contract_id: ids.contract,
+    uniqueness_key: "allowance-" + month.invoice,
+    add_credits: [
+      {
+        product_id: mc.allowance_product_id,
+        name: "AI allowance " + month.invoice,
+        priority: 1,
+        applicable_product_ids: [mc.ai_product_id],
+        access_schedule: {
+          credit_type_id: mc.credit_type_id,
+          schedule_items: [
+            {
+              amount: amount2,
+              starting_at: start2.toISOString(),
+              ending_before: end.toISOString()
+            }
+          ]
+        }
+      }
+    ]
+  });
+  if (edit.status !== 200 && edit.status !== 409)
+    reject(503, "AI allowance not added yet");
+}
+__name(addAllowance, "addAllowance");
 async function createTopUp(env, input2) {
-  const { db, stripe } = configured(env);
+  const { db, stripe, live } = configured(env);
   const pack = packs(env).find((p) => p.sku === input2.sku);
   if (!pack) reject(400, "Select an available credit pack");
+  if (live && stripeTax(env) && !await australiaRegistered(stripe))
+    reject(503, "Credits are not configured");
   const price = await stripe.prices.retrieve(pack.price_id);
-  if (price.livemode || !price.active || price.type !== "one_time" || price.currency !== "aud" || price.unit_amount !== pack.price_cents)
-    reject(503, "Test credit price unavailable");
+  if (price.livemode !== live || !price.active || price.type !== "one_time" || price.currency !== "aud" || price.unit_amount !== pack.price_cents)
+    reject(503, "Credit price unavailable");
   const id = crypto.randomUUID();
   await db.prepare(
     "INSERT INTO credit_topups(id, account_id, created_by, sku, price_id, price_cents, commit_cents, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
@@ -20934,10 +21202,12 @@ async function createTopUp(env, input2) {
     pack.commit_cents,
     Date.now()
   ).run();
+  const tax = checkoutTax(env, "inclusive");
   const session = await stripe.checkout.sessions.create(
     {
       mode: "payment",
-      line_items: [{ price: pack.price_id, quantity: 1 }],
+      line_items: [{ price: pack.price_id, quantity: 1, ...tax.line }],
+      ...tax.session,
       client_reference_id: id,
       metadata: { topup_id: id, account_id: input2.accountId },
       payment_intent_data: {
@@ -20952,14 +21222,14 @@ async function createTopUp(env, input2) {
     },
     { idempotencyKey: "topup-v1-" + id }
   );
-  if (session.livemode || !session.url || new URL(session.url).origin !== "https://checkout.stripe.com")
+  if (session.livemode !== live || !session.url || new URL(session.url).origin !== "https://checkout.stripe.com")
     reject(502, "Unexpected provider answer");
   await db.prepare("UPDATE credit_topups SET session_id = ? WHERE id = ?").bind(session.id, id).run();
   return { topup_id: id, url: session.url };
 }
 __name(createTopUp, "createTopUp");
 async function creditEvent(env, event) {
-  const { db, stripe, metronome, mc } = configured(env);
+  const { db, stripe, metronome, mc, live: mode } = configured(env);
   const session = event.data.object;
   const topupId = session.metadata?.topup_id;
   if (!topupId || !UUID.test(topupId)) reject(400, "Missing top-up reference");
@@ -20970,7 +21240,7 @@ async function creditEvent(env, event) {
   ).bind(event.id, topupId, event.type, Date.now()).run();
   if (row.commit_id) return;
   const live = await stripe.checkout.sessions.retrieve(row.session_id);
-  if (live.livemode || live.mode !== "payment" || live.metadata?.topup_id !== row.id || live.currency !== "aud" || live.amount_total !== row.price_cents)
+  if (live.livemode !== mode || live.mode !== "payment" || live.metadata?.topup_id !== row.id || live.currency !== "aud" || live.amount_total !== row.price_cents)
     reject(502, "Provider top-up mismatch");
   if (live.payment_status !== "paid") {
     if (event.type === "checkout.session.async_payment_failed")
@@ -20980,10 +21250,13 @@ async function creditEvent(env, event) {
     return;
   }
   const paidAt = row.paid_at ?? Date.now();
+  const commit = stripeTax(env) ? row.price_cents - (live.total_details?.amount_tax ?? 0) : row.commit_cents;
+  if (!Number.isInteger(commit) || commit <= 0 || commit > row.price_cents)
+    reject(502, "Provider top-up mismatch");
   await db.prepare(
-    "UPDATE credit_topups SET paid_at = ? WHERE id = ? AND paid_at IS NULL"
-  ).bind(paidAt, row.id).run();
-  await addCommit(db, metronome, mc, row, paidAt);
+    "UPDATE credit_topups SET paid_at = ?, commit_cents = ? WHERE id = ? AND paid_at IS NULL"
+  ).bind(paidAt, commit, row.id).run();
+  await addCommit(db, metronome, mc, { ...row, commit_cents: commit }, paidAt);
 }
 __name(creditEvent, "creditEvent");
 async function addCommit(db, metronome, mc, row, paidAt) {
@@ -20994,8 +21267,8 @@ async function addCommit(db, metronome, mc, row, paidAt) {
     row.account_id,
     paidAt
   );
-  const start = hour(paidAt);
-  const end = new Date(start);
+  const start2 = hour(paidAt);
+  const end = new Date(start2);
   end.setUTCFullYear(end.getUTCFullYear() + LIFE_YEARS);
   const name = "Top-up " + row.id;
   const edit = await metronome("POST", "/v2/contracts/edit", {
@@ -21013,7 +21286,7 @@ async function addCommit(db, metronome, mc, row, paidAt) {
           schedule_items: [
             {
               amount: row.commit_cents / 100,
-              starting_at: start.toISOString(),
+              starting_at: start2.toISOString(),
               ending_before: end.toISOString()
             }
           ]
@@ -21045,7 +21318,300 @@ async function addCommit(db, metronome, mc, row, paidAt) {
 }
 __name(addCommit, "addCommit");
 
+// worker/errors.ts
+var PLACEHOLDER_DSN = "https://console@platform.arcforge.au/1";
+var MAX_REPORT = 64 * 1024;
+function parseDsn(value) {
+  if (!value) return null;
+  try {
+    const u = new URL(value);
+    const projectId = u.pathname.replace(/^\/+/, "");
+    if (u.protocol !== "https:" || !u.username || !/^\d+$/.test(projectId))
+      return null;
+    return { dsn: value, host: u.host, projectId };
+  } catch {
+    return null;
+  }
+}
+__name(parseDsn, "parseDsn");
+var EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+function redact(text3) {
+  return text3.replace(EMAIL, "[email]");
+}
+__name(redact, "redact");
+function pathOnly(url) {
+  if (typeof url !== "string") return void 0;
+  try {
+    const u = new URL(url, "https://platform.invalid");
+    return u.pathname;
+  } catch {
+    return void 0;
+  }
+}
+__name(pathOnly, "pathOnly");
+function isObject3(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+__name(isObject3, "isObject");
+var text2 = /* @__PURE__ */ __name((value, max = 200) => typeof value === "string" ? redact(value).slice(0, max) : void 0, "text");
+var num = /* @__PURE__ */ __name((value) => typeof value === "number" && Number.isFinite(value) ? value : void 0, "num");
+function scrubFrame(frame) {
+  if (!isObject3(frame)) return null;
+  const path = /* @__PURE__ */ __name((v) => {
+    if (typeof v !== "string") return void 0;
+    const p = v.startsWith("http") ? pathOnly(v) : v.split(/[?#]/)[0];
+    return p === void 0 ? void 0 : redact(p).slice(0, 500);
+  }, "path");
+  return {
+    filename: path(frame.filename),
+    abs_path: path(frame.abs_path),
+    function: text2(frame.function),
+    module: text2(frame.module),
+    lineno: num(frame.lineno),
+    colno: num(frame.colno),
+    in_app: typeof frame.in_app === "boolean" ? frame.in_app : void 0
+  };
+}
+__name(scrubFrame, "scrubFrame");
+function scrubStack(stack) {
+  if (!isObject3(stack) || !Array.isArray(stack.frames)) return void 0;
+  return {
+    frames: stack.frames.slice(-50).map(scrubFrame).filter((f) => f !== null)
+  };
+}
+__name(scrubStack, "scrubStack");
+function scrubMechanism(mechanism) {
+  if (!isObject3(mechanism)) return void 0;
+  return {
+    type: text2(mechanism.type, 50),
+    handled: typeof mechanism.handled === "boolean" ? mechanism.handled : void 0
+  };
+}
+__name(scrubMechanism, "scrubMechanism");
+function scrubTags(tags) {
+  if (!isObject3(tags)) return void 0;
+  const out = {};
+  for (const [k, v] of Object.entries(tags).slice(0, 20))
+    if (typeof v === "string") out[redact(k).slice(0, 32)] = text2(v);
+  return out;
+}
+__name(scrubTags, "scrubTags");
+function scrubEvent(event) {
+  const out = {};
+  for (const k of [
+    "event_id",
+    "timestamp",
+    "platform",
+    "level",
+    "logger",
+    "release",
+    "environment"
+  ])
+    if (typeof event[k] === "string" || typeof event[k] === "number")
+      out[k] = event[k];
+  const tags = scrubTags(event.tags);
+  if (tags) out.tags = tags;
+  if (isObject3(event.sdk))
+    out.sdk = {
+      name: text2(event.sdk.name, 64),
+      version: text2(event.sdk.version, 32)
+    };
+  if (typeof event.message === "string") out.message = text2(event.message, 2e3);
+  const exception = event.exception;
+  if (isObject3(exception) && Array.isArray(exception.values))
+    out.exception = {
+      values: exception.values.slice(0, 5).filter(isObject3).map((v) => ({
+        type: text2(v.type),
+        value: text2(v.value, 2e3),
+        mechanism: scrubMechanism(v.mechanism),
+        stacktrace: scrubStack(v.stacktrace)
+      }))
+    };
+  const path = isObject3(event.request) ? pathOnly(event.request.url) : void 0;
+  if (path) out.request = { url: path };
+  const contexts = event.contexts;
+  if (isObject3(contexts)) {
+    const keep = {};
+    for (const k of ["browser", "os", "device", "runtime"]) {
+      const c = contexts[k];
+      if (isObject3(c))
+        keep[k] = Object.fromEntries(
+          ["name", "version", "family", "model"].filter((f) => typeof c[f] === "string").map((f) => [f, text2(c[f], 64)])
+        );
+    }
+    out.contexts = keep;
+  }
+  const crumbs = event.breadcrumbs;
+  const list2 = Array.isArray(crumbs) ? crumbs : isObject3(crumbs) ? crumbs.values : void 0;
+  if (Array.isArray(list2))
+    out.breadcrumbs = list2.filter(isObject3).filter((b) => b.category === "navigation").slice(-20).map((b) => {
+      const data = isObject3(b.data) ? b.data : {};
+      return {
+        category: "navigation",
+        timestamp: num(b.timestamp),
+        data: { from: pathOnly(data.from), to: pathOnly(data.to) }
+      };
+    });
+  return out;
+}
+__name(scrubEvent, "scrubEvent");
+function rewriteEnvelope(body5, dsn) {
+  const lines = body5.split("\n");
+  let header;
+  try {
+    header = JSON.parse(lines[0]);
+  } catch {
+    return null;
+  }
+  if (!isObject3(header) || header.dsn !== PLACEHOLDER_DSN) return null;
+  const items = [];
+  for (let i = 1; i + 1 < lines.length; i += 2) {
+    let item;
+    let payload;
+    try {
+      item = JSON.parse(lines[i]);
+      if (!isObject3(item) || item.type !== "event") continue;
+      payload = JSON.parse(lines[i + 1]);
+    } catch {
+      return null;
+    }
+    if (!isObject3(payload)) return null;
+    const clean = JSON.stringify(scrubEvent(payload));
+    items.push(
+      JSON.stringify({
+        type: "event",
+        length: new TextEncoder().encode(clean).length
+      }),
+      clean
+    );
+  }
+  if (!items.length) return null;
+  const head = {
+    event_id: text2(header.event_id, 64),
+    sent_at: text2(header.sent_at, 64),
+    dsn
+  };
+  return [JSON.stringify(head), ...items].join("\n") + "\n";
+}
+__name(rewriteEnvelope, "rewriteEnvelope");
+async function readCapped(request, max) {
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const chunks = [];
+  let size = 0;
+  for (; ; ) {
+    const { done: done2, value } = await reader.read();
+    if (done2) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  const all = new Uint8Array(size);
+  let at2 = 0;
+  for (const c of chunks) {
+    all.set(c, at2);
+    at2 += c.byteLength;
+  }
+  return new TextDecoder().decode(all);
+}
+__name(readCapped, "readCapped");
+async function forward(target, envelope, fetcher) {
+  return fetcher(`https://${target.host}/api/${target.projectId}/envelope/`, {
+    method: "POST",
+    headers: { "content-type": "application/x-sentry-envelope" },
+    body: envelope
+  });
+}
+__name(forward, "forward");
+async function handleErrorReport(request, env, fetcher = fetch) {
+  if (request.method !== "POST") return new Response(null, { status: 405 });
+  if (!env.CONSOLE_ORIGIN || request.headers.get("origin") !== env.CONSOLE_ORIGIN)
+    return new Response(null, { status: 403 });
+  const length = Number(request.headers.get("content-length") ?? "0");
+  if (!Number.isFinite(length) || length > MAX_REPORT)
+    return new Response(null, { status: 413 });
+  const target = parseDsn(env.SENTRY_DSN);
+  if (!target) return new Response(null, { status: 204 });
+  const body5 = await readCapped(request, MAX_REPORT);
+  if (body5 === null) return new Response(null, { status: 413 });
+  const envelope = rewriteEnvelope(body5, target.dsn);
+  if (!envelope) return new Response(null, { status: 400 });
+  const res = await forward(target, envelope, fetcher);
+  return new Response(null, { status: res.ok ? 200 : 502 });
+}
+__name(handleErrorReport, "handleErrorReport");
+function workerEvent(error, path, now = Date.now()) {
+  const e = error instanceof Error ? error : new Error(String(error));
+  return {
+    event_id: crypto.randomUUID().replace(/-/g, ""),
+    timestamp: now / 1e3,
+    platform: "javascript",
+    level: "error",
+    logger: "worker",
+    environment: "production",
+    tags: { side: "worker" },
+    exception: {
+      values: [
+        {
+          type: redact(e.name),
+          value: redact(e.message),
+          stacktrace: e.stack ? {
+            frames: e.stack.split("\n").slice(1, 30).reverse().map((l) => ({ function: redact(l.trim()) }))
+          } : void 0
+        }
+      ]
+    },
+    request: { url: path }
+  };
+}
+__name(workerEvent, "workerEvent");
+async function reportWorkerError(error, path, env, fetcher = fetch) {
+  await send(scrubEvent(workerEvent(error, path)), env, fetcher);
+}
+__name(reportWorkerError, "reportWorkerError");
+async function reportPurchase(order, env, fetcher = fetch) {
+  const mode = order.live ? "live" : "test";
+  await send(
+    {
+      event_id: crypto.randomUUID().replace(/-/g, ""),
+      timestamp: Date.now() / 1e3,
+      platform: "javascript",
+      level: "info",
+      logger: "worker",
+      environment: "production",
+      message: `New purchase (${mode}): ${order.sku}`,
+      fingerprint: ["purchase", order.id],
+      tags: { side: "worker", notice: "purchase", plan: order.sku, mode }
+    },
+    env,
+    fetcher
+  );
+}
+__name(reportPurchase, "reportPurchase");
+async function send(body5, env, fetcher) {
+  const target = parseDsn(env.SENTRY_DSN);
+  if (!target) return;
+  const event = JSON.stringify(body5);
+  const envelope = [
+    JSON.stringify({ dsn: target.dsn, sent_at: (/* @__PURE__ */ new Date()).toISOString() }),
+    JSON.stringify({
+      type: "event",
+      length: new TextEncoder().encode(event).length
+    }),
+    event
+  ].join("\n") + "\n";
+  try {
+    await forward(target, envelope, fetcher);
+  } catch {
+  }
+}
+__name(send, "send");
+
 // worker/checkout.ts
+var amount = /* @__PURE__ */ __name((v) => v === void 0 || v === null || typeof v === "number" && Number.isFinite(v) && v > 0, "amount");
 var Rejection = class extends Error {
   constructor(status2, message2) {
     super(message2);
@@ -21059,16 +21625,24 @@ var Rejection = class extends Error {
 var reject2 = /* @__PURE__ */ __name((status2, message2) => {
   throw new Rejection(status2, message2);
 }, "reject");
-var json = /* @__PURE__ */ __name((data, status2 = 200) => Response.json(data, { status: status2, headers: { "cache-control": "no-store" } }), "json");
+var json2 = /* @__PURE__ */ __name((data, status2 = 200) => Response.json(data, { status: status2, headers: { "cache-control": "no-store" } }), "json");
 function catalogue(env) {
   const rows2 = JSON.parse(env.CHECKOUT_CATALOGUE || "[]");
   if (!Array.isArray(rows2) || rows2.some(
-    (p) => !p || typeof p.sku !== "string" || typeof p.label !== "string" || !["draft", "locked", void 0].includes(p.price_state) || !/^price_[a-zA-Z0-9]+$/.test(p.price_id)
+    (p) => !p || typeof p.sku !== "string" || typeof p.label !== "string" || !["draft", "locked", void 0].includes(p.price_state) || !amount(p.price_aud_month) || !amount(p.router_budget_aud_month) || p.summary != null && typeof p.summary !== "string" || !/^price_[a-zA-Z0-9]+$/.test(p.price_id)
   ) || new Set(rows2.map((p) => p.sku)).size !== rows2.length)
     reject2(503, "Catalogue unavailable");
   return rows2;
 }
 __name(catalogue, "catalogue");
+function planAllowance(env, sku) {
+  try {
+    return catalogue(env).find((p) => p.sku === sku)?.router_budget_aud_month ?? null;
+  } catch {
+    return null;
+  }
+}
+__name(planAllowance, "planAllowance");
 function keyMode(key) {
   if (/^(?:sk|rk)_test_.+/.test(key || "")) return false;
   if (/^rk_live_.+/.test(key || "")) return true;
@@ -21089,6 +21663,52 @@ function coupons(env) {
   return rows2;
 }
 __name(coupons, "coupons");
+function gstRates(env) {
+  if (!env.GST_TAX_RATES) return null;
+  let rates;
+  try {
+    rates = JSON.parse(env.GST_TAX_RATES);
+  } catch {
+    return reject2(503, "Checkout is not configured");
+  }
+  const r = rates;
+  if (!r || typeof r !== "object" || Object.keys(r).length !== 2 || !/^txr_[A-Za-z0-9]{1,64}$/.test(r.exclusive || "") || !/^txr_[A-Za-z0-9]{1,64}$/.test(r.inclusive || ""))
+    reject2(503, "Checkout is not configured");
+  return r;
+}
+__name(gstRates, "gstRates");
+function stripeTax(env) {
+  if (env.STRIPE_TAX === void 0) return false;
+  if (env.STRIPE_TAX !== "automatic") reject2(503, "Checkout is not configured");
+  return true;
+}
+__name(stripeTax, "stripeTax");
+function checkoutTax(env, behaviour) {
+  if (stripeTax(env))
+    return {
+      line: {},
+      session: {
+        automatic_tax: { enabled: true },
+        billing_address_collection: "required",
+        tax_id_collection: { enabled: true }
+      }
+    };
+  const gst = gstRates(env);
+  return { line: gst ? { tax_rates: [gst[behaviour]] } : {}, session: {} };
+}
+__name(checkoutTax, "checkoutTax");
+async function australiaRegistered(stripe) {
+  try {
+    const list2 = await stripe.tax.registrations.list({
+      status: "active",
+      limit: 100
+    });
+    return list2.data.some((r) => r.country === "AU");
+  } catch {
+    return false;
+  }
+}
+__name(australiaRegistered, "australiaRegistered");
 async function admit(env, db, live, product, accountId) {
   const grant = accountId ? await db.prepare(
     "SELECT promotion FROM account_grants WHERE account_id = ? AND sku = ?"
@@ -21100,6 +21720,17 @@ async function admit(env, db, live, product, accountId) {
   return coupon;
 }
 __name(admit, "admit");
+async function requireGst(env, stripe, live, coupon) {
+  if (!live) return;
+  if (stripeTax(env) ? await australiaRegistered(stripe) : gstRates(env)) return;
+  if (coupon) {
+    const c = await stripe.coupons.retrieve(coupon);
+    if (c.livemode === live && c.percent_off === 100 && c.duration === "forever")
+      return;
+  }
+  reject2(503, "Checkout is not configured");
+}
+__name(requireGst, "requireGst");
 function configured2(env) {
   const live = keyMode(env.STRIPE_SECRET_KEY);
   if (live === null || !env.CHECKOUT_DB || !env.STRIPE_WEBHOOK_SECRET || !env.CHECKOUT_ORIGIN || new URL(env.CHECKOUT_ORIGIN).origin !== env.CHECKOUT_ORIGIN || !env.CHECKOUT_ORIGIN.startsWith("https://"))
@@ -21121,8 +21752,8 @@ async function bounded(request, max) {
   const chunks = [];
   let size = 0;
   for (; ; ) {
-    const { done, value } = await reader.read();
-    if (done) break;
+    const { done: done2, value } = await reader.read();
+    if (done2) break;
     size += value.byteLength;
     if (size > max) {
       await reader.cancel();
@@ -21192,8 +21823,8 @@ async function verifyHuman(request, env, token) {
       signal: AbortSignal.timeout(1e4)
     }
   );
-  const body4 = await result.json();
-  if (!result.ok || body4.success !== true || body4.hostname !== new URL(env.CHECKOUT_ORIGIN).hostname || body4.action !== "checkout")
+  const body5 = await result.json();
+  if (!result.ok || body5.success !== true || body5.hostname !== new URL(env.CHECKOUT_ORIGIN).hostname || body5.action !== "checkout")
     reject2(400, "Security check failed. Try again.");
 }
 __name(verifyHuman, "verifyHuman");
@@ -21207,10 +21838,29 @@ async function createSession(order, env, returnPath = "/buy/status") {
   }
   if (Date.now() - order.created_at >= 23 * 36e5)
     reject2(409, "Order expired. Contact support before starting again.");
+  if ((order.request_version ?? 1) >= 2) {
+    if (order.request_livemode !== Number(live))
+      reject2(409, "Order mode changed. Contact support.");
+    if (!order.request_params) reject2(409, "Order needs support reconciliation");
+    const session2 = await stripe.checkout.sessions.create(
+      JSON.parse(order.request_params),
+      {
+        idempotencyKey: `checkout-v${order.request_version}-${order.id}`,
+        apiVersion: "2026-10-28.endive"
+      }
+    );
+    if (session2.livemode !== live || session2.metadata?.order_id !== order.id)
+      reject2(502, "Provider order mismatch");
+    await db.prepare("UPDATE checkout_orders SET session_id = ? WHERE id = ?").bind(session2.id, order.id).run();
+    return session2;
+  }
+  await requireGst(env, stripe, live, order.coupon);
+  const tax = checkoutTax(env, "exclusive");
   const session = await stripe.checkout.sessions.create(
     {
       mode: "subscription",
-      line_items: [{ price: order.price_id, quantity: 1 }],
+      line_items: [{ price: order.price_id, quantity: 1, ...tax.line }],
+      ...tax.session,
       client_reference_id: order.id,
       metadata: { order_id: order.id },
       subscription_data: { metadata: { order_id: order.id } },
@@ -21343,7 +21993,7 @@ async function webhook(request, env, accounts) {
       const session = event.data.object;
       if (session.mode === "payment" && session.metadata?.topup_id) {
         await creditEvent(env, event);
-        return json({ received: true });
+        return json2({ received: true });
       }
       if (session.livemode !== live || session.mode !== "subscription")
         reject2(400, "Invalid subscription");
@@ -21364,10 +22014,10 @@ async function webhook(request, env, accounts) {
       subscriptionId = event.data.object.id;
       break;
     default:
-      return json({ received: true });
+      return json2({ received: true });
   }
   if (!orderId || !subscriptionId) reject2(400, "Missing order reference");
-  const order = await db.prepare("SELECT id FROM checkout_orders WHERE id = ?").bind(orderId).first();
+  const order = await db.prepare("SELECT id, sku FROM checkout_orders WHERE id = ?").bind(orderId).first();
   if (!order) reject2(400, "Unknown order");
   const writes = [
     db.prepare(
@@ -21377,16 +22027,37 @@ async function webhook(request, env, accounts) {
       "INSERT INTO checkout_outbox(event_id) VALUES (?) ON CONFLICT(event_id) DO NOTHING"
     ).bind(event.id)
   ];
-  if (event.type === "invoice.paid")
+  const cancel = cancelWrite(db, event, orderId);
+  if (cancel) writes.push(cancel);
+  const marksPaid = event.type === "invoice.paid" ? writes.length : -1;
+  if (marksPaid >= 0)
     writes.push(
       db.prepare(
         "UPDATE checkout_orders SET paid_at = ? WHERE id = ? AND paid_at IS NULL"
       ).bind(Date.now(), orderId)
     );
-  await db.batch(writes);
+  const done2 = await db.batch(writes);
+  if (marksPaid >= 0 && done2[marksPaid]?.meta?.changes === 1)
+    await reportPurchase(
+      { id: orderId, sku: order.sku, live },
+      env
+    );
   if (event.type === "invoice.paid") await openAccount(db, orderId, accounts);
   await flushCheckoutOutbox(env);
-  return json({ received: true });
+  if (event.type === "invoice.paid") {
+    const invoice = event.data.object;
+    const period = invoice.lines?.data?.[0]?.period;
+    await meterOrder(
+      env,
+      orderId,
+      invoice.id && period ? {
+        invoice: invoice.id,
+        start: period.start * 1e3,
+        end: period.end * 1e3
+      } : void 0
+    );
+  }
+  return json2({ received: true });
 }
 __name(webhook, "webhook");
 async function handleCheckout(request, env, accounts) {
@@ -21397,7 +22068,7 @@ async function handleCheckout(request, env, accounts) {
       return await webhook(request, env, accounts);
     }
     if (path === "/checkout/catalogue" && request.method === "GET") {
-      return json({
+      return json2({
         products: catalogue(env).map(({ sku, label }) => ({ sku, label })),
         site_key: env.TURNSTILE_SITE_KEY || null
       });
@@ -21405,20 +22076,21 @@ async function handleCheckout(request, env, accounts) {
     const { db, stripe, live } = configured2(env);
     await limited(request, env);
     if (request.method === "GET" && path === "/checkout/status")
-      return json(await status(await owner(request, db), stripe, live));
+      return json2(await status(await owner(request, db), stripe, live));
     if (request.method !== "POST") reject2(405, "Method not allowed");
     if (request.headers.get("origin") !== env.CHECKOUT_ORIGIN)
       reject2(403, "Origin not allowed");
     if (path === "/checkout/orders") {
-      const body4 = await input(request);
-      if (!body4 || Object.keys(body4).some((k) => !["sku", "turnstile_token"].includes(k)))
+      if (live)
+        reject2(410, "Plans are in the console. Sign in and create an agent.");
+      const body5 = await input(request);
+      if (!body5 || Object.keys(body5).some((k) => !["sku", "turnstile_token"].includes(k)))
         reject2(400, "Only a catalogue selection is accepted");
-      const product = catalogue(env).find((p) => p.sku === body4.sku);
+      const product = catalogue(env).find((p) => p.sku === body5.sku);
       if (!product) reject2(400, "Select an available product");
-      await admit(env, db, live, product, null);
-      await verifyHuman(request, env, body4.turnstile_token);
+      await verifyHuman(request, env, body5.turnstile_token);
       const price = await stripe.prices.retrieve(product.price_id);
-      if (price.livemode !== live || !price.active || price.type !== "recurring")
+      if (price.livemode !== live || !price.active || price.type !== "recurring" || !shownPrice(product, price))
         reject2(503, "Subscription price unavailable");
       const id = crypto.randomUUID();
       const secret = Array.from(
@@ -21435,7 +22107,7 @@ async function handleCheckout(request, env, accounts) {
         Date.now(),
         env.CHECKOUT_ORIGIN
       ).run();
-      const response = json({ order_id: id }, 201);
+      const response = json2({ order_id: id }, 201);
       response.headers.set(
         "set-cookie",
         "__Host-checkout=" + id + "." + secret + "; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000"
@@ -21446,66 +22118,160 @@ async function handleCheckout(request, env, accounts) {
       const session = await createSession(await owner(request, db), env);
       if (!session.url || new URL(session.url).origin !== "https://checkout.stripe.com")
         reject2(409, "Checkout is closed. Check payment status.");
-      return json({ url: session.url });
+      return json2({ url: session.url });
     }
-    return json({ error: "Not found" }, 404);
+    return json2({ error: "Not found" }, 404);
   } catch (error) {
     if (error instanceof Rejection)
-      return json({ error: error.message }, error.status);
-    return json({ error: "Checkout unavailable. Retry this order later." }, 503);
+      return json2({ error: error.message }, error.status);
+    return json2({ error: "Checkout unavailable. Retry this order later." }, 503);
   }
 }
 __name(handleCheckout, "handleCheckout");
+function publishableKey(env) {
+  const live = keyMode(env.STRIPE_SECRET_KEY);
+  const key = env.STRIPE_PUBLISHABLE_KEY || "";
+  if (live === null || !new RegExp("^pk_" + (live ? "live" : "test") + "_[A-Za-z0-9]+$").test(key))
+    reject2(503, "Embedded checkout is not configured");
+  return key;
+}
+__name(publishableKey, "publishableKey");
+async function buyerLimit(env, uid) {
+  if (!env.CHECKOUT_LIMITER) reject2(503, "Checkout protection unavailable");
+  if (!(await env.CHECKOUT_LIMITER.limit({ key: await hash("uid:" + uid) })).success)
+    reject2(429, "Too many requests. Try again later.");
+}
+__name(buyerLimit, "buyerLimit");
 async function createAccountOrder(env, input2) {
   const { db, stripe, live } = configured2(env);
-  if (!env.CHECKOUT_LIMITER) reject2(503, "Checkout protection unavailable");
-  if (!(await env.CHECKOUT_LIMITER.limit({ key: await hash("uid:" + input2.uid) })).success)
-    reject2(429, "Too many requests. Try again later.");
+  publishableKey(env);
+  await buyerLimit(env, input2.uid);
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
+    input2.requestId || ""
+  ))
+    reject2(400, "A purchase request ID is required");
+  const scope = input2.accountId || "first";
+  const selection = JSON.stringify([
+    scope,
+    input2.sku,
+    input2.agentName,
+    input2.accountName ?? null
+  ]);
+  const find = /* @__PURE__ */ __name(() => db.prepare(
+    "SELECT * FROM checkout_orders WHERE created_by = ? AND request_id = ?"
+  ).bind(input2.uid, input2.requestId).first(), "find");
+  const existing = await find();
+  if (existing) {
+    if (existing.selection !== selection)
+      reject2(409, "Purchase request already used for another selection");
+    return { order_id: existing.id };
+  }
   const product = catalogue(env).find((p) => p.sku === input2.sku);
   if (!product) reject2(400, "Select an available product");
   const coupon = await admit(env, db, live, product, input2.accountId);
+  await requireGst(env, stripe, live, coupon);
   const price = await stripe.prices.retrieve(product.price_id);
-  if (price.livemode !== live || !price.active || price.type !== "recurring")
+  if (price.livemode !== live || !price.active || price.type !== "recurring" || !shownPrice(product, price))
     reject2(503, "Subscription price unavailable");
-  const order = {
-    id: crypto.randomUUID(),
-    // No capability cookie: the signed-in Owner is the authority. The hash
-    // of a random value no one holds keeps the column's meaning.
-    capability_hash: await hash(crypto.randomUUID()),
-    sku: product.sku,
-    price_id: product.price_id,
-    created_at: Date.now(),
-    origin: env.CHECKOUT_ORIGIN,
-    session_id: null,
-    account_id: input2.accountId,
-    coupon
+  const id = crypto.randomUUID();
+  const tax = checkoutTax(env, "exclusive");
+  const back2 = env.CHECKOUT_ORIGIN + "/purchase/" + id + (input2.accountId ? "?account=" + input2.accountId : "");
+  const params = {
+    mode: "subscription",
+    ui_mode: "hosted_page",
+    line_items: [{ price: product.price_id, quantity: 1, ...tax.line }],
+    ...tax.session,
+    client_reference_id: id,
+    metadata: { order_id: id },
+    subscription_data: { metadata: { order_id: id } },
+    ...coupon ? { discounts: [{ coupon }] } : {},
+    payment_method_collection: "if_required",
+    adaptive_pricing: { enabled: false },
+    success_url: back2,
+    cancel_url: env.CHECKOUT_ORIGIN + (input2.accountId ? "/create-agent" : "/")
   };
   await db.prepare(
-    "INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin, account_id, created_by, agent_name, account_name, coupon) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    "INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin, account_id, created_by, agent_name, account_name, coupon, request_version, request_params, request_id, selection, request_livemode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 3, ?, ?, ?, ?) ON CONFLICT(created_by, request_id) DO NOTHING"
   ).bind(
-    order.id,
-    order.capability_hash,
-    order.sku,
-    order.price_id,
-    order.created_at,
-    order.origin,
+    id,
+    await hash(crypto.randomUUID()),
+    product.sku,
+    product.price_id,
+    Date.now(),
+    env.CHECKOUT_ORIGIN,
     input2.accountId,
     input2.uid,
     input2.agentName,
     input2.accountId ? null : input2.accountName ?? null,
-    coupon
+    coupon,
+    JSON.stringify(params),
+    input2.requestId,
+    selection,
+    Number(live)
   ).run();
-  const session = await createSession(order, env, "/?order=" + order.id);
-  if (!session.url || new URL(session.url).origin !== "https://checkout.stripe.com")
-    reject2(409, "Checkout is closed. Check payment status.");
-  return { order_id: order.id, url: session.url };
+  const saved = await find();
+  if (saved.selection !== selection)
+    reject2(409, "Purchase request already used for another selection");
+  return { order_id: saved.id };
 }
 __name(createAccountOrder, "createAccountOrder");
+async function resumeAccountOrder(env, uid, orderId, accountId) {
+  const { db, stripe, live } = configured2(env);
+  await buyerLimit(env, uid);
+  const order = await db.prepare(
+    accountId ? "SELECT * FROM checkout_orders WHERE id = ? AND account_id = ?" : "SELECT * FROM checkout_orders WHERE id = ? AND created_by = ? AND account_name IS NOT NULL"
+  ).bind(orderId, accountId || uid).first();
+  if (!order) reject2(404, "Order not found");
+  const version = order.request_version ?? 1;
+  const embedded = version === 2;
+  if (version < 2 && !order.session_id)
+    reject2(
+      409,
+      "Legacy checkout needs support reconciliation. Do not start another order."
+    );
+  if (version >= 2) {
+    if (embedded) publishableKey(env);
+    if (order.request_livemode !== Number(live))
+      reject2(409, "Order mode changed. Contact support.");
+  }
+  const sessionId = order.session_id || (await createSession(order, env)).id;
+  const session = await stripe.checkout.sessions.retrieve(sessionId, {
+    expand: ["line_items"]
+  });
+  if (session.livemode !== live || session.mode !== "subscription" || session.metadata?.order_id !== orderId || session.line_items?.data.length !== 1 || session.line_items.data[0].price?.id !== order.price_id || session.line_items.data[0].quantity !== 1)
+    reject2(502, "Provider order mismatch");
+  if (session.ui_mode !== (embedded ? "embedded_page" : "hosted_page"))
+    reject2(502, "Provider presentation mismatch");
+  if (session.status === "complete") return { state: "complete" };
+  if (session.status === "expired") return { state: "expired" };
+  if (session.status !== "open") reject2(502, "Unexpected provider state");
+  if (embedded) {
+    if (session.ui_mode !== "embedded_page" || !session.client_secret)
+      reject2(502, "Provider presentation mismatch");
+    return {
+      state: "embedded",
+      client_secret: session.client_secret,
+      publishable_key: publishableKey(env)
+    };
+  }
+  if (!session.url || new URL(session.url).origin !== "https://checkout.stripe.com")
+    reject2(502, "Provider presentation mismatch");
+  return { state: "hosted", url: session.url };
+}
+__name(resumeAccountOrder, "resumeAccountOrder");
+async function setupStatus(db, orderId) {
+  const row = await db.prepare("SELECT state FROM runner_orders WHERE order_id = ?").bind(orderId).first();
+  return row?.state === "built" ? "ready" : row?.state === "building" ? "in_progress" : row?.state === "halted" ? "stopped" : "pending";
+}
+__name(setupStatus, "setupStatus");
 async function accountOrderStatus(env, accountId, orderId) {
   const { db, stripe, live } = configured2(env);
   const order = await db.prepare("SELECT * FROM checkout_orders WHERE id = ? AND account_id = ?").bind(orderId, accountId).first();
   if (!order) reject2(404, "Order not found");
-  return status(order, stripe, live);
+  return {
+    ...await status(order, stripe, live),
+    setup: await setupStatus(db, orderId)
+  };
 }
 __name(accountOrderStatus, "accountOrderStatus");
 async function firstBoxStatus(env, uid, orderId) {
@@ -21514,13 +22280,42 @@ async function firstBoxStatus(env, uid, orderId) {
   if (!order) reject2(404, "Order not found");
   return {
     ...await status(order, stripe, live),
-    account_id: order.account_id
+    account_id: order.account_id,
+    // A safe route hint for old /?order= returns, not payment authority.
+    purchase_account: order.account_name ? null : order.account_id,
+    setup: await setupStatus(db, orderId)
   };
 }
 __name(firstBoxStatus, "firstBoxStatus");
-function accountProducts(env) {
-  configured2(env);
-  return catalogue(env).map(({ sku, label }) => ({ sku, label }));
+function shownPrice(product, price) {
+  return product.price_aud_month == null || price.currency === "aud" && price.unit_amount === Math.round(product.price_aud_month * 100);
+}
+__name(shownPrice, "shownPrice");
+async function accountProducts(env, accountId = null) {
+  const { db, live } = configured2(env);
+  const automatic = stripeTax(env);
+  const gst = automatic || gstRates(env) ? 10 : 0;
+  const cancel = /^bpc_[A-Za-z0-9]{1,64}$/.test(env.PORTAL_CONFIGURATION || "");
+  const granted = /* @__PURE__ */ new Set();
+  if (live && accountId) {
+    const known = coupons(env);
+    const { results } = await db.prepare("SELECT sku, promotion FROM account_grants WHERE account_id = ?").bind(accountId).all();
+    for (const g of results ?? [])
+      if (known[g.promotion]?.products.includes(g.sku)) granted.add(g.sku);
+  }
+  return catalogue(env).map((p) => ({
+    sku: p.sku,
+    label: p.label,
+    ...p.price_aud_month != null ? {
+      price_aud_month: p.price_aud_month,
+      gst_percent: gst,
+      ...gst && automatic ? { gst_australia_only: true } : {}
+    } : {},
+    ...p.summary ? { summary: p.summary } : {},
+    ...p.router_budget_aud_month != null ? { ai_allowance: true } : {},
+    cancel_anytime: cancel,
+    on_sale: !live || p.price_state === "locked" || granted.has(p.sku)
+  }));
 }
 __name(accountProducts, "accountProducts");
 
@@ -21581,7 +22376,8 @@ var ACCOUNT_ID2 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
 var USER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var BOX_ID = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
 var ID_LETTERS = "0123456789abcdefghjkmnpqrstvwxyz";
-function directoryFrom(env, fetcher = fetch) {
+var globalFetch = /* @__PURE__ */ __name((input2, init) => fetch(input2, init), "globalFetch");
+function directoryFrom(env, fetcher = globalFetch) {
   const need = [
     env.KEYCLOAK_ADMIN_ORIGIN,
     env.KEYCLOAK_ISSUER,
@@ -21595,7 +22391,7 @@ function directoryFrom(env, fetcher = fetch) {
 }
 __name(directoryFrom, "directoryFrom");
 var KeycloakDirectory = class _KeycloakDirectory {
-  constructor(env, fetcher = fetch, now = Date.now) {
+  constructor(env, fetcher = globalFetch, now = Date.now) {
     this.env = env;
     this.fetcher = fetcher;
     this.now = now;
@@ -21621,16 +22417,16 @@ var KeycloakDirectory = class _KeycloakDirectory {
       }
     );
     if (!res.ok) throw new KeycloakError(res.status, "token");
-    const body4 = await res.json();
+    const body5 = await res.json();
     this.token = {
-      value: body4.access_token,
-      until: this.now() + Math.max(0, body4.expires_in - 10) * 1e3
+      value: body5.access_token,
+      until: this.now() + Math.max(0, body5.expires_in - 10) * 1e3
     };
-    return body4.access_token;
+    return body5.access_token;
   }
   // One admin call on the Organizations API. Only this path family is
   // routed at the edge, so the Worker never builds any other path.
-  async call(method, path, body4, form) {
+  async call(method, path, body5, form) {
     const headers2 = {
       authorization: `Bearer ${await this.accessToken()}`,
       "cf-access-client-id": this.env.KEYCLOAK_ACCESS_CLIENT_ID,
@@ -21638,9 +22434,9 @@ var KeycloakDirectory = class _KeycloakDirectory {
     };
     let payload;
     if (form) payload = new URLSearchParams(form);
-    else if (body4 !== void 0) {
+    else if (body5 !== void 0) {
       headers2["content-type"] = "application/json";
-      payload = JSON.stringify(body4);
+      payload = JSON.stringify(body5);
     }
     return this.fetcher(
       `${this.env.KEYCLOAK_ADMIN_ORIGIN}/admin/realms/arcforge/organizations${path}`,
@@ -21650,7 +22446,7 @@ var KeycloakDirectory = class _KeycloakDirectory {
   // The second path family: one person's realm role mappings, for the
   // sign-in rule. The edge routes only .../role-mappings/realm and
   // .../role-mappings/realm/available for a user ID.
-  async roleMappings(method, uid, available = false, body4) {
+  async roleMappings(method, uid, available = false, body5) {
     if (!USER_ID.test(uid)) throw new KeycloakError(404, "no such person");
     return this.fetcher(
       `${this.env.KEYCLOAK_ADMIN_ORIGIN}/admin/realms/arcforge/users/${uid}/role-mappings/realm${available ? "/available" : ""}`,
@@ -21660,9 +22456,9 @@ var KeycloakDirectory = class _KeycloakDirectory {
           authorization: `Bearer ${await this.accessToken()}`,
           "cf-access-client-id": this.env.KEYCLOAK_ACCESS_CLIENT_ID,
           "cf-access-client-secret": this.env.KEYCLOAK_ACCESS_CLIENT_SECRET,
-          ...body4 ? { "content-type": "application/json" } : {}
+          ...body5 ? { "content-type": "application/json" } : {}
         },
-        body: body4 ? JSON.stringify(body4) : void 0
+        body: body5 ? JSON.stringify(body5) : void 0
       }
     );
   }
@@ -21691,10 +22487,10 @@ var KeycloakDirectory = class _KeycloakDirectory {
     if (!org) throw new KeycloakError(404, "no such account");
     return org;
   }
-  async group(org, path) {
+  async group(org, path, full = false) {
     const res = await this.call(
       "GET",
-      `/${org.id}/groups/group-by-path/${path.split("/").map(encodeURIComponent).join("/")}`
+      `/${org.id}/groups/group-by-path/${path.split("/").map(encodeURIComponent).join("/")}${full ? "?briefRepresentation=false" : ""}`
     );
     if (res.status === 404) return null;
     return this.json(res, "group");
@@ -21780,7 +22576,7 @@ var KeycloakDirectory = class _KeycloakDirectory {
     for (const org of orgs) {
       if (!ACCOUNT_ID2.test(org.alias)) continue;
       const role = await this.roleIn(org, uid);
-      if (role) out.push({ id: org.alias, name: org.name, role });
+      if (role) out.push({ id: org.alias, name: accountName(org), role });
     }
     try {
       await this.applyRule(uid, orgs);
@@ -21825,12 +22621,12 @@ var KeycloakDirectory = class _KeycloakDirectory {
     const rules = orgs.filter((o) => ACCOUNT_ID2.test(o.alias)).map(ruleOf);
     const want = rules.includes("security-key") ? RULE_ROLES["security-key"] : rules.includes("second-step") ? RULE_ROLES["second-step"] : null;
     const ruleNames = Object.values(RULE_ROLES);
-    const held = (await this.json(
+    const held2 = (await this.json(
       await this.roleMappings("GET", uid),
       "rule roles"
     )).filter((r) => ruleNames.includes(r.name));
-    const drop = held.filter((r) => r.name !== want);
-    if (want && !held.some((r) => r.name === want)) {
+    const drop = held2.filter((r) => r.name !== want);
+    if (want && !held2.some((r) => r.name === want)) {
       const role = (await this.json(
         await this.roleMappings("GET", uid, true),
         "rule roles available"
@@ -21868,7 +22664,7 @@ var KeycloakDirectory = class _KeycloakDirectory {
       if (org.attributes?.created_by?.[0] !== uid) continue;
       if (await this.memberGroups(org, uid) === null) {
         await this.inviteSelf(org, uid);
-        return { id: org.alias, name: org.name, pending: true };
+        return { id: org.alias, name: accountName(org), pending: true };
       }
     }
     for (let tries = 0; tries < 5; tries++) {
@@ -21889,7 +22685,7 @@ var KeycloakDirectory = class _KeycloakDirectory {
       await this.ensureGroup(org, "owners");
       await this.ensureGroup(org, "admins");
       await this.inviteSelf(org, uid);
-      return { id, name: org.name, pending: true };
+      return { id, name: accountName(org), pending: true };
     }
     throw new KeycloakError(500, "no free account ID");
   }
@@ -21897,8 +22693,8 @@ var KeycloakDirectory = class _KeycloakDirectory {
   // Keycloak 26.8.1 AND end the first link, so never send one twice.
   async resendOpen(org, email) {
     const q = email ? `?email=${encodeURIComponent(email)}&exact=true` : "";
-    const open = await this.json(await this.call("GET", `/${org.id}/invitations${q}`), "invitations");
-    const mine = open.find(
+    const open2 = await this.json(await this.call("GET", `/${org.id}/invitations${q}`), "invitations");
+    const mine = open2.find(
       (i) => (!email || i.email === email) && (i.status ?? "PENDING") === "PENDING"
     );
     if (!mine) return false;
@@ -22012,6 +22808,38 @@ var KeycloakDirectory = class _KeycloakDirectory {
   async removeMember() {
     throw new KeycloakError(501, "remove member is not built yet");
   }
+  // The box group owns its grant, next to its users.
+  async supportGrant(accountId, boxId) {
+    if (!BOX_ID.test(boxId)) throw new KeycloakError(404, "no such box");
+    const org = await this.mustOrg(accountId);
+    const group = await this.group(org, `boxes/${boxId}`, true);
+    const raw = group?.attributes?.support_grant?.[0];
+    if (!raw) return null;
+    try {
+      const grant = JSON.parse(raw);
+      if (!grant || typeof grant !== "object" || Array.isArray(grant) || Object.keys(grant).sort().join(",") !== "at,granted_by,reason,until" || typeof grant.at !== "string" || !Number.isFinite(Date.parse(grant.at)) || typeof grant.granted_by !== "string" || !USER_ID.test(grant.granted_by) || typeof grant.reason !== "string" || grant.until !== null && (typeof grant.until !== "string" || !Number.isFinite(Date.parse(grant.until))))
+        throw new Error("invalid support grant");
+      return grant;
+    } catch {
+      throw new KeycloakError(502, "invalid support grant");
+    }
+  }
+  async setSupportGrant(accountId, boxId, grant) {
+    if (!BOX_ID.test(boxId)) throw new KeycloakError(404, "no such box");
+    const org = await this.mustOrg(accountId);
+    const group = await this.group(org, `boxes/${boxId}`, true) ?? await this.ensureGroup(org, `boxes/${boxId}`);
+    await this.ok(
+      await this.call("PUT", `/${org.id}/groups/${group.id}`, {
+        name: group.name,
+        description: group.description,
+        attributes: {
+          ...group.attributes,
+          support_grant: [JSON.stringify(grant)]
+        }
+      }),
+      "set support grant"
+    );
+  }
   async boxUsers(accountId, boxId) {
     if (!BOX_ID.test(boxId)) throw new KeycloakError(404, "no such box");
     const org = await this.mustOrg(accountId);
@@ -22032,8 +22860,7 @@ var KeycloakDirectory = class _KeycloakDirectory {
     const inside = new Set(groups.map((g) => g.path));
     for (const l of ["operate", "administer"]) {
       const path = `boxes/${boxId}/${l}`;
-      const g = l === level ? await this.ensureGroup(org, path) : await this.group(org, path);
-      if (!g) continue;
+      const g = await this.ensureGroup(org, path);
       const at2 = `/${org.id}/groups/${g.id}/members/${encodeURIComponent(uid)}`;
       if (l === level) await this.ok(await this.call("PUT", at2), "set box user");
       else if (inside.has(`/${path}`))
@@ -22046,6 +22873,11 @@ function ruleOf(org) {
   return SIGNIN_RULES.includes(v) ? v : "none";
 }
 __name(ruleOf, "ruleOf");
+function accountName(org) {
+  const tail = ` (${org.alias})`;
+  return org.name.endsWith(tail) ? org.name.slice(0, -tail.length) : org.name;
+}
+__name(accountName, "accountName");
 function newAccountId(random = randomBytes) {
   return "c" + [...random(5)].map((b) => ID_LETTERS[b % ID_LETTERS.length]).join("");
 }
@@ -22064,32 +22896,22 @@ async function audit(ctx, accountId, action, target) {
 }
 __name(audit, "audit");
 
-// worker/routes/context.ts
-var headers = {
-  "content-type": "application/json; charset=utf-8",
-  "cache-control": "no-store",
-  "x-content-type-options": "nosniff"
-};
-function json2(body4, status2 = 200) {
-  return new Response(JSON.stringify(body4), { status: status2, headers });
-}
-__name(json2, "json");
-
 // worker/routes/accounts.ts
 var MAX_OWNED = 5;
 var NAME = /^[\p{L}\p{N}][\p{L}\p{N} .,'&()+-]{0,59}$/u;
 var AGENT = /^[A-Za-z0-9][A-Za-z0-9 -]{0,39}$/;
 var ACCOUNT_ID3 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
 var ORDER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-function accountName(raw) {
+function accountName2(raw) {
   if (typeof raw !== "string") return null;
   const name = raw.normalize("NFC").trim().replace(/\s+/g, " ");
   return NAME.test(name) ? name : null;
 }
-__name(accountName, "accountName");
+__name(accountName2, "accountName");
 function ordersFrom(env) {
   return {
-    products: /* @__PURE__ */ __name(async () => accountProducts(env), "products"),
+    products: /* @__PURE__ */ __name((accountId) => accountProducts(env, accountId), "products"),
+    resume: /* @__PURE__ */ __name((uid, orderId, accountId) => resumeAccountOrder(env, uid, orderId, accountId), "resume"),
     create: /* @__PURE__ */ __name((input2) => createAccountOrder(env, input2), "create"),
     status: /* @__PURE__ */ __name((accountId, orderId) => accountOrderStatus(env, accountId, orderId), "status"),
     firstStatus: /* @__PURE__ */ __name((uid, orderId) => firstBoxStatus(env, uid, orderId), "firstStatus")
@@ -22107,48 +22929,72 @@ async function body(request) {
 }
 __name(body, "body");
 function accountsRoute(orders) {
-  const route = /* @__PURE__ */ __name(async (request, ctx) => {
+  const route2 = /* @__PURE__ */ __name(async (request, ctx) => {
     const path = ctx.url.pathname;
-    const order = path.match(/^\/api\/accounts\/([^/]+)\/orders(?:\/([^/]+))?$/);
-    const first = path.match(/^\/api\/orders(?:\/([^/]+))?$/);
+    const order = path.match(
+      /^\/api\/accounts\/([^/]+)\/orders(?:\/([^/]+)(\/session)?)?$/
+    );
+    const first = path.match(/^\/api\/orders(?:\/([^/]+)(\/session)?)?$/);
     if (!order && !first) return null;
     if (!ctx.dir || !ctx.identity.uid)
-      return json2({ error: "not connected" }, 404);
+      return json({ error: "not connected" }, 404);
     try {
+      const match = order || first;
+      const orderId = order ? match[2] : match[1];
+      const session = order ? match[3] : match[2];
+      if (session) {
+        if (request.method !== "POST")
+          return json({ error: "method not allowed" }, 405);
+        if (!ORDER_ID.test(orderId))
+          return json({ error: "Order not found" }, 404);
+        if (order) {
+          if (!ACCOUNT_ID3.test(order[1])) throw new HttpError(404, "not found");
+          await authorize(ctx.dir, ctx.identity, order[1], "boxes.buy");
+        }
+        return json(
+          await orders(ctx).resume(ctx.identity.uid, orderId, order?.[1])
+        );
+      }
       if (order)
         return await orderRoute(request, ctx, orders(ctx), order[1], order[2]);
       return await firstBox(request, ctx, orders(ctx), first[1]);
     } catch (e) {
-      if (e instanceof Rejection) return json2({ error: e.message }, e.status);
-      throw e;
+      if (e instanceof Rejection) return json({ error: e.message }, e.status);
+      if (e instanceof HttpError || e instanceof KeycloakError) throw e;
+      return json(
+        { error: "Checkout unavailable. Resume this order later." },
+        503
+      );
     }
   }, "route");
-  return route;
+  return route2;
 }
 __name(accountsRoute, "accountsRoute");
 async function firstBox(request, ctx, orders, orderId) {
   const uid = ctx.identity.uid;
   if (orderId !== void 0) {
     if (request.method !== "GET")
-      return json2({ error: "method not allowed" }, 405);
-    if (!ORDER_ID.test(orderId)) return json2({ error: "Order not found" }, 404);
-    return json2(await orders.firstStatus(uid, orderId));
+      return json({ error: "method not allowed" }, 405);
+    if (!ORDER_ID.test(orderId)) return json({ error: "Order not found" }, 404);
+    return json(await orders.firstStatus(uid, orderId));
   }
   if (request.method === "GET")
-    return json2({ products: await orders.products() });
+    return json({ products: await orders.products(null) });
   if (request.method !== "POST")
-    return json2({ error: "method not allowed" }, 405);
+    return json({ error: "method not allowed" }, 405);
   const input2 = await body(request);
+  if (typeof input2.request_id !== "string" || !ORDER_ID.test(input2.request_id))
+    return json({ error: "A purchase request ID is required" }, 400);
   if (Object.keys(input2).some(
-    (k) => !["sku", "agent_name", "account_name"].includes(k)
+    (k) => !["sku", "agent_name", "account_name", "request_id"].includes(k)
   ))
-    return json2(
+    return json(
       { error: "Only a product, an agent name and an account name" },
       400
     );
-  const name = accountName(input2.account_name);
+  const name = accountName2(input2.account_name);
   if (!name)
-    return json2(
+    return json(
       {
         error: "Name the account with 1 to 60 letters, digits, spaces or simple punctuation"
       },
@@ -22156,30 +23002,55 @@ async function firstBox(request, ctx, orders, orderId) {
     );
   const agentName = agent(input2);
   if (typeof input2.sku !== "string" || !input2.sku)
-    return json2({ error: "Select an available product" }, 400);
-  if (!agentName) return json2({ error: AGENT_ERROR }, 400);
+    return json({ error: "Select an available product" }, 400);
+  if (!agentName) return json({ error: AGENT_ERROR }, 400);
   const owned = (await ctx.dir.accountsOf(uid)).filter(
     (a) => a.role === "owner"
   );
   if (owned.length >= MAX_OWNED)
-    return json2(
+    return json(
       { error: `You own ${MAX_OWNED} accounts, the most allowed` },
       409
     );
-  return json2(
+  return json(
     await orders.create({
       accountId: null,
       accountName: name,
       uid,
       sku: input2.sku,
-      agentName
+      agentName,
+      requestId: input2.request_id
     }),
     201
   );
 }
 __name(firstBox, "firstBox");
 var AGENT_ERROR = "Name the agent with 1 to 40 letters, digits, spaces or dashes";
+var AGENT_NAMES = [
+  "Aspen",
+  "Banjo",
+  "Cove",
+  "Ember",
+  "Fern",
+  "Harbour",
+  "Juniper",
+  "Kestrel",
+  "Lark",
+  "Marlo",
+  "Nova",
+  "Quill",
+  "Reef",
+  "Sage",
+  "Tasman",
+  "Wren"
+];
+function defaultAgentName(requestId) {
+  return AGENT_NAMES[parseInt(requestId.slice(0, 8), 16) % AGENT_NAMES.length];
+}
+__name(defaultAgentName, "defaultAgentName");
 function agent(input2) {
+  if (input2.agent_name === void 0)
+    return defaultAgentName(input2.request_id);
   const name = typeof input2.agent_name === "string" ? input2.agent_name.trim() : "";
   return AGENT.test(name) ? name : null;
 }
@@ -22189,41 +23060,526 @@ async function orderRoute(request, ctx, orders, accountId, orderId) {
   const dir = ctx.dir;
   if (orderId !== void 0) {
     if (request.method !== "GET")
-      return json2({ error: "method not allowed" }, 405);
+      return json({ error: "method not allowed" }, 405);
     await authorize(dir, ctx.identity, accountId, "account.read");
-    if (!ORDER_ID.test(orderId)) return json2({ error: "Order not found" }, 404);
-    return json2(await orders.status(accountId, orderId));
+    if (!ORDER_ID.test(orderId)) return json({ error: "Order not found" }, 404);
+    return json(await orders.status(accountId, orderId));
   }
   if (request.method !== "GET" && request.method !== "POST")
-    return json2({ error: "method not allowed" }, 405);
+    return json({ error: "method not allowed" }, 405);
   await authorize(dir, ctx.identity, accountId, "boxes.buy");
   if (request.method === "GET")
-    return json2({ products: await orders.products() });
+    return json({ products: await orders.products(accountId) });
   const input2 = await body(request);
-  if (Object.keys(input2).some((k) => !["sku", "agent_name"].includes(k)))
-    return json2({ error: "Only a product and an agent name are accepted" }, 400);
+  if (typeof input2.request_id !== "string" || !ORDER_ID.test(input2.request_id))
+    return json({ error: "A purchase request ID is required" }, 400);
+  if (Object.keys(input2).some(
+    (k) => !["sku", "agent_name", "request_id"].includes(k)
+  ))
+    return json({ error: "Only a product and an agent name are accepted" }, 400);
   if (typeof input2.sku !== "string" || !input2.sku)
-    return json2({ error: "Select an available product" }, 400);
+    return json({ error: "Select an available product" }, 400);
   const agentName = agent(input2);
-  if (!agentName) return json2({ error: AGENT_ERROR }, 400);
+  if (!agentName) return json({ error: AGENT_ERROR }, 400);
   const made = await orders.create({
     accountId,
     uid: ctx.identity.uid,
     sku: input2.sku,
-    agentName
+    agentName,
+    requestId: input2.request_id
   });
   await audit(ctx, accountId, "order.create", made.order_id);
-  return json2(made, 201);
+  return json(made, 201);
 }
 __name(orderRoute, "orderRoute");
 var handleAccounts = /* @__PURE__ */ __name((request, ctx) => accountsRoute((c) => ordersFrom(c.checkout ?? {}))(request, ctx), "handleAccounts");
 
+// worker/routes/backups.ts
+var BOX = "([bc][0-9a-hjkmnp-tv-z]{5})";
+var POINT_KEY = /^\d{8}T\d{6}Z-[0-9a-f]{8}\.tar\.gz$/;
+var POINT = "(\\d{8}T\\d{6}Z-[0-9a-f]{8}\\.tar\\.gz)";
+var UUID2 = "([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})";
+var LIST = /^\/api\/backups$/;
+var SCHEDULE = new RegExp(`^/api/backups/${BOX}$`);
+var NOW = new RegExp(`^/api/backups/${BOX}/now$`);
+var RESTORE = new RegExp(`^/api/backups/${BOX}/restore$`);
+var ONE = new RegExp(`^/api/backups/${BOX}/${POINT}$`);
+var EXPORT = new RegExp(`^/api/claws/${BOX}/export$`);
+var DOWNLOAD = new RegExp(`^/api/claws/${BOX}/export/${UUID2}$`);
+var UPDATE = new RegExp(`^/api/claws/${BOX}/update$`);
+var IMPORT = new RegExp(`^/api/claws/${BOX}/import$`);
+var IMPORT_PART = new RegExp(
+  `^/api/claws/${BOX}/import/${UUID2}/(\\d{1,5})$`
+);
+var IMPORT_DONE = new RegExp(`^/api/claws/${BOX}/import/${UUID2}/done$`);
+var IMPORT_MAX_BYTES = 5 * 1024 ** 3;
+var IMPORT_PART_BYTES = 32 * 1024 * 1024;
+var MAX_PARTS = Math.ceil(IMPORT_MAX_BYTES / IMPORT_PART_BYTES);
+var UPLOAD_LIFE_MS = 24 * 60 * 60 * 1e3;
+var EXPORT_LIFE_MS = 24 * 60 * 60 * 1e3;
+var BadRequest = class extends Error {
+  static {
+    __name(this, "BadRequest");
+  }
+};
+async function body2(request) {
+  let value;
+  try {
+    value = await request.json();
+  } catch {
+    value = null;
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    throw new BadRequest("send a JSON object");
+  return value;
+}
+__name(body2, "body");
+function only(value, keys) {
+  if (Object.keys(value).some((k) => !keys.includes(k)))
+    throw new BadRequest("unknown field");
+}
+__name(only, "only");
+async function managedBox(ctx, boxId) {
+  const record = parseClaws(await ctx.claws.get("claws")).find(
+    (r) => r.name === boxId && r.account
+  );
+  if (!record || !ctx.dir) throw new HttpError(404, "not found");
+  await authorize(
+    ctx.dir,
+    ctx.identity,
+    record.account,
+    "boxes.backups.manage"
+  );
+  return record;
+}
+__name(managedBox, "managedBox");
+async function openRequest(db, boxId) {
+  await db.prepare(
+    `UPDATE backup_requests SET state = 'failed', updated_at = ?1
+        WHERE box_id = ?2 AND state = 'uploading' AND updated_at < ?3`
+  ).bind(Date.now(), boxId, Date.now() - UPLOAD_LIFE_MS).run();
+  return db.prepare(
+    `SELECT id, kind, state FROM backup_requests
+        WHERE box_id = ? AND state IN ('uploading', 'queued', 'running') LIMIT 1`
+  ).bind(boxId).first();
+}
+__name(openRequest, "openRequest");
+async function ask(ctx, db, record, kind, point = null, start2) {
+  const open2 = await openRequest(db, record.name);
+  if (open2)
+    return json(
+      {
+        error: "Another job (a backup or an update) is still running on this box. Try again when it ends."
+      },
+      409
+    );
+  const id = crypto.randomUUID();
+  const now = Date.now();
+  const extra = start2 ? await start2(id) : {};
+  await db.prepare(
+    `INSERT INTO backup_requests
+         (id, account_id, box_id, kind, point, state, requested_by, requested_at, updated_at, object)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).bind(
+    id,
+    record.account,
+    record.name,
+    kind,
+    point,
+    start2 ? "uploading" : "queued",
+    ctx.identity.uid ?? "",
+    now,
+    now,
+    start2 ? importObject(record.name, id) : null
+  ).run();
+  await audit(
+    ctx,
+    record.account,
+    kind === "update" ? "box.update" : `backup.${kind}`,
+    point ? `${record.name}/${point}` : record.name
+  );
+  if (start2) return json({ request: id, state: "uploading", ...extra }, 201);
+  return json({ request: id, state: "queued" }, 202);
+}
+__name(ask, "ask");
+var importObject = /* @__PURE__ */ __name((box, id) => `imports/${box}/${id}.tar.gz`, "importObject");
+function startImport(ctx, db, record, value) {
+  only(value, ["bytes"]);
+  const { bytes } = value;
+  if (typeof bytes !== "number" || !Number.isInteger(bytes) || bytes < 1)
+    throw new BadRequest('send {"bytes": the archive size}');
+  if (bytes > IMPORT_MAX_BYTES)
+    return Promise.resolve(
+      json({ error: "The archive is larger than 5 GB." }, 413)
+    );
+  const exports = ctx.exports;
+  if (!exports) throw new HttpError(404, "not found");
+  return ask(ctx, db, record, "import", null, async (id) => {
+    const upload = await exports.createMultipartUpload(
+      importObject(record.name, id),
+      { httpMetadata: { contentType: "application/gzip" } }
+    );
+    return { upload: upload.uploadId, part_bytes: IMPORT_PART_BYTES };
+  });
+}
+__name(startImport, "startImport");
+async function uploading(db, box, id) {
+  const row = await db.prepare(
+    `SELECT state, object FROM backup_requests
+        WHERE id = ? AND box_id = ? AND kind = 'import'`
+  ).bind(id, box).first();
+  if (!row) throw new HttpError(404, "not found");
+  if (row.state !== "uploading") throw new BadRequest("this upload is finished");
+  return row.object;
+}
+__name(uploading, "uploading");
+async function putImportPart(ctx, db, record, id, n, request) {
+  const exports = ctx.exports;
+  if (!exports) throw new HttpError(404, "not found");
+  const uploadId = ctx.url.searchParams.get("upload") ?? "";
+  const length = Number(request.headers.get("content-length") ?? "NaN");
+  if (n < 1 || n > MAX_PARTS) throw new BadRequest(`part is 1 to ${MAX_PARTS}`);
+  if (!uploadId || uploadId.length > 1024)
+    throw new BadRequest("name the upload");
+  if (!Number.isInteger(length) || length < 1 || length > IMPORT_PART_BYTES)
+    throw new BadRequest("a part is 1 byte to 32 MiB");
+  const key = await uploading(db, record.name, id);
+  const bytes = await request.arrayBuffer();
+  if (bytes.byteLength !== length) throw new BadRequest("send the whole part");
+  const part = await exports.resumeMultipartUpload(key, uploadId).uploadPart(n, bytes);
+  return json({ part: part.partNumber, etag: part.etag });
+}
+__name(putImportPart, "putImportPart");
+async function finishImport(ctx, db, record, id, value) {
+  const exports = ctx.exports;
+  if (!exports) throw new HttpError(404, "not found");
+  only(value, ["upload", "parts"]);
+  const { upload, parts } = value;
+  if (typeof upload !== "string" || !upload || upload.length > 1024)
+    throw new BadRequest("name the upload");
+  if (!Array.isArray(parts) || parts.length < 1 || parts.length > MAX_PARTS)
+    throw new BadRequest("parts is a list of {part, etag}");
+  const list2 = parts.map((p, i) => {
+    const { part, etag } = p ?? {};
+    if (part !== i + 1 || typeof etag !== "string" || etag.length > 256)
+      throw new BadRequest("parts is a list of {part, etag}, in order");
+    return { partNumber: part, etag };
+  });
+  const key = await uploading(db, record.name, id);
+  const done2 = await exports.resumeMultipartUpload(key, upload).complete(list2);
+  if (done2.size > IMPORT_MAX_BYTES) {
+    await exports.delete(key);
+    await db.prepare(
+      `UPDATE backup_requests SET state = 'failed', updated_at = ? WHERE id = ?`
+    ).bind(Date.now(), id).run();
+    return json({ error: "The archive is larger than 5 GB." }, 413);
+  }
+  await db.prepare(
+    `UPDATE backup_requests SET state = 'queued', updated_at = ?
+        WHERE id = ? AND state = 'uploading'`
+  ).bind(Date.now(), id).run();
+  await audit(ctx, record.account, "backup.import", `${record.name}/${id}`);
+  return json({ request: id, state: "queued" }, 202);
+}
+__name(finishImport, "finishImport");
+function report(text3) {
+  if (!text3) return null;
+  try {
+    const value = JSON.parse(text3);
+    return typeof value === "object" && value && !Array.isArray(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+__name(report, "report");
+function points(text3) {
+  if (!text3) return [];
+  try {
+    const list2 = JSON.parse(text3);
+    return Array.isArray(list2) ? list2 : [];
+  } catch {
+    return [];
+  }
+}
+__name(points, "points");
+async function list(ctx, db) {
+  if (!ctx.dir || !ctx.identity.uid) return json({ error: "not found" }, 404);
+  const managed = new Set(
+    (await ctx.dir.accountsOf(ctx.identity.uid)).filter((a) => a.role === "owner" || a.role === "admin").map((a) => a.id)
+  );
+  const boxes = parseClaws(await ctx.claws.get("claws")).filter((r) => r.account && managed.has(r.account)).sort((a, b) => (a.label || a.name).localeCompare(b.label || b.name));
+  const out = [];
+  for (const r of boxes) {
+    const seen = await db.prepare("SELECT state, points FROM box_backups WHERE box_id = ?").bind(r.name).first();
+    const recent = await db.prepare(
+      `SELECT id, kind, point, state, updated_at, object, report FROM backup_requests
+          WHERE box_id = ? ORDER BY requested_at DESC LIMIT 20`
+    ).bind(r.name).all();
+    const rows2 = recent.results;
+    const open2 = rows2.find(
+      (q) => q.state === "uploading" || q.state === "queued" || q.state === "running"
+    );
+    const imported = rows2.find((q) => q.kind === "import");
+    const restore = rows2.find((q) => q.kind === "restore");
+    const exported = rows2.find((q) => q.kind === "export");
+    const updated = rows2.find((q) => q.kind === "update");
+    out.push({
+      claw: r.name,
+      label: r.label || r.name,
+      // Every plan has backups, on by default (Samuel, 11 November 2026).
+      state: seen?.state ?? "on",
+      every: "6 h",
+      keeps: "7 daily, 4 weekly, 12 monthly",
+      points: points(seen?.points),
+      importAvailable: Boolean(ctx.exports),
+      ...open2 ? { job: { kind: open2.kind, state: open2.state } } : {},
+      ...restore && restore.point ? {
+        restore: {
+          state: restore.state === "done" ? "done" : restore.state === "failed" ? "failed" : "running",
+          point: restore.point,
+          at: new Date(restore.updated_at).toISOString()
+        }
+      } : {},
+      ...exported ? {
+        export: {
+          id: exported.id,
+          state: exported.state === "done" && Date.now() - exported.updated_at > EXPORT_LIFE_MS ? "expired" : exported.state,
+          at: new Date(exported.updated_at).toISOString()
+        }
+      } : {},
+      ...updated ? {
+        update: {
+          state: updated.state,
+          at: new Date(updated.updated_at).toISOString()
+        }
+      } : {},
+      ...imported ? {
+        import: {
+          id: imported.id,
+          state: imported.state,
+          at: new Date(imported.updated_at).toISOString(),
+          ...imported.report ? { report: report(imported.report) } : {}
+        }
+      } : {}
+    });
+  }
+  return json(out);
+}
+__name(list, "list");
+async function download(ctx, db, record, requestId) {
+  const row = await db.prepare(
+    `SELECT state, updated_at, object FROM backup_requests
+        WHERE id = ? AND box_id = ? AND kind = 'export'`
+  ).bind(requestId, record.name).first();
+  if (!row || row.state !== "done" || !row.object || Date.now() - row.updated_at > EXPORT_LIFE_MS || !ctx.exports)
+    throw new HttpError(404, "not found");
+  const file = await ctx.exports.get(row.object);
+  if (!file) throw new HttpError(404, "not found");
+  await audit(
+    ctx,
+    record.account,
+    "backup.download",
+    `${record.name}/${requestId}`
+  );
+  return new Response(file.body, {
+    headers: {
+      "content-type": "application/gzip",
+      "content-disposition": `attachment; filename="${record.name}-openclaw-backup.tar.gz"`,
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff"
+    }
+  });
+}
+__name(download, "download");
+var notYet = /* @__PURE__ */ __name(() => json(
+  {
+    error: "Deleting backups is not available yet. Old backups are removed on schedule: 7 daily, 4 weekly, 12 monthly."
+  },
+  501
+), "notYet");
+var handleBackups = /* @__PURE__ */ __name(async (request, ctx) => {
+  const path = ctx.url.pathname;
+  const m = {
+    list: LIST.exec(path),
+    schedule: SCHEDULE.exec(path),
+    now: NOW.exec(path),
+    restore: RESTORE.exec(path),
+    one: ONE.exec(path),
+    exp: EXPORT.exec(path),
+    dl: DOWNLOAD.exec(path),
+    update: UPDATE.exec(path),
+    imp: IMPORT.exec(path),
+    part: IMPORT_PART.exec(path),
+    impDone: IMPORT_DONE.exec(path)
+  };
+  if (!Object.values(m).some(Boolean)) return null;
+  if (!ctx.db || !ctx.dir) return json({ error: "not connected" }, 404);
+  const db = ctx.db;
+  const method = request.method;
+  try {
+    if (m.list) {
+      if (method !== "GET") return json({ error: "method not allowed" }, 405);
+      return await list(ctx, db);
+    }
+    if (m.dl) {
+      if (method !== "GET") return json({ error: "method not allowed" }, 405);
+      return await download(ctx, db, await managedBox(ctx, m.dl[1]), m.dl[2]);
+    }
+    if (m.schedule) {
+      const record = await managedBox(ctx, m.schedule[1]);
+      if (method === "DELETE") return notYet();
+      if (method !== "POST") return json({ error: "method not allowed" }, 405);
+      const value = await body2(request);
+      only(value, ["on"]);
+      if (typeof value.on !== "boolean")
+        throw new BadRequest('send {"on": true | false}');
+      return await ask(ctx, db, record, value.on ? "on" : "off");
+    }
+    if (m.one) {
+      if (method !== "DELETE") return json({ error: "method not allowed" }, 405);
+      await managedBox(ctx, m.one[1]);
+      return notYet();
+    }
+    if (m.part) {
+      if (method !== "PUT") return json({ error: "method not allowed" }, 405);
+      const record = await managedBox(ctx, m.part[1]);
+      return await putImportPart(
+        ctx,
+        db,
+        record,
+        m.part[2],
+        Number(m.part[3]),
+        request
+      );
+    }
+    if (method !== "POST") return json({ error: "method not allowed" }, 405);
+    if (m.imp) {
+      const record = await managedBox(ctx, m.imp[1]);
+      return await startImport(ctx, db, record, await body2(request));
+    }
+    if (m.impDone) {
+      const record = await managedBox(ctx, m.impDone[1]);
+      return await finishImport(
+        ctx,
+        db,
+        record,
+        m.impDone[2],
+        await body2(request)
+      );
+    }
+    if (m.now) return await ask(ctx, db, await managedBox(ctx, m.now[1]), "now");
+    if (m.exp)
+      return await ask(ctx, db, await managedBox(ctx, m.exp[1]), "export");
+    if (m.update)
+      return await ask(ctx, db, await managedBox(ctx, m.update[1]), "update");
+    await managedBox(ctx, m.restore[1]);
+    return json(
+      {
+        error: "Restore is not in the console yet. Contact Arc Forge support and name the backup time; we restore it for you."
+      },
+      501
+    );
+  } catch (e) {
+    if (e instanceof BadRequest) return json({ error: e.message }, 400);
+    throw e;
+  }
+}, "handleBackups");
+
+// worker/routes/billing.ts
+var ACCOUNT_ID4 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
+var CONFIGURATION = /^bpc_[A-Za-z0-9]{1,64}$/;
+function portalFrom(env) {
+  const live = keyMode(env.STRIPE_SECRET_KEY);
+  if (live === null || !CONFIGURATION.test(env.PORTAL_CONFIGURATION || "") || !env.CHECKOUT_ORIGIN)
+    return null;
+  const stripe = new stripe_esm_worker_default(env.STRIPE_SECRET_KEY, {
+    httpClient: stripe_esm_worker_default.createFetchHttpClient(),
+    maxNetworkRetries: 0,
+    timeout: 1e4
+  });
+  return {
+    async customerOf(sessionId) {
+      const session = await stripe.checkout.sessions.retrieve(sessionId);
+      if (session.livemode !== live) return null;
+      return typeof session.customer === "string" ? session.customer : session.customer?.id ?? null;
+    },
+    async open(customer, returnUrl) {
+      const portal = await stripe.billingPortal.sessions.create({
+        customer,
+        configuration: env.PORTAL_CONFIGURATION,
+        return_url: returnUrl
+      });
+      return portal.url;
+    }
+  };
+}
+__name(portalFrom, "portalFrom");
+function billingRoute(portal) {
+  const route2 = /* @__PURE__ */ __name(async (request, ctx) => {
+    const m = /^\/api\/accounts\/([^/]+)\/billing\/portal$/.exec(
+      ctx.url.pathname
+    );
+    if (!m) return null;
+    const accountId = m[1];
+    if (!ACCOUNT_ID4.test(accountId)) throw new HttpError(404, "not found");
+    if (request.method !== "POST")
+      return json({ error: "method not allowed" }, 405);
+    if (!ctx.dir || !ctx.db) return json({ error: "not connected" }, 404);
+    await authorize(ctx.dir, ctx.identity, accountId, "billing.manage");
+    const port = portal(ctx);
+    if (!port) return json({ error: "Billing is not connected yet" }, 503);
+    let input2;
+    try {
+      input2 = await request.json();
+    } catch {
+      input2 = {};
+    }
+    const keys = input2 && typeof input2 === "object" ? Object.keys(input2) : [];
+    const wanted = input2?.order_id;
+    if (!input2 || typeof input2 !== "object" || Array.isArray(input2) || keys.some((k) => k !== "order_id") || wanted !== void 0 && typeof wanted !== "string")
+      return json({ error: "Only a box is accepted" }, 400);
+    const orders = (await ctx.db.prepare(
+      "SELECT id, sku, agent_name, session_id FROM checkout_orders WHERE account_id = ? AND paid_at IS NOT NULL AND session_id IS NOT NULL ORDER BY paid_at"
+    ).bind(accountId).all()).results;
+    if (!orders.length) return json({ error: "No paid box yet" }, 404);
+    const order = wanted !== void 0 ? orders.find((o) => o.id === wanted) : orders.length === 1 ? orders[0] : void 0;
+    if (!order) {
+      if (wanted !== void 0) throw new HttpError(404, "not found");
+      return json(
+        {
+          error: "Pick a box",
+          boxes: orders.map((o) => ({
+            order_id: o.id,
+            sku: o.sku,
+            name: o.agent_name
+          }))
+        },
+        409
+      );
+    }
+    const customer = await port.customerOf(order.session_id);
+    if (!customer) return json({ error: "Billing is not connected yet" }, 503);
+    const env = ctx.checkout ?? {};
+    const url = await port.open(customer, env.CHECKOUT_ORIGIN + "/billing");
+    if (new URL(url).origin !== "https://billing.stripe.com")
+      return json({ error: "Billing is not connected yet" }, 503);
+    await audit(ctx, accountId, "billing.portal", order.id);
+    return json({ url });
+  }, "route");
+  return route2;
+}
+__name(billingRoute, "billingRoute");
+var handleBilling = /* @__PURE__ */ __name((request, ctx) => billingRoute((c) => portalFrom(c.checkout ?? {}))(
+  request,
+  ctx
+), "handleBilling");
+
 // worker/routes/boxes.ts
 var ACCOUNT = "(c[0-9a-hjkmnp-tv-z]{5})";
-var BOX = "([bc][0-9a-hjkmnp-tv-z]{5})";
+var BOX2 = "([bc][0-9a-hjkmnp-tv-z]{5})";
 var UID2 = "([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})";
-var LIST = new RegExp(`^/api/accounts/${ACCOUNT}/boxes$`);
-var USER = new RegExp(`^/api/accounts/${ACCOUNT}/boxes/${BOX}/users/${UID2}$`);
+var LIST2 = new RegExp(`^/api/accounts/${ACCOUNT}/boxes$`);
+var USER = new RegExp(`^/api/accounts/${ACCOUNT}/boxes/${BOX2}/users/${UID2}$`);
 var LEVELS = ["operate", "administer"];
 async function accountBoxes(ctx, accountId) {
   const records = parseClaws(await ctx.claws.get("claws"));
@@ -22250,49 +23606,49 @@ function view(r, users) {
 }
 __name(view, "view");
 async function readLevel(request) {
-  let body4;
+  let body5;
   try {
-    body4 = await request.json();
+    body5 = await request.json();
   } catch {
-    throw new BadRequest('send {"level": "operate" | "administer"}');
+    throw new BadRequest2('send {"level": "operate" | "administer"}');
   }
-  const level = body4?.level;
-  if (typeof body4 !== "object" || body4 === null || Object.keys(body4).some((k) => k !== "level") || !LEVELS.includes(level))
-    throw new BadRequest('send {"level": "operate" | "administer"}');
+  const level = body5?.level;
+  if (typeof body5 !== "object" || body5 === null || Object.keys(body5).some((k) => k !== "level") || !LEVELS.includes(level))
+    throw new BadRequest2('send {"level": "operate" | "administer"}');
   return level;
 }
 __name(readLevel, "readLevel");
-var BadRequest = class extends Error {
+var BadRequest2 = class extends Error {
   static {
     __name(this, "BadRequest");
   }
 };
 var handleBoxes = /* @__PURE__ */ __name(async (request, ctx) => {
   const path = ctx.url.pathname;
-  const list = LIST.exec(path);
-  const user = list ? null : USER.exec(path);
-  if (!list && !user) return null;
-  if (!ctx.dir) return json2({ error: "not connected" }, 404);
+  const list2 = LIST2.exec(path);
+  const user = list2 ? null : USER.exec(path);
+  if (!list2 && !user) return null;
+  if (!ctx.dir) return json({ error: "not connected" }, 404);
   const dir = ctx.dir;
   try {
-    if (list) {
+    if (list2) {
       if (request.method !== "GET")
-        return json2({ error: "method not allowed" }, 405);
-      const accountId2 = list[1];
+        return json({ error: "method not allowed" }, 405);
+      const accountId2 = list2[1];
       const role = await authorize(dir, ctx.identity, accountId2, "boxes.read");
       const records = await accountBoxes(ctx, accountId2);
       const lists = await Promise.all(
         records.map((r) => dir.boxUsers(accountId2, r.name))
       );
       if (role === "owner" || role === "admin")
-        return json2({ boxes: records.map((r, i) => view(r, lists[i])) });
-      return json2({
+        return json({ boxes: records.map((r, i) => view(r, lists[i])) });
+      return json({
         boxes: records.filter((_, i) => lists[i].some((u) => u.uid === ctx.identity.uid)).map((r) => view(r))
       });
     }
     const [, accountId, boxId, uid] = user;
     if (request.method !== "PUT" && request.method !== "DELETE")
-      return json2({ error: "method not allowed" }, 405);
+      return json({ error: "method not allowed" }, 405);
     await authorize(dir, ctx.identity, accountId, "boxes.users.manage");
     if (!(await accountBoxes(ctx, accountId)).some((r) => r.name === boxId))
       throw new HttpError(404, "not found");
@@ -22312,15 +23668,15 @@ var handleBoxes = /* @__PURE__ */ __name(async (request, ctx) => {
       box_id: boxId,
       request_id: crypto.randomUUID()
     });
-    return json2({ box: boxId, uid, level, applied: false });
+    return json({ box: boxId, uid, level, applied: false });
   } catch (e) {
-    if (e instanceof BadRequest) return json2({ error: e.message }, 400);
+    if (e instanceof BadRequest2) return json({ error: e.message }, 400);
     throw e;
   }
 }, "handleBoxes");
 
 // worker/routes/credits.ts
-var ACCOUNT_ID4 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
+var ACCOUNT_ID5 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
 function topUpsFrom(env) {
   return {
     packs: /* @__PURE__ */ __name(async () => packs(env).map(({ sku, label, price_cents }) => ({
@@ -22333,19 +23689,19 @@ function topUpsFrom(env) {
 }
 __name(topUpsFrom, "topUpsFrom");
 function creditsRoute(topUps) {
-  const route = /* @__PURE__ */ __name(async (request, ctx) => {
+  const route2 = /* @__PURE__ */ __name(async (request, ctx) => {
     const m = ctx.url.pathname.match(/^\/api\/accounts\/([^/]+)\/topups$/);
     if (!m) return null;
     if (!ctx.dir || !ctx.identity.uid)
-      return json2({ error: "not connected" }, 404);
+      return json({ error: "not connected" }, 404);
     const accountId = m[1];
-    if (!ACCOUNT_ID4.test(accountId)) throw new HttpError(404, "not found");
+    if (!ACCOUNT_ID5.test(accountId)) throw new HttpError(404, "not found");
     if (request.method !== "GET" && request.method !== "POST")
-      return json2({ error: "method not allowed" }, 405);
+      return json({ error: "method not allowed" }, 405);
     await authorize(ctx.dir, ctx.identity, accountId, "boxes.buy");
     try {
       const port = topUps(ctx);
-      if (request.method === "GET") return json2({ packs: await port.packs() });
+      if (request.method === "GET") return json({ packs: await port.packs() });
       let input2 = null;
       try {
         input2 = await request.json();
@@ -22353,20 +23709,20 @@ function creditsRoute(topUps) {
         input2 = null;
       }
       if (!input2 || typeof input2 !== "object" || Array.isArray(input2) || Object.keys(input2).some((k) => k !== "sku") || typeof input2.sku !== "string")
-        return json2({ error: "Only a credit pack is accepted" }, 400);
+        return json({ error: "Only a credit pack is accepted" }, 400);
       const made = await port.create({
         accountId,
         uid: ctx.identity.uid,
         sku: input2.sku
       });
       await audit(ctx, accountId, "topup.create", made.topup_id);
-      return json2(made, 201);
+      return json(made, 201);
     } catch (e) {
-      if (e instanceof Rejection) return json2({ error: e.message }, e.status);
+      if (e instanceof Rejection) return json({ error: e.message }, e.status);
       throw e;
     }
   }, "route");
-  return route;
+  return route2;
 }
 __name(creditsRoute, "creditsRoute");
 var handleCredits = /* @__PURE__ */ __name((request, ctx) => creditsRoute((c) => topUpsFrom(c.checkout ?? {}))(
@@ -22375,7 +23731,7 @@ var handleCredits = /* @__PURE__ */ __name((request, ctx) => creditsRoute((c) =>
 ), "handleCredits");
 
 // worker/routes/grants.ts
-var ACCOUNT_ID5 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
+var ACCOUNT_ID6 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
 var NAME2 = /^[a-z][a-z0-9-]{0,39}$/;
 var handleGrants = /* @__PURE__ */ __name(async (request, ctx) => {
   const match = /^\/api\/staff\/accounts\/([^/]+)\/grants(?:\/([^/]+))?$/.exec(
@@ -22384,25 +23740,25 @@ var handleGrants = /* @__PURE__ */ __name(async (request, ctx) => {
   if (!match) return null;
   const [, accountId, sku] = match;
   if (!ctx.dir || !ctx.staffAccount || !ctx.db)
-    return json2({ error: "not found" }, 404);
+    return json({ error: "not found" }, 404);
   await authorize(ctx.dir, ctx.identity, ctx.staffAccount, "owners.manage");
-  if (!ACCOUNT_ID5.test(accountId)) throw new HttpError(404, "not found");
+  if (!ACCOUNT_ID6.test(accountId)) throw new HttpError(404, "not found");
   if (sku === void 0) {
     if (request.method !== "GET")
-      return json2({ error: "method not allowed" }, 405);
+      return json({ error: "method not allowed" }, 405);
     const rows2 = await ctx.db.prepare(
       "SELECT sku, promotion, granted_by, granted_at FROM account_grants WHERE account_id = ? ORDER BY sku"
     ).bind(accountId).all();
-    return json2({ grants: rows2.results });
+    return json({ grants: rows2.results });
   }
   if (!NAME2.test(sku)) throw new HttpError(404, "not found");
   if (request.method === "DELETE") {
     await ctx.db.prepare("DELETE FROM account_grants WHERE account_id = ? AND sku = ?").bind(accountId, sku).run();
     await audit(ctx, accountId, "grant.remove", sku);
-    return json2({ ok: true });
+    return json({ ok: true });
   }
   if (request.method !== "PUT")
-    return json2({ error: "method not allowed" }, 405);
+    return json({ error: "method not allowed" }, 405);
   let input2;
   try {
     input2 = await request.json();
@@ -22419,8 +23775,497 @@ var handleGrants = /* @__PURE__ */ __name(async (request, ctx) => {
     "INSERT INTO account_grants (account_id, sku, promotion, granted_by, granted_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(account_id, sku) DO UPDATE SET promotion = excluded.promotion, granted_by = excluded.granted_by, granted_at = excluded.granted_at"
   ).bind(accountId, sku, promotion, ctx.identity.uid ?? "", Date.now()).run();
   await audit(ctx, accountId, "grant.set", sku + " " + promotion);
-  return json2({ ok: true });
+  return json({ ok: true });
 }, "handleGrants");
+
+// worker/routes/local-gateways.ts
+var route = /^\/api\/accounts\/([a-zA-Z0-9_-]+)\/local-gateways(?:\/([0-9a-f-]{36}))?$/;
+function decode2(value, size) {
+  if (!/^[A-Za-z0-9_-]+$/.test(value)) throw new Error("invalid encoding");
+  const bytes = Uint8Array.from(
+    atob(value.replaceAll("-", "+").replaceAll("_", "/")),
+    (char) => char.charCodeAt(0)
+  );
+  if (bytes.length !== size || btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "") !== value)
+    throw new Error("invalid encoding");
+  return bytes;
+}
+__name(decode2, "decode");
+var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
+  const match = route.exec(ctx.url.pathname);
+  if (!match) return null;
+  const [, account2, id] = match;
+  const { db, dir, identity } = ctx;
+  if (!db || !dir || !identity.uid) return json({ error: "not found" }, 404);
+  if (request.method === "GET" && !id) {
+    await authorize(dir, identity, account2, "boxes.read");
+    const { results } = await db.prepare(
+      "SELECT id, name, paired_at FROM local_gateways WHERE account_id = ? AND revoked_at IS NULL ORDER BY paired_at DESC"
+    ).bind(account2).all();
+    return json(results);
+  }
+  if (request.method === "POST" && !id) {
+    await authorize(dir, identity, account2, "local-gateways.manage");
+    const now = Date.now();
+    const pairing = crypto.randomUUID();
+    await db.prepare(
+      "DELETE FROM local_gateway_pairings WHERE expires_at <= ? AND id NOT IN (SELECT id FROM local_gateways)"
+    ).bind(now).run();
+    await db.prepare(
+      "INSERT INTO local_gateway_pairings (id, account_id, owner_id, expires_at) VALUES (?, ?, ?, ?)"
+    ).bind(pairing, account2, identity.uid, now + 5 * 6e4).run();
+    return json({ pairing, account: account2 }, 201);
+  }
+  if (request.method === "PUT" && id) {
+    await authorize(dir, identity, account2, "local-gateways.manage");
+    let key;
+    let name;
+    try {
+      const proof = await request.json();
+      if (proof.version !== 1 || typeof proof.key !== "string" || typeof proof.signature !== "string" || typeof proof.name !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9 ._-]{0,63}$/.test(proof.name))
+        return json({ error: "Invalid pairing response." }, 400);
+      key = proof.key;
+      name = proof.name;
+      const publicKey = await crypto.subtle.importKey(
+        "raw",
+        decode2(key, 32),
+        "Ed25519",
+        false,
+        ["verify"]
+      );
+      const challenge = new TextEncoder().encode(
+        JSON.stringify(["arcforge-local-v1", account2, id, name])
+      );
+      if (!await crypto.subtle.verify(
+        "Ed25519",
+        publicKey,
+        decode2(proof.signature, 64),
+        challenge
+      ))
+        return json({ error: "Invalid pairing response." }, 400);
+    } catch {
+      return json({ error: "Invalid pairing response." }, 400);
+    }
+    const now = Date.now();
+    const result = await db.prepare(
+      `INSERT OR IGNORE INTO local_gateways
+        (id, account_id, name, connector_key, paired_at)
+       SELECT id, account_id, ?, ?, ? FROM local_gateway_pairings
+       WHERE id = ? AND account_id = ? AND owner_id = ? AND expires_at > ?`
+    ).bind(name, key, now, id, account2, identity.uid, now).run();
+    if (!result.meta.changes)
+      return json(
+        {
+          error: "Pairing expired or already used, or this connector is already paired."
+        },
+        409
+      );
+    return json({ id, name, paired_at: now }, 201);
+  }
+  if (request.method === "DELETE" && id) {
+    await authorize(dir, identity, account2, "local-gateways.manage");
+    const result = await db.prepare(
+      "UPDATE local_gateways SET revoked_at = ? WHERE id = ? AND account_id = ? AND revoked_at IS NULL"
+    ).bind(Date.now(), id, account2).run();
+    if (!result.meta.changes) return json({ error: "not found" }, 404);
+    return json({ disconnected: true });
+  }
+  return json({ error: "method not allowed" }, 405);
+}, "handleLocalGateways");
+
+// worker/routes/me-account.ts
+var CLIENT_ID = "console-account";
+var DONE_PATH = "/api/me/account/done";
+var PAGE = "/settings/security";
+var TOKEN_COOKIE = "__Host-af-account";
+var FLOW_COOKIE = "__Host-af-account-flow";
+var FLOW_SECONDS = 600;
+var ADD = {
+  name: "UPDATE_PROFILE",
+  password: "UPDATE_PASSWORD",
+  "code-app": "CONFIGURE_TOTP",
+  "recovery-codes": "CONFIGURE_RECOVERY_AUTHN_CODES",
+  passkey: "webauthn-register-passwordless",
+  "security-key": "webauthn-register"
+};
+var STATUS = /* @__PURE__ */ new Set(["success", "cancelled", "error"]);
+var ID = /^[0-9a-zA-Z-]{1,64}$/;
+var ALIAS = /^[a-z0-9-]{1,32}$/;
+var enc = new TextEncoder();
+var dec = new TextDecoder();
+function b64url(bytes) {
+  let s = "";
+  for (const b of bytes) s += String.fromCharCode(b);
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+__name(b64url, "b64url");
+function fromB64url(s) {
+  const b = atob(s.replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(b, (c) => c.charCodeAt(0));
+}
+__name(fromB64url, "fromB64url");
+async function cookieKey(source) {
+  const base = await crypto.subtle.importKey(
+    "raw",
+    enc.encode(source),
+    "HKDF",
+    false,
+    ["deriveKey"]
+  );
+  return crypto.subtle.deriveKey(
+    {
+      name: "HKDF",
+      hash: "SHA-256",
+      salt: enc.encode("arcforge-console"),
+      info: enc.encode("me-account-cookie-v1")
+    },
+    base,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"]
+  );
+}
+__name(cookieKey, "cookieKey");
+async function seal(key, value) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(
+    await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv },
+      key,
+      enc.encode(JSON.stringify(value))
+    )
+  );
+  const out = new Uint8Array(iv.length + ct.length);
+  out.set(iv);
+  out.set(ct, iv.length);
+  return b64url(out);
+}
+__name(seal, "seal");
+async function open(key, sealed, now) {
+  if (!sealed) return null;
+  try {
+    const raw = fromB64url(sealed);
+    const pt = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: raw.slice(0, 12) },
+      key,
+      raw.slice(12)
+    );
+    const v = JSON.parse(dec.decode(pt));
+    return typeof v.exp === "number" && v.exp > now ? v : null;
+  } catch {
+    return null;
+  }
+}
+__name(open, "open");
+function cookieOf(request, name) {
+  for (const part of (request.headers.get("cookie") ?? "").split(";")) {
+    const [k, ...v] = part.trim().split("=");
+    if (k === name) return v.join("=");
+  }
+  return void 0;
+}
+__name(cookieOf, "cookieOf");
+function setCookie(name, value, seconds) {
+  return `${name}=${value}; Path=/; Max-Age=${seconds}; HttpOnly; Secure; SameSite=Lax`;
+}
+__name(setCookie, "setCookie");
+async function challengeOf(verifier) {
+  return b64url(
+    new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(verifier)))
+  );
+}
+__name(challengeOf, "challengeOf");
+function issuerUrl(issuer, path) {
+  return `${issuer.replace(/\/+$/, "")}${path}`;
+}
+__name(issuerUrl, "issuerUrl");
+async function start(ctx, key, now, opts) {
+  const { issuer } = ctx.meAccount;
+  const flow = {
+    state: b64url(crypto.getRandomValues(new Uint8Array(24))),
+    verifier: b64url(crypto.getRandomValues(new Uint8Array(32))),
+    silent: opts.silent,
+    action: opts.action,
+    exp: now + FLOW_SECONDS * 1e3
+  };
+  const q = new URLSearchParams({
+    client_id: CLIENT_ID,
+    redirect_uri: `${ctx.url.origin}${DONE_PATH}`,
+    response_type: "code",
+    scope: "openid",
+    state: flow.state,
+    code_challenge: await challengeOf(flow.verifier),
+    code_challenge_method: "S256"
+  });
+  if (opts.silent) q.set("prompt", "none");
+  if (opts.action) q.set("kc_action", opts.action);
+  return new Response(null, {
+    status: 302,
+    headers: {
+      location: `${issuerUrl(issuer, "/protocol/openid-connect/auth")}?${q}`,
+      "set-cookie": setCookie(FLOW_COOKIE, await seal(key, flow), FLOW_SECONDS),
+      "cache-control": "no-store"
+    }
+  });
+}
+__name(start, "start");
+function subOf(token) {
+  try {
+    const body5 = JSON.parse(dec.decode(fromB64url(token.split(".")[1])));
+    return typeof body5.sub === "string" ? body5.sub : null;
+  } catch {
+    return null;
+  }
+}
+__name(subOf, "subOf");
+function back(done2, cookies) {
+  const headers2 = new Headers({
+    location: done2 ? `${PAGE}?done=${done2}` : PAGE,
+    "cache-control": "no-store"
+  });
+  for (const c of cookies) headers2.append("set-cookie", c);
+  return new Response(null, { status: 302, headers: headers2 });
+}
+__name(back, "back");
+async function done(request, ctx, key, now) {
+  const p = ctx.url.searchParams;
+  const flow = await open(key, cookieOf(request, FLOW_COOKIE), now);
+  const clearFlow = setCookie(FLOW_COOKIE, "", 0);
+  const status2 = p.get("kc_action_status");
+  const shown = status2 ? STATUS.has(status2) ? status2 : "error" : null;
+  if (!flow || p.get("state") !== flow.state) return back("error", [clearFlow]);
+  if (p.get("error") === "login_required" && flow.silent)
+    return start(ctx, key, now, { silent: false, action: flow.action });
+  const code = p.get("code");
+  if (!code) return back(shown ?? "error", [clearFlow]);
+  const res = await fetch(
+    issuerUrl(ctx.meAccount.issuer, "/protocol/openid-connect/token"),
+    {
+      method: "POST",
+      body: new URLSearchParams({
+        grant_type: "authorization_code",
+        client_id: CLIENT_ID,
+        code,
+        redirect_uri: `${ctx.url.origin}${DONE_PATH}`,
+        code_verifier: flow.verifier
+      })
+    }
+  );
+  if (!res.ok) return back("error", [clearFlow]);
+  const body5 = await res.json();
+  const token = body5.access_token ?? "";
+  const sub = subOf(token);
+  if (!sub || sub !== ctx.identity.uid) return back("error", [clearFlow]);
+  const seconds = Math.max(0, Math.min(300, (body5.expires_in ?? 0) - 10));
+  const held2 = { token, sub, exp: now + seconds * 1e3 };
+  return back(shown, [
+    clearFlow,
+    setCookie(TOKEN_COOKIE, await seal(key, held2), seconds)
+  ]);
+}
+__name(done, "done");
+var NeedSignIn = class extends Error {
+  static {
+    __name(this, "NeedSignIn");
+  }
+};
+async function held(request, ctx, key, now) {
+  const h = await open(key, cookieOf(request, TOKEN_COOKIE), now);
+  if (!h || h.sub !== ctx.identity.uid) throw new NeedSignIn();
+  return h.token;
+}
+__name(held, "held");
+async function account(ctx, token, method, path) {
+  const res = await fetch(issuerUrl(ctx.meAccount.issuer, `/account${path}`), {
+    method,
+    headers: {
+      authorization: `Bearer ${token}`,
+      accept: "application/json"
+    }
+  });
+  if (res.status === 401) throw new NeedSignIn();
+  if (!res.ok)
+    throw new KeycloakError(res.status === 404 ? 502 : res.status, "account");
+  return res;
+}
+__name(account, "account");
+async function overview(ctx, token) {
+  const [profile, creds, devices, linked] = await Promise.all([
+    account(ctx, token, "GET", "").then((r) => r.json()),
+    account(ctx, token, "GET", "/credentials").then(
+      (r) => r.json()
+    ),
+    account(ctx, token, "GET", "/sessions/devices").then(
+      (r) => r.json()
+    ),
+    account(ctx, token, "GET", "/linked-accounts").then(
+      (r) => r.json()
+    )
+  ]);
+  return {
+    profile: {
+      email: profile.email ?? "",
+      firstName: profile.firstName ?? "",
+      lastName: profile.lastName ?? ""
+    },
+    // Only id, type, label and date: never the credential data.
+    methods: creds.flatMap(
+      (g) => (g.userCredentialMetadatas ?? []).map((m) => ({
+        id: m.credential.id,
+        type: m.credential.type,
+        label: m.credential.userLabel ?? "",
+        created: m.credential.createdDate ?? null
+      }))
+    ),
+    sessions: devices.flatMap(
+      (d) => (d.sessions ?? []).map((s) => ({
+        id: s.id,
+        device: [d.browser, d.os].filter(Boolean).join(" on "),
+        ip: s.ipAddress ?? "",
+        started: s.started ?? null,
+        lastAccess: s.lastAccess ?? null,
+        current: !!s.current
+      }))
+    ),
+    linked: linked.map((l) => ({
+      alias: l.providerAlias,
+      name: l.displayName ?? l.providerAlias,
+      connected: !!l.connected,
+      username: l.linkedUsername ?? ""
+    }))
+  };
+}
+__name(overview, "overview");
+var BASE = "/api/me/account";
+var handleMeAccount = /* @__PURE__ */ __name(async (request, ctx) => {
+  const { url } = ctx;
+  if (url.pathname !== BASE && !url.pathname.startsWith(`${BASE}/`)) return null;
+  if (!ctx.meAccount || !ctx.identity.uid) throw new HttpError(404, "not found");
+  const key = await cookieKey(ctx.meAccount.keySource);
+  const now = Date.now();
+  const path = url.pathname.slice(BASE.length);
+  if (request.method === "GET" && path === "/done")
+    return done(request, ctx, key, now);
+  if (request.method === "GET" && path === "/connect")
+    return start(ctx, key, now, { silent: true });
+  if (request.method === "GET" && path === "/action") {
+    const p = url.searchParams;
+    const add = p.get("add");
+    const remove = p.get("remove");
+    const link = p.get("link");
+    const given = [add, remove, link].filter((v) => v !== null);
+    let action;
+    if (given.length === 1) {
+      if (add) action = ADD[add];
+      else if (remove && ID.test(remove)) action = `delete_credential:${remove}`;
+      else if (link && ALIAS.test(link)) action = `idp_link:${link}`;
+    }
+    if (!action) throw new HttpError(400, "unknown action");
+    return start(ctx, key, now, { silent: true, action });
+  }
+  try {
+    const token = await held(request, ctx, key, now);
+    if (request.method === "GET" && path === "")
+      return json(await overview(ctx, token));
+    if (request.method === "POST" && path === "/sign-out") {
+      const { id } = await request.json().catch(() => ({}));
+      if (typeof id !== "string" || !ID.test(id))
+        throw new HttpError(400, "which device?");
+      await account(ctx, token, "DELETE", `/sessions/${id}`);
+      return json({ ok: true });
+    }
+    if (request.method === "POST" && path === "/unlink") {
+      const { alias } = await request.json().catch(() => ({}));
+      if (typeof alias !== "string" || !ALIAS.test(alias))
+        throw new HttpError(400, "which provider?");
+      await account(ctx, token, "DELETE", `/linked-accounts/${alias}`);
+      return json({ ok: true });
+    }
+  } catch (e) {
+    if (e instanceof NeedSignIn)
+      return json({ error: "sign in again", connect: `${BASE}/connect` }, 401);
+    throw e;
+  }
+  throw new HttpError(404, "not found");
+}, "handleMeAccount");
+
+// worker/routes/support.ts
+var PATH = /^\/api\/claws\/([bc][0-9a-hjkmnp-tv-z]{5})\/support$/;
+var WEEK = 7 * 24 * 60 * 60 * 1e3;
+var handleSupport = /* @__PURE__ */ __name(async (request, ctx) => {
+  const match = PATH.exec(ctx.url.pathname);
+  if (!match) return null;
+  if (!ctx.dir || !ctx.db) return json({ error: "not connected" }, 404);
+  const record = parseClaws(await ctx.claws.get("claws")).find(
+    (r) => r.name === match[1] && r.account
+  );
+  if (!record?.account) throw new HttpError(404, "not found");
+  await authorize(ctx.dir, ctx.identity, record.account, "boxes.support.manage");
+  const db = ctx.db;
+  if (request.method === "GET") {
+    const grant2 = await ctx.dir.supportGrant(record.account, record.name);
+    const events = await db.prepare(
+      "SELECT actor_uid, action, at FROM account_audit WHERE account_id = ? AND target = ? AND action IN ('support.grant', 'support.end') ORDER BY at DESC, id DESC LIMIT 10"
+    ).bind(record.account, record.name).all();
+    const job = await db.prepare(
+      "SELECT id, state, requested_at, updated_at FROM backup_requests WHERE account_id = ? AND box_id = ? AND kind = 'support' ORDER BY requested_at DESC, id DESC LIMIT 1"
+    ).bind(record.account, record.name).first();
+    return json({
+      grant: grant2,
+      job,
+      events: events.results,
+      host_status: "unverified"
+    });
+  }
+  if (request.method !== "PUT" && request.method !== "DELETE")
+    return json({ error: "method not allowed" }, 405);
+  let until = null;
+  let reason = "";
+  const now = Date.now();
+  if (request.method === "PUT") {
+    let value;
+    try {
+      value = await request.json();
+    } catch {
+      throw new HttpError(400, "send {until, reason}");
+    }
+    const v = value;
+    if (!v || Array.isArray(v) || typeof v !== "object" || Object.keys(v).some((k) => !["until", "reason"].includes(k)) || typeof v.until !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(v.until) || !Number.isFinite(Date.parse(v.until)) || Date.parse(v.until) <= now || Date.parse(v.until) > now + WEEK || typeof v.reason !== "string" || !v.reason.trim() || v.reason.length > 200) {
+      throw new HttpError(
+        400,
+        "Set an end within 7 days and a reason (1\u2013200 characters)."
+      );
+    }
+    until = new Date(v.until).toISOString();
+    reason = v.reason.trim();
+  }
+  const grant = {
+    until,
+    reason,
+    granted_by: ctx.identity.uid,
+    at: new Date(now).toISOString()
+  };
+  await ctx.dir.setSupportGrant(record.account, record.name, grant);
+  const id = crypto.randomUUID();
+  await db.batch([
+    db.prepare(
+      "INSERT INTO backup_requests (id, account_id, box_id, kind, state, requested_by, requested_at, updated_at) VALUES (?, ?, ?, 'support', 'queued', ?, ?, ?)"
+    ).bind(id, record.account, record.name, ctx.identity.uid, now, now),
+    db.prepare(
+      "INSERT INTO account_audit (account_id, actor_uid, action, target, at) VALUES (?, ?, ?, ?, ?)"
+    ).bind(
+      record.account,
+      ctx.identity.uid,
+      until ? "support.grant" : "support.end",
+      record.name,
+      now
+    )
+  ]);
+  return json(
+    { grant, request: id, state: "queued", host_status: "unverified" },
+    202
+  );
+}, "handleSupport");
 
 // worker/routes/team.ts
 var UID3 = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
@@ -22433,9 +24278,9 @@ var PATHS = {
   member: new RegExp(`^/api/accounts/([a-z0-9]{6})/members/(${UID3})$`),
   signin: new RegExp("^/api/accounts/([a-z0-9]{6})/signin-rule$")
 };
-var EMAIL = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,63}$/;
+var EMAIL2 = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,63}$/;
 var ROLES = ["owner", "admin", "member"];
-async function body2(request) {
+async function body3(request) {
   try {
     const b = await request.json();
     if (b && typeof b === "object" && !Array.isArray(b))
@@ -22444,7 +24289,7 @@ async function body2(request) {
   }
   throw new HttpError(400, "body must be a JSON object");
 }
-__name(body2, "body");
+__name(body3, "body");
 async function boxesOf(ctx, accountId) {
   const all = parseClaws(await ctx.claws.get("claws"));
   return all.filter((b) => b.account === accountId).map((b) => ({ id: b.name, label: b.label }));
@@ -22456,7 +24301,7 @@ async function team(ctx, id) {
   const members = await dir.members(id);
   const signinRule = await dir.signinRule(id);
   if (role === "member") {
-    return json2({
+    return json({
       role,
       signinRule,
       members: members.map((m) => ({ uid: m.uid, name: m.name, role: m.role })),
@@ -22470,7 +24315,7 @@ async function team(ctx, id) {
     for (const u of await dir.boxUsers(id, b.id))
       onBox.set(u.uid, [...onBox.get(u.uid) ?? [], b.id]);
   const invites = await dir.invitations(id);
-  return json2({
+  return json({
     role,
     signinRule,
     members: [
@@ -22503,7 +24348,7 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
   if (!match) return null;
   const [name, m] = match;
   const id = m[1];
-  if (!ACCOUNT_ID.test(id) || !ctx.dir) return json2({ error: "not found" }, 404);
+  if (!ACCOUNT_ID.test(id) || !ctx.dir) return json({ error: "not found" }, 404);
   const dir = ctx.dir;
   const me = ctx.identity;
   const key = `${request.method} ${name}`;
@@ -22513,32 +24358,32 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
     case "POST invites": {
       await authorize(dir, me, id, "members.invite");
       staffRoster(ctx, id);
-      const email = String((await body2(request)).email ?? "").trim().toLowerCase();
-      if (!EMAIL.test(email)) throw new HttpError(400, "enter a valid email");
+      const email = String((await body3(request)).email ?? "").trim().toLowerCase();
+      if (!EMAIL2.test(email)) throw new HttpError(400, "enter a valid email");
       await dir.invite(id, email);
       await audit(ctx, id, "member.invite", email);
-      return json2({ ok: true }, 202);
+      return json({ ok: true }, 202);
     }
     case "DELETE invite": {
       await authorize(dir, me, id, "members.invite");
       await dir.cancelInvite(id, m[2]);
       await audit(ctx, id, "member.invite.cancel", m[2]);
-      return json2({ ok: true });
+      return json({ ok: true });
     }
     case "POST resend": {
       await authorize(dir, me, id, "members.invite");
       await dir.resendInvite(id, m[2]);
       await audit(ctx, id, "member.invite.resend", m[2]);
-      return json2({ ok: true }, 202);
+      return json({ ok: true }, 202);
     }
     case "PUT role": {
       await authorize(dir, me, id, "owners.manage");
-      const role = (await body2(request)).role;
+      const role = (await body3(request)).role;
       if (!ROLES.includes(role))
         throw new HttpError(400, "unknown role");
       await dir.setRole(id, m[2], role);
       await audit(ctx, id, "role.set", `${m[2]} ${role}`);
-      return json2({ ok: true });
+      return json({ ok: true });
     }
     case "DELETE member": {
       const caller = await authorize(dir, me, id, "members.remove");
@@ -22548,59 +24393,105 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
       if (!mayRemove(caller, target)) throw new HttpError(403, "forbidden");
       await dir.removeMember(id, m[2]);
       await audit(ctx, id, "member.remove", m[2]);
-      return json2({ ok: true });
+      return json({ ok: true });
     }
     case "PUT signin": {
       await authorize(dir, me, id, "signin.manage");
-      const rule = (await body2(request)).rule;
+      const rule = (await body3(request)).rule;
       if (!SIGNIN_RULES.includes(rule))
         throw new HttpError(400, "unknown rule");
       await dir.setSigninRule(id, rule);
       await audit(ctx, id, "signin.rule.set", String(rule));
-      return json2({ ok: true });
+      return json({ ok: true });
     }
     default:
-      return json2({ error: "method not allowed" }, 405);
+      return json({ error: "method not allowed" }, 405);
   }
 }, "handleTeam");
 
 // worker/runner.ts
-var UUID2 = "([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})";
+var UUID3 = "([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})";
 var BOX_ID2 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
-var ORDER = new RegExp(`^/api/runner/orders/${UUID2}$`);
+var SUPPORT_RECEIPT = new RegExp(
+  `^/api/runner/support-receipt-1534(?:/${UUID3})?$`
+);
+var ORDER = new RegExp(`^/api/runner/orders/${UUID3}$`);
+var BACKUP = new RegExp(`^/api/runner/backups/${UUID3}$`);
+var UPLOAD = new RegExp(`^/api/runner/backups/${UUID3}/upload$`);
+var PART = new RegExp(`^/api/runner/backups/${UUID3}/upload/(\\d{1,5})$`);
+var UPLOAD_DONE = new RegExp(`^/api/runner/backups/${UUID3}/upload/done$`);
+var IMPORT_GET = new RegExp(`^/api/runner/backups/${UUID3}/import$`);
+var MAX_REPORT2 = 8 * 1024;
+var PART_BYTES = 32 * 1024 * 1024;
+var MAX_PARTS2 = 1e4;
+var BOX_BACKUPS = /^\/api\/runner\/boxes\/([bc][0-9a-hjkmnp-tv-z]{5})\/backups$/;
+var EXPORT_OBJECT = /^exports\/[bc][0-9a-hjkmnp-tv-z]{5}\/[0-9a-f-]{36}\.tar\.gz$/;
+var POINT_KINDS = ["scheduled", "manual", "before-restore"];
+var MAX_POINTS = 200;
 var STATES = ["building", "built", "halted"];
 var MAX_BODY = 1024;
-var PAGE = 20;
-var BadRequest2 = class extends Error {
+var MAX_LIST_BODY = 32 * 1024;
+var PAGE2 = 20;
+var RECEIPT_START = Date.parse("2026-11-19T00:00:00Z");
+var RECEIPT_END = Date.parse("2026-11-19T11:59:08Z");
+async function supportReceipt(db, requestId) {
+  const { results } = await db.prepare(
+    `WITH candidates AS (
+        SELECT id AS request_id, account_id, box_id, kind, state,
+               requested_by, requested_at, updated_at
+        FROM backup_requests
+        WHERE account_id = 'c235hc' AND box_id = 'c235hc' AND kind = 'support'
+          AND requested_at >= ?1 AND requested_at < ?2
+          AND (?3 IS NULL OR id = ?3)
+        LIMIT 2
+      )
+      SELECT c.request_id, c.box_id, c.kind, c.state, c.requested_at, c.updated_at,
+             COUNT(a.id) = 1 AND MAX(a.action) = 'support.grant' AS grant_matches
+      FROM candidates c
+      LEFT JOIN account_audit a
+        ON a.account_id = c.account_id AND a.target = c.box_id
+        AND a.actor_uid = c.requested_by AND a.at = c.requested_at
+        AND a.action IN ('support.grant', 'support.end')
+      GROUP BY c.request_id`
+  ).bind(RECEIPT_START, RECEIPT_END, requestId).all();
+  if (results.length === 0) return json({ lookup: "not_found" });
+  if (results.length > 1) return json({ lookup: "ambiguous" });
+  const { grant_matches, ...request } = results[0];
+  if (grant_matches !== 1 || !new RegExp(`^${UUID3}$`).test(request.request_id))
+    return json({ lookup: "unconfirmed_grant" });
+  return json({ lookup: requestId === null ? "candidate" : "matched", request });
+}
+__name(supportReceipt, "supportReceipt");
+var BadRequest3 = class extends Error {
   static {
     __name(this, "BadRequest");
   }
 };
-async function body3(request) {
+async function body4(request, max = MAX_BODY) {
   const type = request.headers.get("content-type") ?? "";
   const length = Number(request.headers.get("content-length") ?? "NaN");
-  if (!type.startsWith("application/json")) throw new BadRequest2("send JSON");
-  if (!Number.isFinite(length) || length > MAX_BODY)
-    throw new BadRequest2("too large");
+  if (!type.startsWith("application/json")) throw new BadRequest3("send JSON");
+  if (!Number.isFinite(length) || length > max)
+    throw new BadRequest3("too large");
   let value;
   try {
     value = JSON.parse(await request.text());
   } catch {
-    throw new BadRequest2("send JSON");
+    throw new BadRequest3("send JSON");
   }
   if (typeof value !== "object" || value === null || Array.isArray(value))
-    throw new BadRequest2("send a JSON object");
+    throw new BadRequest3("send a JSON object");
   return value;
 }
-__name(body3, "body");
-function only(value, keys) {
+__name(body4, "body");
+function only2(value, keys) {
   if (Object.keys(value).some((k) => !keys.includes(k)))
-    throw new BadRequest2("unknown field");
+    throw new BadRequest3("unknown field");
 }
-__name(only, "only");
+__name(only2, "only");
 async function handleRunner(request, env, deps = {}) {
   if (!env.RUNNER_ACCESS_AUD || !env.RUNNER_CLIENT_ID || !env.CHECKOUT_DB)
-    return json2({ error: "not found" }, 404);
+    return json({ error: "not found" }, 404);
   try {
     await (deps.verify ?? verifyService)(request, {
       teamDomain: env.ACCESS_TEAM_DOMAIN,
@@ -22608,26 +24499,91 @@ async function handleRunner(request, env, deps = {}) {
       clientId: env.RUNNER_CLIENT_ID
     });
   } catch (e) {
-    if (e instanceof AccessError) return json2({ error: "forbidden" }, 403);
+    if (e instanceof AccessError) return json({ error: "forbidden" }, 403);
     throw e;
   }
   const db = env.CHECKOUT_DB;
-  const path = new URL(request.url).pathname;
+  const url = new URL(request.url);
+  const path = url.pathname;
   try {
+    const receipt = SUPPORT_RECEIPT.exec(path);
+    if (receipt) {
+      if (request.method !== "GET")
+        return json({ error: "method not allowed" }, 405);
+      if (url.search) return json({ error: "query not allowed" }, 400);
+      return await supportReceipt(db, receipt[1] ?? null);
+    }
     if (path === "/api/runner/orders") {
       if (request.method !== "GET")
-        return json2({ error: "method not allowed" }, 405);
-      return json2({ orders: await openOrders(db) });
+        return json({ error: "method not allowed" }, 405);
+      return json({ orders: await openOrders(db) });
     }
     const order = ORDER.exec(path);
     if (order) {
       if (request.method !== "POST")
-        return json2({ error: "method not allowed" }, 405);
-      return await reportOrder(db, order[1], await body3(request));
+        return json({ error: "method not allowed" }, 405);
+      return await reportOrder(db, order[1], await body4(request));
     }
-    return json2({ error: "not found" }, 404);
+    if (path === "/api/runner/backups") {
+      if (request.method !== "GET")
+        return json({ error: "method not allowed" }, 405);
+      return json({ requests: await openBackups(db) });
+    }
+    const imp = IMPORT_GET.exec(path);
+    if (imp) {
+      if (request.method !== "GET")
+        return json({ error: "method not allowed" }, 405);
+      return await importArchive(db, env.BOX_EXPORTS, imp[1]);
+    }
+    const backup = BACKUP.exec(path);
+    if (backup) {
+      if (request.method !== "POST")
+        return json({ error: "method not allowed" }, 405);
+      return await reportBackup(
+        db,
+        env.BOX_EXPORTS,
+        backup[1],
+        await body4(request)
+      );
+    }
+    const upload = UPLOAD.exec(path);
+    if (upload) {
+      if (request.method !== "POST")
+        return json({ error: "method not allowed" }, 405);
+      return await startUpload(db, env.BOX_EXPORTS, upload[1]);
+    }
+    const done2 = UPLOAD_DONE.exec(path);
+    if (done2) {
+      if (request.method !== "POST")
+        return json({ error: "method not allowed" }, 405);
+      return await finishUpload(
+        db,
+        env.BOX_EXPORTS,
+        done2[1],
+        await body4(request, MAX_LIST_BODY * 16)
+      );
+    }
+    const part = PART.exec(path);
+    if (part) {
+      if (request.method !== "PUT")
+        return json({ error: "method not allowed" }, 405);
+      return await putPart(
+        db,
+        env.BOX_EXPORTS,
+        part[1],
+        Number(part[2]),
+        request
+      );
+    }
+    const box = BOX_BACKUPS.exec(path);
+    if (box) {
+      if (request.method !== "POST")
+        return json({ error: "method not allowed" }, 405);
+      return await reportBox(db, box[1], await body4(request, MAX_LIST_BODY));
+    }
+    return json({ error: "not found" }, 404);
   } catch (e) {
-    if (e instanceof BadRequest2) return json2({ error: e.message }, 400);
+    if (e instanceof BadRequest3) return json({ error: e.message }, 400);
     throw e;
   }
 }
@@ -22645,7 +24601,7 @@ async function openOrders(db) {
           AND o.created_by IS NOT NULL AND o.agent_name IS NOT NULL
           AND (r.state IS NULL OR r.state != 'built')
         ORDER BY r.state = 'halted', o.paid_at, o.id LIMIT ?`
-  ).bind(PAGE).all();
+  ).bind(PAGE2).all();
   return rows2.results.map((r) => ({
     order_id: r.order_id,
     account_id: r.account_id,
@@ -22659,25 +24615,25 @@ async function openOrders(db) {
 }
 __name(openOrders, "openOrders");
 async function reportOrder(db, orderId, value) {
-  only(value, ["state", "stage", "box_id"]);
+  only2(value, ["state", "stage", "box_id"]);
   const { state, stage } = value;
   const boxId = value.box_id ?? null;
   if (!STATES.includes(state))
-    throw new BadRequest2("state is building, built or halted");
+    throw new BadRequest3("state is building, built or halted");
   if (typeof stage !== "number" || !Number.isInteger(stage) || stage < 0 || stage > 9)
-    throw new BadRequest2("stage is a whole number from 0 to 9");
+    throw new BadRequest3("stage is a whole number from 0 to 9");
   if (boxId !== null && (typeof boxId !== "string" || !BOX_ID2.test(boxId)))
-    throw new BadRequest2("invalid box id");
+    throw new BadRequest3("invalid box id");
   if (state === "built" && (boxId === null || stage !== 9))
-    throw new BadRequest2("a built order names its box at stage 9");
+    throw new BadRequest3("a built order names its box at stage 9");
   const paid = await db.prepare(
     `SELECT id FROM checkout_orders WHERE id = ? AND paid_at IS NOT NULL
          AND account_id IS NOT NULL AND created_by IS NOT NULL
          AND agent_name IS NOT NULL`
   ).bind(orderId).first();
-  if (!paid) return json2({ error: "not found" }, 404);
+  if (!paid) return json({ error: "not found" }, 404);
   const now = Date.now();
-  const done = await db.prepare(
+  const done2 = await db.prepare(
     `INSERT INTO runner_orders (order_id, state, stage, box_id, updated_at)
        VALUES (?1, ?2, ?3, ?4, ?5)
        ON CONFLICT(order_id) DO UPDATE SET
@@ -22686,40 +24642,222 @@ async function reportOrder(db, orderId, value) {
               OR (?2 = 'built' AND runner_orders.box_id = ?4))
          AND (runner_orders.box_id IS NULL OR ?4 IS NULL OR runner_orders.box_id = ?4)`
   ).bind(orderId, state, stage, boxId, now).run();
-  if (!done.meta.changes)
-    return json2({ error: "the order is built, or names another box" }, 409);
-  return json2({ order_id: orderId, state, stage, box_id: boxId });
+  if (!done2.meta.changes)
+    return json({ error: "the order is built, or names another box" }, 409);
+  return json({ order_id: orderId, state, stage, box_id: boxId });
 }
 __name(reportOrder, "reportOrder");
+async function openBackups(db) {
+  const rows2 = await db.prepare(
+    `SELECT id, account_id, box_id, kind, point, state, requested_at
+         FROM backup_requests WHERE state IN ('queued', 'running')
+        ORDER BY requested_at, id LIMIT ?`
+  ).bind(PAGE2).all();
+  return rows2.results.map((r) => ({
+    id: r.id,
+    account_id: r.account_id,
+    box_id: r.box_id,
+    kind: r.kind,
+    point: r.point ?? null,
+    state: r.state,
+    requested_at: r.requested_at
+  }));
+}
+__name(openBackups, "openBackups");
+async function reportBackup(db, exports, id, value) {
+  only2(value, ["state", "object", "report"]);
+  const { state } = value;
+  const object = value.object ?? null;
+  const report2 = value.report ?? null;
+  if (state !== "running" && state !== "done" && state !== "failed")
+    throw new BadRequest3("state is running, done or failed");
+  const row = await db.prepare(
+    "SELECT box_id, kind, state, object, report FROM backup_requests WHERE id = ?"
+  ).bind(id).first();
+  if (!row) return json({ error: "not found" }, 404);
+  let reportText = null;
+  if (report2 !== null) {
+    reportText = JSON.stringify(report2);
+    if (row.kind !== "import" || state === "running" || typeof report2 !== "object" || Array.isArray(report2) || reportText.length > MAX_REPORT2)
+      throw new BadRequest3("report is the finished import job's report");
+  }
+  if (row.kind === "import") {
+    if (object !== null) throw new BadRequest3("an import names no object");
+    const finished2 = row.state === "done" || row.state === "failed";
+    if (finished2) {
+      if (row.state === state) return json({ id, state });
+      return json({ error: "the ask is finished" }, 409);
+    }
+    if (row.state !== "queued" && row.state !== "running")
+      return json({ error: "the upload is not finished" }, 409);
+    await db.prepare(
+      "UPDATE backup_requests SET state = ?, report = ?, updated_at = ? WHERE id = ?"
+    ).bind(state, reportText, Date.now(), id).run();
+    if (state !== "running" && row.object) await exports?.delete(row.object);
+    return json({ id, state });
+  }
+  if (object !== null) {
+    if (row.kind !== "export" || state !== "done" || typeof object !== "string" || !EXPORT_OBJECT.test(object) || !object.startsWith(`exports/${row.box_id}/${id}`))
+      throw new BadRequest3(
+        "object is the export archive of this ask, when done"
+      );
+  } else if (row.kind === "export" && state === "done")
+    throw new BadRequest3("a done export names its archive");
+  const finished = row.state === "done" || row.state === "failed";
+  if (!finished && typeof object === "string" && !await exports?.head(object))
+    throw new BadRequest3("the archive is not in the export bucket");
+  if (finished) {
+    if (row.state === state && row.object === object) return json({ id, state });
+    return json({ error: "the ask is finished" }, 409);
+  }
+  await db.prepare(
+    "UPDATE backup_requests SET state = ?, object = ?, updated_at = ? WHERE id = ?"
+  ).bind(state, object, Date.now(), id).run();
+  return json({ id, state });
+}
+__name(reportBackup, "reportBackup");
+async function importArchive(db, exports, id) {
+  if (!exports) return json({ error: "not found" }, 404);
+  const row = await db.prepare(
+    "SELECT box_id, kind, state, object FROM backup_requests WHERE id = ?"
+  ).bind(id).first();
+  if (!row || row.kind !== "import") return json({ error: "not found" }, 404);
+  if (row.state !== "running")
+    return json({ error: "report the import running first" }, 409);
+  if (row.object !== `imports/${row.box_id}/${id}.tar.gz`)
+    return json({ error: "not found" }, 404);
+  const file = await exports.get(row.object);
+  if (!file) return json({ error: "not found" }, 404);
+  return new Response(file.body, {
+    headers: {
+      "content-type": "application/gzip",
+      "content-length": String(file.size),
+      "cache-control": "no-store"
+    }
+  });
+}
+__name(importArchive, "importArchive");
+async function reportBox(db, boxId, value) {
+  only2(value, ["state", "points"]);
+  if (value.state !== "on" && value.state !== "off")
+    throw new BadRequest3("state is on or off");
+  const list2 = value.points;
+  if (!Array.isArray(list2) || list2.length > MAX_POINTS)
+    throw new BadRequest3(`points is a list of at most ${MAX_POINTS}`);
+  const points2 = list2.map((p) => {
+    if (typeof p !== "object" || p === null || Array.isArray(p))
+      throw new BadRequest3("a point is {id, at, kind}");
+    const { id, at: at2, kind } = p;
+    if (Object.keys(p).some((k) => !["id", "at", "kind"].includes(k)) || typeof id !== "string" || !POINT_KEY.test(id) || typeof at2 !== "string" || Number.isNaN(Date.parse(at2)) || !POINT_KINDS.includes(kind))
+      throw new BadRequest3("a point is {id, at, kind}");
+    return { id, at: at2, kind };
+  });
+  await db.prepare(
+    `INSERT INTO box_backups (box_id, state, points, reported_at) VALUES (?1, ?2, ?3, ?4)
+       ON CONFLICT(box_id) DO UPDATE SET state = ?2, points = ?3, reported_at = ?4`
+  ).bind(boxId, value.state, JSON.stringify(points2), Date.now()).run();
+  return json({ box_id: boxId, state: value.state, points: points2.length });
+}
+__name(reportBox, "reportBox");
+async function exportAsk(db, id) {
+  const row = await db.prepare("SELECT box_id, kind, state FROM backup_requests WHERE id = ?").bind(id).first();
+  if (!row || row.kind !== "export") throw new BadRequest3("not an export ask");
+  if (row.state !== "running")
+    throw new BadRequest3("report the export running first");
+  return `exports/${row.box_id}/${id}.tar.gz`;
+}
+__name(exportAsk, "exportAsk");
+async function startUpload(db, exports, id) {
+  if (!exports) return json({ error: "not found" }, 404);
+  const key = await exportAsk(db, id);
+  const upload = await exports.createMultipartUpload(key, {
+    httpMetadata: { contentType: "application/gzip" }
+  });
+  return json({ upload: upload.uploadId, part_bytes: PART_BYTES });
+}
+__name(startUpload, "startUpload");
+async function putPart(db, exports, id, n, request) {
+  if (!exports) return json({ error: "not found" }, 404);
+  const uploadId = new URL(request.url).searchParams.get("upload") ?? "";
+  const length = Number(request.headers.get("content-length") ?? "NaN");
+  if (n < 1 || n > MAX_PARTS2) throw new BadRequest3("part is 1 to 10000");
+  if (!uploadId || uploadId.length > 1024)
+    throw new BadRequest3("name the upload");
+  if (!Number.isInteger(length) || length < 1 || length > PART_BYTES)
+    throw new BadRequest3("a part is 1 byte to 32 MiB");
+  const key = await exportAsk(db, id);
+  const bytes = await request.arrayBuffer();
+  if (bytes.byteLength !== length) throw new BadRequest3("send the whole part");
+  const part = await exports.resumeMultipartUpload(key, uploadId).uploadPart(n, bytes);
+  return json({ part: part.partNumber, etag: part.etag });
+}
+__name(putPart, "putPart");
+async function finishUpload(db, exports, id, value) {
+  if (!exports) return json({ error: "not found" }, 404);
+  only2(value, ["upload", "parts"]);
+  const { upload, parts } = value;
+  if (typeof upload !== "string" || !upload || upload.length > 1024)
+    throw new BadRequest3("name the upload");
+  if (!Array.isArray(parts) || parts.length < 1 || parts.length > MAX_PARTS2)
+    throw new BadRequest3("parts is a list of {part, etag}");
+  const list2 = parts.map((p, i) => {
+    const { part, etag } = p ?? {};
+    if (part !== i + 1 || typeof etag !== "string" || etag.length > 256)
+      throw new BadRequest3("parts is a list of {part, etag}, in order");
+    return { partNumber: part, etag };
+  });
+  const key = await exportAsk(db, id);
+  await exports.resumeMultipartUpload(key, upload).complete(list2);
+  return json({ object: key });
+}
+__name(finishUpload, "finishUpload");
 
 // worker/index.ts
 var routes = [
   handleAccounts,
   handleCredits,
+  handleBilling,
   handleGrants,
+  handleCancelFeedback,
   handleTeam,
-  handleBoxes
+  handleBoxes,
+  handleSupport,
+  handleBackups,
+  handleMeAccount,
+  handleLocalGateways
 ];
 var MAX_BODY2 = 8 * 1024;
+var MAX_IMPORT_DONE_BODY = 32 * 1024;
+var IMPORT_DONE_PATH = /^\/api\/claws\/[bc][0-9a-hjkmnp-tv-z]{5}\/import\/[0-9a-f-]{36}\/done$/;
 function writeRefused(request, env) {
   if (request.method === "GET" || request.method === "HEAD") return null;
   if (!["POST", "PUT", "DELETE"].includes(request.method))
-    return json2({ error: "method not allowed" }, 405);
+    return json({ error: "method not allowed" }, 405);
   const origin = request.headers.get("origin");
   if (!env.CONSOLE_ORIGIN || origin !== env.CONSOLE_ORIGIN)
-    return json2({ error: "forbidden" }, 403);
+    return json({ error: "forbidden" }, 403);
   const type = request.headers.get("content-type") ?? "";
   const length = Number(request.headers.get("content-length") ?? "0");
+  const path = new URL(request.url).pathname;
+  if (request.method === "PUT" && IMPORT_PART.test(path)) {
+    if (type !== "application/octet-stream")
+      return json({ error: "unsupported media type" }, 415);
+    if (!Number.isFinite(length) || length > IMPORT_PART_BYTES)
+      return json({ error: "too large" }, 413);
+    return null;
+  }
   if (request.method !== "DELETE" && !type.startsWith("application/json"))
-    return json2({ error: "unsupported media type" }, 415);
-  if (!Number.isFinite(length) || length > MAX_BODY2)
-    return json2({ error: "too large" }, 413);
+    return json({ error: "unsupported media type" }, 415);
+  const max = IMPORT_DONE_PATH.test(path) ? MAX_IMPORT_DONE_BODY : MAX_BODY2;
+  if (!Number.isFinite(length) || length > max)
+    return json({ error: "too large" }, 413);
   return null;
 }
 __name(writeRefused, "writeRefused");
 async function handleApi(request, env, deps = {}) {
   const url = new URL(request.url);
-  const refused = writeRefused(request, env);
+  const report2 = url.pathname === "/api/errors";
+  const refused = report2 ? null : writeRefused(request, env);
   if (refused) return refused;
   let identity;
   try {
@@ -22728,9 +24866,10 @@ async function handleApi(request, env, deps = {}) {
       audience: env.ACCESS_AUD
     });
   } catch (e) {
-    if (e instanceof AccessError) return json2({ error: "not signed in" }, 401);
+    if (e instanceof AccessError) return json({ error: "not signed in" }, 401);
     throw e;
   }
+  if (report2) return handleErrorReport(request, env, deps.fetcher);
   const dir = deps.directory === void 0 ? directoryFrom(env) : deps.directory;
   const ctx = {
     url,
@@ -22738,22 +24877,24 @@ async function handleApi(request, env, deps = {}) {
     dir,
     db: env.CHECKOUT_DB,
     claws: env.CLAWS,
+    exports: env.BOX_EXPORTS,
     queue: env.PROVISIONING_QUEUE,
     checkout: env,
-    staffAccount: env.STAFF_ACCOUNT_ID || void 0
+    staffAccount: env.STAFF_ACCOUNT_ID || void 0,
+    meAccount: env.KEYCLOAK_ISSUER && env.KEYCLOAK_CLIENT_SECRET ? { issuer: env.KEYCLOAK_ISSUER, keySource: env.KEYCLOAK_CLIENT_SECRET } : void 0
   };
   try {
-    for (const route of routes) {
-      const res = await route(request, ctx);
+    for (const route2 of routes) {
+      const res = await route2(request, ctx);
       if (res) return res;
     }
-    if (request.method !== "GET") return json2({ error: "not found" }, 404);
+    if (request.method !== "GET") return json({ error: "not found" }, 404);
     return await builtIn(url, env, ctx);
   } catch (e) {
-    if (e instanceof HttpError) return json2({ error: e.message }, e.status);
-    if (e instanceof ConflictError) return json2({ error: e.message }, 409);
+    if (e instanceof HttpError) return json({ error: e.message }, e.status);
+    if (e instanceof ConflictError) return json({ error: e.message }, 409);
     if (e instanceof KeycloakError)
-      return json2(
+      return json(
         { error: e.status === 404 ? "not found" : "accounts unavailable" },
         e.status === 404 ? 404 : 502
       );
@@ -22771,7 +24912,7 @@ async function builtIn(url, env, ctx) {
         accounts.sort(
           (a, b) => Number(b.id === ctx.staffAccount) - Number(a.id === ctx.staffAccount)
         );
-      return json2({
+      return json({
         email: identity.email,
         name: identity.name,
         uid: identity.uid,
@@ -22786,19 +24927,27 @@ async function builtIn(url, env, ctx) {
     case "/api/me/claws": {
       const records = parseClaws(await env.CLAWS.get("claws"));
       const on = dir && identity.uid ? await boxesOn(dir, identity.uid, records) : [];
-      return json2({ claws: clawsFor(identity.email, records, on) });
+      return json({
+        claws: await withAppearances(
+          env.CHECKOUT_DB,
+          clawsFor(identity.email, records, on),
+          records
+        )
+      });
     }
     default:
-      return json2({ error: "not found" }, 404);
+      return json({ error: "not found" }, 404);
   }
 }
 __name(builtIn, "builtIn");
 var security = {
   "content-security-policy": [
     "default-src 'self'",
-    "script-src 'self'",
+    "script-src 'self' https://js.stripe.com https://checkout.stripe.com",
     "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data:",
+    "img-src 'self' data: https://stripe.com https://checkout.stripe.com",
+    "frame-src https://js.stripe.com https://hooks.stripe.com https://checkout.stripe.com",
+    "connect-src 'self' https://api.stripe.com https://checkout.stripe.com https://js.stripe.com",
     "font-src 'self' data:",
     "object-src 'none'",
     "base-uri 'none'",
@@ -22810,21 +24959,42 @@ var security = {
   "x-content-type-options": "nosniff"
 };
 var index_default = {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
-    const res = url.pathname.startsWith("/api/runner/") ? await handleRunner(request, env) : url.pathname.startsWith("/api/") ? await handleApi(request, env) : url.pathname.startsWith("/checkout/") || url.pathname === "/webhooks/stripe" ? await handleCheckout(request, env, directoryFrom(env) ?? void 0) : await env.ASSETS.fetch(request);
+    let res;
+    try {
+      res = url.pathname.startsWith("/api/runner/") ? await handleRunner(request, env) : url.pathname.startsWith("/api/") ? await handleApi(request, env) : url.pathname.startsWith("/checkout/") || url.pathname === "/webhooks/stripe" ? await handleCheckout(
+        request,
+        env,
+        directoryFrom(env) ?? void 0
+      ) : await env.ASSETS.fetch(request);
+    } catch (e) {
+      const sent = reportWorkerError(e, url.pathname, env);
+      if (ctx) ctx.waitUntil(sent);
+      else await sent;
+      res = json({ error: "internal error" }, 500);
+    }
     const out = new Response(res.body, res);
     for (const [k, v] of Object.entries(security)) out.headers.set(k, v);
     if (url.pathname === "/buy" || url.pathname === "/buy/" || url.pathname === "/buy/status") {
       out.headers.set(
         "content-security-policy",
         security["content-security-policy"].replace(
-          "script-src 'self'",
-          "script-src 'self' https://challenges.cloudflare.com"
-        ) + "; frame-src https://challenges.cloudflare.com; connect-src 'self' https://challenges.cloudflare.com"
+          "script-src 'self' https://js.stripe.com https://checkout.stripe.com",
+          "script-src 'self' https://js.stripe.com https://checkout.stripe.com https://challenges.cloudflare.com"
+        )
+      );
+      out.headers.set(
+        "content-security-policy",
+        out.headers.get("content-security-policy").replace("frame-src ", "frame-src https://challenges.cloudflare.com ").replace(
+          "connect-src ",
+          "connect-src https://challenges.cloudflare.com "
+        )
       );
       out.headers.set("cache-control", "no-store");
     }
+    if (!url.pathname.startsWith("/assets/") && !url.pathname.startsWith("/fonts/"))
+      out.headers.set("cache-control", "no-store");
     return out;
   },
   async scheduled(_event, env) {

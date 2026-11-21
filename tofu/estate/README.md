@@ -1,6 +1,6 @@
 # estate
 
-The estate check for platform#199: **no hand-built deployments**. It reads
+The estate check: **no hand-built deployments**. It reads
 every server in the Linode account and the main Vultr account, and sorts each
 one by [`register.yaml`](register.yaml):
 
@@ -55,8 +55,8 @@ each push to main.
 3. Write `plan/estate.env` on prod-forge-gateway: `TF_VAR_linode_token` (a
    personal access token, Linodes read only, nothing else) and
    `TF_VAR_vultr_api_key`, the key of the `estate-read` service user
-   (ACL `subscriptions_view` only), which `sudo vultr-place-keys --only
-   estate-read` writes after `tofu/vultr-identities` is applied. Never put
+   (ACL `subscriptions_view` only), which `sudo vultr-place-keys --commit <main
+   commit> --only estate-read` writes after `tofu/vultr-identities` is applied. Never put
    either value in git or a log.
 4. Plan it on the gateway: `sudo -n platform-tofu plan tofu/estate`. This
    stack is inventory-only: there is nothing to apply.

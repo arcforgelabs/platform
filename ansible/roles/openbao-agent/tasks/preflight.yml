@@ -9,7 +9,7 @@
       - >-
         (openbao_agent_name == inventory_hostname and openbao_agent_name != 'prod-forge-gateway-stacks') or
         (openbao_agent_name == 'prod-forge-gateway-stacks' and inventory_hostname == 'prod-forge-gateway')
-      - openbao_agent_name in ['prod-arc-haven', 'prod-arc-maint-01', 'prod-forge-gateway-stacks']
+      - openbao_agent_name in ['prod-arc-haven', 'prod-arc-maint-01', 'prod-gw-c235hc-01', 'prod-forge-gateway-stacks']
       - openbao_agent_name == 'prod-arc-haven' or openbao_agent_env_files | length == 0
       - openbao_agent_name != 'prod-forge-gateway-stacks' or openbao_agent_token_readers | length == 0
     fail_msg: >-
@@ -21,6 +21,7 @@
     openbao_agent_authorized_policies: >-
       {{ {'prod-arc-haven': ['arc-read', 'default'],
           'prod-arc-maint-01': ['aegis-machine'],
+          'prod-gw-c235hc-01': ['roboforge-machine'],
           'prod-forge-gateway-stacks': ['stack-key-reader']}[openbao_agent_name] }}
 
 - name: Inspect the existing machine certificate

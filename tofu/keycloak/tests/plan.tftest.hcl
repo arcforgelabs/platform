@@ -22,7 +22,7 @@ variables {
   mail_token                    = "fake-email-sending-token"
 }
 
-run "one_realm_with_organizations_and_no_self_sign_up" {
+run "one_realm_with_organizations_and_self_sign_up" {
   command = plan
 
   assert {
@@ -31,8 +31,8 @@ run "one_realm_with_organizations_and_no_self_sign_up" {
   }
 
   assert {
-    condition     = !keycloak_realm.arcforge.registration_allowed && !keycloak_realm.arcforge.registration_email_as_username && keycloak_realm.arcforge.verify_email && !keycloak_realm.arcforge.duplicate_emails_allowed
-    error_message = "Self sign-up is off by default: only a Deploy record turns it on."
+    condition     = keycloak_realm.arcforge.registration_allowed && keycloak_realm.arcforge.registration_email_as_username && keycloak_realm.arcforge.verify_email && !keycloak_realm.arcforge.duplicate_emails_allowed
+    error_message = "Self sign-up is on (Samuel, 16 Nov 2026), with a verified email and no duplicate email."
   }
 
   assert {
@@ -47,7 +47,7 @@ run "one_realm_with_organizations_and_no_self_sign_up" {
 
   assert {
     condition     = keycloak_realm.arcforge.smtp_server[0].host == "smtp.mx.cloudflare.net" && keycloak_realm.arcforge.smtp_server[0].port == "465" && keycloak_realm.arcforge.smtp_server[0].ssl && keycloak_realm.arcforge.smtp_server[0].auth[0].username == "api_token"
-    error_message = "Mail goes through Cloudflare Email Service: port 465 with implicit TLS, signed in with the Email Sending token (platform#549)."
+    error_message = "Mail goes through Cloudflare Email Service: port 465 with implicit TLS, signed in with the Email Sending token."
   }
 
   assert {
@@ -56,21 +56,21 @@ run "one_realm_with_organizations_and_no_self_sign_up" {
   }
 }
 
-run "self_sign_up_when_turned_on" {
+run "self_sign_up_when_turned_off" {
   command = plan
 
   variables {
-    self_registration_enabled = true
+    self_registration_enabled = false
   }
 
   assert {
-    condition     = keycloak_realm.arcforge.registration_allowed && keycloak_realm.arcforge.registration_email_as_username
-    error_message = "With the switch on, a person registers with their email as the username."
+    condition     = !keycloak_realm.arcforge.registration_allowed && !keycloak_realm.arcforge.registration_email_as_username
+    error_message = "The undo: with the switch off, no person can register."
   }
 
   assert {
     condition     = keycloak_realm.arcforge.verify_email && !keycloak_realm.arcforge.duplicate_emails_allowed && !keycloak_realm.arcforge.edit_username_allowed
-    error_message = "Sign-up keeps the email check and one person per email."
+    error_message = "The email check and one person per email stay on."
   }
 }
 
@@ -173,7 +173,7 @@ run "events_are_logged_for_monitoring" {
 
   assert {
     condition     = alltrue([for e in keycloak_realm_events.application : e.events_enabled && e.admin_events_enabled && e.admin_events_details_enabled && e.events_listeners == toset(["jboss-logging"]) && e.events_expiration == 7776000])
-    error_message = "Sign-in and admin events, with details, go to jboss-logging for 90 days (platform#185)."
+    error_message = "Sign-in and admin events, with details, go to jboss-logging for 90 days."
   }
 
   assert {
@@ -234,6 +234,44 @@ run "console_client_when_it_has_an_address" {
   }
 }
 
+run "console_account_page_acts_as_the_person" {
+  command = plan
+
+  # The default: no console_hostname is given, as on the live realm.
+  assert {
+    condition     = length(keycloak_openid_client.console) == 0
+    error_message = "The account page needs no confidential console client."
+  }
+
+  assert {
+    condition     = keycloak_openid_client.me_account[0].access_type == "PUBLIC" && keycloak_openid_client.me_account[0].pkce_code_challenge_method == "S256" && !keycloak_openid_client.me_account[0].full_scope_allowed && !keycloak_openid_client.me_account[0].direct_access_grants_enabled && !keycloak_openid_client.me_account[0].implicit_flow_enabled
+    error_message = "The account page client has no secret, needs PKCE, and gets only the roles mapped to it."
+  }
+
+  assert {
+    condition     = keycloak_openid_client.me_account[0].valid_redirect_uris == toset(["https://platform.arcforge.au/api/me/account/done"])
+    error_message = "The account page client returns only to the console's account route."
+  }
+
+  assert {
+    condition     = toset(keys(keycloak_generic_role_mapper.me_account)) == toset(["view-profile", "manage-account", "manage-account-links"])
+    error_message = "The token holds only the stock account page roles: no admin role."
+  }
+}
+
+run "no_account_page_client_without_a_console" {
+  command = plan
+
+  variables {
+    account_page_hostname = ""
+  }
+
+  assert {
+    condition     = length(keycloak_openid_client.me_account) == 0 && length(keycloak_generic_role_mapper.me_account) == 0
+    error_message = "No console address, no account page client."
+  }
+}
+
 run "issuer_is_a_host_name" {
   command = plan
 
@@ -280,4 +318,170 @@ run "access_gets_every_account_and_the_user_id" {
     condition     = contains(cloudflare_zero_trust_access_identity_provider.arcforge.config.claims, "uid") && keycloak_openid_user_property_protocol_mapper.access_uid.user_property == "id" && keycloak_openid_user_property_protocol_mapper.access_uid.claim_name == "uid"
     error_message = "Access passes the Keycloak user ID as uid."
   }
+}
+
+run "no_provider_button_until_its_client_is_set" {
+  command = plan
+
+  assert {
+    condition     = length(keycloak_oidc_google_identity_provider.google) == 0 && length(keycloak_oidc_microsoft_identity_provider.microsoft) == 0 && length(keycloak_oidc_github_identity_provider.github) == 0
+    error_message = "With no client ID, the realm has no provider and the page shows no button."
+  }
+}
+
+run "providers_are_extras_that_keep_the_rules" {
+  command = plan
+
+  variables {
+    self_registration_enabled = false
+    google_client_id          = "123456789012-abcdefghijklmnop.apps.googleusercontent.com"
+    google_client_secret      = "GOCSPX-fake-google-secret-0000"
+    microsoft_client_id       = "00000000-0000-0000-0000-00000000000a"
+    microsoft_client_secret   = "fake~microsoft.secret-000000000000"
+    github_client_id          = "Ov23liAAAAAAAAAAAAAA"
+    github_client_secret      = "0000000000000000000000000000000000000000"
+  }
+
+  assert {
+    condition     = keycloak_oidc_google_identity_provider.google[0].gui_order == "1" && keycloak_oidc_microsoft_identity_provider.microsoft[0].gui_order == "2" && keycloak_oidc_github_identity_provider.github[0].gui_order == "3"
+    error_message = "Three buttons, in the order Google, Microsoft, GitHub."
+  }
+
+  assert {
+    condition     = keycloak_oidc_google_identity_provider.google[0].trust_email && !keycloak_oidc_microsoft_identity_provider.microsoft[0].trust_email && !keycloak_oidc_github_identity_provider.github[0].trust_email
+    error_message = "Only Google's address is taken as checked; Keycloak checks Microsoft and GitHub addresses itself."
+  }
+
+  assert {
+    condition     = alltrue([for f in [keycloak_oidc_google_identity_provider.google[0].first_broker_login_flow_alias, keycloak_oidc_microsoft_identity_provider.microsoft[0].first_broker_login_flow_alias, keycloak_oidc_github_identity_provider.github[0].first_broker_login_flow_alias] : f == "arcforge first provider sign-in"])
+    error_message = "While self sign-up is off, a provider only joins an account that exists."
+  }
+
+  assert {
+    condition     = keycloak_authentication_execution.first_provider_existing.authenticator == "idp-detect-existing-broker-user" && keycloak_authentication_execution.first_provider_existing.requirement == "REQUIRED" && keycloak_authentication_subflow.first_provider_prove.requirement == "REQUIRED"
+    error_message = "First sign-in: the account must exist, and the person proves it is theirs."
+  }
+
+  assert {
+    condition     = keycloak_authentication_execution.first_provider_prove["email"].authenticator == "idp-email-verification" && keycloak_authentication_execution.first_provider_prove["password"].authenticator == "idp-username-password-form"
+    error_message = "The proof is the email link or the account's password."
+  }
+
+  assert {
+    condition     = alltrue([for f in [keycloak_oidc_google_identity_provider.google[0].post_broker_login_flow_alias, keycloak_oidc_microsoft_identity_provider.microsoft[0].post_broker_login_flow_alias, keycloak_oidc_github_identity_provider.github[0].post_broker_login_flow_alias] : f == "arcforge after provider"])
+    error_message = "Every provider sign-in runs the second step and the sign-in rules after it."
+  }
+
+  assert {
+    condition     = keycloak_authentication_execution.after_provider_key.authenticator == "webauthn-authenticator" && keycloak_authentication_execution_config.after_provider_key_condition.config["condUserRole"] == "signin-security-key" && keycloak_authentication_execution_config.after_provider_rule_condition["role"].config["condUserRole"] == "signin-second-step"
+    error_message = "The security key rule and the second step rule apply after a provider too."
+  }
+
+  assert {
+    condition     = keycloak_authentication_execution.after_provider_allow.authenticator == "allow-access-authenticator" && keycloak_authentication_execution.after_provider_allow.requirement == "REQUIRED"
+    error_message = "A person with no second step and no rule still gets through: Keycloak fails a flow in which no step ran."
+  }
+
+  assert {
+    condition     = keycloak_authentication_execution_config.after_provider_amr["key"].config["default.reference.value"] == "hwk"
+    error_message = "A security key after a provider is named hwk in amr, as after the password."
+  }
+}
+
+run "providers_make_accounts_only_with_self_sign_up" {
+  command = plan
+
+  variables {
+    self_registration_enabled = true
+    google_client_id          = "123456789012-abcdefghijklmnop.apps.googleusercontent.com"
+    google_client_secret      = "GOCSPX-fake-google-secret-0000"
+  }
+
+  assert {
+    condition     = keycloak_oidc_google_identity_provider.google[0].first_broker_login_flow_alias == "first broker login"
+    error_message = "With self sign-up on, a provider may make an account, as the sign-up form does."
+  }
+}
+
+run "a_provider_needs_its_secret" {
+  command = plan
+
+  variables {
+    github_client_id = "Ov23liAAAAAAAAAAAAAA"
+  }
+
+  expect_failures = [check.identity_provider_secrets]
+}
+
+# Keycloak refuses a comma in a flow alias (HTTP 400, Deploy #1301), and a
+# plan cannot see it: only the apply fails, part way.
+run "sign_in_rule_flow_names_have_no_comma" {
+  command = plan
+
+  assert {
+    condition = alltrue([for a in [
+      keycloak_authentication_subflow.browser_rule.alias,
+      keycloak_authentication_subflow.browser_rule_set_up.alias,
+      keycloak_authentication_subflow.browser_rule_none_yet.alias,
+      keycloak_authentication_subflow.browser_key.alias,
+      keycloak_authentication_subflow.first_provider_prove.alias,
+      keycloak_authentication_subflow.after_provider_rule_set_up.alias,
+      keycloak_authentication_subflow.after_provider_rule_none_yet.alias,
+    ] : !strcontains(a, ",")])
+    error_message = "A flow alias has a comma; Keycloak refuses it."
+  }
+}
+
+# A synthetic SMTP key, in the form scripts/aws/ses-mail smtp-key places.
+run "mail_stays_on_cloudflare_until_the_ses_key_is_placed" {
+  command = plan
+
+  assert {
+    condition     = keycloak_realm.arcforge.smtp_server[0].host == "smtp.mx.cloudflare.net" && keycloak_realm.arcforge.smtp_server[0].port == "465"
+    error_message = "With no SES SMTP key, mail stays on Cloudflare."
+  }
+}
+
+run "cloudflare_relay_keeps_cloudflare_with_a_key" {
+  command = plan
+
+  variables {
+    mail_relay        = "cloudflare"
+    ses_smtp_username = "AKIASYNTHETIC0000000"
+    ses_smtp_password = "BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+  }
+
+  assert {
+    condition     = keycloak_realm.arcforge.smtp_server[0].host == "smtp.mx.cloudflare.net"
+    error_message = "mail_relay = cloudflare moves mail back."
+  }
+}
+
+run "ses_relay_sends_on_port_2587" {
+  command = plan
+
+  variables {
+    ses_smtp_username = "AKIASYNTHETIC0000000"
+    ses_smtp_password = "BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+  }
+
+  assert {
+    condition     = keycloak_realm.arcforge.smtp_server[0].host == "email-smtp.ap-southeast-2.amazonaws.com" && keycloak_realm.arcforge.smtp_server[0].port == "2587" && keycloak_realm.arcforge.smtp_server[0].starttls && !keycloak_realm.arcforge.smtp_server[0].ssl
+    error_message = "SES mail goes to Sydney on port 2587 with STARTTLS."
+  }
+
+  assert {
+    condition     = keycloak_realm.arcforge.smtp_server[0].from == "noreply@accounts.arcforge.au"
+    error_message = "The sender stays the same."
+  }
+}
+
+run "half_an_smtp_key_is_refused" {
+  command = plan
+
+  variables {
+    ses_smtp_username = "AKIASYNTHETIC0000000"
+  }
+
+  expect_failures = [terraform_data.mail_relay_guard]
 }

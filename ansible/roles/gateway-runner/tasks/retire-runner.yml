@@ -2,7 +2,8 @@
 # The self-hosted GitHub Actions runner and its OIDC plan gate are retired
 # (upstream openclaw/openclaw has no counterpart). These tasks remove what
 # earlier role runs installed. On a host that never had them, they change
-# nothing. Operators keep `sudo -n platform-tofu plan|apply ...`.
+# nothing. Operators keep `sudo -n platform-tofu plan|apply ...` (apply with
+# a main commit, #1306 step 1b).
 
 - name: Look for the retired runner service
   ansible.builtin.stat:

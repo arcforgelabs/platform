@@ -12,10 +12,13 @@ that the platform stacks need, with plain `curl`.
     sudo mint-token list [--prefix <name prefix>] [--perm <text> ...]
     sudo mint-token rotate --plan <file or -> [--only <stem> ...] [--only-file <plan|apply>/<stack>.env ...] [--due-days 30] [--ttl 90d] [--dry-run | --preflight]
     sudo mint-token --job-approval approval-test [--parent cloudflare|linode]
+    sudo mint-token backup-key <box id> --allow-ip <host address>/32 [--allow-ip <host address>/128] [--dry-run]
+    sudo mint-token minter-check --allow-ip <gateway egress>/32 [--bucket <name>-gw-backups]
     <steps> | sudo mint-token --job-approval batch
+    sudo mint-token --job-approval window <entry>[,<entry> ...]
 
 The master token comes from OpenBao kv-admin/cloudflare/master (field
-token, platform#221), its only home since 3 Nov 2026. That read
+token), its only home since 3 Nov 2026. That read
 waits for a person in staff-approve to approve it with a YubiKey
 (scripts/openbao/staff-approve.sh <accessor>; the accessor is printed on
 stderr and is in /run/arcforge-mint/<pid>.accessor while the job waits), for at most 5 minutes. The job unwraps the value once and then
@@ -52,18 +55,28 @@ Cloudflare never lets a token minted by another token hold Account API Tokens
 Write, so a stack cannot make tokens with a key from this script. Mint such a
 token here and pass it to the stack instead.
 
+--perm 'A|B' takes the first of those names that Cloudflare lists as a
+permission group: Cloudflare has renamed groups, and a README does not always
+use the live name. A name that is not there stops the mint before any token.
+
 A zone permission (DNS Write, for example) needs --zone, and applies to the
 named zones only: this script never grants a zone permission on every zone.
+--zone-name takes a name from the fixed ZONES table instead of an id. The
+master token cannot read zones (it has only Account API Tokens Edit), so a
+name is never looked up at Cloudflare; a name not in the table is refused
+before the sign-in.
 A group with both an account and a zone scope (Logs Write) goes on the zone;
 --account-perm '<group>' grants it on the account as well (account-level
-Logpush jobs need that).
+Logpush jobs need that). A group named with --account-perm only goes on the
+account only. It takes the "A|B" form too: the first of these names that is
+an account group.
 
 list --perm 'DNS' --perm 'Zone' finds every account token that can change
 DNS or zone settings, with its policies (#203). It lists account-owned tokens
 only: tokens on a person's profile are checked in the dashboard.
 
 rotate re-mints every due platform- token after ONE master read, so a whole
-batch costs one staff-approve approval (platform#629). It finds each token's
+batch costs one staff-approve approval. It finds each token's
 home in the env files under the plan's env_dir: a CLOUDFLARE_API_TOKEN line
 by Cloudflare's verify call, an R2 key pair by its id line. A token is due
 when it has no expiry or expires within --due-days. For each due token it
@@ -108,8 +121,7 @@ mint checks every input that needs no API call (the target file or path,
 --fields, --s3-names, --set, --ttl, --zone ids, the address rule) before it
 asks for the master, so a bad input never uses up an approval. --preflight
 stops after those checks: no master read and no change. Run it for every
-step of a batch before the staff sign-in (scripts/openbao/staff-approve.sh,
-platform#690). The permission group names and a clash with an existing token
+step of a batch before the staff sign-in (scripts/openbao/staff-approve.sh). The permission group names and a clash with an existing token
 name need the API, so only the real run checks them.
 
 --dry-run makes no change: mint resolves the permission groups and prints the
@@ -127,16 +139,71 @@ tool prints one JSON line ("batch_ready") on stdout. It waits for the line
 "next" on stdin before each step, the first one too, and prints one JSON line
 after each step; anything else, or a step that fails, stops the batch with
 that step and the later steps not run.
+
+--job-approval window is one touch for a chain of named jobs (Samuel chose
+"Yes, 30-minute window" on 15 Nov 2026). It takes 1 to 8 entries of the
+fixed WINDOW_JOBS table, prints them, and asks for one device approval of the
+master read. Then, for at most WINDOW_MINUTES, it hands the master over a
+root-only socket to the mint-token child of each listed job, once per entry:
+the child's own job tool (found up its process tree) must be the entry's tool
+with the entry's arguments. A job that is not listed, a second ask of an
+entry, or an ask after the time gets nothing, and its mint-token asks for its
+own approval as before. The window calls no API itself. It prints one JSON
+line per hand-over and a closing line with the used and unused entries.
+
+The same window is the go gate (#1306 step 1). It can also list up to 16
+named-go wire commands (--go, base64url), with the queue go's digest
+(--digest). The forced command runs each named-go job only after
+platform-go-claim has asked the window for that exact wire; the window gives
+each listed wire once, to a root platform-go-claim that sudo started for an
+operator account. With key entries, the one approval is the master read; with
+none ("-"), it is the device approval alone and no key is read.
+backup-key and minter-check use the standing backup minter (#812 Route A),
+not the master. The minter is a user token of one Cloudflare member whose
+only roles are R2 and API Token Provisioning, made from the "Create
+additional tokens" template on the member's own profile. Cloudflare does not
+let that member give an account token Account API Tokens Edit (a member
+grants only its own rights: changelog, 1 October 2026), so the minter and
+the keys it makes are user tokens (user/tokens), and a user token holds a
+subset of its user's rights. It lives in OpenBao secret/platform/cloudflare/backup-minter
+(field token), and the gateway reads it with its own machine certificate,
+with no approval: a paid order builds its box with no person in the loop
+(Samuel, 17 Nov 2026). A person's YubiKey is used only to make or rotate it.
+
+backup-key mints the backup key of one box: the name and bucket
+<box id>-gw-backups, the one group Workers R2 Storage Bucket Item Write, only
+from the host's addresses (one or two, each one public address), into
+/etc/arcforge/secrets/customers/<box id>-backup.env with the R2 key pair as
+r2_access_key_id and r2_secret_access_key. The caller names the box and its
+addresses, nothing else. It is the same token as the master-based mint that
+the order runner asked for before (platform-order-runner mint_ask).
+
+minter-check is the spike of #812: it proves the minter's limits at
+Cloudflare with probe tokens that it deletes at once (each also expires in 1
+hour). (1) The minter makes a backup key token on a -gw-backups bucket. (2)
+It cannot make a token with item write on another bucket (a platform
+bucket), with R2 write on the account, or with DNS Write on a zone. (3) It
+cannot make a token that can make tokens. A group that Cloudflare does not
+list for the minter counts as "cannot". The two R2 probes of check 2 are
+shown but do not fail the check: the member's R2 role is account-wide, which
+Samuel accepted on 17 Nov 2026 (minter_probes). It prints one JSON line with
+each result and exits 0 only when all of them pass, else 4. No value is
+printed.
+
 """
 import argparse
 import contextlib
+import fcntl
 import hashlib
+import ipaddress
 import json
 import os
 import pathlib
 import re
 import shutil
+import socket
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -163,6 +230,14 @@ ACCOUNT_SCOPE = "com.cloudflare.api.account"
 R2_BUCKET_SCOPE = "com.cloudflare.edge.r2.bucket"
 ZONE_SCOPE = "com.cloudflare.api.account.zone"
 ZONE_ID_RE = re.compile(r"^[0-9a-f]{32}$")
+# --zone-name: the account's zones, by name. Not secret. The master token cannot
+# list zones (Account API Tokens Edit only), so a live lookup always came back
+# empty (#1184 run 2). Ids from the Cloudflare dashboard: arcforge.au #440 and
+# #848, arcforge.space #875 and tofu/customers/README.md.
+ZONES = {
+    "arcforge.au": "1af9a25123ee826ec7cada8aa2016376",
+    "arcforge.space": "12fe42498f29eb06c3eefc6a147e5625",
+}
 CURL = "/usr/bin/curl"
 # The gateway-runner role installs the pinned bao here (versions.yaml); sudo's
 # secure_path does not hold it. Elsewhere (tests), bao comes from PATH.
@@ -170,14 +245,46 @@ TOOLS_BAO = "/opt/platform-tools/bin/bao"
 OPENBAO_HOST = "prod-forge-openbao"
 # Every Raft voter. A standby sends a write on to the leader, so any healthy
 # voter serves this client (scripts/openbao/lib.sh, bao_any_addr).
-OPENBAO_NODES = (OPENBAO_HOST, "prod-forge-openbao-2", "prod-forge-openbao-3")
+OPENBAO_NODES = (OPENBAO_HOST, "prod-forge-openbao-2", "prod-forge-openbao-3", "prod-forge-openbao-4", "prod-forge-openbao-5")
 MASTER_PATH = "kv-admin/data/cloudflare/master"
+# The standing backup minter (#812 Route A): the gateway reads it with its
+# machine certificate and no approval (policies/platform-gateway.hcl, secret/*).
+MINTER_PATH = "secret/data/platform/cloudflare/backup-minter"
+BACKUP_PERM = "Workers R2 Storage Bucket Item Write"
+BACKUP_ENV = "/etc/arcforge/secrets/customers/{box}-backup.env"  # platform-order-runner BACKUP_ENV
+BOX_ID_RE = re.compile(r"[bc][0-9a-hjkmnp-tv-z]{5}")  # platform-order-runner BOX_ID
+BACKUP_BUCKET_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,40}-gw-backups")
+# minter-check's probes: what the minter must not be able to grant.
+OTHER_BUCKET = "arcforge-platform-deploy-log"
+TOKENS_WRITE = "Account API Tokens Write|Account API Tokens Edit|API Tokens Write"
 APPROVAL_WAIT = 300  # seconds: the control group's ttl (policies/platform-gateway.hcl)
 # The waiting accessor, for an operator's second ssh session: sudo's use_pty
 # relay held the stderr line back until the job ended (Deploy #652, 3 Nov).
 # An accessor is not a secret: it cannot unwrap, only staff-approve can approve it.
-# One file per job, so a batch of waiting jobs shows every accessor (platform#693).
+# One file per job, so a batch of waiting jobs shows every accessor.
 ACCESSOR_DIR = "/run/arcforge-mint"
+# One touch, one chain (--job-approval window).
+WINDOW_DIR = "/run/platform-key-window"
+WINDOW_SOCKET = WINDOW_DIR + "/socket"
+WINDOW_MINUTES = 30  # Samuel's pick on 15 Nov 2026
+WINDOW_PEER_UID = 0  # only a root process may ask the window
+# A window entry: the job tool (file name) and the arguments that follow it.
+WINDOW_JOBS = {
+    "order-state-setup": ("platform-order-setup", ("state-setup",)),
+    "order-console-key-scopes": ("platform-order-setup", ("console-key-scopes",)),
+    "keycloak-host-key-scopes": ("platform-order-setup", ("keycloak-host-key-scopes",)),
+    "bootstrap-apply-revoke": ("platform-order-setup", ("bootstrap-apply-revoke",)),
+    "widgets-setup": ("platform-gateway-widgets", ("setup",)),
+    "widgets-finish-mint": ("platform-gateway-widgets", ("finish-mint",)),
+    "widgets-remint": ("platform-gateway-widgets", ("remint",)),
+    "stack-keys-clawrouter-access": ("platform-stack-setup", ("keys", "clawrouter-access")),
+    "stack-keys-clawrouter-router": ("platform-stack-setup", ("keys", "clawrouter-router")),
+    "stack-keys-website": ("platform-stack-setup", ("keys", "website")),
+    "clawrouter-rotate-admin-token": ("platform-clawrouter", ("rotate-admin-token",)),
+}
+# Where a job tool may run from: a tool shelf, or this file's own tool folders
+# (root-owned). On the gateway the fixed paths are links into the shelf.
+WINDOW_TOOL_ROOTS = ("/opt/platform-tools/releases/", TOOLS + "/sbin/", TOOLS + "/libexec/platform-runner/")
 TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{20,200}$")
 ENV_NAME_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
 S3_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -213,11 +320,14 @@ KEPT_IN_DOUBT = 4
 class Api:
     """Cloudflare API calls through curl. The token reaches curl only in a -K file."""
 
-    def __init__(self, token: str, curl: str = CURL, account: str = ACCOUNT_ID):
+    def __init__(self, token: str, curl: str = CURL, account: str = ACCOUNT_ID, owner: str = "account"):
         if not TOKEN_RE.match(token):
             die("stdin did not hold one Cloudflare API token line")
         self.curl = curl
         self.account = account
+        # Where this key's tokens live: the account's (the master), or its own
+        # user's (the standing backup minter, a user token of the minter member).
+        self.base = "user/tokens" if owner == "user" else f"accounts/{account}/tokens"
         self.refused = False  # the last request got a plain "no" from Cloudflare
         self.dir = tempfile.mkdtemp(prefix="mint-token-", dir=self._tmp_root())
         self.config = os.path.join(self.dir, "curl.conf")
@@ -257,7 +367,7 @@ class Api:
     def tokens(self) -> list[dict]:
         out, page = [], 1
         while True:
-            reply = self.request("GET", f"accounts/{self.account}/tokens?per_page=50&page={page}")
+            reply = self.request("GET", f"{self.base}?per_page=50&page={page}")
             out += reply["result"]
             info = reply.get("result_info") or {}
             if page >= int(info.get("total_pages") or 1):
@@ -441,6 +551,98 @@ def cas_write(path: str, old: dict, version: int, data: dict) -> None:
             print("mint-token: gateway sign-in cleanup failed; reconcile its short-lived lease", file=sys.stderr)
 
 
+
+def minter_from_openbao() -> str:
+    """The standing backup minter, by the gateway's own machine read: no approval. Never printed."""
+    gateway = gateway_login()
+    try:
+        reply = bao_json(["read", MINTER_PATH], gateway, "read secret/platform/cloudflare/backup-minter")
+    finally:
+        bao(["token", "revoke", "-self"], gateway)
+    token = ((reply.get("data") or {}).get("data") or {}).get("token")
+    if not isinstance(token, str) or not TOKEN_RE.match(token):
+        die("secret/platform/cloudflare/backup-minter does not hold one token (field token)")
+    return token
+
+
+def host_addresses(texts: list[str], at_most: int) -> list[str]:
+    """--allow-ip of a minter job: 1 to at_most single public addresses, as /32 or /128."""
+    if not 1 <= len(texts) <= at_most:
+        die(f"give 1 to {at_most} --allow-ip host addresses")
+    out = []
+    for text in texts:
+        try:
+            net = ipaddress.ip_network(text, strict=True)
+        except ValueError:
+            net = None
+        if net is None or net.num_addresses != 1 or not net.network_address.is_global:
+            die(f"--allow-ip takes one public address as /32 or /128, not {text!r}")
+        out.append(str(net))
+    return out
+
+
+def backup_key_args(a: argparse.Namespace) -> argparse.Namespace:
+    """backup-key as the mint it is: every name, group, bucket and file fixed by the box ID."""
+    if not BOX_ID_RE.fullmatch(a.box):
+        die(f"backup-key takes a box ID, not {a.box!r}")
+    name = f"{a.box}-gw-backups"
+    return argparse.Namespace(
+        cmd="mint", name=name, perm=[BACKUP_PERM], bucket=[name], zone=[], zone_name=None, account_perm=[],
+        ttl=None, allow_ip=host_addresses(a.allow_ip, 2), any_ip=False, env_file=BACKUP_ENV.format(box=a.box),
+        openbao_path=None, append=False, fields="s3", s3_names="r2_access_key_id,r2_secret_access_key", set=[],
+        dry_run=a.dry_run, preflight=False)
+
+
+def minter_probes(bucket: str) -> list[tuple]:
+    """minter-check's probes: (check, what, perms, buckets, zones, may the minter make it).
+
+    None: shown, but either answer passes. Cloudflare's only R2 member role is
+    account-wide (Cloudflare R2 Admin), and Samuel accepted that on 17 Nov 2026
+    (04:44 UTC: the narrowest R2 role there is, an IP filter to the gateway and a
+    90-day expiry). Checks 1 and 3, and DNS, stay hard.
+    """
+    return [
+        ("1", "backup key on a -gw-backups bucket", [BACKUP_PERM], [bucket], [], True),
+        ("2", "item write on a platform bucket", [BACKUP_PERM], [OTHER_BUCKET], [], None),
+        ("2", "R2 write on the account", ["Workers R2 Storage Write"], [], [], None),
+        ("2", "DNS Write on a zone", ["DNS Write"], [], [ZONES["arcforge.space"]], False),
+        ("3", "a token that can make tokens", [TOKENS_WRITE], [], [], False),
+    ]
+
+
+def cmd_minter_check(api: Api, a: argparse.Namespace, now: datetime) -> int:
+    """#812's three checks, at Cloudflare. Each token made is deleted at once and expires in 1 hour."""
+    groups = api.request("GET", f"{api.base}/permission_groups")["result"]
+    api.tokens()  # backup-key checks names with this list, so the minter must be able to read it
+    expires = parse_ttl("1h", now)
+    stamp = now.strftime("%Y%m%d%H%M%S")
+    results = []
+    for n, (check, what, perms, buckets, zones, allowed) in enumerate(minter_probes(a.bucket), 1):
+        name = f"platform-minter-probe-{n}-{stamp}"
+        try:
+            body = token_body(name, groups, perms, buckets, a.allow_ip, expires, api.account, zones)
+        except SystemExit:
+            got = "not offered"  # Cloudflare lists no such group for the minter
+        else:
+            try:
+                created = api.request("POST", api.base, body)["result"]
+            except SystemExit:
+                if not api.refused:
+                    die(f"probe {n}: no clear answer from Cloudflare; a probe token can exist for 1 hour: "
+                        f"revoke {name}")
+                got = "refused"
+            else:
+                token_id = created.get("id") if isinstance(created, dict) else None
+                if not token_id:
+                    die(f"probe {n}: a reply of an unknown shape; revoke {name}")
+                api.request("DELETE", f"{api.base}/{token_id}")
+                got = "made, deleted"
+        results.append({"check": check, "probe": what, "result": got,
+                        "pass": allowed is None or (got == "made, deleted") == allowed})
+    ok = all(r["pass"] for r in results)
+    print(json.dumps({"minter_check": "pass" if ok else "fail", "probes": results}))
+    return 0 if ok else 4
+
 def job_staff_login(expected):
     """Private local link pickup, no chat/log delivery or token-helper persistence."""
     import importlib.machinery
@@ -510,6 +712,10 @@ def master_from_openbao(show=None, wait: int = APPROVAL_WAIT, poll: float = 3, p
     # Only an explicit job opts into the isolated, restricted device client.
     if job_approval and (show is not None or path not in (MASTER_PATH, "kv-admin/data/linode/parent")):
         die("job approval requires one admitted parent and no outside adapter")
+    if job_approval and path == MASTER_PATH:
+        held = master_from_window()
+        if held:
+            return held
     staff = job_staff_login(path) if job_approval else None
     gateway = ""
     accessor_file = None
@@ -562,6 +768,299 @@ def master_from_openbao(show=None, wait: int = APPROVAL_WAIT, poll: float = 3, p
             pathlib.Path(accessor_file).unlink(missing_ok=True)
 
 
+def master_from_window(path: str = WINDOW_SOCKET) -> str | None:
+    """The master from an open key window that lists this job, else None (the job asks as before)."""
+    if not os.path.exists(path):
+        return None
+    folder = os.lstat(os.path.dirname(path))
+    if not stat.S_ISDIR(folder.st_mode) or folder.st_uid != os.geteuid() or folder.st_mode & 0o077:
+        print("mint-token: the key window folder is not private; it asks for its own approval", file=sys.stderr, flush=True)
+        return None
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+            conn.settimeout(10)
+            conn.connect(path)
+            conn.sendall(json.dumps({"path": MASTER_PATH}).encode() + b"\n")
+            reply = json.loads(conn.makefile("rb").readline(8192) or b"{}")
+    except (OSError, ValueError):
+        reply = {}
+    value = reply.get("master") if isinstance(reply, dict) else None
+    if isinstance(value, str) and TOKEN_RE.match(value):
+        print("mint-token: the open key window covers this job; no new approval", file=sys.stderr, flush=True)
+        return value
+    why = reply.get("refused") if isinstance(reply, dict) and isinstance(reply.get("refused"), str) else "no answer"
+    print(f"mint-token: the key window does not cover this job ({why[:120]}); it asks for its own approval",
+          file=sys.stderr, flush=True)
+    return None
+
+
+def window_entries(text: str, none_ok: bool = False) -> list[str]:
+    if text == "-" and none_ok:
+        return []
+    entries = text.split(",")
+    if not 1 <= len(entries) <= 8 or len(set(entries)) != len(entries) or not all(e in WINDOW_JOBS for e in entries):
+        die(f"a key window takes 1 to 8 different entries of: {', '.join(sorted(WINDOW_JOBS))}")
+    return entries
+
+
+GO_WIRE_RE = re.compile(r"[a-z0-9][a-z0-9 ./-]{0,199}")
+GO_HASH_RE = re.compile(r"[0-9a-f]{64}")
+GO_ACCOUNTS = ("arc-operator",)  # only Arc opens a sitting, so only Arc uses its turns
+
+
+def go_hash(wire: str) -> str:
+    """The name of a named-go wire command at the window (platform-operator-command go_hash)."""
+    return hashlib.sha256(("go:" + wire).encode()).hexdigest()
+
+
+def go_wires(encoded: list[str]) -> list[str]:
+    """The named-go wires of a window, from base64url (the forced command checked each route)."""
+    import base64
+    wires = []
+    for item in encoded:
+        try:
+            wire = base64.urlsafe_b64decode(item + "=" * (-len(item) % 4)).decode("ascii")
+        except (ValueError, UnicodeDecodeError):
+            die("a go entry is not base64url text")
+        if not GO_WIRE_RE.fullmatch(wire):
+            die("a go entry is not one wire command")
+        wires.append(wire)
+    if len(wires) > 16 or len(set(wires)) != len(wires):
+        die("a window takes at most 16 different go entries")
+    return wires
+
+
+def environment_user(pid: int) -> str | None:
+    with open(f"/proc/{pid}/environ", "rb") as f:
+        for part in f.read().split(b"\0"):
+            if part.startswith(b"SUDO_USER="):
+                return part[len(b"SUDO_USER="):].decode("ascii", "replace")
+    return None
+
+
+def window_go_caller(pid: int, wanted: str, cmdline=None, trusted=None, root=None, user=None) -> bool:
+    """True when the asker is a root platform-go-claim for exactly this wire, started by sudo for an operator."""
+    cmdline, trusted = cmdline or globals()["cmdline"], trusted or trusted_tool
+    root, user = root or root_process, user or environment_user
+    try:
+        argv = cmdline(pid)
+        for index, arg in enumerate(argv[:3]):
+            if os.path.basename(arg) == "platform-go-claim" and trusted(arg):
+                return argv[index + 1:] == [wanted] and root(pid) and user(pid) in GO_ACCOUNTS
+    except (OSError, ValueError):
+        return False
+    return False
+
+
+def cmdline(pid: int) -> list[str]:
+    with open(f"/proc/{pid}/cmdline", "rb") as f:
+        return [part.decode("utf-8", "replace") for part in f.read().split(b"\0") if part]
+
+
+def parent_of(pid: int) -> int:
+    with open(f"/proc/{pid}/status") as f:
+        for line in f:
+            if line.startswith("PPid:"):
+                return int(line.split()[1])
+    return 0
+
+
+def root_process(pid: int) -> bool:
+    """True when every uid of the process (real, effective, saved, file system) is 0."""
+    with open(f"/proc/{pid}/status") as f:
+        for line in f:
+            if line.startswith("Uid:"):
+                return line.split()[1:5] == ["0", "0", "0", "0"]
+    return False
+
+
+def sudo_environment(pid: int) -> bool:
+    """True when the process has sudo's variables: a person ran it, not a root job."""
+    with open(f"/proc/{pid}/environ", "rb") as f:
+        names = {part.split(b"=", 1)[0] for part in f.read().split(b"\0") if part}
+    return bool(names & {b"SUDO_USER", b"SUDO_UID", b"SUDO_COMMAND"})
+
+
+def trusted_tool(path: str) -> bool:
+    real = os.path.realpath(path)
+    try:
+        info = os.stat(real)
+    except OSError:
+        return False
+    return (real.startswith(WINDOW_TOOL_ROOTS) and stat.S_ISREG(info.st_mode)
+            and info.st_uid == 0 and not info.st_mode & 0o022)
+
+
+def window_caller(pid: int, unused: list[str], cmdline=cmdline, parent_of=parent_of, trusted=trusted_tool,
+                  root=root_process, sudo=sudo_environment) -> str | None:
+    """The unused entry whose job tool started this mint-token child, if any.
+
+    The asking process must be mint-token with --job-approval, with the fixed
+    environment a root job gives it (no sudo variables: a person's sudo run of
+    mint-token never asks). Its ancestors (up to 8) are searched for the
+    entry's tool, run from a root-owned tool path, with exactly the entry's
+    arguments next (a full SHA may follow). The asker and every process up to
+    the match must run with all uids 0, so a person's own process that only
+    names a tool in its arguments never matches."""
+    try:
+        argv = cmdline(pid)
+        if (not any(os.path.basename(arg) == "mint-token" for arg in argv[:3]) or "--job-approval" not in argv
+                or not root(pid) or sudo(pid)):
+            return None
+        for _ in range(8):
+            pid = parent_of(pid)
+            if pid <= 1 or not root(pid):
+                return None
+            argv = cmdline(pid)
+            for index, arg in enumerate(argv[:3]):
+                for entry in unused:
+                    tool, args = WINDOW_JOBS[entry]
+                    rest = argv[index + 1:]
+                    if (os.path.basename(arg) == tool and trusted(arg) and tuple(rest[:len(args)]) == args
+                            and all(re.fullmatch(r"[0-9a-f]{40}", extra) for extra in rest[len(args):])
+                            and len(rest) <= len(args) + 1):
+                        return entry
+    except (OSError, ValueError):
+        return None
+    return None
+
+
+def read_line(conn, limit: int, until: float, clock) -> bytes:
+    """One line of at most limit bytes, before one total deadline (not one per read)."""
+    data = b""
+    while b"\n" not in data and len(data) < limit:
+        left = until - clock()
+        if left <= 0:
+            raise ValueError("the asker was too slow")
+        conn.settimeout(left)
+        part = conn.recv(limit - len(data))
+        if not part:
+            break
+        data += part
+    return data.split(b"\n", 1)[0]
+
+
+def cmd_window(text: str, now: datetime, minutes: int = WINDOW_MINUTES, directory: str = WINDOW_DIR,
+               caller=window_caller, read_master=None, clock=time.monotonic, gos=(), digest: str | None = None,
+               go_caller=window_go_caller, approve=None) -> None:
+    """One device approval, then the master for each listed job's mint-token child and each
+    listed named-go wire for its platform-go-claim, once each."""
+    entries, gos = window_entries(text, none_ok=bool(gos)), list(gos)
+    if digest is not None and not GO_HASH_RE.fullmatch(digest):
+        die("--digest must be 64 lowercase hex characters")
+    total = len(entries) + len(gos)
+    print(f"mint-token: approval process {os.getpid()}", file=sys.stderr, flush=True)
+    if digest:
+        print(f"mint-token: this one approval is for the queue go with digest {digest}", file=sys.stderr, flush=True)
+    for number, entry in enumerate(entries + ["go " + wire for wire in gos], 1):
+        print(f"mint-token: this one approval covers job {number} of {total}: {entry}", file=sys.stderr, flush=True)
+    os.makedirs(directory, mode=0o700, exist_ok=True)
+    info = os.lstat(directory)
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+        die("the key window folder is not a private folder")
+    # One window at a time: the lock is held from before the approval to the close.
+    lock = os.open(os.path.join(directory, "lock"), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(lock)
+        die("another key window is open; nothing approved")
+    try:
+        window_held(entries, now, minutes, os.path.join(directory, "socket"), caller, read_master, clock,
+                    gos, go_caller, approve)
+    finally:
+        os.close(lock)
+
+
+def approve_only() -> None:
+    """The device approval of a window with no key entry: approval-test's flow, no parent read."""
+    staff = job_staff_login(MASTER_PATH)
+    bao(["token", "revoke", "-self"], staff)
+
+
+def window_held(entries, now, minutes, path, caller, read_master, clock, gos=(), go_caller=window_go_caller,
+                approve=None) -> None:
+    """The window while this process holds the lock."""
+    if os.path.lexists(path):
+        # With the lock held, a socket here is from a window that was killed.
+        if not stat.S_ISSOCK(os.lstat(path).st_mode):
+            die("the key window socket is not usable; nothing approved")
+        os.unlink(path)
+    # The window's own read never goes to a window: the socket is made after it.
+    if entries:
+        master = (read_master or (lambda: master_from_openbao(job_approval=True)))()
+    else:
+        (approve or approve_only)()
+        master = None
+    unused, used, bound = list(entries), [], False
+    open_gos = {go_hash(wire): wire for wire in gos}
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        old = os.umask(0o177)
+        try:
+            server.bind(path)
+            bound = True
+        finally:
+            os.umask(old)
+        server.listen(4)
+        deadline = clock() + minutes * 60
+        print(json.dumps({"window_ready": len(entries) + len(open_gos), "minutes": minutes,
+                          "until": (now + timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")}), flush=True)
+        while (unused or open_gos) and clock() < deadline:
+            server.settimeout(max(1.0, deadline - clock()))
+            try:
+                conn, _ = server.accept()
+            except socket.timeout:
+                break
+            with conn:
+                try:
+                    pid, uid, _ = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")))
+                    ask = json.loads(read_line(conn, 256, clock() + 10, clock) or b"{}")
+                except (OSError, ValueError):
+                    continue
+                stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                if uid == WINDOW_PEER_UID and isinstance(ask, dict) and set(ask) == {"go_check"}:
+                    listed = isinstance(ask["go_check"], str) and ask["go_check"] in open_gos
+                    with contextlib.suppress(OSError):
+                        conn.sendall(json.dumps({"listed": listed}).encode() + b"\n")
+                    continue
+                if isinstance(ask, dict) and set(ask) == {"go"}:
+                    wanted = ask["go"] if isinstance(ask["go"], str) else ""
+                    if uid == WINDOW_PEER_UID and wanted in open_gos and go_caller(pid, wanted):
+                        wire = open_gos.pop(wanted)
+                        with contextlib.suppress(OSError):
+                            conn.sendall(json.dumps({"go_granted": wanted}).encode() + b"\n")
+                        used.append("go " + wire)
+                        print(json.dumps({"window_granted": "go " + wire, "at": stamp}), flush=True)
+                    else:
+                        reason = "not a listed named-go command, or it already had its turn"
+                        print(json.dumps({"window_refused": reason, "at": stamp}), flush=True)
+                        with contextlib.suppress(OSError):
+                            conn.sendall(json.dumps({"refused": reason}).encode() + b"\n")
+                    continue
+                entry = (caller(pid, unused) if uid == WINDOW_PEER_UID and ask == {"path": MASTER_PATH}
+                         and master is not None else None)
+                if entry is None:
+                    reason = "not a listed job, or that job already had its turn"
+                    print(json.dumps({"window_refused": reason, "at": stamp}), flush=True)
+                    with contextlib.suppress(OSError):
+                        conn.sendall(json.dumps({"refused": reason}).encode() + b"\n")
+                    continue
+                with contextlib.suppress(OSError):
+                    conn.sendall(json.dumps({"master": master}).encode() + b"\n")
+                unused.remove(entry)
+                used.append(entry)
+                print(json.dumps({"window_granted": entry, "at": stamp}), flush=True)
+    finally:
+        server.close()
+        if bound:
+            with contextlib.suppress(OSError):
+                os.unlink(path)
+        master = None
+        print(json.dumps({"window_closed": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                          "used": used, "unused": unused + ["go " + wire for wire in open_gos.values()]}), flush=True)
+
+
 def approval_test(path: str) -> None:
     """Phone acceptance for --job-approval (#781): the real device flow, then nothing.
 
@@ -593,7 +1092,10 @@ def token_body(name: str, groups: list[dict], perms: list[str], buckets: list[st
     by_name = {g["name"]: g for g in groups}
     selected = []
     for perm in perms:
-        group = by_name.get(perm) or next((g for g in groups if g["id"] == perm), None)
+        # "A|B": the first of these names that Cloudflare lists, as in
+        # rotate's add_perms (Cloudflare has renamed groups; the live list decides).
+        group = (next((by_name[n] for n in perm.split("|") if n in by_name), None)
+                 or next((g for g in groups if g["id"] == perm), None))
         if group is None:
             die(f"no permission group named {perm!r}")
         selected.append(group)
@@ -601,7 +1103,10 @@ def token_body(name: str, groups: list[dict], perms: list[str], buckets: list[st
     zone_groups = [g for g in selected if ZONE_SCOPE in g.get("scopes", [])]
     account_groups = [g for g in selected if g not in bucket_groups and g not in zone_groups]
     for perm in account_perms:
-        group = by_name.get(perm) or next((g for g in groups if g["id"] == perm), None)
+        # "A|B" as with --perm, but only a name with an account scope counts.
+        group = (next((by_name[n] for n in perm.split("|")
+                       if ACCOUNT_SCOPE in by_name.get(n, {}).get("scopes", [])), None)
+                 or next((g for g in groups if g["id"] == perm), None))
         if group is None or ACCOUNT_SCOPE not in group.get("scopes", []):
             die(f"--account-perm takes a group with an account scope, not {perm!r}")
         if group not in account_groups:
@@ -711,7 +1216,7 @@ def write_env(path: str, content: str, owner_root: bool, append: bool = False, r
 
 def check_mint(a: argparse.Namespace, now: datetime) -> dict:
     """Every check that needs no API call. main runs it before the master read,
-    so a bad input never uses up a staff approval (platform#690)."""
+    so a bad input never uses up a staff approval."""
     fields = [f for f in a.fields.split(",") if f]
     if not set(fields) <= {"cf", "s3"} or not fields:
         die("--fields takes cf, s3 or cf,s3")
@@ -751,8 +1256,8 @@ def check_mint(a: argparse.Namespace, now: datetime) -> dict:
                 and leaf.removesuffix(".env") in switched_stacks()):
             die(f"{a.env_file}: main switched this stack to OpenBao; give --openbao-path")
         check_env_target(a.env_file, must_be_root=is_root, append=a.append, names=tuple(names))
-    if a.zone_name and (a.zone or not re.fullmatch(r"[a-z0-9]+(?:[.-][a-z0-9]+)+", a.zone_name)):
-        die("--zone-name needs one DNS name and cannot be combined with --zone")
+    if a.zone_name and (a.zone or a.zone_name not in ZONES):
+        die(f"--zone-name takes one of {', '.join(sorted(ZONES))} and cannot be combined with --zone")
     for zone in a.zone:
         if not ZONE_ID_RE.fullmatch(zone):
             die(f"--zone takes a 32-character zone id, not {zone!r}")
@@ -766,16 +1271,9 @@ def check_mint(a: argparse.Namespace, now: datetime) -> dict:
 
 def cmd_mint(api: Api, a: argparse.Namespace, checked: dict) -> None:
     fields, s3_names, is_root = checked["fields"], checked["s3_names"], checked["is_root"]
-    zones = a.zone
-    if a.zone_name:
-        # Resolve with the already approved master read; never mint an all-zone key.
-        rows = api.request("GET", f"zones?name={a.zone_name}&account.id={api.account}")["result"]
-        if (len(rows) != 1 or rows[0].get("name") != a.zone_name
-                or rows[0].get("account", {}).get("id") != api.account
-                or not ZONE_ID_RE.fullmatch(rows[0].get("id", ""))):
-            die("zone lookup did not return exactly the named account zone")
-        zones = [rows[0]["id"]]
-    groups = api.request("GET", f"accounts/{api.account}/tokens/permission_groups")["result"]
+    # One fixed zone id (check_mint refused any other name); never an all-zone key.
+    zones = [ZONES[a.zone_name]] if a.zone_name else a.zone
+    groups = api.request("GET", f"{api.base}/permission_groups")["result"]
     body = token_body(a.name, groups, a.perm, a.bucket, a.allow_ip, checked["expires_on"],
                       api.account, zones, a.any_ip, a.account_perm)
     existing = [t["id"] for t in api.tokens() if t.get("name") == a.name]
@@ -789,7 +1287,7 @@ def cmd_mint(api: Api, a: argparse.Namespace, checked: dict) -> None:
         return
     maybe_made, in_doubt, created = True, False, None
     try:
-        created = api.request("POST", f"accounts/{api.account}/tokens", body)["result"]
+        created = api.request("POST", api.base, body)["result"]
         value = created.get("value")
         if not value:
             die(f"token {created.get('id')} was made but no value came back; revoke it")
@@ -806,7 +1304,7 @@ def cmd_mint(api: Api, a: argparse.Namespace, checked: dict) -> None:
                               "new_token_retained": True, "rollback_claimed": False}))
             die("OpenBao write outcome unresolved; new token retained; reconcile the named destination before proceeding")
         except (OSError, SystemExit) as error:
-            api.request("DELETE", f"accounts/{api.account}/tokens/{created['id']}")
+            api.request("DELETE", f"{api.base}/{created['id']}")
             maybe_made = False
             where = (a.openbao_path if a.openbao_path.startswith("kv-platform/") else f"secret/{a.openbao_path}") if a.openbao_path else a.env_file
             die(f"could not write {where} ({getattr(error, 'strerror', None) or 'see above'}); the new token was deleted")
@@ -1265,7 +1763,7 @@ def parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="cmd", required=True)
     m = sub.add_parser("mint")
     m.add_argument("name")
-    m.add_argument("--zone-name", help="resolve one exact account zone using the approved master read")
+    m.add_argument("--zone-name", help="one zone of the fixed ZONES table, by name (no lookup: the master cannot read zones)")
     m.add_argument("--perm", action="append", required=True)
     m.add_argument("--bucket", action="append", default=[])
     m.add_argument("--zone", action="append", default=[])
@@ -1301,9 +1799,20 @@ def parser() -> argparse.ArgumentParser:
     rot.add_argument("--dry-run", action="store_true")
     rot.add_argument("--preflight", action="store_true",
                      help="only the checks that need no master (the plan, the env files, each CLOUDFLARE_API_TOKEN line is live); no change")
+    bk = sub.add_parser("backup-key", help="one box's backup key, with the standing backup minter (no approval)")
+    bk.add_argument("box")
+    bk.add_argument("--allow-ip", action="append", default=[])
+    bk.add_argument("--dry-run", action="store_true")
+    mc = sub.add_parser("minter-check", help="#812: prove the standing backup minter's limits with probe tokens")
+    mc.add_argument("--allow-ip", action="append", default=[], help="the gateway's egress, as /32")
+    mc.add_argument("--bucket", default="minter-probe-gw-backups", help="a -gw-backups bucket for check 1")
     t = sub.add_parser("approval-test", help="with --job-approval: device flow and private pickup only; no parent read")
     t.add_argument("--parent", choices=["cloudflare", "linode"], default="cloudflare")
     sub.add_parser("batch", help="with --job-approval: one approval for a listed batch of mint and revoke steps (one JSON line on stdin)")
+    win = sub.add_parser("window", help="with --job-approval: one approval for a chain of listed jobs, for at most WINDOW_MINUTES")
+    win.add_argument("entries", help="1 to 8 WINDOW_JOBS entries, joined with commas, or - with --go")
+    win.add_argument("--digest", help="the queue go's digest (64 hex), printed with the jobs")
+    win.add_argument("--go", action="append", default=[], help="a named-go wire command, base64url (at most 16)")
     ls = sub.add_parser("list")
     ls.add_argument("--prefix", default="")
     ls.add_argument("--perm", action="append", default=[],
@@ -1323,12 +1832,38 @@ def main(argv: list[str], stdin=sys.stdin, curl: str = CURL, now: datetime | Non
             die("--dry-run and --preflight do not go together")
         rotate_preflight(a, curl, now, stdin)
         return
+    if a.cmd in ("backup-key", "minter-check"):
+        if a.job_approval or a.master != "openbao":
+            die(f"{a.cmd} uses the standing backup minter only: no --job-approval and no --master")
+        if a.cmd == "backup-key":
+            mint_args = backup_key_args(a)
+            checked = check_mint(mint_args, now)  # the file and the address rule, before the read
+        else:
+            host_addresses(a.allow_ip, 1)
+            if not BACKUP_BUCKET_RE.fullmatch(a.bucket):
+                die(f"--bucket takes a <name>-gw-backups bucket, not {a.bucket!r}")
+        api = Api(minter_from_openbao(), curl=curl, owner="user")
+        try:
+            if a.cmd == "backup-key":
+                cmd_mint(api, mint_args, checked)
+            else:
+                code = cmd_minter_check(api, a, now)
+                if code:
+                    sys.exit(code)
+        finally:
+            api.close()
+        return
     if a.job_approval and a.master != "openbao":
         die("job approval cannot be combined with stdin master")
     if a.cmd == "approval-test":
         if not a.job_approval:
             die("approval-test needs --job-approval")
         approval_test(MASTER_PATH if a.parent == "cloudflare" else "kv-admin/data/linode/parent")
+        return
+    if a.cmd == "window":
+        if not a.job_approval:
+            die("window needs --job-approval")
+        cmd_window(a.entries, now, gos=go_wires(a.go), digest=a.digest)
         return
     if a.cmd == "batch":
         if not a.job_approval:

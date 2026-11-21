@@ -41,7 +41,15 @@ class Selector(unittest.TestCase):
         for patcher in (patch.object(forced, "JOBS", self.jobs), patch.object(forced.sys, "argv", ["selector"])):
             patcher.start()
             self.addCleanup(patcher.stop)
+        # Before the folder goes: a detached job (a real double fork) may still be writing.
+        self.addCleanup(self.wait_for_jobs)
         self.account("arc-operator")
+
+    def wait_for_jobs(self, seconds=10):
+        until = time.monotonic() + seconds
+        for job in [job for account in self.jobs.iterdir() for job in account.iterdir() if (job / "command").exists()]:
+            while not (job / "exit").exists() and time.monotonic() < until:
+                time.sleep(0.02)
 
     def account(self, name):
         patcher = patch.object(forced.pwd, "getpwuid", return_value=types.SimpleNamespace(pw_name=name))

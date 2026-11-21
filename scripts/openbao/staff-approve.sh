@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Approve waiting reads of vendor parent keys (platform#221, #244, #690). Run
+# Approve waiting reads of vendor parent keys. Run
 # on workstation-01 when mint jobs on prod-forge-gateway print their accessors:
 #
 #   scripts/openbao/staff-approve.sh <accessor> [<accessor> ...]
@@ -16,7 +16,7 @@
 # mint job reads once and then revokes its wrapping token. The staff token is
 # revoked on exit, and lives at most 15 minutes in any case.
 #
-# --expect <file> replaces the typed yes with Samuel's queue go (platform#696):
+# --expect <file> replaces the typed yes with Samuel's queue go:
 # the file is `scripts/gateway/queue-check reads` for the approved queue
 # record, one path per line. The batch is approved only when the waiting
 # paths are exactly those paths; else nothing is approved. The YubiKey

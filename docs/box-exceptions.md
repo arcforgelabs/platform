@@ -1,7 +1,7 @@
 # Box exceptions
 
-Every server in code is built safe, or it is an exception in the table below
-(platform#254). `scripts/policy/box-policy.py` reads the OpenTofu code on
+Every server in code is built safe, or it is an exception in the table below.
+`scripts/policy/box-policy.py` reads the OpenTofu code on
 every pull request (the `checks-box-policy` lane in `.github/workflows/ci.yml`)
 and fails when a server:
 
@@ -27,6 +27,8 @@ problem needs any more. Remove the row in the pull request that ends it.
 
 | Rule | Where | Why it is an exception | Fix | Ends | Record |
 |---|---|---|---|---|---|
+| `BOX-OS-1` | `tofu/ci-runner` | Sysbox 0.7.1, the runtime that gives each CI job its own root container, supports Ubuntu up to 24.04 (its distro list, read 15 Nov 2026). | Move ci-runner-1 to 26.04 when Sysbox lists it: change `os_id` and `local.build`, then rebuild. | 2027-05-15 | #1316 |
+| `BOX-OS-1` | `tofu/modules/team-server` | Vultr refuses Ubuntu 26.04 (id 2760) on the team server plan `vbm-6c-32gb-amd`: "This OS currently cannot be used with the selected plan" (order 2a294471, 17 Nov 2026). The box runs 24.04; the role accepts 24.04 for `build: team-server` only. | When Vultr offers 26.04 on the plan: `os_id` back to 2760 for new boxes, and a reviewed release upgrade for built ones. | 2027-05-17 | #1459 |
 | `BOX-OS-1` | `tofu/wazuh-host` | Wazuh 4.14 supports Ubuntu up to 24.04 (vendor need, Samuel's Ubuntu rule). | Move wazuh-1 to 26.04 when Wazuh supports it. | 2027-04-30 | #185 |
 | `BOX-FW-1` | `tofu/retire` | Its servers are hand builds imported only to be destroyed (rule 2). `ignore_changes = all`, so the stack never builds or changes a box. | Destroy each one; the rows go when tofu/retire holds no server. | 2026-11-30 | #199 |
 | `BOX-OS-1` | `tofu/retire` | The same: import-only servers, never built from this code. | The same. | 2026-11-30 | #199 |

@@ -1,7 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { ApiError, demo, getJson, type Me } from './api'
 import {
-  demoApps,
   demoBackups,
   demoBilling,
   demoSupport,
@@ -10,7 +9,7 @@ import {
 } from './demo-data'
 
 // Types for the console pages after Claws. The Worker routes for these come
-// later (seats: Keycloak organisations; usage: ClawRouter; apps and billing:
+// later (seats: Keycloak organisations; usage: ClawRouter; billing:
 // Stripe; support: the support relay). Until a route exists it returns 404,
 // and the page says it is not connected yet.
 
@@ -36,6 +35,8 @@ export type TeamMember = {
 export type Team = {
   // The account this list is for, and the viewer's live role in it.
   account?: { id: string; name: string; role: Role }
+  // Every account the viewer is in, for the account picker.
+  accounts?: { id: string; name: string }[]
   claws: { name: string; label: string }[]
   members: TeamMember[]
   // Null until billing gives a seat count.
@@ -60,15 +61,17 @@ type TeamWire = {
   signinRule?: SigninRule
 }
 
-// The first account on /api/me. No account: the page says "not connected".
-// A chooser for people in more than one account comes with the account menu.
-async function liveTeam(): Promise<Team> {
+// The account in the Team page's ?account=, else the first account on
+// /api/me (staff: Arc Forge's). No account: the page says "not connected".
+async function liveTeam(pick?: string): Promise<Team> {
   const me = await getJson<Me>('/api/me')
-  const account = me.accounts?.[0]
+  const accounts = me.accounts ?? []
+  const account = accounts.find((a) => a.id === pick) ?? accounts[0]
   if (!account) throw new ApiError(404)
   const wire = await getJson<TeamWire>(`/api/accounts/${account.id}/team`)
   return {
     account: { ...account, role: wire.role },
+    accounts: accounts.map(({ id, name }) => ({ id, name })),
     claws: wire.boxes.map((b) => ({ name: b.id, label: b.label })),
     seatsIncluded: wire.seatsIncluded,
     signinRule: wire.signinRule,
@@ -103,19 +106,6 @@ export type Usage = {
   byModel: UsageRow[]
 }
 
-export type CareApp = {
-  id: string
-  name: string
-  url: string
-  version: string
-  plan?: {
-    name: string
-    renews: string
-    requestsThisMonth: number
-    uptime30d: number
-  }
-}
-
 export type SupportState = 'new' | 'fixing' | 'waiting' | 'live' | 'closed'
 
 export type SupportRequest = {
@@ -138,7 +128,7 @@ export type Billing = {
   invoices: { id: string; date: string; items: string }[]
 }
 
-// Backups of each claw (platform#1050). Arc Forge holds the encryption key,
+// Backups of each claw. Arc Forge holds the encryption key,
 // so the customer only turns backups on or off, restores, deletes or
 // downloads. Every plan has backups; the plan sets how long they are kept.
 export type BackupPoint = {
@@ -154,24 +144,62 @@ export type ClawBackups = {
   every: string
   keeps: string
   points: BackupPoint[]
-  restore?: { state: 'running' | 'done'; point: string; at: string }
+  importAvailable?: boolean
+  // A job the gateway has not finished yet: one at a time per claw.
+  job?: { kind: BackupJob; state: 'uploading' | 'queued' | 'running' }
+  restore?: { state: 'running' | 'done' | 'failed'; point: string; at: string }
+  // The latest export; a done one downloads for one day.
+  export?: {
+    id: string
+    state: 'queued' | 'running' | 'done' | 'failed' | 'expired'
+    at: string
+  }
+  // The latest Update OpenClaw job.
+  update?: { state: 'queued' | 'running' | 'done' | 'failed'; at: string }
+  // The latest import of a stock archive into this claw (its agent is
+  // replaced). report: counts and names only, when the job has ended.
+  import?: {
+    id: string
+    state: 'uploading' | 'queued' | 'running' | 'done' | 'failed'
+    at: string
+    report?: ImportReport
+  }
 }
+
+export type ImportReport = {
+  result?: 'ok' | 'failed'
+  reason?: string
+  imported?: string
+  plugins?: string[]
+  channels?: string[]
+  state_files?: number
+}
+
+export type BackupJob =
+  'on' | 'off' | 'now' | 'restore' | 'delete' | 'export' | 'update' | 'import'
 
 function demoOr<T>(data: T, path: string) {
   return () => (demo ? Promise.resolve(data) : getJson<T>(path))
 }
 
-export const useTeam = () =>
+// The Team page's query key: ['team'] for the first account, or
+// ['team', id] for the account picked in ?account=.
+export const teamKey = (account?: string) =>
+  account ? ['team', account] : ['team']
+
+// The account picked on the Team page now, from the address bar.
+export function pickedAccount(): string | undefined {
+  return new URLSearchParams(window.location.search).get('account') ?? undefined
+}
+
+export const useTeam = (account?: string) =>
   useQuery({
-    queryKey: ['team'],
-    queryFn: () => (demo ? Promise.resolve(demoTeam) : liveTeam()),
+    queryKey: teamKey(account),
+    queryFn: () => (demo ? Promise.resolve(demoTeam) : liveTeam(account)),
   })
 
 export const useUsage = () =>
   useQuery({ queryKey: ['usage'], queryFn: demoOr(demoUsage, '/api/usage') })
-
-export const useApps = () =>
-  useQuery({ queryKey: ['apps'], queryFn: demoOr(demoApps, '/api/apps') })
 
 export const useSupport = () =>
   useQuery({
@@ -186,7 +214,40 @@ export const useBilling = () =>
   })
 
 export const useBackups = () =>
-  useQuery({
+  useQuery<ClawBackups[]>({
     queryKey: ['backups'],
     queryFn: demoOr(demoBackups, '/api/backups'),
+    // While a job runs on a claw, look again every 15 seconds.
+    refetchInterval: (q) =>
+      !demo && q.state.data?.some((b) => b.job) ? 15_000 : false,
   })
+
+// The Stripe customer portal of one paid box (worker/routes/billing.ts): the
+// card, the invoices and a cancel with a reason step. With more than one
+// paid box the Worker answers with the boxes to pick from.
+export type PortalBox = { order_id: string; sku: string; name: string | null }
+export async function openBillingPortal(
+  orderId?: string
+): Promise<{ url: string } | { boxes: PortalBox[] }> {
+  const me = await getJson<Me>('/api/me')
+  const account = me.accounts?.[0]
+  if (!account) throw new ApiError(404)
+  const res = await fetch(`/api/accounts/${account.id}/billing/portal`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { accept: 'application/json', 'content-type': 'application/json' },
+    body: JSON.stringify(orderId ? { order_id: orderId } : {}),
+  })
+  const data = (await res.json().catch(() => ({}))) as {
+    url?: string
+    boxes?: PortalBox[]
+    error?: string
+  }
+  if (res.status === 409 && data.boxes) return { boxes: data.boxes }
+  if (!res.ok || !data.url) {
+    const e = new ApiError(res.status)
+    if (data.error) e.message = data.error
+    throw e
+  }
+  return { url: data.url }
+}

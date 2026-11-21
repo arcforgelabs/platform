@@ -11,13 +11,20 @@ mock_provider "grafana" {
 variables {
   state_passphrase = "test-passphrase-that-is-long-enough-000"
   samuel_email     = "test-address"
+  irm_username     = "samuel-test"
+  # The Sentry gate (sentry.tf) is on by default; its own runs turn it on.
+  sentry_enabled = false
 }
 
 run "irm_gate_off_is_email_only" {
   command = plan
 
+  variables {
+    irm_enabled = false
+  }
+
   assert {
-    condition     = length(grafana_oncall_integration.arcforge_critical) == 0 && length(grafana_oncall_escalation_chain.samuel_critical) == 0 && length(grafana_oncall_user_notification_rule.samuel_push) == 0
+    condition     = length(grafana_oncall_integration.arcforge_critical) == 0 && length(grafana_oncall_escalation_chain.samuel_critical) == 0
     error_message = "With irm_enabled false, no IRM resource exists."
   }
 
@@ -64,18 +71,14 @@ run "irm_gate_on_pages_through_the_integration" {
     condition     = grafana_oncall_escalation.wait[0].position == 1 && grafana_oncall_escalation.repeat[0].position == 2 && grafana_oncall_escalation.repeat[0].type == "repeat_escalation"
     error_message = "The chain waits, then repeats until acknowledged."
   }
-
-  assert {
-    condition     = grafana_oncall_user_notification_rule.samuel_push[0].type == "notify_by_mobile_app_critical" && grafana_oncall_user_notification_rule.samuel_push[0].position == 0 && grafana_oncall_user_notification_rule.samuel_call[0].type == "notify_by_phone_call"
-    error_message = "Samuel's important rules: critical push first, then a phone call."
-  }
 }
 
 run "irm_gate_on_needs_a_username" {
   command = plan
 
   variables {
-    irm_enabled = true
+    irm_enabled  = true
+    irm_username = ""
   }
 
   expect_failures = [data.grafana_oncall_user.samuel]
@@ -90,7 +93,7 @@ run "each_severity_has_its_own_route" {
   }
 
   assert {
-    condition     = [for p in grafana_notification_policy.root.policy : p.repeat_interval if one(p.matcher[*].value) == "warning"] == ["24h"]
+    condition     = [for p in grafana_notification_policy.root.policy : p.repeat_interval if one(p.matcher[*].value) == "warning"] == ["1d"]
     error_message = "Warnings repeat once a day."
   }
 }

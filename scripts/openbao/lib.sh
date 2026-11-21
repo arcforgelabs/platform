@@ -50,7 +50,7 @@ need_gateway_key() {
 # The people recipients, one public age recipient per file in
 # secrets/age-recipients/ (see its README.md). The three YubiKeys are
 # required. OpenBao is self-hosted, so a paper key is allowed for its
-# recovery kit only (Samuel, 26 Oct 2026, platform#193): paper.txt, added
+# recovery kit only (Samuel, 26 Oct 2026): paper.txt, added
 # once the offsite place for the printed copy is planned. Until then the
 # kit goes to the YubiKeys alone.
 RECIPIENT_FILES=(yubikey-keychain yubikey-safe yubikey-offsite)
@@ -102,7 +102,7 @@ bao_addr() {
 # The Raft voters. A client that reads or writes data may use any of them:
 # a standby sends a write on to the leader (OpenBao request forwarding, on by
 # default). Steps that act on one node (init, seal, Raft repair) use bao_addr.
-OPENBAO_NODES="${OPENBAO_NODES:-$OPENBAO_HOST prod-forge-openbao-2 prod-forge-openbao-3}"
+OPENBAO_NODES="${OPENBAO_NODES:-$OPENBAO_HOST prod-forge-openbao-2 prod-forge-openbao-3 prod-forge-openbao-4 prod-forge-openbao-5}"
 
 # The address of a healthy voter: the active node if one answers, else the
 # first unsealed standby. sys/health answers 200 on the active node and 429 on
@@ -231,7 +231,7 @@ open_pr() {
   gh pr create -R arcforgelabs/platform --head "$branch" --title "$title" --body "$body"
 }
 
-# The transit unseal box (platform#675).
+# The transit unseal box.
 UNSEAL_HOST="${UNSEAL_HOST:-prod-forge-openbao-unseal}"
 UNSEAL_KEY_NAME=openbao-autounseal
 

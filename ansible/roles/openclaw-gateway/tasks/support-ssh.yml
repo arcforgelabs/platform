@@ -1,13 +1,21 @@
 ---
-# Support sessions over SSH (platform#986): Cloudflare Access signs a
-# short-lived certificate for each session, and only while the customer's
-# grant is open (tofu/customers). sshd trusts that CA for the arcforge user,
+# Support sessions over SSH: Cloudflare Access signs a
+# short-lived certificate for support. The host, not the Access plan, gates
+# new connections on the customer's grant. sshd trusts that CA for arcforge,
 # for the support address's name only. The gateway's own key still uses
 # authorized_keys. platform-customer-gateway passes the CA from the
 # customers stack's outputs; it is a public key, not a secret.
 # The host also enforces the grant end itself: the principals line carries
 # OpenSSH expiry-time (UTC), so sshd refuses support certificates after the
 # grant ends even if no plan or run happens. No open grant: an empty file.
+- name: Check the support identity
+  ansible.builtin.assert:
+    that:
+      - openclaw_gateway_customer.id is match('^[bc][0-9abcdefghjkmnpqrstvwxyz]{5}$')
+      - inventory_hostname == 'prod-gw-' ~ openclaw_gateway_customer.id ~ '-' ~ (openclaw_gateway_customer.instance | default('01'))
+      - openclaw_gateway_customer.support_email is match('^[a-z0-9._+-]+@[a-z0-9.-]+$')
+    quiet: true
+
 - name: Check the Access SSH CA key
   ansible.builtin.assert:
     that: openclaw_gateway_ssh_ca is match('^(ecdsa-sha2-nistp256|ssh-ed25519|ssh-rsa) [A-Za-z0-9+/=]+( .*)?$')
@@ -27,7 +35,7 @@
     owner: root
     group: root
     mode: "0644"
-  notify: Restart ssh.socket
+  notify: Reload a running sshd
 
 - name: Make the principals folder
   ansible.builtin.file:
@@ -50,6 +58,17 @@
       {{ ('expiry-time="' ~ openclaw_gateway_support_expiry ~ 'Z" '
           ~ openclaw_gateway_customer.support_email.split('@')[0])
          if openclaw_gateway_support_expiry | default('') | length > 0 else '' }}
+  register: openclaw_gateway_support_gate
+
+- name: Record a changed support gate in the host journal
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/logger
+      - --tag
+      - arcforge-support
+      - "box={{ openclaw_gateway_customer.id }} event=support.gate expiry={{ openclaw_gateway_support_expiry | default('') }}"
+  when: openclaw_gateway_support_gate is changed
+  changed_when: false
 
 - name: Point sshd at the CA and the principals
   ansible.builtin.copy:
@@ -57,8 +76,11 @@
     content: |
       TrustedUserCAKeys /etc/ssh/arcforge-access-ca.pub
       AuthorizedPrincipalsFile /etc/ssh/arcforge-principals/%u
+      Match User arcforge
+        LogLevel VERBOSE
+      Match all
     owner: root
     group: root
     mode: "0644"
     validate: /usr/sbin/sshd -t -f %s
-  notify: Restart ssh.socket
+  notify: Reload a running sshd

@@ -44,7 +44,7 @@ class StaffRoles(unittest.TestCase):
                 'auth': {'trustedProxy': {'allowUsers': IDENTITY['staff']['emails']}},
             }}))
             credential = 'SYNTHETIC-OWNER-CREDENTIAL'
-            (state / 'secrets.json').write_text(json.dumps({'gateway': {'password': credential}}))
+            (state.parent / '.arcforge').mkdir(); (state.parent / '.arcforge' / 'secrets.json').write_text(json.dumps({'gateway': {'password': credential}}))
             profiles = [dict(p) for p in PROFILES]
 
             def rpc(command, **kwargs):
@@ -67,6 +67,65 @@ class StaffRoles(unittest.TestCase):
                     mock.patch.object(owner.subprocess, 'run', side_effect=rpc), contextlib.redirect_stdout(output):
                 owner.main()
             self.assertNotIn(credential, output.getvalue())
+
+    ROSTER = {'administrators': ['owner@example.com'], 'users': ['staff@example.com', 'later@example.com'],
+              'support_email': 'support@arcforge.au'}
+    BOX_PROFILES = [
+        {'id': 'gateway-owner', 'emails': [], 'role': None},
+        {'id': 'owner-id', 'emails': ['Owner@example.com'], 'role': None},
+        {'id': 'staff-id', 'emails': ['staff@example.com'], 'role': 'administrator'},
+        {'id': 'gone-id', 'emails': ['gone@example.com'], 'role': 'member'},
+        {'id': 'old-id', 'emails': ['owner@example.com'], 'role': None, 'mergedInto': 'owner-id'},
+    ]
+
+    def test_a_box_gives_console_roles_to_people_who_signed_in(self):
+        # later@ has not signed in: no profile, skipped, not refused.
+        self.assertEqual(owner.box_assignments(self.ROSTER, self.BOX_PROFILES), {
+            'owner-id': 'administrator', 'staff-id': 'member', 'gone-id': 'observer',
+        })
+
+    def run_box(self, profiles, allow=None):
+        calls = []
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp); state = home / '.openclaw'; state.mkdir()
+            allow = allow or sorted(self.ROSTER['users'] + self.ROSTER['administrators'])
+            (state / 'openclaw.json').write_text(json.dumps({'gateway': {
+                'mode': 'local', 'bind': 'loopback', 'roles': {'default': 'member'},
+                'auth': {'trustedProxy': {'allowUsers': allow}},
+            }}))
+            (home / '.arcforge').mkdir(); (home / '.arcforge' / 'secrets.json').write_text(json.dumps({'gateway': {'password': 'x'}}))
+            roster = home / 'roster.json'; roster.write_text(json.dumps(self.ROSTER))
+
+            def rpc(command, **kwargs):
+                calls.append(command)
+                if 'users.setRole' in command:
+                    params = json.loads(command[-1])
+                    person = next(p for p in profiles if p['id'] == params['profileId'])
+                    person['role'] = params['role']
+                    return types.SimpleNamespace(returncode=0, stdout=json.dumps({'profile': person}).encode())
+                return types.SimpleNamespace(returncode=0, stdout=json.dumps({'profiles': profiles}).encode())
+
+            output = io.StringIO()
+            with mock.patch.object(owner.Path, 'home', return_value=home), \
+                    mock.patch.object(owner.subprocess, 'run', side_effect=rpc), contextlib.redirect_stdout(output):
+                owner.main(['--box-roster', str(roster)])
+        return calls, output.getvalue()
+
+    def test_a_box_run_sets_changed_roles_once_and_then_does_nothing(self):
+        profiles = [dict(p) for p in self.BOX_PROFILES]
+        calls, out = self.run_box(profiles)
+        set_calls = [json.loads(c[-1]) for c in calls if 'users.setRole' in c]
+        self.assertEqual(set_calls[0], {'profileId': 'gone-id', 'role': 'observer'}, 'revoke first')
+        self.assertEqual(sorted((c['profileId'], c['role']) for c in set_calls),
+                         [('gone-id', 'observer'), ('owner-id', 'administrator'), ('staff-id', 'member')])
+        self.assertIn('PASS: 3 box roles set', out)
+        calls, out = self.run_box(profiles)
+        self.assertEqual([c for c in calls if 'users.setRole' in c], [], 'no change: no setRole, no disconnect')
+        self.assertEqual(out, '')
+
+    def test_a_box_run_refuses_when_admission_and_roster_disagree(self):
+        with self.assertRaises(ValueError):
+            self.run_box([dict(p) for p in self.BOX_PROFILES], allow=['someone@example.com'])
 
     def test_missing_ambiguous_merged_shared_or_system_profiles_cannot_receive_staff_role(self):
         cases = [

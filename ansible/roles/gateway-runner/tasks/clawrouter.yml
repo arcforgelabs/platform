@@ -19,6 +19,32 @@
   loop: [platform-clawrouter-meter.service, platform-clawrouter-meter.timer]
   register: platform_clawrouter_units
 
+# On, ensure-box needs the router admin token and the OpenAI boxes key. The
+# marker is written only when both are root-only files: with one missing, the
+# router step stays off (a box is built without a router key, as before) and
+# this run says so. It never fails the role run, so other installs go on.
+- name: Check the ClawRouter key files before the marker
+  ansible.builtin.stat:
+    path: "/etc/arcforge/secrets/platform/clawrouter/{{ item }}"
+    get_checksum: false
+    get_mime: false
+  loop: [admin-token, openai-boxes-key]
+  register: platform_clawrouter_keys
+
+- name: Decide whether the ClawRouter router step can be on
+  ansible.builtin.set_fact:
+    platform_clawrouter_ready: >-
+      {{ platform_clawrouter_enabled and (platform_clawrouter_keys.results
+         | selectattr('stat.exists') | selectattr('stat.isreg')
+         | selectattr('stat.pw_name', 'equalto', 'root')
+         | map(attribute='stat.mode') | map('int', base=8)
+         | select('divisibleby', 64) | list | length) == 2 }}
+
+- name: Say why the ClawRouter router step stays off
+  ansible.builtin.debug:
+    msg: "platform_clawrouter_enabled is true, but admin-token or openai-boxes-key is not placed: the router step stays off (ClawRouter activation record, step 1)"
+  when: platform_clawrouter_enabled and not (platform_clawrouter_ready | bool)
+
 # The marker of the order runner's router step and of the meter service
 # (ConditionPathExists). The role writes it from a reviewed switch: operators
 # have no root shell, so no person writes or removes it by hand.
@@ -29,13 +55,40 @@
     owner: root
     group: root
     mode: "0644"
-  when: platform_clawrouter_enabled
+  when: platform_clawrouter_ready | bool
 
 - name: Remove the ClawRouter enabled marker
   ansible.builtin.file:
     path: /etc/arcforge/platform/clawrouter.enabled
     state: absent
-  when: not platform_clawrouter_enabled
+  when: not (platform_clawrouter_ready | bool)
+
+- name: Say why the meter start marker is not written
+  # The marker is used once by the meter when there is no sent.json
+  # (platform-clawrouter, meter). A record that exists makes the meter remove
+  # it unused. Another value writes nothing and says so; it never fails the
+  # role run.
+  ansible.builtin.debug:
+    msg: "platform_clawrouter_meter_start must be fresh or baseline: no start marker is written"
+  when: platform_clawrouter_meter_start not in ["", "fresh", "baseline"]
+
+- name: Make the meter state folder
+  ansible.builtin.file:
+    path: /var/lib/platform-clawrouter
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  when: platform_clawrouter_meter_start in ["fresh", "baseline"]
+
+- name: Write the meter start marker
+  ansible.builtin.copy:
+    content: "{{ platform_clawrouter_meter_start }}\n"
+    dest: /var/lib/platform-clawrouter/start
+    owner: root
+    group: root
+    mode: "0600"
+  when: platform_clawrouter_meter_start in ["fresh", "baseline"]
 
 - name: Start (or stop) the ClawRouter meter timer
   ansible.builtin.systemd_service:

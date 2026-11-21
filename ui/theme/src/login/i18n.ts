@@ -7,11 +7,16 @@ const { useI18n, ofTypeI18n } = i18nBuilder
   .withThemeName<ThemeName>()
   .withCustomTranslations({
     en: {
-      loginAccountTitle: 'Sign in to Arc Forge',
+      loginAccountTitle: 'Sign in',
       loginTitle: 'Arc Forge sign-in',
       loginTitleHtml: 'Arc Forge',
       doLogIn: 'Sign in',
       'identity-provider-login-label': 'Or sign in with',
+      // Google, Microsoft or GitHub with no account: while self sign-up is
+      // off, a provider only joins an account that exists.
+      errorTitle: 'We could not sign you in',
+      federatedIdentityUnavailableMessage:
+        'There is no Arc Forge account for {0}. Sign in with your email and password instead.',
       loginTotpTitle: 'Set up two-step verification',
       'webauthn-passwordless-login-title': 'Sign in with a passkey',
       'webauthn-registration-title': 'Add a passkey',
@@ -19,8 +24,8 @@ const { useI18n, ofTypeI18n } = i18nBuilder
       doTryAnotherWay: 'Try another way',
       // Self sign-up: the link under the sign-in form, and the first
       // password of a new person (staff or sign-up).
-      noAccount: 'New to Arc Forge?',
-      doRegister: 'Buy a box',
+      noAccount: "Don't have an account?",
+      doRegister: 'Sign up',
       updatePasswordMessage: 'Choose a password for your sign-in.',
       configureTotpMessage:
         'Your account needs two-step sign-in. It takes about a minute.',

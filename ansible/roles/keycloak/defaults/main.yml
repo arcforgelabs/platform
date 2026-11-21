@@ -21,21 +21,26 @@ keycloak_dir: /opt/keycloak
 keycloak_secrets_dir: /etc/arcforge/secrets/keycloak
 keycloak_swap_size_mb: 2048
 
-# The Arc Forge theme ("arcforge": sign-in pages and sign-in emails,
-# platform#575), from the public console release. The box downloads it and checks the SHA-256; a new
-# release is a pull request that changes these lines.
-keycloak_theme_release: v0.3.0
-keycloak_theme_url: >-
-  https://github.com/arcforgelabs/console/releases/download/{{ keycloak_theme_release
-  }}/arcforge-keycloak-theme-{{ keycloak_theme_release }}.jar
-keycloak_theme_sha256: c6fccfe491a3127dc8dac357593d8d57f05d3339bc4ecdce472e0143cf806380
+# The Arc Forge theme ("arcforge": sign-in pages and sign-in emails). A new release is a pull request that changes these
+# lines.
+#
+# From the platform release accounts-theme-v<version> (Accounts Theme Release
+# workflow): the repo is private, so the gateway fetches the JAR with a
+# contents=read App token and checks keycloak_theme_sha256
+# (scripts/keycloak/fetch-theme.py); the role copies it to the box and checks
+# it again. The SHA-256 is in the release's .sha256 file.
+keycloak_theme_repo: arcforgelabs/platform
+keycloak_theme_version: "0.4.1"
+keycloak_theme_sha256: 1cea1fb5dc94c2c779e9f2933431d8960a6a4682922049bb2b1c9af21855f569
+# The fetched JAR on the gateway, set by `platform-keycloak playbook`.
+keycloak_theme_jar: ""
 
 # The service client tofu/keycloak signs in with. Keycloak makes it in the
 # master realm at first start from the KC_BOOTSTRAP_ADMIN_CLIENT_* values.
 keycloak_admin_client_id: platform-tofu
 
 # Nightly pg_dump, encrypted with age before it leaves the box, to the box's
-# own R2 bucket (made by tofu/bootstrap, platform#215). The recipient is the gateway's SOPS key (.sops.yaml), so a
+# own R2 bucket (made by tofu/bootstrap). The recipient is the gateway's SOPS key (.sops.yaml), so a
 # restore drill runs on the gateway.
 keycloak_r2_account_id: fdc03af65091401927c0557d895df743
 keycloak_backup_bucket: arcforge-keycloak-backups
@@ -43,5 +48,5 @@ keycloak_backup_age_recipient: age1tyr0cxrzu48ms76e3tzk4zuy6ncrachr2ez906xp76h3u
 keycloak_backup_keep_local: 7
 
 # node_exporter textfile folder for the backup age metric. The monitoring
-# agent role (Wazuh thread, platform#185) scrapes it.
+# agent role (Wazuh thread) scrapes it.
 keycloak_metrics_dir: /var/lib/arcforge/metrics

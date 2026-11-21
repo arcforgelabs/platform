@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Replays sample events through a running Wazuh manager's logtest socket and
-checks which rule fires (platform#185). Run as root on a host with
+checks which rule fires. Run as root on a host with
 wazuh-manager 4.14 and the arcforge_*.xml rules installed:
 
     sudo python3 -I ansible/roles/wazuh-manager/tests/test-rules.py
@@ -12,12 +12,23 @@ The samples are synthetic. Field shapes follow files/cloud_audit.py;
 provider event names marked "check in a test" in the rules are guesses until
 a real record is replayed.
 
+Before the replay it reads platform_operators in ansible/inventory/hosts.yml:
+each key must parse, hold no placeholder, a security key must carry
+verify-required, and rule 100305 must pin the fingerprint of the samuel key
+(#1106). That check alone needs no Wazuh manager and no root:
+
+    python3 -I ansible/roles/wazuh-manager/tests/test-rules.py --operator-keys
+
 logtest does not run the file integrity decoder, so a case with log format
 "fim" goes another way: the event goes to analysisd's queue socket as an
 agent's file integrity message, and the case reads the new alert from
 alerts.json. Its location is the agent name.
 """
+import base64
+import hashlib
 import json
+import os
+import re
 import socket
 import struct
 import sys
@@ -26,6 +37,85 @@ import time
 SOCK = "/var/ossec/queue/sockets/logtest"
 QUEUE = "/var/ossec/queue/sockets/queue"
 ALERTS = "/var/ossec/logs/alerts/alerts.json"
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+INVENTORY = os.path.join(HERE, "..", "..", "..", "inventory", "hosts.yml")
+HOSTS_RULES = os.path.join(HERE, "..", "files", "rules", "arcforge_hosts.xml")
+KEY_TYPE = re.compile(r"(?:^|\s)((?:sk-)?(?:ssh|ecdsa)-[A-Za-z0-9@.-]+)\s+(\S+)")
+SK_ED25519 = "sk-ssh-ed25519@openssh.com"
+
+
+def parse_key(line):
+    """(options, key type, SHA256 fingerprint as sshd logs it) of one
+    authorized_keys line. Raises ValueError when sshd could not read it."""
+    found = KEY_TYPE.search(line)
+    if not found:
+        raise ValueError("no key type")
+    options, kind = line[:found.start(1)].strip(), found.group(1)
+    try:
+        blob = base64.b64decode(found.group(2), validate=True)
+    except ValueError:
+        raise ValueError("the key is not base64") from None
+    parts, rest = [], blob
+    while rest:
+        if len(rest) < 4 or len(rest) < 4 + int.from_bytes(rest[:4], "big"):
+            raise ValueError("the key is cut short")
+        size = int.from_bytes(rest[:4], "big")
+        parts.append(rest[4:4 + size])
+        rest = rest[4 + size:]
+    if not parts or parts[0] != kind.encode():
+        raise ValueError("the key does not match its type")
+    if "ed25519" in kind and (len(parts) != (3 if kind.startswith("sk-") else 2) or len(parts[1]) != 32):
+        raise ValueError("not an Ed25519 public key")
+    return options, kind, base64.b64encode(hashlib.sha256(blob).digest()).decode().rstrip("=")
+
+
+def operator_keys():
+    """Checks the gateway operator keys in the inventory against sshd's
+    format and against rule 100305 (every samuel key, backups included).
+    Returns (errors, the fingerprint of samuel's first key)."""
+    errors, samuel = [], None
+    with open(INVENTORY) as f:
+        block = re.search(r"^( +)platform_operators:\n((?:\1  .*\n)+)", f.read(), re.M)
+    rows = re.findall(r"- name: (\S+)\n +ssh_public_key: (.+)\n((?: +ssh_backup_keys:\n(?: +- .+\n)+)?)",
+                      block.group(2)) if block else []
+    if "samuel" not in {name for name, _, _ in rows}:
+        errors.append("platform_operators has no samuel row")
+    keys = [(name, line) for name, first, backups in rows
+            for line in [first] + re.findall(r"^ +- (.+)$", backups, re.M)]
+    samuel_fps = []
+    for name, line in keys:
+        if "__" in line:
+            errors.append(f"operator {name}: the key is still a placeholder")
+            continue
+        try:
+            options, kind, fingerprint = parse_key(line)
+        except ValueError as e:
+            errors.append(f"operator {name}: sshd cannot read the key ({e})")
+            continue
+        if kind.startswith("sk-") and "verify-required" not in options.split(","):
+            errors.append(f"operator {name}: a security key needs the verify-required option")
+        if name == "samuel":
+            if kind != SK_ED25519:
+                errors.append(f"operator samuel: the key type is {kind}, not {SK_ED25519}")
+                continue
+            samuel = samuel or fingerprint
+            samuel_fps.append(fingerprint.replace("+", "\\+"))
+    if samuel_fps:
+        # One key: the plain fingerprint. With backup keys: (?:first|backup|...).
+        want = ": ED25519-SK SHA256:" + (samuel_fps[0] if len(samuel_fps) == 1
+                                         else "(?:" + "|".join(samuel_fps) + ")") + "$"
+        with open(HOSTS_RULES) as f:
+            rule = re.search(r'<rule id="100305".*?</rule>', f.read(), re.S)
+        got = re.search(r"<match[^>]*>(.*?)</match>", rule.group(0)) if rule else None
+        if not got or got.group(1) != want:
+            errors.append(f"rule 100305 does not pin the samuel key in the inventory; its match must be: {want}")
+    return errors, samuel
+
+
+OPERATOR_ERRORS, SAMUEL_KEY = operator_keys()
+# As sshd logs the samuel key. Without a readable key the replay still runs.
+SAMUEL_SK = "ED25519-SK SHA256:" + (SAMUEL_KEY or "abc")
 
 
 def ca(source, **kw):
@@ -98,6 +188,15 @@ CASES = [
      ca("linode", kind="event", action="linode_boot", actor="x", target="bao-1", message="Booted into Rescue Mode"), "100121", 15),
     ("linode normal boot", "/var/log/cloud-audit/linode.json", "json",
      ca("linode", kind="event", action="linode_boot", actor="x", target="bao-1", message="Linode booted"), "100100", 3),
+    ("linode host restart", "/var/log/cloud-audit/linode.json", "json",
+     ca("linode", kind="event", action="host_reboot", actor="", target="prod-forge-gateway"), "100127", 12),
+    ("linode watchdog reboot", "/var/log/cloud-audit/linode.json", "json",
+     ca("linode", kind="event", action="lassie_reboot", target="prod-arc-haven"), "100127", 12),
+    ("linode host downtime ticket", "/var/log/cloud-audit/linode.json", "json",
+     ca("linode", kind="ticket", action="ticket_open", id="27896690", actor="linode",
+        target="prod-forge-gateway", message="Emergency Maintenance - Host Downtime"), "100128", 12),
+    ("linode other ticket", "/var/log/cloud-audit/linode.json", "json",
+     ca("linode", kind="ticket", action="ticket_open", id="27889896", actor="samuel", message="SMTP restrictions"), "100100", 3),
     ("linode lish boot", "/var/log/cloud-audit/linode.json", "json",
      ca("linode", kind="event", action="lish_boot", actor="x", target="bao-1"), "100122", 12),
     ("linode user create", "/var/log/cloud-audit/linode.json", "json",
@@ -170,7 +269,7 @@ CASES = [
     ("ssh on the staff keycloak box, deploy path too", "/var/log/auth.log", "syslog",
      "Oct 26 05:00:00 prod-staff-keycloak sshd[1234]: Accepted publickey for root from 100.64.0.10 port 51234 ssh2: ED25519 SHA256:abc",
      "100301", 15),
-    ("gateway operator samuel from an operator device", "/var/log/auth.log", "syslog",
+    ("gateway operator samuel with a plain key from an operator device", "/var/log/auth.log", "syslog",
      "Oct 26 05:00:00 prod-forge-gateway sshd-session[1234]: Accepted publickey for samuel from 100.70.1.2 port 51234 ssh2: ED25519 SHA256:abc",
      "100302", 12),
     ("gateway operator samuel from another address", "/var/log/auth.log", "syslog",
@@ -181,6 +280,45 @@ CASES = [
      "100300", 15),
     ("other user on the gateway from an operator device", "/var/log/auth.log", "syslog",
      "Oct 26 05:00:00 prod-forge-gateway sshd-session[1234]: Accepted publickey for root from 100.70.1.2 port 51234 ssh2: ED25519 SHA256:abc",
+     "100300", 15),
+    ("gateway operator samuel with the YubiKey key from an operator device", "/var/log/auth.log", "syslog",
+     "Oct 26 05:00:00 prod-forge-gateway sshd-session[1234]: Accepted publickey for samuel from 100.70.1.2 port 51234 ssh2: " + SAMUEL_SK,
+     "100305", 10),
+    ("gateway operator samuel with the YubiKey key from another address", "/var/log/auth.log", "syslog",
+     "Oct 26 05:00:00 prod-forge-gateway sshd-session[1234]: Accepted publickey for samuel from 100.99.1.1 port 51234 ssh2: " + SAMUEL_SK,
+     "100300", 15),
+    ("samuel with the YubiKey key from an operator device on another box", "/var/log/auth.log", "syslog",
+     "Oct 26 05:00:00 wazuh-1 sshd[1234]: Accepted publickey for samuel from 100.70.1.2 port 51234 ssh2: " + SAMUEL_SK,
+     "100300", 15),
+    ("gateway operator samuel with another ED25519-SK key (not the inventory key)", "/var/log/auth.log", "syslog",
+     "Oct 26 05:00:00 prod-forge-gateway sshd-session[1234]: Accepted publickey for samuel from 100.70.1.2 port 51234 ssh2: ED25519-SK SHA256:otherSecurityKey",
+     "100302", 12),
+    ("gateway operator samuel with text after the pinned fingerprint", "/var/log/auth.log", "syslog",
+     "Oct 26 05:00:00 prod-forge-gateway sshd-session[1234]: Accepted publickey for samuel from 100.70.1.2 port 51234 ssh2: " + SAMUEL_SK + "x",
+     "100302", 12),
+    ("gateway operator samuel with an ECDSA security key (not ED25519-SK)", "/var/log/auth.log", "syslog",
+     "Oct 26 05:00:00 prod-forge-gateway sshd-session[1234]: Accepted publickey for samuel from 100.70.1.2 port 51234 ssh2: ECDSA-SK SHA256:abc",
+     "100302", 12),
+    ("gateway forge-agent from an operator device", "/var/log/auth.log", "syslog",
+     "Oct 26 05:00:00 prod-forge-gateway sshd-session[1234]: Accepted publickey for forge-agent from 100.70.1.2 port 51234 ssh2: ED25519 SHA256:abc",
+     "100304", 12),
+    ("gateway forge-agent with a security key stays high", "/var/log/auth.log", "syslog",
+     "Oct 26 05:00:00 prod-forge-gateway sshd-session[1234]: Accepted publickey for forge-agent from 100.70.1.2 port 51234 ssh2: " + SAMUEL_SK,
+     "100304", 12),
+    ("gateway forge-agent from another address", "/var/log/auth.log", "syslog",
+     "Oct 26 05:00:00 prod-forge-gateway sshd-session[1234]: Accepted publickey for forge-agent from 100.99.1.1 port 51234 ssh2: ED25519 SHA256:abc",
+     "100300", 15),
+    ("forge-agent from an operator device on another box", "/var/log/auth.log", "syslog",
+     "Oct 26 05:00:00 wazuh-1 sshd[1234]: Accepted publickey for forge-agent from 100.70.1.2 port 51234 ssh2: ED25519 SHA256:abc",
+     "100300", 15),
+    ("gateway user forge-agent2 is not forge-agent", "/var/log/auth.log", "syslog",
+     "Oct 26 05:00:00 prod-forge-gateway sshd-session[1234]: Accepted publickey for forge-agent2 from 100.70.1.2 port 51234 ssh2: ED25519 SHA256:abc",
+     "100300", 15),
+    ("gateway user xsamuel with a security key is not samuel", "/var/log/auth.log", "syslog",
+     "Oct 26 05:00:00 prod-forge-gateway sshd-session[1234]: Accepted publickey for xsamuel from 100.70.1.2 port 51234 ssh2: " + SAMUEL_SK,
+     "100300", 15),
+    ("gateway root with a security key from an operator device", "/var/log/auth.log", "syslog",
+     "Oct 26 05:00:00 prod-forge-gateway sshd-session[1234]: Accepted publickey for root from 100.70.1.2 port 51234 ssh2: " + SAMUEL_SK,
      "100300", 15),
     ("gateway arc-operator with the OpenBao certificate", "/var/log/auth.log", "syslog",
      "Oct 26 05:00:00 prod-forge-gateway sshd-session[1234]: Accepted publickey for arc-operator from 100.99.1.1 port 51234 ssh2: "
@@ -370,6 +508,11 @@ def fim_alert(agent, event):
 
 
 def main():
+    for error in OPERATOR_ERRORS:
+        print(f"FAIL operator keys: {error}")
+    if sys.argv[1:] == ["--operator-keys"]:
+        print("operator keys: " + (f"{len(OPERATOR_ERRORS)} failed" if OPERATOR_ERRORS else "ok"))
+        return 1 if OPERATOR_ERRORS else 0
     failed = 0
     for name, location, fmt, event, want_id, want_level in CASES:
         if fmt == "fim":
@@ -395,7 +538,7 @@ def main():
         ok = got_id == want_id and got_level == want_level
         # Grafana picks the critical route by the text arcforge_critical in
         # the alert line: a lower level must not carry it (a child rule of
-        # a critical rule, such as 100302).
+        # a critical rule, such as 100302 or 100305).
         if want_level < 15 and "arcforge_critical" in json.dumps(output):
             ok = False
             got_level = f"{got_level} with arcforge_critical"
@@ -403,7 +546,7 @@ def main():
         print(f"{'ok  ' if ok else 'FAIL'} {name}: rule {got_id} level {got_level}"
               + ("" if ok else f" (want {want_id} level {want_level})"))
     print(f"{len(CASES) - failed}/{len(CASES)} passed")
-    return 1 if failed else 0
+    return 1 if failed or OPERATOR_ERRORS else 0
 
 
 if __name__ == "__main__":

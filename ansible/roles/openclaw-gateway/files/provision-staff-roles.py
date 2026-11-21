@@ -36,20 +36,56 @@ def assignments(identity, profiles):
             if p['id'] != 'gateway-owner' and not p.get('mergedInto')}
 
 
+def box_assignments(roster, profiles):
+    """An Arc Forge sign-in box: the roles of the people who have signed in.
+
+    roster is the box's lists from the Platform console (Keycloak's
+    /boxes/<box>/administer and /operate groups), written by the role. A
+    person on the administer list (or the support address) gets
+    administrator, on the operate list member, and a profile on neither list
+    observer, the lowest role this box defines (its access is already refused
+    by allowUsers). A listed person who has not signed in yet has no profile
+    and is skipped: the timer gives the role after the first sign-in.
+    """
+    administrators = {e.lower() for e in roster['administrators']} | {roster['support_email'].lower()}
+    users = {e.lower() for e in roster['users']}
+    wanted = {}
+    for profile in profiles:
+        if profile['id'] == 'gateway-owner' or profile.get('mergedInto'):
+            continue
+        emails = {e.lower() for e in profile.get('emails', [])}
+        wanted[profile['id']] = ('administrator' if emails & administrators
+                                 else 'member' if emails & users else 'observer')
+    return wanted
+
+
 def main(argv=()):
     parser = argparse.ArgumentParser()
     parser.add_argument('--cli-json', type=json.loads,
                         default=['bash', '-lc', 'exec openclaw "$@"', 'openclaw'])
-    cli = parser.parse_args(argv).cli_json
-    identity = json.load(sys.stdin)
+    # An Arc Forge sign-in box (customer profile, login arcforge): the
+    # roster file the role writes from the console's lists; a box timer runs it.
+    parser.add_argument('--box-roster', type=Path)
+    args = parser.parse_args(argv)
+    cli = args.cli_json
     home = Path.home()
     config = json.loads((home / '.openclaw/openclaw.json').read_text())
-    if (config['gateway']['mode'] != 'local' or config['gateway']['bind'] != 'loopback' or
-            config['gateway']['roles']['default'] != 'unassigned'):
-        raise ValueError('internal zero-privilege default is not installed')
-    if set(config['gateway']['auth']['trustedProxy']['allowUsers']) != set(identity['staff']['emails']):
-        raise ValueError('origin admission and reviewed staff roster disagree')
-    password = json.loads((home / '.openclaw/secrets.json').read_text())['gateway']['password']
+    if args.box_roster:
+        identity = json.loads(args.box_roster.read_text())
+        listed = sorted({e.lower() for e in identity['users'] + identity['administrators']})
+        if (config['gateway']['mode'] != 'local' or config['gateway']['bind'] != 'loopback' or
+                config['gateway']['roles']['default'] != 'member'):
+            raise ValueError('the box role settings are not installed')
+        if sorted(config['gateway']['auth']['trustedProxy']['allowUsers']) != (listed or ['no-box-user@closed.invalid']):
+            raise ValueError('origin admission and the box roster disagree')
+    else:
+        identity = json.load(sys.stdin)
+        if (config['gateway']['mode'] != 'local' or config['gateway']['bind'] != 'loopback' or
+                config['gateway']['roles']['default'] != 'unassigned'):
+            raise ValueError('internal zero-privilege default is not installed')
+        if set(config['gateway']['auth']['trustedProxy']['allowUsers']) != set(identity['staff']['emails']):
+            raise ValueError('origin admission and reviewed staff roster disagree')
+    password = json.loads((home / '.arcforge/secrets.json').read_text())['gateway']['password']
     port = config['gateway'].get('port', 18789)
     if not isinstance(port, int) or not 1024 <= port <= 65535:
         raise ValueError('invalid local Gateway port')
@@ -71,19 +107,28 @@ def main(argv=()):
         return json.loads(result.stdout)
 
     profiles = rpc('users.list')['profiles']
-    wanted = assignments(identity, profiles)  # Validate the entire batch first.
+    # Validate the entire batch first.
+    wanted = box_assignments(identity, profiles) if args.box_roster else assignments(identity, profiles)
+    lowest = 'observer' if args.box_roster else 'unassigned'
     # Remove grants before adding them. users.setRole invalidates the policy
-    # and disconnects that profile's active clients in the pinned stock beta.
-    for profile in sorted(profiles, key=lambda p: wanted.get(p['id']) != 'unassigned'):
+    # and disconnects that profile's active clients in the pinned stock beta,
+    # so only a profile whose stored role differs is set (the box timer runs
+    # every minute and changes nothing when nothing changed).
+    changed = 0
+    for profile in sorted(profiles, key=lambda p: wanted.get(p['id']) != lowest):
         profile_id = profile['id']
         if profile_id in wanted and profile.get('role') != wanted[profile_id]:
             result = rpc('users.setRole', {'profileId': profile_id, 'role': wanted[profile_id]})
             if result['profile']['id'] != profile_id or result['profile'].get('role') != wanted[profile_id]:
                 raise ValueError('Gateway did not acknowledge the requested durable role')
+            changed += 1
+    if not changed and args.box_roster:
+        return
     current = {p['id']: p for p in rpc('users.list')['profiles']}
     if any(current.get(profile_id, {}).get('role') != role for profile_id, role in wanted.items()):
         raise ValueError('durable staff role readback disagrees')
-    print('PASS: reviewed staff roles reconciled by private stock RPC; stale roles revoked')
+    print(f'PASS: {changed} box roles set from the console lists' if args.box_roster else
+          'PASS: reviewed staff roles reconciled by private stock RPC; stale roles revoked')
 
 
 if __name__ == '__main__':

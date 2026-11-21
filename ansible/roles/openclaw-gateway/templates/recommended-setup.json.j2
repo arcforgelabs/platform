@@ -1,5 +1,6 @@
 {#- The recommended setup (New Customer Gateway, phase 5). Only stock settings;
-    every secret is a file SecretRef into ~/.openclaw/secrets.json. -#}
+    every secret is a file SecretRef into ~/.arcforge/secrets.json, outside
+    the state folder so no backup takes it (platform#1052). -#}
 {%- set c = openclaw_gateway_identity -%}
 {%- set agent_id = openclaw_gateway_agent_id -%}
 {%- set main_ref = {'source': 'file', 'provider': 'main'} -%}
@@ -28,7 +29,7 @@
 {%- set _ = trusted_proxy.update({'allowUsers': box_allow or ['no-box-user@closed.invalid']}) -%}
 {%- endif -%}
 {%- set setup = {
-  'secrets': {'providers': {'main': {'source': 'file', 'path': '~/.openclaw/secrets.json', 'mode': 'json'}}},
+  'secrets': {'providers': {'main': {'source': 'file', 'path': '~/.arcforge/secrets.json', 'mode': 'json'}}},
   'gateway': {
     'mode': 'local',
     'bind': 'loopback',
@@ -52,7 +53,8 @@
   'mcp': {'sessionIdleTtlMs': 600000, 'apps': {'sandboxOrigin': 'https://' ~ openclaw_gateway_widget_hostname, 'sandboxPort': 18790}},
   'agents': {'defaults': {'sandbox': {
     'mode': 'all', 'backend': 'docker', 'scope': 'session',
-    'workspaceAccess': 'rw', 'docker': {'network': 'none'},
+    'workspaceAccess': 'rw',
+    'docker': {'network': 'none', 'image': openclaw_gateway_sandbox_image},
   }}},
   'tools': {
     'elevated': {'enabled': false},
@@ -62,7 +64,15 @@
   },
   'session': {'dmScope': 'per-channel-peer'},
   'skills': {'workshop': {'autonomous': {'mode': 'off'}}},
-  'plugins': {'entries': {'memory-core': {'config': {'dreaming': {'timezone': openclaw_gateway_dreaming_timezone}}}}},
+  'plugins': {
+    'slots': {'contextEngine': 'lossless-claw', 'memory': 'knowledge'},
+    'entries': {
+      'lossless-claw': {'enabled': true, 'hooks': {'allowConversationAccess': true}},
+      'knowledge': {'enabled': true, 'config': {'maintenance': {'timezone': openclaw_gateway_dreaming_timezone}}},
+      'memory-core': {'enabled': false},
+    },
+  },
+  'memory': {'search': {'sources': ['memory'], 'rememberAcrossConversations': false}},
   'storage': {'locations': {'offsite': {
     'provider': 'r2',
     'settings': {
@@ -87,7 +97,7 @@
 {%- endif -%}
 {#- Sandbox (platform#569, option B chosen 2 Nov 2026): every chat runs its
     shell and file tools in its own container with no network, so no chat can
-    read ~/.openclaw/secrets.json. 'rw' mounts the agent folder, because memory
+    read ~/.arcforge/secrets.json. 'rw' mounts the agent folder, because memory
     notes need a writable folder. The also-allow list gives sandboxed chats the
     Gateway-side tools (groups as in OpenClaw 2026.10.9); an entry also lifts the
     same name off the stock deny list. Only 'automations' from the automation
@@ -96,22 +106,63 @@
     person's turn; background learning never runs in a sandbox.
     A public bot gets its own agent with its own folder (follow-up). -#}
 {#- Skill Workshop: 2026.10.9 has no 'propose' mode; 'off' leaves skill
-    changes to a person. Dreaming settings belong to the memory-core plugin. -#}
-{#- Memory search needs the customer's OpenAI key, which a person adds.
-    Never combine cold storage with sessions or cross-conversation recall,
-    which adds sessions to indexed sources even with a notes-only array.
-    Stock 2026.10.10 memory catch-up fully restores cold chats (platform#791).
+    changes to a person. -#}
+{#- Memory on every box (Samuel 17 Nov 2026, V1: new boxes come with
+    Knowledge and Lossless on): the bundled Knowledge plugin owns the memory
+    slot and the Lossless package (tasks/plugins.yml) owns conversational
+    context, as on the internal hosts. Only one plugin owns the memory slot, so
+    memory-core and its embedding search are off; Knowledge searches by
+    keyword and needs no embedding key (upstream docs/plugins/knowledge.md).
+    Notes only, no cross-conversation recall: never combine cold storage with
+    sessions or cross-conversation recall (platform#791).
     recommended-setup.yml rejects the merged combination before any stop/write. -#}
 {%- if openclaw_gateway_update_channel | default('') | length > 0 -%}
 {%- set _ = setup.update({'update': {'channel': openclaw_gateway_update_channel}}) -%}
 {%- endif -%}
-{%- if openclaw_gateway_has_openai_key | bool -%}
-{%- set _ = setup.update({'memory': {'search': {
-  'provider': 'openai-compatible',
-  'model': 'text-embedding-3-small',
-  'sources': ['memory', 'sessions'],
-  'remote': {'baseUrl': 'https://api.openai.com/v1/', 'apiKey': main_ref | combine({'id': '/memory/openaiKey'})},
-}}}) -%}
+{#- The shared ClawRouter (stock bundled clawrouter plugin,
+    docs/providers/clawrouter.md): our router origin and the box's own key as
+    a SecretRef. Chat uses the plan's routing default
+    (openclaw_gateway_clawrouter_model) when the box has no default model of
+    its own; the router's other models are there to pick. Audio transcription uses the stock ClawRouter adapter:
+    gpt-4o-transcribe on the router's native OpenAI route
+    (/v1/native/openai/v1/audio/transcriptions). Not whisper-1: the adapter
+    takes only gpt-4o-transcribe. -#}
+{%- if openclaw_gateway_has_clawrouter_key | default(false) | bool -%}
+{%- set _ = setup.update({'models': {'providers': {'clawrouter': {
+  'baseUrl': openclaw_gateway_clawrouter_url | default('https://clawrouter.arcforge.au'),
+  'apiKey': main_ref | combine({'id': '/clawrouter/apiKey'}),
+}}}}) -%}
+{%- if openclaw_gateway_clawrouter_model | default('') | length > 0 -%}
+{%- set _ = setup.agents.defaults.update({'model': {'primary': 'clawrouter/' ~ openclaw_gateway_clawrouter_model}}) -%}
+{%- endif -%}
+{%- if openclaw_gateway_clawrouter_audio | default(false) | bool -%}
+{%- set _ = setup.tools.update({'media': {
+  'models': [{'provider': 'clawrouter', 'model': 'gpt-4o-transcribe', 'capabilities': ['audio']}],
+  'audio': {'enabled': true},
+}}) -%}
+{%- endif -%}
+{%- endif -%}
+{#- Phone number for the agent (docs/plans/customer-phone-numbers.md): the
+    stock voice-call plugin with the box's own Twilio sub-account. Twilio
+    reaches it only through <box id>-voice on the box's tunnel (path /voice/),
+    on loopback port 3334; the plugin checks every Twilio signature against
+    publicUrl. Only for a box whose file has a phone block and whose
+    sub-account twilio-box made. -#}
+{%- set phone = (openclaw_gateway_customer | default({})).phone | default(none) -%}
+{%- if phone is not none and openclaw_gateway_twilio_account_sid | default('') -%}
+{%- set box = openclaw_gateway_customer.id -%}
+{%- set voice = {
+  'provider': 'twilio',
+  'twilio': {'accountSid': openclaw_gateway_twilio_account_sid, 'authToken': main_ref | combine({'id': '/voiceCall/twilioAuthToken'})},
+  'serve': {'port': 3334, 'bind': '127.0.0.1', 'path': '/voice/webhook'},
+  'publicUrl': 'https://' ~ box ~ '-voice.arcforge.space/voice/webhook',
+  'webhookSecurity': {'allowedHosts': [box ~ '-voice.arcforge.space']},
+  'inboundPolicy': 'open',
+} -%}
+{%- if (phone or {}).number | default('') -%}
+{%- set _ = voice.update({'fromNumber': phone.number}) -%}
+{%- endif -%}
+{%- set _ = setup.plugins.entries.update({'voice-call': {'enabled': true, 'config': voice}}) -%}
 {%- endif -%}
 {%- if openclaw_gateway_profile | default('customer') != 'customer' -%}
 {# Stock v2026.11.5-beta.1 has no email-to-role config assignment: only
@@ -139,18 +190,6 @@
     'administrator': {'sessions': {'others': 'write'}, 'agents': '*', 'scopes': ['operator.admin']},
   },
 }}) -%}
-{# Internal hosts use Knowledge, not the embedding-based memory-core provider.
-   Lossless owns conversational context. Both stores start empty on a fresh host. #}
-{%- set _ = setup.update({'plugins': {
-  'slots': {'contextEngine': 'lossless-claw', 'memory': 'knowledge'},
-  'entries': {
-    'lossless-claw': {'enabled': true, 'hooks': {'allowConversationAccess': true}},
-    'knowledge': {'enabled': true},
-    'memory-core': {'enabled': false},
-  },
-}}) -%}
-{%- set notes_policy = {'sources': ['memory'], 'rememberAcrossConversations': false} -%}
-{%- set _ = setup.update({'memory': {'search': notes_policy}}) -%}
 {%- endif -%}
 {#- The same rule as openclaw_gateway_team_storage (defaults/main.yml). -#}
 {%- if openclaw_gateway_profile | default('customer') == 'team' or (openclaw_gateway_customer | default({})).build | default('standard') == 'team-server' -%}

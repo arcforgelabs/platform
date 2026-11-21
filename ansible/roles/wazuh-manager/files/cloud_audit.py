@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Cloud audit poller for wazuh-1 (platform#185, step 6).
 
-Every 2 minutes (cloud-audit.timer) it reads new audit records from Linode,
+Every 2 minutes (cloud-audit.timer) it reads new audit records from Linode
+(events, sign-ins and open support tickets),
 Cloudflare and Tailscale and writes one JSON line per record to
 /var/log/cloud-audit/<source>.json. The Wazuh manager reads those files
 (log_format json) and the rules in files/rules/arcforge_cloud_audit.xml
@@ -29,6 +30,7 @@ import json
 import os
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -174,10 +176,41 @@ def poll_linode(env):
     cutoff = iso(utcnow() - NEW_IP_WINDOW)
     ips = {k: v for k, v in ips.items() if v >= cutoff}
 
+    # Open support tickets. A fault on one Linode host shows only as a ticket
+    # that Linode opens (17 Nov 2026, "Emergency Maintenance - Host Downtime"):
+    # not on the status page, and the host event comes only at the end. The
+    # first run learns the open tickets without an alert. A token that may
+    # not read tickets skips this part; events and sign-ins still go out.
+    tickets = cur.get("ticket_ids")
+    try:
+        r = http("GET", "https://api.linode.com/v4/support/tickets?page_size=100",
+                 {**headers, "X-Filter": json.dumps({"status": "open", "+order_by": "opened", "+order": "desc"})})
+    except urllib.error.HTTPError as err:
+        if err.code not in (401, 403):
+            raise
+        print(f"cloud-audit: linode tickets skipped (HTTP {err.code})", file=sys.stderr)
+    else:
+        seen_tickets = set(tickets or [])
+        for t in sorted(r.get("data", []), key=lambda x: x["id"]):
+            if t["id"] in seen_tickets:
+                continue
+            seen_tickets.add(t["id"])
+            if tickets is None:
+                continue
+            opened = t.get("opened", "") + ("Z" if t.get("opened") and not t["opened"].endswith("Z") else "")
+            ent = t.get("entity") or {}
+            out.append({
+                "kind": "ticket", "id": str(t["id"]), "time": opened, "action": "ticket_open",
+                "actor": t.get("opened_by"), "target_type": ent.get("type"), "target": ent.get("label"),
+                "message": (t.get("summary") or "")[:300],
+            })
+        tickets = sorted(seen_tickets)[-200:]
+
     emit("linode", out)
     # Keep the ids from the newest second, since the filter is >=.
     write_json(cur_path, {"events_since": newest, "event_ids": sorted(seen_events)[-500:],
-                          "login_id": last_login, "ips": ips})
+                          "login_id": last_login, "ips": ips,
+                          **({"ticket_ids": tickets} if tickets is not None else {})})
     return len(out)
 
 

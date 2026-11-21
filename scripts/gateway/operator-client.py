@@ -88,6 +88,7 @@ def capture(argv, env, data=None):
         if result:
             failed = Refused("transport failed; remote outcome unknown, reconcile")
             failed.status = result
+            failed.err = bytes(chunks["err"])  # Only send_key reads it, for the gateway's fixed refusal line.
             raise failed
         return bytes(chunks["out"])
 
@@ -101,9 +102,21 @@ def send_key(argv, env, data):
         status = getattr(failed, "status", 255)
         if status == 255:
             raise
+        # The owner's own refusal line is a fixed text that names the slot, the file and
+        # the env name, never a value (platform-order-setup key_slot passes on only
+        # place-key's own lines). It is passed on only in that form, and never when it
+        # holds the key: run 1 of #1230 stopped here with no cause shown.
+        key = data.strip()
+        said = [line for line in getattr(failed, "err", b"").decode("utf-8", "replace").splitlines()
+                if REFUSAL.fullmatch(line) and key not in line.encode()]
         raise Refused("the gateway refused or ended the key job (exit " + str(status) + "); this is not a transport failure. "
-                      "A slot that holds a key, a missing env file and a wrong form are refused. "
-                      "Check with admit and the plan of the stack before a retry") from None
+                      + (said[-1] + ". " if said else "A slot that holds a key, a missing env file and a wrong form are refused. ")
+                      + "Check with admit and the plan of the stack before a retry") from None
+
+
+# The one stderr line of the key input job that the caller sees (platform-order-setup main).
+# "stopped:" names an error type only, for example a lock that was not free in time.
+REFUSAL = re.compile(r"platform-order-setup (refused: [A-Za-z0-9 ,;:./_()-]{1,300}|stopped: [A-Za-z]{1,60})")
 
 
 JOB_ID = r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}"
@@ -116,15 +129,30 @@ KEY_SLOTS = {
     "console-checkout": r"rk_(live|test)_[A-Za-z0-9]{20,200}",
     "runner-stripe": r"rk_(live|test)_[A-Za-z0-9]{20,200}",
     "vultr-owner": r"[A-Za-z0-9._-]{8,200}",
+    # place-key HEADER_VALUE: printable, no space.
+    "metronome-console": r"[\x21-\x7e]{16,512}",
+    "metronome-gateway": r"[\x21-\x7e]{16,512}",
+    # An OpenAI API key (project or service account key).
+    "openai-boxes": r"sk-[A-Za-z0-9_-]{20,400}",
+    # A SendGrid API key: SG., a 22-character id, a dot, a 43-character secret.
+    "website-sendgrid-plan": r"SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}",
+    "website-sendgrid-apply": r"SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}",
 }
 KEYED = r"1166 order-(place-key|replace-key)-(" + "|".join(KEY_SLOTS) + r")"
+# #1166: the staff set-up email takes one managed staff email on the input.
+STAFF_INVITE = r"1166 keycloak-staff-invite [0-9a-f]{40}"
+# The staff Keycloak realm that signs every YubiKey approval link (tofu/staff-keycloak
+# output issuer). A config's staff_issuer wins; without one the client uses this.
+STAFF_ISSUER = "https://prod-staff-keycloak.tail652898.ts.net:8443/realms/staff"
+STAFF_EMAIL = r"(?!identity@)[a-z0-9][a-z0-9._+-]{0,63}@arcforge[.]au"
 
 
 def request(command, config, data=None):
     # Config is an owner-installed, non-secret mapping, NOT chat-supplied overrides.
-    # data: only the key input job of #1166 sends input, and it always does (place_key).
-    if (data is not None) != bool(re.fullmatch(KEYED, command)):
-        raise Refused("only the key input job takes input, and it needs one key")
+    # data: only the key input job and the staff set-up email of #1166 send input,
+    # and they always do (place_key, staff_invite).
+    if (data is not None) != bool(re.fullmatch(KEYED, command) or re.fullmatch(STAFF_INVITE, command)):
+        raise Refused("only the key input job and the staff set-up email take input, and they need it")
     # #1170: job-start wraps one fixed command (never the private pickup);
     # job-read and job-list take only a job id and an offset, and run no owner.
     started = re.fullmatch(r"job-start(?:-as [a-z0-9][a-z0-9._-]{0,39})? (\S.*)", command)
@@ -136,45 +164,81 @@ def request(command, config, data=None):
     if not started and command_checked.startswith("admit "):
         command_checked = command_checked[len("admit "):]
     pickup = re.fullmatch(r"781 device-pickup ([1-9][0-9]{0,6})", command_checked)
-    job = re.fullmatch(r"(role-run|wazuh-manager|wazuh-agent-(?:gateway|keycloak|openbao|openbao-2|openbao-3|openbao-unseal)|wazuh-manager-check|wazuh-agent-(?:gateway|keycloak|openbao|openbao-2|openbao-3|openbao-unseal)-check) [0-9a-f]{40}", command_checked)
+    job = re.fullmatch(r"(role-run|wazuh-manager|wazuh-agent-(?:gateway|keycloak|staff-keycloak|openbao|openbao-2|openbao-3|openbao-4|openbao-5|openbao-unseal)|wazuh-manager-check|wazuh-agent-(?:gateway|keycloak|staff-keycloak|openbao|openbao-2|openbao-3|openbao-4|openbao-5|openbao-unseal)-check) [0-9a-f]{40}", command_checked)
     team = re.fullmatch(r"846 team-(check|layout|apply|sandbox-test|restore-test|tunnel-proof|tunnel-proof-cleanup) [0-9a-f]{40}", command_checked)
-    plan = re.fullmatch(r"tofu-plan-(arc-a2a|clawrouter-access|clawsweeper-worker|console|crabbox-coordinator|customers|docs-site|edge-logs|edge-rules|estate|gateway-widgets|github|grafana|keycloak|keycloak-host|maintenance-gateway|oce-canary|octopool|prod-forge-gateway|prod-forge-openbao|retire|staff-keycloak|staff-keycloak-host|stripe|tailscale|vultr-identities|wazuh-host|work-gateway|xforge-p4-backup|zone-security) [0-9a-f]{40}", command_checked)
-    # Deploy gate step 4: no-stop job types (scripts/gateway/lanes.toml), Haven only.
-    lane = re.fullmatch(r"(customer-(check|apply|users|sandbox-test|backup-now|restore-test) [bc][0-9abcdefghjkmnpqrstvwxyz]{5}|staff-keycloak-(check|apply)|openbao-(playbook-check|raft-playbook-check|unseal-playbook-check|agent-check|raft-check|snapshot-check|transit-check|gate)) [0-9a-f]{40}", command_checked)
+    plan = re.fullmatch(r"tofu-plan-(arc-a2a|ci-runner|clawrouter-access|clawrouter-router|clawsweeper-worker|console|crabbox-coordinator|customers|docs-site|edge-logs|edge-rules|estate|gateway-widgets|github|grafana|keycloak|keycloak-host|maintenance-gateway|oce-canary|octopool|prod-forge-gateway|prod-forge-openbao|retire|staff-keycloak|staff-keycloak-host|stripe|tailscale|vultr-identities|wazuh-host|website|work-gateway|xforge-p4-backup|zone-security) [0-9a-f]{40}", command_checked)
+    # Deploy gate step 4: customer and infrastructure jobs (scripts/gateway/lanes.toml), Haven only.
+    lane = re.fullmatch(r"(customer-(check|apply|users|sandbox-test|backup-now|restore-test) [bc][0-9abcdefghjkmnpqrstvwxyz]{5}|staff-keycloak-(check|apply)|keycloak-(playbook|staff-status)|openbao-(playbook-check|raft-playbook-check|unseal-playbook-check|agent-check|agent|raft-check|snapshot-check|transit-check|gate)) [0-9a-f]{40}", command_checked)
+    lane = lane or re.fullmatch(r"(?:customer-bubblewrap-only c235hc|1585 roboforge-(?:binding|provider-compare|install|withdraw)) [0-9a-f]{40}", command_checked)
     # #1184: Gandalf only; no caller stack, path, target or counts.
     # #1196: first set-up of one named stack, Haven only. #1193: tools only, both machines.
-    setup = re.fullmatch(r"1196 stack-(state-key|keys)-(clawrouter-access) [0-9a-f]{40}", command_checked)
+    setup = re.fullmatch(r"1196 stack-(state-key|keys)-(clawrouter-access|clawrouter-router|website) [0-9a-f]{40}", command_checked)
     tools = re.fullmatch(r"tools-run [0-9a-f]{40}", command_checked)
+    # #1287: the ClawRouter snapshot and admin token rotation, Haven only.
+    setup = setup or re.fullmatch(r"1287 clawrouter-(snapshot|rotate-admin-token|ensure-box-c0test)", command_checked)
+    # The go gate (#1306 step 1): one approval for key entries and named-go wires, Haven only.
+    # The gateway checks that each wire is a named-go route; here only its form.
+    head, *wires = command_checked.split(" | ")
+    entry = r"(order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|bootstrap-apply-revoke|widgets-setup|widgets-finish-mint|widgets-remint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|stack-keys-website|clawrouter-rotate-admin-token)"
+    sitting = re.fullmatch(r"sitting (?P<keys>-|" + entry + r"(," + entry + r"){0,7}) (-|[0-9a-f]{64})", head)
+    if sitting:
+        keys = [] if sitting["keys"] == "-" else sitting["keys"].split(",")
+        if (len(set(keys)) == len(keys) and (keys or wires) and len(wires) <= 16 and len(set(wires)) == len(wires)
+                and all(re.fullmatch(r"[a-z0-9][a-z0-9 ./-]{0,199}", wire)
+                        and not wire.startswith(("sitting", "key-window", "admit", "job-")) for wire in wires)):
+            setup = sitting
     # #1191: the customer Keycloak mail token into its plan and apply key files, Haven only.
-    mail = re.fullmatch(r"1191 keycloak-mail-delivery [0-9a-f]{40}", command_checked)
-    widgets = re.fullmatch(r"1184 widgets-(state-key|bootstrap-plan|bootstrap|mint|plan|apply|reconcile|clear-bootstrap-marker) [0-9a-f]{40}", command_checked)
+    mail = re.fullmatch(r"1191 keycloak-(mail-delivery|bootstrap-delivery|bootstrap-regrant|management-handoff) [0-9a-f]{40}", command_checked)
+    # #1212/#1166: the console's two Keycloak admin keys into OpenBao, Haven only.
+    mail = mail or re.fullmatch(r"1212 (keycloak-console-handoff|keycloak-host-key-scopes|bootstrap-apply-revoke) [0-9a-f]{40}", command_checked)
+    widgets = re.fullmatch(r"1184 widgets-(state-key|bootstrap-plan|bootstrap|mint|setup|finish-mint|remint|plan|apply|reconcile|clear-bootstrap-marker) [0-9a-f]{40}", command_checked)
+    # #1266: exact legacy Stripe cleanup; installed source manifest, Haven only.
+    cleanup = re.fullmatch(r"1266 stripe-cleanup-(check|apply) [0-9a-f]{40}", command_checked)
     # #1047: the fixed retired-Worker delete, Haven only like the plan route.
     retire = re.fullmatch(r"1047 retire-worker-(hooks|connect) [0-9a-f]{40}", command_checked)
     # #1118: the bounded apply at the Deploy record's exact counts, Haven only.
-    apply = re.fullmatch(r"1118 tofu-apply-(prod-forge-openbao|grafana|stripe|console|clawrouter-access|keycloak|keycloak-host|vultr-identities) [0-9a-f]{40} (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})", command_checked)
+    apply = re.fullmatch(r"1118 tofu-apply-(prod-forge-openbao|grafana|stripe|console|clawrouter-access|clawrouter-router|keycloak|keycloak-host|vultr-identities|ci-runner|website|edge-rules|customers) [0-9a-f]{40} (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})", command_checked)
+    apply = apply or re.fullmatch(r"1534 support-ssh-(plan|apply)-c235hc [0-9a-f]{40}", command_checked)
+    # #1191: the counts of a plan with the apply keys, never an apply, Haven only.
+    apply = apply or re.fullmatch(r"1191 tofu-count-(keycloak|keycloak-host) [0-9a-f]{40}", command_checked)
+    receipt = re.fullmatch(r"support-receipt-1534(?: [0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})?", command_checked)
+    if receipt and started:
+        raise Refused("the support receipt cannot run as a detached job")
+    # Fixed c0test service-state observation, Arc or RoboForge.
+    health = re.fullmatch(r"customer-health c0test [0-9a-f]{40}", command_checked)
     # #1066: the read-only check run of the test box, Haven only.
     check = re.fullmatch(r"1066 customer-check-c0test [0-9a-f]{40}", command_checked)
     # #1166: the fixed jobs of the first team server order, Haven only.
-    order = re.fullmatch(r"1166 (console-(migrate|stripe-values|runner-token)|order-(vultr-keys|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes|backup-key-[bc][0-9a-hjkmnp-tv-z]{5})) [0-9a-f]{40}", command_checked)
+    order = re.fullmatch(r"1166 (console-(migrate|stripe-values|runner-token|account-values|metronome-values)|order-(vultr-keys|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes|minter-check|backup-key-[bc][0-9a-hjkmnp-tv-z]{5})) [0-9a-f]{40}", command_checked)
     # Console-made keys of the order: one key on the input for one fixed slot; never a detached job.
     keyed = re.fullmatch(KEYED, command_checked)
     if keyed and started:
         raise Refused("the key input job cannot run as a detached job")
-    order = order or keyed or (command_checked == "1166 order-remove-key-vultr-owner")
+    invite = re.fullmatch(STAFF_INVITE, command_checked)
+    if invite and started:
+        raise Refused("the staff set-up email cannot run as a detached job")
+    order = order or keyed or invite or (command_checked == "1166 order-remove-key-vultr-owner")
     status = command_checked in ("wazuh-status", "wazuh-alloy-pause")
     # Piece E: the batch run, its dry run, its status and the timer switch; both machines.
     batch = re.fullmatch(r"batch-(status|timer-off)|batch-timer-on [1-9][0-9]{0,6}|batch-plan [0-9a-f]{40}|batch-run [1-9][0-9]{0,6} [0-9a-f]{40}", command_checked)
-    if not batch and not reads and not mail and not setup and not tools and not widgets and not plan and not lane and not apply and not retire and not check and not order and not job and not team and not status and not (pickup and int(pickup[1]) <= 4194304):
+    if not receipt and not health and not batch and not reads and not mail and not setup and not tools and not widgets and not plan and not lane and not apply and not retire and not cleanup and not check and not order and not job and not team and not status and not (pickup and int(pickup[1]) <= 4194304):
         raise Refused("invalid command")
     # Owner-installed selection only: role, principal and account are inseparable.
     identities = {
         "prod-arc-haven": ("openclaw", "arc-platform-operator", "arc-operator"),
+        "prod-gw-c235hc-01": ("roboforge", "roboforge-platform-operator", "roboforge-operator"),
         "prod-arc-maint-01": ("aegis", "aegis-platform-operator", "aegis-operator"),
     }
     identity = config.get("machine_identity", "prod-arc-haven")
     if identity not in identities:
         raise Refused("unrecognized installed machine identity")
-    if (setup or mail or widgets or plan or lane or apply or retire or check or order) and identity != "prod-arc-haven":
+    if receipt and identity != "prod-gw-c235hc-01":
+        raise Refused("support receipt route is RoboForge only")
+    if identity == "prod-gw-c235hc-01" and not (health or receipt or reads):
+        raise Refused("RoboForge is limited to c0test health, support receipt and job reads")
+    if health and identity not in ("prod-arc-haven", "prod-gw-c235hc-01"):
+        raise Refused("health route is Arc/RoboForge only")
+    if (setup or mail or widgets or plan or lane or apply or retire or cleanup or check or order) and identity != "prod-arc-haven":
         raise Refused("plan, apply, retire, widgets, set-up, mail delivery, check and order routes are Haven only")
     signing_role, principal, account = identities[identity]
     host = config["gateway_host"]
@@ -255,6 +319,21 @@ def place_key(slot, config, read_secret, *, replace=False):
     return {"slot": slot, "placed": verb}
 
 
+def staff_invite(sha, email, config):
+    """Send the stock set-up email to one managed staff email (#1166).
+
+    The email goes on the input, never in argv. Its form is checked here; the
+    gateway owner refuses an email that is not in the managed roster output.
+    Never retried: a timeout may already have sent the mail. Returns the job only.
+    """
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise Refused("give the full main SHA")
+    if not isinstance(email, str) or not re.fullmatch(STAFF_EMAIL, email):
+        raise Refused("give one individual Arc Forge staff email")
+    request("1166 keycloak-staff-invite " + sha, config, email.encode() + b"\n")
+    return {"job": "keycloak-staff-invite", "sent": "once"}
+
+
 def start(command, config, caller=None):
     """Start one fixed command as a detached gateway job. Returns its job id at once.
 
@@ -306,20 +385,28 @@ def follow(job, config, on_output, *, offset=0, poll=10, sleep=time.sleep):
 
 
 def approval_steps(output):
-    """From the output of a batch job (order-state-setup): its approval process
-    and the whole list of steps that the one approval covers.
+    """From the output of a batch job (order-state-setup, 1184 widgets-setup, 1196 stack-keys):
+    its approval process and the whole list of steps that the one approval covers.
 
     Refused unless the output holds one approval process and steps 1 to m in
-    order, so a list that was read only in part never goes into a message."""
+    order, all from one job, so a list that was read only in part never goes
+    into a message."""
     text = output.decode("utf-8", "replace") if isinstance(output, bytes) else output
-    pids = re.findall(r"^platform-order-setup: approval process ([1-9][0-9]{0,6})$", text, re.M)
-    rows = re.findall(r"^platform-order-setup: this one approval covers (step ([1-8]) of ([1-8]): (?:mint|revoke) [a-z0-9][a-z0-9-]{0,99})$", text, re.M)
-    if len(pids) != 1 or not rows or [(int(n), int(m)) for _, n, m in rows] != [(n, len(rows)) for n in range(1, len(rows) + 1)]:
+    job = r"(platform-order-setup|platform-gateway-widgets|platform-stack-setup|mint-token)"
+    pids = re.findall(r"^" + job + r": approval process ([1-9][0-9]{0,6})$", text, re.M)
+    # A key window lists jobs, not steps: "job n of m: <entry>".
+    rows = re.findall(r"^" + job + r": this one approval covers ((?:step|job) ([1-9]|1[0-9]|2[0-4]) of ([1-9]|1[0-9]|2[0-4]): (?:(?:mint|revoke) [a-z0-9][a-z0-9-]{0,99}|(?:order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|bootstrap-apply-revoke|widgets-setup|widgets-finish-mint|widgets-remint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|stack-keys-website|clawrouter-rotate-admin-token)|go [a-z0-9][a-z0-9 ./-]{0,199}))$", text, re.M)
+    if (len(pids) != 1 or not rows or {row[0] for row in rows} != {pids[0][0]}
+            or [(int(n), int(m)) for _, _, n, m in rows] != [(n, len(rows)) for n in range(1, len(rows) + 1)]):
         raise Refused("the job output does not hold one approval process and its whole step list")
-    return {"pid": int(pids[0]), "covers": [row[0] for row in rows]}
+    # A sitting names the queue go it is for (queue-check's digest): at most one line, from the same job.
+    digests = re.findall(r"^" + job + r": this one approval is for the queue go with digest ([0-9a-f]{64})$", text, re.M)
+    if len(digests) > 1 or {row[0] for row in digests} - {pids[0][0]}:
+        raise Refused("the job output names more than one queue go")
+    return {"pid": int(pids[0][1]), "covers": [row[1] for row in rows], "digest": digests[0][1] if digests else None}
 
 
-def deliver_approval(pid, config, send_private, *, audience, expected_path, covers=()):
+def deliver_approval(pid, config, send_private, *, audience, expected_path, covers=(), digest=None):
     """Native-tool adapter supplied by owning OpenClaw turn; no CLI/HTTP messaging fallback.
 
     The owner must have verified this exact audience as Samuel's private destination.
@@ -329,10 +416,13 @@ def deliver_approval(pid, config, send_private, *, audience, expected_path, cove
     lists every step. The list must be steps 1 to m in order. It is the job's output as
     the caller read it: the gateway does not check the message, and what one approval
     can do is fixed by the job's code.
+    digest: the queue go's digest that approval_steps read, or None.
     """
     covers = list(covers)
-    if len(covers) > 8 or not all(isinstance(line, str) and re.fullmatch(
-            "step " + str(number) + " of " + str(len(covers)) + r": (mint|revoke) [a-z0-9][a-z0-9-]{0,99}", line)
+    if digest is not None and not (isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest)):
+        raise Refused("unverified queue go digest")
+    if len(covers) > 24 or not all(isinstance(line, str) and re.fullmatch(
+            "(step|job) " + str(number) + " of " + str(len(covers)) + r": ((mint|revoke) [a-z0-9][a-z0-9-]{0,99}|(order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|bootstrap-apply-revoke|widgets-setup|widgets-finish-mint|widgets-remint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|stack-keys-website|clawrouter-rotate-admin-token)|go [a-z0-9][a-z0-9 ./-]{0,199})", line)
             for number, line in enumerate(covers, 1)):
         raise Refused("unverified batch step list")
     if not audience or audience != config.get("samuel_private_audience"):
@@ -343,8 +433,10 @@ def deliver_approval(pid, config, send_private, *, audience, expected_path, cove
     if len(raw) > 8192:
         raise Refused("pickup too large")
     data = json.loads(raw)
-    uri = data["verification_uri_complete"]
-    target, issuer = urlsplit(uri), urlsplit(config["staff_issuer"])
+    uri = data.get("verification_uri_complete") if isinstance(data, dict) else None
+    if not isinstance(uri, str):
+        raise Refused("pickup has no approval link")
+    target, issuer = urlsplit(uri), urlsplit(config.get("staff_issuer") or STAFF_ISSUER)
     if data.get("pid") != int(pid) or target.scheme != "https" or target.netloc != issuer.netloc or target.username or target.password or len(uri) > 4096 or any(ord(c) < 32 for c in uri):
         raise Refused("pickup did not match live job and issuer")
     code = data.get("user_code", "")
@@ -353,8 +445,13 @@ def deliver_approval(pid, config, send_private, *, audience, expected_path, cove
             or target.path != issuer.path.rstrip("/") + "/device" or target.fragment:
         raise Refused("pickup does not match expected parent and comparable code")
     try:
-        receipt = send_private(audience=audience, message="Gateway job " + str(pid) + " asks to read " + expected_path +
-                               " (for your record; the Keycloak page does not show it)." +
+        # A sitting of named-go jobs only reads no key: the sign-in names the parent path only as its flow.
+        go_only = bool(covers) and all(line.split(": ", 1)[1].startswith("go ") for line in covers)
+        asks = (" asks you to approve a sitting of named-go jobs. It reads no key (the sign-in names " + expected_path +
+                " only as its flow)." if go_only else
+                " asks to read " + expected_path + " (for your record; the Keycloak page does not show it).")
+        receipt = send_private(audience=audience, message="Gateway job " + str(pid) + asks +
+                               (" It is for the queue go with digest " + digest[:12] + "." if digest else "") +
                                (" This one approval covers: " + "; ".join(covers) + "." if covers else "") +
                                " Approve only if the page shows code " +
                                code + ". If a consent screen shows, the client must say vendor-parent approval. " + uri)

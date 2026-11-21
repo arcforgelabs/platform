@@ -1,5 +1,5 @@
 # Bootstrap a Windows workstation once, so the forge server can manage it with
-# Ansible over SSH (platform#173, docs/workstations.md). Samuel runs it on the
+# Ansible over SSH (docs/workstations.md). Samuel runs it on the
 # device in an Administrator PowerShell, after the device has joined the
 # tailnet:
 #
@@ -31,7 +31,7 @@ if (-not (Get-LocalUser $user -ErrorAction SilentlyContinue)) {
     [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
     $password = ConvertTo-SecureString ([Convert]::ToBase64String($bytes)) -AsPlainText -Force
     New-LocalUser -Name $user -Password $password -PasswordNeverExpires -AccountNeverExpires `
-        -Description 'Forge server Ansible (platform#173)' | Out-Null
+        -Description 'Forge server Ansible' | Out-Null
     Remove-Variable password, bytes
 }
 if (-not (Get-LocalGroupMember Administrators | Where-Object Name -like "*\$user")) {

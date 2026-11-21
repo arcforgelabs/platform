@@ -1,5 +1,5 @@
 ---
-# The order runner (platform#1078; design review Q1, 11 November 2026): a
+# The order runner (design review Q1, 11 November 2026): a
 # paid order builds its box with no person. Root only, not in any sudo rule.
 # It stays off until the activation Deploy record: a reviewed pull request
 # sets platform_order_runner_enabled, and the role run of that record then
@@ -123,3 +123,23 @@
   when:
     - platform_order_runner_enabled
     - platform_order_runner_gates.stdout_lines is defined
+
+# Stage 7 with no person (#812 Route A): with this marker, the order runner
+# and platform-order-setup backup-key mint each box's backup key with the
+# standing backup minter (mint-token backup-key). The same reviewed switch:
+# a pull request sets platform_backup_minter_enabled only after minter-check
+# passed under its Deploy record. Off: the attended mint, as before.
+- name: Write the backup minter enabled marker
+  ansible.builtin.copy:
+    content: "platform_backup_minter_enabled\n"
+    dest: /etc/arcforge/platform/backup-minter.enabled
+    owner: root
+    group: root
+    mode: "0644"
+  when: platform_backup_minter_enabled
+
+- name: Remove the backup minter enabled marker
+  ansible.builtin.file:
+    path: /etc/arcforge/platform/backup-minter.enabled
+    state: absent
+  when: not platform_backup_minter_enabled

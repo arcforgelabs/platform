@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Set up staff and machine sign-in on the live OpenBao (platform#220). Run on
+# Set up staff and machine sign-in on the live OpenBao. Run on
 # prod-forge-gateway by `platform-openbao staff <commit>`, with the recovery
 # key on stdin. staff-ceremony.sh on a workstation with a YubiKey does that:
 #
@@ -38,7 +38,11 @@ esac
 IFS= read -r key || true
 [[ "$key" =~ ^[A-Za-z0-9+/]{20,}={0,2}$ ]] || die "stdin is not a base64 recovery key; nothing done"
 if [ "$mode" = staff ]; then
-  "$REPO/scripts/openbao/configure-staff.sh" --check
+  # A reviewed RoboForge withdrawal must cut access even when unrelated
+  # staff JWT pins fail preflight; configure-staff runs cutoff first.
+  if [ ! -f "$REPO/scripts/openbao/roboforge-withdrawn" ]; then
+    "$REPO/scripts/openbao/configure-staff.sh" --check
+  fi
 elif [ "$mode" = strayroot ]; then
   :
 else
@@ -118,7 +122,9 @@ stray_root_revoke() {
     jq -e '(.data.policies | type) == "array" and (.data.policies | index("root")) != null' <<<"$info" >/dev/null || rc=$?
     [ "$rc" = 1 ] && continue
     [ "$rc" = 0 ] || { rm -f "$err"; die "a token lookup answer is not readable; stopped"; }
-    out="$(jq -r '"\(.data.display_name) issued \(.data.issue_time)"' <<<"$info")"
+    # lookup-accessor gives creation_time (Unix seconds); issue_time can be
+    # absent, and printed "null" in Deploy #1236 job 4.
+    out="$(jq -r '"\(.data.display_name) issued \(.data.issue_time // (.data.creation_time | if type == "number" then (try todate catch null) else null end) // "at an unknown time")"' <<<"$info")"
     printf '%s' "$acc" | bao write auth/token/revoke-accessor accessor=- >/dev/null 2>"$err" ||
       { rm -f "$err"; die "revoke of a stray root token ($out) failed"; }
     say "revoked a stray root token: $out"

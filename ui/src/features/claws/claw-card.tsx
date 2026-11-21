@@ -1,62 +1,178 @@
-import { Download, ExternalLink } from 'lucide-react'
+import { useRef, useState } from 'react'
+import { Link } from '@tanstack/react-router'
+import { ArchiveRestore, Ellipsis, RefreshCw, Shield } from 'lucide-react'
 import { toast } from 'sonner'
+import { agentPalette } from '@/lib/agent-palette'
 import { type Claw } from '@/lib/api'
-import { useExportClaw } from '@/lib/backups-api'
-import { initials } from '@/lib/format'
+import { useUpdateClaw } from '@/lib/backups-api'
+import { useBackups } from '@/lib/console-api'
+import { ago } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
 import {
-  Card,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card'
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { AgentAvatar } from '@/components/agent-avatar'
+import { OpenClawMark } from '@/components/openclaw-mark'
+import { SupportAccess } from './support-access'
 
-// Name, address, a status dot, Open and Export. Every plan can export.
-// Open is outlined: Create agent is the page's one red action.
-export function ClawCard({ claw }: { claw: Claw }) {
+function StatusStrip({ claw, row }: { claw: Claw; row: boolean }) {
+  if (!claw.status) return null
+  const online = claw.status === 'online'
   return (
-    <Card className='gap-4'>
-      <CardHeader className='flex flex-row items-center gap-3'>
-        <div className='flex size-9 shrink-0 items-center justify-center rounded-md bg-foreground text-sm font-semibold text-background'>
-          {initials(claw.label)}
-        </div>
-        <div className='min-w-0'>
-          <CardTitle className='truncate'>{claw.label}</CardTitle>
-          <CardDescription className='truncate font-mono text-xs'>
+    <div
+      aria-hidden
+      className={cn(
+        'h-[3px] opacity-80',
+        row && 'absolute inset-x-0 bottom-0',
+        online
+          ? 'bg-[repeating-linear-gradient(90deg,var(--color-ok)_0_6px,transparent_6px_8px)]'
+          : 'bg-[repeating-linear-gradient(90deg,var(--color-warn)_0_6px,transparent_6px_8px)]'
+      )}
+    />
+  )
+}
+
+// The last backup of this agent, as "2 h", or undefined.
+function useLastBackup(name: string) {
+  const { data } = useBackups()
+  const times = data
+    ?.find((b) => b.claw === name)
+    ?.points.map((p) => p.at)
+    .sort()
+  const last = times?.[times.length - 1]
+  return last ? ago(last) : undefined
+}
+
+// The latest Update OpenClaw job of an agent the person manages (an Owner or
+// Admin: the Backups list holds only those agents), or undefined.
+function useUpdateState(name: string) {
+  const { data } = useBackups()
+  const box = data?.find((b) => b.claw === name)
+  return { managed: Boolean(box), update: box?.update }
+}
+
+const updateText = {
+  queued: 'OpenClaw update asked',
+  running: 'OpenClaw update running',
+  done: 'OpenClaw updated',
+  failed: 'Last OpenClaw update failed',
+} as const
+
+// The agent card: its lobster sits on a 10% shell-colour band. The optional
+// pixel style keeps the console accent band, with the status tag;
+// a dashed live strip under the band; then the name, address, version, last
+// backup, and Open (View backups is in its more menu). Picked by Samuel on
+// 17 Nov 2026 from three drafts.
+export function ClawCard({
+  claw,
+  layout = 'poster',
+}: {
+  claw: Claw
+  layout?: 'poster' | 'row'
+}) {
+  const row = layout === 'row'
+  const last = useLastBackup(claw.name)
+  const { update } = useUpdateState(claw.name)
+  return (
+    <Card
+      className={cn(
+        'relative gap-0 overflow-hidden py-0',
+        row && 'sm:flex-row'
+      )}
+    >
+      <div
+        style={
+          claw.appearance?.style !== 'pixel'
+            ? {
+                backgroundColor:
+                  'color-mix(in srgb, ' +
+                  agentPalette(claw).shell +
+                  ' 10%, transparent)',
+              }
+            : undefined
+        }
+        className={cn(
+          'relative flex items-center justify-center bg-primary/10 text-primary',
+          row ? 'h-20 shrink-0 sm:h-auto sm:w-28' : 'h-36'
+        )}
+      >
+        <AgentAvatar claw={claw} className={row ? 'size-14' : 'size-24'} />
+        {!row && (
+          <span className='absolute end-4 top-4'>
+            <ClawStatus claw={claw} />
+          </span>
+        )}
+      </div>
+      <StatusStrip claw={claw} row={row} />
+      <div
+        className={
+          row
+            ? 'flex min-w-0 flex-1 flex-wrap items-center gap-x-6 gap-y-3 p-4'
+            : 'p-5'
+        }
+      >
+        <div className={cn('min-w-0', row && 'flex-1')}>
+          <div className={cn(row && 'flex flex-wrap items-center gap-3')}>
+            <h3
+              className={cn(
+                'truncate leading-tight font-normal text-strong',
+                row ? 'text-lg' : 'text-xl'
+              )}
+            >
+              {claw.label}
+            </h3>
+            {row && <ClawStatus claw={claw} />}
+          </div>
+          <p className='mt-1 truncate font-mono text-xs text-muted-foreground'>
             {new URL(claw.url).host}
-          </CardDescription>
+            {claw.version && ` · v${claw.version}`}
+          </p>
+          <p className='mt-1 text-xs text-muted-foreground'>
+            {last ? `Last backup ${last} ago` : 'No backup yet'}
+          </p>
+          {update && update.state !== 'done' && (
+            <p className='mt-1 text-xs text-muted-foreground'>
+              {updateText[update.state]}
+            </p>
+          )}
         </div>
-        <ClawStatus claw={claw} />
-      </CardHeader>
-      <CardFooter className='mt-auto gap-2'>
-        <ClawActions claw={claw} />
-      </CardFooter>
+        <div
+          className={cn(
+            'flex max-w-full flex-wrap items-center gap-2',
+            row ? 'w-full sm:w-auto' : 'mt-4'
+          )}
+        >
+          <ClawActions claw={claw} grow={!row} />
+        </div>
+      </div>
     </Card>
   )
 }
 
+// A small tag, as Blacksmith's "Peak" and "Coming soon" tags.
 export function ClawStatus({ claw }: { claw: Claw }) {
   if (!claw.status) return null
   const online = claw.status === 'online'
   return (
     <span
-      className='ms-auto flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground capitalize'
+      className='flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs text-strong capitalize'
       title={claw.version ? `Version ${claw.version}` : undefined}
     >
       <span
         aria-hidden
-        className={cn(
-          'size-2 rounded-full',
-          online ? 'bg-emerald-500' : 'bg-amber-500'
-        )}
+        className={cn('size-1.5 rounded-full', online ? 'bg-ok' : 'bg-warn')}
       />
       {claw.status}
     </span>
   )
 }
 
+// Open is the primary action. The three-dot menu holds management tools.
 export function ClawActions({
   claw,
   grow = true,
@@ -64,27 +180,87 @@ export function ClawActions({
   claw: Claw
   grow?: boolean
 }) {
-  const exportClaw = useExportClaw()
+  const { managed, update } = useUpdateState(claw.name)
+  const updateClaw = useUpdateClaw()
+  const [supportOpen, setSupportOpen] = useState(false)
+  const menuButton = useRef<HTMLButtonElement>(null)
+  const busy =
+    updateClaw.isPending ||
+    update?.state === 'queued' ||
+    update?.state === 'running'
   return (
     <>
-      <Button asChild variant='outline' className={cn(grow && 'flex-1')}>
+      {/* As the Home card's Open: a dark pill with the accent lobster and
+          accent text. */}
+      <Button
+        asChild
+        className={cn(
+          'rounded-full border border-primary/25 bg-background px-5 text-primary hover:bg-primary/10',
+          grow && 'min-w-32'
+        )}
+      >
         <a href={claw.url} target='_blank' rel='noopener noreferrer'>
-          Open <ExternalLink />
+          <OpenClawMark className='size-4' /> Open
         </a>
       </Button>
-      <Button
-        variant='outline'
-        disabled={exportClaw.isPending}
-        aria-label={`Export ${claw.label}`}
-        onClick={() =>
-          exportClaw.mutate(claw.name, {
-            onSuccess: () => toast.success('Export started'),
-            onError: (e) => toast.error(e.message),
-          })
-        }
-      >
-        <Download /> Export
-      </Button>
+      {managed && (
+        <>
+          <DropdownMenu modal={false}>
+            <DropdownMenuTrigger asChild>
+              <Button
+                ref={menuButton}
+                variant='ghost'
+                size='icon'
+                className={cn('rounded-full', grow && 'ms-auto')}
+                aria-label={`More for ${claw.label}`}
+              >
+                <Ellipsis />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align='end'
+              onCloseAutoFocus={(e) => {
+                if (supportOpen) e.preventDefault()
+              }}
+            >
+              <DropdownMenuItem asChild>
+                <Link to='/agents' search={{ backup: claw.name }}>
+                  <ArchiveRestore /> View backups
+                </Link>
+              </DropdownMenuItem>
+              {/* Owners and Admins only. Stock `openclaw update` on the box's own
+              channel; the agent restarts for about a minute. */}
+              <DropdownMenuItem
+                disabled={busy}
+                onSelect={() =>
+                  updateClaw.mutate(claw.name, {
+                    onSuccess: () =>
+                      toast.success(
+                        `Update asked for ${claw.label}. It restarts for about a minute when the update runs.`
+                      ),
+                    onError: (e: Error) => toast.error(e.message),
+                  })
+                }
+              >
+                <RefreshCw /> Update OpenClaw
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setSupportOpen(true)}>
+                <Shield /> Support access
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <SupportAccess
+            box={claw.name}
+            label={claw.label}
+            open={supportOpen}
+            onOpenChange={setSupportOpen}
+            onCloseAutoFocus={(e) => {
+              e.preventDefault()
+              menuButton.current?.focus()
+            }}
+          />
+        </>
+      )}
     </>
   )
 }

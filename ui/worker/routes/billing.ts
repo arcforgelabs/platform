@@ -1,0 +1,138 @@
+// The Stripe customer portal for one paid box (Samuel, 16 Nov 2026).
+//   POST /api/accounts/:id/billing/portal {order_id?} -> {url} (Owner)
+// The portal changes the card, shows the invoices and cancels at the end of
+// the paid month with a reason step (tofu/stripe). Each box is its own
+// Checkout, so its own Stripe customer: with more than one paid box the
+// Owner picks one (409 with the list). Only the Owner opens it
+// (authz.ts: billing.manage); each session is an audit row.
+import Stripe from 'stripe'
+import { audit } from '../audit'
+import { authorize, HttpError } from '../authz'
+import { keyMode, type CheckoutEnv } from '../checkout'
+import { json, type Route, type RouteContext } from './context'
+
+const ACCOUNT_ID = /^c[0-9a-hjkmnp-tv-z]{5}$/
+const CONFIGURATION = /^bpc_[A-Za-z0-9]{1,64}$/
+
+export interface PortalPort {
+  // The Stripe customer of one Checkout session, in this key's mode.
+  customerOf(sessionId: string): Promise<string | null>
+  open(customer: string, returnUrl: string): Promise<string>
+}
+
+export function portalFrom(env: CheckoutEnv): PortalPort | null {
+  const live = keyMode(env.STRIPE_SECRET_KEY)
+  if (
+    live === null ||
+    !CONFIGURATION.test(env.PORTAL_CONFIGURATION || '') ||
+    !env.CHECKOUT_ORIGIN
+  )
+    return null
+  const stripe = new Stripe(env.STRIPE_SECRET_KEY!, {
+    httpClient: Stripe.createFetchHttpClient(),
+    maxNetworkRetries: 0,
+    timeout: 10000,
+  })
+  return {
+    async customerOf(sessionId) {
+      const session = await stripe.checkout.sessions.retrieve(sessionId)
+      if (session.livemode !== live) return null
+      return typeof session.customer === 'string'
+        ? session.customer
+        : (session.customer?.id ?? null)
+    },
+    async open(customer, returnUrl) {
+      const portal = await stripe.billingPortal.sessions.create({
+        customer,
+        configuration: env.PORTAL_CONFIGURATION,
+        return_url: returnUrl,
+      })
+      return portal.url
+    },
+  }
+}
+
+type Order = {
+  id: string
+  sku: string
+  agent_name: string | null
+  session_id: string
+}
+
+export function billingRoute(portal: (ctx: RouteContext) => PortalPort | null) {
+  const route: Route = async (request, ctx) => {
+    const m = /^\/api\/accounts\/([^/]+)\/billing\/portal$/.exec(
+      ctx.url.pathname
+    )
+    if (!m) return null
+    const accountId = m[1]
+    if (!ACCOUNT_ID.test(accountId)) throw new HttpError(404, 'not found')
+    if (request.method !== 'POST')
+      return json({ error: 'method not allowed' }, 405)
+    if (!ctx.dir || !ctx.db) return json({ error: 'not connected' }, 404)
+    await authorize(ctx.dir, ctx.identity, accountId, 'billing.manage')
+    const port = portal(ctx)
+    if (!port) return json({ error: 'Billing is not connected yet' }, 503)
+    let input: unknown
+    try {
+      input = await request.json()
+    } catch {
+      input = {}
+    }
+    const keys = input && typeof input === 'object' ? Object.keys(input) : []
+    const wanted = (input as { order_id?: unknown } | null)?.order_id
+    if (
+      !input ||
+      typeof input !== 'object' ||
+      Array.isArray(input) ||
+      keys.some((k) => k !== 'order_id') ||
+      (wanted !== undefined && typeof wanted !== 'string')
+    )
+      return json({ error: 'Only a box is accepted' }, 400)
+    const orders = (
+      await ctx.db
+        .prepare(
+          'SELECT id, sku, agent_name, session_id FROM checkout_orders WHERE account_id = ? AND paid_at IS NOT NULL AND session_id IS NOT NULL ORDER BY paid_at'
+        )
+        .bind(accountId)
+        .all<Order>()
+    ).results
+    if (!orders.length) return json({ error: 'No paid box yet' }, 404)
+    const order =
+      wanted !== undefined
+        ? orders.find((o) => o.id === wanted)
+        : orders.length === 1
+          ? orders[0]
+          : undefined
+    if (!order) {
+      if (wanted !== undefined) throw new HttpError(404, 'not found')
+      return json(
+        {
+          error: 'Pick a box',
+          boxes: orders.map((o) => ({
+            order_id: o.id,
+            sku: o.sku,
+            name: o.agent_name,
+          })),
+        },
+        409
+      )
+    }
+    const customer = await port.customerOf(order.session_id)
+    if (!customer) return json({ error: 'Billing is not connected yet' }, 503)
+    const env = (ctx.checkout ?? {}) as CheckoutEnv
+    const url = await port.open(customer, env.CHECKOUT_ORIGIN + '/billing')
+    if (new URL(url).origin !== 'https://billing.stripe.com')
+      return json({ error: 'Billing is not connected yet' }, 503)
+    await audit(ctx, accountId, 'billing.portal', order.id)
+    return json({ url })
+  }
+  return route
+}
+
+// index.ts joins this. The portal reads Stripe from the env.
+export const handleBilling: Route = (request, ctx) =>
+  billingRoute((c) => portalFrom((c.checkout ?? {}) as CheckoutEnv))(
+    request,
+    ctx
+  )

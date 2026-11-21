@@ -1,5 +1,7 @@
 import Stripe from 'stripe'
-import { creditEvent, type CreditsEnv } from './credits'
+import { cancelWrite } from './cancel-feedback'
+import { creditEvent, meterOrder, type CreditsEnv } from './credits'
+import { reportPurchase, type ErrorsEnv } from './errors'
 
 // Optional until platform activation; missing bindings always fail closed.
 export interface CheckoutEnv {
@@ -12,11 +14,21 @@ export interface CheckoutEnv {
   CHECKOUT_CATALOGUE?: string
   TURNSTILE_SITE_KEY?: string
   TURNSTILE_SECRET_KEY?: string
+  STRIPE_PUBLISHABLE_KEY?: string
   STRIPE_SECRET_KEY?: string
   STRIPE_WEBHOOK_SECRET?: string
   // tofu/stripe's coupons (tofu/console): {promotion: {coupon, products}}.
   // A grant (account_grants) names a promotion; the checkout applies it.
   CHECKOUT_COUPONS?: string
+  // tofu/stripe's GST tax rates (tofu/console): {exclusive, inclusive}.
+  // Box prices are ex GST (exclusive); credit packs include GST (inclusive).
+  GST_TAX_RATES?: string
+  // tofu/stripe's customer portal configuration (tofu/console): card,
+  // invoices and cancel with a reason step (routes/billing.ts).
+  PORTAL_CONFIGURATION?: string
+  // "automatic" (tofu/console stripe_tax): Stripe Tax decides GST from the
+  // buyer's billing address, in place of the fixed GST_TAX_RATES.
+  STRIPE_TAX?: string
 }
 export interface ProvisioningReference {
   schema_version: 1
@@ -32,8 +44,48 @@ type Product = {
   // The catalogue's price state. Only a locked price is on sale to everyone
   // in live mode; a draft price sells only through a grant.
   price_state?: string
+  // A$ a month, ex GST (catalogue/boxes.json). The order is refused when the
+  // Stripe price differs, so the plan list never shows another amount.
+  price_aud_month?: number | null
+  // The box's monthly model spend limit on ClawRouter (a hard stop), at our
+  // cost. Never shown: the customer sees only the share used.
+  router_budget_aud_month?: number | null
+  // The plan card's sub line (catalogue/plan-copy.json).
+  summary?: string | null
 }
+// What the plan list shows before payment (Samuel, 16 Nov 2026: show the
+// offer and the spend fairly). gst_percent is 10 only when the GST rates are
+// placed, as Checkout then adds them; cancel_anytime only when the customer
+// portal (cancel at the end of the paid month) is configured.
+export type Offer = {
+  sku: string
+  label: string
+  price_aud_month?: number
+  gst_percent?: number
+  // Stripe Tax: GST only for a buyer in Australia; none abroad.
+  gst_australia_only?: boolean
+  summary?: string
+  // The plan holds a monthly AI allowance with a hard stop. Its amount is
+  // our cost, so the offer never names it (Samuel, 16 Nov 2026: the
+  // customer sees AI use as a percentage of the allowance).
+  ai_allowance?: boolean
+  cancel_anytime?: boolean
+  // false: the buy button would be refused (a live draft price and no
+  // grant of the account covers it). The console shows it, not for sale.
+  on_sale?: boolean
+}
+const amount = (v: unknown) =>
+  v === undefined ||
+  v === null ||
+  (typeof v === 'number' && Number.isFinite(v) && v > 0)
 type Order = {
+  request_livemode?: number
+  request_version?: number
+  request_params?: string | null
+  request_id?: string | null
+  selection?: string | null
+  created_by?: string | null
+  account_name?: string | null
   id: string
   capability_hash: string
   sku: string
@@ -67,6 +119,9 @@ function catalogue(env: CheckoutEnv): Product[] {
         typeof p.sku !== 'string' ||
         typeof p.label !== 'string' ||
         !['draft', 'locked', undefined].includes(p.price_state) ||
+        !amount(p.price_aud_month) ||
+        !amount(p.router_budget_aud_month) ||
+        (p.summary != null && typeof p.summary !== 'string') ||
         !/^price_[a-zA-Z0-9]+$/.test(p.price_id)
     ) ||
     new Set(rows.map((p) => p.sku)).size !== rows.length
@@ -74,9 +129,21 @@ function catalogue(env: CheckoutEnv): Product[] {
     reject(503, 'Catalogue unavailable')
   return rows as Product[]
 }
+// The plan's monthly AI allowance in A$ at our cost, or null (no plan, no
+// allowance, or no readable catalogue). credits.ts adds it to Metronome for
+// each paid month.
+export function planAllowance(env: CheckoutEnv, sku: string): number | null {
+  try {
+    return (
+      catalogue(env).find((p) => p.sku === sku)?.router_budget_aud_month ?? null
+    )
+  } catch {
+    return null
+  }
+}
 // The key's prefix sets the mode: a sandbox key (sk_test_ or rk_test_) or a
 // restricted live key (rk_live_). An unrestricted live key is refused.
-function keyMode(key: string | undefined): boolean | null {
+export function keyMode(key: string | undefined): boolean | null {
   if (/^(?:sk|rk)_test_.+/.test(key || '')) return false
   if (/^rk_live_.+/.test(key || '')) return true
   return null
@@ -104,6 +171,68 @@ export function coupons(env: CheckoutEnv): Record<string, Coupon> {
     reject(503, 'Checkout is not configured')
   return rows as Record<string, Coupon>
 }
+type GstRates = { exclusive: string; inclusive: string }
+// The GST tax rates, or null when the deploy has none yet. A bad value
+// fails closed.
+export function gstRates(env: CheckoutEnv): GstRates | null {
+  if (!env.GST_TAX_RATES) return null
+  let rates: unknown
+  try {
+    rates = JSON.parse(env.GST_TAX_RATES)
+  } catch {
+    return reject(503, 'Checkout is not configured')
+  }
+  const r = rates as Partial<GstRates> | null
+  if (
+    !r ||
+    typeof r !== 'object' ||
+    Object.keys(r).length !== 2 ||
+    !/^txr_[A-Za-z0-9]{1,64}$/.test(r.exclusive || '') ||
+    !/^txr_[A-Za-z0-9]{1,64}$/.test(r.inclusive || '')
+  )
+    reject(503, 'Checkout is not configured')
+  return r as GstRates
+}
+// Stripe Tax decides GST (Samuel, 16 Nov 2026: charge GST only to buyers in
+// Australia). It reads the billing address that Checkout asks for: GST 10%
+// for an address in Australia, where we are registered, and none for an
+// address abroad (an export). A subscription keeps automatic tax on each
+// later invoice. Without it, the fixed GST rate goes on every line,
+// wherever the buyer is.
+export function stripeTax(env: CheckoutEnv): boolean {
+  if (env.STRIPE_TAX === undefined) return false
+  if (env.STRIPE_TAX !== 'automatic') reject(503, 'Checkout is not configured')
+  return true
+}
+// The GST part of a Checkout session and of its one line. Box prices are
+// ex GST (exclusive); credit packs include GST (inclusive).
+export function checkoutTax(env: CheckoutEnv, behaviour: keyof GstRates) {
+  if (stripeTax(env))
+    return {
+      line: {},
+      session: {
+        automatic_tax: { enabled: true },
+        billing_address_collection: 'required' as const,
+        tax_id_collection: { enabled: true },
+      },
+    }
+  const gst = gstRates(env)
+  return { line: gst ? { tax_rates: [gst[behaviour]] } : {}, session: {} }
+}
+// Stripe Tax collects GST only where the account has a tax registration. A
+// live sale that takes money needs the active one for Australia, or no
+// buyer would pay GST.
+export async function australiaRegistered(stripe: Stripe): Promise<boolean> {
+  try {
+    const list = await stripe.tax.registrations.list({
+      status: 'active',
+      limit: 100,
+    })
+    return list.data.some((r) => r.country === 'AU')
+  } catch {
+    return false
+  }
+}
 // What the order may be sold as: the coupon of the account's grant for this
 // product, or none. In live mode a draft price sells only with a grant
 // (Samuel, 12 and 13 Nov 2026: draft prices are never sold; go-live drips
@@ -129,6 +258,30 @@ async function admit(
   if (live && product.price_state !== 'locked' && !coupon)
     reject(403, 'This product is not on sale yet')
   return coupon
+}
+// Box prices are ex GST, so a live sale that takes money needs the GST tax
+// rate. With no rate placed yet, only an order that never pays sells: its
+// coupon is 100% off forever, as Stripe (not our config) says. A part
+// discount or a first-invoice waiver would charge with no GST, so it is
+// refused. Called before the order row, so a refusal leaves nothing behind.
+async function requireGst(
+  env: CheckoutEnv,
+  stripe: Stripe,
+  live: boolean,
+  coupon: string | null | undefined
+) {
+  if (!live) return
+  if (stripeTax(env) ? await australiaRegistered(stripe) : gstRates(env)) return
+  if (coupon) {
+    const c = await stripe.coupons.retrieve(coupon)
+    if (
+      c.livemode === live &&
+      c.percent_off === 100 &&
+      c.duration === 'forever'
+    )
+      return
+  }
+  reject(503, 'Checkout is not configured')
 }
 function configured(env: CheckoutEnv) {
   const live = keyMode(env.STRIPE_SECRET_KEY)
@@ -262,10 +415,34 @@ async function createSession(
   // Stripe may prune keys after 24 hours. Never recreate an uncertain old effect.
   if (Date.now() - order.created_at >= 23 * 3600000)
     reject(409, 'Order expired. Contact support before starting again.')
+  // Versions 2 (embedded) and 3 (Stripe's page) replay their saved request.
+  if ((order.request_version ?? 1) >= 2) {
+    if (order.request_livemode !== Number(live))
+      reject(409, 'Order mode changed. Contact support.')
+    if (!order.request_params) reject(409, 'Order needs support reconciliation')
+    const session = await stripe.checkout.sessions.create(
+      JSON.parse(order.request_params!) as Stripe.Checkout.SessionCreateParams,
+      {
+        idempotencyKey: `checkout-v${order.request_version}-${order.id}`,
+        apiVersion: '2026-10-28.endive',
+      }
+    )
+    if (session.livemode !== live || session.metadata?.order_id !== order.id)
+      reject(502, 'Provider order mismatch')
+    await db
+      .prepare('UPDATE checkout_orders SET session_id = ? WHERE id = ?')
+      .bind(session.id, order.id)
+      .run()
+    return session
+  }
+  // Box prices are ex GST. A live sale that takes money must add GST 10%.
+  await requireGst(env, stripe, live, order.coupon)
+  const tax = checkoutTax(env, 'exclusive')
   const session = await stripe.checkout.sessions.create(
     {
       mode: 'subscription',
-      line_items: [{ price: order.price_id, quantity: 1 }],
+      line_items: [{ price: order.price_id, quantity: 1, ...tax.line }],
+      ...tax.session,
       client_reference_id: order.id,
       metadata: { order_id: order.id },
       subscription_data: { metadata: { order_id: order.id } },
@@ -496,9 +673,9 @@ async function webhook(
   // A signed reference is still not build authority. Backend re-fetches all facts.
   if (!orderId || !subscriptionId) reject(400, 'Missing order reference')
   const order = await db
-    .prepare('SELECT id FROM checkout_orders WHERE id = ?')
+    .prepare('SELECT id, sku FROM checkout_orders WHERE id = ?')
     .bind(orderId!)
-    .first()
+    .first<{ id: string; sku: string }>()
   if (!order) reject(400, 'Unknown order')
   const writes = [
     db
@@ -512,9 +689,13 @@ async function webhook(
       )
       .bind(event.id),
   ]
+  // Why the customer left, saved with the receipt (cancel-feedback.ts).
+  const cancel = cancelWrite(db, event, orderId!)
+  if (cancel) writes.push(cancel)
   // The first paid invoice marks the order paid (a record only: the build
   // still re-reads Stripe).
-  if (event.type === 'invoice.paid')
+  const marksPaid = event.type === 'invoice.paid' ? writes.length : -1
+  if (marksPaid >= 0)
     writes.push(
       db
         .prepare(
@@ -522,10 +703,37 @@ async function webhook(
         )
         .bind(Date.now(), orderId!)
     )
-  await db.batch(writes)
+  const done = await db.batch(writes)
+  // Tell Samuel once per order, when this event is the one that marked it
+  // paid (errors.ts reportPurchase). A Stripe retry finds paid_at set and
+  // sends nothing.
+  if (marksPaid >= 0 && done[marksPaid]?.meta?.changes === 1)
+    await reportPurchase(
+      { id: orderId!, sku: order!.sku, live },
+      env as ErrorsEnv
+    )
   if (event.type === 'invoice.paid') await openAccount(db, orderId!, accounts)
   // Failure after commit returns 503: Stripe retry or scheduled replay drains SAME queue.
   await flushCheckoutOutbox(env)
+  // A paid plan's account is metered from now on, and each paid month adds
+  // its AI allowance (credits.ts meterOrder). Only a lost allowance fails
+  // this webhook (503), so Stripe sends it again; the writes above repeat
+  // safely.
+  if (event.type === 'invoice.paid') {
+    const invoice = event.data.object
+    const period = invoice.lines?.data?.[0]?.period
+    await meterOrder(
+      env as CreditsEnv,
+      orderId!,
+      invoice.id && period
+        ? {
+            invoice: invoice.id,
+            start: period.start * 1000,
+            end: period.end * 1000,
+          }
+        : undefined
+    )
+  }
   return json({ received: true })
 }
 export async function handleCheckout(
@@ -553,6 +761,12 @@ export async function handleCheckout(
     if (request.headers.get('origin') !== env.CHECKOUT_ORIGIN)
       reject(403, 'Origin not allowed')
     if (path === '/checkout/orders') {
+      // Live plans sell only in the console, where the buyer sees the
+      // price, GST, AI limit and cancel terms first (#1380). This
+      // anonymous route keeps only sandbox orders, so a locked price can
+      // never sell here without those terms.
+      if (live)
+        reject(410, 'Plans are in the console. Sign in and create an agent.')
       const body = await input(request)
       if (
         !body ||
@@ -561,8 +775,6 @@ export async function handleCheckout(
         reject(400, 'Only a catalogue selection is accepted')
       const product = catalogue(env).find((p) => p.sku === body.sku)
       if (!product) reject(400, 'Select an available product')
-      // No account yet, so no grant: in live mode only a locked price sells.
-      await admit(env, db, live, product!, null)
       await verifyHuman(request, env, body.turnstile_token)
       // Admit a valid price once; recovery must replay the immutable order
       // even if the price is later archived after a successful, unseen effect.
@@ -570,7 +782,8 @@ export async function handleCheckout(
       if (
         price.livemode !== live ||
         !price.active ||
-        price.type !== 'recurring'
+        price.type !== 'recurring' ||
+        !shownPrice(product!, price)
       )
         reject(503, 'Subscription price unavailable')
       const id = crypto.randomUUID()
@@ -631,64 +844,213 @@ export type AccountOrderInput = {
   uid: string
   sku: string
   agentName: string
+  requestId: string
 }
 
+// The public key is non-secret, but must be deliberately placed for this account.
+function publishableKey(env: CheckoutEnv) {
+  const live = keyMode(env.STRIPE_SECRET_KEY)
+  const key = env.STRIPE_PUBLISHABLE_KEY || ''
+  if (
+    live === null ||
+    !new RegExp('^pk_' + (live ? 'live' : 'test') + '_[A-Za-z0-9]+$').test(key)
+  )
+    reject(503, 'Embedded checkout is not configured')
+  return key
+}
+async function buyerLimit(env: CheckoutEnv, uid: string) {
+  if (!env.CHECKOUT_LIMITER) reject(503, 'Checkout protection unavailable')
+  if (
+    !(await env.CHECKOUT_LIMITER!.limit({ key: await hash('uid:' + uid) }))
+      .success
+  )
+    reject(429, 'Too many requests. Try again later.')
+}
 export async function createAccountOrder(
   env: CheckoutEnv,
   input: AccountOrderInput
-): Promise<{ order_id: string; url: string }> {
+): Promise<{ order_id: string }> {
   const { db, stripe, live } = configured(env)
-  if (!env.CHECKOUT_LIMITER) reject(503, 'Checkout protection unavailable')
+  publishableKey(env)
+  await buyerLimit(env, input.uid)
   if (
-    !(
-      await env.CHECKOUT_LIMITER!.limit({ key: await hash('uid:' + input.uid) })
-    ).success
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
+      input.requestId || ''
+    )
   )
-    reject(429, 'Too many requests. Try again later.')
+    reject(400, 'A purchase request ID is required')
+  const scope = input.accountId || 'first'
+  const selection = JSON.stringify([
+    scope,
+    input.sku,
+    input.agentName,
+    input.accountName ?? null,
+  ])
+  const find = () =>
+    db
+      .prepare(
+        'SELECT * FROM checkout_orders WHERE created_by = ? AND request_id = ?'
+      )
+      .bind(input.uid, input.requestId)
+      .first<Order>()
+  const existing = await find()
+  if (existing) {
+    if (existing.selection !== selection)
+      reject(409, 'Purchase request already used for another selection')
+    return { order_id: existing.id }
+  }
   const product = catalogue(env).find((p) => p.sku === input.sku)
   if (!product) reject(400, 'Select an available product')
   const coupon = await admit(env, db, live, product!, input.accountId)
+  await requireGst(env, stripe, live, coupon)
   const price = await stripe.prices.retrieve(product!.price_id)
-  if (price.livemode !== live || !price.active || price.type !== 'recurring')
+  if (
+    price.livemode !== live ||
+    !price.active ||
+    price.type !== 'recurring' ||
+    !shownPrice(product!, price)
+  )
     reject(503, 'Subscription price unavailable')
-  const order: Order = {
-    id: crypto.randomUUID(),
-    // No capability cookie: the signed-in Owner is the authority. The hash
-    // of a random value no one holds keeps the column's meaning.
-    capability_hash: await hash(crypto.randomUUID()),
-    sku: product!.sku,
-    price_id: product!.price_id,
-    created_at: Date.now(),
-    origin: env.CHECKOUT_ORIGIN!,
-    session_id: null,
-    account_id: input.accountId,
-    coupon,
+  const id = crypto.randomUUID()
+  const tax = checkoutTax(env, 'exclusive')
+  // Every provider-create parameter is fixed BEFORE any subscription effect.
+  // Retries do not read a changed catalogue, grant, origin or tax configuration.
+  // Version 3 (Samuel, 17 Nov 2026): Stripe's own full payment page, not
+  // the embedded form of version 2. The buyer comes back to the order page
+  // when done, or to the plan page on cancel. Version 2 orders keep their
+  // embedded session.
+  const back =
+    env.CHECKOUT_ORIGIN! +
+    '/purchase/' +
+    id +
+    (input.accountId ? '?account=' + input.accountId : '')
+  const params: Stripe.Checkout.SessionCreateParams = {
+    mode: 'subscription',
+    ui_mode: 'hosted_page',
+    line_items: [{ price: product!.price_id, quantity: 1, ...tax.line }],
+    ...tax.session,
+    client_reference_id: id,
+    metadata: { order_id: id },
+    subscription_data: { metadata: { order_id: id } },
+    ...(coupon ? { discounts: [{ coupon }] } : {}),
+    payment_method_collection: 'if_required',
+    adaptive_pricing: { enabled: false },
+    success_url: back,
+    cancel_url:
+      env.CHECKOUT_ORIGIN! + (input.accountId ? '/create-agent' : '/'),
   }
   await db
     .prepare(
-      'INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin, account_id, created_by, agent_name, account_name, coupon) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      'INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin, account_id, created_by, agent_name, account_name, coupon, request_version, request_params, request_id, selection, request_livemode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 3, ?, ?, ?, ?) ON CONFLICT(created_by, request_id) DO NOTHING'
     )
     .bind(
-      order.id,
-      order.capability_hash,
-      order.sku,
-      order.price_id,
-      order.created_at,
-      order.origin,
+      id,
+      await hash(crypto.randomUUID()),
+      product!.sku,
+      product!.price_id,
+      Date.now(),
+      env.CHECKOUT_ORIGIN!,
       input.accountId,
       input.uid,
       input.agentName,
       input.accountId ? null : (input.accountName ?? null),
-      coupon
+      coupon,
+      JSON.stringify(params),
+      input.requestId,
+      selection,
+      Number(live)
     )
     .run()
-  const session = await createSession(order, env, '/?order=' + order.id)
+  const saved = (await find())!
+  if (saved.selection !== selection)
+    reject(409, 'Purchase request already used for another selection')
+  return { order_id: saved.id }
+}
+
+export type OrderSession =
+  | { state: 'embedded'; client_secret: string; publishable_key: string }
+  | { state: 'hosted'; url: string }
+  | { state: 'complete' | 'expired' }
+// Only the exact first buyer OR a currently authorized account Owner may call.
+// Never expose this response from the member-visible status endpoint.
+export async function resumeAccountOrder(
+  env: CheckoutEnv,
+  uid: string,
+  orderId: string,
+  accountId?: string
+): Promise<OrderSession> {
+  const { db, stripe, live } = configured(env)
+  await buyerLimit(env, uid)
+  const order = await db
+    .prepare(
+      accountId
+        ? 'SELECT * FROM checkout_orders WHERE id = ? AND account_id = ?'
+        : 'SELECT * FROM checkout_orders WHERE id = ? AND created_by = ? AND account_name IS NOT NULL'
+    )
+    .bind(orderId, accountId || uid)
+    .first<Order>()
+  if (!order) reject(404, 'Order not found')
+  const version = order!.request_version ?? 1
+  // Version 2 is the embedded form; versions 1 and 3 are Stripe's own page.
+  const embedded = version === 2
+  // Historical NULL-session rows may already have a hosted effect. Their tax
+  // snapshot is unknown: reconcile, never change their body, key or UI mode.
+  if (version < 2 && !order!.session_id)
+    reject(
+      409,
+      'Legacy checkout needs support reconciliation. Do not start another order.'
+    )
+  if (version >= 2) {
+    if (embedded) publishableKey(env)
+    if (order!.request_livemode !== Number(live))
+      reject(409, 'Order mode changed. Contact support.')
+  }
+  const sessionId = order!.session_id || (await createSession(order!, env)).id
+  const session = await stripe.checkout.sessions.retrieve(sessionId, {
+    expand: ['line_items'],
+  })
+  if (
+    session.livemode !== live ||
+    session.mode !== 'subscription' ||
+    session.metadata?.order_id !== orderId ||
+    session.line_items?.data.length !== 1 ||
+    session.line_items.data[0].price?.id !== order!.price_id ||
+    session.line_items.data[0].quantity !== 1
+  )
+    reject(502, 'Provider order mismatch')
+  if (session.ui_mode !== (embedded ? 'embedded_page' : 'hosted_page'))
+    reject(502, 'Provider presentation mismatch')
+  if (session.status === 'complete') return { state: 'complete' }
+  if (session.status === 'expired') return { state: 'expired' }
+  if (session.status !== 'open') reject(502, 'Unexpected provider state')
+  if (embedded) {
+    if (session.ui_mode !== 'embedded_page' || !session.client_secret)
+      reject(502, 'Provider presentation mismatch')
+    return {
+      state: 'embedded',
+      client_secret: session.client_secret!,
+      publishable_key: publishableKey(env),
+    }
+  }
   if (
     !session.url ||
     new URL(session.url).origin !== 'https://checkout.stripe.com'
   )
-    reject(409, 'Checkout is closed. Check payment status.')
-  return { order_id: order.id, url: session.url! }
+    reject(502, 'Provider presentation mismatch')
+  return { state: 'hosted', url: session.url! }
+}
+async function setupStatus(db: D1Database, orderId: string) {
+  const row = await db
+    .prepare('SELECT state FROM runner_orders WHERE order_id = ?')
+    .bind(orderId)
+    .first<{ state: string }>()
+  return row?.state === 'built'
+    ? 'ready'
+    : row?.state === 'building'
+      ? 'in_progress'
+      : row?.state === 'halted'
+        ? 'stopped'
+        : 'pending'
 }
 
 export async function accountOrderStatus(
@@ -702,7 +1064,10 @@ export async function accountOrderStatus(
     .bind(orderId, accountId)
     .first<Order>()
   if (!order) reject(404, 'Order not found')
-  return status(order!, stripe, live)
+  return {
+    ...(await status(order!, stripe, live)),
+    setup: await setupStatus(db, orderId),
+  }
 }
 
 // A first box's order, read by its buyer. account_id is set once the first
@@ -721,10 +1086,53 @@ export async function firstBoxStatus(
   return {
     ...(await status(order!, stripe, live)),
     account_id: order!.account_id,
+    // A safe route hint for old /?order= returns, not payment authority.
+    purchase_account: order!.account_name ? null : order!.account_id,
+    setup: await setupStatus(db, orderId),
   }
 }
 
-export function accountProducts(env: CheckoutEnv) {
-  configured(env)
-  return catalogue(env).map(({ sku, label }) => ({ sku, label }))
+// The plan list amount is the amount Stripe charges, or no order starts.
+function shownPrice(product: Product, price: Stripe.Price) {
+  return (
+    product.price_aud_month == null ||
+    (price.currency === 'aud' &&
+      price.unit_amount === Math.round(product.price_aud_month * 100))
+  )
+}
+
+export async function accountProducts(
+  env: CheckoutEnv,
+  accountId: string | null = null
+): Promise<Offer[]> {
+  const { db, live } = configured(env)
+  const automatic = stripeTax(env)
+  const gst = automatic || gstRates(env) ? 10 : 0
+  const cancel = /^bpc_[A-Za-z0-9]{1,64}$/.test(env.PORTAL_CONFIGURATION || '')
+  // The same rule as admit(): live, a draft price sells only with a grant.
+  const granted = new Set<string>()
+  if (live && accountId) {
+    const known = coupons(env)
+    const { results } = await db
+      .prepare('SELECT sku, promotion FROM account_grants WHERE account_id = ?')
+      .bind(accountId)
+      .all<{ sku: string; promotion: string }>()
+    for (const g of results ?? [])
+      if (known[g.promotion]?.products.includes(g.sku)) granted.add(g.sku)
+  }
+  return catalogue(env).map((p) => ({
+    sku: p.sku,
+    label: p.label,
+    ...(p.price_aud_month != null
+      ? {
+          price_aud_month: p.price_aud_month,
+          gst_percent: gst,
+          ...(gst && automatic ? { gst_australia_only: true } : {}),
+        }
+      : {}),
+    ...(p.summary ? { summary: p.summary } : {}),
+    ...(p.router_budget_aud_month != null ? { ai_allowance: true } : {}),
+    cancel_anytime: cancel,
+    on_sale: !live || p.price_state === 'locked' || granted.has(p.sku),
+  }))
 }

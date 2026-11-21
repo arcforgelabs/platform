@@ -13,24 +13,80 @@ const claws: Claw[] = [
 
 describe('Agents page', () => {
   it('opens each agent at its own address in a new tab', async () => {
-    const s = await renderRoute('/', { claws })
+    const s = await renderRoute('/agents', { claws })
     await expect.element(s.getByText('Acme assistant')).toBeVisible()
     const open = s.getByRole('link', { name: 'Open' })
     await expect.element(open).toHaveAttribute('href', claws[0].url)
     await expect.element(open).toHaveAttribute('target', '_blank')
   })
 
-  it('offers Export on every agent', async () => {
-    const s = await renderRoute('/', { claws })
-    await s.getByRole('button', { name: 'Export Acme assistant' }).click()
-    // Production has no export route yet: it says so instead of pretending.
+  it('opens backups for the selected agent from its menu', async () => {
+    const s = await renderRoute('/agents', {
+      claws,
+      backups: [
+        {
+          claw: 'acme',
+          label: 'Acme assistant',
+          state: 'on',
+          every: '6 h',
+          keeps: '30 days',
+          points: [],
+        },
+      ],
+    })
+    await s.getByRole('button', { name: 'More for Acme assistant' }).click()
+    await s.getByRole('menuitem', { name: 'View backups' }).click()
     await expect
-      .element(s.getByText(/Backups are not connected yet/))
+      .element(s.getByRole('button', { name: 'Back up now' }))
       .toBeVisible()
+    expect(s.router.state.location.pathname).toBe('/agents')
+  })
+
+  it('offers no management menu on an agent the person does not manage', async () => {
+    const user = await renderRoute('/agents', { claws, backups: [] })
+    await expect.element(user.getByRole('link', { name: 'Open' })).toBeVisible()
+    await expect
+      .element(user.getByRole('button', { name: 'More for Acme assistant' }))
+      .not.toBeInTheDocument()
+  })
+
+  it('shows a running update and offers no second one meanwhile', async () => {
+    const box = {
+      claw: 'acme',
+      label: 'Acme assistant',
+      state: 'on',
+      every: '6 h',
+      keeps: '7 daily, 4 weekly, 12 monthly',
+      points: [],
+    }
+    const s = await renderRoute('/agents', {
+      claws,
+      backups: [
+        {
+          ...box,
+          job: { kind: 'update', state: 'running' },
+          update: { state: 'running', at: '2026-11-18T08:00:00Z' },
+        },
+      ],
+    })
+    await expect.element(s.getByText('OpenClaw update running')).toBeVisible()
+    await s.getByRole('button', { name: 'More for Acme assistant' }).click()
+    // One job at a time: no second update while this one runs.
+    await expect
+      .element(s.getByRole('menuitem', { name: 'Update OpenClaw' }))
+      .toHaveAttribute('aria-disabled', 'true')
   })
 
   it('tells a person with no agents how to get one', async () => {
-    const s = await renderRoute('/', { claws: [] })
+    const s = await renderRoute('/agents', {
+      claws: [],
+      me: {
+        email: 'jordan@acme.example',
+        name: 'Jordan',
+        accountsUrl: null,
+        accounts: [{ id: 'c7k2mq', name: 'Acme', role: 'owner' }],
+      },
+    })
     await expect
       .element(
         s.getByText(
@@ -40,7 +96,11 @@ describe('Agents page', () => {
       .toBeVisible()
     await expect
       .element(s.getByRole('link', { name: 'Create agent' }))
-      .toHaveAttribute('href', '/buy')
+      .toHaveAttribute('href', '/create-agent')
+    await s.getByRole('link', { name: 'Create agent' }).click()
+    await expect
+      .element(s.getByRole('heading', { name: 'Create an agent' }))
+      .toBeVisible()
   })
 
   it('finds an agent by name and keeps the list view on this device', async () => {
@@ -48,13 +108,15 @@ describe('Agents page', () => {
       ...claws,
       { name: 'ops', label: 'Acme ops', url: 'https://ops.example.test/' },
     ]
-    const s = await renderRoute('/', { claws: two })
+    const s = await renderRoute('/agents', { claws: two })
     await s.getByRole('searchbox').fill('ops')
     await expect.element(s.getByText('Acme ops')).toBeVisible()
     await expect.element(s.getByText('Acme assistant')).not.toBeInTheDocument()
 
     await s.getByRole('tab', { name: 'List' }).click()
-    await expect.element(s.getByRole('table')).toBeInTheDocument()
+    await expect
+      .element(s.getByRole('list', { name: 'Agents', exact: true }))
+      .toBeInTheDocument()
     expect(localStorage.getItem('agents-view')).toBe('list')
     localStorage.removeItem('agents-view')
 
@@ -71,13 +133,10 @@ describe('Agents page', () => {
       name: 'jordan',
       accountsUrl: 'https://accounts.example.test/realms/arcforge/account',
     }
-    const s = await renderRoute('/', { claws, me })
+    const s = await renderRoute('/agents', { claws, me })
     await expect
       .element(s.getByRole('link', { name: 'Set up' }))
-      .toHaveAttribute(
-        'href',
-        'https://accounts.example.test/realms/arcforge/account/account-security/signing-in'
-      )
+      .toHaveAttribute('href', '/settings/security')
     await s.getByRole('button', { name: 'Skip' }).click()
     await expect
       .element(s.getByText('Turn on two-step sign-in.'))
@@ -94,7 +153,7 @@ describe('Agents page', () => {
       accountsUrl: 'https://accounts.example.test/realms/arcforge/account',
       accounts: [{ id: 'c7k2mq', name: 'Acme', role: 'owner' as const }],
     }
-    const s = await renderRoute('/', { claws, me })
+    const s = await renderRoute('/agents', { claws, me })
     await expect
       .element(s.getByText('You are an Owner.', { exact: false }))
       .toBeVisible()
@@ -113,7 +172,7 @@ describe('Agents page', () => {
       secondStep: true,
       accounts: [{ id: 'c7k2mq', name: 'Acme', role: 'admin' as const }],
     }
-    const s = await renderRoute('/', { claws, me })
+    const s = await renderRoute('/agents', { claws, me })
     await expect.element(s.getByRole('heading').first()).toBeVisible()
     expect(s.getByRole('button', { name: 'Skip' }).elements()).toHaveLength(0)
   })

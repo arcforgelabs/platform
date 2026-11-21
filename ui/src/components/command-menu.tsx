@@ -70,6 +70,22 @@ export function CommandMenu() {
               })}
             </CommandGroup>
           ))}
+          {sidebarData.sections.map((section) => (
+            <CommandGroup key={section.title} heading={section.title}>
+              {section.items.map((item) => (
+                <CommandItem
+                  key={item.url}
+                  value={item.title}
+                  onSelect={() => runCommand(() => navigate({ to: item.url }))}
+                >
+                  <div className='flex size-4 items-center justify-center'>
+                    <ArrowRight className='size-2 text-muted-foreground/80' />
+                  </div>
+                  {item.title}
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          ))}
           <CommandSeparator />
           <CommandGroup heading='Theme'>
             <CommandItem onSelect={() => runCommand(() => setMode('light'))}>

@@ -61,6 +61,15 @@ class Job(unittest.TestCase):
                     self.assertEqual(m.main(["runner-token", "main"]), 0)
                 self.assertEqual(seen, [("gateway-role", True)])
                 self.assertEqual(placed.call_args.args[1], {"PATH": "/fixed/bin", "HOME": "/root", "LANG": "C.UTF-8"})
+                # account-values writes apply/console.env: it holds the console lock, and gets the owner of the OpenBao sign-in.
+                seen.clear()
+                loaded = []
+                rs.load = lambda name, path: (loaded.append((name, path)) or (tt if name == "platform_github_token" else ps))
+                with patch.object(m, "account_values", return_value=0) as placed:
+                    self.assertEqual(m.main(["account-values", "b" * 40]), 0)
+                self.assertEqual(seen, [("console", False), ("gateway-role", True)])
+                self.assertEqual(loaded[-1], ("platform_gateway_deployment", m.TOOLS + "/sbin/platform-customer-gateway"))
+                self.assertIs(placed.call_args.args[2], ps)
                 with patch.object(m.subprocess, "run", return_value=types.SimpleNamespace(stdout="platform-apply-console-1700000000-42.service loaded active running x")), self.assertRaises(ValueError):
                     m.main(["migrate", "main"])
                 rs.resolve = lambda *args: (_ for _ in ()).throw(ValueError("off-main"))
@@ -72,8 +81,10 @@ class Job(unittest.TestCase):
 class StripeValues(unittest.TestCase):
     COUPONS = {"arcforge-team-server": {"coupon": "Zk3_xY-9", "products": ["team-server"]}}
 
-    def outputs(self, secret="whsec_" + "a1" * 20, prices=None, packs=None, coupons=COUPONS):
-        return json.dumps({"promotion_coupons": {"value": coupons}, "webhook_secret": {"sensitive": True, "value": secret},
+    GST = {"exclusive": "txr_1AbCd", "inclusive": "txr_2AbCd"}
+
+    def outputs(self, secret="whsec_" + "a1" * 20, prices=None, packs=None, coupons=COUPONS, gst=None, portal=None):
+        return json.dumps({"promotion_coupons": {"value": coupons}, "gst_tax_rates": {"value": gst}, "portal_configuration_id": {"value": portal}, "webhook_secret": {"sensitive": True, "value": secret},
                            "box_price_ids": {"value": prices if prices is not None else {"team-server": "price_2AbCdEfGh", "personal": "price_1AbCdEfGh"}},
                            "credit_packs": {"value": packs if packs is not None else [{"sku": "credits-20", "label": "A$20 credits", "price_id": "price_3AbCdEfGh", "price_cents": 2000, "commit_cents": 1818}]}}).encode()
 
@@ -101,12 +112,50 @@ class StripeValues(unittest.TestCase):
         self.assertEqual(json.loads(calls[3][2])[0]["commit_cents"], 1818)
         self.assertEqual(calls[1][2], '{"personal":"price_1AbCdEfGh","team-server":"price_2AbCdEfGh"}')
 
+    def test_places_the_gst_tax_rates_in_both_console_files_once_made(self):
+        calls = []
+        def run(cmd, **kw):
+            if cmd[0] == m.PLATFORM_TOFU:
+                return types.SimpleNamespace(returncode=0, stdout=self.outputs(gst=self.GST))
+            calls.append((cmd[1], cmd[2], kw["input"].decode()))
+            return types.SimpleNamespace(returncode=0)
+        with patch.object(m.subprocess, "run", side_effect=run), contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(m.stripe_values("/trusted", {}), 0)
+        self.assertEqual([c for c in calls if c[1] == "TF_VAR_gst_tax_rates"],
+                         [("apply/console.env", "TF_VAR_gst_tax_rates", '{"exclusive":"txr_1AbCd","inclusive":"txr_2AbCd"}'),
+                          ("plan/console.env", "TF_VAR_gst_tax_rates", '{"exclusive":"txr_1AbCd","inclusive":"txr_2AbCd"}')])
+        self.assertIn("GST tax rates placed", out.getvalue())
+
+    def test_places_the_portal_configuration_in_both_console_files_once_made(self):
+        calls = []
+        def run(cmd, **kw):
+            if cmd[0] == m.PLATFORM_TOFU:
+                return types.SimpleNamespace(returncode=0, stdout=self.outputs(gst=self.GST, portal="bpc_1AbCd"))
+            calls.append((cmd[1], cmd[2], kw["input"].decode()))
+            return types.SimpleNamespace(returncode=0)
+        with patch.object(m.subprocess, "run", side_effect=run), contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(m.stripe_values("/trusted", {}), 0)
+        self.assertEqual([c for c in calls if c[1] == "TF_VAR_portal_configuration"],
+                         [("apply/console.env", "TF_VAR_portal_configuration", "bpc_1AbCd"),
+                          ("plan/console.env", "TF_VAR_portal_configuration", "bpc_1AbCd")])
+        self.assertIn("portal placed", out.getvalue())
+        calls.clear()
+        def bad(cmd, **kw):
+            if cmd[0] == m.PLATFORM_TOFU:
+                return types.SimpleNamespace(returncode=0, stdout=self.outputs(portal="cs_evil"))
+            calls.append(cmd)
+            return types.SimpleNamespace(returncode=0)
+        with patch.object(m.subprocess, "run", side_effect=bad), self.assertRaises(ValueError):
+            m.stripe_values("/trusted", {})
+        self.assertEqual(calls, [])
+
     def test_refuses_missing_or_malformed_outputs_before_any_write(self):
         for data in (self.outputs(secret=None), self.outputs(secret="sk_test_x"), self.outputs(prices={}),
                      self.outputs(prices={"personal": "prod_1AbCdEfGh"}), self.outputs(prices={"Bad Key": "price_1AbCdEfGh"}), self.outputs(packs=[]),
                      self.outputs(coupons=None), self.outputs(coupons={"deal": {"coupon": "a b", "products": ["x"]}}),
                      self.outputs(coupons={"deal": {"coupon": "co_1", "products": []}}),
-                     self.outputs(coupons={"deal": {"coupon": "co_1", "products": ["x"], "code": "GUESS"}})):
+                     self.outputs(coupons={"deal": {"coupon": "co_1", "products": ["x"], "code": "GUESS"}}),
+                     self.outputs(gst={"exclusive": "txr_1AbCd"}), self.outputs(gst={"exclusive": "10", "inclusive": "txr_2AbCd"})):
             def run(cmd, data=data, **kw):
                 if cmd[0] == m.PLATFORM_TOFU:
                     return types.SimpleNamespace(returncode=0, stdout=data)
@@ -144,6 +193,299 @@ class RunnerToken(unittest.TestCase):
 
 
 TOKEN_EXTRA = RunnerToken.TOKEN
+
+
+class AccountValues(unittest.TestCase):
+    CLIENT = {"client_id": "console-accounts", "client_secret": "Kc5ecret" * 4}
+    ACCESS = {"client_id": "0123456789abcdef0123456789abcdef.access", "client_secret": "acce55" * 10}
+    ORIGIN = "https://accounts-admin.arcforge.au"
+
+    def setUp(self):
+        # The real place-key's forms: the job checks all four values with them before any write.
+        p = patch.object(m, "PLACE_KEY", str(PATH.parents[4] / "scripts/gateway/place-key")); p.start(); self.addCleanup(p.stop)
+        self.kv = {m.ACCOUNT_CLIENT: dict(self.CLIENT), m.ACCOUNT_ACCESS: dict(self.ACCESS)}
+        self.origin, self.tofu_code, self.refuse_at, self.calls, self.sessions = self.ORIGIN, 0, None, [], []
+
+        @contextlib.contextmanager
+        def openbao():
+            self.sessions.append("open")
+
+            def request(method, path, body=None, missing=False):
+                self.assertEqual((method, body, missing), ("GET", None, True))  # this job only reads
+                self.assertTrue(path.startswith("secret/data/"))
+                data = self.kv.get(path[len("secret/data/"):])
+                return None if data is None else {"data": {"data": data}}
+            try:
+                yield request
+            finally:
+                self.sessions.append("closed")
+        import re
+        self.owner = types.SimpleNamespace(openbao=openbao, VALUE=re.compile(r"[\x21-\x7e]{1,4096}"),
+                                           kv_data=lambda reply: reply["data"]["data"])
+
+    def run_cmd(self, cmd, **kw):
+        if cmd[0] == m.PLATFORM_TOFU:
+            self.assertEqual(cmd[1:], ["output", "tofu/keycloak-host"])
+            return types.SimpleNamespace(returncode=self.tofu_code, stdout=json.dumps(
+                {"admin_api_origin": {"value": self.origin}, "admin_api_service_token": {"sensitive": True, "value": {"client_secret": "state-only"}}}).encode())
+        self.assertEqual((cmd[0], cmd[1], cmd[3:]), (m.PLACE_KEY, "apply/console.env", ["--replace"]))
+        for secret in (self.CLIENT["client_secret"], self.ACCESS["client_secret"], self.ACCESS["client_id"]):
+            self.assertNotIn(secret, " ".join(cmd))
+        self.calls.append((cmd[2], kw["input"].decode()))
+        return types.SimpleNamespace(returncode=1 if cmd[2] == self.refuse_at else 0)
+
+    def job(self):
+        with patch.object(m.subprocess, "run", side_effect=self.run_cmd), contextlib.redirect_stdout(io.StringIO()) as out, \
+             contextlib.redirect_stderr(io.StringIO()) as err:
+            try:
+                return m.account_values("/trusted", {}, self.owner)
+            finally:
+                self.out = out.getvalue() + err.getvalue()
+                for secret in (self.CLIENT["client_secret"], self.ACCESS["client_secret"], self.ACCESS["client_id"], "state-only"):
+                    self.assertNotIn(secret, self.out)
+
+    def test_places_the_four_values_on_stdin_only_and_never_prints_one(self):
+        self.assertEqual(self.job(), 0)
+        self.assertEqual(self.calls, [("TF_VAR_keycloak_admin_origin", self.ORIGIN),
+                                      ("TF_VAR_keycloak_client_secret", self.CLIENT["client_secret"]),
+                                      ("TF_VAR_keycloak_access_client_id", self.ACCESS["client_id"]),
+                                      ("TF_VAR_keycloak_access_client_secret", self.ACCESS["client_secret"])])
+        self.assertEqual(self.sessions, ["open", "closed"])  # the OpenBao sign-in ends before any write
+        self.assertIn("are placed in apply/console.env; run a console apply next", self.out)
+
+    def test_each_missing_part_stops_the_job_with_its_own_cause_before_any_write(self):
+        def no_origin():
+            self.origin = ""
+
+        def other_origin():
+            self.origin = "https://accounts-admin.example.com"
+
+        def tofu_failed():
+            self.tofu_code = 1
+
+        def no_client():
+            del self.kv[m.ACCOUNT_CLIENT]
+
+        def no_access():
+            del self.kv[m.ACCOUNT_ACCESS]
+
+        def more_fields():
+            self.kv[m.ACCOUNT_ACCESS]["note"] = "x"
+
+        def not_text():
+            self.kv[m.ACCOUNT_ACCESS]["client_secret"] = 7
+
+        def other_client():
+            self.kv[m.ACCOUNT_CLIENT]["client_id"] = "console"
+
+        def last_value_bad():  # OpenBao takes it, place-key would not: no value is written
+            self.kv[m.ACCOUNT_ACCESS]["client_secret"] = "short"
+        for change, said in ((last_value_bad, "the value for TF_VAR_keycloak_access_client_secret is not in the form place-key takes"),
+                             (no_origin, "tofu/keycloak-host has no admin API address"), (other_origin, "has no admin API address"),
+                             (tofu_failed, "could not read tofu/keycloak-host's outputs"),
+                             (no_client, "OpenBao has no secret/keycloak-customer/console-accounts-client; run platform-keycloak console-handoff first"),
+                             (no_access, "OpenBao has no secret/keycloak-customer/admin-api-token"),
+                             (more_fields, "admin-api-token does not hold exactly client_id and client_secret"),
+                             (not_text, "does not hold exactly client_id and client_secret"),
+                             (other_client, "is not the client console-accounts")):
+            with self.subTest(change=change.__name__):
+                self.setUp()
+                change()
+                with self.assertRaisesRegex(m.Refused, said + ".*nothing changed"):
+                    self.job()
+                self.assertEqual(self.calls, [])
+
+    def test_a_value_that_place_key_refuses_says_how_many_are_placed(self):
+        self.refuse_at = "TF_VAR_keycloak_admin_origin"
+        with self.assertRaisesRegex(m.Refused, "place-key did not take TF_VAR_keycloak_admin_origin; nothing changed"):
+            self.job()
+        self.setUp()
+        self.refuse_at = "TF_VAR_keycloak_access_client_id"
+        with self.assertRaisesRegex(m.Refused, "place-key did not take TF_VAR_keycloak_access_client_id; 2 of 4 values are placed"):
+            self.job()
+        self.assertEqual(len(self.calls), 3)
+
+    def test_the_real_place_key_takes_each_value_of_the_job(self):
+        import importlib.machinery as machinery
+        root = PATH.parents[4]
+        loader = machinery.SourceFileLoader("place_key_real", str(root / "scripts/gateway/place-key"))
+        pk = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(pk)
+        for name, value in (("TF_VAR_keycloak_admin_origin", self.ORIGIN), ("TF_VAR_keycloak_client_secret", self.CLIENT["client_secret"]),
+                            ("TF_VAR_keycloak_access_client_id", self.ACCESS["client_id"]),
+                            ("TF_VAR_keycloak_access_client_secret", self.ACCESS["client_secret"])):
+            self.assertIn(name, pk.NAMES)
+            self.assertIn(name, pk.CONSOLE_ACCOUNT_NAMES)
+            self.assertTrue(pk.VALUE_RES.get(name, pk.VALUE_RE).match(value), name)
+        self.assertTrue(m.ORIGIN.fullmatch(self.ORIGIN) and pk.VALUE_RES["TF_VAR_keycloak_admin_origin"].match(self.ORIGIN))
+
+    def test_the_owner_tool_has_what_the_job_uses(self):
+        # The job loads platform-customer-gateway on the gateway; the tests above use a stand-in.
+        loader = importlib.machinery.SourceFileLoader("customer_gateway_real", str(PATH.parent / "platform-customer-gateway"))
+        owner = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(owner)
+        self.assertTrue(callable(owner.openbao) and callable(owner.kv_data) and hasattr(owner.VALUE, "fullmatch"))
+
+
+class FakeMetronome:
+    """The Metronome calls the job makes, on an in-memory account."""
+    AUD = "876f700e-bb2a-48d4-85e6-aa30f23fa150"
+
+    def __init__(self):
+        self.n = 0
+        self.metrics, self.products, self.cards, self.rates, self.writes = [], [], [], [], []
+        self.types = [{"id": "2714e483-4ff1-48e4-9e25-ac732e8f24f2", "name": "USD (cents)", "is_currency": True},
+                      {"id": self.AUD, "name": "AUD", "is_currency": True}]
+
+    def uuid(self):
+        self.n += 1
+        return f"00000000-0000-4000-8000-{self.n:012d}"
+
+    def __call__(self, path, body=None):
+        base, _, query = path.partition("?")
+        if base == "/v1/credit-types/list":
+            # Two pages: the job must follow next_page.
+            return {"data": self.types[:1], "next_page": "p2"} if "next_page" not in query else {"data": self.types[1:]}
+        if base == "/v1/billable-metrics":
+            return {"data": self.metrics}
+        if base == "/v1/contract-pricing/products/list":
+            return {"data": self.products}
+        if base == "/v1/contract-pricing/rate-cards/list":
+            return {"data": self.cards}
+        if base == "/v1/contract-pricing/rate-cards/getRates":
+            held = [r for r in self.rates if r["rate_card_id"] == body["rate_card_id"] and r["starting_at"] <= body["at"]]
+            return {"data": [{"product_id": r["product_id"], "rate": {"price": r["price"]}} for r in held[-1:]]}
+        self.writes.append(base)
+        made = self.uuid()
+        if base == "/v1/billable-metrics/create":
+            self.metrics.append({"id": made, "name": body["name"], "event_type_filter": body["event_type_filter"],
+                                 "aggregation_type": body["aggregation_type"].lower(), "aggregation_key": body["aggregation_key"]})
+        elif base == "/v1/contract-pricing/products/create":
+            current = {k: v for k, v in body.items() if k != "type"}
+            if "quantity_conversion" in current:
+                current["quantity_conversion"] = {**current["quantity_conversion"], "operation": "divide"}
+            self.products.append({"id": made, "type": body["type"], "current": current})
+        elif base == "/v1/contract-pricing/rate-cards/create":
+            self.cards.append({"id": made, "name": body["name"], "fiat_credit_type": {"id": body["fiat_credit_type_id"], "name": "AUD"}})
+        elif base == "/v1/contract-pricing/rate-cards/addRate":
+            self.rates.append(body)
+        else:
+            raise AssertionError("unexpected Metronome call " + path)
+        return {"data": {"id": made}}
+
+
+class MetronomeValues(unittest.TestCase):
+    NOW = __import__("datetime").datetime(2026, 11, 16, 7, 42, 5, tzinfo=__import__("datetime").timezone.utc)
+
+    def setUp(self):
+        # The real place-key's forms: the job checks the line with them before any write.
+        p = patch.object(m, "PLACE_KEY", str(PATH.parents[4] / "scripts/gateway/place-key")); p.start(); self.addCleanup(p.stop)
+        self.dest = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, self.dest)
+        self.rate(1.53)
+        self.metronome, self.placed = FakeMetronome(), []
+
+    def rate(self, value):
+        os.makedirs(os.path.join(self.dest, "catalogue"), exist_ok=True)
+        Path(self.dest, "catalogue/router.json").write_text(json.dumps({"router_aud_per_usd": value, "box_template": {}}))
+
+    def job(self):
+        def run(cmd, **kw):
+            self.assertEqual((cmd[0], cmd[2:]), (m.PLACE_KEY, ["TF_VAR_metronome_config", "--replace"]))
+            self.placed.append((cmd[1], kw["input"].decode()))
+            return types.SimpleNamespace(returncode=0)
+        with patch.object(m.subprocess, "run", side_effect=run), contextlib.redirect_stdout(io.StringIO()) as out:
+            code = m.metronome_values(self.dest, {}, call=self.metronome, now=self.NOW)
+        self.out = out.getvalue()
+        return code
+
+    def test_makes_the_objects_once_and_places_the_five_ids_in_both_console_files(self):
+        self.assertEqual(self.job(), 0)
+        f = self.metronome
+        self.assertEqual(f.writes, ["/v1/billable-metrics/create"] + ["/v1/contract-pricing/products/create"] * 3
+                         + ["/v1/contract-pricing/rate-cards/create", "/v1/contract-pricing/rate-cards/addRate"])
+        self.assertEqual(f.metrics[0]["aggregation_key"], "cost_micro_usd")
+        ai = f.products[0]
+        self.assertEqual((ai["type"], ai["current"]["name"], ai["current"]["billable_metric_id"]), ("USAGE", "AI use", f.metrics[0]["id"]))
+        self.assertEqual(ai["current"]["quantity_conversion"]["conversion_factor"], 1000000)
+        self.assertEqual(f.rates, [{"rate_card_id": f.cards[0]["id"], "product_id": ai["id"], "starting_at": "2026-11-16T07:00:00.000Z",
+                                    "entitled": True, "rate_type": "FLAT", "price": 1.53, "credit_type_id": f.AUD}])
+        self.assertEqual([t for t, _ in self.placed], ["apply/console.env", "plan/console.env"])
+        ids = json.loads(self.placed[0][1])
+        self.assertEqual(list(ids), ["rate_card_id", "credit_product_id", "credit_type_id", "ai_product_id", "allowance_product_id"])
+        self.assertEqual((ids["credit_type_id"], ids["ai_product_id"], ids["rate_card_id"]), (f.AUD, ai["id"], f.cards[0]["id"]))
+        self.assertEqual(self.placed[0][1], self.placed[1][1])
+        self.assertIn("A$1.53 per US$ of cost", self.out)
+
+    def test_a_second_run_changes_nothing_in_metronome_and_places_the_same_ids(self):
+        self.job()
+        first, self.placed, self.metronome.writes = self.placed[0][1], [], []
+        self.job()
+        self.assertEqual(self.metronome.writes, [])
+        self.assertEqual(self.placed[0][1], first)
+
+    def test_a_new_catalogue_rate_adds_one_rate_from_this_hour(self):
+        self.job()
+        self.metronome.writes = []
+        self.rate(1.6)
+        self.job()
+        self.assertEqual(self.metronome.writes, ["/v1/contract-pricing/rate-cards/addRate"])
+        self.assertEqual(self.metronome.rates[-1]["price"], 1.6)
+
+    def test_stops_before_any_write_when_an_object_is_not_the_one_this_job_makes(self):
+        def no_aud(f):
+            f.types = f.types[:1]
+
+        def other_metric(f):
+            f.metrics.append({"id": f.uuid(), "name": "router_usage", "event_type_filter": {"in_values": ["claw_day"]},
+                              "aggregation_type": "count"})
+
+        def ai_is_fixed(f):
+            f.products.append({"id": f.uuid(), "type": "FIXED", "current": {"name": "AI use"}})
+
+        def card_in_usd(f):
+            f.cards.append({"id": f.uuid(), "name": "Arc Forge AUD", "fiat_credit_type": {"id": f.types[0]["id"]}})
+
+        def bad_rate(f):
+            self.rate(15)
+        for change, said in ((no_aud, "no AUD currency"), (other_metric, "metric router_usage counts something else"),
+                             (ai_is_fixed, "product AI use is not the one this job makes"),
+                             (card_in_usd, "rate card Arc Forge AUD is not one AUD card"),
+                             (bad_rate, "no router_aud_per_usd between 0.5 and 5")):
+            with self.subTest(change=change.__name__):
+                self.setUp()
+                change(self.metronome)
+                writes = list(self.metronome.writes)
+                with self.assertRaisesRegex(m.Refused, said):
+                    self.job()
+                self.assertEqual(self.placed, [])
+                if change in (no_aud, other_metric, bad_rate):
+                    self.assertEqual(self.metronome.writes, writes)
+
+    def test_the_https_call_names_the_path_and_status_never_the_key_or_the_body(self):
+        import urllib.error
+        error = urllib.error.HTTPError(m.METRONOME + "/v1/credit-types/list", 401, "no", {}, io.BytesIO(b"secret body"))
+        with patch.object(m.urllib.request, "urlopen", side_effect=error) as opened:
+            with self.assertRaises(m.Refused) as refused:
+                m.metronome_https("mtr-key-123456")("/v1/credit-types/list?next_page=x")
+        self.assertEqual(str(refused.exception), "Metronome answered 401 to /v1/credit-types/list")
+        self.assertEqual(opened.call_args.args[0].get_header("Authorization"), "Bearer mtr-key-123456")
+
+    def test_the_job_reads_the_key_from_the_apply_console_file_only(self):
+        seen = []
+
+        def read(secrets, source, name):
+            seen.append((secrets, source, name))
+            return "mtr-key-123456"
+        pk = m.place_key_forms()
+        pk.read_env_value = read
+        with patch.object(m, "place_key_forms", return_value=pk), \
+             patch.object(m, "metronome_https", return_value=self.metronome) as https, \
+             patch.object(m.subprocess, "run", return_value=types.SimpleNamespace(returncode=0)), contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(m.metronome_values(self.dest, {}, now=self.NOW), 0)
+        self.assertEqual(seen, [("/etc/arcforge/secrets/platform", "apply/console.env", "TF_VAR_metronome_api_key")])
+        https.assert_called_once_with("mtr-key-123456")
+        self.assertNotIn("mtr-key", out.getvalue())
 
 
 if __name__ == "__main__":

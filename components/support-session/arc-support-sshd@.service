@@ -1,0 +1,10 @@
+[Unit]
+Description=Arc support SSH scope (%i)
+BindsTo=arc-support-lease@%i.service
+After=arc-support-lease@%i.service
+
+[Service]
+Type=exec
+ExecStart=/usr/sbin/sshd -D -e -f %t/arc-support/%i/sshd_config -o DisableForwarding=yes -o UsePAM=no -o PermitRootLogin=no -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no
+KillMode=control-group
+TimeoutStopSec=2s

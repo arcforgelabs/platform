@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { Claws } from '@/features/claws'
+import { Home } from '@/features/home'
 
 export const Route = createFileRoute('/_authenticated/')({
-  component: Claws,
+  component: Home,
 })

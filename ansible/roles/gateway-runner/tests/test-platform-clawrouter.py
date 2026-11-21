@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Offline tests for platform-clawrouter (per-box router budget, usage to Metronome). No credentials."""
+import contextlib
 import hashlib
 import importlib.machinery
 import importlib.util
@@ -7,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import types
 import unittest
 
 FILES = Path(__file__).resolve().parent.parent / "files"
@@ -22,13 +24,19 @@ def load(name, path):
 
 c = load("platform_clawrouter", FILES / "platform-clawrouter")
 CREDS = {"admin_token": "t", "access_client_id": "i", "access_client_secret": "s"}
-TEMPLATE = {"policyId": c.TEMPLATE, "providers": ["bedrock-au", "openai"], "models": None, "monthlyBudgetMicros": 9}
-CATALOGUE = {"team-server": {"router_budget_aud_month": 153}, "personal": {}, "_router": {"router_aud_per_usd": 1.53}}
+# A staff policy that is not a box policy (the meter and the switch leave it alone).
+TEMPLATE = {"policyId": "staff", "providers": ["bedrock-au", "openai"], "models": None, "monthlyBudgetMicros": 9}
+SECRET = "ab" * 32
+OPENAI = "sk-proj-" + "Q" * 40  # synthetic
+BOX_TEMPLATE = {"providers": ["bedrock-au", "openai"], "models": ["openai/gpt-4o-transcribe"]}
+CATALOGUE = {"team-server": {"router_budget_aud_month": 153}, "personal": {},
+             "_router": {"router_aud_per_usd": 1.53, "box_template": BOX_TEMPLATE}}
 
 
 class FakeRouter:
-    def __init__(self, policies, usage=None, exists=False):
+    def __init__(self, policies, usage=None, exists=False, grants=None, inactive=False):
         self.policies_, self.usage, self.exists, self.calls = policies, usage or {}, exists, []
+        self.grants, self.inactive = grants or [], inactive
 
     def __call__(self, method, url, headers, body=None):
         path = url.removeprefix(c.ROUTER)
@@ -38,35 +46,71 @@ class FakeRouter:
             return {"policies": self.policies_}
         if path.startswith("/v1/admin/upstream-grants/usage"):
             return self.usage[path.split("scopeId=")[1].split("&")[0]]
+        if path == "/v1/admin/tenants":
+            return {"tenants": [{"tenantId": "default"}]}
+        if path == "/v1/admin/upstream-grants":
+            return {"grants": self.grants}
+        if path.endswith("/rotate") and self.inactive:
+            raise c.HTTPError(409)
         if path == "/v1/admin/credentials" and self.exists:
             raise c.HTTPError(409)
         return {}
 
 
 class EnsureBox(unittest.TestCase):
-    def run_ensure(self, fake, sku="team-server", keyfile=None):
+    def run_ensure(self, fake, sku="team-server", keyfile=None, openai=OPENAI, catalogue=CATALOGUE):
         with tempfile.TemporaryDirectory() as d:
             env = os.path.join(d, "{box}-router.env")
             if keyfile is not None:
                 Path(env.format(box="c235hc")).write_text(keyfile)
-            note = c.ensure_box(c.Router(CREDS, fake), "c235hc", "c235hc", sku, CATALOGUE, env, lambda: "cr_secret")
+            key = os.path.join(d, "openai-boxes-key")
+            if openai is not None:
+                os.close(os.open(key, os.O_WRONLY | os.O_CREAT, 0o600))
+                Path(key).write_text(openai + "\n")
+            note = c.ensure_box(c.Router(CREDS, fake), "c235hc", "c235hc", sku, catalogue, env, lambda: SECRET, key)
             path = Path(env.format(box="c235hc"))
             return note, (path.read_text() if path.exists() else None), (path.stat().st_mode & 0o777 if path.exists() else None)
 
     def test_policy_budget_and_key(self):
         fake = FakeRouter([TEMPLATE])
         note, key, mode = self.run_ensure(fake)
-        put = [x for x in fake.calls if x[0] == "PUT"][0]
+        grant, put = [x for x in fake.calls if x[0] == "PUT"]
+        # The account's own OpenAI grant comes first: the policy never runs without it.
+        self.assertEqual(grant[1], "/v1/admin/upstream-grants/tenants/c235hc/openai?mode=replace")
+        self.assertEqual((grant[2]["provider"], grant[2]["kind"], grant[2]["credential"]), ("openai", "api_key", OPENAI))
         self.assertEqual(put[1], "/v1/admin/policies/box_c235hc")
         body = put[2]
         self.assertEqual((body["tenantId"], body["monthlyBudgetMicros"], body["budgetMode"]), ("c235hc", 100_000_000, "reserve"))
-        self.assertEqual(body["providers"], TEMPLATE["providers"])
+        self.assertEqual((body["providers"], body["models"]), (BOX_TEMPLATE["providers"], BOX_TEMPLATE["models"]))
         self.assertFalse(body["retainRequestContent"])
         post = [x for x in fake.calls if x[0] == "POST"][0]
-        self.assertEqual(post[2]["secretSha256"], hashlib.sha256(b"cr_secret").hexdigest())
-        self.assertNotIn("cr_secret", json.dumps(fake.calls))
-        self.assertEqual((key, mode), ("CLAWROUTER_API_KEY=cr_secret\n", 0o600))
+        # The router stores the hash of the secret part, and reads the key as
+        # clawrouter-live-<credential id>-<secret>.
+        self.assertEqual(post[2]["secretSha256"], hashlib.sha256(SECRET.encode()).hexdigest())
+        self.assertNotIn(SECRET, json.dumps(fake.calls))
+        self.assertEqual((key, mode), (f"CLAWROUTER_API_KEY=clawrouter-live-box_c235hc_key-{SECRET}\n", 0o600))
         self.assertIn("key made", note)
+        self.assertIn("OpenAI grant set", note)
+
+    def test_the_default_secret_is_64_hex(self):
+        self.assertRegex(c.secrets.token_hex(32), c.SECRET)
+        with self.assertRaises(c.Refused):
+            c.wire_key("box_c235hc_key", "not-hex")
+
+    def test_an_existing_policy_keeps_the_fields_platform_does_not_own(self):
+        old = {"policyId": "box_c235hc", "tenantId": "c235hc", "enabled": False, "dailyBudgetMicros": 7,
+               "weeklyBudgetMicros": 30, "requestCostMicros": 5000, "tokenRole": "service", "monthlyBudgetMicros": 1}
+        fake = FakeRouter([TEMPLATE, old])
+        self.run_ensure(fake, keyfile="CLAWROUTER_API_KEY=old\n")
+        body = [x for x in fake.calls if x[0] == "PUT"][-1][2]
+        self.assertEqual((body["dailyBudgetMicros"], body["weeklyBudgetMicros"], body["requestCostMicros"], body["tokenRole"]),
+                         (7, 30, 5000, "service"))
+        self.assertEqual((body["monthlyBudgetMicros"], body["enabled"]), (100_000_000, True))
+        self.assertNotIn("policyId", body)
+
+    def test_an_inactive_key_stops_for_staff(self):
+        with self.assertRaisesRegex(c.Refused, "not active"):
+            self.run_ensure(FakeRouter([TEMPLATE], exists=True, inactive=True))
 
     def test_a_kept_key_is_not_replaced(self):
         fake = FakeRouter([TEMPLATE])
@@ -85,9 +129,35 @@ class EnsureBox(unittest.TestCase):
         self.assertEqual(fake.calls, [])
         self.assertIsNone(key)
 
+    def test_a_usable_grant_of_the_account_is_kept(self):
+        row = {"key": "oauth/tenants/c235hc/openai", "provider": "openai", "usable": True}
+        fake = FakeRouter([TEMPLATE], grants=[row])
+        note, _, _ = self.run_ensure(fake, openai=None)  # the key file is not even read
+        self.assertEqual([x[1] for x in fake.calls if x[0] == "PUT"], ["/v1/admin/policies/box_c235hc"])
+        self.assertIn("OpenAI grant kept", note)
+        for broken in ({**row, "usable": False}, {**row, "key": "oauth/tenants/c7k2mq/openai"}):
+            fake = FakeRouter([TEMPLATE], grants=[broken])
+            self.run_ensure(fake)
+            self.assertEqual([x[1] for x in fake.calls if x[0] == "PUT"][0], "/v1/admin/upstream-grants/tenants/c235hc/openai?mode=replace")
+
+    def test_no_openai_in_the_template_no_grant(self):
+        catalogue = {**CATALOGUE, "_router": {**CATALOGUE["_router"], "box_template": {"providers": ["bedrock-au"], "models": None}}}
+        fake = FakeRouter([TEMPLATE])
+        note, _, _ = self.run_ensure(fake, openai=None, catalogue=catalogue)
+        self.assertFalse(any("upstream-grants" in x[1] for x in fake.calls))
+        self.assertIn("no OpenAI grant", note)
+
+    def test_a_missing_or_bad_openai_key_stops_before_the_policy(self):
+        for openai in (None, "sk-short", OPENAI + "\n" + OPENAI):
+            fake = FakeRouter([TEMPLATE])
+            with self.subTest(openai=openai), self.assertRaises(c.Refused) as refused:
+                self.run_ensure(fake, openai=openai)
+            self.assertNotIn("QQQQ", str(refused.exception))
+            self.assertFalse(any(x[0] == "PUT" for x in fake.calls))
+
     def test_refusals(self):
-        with self.assertRaises(c.Refused):
-            self.run_ensure(FakeRouter([]))  # no template
+        with self.assertRaises(c.Refused):  # no reviewed template
+            self.run_ensure(FakeRouter([TEMPLATE]), catalogue={**CATALOGUE, "_router": {"router_aud_per_usd": 1.53}})
         other = {"policyId": "box_c235hc", "tenantId": "c7k2mq"}
         with self.assertRaises(c.Refused):
             self.run_ensure(FakeRouter([TEMPLATE, other]))
@@ -95,19 +165,66 @@ class EnsureBox(unittest.TestCase):
             c.budget_micros("team-server", {"team-server": {"router_budget_aud_month": 1}})
 
 
+class ResetGrants(unittest.TestCase):
+    def run_reset(self, fake, openai=OPENAI):
+        with tempfile.TemporaryDirectory() as d:
+            key = os.path.join(d, "openai-boxes-key")
+            if openai is not None:
+                os.close(os.open(key, os.O_WRONLY | os.O_CREAT, 0o600))
+                Path(key).write_text(openai + "\n")
+            return c.reset_grants(c.Router(CREDS, fake), key)
+
+    def test_every_box_account_and_every_grant_of_ours_is_set_again(self):
+        policies = [TEMPLATE, {"policyId": "box_bx4k9t", "tenantId": "c7k2mq"},
+                    {"policyId": "box_c235hc", "tenantId": "c235hc"}, {"policyId": "box_bx9k2m", "tenantId": "c7k2mq"}]
+        grants = [{"key": "oauth/tenants/c9q4wd/openai", "label": c.GRANT_LABEL},  # a box since removed
+                  {"key": "oauth/clawsweeper/openai", "label": "arcforge OpenAI API (clawsweeper project)"},
+                  {"key": "oauth/tenants/c5x8pz/openai", "label": "someone else's"}]
+        fake = FakeRouter(policies, grants=grants)
+        note = self.run_reset(fake)
+        puts = [x for x in fake.calls if x[0] == "PUT"]
+        self.assertEqual([x[1] for x in puts], [f"/v1/admin/upstream-grants/tenants/{a}/openai?mode=replace"
+                                                for a in ("c235hc", "c7k2mq", "c9q4wd")])
+        self.assertTrue(all(x[2]["credential"] == OPENAI for x in puts))
+        self.assertEqual(note, "OpenAI grant set again for 3 accounts")
+
+    def test_a_bad_key_stops_before_any_write_and_a_stop_says_how_far(self):
+        for openai in (None, "sk-short"):
+            fake = FakeRouter([{"policyId": "box_c235hc", "tenantId": "c235hc"}])
+            with self.assertRaises(c.Refused) as refused:
+                self.run_reset(fake, openai)
+            self.assertEqual(fake.calls, [])
+
+        class Failing(FakeRouter):
+            def __call__(self, method, url, headers, body=None):
+                if method == "PUT" and "c7k2mq" in url:
+                    raise c.HTTPError(503)
+                return super().__call__(method, url, headers, body)
+        fake = Failing([{"policyId": "box_c235hc", "tenantId": "c235hc"}, {"policyId": "box_bx4k9t", "tenantId": "c7k2mq"}])
+        with self.assertRaisesRegex(c.Refused, "HTTP 503 at account c7k2mq; 1 of 2 set") as refused:
+            self.run_reset(fake)
+        self.assertNotIn("QQQQ", str(refused.exception))
+
+
+def start(d, mode):
+    Path(d, "start").write_text(mode + "\n")
+
+
 class Meter(unittest.TestCase):
     NOW = 1_794_600_000  # 2026-11-13 UTC
 
     def test_sends_only_the_part_not_sent(self):
         policy = {"policyId": "box_c235hc", "tenantId": "c235hc"}
-        usage = {"box_c235hc": {"daily": [
+        usage = {"box_c235hc": {"since": (self.NOW - 3 * 86400) * 1000, "daily": [
             {"day": "2026-11-12", "costMicros": 500, "model": "a"},
             {"day": "2026-11-12", "costMicros": 250, "model": "b"},
             {"day": "2026-11-13", "costMicros": 100, "model": "a"}]}}
         fake = FakeRouter([TEMPLATE, policy], usage)
         sent = []
         with tempfile.TemporaryDirectory() as d:
+            start(d, "fresh")
             self.assertEqual(c.meter(c.Router(CREDS, fake), sent.extend, d, self.NOW), 2)
+            self.assertFalse(Path(d, "start").exists())
             self.assertEqual([(e["properties"]["day"], e["properties"]["cost_micro_usd"]) for e in sent],
                              [("2026-11-12", "750"), ("2026-11-13", "100")])
             self.assertEqual(sent[0]["transaction_id"], "router:box_c235hc:2026-11-12:750")
@@ -119,6 +236,17 @@ class Meter(unittest.TestCase):
             self.assertEqual(sent[-1]["properties"]["cost_micro_usd"], "40")
             self.assertEqual(sent[-1]["transaction_id"], "router:box_c235hc:2026-11-13:140")
 
+    def test_the_cut_first_day_of_the_window_is_skipped(self):
+        since = (self.NOW - 3 * 86400) * 1000  # 2026-11-10, part of the day
+        reply = {"since": since, "daily": [{"day": "2026-11-10", "costMicros": 9},
+                                           {"day": "2026-11-11", "costMicros": 4}]}
+        self.assertEqual(c.daily_cost(reply), {"2026-11-11": 4})
+        # A window that starts at 00:00 UTC covers its first day whole.
+        self.assertEqual(c.daily_cost({"since": 1_794_441_600_000, "daily": [{"day": "2026-11-12", "costMicros": 3}]}),
+                         {"2026-11-12": 3})
+        with self.assertRaises(c.Refused):
+            c.daily_cost({"daily": []})
+
     def test_a_total_that_goes_down_stops(self):
         policy = {"policyId": "box_c235hc", "tenantId": "c235hc"}
         with self.assertRaises(c.Refused):
@@ -127,7 +255,52 @@ class Meter(unittest.TestCase):
     def test_only_box_policies_are_metered(self):
         fake = FakeRouter([TEMPLATE, {"policyId": "staff", "tenantId": "c235hc"}])
         with tempfile.TemporaryDirectory() as d:
+            start(d, "fresh")
             self.assertEqual(c.meter(c.Router(CREDS, fake), lambda e: None, d, self.NOW), 0)
+            # The first run writes its record even with nothing to send, so the next run goes on.
+            self.assertEqual(json.loads(Path(d, "sent.json").read_text()), {})
+            self.assertEqual(c.meter(c.Router(CREDS, fake), lambda e: None, d, self.NOW), 0)
+
+    def usage(self):
+        return {"box_c235hc": {"since": (self.NOW - 3 * 86400) * 1000, "daily": [
+            {"day": "2026-11-12", "costMicros": 750, "model": "a"},
+            {"day": "2026-11-13", "costMicros": 100, "model": "a"}]}}
+
+    def test_no_record_and_no_start_sends_nothing(self):
+        # A rebuilt gateway has no sent.json: sending from zero would bill usage twice.
+        policy = {"policyId": "box_c235hc", "tenantId": "c235hc"}
+        sent = []
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaisesRegex(c.Refused, "platform_clawrouter_meter_start"):
+                c.meter(c.Router(CREDS, FakeRouter([policy], self.usage())), sent.extend, d, self.NOW)
+            for mode in ("", "both"):
+                start(d, mode)
+                with self.assertRaises(c.Refused):
+                    c.meter(c.Router(CREDS, FakeRouter([policy], self.usage())), sent.extend, d, self.NOW)
+            self.assertFalse(Path(d, "sent.json").exists())
+        self.assertEqual(sent, [])
+
+    def test_baseline_after_a_rebuild_sends_only_new_use(self):
+        policy = {"policyId": "box_c235hc", "tenantId": "c235hc"}
+        usage, sent = self.usage(), []
+        with tempfile.TemporaryDirectory() as d:
+            start(d, "baseline")
+            self.assertEqual(c.meter(c.Router(CREDS, FakeRouter([policy], usage)), sent.extend, d, self.NOW), 0)
+            self.assertEqual(sent, [])
+            self.assertFalse(Path(d, "start").exists())
+            usage["box_c235hc"]["daily"].append({"day": "2026-11-13", "costMicros": 40, "model": "b"})
+            self.assertEqual(c.meter(c.Router(CREDS, FakeRouter([policy], usage)), sent.extend, d, self.NOW), 1)
+            self.assertEqual([(e["properties"]["day"], e["properties"]["cost_micro_usd"]) for e in sent], [("2026-11-13", "40")])
+
+    def test_a_start_beside_a_record_is_removed_unused(self):
+        policy = {"policyId": "box_c235hc", "tenantId": "c235hc"}
+        sent = []
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "sent.json").write_text(json.dumps({"box_c235hc": {"2026-11-12": 750}}))
+            start(d, "baseline")
+            self.assertEqual(c.meter(c.Router(CREDS, FakeRouter([policy], self.usage())), sent.extend, d, self.NOW), 1)
+            self.assertFalse(Path(d, "start").exists())
+        self.assertEqual([e["properties"]["day"] for e in sent], ["2026-11-13"])
 
     def test_metronome_batches_of_100(self):
         calls = []
@@ -181,7 +354,7 @@ class AccessToken(unittest.TestCase):
             with self.assertRaises(c.Refused):
                 c.admin_token(bad)
 
-    def run_main(self, argv, tree):
+    def run_main(self, argv, tree, main_tree=None):
         seen = {}
 
         def access(root):
@@ -196,14 +369,26 @@ class AccessToken(unittest.TestCase):
             enabled, admin = os.path.join(d, "enabled"), os.path.join(d, "admin-token")
             Path(enabled).write_text("")
             Path(admin).write_text("t" * 32 + "\n")
-            old = (c.ENABLED, c.ADMIN_TOKEN, c.access_token, c.ensure_box, c.os.geteuid)
+            locks = seen.setdefault("locks", [])
+            fake_rs = types.SimpleNamespace(ROLE_LOCK="role", host_lock=lambda name, shared=False: locks.append((name, shared)))
+
+            @contextlib.contextmanager
+            def fresh_main():
+                seen["fresh"] = True
+                yield main_tree
+
+            old = (c.ENABLED, c.ADMIN_TOKEN, c.access_token, c.ensure_box, c.os.geteuid, c.load_module, c.tree_of_main)
             c.ENABLED, c.ADMIN_TOKEN, c.access_token, c.ensure_box, c.os.geteuid = enabled, admin, access, ensure, lambda: 0
-            os.environ["PLATFORM_CHECKOUT"] = tree
+            c.load_module, c.tree_of_main = (lambda *a: fake_rs), fresh_main
+            if tree is not None:
+                os.environ["PLATFORM_CHECKOUT"] = tree
             try:
                 code = c.main(argv)
             finally:
-                c.ENABLED, c.ADMIN_TOKEN, c.access_token, c.ensure_box, c.os.geteuid = old
-                del os.environ["PLATFORM_CHECKOUT"]
+                c.ENABLED, c.ADMIN_TOKEN, c.access_token, c.ensure_box, c.os.geteuid, c.load_module, c.tree_of_main = old
+                os.environ.pop("PLATFORM_CHECKOUT", None)
+        if not locks:
+            del seen["locks"]
         return code, seen
 
     def test_ensure_box_sends_the_token_of_the_stack_and_the_admin_token(self):
@@ -213,8 +398,26 @@ class AccessToken(unittest.TestCase):
         self.assertEqual(seen["router"].headers, {"Authorization": "Bearer " + "t" * 32, "CF-Access-Client-Id": "id.access",
                                                   "CF-Access-Client-Secret": "s" * 32})
 
+    def test_with_no_checkout_ensure_box_takes_a_fresh_tree_of_main_under_the_admin_lock(self):
+        # Arc's route (#1515): sudo passes no PLATFORM_CHECKOUT.
+        code, seen = self.run_main(["platform-clawrouter", "ensure-box", "c0test", "c0test", "personal"], None, str(REPO))
+        self.assertEqual(code, 0)
+        self.assertTrue(seen["fresh"])
+        self.assertEqual(seen["tree"], str(REPO))
+        self.assertEqual(seen["locks"], [("clawrouter-admin", False), ("role", True)])
+        # The order runner's checkout still wins: no fresh tree, no lock.
+        code, seen = self.run_main(["platform-clawrouter", "ensure-box", "bx4k9t", "c7k2mq", "team-server"], str(REPO))
+        self.assertEqual(code, 0)
+        self.assertNotIn("fresh", seen)
+        self.assertNotIn("locks", seen)
+
     def test_a_product_with_no_allowance_reads_no_token(self):
-        code, seen = self.run_main(["platform-clawrouter", "ensure-box", "bx4k9t", "c7k2mq", "personal"], str(REPO))
+        with tempfile.TemporaryDirectory() as tree:
+            (Path(tree) / "catalogue").mkdir()
+            (Path(tree) / "catalogue" / "router.json").write_text((REPO / "catalogue" / "router.json").read_text())
+            (Path(tree) / "catalogue" / "boxes.json").write_text(json.dumps(
+                {"basic": {"label": "Basic", "build": "standard", "price_state": "draft", "draft_price_aud_month": 1}}))
+            code, seen = self.run_main(["platform-clawrouter", "ensure-box", "bx4k9t", "c7k2mq", "basic"], tree)
         self.assertEqual((code, seen), (0, {"router": None}))
 
 
@@ -227,17 +430,266 @@ class Install(unittest.TestCase):
         tasks = (FILES.parent / "tasks" / "clawrouter.yml").read_text()
         write = tasks.split("- name: Write the ClawRouter enabled marker\n")[1].split("\n- name:")[0]
         self.assertIn("dest: " + c.ENABLED + "\n", write)
-        self.assertTrue(write.rstrip().endswith("when: platform_clawrouter_enabled"))
+        self.assertTrue(write.rstrip().endswith("when: platform_clawrouter_ready | bool"))
         remove = tasks.split("- name: Remove the ClawRouter enabled marker\n")[1].split("\n- name:")[0]
         self.assertIn("path: " + c.ENABLED + "\n", remove)
-        self.assertTrue(remove.rstrip().endswith("when: not platform_clawrouter_enabled"))
+        self.assertTrue(remove.rstrip().endswith("when: not (platform_clawrouter_ready | bool)"))
+        # Ready = the switch AND both key files placed root-only; never a failed role run.
+        ready = tasks.split("- name: Decide whether the ClawRouter router step can be on\n")[1].split("\n- name:")[0]
+        self.assertIn("platform_clawrouter_enabled and", ready)
+        check = tasks.split("- name: Check the ClawRouter key files before the marker\n")[1].split("\n- name:")[0]
+        self.assertIn("loop: [admin-token, openai-boxes-key]", check)
+        self.assertEqual(os.path.dirname(c.ADMIN_TOKEN), os.path.dirname(c.OPENAI_KEY))
+        self.assertIn("path: \"" + os.path.dirname(c.OPENAI_KEY) + "/{{ item }}\"", check)
+        self.assertNotIn("ansible.builtin.assert", tasks)
+        # The meter start marker: empty by default, written only for fresh or baseline, where the meter reads it.
+        self.assertIn('platform_clawrouter_meter_start: ""', defaults)
+        marker = tasks.split("- name: Write the meter start marker\n")[1].split("\n- name:")[0]
+        self.assertIn("dest: " + os.path.join(c.STATE, "start") + "\n", marker)
+        self.assertTrue(marker.rstrip().endswith('when: platform_clawrouter_meter_start in ["fresh", "baseline"]'))
+        self.assertNotIn("ansible.builtin.fail", tasks)
         self.assertIn("ConditionPathExists=" + c.ENABLED, (FILES / "platform-clawrouter-meter.service").read_text())
         self.assertNotIn("platform-clawrouter", defaults.split("platform_mint_scripts:")[1].split("\n\n")[0])
 
-    def test_the_repository_catalogue_gives_a_team_server_budget(self):
+    def test_the_repository_catalogue_gives_every_box_product_a_budget(self):
+        # Samuel, 14 Nov 2026: every plan has a router budget (draft: team server A$200, personal A$20).
         catalogue = c.load_catalogue(str(REPO))
         self.assertGreater(c.budget_micros("team-server", catalogue), 0)
-        self.assertIsNone(c.budget_micros("personal", catalogue))
+        self.assertGreater(c.budget_micros("personal", catalogue), 0)
+        self.assertLess(c.budget_micros("personal", catalogue), c.budget_micros("team-server", catalogue))
+
+    def test_the_reviewed_box_template_names_only_models_of_the_router(self):
+        # The router refuses a policy with an unknown provider or model; check against the pinned bundle.
+        template = c.box_template(c.load_catalogue(str(REPO)))
+        bundle = (REPO / "tofu" / "clawrouter-router" / "bundle" / "index.js").read_text()
+        self.assertTrue(template["providers"])
+        for model in template["models"]:
+            provider = model.split("/")[0]
+            self.assertIn(provider, template["providers"])
+            self.assertIn(f'"{model}": {{ provider: "{provider}"', bundle)
+
+    def test_the_plan_routing_default_is_a_template_model_and_the_box_role_default(self):
+        # Samuel, 17 Nov 2026: OpenAI is the V0 provider; the plan's routing default is Luna until V1.
+        template = c.box_template(c.load_catalogue(str(REPO)))
+        self.assertEqual(template["default_model"], "openai/gpt-6-luna")
+        role = (REPO / "ansible/roles/openclaw-gateway/defaults/main.yml").read_text()
+        self.assertIn(f"openclaw_gateway_clawrouter_model: {template['default_model']}\n", role)
+
+    def test_a_default_model_outside_the_template_models_is_refused(self):
+        catalogue = {"_router": {"box_template": {"providers": ["openai"], "models": ["openai/gpt-4o-transcribe"],
+                                                  "default_model": "openai/gpt-6-luna"}}}
+        with self.assertRaises(c.Refused):
+            c.box_template(catalogue)
+
+
+class SetBoxEnabled(unittest.TestCase):
+    POLICY = {"policyId": "box_c235hc", "enabled": True, "tenantId": "c235hc", "monthlyBudgetMicros": 5, "providers": ["openai"]}
+
+    def test_off_keeps_every_other_field_and_on_again(self):
+        fake = FakeRouter([TEMPLATE, dict(self.POLICY)])
+        self.assertIn("off", c.set_box_enabled(c.Router(CREDS, fake), "c235hc", False))
+        self.assertNotIn("allProviders", [x for x in fake.calls if x[0] == "PUT"][0][2])
+        put = [x for x in fake.calls if x[0] == "PUT"]
+        self.assertEqual(put, [("PUT", "/v1/admin/policies/box_c235hc",
+                                {"enabled": False, "tenantId": "c235hc", "monthlyBudgetMicros": 5, "providers": ["openai"]})])
+        fake = FakeRouter([TEMPLATE, {**self.POLICY, "enabled": False}])
+        self.assertIn("on", c.set_box_enabled(c.Router(CREDS, fake), "c235hc", True))
+
+    def test_an_all_provider_policy_says_so_on_the_write(self):
+        fake = FakeRouter([TEMPLATE, {**self.POLICY, "providers": []}])
+        c.set_box_enabled(c.Router(CREDS, fake), "c235hc", False)
+        body = [x for x in fake.calls if x[0] == "PUT"][0][2]
+        self.assertEqual((body["providers"], body["allProviders"]), ([], True))
+
+    def test_no_write_when_already_so_or_no_policy(self):
+        for policies in ([TEMPLATE, dict(self.POLICY)], [TEMPLATE]):
+            fake = FakeRouter(policies)
+            c.set_box_enabled(c.Router(CREDS, fake), "c235hc", True)
+            self.assertFalse([x for x in fake.calls if x[0] == "PUT"])
+        with self.assertRaises(c.Refused):
+            c.set_box_enabled(c.Router(CREDS, FakeRouter([])), "../x", False)
+
+
+class Snapshot(unittest.TestCase):
+    def test_writes_policies_tenants_and_grants_root_only(self):
+        fake = FakeRouter([TEMPLATE], grants=[{"key": "oauth/clawsweeper/openai", "hasCredential": True}])
+        with tempfile.TemporaryDirectory() as d:
+            note = c.snapshot(c.Router(CREDS, fake), d, 1_794_600_000)
+            files = os.listdir(d)
+            self.assertEqual(len(files), 1)
+            path = os.path.join(d, files[0])
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+            data = json.loads(Path(path).read_text())
+            self.assertEqual((len(data["policies"]), len(data["tenants"]), len(data["grants"])), (1, 1, 1))
+            self.assertIn("1 grants", note)
+        self.assertFalse([x for x in fake.calls if x[0] != "GET"])
+
+    def test_a_grant_with_a_credential_field_is_not_written(self):
+        fake = FakeRouter([TEMPLATE], grants=[{"key": "k", "credential": "x"}])
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(c.Refused):
+                c.snapshot(c.Router(CREDS, fake), d)
+            self.assertEqual(os.listdir(d), [])
+
+class FakeBatch:
+    """Records the listed steps and the steps run; a mint writes the 1 hour key file."""
+
+    def __init__(self, steps, fail_at=None):
+        self.steps, self.ran, self.done, self.fail_at, self.closed = steps, [], 0, fail_at, False
+
+    def step(self, args):
+        assert list(args) == self.steps[self.done], (args, self.steps[self.done])
+        if self.fail_at == args[0]:
+            raise c.Stopped(1, f" at step {self.done + 1}", args[0])
+        if args[0] == "mint":
+            path = args[args.index("--env-file") + 1]
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w") as f:
+                f.write("CLOUDFLARE_API_TOKEN=cf-one-hour-token-value\n")
+        self.ran.append(args[0])
+        self.done += 1
+
+    def close(self):
+        self.closed = True
+
+
+class RotateAdminToken(unittest.TestCase):
+    TOKEN = "cd" * 32
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.root = self.dir.name
+        self.job = os.path.join(self.root, "rotate-job")
+        self.path = os.path.join(self.root, "admin-token")
+        self.puts, self.checked, self.batches = [], [], []
+        self.live, self.lag = None, False  # the hash on the Worker; lag: a new version not yet serving
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def check(self, token):
+        self.checked.append(token)
+        if self.lag or hashlib.sha256(token.encode()).hexdigest() != self.live:
+            raise c.HTTPError(401)
+
+    def batch(self, fail_at=None):
+        def make(steps):
+            b = FakeBatch(steps, fail_at)
+            self.batches.append(b)
+            return b
+        return make
+
+    def put(self, status=None):
+        def call(cf, digest):
+            assert cf == "cf-one-hour-token-value"
+            self.puts.append(digest)
+            if status is None or status >= 500:
+                self.live = digest  # a 5xx can still have landed
+            if status:
+                raise c.HTTPError(status)
+        return call
+
+    def rotate(self, fail_at=None, status=None, name="platform-clawrouter-admin-" + "0" * 32):
+        return c.rotate_admin_token(self.check, job=self.job, token_path=self.path, batch=self.batch(fail_at),
+                                    put=self.put(status), new_token=lambda: self.TOKEN, name=name,
+                                    sleep=lambda _: None)
+
+    def files(self):
+        return sorted(os.listdir(self.root)), sorted(os.listdir(self.job))
+
+    def test_sets_only_the_hash_and_writes_the_token_root_only(self):
+        said = self.rotate()
+        self.assertIn("rotated", said)
+        self.assertEqual(self.puts, [hashlib.sha256(self.TOKEN.encode()).hexdigest()])
+        with open(self.path) as f:
+            self.assertEqual(f.read(), self.TOKEN + "\n")
+        self.assertEqual(os.stat(self.path).st_mode & 0o777, 0o600)
+        b = self.batches[0]
+        self.assertEqual([step[0] for step in b.steps], ["mint", "revoke"])
+        self.assertEqual(b.ran, ["mint", "revoke"])
+        mint = b.steps[0]
+        self.assertEqual(mint[mint.index("--perm") + 1], "Workers Scripts Write")
+        self.assertEqual(mint[mint.index("--ttl") + 1], "1h")
+        self.assertEqual(mint[mint.index("--allow-ip") + 1], c.GATEWAY_IP)
+        self.assertEqual(b.steps[1], ["revoke", mint[1], "--only-ip", c.GATEWAY_IP, "--missing-ok"])
+        # No key file, no marker, no new-token file is left.
+        self.assertEqual(self.files(), (["admin-token", "rotate-job"], []))
+
+    def test_an_earlier_run_token_is_revoked_first_in_the_same_approval(self):
+        os.makedirs(self.job, mode=0o700)
+        earlier = "platform-clawrouter-admin-" + "1" * 32
+        c.exclusive(os.path.join(self.job, "token.pending"), json.dumps({"token": earlier}))
+        self.rotate()
+        b = self.batches[0]
+        self.assertEqual([(s[0], s[1]) for s in b.steps][0], ("revoke", earlier))
+        self.assertEqual(b.ran, ["revoke", "mint", "revoke"])
+
+    def test_a_refused_change_keeps_the_old_token_and_ends_the_key(self):
+        with open(os.open(self.path, os.O_WRONLY | os.O_CREAT, 0o600), "w") as f:
+            f.write("old-admin-token-value\n")
+        with self.assertRaisesRegex(c.Refused, "refused the secret change .HTTP 403.; nothing changed"):
+            self.rotate(status=403)
+        with open(self.path) as f:
+            self.assertEqual(f.read(), "old-admin-token-value\n")
+        self.assertEqual(self.batches[0].ran, ["mint", "revoke"])
+        self.assertEqual(self.files(), (["admin-token", "rotate-job"], []))
+
+    def test_an_unknown_result_keeps_the_new_token_for_the_next_run(self):
+        with self.assertRaisesRegex(c.Refused, "not known"):
+            self.rotate(status=502)
+        self.assertEqual(self.batches[0].ran, ["mint", "revoke"])
+        self.assertEqual(self.files(), (["admin-token.new", "rotate-job"], []))
+        # The next run finds that the router takes it: kept, with no approval.
+        said = self.rotate()
+        self.assertIn("no approval", said)
+        self.assertEqual(len(self.batches), 1)
+        self.assertEqual(self.files(), (["admin-token", "rotate-job"], []))
+
+    def test_a_new_token_the_router_does_not_take_is_dropped(self):
+        os.makedirs(self.job, mode=0o700)
+        c.exclusive(self.path + ".new", "ef" * 32 + "\n")  # its hash never reached the Worker
+        self.rotate()
+        self.assertEqual(self.checked[0], "ef" * 32)
+        self.assertEqual(len(self.batches), 1)
+        with open(self.path) as f:
+            self.assertEqual(f.read(), self.TOKEN + "\n")
+
+    def test_a_stopped_mint_leaves_the_name_for_the_next_revoke(self):
+        with self.assertRaises(c.Stopped):
+            self.rotate(fail_at="mint")
+        self.assertEqual(self.puts, [])
+        self.assertEqual(self.batches[0].ran, [])
+        _, job = self.files()
+        self.assertEqual(job, ["token.pending"])
+        self.batches.clear()
+        self.rotate(name="platform-clawrouter-admin-" + "2" * 32)
+        self.assertEqual([s[0] for s in self.batches[0].steps], ["revoke", "mint", "revoke"])
+        self.assertEqual(self.batches[0].steps[0][1], "platform-clawrouter-admin-" + "0" * 32)
+
+    def test_a_change_the_router_does_not_take_yet_says_so(self):
+        self.lag = True
+        with self.assertRaisesRegex(c.Refused, "does not take the new token yet"):
+            self.rotate()
+        self.assertEqual(self.batches[0].ran, ["mint", "revoke"])
+        self.assertTrue(os.path.exists(self.path))
+
+    def test_the_worker_secret_call(self):
+        calls = []
+
+        def call(method, url, headers, body=None):
+            calls.append((method, url, headers, body))
+            return {"success": True}
+        c.put_admin_secret("cf-one-hour-token-value", "a" * 64, call=call)
+        self.assertEqual(calls, [("PUT", f"{c.CLOUDFLARE}/accounts/{c.ACCOUNT}/workers/scripts/clawrouter-edge/secrets",
+                                  {"Authorization": "Bearer cf-one-hour-token-value"},
+                                  {"name": "CLAWROUTER_ADMIN_TOKEN_SHA256", "text": "a" * 64, "type": "secret_text"})])
+        with self.assertRaises(c.Refused):
+            c.put_admin_secret("cf-one-hour-token-value", "a" * 64, call=lambda *a, **k: {"success": False})
+
+    def test_the_bundle_compares_the_sha256_of_the_bearer(self):
+        bundle = (REPO / "tofu/clawrouter-router/bundle/index.js").read_text()
+        self.assertIn("safeEqual(await sha256Hex(token), expected2)", bundle)
+        self.assertIn("env.CLAWROUTER_ADMIN_TOKEN_SHA256", bundle)
 
 
 if __name__ == "__main__":

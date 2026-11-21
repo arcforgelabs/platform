@@ -1,4 +1,4 @@
-# Security alerts (platform#185, handover steps 7 and 8). Grafana Cloud is
+# Security alerts (handover steps 7 and 8). Grafana Cloud is
 # the one pager: Wazuh only detects. Which event is critical or high is
 # decided once, in the Wazuh rules (ansible/roles/wazuh-manager/files/rules): a
 # critical rule carries group arcforge_critical and level 15, a high one
@@ -90,6 +90,7 @@ resource "grafana_notification_policy" "root" {
   }
 
   # Warning: a quiet daily email (series budget, swap, CPU and the like).
+  # Grafana stores 24h as "1d", so the code says "1d" and plans stay clean.
   policy {
     matcher {
       label = "severity"
@@ -99,8 +100,8 @@ resource "grafana_notification_policy" "root" {
     contact_point   = grafana_contact_point.samuel_high.name
     group_by        = ["alertname"]
     group_wait      = "5m"
-    group_interval  = "24h"
-    repeat_interval = "24h"
+    group_interval  = "1d"
+    repeat_interval = "1d"
   }
 }
 
@@ -108,7 +109,8 @@ locals {
   loki = "grafanacloud-logs"
   prom = "grafanacloud-prom"
   # Grafana Cloud's own usage numbers (series, bytes) for the bill.
-  usage = "grafanacloud-usage"
+  usage         = "grafanacloud-usage"
+  spend_runbook = "https://github.com/arcforgelabs/platform/blob/main/tofu/grafana/README.md#grafana-cloud-spend"
 
   # Fields from each Wazuh alert line, as labels of the alert only (not of
   # the Loki stream).
@@ -146,6 +148,28 @@ locals {
       "{{ $labels.host }}: no Alloy metrics for 15 minutes",
       "gt",
     ]
+    # A failed scrape on a box that still reports: most often a scrape
+    # over its sample limit (the cap on series per box in the security-agent
+    # Alloy files), so that box sends no data for that job.
+    "Alloy scrape failing" = [
+      local.prom,
+      "min by (host, job) (up{collector=\"alloy\"}) < bool 1",
+      "high", "15m", "OK",
+      "{{ $labels.host }}: Alloy job {{ $labels.job }} fails its scrape. Check its sample limit",
+      "gt",
+    ]
+    # The gateway is the one control box: timed jobs, applies and builds stop
+    # when it stops. On 17 Nov 2026 a Linode host fault stopped it for 40
+    # minutes; Host silent fired after 15 and only sent an email. This rule
+    # is critical after 5 minutes: a phone page once IRM is on (irm.tf).
+    "Gateway silent" = [
+      local.prom,
+      "time() - max(last_over_time(timestamp(up{collector=\"alloy\",host=\"prod-forge-gateway\"})[1d:1m])) > 300",
+      "critical", "0s", "OK",
+      "prod-forge-gateway: no Alloy metrics for 5 minutes. Check the Linode console and tickets, then the recovery skill",
+      "gt",
+      { runbook = "https://github.com/arcforgelabs/platform/blob/main/.agents/skills/platform-gateway-recovery/SKILL.md" },
+    ]
     "Cloud audit poller stale" = [
       local.prom,
       "time() - max by (source) (cloud_audit_last_success_timestamp{collector=\"alloy\"}) > 600",
@@ -182,7 +206,7 @@ locals {
     # hosts are not voters, so they stay out of the sum.
     "OpenBao no active node" = [
       local.prom,
-      "sum(max by (host) (vault_core_active{job=\"openbao\",collector=\"alloy\",host=~\"prod-forge-openbao(-2|-3)?\"}))",
+      "sum(max by (host) (vault_core_active{job=\"openbao\",collector=\"alloy\",host=~\"prod-forge-openbao(-[2-5])?\"}))",
       "critical", "2m", "OK",
       "Production OpenBao has no active node: no voter serves secrets",
       "lt",
@@ -200,7 +224,7 @@ locals {
     # keep independent backup domains, including pre-cluster host-only metrics.
     "OpenBao snapshot old" = [
       local.prom,
-      "time() - max by (cluster) (label_replace(label_replace(openbao_snapshot_last_success_timestamp_seconds{collector=\"alloy\"}, \"cluster\", \"$1\", \"host\", \"(.*)\"), \"cluster\", \"$1\", \"host\", \"(prod-forge-openbao)(-[23])?\")) > bool 7200",
+      "time() - max by (cluster) (label_replace(label_replace(openbao_snapshot_last_success_timestamp_seconds{collector=\"alloy\"}, \"cluster\", \"$1\", \"host\", \"(.*)\"), \"cluster\", \"$1\", \"host\", \"(prod-forge-openbao)(-[2-5])?\")) > bool 7200",
       "high", "0s", "OK",
       "{{ $labels.cluster }}: no OpenBao snapshot reached R2 in 2 hours",
       "gt",
@@ -212,14 +236,42 @@ locals {
       "No Wazuh evidence archive reached R2 in 26 hours",
       "gt",
     ]
-    # Pro plan (Samuel, 26 Oct 2026): 10k series included, then US$6.50
-    # per 1k. Above var.series_budget the bill is past the agreed estimate.
-    "Grafana Cloud series over budget" = [
+    # Grafana Cloud spend (17 Nov 2026: a US$90 metrics overage ran for 4
+    # days behind a daily warning at 15,000 series). Pro includes 10,000
+    # series, then US$6.50 per 1,000. grafanacloud_org_total_overage is the
+    # month-to-date overage in US dollars over every product, from Grafana's
+    # own usage feed. Grafana Cloud has no self-serve spend cap: these rules
+    # and the Alloy sample limits (security-agent role) are the guard.
+    # Spend is "look today", so high (email), never the phone: a month's
+    # overage stays up until the month ends, and a critical rule on it paged
+    # every hour (17 Nov 2026). The overage rule fires only while the overage
+    # grows, so it stops once the cause is fixed.
+    "Grafana Cloud series near allowance" = [
       local.usage,
-      "max(grafanacloud_instance_active_series) > ${var.series_budget}",
-      "warning", "1h", "OK",
-      "Grafana Cloud has more than ${var.series_budget} active metric series: the Pro bill is above the agreed estimate",
+      "max(grafanacloud_org_metrics_billable_series) > bool ${var.series_budget}",
+      "high", "15m", "OK",
+      "Grafana Cloud bills more than ${var.series_budget} metric series; the Pro plan includes 10,000",
       "gt",
+      { runbook = local.spend_runbook },
+    ]
+    "Grafana Cloud overage growing" = [
+      local.usage,
+      "(max(grafanacloud_org_total_overage) > bool ${var.overage_warn_usd}) * (max(delta(grafanacloud_org_total_overage[6h])) > bool 1)",
+      "high", "0s", "OK",
+      "Grafana Cloud overage is above ${var.overage_warn_usd} US dollars this month and still grows",
+      "gt",
+      { runbook = local.spend_runbook },
+    ]
+    # Samuel's one exception (17 Nov 2026): a critical page when the month's
+    # spend (plan plus overage) passes var.spend_page_usd. It pages once;
+    # acknowledge it in IRM and it stays quiet until the month resets.
+    "Grafana Cloud spend over limit" = [
+      local.usage,
+      "max(grafanacloud_org_total_overage) + ${var.plan_usd} > bool ${var.spend_page_usd}",
+      "critical", "0s", "OK",
+      "Grafana Cloud spend this month (plan and overage) is above ${var.spend_page_usd} US dollars",
+      "gt",
+      { runbook = local.spend_runbook },
     ]
   }
 }
@@ -259,8 +311,11 @@ resource "grafana_rule_group" "group" {
       }, try(rule.value[7], {}))
 
       data {
+        # Grafana sets query_type from the model; without it every plan
+        # shows a change on each rule group (#1255).
         ref_id         = "A"
         datasource_uid = rule.value[0]
+        query_type     = "instant"
         relative_time_range {
           from = 900
           to   = 0

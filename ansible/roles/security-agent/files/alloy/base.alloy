@@ -30,9 +30,16 @@ discovery.relabel "host" {
 	}
 }
 
+// Each scrape has a sample limit: a hard cap on the series one box can send,
+// so a new exporter or a label explosion cannot raise the Grafana Cloud bill
+// without notice. A scrape over its limit fails whole, up goes to 0 and the
+// "Alloy scrape failing" rule (tofu/grafana/security.tf) fires. The limits
+// sit well above the counts on 17 Nov 2026 (host up to 664, self-report up
+// to 742 before its keep rule).
 prometheus.scrape "host" {
 	targets         = discovery.relabel.host.output
 	scrape_interval = "60s"
+	sample_limit    = 1000
 	forward_to      = [prometheus.relabel.common.receiver]
 }
 
@@ -42,7 +49,23 @@ prometheus.exporter.self "alloy" { }
 prometheus.scrape "alloy" {
 	targets         = prometheus.exporter.self.alloy.targets
 	scrape_interval = "60s"
-	forward_to      = [prometheus.relabel.common.receiver]
+	sample_limit    = 1000
+	forward_to      = [prometheus.relabel.alloy_self.receiver]
+}
+
+// The collector's own numbers are about 640 series a box, and no alert or
+// dashboard reads them. Each one counts against the Grafana Cloud series
+// allowance. Keep only up: the alert rules read up{collector="alloy"} to see
+// that a box still reports. Add a metric here in the same pull request as
+// the alert or dashboard that reads it.
+prometheus.relabel "alloy_self" {
+	forward_to = [prometheus.relabel.common.receiver]
+
+	rule {
+		source_labels = ["__name__"]
+		regex         = "up"
+		action        = "keep"
+	}
 }
 
 // collector="alloy" keeps these series apart from the old federation.

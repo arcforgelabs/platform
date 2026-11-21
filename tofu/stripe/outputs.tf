@@ -1,7 +1,7 @@
 # For tofu/console TF_VAR_checkout_price_ids: product name -> live price.
 output "box_price_ids" {
   description = "catalogue/boxes.json product name -> Stripe live price ID."
-  value       = { for sku, p in stripe_price.box : sku => p.id }
+  value       = { for sku, p in stripe_price.box : sku => try(stripe_price.locked[sku].id, p.id) }
 }
 
 # For the console CREDIT_PACKS binding (ui/worker/credits.ts).
@@ -31,4 +31,17 @@ output "promotion_coupons" {
     coupon   = c.id
     products = local.promos[k].products
   } }
+}
+
+# For tofu/console TF_VAR_gst_tax_rates (the GST_TAX_RATES binding).
+output "gst_tax_rates" {
+  description = "The GST 10% tax rate IDs: {exclusive (box prices), inclusive (credit packs)}."
+  value       = var.tax_and_portal ? { for k, r in stripe_tax_rate.gst : k => r.id } : null
+}
+
+# For tofu/console TF_VAR_portal_configuration (the PORTAL_CONFIGURATION
+# binding, ui/worker/routes/billing.ts).
+output "portal_configuration_id" {
+  description = "The customer portal configuration: card, invoices and cancel with a reason step."
+  value       = one(stripe_billing_portal_configuration.console[*].id)
 }

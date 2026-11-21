@@ -36,6 +36,7 @@ ID; add the display name only in private threads.
 
 ```yaml
 # customers/c7k2mq.yaml
+form: 1                        # the form of this file (docs/code-data-contract.md)
 id: c7k2mq                     # the same as the file name
 display_name: Acme Pty Ltd     # the name we use in chat; only here
 legal_name: Acme Holdings Group Pty Ltd  # optional: the registered company name; only here
@@ -52,6 +53,17 @@ agent_name: Acme
 #   record: "#1234"            # the issue or Deploy record that holds their written OK
 ```
 
+## Phone number (version 1 voice)
+
+A `phone:` block asks for a Twilio voice number for the box
+([plan](../docs/plans/customer-phone-numbers.md)). `phone: {}` makes the box's
+Twilio sub-account and adds the `<box id>-voice.arcforge.space` host to its
+tunnel (only paths under `/voice/` reach the box). With `number`, `bundle`
+(the approved regulatory bundle) and `address`, `twilio-box apply` also buys
+that number. Remove the block, then run `twilio-box release`, to release the
+number and close the sub-account. In a version 2 file the block sits under
+its box.
+
 ## Many boxes per account (version 2)
 
 One account can hold many boxes (account model, design review Part 3). A
@@ -60,6 +72,7 @@ one box named by its `id`, as above. `c0test.yaml` is version 1 and stays so.
 
 ```yaml
 # customers/c7k2mq.yaml  (version 2)
+form: 1
 id: c7k2mq                     # the account ID = the Keycloak Organization alias
 login: arcforge                # Arc Forge sign-in: the account's members, no staff list
 support_email: support@arcforge.au
@@ -95,15 +108,17 @@ the Keycloak account roles (Part 2) follow. Do not add a version 2 file or a
 
 | Field | Goes to |
 |---|---|
+| `form` | Nothing outside the checks. The form of the file: one top-level line. The code accepts the current form and the one before it; a file with no line is form 0 ([code and data contract](../docs/code-data-contract.md)). A tool refuses a file whose form its code does not accept |
 | `id` | Every resource name and both host names (version 2: the account ID; names take the box ID) |
 | `boxes` | Version 2 only: one Gateway per entry, keyed by box ID |
 | `display_name` | Nothing outside this folder. The name we use for the client. Must be unique. Optional with `login: arcforge` |
 | `legal_name` | Nothing outside this folder. Optional: the registered company name, when it differs |
 | `instance` | The host name. Optional, two digits, default `01` |
-| `login` | The only login method on the Access app |
+| `login` | The only login method on the Access app. The Gateway role refuses `email_code` while the pinned OpenClaw cannot read Cloudflare's email-code identity (`openclaw_gateway_email_code_ready`) |
 | `staff.email_domain` or `staff.emails` | `email_code` only. The `<client id> staff` Access group. `staff.emails` is also OpenClaw's `allowUsers`. Refused with `login: arcforge` |
 | `support_email` | The shared `Arc Forge support (customers)` Access group (on the SSH app only while `support_access` is open), OpenClaw's `identityScopes` (admin), and the only certificate name sshd accepts as `arcforge` |
 | `agent_name` | `openclaw onboard --agent-name` |
+| `model_default` | Optional. `plan`: every role run sets the plan's routing default model (the router), even when the box already has its own default. For a test box only. No line, or `own`: a default model the box already has stays |
 | `build` | Version 2 box only, written by the order runner from the catalogue: the box's build type. No line means `standard`. `team-server` is one bare metal host with the same names, edge and no tailnet (`tofu/modules/team-server`, platform#1097). Any other value is refused. A person never chooses it in an order |
 | `order` | Version 2 box only, written by the order runner (not live, `platform-order-runner`): the paid order that made the box. Nothing reads it but the runner, so a replayed order never makes a second box. A runner-written file starts with its marker line; the runner never edits a file without it |
 | `backup_prefix` | Optional. The backup folder in `<client id>-gw-backups`, default `openclaw`. Set a new one only when the old backups cannot be read (their passphrase is lost), so the host can start clean. The old objects stay in the bucket |

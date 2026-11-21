@@ -105,9 +105,11 @@ class Job(unittest.TestCase):
                              "a refusal, no approval in time, or an OpenBao, network or file error; the token can still exist; reconcile before a new run"),
                             (m.Stopped(-9, " (revoke)", "revoke"), "platform-order-setup refused: an attended mint or revoke stopped (revoke) with exit -9: "
                                                                   "the cause is not known; the token can still exist; reconcile before a new run"),
-                            (m.Stopped(1, " at the approval, before step 1"),
+                            (m.Stopped(1, " at the approval, before step 1", "revoke", "mint-token: the approval was not given in time"),
                              "platform-order-setup refused: an attended mint or revoke stopped at the approval, before step 1 with exit 1: "
-                             "a refusal, no approval in time, or an OpenBao, network or file error; no new token is left; reconcile before a new run")):
+                             "a refusal, no approval in time, or an OpenBao, network or file error "
+                             "(mint-token said: mint-token: the approval was not given in time); "
+                             "no listed step ran, so no token was made or revoked; a new run can start")):
             with self.subTest(error=type(error).__name__), patch.object(m, "main", side_effect=error), \
                  self.assertRaises(SystemExit) as stop:
                 m.guarded(["state-buckets", SHA])
@@ -153,19 +155,22 @@ class Install(unittest.TestCase):
         self.assertIn("  - src: ansible/roles/gateway-runner/files/platform-order-setup\n    dest: platform-order-setup\n", defaults)
         from jinja2 import Template
         template = Template((FILES.parent / "templates/openclaw-operator-sudoers.j2").read_text())
-        good = {"platform-console": ("migrate " + SHA, "stripe-values " + SHA, "runner-token " + SHA),
+        good = {"platform-console": ("migrate " + SHA, "stripe-values " + SHA, "runner-token " + SHA, "account-values " + SHA, "metronome-values " + SHA),
                 "platform-order-setup": ("vultr-keys " + SHA, "stripe-state-key " + SHA, "state-buckets " + SHA,
                                          "stripe-state-keys " + SHA, "state-setup " + SHA, "console-key-scopes " + SHA,
-                                         "backup-key c0test " + SHA, "backup-key b9zzzz " + SHA,
+                                         "keycloak-host-key-scopes " + SHA, "bootstrap-apply-revoke " + SHA,
+                                         "minter-check " + SHA, "backup-key c0test " + SHA, "backup-key b9zzzz " + SHA,
                                          *("place-key " + slot for slot in m.KEY_SLOTS),
                                          *("replace-key " + slot for slot in m.KEY_SLOTS), "remove-key vultr-owner")}
         bad = ("migrate main", "migrate " + SHA + " --sql", "apply " + SHA, "state-key " + SHA, "vultr-keys main",
                "vultr-keys " + SHA + " --only customers", "vultr-keys " + SHA[:-1], "runner-token " + "B" * 40,
                "backup-key " + SHA, "backup-key c0test main", "backup-key ../c0test " + SHA, "backup-key c0test " + SHA + " --any-ip",
                "state-buckets " + SHA + " stripe", "bootstrap " + SHA, "vultr-keys c0test " + SHA,
+               "minter-check main", "minter-check " + SHA + " --bucket c0test-gw-backups", "minter-check c0test " + SHA,
                "state-setup main", "state-setup " + SHA + " --steps", "batch " + SHA,
                "console-key-scopes main", "console-key-scopes " + SHA + " --only-file plan/stripe.env",
-               "console-key-scopes plan/console.env " + SHA, "rotate " + SHA, "key-scopes " + SHA,
+               "console-key-scopes plan/console.env " + SHA, "keycloak-host-key-scopes main",
+               "keycloak-host-key-scopes " + SHA + " --only-file plan/console.env", "keycloak-key-scopes " + SHA, "rotate " + SHA, "key-scopes " + SHA,
                "place-key plan/stripe.env", "place-key stripe-plan " + SHA, "place-key stripe-plan --replace",
                "place-key github-app.pem", "place-key", "remove-key stripe-plan", "remove-key vultr-owner " + SHA,
                "replace-key vultr-owner VULTR_API_KEY")
@@ -175,7 +180,7 @@ class Install(unittest.TestCase):
                 rules = [line.split(owner + " ", 1)[1] for line in text.splitlines() if "NOPASSWD: /usr/local/sbin/" + owner + " " in line]
                 for rule in rules:  # sudo reads a rule as a pattern only with both anchors
                     self.assertRegex(rule, r"^\^[^^$]+\$$")
-                self.assertEqual(len(rules), {"platform-console": 1, "platform-order-setup": 4}[owner] if account == "arc-operator" else 0)
+                self.assertEqual(len(rules), {"platform-console": 1, "platform-order-setup": 5}[owner] if account == "arc-operator" else 0)
                 for args in (*good["platform-console"], *good["platform-order-setup"], *bad):
                     got = any(re.fullmatch(rule.strip("^$"), args) for rule in rules)
                     with self.subTest(account=account, owner=owner, args=args):
@@ -257,7 +262,9 @@ class KeyInput(unittest.TestCase):
         pk = importlib.util.module_from_spec(importlib.util.spec_from_loader(pk_loader.name, pk_loader))
         pk_loader.exec_module(pk)
         self.assertEqual(m.MAX_KEY_INPUT, pk.MAX_INPUT)
-        values = {"vultr-owner": "V" * 36}
+        sendgrid = "SG." + "G" * 22 + "." + "g" * 43  # synthetic
+        values = {"vultr-owner": "V" * 36, "openai-boxes": "sk-proj-" + "O" * 40,
+                  "website-sendgrid-plan": sendgrid, "website-sendgrid-apply": sendgrid}
         with tempfile.TemporaryDirectory() as work, patch.object(pk, "OWNER", os.getuid()):
             os.chmod(work, 0o700)
             for folder in ("plan", "apply"):
@@ -277,7 +284,7 @@ class KeyInput(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 pk.main(["--remove", *m.KEY_SLOTS["vultr-owner"]], secrets=work)
             self.assertEqual(Path(work, "apply/vultr-identities.env").read_text(), "AWS_ACCESS_KEY_ID=synthetic\n")
-        self.assertEqual(sorted(m.KEY_SLOTS), ["console-checkout", "runner-stripe", "stripe-apply", "stripe-plan", "vultr-owner"])
+        self.assertEqual(sorted(m.KEY_SLOTS), ["console-checkout", "metronome-console", "metronome-gateway", "openai-boxes", "runner-stripe", "stripe-apply", "stripe-plan", "vultr-owner", "website-sendgrid-apply", "website-sendgrid-plan"])
 
 
 def stat_mode(path):
@@ -299,6 +306,17 @@ class PlanGate(unittest.TestCase):
     def test_only_creates_of_the_named_state_buckets_are_admitted(self):
         self.assertEqual(m.planned_buckets(plan(bucket("stripe"), bucket("clawrouter-access"))), ["clawrouter-access", "stripe"])
         self.assertEqual(m.planned_buckets(plan(bucket("stripe"))), ["stripe"])
+        site = {"address": "cloudflare_r2_bucket.website", "mode": "managed", "change": {"actions": ["create"], "after": {
+            "account_id": "fdc03af65091401927c0557d895df743", "name": "arcforge-website", "location": "oc", "storage_class": "Standard"}}}
+        self.assertEqual(m.planned_buckets(plan(bucket("website"), site)), ["arcforge-website", "website"])
+        for change in ({"name": "arcforge-docs"}, {"location": "enam"}):
+            other = copy.deepcopy(site); other["change"]["after"].update(change)
+            with self.subTest(site=change), self.assertRaises(m.Refused):
+                m.planned_buckets(plan(other))
+        for address in ("cloudflare_r2_bucket.docs_site", 'cloudflare_r2_bucket.state["arcforge-website"]'):
+            other = copy.deepcopy(site); other["address"] = address
+            with self.subTest(address=address), self.assertRaises(m.Refused):
+                m.planned_buckets(plan(other))
         quiet = [{"address": "cloudflare_r2_bucket.deploy_log", "change": {"actions": ["no-op"]}},
                  {"address": "data.cloudflare_zone.this", "mode": "data", "change": {"actions": ["read"]}}]
         self.assertEqual(m.planned_buckets(plan(*quiet)), [])
@@ -440,6 +458,9 @@ class Custody(unittest.TestCase):
             p = patch.object(m, name, value); p.start(); self.addCleanup(p.stop)
         self.minted, self.runs, self.stop, self.plans, self.pid = [], [], set(), [], 4000
         self.tokens, self.codes = set(), {}  # the names that exist at the provider; a set exit code per action
+        self.standing = []  # mint-token calls with the standing backup minter (no approval)
+        enabled = self.root / "backup-minter.enabled"
+        p = patch.object(m, "BACKUP_MINTER_ENABLED", str(enabled)); p.start(); self.addCleanup(p.stop)
         # No test waits for real: an init that stops with a 403 waits 15 s before each new try.
         p = patch.object(m.time, "sleep"); p.start(); self.addCleanup(p.stop)
 
@@ -469,6 +490,15 @@ class Custody(unittest.TestCase):
         return types.SimpleNamespace(pid=self.pid, wait=lambda: code)
 
     def run_tofu(self, argv, **kwargs):
+        if argv[0] == m.MINT:  # mint-token with the standing minter: no approval, no Popen
+            self.assertEqual((kwargs["stdin"], kwargs["stderr"]), (subprocess.DEVNULL, subprocess.PIPE))
+            self.assertEqual(kwargs["env"], {"PATH": "/fixed/bin", "LANG": "C.UTF-8"})
+            self.standing.append(argv[1:])
+            code = self.codes.get(argv[1], 0)
+            if argv[1] == "backup-key" and not code:
+                fd = os.open(m.BACKUP_ENV.format(box=argv[2]), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                os.write(fd, b"r2_access_key_id=synthetic-id\nr2_secret_access_key=synthetic-private\n"); os.close(fd)
+            return subprocess.CompletedProcess(argv, code, stdout=None, stderr=b"mint-token: synthetic stop")
         self.runs.append(argv[1:])
         self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
         # tofu prints provider text; the job reads it, and only our cause text reaches the job log.
@@ -732,6 +762,30 @@ class Custody(unittest.TestCase):
             self.assertEqual(self.minted, [])
 
 
+    def test_with_the_standing_minter_the_backup_key_needs_no_approval(self):
+        (self.root / "backup-minter.enabled").write_text("platform_backup_minter_enabled\n")
+        self.outputs = {"gateways": {"value": {"c0test": {"backup_bucket": "c0test-gw-backups",
+                                                          "public_ips": ["45.76.1.2", "2001:19f0:5:1::1"]}}}}
+        self.job(m.backup_key, self.root / "tree", "c0test")
+        self.assertEqual(self.minted, [])  # no attended mint, no approval
+        self.assertEqual(self.standing, [["backup-key", "c0test", "--allow-ip", "45.76.1.2/32",
+                                          "--allow-ip", "2001:19f0:5:1::1/128"]])
+        self.assertTrue((self.root / "customers/c0test-backup.env").exists())
+        # A failed mint says where it stopped; a token can exist with no file (exit 3).
+        (self.root / "customers/c0test-backup.env").unlink()
+        self.codes["backup-key"] = 3
+        with self.assertRaisesRegex(m.Refused, "standing minter.*exit 3.*a token can exist with no key file"):
+            self.job(m.backup_key, self.root / "tree", "c0test")
+
+    def test_minter_check_runs_from_the_gateway_egress_and_a_failed_check_names_route_b(self):
+        self.job(m.run, "minter-check", None, self.root / "tree")
+        self.assertEqual(self.standing, [["minter-check", "--allow-ip", m.GATEWAY_IP]])
+        self.assertEqual((self.minted, self.runs), ([], []))
+        self.codes["minter-check"] = 4
+        with self.assertRaisesRegex(m.Refused, "Route B"):
+            self.job(m.run, "minter-check", None, self.root / "tree")
+
+
 class RealMint(unittest.TestCase):
     """The real mint-token over real pipes, with a counted parent read and the
     fake Cloudflare of test-mint-token. It holds no test of its own."""
@@ -858,14 +912,16 @@ class OneApproval(RealMint):
         with self.assertRaises(m.Stopped) as stop:
             self.job()
         self.assertEqual((stop.exception.maybe_made, list(m.JOB.iterdir()), self.runs), (False, [], []))
-        self.assertIn("stopped at step 1 of 4 (mint) with exit 1: a refusal, no approval in time, or an OpenBao, network or file error; no new token is left", str(stop.exception))
+        self.assertIn("stopped at step 1 of 4 (mint) with exit 1: a refusal, no approval in time, or an OpenBao, network or file error "
+                      "(mint-token said: mint-token: POST accounts/(removed)/tokens: code: 9109, message: refused); no new token is left", str(stop.exception))
         self.assertEqual(len(self.log("reads.log").splitlines()), 1)
         # The reply was lost: the token can exist with no file. The marker stays; no listed later step runs.
         (self.state / "post-mode").write_text("drop")
         with self.assertRaises(m.Stopped) as stop:
             self.job()
         self.assertTrue(stop.exception.maybe_made)
-        self.assertIn("stopped at step 1 of 4 (mint) with exit 3: the result of the token request is not known; a token can exist with no key file", str(stop.exception))
+        self.assertIn("stopped at step 1 of 4 (mint) with exit 3: the result of the token request is not known "
+                      "(mint-token said: mint-token: POST accounts/(removed)/tokens: curl exit 28); a token can exist with no key file", str(stop.exception))
         self.assertEqual(([p.name for p in m.JOB.iterdir()], self.runs), (["state-buckets.pending"], []))
         self.assertIn("may exist with no key file; the next run ends it", self.err)
         name = json.loads((m.JOB / "state-buckets.pending").read_text())["token"]
@@ -900,8 +956,11 @@ class OneApproval(RealMint):
         (self.state / "no-approval").write_text("")
         with self.assertRaises(m.Stopped) as stop:
             self.job()
+        # Deploy #1237 B (twice): the stop now names mint-token's own last line.
         self.assertEqual(str(stop.exception), "an attended mint or revoke stopped at the approval, before step 1 with exit 1: "
-                         "a refusal, no approval in time, or an OpenBao, network or file error; no new token is left; reconcile before a new run")
+                         "a refusal, no approval in time, or an OpenBao, network or file error "
+                         "(mint-token said: mint-token: the approval was not given in time); "
+                         "no listed step ran, so no token was made or revoked; a new run can start")
         self.assertEqual((stop.exception.maybe_made, list(m.JOB.iterdir()), self.runs, self.log("argv.log").count('"POST"')), (False, [], [], 0))
 
     def test_a_revoke_step_that_fails_keeps_the_marker_and_mints_no_state_key(self):
@@ -910,7 +969,9 @@ class OneApproval(RealMint):
         self.plans = [plan(bucket("stripe")), plan()]
         with self.assertRaises(m.Stopped) as stop:
             self.job()
-        self.assertIn("stopped at step 2 of 4 (revoke) with exit 1: a refusal, no approval in time, or an OpenBao, network or file error; the token can still exist", str(stop.exception))
+        self.assertIn("stopped at step 2 of 4 (revoke) with exit 1: a refusal, no approval in time, or an OpenBao, network or file error "
+                      "(mint-token said: mint-token: '(removed)' (tok-temp) allows '203.0.113.9/32', not only '194.195.127.214/32' nothing deleted); "
+                      "the token can still exist", str(stop.exception))
         self.assertEqual(self.log("deleted.log"), "")
         self.assertEqual([p.name for p in m.JOB.iterdir()], ["state-buckets.pending"])  # the key file is gone, the marker stays
         self.assertIn('"applied": true', self.out)                                      # the receipt still shows what was made
@@ -965,8 +1026,243 @@ class OneApproval(RealMint):
                     self.assertEqual((stop.exception.maybe_made, batch.done), (bool(line), 0))
 
 
-class ConsoleKeyScopes(RealMint):
-    """console-key-scopes with the real mint-token rotate and the fake Cloudflare.
+class ConsoleFirstKeys(RealMint):
+    """console-key-scopes when tofu/console has no key file yet: the first set-up.
+
+    The real mint-token batch mode over real pipes and the fake Cloudflare.
+    Replaced: the parent read (one counted call), curl and the systemctl check."""
+
+    # Cloudflare lists the Access app groups with an account and a zone scope.
+    BOTH = ["Access: Apps and Policies Read", "Access: Apps and Policies Write"]
+    BASE = ["Access: Organizations, Identity Providers, and Groups Read", "Workers KV Storage Read", "Workers KV Storage Write",
+            "Workers Scripts Read", "Workers Scripts Write", "Access: Service Tokens Read", "D1 Read", "D1 Write",
+            "Turnstile Read", "Turnstile Write"]  # Cloudflare's list today: "Turnstile Read", not "Turnstile Sites Read"
+    ZONE = ["Zone Read", "Workers Routes Write"]
+
+    def setUp(self):
+        super().setUp()
+        import tomllib
+        repo = FILES.parents[3]
+        self.rows = tomllib.loads((repo / m.ROTATION_PLAN).read_text())["add_perms_file"]
+        (self.root / "tree" / "docs/secrets").mkdir(parents=True)
+        self.plan = self.root / "tree" / m.ROTATION_PLAN
+        self.write_plan(self.rows)
+        groups = json.loads((self.state / "groups.json").read_text())
+
+        def gid(name):
+            return "g-" + re.sub(r"[^a-z0-9]+", "-", name.lower())
+        self.gid = gid
+        (self.state / "groups.json").write_text(json.dumps(
+            groups + [{"id": gid(name), "name": name, "scopes": ["com.cloudflare.api.account"]} for name in self.BASE]
+            + [{"id": gid(name), "name": name, "scopes": ["com.cloudflare.api.account", "com.cloudflare.api.account.zone"]}
+               for name in self.BOTH]
+            + [{"id": gid(name), "name": name, "scopes": ["com.cloudflare.api.account.zone"]} for name in self.ZONE]))
+        # The master cannot read zones: mint-token takes the id from its fixed table, never a lookup.
+        (self.state / "zones.json").write_text("[]")
+        self.units = subprocess.CompletedProcess([], 0, stdout=b"", stderr=b"")
+        self.preflights = []
+        locks = patch.object(m, "LOCKS", []); locks.start(); self.addCleanup(locks.stop)
+
+    def write_plan(self, rows):
+        text = f'env_dir = "{self.root}"\nskip = ["platform-master"]\n[add_perms_file]\n'
+        self.plan.write_text(text + "".join(f"{json.dumps(file)} = {json.dumps(perms)}\n" for file, perms in rows.items()))
+
+    def job(self):
+        real = subprocess.run
+
+        def run(argv, **kwargs):
+            if argv[0] == m.MINT:  # the checks before the approval: the real tool, no master
+                self.assertEqual((argv[1], argv[-1]), ("mint", "--preflight"))
+                self.assertEqual(self.reads(), 0)
+                self.preflights.append(argv[2])
+                return real(argv, **kwargs)
+            self.assertEqual(argv[:2], ["/usr/bin/systemctl", "list-units"])
+            return self.units
+        with patch.object(m.subprocess, "run", side_effect=run), \
+             contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
+            try:
+                return m.console_key_scopes(str(self.root / "tree"))
+            finally:
+                self.out, self.err = out.getvalue(), err.getvalue()
+                for secret in ("V" * 40, "M" * 40):
+                    self.assertNotIn(secret, self.out + self.err)
+
+    def reads(self):
+        log = self.state / "reads.log"
+        return len(log.read_text().splitlines()) if log.exists() else 0
+
+    def posts(self):
+        log = self.state / "argv.log"
+        return log.read_text().count('"POST"') if log.exists() else 0
+
+    def body(self):
+        return json.loads((self.state / "post.json").read_text())
+
+    def test_the_first_groups_of_each_key_are_the_ones_of_the_stack_readme(self):
+        self.assertEqual(set(m.CONSOLE_FIRST_PERMS), {"plan", "apply"})
+        self.assertTrue(all(name.endswith(" Read") for name in m.CONSOLE_FIRST_PERMS["plan"]))  # the plan key only reads
+        self.assertEqual(m.CONSOLE_ZONE, "arcforge.au")
+        readme = (FILES.parents[3] / "tofu/console/README.md").read_text()
+        for kind in ("plan", "apply"):
+            row = next(line for line in readme.splitlines() if line.startswith(f"| `{kind}/console.env` |"))
+            for name in m.CONSOLE_FIRST_PERMS[kind]:
+                self.assertIn(name, row)
+
+    def test_one_approval_makes_both_keys_with_all_their_groups(self):
+        self.job()
+        self.assertEqual((self.preflights, self.reads(), self.posts()), (["platform-console-plan", "platform-console-apply"], 1, 2))
+        self.assertEqual(json.loads((self.state / "reads.log").read_text()), {"job_approval": True})
+        self.assertEqual(len(re.findall(r"approval process [0-9]+\n", self.err)), 1)
+        self.assertEqual(re.findall(r"this one approval covers (step [1-4] of 4: [a-z]+ platform-console-[a-z]+)\n", self.err),
+                         ["step 1 of 4: revoke platform-console-plan", "step 2 of 4: mint platform-console-plan",
+                          "step 3 of 4: revoke platform-console-apply", "step 4 of 4: mint platform-console-apply"])
+        self.assertFalse((self.state / "deleted.log").exists())  # no token of these names was there
+        self.assertEqual(self.out, "platform-order-setup: plan/console.env now holds the new token platform-console-plan and its "
+                                   "state key; it ends after 90 days\n"
+                                   "platform-order-setup: apply/console.env now holds the new token platform-console-apply and its "
+                                   "state key; it ends after 90 days\n"
+                                   "platform-order-setup: first set-up of the console keys: plan/console.env, apply/console.env made\n")
+        for kind in ("plan", "apply"):
+            path = self.root / kind / "console.env"
+            self.assertEqual([line.split("=")[0] for line in path.read_text().splitlines()],
+                             ["CLOUDFLARE_API_TOKEN", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"])
+            self.assertEqual(stat_mode(path), 0o600)
+        # The last request is the apply key: its groups, each on its own resource.
+        # The Access app group can take a zone too: it goes on the account only.
+        body = self.body()
+        self.assertEqual(body["name"], "platform-console-apply")
+        self.assertEqual(body["condition"], {"request_ip": {"in": ["194.195.127.214/32"]}})
+        account, bucket_policy, zone = body["policies"]
+        self.assertEqual(account["resources"], {"com.cloudflare.api.account." + m.ACCOUNT: "*"})
+        self.assertEqual([g["id"] for g in account["permission_groups"]], [self.gid(name) for name in (
+            "Access: Apps and Policies Write", "Access: Organizations, Identity Providers, and Groups Read",
+            "Workers KV Storage Write", "Workers Scripts Write")] + ["g-svc-write", self.gid("D1 Write"), self.gid("Turnstile Write")])
+        self.assertEqual(bucket_policy["resources"], {"com.cloudflare.edge.r2.bucket." + m.ACCOUNT + "_default_arcforge-platform-tfstate-console": "*"})
+        self.assertEqual(bucket_policy["permission_groups"], [{"id": "g-item-write"}])
+        self.assertEqual(zone["resources"], {"com.cloudflare.api.account.zone.1af9a25123ee826ec7cada8aa2016376": "*"})  # arcforge.au only
+        self.assertEqual([g["id"] for g in zone["permission_groups"]], [self.gid("Zone Read"), self.gid("Workers Routes Write"), "g-dns-write"])
+        self.assertTrue(body["expires_on"])
+
+    def test_a_run_that_stopped_after_the_first_key_goes_on_at_the_second(self):
+        (self.root / "apply" / "console.env").write_text("CLOUDFLARE_API_TOKEN=" + "K" * 40 + "\nAWS_ACCESS_KEY_ID=i\nAWS_SECRET_ACCESS_KEY=h\n")
+        (self.root / "apply" / "console.env").chmod(0o600)
+        before = (self.root / "apply" / "console.env").read_text()
+        self.job()
+        self.assertEqual((self.preflights, self.reads(), self.posts()), (["platform-console-plan"], 1, 1))
+        self.assertNotIn("K" * 40, self.out + self.err)
+        self.assertTrue(self.out.endswith("first set-up of the console keys: plan/console.env made; apply/console.env was there and is left as it is\n"))
+        self.assertEqual((self.root / "apply" / "console.env").read_text(), before)
+        body = self.body()
+        self.assertEqual(body["name"], "platform-console-plan")
+        account, bucket_policy, zone = body["policies"]
+        self.assertEqual([g["id"] for g in account["permission_groups"]], [self.gid(name) for name in (
+            "Access: Apps and Policies Read", "Access: Organizations, Identity Providers, and Groups Read",
+            "Workers KV Storage Read", "Workers Scripts Read", "Access: Service Tokens Read", "D1 Read", "Turnstile Read")])
+        self.assertEqual(bucket_policy["permission_groups"], [{"id": "g-item-read"}])
+        self.assertEqual(zone["permission_groups"], [{"id": self.gid("Zone Read")}])
+
+    def test_a_file_with_only_its_state_key_gets_a_token_line_and_keeps_the_key(self):
+        # The gateway swap (27 Oct 2026) made apply/console.env with the state key only (Deploy #1237, run 2).
+        path = self.root / "apply" / "console.env"
+        path.write_text("AWS_ACCESS_KEY_ID=i\nAWS_SECRET_ACCESS_KEY=" + "M" * 40 + "\n")
+        path.chmod(0o600)
+        self.job()
+        self.assertEqual((self.preflights, self.reads(), self.posts()), (["platform-console-plan", "platform-console-apply-cf"], 1, 2))
+        self.assertEqual(re.findall(r"this one approval covers (step [1-4] of 4: [a-z]+ platform-console-[a-z-]+)\n", self.err),
+                         ["step 1 of 4: revoke platform-console-plan", "step 2 of 4: mint platform-console-plan",
+                          "step 3 of 4: revoke platform-console-apply-cf", "step 4 of 4: mint platform-console-apply-cf"])
+        self.assertEqual(self.out, "platform-order-setup: plan/console.env now holds the new token platform-console-plan and its "
+                                   "state key; it ends after 90 days\n"
+                                   "platform-order-setup: apply/console.env now holds the new token platform-console-apply-cf; its "
+                                   "state key was there and is kept; it ends after 90 days\n"
+                                   "platform-order-setup: first set-up of the console keys: plan/console.env made; "
+                                   "apply/console.env given its token line\n")
+        lines = path.read_text().splitlines()
+        self.assertEqual(lines[:2], ["AWS_ACCESS_KEY_ID=i", "AWS_SECRET_ACCESS_KEY=" + "M" * 40])  # the state key is kept
+        self.assertEqual([line.split("=")[0] for line in lines], ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "CLOUDFLARE_API_TOKEN"])
+        self.assertEqual(stat_mode(path), 0o600)
+        # Its groups, as for a new apply key, and no bucket group: the state key is another token's.
+        body = self.body()
+        self.assertEqual(body["name"], "platform-console-apply-cf")
+        self.assertEqual(body["condition"], {"request_ip": {"in": ["194.195.127.214/32"]}})
+        account, zone = body["policies"]
+        self.assertEqual([g["id"] for g in account["permission_groups"]], [self.gid(name) for name in (
+            "Access: Apps and Policies Write", "Access: Organizations, Identity Providers, and Groups Read",
+            "Workers KV Storage Write", "Workers Scripts Write")] + ["g-svc-write", self.gid("D1 Write"), self.gid("Turnstile Write")])
+        self.assertEqual(zone["resources"], {"com.cloudflare.api.account.zone.1af9a25123ee826ec7cada8aa2016376": "*"})
+        self.assertEqual([g["id"] for g in zone["permission_groups"]], [self.gid("Zone Read"), self.gid("Workers Routes Write"), "g-dns-write"])
+
+    def test_a_token_that_an_earlier_run_left_with_no_file_is_revoked_first(self):
+        # An earlier run made platform-console-plan and lost the reply: the token is there, no file.
+        (self.state / "existing.json").write_text(json.dumps([
+            {"id": "tok-left", "name": "platform-console-plan", "condition": {"request_ip": {"in": ["194.195.127.214/32"]}}}]))
+        self.job()
+        self.assertEqual((self.state / "deleted.log").read_text(), "tok-left\n")
+        self.assertEqual((self.reads(), self.posts()), (1, 2))
+        self.assertTrue((self.root / "plan" / "console.env").exists() and (self.root / "apply" / "console.env").exists())
+
+    def test_a_token_of_that_name_open_to_other_addresses_is_left_and_stops_the_run(self):
+        (self.state / "existing.json").write_text(json.dumps([
+            {"id": "tok-other", "name": "platform-console-plan", "condition": {"request_ip": {"in": ["10.0.0.1/32"]}}}]))
+        with self.assertRaisesRegex(m.Refused, r"stopped at step 1 of 4 \(revoke\)"):
+            self.job()
+        self.assertFalse((self.state / "deleted.log").exists())
+        self.assertEqual(self.posts(), 0)
+
+    def test_a_row_that_is_not_a_list_of_names_stops_before_the_approval(self):
+        self.write_plan({**self.rows, "plan/console.env": "Zone"})
+        with self.assertRaisesRegex(m.Refused, "names a permission group in a form this job does not take"):
+            self.job()
+        self.assertEqual((self.reads(), self.posts()), (0, 0))
+
+    def test_a_stop_before_the_approval_costs_no_approval_and_makes_no_file(self):
+        def open_folder():
+            (self.root / "plan").chmod(0o755)
+
+        def bad_group_form():
+            self.write_plan({**self.rows, "plan/console.env": ["D1 Read; --any-ip"]})
+
+        def other_file_open():
+            (self.root / "apply" / "console.env").write_text("x=1\n")
+            (self.root / "apply" / "console.env").chmod(0o644)
+
+        def no_state_key():
+            (self.root / "apply" / "console.env").write_text("TF_VAR_x=1\n")
+            (self.root / "apply" / "console.env").chmod(0o600)
+
+        for change, said in ((open_folder, r"the checks before the approval stopped for platform-console-plan with exit [1-9]"),
+                             (no_state_key, r"apply/console\.env is there with no Cloudflare token and no state key; nothing changed"),
+                             (bad_group_form, "names a permission group in a form this job does not take"),
+                             (other_file_open, r"apply/console\.env is there, but not as a root-only file")):
+            with self.subTest(change=change.__name__):
+                self.doCleanups()
+                self.setUp()
+                change()
+                with self.assertRaisesRegex(m.Refused, said):
+                    self.job()
+                self.assertEqual((self.reads(), self.posts()), (0, 0))
+                self.assertNotIn("approval process", self.err)
+                self.assertFalse((self.root / "plan" / "console.env").exists())
+
+    def test_an_approval_that_never_comes_makes_nothing(self):
+        (self.state / "no-approval").write_text("")
+        with self.assertRaisesRegex(m.Refused, "an attended mint or revoke stopped at the approval, before step 1"):
+            self.job()
+        self.assertEqual((self.reads(), self.posts()), (1, 0))
+        self.assertFalse((self.root / "plan" / "console.env").exists() or (self.root / "apply" / "console.env").exists())
+
+    def test_a_group_that_cloudflare_does_not_list_stops_the_mint_before_any_token(self):
+        groups = [g for g in json.loads((self.state / "groups.json").read_text()) if not g["name"].startswith("Turnstile")]
+        (self.state / "groups.json").write_text(json.dumps(groups))
+        with self.assertRaisesRegex(m.Refused, r"stopped at step 2 of 4 \(mint\)") as stop:
+            self.job()
+        self.assertFalse(stop.exception.maybe_made)
+        self.assertEqual((self.reads(), self.posts()), (1, 0))
+        self.assertFalse((self.root / "plan" / "console.env").exists() or (self.root / "apply" / "console.env").exists())
+
+
+class KeyScopes(RealMint):
+    """The fixture of the key-scopes jobs: console-key-scopes with the real mint-token rotate and the fake Cloudflare.
 
     Replaced: the parent read (one counted call), curl and the systemctl check.
     The reviewed plan's own [add_perms_file] rows, the env files and every
@@ -984,7 +1280,8 @@ class ConsoleKeyScopes(RealMint):
         self.write_plan(self.rows)
         groups = json.loads((self.state / "groups.json").read_text())
         # Cloudflare's list as it is read today: "Turnstile Read", not the README's "Turnstile Sites Read".
-        names = ["Access: Service Tokens Read", "D1 Read", "D1 Write", "Turnstile Read", "Turnstile Write"]
+        names = ["Access: Service Tokens Read", "D1 Read", "D1 Write", "Turnstile Read", "Turnstile Write",
+                 "Access: Apps and Policies Read", "Access: Apps and Policies Write"]  # the keycloak-host rows of the same plan
         (self.state / "groups.json").write_text(json.dumps(groups + [
             {"id": "g-" + name.lower().replace(": ", "-").replace(" ", "-"), "name": name, "scopes": ["com.cloudflare.api.account"]}
             for name in names]))
@@ -1012,6 +1309,18 @@ class ConsoleKeyScopes(RealMint):
         text = f'env_dir = "{env_dir or self.root}"\nskip = {json.dumps(list(skip))}\n[add_perms_file]\n'
         self.plan.write_text(text + "".join(f"{json.dumps(file)} = {json.dumps(perms)}\n" for file, perms in rows.items()))
 
+    def reads(self):
+        log = self.state / "reads.log"
+        return len(log.read_text().splitlines()) if log.exists() else 0
+
+    def deleted(self):
+        log = self.state / "deleted.log"
+        return log.read_text().split() if log.exists() else []
+
+
+class ConsoleKeyScopes(KeyScopes):
+    """console-key-scopes on the KeyScopes fixture."""
+
     def job(self):
         real = subprocess.run
 
@@ -1033,14 +1342,6 @@ class ConsoleKeyScopes(RealMint):
                 self.out, self.err = out.getvalue(), err.getvalue()
                 for secret in ("V" * 40, "M" * 40, *self.OLD.values()):
                     self.assertNotIn(secret, self.out + self.err)
-
-    def reads(self):
-        log = self.state / "reads.log"
-        return len(log.read_text().splitlines()) if log.exists() else 0
-
-    def deleted(self):
-        log = self.state / "deleted.log"
-        return log.read_text().split() if log.exists() else []
 
     def test_the_plan_of_the_repo_names_groups_for_the_two_files_of_the_job(self):
         self.assertLessEqual(set(m.CONSOLE_KEY_FILES), set(self.rows))
@@ -1112,9 +1413,6 @@ class ConsoleKeyScopes(RealMint):
         def other_folder():
             self.write_plan(self.rows, env_dir="/etc/arcforge/secrets/other")
 
-        def no_env_file():
-            self.files["apply"].unlink()
-
         def open_env_file():
             self.files["plan"].chmod(0o640)
 
@@ -1135,10 +1433,9 @@ class ConsoleKeyScopes(RealMint):
                              (no_plan_file, "names no permission groups"), (no_table, "names no permission groups"),
                              (bad_toml, "names no permission groups"),
                              (other_folder, "names another secrets folder; nothing changed"),
-                             (no_env_file, r"apply/console\.env is not there as a root-only file; nothing changed"),
-                             (open_env_file, r"plan/console\.env is not there as a root-only file"),
-                             (linked_env_file, r"plan/console\.env is not there as a root-only file"),
-                             (folder_env_file, r"plan/console\.env is not there as a root-only file"),
+                             (open_env_file, r"plan/console\.env is there, but not as a root-only file; nothing changed"),
+                             (linked_env_file, r"plan/console\.env is there, but not as a root-only file"),
+                             (folder_env_file, r"plan/console\.env is there, but not as a root-only file"),
                              (apply_running, "a console apply is running, or the check for one failed; nothing changed"),
                              (check_failed, "a console apply is running, or the check for one failed")):
             with self.subTest(change=change.__name__):
@@ -1375,9 +1672,130 @@ print(json.dumps({"rotated": [], "not_due": [{"name": "platform-console-plan-202
                 self.assertEqual(ran, [[("order-setup", False), ("console", False), ("gateway-role", True)]])
                 self.assertEqual(m.LOCKS, [101, 102, 103])  # every lock of the job, for the child that changes the tokens
                 seen.clear()
+                with patch.object(m, "keycloak_host_key_scopes", side_effect=lambda dest: ran.append(list(seen))):
+                    self.assertEqual(m.main(["keycloak-host-key-scopes", SHA]), 0)
+                self.assertEqual(ran[-1], [("order-setup", False), ("keycloak-host", False), ("gateway-role", True)])
+                seen.clear()
                 with patch.object(m, "stripe_state_keys", side_effect=lambda: ran.append(list(seen))):
                     self.assertEqual(m.main(["stripe-state-keys", SHA]), 0)
                 self.assertEqual(ran[-1], [("order-setup", False), ("gateway-role", True)])
+
+
+class KeycloakHostKeyScopes(KeyScopes):
+    """keycloak-host-key-scopes (#1212): the console job's rotate for the two
+    keycloak-host env files, with the real mint-token and the fake Cloudflare."""
+
+    def setUp(self):
+        super().setUp()
+        for kind, path in list(self.files.items()):  # the same tokens, now behind the keycloak-host files
+            self.files[kind] = path.with_name("keycloak-host.env")
+            path.rename(self.files[kind])
+        for token in self.tokens[:2]:
+            token["name"] = token["name"].replace("console", "keycloak-host")
+        (self.state / "existing.json").write_text(json.dumps(self.tokens))
+
+    def job(self):
+        real = subprocess.run
+
+        def systemctl(argv, **kwargs):
+            if argv[0] == m.MINT:
+                self.assertEqual(argv[1:], ["rotate", "--plan", str(self.plan), "--only-file", "plan/keycloak-host.env",
+                                            "--only-file", "apply/keycloak-host.env", "--preflight"])
+                return real(argv, **kwargs)
+            self.assertEqual(argv[-1], "platform-apply-keycloak-host-*")
+            return self.units
+        with patch.object(m.subprocess, "run", side_effect=systemctl), \
+             contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+            try:
+                return m.keycloak_host_key_scopes(str(self.root / "tree"))
+            finally:
+                self.out = out.getvalue()
+                for secret in ("V" * 40, "M" * 40, *self.OLD.values()):
+                    self.assertNotIn(secret, self.out)
+
+    def test_the_plan_of_the_repo_adds_only_the_access_groups_of_the_admin_route(self):
+        self.assertEqual(m.KEYCLOAK_HOST_KEY_FILES, ("plan/keycloak-host.env", "apply/keycloak-host.env"))
+        self.assertEqual(self.rows["plan/keycloak-host.env"], ["Access: Apps and Policies Read", "Access: Service Tokens Read"])
+        self.assertEqual(self.rows["apply/keycloak-host.env"], ["Access: Apps and Policies Write", "Access: Service Tokens Write"])
+
+    def test_one_approval_replaces_both_tokens_and_adds_the_access_groups(self):
+        self.job()
+        self.assertEqual(self.reads(), 1)
+        self.assertRegex(self.out, r"(?m)^platform-order-setup: apply/keycloak-host\.env now holds the token platform-keycloak-host-apply-"
+                         r"20[0-9]{6} in place of platform-keycloak-host-apply-20261104, which is deleted; added: "
+                         r"Access: Apps and Policies Write; Access: Service Tokens Write; it expires ")
+        self.assertTrue(self.out.endswith("platform-order-setup: the keycloak-host keys hold their permission groups (2 replaced, 0 left as they are)\n"))
+        self.assertEqual(sorted(self.deleted()), ["tok-apply", "tok-plan"])
+        for kind in ("plan", "apply"):
+            self.assertEqual(self.files[kind].read_text().splitlines()[0], "CLOUDFLARE_API_TOKEN=" + "V" * 40)
+            self.assertEqual(stat_mode(self.files[kind]), 0o600)
+        self.assertFalse((self.root / "plan" / "console.env").exists())
+
+    def test_a_missing_or_tokenless_file_stops_before_any_approval(self):
+        def missing():
+            self.files["apply"].unlink()
+
+        def tokenless():
+            self.files["plan"].write_text("TF_VAR_x=keep\n")
+
+        def other_folder():
+            self.write_plan(self.rows, env_dir="/etc/arcforge/secrets/other")
+
+        def no_row():
+            self.write_plan({k: v for k, v in self.rows.items() if k != "apply/keycloak-host.env"})
+        for change, cause in ((missing, r"apply/keycloak-host\.env is not there"), (tokenless, r"plan/keycloak-host\.env has no Cloudflare token"),
+                              (other_folder, r"another secrets folder"), (no_row, r"no permission groups for the two keycloak-host")):
+            with self.subTest(change=change.__name__):
+                self.setUp()
+                change()
+                with patch.object(m.subprocess, "run", side_effect=lambda *a, **k: self.fail("nothing runs")), \
+                     self.assertRaisesRegex(m.Refused, cause):
+                    m.keycloak_host_key_scopes(str(self.root / "tree"))
+                self.assertEqual((self.reads(), self.deleted()), (0, []))
+
+
+class BootstrapApplyRevoke(unittest.TestCase):
+    """tofu/bootstrap README step 6 as a fixed job: mint-token revoke with the file."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.root = Path(self.dir.name)
+        (self.root / "apply").mkdir()
+        for p in (patch.object(m, "SECRETS", self.root), patch.object(m, "RS", types.SimpleNamespace(PATH="/fixed/bin")),
+                  patch.object(m, "LOCKS", [])):
+            p.start(); self.addCleanup(p.stop)
+
+    def job(self, mint_out=b'{"deleted": {"platform-bootstrap-apply": ["t1"]}, "env_file_removed": true}', code=0):
+        ran = []
+
+        def popen(argv, **kw):
+            ran.append(argv)
+            return types.SimpleNamespace(pid=7, returncode=code, communicate=lambda: (mint_out, b"mint-token: x"))
+        units = subprocess.CompletedProcess([], 0, stdout=b"", stderr=b"")
+        with patch.object(m.subprocess, "Popen", side_effect=popen), patch.object(m.subprocess, "run", return_value=units), \
+             contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+            m.bootstrap_apply_revoke()
+        return ran, out.getvalue()
+
+    def test_no_file_is_nothing_to_do(self):
+        ran, out = self.job()
+        self.assertEqual((ran, out), ([], "platform-order-setup: apply/bootstrap.env is not there; nothing to do\n"))
+
+    def test_the_revoke_names_the_one_token_and_the_one_file(self):
+        f = self.root / "apply" / "bootstrap.env"
+        f.write_text("CLOUDFLARE_API_TOKEN=" + "D" * 40 + "\n"); f.chmod(0o600)
+        ran, out = self.job()
+        self.assertEqual(ran, [[m.MINT, "--job-approval", "revoke", "platform-bootstrap-apply", "--env-file", str(f), "--missing-ok"]])
+        self.assertEqual(out, "platform-order-setup: apply/bootstrap.env removed; 1 token(s) named platform-bootstrap-apply deleted at Cloudflare\n")
+        with self.assertRaisesRegex(m.Refused, "the revoke stopped with exit 1"):
+            self.job(mint_out=b"", code=1)
+
+    def test_a_file_open_to_others_stops_before_any_approval(self):
+        f = self.root / "apply" / "bootstrap.env"
+        f.write_text("x=1\n"); f.chmod(0o644)
+        with self.assertRaisesRegex(m.Refused, "not as a root-only file"):
+            self.job()
 
 
 if __name__ == "__main__":

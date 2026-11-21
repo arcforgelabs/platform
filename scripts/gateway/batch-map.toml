@@ -31,6 +31,7 @@ paths = [
   "docs/secrets/register.toml",
   "scripts/cloudflare/mint-token",
   "scripts/linode/mint-token",
+  "scripts/twilio/twilio-box",
   "scripts/vultr/place-keys",
   "scripts/gateway/place-key",
   "scripts/staff-keycloak/**",
@@ -93,11 +94,17 @@ outside = "an encrypted secret that its owner's job reads at its own commit"
 paths = ["scripts/**"]
 outside = "a script that a job fetches at its own commit, or that runs off the gateway"
 
+# Disabled support-session sources have no installer or batch job.
+[[rule]]
+paths = ["components/support-session/**"]
+
 # Nothing to deploy.
 [[rule]]
 paths = [
   "docs/**",
+  "security/**",
   ".github/**",
+  "config/test-lines-allocations/**",
   ".agents/**",
   ".claude/**",
   "vendor/**",

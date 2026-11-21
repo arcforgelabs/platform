@@ -10,7 +10,7 @@ This page tells you how the work moves. It does not hold state. State is in GitH
 2. The root `AGENTS.md` (also `CLAUDE.md`): the shared Arc Forge rules.
 3. [gateway-access.md](../gateway-access.md): what you can run on prod-forge-gateway.
 4. [tracking.md](../tracking.md): issues, Deploy records and Deploy queues.
-5. [Master build order, platform#215](https://github.com/arcforgelabs/platform/issues/215): the order of every box and key, one owner per step.
+5. Master build order: the order of every box and key, one owner per step.
 6. [Platform Testing](../../.agents/skills/platform-testing/SKILL.md) before you write a test.
 
 ## 2. Hard rules
@@ -64,7 +64,7 @@ code PR ──merge──▶ main
  result table on the queue issue and the Deploy record; close when verified
 ```
 
-Details and exact commands: [gateway-access.md, "One go for a queue"](../gateway-access.md#one-go-for-a-queue). Examples: queues [#703](https://github.com/arcforgelabs/platform/issues/703), [#708](https://github.com/arcforgelabs/platform/issues/708), [#713](https://github.com/arcforgelabs/platform/issues/713), [#716](https://github.com/arcforgelabs/platform/issues/716).
+Details and exact commands: [gateway-access.md, "One go for a queue"](../gateway-access.md#one-go-for-a-queue). Examples: queues #703, #708, #713, #716.
 
 ### Locks on the gateway
 
@@ -86,7 +86,7 @@ Ask for all of them in one message, with a link, and only when everything is rea
 | Typed go line | The thread that runs the step | `go queue <n>`, or `go window <n> for <h>h`, plus `with deletes ...`. Send the line as its own plain message so he can copy it on a phone. |
 | YubiKey sign-in (staff Keycloak) | Window that `scripts/openbao/staff-approve.sh` opens on workstation-01 | One sign-in covers up to 8 key reads (`--count N`). With `--expect`, his queue go stands for the typed `yes`. Ask for a `yes` only when the window waits for it. Admin steps need his admin passkey. |
 | identity@ Google sign-in with YubiKey | workstation-01 | For a one-hour Google token (`scripts/gcp/place-token`). |
-| Bitwarden unlock | Bitwarden desktop on workstation-01 | Two uses: the Bitwarden SSH agent holds the key for gateway SSH from workstation-01, and `bitwarden-guard` reads a human-held item that is not in OpenBao yet. Bitwarden Secrets Manager is empty and retired (#30); Password Manager stays. |
+| Bitwarden unlock | Bitwarden desktop on workstation-01 | Two uses: the Bitwarden SSH agent holds the `forge-agent` key that the workstation-01 agents use for gateway SSH (`forge-agent@prod-forge-gateway`; Samuel's own `samuel` account uses a key on his YubiKey, #1106), and `bitwarden-guard` reads a human-held item that is not in OpenBao yet. Bitwarden Secrets Manager is empty and retired (#30); Password Manager stays. |
 | Console click | Provider console | Only where the provider has no API; `scripts/gateway/place-copied` moves the value with no paste. |
 
 Never ask him to copy a value, paste at a prompt, or run a command.
@@ -95,17 +95,19 @@ Never ask him to copy a value, paste at a prompt, or run a command.
 
 | Thing | Where |
 |---|---|
-| Order of all steps | [platform#215](https://github.com/arcforgelabs/platform/issues/215) |
+| Order of all steps | the master build order issue (private tracker) |
 | Live and current state, dated | [state.md](state.md) |
+| Samuel's build board: source, update steps, rules | [build-board.md](build-board.md) |
+| How Samuel's go lines reach Arc, and the Arc sessions in use | [relay.md](relay.md) |
 | Every long-lived key: owner, expiry, rotation | [docs/secrets/register.toml](../secrets/register.toml) |
 | Secret values | OpenBao (prod-forge-openbao). SOPS in `secrets/` for bootstrap only. Stack keys are files in `/etc/arcforge/secrets/platform/` on the gateway. |
 | Who may run what on the gateway | `ansible/roles/gateway-runner/templates/sudoers-operators.j2` and `platform_mint_scripts` in its `defaults/main.yml` |
 | Differences from upstream OpenClaw | [docs/github-alignment/register.toml](../github-alignment/register.toml) |
-| Progress page for Samuel | [Platform build progress](https://claude.ai/artifact/6SYW9TY3qsWQAgiC4tGkd6) (private; one thread owns it) |
+| Progress page for Samuel | Platform build progress (a private page; one thread owns it) |
 
 ## 7. Known gaps in this handover
 
-- `scripts/gateway/rotate-key` and `scripts/tailscale/place-oauth-client` still read a gateway sudo password with `bitwarden-guard`. That route is stale; do not use it. Fix: [#608](https://github.com/arcforgelabs/platform/issues/608).
+- `scripts/gateway/rotate-key` and `scripts/tailscale/place-oauth-client` still read a gateway sudo password with `bitwarden-guard`. That route is stale; do not use it. Fix: #608.
 - The top of #215 holds an old 1 Nov note about the Linux desktop flow. The phase tables below it are the build order.
 - [work-cards.md](../work-cards.md) still names ClickUp as the board. ClickUp ends on 10 Nov 2026 (work moved to Todoist and GitHub issues); that page needs its own update.
 - This page has not been tried by a non-Claude agent. The first one to use it should fix what was unclear.

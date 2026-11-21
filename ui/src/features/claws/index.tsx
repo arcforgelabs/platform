@@ -1,17 +1,22 @@
 import { useState } from 'react'
-import { Link } from '@tanstack/react-router'
-import { LayoutGrid, List, Plus } from 'lucide-react'
+import { Link, useSearch } from '@tanstack/react-router'
+import { LayoutGrid, List, Plus, Upload } from 'lucide-react'
+import { useAccounts } from '@/lib/accounts-api'
 import { type Claw, useClaws } from '@/lib/api'
 import { matches } from '@/lib/search'
+import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { CollectionToolbar, NoMatch } from '@/components/collection-toolbar'
 import { Page, QueryView } from '@/components/page'
+import { AgentBackups, AgentImport } from '@/features/backups'
+import { LocalGateway } from '@/features/onboarding/local-gateway'
 import { ClawCard } from './claw-card'
-import { ClawTable } from './claw-table'
+import { ClawList } from './claw-list'
 import { TwoStepNudge } from './two-step-nudge'
 
 type View = 'cards' | 'list'
+type Filter = 'all' | 'online' | 'offline'
 const VIEW_KEY = 'agents-view'
 
 function savedView(): View {
@@ -24,9 +29,12 @@ function savedView(): View {
 
 // The code keeps the word claw; people see Agents, the OpenClaw word.
 export function Claws() {
+  const { backup, tool } = useSearch({ from: '/_authenticated/agents' })
   const query = useClaws()
+  const { data: accounts } = useAccounts()
   const [search, setSearch] = useState('')
   const [view, setView] = useState<View>(savedView)
+  const [filter, setFilter] = useState<Filter>('all')
 
   function pick(v: string) {
     if (v !== 'cards' && v !== 'list') return
@@ -38,19 +46,61 @@ export function Claws() {
     }
   }
 
+  if (backup || tool === 'import')
+    return (
+      <Page title='Agents'>
+        {backup ? <AgentBackups agent={backup} /> : <AgentImport />}
+      </Page>
+    )
+
   return (
     <Page title='Agents' description='Open an agent to start. No new password.'>
       <TwoStepNudge />
+      <section
+        aria-labelledby='local-gateway-heading'
+        className='mb-6 rounded-xl border'
+      >
+        <h2
+          id='local-gateway-heading'
+          className='px-4 pt-4 text-lg font-semibold'
+        >
+          Local Gateways
+        </h2>
+        <p className='px-4 text-sm text-muted-foreground'>
+          Gateways running on your own Linux machines. Pairing does not give Arc
+          Forge control of the host.
+        </p>
+        {accounts?.map((account) => (
+          <LocalGateway
+            key={account.id}
+            account={account.id}
+            accountName={account.name}
+            canManage={account.role === 'owner'}
+          />
+        ))}
+      </section>
       <CollectionToolbar
         search={search}
         onSearch={setSearch}
         label='Search agents by name or address'
         action={
-          <Button asChild>
-            <Link to='/buy'>
-              <Plus /> Create agent
-            </Link>
-          </Button>
+          <>
+            <Button asChild variant='outline'>
+              <Link
+                to='/agents'
+                search={{ tool: 'import' }}
+                aria-label='Import agent'
+              >
+                <Upload />{' '}
+                <span className='hidden sm:inline'>Import agent</span>
+              </Link>
+            </Button>
+            <Button asChild>
+              <Link to='/create-agent'>
+                <Plus /> Create agent
+              </Link>
+            </Button>
+          </>
         }
       >
         <Tabs value={view} onValueChange={pick}>
@@ -65,7 +115,15 @@ export function Claws() {
         </Tabs>
       </CollectionToolbar>
       <QueryView query={query} what='The agent list'>
-        {(claws) => <Agents claws={claws} search={search} view={view} />}
+        {(claws) => (
+          <Agents
+            claws={claws}
+            search={search}
+            view={view}
+            filter={filter}
+            onFilter={setFilter}
+          />
+        )}
       </QueryView>
     </Page>
   )
@@ -75,10 +133,14 @@ function Agents({
   claws,
   search,
   view,
+  filter,
+  onFilter,
 }: {
   claws: Claw[]
   search: string
   view: View
+  filter: Filter
+  onFilter: (f: Filter) => void
 }) {
   if (claws.length === 0)
     return (
@@ -86,16 +148,87 @@ function Agents({
         No agents yet. Create one, or ask your Arc Forge contact to add you.
       </div>
     )
-  const shown = claws.filter((c) =>
+  const found = claws.filter((c) =>
     matches(search, c.label, c.name, new URL(c.url).host)
   )
-  if (shown.length === 0) return <NoMatch search={search} />
-  if (view === 'list') return <ClawTable claws={shown} />
+  const online = found.filter((c) => c.status === 'online').length
+  const shown = found.filter((c) =>
+    filter === 'all'
+      ? true
+      : filter === 'online'
+        ? c.status === 'online'
+        : c.status !== 'online'
+  )
   return (
-    <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-3'>
-      {shown.map((claw) => (
-        <ClawCard key={claw.name} claw={claw} />
-      ))}
+    <>
+      <StatusChips
+        filter={filter}
+        onFilter={onFilter}
+        counts={{ all: found.length, online, offline: found.length - online }}
+      />
+      {found.length === 0 ? (
+        <NoMatch search={search} />
+      ) : shown.length === 0 ? (
+        <div className='rounded-xl border border-dashed p-8 text-center text-muted-foreground'>
+          No agents are {filter} now.
+        </div>
+      ) : view === 'list' ? (
+        <ClawList claws={shown} />
+      ) : (
+        <div className='grid gap-4 sm:grid-cols-2 xl:grid-cols-4'>
+          {shown.map((claw) => (
+            <ClawCard key={claw.name} claw={claw} />
+          ))}
+        </div>
+      )}
+    </>
+  )
+}
+
+// As Blacksmith's Run History chips: a count per state, one picked at a
+// time. Pick the picked chip again to show all.
+function StatusChips({
+  filter,
+  onFilter,
+  counts,
+}: {
+  filter: Filter
+  onFilter: (f: Filter) => void
+  counts: Record<Filter, number>
+}) {
+  const chips: { key: Filter; label: string; dot?: string }[] = [
+    { key: 'all', label: 'All' },
+    { key: 'online', label: 'Online', dot: 'bg-ok' },
+    { key: 'offline', label: 'Offline', dot: 'bg-warn' },
+  ]
+  return (
+    <div className='mb-4 flex flex-wrap gap-2' role='group' aria-label='Status'>
+      {chips.map((c) => {
+        const on = filter === c.key
+        return (
+          <button
+            key={c.key}
+            type='button'
+            aria-pressed={on}
+            onClick={() => onFilter(on ? 'all' : c.key)}
+            className={cn(
+              'flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs transition-colors',
+              on
+                ? 'border-foreground/40 bg-muted text-strong'
+                : 'text-muted-foreground hover:text-foreground'
+            )}
+          >
+            {c.dot && (
+              <span
+                aria-hidden
+                className={cn('size-1.5 rounded-full', c.dot)}
+              />
+            )}
+            {c.label}
+            <span className='font-mono tabular-nums'>{counts[c.key]}</span>
+          </button>
+        )
+      })}
     </div>
   )
 }

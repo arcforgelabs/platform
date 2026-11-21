@@ -12,7 +12,7 @@ The current scope/gate owner is [team-gateway](../../docs/plans/team-gateway.md)
 
 ## Approved plan and billing
 
-Samuel's [AMD choice and bounded G1 approval](https://github.com/arcforgelabs/platform/issues/846#issuecomment-6677052219)
+Samuel's AMD choice and bounded G1 approval
 replace the old Intel choice. Public API recheck, 6 November 2026 at 15:04 UTC:
 
 - [plans-metal](https://api.vultr.com/v2/plans-metal): `vbm-6c-32gb-amd`,
@@ -35,7 +35,7 @@ Attach applicable support terms and maximum paid exposure to the reviewed
 Deploy record before spend. Ambiguity is a gate, not authority to raise the
 approved budget.
 
-[Deploy #794](https://github.com/arcforgelabs/platform/issues/794) still names
+Deploy #794 still names
 Intel `vbm-6c-32gb`, US$185/month and monthly forfeiture. It is **stale, not an
 AMD build instruction**; the parent deployment owner must reconcile target,
 source, exposure and named-delete authority before using it or its replacement.

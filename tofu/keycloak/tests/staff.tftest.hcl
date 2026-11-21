@@ -20,6 +20,17 @@ run "email_ownership_and_staff_lifecycle" {
     error_message = "Public account users must never edit the identity used for Access admission."
   }
   assert {
+    condition = alltrue([for attr in keycloak_realm_user_profile.arcforge.attribute :
+      length(attr.required_for_roles) == 0 && length(attr.required_for_scopes) == 0
+      if contains(["firstName", "lastName"], attr.name)
+    ])
+    error_message = "Sign-up asks for the email only: first and last name are never required."
+  }
+  assert {
+    condition     = { for attr in keycloak_realm_user_profile.arcforge.attribute : attr.name => attr.required_for_roles }["email"] == toset(["user"])
+    error_message = "The email stays required."
+  }
+  assert {
     condition = (keycloak_user.application_staff["staff@arcforge.au"].username == "staff@arcforge.au" &&
       !keycloak_user.application_staff["staff@arcforge.au"].email_verified &&
       length(keycloak_user.application_staff["staff@arcforge.au"].initial_password) == 0 &&

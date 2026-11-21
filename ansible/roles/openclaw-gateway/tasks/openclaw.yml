@@ -47,6 +47,59 @@
     state: present
     update_cache: true
 
+# GitHub CLI for the stock OpenClaw GitHub connect flow. Installed only: no
+# `gh auth`, no token. Each user connects their own account in OpenClaw.
+- name: Download the GitHub CLI key
+  ansible.builtin.get_url:
+    url: "{{ openclaw_gateway_gh_key_url }}"
+    dest: "{{ openclaw_gateway_cache_dir }}/githubcli.gpg"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Read the GitHub CLI key's fingerprints
+  ansible.builtin.shell:
+    cmd: >-
+      set -o pipefail;
+      GNUPGHOME="$(mktemp -d)" gpg --show-keys --with-colons {{ openclaw_gateway_cache_dir }}/githubcli.gpg
+      | awk -F: '/^pub:/ {p=1; next} /^fpr:/ && p {print $10; p=0}' | sort
+    executable: /bin/bash
+  register: openclaw_gateway_gh_fprs
+  changed_when: false
+  # A check run does not download the key, so a box without gh yet has none to read.
+  when: not ansible_check_mode
+
+- name: Stop unless it is GitHub's CLI key
+  ansible.builtin.assert:
+    that: openclaw_gateway_gh_fprs.stdout_lines == (openclaw_gateway_gh_key_fprs | sort)
+    fail_msg: "GitHub CLI key: got {{ openclaw_gateway_gh_fprs.stdout_lines }}"
+    quiet: true
+  when: not ansible_check_mode
+
+- name: Trust the GitHub CLI repo
+  ansible.builtin.deb822_repository:
+    name: github-cli
+    types: [deb]
+    uris: https://cli.github.com/packages
+    suites: [stable]
+    components: [main]
+    signed_by: "{{ openclaw_gateway_cache_dir }}/githubcli.gpg"
+
+- name: Install the GitHub CLI
+  ansible.builtin.apt:
+    name: gh
+    state: present
+    update_cache: true
+
+- name: Check the OpenClaw user finds the GitHub CLI
+  ansible.builtin.command:
+    argv: [bash, -lc, gh --version]
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env }}"
+  changed_when: false
+  when: not ansible_check_mode
+
 - name: Download OpenClaw's installer
   ansible.builtin.get_url:
     url: "{{ openclaw_gateway_installer_url }}"

@@ -1,0 +1,80 @@
+#!/usr/bin/python3 -I
+"""Open one key window: one YubiKey approval for a listed chain of key jobs.
+
+platform-key-window ENTRY[,ENTRY...]
+platform-key-window ENTRY[,ENTRY...]|- DIGEST|- [GO ...]   (a sitting: the go gate)
+
+Arc's fixed route to `mint-token --job-approval window` (Samuel's pick,
+15 Nov 2026). It runs as root through sudo and checks the list before
+anything else. It then becomes the mint-token of its own tool shelf, with the
+same process id, so the device pickup and the "mint-token: approval process"
+line name this process. Each entry is one named job of mint-token's
+WINDOW_JOBS table; mint-token checks the list again, holds the master in
+memory for at most 30 minutes and gives it once to each listed job. Sudo
+never runs mint-token itself for Arc, so no other mint-token argument is open
+to Arc."""
+import os
+import re
+import sys
+
+
+# The tool shelf this file runs from (/opt/platform-tools/releases/<id>),
+# else /usr/local. A job calls only the tools of its own shelf, so a role run
+# that fills a new shelf never changes the tools of a job that is running.
+def tools_root(path: str) -> str:
+    parts = os.path.realpath(path).split("/")
+    shelf = (len(parts) > 5 and parts[1:4] == ["opt", "platform-tools", "releases"]
+             and len(parts[4]) == 40 and set(parts[4]) <= set("0123456789abcdef"))
+    return "/".join(parts[:5]) if shelf else "/usr/local"
+
+
+TOOLS = tools_root(__file__)
+MINT = f"{TOOLS}/sbin/mint-token"
+ENTRY = (r"(order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|bootstrap-apply-revoke|widgets-setup|widgets-finish-mint|widgets-remint"
+         r"|stack-keys-clawrouter-access|stack-keys-clawrouter-router|stack-keys-website|clawrouter-rotate-admin-token)")
+LIST = re.compile(ENTRY + r"(," + ENTRY + r"){0,7}")
+ENV = {"PATH": "/opt/platform-tools/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"}
+
+
+GO = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{3,399}")  # one named-go wire, base64url (a wire starts [a-z0-9])
+DIGEST = re.compile(r"-|[0-9a-f]{64}")
+
+
+def command(argv):
+    """The mint-token argv for one checked list, or None.
+
+    ENTRY[,ENTRY...] alone is a key window. A sitting (the go gate, #1306 step 1)
+    is ENTRY[,ENTRY...]|- then the queue go's digest or -, then 0 to 16 named-go
+    wires in base64url; it needs at least one key entry or one wire."""
+    if not 1 <= len(argv) <= 18 or not (argv[0] == "-" and len(argv) > 2 or LIST.fullmatch(argv[0])):
+        return None
+    entries = argv[0].split(",")
+    if len(set(entries)) != len(entries):
+        return None
+    run = [MINT, "--job-approval", "window", argv[0]]
+    if len(argv) == 1:
+        return run
+    gos = argv[2:]
+    if not DIGEST.fullmatch(argv[1]) or not all(GO.fullmatch(go) for go in gos) or len(set(gos)) != len(gos):
+        return None
+    if argv[1] != "-":
+        run += ["--digest", argv[1]]
+    for go in gos:
+        run += ["--go", go]
+    return run
+
+
+def main(argv):
+    if os.geteuid() != 0:
+        print("platform-key-window: refused: run it as root, through sudo", file=sys.stderr)
+        return 2
+    run = command(argv)
+    if run is None:
+        print("platform-key-window: refused: give one list of 1 to 8 different named key jobs, with commas "
+              "(or -), then for a sitting the digest (or -) and the named-go wires", file=sys.stderr)
+        return 2
+    os.execve(run[0], run, ENV)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

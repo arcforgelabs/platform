@@ -32,7 +32,7 @@ outputs at each run; no file on the gateway holds a copy.
    owner sets PEOPLE_AUD and ADMIN_AUD after step 5).
 
 ### How it will be applied
-NOT RUN. Order, one gateway job at a time:
+NOT RUN. Run the steps in this order; each step needs the one before it:
 1. `sudo -n platform-tofu plan tofu/bootstrap`, then apply: exactly 1 add (the
    `arcforge-platform-tfstate-clawrouter-access` bucket), 0 change, 0 destroy.
 2. `sudo -n platform-tofu new-state-key tofu/clawrouter-access`.
@@ -46,7 +46,7 @@ NOT RUN. Order, one gateway job at a time:
    `access_apps_on_host` list (names and IDs only) into this record. If check
    `no_hand_built_app_on_host` warns, stop: add the import blocks or delete
    steps by pull request, then plan again.
-5. `sudo -n platform-tofu apply tofu/clawrouter-access`. YUBIKEY: Samuel's
+5. `sudo -n platform-tofu apply tofu/clawrouter-access <main commit>`. YUBIKEY: Samuel's
    approval of the apply.
 6. No hand step for the service token: `platform-clawrouter` reads
    `gateway_access_client_id` and `gateway_access_client_secret` from the

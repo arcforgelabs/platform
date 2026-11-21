@@ -1,7 +1,7 @@
 # customers
 
-One customer OpenClaw Gateway for each box in `customers/<client id>.yaml`
-(platform#117), through [`modules/customer-gateway`](../modules/customer-gateway/README.md).
+One customer OpenClaw Gateway for each box in `customers/<client id>.yaml`,
+through [`modules/customer-gateway`](../modules/customer-gateway/README.md).
 A version 1 file is one box; a version 2 file lists its boxes
 ([customers README](../../customers/README.md#many-boxes-per-account-version-2)).
 Module instances and the `gateways` output are keyed by box ID, and each
@@ -56,7 +56,7 @@ bucket.
 
 ## State and class
 
-Its state holds secrets: each customer's tunnel secret (the token is built from it, so a read-only plan never reads one from Cloudflare, platform#633) and the build service token (customer hosts have no tailnet join key since platform#986). So
+Its state holds secrets: each customer's tunnel secret (the token is built from it, so a read-only plan never reads one from Cloudflare) and the build service token (customer hosts have no tailnet join key). So
 its code is planned only from `main`. It is a `pull_request_data` stack
 (#119; gateway-runner README, Which job may plan which stack): a pull request
 that changes only `customers/<client id>.yaml` files gets a plan of main's code
@@ -75,7 +75,7 @@ Before an operator can plan it:
    (`platform-tofu new-state-key tofu/customers`), and merge it.
 3. Write `plan/customers.env` and `apply/customers.env` on the gateway:
    `CLOUDFLARE_API_TOKEN` (Access apps, policies and service tokens, Tunnel,
-   DNS for arcforge.space and R2; service tokens since platform#986, added
+   DNS for arcforge.space and R2; service tokens, added
    with `mint-token rotate --only`, see docs/secrets/cloudflare-rotation.toml),
    `TF_VAR_linode_token` and `TF_VAR_tailscale_oauth_client` (auth_keys with
    `tag:customer`). The gateway has no root shell: mint the Cloudflare keys
@@ -89,6 +89,14 @@ Before an operator can plan it:
    A plan never deploys. Each apply is a separate explicit
    [manual gateway cut](../../docs/gateway-access.md#manual-deployment-cuts)
    for selected reviewed main source, a named target and a Deploy record.
+   One exception (#1439): a change to the shared state that touches only
+   Cloudflare Access rows (applications, groups and policies, and the two
+   listed address moves of the support group and the build token) can go
+   through Arc's bounded apply, `1118 tofu-apply-customers <SHA> <add>
+   <change>`. It is named-go: Samuel's go names it on the Deploy record. It
+   plans with the apply keys, and it stops on any other resource type, the
+   own state of a box, a delete or a replace, or counts that differ from the
+   record (`platform-reviewed-apply`, `ONLY_TYPES`).
 
 ## Tests
 
@@ -120,7 +128,7 @@ rule. They do not prove that Cloudflare, Linode or Tailscale accept the
 values; only a live plan does.
 
 `tests/team-server.tftest.hcl` and `tests/team-server-host.tftest.hcl` check
-a box with `build: team-server` (platform#1097): it is one
+a box with `build: team-server`: it is one
 `module.team_server` with the same names and edge, the standard box beside it
 stays a Linode, and the bare metal first boot has no tailnet, no inbound
 rule and the tunnel token as a root-only file. The other runs use the real
@@ -152,6 +160,17 @@ sudo mint-token mint <client id>-gw-backups \
   --fields s3 --s3-names r2_access_key_id,r2_secret_access_key \
   --env-file /etc/arcforge/secrets/customers/<client id>-backup.env
 ```
+
+With the standing backup minter on (#812 Route A,
+`platform_backup_minter_enabled`), no person mints this key. The order runner
+runs `platform-order-setup backup-key <box id> <commit>` at stage 7, and that
+job runs `mint-token backup-key <box id> --allow-ip ...`. It is the same
+token, made with the minter (an R2-only Cloudflare member's token in OpenBao
+`secret/platform/cloudflare/backup-minter`, read by the gateway with no
+approval), not with the master. Before it is turned on, Arc's job
+`1166 order-minter-check <commit>` proves at Cloudflare that the minter can
+make this key and nothing wider: no other bucket, no account R2 write, no
+DNS, no token that makes tokens. The probe tokens are deleted at once.
 
 Then `sudo -n platform-customer-gateway check|apply <client id> <commit on
 main>` (gateway-runner role) runs `playbooks/openclaw-gateway.yml` for that

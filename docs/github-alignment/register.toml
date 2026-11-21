@@ -1,4 +1,4 @@
-# GitHub alignment register (platform#250).
+# GitHub alignment register.
 #
 # One row per area. It records how close our GitHub setup is to the public
 # upstream OpenClaw setup today, where the plan takes it, and why a gap stays.
@@ -12,7 +12,7 @@
 # reason: none | budget | tokens | scale | order
 #   budget = paid product or compute; tokens = a model call per item;
 #   scale  = pays off only with more people or items; order = waits on a
-#   master build order step (platform#215)
+#   master build order step
 # score: three whole numbers 0-3 (none, some, most, match):
 #   [today, after phases 0-1, after phases 2-4]
 # watch: upstream sets this row follows (see SET_TITLES in the script).
@@ -57,7 +57,7 @@ reason = "none"
 decided = 2026-10-27
 recheck_trigger = "Upstream renames, adds or drops a root AGENTS.md section."
 watch = ["agents_sections"]
-notes = "Samuel 10 Nov 2026: Tools is retired; its shared safeguards moved into AGENTS.md (platform#969). Personal pointer setup stays in IAMSamuelRodda/tools. Forks retain upstream instructions."
+notes = "Samuel 10 Nov 2026: Tools is retired; its shared safeguards moved into AGENTS.md. Personal pointer setup stays in IAMSamuelRodda/tools. Forks retain upstream instructions."
 
 [[area]]
 id = "labels"
@@ -120,7 +120,7 @@ confirmation each time, and that confirmation must be quick to give."""
 id = "wfsec"
 title = "Workflow security checks"
 upstream = "actionlint, zizmor, pinned actions, no default permissions."
-ours = "Pinned actions and job permissions; no linters."
+ours = "Pinned actions and job permissions. actionlint and zizmor run in workflow-sanity.yml; zizmor also runs in the CI security-fast lane with the base commit's policy, inside platform/ci-gate, as upstream."
 status = "partial"
 score = [1, 3, 3]
 phase = "Phase 0"
@@ -144,6 +144,21 @@ recheck_trigger = "Platform goes public, or the quarterly budget review."
 watch = ["workflows"]
 
 [[area]]
+id = "secreview"
+title = "Security review guard"
+upstream = "security-review.yml: path tiers in .github/security-review-policy.yml (auth, credentials, execution, security checks) and dependency files need a maintainer /allow-security-sensitive-change or /allow-dependencies-change on the current revision; the result folds into openclaw/ci-gate."
+ours = "security-review.yml runs upstream's unchanged scripts from the vendor/openclaw commit with a Platform policy (secrets, gateway access, identity, edge, automation, security checks). Status names renamed to platform/*. No 10-minute reconcile schedule while private (billed runs)."
+status = "partial"
+score = [2, 3, 3]
+phase = "Phase 0"
+reason = "budget"
+decided = 2026-11-15
+recheck_trigger = "Platform goes public: add the upstream reconcile schedule back."
+notes = """Samuel, 15 Nov 2026: port the guard now (decision card). \
+Maintain or Admin authors get an informational notice only, as upstream."""
+watch = ["workflows"]
+
+[[area]]
 id = "review"
 title = "Review bot"
 upstream = "ClawSweeper reviews every open item of public targets through clawsweeper-dispatch.yml and its App webhook. Hosted admission refuses private repositories (openclaw/clawsweeper 35da1a8 src/hosted-target-admission.ts). Maintainers run local ClawSweeper on the committed range; local autoreview is the fallback (docs/reference/pull-request-review-flow.md)."
@@ -155,7 +170,7 @@ reason = "tokens"
 decided = 2026-11-11
 recheck_trigger = "Platform goes public, or the ClawRouter /private/v1 route is live for a local runner in Claude threads."
 notes = """Samuel, 11 Nov 2026: reviews stay optional, never a merge requirement. \
-The bot alignment page (https://claude.ai/artifact/3Sff4ikiDxBPDjxj8HYBVz) \
+The bot alignment page (private) \
 holds the mismatch map and the plan."""
 watch = ["sweeper_labels", "bot_names"]
 
@@ -276,7 +291,7 @@ watch = []
 id = "shared-skills"
 title = "Common agent skill source"
 upstream = "openclaw/agent-skills is the canonical public common workflow source, with an installer; product skills stay in product repositories."
-ours = "Platform uses the full upstream OpenClaw skill set: unchanged skills link into the vendor/openclaw submodule (Dependabot updates); four renamed platform-* copies list their differences (platform#968). Platform does not claim host activation."
+ours = "Platform uses the full upstream OpenClaw skill set: unchanged skills link into the vendor/openclaw submodule (Dependabot updates); four renamed platform-* copies list their differences. Platform does not claim host activation."
 status = "partial"
 score = [1, 3, 3]
 phase = "Source adoption; submodule links"

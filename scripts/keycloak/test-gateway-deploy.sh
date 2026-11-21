@@ -27,14 +27,15 @@ case "$1" in
   token) [ "$2 $3" = "revoke -self" ] && echo revoked >>"$LOG/revoked" ;;
   kv)
     shift; op="$1"; shift; mount="" fieldname="" cas=""
-    while [ $# -gt 1 ]; do case "$1" in -mount=*) mount="${1#-mount=}" ;; -field=*) fieldname="${1#-field=}" ;; -cas=*) cas="${1#-cas=}" ;; *) break ;; esac; shift; done
+    while [ $# -gt 1 ]; do case "$1" in -mount=*) mount="${1#-mount=}" ;; -field=*) fieldname="${1#-field=}" ;; -cas=*) cas="${1#-cas=}" ;; -format=json) fmt=json ;; *) break ;; esac; shift; done
     path="$1"; shift; f="$kv/${path//\//_}"
     [ "$mount" = secret ] || { echo "wrong mount" >&2; exit 2; }
     case "$op" in
-      get) if [ "$path" = keycloak-customer/management-client ] && [ -f "$LOG/fail-management-lookup" ]; then exit 2; fi; [ -f "$f" ] || exit 2; if [ -n "$fieldname" ]; then jq -r --arg k "$fieldname" '.[$k]' "$f"; else cat "$f"; fi ;;
+      get) if [ "$path" = keycloak-customer/management-client ] && [ -f "$LOG/fail-management-lookup" ]; then exit 2; fi; [ -f "$f" ] || exit 2; if [ -n "$fieldname" ]; then jq -r --arg k "$fieldname" '.[$k]' "$f"; elif [ "${fmt:-}" = json ]; then jq '{data: {data: .}}' "$f"; else cat "$f"; fi ;;
       put)
         if [ "$cas" = 0 ] && [ -f "$f" ]; then echo "check-and-set failed" >&2; exit 2; fi
         obj='{}'
+        if [ "$*" = - ]; then cat >"$f"; exit 0; fi
         for kvp in "$@"; do k="${kvp%%=*}"; v="${kvp#*=}"; [ "$v" = - ] && v="$(cat)"; obj="$(jq -c --arg k "$k" --arg v "$v" '.[$k]=$v' <<<"$obj")"; done
         echo "$obj" >"$f" ;;
     esac ;;
@@ -44,7 +45,16 @@ cat >"$work/bin/platform-tofu" <<'T'
 #!/usr/bin/env bash
 echo "$* TF_VAR_management_client_secret=${TF_VAR_management_client_secret:+set}" >>"$LOG/tofu.argv"
 echo "${TF_VAR_management_client_id:-unset} ${TF_VAR_management_auth_realm:-unset}" >"$LOG/realm-identity"
-[ "$*" = "tofu tofu/keycloak output -raw management_client_secret" ] && printf management-SECRET
+# apply runs in its own fetched tree, so it leaves no init in the caller's
+# tree: a raw output after it needs its own init.
+[ "$1" = apply ] && rm -f "$LOG/tofu-init-keycloak"
+[ "$*" = "tofu tofu/keycloak init -input=false -lockfile=readonly" ] && : >"$LOG/tofu-init-keycloak"
+if [ "$*" = "tofu tofu/keycloak output -raw management_client_secret" ]; then
+  [ -f "$LOG/tofu-init-keycloak" ] || { echo "Error: Backend initialization required" >&2; exit 1; }
+  printf management-SECRET
+fi
+[ "$*" = "output tofu/keycloak" ] && [ -f "$LOG/out-keycloak.json" ] && cat "$LOG/out-keycloak.json"
+[ "$*" = "output tofu/keycloak-host" ] && [ -f "$LOG/out-host.json" ] && cat "$LOG/out-host.json"
 # Like OpenTofu in a freshly fetched tree: no output before init.
 [ "$*" = "tofu tofu/keycloak-host init -input=false -lockfile=readonly" ] && : >"$LOG/tofu-init"
 if [ "$*" = "tofu tofu/keycloak-host output -json host_secrets" ]; then
@@ -62,19 +72,37 @@ f="${*: -1}"; f="${f#keycloak_controller_secrets=}"
 stat -c %a "$f" >"$LOG/hostjson.mode"; stat -c %a "$(dirname "$f")" >"$LOG/rundir.mode"
 cp "$f" "$LOG/hostjson.copy"
 A
+# fetch-theme.py: writes a stand-in JAR root-only, or fails when told to.
+cat >"$work/bin/fetch-theme" <<'F'
+#!/usr/bin/env bash
+echo "$*" >>"$LOG/fetch.argv"
+[ -f "$LOG/fail-fetch" ] && exit 1
+(umask 077; echo jar >"$2")
+F
 # Transport failure only: this is not a fake Keycloak HTTP model.
 cat >"$work/bin/curl" <<'C'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$LOG/curl.argv"
+# With curl-ok: the durable client gets a token, reads arcforge, and master says 403.
+if [ -f "$LOG/curl-ok" ]; then
+  case "$*" in
+    *"/realms/arcforge/protocol/openid-connect/token"*) echo '{"access_token":"TOKEN-SECRET"}'; exit 0 ;;
+    *"/admin/realms/master"*) echo 403; exit 0 ;;
+    *"/admin/realms/arcforge"*) echo '{"realm":"arcforge"}'; exit 0 ;;
+  esac
+fi
 exit 97
 C
 printf '#!/bin/sh\necho 0\n' >"$work/bin/id"
 chmod +x "$work/bin/"*
 touch "$work/log/bao.argv"
 
+# The commit platform-keycloak unpacked (the name of the tree's folder).
+main_commit=1111111111111111111111111111111111111111
 run() {
   env PATH="$work/bin:$PATH" LOG="$work/log" KVDIR="$work/kv" BAO_ADDR=https://openbao.test:8200 \
-    PLATFORM_TOFU="$work/bin/platform-tofu" KEYCLOAK_RUN_DIR="$work/run" KEYCLOAK_SECRETS_DIR="$work/secrets" "$deploy" "$@" 2>&1
+    PLATFORM_TOFU="$work/bin/platform-tofu" KEYCLOAK_FETCH_THEME="$work/bin/fetch-theme" KEYCLOAK_RUN_DIR="$work/run" KEYCLOAK_SECRETS_DIR="$work/secrets" \
+    KEYCLOAK_COMMIT="${commit-$main_commit}" "$deploy" "$@" 2>&1
 }
 
 # 1. Bad step: refused before any sign-in.
@@ -98,8 +126,15 @@ out="$(run playbook)" && ok "playbook step runs" || bad "playbook failed: $out"
 [ "$(cat "$work/log/hostjson.mode")" = 600 ] && ok "host.json is 0600" || bad "host.json mode $(cat "$work/log/hostjson.mode")"
 [ "$(cat "$work/log/rundir.mode")" = 700 ] && ok "its folder is 0700" || bad "folder mode $(cat "$work/log/rundir.mode")"
 [ -z "$(ls -A "$work/run")" ] && ok "host.json and its folder are removed after" || bad "left in /run: $(ls -A "$work/run")"
+grep -q -- "-e keycloak_theme_jar=$work/run/platform-keycloak\.[^/]*/theme\.jar -e keycloak_controller_secrets=" "$work/log/ansible.argv" && ok "the fetched theme JAR goes to the playbook" || bad "no theme JAR in: $(tail -1 "$work/log/ansible.argv")"
+grep -q "ansible/roles/keycloak/defaults/main.yml" "$work/log/fetch.argv" && ok "the fetch reads the role's pin" || bad "fetch argv: $(cat "$work/log/fetch.argv")"
 want='{"admin_client_secret":"'"$adm"'","r2_access_key_id":"AKID-SECRET","r2_secret_access_key":"SAK-SECRET","tunnel_token":"tunnel-SECRET-1"}'
 [ "$(jq -cS . "$work/log/hostjson.copy")" = "$want" ] && ok "host.json holds the four fields, no stray newline" || bad "host.json: $(jq -cS . "$work/log/hostjson.copy")"
+: >"$work/log/fail-fetch"; : >"$work/log/ansible.argv"
+if out="$(run playbook)"; then bad "playbook ran with no theme JAR: $out"; else ok "a failed theme fetch stops the playbook step"; fi
+[ -s "$work/log/ansible.argv" ] && bad "ansible ran after a failed fetch" || ok "no playbook run after a failed fetch"
+[ -z "$(ls -A "$work/run")" ] && ok "nothing left in /run after a failed fetch" || bad "left in /run: $(ls -A "$work/run")"
+rm "$work/log/fail-fetch"
 
 # 5. All other prerequisites exist: refusal must be the missing durable key.
 echo '{"CLOUDFLARE_API_TOKEN":"MAIL-SECRET"}' >"$work/kv/keycloak-customer_mail"
@@ -120,12 +155,18 @@ echo '{"CLOUDFLARE_API_TOKEN":"MAIL-SECRET"}' >"$work/kv/keycloak-customer_mail"
 out="$(run realm)" && ok "realm step runs" || bad "realm failed: $out"
 [ "$(cat "$work/log/realm-secret")" = management-SECRET ] && ok "platform-tofu apply gets the durable secret in its environment" || bad "secret not passed"
 [ "$(cat "$work/log/realm-mail" 2>/dev/null)" = MAIL-SECRET ] && ok "platform-tofu apply gets TF_VAR_mail_token from OpenBao" || bad "mail token not passed"
+# The apply names the commit of this tree (#1306 step 1b); with no commit it stops.
+grep -q "^apply tofu/keycloak $main_commit " "$work/log/tofu.argv" && ok "platform-tofu apply names the tree's main commit" || bad "apply without the commit: $(grep '^apply' "$work/log/tofu.argv")"
+grep -q '^apply tofu/keycloak TF_VAR' "$work/log/tofu.argv" && bad "an apply ran with no commit" || ok "no apply without a commit"
+applies="$(grep -c '^apply ' "$work/log/tofu.argv")"
+if out="$(commit='' run realm)"; then bad "realm ran from a tree with no commit name"; else ok "realm stops when the tree's folder is not a commit"; fi
+[ "$(grep -c '^apply ' "$work/log/tofu.argv")" = "$applies" ] && ok "no apply from a tree with no commit name" || bad "an apply ran from an unnamed tree"
 
 # mail-delivery: the mail token goes from OpenBao into both key files that
 # the plan and apply routes read; every other line stays; no value printed.
 mkdir -p "$work/secrets/plan" "$work/secrets/apply"
 for m in plan apply; do
-  printf 'CLOUDFLARE_API_TOKEN=cf-%s\nTF_VAR_mail_token=OLD-MAIL\nTF_VAR_management_client_secret=management-SECRET\n' "$m" >"$work/secrets/$m/keycloak.env"
+  printf 'CLOUDFLARE_API_TOKEN=cf-%s\nTF_VAR_mail_token=OLD-MAIL\nKEYCLOAK_CLIENT_ID=platform-tofu\nKEYCLOAK_CLIENT_SECRET=OLD-BOOTSTRAP\n' "$m" >"$work/secrets/$m/keycloak.env"
 done
 chmod 0600 "$work/secrets/plan/keycloak.env"; chmod 0644 "$work/secrets/apply/keycloak.env"
 if out="$(run mail-delivery)"; then bad "delivery wrote to a file open to others: $out"; else ok "delivery refuses a key file that is not 0600"; fi
@@ -135,16 +176,75 @@ out="$(run mail-delivery)" && ok "mail-delivery runs" || bad "mail-delivery fail
 for m in plan apply; do
   f="$work/secrets/$m/keycloak.env"
   [ "$(grep -c '^TF_VAR_mail_token=' "$f")" = 1 ] && grep -qx 'TF_VAR_mail_token=MAIL-SECRET' "$f" && ok "$m file holds the one current mail token" || bad "$m file: $(cut -d= -f1 "$f" | tr '\n' ' ')"
-  grep -qx "CLOUDFLARE_API_TOKEN=cf-$m" "$f" && grep -qx 'TF_VAR_management_client_secret=management-SECRET' "$f" && ok "$m file keeps its other keys" || bad "$m file lost a key"
+  grep -qx "CLOUDFLARE_API_TOKEN=cf-$m" "$f" && ok "$m file keeps its provider key" || bad "$m file lost a key"
+  grep -qx 'TF_VAR_management_client_secret=management-SECRET' "$f" && grep -qx 'TF_VAR_management_client_id=platform-management' "$f" &&
+    grep -qx 'TF_VAR_management_auth_realm=arcforge' "$f" && ok "$m file holds the durable management client" || bad "$m file: no management client"
+  grep -q '^KEYCLOAK_CLIENT_' "$f" && bad "$m file keeps the legacy master client" || ok "$m file drops the legacy master client"
   [ "$(stat -c %a "$f")" = 600 ] && ok "$m file stays 0600" || bad "$m file mode $(stat -c %a "$f")"
 done
-grep -q MAIL-SECRET <<<"$out" && bad "mail-delivery printed the token" || ok "mail-delivery prints names only"
-grep -q 'delivered TF_VAR_mail_token' <<<"$out" && ok "mail-delivery names what it delivered" || bad "no delivery receipt: $out"
+grep -qE "MAIL-SECRET|management-SECRET" <<<"$out" && bad "mail-delivery printed a secret" || ok "mail-delivery prints names only"
+grep -q 'delivered TF_VAR_management_auth_realm TF_VAR_management_client_id TF_VAR_management_client_secret TF_VAR_mail_token' <<<"$out" && ok "mail-delivery names what it delivered" || bad "no delivery receipt: $out"
 mv "$work/kv/keycloak-customer_mail" "$work/kv/mail.aside"
 if out="$(run mail-delivery)"; then bad "delivery ran with no mail token in OpenBao"; else ok "delivery stops when OpenBao has no mail token"; fi
 mv "$work/kv/mail.aside" "$work/kv/keycloak-customer_mail"
 
 [ "$(cat "$work/log/realm-identity")" = 'platform-management arcforge' ] && ok "normal realm uses only arcforge durable principal" || bad "wrong normal principal"
+# console-handoff: the console's two admin keys from state outputs into
+# OpenBao, once, check-and-set 0; same values kept; other values never
+# overwritten; nothing written when an output is missing.
+echo '{"console_accounts_client":{"sensitive":true,"value":null}}' >"$work/log/out-keycloak.json"
+echo '{"admin_api_service_token":{"sensitive":true,"value":{"client_id":"ACCESS-ID.access","client_secret":"ACCESS-SECRET"}}}' >"$work/log/out-host.json"
+if out="$(run console-handoff)"; then bad "handoff ran with no console_accounts_client output"; else ok "handoff stops when tofu/keycloak has no client output"; fi
+[ -f "$work/kv/keycloak-customer_admin-api-token" ] && bad "handoff wrote one path before checking both" || ok "a stopped handoff writes nothing"
+echo '{"console_accounts_client":{"sensitive":true,"value":{"client_id":"console-accounts","client_secret":"CONSOLE-SECRET"}}}' >"$work/log/out-keycloak.json"
+out="$(run console-handoff)" && ok "console-handoff runs" || bad "console-handoff failed: $out"
+[ "$(jq -cS . "$work/kv/keycloak-customer_console-accounts-client")" = '{"client_id":"console-accounts","client_secret":"CONSOLE-SECRET"}' ] && ok "console-accounts-client holds exactly client_id and client_secret" || bad "console-accounts-client: $(jq -c keys "$work/kv/keycloak-customer_console-accounts-client")"
+[ "$(jq -cS . "$work/kv/keycloak-customer_admin-api-token")" = '{"client_id":"ACCESS-ID.access","client_secret":"ACCESS-SECRET"}' ] && ok "admin-api-token holds exactly client_id and client_secret" || bad "admin-api-token wrong"
+grep -qE "CONSOLE-SECRET|ACCESS-SECRET|ACCESS-ID" <<<"$out" && bad "handoff printed a value" || ok "handoff prints names only"
+grep -q -- "-cas=0 keycloak-customer/console-accounts-client -" "$work/log/bao.argv" && ok "handoff writes with check-and-set 0, values on stdin" || bad "handoff write form"
+out="$(run console-handoff)" && grep -q "already in OpenBao with the same values, kept" <<<"$out" && ok "a second handoff keeps the same values" || bad "second handoff: $out"
+echo '{"admin_api_service_token":{"sensitive":true,"value":{"client_id":"ACCESS-ID.access","client_secret":"ROTATED-SECRET"}}}' >"$work/log/out-host.json"
+if out="$(run console-handoff)"; then bad "handoff accepted other values"; else ok "handoff stops when OpenBao holds other values"; fi
+grep -q ACCESS-SECRET "$work/kv/keycloak-customer_admin-api-token" && ok "other values are never overwritten" || bad "handoff overwrote a stored key"
+grep -q ROTATED-SECRET <<<"$out" && bad "handoff printed a value on refusal" || ok "nothing printed on refusal"
+# bootstrap-delivery and management-handoff: the first durable client (#1191).
+if out="$(run bootstrap-delivery)"; then bad "bootstrap delivery ran while the durable client is in OpenBao"; else ok "bootstrap delivery refused once the durable client exists"; fi
+grep -q 'use mail-delivery' <<<"$out" && ok "the refusal names mail-delivery" || bad "refusal: $out"
+out="$(run bootstrap-regrant)" && ok "bootstrap-regrant runs while the durable client is in OpenBao" || bad "bootstrap-regrant failed: $out"
+grep -qx 'TF_VAR_management_client_id=platform-tofu' "$work/secrets/apply/keycloak.env" && ok "regrant puts the bootstrap client in the apply file" || bad "regrant apply file"
+grep -q '^TF_VAR_management_' "$work/secrets/plan/keycloak.env" && bad "regrant left a management client in the plan file" || ok "regrant leaves no management client in the plan file"
+grep -q "$adm" <<<"$out" && bad "bootstrap-regrant printed a secret" || ok "bootstrap-regrant prints names only"
+mv "$work/kv/keycloak-customer_management-client" "$work/kv/management.aside"
+if out="$(run bootstrap-regrant)"; then bad "regrant ran with no durable client"; else ok "bootstrap-regrant refused before the durable client exists"; fi
+out="$(run bootstrap-delivery)" && ok "bootstrap-delivery runs" || bad "bootstrap-delivery failed: $out"
+a="$work/secrets/apply/keycloak.env" p="$work/secrets/plan/keycloak.env"
+grep -qx 'TF_VAR_management_client_id=platform-tofu' "$a" && grep -qx 'TF_VAR_management_auth_realm=master' "$a" &&
+  grep -qx "TF_VAR_management_client_secret=$adm" "$a" && ok "apply file holds the bootstrap client" || bad "apply file: $(cut -d= -f1 "$a" | tr '\n' ' ')"
+grep -q '^TF_VAR_management_' "$p" && bad "plan file holds a management client in bootstrap" || ok "plan file holds no management client"
+for f in "$a" "$p"; do grep -qx 'TF_VAR_mail_token=MAIL-SECRET' "$f" && [ "$(stat -c %a "$f")" = 600 ] || bad "mail token or mode: $f"; done
+ok "both files hold the mail token and stay 0600"
+grep -q "$adm" <<<"$out" && bad "bootstrap-delivery printed a secret" || ok "bootstrap-delivery prints names only"
+echo '{"management_client_secret":{"sensitive":true,"value":null}}' >"$work/log/out-keycloak.json"
+if out="$(run management-handoff)"; then bad "handoff ran with no durable output"; else ok "management-handoff stops before the reviewed apply"; fi
+[ -f "$work/kv/keycloak-customer_management-client" ] && bad "handoff stored with no output" || ok "nothing stored without the output"
+echo '{"management_client_secret":{"sensitive":true,"value":"DURABLE-SECRET"}}' >"$work/log/out-keycloak.json"
+if out="$(run management-handoff)"; then bad "handoff accepted a transport failure"; else ok "management-handoff stops when the durable client cannot sign in"; fi
+[ "$(jq -r .secret "$work/kv/keycloak-customer_management-client")" = DURABLE-SECRET ] && ok "durable secret stored with check-and-set 0" || bad "durable secret not stored"
+grep -qx 'TF_VAR_management_client_id=platform-tofu' "$a" && ok "a stopped handoff keeps the bootstrap client in place" || bad "apply file changed on a stop"
+touch "$work/log/curl-ok"
+out="$(run management-handoff)" && ok "management-handoff runs" || bad "management-handoff failed: $out"
+grep -q "already in OpenBao with the same value, kept" <<<"$out" && ok "a second handoff keeps the same value" || bad "second handoff: $out"
+for f in "$a" "$p"; do
+  grep -qx 'TF_VAR_management_client_id=platform-management' "$f" && grep -qx 'TF_VAR_management_auth_realm=arcforge' "$f" &&
+    grep -qx 'TF_VAR_management_client_secret=DURABLE-SECRET' "$f" && ! grep -q 'platform-tofu\|=master$' "$f" &&
+    ok "$(basename "$(dirname "$f")") file holds the durable client, no bootstrap" || bad "$f: $(cut -d= -f1 "$f" | tr '\n' ' ')"
+done
+grep -qE "DURABLE-SECRET|TOKEN-SECRET|$adm" <<<"$out" && bad "management-handoff printed a secret" || ok "management-handoff prints names only"
+echo '{"management_client_secret":{"sensitive":true,"value":"OTHER-SECRET"}}' >"$work/log/out-keycloak.json"
+if out="$(run management-handoff)"; then bad "handoff accepted another value"; else ok "handoff stops when OpenBao holds another value"; fi
+grep -q DURABLE-SECRET "$work/kv/keycloak-customer_management-client" && ok "the stored client is never overwritten" || bad "overwritten"
+rm "$work/log/curl-ok" "$work/kv/keycloak-customer_management-client"
+mv "$work/kv/management.aside" "$work/kv/keycloak-customer_management-client"
 # Read-only capture must stop at transport failure, never enter apply or GET
 # user records. The real filesystem publisher has its own focused regression.
 before_tofu="$(wc -l <"$work/log/tofu.argv")"
@@ -164,13 +264,13 @@ grep -q '/realms/master/protocol/openid-connect/token' "$work/log/curl.argv" && 
 cat "$work/log/curl.before-capture" >>"$work/log/curl.argv"
 
 # 6. No value ever in argv or output; the token is revoked on every run.
-if grep -qE "tunnel-SECRET|AKID-SECRET|SAK-SECRET|MAIL-SECRET|management-SECRET|$adm" "$work/log/bao.argv" "$work/log/tofu.argv" "$work/log/ansible.argv" "$work/log/curl.argv"; then
+if grep -qE "tunnel-SECRET|AKID-SECRET|SAK-SECRET|MAIL-SECRET|management-SECRET|CONSOLE-SECRET|ACCESS-SECRET|DURABLE-SECRET|TOKEN-SECRET|$adm" "$work/log/bao.argv" "$work/log/tofu.argv" "$work/log/ansible.argv" "$work/log/curl.argv"; then
   bad "a secret value reached argv"
 else
   ok "no secret value in any argv"
 fi
 grep -qE "tunnel-SECRET|AKID-SECRET|SAK-SECRET|MAIL-SECRET|management-SECRET|$adm" <<<"$out" && bad "a secret value was printed" || ok "nothing secret printed"
-[ "$(wc -l <"$work/log/revoked")" -ge 8 ] && ok "the OpenBao token is revoked on every run, failures too" || bad "revokes: $(wc -l <"$work/log/revoked")"
+[ "$(wc -l <"$work/log/revoked")" -ge 12 ] && ok "the OpenBao token is revoked on every run, failures too" || bad "revokes: $(wc -l <"$work/log/revoked")"
 
 echo "$pass passed, $fail failed"
 [ "$fail" = 0 ]

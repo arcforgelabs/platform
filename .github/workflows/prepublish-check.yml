@@ -1,0 +1,137 @@
+name: Pre-publication check
+
+# Platform#1306 step 6a: the trusted check before anything goes out. A
+# public check cannot take back a public push, so this one runs first, from
+# this private repo, on what will be published: the commits (message,
+# author, committer, added lines), the full tree, the text of a pull request
+# with its comments and reviews, and built bundles and artifacts.
+#
+# Trust model (scripts/leak-guard/README.md):
+# - workflow_dispatch from the default branch only. The checker is the
+#   reviewed copy on that branch. The candidate is checked out as data into
+#   its own folder and nothing in it runs.
+# - Names use the one deny list of the public route (scripts/public-guard,
+#   from the default branch). Its key PLATFORM_DENY_KEY is a secret of the
+#   "leak-guard" environment, which admits the default branch only
+#   (tofu/github/leak-guard.tf).
+# - It refuses to pass without the key or the list (--names): no key, no pass.
+# - The output names the place of each finding, never the matched text.
+#   This repo's run logs are private.
+# Publishers (the step 8 import, later public pushes and posts) need a
+# passing run of this workflow for the exact commit they publish.
+
+on:
+  workflow_dispatch:
+    inputs:
+      head:
+        description: Full commit SHA in this repo to publish (its tree and commits are checked)
+        required: true
+        type: string
+      base:
+        description: Full commit SHA already public, or empty to check the tree and the one head commit
+        required: false
+        type: string
+      pr:
+        description: Pull request number whose title, body, comments and reviews will be published, or empty
+        required: false
+        type: string
+      artifact_run_id:
+        description: Workflow run id whose artifacts (built bundles) will be published, or empty
+        required: false
+        type: string
+      public_runners:
+        description: Also check that every workflow uses GitHub-hosted runners (the public tree rule)
+        required: false
+        type: boolean
+        default: true
+
+permissions: {}
+
+concurrency:
+  group: prepublish-check-${{ inputs.head }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: leak-guard
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    steps:
+      - name: Check the inputs are plain ids
+        env:
+          HEAD: ${{ inputs.head }}
+          BASE: ${{ inputs.base }}
+          PR: ${{ inputs.pr }}
+          RUN: ${{ inputs.artifact_run_id }}
+        run: |
+          [[ "$HEAD" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::head must be a full commit SHA"; exit 2; }
+          [[ -z "$BASE" || "$BASE" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::base must be a full commit SHA"; exit 2; }
+          [[ -z "$PR" || "$PR" =~ ^[0-9]{1,7}$ ]] || { echo "::error::pr must be a number"; exit 2; }
+          [[ -z "$RUN" || "$RUN" =~ ^[0-9]{1,20}$ ]] || { echo "::error::artifact_run_id must be a number"; exit 2; }
+
+      - name: Check out the trusted checker from the default branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: checker
+          persist-credentials: false
+          sparse-checkout: |
+            /scripts/leak-guard/leak-guard.py
+            /scripts/leak-guard/rules.toml
+            /scripts/public-guard/denylist.py
+            /scripts/public-guard/deny-hashes.txt
+          sparse-checkout-cone-mode: false
+
+      - name: Check out the candidate as data (nothing in it runs)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.head }}
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+          submodules: false
+
+      - name: Read the pull request text
+        if: ${{ inputs.pr != '' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ inputs.pr }}
+        run: python3 -I checker/scripts/leak-guard/leak-guard.py fetch-pr-text --repo "$REPO" --pr "$PR" --out "$RUNNER_TEMP/pr-text.json"
+
+      - name: Download the artifacts
+        if: ${{ inputs.artifact_run_id != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ inputs.artifact_run_id }}
+        run: gh run download "$RUN" --repo "$REPO" --dir "$RUNNER_TEMP/artifacts"
+
+      - name: Check everything that will be published
+        env:
+          PLATFORM_DENY_KEY: ${{ secrets.PLATFORM_DENY_KEY }}
+          HEAD: ${{ inputs.head }}
+          BASE: ${{ inputs.base }}
+          PR: ${{ inputs.pr }}
+          RUN: ${{ inputs.artifact_run_id }}
+          PUBLIC: ${{ inputs.public_runners && '--public-runners' || '' }}
+        run: |
+          args=(--names --tree candidate --git candidate)
+          if [ -n "$BASE" ]; then args+=(--range "$BASE..$HEAD"); else args+=(--range "$HEAD^!"); fi
+          if [ -n "$PR" ]; then args+=(--metadata "$RUNNER_TEMP/pr-text.json"); fi
+          if [ -n "$RUN" ]; then args+=(--artifact "$RUNNER_TEMP/artifacts"); fi
+          if [ -n "$PUBLIC" ]; then args+=("$PUBLIC"); fi
+          python3 -I checker/scripts/leak-guard/leak-guard.py scan "${args[@]}" | tee "$RUNNER_TEMP/result.txt"
+          status="${PIPESTATUS[0]}"
+          {
+            echo "### Pre-publication check for \`$HEAD\`"
+            echo '```'
+            tail -n 200 "$RUNNER_TEMP/result.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"

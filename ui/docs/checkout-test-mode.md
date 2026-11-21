@@ -27,8 +27,11 @@ code, so `allow_promotion_codes` is never set. A restricted live key also
 needs Coupons: Read.
 [Stripe recommends restricted keys](https://docs.stripe.com/keys) over unrestricted
 secret keys. The source requires Checkout Sessions: Write (create/retrieve),
-Prices: Read, Subscriptions: Read, Invoices: Read, Invoice Payments: Read and
-Payment Intents: Read (expanded payment-failure facts). No product/price creation,
+Prices: Read, Subscriptions: Read, Invoices: Read and Payment Intents: Read
+(expanded payment-failure facts). The live Dashboard form has no separate
+Invoice Payments row (Deploy #1294, 15 Nov 2026), so the invoice payments
+list of an open invoice is expected under Invoices: Read; not yet proven by
+a live call. No product/price creation,
 refund, payout, account administration or customer write API is called directly.
 Confirm the sandbox Dashboard permission dependencies and expanded-resource
 access with real acceptance before activation; this list grants no new access.
@@ -83,7 +86,7 @@ the event receipt and outbox atomically. A send precedes marking sent_at; crashe
 may duplicate delivery, never justify duplicate backend effects. No event ordering
 assumption is made. Unknown event types are acknowledged without provisioning.
 
-The order runner (platform-order-runner, platform#1078) is the backend. It reads
+The order runner (platform-order-runner) is the backend. It reads
 paid orders from D1 through the runner API and re-fetches every Stripe fact, so
 PROVISIONING_QUEUE is optional: with no queue bound, the webhook still commits
 the receipt and outbox row, and the row stays unsent as a record.
@@ -110,3 +113,78 @@ receipt/outbox retention and support reconciliation are activation decisions.
   implementation and Deploy gate. No flag silently enables it.
 - Existing-customer portal, account linkage, resize and destroy remain deferred
   until trusted owner binding is available. This slice does not modify them.
+
+## Authenticated embedded claw purchase (#1280)
+
+The signed-in BuyBox (first account and existing Owner) now reserves an order
+with a caller UUID before any subscription/session creation. It returns only
+an order reference, then opens /purchase/:order (with ?account=:id for an
+existing account). /create-agent selects only accounts currently owned by the
+buyer; the server rechecks that role on every payment resume. The first buyer
+retains their first-order route after a paid webhook binds the new account.
+The tab retains only the bounded selection, request UUID and acknowledged order
+reference. An uncertain admission replays the UUID; acknowledged admission
+resumes the order even if navigation failed. Only server-confirmed payment
+clears that matching intent, so a later explicit purchase with identical inputs
+gets a new request. Completion callbacks, complete sessions, pending/failure and
+viewing another order never clear it; old order URLs remain durable.
+
+POST /api/orders/:order/session is restricted to that exact first buyer.
+POST /api/accounts/:account/orders/:order/session requires current Owner
+rights, not member status rights. Both inherit authenticated Origin/JSON/body
+checks and the per-buyer limiter. Their no-store response contains only the
+embedded client secret and publishable key, a validated existing hosted URL,
+or a complete/expired state. Client secrets remain in component memory, never
+in URLs, browser storage, query caches, status responses or telemetry. Stripe
+owns card entry in its iframe. The official @stripe/stripe-js loader uses
+createEmbeddedCheckoutPage, supported by server SDK 23.1.0's embedded_page.
+
+Migration 0008_embedded_checkout.sql must run through the admitted
+console-migrate owner before deploying this code. This migration is necessary
+to distinguish legacy effects and enforce unique admission plus immutable
+provider requests across restarts; the current catalogue cannot reconstruct a
+historical request. Scope is already part of selection, not a separate column.
+New version-2 orders hold
+an immutable exact Stripe-create snapshot, original mode, selection and scoped
+buyer request ID. Concurrent admission and lost responses resolve to the same
+order. A resume uses checkout-v2-<order> and the same serialized parameters,
+including price, quantity, coupon, GST, origin and return path, irrespective of
+subsequent configuration changes. A lost provider/DB acknowledgement replays
+that same request only inside 23 hours; beyond that it requires reconciliation.
+A known session is retrieved, never replaced on reload, completion or expiry.
+Browser callbacks never mark payment paid, make accounts or provision agents.
+Payment state comes from Stripe; setup pending/in progress/ready/stopped comes
+from runner_orders. Signed webhooks retain fulfilment authority.
+
+Existing rows remain version 1 with their original hosted key/presentation.
+Known hosted sessions continue their original validated Stripe URL. A historical
+NULL-session authenticated order has no trustworthy tax/request snapshot, so
+it explicitly requires support reconciliation; it is never silently recreated
+or converted under a new body/key. The legacy public capability-cookie checkout
+and its checkout-v1 replay are otherwise unchanged.
+
+The non-secret stripe_publishable_key OpenTofu variable supplies the
+STRIPE_PUBLISHABLE_KEY plain-text Worker binding when checkout is enabled.
+Empty or wrong-mode keys refuse embedded admission/resume. The activation owner
+must verify the public key is from the same Stripe account as the restricted
+server key: prefixes prove mode, not account identity. No key was retrieved or
+placed during source implementation. This variable is reviewed source wiring;
+actual placement needs the admitted configuration owner, never a secret read or
+an ad-hoc environment-file edit.
+
+All production asset/document routes run Worker-first, matching local Wrangler.
+This keeps the same exact-origin Stripe CSP on initial loads and SPA navigation.
+There is no wildcard or unsafe-eval permission, and console framing stays denied.
+The synthetic browser proof checks this policy with an intercepted Stripe.js
+boundary, not a real Stripe iframe. Real sandbox acceptance must verify the
+configured payment methods under that production policy before activation;
+if another exact origin is required it needs a reviewed change, not a wildcard.
+
+Defaults remain closed; prices/grants/GST rules and credit top-ups/portal scope
+are unchanged. Before activation: independent review, required exact-head CI,
+a separate authorized deployment cut and migration, matching public-key placement,
+and real sandbox proof (fully waived no-card, test card/3DS, delayed/failure,
+webhook replay and reload). No sandbox key was admitted for this source task.
+Synthetic provider fixtures are not real sandbox proof. Draft prices are not
+released by this change. Charged live proof, paid add-ons and live settings
+require their separate explicit authority; do not resume held #1265/#1166 cuts.

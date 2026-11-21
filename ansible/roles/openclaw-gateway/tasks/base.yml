@@ -1,7 +1,8 @@
 ---
 - name: Install the base packages
   ansible.builtin.apt:
-    name: [acl, ca-certificates, curl, gnupg, jq, docker.io, python3-debian, unattended-upgrades]
+    # Native Codex uses the host's bwrap to start its Linux sandbox.
+    name: [acl, bubblewrap, ca-certificates, curl, gnupg, jq, docker.io, python3-debian, unattended-upgrades]
     state: present
     update_cache: true
     cache_valid_time: 3600
@@ -107,9 +108,9 @@
     group: root
     mode: "0644"
     validate: /usr/sbin/sshd -t -f %s
-  notify: Restart ssh.socket
+  notify: Reload a running sshd
 
-# Ubuntu 26.04 starts sshd from ssh.socket, which owns the port. A change
+# Ubuntu 24.04 and 26.04 start sshd from ssh.socket, which owns the port. A change
 # needs daemon-reload and a socket restart (the handler).
 - name: Make ssh.socket listen on 2222 only
   ansible.builtin.copy:

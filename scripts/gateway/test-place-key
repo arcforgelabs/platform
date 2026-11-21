@@ -324,6 +324,117 @@ class PlaceKeyTests(unittest.TestCase):
             code, _, _ = self.run_main([destination, "TF_VAR_irm_username", "--replace"], value)
             self.assertEqual(code, 1, (destination, value))
 
+    def test_sign_in_provider_apps_go_only_in_the_keycloak_env_files(self):
+        # tofu/keycloak identity-providers.tf: one OAuth app per provider.
+        good = {
+            "TF_VAR_google_client_id": "123456789012-abcdefghijklmnop.apps.googleusercontent.com",
+            "TF_VAR_google_client_secret": "GOCSPX-" + "a1" * 14,
+            "TF_VAR_microsoft_client_id": "0123abcd-0000-4000-8000-00000000000a",
+            "TF_VAR_microsoft_client_secret": "abc8Q~" + "x1" * 17,
+            "TF_VAR_github_client_id": "Ov23li" + "A1" * 7,
+            "TF_VAR_github_client_secret": "0f" * 20,
+        }
+        for env in ("plan", "apply"):
+            target = os.path.join(self.dir, env, "keycloak.env")
+            os.makedirs(os.path.dirname(target), 0o700, exist_ok=True)
+            with open(target, "w") as stream:
+                stream.write("AWS_ACCESS_KEY_ID=preserved\n")
+            os.chmod(target, 0o600)
+            for name, value in good.items():
+                code, out, err = self.run_main([f"{env}/keycloak.env", name], value + "\n")
+                self.assertEqual(code, 0, (name, err))
+                self.assertNotIn(value, out + err)
+                self.assertIn(f"{name}={value}\n", self.read(target))
+            self.assertIn("AWS_ACCESS_KEY_ID=preserved\n", self.read(target))
+        for name, value in good.items():
+            code, _, _ = self.run_main(["apply/tailscale.env", name], value)
+            self.assertEqual(code, 1, name)
+        for name, value in (("TF_VAR_google_client_secret", "not-a-google-secret"),
+                            ("TF_VAR_microsoft_client_id", "not-a-guid"),
+                            ("TF_VAR_github_client_secret", "0f" * 20 + "\nX=1"),
+                            ("TF_VAR_google_client_id", "evil.example.com")):
+            code, _, _ = self.run_main(["apply/keycloak.env", name, "--replace"], value)
+            self.assertEqual(code, 1, (name, value))
+
+    def test_ses_smtp_key_goes_only_in_the_keycloak_env_files(self):
+        # tofu/keycloak mail-ses.tf: the SES SMTP user name and password.
+        good = {"TF_VAR_ses_smtp_username": "AKIA" + "A1" * 8,
+                "TF_VAR_ses_smtp_password": "B" + "x/+9" * 10 + "abc"}
+        for env in ("plan", "apply"):
+            target = os.path.join(self.dir, env, "keycloak.env")
+            os.makedirs(os.path.dirname(target), 0o700, exist_ok=True)
+            with open(target, "w") as stream:
+                stream.write("AWS_ACCESS_KEY_ID=preserved\n")
+            os.chmod(target, 0o600)
+            for name, value in good.items():
+                code, out, err = self.run_main([f"{env}/keycloak.env", name, "--replace"], value + "\n")
+                self.assertEqual(code, 0, (name, err))
+                self.assertNotIn(value, out + err)
+                self.assertIn(f"{name}={value}\n", self.read(target))
+            self.assertIn("AWS_ACCESS_KEY_ID=preserved\n", self.read(target))
+        for name, value in good.items():
+            code, _, _ = self.run_main(["apply/tailscale.env", name], value)
+            self.assertEqual(code, 1, name)
+        for name, value in (("TF_VAR_ses_smtp_username", "ASIA" + "A1" * 8),
+                            ("TF_VAR_ses_smtp_password", good["TF_VAR_ses_smtp_password"][:43] + "="),
+                            ("TF_VAR_ses_smtp_password", good["TF_VAR_ses_smtp_password"] + "\nX=1")):
+            code, _, _ = self.run_main(["apply/keycloak.env", name, "--replace"], value)
+            self.assertEqual(code, 1, (name, value))
+
+    def test_ci_runner_app_goes_only_in_its_apply_file(self):
+        # tofu/ci-runner (#1316): the runner App id and its base64 PEM key.
+        target = os.path.join(self.dir, "apply", "ci-runner.env")
+        with open(target, "w") as stream:
+            stream.write("AWS_ACCESS_KEY_ID=preserved\n")
+        os.chmod(target, 0o600)
+        key = "QUJD" * 400
+        code, out, err = self.run_main(["apply/ci-runner.env", "TF_VAR_ci_runner_app_key"], key + "\n")
+        self.assertEqual(code, 0, err)
+        self.assertNotIn(key, out + err)
+        code, _, err = self.run_main(["apply/ci-runner.env", "TF_VAR_ci_runner_app_id"], "123456\n")
+        self.assertEqual(code, 0, err)
+        text = self.read(target)
+        self.assertIn("AWS_ACCESS_KEY_ID=preserved\n", text)
+        self.assertIn(f"TF_VAR_ci_runner_app_key={key}\n", text)
+        self.assertIn("TF_VAR_ci_runner_app_id=123456\n", text)
+        os.makedirs(os.path.join(self.dir, "plan"), 0o700, exist_ok=True)
+        plan = os.path.join(self.dir, "plan", "ci-runner.env")
+        with open(plan, "w") as stream:
+            stream.write("AWS_ACCESS_KEY_ID=x\n")
+        os.chmod(plan, 0o600)
+        for destination, name, value in (("plan/ci-runner.env", "TF_VAR_ci_runner_app_key", key),
+                                         ("apply/tailscale.env", "TF_VAR_ci_runner_app_id", "123456"),
+                                         ("apply/ci-runner.env", "TF_VAR_ci_runner_app_id", "12a"),
+                                         ("apply/ci-runner.env", "TF_VAR_ci_runner_app_key", "QUJD"),
+                                         ("apply/ci-runner.env", "TF_VAR_ci_runner_app_key", PEM)):
+            code, _, _ = self.run_main([destination, name, "--replace"], value)
+            self.assertEqual(code, 1, (destination, name))
+
+    def test_sentry_read_token_goes_only_in_the_grafana_env_files(self):
+        # tofu/grafana sentry.tf var.sentry_read_token: a Sentry internal
+        # integration token, 64 lower-case hex (sntryi_ is Sentry's reserved
+        # prefix for them), never printed.
+        token = "0123456789abcdef" * 4
+        prefixed = os.path.join(self.dir, "apply", "grafana.env")
+        for env in ("plan", "apply"):
+            target = os.path.join(self.dir, env, "grafana.env")
+            os.makedirs(os.path.dirname(target), 0o700, exist_ok=True)
+            with open(target, "w") as stream:
+                stream.write("AWS_ACCESS_KEY_ID=preserved\n")
+            os.chmod(target, 0o600)
+            code, out, err = self.run_main([f"{env}/grafana.env", "TF_VAR_sentry_read_token"], token + "\n")
+            self.assertEqual(code, 0, err)
+            self.assertNotIn(token, out + err)
+            self.assertIn(f"TF_VAR_sentry_read_token={token}\n", self.read(target))
+        for destination, value in (("apply/tailscale.env", token), ("apply/grafana.env", token[:-1]),
+                                   ("apply/grafana.env", token.upper()), ("apply/grafana.env", "sntrys_" + token),
+                                   ("apply/grafana.env", token + "\nX=1")):
+            code, _, _ = self.run_main([destination, "TF_VAR_sentry_read_token", "--replace"], value)
+            self.assertEqual(code, 1, (destination, value))
+        code, _, err = self.run_main(["apply/grafana.env", "TF_VAR_sentry_read_token", "--replace"], "sntryi_" + token + "\n")
+        self.assertEqual(code, 0, err)
+        self.assertIn(f"TF_VAR_sentry_read_token=sntryi_{token}\n", self.read(prefixed))
+
     def test_internal_activation_inputs_keep_provider_keys_private(self):
         path = os.path.join(self.dir, "apply", "maintenance-gateway.env")
         original = self.read(self.env)
@@ -551,7 +662,11 @@ class PlaceKeyTests(unittest.TestCase):
                                          ("apply/console.env", "TF_VAR_stripe_secret_key", "rk_live_" + "c3" * 20),
                                          ("plan/console.env", "TF_VAR_checkout_coupons", coupons),
                                          ("apply/console.env", "TF_VAR_checkout_coupons", coupons),
-                                         ("apply/console.env", "TF_VAR_checkout_coupons", "{}")):
+                                         ("apply/console.env", "TF_VAR_checkout_coupons", "{}"),
+                                         ("plan/console.env", "TF_VAR_gst_tax_rates", '{"exclusive":"txr_1AbCd","inclusive":"txr_2AbCd"}'),
+                                         ("apply/console.env", "TF_VAR_gst_tax_rates", '{"exclusive":"txr_1AbCd","inclusive":"txr_2AbCd"}'),
+                                         ("plan/console.env", "TF_VAR_portal_configuration", "bpc_1AbCd"),
+                                         ("apply/console.env", "TF_VAR_portal_configuration", "bpc_1AbCd")):
             code, out, err = self.run_main([destination, name, "--replace"], value)
             self.assertEqual(code, 0, err)
             self.assertNotIn(value, out + err)
@@ -564,9 +679,41 @@ class PlaceKeyTests(unittest.TestCase):
                                          ("apply/tailscale.env", "TF_VAR_checkout_coupons", coupons),
                                          ("apply/console.env", "TF_VAR_checkout_coupons", '{"deal":{"coupon":"a b","products":["x"]}}'),
                                          ("apply/console.env", "TF_VAR_checkout_coupons", '{"deal":{"coupon":"co_1","products":[]}}'),
-                                         ("apply/console.env", "TF_VAR_stripe_api_key", key)):
+                                         ("apply/console.env", "TF_VAR_stripe_api_key", key),
+                                         ("apply/tailscale.env", "TF_VAR_gst_tax_rates", '{"exclusive":"txr_1AbCd","inclusive":"txr_2AbCd"}'),
+                                         ("apply/console.env", "TF_VAR_gst_tax_rates", '{"exclusive":"txr_1AbCd"}'),
+                                         ("apply/tailscale.env", "TF_VAR_portal_configuration", "bpc_1AbCd"),
+                                         ("apply/console.env", "TF_VAR_portal_configuration", "cs_1AbCd")):
             code, _, _ = self.run_main([destination, name, "--replace"], value)
             self.assertEqual(code, 1, (destination, name))
+
+    def test_console_account_values_go_only_in_the_apply_file_and_have_their_form(self):
+        for env in ("plan", "apply"):
+            target = os.path.join(self.dir, env, "console.env")
+            os.makedirs(os.path.dirname(target), 0o700, exist_ok=True)
+            with open(target, "w") as stream:
+                stream.write("AWS_ACCESS_KEY_ID=preserved\n")
+            os.chmod(target, 0o600)
+        good = (("TF_VAR_keycloak_client_secret", "Kc" * 16), ("TF_VAR_keycloak_access_client_id", "0f" * 16 + ".access"),
+                ("TF_VAR_keycloak_access_client_secret", "ab" * 32), ("TF_VAR_keycloak_admin_origin", "https://accounts-admin.arcforge.au"))
+        for name, value in good:
+            code, out, err = self.run_main(["apply/console.env", name], value)
+            self.assertEqual(code, 0, err)
+            self.assertNotIn(value, out + err)
+            for other in ("plan/console.env", "apply/keycloak.env", "apply/tailscale.env"):
+                code, _, _ = self.run_main([other, name, "--replace"], value)
+                self.assertEqual(code, 1, (other, name))
+        with open(os.path.join(self.dir, "apply", "console.env")) as stream:
+            self.assertEqual(stream.read().splitlines(), ["AWS_ACCESS_KEY_ID=preserved"] + [f"{name}={value}" for name, value in good])
+        for name, value in (("TF_VAR_keycloak_admin_origin", "http://accounts-admin.arcforge.au"),
+                            ("TF_VAR_keycloak_admin_origin", "https://accounts-admin.arcforge.au/admin"),
+                            ("TF_VAR_keycloak_admin_origin", "https://accounts-admin.example.com"),
+                            ("TF_VAR_keycloak_admin_origin", "https://a.b.arcforge.au"),
+                            ("TF_VAR_keycloak_access_client_id", "id with space"),
+                            ("TF_VAR_keycloak_access_client_secret", "short"),
+                            ("TF_VAR_keycloak_client_secret", "two\nlines-0123456789")):
+            code, _, _ = self.run_main(["apply/console.env", name, "--replace"], value)
+            self.assertEqual(code, 1, (name, value))
 
     def test_the_stripe_stack_takes_only_a_restricted_live_key(self):
         for env in ("plan", "apply"):
@@ -584,6 +731,29 @@ class PlaceKeyTests(unittest.TestCase):
             code, _, _ = self.run_main(["apply/stripe.env", "TF_VAR_stripe_api_key", "--replace"], value)
             self.assertEqual(code, 1, value)
 
+    def test_the_website_stack_takes_only_a_sendgrid_key(self):
+        for env in ("plan", "apply", "plan"):
+            target = os.path.join(self.dir, env, "website.env")
+            os.makedirs(os.path.dirname(target), 0o700, exist_ok=True)
+            with open(target, "w") as stream:
+                stream.write("AWS_ACCESS_KEY_ID=preserved\n")
+            os.chmod(target, 0o600)
+        key = "SG." + "a1" * 11 + "." + "B2c" * 14 + "d"
+        for env in ("plan", "apply"):
+            code, out, err = self.run_main([f"{env}/website.env", "TF_VAR_sendgrid_api_key"], key)
+            self.assertEqual(code, 0, err)
+            self.assertNotIn(key, out + err)
+        for value in ("SG.short.key", "sk_live_" + "d4" * 20, key + "x"):
+            code, _, _ = self.run_main(["apply/website.env", "TF_VAR_sendgrid_api_key", "--replace"], value)
+            self.assertEqual(code, 1, value)
+        os.makedirs(os.path.join(self.dir, "apply"), 0o700, exist_ok=True)
+        other = os.path.join(self.dir, "apply", "console.env")
+        with open(other, "w") as stream:
+            stream.write("AWS_ACCESS_KEY_ID=preserved\n")
+        os.chmod(other, 0o600)
+        code, _, _ = self.run_main(["apply/console.env", "TF_VAR_sendgrid_api_key"], key)
+        self.assertEqual(code, 1)
+
     def test_console_credit_values_have_their_form_and_files(self):
         for env in ("plan", "apply"):
             target = os.path.join(self.dir, env, "console.env")
@@ -595,14 +765,20 @@ class PlaceKeyTests(unittest.TestCase):
         ids = ('{"rate_card_id":"00000000-0000-4000-8000-000000000001",'
                '"credit_product_id":"00000000-0000-4000-8000-000000000002",'
                '"credit_type_id":"00000000-0000-4000-8000-000000000003"}')
-        for destination, name, value in (("apply/console.env", "TF_VAR_metronome_api_key", key),
-                                         ("plan/console.env", "TF_VAR_metronome_config", ids),
-                                         ("apply/console.env", "TF_VAR_metronome_config", ids)):
-            code, out, err = self.run_main([destination, name], value)
+        # platform-console metronome-values: the AI use and plan AI allowance products, both or neither.
+        five = ids[:-1] + (',"ai_product_id":"00000000-0000-4000-8000-000000000004",'
+                           '"allowance_product_id":"00000000-0000-4000-8000-000000000005"}')
+        for destination, name, value, flags in (("apply/console.env", "TF_VAR_metronome_api_key", key, []),
+                                                ("plan/console.env", "TF_VAR_metronome_config", ids, []),
+                                                ("apply/console.env", "TF_VAR_metronome_config", ids, []),
+                                                ("apply/console.env", "TF_VAR_metronome_config", five, ["--replace"])):
+            code, out, err = self.run_main([destination, name, *flags], value)
             self.assertEqual(code, 0, err)
             self.assertNotIn(value, out + err)
         for destination, name, value in (("plan/console.env", "TF_VAR_metronome_api_key", key),
                                          ("apply/tailscale.env", "TF_VAR_metronome_config", ids),
+                                         ("apply/console.env", "TF_VAR_metronome_config",
+                                          ids[:-1] + ',"ai_product_id":"00000000-0000-4000-8000-000000000004"}'),
                                          ("apply/console.env", "TF_VAR_metronome_config", ids.replace("0001", "ZZZZ")),
                                          ("apply/console.env", "TF_VAR_metronome_config", '{"rate_card_id":"x"}')):
             code, _, _ = self.run_main([destination, name, "--replace"], value)
@@ -680,6 +856,14 @@ class PlaceKeyTests(unittest.TestCase):
             self.assertEqual(self.read(os.path.join(self.dir, target)), "t0ken-" * 6 + "\n")
             for bad in ("short", "has a space in the middle of it", "line one of the token\nline two of the token"):
                 self.assertEqual(self.run_main([target, "--replace"], bad)[0], 1)
+        # The OpenAI boxes key: an OpenAI API key form only (synthetic values).
+        openai = "sk-proj-" + "A1b2_-" * 6
+        self.assertEqual(self.run_main(["clawrouter/openai-boxes-key"], openai)[0], 0)
+        self.assertEqual(self.read(os.path.join(self.dir, "clawrouter/openai-boxes-key")), openai + "\n")
+        for bad in ("t0ken-" * 6, "sk-short", "sk-proj-" + "A" * 30 + " x", openai + "\nsk-proj-" + "B" * 30):
+            code, out, err = self.run_main(["clawrouter/openai-boxes-key", "--replace"], bad)
+            self.assertEqual(code, 1)
+            self.assertNotIn("A1b2", out + err)
         token = {"client_id": "0123456789abcdef0123456789abcdef.access", "client_secret": "5ec" * 20}
         self.assertEqual(self.run_main(["order-runner/runner-api-token.json"], json.dumps(token))[0], 0)
         self.assertEqual(json.loads(self.read(os.path.join(folder, "runner-api-token.json"))), token)

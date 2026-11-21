@@ -2,6 +2,23 @@
 @import 'tw-animate-css';
 @import './theme.css';
 
+/* Arcforge Petch Medium, our own angled face (docs/brand/arcforge-petch),
+   for live numbers only: agent counts, the sidebar live box and the usage
+   total. Chosen by Samuel on 17 November 2026 over Tiny5 and Geist Pixel,
+   which were too hard to read. SIL Open Font License 1.1; the license is
+   beside the file. Bundled, so font-src 'self' covers it. */
+@font-face {
+  font-family: 'Arcforge Petch';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url('../assets/fonts/ArcforgePetch-Medium.woff2') format('woff2');
+}
+
+@theme {
+  --font-number: 'Arcforge Petch', var(--mono), monospace;
+}
+
 /* Dark follows the theme engine's resolved mode. */
 @custom-variant dark (&:where([data-theme-mode='dark'], [data-theme-mode='dark'] *));
 

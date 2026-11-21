@@ -11,6 +11,9 @@ mock_provider "grafana" {
 variables {
   state_passphrase = "test-passphrase-that-is-long-enough-000"
   samuel_email     = "test-address"
+  irm_username     = "samuel-test"
+  # The Sentry gate (sentry.tf) is on by default; its own runs turn it on.
+  sentry_enabled = false
 }
 
 run "key_rules_email_at_30_days_and_page_on_the_date" {
@@ -41,9 +44,18 @@ run "key_rules_email_at_30_days_and_page_on_the_date" {
     condition = alltrue([
       for r in grafana_rule_group.group["security"].rule :
       r.annotations.runbook == "https://github.com/arcforgelabs/platform/blob/main/ansible/roles/wazuh-manager/README.md"
-      if !startswith(r.name, "Key ")
+      if !startswith(r.name, "Key ") && r.name != "Gateway silent" && !startswith(r.name, "Grafana Cloud ")
     ])
     error_message = "The other security rules keep the Wazuh runbook."
+  }
+
+  assert {
+    condition = alltrue([
+      for r in grafana_rule_group.group["security"].rule :
+      r.annotations.runbook == "https://github.com/arcforgelabs/platform/blob/main/tofu/grafana/README.md#grafana-cloud-spend" && r.labels.severity == (r.name == "Grafana Cloud spend over limit" ? "critical" : "high")
+      if startswith(r.name, "Grafana Cloud ")
+    ])
+    error_message = "The Grafana Cloud spend rules link the spend runbook; only the spend limit pages (critical), the rest send email (high)."
   }
 
   assert {

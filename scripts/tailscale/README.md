@@ -61,12 +61,12 @@ fake API only).
 (protocol-aware — `udp:N` is not reported as `tcp:N`). Pure IP / host-alias
 acl dsts → canonical JSON diff only. Non-object grants → exit 3.
 
-**Plan check on this PR:** base is #134’s branch, not `main`. Per platform#56,
+**Plan check on this PR:** base is #134’s branch, not `main`. So
 a red or empty plan against main-only stacks is expected; not a merge signal.
 
 Reviews of this PR are **Rig** reviews (not Samuel), unless Samuel writes them.
 
-## Tailworm check (arcforgelabs/security#11, P1)
+## Tailworm check (#1431, P1)
 
 Two read-only scripts. Neither needs root or a credential, and neither writes
 anything.

@@ -35,3 +35,15 @@ variable "console_hostname" {
   description = "The console address whose /webhooks/stripe takes the events (tofu/console hostname)."
   default     = "platform.arcforge.au"
 }
+
+# On: a live sale that takes money needs GST on its Checkout line
+# (ui/worker/checkout.ts requireGst), so the price lock needs these rates.
+# Before the apply, Arc adds Tax Rates and Customer portal to both restricted
+# keys: read on the plan key, write on the apply key (register rows
+# stripe-tofu-live-plan and stripe-tofu-live-apply). Off-switch: false, then
+# one apply.
+variable "tax_and_portal" {
+  type        = bool
+  description = "Make the GST tax rates and the customer portal configuration."
+  default     = true
+}

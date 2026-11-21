@@ -87,6 +87,11 @@
       "description": "A recorded gap reached its re-check date (platform#250)"
     },
     {
+      "name": "security",
+      "color": "b60205",
+      "description": "Security task safe to show; private items go to Grafana Incident or an advisory"
+    },
+    {
       "name": "step",
       "color": "1d76db",
       "description": "One step of a build-out track"
@@ -162,6 +167,11 @@
       "description": "OpenTofu stack tofu/clawrouter-access"
     },
     {
+      "name": "stack: clawrouter-router",
+      "color": "c2e0c6",
+      "description": "OpenTofu stack tofu/clawrouter-router"
+    },
+    {
       "name": "stack: crabbox-coordinator",
       "color": "c2e0c6",
       "description": "OpenTofu stack tofu/crabbox-coordinator"
@@ -180,6 +190,11 @@
       "name": "stack: docs-site",
       "color": "c2e0c6",
       "description": "OpenTofu stack tofu/docs-site"
+    },
+    {
+      "name": "stack: website",
+      "color": "c2e0c6",
+      "description": "OpenTofu stack tofu/website"
     },
     {
       "name": "stack: edge-logs",

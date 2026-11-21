@@ -115,6 +115,9 @@ case "$name" in
     [[ "$key" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,24}$ ]] || { key=""; die "the clipboard does not hold an email address"; } ;;
   TF_VAR_irm_username)
     [[ "$key" =~ ^[A-Za-z0-9._@+-]{1,100}$ ]] || { key=""; die "the clipboard does not hold one Grafana login"; } ;;
+  TF_VAR_microsoft_client_secret)
+    # An Entra client secret value can hold a tilde.
+    [[ "$key" =~ ^[A-Za-z0-9._~-]{30,64}$ ]] || { key=""; die "the clipboard does not hold an Entra client secret value"; } ;;
   *) [[ "$key" =~ ^[A-Za-z0-9._-]{8,200}$ ]] || { key=""; die "the clipboard does not hold one key"; } ;;
 esac
 

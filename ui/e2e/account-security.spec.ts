@@ -67,7 +67,7 @@ test('a forgotten password resets by email, and still asks for the code', async 
     const code = p.getByLabel('Code from your authenticator app')
     await expect(code).toBeVisible()
     await code.fill(await nextCode(key))
-    await p.getByRole('button', { name: 'Sign in', exact: true }).click()
+    // The code page sends itself on the last digit.
   })
 
   await test.step('then the person sets a new password', async () => {
@@ -86,7 +86,7 @@ test('a forgotten password resets by email, and still asks for the code', async 
     const q = await freshPage(browser)
     await password(q, user.username, newPassword)
     await q.getByLabel('Code from your authenticator app').fill(await nextCode(key))
-    await q.getByRole('button', { name: 'Sign in', exact: true }).click()
+    // The code page sends itself on the last digit.
     await expectConsole(q)
   })
 })
@@ -107,7 +107,7 @@ test('the account page changes the password, code apps and recovery codes', asyn
     await p.getByLabel('Password', { exact: true }).fill(user.password)
     await p.getByRole('button', { name: 'Sign in', exact: true }).click()
     await p.getByLabel('Code from your authenticator app').fill(await nextCode(key))
-    await p.getByRole('button', { name: 'Sign in', exact: true }).click()
+    // The code page sends itself on the last digit.
     await expect(p.getByRole('heading', { name: 'Signing in' })).toBeVisible()
   })
 
@@ -163,7 +163,7 @@ test('the account page changes the password, code apps and recovery codes', asyn
     await q
       .getByLabel('Code from your authenticator app')
       .fill(await nextCode(newKey))
-    await q.getByRole('button', { name: 'Sign in', exact: true }).click()
+    // The code page sends itself on the last digit.
     await expectConsole(q)
   })
 })

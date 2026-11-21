@@ -1,5 +1,4 @@
-# The console Worker's one road to the Keycloak admin API (platform#821,
-# account model F1). The admin API is on the tailnet only, and a Cloudflare
+# The console Worker's one road to the Keycloak admin API (# account model F1). The admin API is on the tailnet only, and a Cloudflare
 # Worker cannot join the tailnet. So a second host name on the same tunnel
 # carries ONE path family, the customer accounts of the arcforge realm:
 #
@@ -105,8 +104,10 @@ resource "cloudflare_dns_record" "admin_api" {
   depends_on = [cloudflare_zero_trust_tunnel_cloudflared_config.keycloak]
 }
 
-# The only way the service token secret leaves the state. The existing
-# place step copies it to OpenBao and then to the console Worker secrets
+# The only way the service token secret leaves the state.
+# platform-keycloak console-handoff copies it to OpenBao (Arc: 1212
+# keycloak-console-handoff SHA) and platform-console account-values on to the
+# console Worker secrets
 # KEYCLOAK_ACCESS_CLIENT_ID and KEYCLOAK_ACCESS_CLIENT_SECRET.
 output "admin_api_service_token" {
   sensitive = true

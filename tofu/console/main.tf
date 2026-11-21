@@ -1,4 +1,4 @@
-# console: the Platform console at platform.arcforge.au (platform#170). The
+# console: the Platform console at platform.arcforge.au. The
 # console code is in ui/ (moved from arcforgelabs/console); this stack holds the parts
 # that need our keys or customer data:
 #
@@ -125,7 +125,8 @@ resource "cloudflare_workers_script" "console" {
   assets = {
     directory = "${each.value}/dist"
     config = {
-      run_worker_first   = concat(["/api/*"], local.checkout_worker_first)
+      # Uniform document CSP also covers reloads and SPA payment transitions.
+      run_worker_first   = ["/*"]
       not_found_handling = "single-page-application"
     }
   }
@@ -140,7 +141,21 @@ resource "cloudflare_workers_script" "console" {
     # The person's account pages at the sign-in service: the console's
     # "Sign-in and security" page opens Signing in there.
     { type = "plain_text", name = "ACCOUNTS_URL", text = var.accounts_url },
-  ], local.account_bindings, local.runner_bindings, local.order_db_bindings, local.checkout_bindings, local.credit_bindings)
+  ], local.account_bindings, local.runner_bindings, local.order_db_bindings, local.checkout_bindings, local.credit_bindings, local.error_bindings, local.export_bindings)
+}
+
+# Error reports: the page and the Worker send errors to Sentry through the
+# Worker's /api/errors route (ui/worker/errors.ts), which strips anything
+# that can name a person. Grafana reads the Sentry project and alerts. The
+# route also needs CONSOLE_ORIGIN: the account routes bind it, and without
+# them it is bound here, so page reports are not refused. Empty: no binding,
+# and nothing leaves the Worker.
+locals {
+  error_bindings = var.sentry_dsn == "" ? [] : concat([
+    { type = "plain_text", name = "SENTRY_DSN", text = var.sentry_dsn },
+    ], local.accounts_on ? [] : [
+    { type = "plain_text", name = "CONSOLE_ORIGIN", text = "https://${var.hostname}" },
+  ])
 }
 
 data "cloudflare_zone" "site" {
@@ -162,7 +177,7 @@ resource "cloudflare_workers_custom_domain" "console" {
   depends_on = [cloudflare_zero_trust_access_application.console]
 }
 
-# The file name is the client ID, so they can never disagree (platform#514).
+# The file name is the client ID, so they can never disagree.
 check "file_names" {
   assert {
     condition     = alltrue([for k, c in local.customers : try(c.id, k) == k])

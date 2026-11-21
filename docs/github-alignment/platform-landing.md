@@ -1,12 +1,19 @@
 # Platform preparation and landing
 
-Related: [Platform #97](https://github.com/arcforgelabs/platform/issues/97) and
-[Octopool #891](https://github.com/arcforgelabs/platform/issues/891).
+Related: Platform #97 and
+Octopool #891.
+
+## Repository wrapper
+
+The [maintainer skill](../../.agents/skills/platform-pr-maintainer/references/landing.md#checkout-and-source)
+describes the repository-shipped `scripts/pr` port. The wrapper uses only the ordinary
+protected route below. The dated transport qualification is not evidence that the
+wrapper or the operator environment completed a live run.
 
 ## Qualification result — 10 November 2026
 
 Platform uses its existing maintainer route through stock `octopool gh`.
-It does not use a renamed OpenClaw `scripts/pr` engine.
+Platform uses the scoped port above; it does not vendor the full upstream engine.
 The project [Platform PR maintainer](../../.agents/skills/platform-pr-maintainer/SKILL.md)
 selects the transport. Platform owns its checks and this qualification.
 
@@ -40,8 +47,11 @@ with `Accept: application/vnd.github.raw+json`. The client selected its document
 
 Upstream preparation depends on its complete trusted wrapper, helper inventory,
 review artifacts, workflow binding, dependency custody and product check owners.
-Platform does not contain that closure. A command-name substitution would omit those guards.
-Do not copy the engine or create a generic wrapper.
+Platform does not vendor that full engine or its product workflow. Its scoped port is
+specific to this repository: it binds review evidence to the PR head and uses Platform's
+`platform/ci-gate` rule and protected client. It does not provide the upstream dependency,
+product-check or recovery workflows. Do not substitute a bare command-name mapping or
+create a generic cross-repository wrapper.
 
 The installed client reports Octopool source
 [`447ca6e9cdb62b0db9b0687d14288c7ced7ebfbd`](https://github.com/openclaw/octopool/tree/447ca6e9cdb62b0db9b0687d14288c7ced7ebfbd).
@@ -75,8 +85,8 @@ Re-read current rules before each landing. This dated snapshot is not an authori
 2. Confirm scoped publication and landing authority.
 3. Inspect the worktree and origin before edits.
 4. Complete focused proof and commit the complete change.
-5. Run local ClawSweeper on the clean committed range.
-6. Resolve findings and retain the reviewed base, head and report.
+5. Optionally run local ClawSweeper on the clean committed range; its availability or verdict is not a separate merge gate.
+6. Complete required independent review, resolve actionable findings, and retain the reviewed base, head and report.
 7. Publish through `octopool gh` with a real PR body file.
 8. Retain the PR number, URL, base repository and pushed head.
 9. Read fresh PR metadata and checks for that exact head.

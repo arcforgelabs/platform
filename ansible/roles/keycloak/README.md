@@ -1,6 +1,6 @@
 # keycloak
 
-The inside of `prod-keycloak` (platform#170): the Arc Forge sign-in.
+The inside of `prod-keycloak`: the Arc Forge sign-in.
 `tofu/keycloak-host` builds the box first; `tofu/keycloak` configures the
 realm after this role has run.
 
@@ -18,7 +18,7 @@ ansible-playbook playbooks/keycloak.yml --diff
 |---|---|
 | `base.yml` | Docker and Compose from Ubuntu, age, unattended upgrades, 2 GB swap. |
 | `secrets.yml` | Reads the gateway's root-only key file (`keycloak_controller_secrets`; `platform-keycloak playbook` makes it from OpenBao for the run only) with `no_log`. Makes the database password on the box, once; it never leaves the box. Writes `keycloak.env`, `postgres.env` and `r2.env` in `/etc/arcforge/secrets/keycloak/`, root 0600. |
-| `keycloak.yml` | `/opt/keycloak/compose.yaml`: Keycloak 26.8.1 and PostgreSQL 18.4, both by digest, on Ubuntu 26.04. PostgreSQL is on an internal network with no route out. Keycloak listens on 127.0.0.1 only, with `KC_HOSTNAME=https://accounts.arcforge.au`, `KC_HOSTNAME_ADMIN` on the tailnet name and `KC_PROXY_HEADERS=xforwarded`. `keycloak.service` runs `docker compose up -d --wait`. Monitoring settings from platform#185: health and metrics on 9000 (loopback), `user-event-metrics` by realm and client, `http-metrics-slos=250`, success events at info, logs to the journal (tag `keycloak`). The Arc Forge theme JAR (sign-in pages and sign-in emails) from the public console release (`keycloak_theme_release`, now v0.3.0) is downloaded and checked against `keycloak_theme_sha256`, then mounted read-only in `/opt/keycloak/providers`; Keycloak rebuilds at start. `tofu/keycloak` sets `login_theme` and `email_theme` to `"arcforge"`; the account console keeps Keycloak's own. |
+| `keycloak.yml` | `/opt/keycloak/compose.yaml`: Keycloak 26.8.1 and PostgreSQL 18.4, both by digest, on Ubuntu 26.04. PostgreSQL is on an internal network with no route out. Keycloak listens on 127.0.0.1 only, with `KC_HOSTNAME=https://accounts.arcforge.au`, `KC_HOSTNAME_ADMIN` on the tailnet name and `KC_PROXY_HEADERS=xforwarded`. `keycloak.service` runs `docker compose up -d --wait`. Monitoring settings: health and metrics on 9000 (loopback), `user-event-metrics` by realm and client, `http-metrics-slos=250`, success events at info, logs to the journal (tag `keycloak`). The Arc Forge theme JAR (sign-in pages and sign-in emails) is checked against `keycloak_theme_sha256` and mounted read-only in `/opt/keycloak/providers`; Keycloak rebuilds at start. It comes from the private platform release `accounts-theme-v<version>` (`keycloak_theme_version`, now 0.4.0): `platform-keycloak playbook` fetches it on the gateway with a `contents=read` App token (`scripts/keycloak/fetch-theme.py`) and the role copies it. `tofu/keycloak` sets `login_theme` and `email_theme` to `"arcforge"`; the account console keeps Keycloak's own. |
 | `tailnet.yml` | `tailscale serve --bg --https=443 http://127.0.0.1:8080`: the admin console and admin API on the tailnet only. |
 | `cloudflared.yml` | `/etc/cloudflared/token` (root only), `cloudflared.service` with `tunnel run --token-file`. |
 | `backups.yml` | `keycloak-backup.timer`, nightly: `pg_dump --format=custom`, encrypted with age to the gateway's SOPS recipient, uploaded to `arcforge-keycloak-backups` (made by `tofu/bootstrap`) with `curl --aws-sigv4` (the key pair goes in on stdin), last 7 kept on the box. After a good upload it writes `keycloak_backup_last_success_timestamp_seconds` to `/var/lib/arcforge/metrics/keycloak_backup.prom` for the 26-hour alert. The Alloy scrape and the alert rules belong to the Wazuh thread. |
@@ -35,6 +35,6 @@ Deploy record.
 ## Patching
 
 Community Keycloak fixes often come after Red Hat discloses the flaw
-(platform#175: 15 of 40 fixes in 2026 came 2 to 70 days late). Watch the
+(15 of 40 fixes in 2026 came 2 to 70 days late). Watch the
 Keycloak security advisories, and bump the digest in `defaults/main.yml` by
 pull request within 72 hours of a fixed release.

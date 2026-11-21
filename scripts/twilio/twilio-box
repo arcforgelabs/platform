@@ -1,0 +1,380 @@
+#!/usr/bin/python3 -I
+"""Make, check and release one customer box's Twilio voice set-up on prod-forge-gateway. Root only.
+
+    sudo twilio-box plan|apply|release <box id> main|<40-character commit on main>
+    sudo twilio-box list
+
+The box's customer file on main at that commit is the source
+(docs/plans/customer-phone-numbers.md). Its phone block asks for the set-up:
+
+    phone:
+      number: "+61871234567"   # optional: an Australian number to buy
+      bundle: BU...            # with number: the approved regulatory bundle
+      address: AD...           # with number: the bundle's address
+
+plan     reads Twilio and prints what apply would change. No change.
+apply    one sub-account per box, named arcforge-box-<box id>. Its SID and
+         auth token go only into /etc/arcforge/secrets/customers/<box id>-twilio.env
+         (mode 0600), which platform-customer-gateway reads. With number,
+         bundle and address, it buys that number in the sub-account and points
+         its voice webhook at https://<box id>-voice.arcforge.space/voice/webhook.
+         A number already there keeps its SID; only a changed webhook is set.
+release  only when the file at that commit has no phone block: releases every
+         number of the sub-account, closes it and removes the env file. A
+         released number and a closed sub-account cannot be got back, so the
+         Deploy record names this run before it.
+list     the arcforge-box- sub-accounts: name, status, number count. No secret.
+
+Each run except list and plan's local checks reads the parent once: field
+token of OpenBao kv-admin/twilio/parent, after one staff-approve approval
+(scripts/cloudflare/mint-token master_from_openbao). The field is
+"<account SID>-<Main API key SID>-<key secret>". Twilio standard keys cannot
+make sub-accounts, so it is a Main key (register row twilio-platform-key).
+The parent reaches curl only in a config on a pipe (-K /dev/fd/N): never in
+argv, a file or the output. A sub-account auth token is written only to the
+env file. Nothing here prints a secret.
+
+The run holds the box lock (customer-<box id>), the lock platform-customer-gateway
+takes, so a role run never reads a half-written file.
+"""
+import argparse
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.parse
+
+
+def tools_root(path: str) -> str:
+    parts = os.path.realpath(path).split("/")
+    shelf = (len(parts) > 5 and parts[1:4] == ["opt", "platform-tools", "releases"]
+             and len(parts[4]) == 40 and set(parts[4]) <= set("0123456789abcdef"))
+    return "/".join(parts[:5]) if shelf else "/usr/local"
+
+
+TOOLS = tools_root(__file__)
+HERE = os.path.dirname(os.path.abspath(__file__))
+API = "https://api.twilio.com/2010-04-01"
+CURL = "/usr/bin/curl"
+SECRETS = "/etc/arcforge/secrets/customers"
+WORK = "/var/lib/twilio-box"
+PARENT_PATH = "kv-admin/data/twilio/parent"
+ROLE_SELF = f"{TOOLS}/sbin/platform-role-self"
+CLOUDFLARE_MINT = (f"{TOOLS}/sbin/mint-token", os.path.join(HERE, "../cloudflare/mint-token"))
+CUSTOMER_GATEWAY = (f"{TOOLS}/sbin/platform-customer-gateway",
+                    os.path.join(HERE, "../../ansible/roles/gateway-runner/files/platform-customer-gateway"))
+BOX_ID = re.compile(r"[bc][0-9abcdefghjkmnpqrstvwxyz]{5}")
+REF = re.compile(r"main|[0-9a-f]{40}")
+PARENT_RE = re.compile(r"(AC[0-9a-f]{32})-(SK[0-9a-f]{32})-([A-Za-z0-9]{32})")
+SID = {"account": re.compile(r"AC[0-9a-f]{32}"), "number": re.compile(r"PN[0-9a-f]{32}"),
+       "bundle": re.compile(r"BU[0-9a-f]{32}"), "address": re.compile(r"AD[0-9a-f]{32}")}
+NUMBER_RE = re.compile(r"\+61[2378][0-9]{8}")
+TOKEN_RE = re.compile(r"[0-9a-f]{32}")
+PREFIX = "arcforge-box-"
+ZONE = "arcforge.space"
+PHONE_KEYS = ("number", "bundle", "address")
+
+
+def die(message: str) -> "NoReturn":
+    print(f"twilio-box: {message}", file=sys.stderr)
+    sys.exit(1)
+
+
+def voice_url(box: str) -> str:
+    return f"https://{box}-voice.{ZONE}/voice/webhook"
+
+
+def load(name: str, paths) -> object:
+    path = next((p for p in paths if os.path.isfile(p)), None)
+    if path is None:
+        die(f"{name} is not installed; run the gateway-runner role")
+    loader = importlib.machinery.SourceFileLoader(name.replace("-", "_"), path)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return module
+
+
+# ---- The box file's phone block (plain text: no YAML library, as platform-customer-gateway) ----
+
+def phone_block(text: str, box: str) -> "dict | None":
+    """The phone block of this box, or None. A version 1 file has it at the top
+    level; a box of a version 2 file has it under boxes: <box>: at four spaces."""
+    lines = text.splitlines()
+    indent, start = "", 0
+    boxes = next((i for i, line in enumerate(lines) if re.fullmatch(r"boxes:\s*(#.*)?", line)), None)
+    if boxes is not None:
+        own = next((i for i in range(boxes + 1, len(lines)) if re.fullmatch(rf"  {box}:\s*(#.*)?", lines[i])), None)
+        if own is not None:
+            indent, start = "    ", own + 1
+    if boxes is not None and indent and any(re.match(r"phone:", line) for line in lines):
+        die("a version 2 file holds phone under its box, not at the top level")
+    found, block = False, {}
+    for line in lines[start:]:
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        lead = len(line) - len(line.lstrip(" "))
+        if found:
+            if lead <= len(indent):
+                break
+            m = re.fullmatch(rf"{indent}  ([a-z_]+):\s*\"?([^\"#\s]*)\"?\s*(#.*)?", line)
+            if not m or m.group(1) not in PHONE_KEYS or m.group(1) in block:
+                die("the phone block takes number, bundle and address, once each")
+            block[m.group(1)] = m.group(2)
+            continue
+        if indent and lead < len(indent):
+            break
+        if re.fullmatch(rf"{indent}phone:\s*(\{{\s*\}})?\s*(#.*)?", line):
+            found = True
+    if not found:
+        return None
+    if block.get("number") and not NUMBER_RE.fullmatch(block["number"]):
+        die("phone.number must be an Australian number in +61 form")
+    for k in ("bundle", "address"):
+        if block.get(k) and not SID[k].fullmatch(block[k]):
+            die(f"phone.{k} is not a Twilio {k} SID")
+    if block.get("number") and not (block.get("bundle") and block.get("address")):
+        die("phone.number needs phone.bundle and phone.address (Australian numbers need an approved bundle)")
+    return block
+
+
+# ---- Twilio REST API through curl; the parent only in a -K config on a pipe ----
+
+class Api:
+    def __init__(self, parent: str, curl: str = CURL):
+        m = PARENT_RE.fullmatch(parent or "")
+        if not m:
+            die("kv-admin/twilio/parent does not hold <account SID>-<Main key SID>-<secret>")
+        self.parent_sid = m.group(1)
+        self.curl = curl
+        self.config = f'user = "{m.group(2)}:{m.group(3)}"\n'.encode()
+
+    def close(self) -> None:
+        self.config = b""
+
+    def request(self, method: str, path: str, form: "dict | None" = None, query: "dict | None" = None) -> dict:
+        read_end, write_end = os.pipe()
+        os.write(write_end, self.config)
+        os.close(write_end)
+        url = f"{API}/{path}" + ("?" + urllib.parse.urlencode(query) if query else "")
+        args = [self.curl, "-q", "-sS", "--proto", "=https", "--max-time", "60", "-K", f"/dev/fd/{read_end}",
+                "-w", "\n%{http_code}", "-X", method, url]
+        data = None
+        if form is not None:
+            args += ["-H", "Content-Type: application/x-www-form-urlencoded", "--data-binary", "@-"]
+            data = urllib.parse.urlencode(form).encode()
+        try:
+            run = subprocess.run(args, input=data, capture_output=True, check=False, pass_fds=(read_end,))
+        finally:
+            os.close(read_end)
+        if run.returncode != 0:
+            die(f"{method} {path}: curl exit {run.returncode}")
+        out, _, status = run.stdout.rpartition(b"\n")
+        status = status.strip().decode(errors="replace")
+        if method == "DELETE" and status == "204":
+            return {}
+        try:
+            reply = json.loads(out or b"{}")
+        except json.JSONDecodeError:
+            die(f"{method} {path}: HTTP {status or 'status missing'}, the reply was not JSON")
+        if not re.fullmatch(r"2\d\d", status):
+            # Twilio's error code and message, never the request.
+            code = reply.get("code") if isinstance(reply, dict) else None
+            die(f"{method} {path}: HTTP {status or 'status missing'}, Twilio code {code}")
+        if not isinstance(reply, dict):
+            die(f"{method} {path}: the reply was not a JSON object")
+        return reply
+
+    def sub_accounts(self, name: "str | None" = None) -> list:
+        query = {"PageSize": "1000"}
+        if name:
+            query["FriendlyName"] = name
+        rows = self.request("GET", "Accounts.json", query=query).get("accounts") or []
+        return [a for a in rows if (a.get("friendly_name") or "").startswith(PREFIX)
+                and a.get("owner_account_sid") == self.parent_sid and a.get("sid") != self.parent_sid]
+
+    def numbers(self, sub: str) -> list:
+        return self.request("GET", f"Accounts/{sub}/IncomingPhoneNumbers.json",
+                            query={"PageSize": "1000"}).get("incoming_phone_numbers") or []
+
+
+# ---- The box's env file (0600, root, never printed) ----
+
+def env_path(box: str) -> str:
+    return os.path.join(SECRETS, f"{box}-twilio.env")
+
+
+def stored_sid(box: str) -> "str | None":
+    try:
+        with open(env_path(box)) as f:
+            lines = f.read().splitlines()
+    except FileNotFoundError:
+        return None
+    sids = [line.partition("=")[2] for line in lines if line.startswith("TWILIO_ACCOUNT_SID=")]
+    if len(sids) != 1 or not SID["account"].fullmatch(sids[0]):
+        die(f"{env_path(box)} has no valid TWILIO_ACCOUNT_SID line; remove it through a Deploy record")
+    return sids[0]
+
+
+def write_env(box: str, sid: str, token: str) -> None:
+    if not SID["account"].fullmatch(sid) or not TOKEN_RE.fullmatch(token or ""):
+        die("Twilio returned no valid sub-account SID or auth token")
+    os.makedirs(SECRETS, mode=0o700, exist_ok=True)
+    fd = os.open(env_path(box), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(f"TWILIO_ACCOUNT_SID={sid}\nTWILIO_AUTH_TOKEN={token}\n")
+
+
+# ---- plan, apply, release ----
+
+def changes(api: Api, box: str, block: "dict | None") -> tuple[list, "dict | None", list]:
+    """(what apply or release would do, the sub-account or None, its numbers)."""
+    subs = [a for a in api.sub_accounts(PREFIX + box) if a.get("status") != "closed"]
+    if len(subs) > 1:
+        die(f"Twilio has {len(subs)} open sub-accounts named {PREFIX}{box}; fix by hand through a break-glass issue")
+    sub = subs[0] if subs else None
+    nums = api.numbers(sub["sid"]) if sub else []
+    todo = []
+    if block is None:
+        if sub:
+            todo += [f"release {n.get('phone_number')}" for n in nums] + [f"close sub-account {PREFIX}{box}"]
+        if stored_sid(box):
+            todo.append(f"remove {env_path(box)}")
+        return todo, sub, nums
+    if sub is None:
+        todo.append(f"make sub-account {PREFIX}{box}")
+    elif sub.get("status") != "active":
+        die(f"sub-account {PREFIX}{box} is {sub.get('status')}; a suspended one is a spend stop, so a person decides")
+    have = stored_sid(box)
+    if have and sub and have != sub["sid"]:
+        die(f"{env_path(box)} names another sub-account; fix through a Deploy record")
+    if not have:
+        todo.append(f"write {env_path(box)}")
+    want = block.get("number")
+    if want:
+        own = [n for n in nums if n.get("phone_number") == want]
+        if not own:
+            todo.append(f"buy {want} with bundle and address, voice to {voice_url(box)}")
+        elif own[0].get("voice_url") != voice_url(box) or (own[0].get("voice_method") or "").upper() != "POST":
+            todo.append(f"set voice webhook of {want} to {voice_url(box)}")
+    extra = [n.get("phone_number") for n in nums if n.get("phone_number") != want]
+    if extra:
+        die(f"sub-account {PREFIX}{box} holds numbers the file does not name: {', '.join(extra)}; "
+            "release them by removing phone, or name them, through a pull request")
+    return todo, sub, nums
+
+
+def do_apply(api: Api, box: str, block: dict) -> list:
+    todo, sub, nums = changes(api, box, block)
+    if sub is None:
+        sub = api.request("POST", "Accounts.json", form={"FriendlyName": PREFIX + box})
+    if not stored_sid(box):
+        token = sub.get("auth_token") or api.request("GET", f"Accounts/{sub['sid']}.json").get("auth_token")
+        write_env(box, sub["sid"], token)
+    want = block.get("number")
+    if want:
+        own = [n for n in nums if n.get("phone_number") == want]
+        hook = {"VoiceUrl": voice_url(box), "VoiceMethod": "POST", "FriendlyName": f"box {box}"}
+        if not own:
+            api.request("POST", f"Accounts/{sub['sid']}/IncomingPhoneNumbers.json",
+                        form={"PhoneNumber": want, "BundleSid": block["bundle"], "AddressSid": block["address"], **hook})
+        elif own[0].get("voice_url") != voice_url(box) or (own[0].get("voice_method") or "").upper() != "POST":
+            if not SID["number"].fullmatch(own[0].get("sid") or ""):
+                die("Twilio returned no valid number SID")
+            api.request("POST", f"Accounts/{sub['sid']}/IncomingPhoneNumbers/{own[0]['sid']}.json", form=hook)
+    return todo
+
+
+def do_release(api: Api, box: str) -> list:
+    todo, sub, nums = changes(api, box, None)
+    if sub:
+        for n in nums:
+            if not SID["number"].fullmatch(n.get("sid") or ""):
+                die("Twilio returned no valid number SID")
+            api.request("DELETE", f"Accounts/{sub['sid']}/IncomingPhoneNumbers/{n['sid']}.json")
+        api.request("POST", f"Accounts/{sub['sid']}.json", form={"Status": "closed"})
+    if stored_sid(box):
+        os.unlink(env_path(box))
+    return todo
+
+
+def box_text(box: str, sha: str, rs) -> str:
+    """The box's customer file at that commit on main, fetched as platform-customer-gateway does."""
+    with open(rs.CONFIG) as f:
+        repo = json.load(f)["repo"]
+    token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
+    plan_source = rs.load("platform_plan_source", f"{rs.LIBEXEC}/platform-plan-source")
+    token = token_tool.installation_token({"contents": "read"})
+    sha = rs.resolve(token_tool.github, repo, token, sha)
+    os.makedirs(WORK, mode=0o700, exist_ok=True)
+    dest = tempfile.mkdtemp(prefix=f"{box}-{sha[:12]}-", dir=WORK)
+    try:
+        with plan_source.tarball(repo, token, sha) as stream:
+            base = repo.replace("/", "-")
+            rs.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+        try:
+            return load("platform-customer-gateway", CUSTOMER_GATEWAY).box_file(dest, box)[1]
+        except ValueError:
+            die(f"the box's customer file is not on main at {sha[:12]}")
+    finally:
+        shutil.rmtree(dest, ignore_errors=True)
+
+
+def parent_from_openbao() -> str:
+    return load("mint-token", CLOUDFLARE_MINT).master_from_openbao(path=PARENT_PATH)
+
+
+def parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="twilio-box", description=__doc__.split("\n\n")[0])
+    sub = p.add_subparsers(dest="cmd", required=True)
+    for mode in ("plan", "apply", "release"):
+        s = sub.add_parser(mode)
+        s.add_argument("box")
+        s.add_argument("ref")
+    sub.add_parser("list")
+    return p
+
+
+def main(argv: list, parent=parent_from_openbao, curl: str = CURL, text=None, rs=None) -> None:
+    a = parser().parse_args(argv)
+    if a.cmd != "list" and (not BOX_ID.fullmatch(a.box) or not REF.fullmatch(a.ref)):
+        die("usage: twilio-box plan|apply|release <box id> main|<40-character commit>")
+    if os.geteuid() != 0 and rs is None:
+        die("run as root")
+    rs = rs or load("platform-role-self", (ROLE_SELF,))
+    block = None
+    if a.cmd != "list":
+        # The box first, then the role lock shared: the lock order of platform-customer-gateway.
+        rs.host_lock(f"customer-{a.box}", shared=a.cmd == "plan")
+        rs.host_lock(rs.ROLE_LOCK, shared=True)
+        body = text(a.box, a.ref) if text else box_text(a.box, a.ref, rs)
+        block = phone_block(body, a.box)
+        if a.cmd == "apply" and block is None:
+            die("the box file has no phone block at that commit; nothing to apply (release removes a set-up)")
+        if a.cmd == "release" and block is not None:
+            die("the box file still has a phone block at that commit; remove it by pull request first")
+    api = Api(parent(), curl=curl)
+    try:
+        if a.cmd == "list":
+            rows = [{"name": s.get("friendly_name"), "status": s.get("status"),
+                     "numbers": len(api.numbers(s["sid"])) if s.get("status") == "active" else None}
+                    for s in api.sub_accounts()]
+            print(json.dumps(rows, indent=2))
+            return
+        if a.cmd == "plan":
+            todo = changes(api, a.box, block)[0]
+        elif a.cmd == "apply":
+            todo = do_apply(api, a.box, block)
+        else:
+            todo = do_release(api, a.box)
+        print(json.dumps({"box": a.box, "mode": a.cmd, "changes": todo or ["none"]}, indent=2))
+    finally:
+        api.close()
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

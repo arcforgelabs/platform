@@ -1,5 +1,5 @@
 ---
-# The box user sync (platform#1078): a person an Owner or admin puts on a box
+# The box user sync: a person an Owner or admin puts on a box
 # in the Platform console reaches the box's allowUsers without a hand step.
 # Root only, not in any sudo rule. It needs platform-customer-gateway
 # (on the tool shelf), the console-accounts client in OpenBao and the

@@ -1,8 +1,8 @@
 ---
-# Customer OpenClaw Gateways, one per box in customers/<client id>.yaml (platform#117).
+# Customer OpenClaw Gateways, one per box in customers/<client id>.yaml.
 # Run on prod-forge-gateway from a copy of a merged commit, after
-# tofu/customers has built the host. Customer hosts are not on the tailnet
-# (platform#986): it reaches each host's sshd through the host's own
+# tofu/customers has built the host. Customer hosts are not on the tailnet:
+# it reaches each host's sshd through the host's own
 # Cloudflare tunnel at <client id>-ssh.arcforge.space, as arcforge, with the
 # gateway's root-only customers-deploy key. cloudflared takes the build
 # service token from TUNNEL_SERVICE_TOKEN_ID and TUNNEL_SERVICE_TOKEN_SECRET,
@@ -18,6 +18,21 @@
   # A short job (--tags) still needs the host list.
   tags: [always]
   tasks:
+    # The installed runner may be older than this reviewed source.
+    - name: Refuse ordinary c235hc apply from stage-only source
+      when: customer is not defined or customer == 'c235hc'
+      block:
+        - name: Check for the stage-only selection
+          ansible.builtin.stat:
+            path: "{{ playbook_dir }}/../../hosts/prod-gw-c235hc-01/support-host-stage"
+            follow: false
+          register: support_host_selection
+
+        - name: Require an ordinary apply source
+          ansible.builtin.assert:
+            that: not support_host_selection.stat.exists
+            fail_msg: "Stage-only source requires the c235hc support host staging runner."
+
     - name: Load every customer file
       ansible.builtin.set_fact:
         customer_files: >-
@@ -87,3 +102,64 @@
         fail_msg: "Redirect went to {{ openclaw_gateway_front.location | default('nowhere') }}"
         quiet: true
       tags: [checks]
+
+- name: Stage only the support host identity
+  hosts: "{{ groups.get('support_host_stage', []) }}"
+  gather_facts: false
+  become: true
+  no_log: true
+  tags: [never, support-host-stage]
+  vars:
+    support_host_credential_dir: /run/arc-support-host
+  tasks:
+    - ansible.builtin.import_tasks: tasks/roboforge-instance-check.yml
+
+    - name: Read the checked host's current boot ID
+      ansible.builtin.command:
+        argv: [/usr/bin/cat, /proc/sys/kernel/random/boot_id]
+      register: support_host_boot
+      changed_when: false
+
+    - name: Inspect the independent credential directory
+      ansible.builtin.stat:
+        path: "{{ support_host_credential_dir }}"
+        follow: false
+      register: support_host_dir
+
+    - name: Inspect the credential path without following links
+      ansible.builtin.stat:
+        path: "{{ support_host_credential_dir }}/host-instance"
+        follow: false
+        get_checksum: false
+        get_mime: false
+        get_attributes: false
+      register: support_host_file
+      when: support_host_dir.stat.isdir | default(false)
+
+    - name: Require valid host identity and root custody
+      ansible.builtin.assert:
+        that:
+          - inventory_hostname == 'prod-gw-c235hc-01'
+          - roboforge_server_id is match('^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$')
+          - support_host_boot.stdout is match('^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$')
+          - not support_host_dir.stat.exists or
+            (support_host_dir.stat.isdir and support_host_dir.stat.uid == 0 and support_host_dir.stat.mode == '0700')
+          - not (support_host_file.stat.exists | default(false)) or
+            (support_host_file.stat.isreg and support_host_file.stat.uid == 0 and support_host_file.stat.nlink == 1)
+
+    - name: Create the root-only credential directory
+      ansible.builtin.file:
+        path: "{{ support_host_credential_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0700'
+
+    - name: Stage the checked instance and boot for the dormant guard
+      ansible.builtin.copy:
+        dest: "{{ support_host_credential_dir }}/host-instance"
+        content: "{{ roboforge_server_id }} {{ support_host_boot.stdout }}\n"
+        owner: root
+        group: root
+        mode: '0600'
+        follow: false

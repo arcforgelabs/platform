@@ -74,16 +74,17 @@ The stack [`tofu/console`](../tofu/console/README.md) deploys a reviewed
 build of this folder. It owns the Access app, the KV namespace and all
 secrets. This folder holds no secrets and no customer data.
 
-| Item          | Value                                                                                                                                                                                                                                                                    |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Build command | `pnpm install --frozen-lockfile && pnpm build && pnpm build:worker`                                                                                                                                                                                                      |
-| Static assets | `./dist`                                                                                                                                                                                                                                                                 |
-| Worker bundle | `dist-worker/index.js`                                                                                                                                                                                                                                                   |
-| Worker name   | `arcforge-console`                                                                                                                                                                                                                                                       |
-| KV binding    | `CLAWS`, key `claws`: JSON array of claw records                                                                                                                                                                                                                         |
-| Vars          | `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`, `ACCOUNTS_URL` (optional)                                                                                                                                                                                                            |
-| Accounts      | All or none (`worker/keycloak.ts`): vars `KEYCLOAK_ADMIN_ORIGIN`, `KEYCLOAK_ISSUER`, `KEYCLOAK_CLIENT_ID`, `CONSOLE_ORIGIN`; secrets `KEYCLOAK_CLIENT_SECRET`, `KEYCLOAK_ACCESS_CLIENT_ID`, `KEYCLOAK_ACCESS_CLIENT_SECRET`. Without them the account routes answer 404. |
-| Routing       | Every path runs the Worker first: `/api/*` answers JSON, public checkout endpoints handle test purchases; remaining paths serve assets with SPA fallback, and all get the security headers (CSP, no framing, no referrer)                                                |
+| Item          | Value                                                                                                                                                                                                                                                                                                                      |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Build command | `pnpm install --frozen-lockfile && pnpm build && pnpm build:worker`                                                                                                                                                                                                                                                        |
+| Static assets | `./dist`                                                                                                                                                                                                                                                                                                                   |
+| Worker bundle | `dist-worker/index.js`                                                                                                                                                                                                                                                                                                     |
+| Worker name   | `arcforge-console`                                                                                                                                                                                                                                                                                                         |
+| KV binding    | `CLAWS`, key `claws`: JSON array of claw records                                                                                                                                                                                                                                                                           |
+| Vars          | `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`, `ACCOUNTS_URL` (optional)                                                                                                                                                                                                                                                              |
+| Error reports | Optional var `SENTRY_DSN` (`worker/errors.ts`). The page sends errors to `POST /api/errors` (signed in, own origin); the Worker keeps error events only, removes user, headers, cookies, query strings, bodies and email addresses, then forwards to Sentry. Without it nothing leaves the Worker. Needs `CONSOLE_ORIGIN`. |
+| Accounts      | All or none (`worker/keycloak.ts`): vars `KEYCLOAK_ADMIN_ORIGIN`, `KEYCLOAK_ISSUER`, `KEYCLOAK_CLIENT_ID`, `CONSOLE_ORIGIN`; secrets `KEYCLOAK_CLIENT_SECRET`, `KEYCLOAK_ACCESS_CLIENT_ID`, `KEYCLOAK_ACCESS_CLIENT_SECRET`. Without them the account routes answer 404.                                                   |
+| Routing       | Every path runs the Worker first: `/api/*` answers JSON, public checkout endpoints handle test purchases; remaining paths serve assets with SPA fallback, and all get the security headers (CSP, no framing, no referrer)                                                                                                  |
 
 Bundle: `scripts/console/check-bundle.sh --write` (from the repository root)
 writes the build into `tofu/console/bundle/`; commit it with the `ui/` change.
@@ -114,10 +115,18 @@ See [test checkout contract and activation gates](docs/checkout-test-mode.md).
 
 ## Plan
 
-Design and research: arcforgelabs/platform#172. Next pages: team seats,
+Next pages: team seats,
 usage, app care plans, support tickets, billing (Stripe customer portal).
 
 ## Licence
 
 MIT. Started from [shadcn-admin](https://github.com/satnaing/shadcn-admin)
 (MIT, Sat Naing). See `LICENSE`.
+
+Authenticated claw purchases reserve a durable order before creating payment,
+then embed Stripe at /purchase/:order; /create-agent uses the buyer's owned
+accounts rather than public /buy. Worker-first production document routing
+carries the same Stripe CSP across reloads and SPA transitions. Migration 0008,
+a matching-account publishable key and sandbox acceptance are required before
+activation; defaults stay closed. Recovery and proof boundaries:
+[authenticated checkout](docs/checkout-test-mode.md#authenticated-embedded-claw-purchase-1280).

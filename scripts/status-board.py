@@ -21,13 +21,15 @@ import argparse
 import datetime as dt
 import html
 import json
+import os
 import re
 import subprocess
 import sys
 import urllib.parse
 
 REPO = "arcforgelabs/platform"
-BOARD = "https://claude.ai/artifact/Ga4Uv5TaerEHsNmi2JsCLE"
+# The board is a private page; its address is a setting, not part of the code.
+BOARD = os.environ.get("PLATFORM_STATUS_BOARD_URL", "the private status board")
 TRACKS = [
     ("Security rollout", "Operator agent environment, workstation cleanup, rotation, lock-down, enrolment drill."),
     ("GitOps framework", "This repo, the gateway runner, OpenTofu stacks, Flux, Ansible, drift jobs."),
@@ -737,10 +739,16 @@ footer{{font-size:13px;color:var(--muted);border-top:1px solid var(--line);paddi
 
 
 def main() -> None:
+    global REPO
     ap = argparse.ArgumentParser(description="Render the Platform Build status board from this repo's issues.")
     ap.add_argument("out", nargs="?", help="HTML file to write (default: stdout)")
     ap.add_argument("--issues", metavar="FILE", help=argparse.SUPPRESS)  # saved `gh issue list` JSON, for tests
+    ap.add_argument("--tracker", metavar="OWNER/NAME", default=REPO,
+                    help=f"the tracker repo whose issues and pull requests are read (default {REPO}; #1306 step 7a)")
     args = ap.parse_args()
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9][A-Za-z0-9._-]{0,99}", args.tracker):
+        ap.error("--tracker takes owner/name")
+    REPO = args.tracker
     if args.issues:
         with open(args.issues, encoding="utf-8") as fh:
             items = json.load(fh)

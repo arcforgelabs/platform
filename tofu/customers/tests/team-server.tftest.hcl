@@ -54,7 +54,7 @@ variables {
   shared_state_boxes = ["cacme0", "czed00", "cqrs00", "c7k2mq", "b4x9tz"]
 }
 
-# A team server (platform#1097): the order runner writes build for it. It is
+# A team server: the order runner writes build for it. It is
 # a customer box with the same names and edge, on one bare metal host with
 # no tailnet. The standard box beside it stays a Linode.
 run "team_server_box_is_one_bare_metal_host_with_the_customer_edge" {
@@ -81,5 +81,9 @@ run "team_server_box_is_one_bare_metal_host_with_the_customer_edge" {
   assert {
     condition     = toset(keys(output.gateways)) == toset(["c7k2mq", "b4x9tz"]) && output.gateways["c7k2mq"].account == "c7k2mq" && output.gateways["c7k2mq"].public_ips == ["192.0.2.10"]
     error_message = "The gateways output lists both kinds of box."
+  }
+  assert {
+    condition     = output.gateways["c7k2mq"].server_id == "metal-0001" && output.gateways["b4x9tz"].server_id == null
+    error_message = "Only the Vultr Team server exposes a bare-metal server ID."
   }
 }

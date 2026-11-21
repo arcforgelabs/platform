@@ -8,9 +8,9 @@ Each piece of agent work also has a card in [Work Card v1](work-cards.md) format
 
 ## Tracks
 
-The order of all build work is the [master build order, platform#215](https://github.com/arcforgelabs/platform/issues/215): phases 0 to 5, one owner per step, and one clean-up list. Each step is one issue, made from the **Build step** form, and is named in #215. A thread claims a step with a comment there.
+The order of all build work is the master build order: phases 0 to 5, one owner per step, and one clean-up list. Each step is one issue, made from the **Build step** form, and is named in #215. A thread claims a step with a comment there.
 
-The first tracks (milestones Security rollout, GitOps framework and Secrets, issues #3 to #28) closed on 4 Nov 2026, most as not planned: #215 replaced them. Their designs stay in [Keys and Trust](https://claude.ai/artifact/DLT5rsvJokyxqxnMkGzpmS) and the [GitOps Plan](https://claude.ai/artifact/TbXFgVhPSxYBDCHC6LiuRS).
+The first tracks (milestones Security rollout, GitOps framework and Secrets, issues #3 to #28) closed on 4 Nov 2026, most as not planned: #215 replaced them. Their designs stay in the Keys and Trust and GitOps Plan pages (private).
 
 A step is done when its gate passes and the evidence is in the issue. Close it then, not before.
 
@@ -33,7 +33,7 @@ Comment on the step issue when something real changes: started, a PR opened, a g
 
 ## Status board
 
-[Platform Build](https://claude.ai/artifact/Ga4Uv5TaerEHsNmi2JsCLE) shows every step, its state and what waits on Samuel. It is a snapshot of these issues, not a second source of truth: closed is done, and the `in-progress` and `blocked` labels set the rest.
+The Platform Build board (a private page) shows every step, its state and what waits on Samuel. It is a snapshot of these issues, not a second source of truth: closed is done, and the `in-progress` and `blocked` labels set the rest.
 
 Each step shows a short why line, its "Why this matters" design link, and what it waits on. Details opens in place: the goal, the gate, who moves next, the latest comment, the pull requests and deploy records the issue names, and the design links. The Needs you box lists the live steps (started, or next in their track) that have the `needs-samuel` label.
 
@@ -41,7 +41,7 @@ Each step shows a short why line, its "Why this matters" design link, and what i
 
 After you change a step (label, comment with a result, close), refresh it:
 
-1. Run `python3 scripts/status-board.py <file>.html` from this repo. It reads the issues and pull requests with `gh`.
+1. Run `python3 scripts/status-board.py <file>.html` from this repo. It reads the issues and pull requests with `gh`. `--tracker owner/name` reads another tracker repo ([code and data contract](code-data-contract.md)).
 2. Publish that file to the board's URL above with your Artifact tool, as an update to the existing artifact.
 
 If you cannot publish, say so in the step issue. The board catches up at the next refresh.

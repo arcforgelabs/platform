@@ -53,8 +53,12 @@ function UsageView({ usage }: { usage: UsageData }) {
   return (
     <Card className='max-w-3xl'>
       <CardHeader>
-        <CardTitle className='text-3xl tabular-nums'>
-          {cur(used)}{' '}
+        {/* The headline number in Arcforge Petch, as Blacksmith shows its
+            totals. Only this number; the rest stays in Geist. */}
+        <CardTitle className='font-normal'>
+          <span className='font-number text-5xl leading-none font-medium tracking-tight tabular-nums'>
+            {cur(used)}
+          </span>{' '}
           <span className='text-base font-normal text-muted-foreground'>
             of {cur(limit)} used
           </span>

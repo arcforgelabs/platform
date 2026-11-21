@@ -88,7 +88,7 @@ Keys stay in OpenBao and root-only files. Read names, never values.
 
 | Key | Where |
 | --- | --- |
-| Gateway password, backup passphrase, R2 key pair | `~openclaw/.openclaw/secrets.json` (mode 600) |
+| Gateway password, backup passphrase, R2 key pair | `~openclaw/.arcforge/secrets.json` (mode 600; `~openclaw/.openclaw/secrets.json` on a box built before platform#1052) |
 | Tunnel token | `/etc/cloudflared/token` on the host |
 | Tunnel token, R2 keys (source) | `/etc/arcforge/secrets/customers/<name>.json` on prod-forge-gateway |
 | Owner, expiry, rotation date | `docs/secrets/register.toml` |

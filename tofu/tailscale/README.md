@@ -2,7 +2,7 @@
 
 The hosted arcforge.au tailnet: its policy file, DNS and settings, with
 Tailscale's official provider. Moved here from arcforgelabs/infrastructure
-`terraform/tailscale` (GitOps 3, platform#18). Merge does not deploy. Each
+`terraform/tailscale` (GitOps 3). Merge does not deploy. Each
 policy cut is an explicit operator operation through the existing gateway
 route with selected reviewed main source and a Deploy record.
 
@@ -130,14 +130,14 @@ file was shredded.
 
 | Step | Result | Record |
 |---|---|---|
-| Merge | pull request #100, commit `6cfb5c4` | platform#18 |
+| Merge | commit `6cfb5c4` | |
 | Role run (installs the stack lists and `platform-tofu`) | `ok=102 changed=3 failed=0` | Deploy #141 |
 | First apply on merge | applied, the plan after it shows no changes | Deploy #142 |
 | Gate test: a comment-only policy change | plan `1 to change`, applied on merge, record closed | #143, Deploy #144 |
 | Gate step 5: a later pull request plans `No changes.` | passed after the R2 state keys were minted again | #145 |
 
 If the state is ever lost, rebuild it by import: run `platform-tofu apply
-tofu/tailscale`. The plan must show `3 to import` and no change. Then plan
+tofu/tailscale <main commit>`. The plan must show `3 to import` and no change. Then plan
 again: `No changes.`
 
 ## Historical automatic gate proof (25 October 2026)
@@ -165,7 +165,7 @@ does not apply the revert.
 - `feature_settings:read` is enough to refresh `tailscale_tailnet_settings`,
   `https_enabled` included. The plan client holds read scopes only.
 - `tofu state push` into the encrypted R2 backend worked first time.
-- `https_enabled` was `false` at the cutover. Since platform#182 HTTPS is on,
+- `https_enabled` was `false` at the cutover. Since the staff Keycloak build HTTPS is on,
   set by an Owner in the admin console, because the API refused the write
   from the apply client. This stack no longer manages it (main.tf says why).
 
@@ -173,3 +173,15 @@ Never widen the plan client to `all:read`. It can read every device, user
 and key in the tailnet, and a pull request's plan runs its own code with
 this client. If a later plan fails on a scope, add only the one read scope
 the error names, and record it in the Credentials table.
+
+## RoboForge machine identity prerequisite (#1585)
+
+The current c235hc team server is not on this tailnet:
+modules/team-server explicitly uses Access only, and the customer isolation
+contract (#986) removes customer tailnet enrollment. Machine identity source
+alone must not change that contract. Do not widen tag:customer egress or alias
+Haven/Aegis tags. A dedicated exact-instance enrollment/network owner must be
+reviewed before activating prod-gw-c235hc-01; its proposed least-privilege
+outbound set is OpenBao TCP 8200 and gateway OpenSSH TCP 2222 only, with no
+inbound SSH change. No tag/grant/device is added speculatively here.
+See [activation gaps](../../docs/roboforge-machine-identity.md).

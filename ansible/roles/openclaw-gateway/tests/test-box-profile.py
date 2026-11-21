@@ -77,16 +77,20 @@ class Inventory(unittest.TestCase):
 
 
 class Identity(unittest.TestCase):
-    def check(self, host, customer, box_users):
+    def check(self, host, customer, box_users, release='resolute', imported=None, then=()):
         work = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, work)
+        if imported is not None:
+            (work / '.arcforge').mkdir()
+            (work / '.arcforge' / 'agent-id').write_text(imported + '\n')
         play = work / 'identity.yml'
         play.write_text(yaml.safe_dump([{
             'hosts': 'all', 'connection': 'local', 'gather_facts': False,
-            'vars': {'ansible_distribution': 'Ubuntu', 'ansible_distribution_release': 'resolute',
+            'vars': {'ansible_distribution': 'Ubuntu', 'ansible_distribution_release': release,
                      'openclaw_gateway_profile': 'customer', 'openclaw_gateway_zone': 'arcforge.space',
-                     'openclaw_gateway_customer': customer, 'openclaw_gateway_box_users': box_users},
-            'tasks': [{'ansible.builtin.include_tasks': str(ROLE / 'tasks/identity.yml')}],
+                     'openclaw_gateway_customer': customer, 'openclaw_gateway_box_users': box_users,
+                     'openclaw_gateway_home': str(work)},
+            'tasks': [{'ansible.builtin.include_tasks': str(ROLE / 'tasks/identity.yml')}, *then],
         }]))
         return run('ansible-playbook', '-i', f'{host},', str(play))
 
@@ -98,6 +102,14 @@ class Identity(unittest.TestCase):
         r = self.check('prod-gw-b4x9tz-02', self.box(), {'users': [], 'administrators': []})
         self.assertEqual(r.returncode, 0, r.stdout)
 
+    def test_an_imported_agent_keeps_its_own_id(self):
+        # platform-customer-gateway import: the box takes the archive's agent id.
+        for marker, expected in (('main', 'main'), ('Not An Id!', None), (None, None)):
+            want = expected or {'that': 'openclaw_gateway_agent_id != "main"'}
+            then = [{'ansible.builtin.assert': {'that': f'openclaw_gateway_agent_id == "{expected}"'} if expected else want}]
+            r = self.check('prod-gw-b4x9tz-02', self.box(), {'users': [], 'administrators': []}, imported=marker, then=then)
+            self.assertEqual(r.returncode, 0, (marker, r.stdout))
+
     def test_arcforge_box_with_its_list_is_accepted(self):
         r = self.check('prod-gw-b4x9tz-02', self.box(), {'users': ['ann@quarry.example'], 'administrators': ['bob@quarry.example']})
         self.assertEqual(r.returncode, 0, r.stdout)
@@ -105,6 +117,13 @@ class Identity(unittest.TestCase):
     def test_team_server_box_is_accepted(self):
         r = self.check('prod-gw-b4x9tz-02', self.box(build='team-server'), {'users': ['ann@quarry.example'], 'administrators': []})
         self.assertEqual(r.returncode, 0, r.stdout)
+
+    def test_only_a_team_server_may_run_ubuntu_24_04(self):
+        good = {'users': ['ann@quarry.example'], 'administrators': []}
+        r = self.check('prod-gw-b4x9tz-02', self.box(build='team-server'), good, release='noble')
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertNotEqual(self.check('prod-gw-b4x9tz-02', self.box(), good, release='noble').returncode, 0)
+        self.assertNotEqual(self.check('prod-gw-b4x9tz-02', self.box(build='team-server'), good, release='jammy').returncode, 0)
 
     def test_refused(self):
         good = {'users': ['ann@quarry.example'], 'administrators': []}
@@ -116,6 +135,8 @@ class Identity(unittest.TestCase):
             ('wrong host', 'prod-gw-cqrs00-01', self.box(), good),
             ('another account id as box id', 'prod-gw-cacme0-02', self.box(id='cacme0'), good),
             ('unknown build type', 'prod-gw-b4x9tz-02', self.box(build='metal'), good),
+            # The pinned OpenClaw refuses Cloudflare's email-code identity (c0test, 16 Nov 2026).
+            ('email code sign-in', 'prod-gw-cacme0-02', {'id': 'cacme0', 'instance': '02', 'login': 'email_code', 'agent_name': 'Acme', 'support_email': 'support@arcforge.example', 'staff': {'emails': ['ann@quarry.example']}}, good),
         ]:
             with self.subTest(name):
                 self.assertNotEqual(self.check(host, customer, users).returncode, 0)

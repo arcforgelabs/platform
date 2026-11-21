@@ -1,4 +1,4 @@
-# actionlint settings (platform#250).
+# actionlint settings.
 paths:
   # Intended: the single quotes hold a PowerShell script for pwsh.
   .github/workflows/ci.yml:

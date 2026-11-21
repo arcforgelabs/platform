@@ -1,4 +1,4 @@
-# Internal test box (platform#804). One plan, synthetic data only.
+# Internal test box. One plan, synthetic data only.
 id: vultr-vbm-6c-32gb
 group: internal
 type: test
@@ -13,4 +13,4 @@ monthly_usd: 185
 billed_hours: 2
 baseline: false
 enabled: false
-disabled_reason: bare metal billing not confirmed hourly (platform#804)
+disabled_reason: bare metal billing not confirmed hourly

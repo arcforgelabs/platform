@@ -2,13 +2,17 @@
 """Offline tests for platform-reviewed-apply (#1118). No credentials, sudo or provider.
 
 Gate: the job applies only the saved plan whose counts are exactly the Deploy
-record's add/change/0, refuses any delete, replace, import or move, and
+record's add/change, refuses any replace and any delete, forget, import or
+move off the stack's fixed lists, and
 reports a second plan that is not empty. platform-tofu's gate admits only its
 four commands on its named stacks. Only the platform-tofu boundary is replaced.
 """
 import importlib.machinery
 import importlib.util
 import json
+import copy
+import os
+import tempfile
 from pathlib import Path
 import re
 import subprocess
@@ -19,7 +23,7 @@ from jinja2 import Template
 
 FILES = Path(__file__).resolve().parent.parent / "files"
 SHA = "d" * 40
-STACKS = ("prod-forge-openbao", "grafana", "stripe", "console", "clawrouter-access", "keycloak", "keycloak-host", "vultr-identities")
+STACKS = ("prod-forge-openbao", "grafana", "stripe", "console", "clawrouter-access", "clawrouter-router", "keycloak", "keycloak-host", "vultr-identities", "ci-runner", "website", "edge-rules", "customers")
 
 
 def load(name, path):
@@ -73,18 +77,248 @@ class Counts(unittest.TestCase):
             with self.subTest(row=one), self.assertRaises(ra.Refused):
                 ra.counts(plan(*SIX["resource_changes"], one))
 
+    def test_only_a_listed_import_of_its_own_stack_is_allowed(self):
+        # #1196: the hand-built ClawRouter Console app comes into code once, maybe with an update.
+        app = "cloudflare_zero_trust_access_application.console"
+        rows = [row("cloudflare_zero_trust_access_policy.gateway", ["create"]), row("cloudflare_zero_trust_access_policy.router", ["create"])]
+        for actions, want in ((["no-op"], (2, 0)), (["update"], (2, 1))):
+            shown = plan(*rows, row(app, actions, importing={"id": "x"}))
+            self.assertEqual(ra.counts(shown, "tofu/clawrouter-access"), want)
+            # The same import on another stack, or with no stack, is refused.
+            for stack in ("tofu/console", ""):
+                with self.subTest(stack=stack), self.assertRaisesRegex(ra.Refused, "imports"):
+                    ra.counts(shown, stack)
+        # Another address, or the listed one with a delete, replace or forget, is refused.
+        for bad in (row("cloudflare_zero_trust_access_application.other", ["no-op"], importing={"id": "x"}),
+                    row(app, ["delete", "create"], importing={"id": "x"}), row(app, ["forget"], importing={"id": "x"}),
+                    row(app, ["no-op"], importing={"id": "x"}, previous_address="a.old")):
+            with self.subTest(row=bad), self.assertRaises(ra.Refused):
+                ra.counts(plan(*rows, bad), "tofu/clawrouter-access")
+        # After the apply, the import block is a no-op: a plan with no import still passes.
+        self.assertEqual(ra.counts(plan(row(app, ["no-op"])), "tofu/clawrouter-access"), (0, 0))
+        self.assertEqual(set(ra.IMPORTS), {"tofu/clawrouter-access", "tofu/clawrouter-router", "tofu/website"})
+        # The website DMARC import (#1491) passes with its one update, on its own stack only.
+        dmarc = plan(row("cloudflare_dns_record.root_dmarc", ["update"], importing={"id": "x"}))
+        self.assertEqual(ra.counts(dmarc, "tofu/website"), (0, 1))
+        with self.assertRaisesRegex(ra.Refused, "imports"):
+            ra.counts(dmarc, "tofu/console")
+        self.assertTrue(set(ra.IMPORTS) <= set(ra.STACKS))
+
+    def test_a_listed_delete_forget_or_move_passes_only_on_its_own_stack(self):
+        retired = {"tofu/keycloak": (("a.gone", "delete"), ("a.kept", "forget"))}
+        moves = {"tofu/keycloak": (("a.old", "a.new"),)}
+        listed = [row("a.gone", ["delete"]), row("a.kept", ["forget"]), row("a.new", ["no-op"], previous_address="a.old")]
+        with patch.object(ra, "RETIRED", retired), patch.object(ra, "MOVES", moves):
+            self.assertEqual(ra.counts(plan(row("a.b", ["update"]), *listed), "tofu/keycloak"), (0, 1))
+            for one in listed:
+                with self.subTest(row=one), self.assertRaises(ra.Refused):
+                    ra.counts(plan(one), "tofu/keycloak-host")
+            for bad in (row("a.gone", ["delete", "create"]), row("a.gone", ["forget"]), row("a.kept", ["delete"]),
+                        row("a.kept", ["forget"], importing={"id": "x"}), row("a.other", ["delete"]),
+                        row("a.new", ["delete", "create"], previous_address="a.old"), row("a.x", ["no-op"], previous_address="a.old")):
+                with self.subTest(row=bad), self.assertRaises(ra.Refused):
+                    ra.counts(plan(bad), "tofu/keycloak")
+
+    def test_a_listed_move_may_carry_an_update(self):
+        moves = {"tofu/keycloak": (("a.old", "a.new"),)}
+        with patch.object(ra, "MOVES", moves):
+            self.assertEqual(ra.counts(plan(row("a.new", ["update"], previous_address="a.old")), "tofu/keycloak"), (0, 1))
+            for bad in (["create"], ["delete"], ["forget"], ["delete", "create"]):
+                with self.subTest(actions=bad), self.assertRaises(ra.Refused):
+                    ra.counts(plan(row("a.new", bad, previous_address="a.old")), "tofu/keycloak")
+
+    def test_no_delete_or_forget_is_listed_today_and_only_the_customers_count_moves(self):
+        # The #1191 rows were for one apply (Deploy #1301); a row that comes back must not be deleted silently.
+        self.assertEqual(ra.RETIRED, {})
+        self.assertEqual(set(ra.MOVES), {"tofu/customers"})
+        self.assertEqual(len(ra.MOVES["tofu/customers"]), 2)
+
+
+GOLDEN = "module.gateway[\"c0test\"]."
+
+
+def typed(address, actions, **extra):
+    return row(address, actions, type=address.rsplit(".", 2)[-2].split("[")[0], **extra)
+
+
+class Customers(unittest.TestCase):
+    """#1439: the shared state of tofu/customers, Cloudflare Access rows only."""
+
+    GOLDEN_TEST = plan(
+        typed(GOLDEN + "cloudflare_zero_trust_access_application.gateway", ["update"]),
+        typed("cloudflare_zero_trust_access_application.ssh[\"c0test\"]", ["update"]),
+        typed(GOLDEN + "cloudflare_zero_trust_access_group.staff", ["update"]),
+        typed("cloudflare_zero_trust_access_group.support[0]", ["update"],
+              previous_address="cloudflare_zero_trust_access_group.support"),
+        typed("cloudflare_zero_trust_access_service_token.build[0]", ["no-op"],
+              previous_address="cloudflare_zero_trust_access_service_token.build"),
+        typed(GOLDEN + "linode_instance.gateway", ["no-op"]),
+        typed(GOLDEN + "module.edge.cloudflare_r2_bucket.backups", ["no-op"]),
+        typed("data.cloudflare_zero_trust_access_group.support", ["read"]))
+
+    def test_the_golden_test_plan_is_0_add_4_change(self):
+        self.assertEqual(ra.counts(self.GOLDEN_TEST, "tofu/customers"), (0, 4))
+
+    def test_a_change_to_anything_but_access_is_refused(self):
+        for bad in (typed(GOLDEN + "linode_instance.gateway", ["update"]),
+                    typed(GOLDEN + "module.edge.cloudflare_r2_bucket.backups", ["update"]),
+                    typed(GOLDEN + "cloudflare_zero_trust_tunnel_cloudflared_config.gateway", ["update"]),
+                    typed(GOLDEN + "cloudflare_dns_record.gateway", ["create"]),
+                    typed(GOLDEN + "random_bytes.tunnel_secret", ["create"]),
+                    typed("cloudflare_zero_trust_access_service_token.build[0]", ["update"],
+                          previous_address="cloudflare_zero_trust_access_service_token.build"),
+                    row("cloudflare_zero_trust_access_group.x", ["update"])):
+            with self.subTest(row=bad["address"]), self.assertRaisesRegex(ra.Refused, "changes only"):
+                ra.counts(plan(bad), "tofu/customers")
+
+    def test_access_rows_still_never_delete_or_replace(self):
+        for actions in (["delete"], ["delete", "create"], ["create", "delete"], ["forget"]):
+            with self.subTest(actions=actions), self.assertRaises(ra.Refused):
+                ra.counts(plan(typed(GOLDEN + "cloudflare_zero_trust_access_application.gateway", actions)), "tofu/customers")
+
+    def test_the_type_bound_is_for_customers_only(self):
+        self.assertEqual(set(ra.ONLY_TYPES), {"tofu/customers"})
+        self.assertEqual(ra.counts(plan(typed("linode_instance.gateway", ["update"])), "tofu/grafana"), (0, 1))
+
     def test_arguments_are_fixed(self):
         for argv in ([], ["tofu/grafana", SHA, "1"], ["tofu/other", SHA, "1", "0"],
-                     ["tofu/estate", SHA, "1", "0"], ["tofu/customers", SHA, "1", "0"],
+                     ["tofu/estate", SHA, "1", "0"], ["tofu/customers@box-c0test", SHA, "1", "0"],
                      ["tofu/../grafana", SHA, "1", "0"], ["grafana", SHA, "1", "0"],
                      ["tofu/grafana", "main", "1", "0"], ["tofu/grafana", SHA.upper(), "1", "0"],
                      ["tofu/grafana", SHA[:-1], "1", "0"], ["tofu/grafana", SHA, "-1", "0"],
                      ["tofu/grafana", SHA, "01", "0"], ["tofu/grafana", SHA, "1000", "0"],
-                     ["tofu/grafana", SHA, "1", "0", "0"], ["tofu/grafana", SHA, "0", "0"],
+                     ["tofu/grafana", SHA, "1", "0", "0"],
                      ["tofu/grafana", SHA, "1", "0 -destroy"]):
             with self.subTest(argv=argv), patch.object(ra.subprocess, "run") as run, self.assertRaises(SystemExit):
                 ra.main(argv)
             run.assert_not_called()
+
+
+class SupportOwnState(unittest.TestCase):
+    """The activation may only add the existing support attachment to SSH."""
+
+    def shown(self):
+        before = {"domain": "c235hc-ssh.example", "policies": [{"id": "build", "precedence": 1}]}
+        after = dict(before, policies=[*before["policies"], {"id": "support", "precedence": 2}])
+        shown = plan(typed(ra.SUPPORT_SSH, ["update"]))
+        shown["resource_changes"][0]["change"].update(before=before, after=after, after_unknown={"id": False})
+        shown["planned_values"] = {"root_module": {"child_modules": [{"resources": [{
+            "address": 'module.team_server["c235hc"].module.edge.cloudflare_zero_trust_access_policy.support',
+            "values": {"id": "support"}}]}]}}
+        return shown
+
+    def test_saved_support_plan_and_distinct_authority_escapes(self):
+        shown = self.shown()
+        self.assertEqual(ra.counts(shown, ra.SUPPORT_STACK), (0, 1))
+        bad = []
+        for address in (ra.SUPPORT_SSH.replace("c235hc", "c0test"), ra.SUPPORT_SSH.replace("ssh[0]", "gateway")):
+            x = copy.deepcopy(shown); x["resource_changes"][0]["address"] = address; bad.append(x)
+        for actions in (["create"], ["delete"], ["delete", "create"], ["forget"]):
+            x = copy.deepcopy(shown); x["resource_changes"][0]["change"]["actions"] = actions; bad.append(x)
+        for field, value in (("domain", "open.example"), ("policies", [{"id": "outsider", "precedence": 1}])):
+            x = copy.deepcopy(shown); x["resource_changes"][0]["change"]["after"][field] = value; bad.append(x)
+        x = copy.deepcopy(shown); x["resource_changes"][0]["change"]["after_unknown"] = {"policies": True}; bad.append(x)
+        x = copy.deepcopy(shown); x["resource_changes"].append(typed("linode_instance.host", ["update"])); bad.append(x)
+        for x in bad:
+            with self.subTest(plan=x), self.assertRaises(ra.Refused):
+                ra.counts(x, ra.SUPPORT_STACK)
+
+    def test_exact_saved_plan_apply_records_floor_and_reconciles(self):
+        calls = []
+        shown = [self.shown(), plan()]
+        ra.SOURCE_SHA = SHA
+        ra.STATE_LOCK = 8
+        ra.RS = types.SimpleNamespace(PATH="/usr/bin:/bin", record=lambda sha, path: calls.append(("floor", sha)))
+        def boundary(argv, **kwargs):
+            self.assertEqual(argv[2], "tofu/customers@box-c235hc")
+            self.assertEqual(kwargs["pass_fds"], (8,))
+            calls.append((argv[3],))
+            return subprocess.CompletedProcess(argv, 0, stdout=json.dumps(shown.pop(0)) if argv[3] == "show" else "")
+        with patch.object(ra.subprocess, "run", side_effect=boundary):
+            self.assertEqual(ra.run(ra.SUPPORT_STACK, (0, 1), "/unused"), 0)
+        self.assertEqual(calls, [("init",), ("plan",), ("show",), ("floor", SHA), ("apply",), ("plan",), ("show",)])
+
+    def test_refusal_distinguishes_policy_shapes_without_disclosing_values(self):
+        # Cloudflare v5.27.0 PoliciesModel has these optional fields. This
+        # synthetic shape is schema-derived, not evidence of the live plan.
+        optional = ("decision", "include", "name", "connection_rules", "exclude", "mfa_config", "require")
+        shown = self.shown()
+        # Refuse a non-null inline field, even when all the others are null.
+        added = shown["resource_changes"][0]["change"]["after"]["policies"][1]
+        added.update(dict.fromkeys(optional))
+        added["name"] = "inline-policy"
+        with self.assertRaises(ra.Refused) as error:
+            ra.counts(shown, ra.SUPPORT_STACK)
+        detail = json.loads(str(error.exception).split("; shape=", 1)[1])
+        self.assertTrue(detail["support_id_known"])
+        self.assertEqual(detail["before"]["count_capped_at_4"], 1)
+        self.assertEqual(detail["after"]["count_capped_at_4"], 2)
+        added = detail["after"]["entries_first_3"][1]
+        self.assertTrue(added["trusted_support_id_match"])
+        self.assertEqual(added["precedence"], "2")
+        self.assertCountEqual(added["null_fields"], [field for field in optional if field != "name"])
+        sentinel = "DO-NOT-DISCLOSE-PRIVATE-VALUE"
+        many = [{"id": sentinel, "precedence": sentinel, sentinel: sentinel, "name": sentinel}] * 100
+        encoded = ra.support_policy_shape(many, many, [sentinel, sentinel])
+        self.assertNotIn(sentinel, encoded)
+        self.assertLess(len(encoded), 3000)
+        redacted = json.loads(encoded)
+        self.assertFalse(redacted["support_id_known"])
+        self.assertEqual(redacted["before"]["count_capped_at_4"], 4)
+        self.assertEqual(len(redacted["after"]["entries_first_3"]), 3)
+        self.assertEqual(redacted["after"]["entries_first_3"][0]["precedence"], "other")
+        self.assertTrue(redacted["after"]["entries_first_3"][0]["other_fields"])
+        self.assertEqual(json.loads(ra.support_policy_shape(None, [], []))["before"], {"list": False})
+
+    def test_measured_optional_null_shape_preserves_exact_security_boundary(self):
+        # Measured bounded receipt: Deploy #1559 job 20261118T040846Z-4dc2b6d8.
+        optional = ("decision", "include", "name", "connection_rules", "exclude", "mfa_config", "require")
+        shown = self.shown()
+        body = shown["resource_changes"][0]["change"]
+        body["before"] = copy.deepcopy(body["before"])
+        for entry in [*body["before"]["policies"], *body["after"]["policies"]]:
+            entry.update(dict.fromkeys(optional))
+        self.assertEqual(ra.counts(shown, ra.SUPPORT_STACK), (0, 1))
+        mixed = copy.deepcopy(shown)
+        for field in optional:
+            del mixed["resource_changes"][0]["change"]["after"]["policies"][1][field]
+            self.assertEqual(ra.counts(mixed, ra.SUPPORT_STACK), (0, 1))
+        # Each schema field must be absent or precisely null, never merely falsy.
+        for field in optional:
+            for value in (False, "", [], {}, "inline"):
+                bad = copy.deepcopy(shown)
+                bad["resource_changes"][0]["change"]["after"]["policies"][1][field] = value
+                with self.subTest(field=field, value=value), self.assertRaises(ra.Refused):
+                    ra.counts(bad, ra.SUPPORT_STACK)
+        for index, field, value in ((1, "extra", None), (1, "id", "outsider"),
+                                    (1, "precedence", 2.0), (1, "precedence", True),
+                                    (0, "precedence", 1.0), (0, "precedence", True),
+                                    (0, "name", "changed-build"), (0, "id", "changed-build")):
+            bad = copy.deepcopy(shown)
+            bad["resource_changes"][0]["change"]["after"]["policies"][index][field] = value
+            if index == 0 and field == "precedence":
+                bad["resource_changes"][0]["change"]["before"]["policies"][0][field] = value
+            with self.subTest(index=index, field=field, value=value), self.assertRaises(ra.Refused):
+                ra.counts(bad, ra.SUPPORT_STACK)
+        bad = copy.deepcopy(shown)
+        bad["resource_changes"][0]["change"]["after"]["policies"][0]["precedence"] = 1.0
+        with self.assertRaises(ra.Refused):
+            ra.counts(bad, ra.SUPPORT_STACK)
+
+    def test_real_shell_lock_handoff_rejects_a_different_state(self):
+        text = (FILES / "platform-tofu").read_text()
+        fn = text[text.index("\nlock() {") + 1:text.index("# After init, never before")]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "customers@box-c235hc.lock"
+            with path.open("w") as held:
+                __import__("fcntl").flock(held, __import__("fcntl").LOCK_EX)
+                script = ('die() { exit 7; }; root_dir() { :; }; role_shared() { :; }; no_apply_running() { :; }; '
+                          + fn + 'lock customers')
+                env = dict(os.environ, LOCK_DIR=directory, workspace="box-c235hc",
+                           PLATFORM_TOFU_JOB="reviewed-apply", PLATFORM_TOFU_STATE_LOCK=str(held.fileno()))
+                self.assertEqual(subprocess.run(["bash", "-c", script], env=env, pass_fds=(held.fileno(),)).returncode, 0)
+                env["LOCK_DIR"] = directory + "/wrong"
+                self.assertEqual(subprocess.run(["bash", "-c", script], env=env, pass_fds=(held.fileno(),)).returncode, 7)
 
 
 class Run(unittest.TestCase):
@@ -130,6 +364,30 @@ class Run(unittest.TestCase):
             ra.run("tofu/prod-forge-openbao", (6, 0), "/unused")
         self.assertIn("second plan", str(caught.exception))
 
+    def test_zero_zero_applies_only_an_output_change(self):
+        # #1415: the provider erred after its changes were made; only an output was left to save.
+        outputs = dict(plan(row("a.b", ["no-op"])), output_changes={"box_price_ids": {"actions": ["update"]}})
+        with patch.object(ra.subprocess, "run", side_effect=self.boundary([outputs, plan()])):
+            self.assertEqual(ra.run("tofu/prod-forge-openbao", (0, 0), "/unused"), 0)
+        self.assertIn(["apply", "-input=false", "-no-color", "reviewed.tfplan"], self.calls)
+
+    def test_zero_zero_with_no_output_change_or_with_a_resource_change_never_applies(self):
+        unchanged = dict(plan(), output_changes={"box_price_ids": {"actions": ["no-op"]}})
+        update = dict(plan(row("a.b", ["update"])), output_changes={"box_price_ids": {"actions": ["update"]}})
+        for got in (plan(), unchanged, update):
+            self.calls = []
+            with self.subTest(plan=got), patch.object(ra.subprocess, "run", side_effect=self.boundary([got])), \
+                    self.assertRaises(ra.Refused):
+                ra.run("tofu/prod-forge-openbao", (0, 0), "/unused")
+            self.assertNotIn("apply", [c[0] for c in self.calls])
+
+    def test_a_second_plan_with_an_output_change_is_reported(self):
+        outputs = dict(plan(), output_changes={"box_price_ids": {"actions": ["update"]}})
+        with patch.object(ra.subprocess, "run", side_effect=self.boundary([SIX, outputs])), \
+                self.assertRaises(ra.Applied) as caught:
+            ra.run("tofu/prod-forge-openbao", (6, 0), "/unused")
+        self.assertIn("outputs changed", str(caught.exception))
+
     def test_a_failed_apply_says_it_may_have_changed_the_stack(self):
         def run(argv, **kwargs):
             out = json.dumps(SIX) if argv[3] == "show" else ""
@@ -144,6 +402,52 @@ class Run(unittest.TestCase):
         with patch.object(ra.subprocess, "run", side_effect=run), self.assertRaises(ra.Refused):
             ra.run("tofu/prod-forge-openbao", (6, 0), "/unused")
         self.assertEqual([c[0] for c in self.calls], ["init", "plan"])
+
+
+class Count(unittest.TestCase):
+    """#1191: count mode plans with the apply keys and prints addresses only; it never applies."""
+
+    def setUp(self):
+        ra.RS = types.SimpleNamespace(PATH="/usr/bin:/bin")
+        self.calls = []
+
+    def boundary(self, shown):
+        def run(argv, cwd, env, stdin, stdout):
+            self.assertEqual(argv[:3], ["/usr/local/sbin/platform-tofu", "tofu", "tofu/keycloak"])
+            self.assertEqual(env["PLATFORM_TOFU_JOB"], "reviewed-apply")
+            self.calls.append((argv[3:], stdout))
+            out = json.dumps(shown) if argv[3] == "show" else ""
+            return subprocess.CompletedProcess(argv, 0, stdout=out)
+        return run
+
+    def test_count_prints_addresses_and_counts_and_never_applies(self):
+        shown = plan(row("keycloak_role.rule", ["create"]), row("keycloak_role.key", ["create"]),
+                     row("cloudflare_zero_trust_access_identity_provider.arcforge", ["update"]),
+                     row("keycloak_group.old", ["delete"]), row("data.cloudflare_zone.site", ["read"]),
+                     row("keycloak_realm.arcforge", ["no-op"]))
+        shown["resource_changes"][0]["change"]["after"] = {"secret": "VALUE-SECRET"}
+        with patch.object(ra.subprocess, "run", side_effect=self.boundary(shown)), \
+                patch.object(ra.sys, "stderr", new_callable=__import__("io").StringIO) as err:
+            self.assertEqual(ra.count("tofu/keycloak", "/unused"), 0)
+        self.assertEqual([c[0][0] for c in self.calls], ["init", "plan", "show"])
+        # The init and plan text goes nowhere.
+        self.assertEqual([c[1] for c in self.calls][:2], [subprocess.DEVNULL, subprocess.DEVNULL])
+        text = err.getvalue()
+        self.assertIn("count: create: keycloak_role.rule", text)
+        self.assertIn("count: update: cloudflare_zero_trust_access_identity_provider.arcforge", text)
+        self.assertIn("count: delete: keycloak_group.old", text)
+        self.assertIn("count: 2 add, 1 change, 1 other; nothing was applied", text)
+        self.assertNotIn("VALUE-SECRET", text)
+        self.assertNotIn("data.cloudflare_zone.site", text)
+        self.assertNotIn("keycloak_realm.arcforge", text)
+
+    def test_count_arguments_are_fixed(self):
+        for argv in (["count", "tofu/grafana", SHA], ["count", "tofu/keycloak", "main"], ["count", "tofu/keycloak"],
+                     ["count", "tofu/keycloak", SHA, "0"], ["count", "keycloak", SHA], ["count", "tofu/keycloak/../stripe", SHA],
+                     ["tofu/keycloak", "count", SHA]):
+            with self.subTest(argv=argv), patch.object(ra.subprocess, "run") as run, self.assertRaises(SystemExit):
+                ra.main(argv)
+            run.assert_not_called()
 
 
 class PlatformTofuGate(unittest.TestCase):
@@ -168,8 +472,8 @@ class PlatformTofuGate(unittest.TestCase):
 
     def test_everything_else_is_refused(self):
         cases = [
-            ["tofu/customers", "show", "-json", "reviewed.tfplan"],
             ["tofu/estate", "show", "-json", "reviewed.tfplan"],
+            ["tofu/customers@box-c0test", "show", "-json", "reviewed.tfplan"],
             ["tofu/grafana/../customers", "show", "-json", "reviewed.tfplan"],
             ["tofu/grafana", "apply", "-input=false", "-no-color", "-auto-approve"],
             ["tofu/grafana", "apply", "-input=false", "-no-color", "/tmp/reviewed.tfplan"],
@@ -186,10 +490,20 @@ class PlatformTofuGate(unittest.TestCase):
             with self.subTest(args=args):
                 self.assertFalse(self.allowed(*args))
 
+    def test_customers_is_its_shared_state_only(self):
+        args = ["show", "-json", "reviewed.tfplan"]
+        self.assertTrue(self.allowed("tofu/customers", *args))
+        own = subprocess.run(["bash", "-c", "workspace=box-c0test; " + self.fn + 'reviewed_apply_args "$@"', "x",
+                              "tofu/customers", *args]).returncode
+        self.assertNotEqual(own, 0)
+        fixed = subprocess.run(["bash", "-c", "workspace=box-c235hc; " + self.fn + 'reviewed_apply_args "$@"', "x",
+                                "tofu/customers", *args]).returncode
+        self.assertEqual(fixed, 0)
+
     def test_stack_lists_match(self):
         text = (FILES / "platform-tofu").read_text()
         listed = re.search(r'case "\$stack" in (tofu/prod-forge-openbao[^)]*)\)', text)[1]
-        self.assertEqual(tuple(s.strip() for s in listed.split("|")), ra.STACKS)
+        self.assertEqual((*(s.strip() for s in listed.split("|")), "tofu/customers"), ra.STACKS)
         self.assertEqual(ra.STACKS, tuple("tofu/" + s for s in STACKS))
 
 
@@ -207,11 +521,16 @@ class SudoGrant(unittest.TestCase):
             def allowed(args):
                 return any(p == "/usr/local/sbin/platform-reviewed-apply" and re.fullmatch(pattern, args)
                            for p, pattern in grants)
-            for stack in (*STACKS, "customers", "estate", "other", "../grafana"):
+            for stack in (*STACKS, "customers@box-c0test", "estate", "other", "../grafana"):
                 for tail in (SHA + " 6 0", SHA + " 0 3", "main 6 0", SHA + " 6", SHA + " 6 0 0", SHA + " 6 0 --destroy"):
                     good = account == "arc-operator" and stack in STACKS and tail in (SHA + " 6 0", SHA + " 0 3")
                     with self.subTest(account=account, stack=stack, tail=tail):
                         self.assertEqual(allowed("tofu/" + stack + " " + tail), good)
+            for stack in ("keycloak", "keycloak-host", "grafana", "stripe", "../keycloak"):
+                for tail in (SHA, "main", SHA + " 0", SHA + " --x"):
+                    good = account == "arc-operator" and stack in ("keycloak", "keycloak-host") and tail == SHA
+                    with self.subTest(account=account, count=stack, tail=tail):
+                        self.assertEqual(allowed("count tofu/" + stack + " " + tail), good)
             self.assertFalse(any(path == "/usr/local/sbin/platform-tofu" for path, args in grants))
 
 

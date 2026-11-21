@@ -42,25 +42,47 @@ variable "credit_packs" {
   }
 }
 
+# platform-console metronome-values places all five; the AI use and plan AI
+# allowance products are both there or both absent (no allowance credit).
 variable "metronome_config" {
   type = object({
-    rate_card_id      = string
-    credit_product_id = string
-    credit_type_id    = string
+    rate_card_id         = string
+    credit_product_id    = string
+    credit_type_id       = string
+    ai_product_id        = optional(string)
+    allowance_product_id = optional(string)
   })
-  description = "The Metronome sandbox rate card, credit product and credit type (AUD) IDs."
+  description = "The Metronome rate card, credit product, credit type (AUD), AI use product and plan AI allowance product IDs."
   default     = null
 
   validation {
-    condition     = var.metronome_config == null || alltrue([for v in values(var.metronome_config) : can(regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", v))])
-    error_message = "Give Metronome IDs as lowercase UUIDs."
+    condition = var.metronome_config == null || (
+      alltrue([for v in values(var.metronome_config) : v == null || can(regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", v))]) &&
+      (try(var.metronome_config.ai_product_id, null) == null) == (try(var.metronome_config.allowance_product_id, null) == null)
+    )
+    error_message = "Give Metronome IDs as lowercase UUIDs, with the AI use and allowance products both or neither."
+  }
+}
+
+# "sandbox" (a test Stripe key and the Metronome sandbox) or "live" (a
+# restricted live key, the GST tax rates and the Metronome live account,
+# approved by Samuel 14 Nov 2026). The Worker refuses a mode that does not
+# match its key.
+variable "credits_mode" {
+  type        = string
+  description = "Credits mode: sandbox or live."
+  default     = "sandbox"
+
+  validation {
+    condition     = contains(["sandbox", "live"], var.credits_mode)
+    error_message = "Set credits_mode to sandbox or live."
   }
 }
 
 variable "metronome_api_key" {
   type        = string
   sensitive   = true
-  description = "The console's Metronome sandbox API token (row metronome-sandbox-console-key). From the apply env; never typed."
+  description = "The console's Metronome API token (rows metronome-sandbox-console-key, metronome-live-console-key). From the apply env; never typed."
   default     = ""
 }
 
@@ -68,9 +90,9 @@ locals {
   # An empty key (a hand plan: it is in the apply env only) gives no
   # binding, never an empty one. The Worker then answers 503.
   credit_bindings = [for b in [
-    { type = "plain_text", name = "CREDITS_MODE", text = "sandbox" },
+    { type = "plain_text", name = "CREDITS_MODE", text = var.credits_mode },
     { type = "plain_text", name = "CREDIT_PACKS", text = jsonencode(var.credit_packs) },
-    { type = "plain_text", name = "METRONOME_CONFIG", text = jsonencode(var.metronome_config) },
+    { type = "plain_text", name = "METRONOME_CONFIG", text = jsonencode(var.metronome_config == null ? null : { for k, v in var.metronome_config : k => v if v != null }) },
     { type = "secret_text", name = "METRONOME_API_KEY", text = var.metronome_api_key, set = nonsensitive(var.metronome_api_key != "") },
   ] : { for k, v in b : k => v if k != "set" } if var.credits && try(b.set, true)]
 }

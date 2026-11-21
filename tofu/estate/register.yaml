@@ -1,4 +1,4 @@
-# The estate register (platform#199). Every server that runs in an Arc Forge
+# The estate register. Every server that runs in an Arc Forge
 # cloud account is named here, or it is built by a stack that the estate
 # stack reads (customer Gateways from customers/*.yaml). A server that is in
 # neither fails the plan: it is unknown, so it is a hand build with no owner.
@@ -23,13 +23,14 @@
 
 servers:
   # ----- Linode (main account) -----
-  # Live label (estate plan, 27 Oct 2026). It already differs from the
-  # customer file label prod-<name>, so no rename is needed first.
+  # Live labels (estate plan, 27 Oct 2026). They still hold the old client
+  # names, so the public tree cannot carry them: both boxes are deleted
+  # (hand-built migration) before the public import.
   horizon-pro-dental-prod:
     vendor: linode
     state: hand
     risk: 3
-    job: Customer Gateway (Gandalf) and Lab Flow for the dental lab customer. Customer data.
+    job: Customer Gateway (Gandalf) for client cw81sz. Customer data.
     path: New customers/<name>.yaml, start from zero (no data moved). Then delete this box.
     issue: 117
 
@@ -37,7 +38,7 @@ servers:
     vendor: linode
     state: hand
     risk: 3
-    job: Customer Gateway (Wit) for the Embark customer. Customer data. Its manifest still names Bitwarden Secrets Manager.
+    job: Customer Gateway (Wit) for client cjh3pa. Customer data. Its manifest still names Bitwarden Secrets Manager.
     path: New customers/<name>.yaml, start from zero (no data moved). Then delete this box.
     issue: 117
 
@@ -46,7 +47,7 @@ servers:
     state: hand
     risk: 6
     job: Arc Forge's own OpenClaw Gateway. Owned by the Cloud claws project; this project makes security changes only.
-    path: Handover to Cloud claws. Its code path is a customer file like any other (platform#127).
+    path: Handover to Cloud claws. Its code path is a customer file like any other.
     issue: 127
 
   # ----- Vultr (main account) -----
@@ -55,7 +56,7 @@ servers:
     state: code
     stack: tofu/work-gateway
     risk: 6
-    job: Team OpenClaw Gateway, initially RoboForge alone, on approved Vultr vbm-6c-32gb-amd NVMe (platform#846). Not applied yet.
+    job: Team OpenClaw Gateway, initially RoboForge alone, on approved Vultr vbm-6c-32gb-amd NVMe. Not applied yet.
     path: Aegis deploys through prod-forge-gateway using this stack and svc-work-gateway. Haven migration and deletion are separate later stages.
     issue: 846
 
@@ -65,6 +66,13 @@ servers:
     stack: tofu/wazuh-host
     job: The Wazuh security manager (no inbound; agents reach it over the tailnet). Built 27 Oct 2026 (Deploy record 297).
     issue: 185
+
+  ci-runner-1:
+    vendor: vultr
+    state: code
+    stack: tofu/ci-runner
+    job: Platform's own GitHub Actions runner box, a new container for each job (no inbound, no shell, off the tailnet). Not applied yet.
+    issue: 1316
 
   # Built by code, not yet applied. Listed so that the plan knows them the
   # day they appear.
@@ -118,6 +126,20 @@ servers:
     stack: tofu/prod-forge-openbao
     job: OpenBao Raft voter 3 (not built yet; Deploy record and Samuel's go first).
     issue: 742
+
+  prod-forge-openbao-4:
+    vendor: linode
+    state: code
+    stack: tofu/prod-forge-openbao
+    job: OpenBao Raft voter 4 of 5, as the OpenBao docs recommend (not built yet; Deploy record and Samuel's go first).
+    issue: 1168
+
+  prod-forge-openbao-5:
+    vendor: linode
+    state: code
+    stack: tofu/prod-forge-openbao
+    job: OpenBao Raft voter 5 of 5, as the OpenBao docs recommend (not built yet; Deploy record and Samuel's go first).
+    issue: 1168
 
   prod-arc-maint-01:
     vendor: linode

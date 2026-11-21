@@ -2,7 +2,7 @@
 """Linode (Akamai Cloud) single sign-on through the staff Keycloak: step D.
 
 Every write here changes who can sign in to Cloud Manager. Each one needs
-Samuel's go on its own decision card first (platform#182, handover section
+Samuel's go on its own decision card first (handover section
 3), and the card goes in --go. Run from prod-forge-gateway only.
 
     linode_sso.py status

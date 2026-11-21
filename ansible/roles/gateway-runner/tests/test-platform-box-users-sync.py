@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline tests for platform-box-users-sync (platform#1078). No credentials.
+"""Offline tests for platform-box-users-sync. No credentials.
 
 Gate: a console change to a box's Keycloak lists runs that box's users job
 once; no change runs nothing; a failure is not retried on every tick; a
@@ -7,6 +7,7 @@ refused list writes nothing; the state holds no address.
 """
 import importlib.machinery
 import importlib.util
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -159,6 +160,50 @@ class Internal(unittest.TestCase):
         self.assertEqual(s.internal_boxes(github, "o/r", "t", "a" * 40, types.SimpleNamespace()), {})
 
 
+class Built(unittest.TestCase):
+    """A box the order runner built after the last role run gets its people
+    at the commit its own build ran, with no role run."""
+
+    A, B = "a" * 40, "b" * 40
+
+    def write(self, d, name, state):
+        Path(d, name).write_text(state if isinstance(state, str) else json.dumps(state))
+
+    def test_reads_only_finished_orders(self):
+        with tempfile.TemporaryDirectory() as d:
+            done = {"done": [4, 5, 6, 7, 8, 9], "box": "b4x9tz", "order": {"account_id": "c7k2mq"}, "gateway_sha": self.A}
+            self.write(d, "o1.json", done)
+            self.write(d, "o2.json", {**done, "box": "bzzzz2", "done": [4, 5, 6, 7]})
+            self.write(d, "o3.json", {**done, "box": "bzzzz3", "gateway_sha": "main"})
+            self.write(d, "o4.json", {**done, "box": "../etc"})
+            self.write(d, "o5.json", "not json")
+            self.write(d, "o6.json.tmp", {**done, "box": "bzzzz6"})
+            self.write(d, "HALT", "")
+            self.assertEqual(s.built_boxes(d), {"b4x9tz": ("c7k2mq", self.A)})
+        self.assertEqual(s.built_boxes("/nonexistent/orders"), {})
+
+    def test_a_box_new_since_the_role_run_runs_at_its_build_commit(self):
+        import base64
+        files = {self.A: V2, self.B: V2.replace("login: arcforge", "login: email_code")}
+
+        def github(method, path, token):
+            sha = path.rsplit("ref=", 1)[1]
+            if path.startswith("/repos/o/r/contents/customers?"):
+                return [{"type": "file", "name": "c7k2mq.yaml"}]
+            return {"content": base64.b64encode(files[sha].encode()).decode()}
+
+        built = {"b4x9tz": ("c7k2mq", self.A), "c7k2mq": ("c7k2mq", self.A), "bzzzz2": ("c7k2mq", self.A)}
+        # c7k2mq is at the role run commit already; bzzzz2 is not in its build commit's file.
+        self.assertEqual(s.later_boxes(github, "o/r", "t", {"c7k2mq"}, built), {("c7k2mq", "b4x9tz"): self.A})
+        # Not login: arcforge at its build commit: no run.
+        self.assertEqual(s.later_boxes(github, "o/r", "t", set(), {"b4x9tz": ("c7k2mq", self.B)}), {})
+
+        def no_answer(method, path, token):
+            raise OSError("no answer")
+
+        self.assertEqual(s.later_boxes(no_answer, "o/r", "t", set(), built), {})
+
+
 class Commit(unittest.TestCase):
     def test_runs_only_the_role_run_commit(self):
         with tempfile.TemporaryDirectory() as d:
@@ -174,6 +219,12 @@ class Commit(unittest.TestCase):
 
 
 class Install(unittest.TestCase):
+    def test_a_new_users_form_runs_each_customer_box_once_but_not_our_own(self):
+        lists = {"users": ["a@example.com"], "administrators": []}
+        self.assertNotEqual(s.digest(s.with_form(lists, False)), s.digest(lists),
+                            "a box last applied before the form gets one users run")
+        self.assertEqual(s.with_form(lists, True), lists, "our own box: its run is a whole apply")
+
     def test_takes_no_argument(self):
         with self.assertRaises(SystemExit):
             s.main(["platform-box-users-sync", "b4x9tz"])

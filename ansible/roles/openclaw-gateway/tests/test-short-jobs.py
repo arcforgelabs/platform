@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The short box jobs run the tasks their area needs (side-by-side step C).
 
-platform-customer-gateway runs users and backup-now with --tags (MODE_TAGS).
+platform-customer-gateway runs users, backup-now, update and the backup jobs
+with --tags (MODE_TAGS).
 This lists the real customer playbook's tasks for each tag set and checks that
 the facts every area needs, the config write and the checks are in, and that
 the areas a short job must not touch are out. No host, network or credentials.
@@ -26,11 +27,11 @@ def mode_tags() -> dict:
     raise AssertionError("MODE_TAGS not found in platform-customer-gateway")
 
 
-def tasks(tags: str) -> str:
+def tasks(tags: str, skip: str = "") -> str:
     ansible = shutil.which("ansible-playbook")
     if ansible is None:
         raise unittest.SkipTest("ansible-playbook is required")
-    out = subprocess.run([ansible, "playbooks/openclaw-gateway.yml", "--list-tasks", "--tags", tags],
+    out = subprocess.run([ansible, "playbooks/openclaw-gateway.yml", "--list-tasks", "--tags", tags, *( ["--skip-tags", skip] if skip else [])],
                          cwd=ANSIBLE, capture_output=True, text=True)
     if out.returncode:
         raise AssertionError(out.stdout + out.stderr)
@@ -40,13 +41,20 @@ def tasks(tags: str) -> str:
 # Facts every area reads: the host list, the identity and the service user.
 ALWAYS = ("Add one host for each box", "Check the customer identity",
           "Make the OpenClaw service user", "Set the service user's environment")
-CONFIG = ("Write ~/.openclaw/secrets.json", "Write the recommended setup in one write", "Validate the config")
+CONFIG = ("Write ~/.arcforge/secrets.json", "Write the recommended setup in one write", "Validate the config")
 BACKUPS = ("Initialise and test the R2 location",)
 CHECKS = ("Stop if anything else listens",)
-NEVER = ("Install the cloudflared service", "Leave the tailnet", "Install Node")
+NEVER = ("Install the cloudflared service", "Leave the tailnet", "Install Node", "Install the GitHub CLI", "Install Homebrew, first time only")
 
 
 class ShortJobs(unittest.TestCase):
+    def test_support_writes_the_principals_without_runtime_or_base_mutations(self):
+        listed = tasks(mode_tags()["support"], "base")
+        for name in ("Add one host for each box", "Check the support identity", "Allow only the support address's name as arcforge, until the grant ends"):
+            self.assertIn(name, listed)
+        for name in CONFIG + BACKUPS + CHECKS + NEVER + ("Make the OpenClaw service user", "Make the team worktree filesystem on a catalogue team server"):
+            self.assertNotIn(name, listed)
+
     def test_users_writes_the_config_and_nothing_else(self):
         listed = tasks(mode_tags()["users"])
         for name in ALWAYS + CONFIG + CHECKS:
@@ -59,7 +67,31 @@ class ShortJobs(unittest.TestCase):
         listed = tasks(mode_tags()["backup-now"])
         for name in ALWAYS + CONFIG + BACKUPS + CHECKS:
             self.assertIn(name, listed)
-        self.assertLess(listed.index("Write ~/.openclaw/secrets.json"), listed.index(BACKUPS[0]))
+        self.assertLess(listed.index("Write ~/.arcforge/secrets.json"), listed.index(BACKUPS[0]))
+
+    def test_a_backup_job_runs_its_own_tasks_and_a_restore_writes_our_settings_after(self):
+        # platform#1052: the jobs only on their own tag; a full apply never runs them.
+        job = ("The backup job is one the role knows", "List the box's backups")
+        self.assertNotIn(job[0], tasks("all"))
+        for mode in ("backup-on", "backup-off", "export", "backup-list"):
+            listed = tasks(mode_tags()[mode])
+            for name in ALWAYS + job:
+                self.assertIn(name, listed)
+            for name in CONFIG + BACKUPS:
+                self.assertNotIn(name, listed)
+        listed = tasks(mode_tags()["restore"])
+        for name in ALWAYS + job + CONFIG + CHECKS:
+            self.assertIn(name, listed)
+        self.assertLess(listed.index("Restore the named backup and switch to it"), listed.index(CONFIG[0]))
+
+    def test_update_runs_stock_update_before_our_settings_and_only_in_its_job(self):
+        self.assertNotIn("Update OpenClaw", tasks("all"))
+        listed = tasks(mode_tags()["update"])
+        for name in ALWAYS + ("Update OpenClaw",) + CONFIG + CHECKS:
+            self.assertIn(name, listed)
+        self.assertLess(listed.index("Update OpenClaw"), listed.index(CONFIG[0]))
+        for name in BACKUPS:
+            self.assertNotIn(name, listed)
 
     def test_no_short_job_touches_the_tunnel_or_the_runtime(self):
         for mode, tags in mode_tags().items():

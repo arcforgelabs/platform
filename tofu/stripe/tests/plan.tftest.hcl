@@ -5,6 +5,9 @@ mock_provider "stripe" {
   mock_resource "stripe_price" {
     defaults = { id = "price_mock" }
   }
+  mock_resource "stripe_tax_rate" {
+    defaults = { id = "txr_mock" }
+  }
   mock_resource "stripe_product" {
     defaults = { id = "prod_mock" }
   }
@@ -18,7 +21,7 @@ run "one_monthly_price_per_box_with_its_lookup_key" {
   command = plan
 
   assert {
-    condition     = toset(keys(stripe_price.box)) == toset(keys(jsondecode(file("../../catalogue/boxes.json")))) && alltrue([for sku, p in stripe_price.box : p.lookup_key == sku && p.currency == "aud" && p.tax_behavior == "exclusive" && p.recurring[0].interval == "month"])
+    condition     = toset(keys(stripe_price.box)) == toset(keys(jsondecode(file("../../catalogue/boxes.json")))) && alltrue([for sku, p in merge(stripe_price.box, stripe_price.locked) : p.currency == "aud" && p.tax_behavior == "exclusive" && p.recurring[0].interval == "month"]) && stripe_price.box["personal"].lookup_key == "personal" && stripe_price.locked["team-server"].lookup_key == "team-server"
     error_message = "Each catalogue box has one monthly A$ price, ex GST, whose lookup_key is its product name."
   }
 
@@ -94,5 +97,90 @@ run "the_team_server_coupon_waives_only_the_team_server" {
   assert {
     condition     = output.promotion_coupons["arcforge-team-server"].products == ["team-server"] && output.promotion_coupons["arcforge-team-server"].coupon == stripe_coupon.promo["arcforge-team-server"].id
     error_message = "The output gives the console the coupon and the products it covers."
+  }
+}
+
+run "no_tax_or_portal_when_turned_off" {
+  command = apply
+  variables {
+    tax_and_portal = false
+  }
+
+  assert {
+    condition     = length(stripe_tax_rate.gst) == 0 && length(stripe_billing_portal_configuration.console) == 0 && output.gst_tax_rates == null
+    error_message = "tax_and_portal = false makes no tax rate and no portal."
+  }
+}
+
+# The default: the price lock needs GST on every live sale that takes money.
+run "gst_ten_percent_both_ways" {
+  command = apply
+
+  assert {
+    condition     = alltrue([for k, r in stripe_tax_rate.gst : r.percentage == 10 && r.country == "AU" && r.tax_type == "gst" && r.inclusive == (k == "inclusive")]) && length(stripe_tax_rate.gst) == 2
+    error_message = "Two GST 10% Australia rates: exclusive for box prices, inclusive for credit packs."
+  }
+
+  assert {
+    condition     = toset(keys(output.gst_tax_rates)) == toset(["exclusive", "inclusive"])
+    error_message = "The console gets both rate IDs by name."
+  }
+}
+
+run "portal_card_invoices_and_cancel_with_reason" {
+  command = plan
+  variables {
+    tax_and_portal = true
+  }
+
+  assert {
+    condition = (
+      stripe_billing_portal_configuration.console[0].features.invoice_history.enabled &&
+      stripe_billing_portal_configuration.console[0].features.payment_method_update.enabled &&
+      stripe_billing_portal_configuration.console[0].features.subscription_cancel.enabled &&
+      stripe_billing_portal_configuration.console[0].features.subscription_cancel.mode == "at_period_end" &&
+      stripe_billing_portal_configuration.console[0].features.subscription_cancel.cancellation_reason.enabled &&
+      length(stripe_billing_portal_configuration.console[0].features.subscription_cancel.cancellation_reason.options) == 8 &&
+      !stripe_billing_portal_configuration.console[0].features.subscription_update.enabled
+    )
+    error_message = "The portal changes the card, shows invoices and cancels at the end of the month with a reason step; resize goes through the console."
+  }
+}
+
+run "short_managed_product_descriptions_leave_draft_prices_unchanged" {
+  command = plan
+  assert {
+    condition     = stripe_product.box["personal"].description == "Your own managed AI agent." && stripe_product.box["team-server"].description == "An AI assistant for every person on your team." && stripe_product.box["team-server"].name == "Ultra" && stripe_product.credits.description == "Prepaid credit for Arc Forge usage."
+    error_message = "Managed products have one short factual description, without changing the strict catalogue schema."
+  }
+  assert {
+    condition     = stripe_price.box["personal"].metadata["price_state"] == "draft"
+    error_message = "Presentation changes do not release draft prices."
+  }
+}
+
+run "team_server_price_locked_at_samuels_price" {
+  command = plan
+  assert {
+    condition = (
+      stripe_price.locked["team-server"].unit_amount == 1394000 &&
+      stripe_price.locked["team-server"].tax_behavior == "exclusive" &&
+      stripe_price.locked["team-server"].lookup_key == "team-server" &&
+      stripe_price.locked["team-server"].metadata["price_state"] == "locked" &&
+      toset(keys(stripe_price.locked)) == toset(["team-server"])
+    )
+    error_message = "The team server sells at the price Samuel locked on 16 November 2026: A$13,940 a month, ex GST, a new price that takes the lookup key."
+  }
+  assert {
+    condition = (
+      stripe_price.box["team-server"].unit_amount == 1146500 &&
+      !stripe_price.box["team-server"].active &&
+      stripe_price.box["team-server"].metadata["price_state"] == "archived"
+    )
+    error_message = "The old draft price keeps its amount (no replace) and is archived in place, so the lock is one create and one update."
+  }
+  assert {
+    condition     = output.box_price_ids["team-server"] == stripe_price.locked["team-server"].id
+    error_message = "The console sells the locked price."
   }
 }

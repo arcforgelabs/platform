@@ -40,6 +40,12 @@ export type Member = {
   role: Role
 }
 export type BoxUser = { uid: string; email: string; level: BoxLevel }
+export type SupportGrant = {
+  until: string | null
+  granted_by: string
+  reason: string
+  at: string
+}
 export type Invitation = { id: string; email: string; sentAt?: string }
 
 export interface AccountsDirectory {
@@ -65,6 +71,12 @@ export interface AccountsDirectory {
   // the rule role that now applies to them.
   setSigninRule(accountId: string, rule: SigninRule): Promise<void>
   boxUsers(accountId: string, boxId: string): Promise<BoxUser[]>
+  supportGrant(accountId: string, boxId: string): Promise<SupportGrant | null>
+  setSupportGrant(
+    accountId: string,
+    boxId: string,
+    grant: SupportGrant
+  ): Promise<void>
   setBoxUser(
     accountId: string,
     boxId: string,
@@ -106,7 +118,13 @@ type Org = {
   name: string
   attributes?: Record<string, string[]>
 }
-type Group = { id: string; name: string; path: string }
+type Group = {
+  id: string
+  name: string
+  path: string
+  attributes?: Record<string, string[]>
+  description?: string
+}
 type RealmRole = { id: string; name: string }
 type KcUser = {
   id: string
@@ -118,9 +136,13 @@ type KcUser = {
 
 // Null when a binding is missing: the account routes then answer 404, and
 // the Team page stays on demo data.
+// The Workers runtime refuses fetch called as a method of another object
+// ("Illegal invocation"), so the default calls the global fetch plainly.
+const globalFetch: typeof fetch = (input, init) => fetch(input, init)
+
 export function directoryFrom(
   env: KeycloakEnv,
-  fetcher: typeof fetch = fetch
+  fetcher: typeof fetch = globalFetch
 ): AccountsDirectory | null {
   const need = [
     env.KEYCLOAK_ADMIN_ORIGIN,
@@ -139,7 +161,7 @@ export class KeycloakDirectory implements AccountsDirectory {
 
   constructor(
     private readonly env: Required<KeycloakEnv>,
-    private readonly fetcher: typeof fetch = fetch,
+    private readonly fetcher: typeof fetch = globalFetch,
     private readonly now: () => number = Date.now
   ) {}
 
@@ -247,10 +269,14 @@ export class KeycloakDirectory implements AccountsDirectory {
     return org
   }
 
-  private async group(org: Org, path: string): Promise<Group | null> {
+  private async group(
+    org: Org,
+    path: string,
+    full = false
+  ): Promise<Group | null> {
     const res = await this.call(
       'GET',
-      `/${org.id}/groups/group-by-path/${path.split('/').map(encodeURIComponent).join('/')}`
+      `/${org.id}/groups/group-by-path/${path.split('/').map(encodeURIComponent).join('/')}${full ? '?briefRepresentation=false' : ''}`
     )
     if (res.status === 404) return null
     return this.json<Group>(res, 'group')
@@ -347,7 +373,7 @@ export class KeycloakDirectory implements AccountsDirectory {
     for (const org of orgs) {
       if (!ACCOUNT_ID.test(org.alias)) continue
       const role = await this.roleIn(org, uid)
-      if (role) out.push({ id: org.alias, name: org.name, role })
+      if (role) out.push({ id: org.alias, name: accountName(org), role })
     }
     // A person who joined by an invite gets their accounts' rule here, at
     // their first visit. A failure must not lock them out of the console:
@@ -456,7 +482,7 @@ export class KeycloakDirectory implements AccountsDirectory {
       if (org.attributes?.created_by?.[0] !== uid) continue
       if ((await this.memberGroups(org, uid)) === null) {
         await this.inviteSelf(org, uid)
-        return { id: org.alias, name: org.name, pending: true }
+        return { id: org.alias, name: accountName(org), pending: true }
       }
     }
     for (let tries = 0; tries < 5; tries++) {
@@ -477,7 +503,7 @@ export class KeycloakDirectory implements AccountsDirectory {
       await this.ensureGroup(org, 'owners')
       await this.ensureGroup(org, 'admins')
       await this.inviteSelf(org, uid)
-      return { id, name: org.name, pending: true }
+      return { id, name: accountName(org), pending: true }
     }
     throw new KeycloakError(500, 'no free account ID')
   }
@@ -627,6 +653,62 @@ export class KeycloakDirectory implements AccountsDirectory {
     throw new KeycloakError(501, 'remove member is not built yet')
   }
 
+  // The box group owns its grant, next to its users.
+  async supportGrant(
+    accountId: string,
+    boxId: string
+  ): Promise<SupportGrant | null> {
+    if (!BOX_ID.test(boxId)) throw new KeycloakError(404, 'no such box')
+    const org = await this.mustOrg(accountId)
+    const group = await this.group(org, `boxes/${boxId}`, true)
+    const raw = group?.attributes?.support_grant?.[0]
+    if (!raw) return null
+    try {
+      const grant = JSON.parse(raw) as Partial<SupportGrant> | null
+      if (
+        !grant ||
+        typeof grant !== 'object' ||
+        Array.isArray(grant) ||
+        Object.keys(grant).sort().join(',') !== 'at,granted_by,reason,until' ||
+        typeof grant.at !== 'string' ||
+        !Number.isFinite(Date.parse(grant.at)) ||
+        typeof grant.granted_by !== 'string' ||
+        !USER_ID.test(grant.granted_by) ||
+        typeof grant.reason !== 'string' ||
+        (grant.until !== null &&
+          (typeof grant.until !== 'string' ||
+            !Number.isFinite(Date.parse(grant.until))))
+      )
+        throw new Error('invalid support grant')
+      return grant as SupportGrant
+    } catch {
+      throw new KeycloakError(502, 'invalid support grant')
+    }
+  }
+
+  async setSupportGrant(
+    accountId: string,
+    boxId: string,
+    grant: SupportGrant
+  ): Promise<void> {
+    if (!BOX_ID.test(boxId)) throw new KeycloakError(404, 'no such box')
+    const org = await this.mustOrg(accountId)
+    const group =
+      (await this.group(org, `boxes/${boxId}`, true)) ??
+      (await this.ensureGroup(org, `boxes/${boxId}`))
+    await this.ok(
+      await this.call('PUT', `/${org.id}/groups/${group.id}`, {
+        name: group.name,
+        description: group.description,
+        attributes: {
+          ...group.attributes,
+          support_grant: [JSON.stringify(grant)],
+        },
+      }),
+      'set support grant'
+    )
+  }
+
   async boxUsers(accountId: string, boxId: string): Promise<BoxUser[]> {
     if (!BOX_ID.test(boxId)) throw new KeycloakError(404, 'no such box')
     const org = await this.mustOrg(accountId)
@@ -651,13 +733,11 @@ export class KeycloakDirectory implements AccountsDirectory {
     const groups = await this.memberGroups(org, uid)
     if (!groups) throw new KeycloakError(404, 'not a member')
     const inside = new Set(groups.map((g) => g.path))
+    // Both groups always: the gateway's box user list
+    // (platform-customer-gateway) reads both and refuses a box that lacks one.
     for (const l of ['operate', 'administer'] as const) {
       const path = `boxes/${boxId}/${l}`
-      const g =
-        l === level
-          ? await this.ensureGroup(org, path)
-          : await this.group(org, path)
-      if (!g) continue
+      const g = await this.ensureGroup(org, path)
       const at = `/${org.id}/groups/${g.id}/members/${encodeURIComponent(uid)}`
       if (l === level) await this.ok(await this.call('PUT', at), 'set box user')
       // Keycloak answers 400 to leaving a group the person is not in.
@@ -670,6 +750,13 @@ export class KeycloakDirectory implements AccountsDirectory {
 function ruleOf(org: Org): SigninRule {
   const v = org.attributes?.signin_rule?.[0]
   return SIGNIN_RULES.includes(v as SigninRule) ? (v as SigninRule) : 'none'
+}
+
+// Keycloak needs a unique organisation name, so the stored name ends with
+// " (<account ID>)". The customer sees only the name they typed.
+export function accountName(org: { name: string; alias: string }) {
+  const tail = ` (${org.alias})`
+  return org.name.endsWith(tail) ? org.name.slice(0, -tail.length) : org.name
 }
 
 export function newAccountId(random: (n: number) => Uint8Array = randomBytes) {

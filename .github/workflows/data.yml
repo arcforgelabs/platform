@@ -1,0 +1,28 @@
+name: Data
+
+# The thin caller of the data checks (#1306 step 3; docs/code-data-contract.md).
+# The checks run from one reviewed main commit of the code, named twice below
+# (the uses line and checker_commit), never from the pull request under test.
+# To move the pin, change both to a newer main commit in one reviewed pull
+# request; scripts/customers/test-forms checks that they match. After the
+# move to the public repo, only the repo name in the uses line changes.
+
+on:
+  pull_request:
+    paths:
+      - customers/**
+      - .github/workflows/data.yml
+  push:
+    branches: [main]
+    paths:
+      - customers/**
+      - .github/workflows/data.yml
+
+permissions:
+  contents: read
+
+jobs:
+  data-checks:
+    uses: arcforgelabs/platform/.github/workflows/data-checks.yml@3156ec1574768aa2d2935327579fac5ec3dad3dc
+    with:
+      checker_commit: 3156ec1574768aa2d2935327579fac5ec3dad3dc

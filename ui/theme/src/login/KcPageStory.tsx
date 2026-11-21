@@ -16,11 +16,12 @@ const kcContextExtensionPerPage: KcContextExtensionPerPage = {
 const noSignUp = {
   registrationAllowed: false,
   resetPasswordAllowed: true,
-  rememberMe: true,
+  rememberMe: false,
 }
 
-// Mock data for `pnpm dev` and screenshots. Matches our realm: no sign-up,
-// passkeys on, reset password on.
+// Mock data for `pnpm dev` and screenshots. Matches our realm
+// (tofu/keycloak): no sign-up, no "remember me", passkeys on, reset
+// password on.
 export const { getKcContextMock } = createGetKcContextMock({
   kcContextExtension,
   kcContextExtensionPerPage,
@@ -33,7 +34,7 @@ export const { getKcContextMock } = createGetKcContextMock({
     locale: undefined,
   },
   overridesPerPage: {
-    'login.ftl': { realm: noSignUp },
+    'login.ftl': { realm: noSignUp, enableWebAuthnConditionalUI: true },
     'login-username.ftl': { realm: noSignUp },
     'login-password.ftl': { realm: noSignUp },
   },

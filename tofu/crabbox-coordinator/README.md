@@ -1,11 +1,11 @@
 # Crabbox coordinator stack
 
 The stock Crabbox coordinator (upstream calls it the broker) at
-`crabbox.arcforge.au` (platform#504). It knows which test machines are
+`crabbox.arcforge.au`. It knows which test machines are
 online and hands out leases. X Forge offers its spare capacity to it with
 `crabbox serve`. It runs on Cloudflare, so it stays up when X Forge is down.
 A caller then gets a clear `serve_capacity_unavailable` error instead of a
-hang. Explainer: https://claude.ai/artifact/BPKLSiiQxQM2CNSobKUaSr.
+hang.
 
 ```text
 gateway or agent (crabbox CLI)
@@ -69,7 +69,7 @@ request.
 2. `platform-tofu new-state-key tofu/crabbox-coordinator`.
 3. Mint the plan and apply tokens (below), with `--ttl 90d` and the gateway's addresses only.
 4. Plan it on the gateway: `sudo -n platform-tofu plan tofu/crabbox-coordinator`.
-5. `platform-tofu apply tofu/crabbox-coordinator` from a copy of merged main: the Access app, then the Worker, then the address.
+5. `platform-tofu apply tofu/crabbox-coordinator <main commit>`: the Access app, then the Worker, then the address.
 6. Check: `/v1/health` through Access with the service token gives 200, and without it Access refuses.
 7. `platform-workstation apply workstation-01-x-forge <main commit> crabbox-serve`: places the serve key, starts serve, checks `/v1/health` from X Forge with the placed key, and takes one stock test lease (`crabbox run --provider serve`) through the coordinator.
 
@@ -85,8 +85,8 @@ Names only. Each file is `root:root 0600` on prod-forge-gateway in
 
 Callers get the shared token and the Access service token from the stack's
 outputs. For X Forge, `platform-workstation` reads them as root on the
-gateway and the `crabbox-serve` job writes them into a root-only env file
-(platform#541). They never go into chat, argv or git.
+gateway and the `crabbox-serve` job writes them into a root-only env file.
+They never go into chat, argv or git.
 
 ## X Forge serve agent
 

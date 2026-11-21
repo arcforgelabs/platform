@@ -105,6 +105,13 @@ Merged reviewed source, required checks, the staff-setup YubiKey ceremony,
 controller installation, separate first enrollment and live private-route
 acceptance remain activation gates owned by the delivery coordinator.
 
+## RoboForge current team-server source (#1585)
+
+See [RoboForge machine identity](roboforge-machine-identity.md) for the independent
+CN/signer/account, c0test-only service-state operation, activation order and
+missing first-enrollment/installer routes. Everything defaults dormant; this is
+not Aegis enablement or a completed live access fix.
+
 ## Stage A activation order
 
 Stage A gives Arc on Haven a working route to the fixed commands below. Each
@@ -139,6 +146,7 @@ options, shell syntax, extra whitespace, paths, env or SSH arguments are admitte
 | wazuh-manager | platform-wazuh manager SHA; only after success, platform-wazuh status |
 | wazuh-agent-gateway | platform-wazuh agents prod-forge-gateway SHA |
 | wazuh-agent-keycloak | platform-wazuh agents prod-keycloak SHA |
+| wazuh-agent-staff-keycloak | platform-wazuh agents prod-staff-keycloak SHA, only inside a door window (tofu/staff-keycloak-host README) |
 | wazuh-agent-openbao, wazuh-agent-openbao-2, wazuh-agent-openbao-3, wazuh-agent-openbao-unseal | platform-wazuh agents prod-forge-openbao[-2\|-3\|-unseal] SHA |
 
 ### Read-only many-boxes checks (#1066)
@@ -153,11 +161,53 @@ below: a Deploy record, `role-run SHA`, then the three read-only requests.
 They change nothing; a plan that shows a change for `c0test` is reported, not
 applied.
 
+### c0test Gateway service state (#1515)
+
+`customer-health c0test SHA` is an Arc/Haven-only, no-stop job bound to a full
+reviewed main SHA. It uses the existing customer deploy identity and strict
+host-key pin without updating it. The root-only transport lookup uses plan keys
+and reads only the shared state's c0test binding and build token. The route
+does not depend on RoboForge enrollment. The fixed worker
+reads only the Gateway's systemd user-unit state, even when OpenClaw config is
+invalid. The receipt contains a UTC observation timestamp, source SHA and the
+enumerated load, active, substate and result fields. It proves service state,
+not application readiness, CLI/plugin health, shell isolation or restore.
+
+After review, required CI and merge, open a separate Deploy record to install
+the reviewed gateway role on prod-forge-gateway. The admitted Arc operator runs
+`role-run SHA` because both the forced selector and its sudo rule change
+(`tools-run` cannot install them). With the matching client on Haven, run
+`admit customer-health c0test SHA` first. Submit `job-start customer-health
+c0test SHA` once, retain its ID, and read it with `job-read ID 0` (continue from
+`next` as needed). Record the job ID and sanitized result on #1515. Reconcile a failed or
+uncertain job by its existing ID before any new attempt. This does not run the
+customer role or authorize a c0test apply or restart.
+
+### ClawRouter snapshot and admin token (#1287)
+
+`1287 clawrouter-snapshot` and `1287 clawrouter-rotate-admin-token` let
+Haven/Arc run `platform-clawrouter` (on the tool shelf in
+`/usr/local/libexec/platform-runner`) with no commit, option or target.
+The tool reads main itself.
+
+- `snapshot` (no-stop) reads the router's policies, tenants and sanitized
+  grants through Access and the admin token, and writes them root-only under
+  `/var/lib/platform-clawrouter/snapshots/`. It prints counts only. Run it
+  before a router upgrade.
+- `rotate-admin-token` (named-go) makes a new admin token and sends only its
+  SHA-256 to the Worker secret `CLAWROUTER_ADMIN_TOKEN_SHA256`. It writes
+  the token to `clawrouter/admin-token`, and then an admin read through
+  Access must answer. One approval on Samuel's device covers the listed steps:
+  the mint and the revoke of a 1 hour Workers Scripts Write token, bound to
+  the gateway's address. If an earlier run left a token name, its revoke
+  comes first. A run that stops leaves the token name or `admin-token.new`,
+  and the next run deals with it (`platform-clawrouter`, docstring).
+
 ### First set-up of a stack (#1196)
 
 `1196 stack-state-key-<stack> SHA` and `1196 stack-keys-<stack> SHA` let
 Haven/Arc run `platform-stack-setup` for one stack of that tool's own table.
-Today the table holds `clawrouter-access` only. The caller gives no scope,
+Today the table holds `clawrouter-access` and `clawrouter-router`. The caller gives no scope,
 token name, file or option; they are fixed in the tool.
 
 - `state-key` makes the state passphrase once and prints only its SOPS
@@ -165,9 +215,14 @@ token name, file or option; they are fixed in the tool.
   `secrets/tofu-state/<stack>.sops.yaml` and a role run. A second run prints
   the same bytes.
 - `keys` mints the plan token (read) and the apply token (write) into
-  `plan/<stack>.env` and `apply/<stack>.env`. Each needs one approval on
-  Samuel's device, works only from the gateway's address and ends after 90
-  days. It never writes over a file or adds to one.
+  `plan/<stack>.env` and `apply/<stack>.env`, under one approval on Samuel's
+  device for the listed steps (the batch protocol of `1166 order-state-setup`).
+  For each missing file the list is: revoke a token of that name that is
+  bound to the gateway's address (`--missing-ok`), then mint it. A token whose
+  file is missing has no key that anyone holds, and its name would block the
+  mint. Each token works only from the gateway's address and ends after 90
+  days. It never writes over a file or adds to one. A stop prints the step
+  and mint-token's exit code, as `platform-order-setup` does (#1225).
 
 The order for a new stack is: state bucket, `state-key`, the ciphertext pull
 request and a role run, `keys`, `tofu-plan-<stack> SHA`, then the bounded
@@ -181,28 +236,87 @@ accounts. It fills the tool shelf of that commit beside other jobs, and
 refuses with nothing done if the rest of the role would change; that commit
 then needs a full `role-run SHA`.
 
+### c235hc bubblewrap package repair (Deploy #1574)
+
+`customer-bubblewrap-only c235hc SHA` is a named-go job on Haven/Arc only.
+`SHA` is a full reviewed main commit. There are no caller-selected packages,
+flags, shell commands or inputs. The owner takes `customer-c235hc` exclusively,
+then `gateway-role` shared, validates the reviewed manifest and built account,
+and checks that the running worker matches the literal worker in that commit. The existing
+customer deploy identity connects through the box's Access tunnel with strict
+host-key checking. A missing pin is a stop, not permission to enroll a key here.
+
+The fixed worker uses the box's Ubuntu `python3-apt` and existing APT lists;
+it does not refresh them or bootstrap dependencies. Under the APT frontend lock,
+it refuses a dirty dpkg state or a transaction other than one new `bubblewrap`
+advertised only by trusted Ubuntu sources. An installed package is left alone. Success prints
+`bwrap --version` and whether the package was installed or already present. APT
+runs the distro package's normal maintainer scripts; automatic `needrestart`
+is suspended for this transaction. The job has no Gateway restart path and does
+not run the customer role, change its drift guard, or touch any plugin or Homebrew
+configuration.
+
+The `Bubblewrap worker proof` PR workflow runs the literal worker bytes through
+`/usr/bin/python3 -I -` in two disposable Ubuntu 24.04 containers on GitHub-hosted
+runners, including on drafts. The install case uses the signed Ubuntu archive and
+checks that `bubblewrap` is the only package change. The refusal case uses a local
+synthetic candidate that requires one absent dependency, then checks that dpkg
+inventory and journal and APT automatic marks are unchanged. The logs identify
+the checkout, worker digest, package plan, outcome and duration. This is package
+transaction evidence only: it does not exercise the gateway admission, Access
+SSH, the live box's APT lists, or sandbox startup.
+
+1. After independent review, required CI and merge, admit a **separate gateway
+   role installation Deploy** at the reviewed main SHA. `tools-run` alone is
+   insufficient: the unprivileged selector and Arc-only sudo template are role
+   tasks outside `shelf`. Use the existing admitted `role-run SHA` to install
+   these and the new customer owner shelf. Do not weaken the tools-only guard.
+   Verify the installed selector, sudo rule and current owner/shelf against the
+   chosen source; use the reviewed client from the same source.
+2. On #1574 record the fresh fingerprint for `customer-gateway.bubblewrap-only`
+   and the exact wire. There is no
+   separate package dry-run wire: record that the exact transaction is checked
+   under lock immediately before commit. The old customer check is not a plan
+   for this job. Run `admit customer-bubblewrap-only c235hc SHA` without writes;
+   verify it names the expected owner and passes the sudo check. Obtain fresh
+   named go and the exact-wire device-approved sitting before starting the job.
+3. Retain the detached job ID, reviewed SHA and sanitized package/version result.
+   An unsuccessful or unknown outcome requires reconciliation with the same job
+   ID before any new approval or attempt. No customer apply or restart follows
+   from this approval.
+
 ### Bounded reviewed apply (#1118)
 
 `1118 tofu-apply-<stack> SHA <add> <change>` lets Haven/Arc apply one named
 stack: `tofu/prod-forge-openbao`, `tofu/grafana`, `tofu/stripe`,
-`tofu/console`, `tofu/clawrouter-access`, `tofu/keycloak`, `tofu/keycloak-host` (#1191; the customer
+`tofu/console`, `tofu/clawrouter-access`, `tofu/clawrouter-router` (#1279, the router upgrade), `tofu/keycloak`, `tofu/keycloak-host` (#1191; the customer
 sign-in and its box, lane named-go) or `tofu/vultr-identities` (#1166; it has an apply key only
 while the one-time Vultr owner key is placed, its README steps 2 and 6). The Deploy record names the stack, the SHA and the counts, and
 Samuel's go on that record is the approval. Aegis and ordinary requests are
 refused on this certificate route (ordinary operators already have
 `platform-tofu apply`). Dedicated sudo grants only
 `platform-reviewed-apply tofu/<named stack> SHA <add> <change>`, never
-platform-tofu itself.
+platform-tofu itself. `0 0` is an output-only apply (#1415): it runs only
+when the plan changes an output and no resource, for example after an apply
+whose provider erred once its changes were made.
 
 The root helper takes the source as `platform-reviewed-plan` does (main
 ancestry, fresh private tree, shared role lock). It then runs platform-tofu
 root mode as `PLATFORM_TOFU_JOB=reviewed-apply`, which admits only init, a plan
 saved to `reviewed.tfplan`, `show -json` of that file and apply of that saved
 file, on the named stacks. Before the apply, the saved plan must be exactly
-`<add>` creates and `<change>` updates. Any delete, replace, import, move or
+`<add>` creates and `<change>` updates. Any delete, replace, move or
 forget, any other count, or a check block of the stack that fails, stops the
-run with nothing applied. Deletes stay
-with a person (`platform-tofu destroy-target`). An in-place update can still
+run with nothing applied. An import also stops it, unless its address is on
+the fixed `IMPORTS` list of that stack in the helper (today only
+`cloudflare_zero_trust_access_application.console` of tofu/clawrouter-access,
+#1196, and `cloudflare_workers_script.edge` of tofu/clawrouter-router, #1279). A listed import counts in `<change>` when it also updates, and the job
+prints its address. In the same way, a delete, forget or move passes only when
+its exact address and action are on the fixed `RETIRED` or `MOVES` list of that
+stack (today none: the six tofu/keycloak rows of #1191 were listed for one
+apply, Deploy #1301, and taken off after it). They do not count in `<add>` or
+`<change>`; the Deploy record names them and the job prints each one. A replace never passes. Other deletes
+stay with a person (`platform-tofu destroy-target`). An in-place update can still
 lose data (a resize, a rule removed, a price made inactive), and any SHA on
 main is accepted, so an older SHA is a rollback: the Deploy record must name
 each update and the SHA. After the apply, a second plan must show no changes. Values are never printed; errors print their type.
@@ -225,23 +339,28 @@ empty input, but the key input job.
 | `1166 console-migrate SHA` | `platform-console migrate SHA` | Applies the reviewed order database migrations in their pinned order |
 | `1166 console-stripe-values SHA` | `platform-console stripe-values SHA` | Root reads tofu/stripe's outputs and places the webhook secret, price IDs, credit packs and coupons in the console env files |
 | `1166 console-runner-token SHA` | `platform-console runner-token SHA` | Root reads tofu/console's order runner token and places it as `order-runner/runner-api-token.json` |
+| `1166 console-account-values SHA` | `platform-console account-values SHA` | Root reads the console-accounts client secret and the Keycloak admin API service token from OpenBao (the gateway's certificate sign-in), and the admin API address from tofu/keycloak-host's outputs, and places the four values in `apply/console.env` |
+| `1166 console-metronome-values SHA` | `platform-console metronome-values SHA` | Root reads the console Metronome key in `apply/console.env`, finds or makes (by fixed name) the `router_usage` metric, the products AI use, Prepaid credit and Plan AI allowance, and the AUD rate card with AI use at our cost (`catalogue/router.json` `router_aud_per_usd`), and places the five IDs as `TF_VAR_metronome_config` in both console env files |
 | `1118 tofu-apply-vultr-identities SHA <add> <change>` | `platform-reviewed-apply` | The bounded apply above, for the two `tofu/customers` service users |
 | `1166 order-vultr-keys SHA` | `platform-order-setup vultr-keys SHA` | Root runs `vultr-place-keys --only customers-read` and `--only customers` (a dry run of both first) |
 | `1166 order-stripe-state-key SHA` | `platform-order-setup stripe-state-key SHA` | Makes the tofu/stripe state passphrase once and prints its SOPS ciphertext for a reviewed pull request (`secrets/tofu-state/stripe.sops.yaml`); a second run prints the same ciphertext |
-| `1166 order-state-buckets SHA` | `platform-order-setup state-buckets SHA` | Makes the `stripe` and `clawrouter-access` state buckets through tofu/bootstrap, and nothing else |
+| `1166 order-state-buckets SHA` | `platform-order-setup state-buckets SHA` | Makes the `stripe`, `clawrouter-access` and `clawrouter-router` state buckets through tofu/bootstrap, and nothing else |
 | `1166 order-stripe-state-keys SHA` | `platform-order-setup stripe-state-keys SHA` | Mints the two R2 state keys of tofu/stripe into `plan/stripe.env` and `apply/stripe.env` |
 | `1166 order-state-setup SHA` | `platform-order-setup state-setup SHA` | The two jobs above in one job, with one device approval for the listed steps |
-| `1166 order-console-key-scopes SHA` | `platform-order-setup console-key-scopes SHA` | Replaces the Cloudflare tokens of `plan/console.env` and `apply/console.env` with copies that also hold the permission groups of the order database, the order runner API and the checkout; one device approval |
+| `1166 order-console-key-scopes SHA` | `platform-order-setup console-key-scopes SHA` | First set-up (a key file is not there): mints the Cloudflare token and state key of `plan/console.env` and `apply/console.env` with all their permission groups; one device approval for the two. With both files there: replaces the two tokens with copies that also hold the permission groups of the order database, the order runner API and the checkout; one device approval |
 | `1166 order-backup-key-<box id> SHA` | `platform-order-setup backup-key <box id> SHA` | Stage 7: mints the backup key of one box into the file the order runner waits for |
 | `1166 order-place-key-<slot>` | `platform-order-setup place-key <slot>` | Key input job: takes one console-made key on the session's input and gives it to the installed `place-key` for the one fixed target of the slot. Refused when the slot holds a key |
 | `1166 order-replace-key-<slot>` | `platform-order-setup replace-key <slot>` | The same, and writes over the key of the slot |
 | `1166 order-remove-key-vultr-owner` | `platform-order-setup remove-key vultr-owner` | Takes the one-time Vultr owner key out of `apply/vultr-identities.env` (tofu/vultr-identities README, step 6) |
 
-These jobs give Arc one more apply stack, three jobs that move a secret
-inside the gateway, five jobs that mint a key with a person's approval and
-the key input job. In the three copy jobs (`console-stripe-values`,
+These jobs give Arc one more apply stack, four jobs that move a secret
+inside the gateway, one job that uses a secret there without moving it
+(`console-metronome-values`: the key stays in the job's process), five jobs that mint a key with a person's approval and
+the key input job. In three copy jobs (`console-stripe-values`,
 `console-runner-token`, `order-vultr-keys`), root copies the value from
-OpenTofu state to its fixed file. A value is never printed, never in argv
+OpenTofu state to its fixed file; in `console-account-values`, root copies
+it from OpenBao, which only root can sign in to with the gateway's
+certificate. A value is never printed, never in argv
 and never leaves the gateway. The key input job is the one job that takes a
 value from outside the gateway ([Key input job](#key-input-job)). Arc gets
 no general `platform-tofu`, `place-key`, `vultr-place-keys` or `mint-token`.
@@ -251,7 +370,9 @@ The five mint jobs (`order-state-buckets`, `order-stripe-state-keys`,
 `mint-token --job-approval`: each approval prints `approval process <pid>`,
 Arc sends the private link from `781 device-pickup <pid>` to Samuel, and
 nothing is minted until he approves on his own device. Start them with
-`job-start`, so the link can be read while the job waits.
+`job-start`, so the link can be read while the job waits. Run
+`781 device-pickup <pid>` as soon as each `approval process <pid>` line
+shows: an approval that waits 300 seconds times out and the job fails.
 
 - `order-state-buckets` needs R2 write on the account to make a bucket. Its
   token has a new random name, lives 1 hour at most, stays in the job's own
@@ -350,7 +471,11 @@ A key that a person makes in a provider console cannot come from OpenTofu
 state. Samuel, 14 November 2026, for this order: "you can do it in the jobs
 for this order of root. That's fine with me, so long as the result means that
 we get the team server up running today." The move of these keys to OpenBao
-is separate work, after the order.
+is separate work, after the order. The two Metronome slots (#1257) were
+added on Samuel's card of 14 November 2026 ("Add two Arc key slots for the
+Metronome live keys?": "Add the two slots"): one key placement per record,
+with the key made in the Metronome dashboard by `/desktop` in the same
+sitting.
 
 | Slot | Target of `place-key` |
 |---|---|
@@ -359,6 +484,11 @@ is separate work, after the order.
 | `console-checkout` | `apply/console.env` `TF_VAR_stripe_secret_key` |
 | `runner-stripe` | `order-runner/stripe-restricted-key` |
 | `vultr-owner` | `apply/vultr-identities.env` `VULTR_API_KEY` (one-time; removed after `order-vultr-keys`) |
+| `metronome-console` | `apply/console.env` `TF_VAR_metronome_api_key` (live; `replace-key` over the sandbox key, in the record that turns live credits on) |
+| `metronome-gateway` | `clawrouter/metronome-key` (live; `replace-key` over the sandbox key, in the ClawRouter activation record) |
+| `openai-boxes` | `clawrouter/openai-boxes-key` (the OpenAI project "arcforge boxes" API key; `place-key` in the ClawRouter activation record, `replace-key` at a rotation; Samuel's card 15 Nov 2026 09:04 UTC: everyday infra, no key step) |
+| `website-sendgrid-plan` | `plan/website.env` `TF_VAR_sendgrid_api_key` (the Twilio SendGrid key `arcforge-website-contacts`, #1385; Arc makes it in the SendGrid console and places it in the same sitting; never in Bitwarden) |
+| `website-sendgrid-apply` | `apply/website.env` `TF_VAR_sendgrid_api_key` (the same key) |
 
 - The caller names a slot only. The file and the env name are fixed in
   `platform-order-setup`; `place-key` checks the form of the key and writes
@@ -444,6 +574,82 @@ Before this, a request held one SSH connection for the whole job, the client
 dropped the job's stderr (so the lock `waiting:` and `got` lines never
 showed), and Arc saw the output only when the job ended. A dropped connection
 made the outcome UNKNOWN. So one Arc session ran one job at a time.
+
+That was a limit of the old client, not a rule. Arc can run in many sessions
+at the same time. The [code locks](gateway-access.md) are the only rule for
+which jobs run together: jobs with different locks run side by side, a job on
+the same box or stack waits in line, and a role run takes the gateway alone.
+A line for Arc says if it can start now or must wait.
+
+#### One bundle for each package of work
+
+Samuel, 14 November 2026: Arc can start child sessions or subagents that work
+in parallel. So a thread gives Arc one prompt for a whole package of work,
+not one line for each job. The bundle has this shape:
+
+1. **Go.** One line: the Deploy record or records, each with its full commit.
+   Samuel's paste of the bundle is his go for exactly the parts it names.
+2. **Parts.** Each part is small and has one scope, so one child session can
+   do it in its own context: the record, the commit, the exact wires in
+   order, the check numbers, and where to post the result.
+3. **Order.** Each part says `parallel` (different locks; start it now) or
+   `after <part>` (it needs that part's result, the same box or stack, or a
+   role run, which takes the gateway alone).
+4. **Approvals.** One list of every hardware-key approval in the bundle, in
+   the order they show, so Samuel does them in one sitting. A child session
+   starts `781 device-pickup <pid>` as soon as its approval line shows.
+5. **Stop rule.** A part that fails stops only the parts that are `after` it.
+   The parent session posts one summary with the result of each part.
+
+A bundle gives no new authority. Each part still needs its Deploy record, its
+lane and the code locks, and a part that the bundle does not name does not run.
+
+#### Sign-in and browser steps go through `/desktop`
+
+Samuel, 14 November 2026: every sign-in step and every browser task in a
+handover to Arc uses Arc's `/desktop` skill. `/desktop` is a skill on Arc's
+gateway, not in this repository. It works on Samuel's virtual desktops on his
+own machine, where Samuel can sign in and touch his YubiKey.
+
+- A handover or bundle part with a sign-in or browser step says
+  `/desktop` at that step. Examples: a provider console click, a permission
+  click, making or copying a key in a provider page, and a sign-in to a
+  provider account.
+- Arc does the browser work. Samuel only signs in and touches his YubiKey
+  when the page asks. He does not do the clicks by hand.
+- The rule changes no gate. The step still needs its Deploy record, its lane
+  and Samuel's go. A key that a page shows still goes to its vault or key
+  input job only, never to chat, a log or model input.
+- The gateway jobs on this route (the SSH wires) are not browser work. They
+  do not change.
+
+##### Which OpenClaw tool drives the browser on a seat
+
+Samuel's rule, 15 November 2026: Arc never uses a Chrome user profile on a
+seat, not even the seat's own signed-in Chrome. Chrome with user profiles on
+the virtual desktops does not work well. Arc uses a separate, managed browser
+that OpenClaw starts with its own data folder.
+
+| The page needs | Use | Samuel's hand step |
+|---|---|---|
+| Any web page on a seat (staff console, GitHub, provider consoles) | The `browser` tool with the managed profile (`driver: "openclaw"`, built-in name `openclaw`), sent to the seat's node | Sign in once in that browser and touch the YubiKey when the page asks |
+| A native window that is not a web page | The `computer` tool, window actions | None |
+
+- Do not use `profile="user"`, an `existing-session` profile, or an
+  attach-only CDP profile on a seat. Do not use the `computer` tool's
+  `get_browser_state` or `browser_prepare` on a seat's own Chrome. That route
+  refuses with `browser_consent_required` by upstream design (#1166, 15
+  November). Do not retry it.
+- The managed browser keeps its sign-ins in its own data folder, so one
+  sign-in lasts across sittings until it expires.
+- The seat's node must have the approved `browser.proxy` command. When the
+  node sets `nodeHost.browserProxy.allowProfiles`, the managed profile must
+  be on that list, or the node refuses with `browser profile not allowed`.
+  A change to that list or to the node's `browser.profiles` is a seat config
+  change: it needs a Deploy record and Samuel's go.
+- Sources: upstream `docs/tools/browser/profiles.md`,
+  `docs/tools/browser/remote.md` ("Node browser proxy") and
+  `docs/nodes/computer-use.md` ("Browser profiles").
 
 Three more wire forms on the same certificate route. None adds a sudo rule:
 

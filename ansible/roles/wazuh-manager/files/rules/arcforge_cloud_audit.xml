@@ -89,6 +89,25 @@
     <group>arcforge_high,</group>
   </rule>
 
+  <!-- A host fault (17 Nov 2026 gateway outage): Linode opens a ticket while
+       the host is down, and logs a host event when it restarts the Linode.
+       host_reboot is "Host initiated restart"; lassie_reboot is the
+       watchdog; the migrate names are check in a test. -->
+  <rule id="100127" level="12">
+    <if_sid>100100</if_sid>
+    <field name="cloud_audit.action" type="pcre2">^(host_reboot|lassie_reboot|linode_migrate|linode_migrate_datacenter)$</field>
+    <description>Linode: $(cloud_audit.action) of $(cloud_audit.target): the host restarted or moved it</description>
+    <group>arcforge_high,</group>
+  </rule>
+
+  <rule id="100128" level="12">
+    <if_sid>100100</if_sid>
+    <field name="cloud_audit.kind">^ticket$</field>
+    <field name="cloud_audit.message" type="pcre2">(?i)(maintenance|downtime|emergency|outage|host|migrat)</field>
+    <description>Linode: support ticket $(cloud_audit.id) opened: $(cloud_audit.message) ($(cloud_audit.target))</description>
+    <group>arcforge_high,</group>
+  </rule>
+
   <!-- Single sign-on configuration: event name not known yet, check in a test. -->
   <rule id="100126" level="15">
     <if_sid>100100</if_sid>

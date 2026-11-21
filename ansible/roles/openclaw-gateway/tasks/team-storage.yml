@@ -41,5 +41,13 @@
       - "'noatime' in root_fs.options.split(',')"
       - "'noatime' in work_fs.options.split(',')"
       - work_fs.avail | int >= 4294967296
-    fail_msg: Team storage is not ready; no runtime mutation is allowed. Complete reviewed G1 layout first, never fall back to the home filesystem.
+    # The mount facts go with the refusal (no secret: file system types, mount
+    # options and free bytes), so the Deploy record says which condition failed.
+    # The facts come first: the order runner posts 200 characters of the line.
+    fail_msg: >-
+      Root {{ root_fs.fstype }} {{ root_fs.options }} free {{ root_fs.avail }};
+      worktrees {{ work_fs.fstype }} {{ work_fs.options }} free {{ work_fs.avail }};
+      home on root {{ root_fs['maj:min'] == tmp_fs['maj:min'] }}.
+      Team storage is not ready; no runtime mutation is allowed. Complete reviewed G1 layout first,
+      never fall back to the home filesystem.
     quiet: true

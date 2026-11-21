@@ -1,13 +1,26 @@
 #!/usr/bin/python3 -I
 """Fixed Arc #1184 route for Gandalf #1164. Root only; no live authority implied.
 
-platform-gateway-widgets state-key|bootstrap-plan|bootstrap|mint|plan|apply|reconcile|clear-bootstrap-marker FULL_MAIN_SHA
+platform-gateway-widgets state-key|bootstrap-plan|bootstrap|mint|setup|finish-mint|remint|plan|apply|reconcile|clear-bootstrap-marker FULL_MAIN_SHA
 Only state-key returns SOPS ciphertext. All other output is names/status only.
+setup runs bootstrap, then mint, under one device approval for the listed
+steps (the two 1 hour tokens, their two revokes, the four 90 day keys).
+When the only pending file is bootstrap.pending in its one shape, setup ends
+the two tokens it names (one approval, revoke --missing-ok), removes it, and
+runs nothing else.
+finish-mint ends a mint that stopped part way (the only pending file is
+mint.pending). Under one approval it keeps each key whose piece file is there,
+ends any token of a missing piece's name (revoke --missing-ok) and mints it
+again, then writes the two env files and removes mint.pending.
 reconcile and clear-bootstrap-marker are the two modes that run while a pending
 file is there. reconcile reads names and token metadata only, and writes, clears
 and revokes nothing. clear-bootstrap-marker makes the same read, then removes
 bootstrap.pending only if neither token of the marker can still work; it
 revokes nothing, retries nothing and touches no other file.
+remint replaces the plan and apply Cloudflare keys with keys that also hold
+the account's tunnel right (the bridge, 15 Nov 2026), under one approval. The
+R2 state keys stay. plan and apply then cover the tunnel rules and the widget
+name: Gandalf's tunnel takes its rules from code, so nothing logs in to the box.
 Pending files deliberately block retries after unknown effects. Never remove them
 until the Deploy owner reconciles the original operation and any provider keys.
 """
@@ -48,7 +61,16 @@ IP = "194.195.127.214/32"
 BOOTSTRAP_TOKEN = "platform-1184-bootstrap"
 BOOTSTRAP_ADDRESS = 'cloudflare_r2_bucket.state["gateway-widgets"]'
 DNS_ADDRESS = "cloudflare_dns_record.gandalf_widgets"
+TUNNEL_ADDRESS = "cloudflare_zero_trust_tunnel_cloudflared_config.gandalf"
+TUNNEL_ID = "6597e99e-3abb-4856-a430-f5b984eabc82"
+BOOTSTRAP_AFTER = {"account_id": ACCOUNT, "name": BUCKET, "location": "oc", "storage_class": "Standard"}
+DNS_AFTER = {"name": "gandalf-widgets.arcforge.au", "type": "CNAME",
+             "content": f"{TUNNEL_ID}.cfargotunnel.com", "proxied": True, "ttl": 1}
+TUNNEL_AFTER = {"account_id": ACCOUNT, "tunnel_id": TUNNEL_ID, "source": "cloudflare"}
+TUNNEL_RULES = [("gandalf.arcforge.au", "http://127.0.0.1:19189"),
+                ("gandalf-widgets.arcforge.au", "http://127.0.0.1:19190"), (None, "http_status:404")]
 RS = None
+BATCH = None  # setup: the one approved batch that attended() takes its steps from
 
 
 class Refused(Exception):
@@ -137,16 +159,104 @@ def attended_child(args, stdout=subprocess.DEVNULL):
     return child.returncode, out, failure_reason(child.returncode, err) if child.returncode else None
 
 
+class Batch:
+    """One device approval for a listed batch of mint and revoke steps (#1184).
+
+    The same protocol as platform-order-setup. The whole list goes to
+    mint-token first; it checks and prints every step before the sign-in, and
+    says when the person has approved. step() then asks for the next listed
+    step and waits for its end, so the job can work between two steps. A step
+    that is not the next listed one is refused here: what runs is what was
+    listed. A listed step that did not start never runs."""
+
+    def __init__(self, steps):
+        self.steps, self.done, self.child, self.where = [list(step) for step in steps], 0, None, ""
+        self.errors, self.tail = None, b""
+
+    def start(self):
+        # Started at the first step, so the job has written its marker before a token can exist.
+        # stderr goes to a private temporary file, not a pipe: a pipe could fill while
+        # this job waits on stdout. Only its last line is read, through failure_reason.
+        self.errors = tempfile.TemporaryFile()
+        self.child = subprocess.Popen([MINT, "--job-approval", "batch"], stdin=subprocess.PIPE,
+                                      stdout=subprocess.PIPE, stderr=self.errors,
+                                      env={"PATH": RS.PATH, "LANG": "C.UTF-8"})
+        print(f"platform-gateway-widgets: approval process {self.child.pid}", file=sys.stderr, flush=True)
+        for number, step in enumerate(self.steps, 1):
+            print(f"platform-gateway-widgets: this one approval covers step {number} of {len(self.steps)}: {step[0]} {step[1]}",
+                  file=sys.stderr, flush=True)
+        self.send(json.dumps(self.steps).encode() + b"\n")
+
+    def send(self, line):
+        try:
+            self.child.stdin.write(line)
+            self.child.stdin.flush()
+        except (OSError, ValueError):  # the child is gone, or this batch was closed
+            raise self.stopped() from None
+
+    def stopped(self):
+        # mint-token's batch ends with the exit code of the step that stopped it.
+        self.close()
+        print(f"platform-gateway-widgets: the approved batch stopped{self.where} "
+              f"({failure_reason(self.child.returncode, self.stderr())})", file=sys.stderr, flush=True)
+        return Refused("attended batch stopped; reconcile before retry")
+
+    def step(self, args):
+        if self.done >= len(self.steps) or list(args) != self.steps[self.done]:
+            raise Refused("a step is not the next step of the approved list; nothing ran for it")
+        if self.child is None:
+            self.where = " at the approval, before step 1"
+            self.start()
+            self.expect({"batch_ready": len(self.steps)})  # the person has approved
+        self.where = f" at step {self.done + 1} of {len(self.steps)} ({args[0]})"
+        self.send(b"next\n")
+        self.expect({"batch_step": self.done + 1, "of": len(self.steps), "done": args[0]})
+        self.done += 1
+
+    def expect(self, answer):
+        line = self.child.stdout.readline()
+        try:
+            given = json.loads(line)
+        except ValueError:
+            given = None
+        if given != answer:
+            raise self.stopped()
+
+    def stderr(self):
+        """mint-token's stderr: fixed stop lines and metadata, never a value. Read only for its last line."""
+        return self.tail
+
+    def close(self):
+        if self.child is None:
+            return
+        for stream in (self.child.stdin, self.child.stdout):
+            try:
+                stream.close()
+            except (OSError, ValueError):
+                pass
+        self.child.wait()
+        if self.errors is not None:
+            try:
+                self.errors.seek(0)
+                self.tail = self.errors.read()[-4096:]
+            except (OSError, ValueError):
+                pass
+            self.errors.close()
+            self.errors = None
+
+
 def attended(args):
+    if BATCH is not None:
+        BATCH.step(args)
+        return
     code, _, reason = attended_child(args)
     if code:
         print(f"platform-gateway-widgets: attended {args[0]} stopped ({reason})", file=sys.stderr, flush=True)
         raise Refused("attended mint/revoke stopped; reconcile before retry")
 
 
-def mint(name, path, perms, fields, ttl="90d"):
-    attended(["mint", name, *perms, "--ttl", ttl, "--allow-ip", IP,
-              "--env-file", str(path), "--fields", fields])
+def mint_args(name, path, perms, fields, ttl="90d"):
+    return ["mint", name, *perms, "--ttl", ttl, "--allow-ip", IP, "--env-file", str(path), "--fields", fields]
 
 
 def env_values(path):
@@ -158,26 +268,131 @@ def env_bytes(values):
     return "".join(f"{k}={v}\n" for k, v in values.items()).encode()
 
 
-def mint_stack():
+def stack_paths():
     paths = [SECRETS / kind / "gateway-widgets.env" for kind in ("plan", "apply")]
     if any(os.path.lexists(p) for p in paths):
         raise Refused("existing widget credentials retained; no automatic overwrite or rotation")
+    return paths
+
+
+def stack_mints():
+    """The four 90 day mints, in order: plan state, plan DNS and tunnel, apply state, apply DNS and tunnel."""
+    steps = []
+    for kind, dns, item in (("plan", "Read", "Read"), ("apply", "Write", "Write")):
+        steps.append(mint_args(f"platform-gateway-widgets-{kind}-state", JOB / f"{kind}-state.env",
+                               ["--perm", f"Workers R2 Storage Bucket Item {item}", "--bucket", BUCKET], "s3"))
+        steps.append(mint_args(f"platform-gateway-widgets-{kind}", JOB / f"{kind}-dns.env",
+                               ["--perm", f"DNS {dns}", "--perm", "Zone Read", "--zone-name", "arcforge.au",
+                                "--account-perm", f"Cloudflare Tunnel {dns}|Argo Tunnel {dns}"], "cf"))
+    return steps
+
+
+def mint_stack():
+    paths = stack_paths()
     # Kept on failure (including partial mint/install), not silently retried.
     exclusive(JOB / "mint.pending", b"Deploy #1184: reconcile token names and partial custody before retry\n")
-    for kind, dns, item in (("plan", "Read", "Read"), ("apply", "Write", "Write")):
-        state = JOB / f"{kind}-state.env"
-        provider = JOB / f"{kind}-dns.env"
-        mint(f"platform-gateway-widgets-{kind}-state", state,
-             ["--perm", f"Workers R2 Storage Bucket Item {item}", "--bucket", BUCKET], "s3")
-        mint(f"platform-gateway-widgets-{kind}", provider,
-             ["--perm", f"DNS {dns}", "--perm", "Zone Read", "--zone-name", "arcforge.au"], "cf")
-        exclusive(paths[0 if kind == "plan" else 1], env_bytes({**env_values(state), **env_values(provider)}))
+    steps = stack_mints()
+    for number, kind in enumerate(("plan", "apply")):
+        attended(steps[2 * number])
+        attended(steps[2 * number + 1])
+        exclusive(paths[number], env_bytes({**env_values(JOB / f"{kind}-state.env"), **env_values(JOB / f"{kind}-dns.env")}))
     # Source pieces retain the exact keys after a partial install; remove only on success.
     for kind in ("plan", "apply"):
         for suffix in ("state", "dns"):
             (JOB / f"{kind}-{suffix}.env").unlink()
     (JOB / "mint.pending").unlink()
 
+
+def finish_mint():
+    """End a mint_stack that stopped part way, under one approval (#1184 run 2).
+
+    The only pending file is mint.pending (run() checks). A piece file in JOB is
+    written by mint-token only after Cloudflare made its token, so a piece that
+    is there is a whole key: it is kept. For each missing piece, the batch first
+    ends any token with its fixed name (revoke --missing-ok: a token that was made
+    but whose file was not written), then mints it again. An env file that is
+    there already keeps its kind: mint_stack wrote it only after both pieces.
+    """
+    global BATCH
+    report = pending_report()
+    if report["unsafe_names"] or report["bootstrap_pending"] is not None or any(
+            name not in ("mint.pending", "plan-state.env", "plan-dns.env", "apply-state.env", "apply-dns.env")
+            for name in report["job_files"]):
+        raise Refused("the job folder holds a file finish-mint does not know; reconcile on Deploy #1184")
+    steps = stack_mints()
+    todo, kinds = [], []
+    for number, kind in enumerate(("plan", "apply")):
+        if os.path.lexists(SECRETS / kind / "gateway-widgets.env"):
+            continue
+        kinds.append(kind)
+        for step, suffix in ((steps[2 * number], "state"), (steps[2 * number + 1], "dns")):
+            piece = JOB / f"{kind}-{suffix}.env"
+            if os.path.lexists(piece):
+                env_values(piece)  # a piece that is not private or not whole stops the job here
+            else:
+                todo += [["revoke", step[1], "--only-ip", IP, "--missing-ok"], step]
+    if todo:
+        BATCH = Batch(todo)
+        try:
+            for step in todo:
+                attended(step)
+        finally:
+            BATCH.close()
+            BATCH = None
+    for kind in kinds:
+        exclusive(SECRETS / kind / "gateway-widgets.env",
+                  env_bytes({**env_values(JOB / f"{kind}-state.env"), **env_values(JOB / f"{kind}-dns.env")}))
+    for kind in ("plan", "apply"):
+        for suffix in ("state", "dns"):
+            piece = JOB / f"{kind}-{suffix}.env"
+            if piece.exists():
+                piece.unlink()
+    (JOB / "mint.pending").unlink()
+    print(json.dumps({"mode": "finish-mint", "kept": sorted(set(report["job_files"]) - {"mint.pending"}),
+                      "minted": [step[1] for step in todo if step[0] == "mint"], "written": kinds}))
+
+
+def remint():
+    """Give the plan and apply Cloudflare keys the account's tunnel right, under one approval.
+
+    Both env files must be there and no pending file. For each kind, the batch
+    ends the old key by its fixed name (revoke --missing-ok), then mints the new
+    one; the env file is then written again with the kept R2 state fields.
+    remint.pending stays if anything stops part way, so a retry waits for reconcile."""
+    global BATCH
+    old = {kind: env_values(SECRETS / kind / "gateway-widgets.env") for kind in ("plan", "apply")}
+    if any(os.path.lexists(JOB / f"{kind}-dns.env") for kind in old):
+        raise Refused("a key piece is already in the job folder; reconcile on Deploy #1184")
+    steps = stack_mints()
+    todo = []
+    for number in (0, 1):
+        step = steps[2 * number + 1]
+        todo += [["revoke", step[1], "--only-ip", IP, "--missing-ok"], step]
+    exclusive(JOB / "remint.pending", b"Deploy #1184: reconcile the plan and apply keys before retry\n")
+    BATCH = Batch(todo)
+    try:
+        for step in todo:
+            attended(step)
+    finally:
+        BATCH.close()
+        BATCH = None
+    for kind, values in old.items():
+        path = SECRETS / kind / "gateway-widgets.env"
+        new = env_values(JOB / f"{kind}-dns.env")
+        # Never a moment with no env file: a private temp file beside it, then one rename.
+        temp = path.with_name(path.name + ".new")
+        if os.path.lexists(temp):
+            temp.unlink()
+        exclusive(temp, env_bytes({**values, **new}))
+        os.replace(temp, path)
+        directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+        (JOB / f"{kind}-dns.env").unlink()
+    (JOB / "remint.pending").unlink()
+    print(json.dumps({"mode": "remint", "minted": [step[1] for step in todo if step[0] == "mint"], "kept": "R2 state keys"}))
 
 def tofu(dest, stack, *args, read_only=False):
     env = {"PATH": RS.PATH, "HOME": "/root", "LANG": "C.UTF-8", "PLATFORM_TOFU_JOB": "gateway-widgets"}
@@ -195,7 +410,7 @@ def check_plan(plan, bootstrap=False, empty=False):
     # deferred/incomplete plans, drift on unrelated resources and imports are not.
     if plan.get("errored") or plan.get("complete") is False or plan.get("deferred_changes"):
         raise Refused("incomplete plan")
-    address = BOOTSTRAP_ADDRESS if bootstrap else DNS_ADDRESS
+    expected = {BOOTSTRAP_ADDRESS: BOOTSTRAP_AFTER} if bootstrap else {TUNNEL_ADDRESS: TUNNEL_AFTER, DNS_ADDRESS: DNS_AFTER}
     changed = []
     for row in plan.get("resource_changes", []):
         body = row["change"]
@@ -204,19 +419,24 @@ def check_plan(plan, bootstrap=False, empty=False):
             raise Refused("plan imports or moves a resource")
         if actions == ["no-op"] or (row.get("mode") == "data" and actions == ["read"]):
             continue
-        if row["address"] != address or actions != ["create"]:
+        if row["address"] not in expected or actions != ["create"]:
             raise Refused("plan contains an unrelated address or forbidden action")
         after = body["after"]
-        if bootstrap:
-            expected = {"account_id": ACCOUNT, "name": BUCKET, "location": "oc", "storage_class": "Standard"}
-        else:
-            expected = {"name": "gandalf-widgets.arcforge.au", "type": "CNAME",
-                        "content": "6597e99e-3abb-4856-a430-f5b984eabc82.cfargotunnel.com", "proxied": True, "ttl": 1}
-        if any(after.get(k) != v for k, v in expected.items()):
+        if any(after.get(k) != v for k, v in expected[row["address"]].items()):
             raise Refused("planned resource identity differs from Gandalf contract")
+        if row["address"] == TUNNEL_ADDRESS and ingress(after) != TUNNEL_RULES:
+            raise Refused("planned tunnel rules differ from Gandalf contract")
         changed.append(row["address"])
-    if changed != ([] if empty else [address]):
-        raise Refused("plan is not the expected single create or post-apply no-change")
+    if sorted(changed) != ([] if empty else sorted(expected)):
+        raise Refused("plan is not the expected creates or post-apply no-change")
+
+
+def ingress(after):
+    """(hostname, service) of each planned rule; any other rule setting counts as a difference."""
+    rules = (after.get("config") or {}).get("ingress") or []
+    if any(set(k for k, v in rule.items() if v is not None) - {"hostname", "service"} for rule in rules):
+        return None
+    return [(rule.get("hostname"), rule.get("service")) for rule in rules]
 
 
 def planned(dest, stack, read_only=False):
@@ -230,8 +450,8 @@ def stack_run(dest, bootstrap=False, apply=False):
     read_only = not bootstrap and not apply
     tofu(dest, stack, "init", "-input=false", "-lockfile=readonly", "-no-color", read_only=read_only)
     check_plan(planned(dest, stack, read_only), bootstrap=bootstrap)
-    receipt = {"stack": stack, "create": BOOTSTRAP_ADDRESS if bootstrap else DNS_ADDRESS,
-               "plan": [1, 0, 0], "refreshed": True, "applied": False}
+    receipt = {"stack": stack, "create": [BOOTSTRAP_ADDRESS] if bootstrap else [TUNNEL_ADDRESS, DNS_ADDRESS],
+               "plan": [1, 0, 0] if bootstrap else [2, 0, 0], "refreshed": True, "applied": False}
     if apply:
         # A disconnect or nonzero after this marker blocks all subsequent jobs.
         marker = JOB / ("bootstrap-apply.pending" if bootstrap else "apply.pending")
@@ -243,23 +463,40 @@ def stack_run(dest, bootstrap=False, apply=False):
     print(json.dumps(receipt))
 
 
-def bootstrap(dest, apply=True):
-    # Account-wide R2 administration is unavoidable for bucket creation. It is
-    # short-lived, never a retained credential, separate from bootstrap S3.
-    marker = JOB / "bootstrap.pending"
-    path = JOB / "bootstrap.env"
-    state = JOB / "bootstrap-state.env"
+def bootstrap_files():
+    path, state = JOB / "bootstrap.env", JOB / "bootstrap-state.env"
     if any(os.path.lexists(p) for p in (path, state)):
         raise Refused("unknown bootstrap job credentials preserved; reconcile before mint")
+    return path, state
+
+
+def bootstrap_mints(name):
+    # Account-wide R2 administration is unavoidable for bucket creation. It is
+    # short-lived, never a retained credential, separate from bootstrap S3.
+    return [mint_args(name, JOB / "bootstrap.env", ["--perm", "Workers R2 Storage Write"], "cf", "1h"),
+            mint_args(name + "-state", JOB / "bootstrap-state.env",
+                      ["--perm", "Workers R2 Storage Bucket Item Write", "--bucket", "arcforge-platform-tfstate-bootstrap"],
+                      "s3", "1h")]
+
+
+def bootstrap_revoke(token_name):
+    # --missing-ok: the name is this job's own random one. A run that stopped
+    # before its mint, or after its revoke, left no token; the approved read
+    # shows that, and the marker can go (the platform-order-setup pattern).
+    return ["revoke", token_name, "--only-ip", IP, "--missing-ok"]
+
+
+def bootstrap(dest, apply=True, name=None):
+    marker = JOB / "bootstrap.pending"
+    path, state = bootstrap_files()
     # A new random suffix cannot revoke another job's or an unknown preexisting token.
-    name = BOOTSTRAP_TOKEN + "-" + uuid.uuid4().hex
+    name = name or BOOTSTRAP_TOKEN + "-" + uuid.uuid4().hex
     exclusive(marker, json.dumps({"tokens": [name, name + "-state"], "ttl": "1h"}).encode())
+    first, second = bootstrap_mints(name)
     try:
-        mint(name, path, ["--perm", "Workers R2 Storage Write"], "cf", "1h")
+        attended(first)
         values = env_values(path)
-        mint(name + "-state", state,
-             ["--perm", "Workers R2 Storage Bucket Item Write", "--bucket", "arcforge-platform-tfstate-bootstrap"],
-             "s3", "1h")
+        attended(second)
         values.update(env_values(state))
         # This file is ours, never the existing bootstrap environment.
         with open(path, "wb") as f:
@@ -271,7 +508,7 @@ def bootstrap(dest, apply=True):
         revoke_failed = False
         for token_name in (name, name + "-state"):
             try:
-                attended(["revoke", token_name, "--only-ip", IP])
+                attended(bootstrap_revoke(token_name))
             except Exception:
                 revoke_failed = True
         # Never retain the broad token locally, even when revocation is uncertain.
@@ -385,19 +622,71 @@ def clear_bootstrap_marker(now=None):
     return 0 if report["cleared"] else 1
 
 
+def setup(dest):
+    """bootstrap, then mint, under one device approval for the eight listed steps."""
+    global BATCH
+    # Every refusal that needs no approval comes first, so a bad state never uses one up.
+    stack_paths()
+    bootstrap_files()
+    name = BOOTSTRAP_TOKEN + "-" + uuid.uuid4().hex
+    BATCH = Batch(bootstrap_mints(name) + [bootstrap_revoke(name), bootstrap_revoke(name + "-state")] + stack_mints())
+    try:
+        bootstrap(dest, apply=True, name=name)
+        mint_stack()
+    finally:
+        BATCH.close()
+        BATCH = None
+
+
+def end_earlier_bootstrap():
+    """End the two 1 hour tokens of an earlier run that bootstrap.pending names.
+
+    Only when the marker has its one shape and the job folder holds no key
+    file and no unsafe name. One approval for the two revokes (--missing-ok).
+    The marker goes only after both revokes; nothing else runs."""
+    global BATCH
+    report = pending_report()
+    marker = report["bootstrap_pending"]
+    if (not isinstance(marker, dict) or report["unsafe_names"]
+            or any(name in report["job_files"] for name in ("bootstrap.env", "bootstrap-state.env"))):
+        raise Refused("pending operation: reconcile on Deploy #1184 before retry")
+    BATCH = Batch([bootstrap_revoke(token) for token in marker["tokens"]])
+    try:
+        for token in marker["tokens"]:
+            attended(bootstrap_revoke(token))
+    finally:
+        BATCH.close()
+        BATCH = None
+    (JOB / "bootstrap.pending").unlink()
+    print(json.dumps({"mode": "setup", "ended": marker["tokens"], "next": "nothing else ran; run setup again"}))
+    raise Refused("the tokens of an earlier run are ended; run setup again")
+
+
 def run(mode, dest):
     JOB.mkdir(mode=0o700, exist_ok=True)
     info = JOB.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077:
         raise Refused("job custody directory is not root-private")
-    if any(JOB.glob("*.pending")):
+    pending = sorted(p.name for p in JOB.glob("*.pending"))
+    if mode == "setup" and pending == ["bootstrap.pending"]:
+        end_earlier_bootstrap()
+    if mode == "finish-mint":
+        if pending != ["mint.pending"]:
+            raise Refused("finish-mint runs only when the one pending file is mint.pending")
+        finish_mint()
+        return 0
+    if pending:
         raise Refused("pending operation: reconcile on Deploy #1184 before retry")
-    if mode == "state-key":
+    if mode == "setup":
+        setup(dest)
+    elif mode == "state-key":
         sys.stdout.buffer.write(state_key(dest))
     elif mode in ("bootstrap-plan", "bootstrap"):
         bootstrap(dest, apply=mode == "bootstrap")
     elif mode == "mint":
         mint_stack()
+    elif mode == "remint":
+        remint()
     else:
         stack_run(dest, apply=mode == "apply")
     return 0
@@ -405,7 +694,7 @@ def run(mode, dest):
 
 def main(argv):
     global RS
-    if (len(argv) != 2 or argv[0] not in ("state-key", "bootstrap-plan", "bootstrap", "mint", "plan", "apply", "reconcile", "clear-bootstrap-marker")
+    if (len(argv) != 2 or argv[0] not in ("state-key", "bootstrap-plan", "bootstrap", "mint", "setup", "finish-mint", "remint", "plan", "apply", "reconcile", "clear-bootstrap-marker")
             or not re.fullmatch(r"[0-9a-f]{40}", argv[1])):
         raise SystemExit(__doc__)
     if os.geteuid() != 0:
