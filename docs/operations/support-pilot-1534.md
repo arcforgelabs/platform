@@ -84,8 +84,18 @@ Authenticated delivery is off unless a guard unit drop-in sets
 must supply that credential from outside the scope and publisher's control,
 after the [maintained hostname and provider-instance check](../../ansible/playbooks/tasks/roboforge-instance-check.yml).
 The credential is the lowercase provider instance UUID and the checked host's
-current kernel boot ID, separated by one space and ending in a newline. This
-change validates that input; it does not add an installer or wire host apply.
+current kernel boot ID, separated by one space and ending in a newline.
+
+The existing `customer-gateway.apply` owner can stage only this credential at
+`/run/arc-support-host/host-instance` (root-owned, mode `0600`). It requires a
+named reviewed Platform commit with the exact `stage-only` line in
+`hosts/prod-gw-c235hc-01/support-host-stage`. Main ships no selection file. If
+selected, the job requires the fixed box's own state and the maintained
+provider lookup to agree. It uses the existing build transport and strict SSH
+pin and runs only the host-credential play after the maintained check. The
+playbook refuses ordinary c235hc apply from stage-only source, including with
+an older installed runner. This job does not change any grants or install or
+start the support units.
 
 For this mode, prefix the staged `lease` with the same host instance UUID and
 the exact scope ID, each followed by a space. The guard checks the independent
