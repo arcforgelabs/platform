@@ -2,8 +2,10 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from hashlib import sha256
 from importlib.util import module_from_spec, spec_from_file_location
 import os
+import re
 from pathlib import Path
 import socket
 import subprocess
@@ -227,3 +229,151 @@ class SupportPilotTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SignedWorkloadPilot(model.Pilot):
+    """Fixture adapter only. The broker receives public keys and signatures."""
+
+    namespace = "arcforge-support-pilot-fixture-v1"
+
+    def __init__(self, *args, enrollment, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.enrollment = enrollment
+
+    @staticmethod
+    def signed_request(subject, audience, fields, operation_key):
+        return model.canonical([subject, audience, *fields, operation_key]).encode("ascii")
+
+    def verify_workload(self, attestation, fields):
+        subject, audience, operation_key, caller_signature, operation_signature = attestation
+        enrolled_revision, caller_key = self.enrollment
+        if (subject != model.SUBJECT or audience != model.AUDIENCE
+                or fields[1] != enrolled_revision):
+            raise model.Denied("workload binding mismatch")
+        if not re.fullmatch(r"ssh-ed25519 [A-Za-z0-9+/]{68}", operation_key):
+            raise model.Denied("invalid operation public key")
+        if operation_key == caller_key or sha256(operation_key.encode()).hexdigest() != fields[4]:
+            raise model.Denied("operation key mismatch")
+
+        request = self.signed_request(subject, audience, fields, operation_key)
+        with tempfile.TemporaryDirectory(prefix="support-verify-") as root:
+            allowed = Path(root) / "allowed"
+            signature = Path(root) / "proof"
+            for key, proof, purpose in (
+                (caller_key, caller_signature, "caller"),
+                (operation_key, operation_signature, "operation"),
+            ):
+                allowed.write_text(f"{subject} {key}\n", encoding="ascii")
+                signature.write_bytes(proof)
+                result = subprocess.run(
+                    ["ssh-keygen", "-Y", "verify", "-f", str(allowed), "-I", subject,
+                     "-n", f"{self.namespace}-{purpose}", "-s", str(signature)],
+                    input=request, capture_output=True, timeout=5,
+                )
+                if result.returncode:
+                    raise model.Denied(f"invalid {purpose} signature")
+
+
+class SignedWorkloadTests(unittest.TestCase):
+    def setUp(self):
+        root = tempfile.TemporaryDirectory(prefix="support-signed-workload-")
+        self.addCleanup(root.cleanup)
+        self.root = Path(root.name)
+        self.caller = self.key("caller")
+        self.operation = self.key("operation")
+        self.deploy = self.key("deploy")
+        self.approver, self.host = os.urandom(32), os.urandom(32)
+        self.target = ("fixture-account", "c235hc", "fixture-instance", "fixture-pin")
+        self.now = 100 * model.SECOND
+        self.broker = self.open_broker(None)
+        self.revision = self.broker.replace_enrollment(None)
+        self.broker = self.open_broker(self.revision)
+        self.generation = self.broker.stage_mutation()
+        self.deadline = self.now + 10 * model.SECOND
+        self.broker.confirm_commit(self.generation, self.deadline)
+        applied = model.proof(self.host, "applied", self.target, self.revision,
+                              self.generation, self.deadline)
+        self.broker.acknowledge(self.revision, self.generation, self.deadline, applied)
+
+    def open_broker(self, revision):
+        return SignedWorkloadPilot(
+            self.root / "broker.sqlite", self.target, None, self.approver,
+            self.host, lambda: self.now, enabled=True,
+            enrollment=(revision, self.public(self.caller)),
+        )
+
+    def key(self, name):
+        path = self.root / name
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(path)],
+                       check=True, timeout=5)
+        return path
+
+    @staticmethod
+    def public(path):
+        return " ".join(path.with_suffix(".pub").read_text(encoding="ascii").split()[:2])
+
+    @staticmethod
+    def sign(key, purpose, request):
+        return subprocess.run(
+            ["ssh-keygen", "-Y", "sign", "-f", str(key),
+             "-n", f"{SignedWorkloadPilot.namespace}-{purpose}"],
+            input=request, capture_output=True, check=True, timeout=5,
+        ).stdout
+
+    def request(self, *, caller=None, signing_key=None, audience=model.AUDIENCE,
+                subject=model.SUBJECT, presented_key=None):
+        key = self.public(presented_key or self.operation)
+        fingerprint = sha256(key.encode()).hexdigest()
+        fields = (self.target, self.revision, self.generation, "fixture-approval",
+                  fingerprint, self.deadline - model.SECOND)
+        message = SignedWorkloadPilot.signed_request(subject, audience, fields, key)
+        proof = (subject, audience, key,
+                 self.sign(caller or self.caller, "caller", message),
+                 self.sign(signing_key or self.operation, "operation", message))
+        touch = model.proof(self.approver, "attended", model.SUBJECT, model.AUDIENCE, *fields)
+        return (*fields[1:], proof, touch)
+
+    def test_matching_signatures_reserve_once_even_after_broker_reopen(self):
+        request = self.request()
+        self.broker.reserve(*request)
+        with self.assertRaisesRegex(model.Denied, "already reserved"):
+            self.open_broker(self.revision).reserve(*request)
+
+    def test_wrong_caller_key_is_not_authorized(self):
+        with self.assertRaisesRegex(model.Denied, "invalid caller signature"):
+            self.broker.reserve(*self.request(caller=self.key("unregistered")))
+
+    def test_wrong_subject_and_audience_are_denied(self):
+        for claims in ({"subject": "other-workload"}, {"audience": "deployment"}):
+            with self.subTest(claims=claims), self.assertRaisesRegex(model.Denied, "binding mismatch"):
+                self.broker.reserve(*self.request(**claims))
+
+    def test_fingerprint_binding_is_not_possession(self):
+        with self.assertRaisesRegex(model.Denied, "invalid operation signature"):
+            self.broker.reserve(*self.request(signing_key=self.key("wrong-operation")))
+
+    def test_operation_key_cannot_be_the_enrollment_key(self):
+        with self.assertRaisesRegex(model.Denied, "operation key mismatch"):
+            self.broker.reserve(*self.request(presented_key=self.caller, signing_key=self.caller))
+
+    def test_expired_proof_is_denied_with_grant_still_current(self):
+        request = self.request()
+        self.now = self.deadline - model.SECOND
+        with self.assertRaisesRegex(model.Denied, "approval deadline"):
+            self.broker.reserve(*request)
+
+    def test_old_enrollment_is_denied_after_replacement_or_withdrawal(self):
+        request = self.request()
+        revision = self.broker.replace_enrollment(self.revision)
+        with self.assertRaisesRegex(model.Denied, "no current applied"):
+            self.broker.reserve(*request)
+        with self.assertRaisesRegex(model.Denied, "binding mismatch"):
+            self.open_broker(revision).reserve(*request)
+        self.broker.replace_enrollment(revision, withdraw=True)
+        with self.assertRaisesRegex(model.Denied, "no current applied"):
+            self.broker.reserve(*request)
+
+    def test_deployment_key_cannot_replace_either_identity(self):
+        with self.assertRaisesRegex(model.Denied, "invalid caller signature"):
+            self.broker.reserve(*self.request(caller=self.deploy, presented_key=self.deploy,
+                                              signing_key=self.deploy))

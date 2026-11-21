@@ -62,6 +62,35 @@ synthetic verifiers for workload, attended approval and host applied state.
 It does not implement production attestation, Keycloak mutation interception,
 OpenBao signing, or authenticated delivery over a network.
 
+### Disposable workload proof candidate
+
+The machine certificate, staff JWT and mint roles, Console service account,
+GitHub release identity, Octopool caller enrollment, and operator SSH signer
+authenticate different callers or purposes. None supplies the pilot's complete
+workload binding. OpenBao CA custody would be a separate decision, not proof
+of caller identity. OAuth sender-constrained tokens are another candidate, but
+there is no enrolled pilot issuer and broker verifier to reuse here.
+
+For this offline proof only, use stock OpenSSH SSHSIG Ed25519 signing and
+verification, not a custom signature verifier. The fixture enrollment maps the
+isolated subject and revision to a trusted caller public key. The caller signs
+the same canonical request with the enrollment key and a distinct operation
+key, using separate signature namespaces. The request binds the exact subject
+and audience, target, enrollment revision, grant generation, approval ID,
+operation public key and fingerprint, and deadline. The broker receives no
+private key. It verifies both signatures before the existing transactional
+reservation checks the current applied generation, enrollment, deadline, and
+one-use approval. No new challenge, network endpoint, issuer, or signing role
+is introduced.
+
+Run `python3 -B -I ansible/roles/gateway-runner/tests/test-platform-customer-gateway.py -v`
+with OpenSSH client tools installed. Matching signatures reserve once; the
+fixture denies wrong subject, caller, key or audience, expiry, replay across
+broker reopen, replaced or withdrawn enrollment, and the deployment key alone.
+The fixture models isolated enrollment and uses real signatures; it does not
+prove OS isolation, live key custody, a production protocol, or CA issuance.
+Attended approval and host acknowledgment remain synthetic.
+
 The disabled [support-session component](../../components/support-session)
 adapts the local lease guard from Samuel's
 [draft #1571](https://github.com/arcforgelabs/platform/blob/6ef1502b68d7ff527208303714b5ffde1252c8e9/components/support-session/arc-support-lease.py).
