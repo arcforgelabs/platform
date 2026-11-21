@@ -10,7 +10,7 @@
 
 check         ansible-playbook playbooks/openclaw-gateway.yml -e customer=<box id> --check --diff
               (read-only: it takes the box lock shared, so checks on one box run together)
-apply         the same without --check
+apply         the same without --check; reviewed c235hc stage-only source runs only host credential staging
 users         a short apply: only the preflight, config and checks tags, the run a
               box user list change needs (customers/README.md, version 2)
 support       SSH trust and principals only, from the live Keycloak box grant;
@@ -339,20 +339,29 @@ ROBOFORGE_SSH_ARGS = (
 )
 
 
+def roboforge_private_input(dest: str, env: dict, mode: str) -> bytes:
+    try:
+        result = subprocess.run([PLATFORM_TOFU, mode], cwd=dest, env=env,
+                                capture_output=True, timeout=120)
+    except subprocess.TimeoutExpired:
+        raise ValueError("c235hc binding input timed out") from None
+    if result.returncode:
+        raise ValueError("c235hc binding input unavailable")
+    return result.stdout
+
+
+def roboforge_provider_id(dest: str, env: dict) -> str:
+    value = roboforge_private_input(dest, env, "roboforge-provider-id")
+    if not value.isascii() or not UUID.fullmatch(server_id := value.decode("ascii").strip()):
+        raise ValueError("invalid c235hc provider binding")
+    return server_id
+
+
 def compare_roboforge_provider(dest: str, env: dict) -> str:
     """Root owner only. Return success only after the pinned host comparison."""
     host = "prod-gw-c235hc-01"
-    def private_read(mode):
-        result = subprocess.run([PLATFORM_TOFU, mode], cwd=dest, env=env,
-                                capture_output=True, timeout=120)
-        if result.returncode:
-            raise ValueError("c235hc comparison input unavailable")
-        return result.stdout
-
-    server_id = private_read("roboforge-provider-id").decode("ascii").strip()
-    if not UUID.fullmatch(server_id):
-        raise ValueError("invalid provider binding")
-    transport = json.loads(private_read("roboforge-build-transport"))
+    server_id = roboforge_provider_id(dest, env)
+    transport = json.loads(roboforge_private_input(dest, env, "roboforge-build-transport"))
     inventory = {"all": {"hosts": {host: {
         "ansible_host": "c235hc-ssh.arcforge.space", "ansible_user": "arcforge",
         "ansible_ssh_private_key_file": DEPLOY_KEY, "roboforge_server_id": server_id,
@@ -369,6 +378,37 @@ def compare_roboforge_provider(dest: str, env: dict) -> str:
     if result.returncode:
         raise ValueError("c235hc pinned host comparison failed")
     return server_id
+
+
+def stage_support_host(dest: str, env: dict) -> int:
+    binding = roboforge_binding(dest, env)
+    if binding["server_id"] != roboforge_provider_id(dest, env):
+        raise ValueError("c235hc own-state binding and provider instance differ")
+    try:
+        transport = json.loads(roboforge_private_input(dest, env, "roboforge-build-transport"))
+        run_env = ssh_env({"build_service_token": {"value": transport}}, env)
+    except (AttributeError, TypeError, ValueError):
+        raise ValueError("c235hc build transport unavailable") from None
+    run_env.update(ANSIBLE_SSH_ARGS=ROBOFORGE_SSH_ARGS, ANSIBLE_HOST_KEY_CHECKING="true",
+                   ANSIBLE_INVENTORY_UNPARSED_FAILED="true", ANSIBLE_HOST_PATTERN_MISMATCH="error")
+    inventory = {
+        # The ordinary plays remain empty even with strict pattern checking.
+        "customer_gateways": {"hosts": {}},
+        "support_host_stage": {"hosts": {binding["host"]: {
+            "ansible_host": "c235hc-ssh.arcforge.space", "ansible_user": "arcforge",
+            "ansible_ssh_private_key_file": DEPLOY_KEY, "roboforge_server_id": binding["server_id"],
+        }}},
+    }
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".json", dir=dest) as stream:
+        json.dump(inventory, stream)
+        stream.flush()
+        try:
+            return subprocess.run(["ansible-playbook", "-i", stream.name, "playbooks/openclaw-gateway.yml",
+                                   "--limit", "support_host_stage", "--tags", "support-host-stage"],
+                                  cwd=os.path.join(dest, "ansible"), env=run_env, stdin=subprocess.DEVNULL,
+                                  timeout=120).returncode
+        except subprocess.TimeoutExpired:
+            raise ValueError("support host staging timed out; reconcile the apply receipt") from None
 
 
 def run_roboforge_agent(dest: str, env: dict, binding: dict, *, withdraw: bool, lock_fds: tuple[int, ...] = ()) -> int:
@@ -1046,6 +1086,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
         token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
         plan_source = rs.load("platform_plan_source", f"{rs.LIBEXEC}/platform-plan-source")
         token = token_tool.installation_token({"contents": "read"})
+        named_source = sha != "main"
         sha = rs.resolve(token_tool.github, repo, token, sha)
         if roboforge_write:
             rs.not_older(token_tool.github, repo, token, sha)
@@ -1081,6 +1122,16 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                 raise ValueError(f"the host profile is not on main at {sha[:12]}") from None
             check_form(dest, text)
             login = file_login(text)
+        if mode == "apply" and not (maintenance or team) and client == "c235hc":
+            selection = os.path.join(dest, "hosts/prod-gw-c235hc-01/support-host-stage")
+            if os.path.lexists(selection):
+                if (not named_source or repo != "arcforgelabs/platform" or account != "c235hc" or login != "arcforge"
+                        or os.path.islink(selection) or not os.path.isfile(selection)):
+                    raise ValueError("support host staging requires the fixed c235hc apply at a named Platform commit")
+                with open(selection, "rb") as stream:
+                    if stream.read(12) != b"stage-only\n":
+                        raise ValueError("invalid support host staging selection")
+                return stage_support_host(dest, env)
         if roboforge_job:
             if account != "c235hc" or login != "arcforge":
                 raise ValueError("c235hc manifest does not match the reviewed owner")
