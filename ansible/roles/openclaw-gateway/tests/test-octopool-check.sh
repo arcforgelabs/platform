@@ -60,7 +60,8 @@ chmod 0711 "$work" "$home" "$home/.openclaw" "$home/.openclaw/workspace"
 chmod 0644 "$doc"
 test -x "$prefix"
 sudo -n -u nobody test ! -x "$prefix"
-if ANSIBLE_REMOTE_TEMP=/tmp ANSIBLE_PIPELINING=true "${check[@]}" -e openclaw_gateway_user=nobody > "$work/refusal" 2>&1; then
+# The CI controller's private Python environment is not executable by nobody.
+if ANSIBLE_REMOTE_TEMP=/tmp ANSIBLE_PIPELINING=true "${check[@]}" -e ansible_python_interpreter=/usr/bin/python3 -e openclaw_gateway_user=nobody > "$work/refusal" 2>&1; then
   echo 'accepted install path inaccessible to the gateway user' >&2; exit 1
 fi
 grep -F "Cannot traverse Octopool directory: $prefix" "$work/refusal" >/dev/null || { cat "$work/refusal"; exit 1; }
