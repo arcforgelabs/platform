@@ -142,6 +142,21 @@ required gate, separate from actual gateway installation and live acceptance.
    `backup-now` on a customer box run only their area of the playbook
    (`MODE_TAGS`); team and maintenance runs always run the whole playbook.
 
+### Octopool-only source for c235hc
+
+No selector ships with the runner. Install and verify the reviewed runner
+before selecting a source for the customer check. A separately reviewed main
+commit can select Octopool with the single line `octopool-only` (ending in a
+newline) in `hosts/prod-gw-c235hc-01/octopool-only`. Without that file,
+ordinary check and apply still run the full playbook. The marked source is
+not a full deployment source for c235hc, including with an older runner.
+
+At the exact selected SHA, check and apply use the same pinned transport,
+verify the remote hostname and instance against the box's own state, and run
+only the Octopool role tasks. Check adds `--check --diff` and shares the box
+lock; apply takes it exclusively and requires its own authorization. Do not
+use an unmarked SHA to request an Octopool-only check.
+
 ## Explicit deployment cuts
 
 Use the existing [manual gateway routes](../../../docs/gateway-access.md#manual-deployment-cuts)

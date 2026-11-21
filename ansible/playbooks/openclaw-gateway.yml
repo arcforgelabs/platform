@@ -19,19 +19,14 @@
   tags: [always]
   tasks:
     # The installed runner may be older than this reviewed source.
-    - name: Refuse ordinary c235hc apply from stage-only source
+    - name: Refuse ordinary c235hc runs from scoped source
       when: customer is not defined or customer == 'c235hc'
-      block:
-        - name: Check for the stage-only selection
-          ansible.builtin.stat:
-            path: "{{ playbook_dir }}/../../hosts/prod-gw-c235hc-01/support-host-stage"
-            follow: false
-          register: support_host_selection
-
-        - name: Require an ordinary apply source
-          ansible.builtin.assert:
-            that: not support_host_selection.stat.exists
-            fail_msg: "Stage-only source requires the c235hc support host staging runner."
+      ansible.builtin.stat:
+        path: "{{ playbook_dir }}/../../hosts/prod-gw-c235hc-01/{{ item }}"
+        follow: false
+      loop: [support-host-stage, octopool-only]
+      register: scoped_selection
+      failed_when: scoped_selection.stat.exists
 
     - name: Load every customer file
       ansible.builtin.set_fact:

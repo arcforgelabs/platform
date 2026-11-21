@@ -1,0 +1,24 @@
+---
+# The runner supplies a single, pinned host; no full role or always-tagged tasks.
+- name: Manage only Octopool on the enrolled Gateway
+  hosts: prod-gw-c235hc-01
+  gather_facts: true
+  gather_subset: ['!all', '!min', architecture]
+  become: true
+  tasks:
+    - name: Verify the pinned host against its own state in check and apply
+      ansible.builtin.import_tasks: tasks/roboforge-instance-check.yml
+      check_mode: false  # hostname and cloud-init reads only
+
+    - name: Require the selected box and supported architecture
+      vars:
+        profile: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../../customers/c235hc.yaml') | from_yaml }}"
+      ansible.builtin.assert:
+        that:
+          - profile.id == 'c235hc' and profile.login == 'arcforge' and 'c235hc' in profile.boxes
+          - profile.boxes.c235hc.instance | default(profile.instance | default('01')) == '01'
+          - ansible_facts.architecture == 'x86_64'
+
+    - ansible.builtin.import_role:
+        name: openclaw-gateway
+        tasks_from: octopool

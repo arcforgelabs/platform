@@ -418,6 +418,68 @@ tofu() {
                             exec(pcg.BUBBLEWRAP_ONLY, {})
                         cache.commit.assert_not_called()
 
+    def octopool_source(self, marker=b"octopool-only\n"):
+        rs, work, secrets = self.fake(customer_file="id: c235hc\nlogin: arcforge\n", box="c235hc")
+        self.addCleanup(shutil.rmtree, work)
+        self.addCleanup(shutil.rmtree, secrets)
+        unpack = rs.unpack
+
+        def prepare(stream, dest, tops):
+            unpack(stream, dest, tops)
+            if marker is not None:
+                path = Path(dest) / "hosts/prod-gw-c235hc-01/octopool-only"
+                path.parent.mkdir(parents=True)
+                path.write_bytes(marker)
+
+        rs.unpack = prepare
+        return rs, work, secrets
+
+    def test_octopool_selection_runs_only_the_fixed_play_and_propagates_its_status(self):
+        box = dict(account="c235hc", host="prod-gw-c235hc-01", ssh_hostname="c235hc-ssh.arcforge.space",
+                   server_id="12345678-1234-1234-1234-123456789abc", linode_id=None)
+        for mode, flags, status in [("check", ["--check", "--diff"], 2), ("apply", [], 4)]:
+            rs, work, secrets = self.octopool_source()
+
+            def run(cmd, **kw):
+                if cmd == [pcg.PLATFORM_TOFU, "roboforge-binding-input"]:
+                    return subprocess.CompletedProcess(cmd, 0, json.dumps({"c235hc": box}))
+                if cmd == [pcg.PLATFORM_TOFU, "roboforge-build-transport"]:
+                    return subprocess.CompletedProcess(cmd, 0, json.dumps(OUTPUTS["build_service_token"]["value"]))
+                self.assertEqual(cmd[:2], ["ansible-playbook", "-i"])
+                self.assertEqual(cmd[3:], ["playbooks/c235hc-octopool.yml", *flags])
+                hosts = json.loads(Path(cmd[2]).read_text())["all"]["hosts"]
+                self.assertEqual(hosts, {box["host"]: {"ansible_host": box["ssh_hostname"], "ansible_user": "arcforge",
+                                 "ansible_ssh_private_key_file": "/root/.ssh/customers-deploy", "roboforge_server_id": box["server_id"]}})
+                self.assertIn("StrictHostKeyChecking=yes", kw["env"]["ANSIBLE_SSH_ARGS"])
+                self.assertIn("cloudflared access ssh", kw["env"]["ANSIBLE_SSH_ARGS"])
+                self.assertEqual(kw["env"]["TUNNEL_SERVICE_TOKEN_SECRET"], "svc-secret-1")
+                return subprocess.CompletedProcess(cmd, status)
+
+            with self.subTest(mode=mode), self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run", side_effect=run):
+                self.assertEqual(pcg.main([mode, "c235hc", SHA]), status)
+                self.assertEqual(rs.locks, [("customer-c235hc", mode == "check"), ("gateway-role", True)])
+                self.assertFalse(getattr(self, "custody_calls", []))
+
+    def test_invalid_octopool_selection_never_falls_through_to_the_full_route(self):
+        for ref, mode, marker in [("main", "apply", b"octopool-only\n"), (SHA, "check", b"octopool-only\nx")]:
+            rs, work, secrets = self.octopool_source(marker)
+            with self.subTest(ref=ref, mode=mode, marker=marker), self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run") as run:
+                self.assertEqual(pcg.main([mode, "c235hc", ref]), 1)
+                run.assert_not_called()
+
+    def test_unselected_c235hc_keeps_the_full_check_and_apply(self):
+        for mode in ("check", "apply"):
+            rs, work, secrets = self.octopool_source(None)
+            outputs = {**OUTPUTS, "host_secrets": {"value": {"c235hc": {"tunnel_token": "tun-1"}}}}
+            with self.subTest(mode=mode), self.patched(rs, work, secrets), mock.patch.object(pcg, "customer_outputs", return_value=outputs), \
+                    mock.patch.object(pcg, "keycloak_box_users", return_value={}), mock.patch.object(pcg, "keycloak_support_expiry", return_value=""), \
+                    mock.patch.object(pcg.subprocess, "run", return_value=types.SimpleNamespace(returncode=0)) as run:
+                self.assertEqual(pcg.main([mode, "c235hc", SHA]), 0)
+                cmd = run.call_args.args[0]
+                self.assertEqual(cmd[:3], ["ansible-playbook", "playbooks/openclaw-gateway.yml", "--extra-vars"])
+                self.assertEqual(cmd[6:], ["--check", "--diff"] if mode == "check" else [])
+                self.assertEqual(self.custody_calls[-1], ("c235hc", mode == "apply"))
+
     def test_root_only(self):
         with mock.patch.object(pcg.os, "geteuid", return_value=1000), \
                 mock.patch.object(pcg.subprocess, "run") as run:
@@ -1477,11 +1539,11 @@ tofu() {
                 pcg.keycloak_new_box(*args)
 
     def fake(self, on_main_status="identical", backup="r2_access_key_id=id-1\nr2_secret_access_key=sec-1\n",
-             customer_file="id: c0test\nlogin: email_code\n", forms=True):
+             customer_file="id: c0test\nlogin: email_code\n", forms=True, box="c0test"):
         work = tempfile.mkdtemp()
         secrets = tempfile.mkdtemp()
         if backup is not None:
-            with open(os.path.join(secrets, "c0test-backup.env"), "w") as f:
+            with open(os.path.join(secrets, f"{box}-backup.env"), "w") as f:
                 f.write(backup)
         config = os.path.join(work, "runner.json")
         with open(config, "w") as f:
@@ -1497,7 +1559,7 @@ tofu() {
         def unpack(stream, dest, tops):
             os.makedirs(os.path.join(dest, "ansible"), exist_ok=True)
             os.makedirs(os.path.join(dest, "customers"), exist_ok=True)
-            with open(os.path.join(dest, "customers", "c0test.yaml"), "w") as f:
+            with open(os.path.join(dest, "customers", f"{box}.yaml"), "w") as f:
                 f.write(customer_file)
             if forms:  # the code commit's form list, as on main
                 os.makedirs(os.path.join(dest, "scripts", "customers"), exist_ok=True)

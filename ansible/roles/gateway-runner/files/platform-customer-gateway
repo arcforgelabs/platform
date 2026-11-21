@@ -10,6 +10,7 @@
 
 check         ansible-playbook playbooks/openclaw-gateway.yml -e customer=<box id> --check --diff
               (read-only: it takes the box lock shared, so checks on one box run together)
+              Reviewed Octopool-only source selects just Octopool for both check and apply on c235hc.
 apply         the same without --check; reviewed c235hc stage-only source runs only host credential staging
 users         a short apply: only the preflight, config and checks tags, the run a
               box user list change needs (customers/README.md, version 2)
@@ -357,22 +358,34 @@ def roboforge_provider_id(dest: str, env: dict) -> str:
     return server_id
 
 
-def compare_roboforge_provider(dest: str, env: dict) -> str:
-    """Root owner only. Return success only after the pinned host comparison."""
-    host = "prod-gw-c235hc-01"
-    server_id = roboforge_provider_id(dest, env)
-    transport = json.loads(roboforge_private_input(dest, env, "roboforge-build-transport"))
-    inventory = {"all": {"hosts": {host: {
+def pinned_c235hc_env(dest: str, env: dict) -> dict:
+    try:
+        transport = json.loads(roboforge_private_input(dest, env, "roboforge-build-transport"))
+        run_env = ssh_env({"build_service_token": {"value": transport}}, env)
+    except (AttributeError, TypeError, ValueError):
+        raise ValueError("c235hc build transport unavailable") from None
+    return {**run_env, "ANSIBLE_SSH_ARGS": ROBOFORGE_SSH_ARGS, "ANSIBLE_HOST_KEY_CHECKING": "true",
+            "ANSIBLE_INVENTORY_UNPARSED_FAILED": "true", "ANSIBLE_HOST_PATTERN_MISMATCH": "error"}
+
+
+@contextlib.contextmanager
+def pinned_c235hc_inventory(dest: str, server_id: str):
+    inventory = {"all": {"hosts": {"prod-gw-c235hc-01": {
         "ansible_host": "c235hc-ssh.arcforge.space", "ansible_user": "arcforge",
         "ansible_ssh_private_key_file": DEPLOY_KEY, "roboforge_server_id": server_id,
     }}}}
-    run_env = ssh_env({"build_service_token": {"value": transport}}, env)
-    run_env.update(ANSIBLE_SSH_ARGS=ROBOFORGE_SSH_ARGS, ANSIBLE_HOST_KEY_CHECKING="true",
-                   ANSIBLE_INVENTORY_UNPARSED_FAILED="true", ANSIBLE_HOST_PATTERN_MISMATCH="error")
     with tempfile.NamedTemporaryFile(mode="w", suffix=".json", dir=dest) as stream:
         json.dump(inventory, stream)
         stream.flush()
-        result = subprocess.run(["ansible-playbook", "-i", stream.name, "playbooks/roboforge-instance-check.yml"],
+        yield stream.name
+
+
+def compare_roboforge_provider(dest: str, env: dict) -> str:
+    """Root owner only. Return success only after the pinned host comparison."""
+    server_id = roboforge_provider_id(dest, env)
+    run_env = pinned_c235hc_env(dest, env)
+    with pinned_c235hc_inventory(dest, server_id) as inventory:
+        result = subprocess.run(["ansible-playbook", "-i", inventory, "playbooks/roboforge-instance-check.yml"],
                                 cwd=os.path.join(dest, "ansible"), env=run_env, stdin=subprocess.DEVNULL,
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
     if result.returncode:
@@ -380,17 +393,21 @@ def compare_roboforge_provider(dest: str, env: dict) -> str:
     return server_id
 
 
+def run_octopool(dest: str, env: dict, mode: str) -> int:
+    binding = roboforge_binding(dest, env)
+    run_env = pinned_c235hc_env(dest, env)
+    with pinned_c235hc_inventory(dest, binding["server_id"]) as inventory:
+        cmd = ["ansible-playbook", "-i", inventory, "playbooks/c235hc-octopool.yml"]
+        if mode == "check":
+            cmd += ["--check", "--diff"]
+        return subprocess.run(cmd, cwd=os.path.join(dest, "ansible"), env=run_env, stdin=subprocess.DEVNULL).returncode
+
+
 def stage_support_host(dest: str, env: dict) -> int:
     binding = roboforge_binding(dest, env)
     if binding["server_id"] != roboforge_provider_id(dest, env):
         raise ValueError("c235hc own-state binding and provider instance differ")
-    try:
-        transport = json.loads(roboforge_private_input(dest, env, "roboforge-build-transport"))
-        run_env = ssh_env({"build_service_token": {"value": transport}}, env)
-    except (AttributeError, TypeError, ValueError):
-        raise ValueError("c235hc build transport unavailable") from None
-    run_env.update(ANSIBLE_SSH_ARGS=ROBOFORGE_SSH_ARGS, ANSIBLE_HOST_KEY_CHECKING="true",
-                   ANSIBLE_INVENTORY_UNPARSED_FAILED="true", ANSIBLE_HOST_PATTERN_MISMATCH="error")
+    run_env = pinned_c235hc_env(dest, env)
     inventory = {
         # The ordinary plays remain empty even with strict pattern checking.
         "customer_gateways": {"hosts": {}},
@@ -1122,6 +1139,18 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                 raise ValueError(f"the host profile is not on main at {sha[:12]}") from None
             check_form(dest, text)
             login = file_login(text)
+        octopool = os.path.join(dest, "hosts/prod-gw-c235hc-01/octopool-only")
+        if not (maintenance or team) and client == "c235hc" and mode in ("check", "apply") and os.path.lexists(octopool):
+            if (not named_source or repo != "arcforgelabs/platform" or account != client
+                    or login != "arcforge" or os.path.islink(octopool) or not os.path.isfile(octopool)
+                    or os.path.lexists(os.path.join(os.path.dirname(octopool), "support-host-stage"))):
+                raise ValueError("Octopool-only source requires the fixed c235hc target and a named Platform commit")
+            with open(octopool, "rb") as stream:
+                expected = b"octopool-only\n"
+                if stream.read(len(expected) + 1) != expected:
+                    raise ValueError("invalid Octopool-only selection")
+            print(f"platform-customer-gateway: Octopool-only {mode} {client} at {sha}", file=sys.stderr)
+            return run_octopool(dest, env, mode)
         if mode == "apply" and not (maintenance or team) and client == "c235hc":
             selection = os.path.join(dest, "hosts/prod-gw-c235hc-01/support-host-stage")
             if os.path.lexists(selection):
