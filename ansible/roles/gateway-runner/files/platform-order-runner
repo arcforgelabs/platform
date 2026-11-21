@@ -361,7 +361,8 @@ def emit(account: str, boxes: dict, form: int = FORM) -> str:
     for box in sorted(boxes, key=lambda b: (b != account, b)):
         lines.append(f"  {box}:")
         lines.append(f"    agent_name: {q(boxes[box]['agent_name'])}")
-        lines.append(f"    order: {q(boxes[box]['order'])}")
+        source = "grant" if "grant" in boxes[box] else "order"
+        lines.append(f"    {source}: {q(boxes[box][source])}")
         # A standard box has no build line, so its file never changes form.
         if boxes[box].get("build", STANDARD) != STANDARD:
             lines.append(f"    build: {q(boxes[box]['build'])}")
@@ -395,10 +396,10 @@ def parse(text: str, account: str) -> dict:
             raise Refused("the customer file is not in the runner's form")
         m_box = re.fullmatch(r"  ([bc][0-9a-hjkmnp-tv-z]{5}):", body[i])
         m_name = re.fullmatch(r'    agent_name: "([^"\\]*)"', body[i + 1])
-        m_order = re.fullmatch(r'    order: "([^"\\]*)"', body[i + 2])
+        m_order = re.fullmatch(r'    (order|grant): "([^"\\]*)"', body[i + 2])
         if not (m_box and m_name and m_order):
             raise Refused("the customer file is not in the runner's form")
-        box, name, order = m_box.group(1), m_name.group(1), m_order.group(1)
+        box, name, order = m_box.group(1), m_name.group(1), m_order.group(2)
         i += 3
         m_build = re.fullmatch(r'    build: "([^"\\]*)"', body[i]) if i < len(body) else None
         if m_build:
@@ -409,7 +410,10 @@ def parse(text: str, account: str) -> dict:
             raise Refused("the customer file is not in the runner's form")
         if box.startswith("c") and box != account:
             raise Refused("the customer file is not in the runner's form")
-        boxes[box] = {"agent_name": name, "order": order}
+        source = m_order.group(1)
+        if source == "grant" and (not box.startswith("b") or m_build):
+            raise Refused("grants require fixed standard client boxes")
+        boxes[box] = {"agent_name": name, source: order}
         if m_build:
             boxes[box]["build"] = m_build.group(1)
     if account not in boxes:
@@ -480,7 +484,7 @@ def render_file(order: dict, existing: str | None, used: set, choose, build: str
     account = order["account_id"]
     boxes = {} if existing is None else parse(existing, account)
     for box, entry in boxes.items():
-        if entry["order"] == order["order_id"]:
+        if entry.get("order") == order["order_id"]:
             return box, existing, False
     if existing is None:
         if account in used:
@@ -497,6 +501,70 @@ def render_file(order: dict, existing: str | None, used: set, choose, build: str
     if build != STANDARD:
         boxes[box]["build"] = build
     return box, emit(account, boxes), True
+
+
+def provision_grant(grant_id, box, *, reviewed, owner, clock, inventory, prepare, ledger, apply):
+    """Offline adapter: reviewed() reads approved source, prepare() returns an
+    immutable saved plan plus its monthly USD-cent quote. No live entry point.
+    An interrupted apply retains its reservation until independently reconciled.
+    """
+    import sqlite3
+    from contextlib import closing
+
+    g = reviewed(grant_id)
+    if not g or not UUID.fullmatch(grant_id) or g.get("id") != grant_id:
+        raise Refused("unknown reviewed grant")
+    account, recipient = g["account"], g["recipient"]
+    slots = g["slots"]
+    if not (ACCOUNT_ID.fullmatch(account) and UUID.fullmatch(recipient)
+            and BOX_ID.fullmatch(box) and box.startswith("b") and box in slots
+            and AGENT_NAME.fullmatch(slots[box]) and g["plan"] == "g6-standard-2"
+            and type(g["deploy"]) is int and g["deploy"] > 0
+            and type(g["monthly_usd_cents"]) is int and g["monthly_usd_cents"] > 0):
+        raise Refused("invalid grant scope")
+
+    def current():
+        if (reviewed(grant_id) != g or owner(account) != recipient
+                or g["active"] is not True or not g["starts"] <= clock() < g["expires"]):
+            raise Refused("grant or ownership no longer valid")
+
+    current()
+    existing, used = inventory(account)
+    boxes = parse(existing, account)
+    entry = {"agent_name": slots[box], "grant": grant_id}
+    if box in boxes and boxes[box] != entry or box not in boxes and box in used:
+        raise Refused("slot already belongs to another source")
+    boxes[box] = entry
+    rendered = emit(account, boxes)
+    binding = json.dumps(g, sort_keys=True)
+    with closing(sqlite3.connect(ledger)) as db:
+        db.execute("PRAGMA synchronous=FULL")
+        db.execute("""CREATE TABLE IF NOT EXISTS reservations
+            (box TEXT PRIMARY KEY, grant_id TEXT NOT NULL, binding TEXT NOT NULL,
+             cents INTEGER NOT NULL, done INTEGER NOT NULL)""")
+        db.execute("BEGIN IMMEDIATE")
+        prior = db.execute("SELECT binding,done FROM reservations WHERE box=?", (box,)).fetchone()
+        if prior:
+            if prior != (binding, 1):
+                raise Refused("slot conflict or unresolved provider outcome")
+            return rendered
+        plan, cents, handle = prepare(account, box, rendered)
+        check_customers_plan(plan, box, STANDARD)
+        hosts = [c for c in changes(plan) if c["type"] == "linode_instance"]
+        if (len(hosts) != 1 or hosts[0]["address"] != f'module.gateway["{box}"].module.host.linode_instance.gateway'
+                or hosts[0]["change"]["after"].get("type") != g["plan"]):
+            raise Refused("provider plan mismatch")
+        spent, = db.execute("SELECT COALESCE(SUM(cents),0) FROM reservations WHERE grant_id=?",
+                            (grant_id,)).fetchone()
+        if type(cents) is not int or cents <= 0 or spent + cents > g["monthly_usd_cents"]:
+            raise Refused("provider quote exceeds approved monthly spend")
+        current()
+        db.execute("INSERT INTO reservations VALUES(?,?,?,?,0)", (box, grant_id, binding, cents))
+        db.commit()
+        apply(handle)
+        db.execute("UPDATE reservations SET done=1 WHERE box=?", (box,))
+        db.commit()
+    return rendered
 
 
 def box_build(text: str, account: str, box: str) -> str:

@@ -1630,5 +1630,90 @@ class StopErrorLines(unittest.TestCase):
             self.assertEqual(r.gateway_run(["/bin/true"], {}, "apply"), 0)
 
 
+class FixedGrant(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.account = "c7k2mq"
+        self.box = "b11111"
+        self.g = dict(id=ORDER_B, account=self.account, recipient=BUYER, active=True,
+                      starts=1, expires=3, slots={self.box: "Client", "b22222": "Two"},
+                      plan="g6-standard-2", deploy=123, monthly_usd_cents=2000)
+        self.paid = r.emit(self.account, {self.account: {"agent_name": "Paid", "order": ORDER_A}})
+        self.ledger = tmp.name + "/ledger"
+        self.sku = "g6-standard-2"
+        self.writes = []
+        self.deps = dict(reviewed=lambda _: self.g.copy(), owner=lambda _: BUYER,
+                         clock=lambda: 2, inventory=lambda _: (self.paid, set()),
+                         ledger=self.ledger, prepare=self.prepare, apply=self.write)
+
+    def prepare(self, account, box, rendered):
+        p = box_plan(box)
+        p["resource_changes"][0]["change"]["after"] = {"type": self.sku}
+        return p, 2000, box
+
+    def write(self, handle):
+        import sqlite3
+        from contextlib import closing
+        with closing(sqlite3.connect(self.ledger)) as db:
+            self.assertEqual(db.execute("select box,cents,done from reservations").fetchall(),
+                             [(handle, 2000, 0)])
+        self.writes.append(handle)
+
+    def provision(self, box=None):
+        return r.provision_grant(ORDER_B, box or self.box, **self.deps)
+
+    def test_replay_budget_and_retirement(self):
+        mixed = self.provision()
+        self.assertEqual(self.provision(), mixed)
+        with self.assertRaises(Refused):
+            self.provision("b22222")
+        billing = load("billing", FILES / "platform-billing-watch")
+        boxes = r.parse(mixed, self.account)
+        self.assertEqual(boxes.pop(self.box)["grant"], ORDER_B)
+        retired = r.emit(self.account, boxes)
+        self.assertEqual(retired, self.paid)
+        for text in (mixed, retired):
+            self.assertEqual(billing.runner_boxes([(self.account, text)], r.parse),
+                             [(self.account, self.account, ORDER_A)])
+        self.assertEqual(self.writes, [self.box])
+
+    def test_concurrent_and_ambiguous(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+        started, resume = Event(), Event()
+        def timeout(handle):
+            self.write(handle)
+            started.set()
+            self.assertTrue(resume.wait(5))
+            raise TimeoutError()
+        self.deps["apply"] = timeout
+        with ThreadPoolExecutor() as pool:
+            first = pool.submit(self.provision)
+            self.assertTrue(started.wait(5))
+            try:
+                with self.assertRaises(Refused):
+                    self.provision()
+            finally:
+                resume.set()
+            with self.assertRaises(TimeoutError):
+                first.result()
+        with self.assertRaises(Refused):
+            self.provision()
+        self.assertEqual(self.writes, [self.box])
+
+    def test_denials(self):
+        for key, value in (("owner", lambda _: ORDER_A), ("clock", lambda: 3),
+                           ("reviewed", lambda _: None)):
+            with mock.patch.dict(self.deps, {key: value}), self.assertRaises(Refused):
+                self.provision()
+        with self.assertRaises(Refused):
+            self.provision("b33333")
+        self.sku = "g6-standard-4"
+        with self.assertRaises(Refused):
+            self.provision()
+        self.assertEqual(self.writes, [])
+
+
 if __name__ == "__main__":
     unittest.main()
