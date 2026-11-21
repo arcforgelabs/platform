@@ -15,10 +15,12 @@ function fixture({ claims = new Set(), bindings = new Map(), pluginConfig = conf
   const wakes = [];
   const warnings = [];
   const target = Object.freeze({});
+  let guard;
   let subscription;
   let service;
   registerCoordinator({
     pluginConfig,
+    on: (name, fn) => { assert.equal(name, "before_tool_call"); guard = fn; },
     registerService: (value) => { service = value; },
     logger: { warn: (line) => warnings.push(line) },
     agent: { events: { registerAgentEventSubscription: (value) => { subscription = value; } } },
@@ -61,7 +63,7 @@ function fixture({ claims = new Set(), bindings = new Map(), pluginConfig = conf
       },
     },
   }, classifiers);
-  return { entries, wakes, target, warnings, subscription, start: () => service.start(), event: (event) => subscription.handle(event) };
+  return { entries, wakes, target, warnings, guard, subscription, start: () => service.start(), event: (event) => subscription.handle(event) };
 }
 
 function lifecycle(phase, overrides = {}) {
@@ -172,4 +174,16 @@ test("a same-ID reset stays unbound even after a new plugin instance starts", as
   fresh.entries.set(coordinator.sessionKey, { sessionId: coordinator.sessionId, lifecycleRevision: "reset" });
   await run(fresh);
   assert.equal(fresh.wakes.length, 0);
+});
+
+test("coordinator cannot use sessions_send to retrigger itself or a tracked worker", async () => {
+  const f = fixture();
+  await run(f);
+  const check = (params, source = coordinator) => f.guard({ toolName: "sessions_send", params }, source);
+  for (const params of [worker, coordinator, { label: "worker" }, { agentId: "work" },
+    { sessionKey: "dashboard:worker" }, { sessionKey: worker.sessionKey.toUpperCase() }]) {
+    assert.equal(check(params).block, true);
+  }
+  assert.equal(check({ sessionKey: "agent:work:dashboard:owner" }), undefined);
+  assert.equal(check(worker, { sessionKey: "agent:coord:dashboard:other" }), undefined);
 });

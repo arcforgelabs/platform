@@ -56,7 +56,11 @@ coordinator session. The released lifecycle feed does not label every other
 producer of an ordinary dashboard reply, so do not track worker sessions that
 are also used as automation targets. For the same reason, the coordinator
 must not send wake-driven follow-ups into any tracked worker session. A new
-run has a new ID, so replay deduplication cannot break that loop.
+run has a new ID, so replay deduplication cannot break that loop. The
+before-tool-call hook blocks native `sessions_send` from the coordinator to
+itself or any tracked worker, including on ordinary turns. Supply the exact
+canonical dashboard key of an untracked owner; label-only and shorthand
+destinations are refused. Enforcement requires a host-supplied coordinator session key and no other hook rewriting the destination. This hook does not govern other tools.
 
 The wake includes only the worker key, run ID and classified outcome, not
 worker input, reply text, or errors. The host captures the destination's

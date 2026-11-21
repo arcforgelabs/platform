@@ -52,6 +52,16 @@ export function registerCoordinator(api, { isYieldedWaiting, classify }) {
   const config = readConfig(api.pluginConfig);
   if (!config) return;
   const { coordinator, workers } = config;
+  // Apply to all sends from this coordinator: the host does not always
+  // identify wake-driven turns. Never infer a safe destination from a label.
+  api.on("before_tool_call", (event, ctx) => {
+    if (event.toolName !== "sessions_send" || ctx.sessionKey !== coordinator.sessionKey) return;
+    const key = event.params?.sessionKey;
+    if (typeof key !== "string" || !dashboardKey.test(key) ||
+        key === coordinator.sessionKey || workers.has(key)) {
+      return { block: true, blockReason: "Coordinator sends require an exact, untracked dashboard session key." };
+    }
+  });
   const system = api.runtime.system;
   const store = api.runtime.state.openKeyedStoreV2({
     namespace: "settled-runs-v1",
