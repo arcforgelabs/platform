@@ -1702,6 +1702,35 @@ class FixedGrant(unittest.TestCase):
             self.provision()
         self.assertEqual(self.writes, [self.box])
 
+    def test_worker_tick_dispatches_only_explicit_offline_grants(self):
+        deps = {"grant": self.deps}
+        req = dict(grant_id=ORDER_B, box=self.box)
+        def run(request):
+            return r.tick(deps, None, "synthetic-reviewed-base", grant_request=request)
+
+        with mock.patch.object(r, "https", side_effect=AssertionError("unexpected network")), \
+                mock.patch.object(r, "stripe_reader", side_effect=AssertionError("unexpected Stripe")):
+            for invalid in ({}, dict(req, paid=True), dict(req, box="b33333"),
+                            dict(req, grant_id=ORDER_A)):
+                self.assertEqual(run(invalid), 1)
+            self.assertEqual(self.writes, [])
+            self.assertEqual(run(req), 0)
+            self.assertEqual(run(req), 0)
+            self.assertEqual(self.writes, [self.box])
+
+    def test_worker_tick_holds_timeout_across_calls(self):
+        def ambiguous(handle):
+            self.write(handle)
+            raise TimeoutError()
+        self.deps["apply"] = ambiguous
+        req = dict(grant_id=ORDER_B, box=self.box)
+        def run():
+            return r.tick({"grant": self.deps}, None, "synthetic-reviewed-base", grant_request=req)
+        with self.assertRaises(TimeoutError):
+            run()
+        self.assertEqual(run(), 1)
+        self.assertEqual(self.writes, [self.box])
+
     def test_denials(self):
         for key, value in (("owner", lambda _: ORDER_A), ("clock", lambda: 3),
                            ("reviewed", lambda _: None)):

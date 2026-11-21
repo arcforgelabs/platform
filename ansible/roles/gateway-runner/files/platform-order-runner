@@ -1581,7 +1581,7 @@ def leases(deps: dict, row: dict, order_id: str):
     return held
 
 
-def tick(deps: dict, root, main_sha: str) -> int:
+def tick(deps: dict, root, main_sha: str, *, grant_request=None) -> int:
     """One worker's pass over the console's open orders, oldest first.
 
     root is a tree of main at main_sha, or a function that gives one: the
@@ -1595,6 +1595,20 @@ def tick(deps: dict, root, main_sha: str) -> int:
     after the first order it built or stopped: the next one starts from a
     fresh main.
     """
+    # Only an in-process caller can select the grant source. A console
+    # order cannot opt out of payment verification by setting a row field.
+    if grant_request is not None:
+        if (not isinstance(grant_request, dict) or set(grant_request) != {"grant_id", "box"}
+                or not all(isinstance(v, str) for v in grant_request.values())
+                or not UUID.fullmatch(grant_request["grant_id"])
+                or not BOX_ID.fullmatch(grant_request["box"]) or "grant" not in deps):
+            return 1
+        try:
+            provision_grant(**grant_request, **deps["grant"])
+        except Refused:
+            return 1
+        return 0
+
     api = deps["api"]
     try:
         rows = api.orders()
