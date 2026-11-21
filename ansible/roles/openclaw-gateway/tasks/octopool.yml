@@ -48,7 +48,7 @@
 
 # blockinfile assumes its markers are paired and ordered. Never let an
 # ambiguous section, or a redirected path, turn into edits to unrelated text.
-- name: Require an existing agent instructions file with unambiguous routing markers
+- name: Check release path access and agent instruction markers as the gateway user
   become: true
   become_user: "{{ openclaw_gateway_user }}"
   ansible.builtin.command:
@@ -56,8 +56,17 @@
       - /usr/bin/python3
       - -c
       - |
+        import os
         import sys
         from pathlib import Path
+        # The trailing /. requires search permission even on the final directory.
+        # ENOENT is expected on first install; EACCES is not a missing suffix.
+        try:
+            os.stat(sys.argv[3] + '/.')
+        except FileNotFoundError:
+            pass
+        except PermissionError:
+            sys.exit(f"Cannot traverse Octopool directory: {sys.argv[3]}")
         path = Path(sys.argv[1])
         if path.resolve() != path or not path.is_file() or path.stat().st_nlink != 1:
             sys.exit("Expected an existing, unlinked regular AGENTS.md at the managed path")
@@ -68,6 +77,7 @@
             sys.exit("Refusing ambiguous Octopool routing markers in AGENTS.md")
       - "{{ octopool_instructions }}"
       - "{{ octopool_marker }}"
+      - "{{ octopool_release }}"
   changed_when: false
   check_mode: false  # read-only; validate before any install writes in both modes
 
