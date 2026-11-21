@@ -393,14 +393,16 @@ def compare_roboforge_provider(dest: str, env: dict) -> str:
     return server_id
 
 
-def run_octopool(dest: str, env: dict, mode: str) -> int:
+def run_octopool(dest: str, env: dict, mode: str, lock_fds: tuple[int, int]) -> int:
     binding = roboforge_binding(dest, env)
     run_env = pinned_c235hc_env(dest, env)
     with pinned_c235hc_inventory(dest, binding["server_id"]) as inventory:
         cmd = ["ansible-playbook", "-i", inventory, "playbooks/c235hc-octopool.yml"]
         if mode == "check":
             cmd += ["--check", "--diff"]
-        return subprocess.run(cmd, cwd=os.path.join(dest, "ansible"), env=run_env, stdin=subprocess.DEVNULL).returncode
+        # Keep both locks for the lifetime of the play, even if its wrapper exits.
+        return subprocess.run(cmd, cwd=os.path.join(dest, "ansible"), env=run_env, stdin=subprocess.DEVNULL,
+                              pass_fds=lock_fds).returncode
 
 
 def stage_support_host(dest: str, env: dict) -> int:
@@ -1085,13 +1087,13 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
     env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8", "ANSIBLE_NOCOLOR": "1"}
     try:
         # A role run alone; one writing run per box, read-only runs together.
-        rs.host_lock(f"team-{client}" if team else f"maintenance-{client}" if maintenance else f"customer-{client}",
-                     shared=mode in READ_MODES)  # target first: a waiter holds no role lock
+        target = f"team-{client}" if team else f"maintenance-{client}" if maintenance else f"customer-{client}"
+        target_fd = rs.host_lock(target, shared=mode in READ_MODES)  # target first: a waiter holds no role lock
         roboforge_write = roboforge_job and mode not in READ_MODES
         lock_fds = (rs.host_lock("openbao"),) if roboforge_write else ()
         if roboforge_write and mode == "roboforge-withdraw":
             lock_fds += (rs.host_lock("roboforge-issuer"),)
-        rs.host_lock(rs.ROLE_LOCK, shared=True)
+        role_fd = rs.host_lock(rs.ROLE_LOCK, shared=True)
         if roboforge_job and mode == "roboforge-install" and rs.roboforge_withdrawn():
             raise ValueError("RoboForge withdrawal is latched outside the selected source")
         if roboforge_job and mode == "roboforge-install" and os.path.lexists(ROBOFORGE_ISSUE_RECEIPT):
@@ -1150,7 +1152,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                 if stream.read(len(expected) + 1) != expected:
                     raise ValueError("invalid Octopool-only selection")
             print(f"platform-customer-gateway: Octopool-only {mode} {client} at {sha}", file=sys.stderr)
-            return run_octopool(dest, env, mode)
+            return run_octopool(dest, env, mode, (target_fd, role_fd))
         if mode == "apply" and not (maintenance or team) and client == "c235hc":
             selection = os.path.join(dest, "hosts/prod-gw-c235hc-01/support-host-stage")
             if os.path.lexists(selection):

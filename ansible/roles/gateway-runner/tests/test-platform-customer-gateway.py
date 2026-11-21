@@ -2,11 +2,13 @@
 """Offline tests for platform-customer-gateway: python3 ansible/roles/gateway-runner/tests/test-platform-customer-gateway.py"""
 import base64
 import contextlib
+import fcntl
 import importlib.machinery
 import importlib.util
 import io
 from pathlib import Path
 import json
+import multiprocessing
 import os
 import shutil
 import subprocess
@@ -459,6 +461,52 @@ tofu() {
                 self.assertEqual(pcg.main([mode, "c235hc", SHA]), status)
                 self.assertEqual(rs.locks, [("customer-c235hc", mode == "check"), ("gateway-role", True)])
                 self.assertFalse(getattr(self, "custody_calls", []))
+
+    def test_octopool_worker_keeps_only_its_job_locks_after_wrapper_exit(self):
+        for mode in ("check", "apply"):
+            rs, work, secrets = self.octopool_source()
+            gate = Path(work) / "finish"
+
+            def hold(name, shared=False):
+                fd = os.open(Path(work) / name, os.O_RDWR | os.O_CREAT, 0o600)
+                fcntl.flock(fd, fcntl.LOCK_SH if shared else fcntl.LOCK_EX)
+                return fd
+
+            def start_then_exit(cmd, **kwargs):
+                assert cmd[0] == "ansible-playbook"
+                # A local worker stands in for Ansible. Only the parent test can open the gate.
+                with subprocess.Popen(["/usr/bin/flock", "--no-fork", "-w", "10", gate, "/bin/true"], **kwargs):
+                    os._exit(0)
+
+            def wrapper():
+                rs.host_lock = hold
+                os.set_inheritable(hold("unrelated"), True)
+                with self.patched(rs, work, secrets), mock.patch.object(pcg, "roboforge_binding", return_value={"server_id": "test"}), \
+                        mock.patch.object(pcg, "pinned_c235hc_env", return_value={}), \
+                        mock.patch.object(pcg.subprocess, "run", side_effect=start_then_exit):
+                    pcg.main([mode, "c235hc", SHA])
+                raise AssertionError("worker did not start")
+
+            with self.subTest(mode=mode), gate.open("w") as latch:
+                fcntl.flock(latch, fcntl.LOCK_EX)
+                owner = multiprocessing.get_context("fork").Process(target=wrapper)
+                owner.start()
+                owner.join(5)
+                self.assertEqual(owner.exitcode, 0)
+                with (Path(work) / "unrelated").open() as unrelated:
+                    fcntl.flock(unrelated, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                for name in ("customer-c235hc", rs.ROLE_LOCK):
+                    with (Path(work) / name).open() as probe:
+                        with self.assertRaises(BlockingIOError):
+                            fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        if mode == "apply" and name == "customer-c235hc":
+                            with self.assertRaises(BlockingIOError):
+                                fcntl.flock(probe, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                        else:
+                            fcntl.flock(probe, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            # Dropping the gate lets the worker exit and releases both locks.
+            for name in ("customer-c235hc", rs.ROLE_LOCK):
+                subprocess.run(["/usr/bin/flock", "-w", "5", Path(work) / name, "/bin/true"], check=True)
 
     def test_invalid_octopool_selection_never_falls_through_to_the_full_route(self):
         for ref, mode, marker in [("main", "apply", b"octopool-only\n"), (SHA, "check", b"octopool-only\nx")]:
