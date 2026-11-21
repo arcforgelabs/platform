@@ -78,16 +78,27 @@ replaces or removes `applied` on withdrawal. Any missing or changed record
 stops the guard. Do not reuse a scope ID or delete its startup marker while
 that activation can still be addressed.
 
-Authenticated delivery is off unless the guard unit sets
-`ARC_SUPPORT_PUBLISHER_UID` to a dedicated non-root UID. The staging owner keeps
-the scope non-writable by that UID and grants its group traversal to the
-root-owned `in` Unix socket. The publisher UID must not be the SSH account or
-be shared with other workloads. The guard uses Linux `SO_PEERCRED` on a
-`SOCK_SEQPACKET` socket; it does not trust identity supplied in a message.
+Authenticated delivery is off unless a guard unit drop-in sets
+`ARC_SUPPORT_PUBLISHER_UID` to a dedicated non-root UID and loads an independent
+`host-instance` systemd credential. The existing pinned SSH host apply owner
+must supply that credential from outside the scope and publisher's control,
+after the [maintained hostname and provider-instance check](../../ansible/playbooks/tasks/roboforge-instance-check.yml).
+The credential is the lowercase provider instance UUID and the checked host's
+current kernel boot ID, separated by one space and ending in a newline. This
+change validates that input; it does not add an installer or wire host apply.
 
-Send one packet with the scope ID, enrollment revision, grant generation,
-boot ID and absolute BOOTTIME deadline in nanoseconds, separated by spaces
-and ending in a newline. The first valid packet must arrive before the staged
+For this mode, prefix the staged `lease` with the same host instance UUID and
+the exact scope ID, each followed by a space. The guard checks the independent
+pin, its boot, the scope, and the local applied revisions before opening the
+socket. The staging owner keeps the scope non-writable by the publisher and
+grants its group traversal to the root-owned `in` socket. The publisher UID must
+not be the SSH account or be shared with other workloads. The guard uses Linux
+`SO_PEERCRED` on a `SOCK_SEQPACKET` socket; the identity fields in a packet do
+not authenticate its sender.
+
+Send one packet with the host instance UUID, scope ID, enrollment revision,
+grant generation, boot ID and absolute BOOTTIME deadline in nanoseconds,
+separated by spaces and ending in a newline. The first valid packet must arrive before the staged
 initial cutoff and systemd start timeout. Its deadline cannot exceed that
 cutoff. Later deadlines must increase, arrive before the previous cutoff,
 and fit both the 27-second freshness cap and the staged hard deadline minus
@@ -99,9 +110,9 @@ the machine. The units have no installer or default listener.
 
 Run `python3 -B components/support-session/test-ssh-cutoff.py -v` in a
 disposable Linux environment with stock OpenSSH and a systemd user manager.
-The fixture uses actual Unix peer credentials and packet delivery, checks
-refusal before first delivery and after stale or invalid requests, and
-demonstrates that an open SSH session survives the original deadline after
+The fixture uses test-only host credentials and actual Unix peer credentials.
+It checks that a missing or stale pin, a mismatched stage, and a replayed or
+invalid renewal cannot start or extend a scope. It demonstrates that an open SSH session survives the original deadline after
 renewal. It then checks that enrollment withdrawal kills a detached child
 without closing an unrelated session, and that loss of renewal at the renewed
 deadline closes a separate session. It does not prove upstream delivery,
