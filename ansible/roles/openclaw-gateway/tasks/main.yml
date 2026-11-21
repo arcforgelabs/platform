@@ -40,6 +40,14 @@
   ansible.builtin.import_tasks: openclaw.yml
   tags: [openclaw]
 
+- name: Install the explicit Octopool client on the enrolled team Gateway
+  ansible.builtin.import_tasks: octopool.yml
+  when:
+    - openclaw_gateway_customer.id | default('') == 'c235hc'
+    - inventory_hostname == 'prod-gw-c235hc-01'
+    - ansible_architecture == 'x86_64'
+  tags: [octopool]
+
 - name: Homebrew for skill installers
   ansible.builtin.import_tasks: brew.yml
   tags: [openclaw]

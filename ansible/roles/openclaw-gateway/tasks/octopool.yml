@@ -1,0 +1,63 @@
+---
+- name: Create the managed Octopool release directory
+  ansible.builtin.file:
+    path: /opt/arcforge/octopool/0.9.10
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Fetch the pinned Octopool Linux amd64 release
+  ansible.builtin.get_url:
+    url: https://github.com/openclaw/octopool/releases/download/v0.9.10/octopool_0.9.10_linux_amd64.tar.gz
+    dest: /opt/arcforge/octopool/0.9.10/octopool.tar.gz
+    checksum: sha256:52c9e58d025bd36184d087ef437126165ecf934483f0f31d5249c29b90d1dc9f
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Extract only the Octopool executable
+  ansible.builtin.unarchive:
+    src: /opt/arcforge/octopool/0.9.10/octopool.tar.gz
+    dest: /opt/arcforge/octopool/0.9.10
+    remote_src: true
+    include: [octopool]
+    owner: root
+    group: root
+    mode: "0755"
+  when: not ansible_check_mode
+
+- name: Verify the exact installed Octopool binary
+  ansible.builtin.stat:
+    path: /opt/arcforge/octopool/0.9.10/octopool
+    checksum_algorithm: sha256
+  register: octopool_binary
+  when: not ansible_check_mode
+
+- name: Require the verified Octopool executable before publishing its path
+  ansible.builtin.assert:
+    that:
+      - octopool_binary.stat.isreg | default(false)
+      - octopool_binary.stat.uid == 0
+      - octopool_binary.stat.mode == '0755'
+      - octopool_binary.stat.checksum == 'c0309d85d0b015b6540ba6f4e52252b12c8ab4e8bc53d9694c9c97db78eb48fd'
+  when: not ansible_check_mode
+
+- name: Publish the explicit managed Octopool path without shadowing gh
+  ansible.builtin.file:
+    path: /opt/arcforge/octopool/octopool
+    src: /opt/arcforge/octopool/0.9.10/octopool
+    state: link
+    owner: root
+    group: root
+  when: not ansible_check_mode
+
+- name: Manage only the GitHub routing section of the existing agent instructions
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  ansible.builtin.blockinfile:
+    path: "{{ openclaw_gateway_home }}/.openclaw/workspace/AGENTS.md"
+    create: false
+    marker: "<!-- {mark} PLATFORM MANAGED OCTOPOOL ROUTING -->"
+    insertbefore: BOF
+    block: "{{ lookup('ansible.builtin.file', role_path + '/files/octopool-agent-instructions.md') }}"
