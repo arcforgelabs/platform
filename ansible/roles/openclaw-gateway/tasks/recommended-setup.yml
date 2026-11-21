@@ -18,6 +18,15 @@
          | combine(openclaw_gateway_recommended_setup, recursive=True, list_merge='replace') -%}
       {{ merged | combine({'gateway': merged.gateway | combine({'auth': openclaw_gateway_recommended_setup.gateway.auth})}) }}
 
+# Decisions use the router's native endpoint, independently of chat. An
+# explicitly empty decisionModel disables the role and must stay empty.
+- name: Default decisions to Luna on boxes with ClawRouter access
+  ansible.builtin.set_fact:
+    openclaw_gateway_config_want: "{{ openclaw_gateway_config_want | combine({'agents': {'defaults': {'decisionModel': 'clawrouter/openai/gpt-6-luna'}}}, recursive=True) }}"
+  when:
+    - openclaw_gateway_has_clawrouter_key | default(false) | bool
+    - openclaw_gateway_config_want.agents.defaults.decisionModel is not defined
+
 # The plan's routing default is a first default only: a default model the box
 # already has stays, so a person's own pick survives every role run. A box
 # whose customer file says `model_default: plan` always takes the plan's

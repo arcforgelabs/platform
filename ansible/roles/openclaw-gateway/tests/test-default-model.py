@@ -56,6 +56,13 @@ class DefaultModel(unittest.TestCase):
     def test_a_box_with_no_model_gets_the_plan_default(self):
         want = self.want({'gateway': {'auth': {}}})
         self.assertEqual(want['agents']['defaults']['model'], {'primary': 'clawrouter/openai/gpt-6-luna'})
+        self.assertEqual(want['agents']['defaults']['decisionModel'], 'clawrouter/openai/gpt-6-luna')
+
+    def test_existing_decision_choice_or_explicit_disable_stays(self):
+        for choice in ('google/gemini-decision-1', ''):
+            with self.subTest(choice=choice):
+                saved = {'gateway': {'auth': {}}, 'agents': {'defaults': {'decisionModel': choice}}}
+                self.assertEqual(self.want(saved)['agents']['defaults']['decisionModel'], choice)
 
     def test_a_model_the_box_has_stays(self):
         mine = {'primary': 'clawrouter/openai/gpt-6-sol', 'fallbacks': ['clawrouter/openai/gpt-6-luna']}
@@ -73,6 +80,7 @@ class DefaultModel(unittest.TestCase):
 
     def test_a_box_with_no_router_key_gets_no_model(self):
         want = self.want({'gateway': {'auth': {}}}, has_key=False)
+        self.assertNotIn('decisionModel', want['agents']['defaults'])
         self.assertNotIn('model', want['agents']['defaults'])
 
 
