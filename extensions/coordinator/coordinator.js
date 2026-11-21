@@ -54,11 +54,23 @@ export function registerCoordinator(api, { isYieldedWaiting, classify }) {
   const { coordinator, workers } = config;
   // Apply to all sends from this coordinator: the host does not always
   // identify wake-driven turns. Never infer a safe destination from a label.
-  api.on("before_tool_call", (event, ctx) => {
+  api.on("before_tool_call", async (event, ctx) => {
     if (event.toolName !== "sessions_send" || ctx.sessionKey !== coordinator.sessionKey) return;
     const key = event.params?.sessionKey;
     if (typeof key !== "string" || !dashboardKey.test(key) ||
         key === coordinator.sessionKey || workers.has(key)) {
+      const bound = generations;
+      if (!bound?.has(coordinator.sessionKey) ||
+          (ctx.sessionId !== undefined && ctx.sessionId !== coordinator.sessionId)) return;
+      // A key can survive replacement, including a reset that preserves the ID.
+      // Refuse an uncertain send, but do not impose policy on a known replacement.
+      try {
+        const entry = await readSession(coordinator);
+        if (generations !== bound || !eligibleSession(coordinator, entry) ||
+            (entry.lifecycleRevision ?? null) !== bound.get(coordinator.sessionKey)) return;
+      } catch {
+        return { block: true, blockReason: "Could not verify the coordinator session generation." };
+      }
       return { block: true, blockReason: "Coordinator sends require an exact, untracked dashboard session key." };
     }
   });

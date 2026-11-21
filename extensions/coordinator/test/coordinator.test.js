@@ -182,8 +182,17 @@ test("coordinator cannot use sessions_send to retrigger itself or a tracked work
   const check = (params, source = coordinator) => f.guard({ toolName: "sessions_send", params }, source);
   for (const params of [worker, coordinator, { label: "worker" }, { agentId: "work" },
     { sessionKey: "dashboard:worker" }, { sessionKey: worker.sessionKey.toUpperCase() }]) {
-    assert.equal(check(params).block, true);
+    assert.equal((await check(params)).block, true);
   }
-  assert.equal(check({ sessionKey: "agent:work:dashboard:owner" }), undefined);
-  assert.equal(check(worker, { sessionKey: "agent:coord:dashboard:other" }), undefined);
+  assert.equal(await check({ sessionKey: "agent:work:dashboard:owner" }), undefined);
+  assert.equal(await check(worker, { sessionKey: "agent:coord:dashboard:other" }), undefined);
+});
+
+test("send restriction does not transfer on replacement or same-ID reset", async () => {
+  const f = fixture();
+  await f.start();
+  for (const entry of [{ sessionId: "new" }, { sessionId: coordinator.sessionId, lifecycleRevision: "reset" }]) {
+    f.entries.set(coordinator.sessionKey, entry);
+    assert.equal(await f.guard({ toolName: "sessions_send", params: worker }, { ...coordinator, ...entry }), undefined);
+  }
 });
