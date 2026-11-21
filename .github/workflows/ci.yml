@@ -846,14 +846,15 @@ jobs:
         echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
     - name: platform-role-self takes one commit on main and runs a fixed command
       run: python3 -I ansible/roles/gateway-runner/tests/test-role-self.py
-    - name: Get the previous reviewed customer helper for the offline shelf upgrade test
+    - name: Get the previous reviewed checkout for the offline shelf upgrade test
       if: needs.preflight.outputs.roles_tool_shelf == 'true'
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         ref: aba85749b4943efe44e22c89d4331be5f578fefd
         path: .test-shelf-1607
-        sparse-checkout: /ansible/roles/gateway-runner/files/platform-customer-gateway
-        sparse-checkout-cone-mode: false
+        sparse-checkout: |
+          ansible/roles/gateway-runner
+          scripts
         persist-credentials: false
     - name: Each role run fills its own tool shelf before it moves current
       # Root, because the shelf tasks make root-owned files; only in a temporary folder.
