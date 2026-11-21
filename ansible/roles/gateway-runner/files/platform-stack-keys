@@ -131,6 +131,8 @@ def admit(data: object, mode: str, allowed: str, stack: str = "") -> dict:
     """The whole object or nothing: allowed names, one-line values."""
     if not isinstance(data, dict) or not data:
         raise Refused("the stack's key object is empty or not an object")
+    if stack == "docs-site" and "GITHUB_APP_PERMISSIONS" not in data:
+        raise Refused("docs-site requires its mode-specific mint descriptor")
     for key, value in data.items():
         if key == "GITHUB_APP_PERMISSIONS":
             expected = "docs:secrets=read" if mode == "plan" else "docs:secrets=write"

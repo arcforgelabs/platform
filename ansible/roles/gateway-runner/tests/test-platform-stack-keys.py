@@ -250,6 +250,30 @@ credentials {mode} {stack} {self.root}/out
         with self.assertRaises(k.Refused):
             k.admit(obj, "plan", ALLOWED, "docs-site")
 
+    def test_docs_site_missing_descriptor_emits_nothing_and_never_mints_or_falls_back(self):
+        (self.root / "config/stack-key-sources.json").touch()
+        mint = self.root / "libexec/platform-github-token"
+        mint.write_text(f"#!/bin/sh\ntouch {self.root}/minted\n")
+        mint.chmod(0o700)
+        for mode in ("plan", "apply"):
+            with self.subTest(mode=mode):
+                old = self.root / f"secrets/{mode}/docs-site.env"
+                old.parent.mkdir(exist_ok=True)
+                old.write_text("TF_VAR_from=retained\n")
+                output = io.StringIO()
+                obj = {"TF_VAR_from": "synthetic"}
+                with patch.object(k.os, "geteuid", return_value=0), redirect_stdout(output), patch.object(
+                    k, "keys", side_effect=lambda m, stack, allowed: k.admit(obj, m, allowed, stack)
+                ), self.assertRaisesRegex(k.Refused, "requires"):
+                    k.main([mode, "docs-site", ALLOWED])
+                self.assertEqual(output.getvalue(), "")
+                self.helper(1, output.getvalue())
+                rc, out, err = self.credentials("docs-site", mode)
+                self.assertNotEqual(rc, 0)
+                self.assertFalse(out)
+                self.assertIn("never reads its old key file", err)
+                self.assertFalse((self.root / "minted").exists())
+
     def test_a_switched_stack_reads_openbao_and_an_unswitched_stack_its_file(self):
         (self.root / "config/stack-key-sources.json").write_text(MAP)
         self.helper(0, "TF_VAR_from=openbao\\n")
