@@ -183,6 +183,41 @@ except (OSError, KeyError, ValueError, UnicodeError, subprocess.TimeoutExpired):
 """
 
 
+BUBBLEWRAP_AUDIT = r'''import json
+import re
+import socket
+import subprocess
+import sys
+
+
+def classify(lines):
+    messages = [line for line in lines if 'apparmor="DENIED"' in line
+                and re.search(r'\bcomm="(?:bwrap|codex-linux-sand|codex)"', line)]
+    return {"matching_denials": len(messages),
+            "net_admin": sum('capname="net_admin"' in line for line in messages),
+            "userns_create": sum('operation="userns_create"' in line for line in messages)}
+
+
+def main():
+    if len(sys.argv) != 1 or socket.gethostname() != "prod-gw-c235hc-01":
+        return 2
+    try:
+        result = subprocess.run(
+            ["/usr/bin/journalctl", "-q", "-k", "-b", "--since=-2min",
+             "-n", "128", "--no-pager", "-o", "cat"], capture_output=True,
+            timeout=5, check=True, env={"LC_ALL": "C"})
+    except (OSError, subprocess.SubprocessError):
+        print("kernel journal unavailable")
+        return 1
+    lines = result.stdout.decode(errors="replace").splitlines()
+    print(json.dumps({"visible_lines": len(lines), **classify(lines)}))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+'''
+
 BUBBLEWRAP_ONLY = """\
 import os
 import subprocess
@@ -259,7 +294,7 @@ ROBOFORGE_MODES = ("roboforge-provider-compare", "roboforge-binding", "roboforge
 def parse(argv: list[str]) -> tuple[str, str, str, str]:
     if len(argv) == 3 and argv[:2] == ["health", "c0test"] and re.fullmatch(r"[0-9a-f]{40}", argv[2]):
         return argv[0], argv[1], argv[2], ""
-    if (len(argv) == 3 and argv[0] in ("bubblewrap-only", *ROBOFORGE_MODES)
+    if (len(argv) == 3 and argv[0] in ("bubblewrap-only", "bubblewrap-audit", *ROBOFORGE_MODES)
             and argv[1] == "c235hc" and re.fullmatch(r"[0-9a-f]{40}", argv[2])):
         return argv[0], argv[1], argv[2], ""
     if len(argv) == 3 and argv[0] in MODES and argv[0] != "restore" and BOX_ID.fullmatch(argv[1]) and REF.fullmatch(argv[2]):
@@ -1056,11 +1091,11 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
     modes = (*base_modes, "layout", "keys", "tunnel-proof", "tunnel-proof-cleanup") if team else (*base_modes, "keys") if maintenance else MODES
     if mode == "restore" and not POINT.fullmatch(point) or mode != "restore" and point:
         raise SystemExit("invalid Gateway deployment request")
-    package_job = mode == "bubblewrap-only" and not (maintenance or team) and client == "c235hc" and sha != "main"
+    fixed_bwrap_job = mode in ("bubblewrap-only", "bubblewrap-audit") and not (maintenance or team) and client == "c235hc" and sha != "main"
     health_job = mode == "health" and not (maintenance or team) and client == "c0test" and sha != "main"
     roboforge_job = mode in ROBOFORGE_MODES and not (maintenance or team) and client == "c235hc" and sha != "main"
     if (maintenance and team or not valid_target or not REF.fullmatch(sha)
-            or (mode not in modes and not (package_job or health_job or roboforge_job))):
+            or (mode not in modes and not (fixed_bwrap_job or health_job or roboforge_job))):
         raise SystemExit("invalid Gateway deployment request")
     if os.geteuid() != 0:
         raise SystemExit("run as root")
@@ -1220,14 +1255,16 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
                               "observed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                               "state": state}, sort_keys=True))
             return 0
-        if package_job:
+        if fixed_bwrap_job:
+            name, worker = (("BUBBLEWRAP_ONLY", BUBBLEWRAP_ONLY) if mode == "bubblewrap-only"
+                            else ("BUBBLEWRAP_AUDIT", BUBBLEWRAP_AUDIT))
             reviewed = os.path.join(dest, "ansible/roles/gateway-runner/files/platform-customer-gateway")
             # Bind the actual in-memory payload, not __file__ through the mutable shelf link.
             with open(reviewed, "rb") as source:
                 literals = [node.value for node in ast.parse(source.read()).body
                             if isinstance(node, ast.Assign) and any(isinstance(target, ast.Name)
-                                and target.id == "BUBBLEWRAP_ONLY" for target in node.targets)]
-            if len(literals) != 1 or not isinstance(literals[0], ast.Constant) or literals[0].value != BUBBLEWRAP_ONLY:
+                                and target.id == name for target in node.targets)]
+            if len(literals) != 1 or not isinstance(literals[0], ast.Constant) or literals[0].value != worker:
                 raise ValueError("running package worker differs from reviewed main")
             outputs = customer_outputs(dest, env, client)
             built = ((outputs.get("gateways") or {}).get("value") or {}).get(client)
@@ -1237,7 +1274,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
             return subprocess.run(["/usr/bin/ssh", "-T", "-i", DEPLOY_KEY, "-o", "BatchMode=yes",
                                    "-o", "IdentitiesOnly=yes", "-o", "StrictHostKeyChecking=yes", "-o", PROXY,
                                    "arcforge@c235hc-ssh.arcforge.space", "sudo -n /usr/bin/python3 -I -"],
-                                  input=BUBBLEWRAP_ONLY, text=True, env=ssh_env(outputs, env)).returncode
+                                  input=worker, text=True, env=ssh_env(outputs, env)).returncode
         if team and mode in ("tunnel-proof", "tunnel-proof-cleanup"):
             # Existing main-only owner and locks, no stack apply/output.
             return subprocess.run(["/usr/bin/python3", "-I", "scripts/cloudflare/team-tunnel-proof.py",

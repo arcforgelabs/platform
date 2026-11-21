@@ -155,12 +155,17 @@ class IntegrationTests(unittest.TestCase):
                     forced.commands(invalid)
 
     def test_bubblewrap_job_is_fixed_to_c235hc_and_named_go(self):
+        for mode in ("bubblewrap-only", "bubblewrap-audit"):
+            with self.subTest(mode=mode):
+                self.check_bubblewrap_job(mode)
+
+    def check_bubblewrap_job(self, mode):
         sha = "a" * 40
-        wire = "customer-bubblewrap-only c235hc " + sha
+        wire = f"customer-{mode} c235hc " + sha
         rows = forced.commands(wire)
-        self.assertEqual(rows, [("/usr/local/sbin/platform-customer-gateway", "bubblewrap-only", "c235hc", sha)])
+        self.assertEqual(rows, [("/usr/local/sbin/platform-customer-gateway", mode, "c235hc", sha)])
         self.assertTrue(forced.needs_go(rows))
-        rule = "arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-customer-gateway ^bubblewrap-only c235hc [0-9a-f]{40}$"
+        rule = "arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-customer-gateway ^" + mode + " c235hc [0-9a-f]{40}$"
         sudoers = (ROOT / "ansible/roles/gateway-runner/templates/openclaw-operator-sudoers.j2").read_text()
         self.assertIn(rule, sudoers.split("{% if platform_cert_operator.account == 'arc-operator' %}", 1)[1].split("{% endif %}", 1)[0].splitlines())
         with patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": wire}), patch.object(forced.sys, "argv", ["selector"]), \
