@@ -1303,6 +1303,7 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
             extra["openclaw_gateway_internal"] = internal_identity
         else:
             extra["customer"] = client
+            extra["openclaw_gateway_runner_mode"] = mode
             if ssh_ca:
                 # Public key: sshd trusts it for granted support sessions.
                 extra["openclaw_gateway_ssh_ca"] = ssh_ca

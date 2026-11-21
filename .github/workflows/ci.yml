@@ -1168,6 +1168,7 @@ jobs:
         python3 -I ansible/roles/openclaw-gateway/tests/test-box-profile.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-default-model.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-short-jobs.py
+        python3 -I ansible/roles/openclaw-gateway/tests/test-coordinator-check.py
         bash ansible/roles/openclaw-gateway/tests/test-beta-config.sh
     - name: Mark these lane inputs as passed (unchanged-input reuse)
       if: ${{ success() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}

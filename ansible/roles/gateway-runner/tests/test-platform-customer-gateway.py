@@ -534,6 +534,7 @@ tofu() {
         self.assertEqual(seen["cmd"][:3], ["ansible-playbook", "playbooks/openclaw-gateway.yml", "--extra-vars"])
         self.assertEqual(seen["cmd"][4:], ["--check", "--diff"])
         self.assertEqual(seen["extra"]["customer"], "c0test")
+        self.assertEqual(seen["extra"]["openclaw_gateway_runner_mode"], "check")
         self.assertTrue(seen["extra"]["openclaw_gateway_ssh_ca"].startswith("ecdsa-sha2-nistp256 "))
         self.assertEqual(seen["extra"]["openclaw_gateway_support_expiry"], "20271112000000")
         # A check shares the box lock, so it gets its own checkout, removed after the run.

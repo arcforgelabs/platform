@@ -107,4 +107,5 @@
     - openclaw_gateway_customer.id == 'c235hc'
     - openclaw_gateway_customer.account == 'c235hc'
     - openclaw_gateway_customer.build | default('') == 'team-server'
+    - openclaw_gateway_runner_mode | default('') == ('check' if ansible_check_mode else 'apply')
     - coordinator_action != 'hold'
