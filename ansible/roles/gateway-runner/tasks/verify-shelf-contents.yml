@@ -1,0 +1,45 @@
+---
+- name: Require a root-owned shelf directory
+  ansible.builtin.stat:
+    path: "{{ installed_shelf }}"
+  register: platform_root
+  failed_when: >-
+    not platform_root.stat.isdir | default(false) or platform_root.stat.uid != 0 or
+    platform_root.stat.gid != 0 or platform_root.stat.mode != '0755'
+
+- name: Read all installed entries, including hidden and non-regular ones
+  ansible.builtin.find:
+    paths: "{{ installed_shelf }}"
+    hidden: true
+    recurse: true
+    file_type: any
+    get_checksum: true
+    checksum_algorithm: sha256
+  register: platform_entries
+
+- name: Require exactly the three reviewed subdirectories and the tool count
+  ansible.builtin.assert:
+    that:
+      - not platform_entries.skipped_paths
+      - platform_entries.matched == platform_shelf_all | length + 3
+      - >-
+        platform_entries.files | selectattr('isdir') | selectattr('uid', 'equalto', 0) | selectattr('gid', 'equalto', 0)
+        | selectattr('mode', 'equalto', '0755') | map(attribute='path') | sort ==
+        [installed_shelf ~ '/libexec', installed_shelf ~ '/libexec/platform-runner', installed_shelf ~ '/sbin']
+
+- name: Require each installed shelf tool to match its reviewed bytes and metadata
+  ansible.builtin.assert:
+    that:
+      - entry.isreg | default(false)
+      - entry.uid == 0 and entry.gid == 0 and entry.mode == item.mode
+      - entry.checksum == expected_checksum
+  vars:
+    path: "{{ installed_shelf }}/{{ tool_subpath }}"
+    entry: "{{ platform_entries.files | selectattr('path', 'equalto', path) | first | default({}) }}"
+    # #1607 differs from the selected shelf only in this helper.
+    expected_checksum: >-
+      {{ '874bd922c1abefb7e717d1ad93b4920491b5fea03a009456dd981ff072063b5d'
+         if installed_shelf != platform_shelf and item.dest == 'platform-customer-gateway' else reviewed_checksum }}
+  loop: "{{ platform_shelf_all }}"
+  loop_control:
+    label: "{{ item.dest }}"

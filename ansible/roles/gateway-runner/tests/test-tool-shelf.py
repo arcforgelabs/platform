@@ -188,11 +188,71 @@ class ToolShelf(unittest.TestCase):
             shutil.copyfile(REPO / item["src"], repo / item["src"])
         play = REPO / "ansible/playbooks/gateway-runner.yml"
         selected = {"target": "localhost", "platform_runner_release": "octopool-1626"}
+        # Model the fixed layout on an already installed gateway. Only the
+        # selected destination is writable; the old shelf is retained.
+        old = "16613ed291fabe040774b454d504f9cff45e87e3"
+        current = host.tools / "current"
+        for item in SHELF:
+            fixed = host.fixed(item)
+            fixed.parent.mkdir(parents=True, exist_ok=True)
+            on_shelf = host.shelf(old, item)
+            on_shelf.parent.mkdir(parents=True, exist_ok=True)
+            if item["dest"] == "platform-customer-gateway":
+                # Shallow CI checks out this one prior file. Local history also works offline.
+                fixture = REPO / ".test-shelf-1607" / item["src"]
+                on_shelf.write_bytes(fixture.read_bytes() if fixture.is_file() else subprocess.check_output(
+                    ["git", "show", f"{old_pin.decode().strip()}:{item['src']}"], cwd=REPO))
+            else:
+                shutil.copyfile(repo / item["src"], on_shelf)
+            on_shelf.chmod(int(item["mode"], 8))
+            if item["dest"] in PLAIN:
+                shutil.copy2(on_shelf, fixed)
+            else:
+                fixed.symlink_to(current / sub(item) / item["dest"])
+        for folder in [host.tools, host.sbin, host.libexec, *(p for p in host.tools.rglob("*") if p.is_dir())]:
+            folder.chmod(0o755)
+        current.symlink_to(host.tools / "releases" / old)
+        # The installer can read this 0700 file, but must never fix it.
+        token = host.libexec / "platform-github-token"
+        reviewed = token.read_bytes()
+        token.write_bytes(b"drift\n")
+        plan = host.libexec / "platform-plan-source"
+        plan.chmod(0o755)
+        with self.assertRaises(AssertionError) as refusal:
+            host.run(repo, selected, play)
+        for path in (token, plan):
+            self.assertIn(f"failed: [localhost] (item={path.name})", str(refusal.exception))
+        self.assertRegex(str(refusal.exception), r"changed=0\s")
+        self.assertEqual(stat.S_IMODE(plan.stat().st_mode), 0o755)
+        self.assertEqual(token.read_bytes(), b"drift\n")
+        self.assertEqual(host.current(), old)
+        self.assertEqual(list((host.tools / "releases").iterdir()), [current.resolve()])
+        self.assertEqual(pin.read_bytes(), old_pin)
+        token.write_bytes(reviewed)
+        plan.chmod(0o700)
+        old_helper = current.resolve() / "sbin/platform-customer-gateway"
+        old_bytes = old_helper.read_bytes()
+        old_helper.write_bytes(b"old shelf drift\n")
+        with self.assertRaisesRegex(AssertionError, r"failed: \[localhost\] \(item=platform-customer-gateway\)"):
+            host.run(repo, selected, play)
+        self.assertEqual(old_helper.read_bytes(), b"old shelf drift\n")
+        self.assertEqual(host.current(), old)
+        self.assertEqual(list((host.tools / "releases").iterdir()), [current.resolve()])
+        old_helper.write_bytes(old_bytes)
         host.run(repo, selected, play)
         self.assertEqual(host.current(), "4386f01ca91031c70b9b770cb719bdba5a3c588d")
         self.assertEqual(sha256((host.sbin / "platform-customer-gateway").read_bytes()).hexdigest(),
                          "63ae872a81a488e3a3f55d7f644dd45a670b703e8441229fcca246d2795f26a9")
         self.assertEqual(pin.read_bytes(), old_pin)
+        self.assertRegex(host.run(repo, selected, play), r"changed=0\s")
+        on_shelf = current.resolve() / "libexec/platform-runner/platform-github-token"
+        current.unlink()
+        current.symlink_to(host.tools / "releases" / old)
+        on_shelf.write_bytes(b"partial shelf\n")
+        with self.assertRaisesRegex(AssertionError, r"failed: \[localhost\] \(item=platform-github-token\)"):
+            host.run(repo, selected, play)
+        self.assertEqual(on_shelf.read_bytes(), b"partial shelf\n")
+        self.assertEqual(host.current(), old)
         pin.write_text(B + "\n")
         with self.assertRaisesRegex(AssertionError, "box user sync pin is missing or differs"):
             host.run(repo, selected, play)

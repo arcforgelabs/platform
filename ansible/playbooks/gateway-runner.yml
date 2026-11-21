@@ -33,5 +33,14 @@
               - platform_release_sync_pin.stat.uid == 0 and platform_release_sync_pin.stat.gid == 0
               - platform_release_sync_pin.stat.mode == '0644'
             fail_msg: "The #1607 box user sync pin is missing or differs; stop before changing the shelf."
+        - name: Verify the installed shelf and fixed paths before any role writes
+          ansible.builtin.include_role:
+            name: gateway-runner
+            tasks_from: verify-selected-shelf
+            apply: {tags: [always]}
+          vars:
+            tool_subpath: "{{ 'sbin' if item.dir == 'sbin' else 'libexec/platform-runner' }}/{{ item.dest }}"
+            reviewed_checksum: >-
+              {{ lookup('ansible.builtin.file', platform_runner_sources.get(item.dest, platform_repo_root ~ '/' ~ item.src), rstrip=False) | hash('sha256') }}
   roles:
     - role: gateway-runner
