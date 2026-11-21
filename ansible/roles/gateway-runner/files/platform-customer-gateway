@@ -192,7 +192,7 @@ import sys
 
 def classify(lines):
     messages = [line for line in lines if 'apparmor="DENIED"' in line
-                and re.search(r'\bcomm="(?:bwrap|codex-linux-sand|codex)"', line)]
+                and re.search(r'\bcomm="(?:bwrap|codex-linux-san|codex)"', line)]
     return {"matching_denials": len(messages),
             "net_admin": sum('capname="net_admin"' in line for line in messages),
             "userns_create": sum('operation="userns_create"' in line for line in messages)}

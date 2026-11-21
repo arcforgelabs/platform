@@ -349,6 +349,12 @@ tofu() {
             self.assertIn(expected, output.getvalue())
             self.assertNotIn("SYNTHETIC-SECRET", output.getvalue())
 
+    def test_audit_counts_kernel_truncated_codex_process_name(self):
+        ns = {"__name__": "audit_test"}
+        exec(pcg.BUBBLEWRAP_AUDIT, ns)
+        result = ns["classify"](['apparmor="DENIED" comm="codex-linux-san" capname="net_admin"'])
+        self.assertEqual(result, {"matching_denials": 1, "net_admin": 1, "userns_create": 0})
+
     def test_package_job_only_uses_the_pinned_box_and_exclusive_box_lock(self):
         for mode, marker, payload in (("bubblewrap-only", "already installed", pcg.BUBBLEWRAP_ONLY),
                                       ("bubblewrap-audit", "matching_denials", pcg.BUBBLEWRAP_AUDIT)):
