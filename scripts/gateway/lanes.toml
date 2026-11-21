@@ -169,6 +169,12 @@ why = "stop the Agent and withdraw host-local custody on the exact reviewed Team
 owner = "Samuel"
 control = "fixed host and strict pin; no other customer service or provider change"
 
+[job."customer-gateway.bubblewrap-audit"]
+lane = "named-go"
+why = "count recent kernel denials on c235hc without exposing journal text"
+owner = "Samuel"
+control = "exact reviewed wire, fixed host, bounded journal query, one named-go admission"
+
 [job."customer-gateway.bubblewrap-only"]
 lane = "named-go"
 why = "one-time bubblewrap package repair on c235hc without applying the customer role"

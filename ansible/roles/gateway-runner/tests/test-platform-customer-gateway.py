@@ -349,14 +349,26 @@ tofu() {
             self.assertIn(expected, output.getvalue())
             self.assertNotIn("SYNTHETIC-SECRET", output.getvalue())
 
+    def test_audit_counts_kernel_truncated_codex_process_name(self):
+        ns = {"__name__": "audit_test"}
+        exec(pcg.BUBBLEWRAP_AUDIT, ns)
+        result = ns["classify"](['apparmor="DENIED" comm="codex-linux-san" capname="net_admin"'])
+        self.assertEqual(result, {"matching_denials": 1, "net_admin": 1, "userns_create": 0})
+
     def test_package_job_only_uses_the_pinned_box_and_exclusive_box_lock(self):
+        for mode, marker, payload in (("bubblewrap-only", "already installed", pcg.BUBBLEWRAP_ONLY),
+                                      ("bubblewrap-audit", "matching_denials", pcg.BUBBLEWRAP_AUDIT)):
+            with self.subTest(mode=mode):
+                self.check_pinned_worker(mode, marker, payload)
+
+    def check_pinned_worker(self, mode, marker, payload):
         for matches in (False, True):
             rs, work, secrets = self.fake(customer_file="id: c235hc\nlogin: arcforge\n")
             unpack = rs.unpack
             reviewed_source = os.path.join(work, "reviewed-owner")
             with open(pcg.__file__) as source, open(reviewed_source, "w") as reviewed:
                 text = source.read()
-                reviewed.write(text if matches else text.replace("already installed", "different worker"))
+                reviewed.write(text if matches else text.replace(marker, "different worker"))
             # An in-flight process still holds its old literal after the shelf moves.
             current = os.path.join(work, "current-owner")
             os.symlink(reviewed_source, current)
@@ -374,7 +386,7 @@ tofu() {
                 self.assertIn("StrictHostKeyChecking=yes", cmd)
                 self.assertNotIn("svc-secret-1", " ".join(cmd))
                 self.assertEqual(kw["env"]["TUNNEL_SERVICE_TOKEN_SECRET"], "svc-secret-1")
-                self.assertTrue(kw["input"])
+                self.assertEqual(kw["input"], payload)
                 return types.SimpleNamespace(returncode=13)
 
             rs.unpack = prepare
@@ -382,7 +394,7 @@ tofu() {
             with self.patched(rs, work, secrets), mock.patch.object(pcg, "__file__", current), \
                     mock.patch.object(pcg, "customer_outputs", return_value=outputs), \
                     mock.patch.object(pcg.subprocess, "run", side_effect=run) as ssh:
-                self.assertEqual(pcg.main(["bubblewrap-only", "c235hc", SHA]), 13 if matches else 1)
+                self.assertEqual(pcg.main([mode, "c235hc", SHA]), 13 if matches else 1)
                 self.assertEqual(ssh.call_count, int(matches))
 
     def test_package_worker_commits_only_a_clean_single_install_under_lock(self):

@@ -236,6 +236,18 @@ accounts. It fills the tool shelf of that commit beside other jobs, and
 refuses with nothing done if the rest of the role would change; that commit
 then needs a full `role-run SHA`.
 
+### c235hc read-only Bubblewrap diagnostic
+
+The proposed Haven/Arc job `customer-bubblewrap-audit c235hc SHA` requires a
+one-time named-go admission for the exact reviewed wire. It uses the same
+box lock, pinned SSH host and reviewed-worker comparison as the package job
+below, but never calls APT or changes sandbox settings. After deployment,
+reproduce the failure as the ordinary gateway user immediately before the
+observation. The worker reads at most 128 kernel journal records from the
+preceding two minutes and emits counts, not messages. Zero matches do not
+rule out a denial; matches are not proof of which process caused this probe
+to fail. No local runner or policy change is authorized by the result.
+
 ### c235hc bubblewrap package repair (Deploy #1574)
 
 `customer-bubblewrap-only c235hc SHA` is a named-go job on Haven/Arc only.
