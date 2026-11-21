@@ -88,6 +88,36 @@ DRAFT_STEP = "A draft pull request starts its test run when it is marked ready"
 LANE_STEP = "Every selected lane passed"
 
 
+# The draft workflow skips these jobs entirely. If CI changes its job graph,
+# fail closed on cancelled runs until the new graph has been reviewed.
+DRAFT_SKIPPED = {
+    "preflight", "checks-roles", "checks-security-monitoring", "checks-ui",
+    "pr-failure-report", "checks-extensions", "lane-pass-markers", "checks-ui-sign-in",
+    "check-additional", "checks-workstation", "security-fast", "checks-customers-recommended-setup",
+}
+
+
+def require_cancelled_draft_jobs(run, gate):
+    endpoint = f"actions/runs/{run['id']}/attempts/{run['run_attempt']}/jobs?per_page=100"
+    pages = api(endpoint, "--paginate")
+    jobs = [job for page in pages for job in page["jobs"]]
+    require(all(page["total_count"] == len(jobs) for page in pages)
+            and len(jobs) == len(DRAFT_SKIPPED) + 1
+            and {job["name"] for job in jobs} == DRAFT_SKIPPED | {GATE}
+            and len({job["id"] for job in jobs}) == len(jobs),
+            "incomplete or unknown cancelled draft jobs")
+    for job in jobs:
+        require(job["run_id"] == run["id"] and job["run_attempt"] == run["run_attempt"]
+                and job["head_sha"] == run["head_sha"] and job["status"] == "completed",
+                "cancelled draft job identity mismatch")
+        if job["name"] == GATE:
+            require(job["id"] == gate["id"] and job["conclusion"] == "failure",
+                    "cancelled draft gate mismatch")
+        else:
+            require(job["conclusion"] == "skipped" and job["steps"] == [],
+                    "cancelled draft executed a non-gate job")
+
+
 def select_ready_gate(pr, head, checks):
     # Check-runs "latest" is per suite. Use the workflow inventory as well:
     # the current run may not have created its gate job yet.
@@ -105,11 +135,13 @@ def select_ready_gate(pr, head, checks):
         conclusion = check["conclusion"]
         ready = conclusion == "success"
         require(ready or run is not ordered[-1], f"{GATE} is not successful on {head}")
+        cancelled_draft = not ready and run is not ordered[-1] and run["conclusion"] == "cancelled"
         require(run["path"] == ".github/workflows/ci.yml" and run["event"] == "pull_request"
                 and run["repository"]["id"] == REPO_ID and run["head_sha"] == head
                 and [item["number"] for item in run["pull_requests"]] == [pr]
-                and run["status"] == "completed" and run["conclusion"] == conclusion
-                and check["conclusion"] == conclusion, "CI run is not a proven draft/ready transition")
+                and run["status"] == "completed" and (run["conclusion"] == conclusion or cancelled_draft), "CI run is not a proven draft/ready transition")
+        if cancelled_draft:
+            require_cancelled_draft_jobs(run, check)
         job = api(f"actions/jobs/{check['id']}")
         require(job["id"] == check["id"] and job["run_id"] == run["id"]
                 and job["run_attempt"] == run["run_attempt"] and job["head_sha"] == head
