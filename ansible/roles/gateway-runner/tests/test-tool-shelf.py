@@ -9,6 +9,7 @@ makes a skip fail). No network, no credentials.
 
     sudo python3 -I ansible/roles/gateway-runner/tests/test-tool-shelf.py
 """
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -75,7 +76,7 @@ class Host:
             dest.write_text(f"{item['dest']} {mark}\n")
         return repo
 
-    def run(self, repo: Path, more: dict | None = None) -> str:
+    def run(self, repo: Path, more: dict | None = None, playbook: Path | None = None) -> str:
         ansible = shutil.which("ansible-playbook")
         if ansible is None:
             skip("ansible-playbook is required")
@@ -84,7 +85,7 @@ class Host:
                  "platform_config_dir": str(self.config), **(more or {})}
         env = dict(os.environ, ANSIBLE_ROLES_PATH=str(REPO / "ansible/roles"),
                    ANSIBLE_NOCOLOR="1", ANSIBLE_RETRY_FILES_ENABLED="0")
-        out = subprocess.run([ansible, str(self.root / "play.yml"), "--tags", "shelf", "-e", json.dumps(extra)],
+        out = subprocess.run([ansible, str(playbook or self.root / "play.yml"), "-i", "localhost,", "-c", "local", "--tags", "shelf", "-e", json.dumps(extra)],
                              capture_output=True, text=True, env=env, cwd=self.root)
         if out.returncode:
             raise AssertionError(out.stdout + out.stderr)
@@ -175,6 +176,27 @@ class ToolShelf(unittest.TestCase):
         self.assertEqual(changed, ["Pin the box user sync to this role run's commit"])
         self.assertEqual((host.config / "box-users-sync.ref").read_text(), B + "\n")
         self.assertEqual([p.name for p in (host.tools / "releases").iterdir()], [a])
+
+    def test_octopool_host_release_changes_runner_not_the_timer_source(self):
+        host = self.host
+        pin = host.config / "box-users-sync.ref"
+        old_pin = b"aba85749b4943efe44e22c89d4331be5f578fefd\n"
+        pin.write_bytes(old_pin)
+        pin.chmod(0o644)
+        repo = host.checkout(B, "fixture")  # actual installer uses a 40-hex directory
+        for item in SHELF:
+            shutil.copyfile(REPO / item["src"], repo / item["src"])
+        play = REPO / "ansible/playbooks/gateway-runner.yml"
+        selected = {"target": "localhost", "platform_runner_release": "octopool-1626"}
+        host.run(repo, selected, play)
+        self.assertEqual(host.current(), "4386f01ca91031c70b9b770cb719bdba5a3c588d")
+        self.assertEqual(sha256((host.sbin / "platform-customer-gateway").read_bytes()).hexdigest(),
+                         "63ae872a81a488e3a3f55d7f644dd45a670b703e8441229fcca246d2795f26a9")
+        self.assertEqual(pin.read_bytes(), old_pin)
+        pin.write_text(B + "\n")
+        with self.assertRaisesRegex(AssertionError, "box user sync pin is missing or differs"):
+            host.run(repo, selected, play)
+        self.assertEqual(pin.read_text(), B + "\n")  # no repair of customer state
 
     def test_a_changed_mode_is_a_new_shelf(self):
         host = self.host

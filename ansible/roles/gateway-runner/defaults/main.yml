@@ -97,6 +97,7 @@ platform_deploy_key_owner: root
 platform_deploy_key_group: root
 
 # The repo checkout that holds versions.yaml and secrets/.
+platform_runner_sources: {}  # Ordinary roles install their own source.
 platform_repo_root: "{{ playbook_dir }}/../.."
 
 # Gateway operators (tasks/operators.yml): one account and one
