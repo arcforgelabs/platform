@@ -1,0 +1,9 @@
+---
+# Reviewed install layout and release pins, shared by prediction and installation.
+octopool_prefix: /opt/arcforge
+octopool_root: "{{ octopool_prefix }}/octopool"
+octopool_release: "{{ octopool_root }}/0.9.10"
+octopool_archive_sha256: 52c9e58d025bd36184d087ef437126165ecf934483f0f31d5249c29b90d1dc9f
+octopool_binary_sha256: c0309d85d0b015b6540ba6f4e52252b12c8ab4e8bc53d9694c9c97db78eb48fd
+octopool_instructions: "{{ openclaw_gateway_home }}/.openclaw/workspace/AGENTS.md"
+octopool_marker: "<!-- {mark} PLATFORM MANAGED OCTOPOOL ROUTING -->"
