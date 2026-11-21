@@ -24,9 +24,14 @@
       {% set ns = namespace(list='') -%}
       {% for t in platform_shelf_all -%}
       {% set ns.list = ns.list ~ t.dir ~ '/' ~ t.dest ~ ' ' ~ t.mode ~ ' '
-         ~ (lookup('ansible.builtin.file', platform_repo_root ~ '/' ~ t.src, rstrip=False) | hash('sha256')) ~ ';' -%}
+         ~ (lookup('ansible.builtin.file', platform_runner_sources.get(t.dest, platform_repo_root ~ '/' ~ t.src), rstrip=False) | hash('sha256')) ~ ';' -%}
       {% endfor -%}
       {{ ns.list | hash('sha256') }}
+
+- name: Require the complete shelf reviewed for the selected host release
+  ansible.builtin.assert:
+    that: platform_shelf | basename == '4386f01ca91031c70b9b770cb719bdba5a3c588d'
+  when: platform_runner_release is defined
 
 # Root-owned all the way down: platform-tofu refuses to run a tool from a
 # folder that another user can write.
@@ -48,7 +53,7 @@
 
 - name: Put each gateway tool on this run's shelf
   ansible.builtin.copy:
-    src: "{{ platform_repo_root }}/{{ item.src }}"
+    src: "{{ platform_runner_sources.get(item.dest, platform_repo_root ~ '/' ~ item.src) }}"
     dest: "{{ platform_shelf }}/{{ 'sbin' if item.dir == 'sbin' else 'libexec/platform-runner' }}/{{ item.dest }}"
     owner: root
     group: root
@@ -93,10 +98,11 @@
     owner: root
     group: root
     mode: "0644"
+  when: platform_runner_release is undefined  # Selected releases verify the existing pin before the role.
 
 - name: Keep the role run's own tools as plain files at their fixed paths
   ansible.builtin.copy:
-    src: "{{ platform_repo_root }}/{{ item.src }}"
+    src: "{{ platform_runner_sources.get(item.dest, platform_repo_root ~ '/' ~ item.src) }}"
     dest: "{{ platform_sbin_dir if item.dir == 'sbin' else platform_libexec_dir }}/{{ item.dest }}"
     owner: root
     group: root

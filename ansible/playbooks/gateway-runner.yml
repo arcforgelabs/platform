@@ -9,5 +9,29 @@
 - name: Install the platform runner on prod-forge-gateway
   hosts: "{{ target | default('prod-forge-gateway') }}"
   gather_facts: true
+  pre_tasks:
+    - name: Prepare the explicitly selected host release
+      when: platform_runner_release is defined
+      tags: [always]
+      block:
+        # Resolve desired bytes before any role task, including each half of tools-only.
+        - name: Select the host's reviewed runner release
+          ansible.builtin.set_fact:
+            platform_runner_sources: "{{ lookup('gateway_runner_release', platform_runner_release) }}"
+        # The user-sync timer can start customer jobs. Its existing #1607 pin is
+        # a prerequisite, not a file this runner release may advance or repair.
+        - name: Read the box user sync source identity
+          ansible.builtin.stat:
+            path: "{{ platform_config_dir }}/box-users-sync.ref"
+            checksum_algorithm: sha256
+          register: platform_release_sync_pin
+        - name: Require the unchanged box user sync pin for the runner release
+          ansible.builtin.assert:
+            that:
+              - platform_release_sync_pin.stat.isreg | default(false)
+              - platform_release_sync_pin.stat.checksum == 'a8fe3e9d4c979b26341684a879433b93040f333e659c39ac1d14c0f668e36549'
+              - platform_release_sync_pin.stat.uid == 0 and platform_release_sync_pin.stat.gid == 0
+              - platform_release_sync_pin.stat.mode == '0644'
+            fail_msg: "The #1607 box user sync pin is missing or differs; stop before changing the shelf."
   roles:
     - role: gateway-runner

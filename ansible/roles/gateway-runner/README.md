@@ -360,3 +360,36 @@ off/empty by default, and never shares Arc's account or authorized-keys file.
 Both use the unchanged fixed selector/sudo command set. Revoke removes only the
 selected trust/sudo files; shared helpers remain inert without account admission.
 See [source and gates](../../../docs/gateway-operator-route.md).
+
+### The prod-forge-gateway runner release for #1626
+
+Only this inventory host selects `octopool-1626`. Both a full role run and
+both phases of a tools run use the same three inputs: the Octopool customer
+helper, the #1607 forced command and the #1607 sudo template. The latter two
+still run through ordinary copy/template drift checks and sudo validation.
+The controller applies `releases/octopool-1626/release.diff` to temporary
+copies of this checkout's source with `/usr/bin/patch` and checks their
+SHA-256s. It needs neither a Git checkout nor a second download. A mismatch
+stops the release. Other inventory hosts keep the ordinary role. The full
+feature source stays available for a separately reviewed selection.
+
+For the exact reviewed cut on #1626, expect the shelf `16613ed291fabe040774b454d504f9cff45e87e3`
+to become `4386f01ca91031c70b9b770cb719bdba5a3c588d`. Only the customer
+helper changes among the 45 entries. Old shelves remain. The box user-sync
+timer must keep the root-owned #1607 ref; missing or different bytes or
+metadata stop the run. Never repair that pin as part of this release.
+`tools-run <reviewed-main-SHA>` is an installation, **not a dry run**: it
+creates a job record and a checkout, and sets the installed-commit floor
+before testing the non-shelf role. Require a clean non-shelf check; never
+substitute `role-run` after refusal. Verify the installed shelf, complete
+helper digest and pin before any separately approved customer check. There
+is no new operator command, grant, customer selector or timer activation.
+
+The host selection stays in later checkouts until explicitly changed in
+review. To undo, prepare a **newer main commit** whose selected package
+reproduces the verified #1607 bytes and shelf ID while keeping the timer
+pin and operator rules. Rehearse it against the installed state and use the
+same tools-only owner under a Deploy record. Do not remove the selection
+as an undo (that would choose the full features), install an old SHA, move
+`current` by hand, or reset the floor. Retire the selection only with a
+separate review of the complete replacement and the user-sync source.

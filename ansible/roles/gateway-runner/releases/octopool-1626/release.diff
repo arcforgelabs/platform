@@ -1,0 +1,120 @@
+--- a/files/platform-customer-gateway
++++ b/files/platform-customer-gateway
+@@ -14 +14 @@
+-apply         the same without --check; reviewed c235hc stage-only source runs only host credential staging
++apply         the same without --check
+@@ -187,35 +186,0 @@
+-BUBBLEWRAP_AUDIT = r'''import json
+-import re
+-import socket
+-import subprocess
+-import sys
+-
+-
+-def classify(lines):
+-    messages = [line for line in lines if 'apparmor="DENIED"' in line
+-                and re.search(r'\bcomm="(?:bwrap|codex-linux-san|codex)"', line)]
+-    return {"matching_denials": len(messages),
+-            "net_admin": sum('capname="net_admin"' in line for line in messages),
+-            "userns_create": sum('operation="userns_create"' in line for line in messages)}
+-
+-
+-def main():
+-    if len(sys.argv) != 1 or socket.gethostname() != "prod-gw-c235hc-01":
+-        return 2
+-    try:
+-        result = subprocess.run(
+-            ["/usr/bin/journalctl", "-q", "-k", "-b", "--since=-2min",
+-             "-n", "128", "--no-pager", "-o", "cat"], capture_output=True,
+-            timeout=5, check=True, env={"LC_ALL": "C"})
+-    except (OSError, subprocess.SubprocessError):
+-        print("kernel journal unavailable")
+-        return 1
+-    lines = result.stdout.decode(errors="replace").splitlines()
+-    print(json.dumps({"visible_lines": len(lines), **classify(lines)}))
+-    return 0
+-
+-
+-if __name__ == "__main__":
+-    sys.exit(main())
+-'''
+-
+@@ -298 +263 @@
+-    if (len(argv) == 3 and argv[0] in ("bubblewrap-only", "bubblewrap-audit", *ROBOFORGE_MODES)
++    if (len(argv) == 3 and argv[0] in ("bubblewrap-only", *ROBOFORGE_MODES)
+@@ -443,25 +407,0 @@
+-def stage_support_host(dest: str, env: dict) -> int:
+-    binding = roboforge_binding(dest, env)
+-    if binding["server_id"] != roboforge_provider_id(dest, env):
+-        raise ValueError("c235hc own-state binding and provider instance differ")
+-    run_env = pinned_c235hc_env(dest, env)
+-    inventory = {
+-        # The ordinary plays remain empty even with strict pattern checking.
+-        "customer_gateways": {"hosts": {}},
+-        "support_host_stage": {"hosts": {binding["host"]: {
+-            "ansible_host": "c235hc-ssh.arcforge.space", "ansible_user": "arcforge",
+-            "ansible_ssh_private_key_file": DEPLOY_KEY, "roboforge_server_id": binding["server_id"],
+-        }}},
+-    }
+-    with tempfile.NamedTemporaryFile(mode="w", suffix=".json", dir=dest) as stream:
+-        json.dump(inventory, stream)
+-        stream.flush()
+-        try:
+-            return subprocess.run(["ansible-playbook", "-i", stream.name, "playbooks/openclaw-gateway.yml",
+-                                   "--limit", "support_host_stage", "--tags", "support-host-stage"],
+-                                  cwd=os.path.join(dest, "ansible"), env=run_env, stdin=subprocess.DEVNULL,
+-                                  timeout=120).returncode
+-        except subprocess.TimeoutExpired:
+-            raise ValueError("support host staging timed out; reconcile the apply receipt") from None
+-
+-
+@@ -1113 +1053 @@
+-    fixed_bwrap_job = mode in ("bubblewrap-only", "bubblewrap-audit") and not (maintenance or team) and client == "c235hc" and sha != "main"
++    package_job = mode == "bubblewrap-only" and not (maintenance or team) and client == "c235hc" and sha != "main"
+@@ -1117 +1057 @@
+-            or (mode not in modes and not (fixed_bwrap_job or health_job or roboforge_job))):
++            or (mode not in modes and not (package_job or health_job or roboforge_job))):
+@@ -1179,0 +1120,3 @@
++        if (not (maintenance or team) and client == "c235hc" and mode in ("check", "apply")
++                and os.path.lexists(os.path.join(os.path.dirname(octopool), "support-host-stage"))):
++            raise ValueError("support host staging is not in this runner release")
+@@ -1182,2 +1125 @@
+-                    or login != "arcforge" or os.path.islink(octopool) or not os.path.isfile(octopool)
+-                    or os.path.lexists(os.path.join(os.path.dirname(octopool), "support-host-stage"))):
++                    or login != "arcforge" or os.path.islink(octopool) or not os.path.isfile(octopool)):
+@@ -1191,10 +1132,0 @@
+-        if mode == "apply" and not (maintenance or team) and client == "c235hc":
+-            selection = os.path.join(dest, "hosts/prod-gw-c235hc-01/support-host-stage")
+-            if os.path.lexists(selection):
+-                if (not named_source or repo != "arcforgelabs/platform" or account != "c235hc" or login != "arcforge"
+-                        or os.path.islink(selection) or not os.path.isfile(selection)):
+-                    raise ValueError("support host staging requires the fixed c235hc apply at a named Platform commit")
+-                with open(selection, "rb") as stream:
+-                    if stream.read(12) != b"stage-only\n":
+-                        raise ValueError("invalid support host staging selection")
+-                return stage_support_host(dest, env)
+@@ -1289,3 +1221 @@
+-        if fixed_bwrap_job:
+-            name, worker = (("BUBBLEWRAP_ONLY", BUBBLEWRAP_ONLY) if mode == "bubblewrap-only"
+-                            else ("BUBBLEWRAP_AUDIT", BUBBLEWRAP_AUDIT))
++        if package_job:
+@@ -1297,2 +1227,2 @@
+-                                and target.id == name for target in node.targets)]
+-            if len(literals) != 1 or not isinstance(literals[0], ast.Constant) or literals[0].value != worker:
++                                and target.id == "BUBBLEWRAP_ONLY" for target in node.targets)]
++            if len(literals) != 1 or not isinstance(literals[0], ast.Constant) or literals[0].value != BUBBLEWRAP_ONLY:
+@@ -1308 +1238 @@
+-                                  input=worker, text=True, env=ssh_env(outputs, env)).returncode
++                                  input=BUBBLEWRAP_ONLY, text=True, env=ssh_env(outputs, env)).returncode
+--- a/files/platform-operator-command
++++ b/files/platform-operator-command
+@@ -220 +220 @@
+-    bubblewrap = re.fullmatch(r"customer-(bubblewrap-only|bubblewrap-audit) c235hc ([0-9a-f]{40})", original)
++    bubblewrap = re.fullmatch(r"customer-bubblewrap-only c235hc ([0-9a-f]{40})", original)
+@@ -222 +222 @@
+-        return [("/usr/local/sbin/platform-customer-gateway", bubblewrap[1], "c235hc", bubblewrap[2])]
++        return [("/usr/local/sbin/platform-customer-gateway", "bubblewrap-only", "c235hc", bubblewrap[1])]
+--- a/templates/openclaw-operator-sudoers.j2
++++ b/templates/openclaw-operator-sudoers.j2
+@@ -38 +37,0 @@
+-arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-customer-gateway ^bubblewrap-audit c235hc [0-9a-f]{40}$
