@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Real role, localhost only. No release download, sudo, or installation.
+# Real role, localhost only. No release download or installation.
 set -euo pipefail
 roles=$(cd "$(dirname "$0")/../.." && pwd)
 work=$(mktemp -d)
@@ -51,4 +51,20 @@ grep -F "failed: [localhost] (item=$prefix)" "$work/refusal" >/dev/null || { cat
 test "$(readlink "$prefix")" = "$work/foreign"
 test ! -e "$work/foreign/octopool"
 cmp "$doc" "$work/original"
-echo 'PASS: read-only first-install plan; ambiguous block and redirected install path refused.'
+# Give the unprivileged installer group search access, but not the gateway user.
+# Only fixture construction needs root; never run the role as root.
+unlink "$prefix"
+sudo -n install -d -o root -g "$(id -gn)" -m 0710 "$prefix"
+trap 'rmdir "$prefix"; rm -rf "$work"' EXIT
+chmod 0711 "$work" "$home" "$home/.openclaw" "$home/.openclaw/workspace"
+chmod 0644 "$doc"
+test -x "$prefix"
+sudo -n -u nobody test ! -x "$prefix"
+if ANSIBLE_REMOTE_TEMP=/tmp ANSIBLE_PIPELINING=true "${check[@]}" -e openclaw_gateway_user=nobody > "$work/refusal" 2>&1; then
+  echo 'accepted install path inaccessible to the gateway user' >&2; exit 1
+fi
+grep -F "Cannot traverse Octopool directory: $prefix" "$work/refusal" >/dev/null || { cat "$work/refusal"; exit 1; }
+test "$(stat -c '%u:%a' "$prefix")" = '0:710'
+test ! -e "$prefix/octopool"
+cmp "$doc" "$work/original"
+echo 'PASS: read-only first-install plan; ambiguous block, redirected and inaccessible install paths refused.'
