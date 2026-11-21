@@ -363,14 +363,15 @@ See [source and gates](../../../docs/gateway-operator-route.md).
 
 ### The prod-forge-gateway runner release for #1626
 
-Only this inventory host selects `octopool-1626`. Both a full role run and
-both phases of a tools run use the same three inputs: the Octopool customer
-helper, the #1607 forced command and the #1607 sudo template. The latter two
-still run through ordinary copy/template drift checks and sudo validation.
-The controller applies `releases/octopool-1626/release.diff` to temporary
-copies of this checkout's source with `/usr/bin/patch` and checks their
-SHA-256s. It needs neither a Git checkout nor a second download. A mismatch
-stops the release. Other inventory hosts keep the ordinary role. The full
+Only this inventory host selects `octopool-1626`. Both phases of a tools run
+and the full play read the shelf list, fixed-path layout, and inputs from the
+retained #1607 checkout (`/var/lib/platform-role/aba85749b4943efe44e22c89d4331be5f578fefd`),
+not the ordinary shelf in the new checkout. The controller checks the #1607
+manifest and applies `releases/octopool-1626/release.diff` only to a temporary
+copy of the customer helper. The #1607 forced command and sudo template retain
+their SHA-256 checks and ordinary copy/template validation. No Git repository
+or second download is needed; a missing or different input stops the release.
+Other inventory hosts keep the ordinary role. The full
 feature source stays available for a separately reviewed selection.
 
 For the exact reviewed cut on #1626, expect the shelf `16613ed291fabe040774b454d504f9cff45e87e3`

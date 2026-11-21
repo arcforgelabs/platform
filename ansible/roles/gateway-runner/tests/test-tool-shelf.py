@@ -190,24 +190,35 @@ class ToolShelf(unittest.TestCase):
             shutil.copyfile(REPO / item["src"], repo / item["src"])
         play = REPO / "ansible/playbooks/gateway-runner.yml"
         selected = {"target": "localhost", "platform_runner_release": "octopool-1626"}
+        # platform-role-self retains a separate unpacked checkout per commit.
+        # Build the installed host from #1607, not the moving ordinary inputs.
+        base_sha = old_pin.decode().strip()
+        base = repo.parent / base_sha
+        def stage(relative):
+            fixture = REPO / ".test-shelf-1607" / relative
+            path = base / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(fixture.read_bytes() if fixture.is_file() else subprocess.check_output(
+                ["git", "show", f"{base_sha}:{relative}"], cwd=REPO))
+            return path
+        role = ROLE.relative_to(REPO)
+        defaults = yaml.safe_load(stage(role / "defaults/main.yml").read_bytes())
+        tools = defaults["platform_shelf_tools"] + [dict(t, dir="sbin", mode="0755") for t in defaults["platform_mint_scripts"]]
+        self.assertEqual(len(tools), 45)
+        stage(role / "files/platform-operator-command")
+        stage(role / "templates/openclaw-operator-sudoers.j2")
         # Model the fixed layout on an already installed gateway. Only the
         # selected destination is writable; the old shelf is retained.
         old = "16613ed291fabe040774b454d504f9cff45e87e3"
         current = host.tools / "current"
-        for item in SHELF:
+        for item in tools:
             fixed = host.fixed(item)
             fixed.parent.mkdir(parents=True, exist_ok=True)
             on_shelf = host.shelf(old, item)
             on_shelf.parent.mkdir(parents=True, exist_ok=True)
-            if item["dest"] == "platform-customer-gateway":
-                # Shallow CI checks out this one prior file. Local history also works offline.
-                fixture = REPO / ".test-shelf-1607" / item["src"]
-                on_shelf.write_bytes(fixture.read_bytes() if fixture.is_file() else subprocess.check_output(
-                    ["git", "show", f"{old_pin.decode().strip()}:{item['src']}"], cwd=REPO))
-            else:
-                shutil.copyfile(repo / item["src"], on_shelf)
+            shutil.copyfile(stage(item["src"]), on_shelf)
             on_shelf.chmod(int(item["mode"], 8))
-            if item["dest"] in PLAIN:
+            if item["dest"] in defaults["platform_shelf_plain"]:
                 shutil.copy2(on_shelf, fixed)
             else:
                 fixed.symlink_to(current / sub(item) / item["dest"])
@@ -263,6 +274,8 @@ class ToolShelf(unittest.TestCase):
         cache.write_bytes(caches[cache])
         host.run(repo, selected, play)
         self.assertEqual(host.current(), "4386f01ca91031c70b9b770cb719bdba5a3c588d")
+        self.assertEqual({p.relative_to(current.resolve()).as_posix() for p in current.resolve().rglob("*") if p.is_file()},
+                         {f"{sub(t)}/{t['dest']}" for t in tools})
         self.assertFalse(list(current.resolve().rglob("__pycache__")))
         self.assertEqual({p: p.read_bytes() for p in caches}, caches)
         self.assertEqual(sha256((host.sbin / "platform-customer-gateway").read_bytes()).hexdigest(),

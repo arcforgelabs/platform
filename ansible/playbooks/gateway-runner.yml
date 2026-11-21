@@ -17,7 +17,13 @@
         # Resolve desired bytes before any role task, including each half of tools-only.
         - name: Select the host's reviewed runner release
           ansible.builtin.set_fact:
-            platform_runner_sources: "{{ lookup('gateway_runner_release', platform_runner_release) }}"
+            platform_selected_inputs: "{{ lookup('gateway_runner_release', platform_runner_release, platform_repo_root) }}"
+        - name: Use the selected sources and layout instead of this checkout's ordinary shelf
+          ansible.builtin.set_fact:
+            platform_runner_sources: "{{ platform_selected_inputs.sources }}"
+            platform_shelf_tools: "{{ platform_selected_inputs.tools }}"
+            platform_mint_scripts: "{{ platform_selected_inputs.scripts }}"
+            platform_shelf_plain: "{{ platform_selected_inputs.plain }}"
         # The user-sync timer can start customer jobs. Its existing #1607 pin is
         # a prerequisite, not a file this runner release may advance or repair.
         - name: Read the box user sync source identity
