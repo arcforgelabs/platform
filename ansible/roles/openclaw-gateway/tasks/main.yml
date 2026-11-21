@@ -94,3 +94,17 @@
 
 - name: Acceptance checks
   ansible.builtin.import_tasks: checks.yml
+
+# Only a reviewed change to the host selection enables a lifecycle operation.
+# No config tag: shorter users, backup and repair jobs must not operate plugins.
+- name: Apply the team coordinator selection for a named single-box run
+  ansible.builtin.include_tasks: coordinator.yml
+  vars:
+    coordinator_action: "{{ lookup('ansible.builtin.file', role_path ~ '/files/c235hc-coordinator-action') | trim }}"
+  when:
+    - customer | default('') == 'c235hc'
+    - inventory_hostname == 'prod-gw-c235hc-01'
+    - openclaw_gateway_customer.id == 'c235hc'
+    - openclaw_gateway_customer.account == 'c235hc'
+    - openclaw_gateway_customer.build | default('') == 'team-server'
+    - coordinator_action != 'hold'

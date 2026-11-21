@@ -1,0 +1,7 @@
+# c235hc coordinator package: operator handoff (#1618)
+
+The default selection is hold. No package is published to a registry. The role contains the npm-pack archive of extensions/coordinator from Platform 09cb81279ac89a245109c8d5df85bbd4955640c1. Recreate with npm 11.19.1: npm pack --offline --ignore-scripts in that directory; compare SHA-256 05a588a4689ed90ae59cc23a2ae62e7864726a2ee51ecb678c43c3249d0aa173.
+
+Select install, disable or remove in files/c235hc-coordinator-action only by reviewed source change. Use the existing operator check for c235hc and its exact reviewed main SHA with passing CI. This is a full box check, not a plugin-only plan. Stop on unrelated effects, inventory/transport refusal, or archive mismatch. The role does not set worker bindings or enable the plugin. Confirm existing plugin provenance independently if inventory already contains this id: a version match is not a digest receipt.
+
+Arc owns the separate approved cut and activation, and must record the real tracked worker run, intended coordinator generation and resulting wake before broader tests. Prefer disable for rollback; remove additionally drops the package/config using the installed Gateway CLI. Neither operation restores the Gateway database or clears plugin-scoped state. Keep generation and run ledgers; do not uninstall other packages, reset state or change the paused timer. Live preservation and acceptance are not established by check mode.

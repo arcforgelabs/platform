@@ -1,0 +1,76 @@
+---
+- name: Require a reviewed operation and the pinned archive
+  vars:
+    archive: "{{ role_path }}/files/arcforgelabs-openclaw-coordinator-0.1.0.tgz"
+  ansible.builtin.assert:
+    that:
+      - coordinator_action in ['install', 'disable', 'remove']
+      - lookup('ansible.builtin.pipe', 'sha256sum -- ' ~ (archive | quote)).split()[0] == '05a588a4689ed90ae59cc23a2ae62e7864726a2ee51ecb678c43c3249d0aa173'
+
+- name: Check team plugin inventory without displaying the inventory
+  ansible.builtin.command:
+    argv: "{{ openclaw_gateway_cli + ['plugins', 'list', '--json'] }}"
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env }}"
+  check_mode: false
+  changed_when: false
+  no_log: true
+  register: coordinator_inventory
+
+- name: Select exact plugin
+  ansible.builtin.set_fact:
+    coordinator_matches: "{{ (coordinator_inventory.stdout | from_json).plugins | selectattr('id', 'equalto', 'arcforgelabs-coordinator') | list }}"
+  no_log: true
+
+- name: Reject duplicate or unexpected installed versions
+  ansible.builtin.assert:
+    that:
+      - coordinator_matches | length <= 1
+      - not coordinator_matches or coordinator_matches[0].version == '0.1.0'
+
+- name: Stage and verify an absent package before installation
+  when: coordinator_action == 'install' and not coordinator_matches and not ansible_check_mode
+  block:
+    - name: Copy reviewed archive to a fixed root-owned location
+      ansible.builtin.copy:
+        src: arcforgelabs-openclaw-coordinator-0.1.0.tgz
+        dest: /opt/arcforge-c235hc-coordinator-0.1.0.tgz
+        owner: root
+        group: root
+        mode: '0644'
+    - name: Read remote package checksum
+      ansible.builtin.stat:
+        path: /opt/arcforge-c235hc-coordinator-0.1.0.tgz
+        checksum_algorithm: sha256
+      register: coordinator_archive
+    - name: Require remote bytes to match the reviewed digest
+      ansible.builtin.assert:
+        that:
+          - coordinator_archive.stat.isreg
+          - coordinator_archive.stat.uid == 0
+          - coordinator_archive.stat.checksum == '05a588a4689ed90ae59cc23a2ae62e7864726a2ee51ecb678c43c3249d0aa173'
+    - name: Install without enabling or changing the timer
+      ansible.builtin.command:
+        argv: "{{ openclaw_gateway_cli + ['plugins', 'install', '/opt/arcforge-c235hc-coordinator-0.1.0.tgz', '--force', '--accept-capabilities', '--no-enable'] }}"
+      become: true
+      become_user: "{{ openclaw_gateway_user }}"
+      environment: "{{ openclaw_gateway_env }}"
+      changed_when: true
+
+- name: Disable or uninstall only the named package through the Gateway lifecycle
+  ansible.builtin.command:
+    argv: "{{ openclaw_gateway_cli + (['plugins', 'disable', 'arcforgelabs-coordinator'] if coordinator_action == 'disable' else ['plugins', 'uninstall', 'arcforgelabs-coordinator', '--force']) }}"
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env }}"
+  when:
+    - coordinator_matches | length == 1
+    - coordinator_action == 'remove' or (coordinator_action == 'disable' and coordinator_matches[0].enabled)
+    - not ansible_check_mode
+  changed_when: true
+
+- name: Report team-only check without running lifecycle mutations
+  ansible.builtin.debug:
+    msg: "c235hc coordinator action={{ coordinator_action }} present={{ coordinator_matches | length == 1 }}; no lifecycle command executed"
+  when: ansible_check_mode
