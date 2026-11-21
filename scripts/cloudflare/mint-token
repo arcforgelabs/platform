@@ -1387,6 +1387,15 @@ def stem_of(name: str) -> str:
     return re.sub(r"-\d{8}$", "", name)
 
 
+def rotation_files(env_dir, openbao_stacks):
+    for folder, _, files in sorted(os.walk(env_dir)):
+        for file in sorted(f for f in files if f.endswith(".env")):
+            if (os.path.relpath(folder, env_dir) in ("plan", "apply")
+                    and file.removesuffix(".env") in openbao_stacks):
+                continue  # Preserved migration fallback is no longer the owner.
+            yield os.path.join(folder, file)
+
+
 def find_homes(api: Api, tokens: list[dict], env_dir: str, is_root: bool, openbao_stacks: list = ()) -> tuple[dict, list]:
     """Where each live token sits in the env files: {token id: {path: {line name: kind}}}.
 
@@ -1397,24 +1406,19 @@ def find_homes(api: Api, tokens: list[dict], env_dir: str, is_root: bool, openba
     ids = {t["id"] for t in tokens}
     homes, problems = {}, []
     inputs = {}
-    for folder, _, files in sorted(os.walk(env_dir)):
-        for file in sorted(f for f in files if f.endswith(".env")):
-            if (os.path.relpath(folder, env_dir) in ("plan", "apply")
-                    and file.removesuffix(".env") in openbao_stacks):
-                continue  # Preserved migration fallback is no longer the owner.
-            path = os.path.join(folder, file)
-            try:
-                check_env_target(path, must_be_root=is_root, append=True)
-            except SystemExit:
-                problems.append({"env_file": path, "problem": "failed the env-file check (see stderr)"})
-                continue
-            with open(path) as f:
-                lines = f.read().splitlines()
-            if sum(line.partition("=")[0] == "CLOUDFLARE_API_TOKEN" for line in lines) > 1:
-                # A swap goes by line name: it would write one value over both lines.
-                problems.append({"env_file": path, "problem": "holds more than one CLOUDFLARE_API_TOKEN line"})
-                continue
-            inputs[path] = lines
+    for path in rotation_files(env_dir, openbao_stacks):
+        try:
+            check_env_target(path, must_be_root=is_root, append=True)
+        except SystemExit:
+            problems.append({"env_file": path, "problem": "failed the env-file check (see stderr)"})
+            continue
+        with open(path) as f:
+            lines = f.read().splitlines()
+        if sum(line.partition("=")[0] == "CLOUDFLARE_API_TOKEN" for line in lines) > 1:
+            # A swap goes by line name: it would write one value over both lines.
+            problems.append({"env_file": path, "problem": "holds more than one CLOUDFLARE_API_TOKEN line"})
+            continue
+        inputs[path] = lines
     for stack in openbao_stacks:
         for mode in ("plan", "apply"):
             path = f"kv-platform/stacks/{stack}/{mode}"
@@ -1474,26 +1478,26 @@ def rotate_preflight(a: argparse.Namespace, curl: str, now: datetime, stdin) -> 
             die(f"bad --only-file {file!r}: an env file under env_dir, as plan/<stack>.env; nothing changed")
     is_root = os.geteuid() == 0
     files, live, problems = 0, set(), []
-    for folder, _, names in sorted(os.walk(plan["env_dir"])):
-        for name in sorted(n for n in names if n.endswith(".env")):
-            path = os.path.join(folder, name)
-            files += 1
-            try:
-                check_env_target(path, must_be_root=is_root, append=True)
-            except SystemExit:
-                problems.append({"env_file": path, "problem": "failed the env-file check (see stderr)"})
-                continue
-            with open(path) as f:
-                values = [line.partition("=")[2] for line in f.read().splitlines() if line.partition("=")[0] == "CLOUDFLARE_API_TOKEN"]
-            if len(values) > 1:
-                problems.append({"env_file": path, "problem": "holds more than one CLOUDFLARE_API_TOKEN line"})
-                continue
-            for value in values:
-                found = verify_value(curl, ACCOUNT_ID, value)
-                if found.get("id") and found.get("status") == "active":
-                    live.add(os.path.relpath(path, plan["env_dir"]))
-                else:
-                    problems.append({"env_file": path, "problem": "CLOUDFLARE_API_TOKEN did not verify as a live token"})
+    if set(plan["openbao_stacks"]) != switched_stacks():
+        die("openbao_stacks in the rotation plan and the gateway's switched stacks differ; nothing changed")
+    for path in rotation_files(plan["env_dir"], plan["openbao_stacks"]):
+        files += 1
+        try:
+            check_env_target(path, must_be_root=is_root, append=True)
+        except SystemExit:
+            problems.append({"env_file": path, "problem": "failed the env-file check (see stderr)"})
+            continue
+        with open(path) as f:
+            values = [line.partition("=")[2] for line in f.read().splitlines() if line.partition("=")[0] == "CLOUDFLARE_API_TOKEN"]
+        if len(values) > 1:
+            problems.append({"env_file": path, "problem": "holds more than one CLOUDFLARE_API_TOKEN line"})
+            continue
+        for value in values:
+            found = verify_value(curl, ACCOUNT_ID, value)
+            if found.get("id") and found.get("status") == "active":
+                live.add(os.path.relpath(path, plan["env_dir"]))
+            else:
+                problems.append({"env_file": path, "problem": "CLOUDFLARE_API_TOKEN did not verify as a live token"})
     for file in a.only_file:
         if file not in live:
             problems.append({"env_file": os.path.join(plan["env_dir"], file),

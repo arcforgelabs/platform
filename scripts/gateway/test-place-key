@@ -37,6 +37,20 @@ class PlaceKeyTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
+    def test_docs_site_migration_preflight_validates_both_modes_without_api(self):
+        from unittest.mock import patch
+        for mode, permission in (("plan", "read"), ("apply", "write")):
+            target = mode + "/docs-site.env"
+            path = os.path.join(self.dir, target)
+            os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+            with patch.object(pk, "mint_module", side_effect=AssertionError("API called")):
+                for descriptor, expected in (("docs:secrets=" + permission, 0), ("different:secrets=write", 1)):
+                    with open(path, "w") as f:
+                        f.write("GITHUB_APP_PERMISSIONS=" + descriptor + "\n")
+                    os.chmod(path, 0o600)
+                    result = self.run_main(["--migrate-openbao", target, "--preflight"], "")
+                    self.assertEqual(result[0], expected, result)
+
     def test_a_stack_switched_to_openbao_takes_no_key_file_line(self):
         with open(self.sources, "w") as f:
             json.dump({"addresses": ["https://bao.example"], "stacks": {"tailscale": "openbao"}}, f)

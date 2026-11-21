@@ -127,12 +127,18 @@ def read_keys(addresses: list, token: str, mode: str, stack: str) -> object:
     raise Refused(f"no answer from OpenBao after {TRIES} tries of each voter ({last})")
 
 
-def admit(data: object, mode: str, allowed: str) -> dict:
+def admit(data: object, mode: str, allowed: str, stack: str = "") -> dict:
     """The whole object or nothing: allowed names, one-line values."""
     if not isinstance(data, dict) or not data:
         raise Refused("the stack's key object is empty or not an object")
     for key, value in data.items():
-        if key == "PLAN_REFRESH":
+        if key == "GITHUB_APP_PERMISSIONS":
+            expected = "docs:secrets=read" if mode == "plan" else "docs:secrets=write"
+            if stack != "docs-site" or value != expected:
+                raise Refused("unexpected mint descriptor for this stack and mode")
+        elif stack == "docs-site" and key == "GITHUB_TOKEN":
+            raise Refused("docs-site must mint its token")
+        elif key == "PLAN_REFRESH":
             if mode != "plan" or value != "false":
                 raise Refused("PLAN_REFRESH=false is the only form, and only in plan keys")
         elif not isinstance(key, str) or not re.fullmatch(allowed, key):
@@ -152,7 +158,7 @@ def keys(mode: str, stack: str, allowed: str) -> dict | None:
     token = trusted_file(TOKEN, pwd.getpwnam(AGENT_USER).pw_uid, 0o640).strip()
     if not token:
         raise Refused("the OpenBao Agent has no token")
-    return admit(read_keys(addresses, token, mode, stack), mode, allowed)
+    return admit(read_keys(addresses, token, mode, stack), mode, allowed, stack)
 
 
 def main(argv: list[str]) -> int:

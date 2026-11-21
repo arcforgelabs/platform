@@ -904,6 +904,23 @@ class MintTokenTest(unittest.TestCase):
                 return None, err.getvalue()
         return out.getvalue(), err.getvalue()
 
+    def test_preflight_never_opens_either_retained_docs_site_file(self):
+        self.rotation_setup()
+        self.switch("docs-site")
+        with open(self.plan, "a") as f:
+            f.write('openbao_stacks = ["docs-site"]\n')
+        os.mkdir(os.path.join(self.secrets, "apply"), 0o700)
+        retained = {os.path.join(self.secrets, m, "docs-site.env") for m in ("plan", "apply")}
+        open(os.path.join(self.secrets, "apply/docs-site.env"), "w").close()
+        real_open = open
+        def guarded(path, *args, **kwargs):
+            self.assertNotIn(path, retained)
+            return real_open(path, *args, **kwargs)
+        with unittest.mock.patch("builtins.open", side_effect=guarded):
+            out, err = self.preflight(["--only-file", "plan/console.env"])
+        self.assertIsNotNone(out, err)
+        self.assertEqual(json.loads(out)["env_files"], 2)
+
     def test_rotate_preflight_needs_no_master_and_finds_a_stale_env_file(self):
         self.rotation_setup()
         out, err = self.preflight(["--only-file", "plan/console.env"])

@@ -640,6 +640,8 @@ def direct_openbao(argv, stdin):
         die("stdin is too long")
     value = data.strip("\n")
     check_value(target, name, value)
+    if name == "GITHUB_APP_PERMISSIONS":
+        check_descriptor(target, value)
     values = {name: value}
     if name == "TAILSCALE_OAUTH_CLIENT_SECRET":
         pair = re.fullmatch(r"tskey-client-([A-Za-z0-9]+)-[A-Za-z0-9-]+", value)
@@ -651,12 +653,17 @@ def direct_openbao(argv, stdin):
 
 
 def check_openbao_name(target, name):
-    """A field in OpenBao follows every rule of a key file line (check_name).
-    GITHUB_APP_PERMISSIONS is a mint descriptor that platform-tofu turns into
-    a token from the key file only: it has no OpenBao form."""
     check_name(target, name)
-    if name == "GITHUB_APP_PERMISSIONS":
-        die("GITHUB_APP_PERMISSIONS has no OpenBao form; that stack keeps its key file")
+    if name == "GITHUB_APP_PERMISSIONS" and target not in ("plan/docs-site.env", "apply/docs-site.env"):
+        die("OpenBao mint descriptors are only enrolled for docs-site")
+    if name == "GITHUB_TOKEN" and target.endswith("/docs-site.env"):
+        die("docs-site stores a mint descriptor, never a token")
+
+
+def check_descriptor(target, value):
+    expected = "docs:secrets=read" if target.startswith("plan/") else "docs:secrets=write"
+    if value != expected:
+        die("unexpected docs-site mint descriptor for this mode")
 
 
 def migration_values(target, text):
@@ -672,15 +679,22 @@ def migration_values(target, text):
         if key == "PLAN_REFRESH":
             if not target.startswith("plan/") or value != "false":
                 die("PLAN_REFRESH=false is plan-only")
+        elif key == "GITHUB_APP_PERMISSIONS":
+            check_openbao_name(target, key)
+            check_descriptor(target, value)
+        elif key == "GITHUB_TOKEN" and target.endswith("/docs-site.env"):
+            die("migrate a descriptor, not a token")
         elif not STACK_NAME_RE.fullmatch(key):
             die("unsupported migration name; preserve file fallback")
         values[key] = value
+    if target.endswith("/docs-site.env") and "GITHUB_APP_PERMISSIONS" not in values:
+        die("docs-site migration requires its mode-specific mint descriptor")
     if not values:
         die("migration input empty")
     return values
 
 
-def migrate_openbao(target, secrets):
+def migrate_openbao(target, secrets, preflight=False):
     stack_path(target)
     folder = os.path.join(secrets, target.split("/")[0])
     check_folder(folder)
@@ -699,7 +713,10 @@ def migrate_openbao(target, secrets):
         os.close(held)
     if len(text) > MAX_INPUT * 16:
         die("migration input too large")
-    put_stack(target, migration_values(target, text), migrate=True)
+    values = migration_values(target, text)
+    if preflight:
+        return
+    put_stack(target, values, migrate=True)
     print(f"place-key: migrated {target}; old file PRESERVED; cutover requires empty plan")
 
 
@@ -713,11 +730,13 @@ def main(argv: list[str], stdin: str | None = None, secrets: str = SECRETS) -> N
                 check_file(os.path.join(secrets, args[1]))
             except FileNotFoundError:
                 die(f"no {os.path.join(secrets, args[1])}; nothing to migrate")
+            if args[1].endswith("/docs-site.env"):
+                migrate_openbao(args[1], secrets, preflight=True)
         elif len(args) == 3 and args[0] == "--openbao":
             check_openbao_name(args[1], args[2])
         else:
             die("--preflight is for one OpenBao placement or migration target")
-        print("place-key: input preflight passed; no value read, no API called")
+        print("place-key: input preflight passed; no API called")
         return
     if argv[:1] == ["--openbao"]:
         direct_openbao(argv[1:], stdin)

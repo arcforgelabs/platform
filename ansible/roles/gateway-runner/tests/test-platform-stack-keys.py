@@ -218,13 +218,13 @@ class PlatformTofu(unittest.TestCase):
         path.write_text(f"#!/bin/bash\necho \"$*\" >>{self.root}/called\nprintf '{output}'\nexit {code}\n")
         path.chmod(0o755)
 
-    def credentials(self, stack="logging", **env):
+    def credentials(self, stack="logging", mode="plan", **env):
         script = f"""set -euo pipefail
 die() {{ echo "platform-tofu: $*" >&2; exit 1; }}
 SECRETS={self.root}/secrets CONFIG={self.root}/config LIBEXEC={self.root}/libexec
 {self.allowed}
 {self.function}
-credentials plan {stack} {self.root}/out
+credentials {mode} {stack} {self.root}/out
 """
         done = subprocess.run(["bash", "-c", script], text=True, capture_output=True,
                               env={"PATH": os.environ["PATH"], **env})
@@ -235,6 +235,20 @@ credentials plan {stack} {self.root}/out
         self.helper(1)
         self.assertEqual(self.credentials()[:2], (0, "TF_VAR_from=file\n"))
         self.assertFalse((self.root / "called").exists())
+
+    def test_docs_site_mints_from_each_switched_descriptor_without_a_key_file(self):
+        (self.root / "config/stack-key-sources.json").touch()
+        mint = self.root / "libexec/platform-github-token"
+        mint.write_text('#!/bin/sh\nprintf "synthetic-%s" "$1"\n')
+        mint.chmod(0o700)
+        for mode, permission in (("plan", "read"), ("apply", "write")):
+            value = "docs:secrets=" + permission
+            obj = {"GITHUB_APP_PERMISSIONS": value}
+            self.assertEqual(k.admit(obj, mode, ALLOWED, "docs-site"), obj)
+            self.helper(0, "GITHUB_APP_PERMISSIONS=" + value + "\n")
+            self.assertEqual(self.credentials("docs-site", mode)[:2], (0, "GITHUB_TOKEN=synthetic-" + value + "\n"))
+        with self.assertRaises(k.Refused):
+            k.admit(obj, "plan", ALLOWED, "docs-site")
 
     def test_a_switched_stack_reads_openbao_and_an_unswitched_stack_its_file(self):
         (self.root / "config/stack-key-sources.json").write_text(MAP)
