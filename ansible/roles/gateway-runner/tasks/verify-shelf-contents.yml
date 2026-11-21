@@ -1,0 +1,54 @@
+---
+- name: Require root-owned shelf directories before looking inside them
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    get_mime: false
+    get_attributes: false
+    get_checksum: false
+  loop: ["{{ installed_shelf }}", "{{ installed_shelf }}/libexec", "{{ installed_shelf }}/libexec/platform-runner", "{{ installed_shelf }}/sbin"]
+  register: platform_root
+  failed_when: >-
+    not platform_root.stat.isdir | default(false) or platform_root.stat.uid != 0 or
+    platform_root.stat.gid != 0 or platform_root.stat.mode != '0755'
+
+# List only immediate children of the checked directories. Do not descend
+# into unrecognized subtrees, including a cache that has not been verified.
+- name: Read the entries in the reviewed shelf directories
+  ansible.builtin.find:
+    paths: "{{ platform_root.results | map(attribute='item') | list }}"
+    hidden: true
+    file_type: any
+    get_checksum: true
+    checksum_algorithm: sha256
+  register: platform_entries
+  failed_when: platform_entries.skipped_paths | length > 0
+
+- name: Require each installed shelf tool to match its reviewed bytes and metadata
+  ansible.builtin.assert:
+    that:
+      - entry.isreg | default(false)
+      - entry.uid == 0 and entry.gid == 0 and entry.mode == item.mode
+      - entry.checksum == expected_checksum
+  vars:
+    path: "{{ installed_shelf }}/{{ tool_subpath }}"
+    entry: "{{ platform_entries.files | selectattr('path', 'equalto', path) | first | default({}) }}"
+    # #1607 differs from the selected shelf only in this helper.
+    expected_checksum: >-
+      {{ '874bd922c1abefb7e717d1ad93b4920491b5fea03a009456dd981ff072063b5d'
+         if installed_shelf != platform_shelf and item.dest == 'platform-customer-gateway' else reviewed_checksum }}
+  loop: "{{ platform_shelf_all }}"
+  loop_control:
+    label: "{{ item.dest }}"
+
+- name: Verify optional runtime caches on the retained shelf only
+  verify_runner_pycache:
+    shelf: "{{ installed_shelf }}"
+  when: installed_shelf != platform_shelf
+  register: platform_runtime_cache
+
+- name: Reject every entry outside the reviewed shelf and verified runtime caches
+  ansible.builtin.assert:
+    that:
+      - >-
+        platform_entries.files | rejectattr('path', 'in', platform_runtime_cache.paths | default([])) | length
+        == platform_shelf_all | length + 3

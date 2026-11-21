@@ -10,32 +10,16 @@
 # content. A role run whose tools are the same as before finds its shelf
 # already there and changes nothing, so the file watch (rule 100312) sees a
 # new shelf only when a tool changes.
-- name: List the tools that go on the shelf
-  ansible.builtin.set_fact:
-    platform_shelf_all: >-
-      {{ platform_shelf_tools
-         + (platform_mint_scripts | map('combine', {'dir': 'sbin', 'mode': '0755'}) | list) }}
-
-- name: Name this role run's tool shelf by its tools
-  ansible.builtin.set_fact:
-    platform_shelf: "{{ platform_tools_dir }}/releases/{{ platform_shelf_id[:40] }}"
-  vars:
-    platform_shelf_id: >-
-      {% set ns = namespace(list='') -%}
-      {% for t in platform_shelf_all -%}
-      {% set ns.list = ns.list ~ t.dir ~ '/' ~ t.dest ~ ' ' ~ t.mode ~ ' '
-         ~ (lookup('ansible.builtin.file', platform_runner_sources.get(t.dest, platform_repo_root ~ '/' ~ t.src), rstrip=False) | hash('sha256')) ~ ';' -%}
-      {% endfor -%}
-      {{ ns.list | hash('sha256') }}
-
-- name: Require the complete shelf reviewed for the selected host release
-  ansible.builtin.assert:
-    that: platform_shelf | basename == '4386f01ca91031c70b9b770cb719bdba5a3c588d'
-  when: platform_runner_release is defined
+- name: Name the ordinary tool shelf (selected releases are prepared before the role)
+  ansible.builtin.include_tasks: name-shelf.yml
+  when: platform_runner_release is undefined
 
 # Root-owned all the way down: platform-tofu refuses to run a tool from a
 # folder that another user can write.
 - name: Make the shelf folders, owned by root
+  when: >-
+    platform_runner_release is undefined or
+    (not platform_existing_shelf.stat.exists and (item == platform_shelf or item.startswith(platform_shelf ~ '/')))
   ansible.builtin.file:
     path: "{{ item }}"
     state: directory
@@ -52,6 +36,7 @@
     - "{{ platform_libexec_dir }}"
 
 - name: Put each gateway tool on this run's shelf
+  when: platform_runner_release is undefined or not platform_existing_shelf.stat.exists
   ansible.builtin.copy:
     src: "{{ platform_runner_sources.get(item.dest, platform_repo_root ~ '/' ~ item.src) }}"
     dest: "{{ platform_shelf }}/{{ 'sbin' if item.dir == 'sbin' else 'libexec/platform-runner' }}/{{ item.dest }}"
@@ -75,6 +60,7 @@
     group: root
 
 - name: Link each fixed tool path through current
+  when: platform_runner_release is undefined
   ansible.builtin.file:
     src: "{{ platform_tools_dir }}/current/{{ 'sbin' if item.dir == 'sbin' else 'libexec/platform-runner' }}/{{ item.dest }}"
     dest: "{{ platform_sbin_dir if item.dir == 'sbin' else platform_libexec_dir }}/{{ item.dest }}"
@@ -101,6 +87,7 @@
   when: platform_runner_release is undefined  # Selected releases verify the existing pin before the role.
 
 - name: Keep the role run's own tools as plain files at their fixed paths
+  when: platform_runner_release is undefined
   ansible.builtin.copy:
     src: "{{ platform_runner_sources.get(item.dest, platform_repo_root ~ '/' ~ item.src) }}"
     dest: "{{ platform_sbin_dir if item.dir == 'sbin' else platform_libexec_dir }}/{{ item.dest }}"

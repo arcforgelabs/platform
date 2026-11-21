@@ -1,0 +1,66 @@
+---
+# This release may create its reviewed shelf and move current. Everything
+# already at a fixed path is a prerequisite, not something to converge.
+- name: Name the selected tool shelf
+  ansible.builtin.include_tasks: name-shelf.yml
+
+- name: Require the complete shelf reviewed for the selected host release
+  ansible.builtin.assert:
+    that: platform_shelf | basename == '4386f01ca91031c70b9b770cb719bdba5a3c588d'
+
+- name: Read the current shelf link without following it
+  ansible.builtin.stat:
+    path: "{{ platform_tools_dir }}/current"
+    get_checksum: false
+  register: platform_current_link
+
+- name: Require current to identify the previous or selected shelf
+  ansible.builtin.assert:
+    that:
+      - platform_current_link.stat.islnk | default(false)
+      - platform_current_link.stat.uid == 0 and platform_current_link.stat.gid == 0
+      - platform_current_link.stat.lnk_target in [platform_tools_dir ~ '/releases/16613ed291fabe040774b454d504f9cff45e87e3', platform_shelf]
+
+- name: Read the selected shelf directory without following it
+  ansible.builtin.stat:
+    path: "{{ platform_shelf }}"
+    get_checksum: false
+  register: platform_existing_shelf
+
+- name: Require the existing runner directories rather than changing them
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    get_checksum: false
+  loop: "{{ [platform_tools_dir, platform_tools_dir ~ '/releases', platform_sbin_dir, platform_libexec_dir] }}"
+  register: platform_directory
+  failed_when: >-
+    not platform_directory.stat.isdir | default(false) or platform_directory.stat.mode != '0755' or
+    platform_directory.stat.uid != 0 or platform_directory.stat.gid != 0
+
+- name: Require the reviewed fixed tool paths before changing the shelf
+  ansible.builtin.stat:
+    path: "{{ platform_sbin_dir if item.dir == 'sbin' else platform_libexec_dir }}/{{ item.dest }}"
+    checksum_algorithm: sha256
+    get_checksum: "{{ plain }}"
+    get_mime: false
+    get_attributes: false
+  loop: "{{ platform_shelf_all }}"
+  loop_control:
+    label: "{{ item.dest }}"
+  register: platform_fixed
+  vars:
+    plain: "{{ item.dest in platform_shelf_plain }}"
+    fixed: "{{ platform_fixed.stat }}"
+  failed_when: >-
+    not fixed.exists or fixed.uid != 0 or fixed.gid != 0 or
+    (plain and (not fixed.isreg or fixed.mode != item.mode or fixed.checksum != reviewed_checksum)) or
+    (not plain and (not fixed.islnk or fixed.lnk_target != platform_tools_dir ~ '/current/' ~ tool_subpath))
+
+# Recheck the source shelf, not just the name in current. Also refuse a
+# partial destination left by an interrupted run instead of completing it.
+- name: Verify the active shelf and any existing destination
+  ansible.builtin.include_tasks: verify-shelf-contents.yml
+  loop: >-
+    {{ ([platform_current_link.stat.lnk_target] + ([platform_shelf] if platform_existing_shelf.stat.exists else [])) | unique }}
+  loop_control:
+    loop_var: installed_shelf

@@ -375,7 +375,18 @@ feature source stays available for a separately reviewed selection.
 
 For the exact reviewed cut on #1626, expect the shelf `16613ed291fabe040774b454d504f9cff45e87e3`
 to become `4386f01ca91031c70b9b770cb719bdba5a3c588d`. Only the customer
-helper changes among the 45 entries. Old shelves remain. The box user-sync
+helper changes among the 45 entries. Before creating the destination or moving
+`current`, each installer phase uses its existing access to check the
+three fixed plain files (SHA-256, regular file, mode and owner), all 42 fixed
+link targets and owners, the installation directories and the active shelf's
+contents. On the retained #1607 shelf only, `sbin` and `libexec/platform-runner`
+may contain root-owned `0755` `__pycache__` directories. Each file must be a
+safe, single-link regular file for a known imported tool and match the host
+interpreter's unoptimized timestamp bytecode compiled from that verified tool.
+Unknown or stale cache entries stop the run; nothing deletes, imports or copies
+those entries. The installer does not reinstall the fixed files or links. An existing destination must contain
+exactly the reviewed files and directories; a partial or changed shelf is a
+refusal, not a repair. Old shelves remain untouched. The box user-sync
 timer must keep the root-owned #1607 ref; missing or different bytes or
 metadata stop the run. Never repair that pin as part of this release.
 `tools-run <reviewed-main-SHA>` is an installation, **not a dry run**: it

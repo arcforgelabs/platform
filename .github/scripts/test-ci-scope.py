@@ -503,7 +503,8 @@ class ToolShelfInputs(unittest.TestCase):
         defaults = (root / "ansible/roles/gateway-runner/defaults/main.yml").read_text()
         sources = re.findall(r"src: ([^,}\s]+)", defaults)
         self.assertGreater(len(sources), 10)
-        for src in sources + ["ansible/roles/gateway-runner/tests/test-tool-shelf.py",
+        for src in sources + ["ansible/playbooks/gateway-runner.yml",
+                              "ansible/roles/gateway-runner/tests/test-tool-shelf.py",
                               "ansible/roles/gateway-runner/tasks/shelf.yml"]:
             with self.subTest(src=src):
                 self.assertTrue(any(p.match(src) for p in pats), src)

@@ -10,6 +10,8 @@ makes a skip fail). No network, no credentials.
     sudo python3 -I ansible/roles/gateway-runner/tests/test-tool-shelf.py
 """
 from hashlib import sha256
+from importlib.machinery import SourceFileLoader
+from importlib.util import cache_from_source
 import json
 import os
 from pathlib import Path
@@ -188,11 +190,101 @@ class ToolShelf(unittest.TestCase):
             shutil.copyfile(REPO / item["src"], repo / item["src"])
         play = REPO / "ansible/playbooks/gateway-runner.yml"
         selected = {"target": "localhost", "platform_runner_release": "octopool-1626"}
+        # Model the fixed layout on an already installed gateway. Only the
+        # selected destination is writable; the old shelf is retained.
+        old = "16613ed291fabe040774b454d504f9cff45e87e3"
+        current = host.tools / "current"
+        for item in SHELF:
+            fixed = host.fixed(item)
+            fixed.parent.mkdir(parents=True, exist_ok=True)
+            on_shelf = host.shelf(old, item)
+            on_shelf.parent.mkdir(parents=True, exist_ok=True)
+            if item["dest"] == "platform-customer-gateway":
+                # Shallow CI checks out this one prior file. Local history also works offline.
+                fixture = REPO / ".test-shelf-1607" / item["src"]
+                on_shelf.write_bytes(fixture.read_bytes() if fixture.is_file() else subprocess.check_output(
+                    ["git", "show", f"{old_pin.decode().strip()}:{item['src']}"], cwd=REPO))
+            else:
+                shutil.copyfile(repo / item["src"], on_shelf)
+            on_shelf.chmod(int(item["mode"], 8))
+            if item["dest"] in PLAIN:
+                shutil.copy2(on_shelf, fixed)
+            else:
+                fixed.symlink_to(current / sub(item) / item["dest"])
+        for folder in [host.tools, host.sbin, host.libexec, *(p for p in host.tools.rglob("*") if p.is_dir())]:
+            folder.chmod(0o755)
+        current.symlink_to(host.tools / "releases" / old)
+        # The installer can read this 0700 file, but must never fix it.
+        token = host.libexec / "platform-github-token"
+        reviewed = token.read_bytes()
+        token.write_bytes(b"drift\n")
+        plan = host.libexec / "platform-plan-source"
+        plan.chmod(0o755)
+        with self.assertRaises(AssertionError) as refusal:
+            host.run(repo, selected, play)
+        for path in (token, plan):
+            self.assertIn(f"failed: [localhost] (item={path.name})", str(refusal.exception))
+        self.assertRegex(str(refusal.exception), r"changed=0\s")
+        self.assertEqual(stat.S_IMODE(plan.stat().st_mode), 0o755)
+        self.assertEqual(token.read_bytes(), b"drift\n")
+        self.assertEqual(host.current(), old)
+        self.assertEqual(list((host.tools / "releases").iterdir()), [current.resolve()])
+        self.assertEqual(pin.read_bytes(), old_pin)
+        token.write_bytes(reviewed)
+        plan.chmod(0o700)
+        old_helper = current.resolve() / "sbin/platform-customer-gateway"
+        old_bytes = old_helper.read_bytes()
+        old_helper.write_bytes(b"old shelf drift\n")
+        with self.assertRaisesRegex(AssertionError, r"failed: \[localhost\] \(item=platform-customer-gateway\)"):
+            host.run(repo, selected, play)
+        self.assertEqual(old_helper.read_bytes(), b"old shelf drift\n")
+        self.assertEqual(host.current(), old)
+        self.assertEqual(list((host.tools / "releases").iterdir()), [current.resolve()])
+        old_helper.write_bytes(old_bytes)
+        old_root = current.resolve()
+        caches = {}
+        # Exercise the #1607 extensionless SourceFileLoader path, not made-up
+        # .pyc names. get_code compiles the source without executing the tool.
+        mask = os.umask(0o022)
+        try:
+            for src in (old_helper, old_root / "libexec/platform-runner/platform-github-token"):
+                SourceFileLoader(src.name, str(src)).get_code(src.name)
+                cache = Path(cache_from_source(str(src)))
+                caches[cache] = cache.read_bytes()
+        finally:
+            os.umask(mask)
+        cache = next(iter(caches))
+        cache.write_bytes(caches[cache] + b"unexpected trailer")
+        with self.assertRaisesRegex(AssertionError, "Unexpected runtime cache bytes"):
+            host.run(repo, selected, play)
+        self.assertEqual(host.current(), old)
+        self.assertEqual(list(old_root.parent.iterdir()), [old_root])
+        self.assertEqual(cache.read_bytes(), caches[cache] + b"unexpected trailer")
+        cache.write_bytes(caches[cache])
         host.run(repo, selected, play)
         self.assertEqual(host.current(), "4386f01ca91031c70b9b770cb719bdba5a3c588d")
+        self.assertFalse(list(current.resolve().rglob("__pycache__")))
+        self.assertEqual({p: p.read_bytes() for p in caches}, caches)
         self.assertEqual(sha256((host.sbin / "platform-customer-gateway").read_bytes()).hexdigest(),
                          "63ae872a81a488e3a3f55d7f644dd45a670b703e8441229fcca246d2795f26a9")
         self.assertEqual(pin.read_bytes(), old_pin)
+        self.assertRegex(host.run(repo, selected, play), r"changed=0\s")
+        destination = current.resolve()
+        on_shelf = destination / "libexec/platform-runner/platform-github-token"
+        current.unlink()
+        current.symlink_to(host.tools / "releases" / old)
+        destination_cache = destination / "sbin/__pycache__"
+        destination_cache.mkdir(mode=0o755)
+        with self.assertRaisesRegex(AssertionError, "Reject every entry outside the reviewed shelf"):
+            host.run(repo, selected, play)
+        self.assertTrue(destination_cache.is_dir())
+        self.assertEqual(host.current(), old)
+        destination_cache.rmdir()
+        on_shelf.write_bytes(b"partial shelf\n")
+        with self.assertRaisesRegex(AssertionError, r"failed: \[localhost\] \(item=platform-github-token\)"):
+            host.run(repo, selected, play)
+        self.assertEqual(on_shelf.read_bytes(), b"partial shelf\n")
+        self.assertEqual(host.current(), old)
         pin.write_text(B + "\n")
         with self.assertRaisesRegex(AssertionError, "box user sync pin is missing or differs"):
             host.run(repo, selected, play)
