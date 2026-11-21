@@ -871,6 +871,7 @@ jobs:
         python3 -I ansible/roles/gateway-runner/tests/test-platform-key-window.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-go-claim.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-order-runner.py
+        PLATFORM_TEST_NO_SKIP=1 python3 -I ansible/roles/gateway-runner/tests/test-platform-stack-keys.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-github-token.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-box-users-sync.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-clawrouter.py
@@ -909,6 +910,12 @@ jobs:
         tar -xzf "$RUNNER_TEMP/age.tgz" -C "$RUNNER_TEMP" age/age age/age-keygen
         PATH="$RUNNER_TEMP:$RUNNER_TEMP/age:$PATH" python3 -I scripts/openbao/test-drill-token.py
         PATH="$RUNNER_TEMP:$RUNNER_TEMP/agent-venv/bin:$PATH" scripts/openbao/test-local.sh
+        # Stack keys (#756): the pinned bao CLI makes one CAS write, with no
+        # retry and no redirect replay, against a throwaway TLS server.
+        PATH="$RUNNER_TEMP:$PATH" python3 -I scripts/cloudflare/test-bao-cas-cli
+        # The Agent role admits only its enrolled machines, each with its own
+        # policy set: Haven, Aegis and the gateway's stack-key reader (#756).
+        PATH="$RUNNER_TEMP:$RUNNER_TEMP/venv/bin:$PATH" python3 scripts/openbao/test-agent-admission.py
         # The transit unseal box seals a second throwaway server (#675).
         PATH="$RUNNER_TEMP:$PATH" scripts/openbao/test-unseal-local.sh
         # #1216: peers.json outage repair of a leaderless cluster, then the stray root token revoke.

@@ -78,6 +78,56 @@ for p in "$REPO"/scripts/openbao/policies/*.hcl; do
 done
 bao auth enable -path=cert cert >/dev/null
 bao secrets enable -path=secret -version=2 kv >/dev/null
+
+# #756: the stack-key reader's token reads stack keys and nothing else, on a
+# real server, and the gateway's helper reads them over verified HTTPS.
+bao secrets enable -path=kv-platform -version=2 kv >/dev/null
+bao kv put kv-platform/stacks/synthetic/plan TF_VAR_example=synthetic-plan PLAN_REFRESH=false >/dev/null
+bao kv put kv-platform/stacks/synthetic/apply TF_VAR_example=synthetic-apply >/dev/null
+bao kv put secret/arc/probe value=not-for-the-reader >/dev/null
+reader="$(bao token create -policy=stack-key-reader -no-default-policy -field=token)"
+reader_refused() { # <what> <bao arguments...>: the reader's token must not do it
+  local what="$1"
+  shift
+  if BAO_TOKEN="$reader" bao "$@" >/dev/null 2>&1; then die "the stack-key reader could $what"; fi
+}
+reader_refused "write a stack key" write kv-platform/data/stacks/synthetic/plan - \
+  <<<'{"data": {"TF_VAR_example": "changed"}}'
+reader_refused "delete a stack key" delete kv-platform/data/stacks/synthetic/plan
+reader_refused "delete a stack's history" delete kv-platform/metadata/stacks/synthetic/plan
+reader_refused "list the stacks" list kv-platform/metadata/stacks
+reader_refused "read a path that is not plan or apply" read kv-platform/data/stacks/synthetic/other
+reader_refused "read another mount" read secret/data/arc/probe
+reader_refused "make a token" token create -policy=stack-key-reader
+[ "$(bao kv get -field=TF_VAR_example kv-platform/stacks/synthetic/plan)" = synthetic-plan ] ||
+  die "a refused reader call changed the stack key"
+BAO_TOKEN="$reader" bao token lookup >/dev/null || die "the reader cannot look up its own token (the Agent role's check)"
+READER="$reader" SSL_CERT_FILE="$work/localhost.crt" python3 -I - \
+  "$REPO/ansible/roles/gateway-runner/files/platform-stack-keys" <<'PY'
+import importlib.machinery, importlib.util, os, sys
+loader = importlib.machinery.SourceFileLoader("stack_keys", sys.argv[1])
+k = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+loader.exec_module(k)
+# A voter that is down comes first: the reader goes on to the next one.
+address, token, allowed = ["https://127.0.0.1:9", os.environ["BAO_ADDR"]], os.environ["READER"], r"^TF_VAR_[a-z0-9_]+$"
+assert k.admit(k.read_keys(address, token, "plan", "synthetic"), "plan", allowed) == {
+    "TF_VAR_example": "synthetic-plan", "PLAN_REFRESH": "false"}
+assert k.admit(k.read_keys(address, token, "apply", "synthetic"), "apply", allowed) == {
+    "TF_VAR_example": "synthetic-apply"}
+for stack, used in (("absent", token), ("synthetic", "not-a-token")):
+    try:
+        k.read_keys(address, used, "plan", stack)
+    except k.Refused:
+        continue
+    raise SystemExit(f"platform-stack-keys: the read of {stack} was not refused")
+PY
+BAO_TOKEN="$reader" bao token revoke -self >/dev/null
+if BAO_TOKEN="$reader" bao token lookup >/dev/null 2>&1; then die "the reader's token outlived its own revoke"; fi
+unset reader
+say "stack keys: the reader reads plan and apply only; the helper reads over HTTPS and admits the whole object"
+# Focused local proof avoids the unrelated long certificate-renewal drill.
+if [ "${1:-}" = --stack-keys-only ]; then exit 0; fi
+
 bao write auth/cert/certs/prod-forge-gateway certificate=@"$work/gateway.crt" \
   token_policies=platform-gateway >/dev/null
 GATEWAY_CERT="$work/gateway.crt" GATEWAY_KEY="$work/gateway.key"

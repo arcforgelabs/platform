@@ -33,6 +33,45 @@
     # Off-box copy); platform-staff-keycloak reads it.
     - "{{ platform_secrets_dir | dirname }}/staff-keycloak"
 
+# Stack keys in OpenBao (docs/stack-keys.md, platform#756). The map has stack
+# names only, no value. With no switched stack there is no map, and
+# platform-tofu does not call platform-stack-keys at all.
+- name: Refuse a stack key switch that the gateway cannot follow
+  ansible.builtin.assert:
+    that:
+      - platform_stack_key_sources is mapping
+      - platform_stack_key_sources.values() | reject('equalto', 'openbao') | list | length == 0
+      # The helper refuses the whole map for one name of another form, and
+      # then no stack can run.
+      - platform_stack_key_sources.keys() | reject('regex', '[a-z0-9][a-z0-9-]*', match_type='fullmatch') | list | length == 0
+      - platform_stack_key_sources.keys() | select('in', platform_stack_keys_file_only) | list | length == 0
+      # The stack that builds the OpenBao servers. With its keys in OpenBao
+      # only, a lost OpenBao could not be built again.
+      - "'prod-forge-openbao' not in platform_stack_key_sources"
+      - platform_stack_key_sources | length == 0 or platform_stack_keys_agent_enabled | bool
+      - platform_stack_keys_addresses is sequence and platform_stack_keys_addresses is not string
+      - platform_stack_keys_addresses | length > 0
+      - platform_stack_keys_addresses | reject('regex', 'https://[a-z0-9.-]+(:[0-9]+)?', match_type='fullmatch') | list | length == 0
+    fail_msg: >-
+      platform_stack_key_sources takes <stack name>: openbao only, needs the
+      stack-key Agent on, and takes neither prod-forge-openbao nor a stack of
+      platform_stack_keys_file_only
+
+- name: Write the stack key cutover map
+  ansible.builtin.copy:
+    content: "{{ {'addresses': platform_stack_keys_addresses, 'stacks': platform_stack_key_sources} | to_nice_json }}\n"
+    dest: "{{ platform_config_dir }}/stack-key-sources.json"
+    owner: root
+    group: root
+    mode: "0600"
+  when: platform_stack_key_sources | length > 0
+
+- name: Keep no cutover map while no stack is switched
+  ansible.builtin.file:
+    path: "{{ platform_config_dir }}/stack-key-sources.json"
+    state: absent
+  when: platform_stack_key_sources | length == 0
+
 # The repo and the credentials folder, for platform-github-token,
 # platform-role-self and the job scripts. The name stays from the retired
 # runner, so that no reader changes.

@@ -69,6 +69,20 @@ if ! bao secrets list -format=json | jq -e 'has("kv-admin/")' >/dev/null; then
   bao secrets enable -path=kv-admin -version=2 kv >/dev/null
 fi
 
+# Stack credentials have their own KV v2 mount, never secret/ or kv-admin/.
+if ! bao secrets list -format=json | jq -e 'has("kv-platform/")' >/dev/null; then
+  bao secrets enable -path=kv-platform -version=2 kv >/dev/null
+fi
+# Every write to a stack path names the version it read (check-and-set), by
+# the server's rule and not only by the scripts' habit.
+bao write kv-platform/config cas_required=true >/dev/null
+
+# A control-group read gates each direct console placement/migration batch.
+# Nonsecret sentinel; it is never a credential supplied to a provider.
+if ! bao kv get kv-admin/platform/stack-write >/dev/null 2>&1; then
+  bao kv put kv-admin/platform/stack-write token=approved-stack-write >/dev/null
+fi
+
 # Tokens live 15 minutes and cannot be renewed past that.
 ttl='{"token_ttl": "15m", "token_max_ttl": "15m", "token_explicit_max_ttl": "15m"}'
 # A person in Keycloak group staff-write or staff-approve, signed in through
@@ -123,7 +137,9 @@ bao write "$alias_path" name=staff-approve mount_accessor="$mint_accessor" canon
 # machine renews it with its own token (ansible/roles/openbao-agent).
 # <machine name>:<policy>:<no default policy>. Keep Haven's existing grants;
 # Aegis gets only its own renewal policy, not arc-read or default's cubbyhole.
-machines=(prod-arc-haven:arc-read:false prod-arc-maint-01:aegis-machine:true)
+# The gateway's stack-key reader (#756) gets only its own policy as well.
+machines=(prod-arc-haven:arc-read:false prod-arc-maint-01:aegis-machine:true
+  prod-forge-gateway-stacks:stack-key-reader:true)
 if [ "$roboforge_enabled" = true ]; then
   machines+=(prod-gw-c235hc-01:roboforge-machine:true)
 fi

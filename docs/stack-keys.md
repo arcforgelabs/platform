@@ -1,0 +1,209 @@
+# Stack keys in OpenBao (#756)
+
+A stack's keys are the provider keys that `platform-tofu` gives to OpenTofu
+for one stack: its plan keys (read-only) and its apply keys. Today each set
+is a root-only key file on prod-forge-gateway
+(`/etc/arcforge/secrets/platform/plan|apply/<stack>.env`). This document is
+the contract for holding them in OpenBao instead.
+
+**State: source only. Nothing is switched.** No stack reads OpenBao, the
+gateway has no stack-key Agent, and no key was moved. Each of those is its
+own reviewed change with a Deploy record and Samuel's own typed go, after the
+failover fix (#1168).
+
+## Where the keys are
+
+| What | Where |
+|---|---|
+| A stack's keys | KV v2 mount `kv-platform`, one object for each of `stacks/<stack>/plan` and `stacks/<stack>/apply`: environment names to one-line text values. API paths add `/data/` after the mount |
+| The write rule | The mount has `cas_required`: each write names the version it read |
+| State passphrases | Not here. They stay SOPS files (`secrets/tofu-state/`) |
+| The approval marker | `kv-admin/platform/stack-write`: a read of it needs one staff approval. It holds no key |
+
+## How a run reads them
+
+1. main names the switched stacks: `platform_stack_key_sources` in the
+   gateway-runner role, `<stack>: openbao`. The role writes them to
+   `/etc/arcforge/platform/stack-key-sources.json` (names only). With no
+   switched stack there is no file, and `platform-tofu` reads key files
+   exactly as before.
+2. `platform-tofu` (`credentials`) calls root's `platform-stack-keys <plan|apply>
+   <stack>` for every stack while that file exists.
+3. For a switched stack the helper reads `kv-platform/data/stacks/<stack>/<mode>`
+   over HTTPS from the voters in the map (the first one that answers), with the
+   token of the gateway's own OpenBao Agent. It admits the whole object or nothing: only the
+   names that `platform-tofu` allows, each value one line of text.
+4. The keys go to the same root-only file in `/run` that held a copy of the
+   key file, and the run goes on unchanged. Every job type is served: a plan
+   in its throwaway unit, apply, destroy-target, output, the order runner and
+   reviewed apply (saved plans), and a box's own workspace.
+5. **A switched stack never reads its old key file.** A sealed or unreachable
+   OpenBao, a refused read, a bad object or a missing token stops the run. A
+   server fault is tried three times; a refusal is final.
+
+A plan unit gets nothing new: no token, no certificate and no network path to
+OpenBao. It gets the plan keys as a systemd credential, as it does today.
+
+### The reader's identity
+
+The gateway runs a second, stock OpenBao Agent under the machine name
+`prod-forge-gateway-stacks` (the `openbao-agent` role, included by the
+gateway-runner role when `platform_stack_keys_agent_enabled` is true). It
+never uses the gateway's privileged certificate (`platform-gateway`).
+
+- Policy `stack-key-reader`, with no default policy: read
+  `stacks/+/plan` and `stacks/+/apply`, renew its own certificate, and look
+  up, renew and revoke its own token. No write, no list, no other mount, no
+  new token. The token lives one hour at most.
+- The token file `/run/openbao-agent/token` has no reader group members: only
+  root reads it. The Agent role refuses this identity with a token reader,
+  with a secret template, on another host, or with any other policy set.
+
+### Why the read is not response-wrapped
+
+Draft #771 wrapped each read and unwrapped it inside the unit. That design is
+not used:
+
+- Root holds the Agent token, so wrapping hid nothing from root.
+- The unit then needed a network path to the OpenBao host. Pull request code
+  runs in that unit; the direct read gives it no such path.
+- The newer root jobs apply a saved plan from a host path (order runner,
+  reviewed apply, box workspaces). A unit that runs from a tar stream cannot
+  serve them.
+
+### Limits to know before a switch
+
+- The reader's token reads the plan and apply keys of every stack. Root on
+  the gateway can read all of them, as root can read every key file today.
+- The keys are in a root-only file in `/run` (memory) for the length of the
+  run, as today.
+- The map names every Raft voter (the same list as the Agent role). The
+  helper asks the next voter when one is down or sealed, and an unsealed
+  standby sends the read on to the leader. The token still comes from the
+  Agent: with no voter in reach, or with the cluster not able to fail over
+  (#1168), a switched stack cannot plan or apply. The Agent's loopback proxy
+  is off on the gateway: nothing there uses it.
+- A switch moves a stack's `platform-tofu` reads only. Some tools read or
+  write a key file themselves (`platform-console`, `platform-gateway-widgets`,
+  `platform-octopool`, `platform-order-setup`, `platform-retire-worker`,
+  `platform-testbox`, the Keycloak and staff Keycloak scripts,
+  `team-tunnel-proof`). Their stacks are in `platform_stack_keys_file_only`,
+  and the role refuses to switch one. Change the tool, then take the stack off
+  the list in the same change.
+- A tool that takes the key file as an argument refuses a switched stack when
+  it runs: `--env-file` of both mint-token scripts (so `platform-stack-setup`
+  too), `vultr-place-keys`, and `place-key` (a line, and the source of
+  `--copy`). Such a stack gets its keys with `--openbao-path` or
+  `place-key --openbao`. `vultr-place-keys` has no OpenBao route yet: a stack
+  with a Vultr key from it stays on its file until it has one.
+- The promise "never reads its old key file" is a promise of the installed
+  tools. A role run (full or `tools`) from a commit before this change, or a
+  full run from a commit that no longer lists the stack, puts the gateway back
+  on that stack's key file. After the old file is deleted, such a run stops
+  with "no key file" and reads nothing.
+- With the Agent on, each role run signs in to OpenBao with the Agent's
+  certificate. This step is the last one of the role: with OpenBao down, a full
+  run installs every other part and then ends red, and a `tools` run is
+  refused (its check run fails). Use a full run then.
+- `platform_stack_keys_agent_enabled: false` does not stop an Agent that
+  runs. To take the Agent away is its own reviewed change.
+- `prod-forge-openbao` is never switched (the role refuses it). That stack
+  builds the OpenBao servers: with its keys in OpenBao only, a lost OpenBao
+  could not be built again. Its two key files stay, as the recovery copy.
+- A job with a key file of its own (`gateway-widgets-job/bootstrap.env`,
+  `order-setup-job/bootstrap.env`) keeps that file when its stack is
+  switched: the file holds the job's narrower key, not the stack's.
+- A stack whose key file holds `GITHUB_APP_PERMISSIONS` stays on its file:
+  that line is a mint descriptor, not a key, and has no OpenBao form.
+
+## Placing, minting and migrating
+
+Every write is one check-and-set merge by one writer (`cas_write` in
+mint-token): a single HTTP attempt with no retry and no redirect, a version
+receipt, and a readback when the answer is lost.
+
+- **`place-key --openbao plan|apply/<stack>.env NAME [--replace]`** reads the
+  value on stdin. It follows every rule of a key file line (which names exist,
+  which stack a name may go to, apply-only names, the form of the value), then
+  asks for one staff approval (the marker read), then writes. A check that
+  fails asks for no approval. A `TAILSCALE_OAUTH_CLIENT_SECRET` places its
+  client ID in the same write. `place-copied --openbao` uses this route.
+- **`place-key --migrate-openbao plan|apply/<stack>.env`** copies one key file
+  into a new path (`cas=0`). It never deletes, overwrites or prints, and the
+  old file stays. `--preflight` checks the names and the file with no value
+  read and no API call. The folder lock covers the file read only, not the
+  approval wait.
+- **`place-key <target> NAME`** (a key file line) is refused for a switched
+  stack: nothing would read it.
+- **`mint-token mint ... --openbao-path kv-platform/stacks/<stack>/<plan|apply>`**
+  adds the new token's names beside the names the path holds. A name that is
+  already there is refused and the new token is deleted. Only rotation
+  replaces a name. A name or a `--set` value that the reader would refuse stops
+  the run before the token request.
+- **Rotation** (`openbao_stacks` in `docs/secrets/cloudflare-rotation.toml`):
+  for a listed stack the OpenBao paths are the owner, and its kept key files
+  in `plan/` and `apply/` are not read or changed. List a stack there in the
+  same change that switches it: rotation stops, with no change, while that
+  list and the gateway's cutover map name different stacks.
+
+**The approval is a script rule, not a server rule.** The gateway's
+privileged certificate can write the stack paths directly; OpenBao does not
+tie the marker read to the write. A server-side control group on the write
+paths is a separate design.
+
+### When a write is not known to have landed
+
+| Outcome | What the script does |
+|---|---|
+| The server refused this one attempt (wrong version, no permission) and the path is unchanged | Nothing was written. mint-token deletes the new token. Exit 1 |
+| The answer was lost, and the readback shows the new values at a higher version | The write landed. Success |
+| Anything else: no readback, a changed version, a different object | Not known. The new token is **kept**, the report names it, and mint exits 4. place-key says the key may be placed. Read the path's version before any retry or revoke |
+
+mint's exit 3 still means a token can exist with no home, and a caller may
+answer it with a revoke. Exit 4 is never answered with a revoke. Two writers
+on one path: the second one's refusal arrives with a changed version, so it
+is exit 4 for that writer.
+
+A log writer (`TF_VAR_push_*`) is an outside consumer. Rotation reports
+`consumer_delivery_required` and exits 3 for it without a mint, a swap or a
+revoke: its own job changes both stream destinations and proves delivery
+first.
+
+## The switch of one stack
+
+1. **Install, all off.** A role run from main installs the tools. No stack
+   is switched and the Agent is off.
+2. **Staff ceremony.** `platform-openbao staff` makes the mount, the reader
+   policy, the certificate role and the marker.
+3. **Agent on.** A reviewed change sets `platform_stack_keys_agent_enabled`.
+   The next role run issues the certificate and starts the Agent. Record the
+   certificate's dates in the register.
+4. **Keys in.** Migrate both key files of the stack, or place each name. The
+   files stay.
+5. **Switch.** A reviewed change sets `<stack>: openbao`, lists the stack in
+   `openbao_stacks`, and updates its register rows. After the role run, a plan
+   of the stack must show no change, and a run with OpenBao refused must stop.
+6. **Delete the old files.** Later, a named delete of each file with Samuel's
+   own approval. Revoke an old provider key only after its consumers moved.
+
+Undo before step 6: a reviewed change takes the stack out of
+`platform_stack_key_sources`. Compare the key versions first: the file can be
+older than the OpenBao path.
+
+## Proof, and what has none yet
+
+- `ansible/roles/gateway-runner/tests/test-platform-stack-keys.py`: the real
+  `credentials()` of platform-tofu never falls back for a switched stack; the
+  helper's admission, exact path and transport rules; the file-only list; the
+  role's own map tasks, run by ansible-playbook.
+- `scripts/openbao/test-local.sh` (a real OpenBao 2.7.1): the reader's token
+  reads plan and apply and is refused a write, a delete, a list, another
+  mount and a new token; the helper reads over verified HTTPS.
+- `scripts/openbao/test-agent-admission.py`: the Agent role admits the reader
+  only on the gateway, with its one policy.
+- `scripts/cloudflare/test-bao-cas-cli`: the pinned CLI makes one write
+  attempt and never replays a redirect.
+
+No live proof exists: the Agent on the real gateway, a read during a voter
+failure, a no-change plan after a switch, or a rotation that reaches its
+consumers. No live key was touched.

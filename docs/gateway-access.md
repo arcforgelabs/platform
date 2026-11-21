@@ -985,3 +985,15 @@ coordinator slot. A fix in the job's own files runs under that go.
 Drafts and remaining gates: deploy-drafts/openbao-raft/record.md. Customer commands,
 runtime secret-delivery changes (#756/#758) and bootstrap/logging (#748) have
 separate owners; this section changes none of their command contracts.
+
+### Stack keys in OpenBao (#756; source only)
+
+Nothing is switched: no stack reads OpenBao, and the gateway has no stack-key
+Agent. [Stack keys in OpenBao](stack-keys.md) owns the contract: where the
+keys are, how `platform-tofu` reads a switched stack (root's
+`platform-stack-keys`, never the old key file after the switch), the reader's
+own Agent identity, `place-key --openbao`, `place-key --migrate-openbao`,
+the mint writer and the steps of one stack's switch.
+[Draft Deploy record and queue](deploy-drafts/stack-keys-756.md) is not an
+approval. No key file or provider key is removed by any of this. Commands
+still take main; saved allow rules do not change.

@@ -149,12 +149,24 @@ state_passphrase() { # <stack name> <out file>
 
 # The stack's credentials, as an env file with allowlisted names only.
 credentials() { # <plan|apply> <stack name> <out file>
-  local file="$SECRETS/$1/$2.env" key value
+  local file="$SECRETS/$1/$2.env" key value token rc=0 own=false
   if [ "${PLATFORM_TOFU_JOB:-}" = gateway-widgets ] && [ "$2" = bootstrap ]; then
-    file="$SECRETS/gateway-widgets-job/bootstrap.env"
+    file="$SECRETS/gateway-widgets-job/bootstrap.env" own=true
   fi
   if [ "${PLATFORM_TOFU_JOB:-}" = order-setup ] && [ "$2" = bootstrap ]; then
-    file="$SECRETS/order-setup-job/bootstrap.env"
+    file="$SECRETS/order-setup-job/bootstrap.env" own=true
+  fi
+  # A stack that main switched to OpenBao (docs/stack-keys.md): its keys come
+  # from there, to the same root-only file in /run. After the switch a
+  # refused read stops the run; the old key file is never a fallback. A job
+  # with a key file of its own (above) keeps that file: it is not the stack's.
+  if ! $own && { [ -e "$CONFIG/stack-key-sources.json" ] || [ -L "$CONFIG/stack-key-sources.json" ]; }; then
+    "$LIBEXEC/platform-stack-keys" "$1" "$2" "$ALLOWED" >"$3.source" || rc=$?
+    case "$rc" in
+      0) file="$3.source" ;;
+      3) ;; # not switched: the stack's key file, below
+      *) die "OpenBao gave no $1 keys for $2; a switched stack never reads its old key file" ;;
+    esac
   fi
   [ -f "$file" ] || die "no $file; the stack has no $1 keys on this host"
   : >"$3"
@@ -164,7 +176,9 @@ credentials() { # <plan|apply> <stack name> <out file>
       if [ "$1" = plan ] && [[ "$value" == *=write* ]]; then
         die "$file asks for a write permission; plan keys are read-only"
       fi
-      printf 'GITHUB_TOKEN=%s\n' "$("$LIBEXEC/platform-github-token" "$value")" >>"$3"
+      token="$("$LIBEXEC/platform-github-token" "$value")" || die "GitHub token mint failed"
+      [ -n "$token" ] || die "GitHub token mint returned nothing"
+      printf 'GITHUB_TOKEN=%s\n' "$token" >>"$3"
       continue
     fi
     if [ "$key" = PLAN_REFRESH ]; then
@@ -231,6 +245,7 @@ sandbox() { # <plan> <stack> <stack name> <checkout>
     -p LoadCredential="provider:$tmp/provider.env" \
     -p LoadCredential="state-passphrase:$tmp/state-passphrase" \
     -p InaccessiblePaths=/etc/arcforge \
+    -p InaccessiblePaths=-/etc/openbao-agent \
     -p TemporaryFileSystem=/run:ro \
     -p BindReadOnlyPaths=/run/systemd/resolve/stub-resolv.conf \
     -p InaccessiblePaths=-/var/lib/tailscale \
