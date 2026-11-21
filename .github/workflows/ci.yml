@@ -1157,6 +1157,8 @@ jobs:
         sudo apt-get install -y -qq python3-venv python3-yaml python3-jinja2 python3-cryptography python3-packaging python3-resolvelib
         python3 scripts/install-ansible "$RUNNER_TEMP/venv"
         PATH="$RUNNER_TEMP/venv/bin:$PATH" bash ansible/roles/openclaw-gateway/tests/test-recommended-setup.sh
+    - name: Octopool first-install check predicts release, link and instructions without installing
+      run: PATH="$RUNNER_TEMP/venv/bin:$PATH" bash ansible/roles/openclaw-gateway/tests/test-octopool-check.sh
     - name: Internal profile guards and beta schema
       run: |
         export PATH="$RUNNER_TEMP/venv/bin:$PATH"

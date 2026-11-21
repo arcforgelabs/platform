@@ -1,63 +1,146 @@
 ---
+- name: Require real, root-controlled Octopool directories wherever they already exist
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    get_checksum: false
+    get_mime: false
+  loop:
+    - "{{ octopool_prefix }}"
+    - "{{ octopool_root }}"
+    - "{{ octopool_release }}"
+  register: octopool_directory
+  failed_when: >-
+    octopool_directory.stat.exists and not
+    (octopool_directory.stat.isdir and octopool_directory.stat.uid == 0
+     and not octopool_directory.stat.wgrp and not octopool_directory.stat.woth)
+
+# get_url in check mode makes a HEAD request and needs a real destination
+# directory. Neither it nor unarchive can verify bytes that aren't there yet.
+- name: Predict missing Octopool release files and refuse unexpected existing files
+  ansible.builtin.stat:
+    path: "{{ octopool_release }}/{{ item.file }}"
+    checksum_algorithm: sha256
+    get_mime: false
+  loop:
+    - {file: octopool.tar.gz, mode: '0644', sha256: "{{ octopool_archive_sha256 }}"}
+    - {file: octopool, mode: '0755', sha256: "{{ octopool_binary_sha256 }}"}
+  loop_control:
+    label: "{{ octopool_release }}/{{ item.file }}"
+  register: octopool_artifact
+  changed_when: ansible_check_mode and not octopool_artifact.stat.exists
+  failed_when: >-
+    octopool_artifact.stat.exists and not
+    (octopool_artifact.stat.isreg and octopool_artifact.stat.nlink == 1
+     and octopool_artifact.stat.uid == 0 and octopool_artifact.stat.gid == 0
+     and octopool_artifact.stat.mode == item.mode and octopool_artifact.stat.checksum == item.sha256)
+
+- name: "Predict the stable link {{ octopool_root }}/octopool -> {{ octopool_release }}/octopool or verify the existing link"
+  ansible.builtin.stat:
+    path: "{{ octopool_root }}/octopool"
+    get_checksum: false
+    get_mime: false
+  register: octopool_link
+  changed_when: ansible_check_mode and not octopool_link.stat.exists
+  failed_when: >-
+    octopool_link.stat.exists and not
+    (octopool_link.stat.islnk and octopool_link.stat.lnk_target == octopool_release + '/octopool'
+     and octopool_link.stat.executable and octopool_link.stat.uid == 0 and octopool_link.stat.gid == 0)
+
+# blockinfile assumes its markers are paired and ordered. Never let an
+# ambiguous section, or a redirected path, turn into edits to unrelated text.
+- name: Check release path access and agent instruction markers as the gateway user
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - -c
+      - |
+        import os
+        import sys
+        from pathlib import Path
+        # The trailing /. requires search permission even on the final directory.
+        # ENOENT is expected on first install; EACCES is not a missing suffix.
+        try:
+            os.stat(sys.argv[3] + '/.')
+        except FileNotFoundError:
+            pass
+        except PermissionError:
+            sys.exit(f"Cannot traverse Octopool directory: {sys.argv[3]}")
+        path = Path(sys.argv[1])
+        if path.resolve() != path or not path.is_file() or path.stat().st_nlink != 1:
+            sys.exit("Expected an existing, unlinked regular AGENTS.md at the managed path")
+        marker = sys.argv[2].encode()
+        expected = [marker.replace(b'{mark}', side) + b'\n' for side in (b'BEGIN', b'END')]
+        markers = [line for line in path.read_bytes().splitlines(True) if b'PLATFORM MANAGED OCTOPOOL ROUTING' in line]
+        if markers and markers != expected:
+            sys.exit("Refusing ambiguous Octopool routing markers in AGENTS.md")
+      - "{{ octopool_instructions }}"
+      - "{{ octopool_marker }}"
+      - "{{ octopool_release }}"
+  changed_when: false
+  check_mode: false  # read-only; validate before any install writes in both modes
+
 - name: Create the managed Octopool release directory
   ansible.builtin.file:
-    path: /opt/arcforge/octopool/0.9.10
+    path: "{{ octopool_release }}"
     state: directory
     owner: root
     group: root
     mode: "0755"
 
-- name: Fetch the pinned Octopool Linux amd64 release
-  ansible.builtin.get_url:
-    url: https://github.com/openclaw/octopool/releases/download/v0.9.10/octopool_0.9.10_linux_amd64.tar.gz
-    dest: /opt/arcforge/octopool/0.9.10/octopool.tar.gz
-    checksum: sha256:52c9e58d025bd36184d087ef437126165ecf934483f0f31d5249c29b90d1dc9f
-    owner: root
-    group: root
-    mode: "0644"
-
-- name: Extract only the Octopool executable
-  ansible.builtin.unarchive:
-    src: /opt/arcforge/octopool/0.9.10/octopool.tar.gz
-    dest: /opt/arcforge/octopool/0.9.10
-    remote_src: true
-    include: [octopool]
-    owner: root
-    group: root
-    mode: "0755"
+- name: Install and verify the pinned release before publishing its path
   when: not ansible_check_mode
+  block:
+    - name: Fetch the pinned Octopool Linux amd64 release
+      ansible.builtin.get_url:
+        url: https://github.com/openclaw/octopool/releases/download/v0.9.10/octopool_0.9.10_linux_amd64.tar.gz
+        dest: "{{ octopool_release }}/octopool.tar.gz"
+        checksum: "sha256:{{ octopool_archive_sha256 }}"
+        owner: root
+        group: root
+        mode: "0644"
 
-- name: Verify the exact installed Octopool binary
-  ansible.builtin.stat:
-    path: /opt/arcforge/octopool/0.9.10/octopool
-    checksum_algorithm: sha256
-  register: octopool_binary
-  when: not ansible_check_mode
+    - name: Extract only the Octopool executable
+      ansible.builtin.unarchive:
+        src: "{{ octopool_release }}/octopool.tar.gz"
+        dest: "{{ octopool_release }}"
+        creates: "{{ octopool_release }}/octopool"
+        remote_src: true
+        include: [octopool]
+        owner: root
+        group: root
+        mode: "0755"
 
-- name: Require the verified Octopool executable before publishing its path
-  ansible.builtin.assert:
-    that:
-      - octopool_binary.stat.isreg | default(false)
-      - octopool_binary.stat.uid == 0
-      - octopool_binary.stat.mode == '0755'
-      - octopool_binary.stat.checksum == 'c0309d85d0b015b6540ba6f4e52252b12c8ab4e8bc53d9694c9c97db78eb48fd'
-  when: not ansible_check_mode
+    - name: Inspect the installed executable after extraction
+      ansible.builtin.stat:
+        path: "{{ octopool_release }}/octopool"
+        checksum_algorithm: sha256
+      register: octopool_binary
 
-- name: Publish the explicit managed Octopool path without shadowing gh
-  ansible.builtin.file:
-    path: /opt/arcforge/octopool/octopool
-    src: /opt/arcforge/octopool/0.9.10/octopool
-    state: link
-    owner: root
-    group: root
-  when: not ansible_check_mode
+    - name: Require the verified Octopool executable before publishing its path
+      ansible.builtin.assert:
+        that:
+          - octopool_binary.stat.isreg | default(false)
+          - octopool_binary.stat.uid == 0 and octopool_binary.stat.gid == 0
+          - octopool_binary.stat.mode == '0755' and octopool_binary.stat.nlink == 1
+          - octopool_binary.stat.checksum == octopool_binary_sha256
+
+    - name: Publish the explicit managed Octopool path without shadowing gh
+      ansible.builtin.file:
+        path: "{{ octopool_root }}/octopool"
+        src: "{{ octopool_release }}/octopool"
+        state: link
+        follow: false
+        owner: root
+        group: root
 
 - name: Manage only the GitHub routing section of the existing agent instructions
   become: true
   become_user: "{{ openclaw_gateway_user }}"
   ansible.builtin.blockinfile:
-    path: "{{ openclaw_gateway_home }}/.openclaw/workspace/AGENTS.md"
+    path: "{{ octopool_instructions }}"
     create: false
-    marker: "<!-- {mark} PLATFORM MANAGED OCTOPOOL ROUTING -->"
+    marker: "{{ octopool_marker }}"
     insertbefore: BOF
     block: "{{ lookup('ansible.builtin.file', role_path + '/files/octopool-agent-instructions.md') }}"
