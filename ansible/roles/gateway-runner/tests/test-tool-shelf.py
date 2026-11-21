@@ -10,6 +10,8 @@ makes a skip fail). No network, no credentials.
     sudo python3 -I ansible/roles/gateway-runner/tests/test-tool-shelf.py
 """
 from hashlib import sha256
+from importlib.machinery import SourceFileLoader
+from importlib.util import cache_from_source
 import json
 import os
 from pathlib import Path
@@ -239,15 +241,45 @@ class ToolShelf(unittest.TestCase):
         self.assertEqual(host.current(), old)
         self.assertEqual(list((host.tools / "releases").iterdir()), [current.resolve()])
         old_helper.write_bytes(old_bytes)
+        old_root = current.resolve()
+        caches = {}
+        # Exercise the #1607 extensionless SourceFileLoader path, not made-up
+        # .pyc names. get_code compiles the source without executing the tool.
+        mask = os.umask(0o022)
+        try:
+            for src in (old_helper, old_root / "libexec/platform-runner/platform-github-token"):
+                SourceFileLoader(src.name, str(src)).get_code(src.name)
+                cache = Path(cache_from_source(str(src)))
+                caches[cache] = cache.read_bytes()
+        finally:
+            os.umask(mask)
+        cache = next(iter(caches))
+        cache.write_bytes(caches[cache] + b"unexpected trailer")
+        with self.assertRaisesRegex(AssertionError, "Unexpected runtime cache bytes"):
+            host.run(repo, selected, play)
+        self.assertEqual(host.current(), old)
+        self.assertEqual(list(old_root.parent.iterdir()), [old_root])
+        self.assertEqual(cache.read_bytes(), caches[cache] + b"unexpected trailer")
+        cache.write_bytes(caches[cache])
         host.run(repo, selected, play)
         self.assertEqual(host.current(), "4386f01ca91031c70b9b770cb719bdba5a3c588d")
+        self.assertFalse(list(current.resolve().rglob("__pycache__")))
+        self.assertEqual({p: p.read_bytes() for p in caches}, caches)
         self.assertEqual(sha256((host.sbin / "platform-customer-gateway").read_bytes()).hexdigest(),
                          "63ae872a81a488e3a3f55d7f644dd45a670b703e8441229fcca246d2795f26a9")
         self.assertEqual(pin.read_bytes(), old_pin)
         self.assertRegex(host.run(repo, selected, play), r"changed=0\s")
-        on_shelf = current.resolve() / "libexec/platform-runner/platform-github-token"
+        destination = current.resolve()
+        on_shelf = destination / "libexec/platform-runner/platform-github-token"
         current.unlink()
         current.symlink_to(host.tools / "releases" / old)
+        destination_cache = destination / "sbin/__pycache__"
+        destination_cache.mkdir(mode=0o755)
+        with self.assertRaisesRegex(AssertionError, "Reject every entry outside the reviewed shelf"):
+            host.run(repo, selected, play)
+        self.assertTrue(destination_cache.is_dir())
+        self.assertEqual(host.current(), old)
+        destination_cache.rmdir()
         on_shelf.write_bytes(b"partial shelf\n")
         with self.assertRaisesRegex(AssertionError, r"failed: \[localhost\] \(item=platform-github-token\)"):
             host.run(repo, selected, play)
