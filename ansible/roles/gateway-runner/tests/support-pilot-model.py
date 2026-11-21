@@ -117,9 +117,12 @@ class Pilot:
             raise Denied("pilot has no current applied grant")
         return row[0]
 
+    def verify_workload(self, attestation, fields):
+        self.verify(self.attestor, attestation, "workload", SUBJECT, AUDIENCE, *fields)
+
     def reserve(self, revision, generation, approval, keyprint, deadline, attestation, touch):
         fields = (self.target, revision, generation, approval, keyprint, deadline)
-        self.verify(self.attestor, attestation, "workload", SUBJECT, AUDIENCE, *fields)
+        self.verify_workload(attestation, fields)
         self.verify(self.approver, touch, "attended", SUBJECT, AUDIENCE, *fields)
         with self.transaction() as db:
             grant_deadline = self.current(db, revision, generation)
