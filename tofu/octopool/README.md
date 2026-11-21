@@ -146,3 +146,23 @@ Do not call source delivery full deployment; #891 stays open until these pass.
 Stop ingress by restoring serve_hostname=false through its protected input and
 admitted apply; it removes only the custom-domain attachment. Retain D1, DOs and
 R2 data. No destructive rollback, credential rewind or automated data restore.
+
+## Team Gateway host routing
+
+The c235hc role installs the verified Octopool client at
+`/opt/arcforge/octopool/octopool` and manages one marked block in the existing
+agent workspace AGENTS.md. It preserves the rest of the file. The instructions
+select supported public reads in normal host work; no scheduler, PATH change,
+repository-specific launcher, or new credential is required.
+
+After the reviewed c235hc cut, start a fresh host Codex session in the enrolled
+agent workspace. Ask for public repository metadata without specifying the
+command, then verify that Codex loaded the managed block and used the stable
+client. Record the successful response and client-filtered route/cache stats.
+Cache hits prove body reuse, not avoided upstream requests. Verify private reads,
+protected fresh exact-head checks and native Sessions-board reads separately.
+
+For rollback, first remove the managed AGENTS.md block (same marker, state
+absent) through a reviewed cut, then remove the stable symlink. Retain the
+versioned executable and archive unless confirmed unused. No credentials,
+relay state, or unrelated instructions should change.
