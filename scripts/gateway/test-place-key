@@ -899,6 +899,18 @@ class PlaceKeyTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("closed to group and others", err)
 
+    def test_boat_key_is_private_and_never_echoed(self):
+        target = "boat-console/api-key"
+        value = "synthetic-" * 4
+        code, out, err = self.run_main([target], value)
+        self.assertEqual(code, 0)
+        self.assertNotIn(value, out + err)
+        self.assertEqual(self.read(os.path.join(self.dir, target)), value + "\n")
+        self.assertEqual(os.stat(os.path.join(self.dir, target)).st_mode & 0o777, 0o600)
+        self.assertEqual(os.stat(os.path.join(self.dir, "boat-console")).st_mode & 0o777, 0o700)
+        self.assertEqual(self.run_main([target], value)[0], 1)
+        self.assertEqual(self.run_main([target, "--replace"], value + "\n" + value)[0], 1)
+
 
 if __name__ == "__main__":
     unittest.main()
