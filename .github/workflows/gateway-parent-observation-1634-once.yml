@@ -1,0 +1,39 @@
+name: Gateway fixture parent observation 1634 (once)
+on:
+  push:
+    branches: [proof/1634-fixture-parent-observation-01]
+permissions:
+  contents: read
+jobs:
+  observe:
+    if: github.event.created && !github.event.deleted && github.event.before == '0000000000000000000000000000000000000000' && github.event.repository.private && github.repository == 'arcforgelabs/platform' && github.repository_id == '1409878220' && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 64
+          persist-credentials: false
+      - name: Check pinned baseline, architecture and capacity
+        run: |
+          set -eu
+          b=b64268c43544f711e35c4dc3ef69820e70564f24
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-list --parents -n1 HEAD)" = "$GITHUB_SHA $b"
+          /usr/bin/python3 -IB docs/deploy-drafts/gateway-1634/observe/admit.py
+          git diff --exit-code --quiet "$b" HEAD -- . ':(exclude)docs/deploy-drafts/gateway-1634/observe/**' ':(exclude).github/workflows/gateway-parent-observation-1634-once.yml'
+          git diff --exit-code --quiet HEAD -- .
+          git cat-file -e 'aba85749b4943efe44e22c89d4331be5f578fefd^{commit}'
+          test "$(id -u)" != 0
+          test "$(uname -m)" = x86_64
+          test "$(df -PB1 "$RUNNER_TEMP" | awk 'NR==2 {print $4}')" -ge 10737418240
+      - name: Stage host tools and test without booting
+        run: |
+          set -eu
+          bash docs/deploy-drafts/gateway-1634/observe/host-tools.sh
+          /usr/bin/python3 -B docs/deploy-drafts/gateway-1634/observe/test_trust.py -q
+          /usr/bin/python3 -B docs/deploy-drafts/gateway-1634/guest/test_fixture.py -q
+          /usr/bin/python3 -B docs/deploy-drafts/gateway-1634/observe/test_observe.py -q
+      - name: Observe signed unbooted image and original smoke once
+        run: /usr/bin/python3 -B docs/deploy-drafts/gateway-1634/observe/job.py
