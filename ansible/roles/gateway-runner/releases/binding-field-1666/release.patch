@@ -1,0 +1,34 @@
+--- a/files/platform-customer-gateway
++++ b/files/platform-customer-gateway
+@@ -344,15 +344,22 @@
+         raise ValueError("c235hc own-state read failed")
+     try:
+         boxes = json.loads(outcome.stdout)
+-        box = boxes["c235hc"]
+-        if (set(boxes) != {"c235hc"} or box["account"] != "c235hc" or box["host"] != "prod-gw-c235hc-01"
+-                or box["ssh_hostname"] != "c235hc-ssh.arcforge.space" or box["linode_id"] is not None):
+-            raise ValueError
+-        server = box["server_id"]
+-        if not isinstance(server, str) or not UUID.fullmatch(server):
+-            raise ValueError
+-    except (KeyError, TypeError, ValueError):
+-        raise ValueError("c235hc own-state binding is absent or does not match the reviewed Team instance") from None
++    except (json.JSONDecodeError, TypeError, ValueError):
++        raise ValueError("c235hc own-state binding mismatch: output") from None
++    if not isinstance(boxes, dict) or set(boxes) != {"c235hc"} or not isinstance(boxes.get("c235hc"), dict):
++        raise ValueError("c235hc own-state binding mismatch: box set") from None
++    box = boxes["c235hc"]
++    server = box.get("server_id")
++    checks = (
++        ("account", box.get("account") == "c235hc"),
++        ("host", box.get("host") == "prod-gw-c235hc-01"),
++        ("ssh hostname", box.get("ssh_hostname") == "c235hc-ssh.arcforge.space"),
++        ("linode id", "linode_id" in box and box["linode_id"] is None),
++        ("server id", isinstance(server, str) and bool(UUID.fullmatch(server))),
++    )
++    failed = [name for name, ok in checks if not ok]
++    if failed:
++        raise ValueError("c235hc own-state binding mismatch: " + ", ".join(failed)) from None
+     return {"box": "c235hc", "account": "c235hc", "host": box["host"], "server_id": server}
+ 
+ 

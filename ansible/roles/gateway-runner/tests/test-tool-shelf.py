@@ -351,6 +351,21 @@ class ToolShelf(unittest.TestCase):
         )
         self.assertRegex(host.run(repo, audit, play), r"changed=0\s")
 
+        binding = {**selected, "platform_runner_release": "binding-field-1666"}
+        audit_bytes = {
+            item['dest']: host.shelf(host.current(), item).read_bytes() for item in tools}
+        host.run(repo, binding, play)
+        self.assertEqual(
+            {item['dest'] for item in tools
+             if host.shelf(host.current(), item).read_bytes() != audit_bytes[item['dest']]},
+            {"platform-customer-gateway"},
+        )
+        self.assertIn(b"c235hc own-state binding mismatch:", host.shelf(host.current(), next(
+            item for item in tools if item['dest'] == 'platform-customer-gateway')).read_bytes())
+        self.assertRegex(host.run(repo, binding, play), r"changed=0\s")
+        current.unlink()
+        current.symlink_to(host.tools / "releases" / "63038a8c37e3e59c8bce2a93946ccd5e35e4f3ae")
+
         boat = {**selected, "platform_runner_release": "boat-key-1645"}
         audit_shelf = current.resolve()
         old_place_key = audit_shelf / "sbin/place-key"
