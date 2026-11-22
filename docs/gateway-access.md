@@ -304,6 +304,21 @@ sandbox, never direct platform-tofu sudo. The Arc-only
 test box; its secret tasks are `no_log`): no apply, `users`, other box or
 `main` alias. They add no apply permission or
 secret grant to Arc or Aegis; see the [bounded plan activation checklist](gateway-operator-route.md#bounded-read-only-console-and-keycloak-plans-1020).
+For [Deploy #1646](https://github.com/arcforgelabs/platform/issues/1646), the
+attended `samuel` account can run `sudo /usr/local/sbin/platform-leak-guard-read`
+with no arguments. This uses the installed App to mint a short-lived token for
+`arcforgelabs/platform` with `Actions: read`. It reads the environment list
+without changing settings or printing the token. An incomplete list, API
+failure or existing environment stops the cut. A result of absent only proves
+the state at the time of the read. It does not replace the checks inside apply.
+The `leak-guard-read-after-audit` release adds this command and its rule.
+Use a separate full role run to install the command and sudo rule.
+Select this release only after the gateway confirms the installed
+`bubblewrap-audit-1628` shelf. Do not reuse the old shelf after a different cut.
+Do not change the App grant or the
+normal stack token. Remove the shelf entry, fixed link, and sudo rule
+in the reviewed closeout.
+
 Deploy gate step 4 adds Arc-only routes for the no-stop job types of
 [`scripts/gateway/lanes.toml`](../scripts/gateway/lanes.toml), each at a full
 reviewed main SHA and with no other argument: `tofu-plan-<stack> SHA` for every
