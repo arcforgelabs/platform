@@ -44,7 +44,7 @@
     get_checksum: "{{ plain }}"
     get_mime: false
     get_attributes: false
-  loop: "{{ platform_shelf_all }}"
+  loop: "{{ platform_shelf_all | rejectattr('dest', 'equalto', platform_selected_inputs.private_tool | default(none)) | list }}"
   loop_control:
     label: "{{ item.dest }}"
   register: platform_fixed

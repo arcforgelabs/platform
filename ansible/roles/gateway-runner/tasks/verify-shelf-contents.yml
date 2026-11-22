@@ -1,4 +1,10 @@
 ---
+- name: Select the reviewed manifest for this installed shelf
+  ansible.builtin.set_fact:
+    reviewed_tools: >-
+      {{ platform_shelf_all if installed_shelf == platform_shelf else
+         platform_shelf_all | rejectattr('dest', 'equalto', platform_selected_inputs.private_tool | default(none)) | list }}
+
 - name: Require root-owned shelf directories before looking inside them
   ansible.builtin.stat:
     path: "{{ item }}"
@@ -35,7 +41,7 @@
     expected_checksum: >-
       {{ platform_selected_inputs.previous_checksums.get(item.dest, reviewed_checksum)
          if installed_shelf != platform_shelf else reviewed_checksum }}
-  loop: "{{ platform_shelf_all }}"
+  loop: "{{ reviewed_tools }}"
   loop_control:
     label: "{{ item.dest }}"
 
@@ -50,4 +56,4 @@
     that:
       - >-
         platform_entries.files | rejectattr('path', 'in', platform_runtime_cache.paths | default([])) | length
-        == platform_shelf_all | length + 3
+        == reviewed_tools | length + 3
