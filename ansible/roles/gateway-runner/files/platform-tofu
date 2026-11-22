@@ -717,10 +717,16 @@ for row in plan["resource_changes"]:
         refuse()
 if seen != {env, branch} or creates not in ({branch}, {env, branch}):
     refuse()
+print("fresh" if env in creates else "resume")
 '
 }
+
+leak_guard_preflight() {
+  python3 -I "$src/tree/tofu/github/leak_guard_preflight.py" "$1"
+}
+
 apply() {
-  local target=() check=
+  local target=() check= preflight=
   if [ $# -ne 2 ]; then
     [ $# -eq 3 ] && [ "$1" = tofu/github ] || usage
     case "$3" in
@@ -744,13 +750,23 @@ apply() {
   tofu init -input=false -lockfile=readonly
   box_state
   tofu plan -input=false "${target[@]}" -out="$tmp/tfplan"
-  if [ -n "$check" ]; then
+  if [ "$check" = check_leak_guard_plan ]; then
+    preflight="$(tofu show -json "$tmp/tfplan" | "$check")" || die "$check refused"
+    leak_guard_preflight "$preflight" || die "leak-guard live preflight failed; nothing applied"
+  elif [ -n "$check" ]; then
     tofu show -json "$tmp/tfplan" | "$check" || die "$check refused"
   fi
   read -r -p "Apply this plan to $stack${workspace:+@$workspace}? Type yes: " answer
   [ "$answer" = yes ] || die "not applied"
+  # Check again under the stack lock; confirmation can take time.
+  if [ -n "$preflight" ]; then
+    leak_guard_preflight "$preflight" || die "leak-guard live preflight failed; nothing applied"
+  fi
   applied_commit "$sha"
   tofu apply -input=false "$tmp/tfplan"
+  if [ -n "$preflight" ]; then
+    leak_guard_preflight verify || die "apply returned success but live verification failed; reconcile before retry"
+  fi
 }
 
 # One resource, by address, and nothing else. The plan must hold exactly one

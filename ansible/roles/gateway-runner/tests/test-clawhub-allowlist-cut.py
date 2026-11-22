@@ -46,7 +46,7 @@ def leak_guard_plan():
 
 
 class GitHubPolicyCuts(unittest.TestCase):
-    def run_apply(self, data, *args, answer="yes\n"):
+    def run_apply(self, data, *args, answer="yes\n", fail_read=""):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             (root / "tofu" / "github").mkdir(parents=True)
@@ -64,12 +64,25 @@ main_source() { :; }
 load_env() { echo "provider $*"; }
 box_state() { :; }
 applied_commit() { echo "floor $*"; }
+python3() {
+  if [[ "${2:-}" != */leak_guard_preflight.py ]]; then
+    command python3 "$@"
+    return
+  fi
+  echo "live $3"
+  count=0
+  if [ -f "$tmp/reads" ]; then read -r count <"$tmp/reads"; fi
+  count=$((count + 1))
+  echo "$count" >"$tmp/reads"
+  [ "$count" != "$FAIL_READ" ]
+}
 tofu() {
   if [ "$1" = show ]; then cat "$tmp/plan.json"; else echo "tofu $*"; fi
 }
+src=''
 workspace=''
 ''' + FUNCTIONS + '\napply "$@"\n', "test", *args,
-            ], cwd=root, input=answer, text=True, capture_output=True, check=False)
+            ], cwd=root, env={"PATH": "/usr/bin:/bin", "FAIL_READ": fail_read}, input=answer, text=True, capture_output=True, check=False)
 
     def targeted(self, data, **kwargs):
         return self.run_apply(data, "tofu/github", SHA, "--clawhub-allowlist-only", **kwargs)
@@ -135,7 +148,25 @@ workspace=''
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn(f"-target={BRANCH}", result.stdout)
                 self.assertIn(f"floor {SHA}", result.stdout)
-                self.assertIn("tofu apply -input=false", result.stdout)
+                phase = "resume" if partial else "fresh"
+                self.assertRegex(result.stdout, fr"live {phase}\nlive {phase}\nfloor .*\ntofu apply -input=false .*\nlive verify")
+
+    def test_live_recheck_fails_before_the_state_floor_and_apply(self):
+        for read in ("1", "2"):
+            with self.subTest(read=read):
+                result = self.run_apply(leak_guard_plan(), "tofu/github", SHA, "--leak-guard-only",
+                                        fail_read=read)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("nothing applied", result.stderr)
+                self.assertNotIn("floor", result.stdout)
+                self.assertNotIn("tofu apply", result.stdout)
+
+    def test_failed_readback_does_not_report_success(self):
+        result = self.run_apply(leak_guard_plan(), "tofu/github", SHA, "--leak-guard-only",
+                                fail_read="3")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("reconcile before retry", result.stderr)
+        self.assertIn("live verify", result.stdout)
 
     def test_leak_guard_refuses_a_plan_before_confirmation(self):
         for case in ("allow bypass", "all branches", "all tags", "wrong repository", "missing branch",
