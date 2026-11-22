@@ -127,6 +127,11 @@ def finish(raw, complete):
                 return receipt(raw)
             except (ValueError, TypeError, RecursionError):
                 pass
+    if last == 'original-controls' and not complete:
+        for code in control_schema.ORIGINAL_REASONS:
+            if raw == ('audit:refused-' + code + '\n').encode('ascii'):
+                last += '/' + code
+                break
     raise SystemExit('Offline audit failed at ' + last + '; no receipt.')
 
 

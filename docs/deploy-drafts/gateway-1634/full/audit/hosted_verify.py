@@ -6,6 +6,7 @@ import sys
 import tempfile
 
 import apt_pkg
+import control_schema
 import controls
 import job
 import signed
@@ -42,10 +43,14 @@ def run(work, input_dir, mark=lambda _: None):
     observed = {}
     def inspect(part, status):
         mark('original-controls')
-        signed.need(signed.digest(status)==controls.STATUS,'not the accepted original status')
-        rows = controls.packages(bundle, plan)
-        observed['rows'] = rows
-        observed['original'] = original.collect(work, part, {v['name'] for v in rows.values()})
+        try:
+            signed.need(signed.digest(status)==controls.STATUS,'not the accepted original status')
+            rows = controls.packages(bundle, plan)
+            observed['rows'] = rows
+            observed['original'] = original.collect(work, part, {v['name'] for v in rows.values()})
+        except Exception as exc:
+            mark('refused-' + control_schema.original_reason(exc))
+            raise
     status_sha, extraction = status_from_image(work, input_dir, cloud, mark, inspect)
     mark('zip')
     bundle = input_dir/'candidate.zip'

@@ -54,6 +54,16 @@ class Policy(unittest.TestCase):
         self.assertNotEqual(proc.returncode, 0)
         self.assertEqual(proc.stdout + proc.stderr, b'')
 
+    def test_original_refusal_requires_exact_failure_frame(self):
+        prefix = b''.join(('audit:'+p+'\n').encode() for p in s.PHASES[:s.PHASES.index('original-controls')+1])
+        line = b'audit:refused-zero-inode\n'
+        for tail, complete, label in [(line,False,'original-controls/zero-inode'), (line,True,'original-controls'),
+                                     (line+b'private',False,'original-controls'), (line*2,False,'original-controls'),
+                                     (b'audit:refused-::error::private\n',False,'original-controls')]:
+            with self.assertRaises(SystemExit) as refused: s.finish(prefix+tail,complete)
+            self.assertEqual(str(refused.exception), 'Offline audit failed at '+label+'; no receipt.')
+        self.assertEqual(s.control_schema.original_reason(ValueError('private')), 'other')
+
     def test_bounded_receipt(self):
         record = {k:'1'*64 for k in ('lock_sha256', 'source_plan_sha256', 'image_sha256', 'status_sha256',
                                      'artifact_sha256', 'archive_keyring_sha256', 'image_keyring_sha256')}

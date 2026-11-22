@@ -9,5 +9,5 @@ ZIP_SIZE = 587941352
 IMAGE_NAME = 'ubuntu-26.04-server-cloudimg-amd64.img'
 IMAGE_BASE = 'https://cloud-images.ubuntu.com/releases/resolute/release-20261108/'
 IMAGE_SHA = '7b90593f5532b49b7e3fe3d2743f0d1f0d822e5b07cebcd8e00c0df8069ecab9'
-AUDIT_REF = 'refs/heads/proof/1634-package-controls-01'
+AUDIT_REF = 'refs/heads/proof/1634-package-controls-02'
 STAGE_BRANCH = 'proof/1634-stage-deps-03'

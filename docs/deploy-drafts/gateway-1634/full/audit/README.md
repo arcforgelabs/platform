@@ -9,9 +9,9 @@
 - The reader uses its **own** distro cloud-image and archive keyrings, not keys from the ZIP. It verifies Canonical's detached signature, expected cloud signer, image filename and source digest. The archive ring plus three exact dated InRelease hashes in `signed.py` bind the snapshot to `20261109T000000Z`. Review those pins against an independent record for the timestamp: a signature or a plausible Release `Date` alone does not prove which publication was served at the snapshot instant.
 - **Independent image-status digest is mandatory.** Use evidence for `/var/lib/dpkg/status` read from the original, unmodified, digest-verified image by a separately trusted extraction. Neither a signed image digest nor matching the candidate lock/status proves the status came from that image. The ZIP excludes the image. `candidate.json`, the producer's extraction fields, the staged status, a cloud manifest and the reader's host status are **not** sources for this external digest. Without that evidence, stop before accepting a lock. The manual commands below do not acquire that evidence. The separately gated hosted path obtains it fresh.
 
-## Package-controls candidate (not run)
+## Package-controls diagnostic candidate (not run)
 
-The [private control inventory](package-controls.md) reuses the accepted audit, not the consumed ref. Its only proposed new route is `proof/1634-package-controls-01`. It cannot install or authorize packages.
+The [private control inventory](package-controls.md) reuses the accepted audit, not the consumed ref. Its only proposed new route is `proof/1634-package-controls-02`. It cannot install or authorize packages.
 
 ## Original one-use hosted review path (historical)
 

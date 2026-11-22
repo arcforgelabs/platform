@@ -1,7 +1,7 @@
 name: Gateway 1634 read-only package control inventory (one attempt)
 on:
   push:
-    branches: [proof/1634-package-controls-01]
+    branches: [proof/1634-package-controls-02]
 permissions:
   contents: read
   actions: read

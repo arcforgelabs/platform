@@ -51,3 +51,32 @@ def validate(x):
              and (path(target) or token(target,NAME)))
     for pkg, unit in x['units']:
         need(pkg in names and token(unit,r'[a-zA-Z0-9_.@:+-]{1,128}\.(?:service|timer|socket|path|target)'))
+
+
+# Both ends match constants, never relay exception text or a child-provided label.
+ORIGINAL_REASONS = {
+    'status-pin': ('not the accepted original status',),
+    'bundle-pin': ('wrong accepted ZIP',),
+    'lock': ('unexpected lock member','wrong independent lock','wrong lock count','wrong package names'),
+    'zero-inode': ('zero inode directory slot',),
+    'dir-layout': ('incomplete or oversized directory listing','malformed directory listing',
+                   'duplicate or malformed directory entry','wrong directory ancestry',
+                   'not a distinct original directory','bad original directory metadata'),
+    'missing-entry': ('missing original dpkg entry',),
+    'inode': ('ambiguous inode metadata','inode identity or type mismatch',
+              'original control type, alias or limit','original control link or metadata mismatch','short original control read'),
+    'registry': ('unsupported trigger registry entry','ambiguous trigger registry entry','incomplete trigger registry',
+                 'oversized trigger registry'),
+    'identity': ('invalid original package identity','missing trigger owner or ambiguous package stem'),
+    'budget': ('original control byte limit','too many original control owners','original inspection time limit'),
+    'debugfs': ('debugfs diagnostics','debugfs failed or exceeded cap'),
+    'other': (),
+}
+
+
+def original_reason(exc):
+    if type(exc) is ValueError and len(exc.args)==1 and type(exc.args[0]) is str:
+        for code, messages in ORIGINAL_REASONS.items():
+            if exc.args[0] in messages:
+                return code
+    return 'other'

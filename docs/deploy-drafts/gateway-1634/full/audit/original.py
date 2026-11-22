@@ -31,6 +31,8 @@ def entries(raw, ino, parent):
     result = {}
     for line in raw[:-2].split(b'\n'):
         m = ROW.fullmatch(line)
+        if not m and line.startswith(b'/0/000000/0/0/'):
+            raise ValueError('zero inode directory slot')  # still refused, never skipped
         need(m, 'malformed directory listing')
         ident, mode, name, size = m.groups()
         mode = int(mode, 8)

@@ -20,6 +20,15 @@ class Formats(unittest.TestCase):
             with self.subTest(), self.assertRaises(ValueError):
                 original.entries(raw, 2, 2)
 
+    def test_zero_inode_is_diagnosed_not_accepted(self):
+        # Exact row form observed after removing the first file in a noninitial
+        # directory block of a disposable ext4 fixture with stock debugfs.
+        raw = b'/2/040755/0/0/.//\n/2/040755/0/0/..//\n/0/000000/0/0/fixture-0035.list/0/\n\n'
+        with self.assertRaises(ValueError) as refused:
+            original.entries(raw, 2, 2)
+        import control_schema
+        self.assertEqual(control_schema.original_reason(refused.exception), 'zero-inode')
+
     def test_registry_owner_validation(self):
         self.assertEqual(original.file_owners(b'/dir/name x.y+2:amd64/noawait\n/dir/name other\n'),
                          {'x.y+2:amd64', 'other'})
