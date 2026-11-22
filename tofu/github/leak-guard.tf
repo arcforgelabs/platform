@@ -15,6 +15,7 @@
 resource "github_repository_environment" "leak_guard" {
   repository          = "platform"
   environment         = "leak-guard"
+  wait_timer          = 0
   can_admins_bypass   = false
   prevent_self_review = false
 

@@ -31,7 +31,21 @@ def plan():
     ))])
 
 
-class AllowlistCut(unittest.TestCase):
+ENV = "github_repository_environment.leak_guard"
+BRANCH = "github_repository_environment_deployment_policy.leak_guard_main"
+
+
+def leak_guard_plan():
+    common = dict(repository="platform", environment="leak-guard")
+    env = dict(common, can_admins_bypass=False, prevent_self_review=False, wait_timer=None, reviewers=[],
+               deployment_branch_policy=[dict(protected_branches=False, custom_branch_policies=True)])
+    branch = dict(common, branch_pattern="main", tag_pattern=None)
+    return dict(resource_changes=[dict(address=address, change=dict(actions=["create"],
+        before=None, after=after, after_unknown={"id": True, "repository_id": True}))
+        for address, after in ((ENV, env), (BRANCH, branch))])
+
+
+class GitHubPolicyCuts(unittest.TestCase):
     def run_apply(self, data, *args, answer="yes\n"):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -106,7 +120,52 @@ workspace=''
                     data["output_changes"] = {"unexpected": {"actions": ["create"]}}
                 result = self.targeted(data)
                 self.assertNotEqual(result.returncode, 0)
-                self.assertIn("ClawHub plan refused", result.stderr)
+                self.assertIn("check_clawhub_plan refused", result.stderr)
+                self.assertNotIn("floor", result.stdout)
+                self.assertNotIn("tofu apply", result.stdout)
+
+    def test_creates_only_the_protected_leak_guard_environment_and_main_rule(self):
+        for partial in False, True:
+            with self.subTest(partial=partial):
+                data = leak_guard_plan()
+                env = data["resource_changes"][0]["change"]
+                if partial:
+                    env.update(actions=["no-op"], before=copy.deepcopy(env["after"]), after_unknown={})
+                result = self.run_apply(data, "tofu/github", SHA, "--leak-guard-only")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"-target={BRANCH}", result.stdout)
+                self.assertIn(f"floor {SHA}", result.stdout)
+                self.assertIn("tofu apply -input=false", result.stdout)
+
+    def test_leak_guard_refuses_a_plan_before_confirmation(self):
+        for case in ("allow bypass", "all branches", "all tags", "wrong repository", "missing branch",
+                     "unrelated", "change existing", "import", "unknown", "no approval"):
+            with self.subTest(case=case):
+                data = leak_guard_plan()
+                rows = data["resource_changes"]
+                env, branch = [row["change"] for row in rows]
+                if case == "allow bypass":
+                    env["after"]["can_admins_bypass"] = True
+                elif case == "all branches":
+                    branch["after"]["branch_pattern"] = "*"
+                elif case == "all tags":
+                    branch["after"]["tag_pattern"] = "*"
+                elif case == "wrong repository":
+                    env["after"]["repository"] = "other"
+                elif case == "missing branch":
+                    rows.pop()
+                elif case == "unrelated":
+                    rows.append(dict(address=ADDRESS, change=dict(actions=["create"])))
+                elif case == "change existing":
+                    env["actions"] = ["update"]
+                elif case == "import":
+                    env["importing"] = {"id": "platform:leak-guard"}
+                elif case == "unknown":
+                    branch["after_unknown"]["branch_pattern"] = True
+                result = self.run_apply(data, "tofu/github", SHA, "--leak-guard-only",
+                                        answer="no\n" if case == "no approval" else "yes\n")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("not applied" if case == "no approval" else "check_leak_guard_plan refused", result.stderr)
                 self.assertNotIn("floor", result.stdout)
                 self.assertNotIn("tofu apply", result.stdout)
 
