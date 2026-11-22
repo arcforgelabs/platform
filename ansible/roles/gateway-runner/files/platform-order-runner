@@ -505,7 +505,7 @@ def render_file(order: dict, existing: str | None, used: set, choose, build: str
 
 def provision_grant(grant_id, box, *, reviewed, owner, clock, inventory, prepare, ledger, apply):
     """Offline adapter: reviewed() reads approved source, prepare() returns an
-    immutable saved plan plus its monthly USD-cent quote. No live entry point.
+    immutable saved plan plus its monthly USD-cent quote. The operator entry point supplies those dependencies.
     An interrupted apply retains its reservation until independently reconciled.
     """
     import sqlite3
@@ -1721,7 +1721,71 @@ def load_module(name: str, path: str):
     return module
 
 
-def run_once() -> int:
+def run_fixed_grant(req, dest, sha, deps):
+    """Use only grant terms and inventory already reviewed onto main.
+
+    A per-slot full change-set digest binds the operator's total monthly
+    quote to the plan; a different plan needs a new review, never a guess.
+    """
+    import hashlib
+    from pathlib import Path
+    gid, box = req["grant_id"], req["box"]
+    if not UUID.fullmatch(gid) or not BOX_ID.fullmatch(box):
+        raise Refused("invalid grant selector")
+    def reviewed(_):
+        if deps["main"]() != sha or os.path.exists(deps["halt"]):
+            raise Refused("main moved or runner halted")
+        return json.loads((Path(dest) / "config" / "fixed-grants" / (gid + ".json")).read_text())
+    grant = reviewed(gid)
+    if type(grant["deploy"]) is not int or grant["deploy"] < 1:
+        raise Refused("invalid grant Deploy record")
+    issue = deps["gh"]("GET", f"/repos/{TRACKER}/issues/{grant['deploy']}")
+    if ("pull_request" in issue or issue.get("state") != "open"
+            or "deploy" not in [label.get("name") for label in issue.get("labels", [])]
+            or f"<!-- fixed-grant:{gid} -->" not in (issue.get("body") or "").splitlines()):
+        raise Refused("missing open grant Deploy record")
+    def inventory(account):
+        folder = Path(dest) / CUSTOMERS
+        existing = (folder / (account + ".yaml")).read_text()
+        check_pair(dest, existing)
+        if parse(existing, account).get(box) != {"grant": gid, "agent_name": grant["slots"][box]}:
+            raise Refused("slot absent from reviewed inventory")
+        for other in folder.glob("*.yaml"):
+            if other.stem != account and (other.stem == box or
+                    re.search(rf"^  {box}:", other.read_text(), re.M)):
+                raise Refused("duplicate inventory slot")
+        return existing, used_box_ids(folder)
+    tofu, stack = deps["tofu"], box_state(box)
+    def prepare(account, slot, rendered):
+        tofu(dest, stack, "init", "-input=false", "-lockfile=readonly", "-no-color")
+        name, plan = saved_plan(tofu, dest, stack, f"grant-{gid}-{box}", deps["state"])
+        digest = hashlib.sha256(json.dumps(plan["resource_changes"], sort_keys=True,
+                                           separators=(",", ":")).encode()).hexdigest()
+        quote = grant["quotes"][box]
+        if digest != quote["changes_sha256"]:
+            raise Refused("plan does not match the operator-reviewed quote")
+        return plan, quote["monthly_usd_cents"], name
+    def apply(name):
+        tofu(dest, stack, "apply", "-input=false", "-no-color", name)
+        _, after = saved_plan(tofu, dest, stack, f"grant-{gid}-{box}-after", deps["state"])
+        if changes(after):
+            raise Refused("grant plan not empty after apply")
+        with deps["console_lock"]():
+            list_box(tofu, dest, f"grant-{gid}-{box}", box, grant["account"], deps["state"])
+        deps["keycloak_new_box"](grant["account"], box, grant["recipient"])
+        deps["backup_key"](box, sha)
+        for mode in ("apply", "restore-test"):
+            if deps["gateway"](mode, box, sha):
+                raise Refused("grant gateway build or restore test failed")
+        comment(deps["gh"], grant["deploy"], f"Fixed grant {gid}, slot {box}, at {sha}: restore test passed.")
+    return tick({"grant": dict(reviewed=reviewed, owner=lambda account: grant["recipient"]
+                               if deps["owner"](account, grant["recipient"]) is True else None,
+                               inventory=inventory, clock=time.time, prepare=prepare, apply=apply,
+                               ledger=os.path.join(deps["state"], "grant-reservations.sqlite"))},
+                dest, sha, grant_request=req)
+
+
+def run_once(grant_request=None) -> int:
     """One worker's tick on prod-forge-gateway, once every gate holds (main)."""
     import secrets
     import subprocess
@@ -1775,10 +1839,12 @@ def run_once() -> int:
                     rs.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
                 yield dest
 
-        with open(RUNNER_API_TOKEN) as f:
-            api = RunnerAPI(json.load(f))
-        with open(STRIPE_KEY) as f:
-            stripe = stripe_reader(f.read().strip())
+        api = stripe = None
+        if grant_request is None:
+            with open(RUNNER_API_TOKEN) as f:
+                api = RunnerAPI(json.load(f))
+            with open(STRIPE_KEY) as f:
+                stripe = stripe_reader(f.read().strip())
 
         def owner(account, uid):
             try:
@@ -1846,6 +1912,8 @@ def run_once() -> int:
                     tree.append(stack.enter_context(checkout(main_sha)))
                 return tree[0]
 
+            if grant_request is not None:
+                return run_fixed_grant(grant_request, root(), main_sha, deps)
             return tick(deps, root, main_sha)
     except Exception as error:
         # Before any order started: GitHub, the lock, a key file. No halt;
@@ -1860,7 +1928,7 @@ def run_once() -> int:
 
 # ---- Gates -------------------------------------------------------------------
 
-def preflight(root: str = "/") -> list:
+def preflight(root: str = "/", *, grant=False) -> list:
     """The reasons the runner cannot run now. Empty means every gate holds."""
     def at(path):
         return os.path.join(root, path.lstrip("/"))
@@ -1870,9 +1938,9 @@ def preflight(root: str = "/") -> list:
         blocked.append("not enabled: no activation Deploy record has made " + ENABLED)
     if os.path.exists(at(HALT)):
         blocked.append("halted: a surprise or a person set " + HALT)
-    if not os.path.isfile(at(RUNNER_API_TOKEN)):
+    if not grant and not os.path.isfile(at(RUNNER_API_TOKEN)):
         blocked.append("no Access service token for the console runner API")
-    if not os.path.isfile(at(STRIPE_KEY)):
+    if not grant and not os.path.isfile(at(STRIPE_KEY)):
         blocked.append("no read-only Stripe key for re-checking a payment")
     try:
         with open(at(TOFU)) as f:
@@ -1887,7 +1955,8 @@ def preflight(root: str = "/") -> list:
 
 
 def main(argv: list) -> int:
-    if len(argv) != 2 or argv[1] not in ("preflight", "run", "status", "halt"):
+    grant = len(argv) == 4 and argv[1] == "grant" and UUID.fullmatch(argv[2]) and BOX_ID.fullmatch(argv[3])
+    if not grant and (len(argv) != 2 or argv[1] not in ("preflight", "run", "status", "halt")):
         print(__doc__.split("\n\n")[1], file=sys.stderr)
         return 2
     if os.geteuid() != 0:
@@ -1903,7 +1972,7 @@ def main(argv: list) -> int:
         print(json.dumps({"halted": os.path.exists(HALT), "stopped_orders": halted_orders(STATE),
                           "orders": [n[:-5] for n in names]}))
         return 0
-    blocked = preflight()
+    blocked = preflight(grant=True) if grant else preflight()
     for reason in blocked:
         print("blocked: " + reason)
     if blocked:
@@ -1911,7 +1980,7 @@ def main(argv: list) -> int:
     print("preflight: every gate holds")
     if mode == "preflight":
         return 0
-    return run_once()
+    return run_once({"grant_id": argv[2], "box": argv[3]}) if grant else run_once()
 
 
 if __name__ == "__main__":

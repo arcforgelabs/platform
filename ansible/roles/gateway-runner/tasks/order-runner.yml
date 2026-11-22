@@ -124,6 +124,26 @@
     - platform_order_runner_enabled
     - platform_order_runner_gates.stdout_lines is defined
 
+# Start after the role releases its exclusive lock. The selected slot and
+# all financial terms must separately match reviewed main at execution.
+- name: Queue explicitly selected fixed grant slots
+  ansible.builtin.command:
+    argv:
+      - systemd-run
+      - --no-block
+      - --collect
+      - "--unit=platform-grant-{{ item.grant_id }}-{{ item.box }}"
+      - "{{ platform_libexec_dir }}/platform-order-runner"
+      - grant
+      - "{{ item.grant_id }}"
+      - "{{ item.box }}"
+  loop: "{{ platform_fixed_grant_slots }}"
+  when:
+    - platform_order_runner_enabled
+    - not ansible_check_mode
+    - item.grant_id is match('^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')
+    - item.box is match('^b[0-9a-hjkmnp-tv-z]{5}$')
+
 # Stage 7 with no person (#812 Route A): with this marker, the order runner
 # and platform-order-setup backup-key mint each box's backup key with the
 # standing backup minter (mint-token backup-key). The same reviewed switch:

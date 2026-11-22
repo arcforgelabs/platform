@@ -1663,6 +1663,41 @@ class FixedGrant(unittest.TestCase):
     def provision(self, box=None):
         return r.provision_grant(ORDER_B, box or self.box, **self.deps)
 
+    def test_production_caller_applies_only_the_reviewed_quote(self):
+        import hashlib
+        import contextlib
+        root = Path(self.ledger).parent
+        folder = root / "config/fixed-grants"
+        folder.mkdir(parents=True)
+        customers = root / "customers"
+        customers.mkdir()
+        boxes = r.parse(self.paid, self.account)
+        boxes[self.box] = dict(grant=ORDER_B, agent_name="Client")
+        (customers / (self.account + ".yaml")).write_text(r.emit(self.account, boxes))
+        plan = self.prepare(self.account, self.box, "")[0]
+        quote = dict(changes_sha256="wrong", monthly_usd_cents=2000)
+        self.g.update(quotes={self.box: quote})
+        tofu = mock.Mock()
+        deps = dict(main=lambda: "sha", halt=root / "HALT", state=str(root),
+                    owner=lambda a, u: u == BUYER, gh=mock.Mock(return_value=dict(
+                        state="open", labels=[dict(name="deploy")], body=f"<!-- fixed-grant:{ORDER_B} -->")),
+                    tofu=tofu, console_lock=contextlib.nullcontext, keycloak_new_box=mock.Mock(),
+                    backup_key=mock.Mock(), gateway=mock.Mock(return_value=0))
+        def run():
+            (folder / (ORDER_B + ".json")).write_text(json.dumps(self.g))
+            return r.run_fixed_grant(dict(grant_id=ORDER_B, box=self.box), root, "sha", deps)
+        with mock.patch.object(r.time, "time", return_value=2), mock.patch.object(r, "check_pair"), \
+                mock.patch.object(r, "list_box") as listed, mock.patch.object(r, "saved_plan",
+                    side_effect=[("one", plan), ("two", plan), ("after", {"resource_changes": []})]):
+            self.assertEqual(run(), 1)
+            quote["changes_sha256"] = hashlib.sha256(json.dumps(plan["resource_changes"],
+                    sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+            self.assertEqual(run(), 0)
+            self.assertEqual(run(), 0)
+            listed.assert_called_once()
+            self.assertEqual([call.args[-1] for call in tofu.call_args_list if "apply" in call.args], ["two"])
+            deps["keycloak_new_box"].assert_called_once_with(self.account, self.box, BUYER)
+
     def test_replay_budget_and_retirement(self):
         mixed = self.provision()
         self.assertEqual(self.provision(), mixed)
