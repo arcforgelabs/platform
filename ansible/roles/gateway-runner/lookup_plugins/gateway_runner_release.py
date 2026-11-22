@@ -1,4 +1,4 @@
-"""Resolve the selected role inputs from the retained #1607 checkout and one overlay."""
+"""Resolve the selected role inputs from the retained #1607 checkout and checked overlays."""
 from hashlib import sha256
 from pathlib import Path
 import shutil
@@ -15,7 +15,7 @@ from ansible.plugins.lookup import LookupBase
 class LookupModule(LookupBase):
     def run(self, terms, variables=None, **kwargs):
         name, repo_root = terms
-        if name not in ('octopool-1626', 'clawhub-allowlist'):
+        if name not in ('octopool-1626', 'clawhub-allowlist', 'bubblewrap-audit-1628'):
             raise AnsibleError(f'Unknown gateway runner release: {name}')
         role = Path(__file__).resolve().parents[1]
         release = role / 'releases' / 'octopool-1626'
@@ -47,12 +47,24 @@ class LookupModule(LookupBase):
         shelf = '4386f01ca91031c70b9b770cb719bdba5a3c588d'
         previous = '16613ed291fabe040774b454d504f9cff45e87e3'
         previous_checksums = {'platform-customer-gateway': '874bd922c1abefb7e717d1ad93b4920491b5fea03a009456dd981ff072063b5d'}
-        if name == 'clawhub-allowlist':
+        if name != 'octopool-1626':
             previous, shelf = shelf, '9a68d104aa262c526dcb5e37db71aff693dbec54'
             previous_checksums = {'platform-tofu': '785ce9309b8e126bcb2b5470214bd81130c449c8124fa40d1250a541c48d6701'}
             wrapper = role / 'files/platform-tofu'
             if sha256(wrapper.read_bytes()).hexdigest() != '3088491e4bfef4aa791324bce5272b868b12287ea7b04bdccaae13aee2f1e991':
                 raise AnsibleError(f'{name}: unexpected platform-tofu content')
             paths['platform-tofu'] = str(wrapper)
+        if name == 'bubblewrap-audit-1628':
+            previous, shelf = shelf, '63038a8c37e3e59c8bce2a93946ccd5e35e4f3ae'
+            previous_checksums = {'platform-customer-gateway': sources['platform-customer-gateway'][1]}
+            audit = role / 'releases' / name
+            subprocess.run(['/usr/bin/patch', '--batch', '--forward', '--fuzz=0', '-p1',
+                            '-i', audit / 'release.patch'],
+                           cwd=output, check=True, stdout=subprocess.PIPE)
+            for line in (audit / 'SHA256SUMS').read_text().splitlines():
+                digest, relative = line.split()
+                path = output / relative
+                if sha256(path.read_bytes()).hexdigest() != digest:
+                    raise AnsibleError(f'{name}: unexpected audit content for {path.name}')
         return [dict(sources=paths, tools=tools, scripts=scripts, plain=defaults['platform_shelf_plain'],
                      shelf=shelf, previous=previous, previous_checksums=previous_checksums)]
