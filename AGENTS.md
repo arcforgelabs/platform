@@ -17,7 +17,7 @@ Keep this file for repo-wide rules. Put procedure in its owning guide or skill, 
 
 - Use [platform-pr-maintainer](.agents/skills/platform-pr-maintainer/SKILL.md) for issue and PR work. Keep required CI and independent review. `CODEOWNERS` routes review; it is not itself a required GitHub approval. Follow the maintainer workflow for owner involvement on restricted changes.
 - Run focused proof for the change before review. Reuse proof that still applies; rerun affected checks when a change invalidates it. Use PR CI for broad proof. Follow the [proof policy](.agents/skills/platform-testing/SKILL.md#proof-policy) for what counts.
-- Draft PRs do not run the test suite. The draft `platform/ci-gate` is red on purpose. Do not fix it or wait for green on a draft. Mark a PR ready when it needs the full run and the approved task covers that step. Approval to open a PR does not by itself authorize landing. Do not merge main into a ready PR unless it has a conflict.
+- Draft PRs do not run the test suite. The draft `platform/ci-gate` is red on purpose. Do not fix it or wait for green on a draft. Mark a PR ready when its work is done. When required CI is green and review passes, merge it yourself and report the merge. Fix merge conflicts yourself. A merge never deploys: deploys stay separate, with a Deploy record and Samuel's go line. Do not merge main into a ready PR unless it has a conflict.
 - Gateway plans are run by an operator, not by PR CI. Independent review checks the actual plan.
 
 ## Platform safeguards

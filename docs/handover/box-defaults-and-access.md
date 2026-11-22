@@ -96,7 +96,7 @@ allows it.
    or on "End now", and the record shows each step. Interim for c235hc: add `support_access:
    {until, granted_by, record}` to `customers/c235hc.yaml`, plan and apply
    `tofu/customers`, then a role run.
-2. Merge #1533 when Samuel types `Merge 1533`.
+2. Merge #1533 when its CI is green.
 3. Access modes: Samuel chose Limited Access as the default (18 Nov 00:08). Build it:
    Limited Access = agent sandbox `off`, member role `sandbox: required`
    with Docker `bridge` network, administrators on the host (Knowledge,

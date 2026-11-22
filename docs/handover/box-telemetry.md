@@ -48,7 +48,7 @@ Logs and traces cost US$0 because they are off. The model sets no volume discoun
 ## 4. Next steps
 
 1. **Measure.** Install the plugin on a test box with the settings below. Count the real plugin series before the allowlist and after it. Pick the allowlist and the alert limits from that count.
-2. **One pull request** for #1543, kept as a draft until Samuel types "Merge N":
+2. **One pull request** for #1543, merged by the agent when CI is green:
    - `ansible/roles/openclaw-gateway`: install `@openclaw/diagnostics-otel` on every profile (use the same `plugins.yml` path as #1531). Set `diagnostics.otel` to `enabled: true`, `metrics: true`, `traces: false`, `logs: false`, `captureContent: false`, `protocol: "http/protobuf"`, `endpoint: "http://127.0.0.1:4318"`, `flushIntervalMs: 60000`. Add the golden test.
    - `ansible/roles/security-agent/files/alloy`: an OpenTelemetry receiver on 127.0.0.1 only, the allowlist, the `box` label and the 150-series limit.
    - `tofu/grafana`: the six rules (section 5), email only.
