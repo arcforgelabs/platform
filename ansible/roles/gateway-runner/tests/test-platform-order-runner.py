@@ -1630,5 +1630,200 @@ class StopErrorLines(unittest.TestCase):
             self.assertEqual(r.gateway_run(["/bin/true"], {}, "apply"), 0)
 
 
+class FixedGrant(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.account = "c7k2mq"
+        self.box = "b11111"
+        self.g = dict(id=ORDER_B, account=self.account, recipient=BUYER, active=True,
+                      starts=1, expires=3, slots={self.box: "Client", "b22222": "Two"},
+                      plan="g6-standard-2", deploy=123, monthly_usd_cents=2000)
+        self.paid = r.emit(self.account, {self.account: {"agent_name": "Paid", "order": ORDER_A}})
+        self.ledger = tmp.name + "/ledger"
+        self.sku = "g6-standard-2"
+        self.writes = []
+        self.deps = dict(reviewed=lambda _: self.g.copy(), owner=lambda _: BUYER,
+                         clock=lambda: 2, inventory=lambda _: (self.paid, set()),
+                         ledger=self.ledger, prepare=self.prepare, apply=self.write)
+
+    def prepare(self, account, box, rendered):
+        p = box_plan(box)
+        p["resource_changes"][0]["change"]["after"] = {"type": self.sku}
+        return p, 2000, box
+
+    def write(self, handle):
+        import sqlite3
+        from contextlib import closing
+        with closing(sqlite3.connect(self.ledger)) as db:
+            self.assertEqual(db.execute("select box,cents,done from reservations").fetchall(),
+                             [(handle, 2000, 0)])
+        self.writes.append(handle)
+
+    def provision(self, box=None):
+        return r.provision_grant(ORDER_B, box or self.box, **self.deps)
+
+    def test_production_caller_applies_only_the_reviewed_quote(self):
+        import hashlib
+        import contextlib
+        root = Path(self.ledger).parent
+        folder = root / "config/fixed-grants"
+        folder.mkdir(parents=True)
+        customers = root / "customers"
+        customers.mkdir()
+        boxes = r.parse(self.paid, self.account)
+        boxes[self.box] = dict(grant=ORDER_B, agent_name="Client")
+        (customers / (self.account + ".yaml")).write_text(r.emit(self.account, boxes))
+        plan = self.prepare(self.account, self.box, "")[0]
+        quote = dict(changes_sha256="wrong", monthly_usd_cents=2000)
+        self.g.update(quotes={self.box: quote})
+        tofu = mock.Mock()
+        locked = []
+        @contextlib.contextmanager
+        def console_lock():
+            locked.append(True)
+            try:
+                yield
+            finally:
+                locked.pop()
+        def checkout(sha):
+            self.assertTrue(locked)
+            self.assertEqual(sha, "latest")
+            return contextlib.nullcontext(root)
+        deps = dict(main=lambda: "latest" if locked else "sha", halt=root / "HALT", state=str(root),
+                    owner=lambda a, u: u == BUYER, gh=mock.Mock(return_value=dict(
+                        state="open", labels=[dict(name="deploy")], body=f"<!-- fixed-grant:{ORDER_B} -->")),
+                    tofu=tofu, checkout=checkout,
+                    console_lock=console_lock, keycloak_new_box=mock.Mock(),
+                    backup_key=mock.Mock(), gateway=mock.Mock(return_value=0))
+        def run(tree=root):
+            (folder / (ORDER_B + ".json")).write_text(json.dumps(self.g))
+            return r.run_fixed_grant(dict(grant_id=ORDER_B, box=self.box), tree, "sha", deps)
+        with mock.patch.object(r.time, "time", return_value=2), mock.patch.object(r, "check_pair"), \
+                mock.patch.object(r, "list_box") as listed, mock.patch.object(r, "saved_plan",
+                    side_effect=[("one", plan), ("revoked", plan), ("two", plan), Refused("verification unavailable")]) as saved:
+            self.assertEqual(run(), 1)
+            quote["changes_sha256"] = hashlib.sha256(json.dumps(plan["resource_changes"],
+                    sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+            # The Deploy closes after plan creation. A fresh request must
+            # still be able to reserve the slot once approval is restored.
+            approval = deps["gh"].return_value
+            deps["gh"].side_effect = [approval, approval, approval, dict(approval, state="closed")]
+            self.assertEqual(run(), 1)
+            deps["gh"].side_effect = None
+            deps["backup_key"].side_effect = [Refused("mint unavailable"), None]
+            self.assertEqual(run(), 1)
+            # The host apply succeeded, but verification failed. The retry
+            # gets a clean source checkout and the same durable ledger.
+            import shutil
+            fresh = root / "retry"
+            for name in ("config", "customers"):
+                shutil.copytree(root / name, fresh / name)
+            def verified_plan(_, tree, stack, name, state):
+                self.assertEqual(tree, fresh)
+                self.assertEqual(tofu.call_args.args,
+                                 (fresh, stack, "init", "-input=false", "-lockfile=readonly", "-no-color"))
+                return "after", {"resource_changes": []}
+            saved.side_effect = verified_plan
+            self.assertEqual(run(fresh), 1)  # backup key unavailable
+            self.assertEqual(run(), 0)
+            self.assertEqual(run(), 0)
+            listed.assert_called_once()
+            self.assertEqual([call.args[-1] for call in tofu.call_args_list if "apply" in call.args], ["two"])
+            deps["keycloak_new_box"].assert_called_once_with(self.account, self.box, BUYER)
+
+    def test_planning_does_not_lock_other_slots_or_allow_same_slot_planner(self):
+        import sqlite3
+        def prepare(account, box, rendered):
+            with sqlite3.connect(self.ledger, timeout=0) as db:
+                db.execute("BEGIN IMMEDIATE")
+            with self.assertRaisesRegex(Refused, "busy"):
+                self.provision()
+            return self.prepare(account, box, rendered)
+        self.deps["prepare"] = prepare
+        self.provision()
+        self.assertEqual(self.writes, [self.box])
+
+    def test_replay_budget_and_retirement(self):
+        mixed = self.provision()
+        self.assertEqual(self.provision(), mixed)
+        with self.assertRaises(Refused):
+            self.provision("b22222")
+        billing = load("billing", FILES / "platform-billing-watch")
+        boxes = r.parse(mixed, self.account)
+        self.assertEqual(boxes.pop(self.box)["grant"], ORDER_B)
+        retired = r.emit(self.account, boxes)
+        self.assertEqual(retired, self.paid)
+        for text in (mixed, retired):
+            self.assertEqual(billing.runner_boxes([(self.account, text)], r.parse),
+                             [(self.account, self.account, ORDER_A)])
+        self.assertEqual(self.writes, [self.box])
+
+    def test_concurrent_and_ambiguous(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+        started, resume = Event(), Event()
+        def timeout(handle):
+            self.write(handle)
+            started.set()
+            self.assertTrue(resume.wait(5))
+            raise TimeoutError()
+        self.deps["apply"] = timeout
+        with ThreadPoolExecutor() as pool:
+            first = pool.submit(self.provision)
+            self.assertTrue(started.wait(5))
+            try:
+                with self.assertRaises(Refused):
+                    self.provision()
+            finally:
+                resume.set()
+            with self.assertRaises(TimeoutError):
+                first.result()
+        with self.assertRaises(Refused):
+            self.provision()
+        self.assertEqual(self.writes, [self.box])
+
+    def test_worker_tick_dispatches_only_explicit_offline_grants(self):
+        deps = {"grant": self.deps}
+        req = dict(grant_id=ORDER_B, box=self.box)
+        def run(request):
+            return r.tick(deps, None, "synthetic-reviewed-base", grant_request=request)
+
+        with mock.patch.object(r, "https", side_effect=AssertionError("unexpected network")), \
+                mock.patch.object(r, "stripe_reader", side_effect=AssertionError("unexpected Stripe")):
+            for invalid in ({}, dict(req, paid=True), dict(req, box="b33333"),
+                            dict(req, grant_id=ORDER_A)):
+                self.assertEqual(run(invalid), 1)
+            self.assertEqual(self.writes, [])
+            self.assertEqual(run(req), 0)
+            self.assertEqual(run(req), 0)
+            self.assertEqual(self.writes, [self.box])
+
+    def test_worker_tick_holds_timeout_across_calls(self):
+        def ambiguous(handle):
+            self.write(handle)
+            raise TimeoutError()
+        self.deps["apply"] = ambiguous
+        req = dict(grant_id=ORDER_B, box=self.box)
+        def run():
+            return r.tick({"grant": self.deps}, None, "synthetic-reviewed-base", grant_request=req)
+        with self.assertRaises(TimeoutError):
+            run()
+        self.assertEqual(run(), 1)
+        self.assertEqual(self.writes, [self.box])
+
+    def test_denials(self):
+        for key, value in (("owner", lambda _: ORDER_A), ("clock", lambda: 3),
+                           ("reviewed", lambda _: None)):
+            with mock.patch.dict(self.deps, {key: value}), self.assertRaises(Refused):
+                self.provision()
+        with self.assertRaises(Refused):
+            self.provision("b33333")
+        self.sku = "g6-standard-4"
+        with self.assertRaises(Refused):
+            self.provision()
+        self.assertEqual(self.writes, [])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -166,6 +166,7 @@ platform_order_runner_workers_max: 8
 # gateway) in a reviewed pull request after the fix, and remove it there
 # after the run. This default stays empty.
 platform_order_runner_resume: ""
+platform_fixed_grant_slots: []
 
 # ClawRouter for paid boxes (tasks/clawrouter.yml). Off: only its activation
 # Deploy record turns it on, with a reviewed pull request that sets these for

@@ -1,0 +1,9 @@
+[Unit]
+Description=Reconcile fixed grant {{ item.grant_id }} slot {{ item.box }}
+After=network-online.target
+ConditionPathExists=/etc/arcforge/platform/order-runner.enabled
+
+[Service]
+Type=oneshot
+ExecStart={{ platform_libexec_dir }}/platform-order-runner grant {{ item.grant_id }} {{ item.box }}
+TimeoutStartSec=3h
