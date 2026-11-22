@@ -20,6 +20,19 @@ describe("release payload policy", () => {
     expect(pkg.peerDependencies.openclaw).not.toMatch("<=");
     expect(pkg.openclaw.compat.pluginApi).not.toMatch("<=");
   });
+  it("points to Platform and declares the SDK used to build the package", () => {
+    const pkg = JSON.parse(readFileSync(resolve(import.meta.dirname, "../package.json"), "utf8"));
+    const lock = JSON.parse(readFileSync(resolve(import.meta.dirname, "../package-lock.json"), "utf8"));
+    expect(pkg.repository).toMatchObject({
+      url: "https://github.com/arcforgelabs/platform.git",
+      directory: "extensions/hubspot",
+    });
+    expect(pkg.openclaw.build).toEqual({
+      openclawVersion: pkg.devDependencies.openclaw,
+      pluginSdkVersion: pkg.devDependencies.openclaw,
+    });
+    expect(lock.packages["node_modules/openclaw"].version).toBe(pkg.devDependencies.openclaw);
+  });
   it("ships a loadable skill with native hs_* as the agent path", () => {
     const skill = readFileSync(resolve(import.meta.dirname, "../skills/hubspot/SKILL.md"), "utf8");
     expect(skill.startsWith("---\n")).toBe(true);
