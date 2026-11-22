@@ -49,6 +49,8 @@ class _Pipe(io.RawIOBase):
         return True
 
     def readinto(self, buf):
+        if not len(buf):
+            return 0  # empty read request, not an EOF probe
         ready, _, _ = select.select([self.pipe], [], [], _remaining(self.deadline))
         need(ready, 'incoming reader deadline')
         n = os.readv(self.pipe.fileno(), [memoryview(buf)[:self.limit + 1]])

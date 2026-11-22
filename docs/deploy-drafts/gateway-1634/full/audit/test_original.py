@@ -57,7 +57,7 @@ class ExtReader(unittest.TestCase):
             (info/('lib.sample+1:amd64.'+member)).write_bytes(member.encode()+b'\x00fixture\n')
         for name in ('scriptless.list', 'explicit-owner.triggers', 'explicit-owner.postinst', 'file-owner:amd64.postinst',
                      'ambiguous:amd64.postrm', 'ambiguous:i386.list'):
-            (info/name).write_bytes(b'synthetic')
+            (info/name).write_bytes(b'interest-noawait demo\n' if name.endswith('.triggers') else b'synthetic')
         (info/'sym-owner.postinst').symlink_to('file-owner:amd64.postinst')
         (info/'hard-owner.postinst').write_bytes(b'synthetic')
         os.link(info/'hard-owner.postinst', root/'linked')
@@ -88,7 +88,7 @@ class ExtReader(unittest.TestCase):
         self.assertEqual((registry, pending), (self.registry, b''))
         self.assertEqual(controls, {
             'lib.sample+1:amd64': {m: m.encode()+b'\x00fixture\n' for m in original.MEMBERS-{'triggers'}},
-            'scriptless': {}, 'explicit-owner': {'postinst': b'synthetic', 'triggers': b'synthetic'},
+            'scriptless': {}, 'explicit-owner': {'postinst': b'synthetic', 'triggers': b'interest-noawait demo\n'},
             'file-owner:amd64': {'postinst': b'synthetic'}})
         self.assertEqual(before, hashlib.sha256(self.raw.read_bytes()).digest())
 
@@ -98,9 +98,16 @@ class ExtReader(unittest.TestCase):
                 original.collect(self.work, self.part, [name])
 
     def test_budgets(self):
-        for constant, cap in [('MAX_FILES', 1), ('MAX_TOTAL', len(self.registry)), ('MAX_OWNERS', 1)]:
-            with self.subTest(constant=constant), patch.object(original, constant, cap), self.assertRaises(ValueError):
-                original.collect(self.work, self.part, [])
+        from control_schema import original_reason
+        probes=[('MAX_FILES',1,'file-count'),('MAX_DECLARATIONS',0,'declaration-count'),
+                ('MAX_TOTAL',len(self.registry),'bytes'),('MAX_OWNERS',1,'owners')]
+        for constant,cap,code in probes:
+            with self.subTest(constant=constant), patch.object(original,constant,cap), self.assertRaises(ValueError) as exc:
+                original.collect(self.work,self.part,[])
+            self.assertEqual(original_reason(exc.exception),code)
+        with patch.object(original.time,'monotonic',side_effect=[0,121]), self.assertRaises(ValueError) as exc:
+            original.collect(self.work,self.part,[])
+        self.assertEqual(original_reason(exc.exception),'deadline')
 
     def test_inconsistent_stat_and_incomplete_read(self):
         actual = original.run

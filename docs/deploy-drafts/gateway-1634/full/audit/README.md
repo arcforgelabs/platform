@@ -11,7 +11,7 @@
 
 ## Package-controls diagnostic candidate (not run)
 
-The [private control inventory](package-controls.md) reuses the accepted audit, not the consumed ref. Its only proposed new route is `proof/1634-package-controls-02`. It cannot install or authorize packages.
+The [private control inventory](package-controls.md) reuses the accepted audit, not the consumed ref. Its only proposed new route is `proof/1634-package-controls-03`. It cannot install or authorize packages.
 
 ## Original one-use hosted review path (historical)
 

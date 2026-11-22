@@ -35,7 +35,7 @@ def qemu_img():
 
 def run(cmd, work, limit, dest=None, seconds=60, env=None):
     """Private files cap stdout, stderr and largest single child-created file."""
-    cap = max(limit, 4096)
+    cap = max(limit+1, 4096)  # retain one excess byte even after a short kernel write
     room(work, 3*cap)
     def limits():
         resource.setrlimit(resource.RLIMIT_FSIZE, (cap, cap))

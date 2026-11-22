@@ -6,7 +6,7 @@ private ext image/offset selected by stage/image.py, NEVER a candidate locator.
 stem (package or package:arch), values are {known member name: exact bytes}.
 A requested package with no original info is omitted; a scriptless info stem
 can have an empty dict. File and Unincorp are exact bytes, not printable output.
-Includes every .triggers owner and every owner in File, not all installed scripts.
+Validates every declaration; retains requested, registered and declared interest owners.
 """
 from pathlib import Path
 import hashlib
@@ -15,6 +15,7 @@ import stat
 import sys
 import time
 
+from controls import declarations
 import slotcheck
 from control_schema import MEMBERS
 
@@ -24,6 +25,7 @@ from image import M, need, run
 INFO_MEMBERS = MEMBERS | {'list'}
 STEM = re.compile(r'[a-z0-9][a-z0-9+.\-]+(?::[a-z0-9]+(?:-[a-z0-9]+)*)?')
 MAX_OWNERS, MAX_FILES, MAX_TOTAL = 256, 512, 16*M
+MAX_DECLARATIONS = 512  # bounded, separate scan of small declarative files
 MAX_DIR = 4*M
 ROW = re.compile(rb'/([1-9][0-9]{0,9})/([0-7]{6})/[0-9]{1,10}/[0-9]{1,10}/([^/\x00-\x1f\x7f]{1,255})/([0-9]{0,20})/')
 
@@ -136,20 +138,24 @@ def collect(work, part, names):
     dpkg = listing(entry, parent)
     info = listing(get(dpkg, b'info'), entry[0])
     triggers = listing(get(dpkg, b'triggers'), entry[0])
-    total, files = 0, set()
+    total, files, declaration_files = 0, set(), set()
 
-    def checked(entry, limit):
+    def checked(entry, limit, declaration=False):
         ino, mode, size = entry
-        need(stat.S_ISREG(mode) and ino not in files and ino not in directories and len(files) < MAX_FILES and
+        need(stat.S_ISREG(mode) and ino not in files and ino not in directories and ino not in declaration_files and
              size is not None and size <= limit, 'original control type, alias or limit')
+        if declaration:
+            need(len(declaration_files) < MAX_DECLARATIONS, 'original declaration count')
+        else:
+            need(len(files) < MAX_FILES, 'original file count')
         perms, length, links = metadata(dbg('stat', ino, 65536), ino, b'regular')
         need(links == 1 and perms == stat.S_IMODE(mode) and length == size, 'original control link or metadata mismatch')
-        files.add(ino)
+        (declaration_files if declaration else files).add(ino)
         return ino, size
 
-    def read(entry, limit):
+    def read(entry, limit, declaration=False):
         nonlocal total
-        ino, size = checked(entry, limit)
+        ino, size = checked(entry, limit, declaration)
         total += size
         need(total <= MAX_TOTAL, 'original control byte limit')
         data = dbg('cat', ino, size)
@@ -170,17 +176,31 @@ def collect(work, part, names):
         by_base.setdefault(key.split(':')[0], set()).add(key)
         members = by_stem.setdefault(key, {})
         members[member] = ent
-        if member == 'triggers':
-            selected.add(key)
     for name in wanted | owners:
         matches = {name} & by_stem.keys() if ':' in name else by_base.get(name, set())
         need(len(matches) <= 1 and (name not in owners or matches), 'missing trigger owner or ambiguous package stem')
         selected.update(matches)
     need(len(selected) <= MAX_OWNERS, 'too many original control owners')
+    # Consume every line, including those after the first interest. Malformed
+    # declarations never become silent negative matches.
+    trigger_bodies = {}
+    for key, members in sorted(by_stem.items()):
+        if 'triggers' not in members:
+            continue
+        body = read(members['triggers'], 4*M, declaration=True)
+        interested = False
+        for action, _ in declarations(body):
+            interested |= action.startswith('interest')
+        if interested or key in selected:
+            need(len(by_base[key.partition(':')[0]]) == 1, 'missing trigger owner or ambiguous package stem')
+            selected.add(key)
+            need(len(selected) <= MAX_OWNERS, 'too many original control owners')
+            trigger_bodies[key] = body
     controls = {}
     for key in sorted(selected):
         members = by_stem[key]
         if members.keys() == {'list'}:
             checked(members['list'], 32*M)  # identity marker only; never cat the payload list
-        controls[key] = {m: read(ent, 4*M) for m, ent in sorted(members.items()) if m != 'list'}
+        controls[key] = {m: trigger_bodies[key] if m == 'triggers' else read(ent, 4*M)
+                         for m, ent in sorted(members.items()) if m != 'list'}
     return controls, registry, unincorp

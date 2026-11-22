@@ -34,7 +34,7 @@ class Hosted(unittest.TestCase):
     def test_route_excludes_consumed_attempt(self):
         workflows = Path(__file__).resolve().parents[5]/'.github/workflows'
         route = yaml.load((workflows/'gateway-audit-deps-1634-once.yml').read_bytes(), Loader=yaml.BaseLoader)['on']
-        self.assertEqual(route, {'push': {'branches': ['proof/1634-package-controls-02']}})
+        self.assertEqual(route, {'push': {'branches': ['proof/1634-package-controls-03']}})
         self.assertEqual(job.AUDIT_REF, 'refs/heads/'+route['push']['branches'][0])
 
     def test_recreated_branch_with_prior_run_refused(self):
