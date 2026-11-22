@@ -521,7 +521,7 @@ jobs:
       with:
         persist-credentials: false
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_octopool == 'true' }}
-      uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
       with:
         node-version: '24'
     - if: ${{ !cancelled() && needs.preflight.outputs.checks_octopool == 'true' }}
@@ -1167,7 +1167,7 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
-    - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
       with:
         node-version: '24'
     - name: Recommended setup passes the pinned OpenClaw release
