@@ -6,7 +6,7 @@
 
 - name: Require the complete shelf reviewed for the selected host release
   ansible.builtin.assert:
-    that: platform_shelf | basename == '4386f01ca91031c70b9b770cb719bdba5a3c588d'
+    that: platform_shelf | basename == platform_selected_inputs.shelf
 
 - name: Read the current shelf link without following it
   ansible.builtin.stat:
@@ -19,7 +19,7 @@
     that:
       - platform_current_link.stat.islnk | default(false)
       - platform_current_link.stat.uid == 0 and platform_current_link.stat.gid == 0
-      - platform_current_link.stat.lnk_target in [platform_tools_dir ~ '/releases/16613ed291fabe040774b454d504f9cff45e87e3', platform_shelf]
+      - platform_current_link.stat.lnk_target in [platform_tools_dir ~ '/releases/' ~ platform_selected_inputs.previous, platform_shelf]
 
 - name: Read the selected shelf directory without following it
   ansible.builtin.stat:
