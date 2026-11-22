@@ -1,0 +1,36 @@
+name: Gateway baseline 1634 (one attempt)
+on:
+  push:
+    branches: [proof/1634-guest-baseline-once]
+permissions:
+  contents: read
+jobs:
+  baseline:
+    if: github.event.created && github.event.repository.private && github.repository == 'arcforgelabs/platform' && github.run_attempt == '1'
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 10
+    steps:
+      - name: Require non-root KVM access
+        run: |
+          test "$(id -u)" != 0 && test -c /dev/kvm && test -r /dev/kvm && test -w /dev/kvm
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 1d1cef898825c9d3eeb0a7d78ce68748e2f9f42f
+          fetch-depth: 64
+          persist-credentials: false
+      - name: Stage host tools and verify the fixture
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = 1d1cef898825c9d3eeb0a7d78ce68748e2f9f42f
+          git cat-file -e 'aba85749b4943efe44e22c89d4331be5f578fefd^{commit}'
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y --no-install-recommends qemu-system-x86 ovmf genisoimage python3-yaml python3-jinja2
+          dpkg-query -W qemu-system-x86 ovmf genisoimage python3-yaml python3-jinja2
+          /usr/bin/python3 -B docs/deploy-drafts/gateway-1634/guest/test_fixture.py -q
+      - name: Boot the pinned Ubuntu image once without a network interface
+        run: |
+          set -eu
+          img="$RUNNER_TEMP/fixture-1634.img"
+          trap 'rm -f -- "$img"' EXIT
+          curl --proto '=https' -fsS --max-time 135 -o "$img" https://cloud-images.ubuntu.com/releases/resolute/release-20261108/ubuntu-26.04-server-cloudimg-amd64.img
+          /usr/bin/python3 -B docs/deploy-drafts/gateway-1634/guest/boot.py "$img"
