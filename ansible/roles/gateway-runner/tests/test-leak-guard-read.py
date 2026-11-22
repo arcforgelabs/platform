@@ -16,12 +16,11 @@ probe = runpy.run_path(str(SCRIPT))
 
 class Response(io.BytesIO):
     status = 200
-    chunked = False
 
     def __init__(self, data, link=None):
         super().__init__(data)
-        self.length = len(data)
         self.headers = email.message.Message()
+        self.headers["Content-Length"] = str(len(data))
         if link is not None:
             self.headers["Link"] = link
 
@@ -105,13 +104,17 @@ class ProbeTests(unittest.TestCase):
 
     def test_main_refuses_incomplete_response(self):
         response = Response(b'{"total_count":0,"environments":[]}')
-        response.length += 8
+        response.headers.replace_header("Content-Length", str(len(response.getvalue()) + 8))
         self.assert_main_refuses_response(response)
 
     def test_main_refuses_chunked_response(self):
         response = Response(b'{"total_count":0,"environments":[]}')
-        response.chunked = True
-        response.length = None
+        response.headers["Transfer-Encoding"] = "chunked"
+        self.assert_main_refuses_response(response)
+
+    def test_main_refuses_multiple_content_lengths(self):
+        response = Response(b'{"total_count":0,"environments":[]}')
+        response.headers["Content-Length"] = str(len(response.getvalue()))
         self.assert_main_refuses_response(response)
 
     def test_case_insensitive_conflict(self):

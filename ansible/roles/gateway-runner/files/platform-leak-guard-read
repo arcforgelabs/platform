@@ -67,9 +67,11 @@ def check():
         if response.status != 200:
             raise ValueError("unexpected response")
         limit = 1024 * 1024
-        expected = response.length
-        if expected is None or response.chunked:
+        lengths = response.headers.get_all("Content-Length", [])
+        if (response.headers.get_all("Transfer-Encoding") or len(lengths) != 1
+                or not re.fullmatch(r"[0-9]{1,10}", lengths[0])):
             raise ValueError("inventory response requires a fixed length")
+        expected = int(lengths[0])
         if expected > limit:
             raise ValueError("inventory exceeds size limit")
         data = response.read(limit + 1)
