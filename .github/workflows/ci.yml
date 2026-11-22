@@ -866,6 +866,8 @@ jobs:
       run: python3 -I ansible/roles/gateway-runner/tests/test-platform-plan-source.py
     - name: platform-tofu apply and destroy-target fetch a named commit of main first (#1306 step 1b)
       run: python3 -I ansible/roles/gateway-runner/tests/test-platform-tofu-source.py
+    - name: ClawHub allowlist apply rejects changes outside the workflow pin
+      run: python3 -I ansible/roles/gateway-runner/tests/test-clawhub-allowlist-cut.py
     - name: Bounded reviewed-main plan route (offline)
       run: |
         python3 -I ansible/roles/gateway-runner/tests/test-platform-reviewed-plan.py
