@@ -29,7 +29,7 @@ Other threads changed the same files after #1510: #1518 (Update OpenClaw on a bo
 ## 3. Waiting on Samuel
 
 1. **Visual checks of Deploys #1507 and #1512.** Both applied and their second plans are empty. The live console redirects to sign-in in Haven's managed browser. Samuel signs in to the `console-1507` tab, then an agent checks: Home, Agents cards and menu, the second sidebar and collapse, `/backups?agent=…`, dark and light. Record the result on #1512 and #1507, then close them. Do not repeat a deployment.
-2. **This handover PR**: it stays a draft until Samuel types "Merge N".
+2. **This handover PR**: the agent merges it when CI is green.
 
 ## 4. Samuel's decisions (17 Nov 2026)
 

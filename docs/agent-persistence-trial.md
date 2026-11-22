@@ -23,6 +23,7 @@ Add back one row at a time, in this order, and measure after each one. The text 
 | 9 | `.agents/skills/platform-testing/SKILL.md` | `  Do not allocate workers to satisfy this skill.` | It stops the agent from starting help for proof work. |
 | 10 | `.agents/skills/platform-testing/SKILL.md` | `retries, longer timeouts,` (from `- Never hide failures with retries, longer timeouts, weaker assertions, wider mocks or altered baselines.`) | It puts a retry in the same class as cheating a test. The rest of the line stays: never weaken an assertion, widen a mock or change a baseline. |
 | 11 | `AGENTS.md` | `If blocked, hand off the owner, next action, and evidence;` | It makes "hand off" an easy exit. "Leave live worktrees intact" stays. |
+| 12 | `AGENTS.md` | `Mark a PR ready when it needs the full run and the approved task covers that step. Approval to open a PR does not by itself authorize landing.` | Every merge waited for Samuel to type `Merge N`. Samuel (22 Nov 23:06 UTC): this was a Claude relay rule, not an Arc Forge rule. Agents now merge on green CI and report it. Deploys stay separate. |
 
 ## Lines found in other repositories (not changed here)
 
@@ -40,7 +41,6 @@ These lines are outside this repository. Each needs its own pull request in its 
 These limit actions, not persistence. They stay unless Samuel says otherwise. An agent that meets one of them must prepare the ask, post it, and keep working on all other steps.
 
 - Sensitive steps need Samuel's YubiKey (sign-in, PIN, approval link).
-- Every merge needs Samuel's own `Merge N` in the owning thread.
 - No gateway job or live change without a Deploy record and Samuel's go line in the relay thread.
 - Never print, commit or paste a secret. Service keys go in OpenBao.
 - Ask before new spend, a new supplier, a new target, a release, or a step that cannot be undone (decision framework cases D, E, F and G). The Crabbox hold is a spend hold and stays.
