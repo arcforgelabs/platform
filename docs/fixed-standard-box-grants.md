@@ -1,6 +1,6 @@
 # Fixed standard-box grants
 
-This directory contains no enabled grant by default. A console order cannot
+No fixed grant is enabled by default. A console order cannot
 select this route. The gateway role defaults to an empty
 `platform_fixed_grant_slots` list. For an approved deployment, that list
 names each requested `grant_id` and `box`; the role enables a per-slot systemd timer. It first runs after one minute
