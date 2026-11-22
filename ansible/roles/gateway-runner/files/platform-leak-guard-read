@@ -67,6 +67,8 @@ def check():
         if response.status != 200:
             raise ValueError("unexpected response")
         limit = 1024 * 1024
+        if response.headers.defects:
+            raise ValueError("malformed inventory response headers")
         lengths = response.headers.get_all("Content-Length", [])
         if (response.headers.get_all("Transfer-Encoding") or len(lengths) != 1
                 or not re.fullmatch(r"[0-9]{1,10}", lengths[0])):

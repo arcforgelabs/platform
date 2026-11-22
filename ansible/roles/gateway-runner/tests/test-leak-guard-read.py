@@ -117,6 +117,13 @@ class ProbeTests(unittest.TestCase):
         response.headers["Content-Length"] = str(len(response.getvalue()))
         self.assert_main_refuses_response(response)
 
+    def test_main_refuses_header_parser_defects_before_read(self):
+        response = Response(b'{"total_count":0,"environments":[]}')
+        response.headers.defects.append(email.errors.MessageDefect())
+        with patch.object(response, "read") as read:
+            self.assert_main_refuses_response(response)
+            read.assert_not_called()
+
     def test_case_insensitive_conflict(self):
         self.assertFalse(self.read(b'{"total_count":1,"environments":[{"name":"Leak-Guard"}]}'))
 
