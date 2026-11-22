@@ -311,6 +311,45 @@ class ToolShelf(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "Unexpected runtime cache bytes"):
             host.run(repo, next_release, play)
         self.assertEqual(current.resolve(), active_cache.parents[2])
+        active_cache.write_bytes(active_cache.read_bytes()[:-len(b"unexpected trailer")])
+        clawhub = current.resolve()
+        pilot = {**selected, "platform_runner_release": "docs-site-openbao-install"}
+        fixed = [host.fixed(item) for item in tools]
+        links = {path: os.readlink(path) for path in fixed if path.is_symlink()}
+        host.run(repo, pilot, play)
+        pilot_shelf = current.resolve()
+        self.assertEqual(host.current(), "e1c9a6746ddc6e40b496522dacac70c859d2b1c9")
+        reader = pilot_shelf / "libexec/platform-runner/platform-stack-keys"
+        self.assertEqual(reader.read_bytes(), (ROLE / "files/platform-stack-keys").read_bytes())
+        self.assertEqual(stat.S_IMODE(reader.stat().st_mode), 0o700)
+        self.assertFalse((host.libexec / reader.name).exists())
+        self.assertEqual({path: os.readlink(path) for path in links}, links)
+        self.assertEqual(pin.read_bytes(), old_pin)
+        self.assertEqual(
+            {f"{sub(item)}/{item['dest']}" for item in tools
+             if host.shelf(host.current(), item).read_bytes()
+             != (clawhub / sub(item) / item['dest']).read_bytes()},
+            {"sbin/place-key", "sbin/mint-token"},
+        )
+        self.assertRegex(host.run(repo, pilot, play), r"changed=0\s")
+        reader.chmod(0o755)
+        with self.assertRaisesRegex(AssertionError, r"failed: \[localhost\] \(item=platform-stack-keys\)"):
+            host.run(repo, pilot, play)
+        self.assertEqual(current.resolve(), pilot_shelf)
+        reader.chmod(0o700)
+        current.unlink()
+        current.symlink_to(clawhub)
+        audit = {**selected, "platform_runner_release": "bubblewrap-audit-1628"}
+        host.run(repo, audit, play)
+        self.assertEqual(host.current(), "63038a8c37e3e59c8bce2a93946ccd5e35e4f3ae")
+        self.assertEqual(pin.read_bytes(), old_pin)
+        self.assertEqual(
+            {f"{sub(item)}/{item['dest']}" for item in tools
+             if host.shelf(host.current(), item).read_bytes()
+             != (clawhub / sub(item) / item['dest']).read_bytes()},
+            {"sbin/platform-customer-gateway"},
+        )
+        self.assertRegex(host.run(repo, audit, play), r"changed=0\s")
         old_cache.unlink()
         old_cache.parent.rmdir()
         on_shelf = destination / "libexec/platform-runner/platform-github-token"

@@ -1,0 +1,3 @@
+d6116b5fd32ec6fda5d9c1e6506649b34885036ddbbcfe80852135168b04aa09  files/platform-customer-gateway
+0f9c2f8cc78280929608dcab14724df9ae70573eb1be14173af3724eaa195b4b  files/platform-operator-command
+d4913d32d1c3e0e57cc3e8ee74090b68ecb9c3e581fde583054a42324ef7ccb1  templates/openclaw-operator-sudoers.j2
