@@ -1,0 +1,65 @@
+name: Gateway 1634 independent candidate audit (one attempt)
+on:
+  push:
+    branches: [proof/1634-audit-deps-once]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    if: github.event.created && !github.event.deleted && github.event.repository.private && github.repository == 'arcforgelabs/platform' && github.repository_id == '1409878220' && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: |
+            /docs/deploy-drafts/gateway-1634/full/audit/
+            /docs/deploy-drafts/gateway-1634/full/deps/inputs.py
+            /docs/deploy-drafts/gateway-1634/full/stage/
+          sparse-checkout-cone-mode: false
+      - name: Admit creating push and reserve disposable scratch
+        run: |
+          set -euo pipefail
+          umask 077
+          f=docs/deploy-drafts/gateway-1634/full
+          /usr/bin/python3 -B "$f/audit/intake.py" admit
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(id -u)" -ne 0 && test "$(uname -m)" = x86_64
+          test "$(df -PB1 "$RUNNER_TEMP" | awk 'NR==2 {print $4}')" -ge 10737418240
+          root="$RUNNER_TEMP/audit-1634"
+          mkdir -m 0700 "$root" "$root/fs"
+          fallocate -l 7680M "$root/scratch.ext4"
+          mkfs.ext4 -q -F -m 0 -E nodiscard "$root/scratch.ext4"
+          sudo mount -t ext4 -o loop,nodev,nosuid,nodiscard "$root/scratch.ext4" "$root/fs"
+          sudo chown "$(id -u):$(id -g)" "$root/fs"
+          test "$(df -PB1 "$RUNNER_TEMP" | awk 'NR==2 {print $4}')" -ge 2147483648
+          mkdir -m 0700 "$root/fs/inputs" "$root/fs/reader"
+          ringtool="$f/stage/keyrings.py"
+          sudo mkdir -m 0755 /run/gateway-1634-keyrings
+          for ring in ubuntu-archive-keyring.gpg ubuntu-cloudimage-keyring.gpg; do
+            /usr/bin/python3 -B "$ringtool" emit "$ring" | sudo install -m 0444 /dev/stdin "/run/gateway-1634-keyrings/$ring"
+          done
+          /usr/bin/python3 -B "$ringtool" verify
+          /usr/bin/python3 -B "$f/audit/source.py" prepare "$root/fs/reader"
+      - name: Download only the specified private staging artifact
+        env:
+          AUDIT_API_TOKEN: ${{ github.token }}
+        run: |
+          umask 077
+          /usr/bin/python3 -B docs/deploy-drafts/gateway-1634/full/audit/intake.py artifact
+      - name: Obtain original Canonical image and signed sums separately
+        run: |
+          umask 077
+          /usr/bin/python3 -B docs/deploy-drafts/gateway-1634/full/audit/intake.py canonical
+      - name: Independently extract image status and audit bundle offline
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/audit-1634/fs"
+          bash docs/deploy-drafts/gateway-1634/full/audit/sandbox.sh "$root" "$root/reader"
