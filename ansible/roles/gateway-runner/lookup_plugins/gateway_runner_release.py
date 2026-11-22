@@ -54,7 +54,7 @@ class LookupModule(LookupBase):
             if sha256(wrapper.read_bytes()).hexdigest() != '3088491e4bfef4aa791324bce5272b868b12287ea7b04bdccaae13aee2f1e991':
                 raise AnsibleError(f'{name}: unexpected platform-tofu content')
             paths['platform-tofu'] = str(wrapper)
-        if name in ('bubblewrap-audit-1628', 'boat-key-1645', 'binding-field-1666'):
+        if name in ('bubblewrap-audit-1628', 'boat-key-1645'):
             previous, shelf = shelf, '63038a8c37e3e59c8bce2a93946ccd5e35e4f3ae'
             previous_checksums = {'platform-customer-gateway': sources['platform-customer-gateway'][1]}
             audit = role / 'releases' / 'bubblewrap-audit-1628'
@@ -73,7 +73,7 @@ class LookupModule(LookupBase):
             binding = role / 'releases' / name / 'release.patch'
             subprocess.run(['/usr/bin/patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', binding],
                            cwd=output, check=True, stdout=subprocess.PIPE)
-            if sha256(helper.read_bytes()).hexdigest() != '8fd911fac41088c978a8f5195f427850826f7189f25fcaa717619fa00f797740':
+            if sha256(helper.read_bytes()).hexdigest() != 'ba3b90720e4dbb146812b7b51dc3fede6a47fcfb7913ddee24fc11c0ee180903':
                 raise AnsibleError(f'{name}: unexpected release content for platform-customer-gateway')
             paths['platform-customer-gateway'] = str(helper)
             manifest = ''.join(

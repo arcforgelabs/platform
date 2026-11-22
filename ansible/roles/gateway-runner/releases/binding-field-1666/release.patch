@@ -1,6 +1,6 @@
 --- a/files/platform-customer-gateway
 +++ b/files/platform-customer-gateway
-@@ -344,15 +344,22 @@
+@@ -309,15 +309,22 @@
          raise ValueError("c235hc own-state read failed")
      try:
          boxes = json.loads(outcome.stdout)
