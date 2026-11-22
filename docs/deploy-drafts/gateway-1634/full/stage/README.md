@@ -8,4 +8,4 @@ The job uploads one allowlisted ZIP without a second wrapper. It excludes the so
 
 ## Offline repair after the single attempt
 
-The approved run stopped before the image download. Do not dispatch this repair. The runner image sets `/usr/share` to mode `0777`. Do not use its keyring files as trust anchors. Compare their bytes with the exact Noble package digests instead. Put only matching bytes in a new root-owned directory under `/run`. Verify that directory, its parents, both files and their hashes before APT or `gpgv` uses them. Keep the signer and snapshot checks unchanged.
+The approved run stopped before the image download. Use a new reviewed branch for each budgeted attempt. Never rerun an old job. The runner image sets `/usr/share` to mode `0777`. Do not use its keyring files as trust anchors. Compare their bytes with the exact Noble package digests instead. Put only matching bytes in a new root-owned directory under `/run`. Verify that directory, its parents, both files and their hashes before APT or `gpgv` uses them. Keep the signer and snapshot checks unchanged.

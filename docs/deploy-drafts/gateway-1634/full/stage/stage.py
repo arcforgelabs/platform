@@ -119,7 +119,7 @@ def admission():
     env = os.environ
     expected = {'GITHUB_REPOSITORY':'arcforgelabs/platform','GITHUB_REPOSITORY_ID':'1409878220',
                 'GITHUB_EVENT_NAME':'push','GITHUB_RUN_ATTEMPT':'1',
-                'GITHUB_REF':'refs/heads/proof/1634-stage-deps-once','RUNNER_ENVIRONMENT':'github-hosted'}
+                'GITHUB_REF':'refs/heads/proof/1634-stage-deps-02','RUNNER_ENVIRONMENT':'github-hosted'}
     need(all(env.get(k)==v for k,v in expected.items()), 'wrong staging invocation')
     evt=json.loads(Path(env['GITHUB_EVENT_PATH']).read_bytes())
     need(evt['repository']['private'] is True and evt['created'] is True and evt['before']=='0'*40

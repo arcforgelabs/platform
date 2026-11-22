@@ -1,7 +1,7 @@
 name: Gateway 1634 dependency staging (one attempt)
 on:
   push:
-    branches: [proof/1634-stage-deps-once]
+    branches: [proof/1634-stage-deps-02]
 permissions:
   contents: read
 jobs:
