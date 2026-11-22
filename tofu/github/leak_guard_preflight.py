@@ -72,10 +72,24 @@ def policy_identity(row):
         raise Refused("invalid GitHub rule")
     return kind, name
 
+def empty_default(get):
+    env = get(ENV)
+    if (environment_name(env) != "leak-guard"
+            or env.get("can_admins_bypass") is not True
+            or env.get("protection_rules") != []
+            or env.get("deployment_branch_policy") is not None
+            or env.get("wait_timer") is not None
+            or env.get("prevent_self_review") is not None):
+        raise Refused("leak-guard is not the empty workflow default")
+    if inventory(get, ENV + "/deployment-branch-policies", "branch_policies", policy_identity):
+        raise Refused("leak-guard already has a deployment rule")
+
 def check(get, mode):
     if mode == "fresh":
         if "leak-guard" in inventory(get, BASE, "environments", environment_name):
-            raise Refused("leak-guard already exists")
+            # A workflow that names the environment can create this empty
+            # default before the cut. Adopt only that exact object.
+            empty_default(get)
         return
     if mode not in {"resume", "verify"}:
         raise Refused("invalid fixed preflight mode")

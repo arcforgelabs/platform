@@ -25,10 +25,15 @@ class Preflight(unittest.TestCase):
     def test_fresh(self):
         self.envs([])
         check(self.get, "fresh")
-    def test_existing_on_second_page(self):
+    def test_adopts_only_the_empty_workflow_default(self):
         self.envs([str(n) for n in range(100)], total=101)
-        self.envs(["Leak-Guard"], page=2, total=101)
-        with self.assertRaisesRegex(Refused, "already exists"):
+        self.envs(["leak-guard"], page=2, total=101)
+        self.paths[ENV] = dict(name="leak-guard", can_admins_bypass=True, protection_rules=[],
+                               deployment_branch_policy=None, wait_timer=None, prevent_self_review=None)
+        self.rules([])
+        check(self.get, "fresh")
+        self.paths[ENV]["protection_rules"] = [{"type": "branch_policy"}]
+        with self.assertRaisesRegex(Refused, "empty workflow default"):
             check(self.get, "fresh")
     def test_missing_or_inconsistent_page(self):
         self.envs([str(n) for n in range(100)], total=101)

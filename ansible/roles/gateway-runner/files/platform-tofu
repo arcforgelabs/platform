@@ -656,8 +656,9 @@ if "importing" in change and (change["importing"].get("id") != "platform" or pin
 
 
 # The first leak-guard cut may only create its exact environment and branch
-# policy. A resumed cut may create the branch policy if the environment
-# already matches. Never repair a live environment by replacing its settings.
+# policy. If a workflow already created the empty default, the live check
+# adopts only that object. A resumed cut may create the branch policy if the
+# environment already matches. Never repair any other live environment.
 check_leak_guard_plan() {
   python3 -I -c '
 import json, sys
