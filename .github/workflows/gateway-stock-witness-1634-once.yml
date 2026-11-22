@@ -1,0 +1,54 @@
+name: Gateway stock witness qualification 1634 (once)
+on:
+  push:
+    branches: [proof/1634-stock-witness-qualification-01]
+permissions:
+  contents: read
+jobs:
+  qualify:
+    if: >-
+      github.event.created && !github.event.deleted && !github.event.forced &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.event.repository.private && github.repository == 'arcforgelabs/platform' &&
+      github.repository_id == '1409878220' && github.run_attempt == '1' && github.run_number == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Bind the clean checkout before running any source
+        run: |
+          set -euo pipefail
+          b=f7daf5908f1be0ea8169e9dfddd431b2237cdeae
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-list --parents -n1 HEAD)" = "$GITHUB_SHA $b"
+          f=docs/deploy-drafts/gateway-1634/full
+          wf=.github/workflows/gateway-stock-witness-1634-once.yml
+          allowed=("$wf")
+          for name in README.md admit.py boot_tcg.py control.py host-tools.sh host.apt.conf host.sources.list image.py job.py keyrings.py result.py safeio.py scratch_manager.py seed.py test_controls.py test_host_keyrings.py test_host_launch.py test_host_trust.py; do
+            allowed+=("$f/qualify/$name")
+          done
+          for name in driver/admission.py observe/systemd_events.py observe/kernel_exec.py observe/pid1_peer.py observe/manager_watch.py; do
+            allowed+=("$f/$name")
+          done
+          # All and only these regular files must be additions to the published parent.
+          diff -u <(printf '%s\n' "${allowed[@]}" | LC_ALL=C sort) <(git diff --no-renames --name-only "$b" HEAD | LC_ALL=C sort)
+          git diff --quiet --no-renames --diff-filter=a "$b" HEAD
+          status=$(git status --porcelain --ignored --untracked-files=all --ignore-submodules=none)
+          test -z "$status"
+          modes=$(git ls-tree -r HEAD -- "${allowed[@]}" | cut -d' ' -f1 | sort -u)
+          for mode in $modes; do case "$mode" in 100644|100755) ;; *) exit 1 ;; esac; done
+          test "$(df -PB1 "$RUNNER_TEMP" | awk 'NR==2 {print $4}')" -ge 10737418240
+          /usr/bin/python3 -IB "$f/qualify/seed.py" --check-inputs
+          /usr/bin/python3 -IB docs/deploy-drafts/gateway-1634/full/qualify/admit.py
+      - name: Stage reviewed host tools and test without booting
+        run: |
+          set -eu
+          q=docs/deploy-drafts/gateway-1634/full/qualify
+          bash "$q/host-tools.sh"
+          /usr/bin/python3 -B -m unittest discover -s "$q" -p 'test_host*.py'
+      - name: Qualify stock witnesses once in the signed no-network guest
+        run: /usr/bin/python3 -B docs/deploy-drafts/gateway-1634/full/qualify/job.py
