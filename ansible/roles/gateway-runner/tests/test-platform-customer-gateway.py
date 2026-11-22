@@ -155,6 +155,10 @@ tofu() {
         server = "12345678-1234-1234-1234-123456789abc"
         box = dict(account="c235hc", host="prod-gw-c235hc-01", server_id=server,
                    linode_id=None, ssh_hostname="c235hc-ssh.arcforge.space")
+        reasons = {
+            "account": "account", "host": "host", "server_id": "server id",
+            "ssh_hostname": "ssh hostname", "linode_id": "linode id",
+        }
         for change in ({}, {"account": "other"}, {"host": "prod-gw-c235hc-02"},
                        {"server_id": "not-an-instance"}, {"server_id": None},
                        {"ssh_hostname": "other.example"}, {"linode_id": 100}):
@@ -172,7 +176,9 @@ tofu() {
                 outputs = {"c235hc": {**box, **change, "access_aud": "SYNTHETIC-NOT-FOR-RECEIPT"}}
                 result = types.SimpleNamespace(stdout=json.dumps(outputs), returncode=0)
                 output = __import__("io").StringIO()
+                error = __import__("io").StringIO()
                 with self.patched(rs, work, secrets), contextlib.redirect_stdout(output), \
+                        contextlib.redirect_stderr(error), \
                         mock.patch.object(pcg.subprocess, "run", return_value=result) as run:
                     self.assertEqual(pcg.main(["roboforge-binding", "c235hc", SHA]), int(bool(change)))
                 self.assertEqual(run.call_args.args[0], [pcg.PLATFORM_TOFU, "roboforge-binding-input"])
@@ -181,6 +187,10 @@ tofu() {
                 self.assertEqual(os.listdir(os.path.join(work, "c235hc")), [])
                 if change:
                     self.assertFalse(output.getvalue())
+                    field = next(iter(change))
+                    self.assertIn("mismatch: " + reasons[field], error.getvalue())
+                    self.assertNotIn("SYNTHETIC-NOT-FOR-RECEIPT", error.getvalue())
+                    self.assertNotIn(str(change[field]), error.getvalue())
                 else:
                     self.assertEqual(json.loads(output.getvalue()), dict(box="c235hc", account="c235hc",
                                      host="prod-gw-c235hc-01", server_id=server, source=SHA))
