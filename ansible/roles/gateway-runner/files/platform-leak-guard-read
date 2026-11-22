@@ -1,6 +1,7 @@
 #!/usr/bin/python3 -I
 """Read the Platform leak-guard inventory without changing it."""
 
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
@@ -65,9 +66,17 @@ def check():
     with opener.open(request, timeout=15) as response:
         if response.status != 200:
             raise ValueError("unexpected response")
-        data = response.read(1024 * 1024 + 1)
-        if len(data) > 1024 * 1024:
+        limit = 1024 * 1024
+        expected = response.length
+        if expected is None and not response.chunked:
+            raise ValueError("inventory response has no length or chunk framing")
+        if expected is not None and expected > limit:
             raise ValueError("inventory exceeds size limit")
+        data = response.read(limit + 1)
+        if len(data) > limit:
+            raise ValueError("inventory exceeds size limit")
+        if expected is not None and len(data) != expected:
+            raise ValueError("incomplete inventory response")
         return absent(json.loads(data, object_pairs_hook=unique_keys), response.headers.get("Link"))
 
 
@@ -76,7 +85,7 @@ def main():
         sys.exit("leak-guard: requires the attended gateway route with no arguments")
     try:
         missing = check()
-    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError):
+    except (OSError, HTTPException, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError):
         sys.exit("leak-guard: could not verify a complete inventory with the gateway App")
     if not missing:
         sys.exit("leak-guard: environment exists; reconcile before any apply")

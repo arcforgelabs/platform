@@ -16,9 +16,11 @@ probe = runpy.run_path(str(SCRIPT))
 
 class Response(io.BytesIO):
     status = 200
+    chunked = False
 
     def __init__(self, data, link=None):
         super().__init__(data)
+        self.length = len(data)
         self.headers = email.message.Message()
         if link is not None:
             self.headers["Link"] = link
@@ -88,6 +90,20 @@ class ProbeTests(unittest.TestCase):
 
     def test_complete_absence(self):
         self.assertTrue(self.read(b'{"total_count":0,"environments":[]}'))
+
+    def test_main_refuses_incomplete_response(self):
+        opener = Mock()
+        response = Response(b'{"total_count":0,"environments":[]}')
+        response.length += 8
+        opener.open.return_value = response
+        with patch.object(sys, "argv", [str(SCRIPT)]), \
+             patch.object(sys.stdin, "isatty", return_value=True), \
+             patch("os.geteuid", return_value=0), \
+             patch("subprocess.run") as mint, \
+             patch("urllib.request.build_opener", return_value=opener):
+            mint.return_value.stdout = "synthetic-unit-token"
+            with self.assertRaisesRegex(SystemExit, "could not verify a complete inventory"):
+                probe["main"]()
 
     def test_case_insensitive_conflict(self):
         self.assertFalse(self.read(b'{"total_count":1,"environments":[{"name":"Leak-Guard"}]}'))
