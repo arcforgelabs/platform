@@ -350,6 +350,48 @@ class ToolShelf(unittest.TestCase):
             {"sbin/platform-customer-gateway"},
         )
         self.assertRegex(host.run(repo, audit, play), r"changed=0\s")
+
+        boat = {**selected, "platform_runner_release": "boat-key-1645"}
+        audit_shelf = current.resolve()
+        old_place_key = audit_shelf / "sbin/place-key"
+        old_place_key_bytes = old_place_key.read_bytes()
+        fixed_place_key = host.sbin / "place-key"
+        place_key_link = os.readlink(fixed_place_key)
+        existing_shelves = set(audit_shelf.parent.iterdir())
+
+        old_place_key.write_bytes(old_place_key_bytes + b"unexpected trailer")
+        with self.assertRaisesRegex(AssertionError, r"failed: \[localhost\] \(item=place-key\)"):
+            host.run(repo, boat, play)
+        self.assertEqual(current.resolve(), audit_shelf)
+        self.assertEqual(set(audit_shelf.parent.iterdir()), existing_shelves)
+        self.assertEqual(old_place_key.read_bytes(), old_place_key_bytes + b"unexpected trailer")
+        old_place_key.write_bytes(old_place_key_bytes)
+
+        fixed_place_key.unlink()
+        fixed_place_key.symlink_to(old_place_key)
+        with self.assertRaisesRegex(AssertionError, r"failed: \[localhost\] \(item=place-key\)"):
+            host.run(repo, boat, play)
+        self.assertEqual(current.resolve(), audit_shelf)
+        self.assertEqual(set(audit_shelf.parent.iterdir()), existing_shelves)
+        self.assertEqual(os.readlink(fixed_place_key), str(old_place_key))
+        fixed_place_key.unlink()
+        fixed_place_key.symlink_to(place_key_link)
+
+        host.run(repo, boat, play)
+        boat_shelf = current.resolve()
+        self.assertNotEqual(boat_shelf, audit_shelf)
+        self.assertEqual(
+            {f"{sub(item)}/{item['dest']}" for item in tools
+             if host.shelf(host.current(), item).read_bytes()
+             != (audit_shelf / sub(item) / item['dest']).read_bytes()},
+            {"sbin/place-key"},
+        )
+        self.assertEqual((boat_shelf / "sbin/place-key").read_bytes(),
+                         (REPO / "scripts/gateway/place-key").read_bytes())
+        self.assertEqual(old_place_key.read_bytes(), old_place_key_bytes)
+        self.assertEqual({path: os.readlink(path) for path in links}, links)
+        self.assertEqual(pin.read_bytes(), old_pin)
+        self.assertRegex(host.run(repo, boat, play), r"changed=0\s")
         old_cache.unlink()
         old_cache.parent.rmdir()
         on_shelf = destination / "libexec/platform-runner/platform-github-token"

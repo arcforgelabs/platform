@@ -15,7 +15,7 @@ from ansible.plugins.lookup import LookupBase
 class LookupModule(LookupBase):
     def run(self, terms, variables=None, **kwargs):
         name, repo_root = terms
-        if name not in ('octopool-1626', 'clawhub-allowlist', 'bubblewrap-audit-1628', 'docs-site-openbao-install'):
+        if name not in ('octopool-1626', 'clawhub-allowlist', 'bubblewrap-audit-1628', 'docs-site-openbao-install', 'boat-key-1645'):
             raise AnsibleError(f'Unknown gateway runner release: {name}')
         role = Path(__file__).resolve().parents[1]
         release = role / 'releases' / 'octopool-1626'
@@ -54,10 +54,10 @@ class LookupModule(LookupBase):
             if sha256(wrapper.read_bytes()).hexdigest() != '3088491e4bfef4aa791324bce5272b868b12287ea7b04bdccaae13aee2f1e991':
                 raise AnsibleError(f'{name}: unexpected platform-tofu content')
             paths['platform-tofu'] = str(wrapper)
-        if name == 'bubblewrap-audit-1628':
+        if name in ('bubblewrap-audit-1628', 'boat-key-1645'):
             previous, shelf = shelf, '63038a8c37e3e59c8bce2a93946ccd5e35e4f3ae'
             previous_checksums = {'platform-customer-gateway': sources['platform-customer-gateway'][1]}
-            audit = role / 'releases' / name
+            audit = role / 'releases' / 'bubblewrap-audit-1628'
             subprocess.run(['/usr/bin/patch', '--batch', '--forward', '--fuzz=0', '-p1',
                             '-i', audit / 'release.patch'],
                            cwd=output, check=True, stdout=subprocess.PIPE)
@@ -96,6 +96,18 @@ class LookupModule(LookupBase):
                 if key in paths:
                     previous_checksums[key] = sha256(Path(paths[key]).read_bytes()).hexdigest()
                 paths[key] = str(path)
+            manifest = ''.join(
+                f"{item['dir']}/{item['dest']} {item['mode']} "
+                f"{sha256(Path(paths[item['dest']]).read_bytes()).hexdigest()};"
+                for item in tools + [dict(t, dir='sbin', mode='0755') for t in scripts])
+            shelf = sha256(manifest.encode()).hexdigest()[:40]
+        if name == 'boat-key-1645':
+            previous = shelf
+            place_key = role / 'releases' / name / 'place-key'
+            if sha256(place_key.read_bytes()).hexdigest() != '5d5b5945132e91f706712d8c9e5c4e0ea44a08dfeb7db71478047b67696ebb75':
+                raise AnsibleError(f'{name}: unexpected release content for place-key')
+            previous_checksums = {'place-key': sha256(Path(paths['place-key']).read_bytes()).hexdigest()}
+            paths['place-key'] = str(place_key)
             manifest = ''.join(
                 f"{item['dir']}/{item['dest']} {item['mode']} "
                 f"{sha256(Path(paths[item['dest']]).read_bytes()).hexdigest()};"
