@@ -1,0 +1,55 @@
+name: Gateway admission diagnostic 1634 (once)
+on:
+  push:
+    branches: [proof/1634-admission-diagnostic-01]
+permissions:
+  contents: read
+jobs:
+  diagnose:
+    if: >-
+      github.event.created && !github.event.deleted && !github.event.forced &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.event.repository.private && github.repository == 'arcforgelabs/platform' &&
+      github.repository_id == '1409878220' && github.run_attempt == '1' && github.run_number == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Bind exact parent and regular-file change set before running source
+        run: |
+          set -euo pipefail
+          b=73ec38e63bbb8bfaf6cd8f4814c67b848fd4c602
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-list --parents -n1 HEAD)" = "$GITHUB_SHA $b"
+          f=docs/deploy-drafts/gateway-1634/full
+          added=(.github/workflows/gateway-admission-diagnostic-1634-once.yml)
+          for name in README.md codes.py diagnostic_seed.py host.py probe.py test_host.py test_probe.py; do
+            added+=("$f/diagnostic/$name")
+          done
+          modified=()
+          for name in admit.py host-tools.sh job.py test_host_trust.py; do
+            modified+=("$f/qualify/$name")
+          done
+          actual=$(git diff --no-renames --name-status "$b" HEAD | LC_ALL=C sort)
+          expected=$({ printf 'A\t%s\n' "${added[@]}"; printf 'M\t%s\n' "${modified[@]}"; } | LC_ALL=C sort)
+          test "$actual" = "$expected"
+          modes=$(git ls-tree -r HEAD -- "${added[@]}" "${modified[@]}" | cut -d' ' -f1 | sort -u)
+          test "$modes" = 100644
+          status=$(git status --porcelain --ignored --untracked-files=all --ignore-submodules=none)
+          test -z "$status"
+          test "$(df -PB1 "$RUNNER_TEMP" | awk 'NR==2 {print $4}')" -ge 10737418240
+          /usr/bin/python3 -IB "$f/qualify/admit.py" --diagnostic
+          /usr/bin/python3 -IB "$f/diagnostic/diagnostic_seed.py" --check-inputs
+      - name: Stage reviewed host tools and test without booting
+        run: |
+          set -eu
+          f=docs/deploy-drafts/gateway-1634/full
+          bash "$f/qualify/host-tools.sh" --diagnostic
+          /usr/bin/python3 -B -m unittest discover -s "$f/qualify" -p 'test_host*.py'
+          /usr/bin/python3 -B -m unittest discover -s "$f/diagnostic"
+      - name: Diagnose admission once in the signed no-network guest
+        run: /usr/bin/python3 -IB docs/deploy-drafts/gateway-1634/full/diagnostic/host.py

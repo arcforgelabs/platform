@@ -2,7 +2,7 @@
 # Hosted only. Do not execute this script as root; reviewed data only crosses sudo install.
 set -euo pipefail
 here=$(dirname "$(realpath "$0")")
-/usr/bin/python3 -IB "$here/admit.py"
+/usr/bin/python3 -IB "$here/admit.py" "$@"
 keys=/run/gateway-1634-keyrings
 aptroot=/var/lib/gateway-1634-observe-apt
 sudo mkdir -m 0755 "$keys"

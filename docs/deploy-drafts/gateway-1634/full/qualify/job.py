@@ -21,10 +21,10 @@ from safeio import ENV, G, M, need, room
 BASELINE = 'f7daf5908f1be0ea8169e9dfddd431b2237cdeae'
 
 
-def prepare_iso(work, nonce):
+def prepare_iso(work, nonce, build_seed):
     directory = work/'seed'
     directory.mkdir(mode=0o700)
-    seed.build(directory, nonce)
+    build_seed(directory, nonce)
     names = {'user-data', 'meta-data', 'network-config'}
     need({p.name for p in directory.iterdir()} == names, 'unexpected seed entries')
     for name in names:
@@ -39,7 +39,7 @@ def limits():
     resource.setrlimit(resource.RLIMIT_FSIZE, (G, G))
 
 
-def qualify(work):
+def boot_once(work, build_seed, parse_serial):
     pin = boot_tcg.IMAGE_SHA
     qcow = image.authenticated(work, pin)
     boot_tcg.check_image(qcow)
@@ -49,13 +49,13 @@ def qualify(work):
                'disk.qcow2'], work, M)
     shutil.copyfile(boot_tcg.FIRMWARE/'OVMF_VARS_4M.fd', work/'vars.fd')
     nonce = secrets.token_hex(16)
-    prepare_iso(work, nonce)
+    prepare_iso(work, nonce, build_seed)
     subprocess.run(boot_tcg.qemu_args(), cwd=work, env=dict(ENV, TMPDIR=str(work)),
                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                    timeout=boot_tcg.BOOT_LIMIT, preexec_fn=limits, check=True)
     boot_tcg.check_image(qcow)
     with (work/'serial.log').open('rb') as serial:
-        return result.parse(serial.read(M + 1), nonce)
+        return parse_serial(serial.read(M + 1), nonce)
 
 
 def main():
@@ -65,7 +65,7 @@ def main():
     need(re.fullmatch('[1-9][0-9]{0,19}', run_id), 'invalid run ID')
     os.umask(0o077)
     with tempfile.TemporaryDirectory(dir=os.environ['RUNNER_TEMP'], prefix='stock-witness-1634-') as tmp:
-        verdict = qualify(Path(tmp))
+        verdict = boot_once(Path(tmp), seed.build, result.parse)
     print(json.dumps(dict(schema='stock-witness-qualification-v1', scope='controls-only-not-a-role-receipt',
                           baseline=BASELINE, head=head, run_id=run_id, attempt=1,
                           image_sha256=boot_tcg.IMAGE_SHA, image_signer=image.IMAGE_SIGNER,
