@@ -856,15 +856,6 @@ jobs:
           ansible/roles/gateway-runner
           scripts
         persist-credentials: false
-    - name: Get the reviewed ClawHub shelf wrapper for the leak guard upgrade test
-      if: needs.preflight.outputs.roles_tool_shelf == 'true'
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      with:
-        ref: dca12a2bc40c3d7d5da40b21779e0d0b7dbdeaa8
-        path: .test-shelf-1643
-        sparse-checkout: ansible/roles/gateway-runner/files/platform-tofu
-        sparse-checkout-cone-mode: false
-        persist-credentials: false
     - name: Each role run fills its own tool shelf before it moves current
       # Root, because the shelf tasks make root-owned files; only in a temporary folder.
       # About 5 minutes. Runs only when its own inputs change (roles-tool-shelf:

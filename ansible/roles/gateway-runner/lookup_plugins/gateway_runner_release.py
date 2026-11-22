@@ -50,7 +50,13 @@ class LookupModule(LookupBase):
         if name != 'octopool-1626':
             previous, shelf = shelf, '9a68d104aa262c526dcb5e37db71aff693dbec54'
             previous_checksums = {'platform-tofu': '785ce9309b8e126bcb2b5470214bd81130c449c8124fa40d1250a541c48d6701'}
-            wrapper = role / 'files/platform-tofu'
+            # Rebuild the reviewed ClawHub wrapper from the retained checkout.
+            # Later changes to the ordinary wrapper must not change this shelf.
+            wrapper = output / 'platform-tofu'
+            shutil.copyfile(base_role / 'files/platform-tofu', wrapper)
+            subprocess.run(['/usr/bin/patch', '--batch', '--forward', '--fuzz=0', '-p1',
+                            '-i', role / 'releases/clawhub-allowlist/platform-tofu.patch'],
+                           cwd=output, check=True, stdout=subprocess.PIPE)
             if sha256(wrapper.read_bytes()).hexdigest() != '3088491e4bfef4aa791324bce5272b868b12287ea7b04bdccaae13aee2f1e991':
                 raise AnsibleError(f'{name}: unexpected platform-tofu content')
             paths['platform-tofu'] = str(wrapper)
