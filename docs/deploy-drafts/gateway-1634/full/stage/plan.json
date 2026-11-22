@@ -1,0 +1,172 @@
+{
+  "assets": {
+    "age-plugin-yubikey-v0.5.0-x86_64-linux.tar.gz": {
+      "files": [
+        "age-plugin-yubikey/age-plugin-yubikey"
+      ],
+      "kind": "tools",
+      "name": "age-plugin-yubikey",
+      "sha256": "019b35a13fc81be56d73d0723db0a2082fbd04c936c2c6836381111f7f51b2c3",
+      "url": "https://github.com/str4d/age-plugin-yubikey/releases/download/v0.5.0/age-plugin-yubikey-v0.5.0-x86_64-linux.tar.gz",
+      "version": "0.5.0"
+    },
+    "age-v1.3.2-linux-amd64.tar.gz": {
+      "files": [
+        "age/age",
+        "age/age-keygen"
+      ],
+      "kind": "tools",
+      "name": "age",
+      "sha256": "cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10",
+      "url": "https://github.com/FiloSottile/age/releases/download/v1.3.2/age-v1.3.2-linux-amd64.tar.gz",
+      "version": "1.3.2"
+    },
+    "ansible_core-2.21.5-py3-none-any.whl": {
+      "kind": "wheel",
+      "name": "ansible-core",
+      "sha256": "08886f9f3e23d129aa98a01271c4a47833516e1cb7c737a246788cb474f41222",
+      "url": "https://pypi.org/project/ansible-core/2.21.5/#files",
+      "version": "2.21.5"
+    },
+    "cloudflared_2026.8.2_amd64.deb": {
+      "kind": "packages",
+      "name": "cloudflared",
+      "sha256": "c805c7c8102190c04dfc16e3b4cc4acc9007d5b19b3afbcd608ea6fed7645a43",
+      "url": "https://pkg.cloudflare.com/cloudflared/pool/main/c/cloudflared/cloudflared_2026.8.2_amd64.deb",
+      "version": "2026.8.2"
+    },
+    "cosign-linux-amd64": {
+      "kind": "tools",
+      "name": "cosign",
+      "sha256": "4629c757b7618056f8ddd7e2625ae9fdd94c0372a65049520bc7d9df9efc7f71",
+      "url": "https://github.com/sigstore/cosign/releases/download/v3.1.3/cosign-linux-amd64",
+      "version": "3.1.3"
+    },
+    "crabbox_arcforge-22f70b8_linux_amd64.tar.gz": {
+      "files": [
+        "crabbox"
+      ],
+      "kind": "tools",
+      "name": "crabbox",
+      "sha256": "7b4cf2b56ec822203a60bed60624f030b08aa61e9e4eb344932011f9fb6af738",
+      "url": "https://github.com/arcforgelabs/crabbox/releases/download/arcforge-22f70b8/crabbox_arcforge-22f70b8_linux_amd64.tar.gz",
+      "version": "0.80.0-arcforge-22f70b8"
+    },
+    "flux_2.9.6_linux_amd64.tar.gz": {
+      "files": [
+        "flux"
+      ],
+      "kind": "tools",
+      "name": "flux",
+      "sha256": "b4d22673e9246cbd628881f1a9ef3b090085dced291e42d804555cee8e8d42c5",
+      "url": "https://github.com/fluxcd/flux2/releases/download/v2.9.6/flux_2.9.6_linux_amd64.tar.gz",
+      "version": "2.9.6"
+    },
+    "helm-v4.3.0-linux-amd64.tar.gz": {
+      "files": [
+        "linux-amd64/helm"
+      ],
+      "kind": "tools",
+      "name": "helm",
+      "sha256": "86584a54def73570558f66f5111cc53dfed56689637ae32c1201205d494f54fb",
+      "url": "https://get.helm.sh/helm-v4.3.0-linux-amd64.tar.gz",
+      "version": "4.3.0"
+    },
+    "kubeconform-linux-amd64.tar.gz": {
+      "files": [
+        "kubeconform"
+      ],
+      "kind": "tools",
+      "name": "kubeconform",
+      "sha256": "9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883",
+      "url": "https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz",
+      "version": "0.8.0"
+    },
+    "kubectl": {
+      "kind": "tools",
+      "name": "kubectl",
+      "sha256": "65691ff77eb6fa44c908b77a1082c9f092c3b9733b5cefabec0d1104890e21a8",
+      "url": "https://dl.k8s.io/release/v1.37.1/bin/linux/amd64/kubectl",
+      "version": "1.37.1"
+    },
+    "openbao_2.7.1_linux_amd64.tar.gz": {
+      "files": [
+        "bao"
+      ],
+      "kind": "tools",
+      "name": "bao",
+      "sha256": "0e2f1ce10d124e03112b50dd2fbec6b78003783253bc3a91587938f39d1e2243",
+      "url": "https://github.com/openbao/openbao/releases/download/v2.7.1/openbao_2.7.1_linux_amd64.tar.gz",
+      "version": "2.7.1"
+    },
+    "sops-v3.13.3.linux.amd64": {
+      "kind": "tools",
+      "name": "sops",
+      "sha256": "e5bec3346a873ae91d871550f3e698c1aad962aff462a080e40f25fde17fef6b",
+      "url": "https://github.com/getsops/sops/releases/download/v3.13.3/sops-v3.13.3.linux.amd64",
+      "version": "3.13.3"
+    },
+    "tflint_linux_amd64.zip": {
+      "files": [
+        "tflint"
+      ],
+      "kind": "tools",
+      "name": "tflint",
+      "sha256": "cca9d13e2e1d7a2c627af60ff899a3c9b74212899416aeb96ec764d2ef954537",
+      "url": "https://github.com/terraform-linters/tflint/releases/download/v0.64.0/tflint_linux_amd64.zip",
+      "version": "0.64.0"
+    },
+    "tofu_1.13.1_linux_amd64.tar.gz": {
+      "files": [
+        "tofu"
+      ],
+      "kind": "tools",
+      "name": "tofu",
+      "sha256": "378ada19d4bc70c43732004e8159be771b23b9a5afdf059e5f8a2b3fa2c70a69",
+      "url": "https://github.com/opentofu/opentofu/releases/download/v1.13.1/tofu_1.13.1_linux_amd64.tar.gz",
+      "version": "1.13.1"
+    },
+    "trivy_0.75.0_Linux-64bit.tar.gz": {
+      "files": [
+        "trivy"
+      ],
+      "kind": "tools",
+      "name": "trivy",
+      "sha256": "c6e65abddb348e25f10549df887045629cf28cc72453cd1c63acb717316b3f3f",
+      "url": "https://github.com/aquasecurity/trivy/releases/download/v0.75.0/trivy_0.75.0_Linux-64bit.tar.gz",
+      "version": "0.75.0"
+    }
+  },
+  "base_requirements": [
+    "apt",
+    "dpkg",
+    "systemd",
+    "openssh-server",
+    "python3-apt",
+    "tar",
+    "gzip",
+    "sudo"
+  ],
+  "candidate": "8eb82f0fc924db040ef45c303c9ad2c05cb044ca",
+  "collections": [
+    "ansible.builtin"
+  ],
+  "image_sha256": "7b90593f5532b49b7e3fe3d2743f0d1f0d822e5b07cebcd8e00c0df8069ecab9",
+  "installer_sha256": "5ac915bf4fb004118c23d35c1304b4d56f6c125869910106c1cbfb5821e560d7",
+  "pre": "aba85749b4943efe44e22c89d4331be5f578fefd",
+  "role_apt_names": [
+    "ansible-core",
+    "libpcsclite1",
+    "openssh-client",
+    "python3-cryptography",
+    "python3-jinja2",
+    "python3-packaging",
+    "python3-resolvelib",
+    "python3-venv",
+    "python3-yaml",
+    "rsync",
+    "unzip"
+  ],
+  "target": "d7a53f63c0195b6c3664eefe75a95d10f0317705",
+  "versions_sha256": "dccdbb7624c515bcb9e1f184baa3d7e93b535c468e756d27cb752d732d87c95d"
+}
