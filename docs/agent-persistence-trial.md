@@ -37,20 +37,30 @@ These lines are outside this repository. Each needs its own pull request in its 
 
 ## Arc workspace on Haven (changed by Arc, 22 Nov)
 
-A probe Arc session read Arc's workspace on Haven (OpenClaw 2026.11.10-beta.1). Arc made these edits itself. Backups and the exact removed text are in `~/.openclaw/workspace/PERSISTENCE-REGISTER.md` on Haven.
+A probe Arc session read Arc's workspace on Haven (OpenClaw 2026.11.10-beta.1). Arc made these edits itself. Backups are in `~/.openclaw/workspace/persistence-trial/`. The add-back register with exact text is `~/.openclaw/workspace/persistence-trial/register.md` (13 entries) on Haven.
 
-| # | File on Haven | Removed text (summary) | Why it limits persistence | State |
-|---|---|---|---|---|
-| H1 | `SOUL.md` line 50 | "Silence is a response ... Use the platform's silent-reply mechanism." | A silent reply ends the turn like any other reply. | Removed |
-| H2 | `AGENTS.md` line 154 | "Stay quiet (NO_REPLY) when: it is 23:00-08:00 unless urgent; ... the last check was less than 30 minutes ago." | Quiet hours stop proactive follow-up for 9 hours. | Removed |
-| H3 | `AGENTS.md` line 156 | "When reach-out and quiet conditions both apply, stay quiet." | Same as H2. | Removed |
-| H4 | workshop skill `defect-investigation/SKILL.md` line 83 | "Stop when the original behavior and required checks pass; do not add optional proof without a specific unresolved risk." | Same as row 6. | Not changed: Skill Workshop must apply it |
+| # | File on Haven | Text (short) | Change |
+|---|---|---|---|
+| H1 | `AGENTS.md` line 24 | "Ask first: public or outbound actions the user did not request." | Replaced |
+| H2 | `AGENTS.md` lines 31-33 | "Ask only before an effect not covered by the task ... Pause that step only." | Replaced |
+| H3 | `AGENTS.md` lines 34-36 | "A request to open a specific upstream PR authorizes publication ... not landing." | Replaced (upstream approval gate kept) |
+| H4 | `AGENTS.md` line 62 | "Before stopping on unfinished work ... send a specific handoff and verify ..." | Replaced |
+| H5 | `SOUL.md` line 42 | "... add one useful or human note if there is one, then stop." | Replaced |
+| H6 | `SOUL.md` line 44 | "Prefer the sharp line and stop." | Replaced |
+| H7 | `SOUL.md` line 50 | "Silence is a response ... Use the platform's silent-reply mechanism." | Replaced |
+| H8 | `SOUL.md` line 52 | "Agreement does not need an announcement ..." | Replaced |
+| H9 | `SOUL.md` line 73 | "Ask before acting externally when the action has real-world consequences." | Replaced |
+| H10 | `AGENTS.md` line 37 | "Merge Arc's own in-scope Arc Forge PRs ... Do not wait for a separate Merge N instruction." | Replaced by the same merge line as this repo's AGENTS.md |
+| H11 | `AGENTS.md` line 158 | "Stay quiet (NO_REPLY) when: it is 23:00-08:00 unless urgent; ..." | Removed |
+| H12 | `AGENTS.md` line 160 | "When reach-out and quiet conditions both apply, stay quiet." | Removed |
+| H13 | `SOUL.md` line 50 | "Silence is a response in casual conversation ..." (the H7 replacement) | Removed |
+| Pending | workshop skill `defect-investigation/SKILL.md` line 83 | "Stop when the original behavior and required checks pass; do not add optional proof ..." | Not changed: Skill Workshop must apply it |
 
-Arc found no general CI rerun ban and no "finish after one green check" line in its active workspace files.
+Arc's workspace already said not to wait for "Merge N" (H10). Arc found no general CI rerun ban and no "finish after one green check" line in its active workspace files. Arc restated the kept gates in its `AGENTS.md`.
 
 ### Runtime setting found on Haven
 
-`agents.entries.arc.tools.exec.notifyOnExit = false`. The OpenClaw default is `true`. With `false`, a background command such as `gh run watch` does not wake Arc when it ends. So "I will wait for CI" has no wake. This is the most direct cause of the 4-hour CI wait. Changing it is a live config change and waits for Samuel's choice.
+`agents.entries.arc.tools.exec.notifyOnExit = false`. The OpenClaw default is `true`. With `false`, a background command such as `gh run watch` does not wake Arc when it ends. So "I will wait for CI" has no wake. This is the most direct cause of the 4-hour CI wait. Samuel chose to turn it on (22 Nov 23:31 UTC). Arc could not write the config from its own session. A Gateway operator runs `openclaw config set agents.entries.arc.tools.exec.notifyOnExit true` on Haven; the setting is hot-reloadable, so no restart is needed.
 
 ## Gates kept (Samuel's firm rules)
 
