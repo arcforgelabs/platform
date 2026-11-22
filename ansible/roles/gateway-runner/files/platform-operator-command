@@ -97,6 +97,8 @@ def lane_key(rows):
     if name == "reviewed-plan":
         return "reviewed-plan.plan"
     if name == "reviewed-apply":
+        if args[0] == "roboforge-repair-output":
+            return "reviewed-apply.roboforge-repair-output"
         if "tofu/customers@box-c235hc" in args:
             return "reviewed-apply.support-plan" if args[0] == "support-plan" else "reviewed-apply.support-c235hc"
         return "reviewed-apply.count" if args[0] == "count" else (
@@ -139,6 +141,9 @@ def sitting_rows(original):
 
 
 def route(original):
+    repair = re.fullmatch(r"1585 roboforge-repair-output-c235hc ([0-9a-f]{40})", original)
+    if repair:
+        return [("/usr/local/sbin/platform-reviewed-apply", "roboforge-repair-output", repair[1])]
     support = re.fullmatch(r"1534 support-ssh-(plan|apply)-c235hc ([0-9a-f]{40})", original)
     if support:
         args = ("support-plan", "tofu/customers@box-c235hc", support[2]) if support[1] == "plan" else (

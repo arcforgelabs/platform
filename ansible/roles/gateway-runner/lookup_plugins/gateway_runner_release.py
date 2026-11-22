@@ -15,7 +15,8 @@ from ansible.plugins.lookup import LookupBase
 class LookupModule(LookupBase):
     def run(self, terms, variables=None, **kwargs):
         name, repo_root = terms
-        if name not in ('octopool-1626', 'clawhub-allowlist', 'bubblewrap-audit-1628', 'docs-site-openbao-install', 'boat-key-1645'):
+        if name not in ('octopool-1626', 'clawhub-allowlist', 'bubblewrap-audit-1628', 'docs-site-openbao-install',
+                        'boat-key-1645', 'roboforge-binding-repair-1585'):
             raise AnsibleError(f'Unknown gateway runner release: {name}')
         role = Path(__file__).resolve().parents[1]
         release = role / 'releases' / 'octopool-1626'
@@ -108,6 +109,24 @@ class LookupModule(LookupBase):
                 raise AnsibleError(f'{name}: unexpected release content for place-key')
             previous_checksums = {'place-key': sha256(Path(paths['place-key']).read_bytes()).hexdigest()}
             paths['place-key'] = str(place_key)
+        if name == 'roboforge-binding-repair-1585':
+            previous = shelf
+            previous_checksums = {'platform-reviewed-apply': sha256(
+                Path(paths['platform-reviewed-apply']).read_bytes()).hexdigest()}
+            repair = role / 'releases' / name
+            subprocess.run(['/usr/bin/patch', '--batch', '--forward', '--fuzz=0', '-p1',
+                            '-i', repair / 'operator.patch'],
+                           cwd=output, check=True, stdout=subprocess.PIPE)
+            for line in (repair / 'SHA256SUMS').read_text().splitlines():
+                digest, relative = line.split()
+                path = output / relative
+                if sha256(path.read_bytes()).hexdigest() != digest:
+                    raise AnsibleError(f'{name}: unexpected operator content for {path.name}')
+            helper = role / 'files/platform-reviewed-apply'
+            if sha256(helper.read_bytes()).hexdigest() != '38c14d8d6e5df1b7093561a352ebd13bb104d39e15157d264f8ffe09bf86df92':
+                raise AnsibleError(f'{name}: unexpected repair helper content')
+            paths[helper.name] = str(helper)
+        if name in ('boat-key-1645', 'roboforge-binding-repair-1585'):
             manifest = ''.join(
                 f"{item['dir']}/{item['dest']} {item['mode']} "
                 f"{sha256(Path(paths[item['dest']]).read_bytes()).hexdigest()};"
