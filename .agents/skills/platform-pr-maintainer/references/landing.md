@@ -34,17 +34,17 @@
 
 ## Red main and inherited failures
 
-- Red `main` = emergency within main-repair scope, not a prerequisite to an unrelated authorized landing. For that repair: fresh worktree; exact failing check + focused tests locally (Testbox only for uncovered environment need, immediate grant). Push proven fix directly to `main`, no PR/auto-merge wait; deterministic breaks and flakes alike. Ruleset refuses direct push → PR + report refusal. Rerun alone ≠ repair. Affected merge refs need fresh push after fix.
+- Red `main` = emergency within main-repair scope, not a prerequisite to an unrelated authorized landing. For that repair: fresh worktree; exact failing check + focused tests locally (Testbox only for uncovered environment need, immediate grant). Push proven fix directly to `main`, no PR/auto-merge wait; deterministic breaks and flakes alike. Ruleset refuses direct push → PR + report refusal. Affected merge refs need fresh push after fix.
 - Main pushes run every lane; that run is the main baseline (upstream: full main CI hourly).
 - PR CI = default broad proof. Before PR: follow the [Platform proof policy](../../platform-testing/SKILL.md#proof-policy). Do not hold ready PR for broad pre-PR suites.
 - Prefer bounded local proof on a qualified, available host. Crabbox/Testbox may cover expensive checks, busy/unqualified hosts or environment gaps; acquire only when ready and capacity is granted promptly. Queue → stop task-owned allocation, use PR CI or a safe local scope; preserve uncovered requirements and secretless isolation for untrusted source. Never chain provider fallbacks.
-- Never dispatch/rerun/re-push/update branches merely for green. Fix PR-caused failures; route unrelated/pre-existing failures through the authorized exception below, without making their repair a landing dependency. Read failure classification before attribution.
+- Fix PR-caused failures; route unrelated/pre-existing failures through the authorized exception below, without making their repair a landing dependency. Read failure classification before attribution.
 - PR CI runs every planned job to completion. `pr-failure-report` + `platform/ci-gate` summary classify failed jobs against the newest completed main push run:
   - **pre-existing, matching failure signatures:** no further attribution. Native admin route may cite table run id + rows as evidence.
   - **pre-existing, job name only:** signatures not compared; inspect failing tests against main run before attribution.
   - **unknown** (scope differs/no comparable main job) or **new:** treat as PR-caused until shown otherwise.
 - Attributed inherited-only reds use the [authorized pre-existing-failure route](#authorized-pre-existing-failures); name failures in PR. Matching-signature evidence or a maintainer's concrete scoped attribution can establish unrelatedness as described there; the table is not the only attribution source. New/unknown failures require investigation, not silent relabeling; PR-caused failure does not select inherited-failure exception.
-- Read the exact failed run and job, fix PR-caused failures and run the affected tests locally before pushing. This repair loop does not apply to already-attributed unrelated failures. Never `gh run rerun` to chase green; never local full suite for CI repair.
+- Read the exact failed run and job, fix PR-caused failures and run the affected tests locally before pushing. This repair loop does not apply to already-attributed unrelated failures.
 - The inherited-failure exception never covers PR-caused failures, including tiny lint, type, or stale-expectation failures. Repair them before landing; promising a later main fix does not establish unrelatedness.
 
 ### Delegated CodeQL dismissal requests
