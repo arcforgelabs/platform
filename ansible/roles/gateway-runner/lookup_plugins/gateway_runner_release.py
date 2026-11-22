@@ -16,7 +16,7 @@ class LookupModule(LookupBase):
     def run(self, terms, variables=None, **kwargs):
         name, repo_root = terms
         if name not in ('octopool-1626', 'clawhub-allowlist', 'bubblewrap-audit-1628', 'docs-site-openbao-install',
-                        'boat-key-1645', 'roboforge-binding-repair-1585', 'binding-field-1666'):
+                        'boat-key-1645', 'roboforge-binding-repair-1585', 'binding-field-1666', 'c235hc-combined'):
             raise AnsibleError(f'Unknown gateway runner release: {name}')
         role = Path(__file__).resolve().parents[1]
         release = role / 'releases' / 'octopool-1626'
@@ -147,6 +147,35 @@ class LookupModule(LookupBase):
                 f"{sha256(Path(paths[item['dest']]).read_bytes()).hexdigest()};"
                 for item in tools + [dict(t, dir='sbin', mode='0755') for t in scripts])
             shelf = sha256(manifest.encode()).hexdigest()[:40]
+        if name == 'c235hc-combined':
+            previous = shelf
+            changed_tools = ('platform-customer-gateway', 'platform-reviewed-apply')
+            previous_checksums = {
+                key: sha256(Path(paths[key]).read_bytes()).hexdigest() for key in changed_tools}
+            # The binding patch has the ClawHub helper as its input. Apply the audit last.
+            for relative in ('roboforge-binding-repair-1585/operator.patch',
+                             'binding-field-1666/release.patch', 'bubblewrap-audit-1628/release.patch'):
+                subprocess.run(['/usr/bin/patch', '--batch', '--forward', '--fuzz=0', '-p1',
+                                '-i', role / 'releases' / relative],
+                               cwd=output, check=True, stdout=subprocess.PIPE)
+            reviewed = {
+                'files/platform-customer-gateway':
+                    '8fd911fac41088c978a8f5195f427850826f7189f25fcaa717619fa00f797740',
+                'files/platform-operator-command':
+                    'b886a0d360bedb19040ccf3c37b8908c28f1d5cd3dbf2fefa79602b94e99210a',
+                'templates/openclaw-operator-sudoers.j2':
+                    '4d4d072d2948a5418106ab26dda83ea0d7a4170c1bfddcca2680840427260ebf',
+            }
+            helper = role / 'files/platform-reviewed-apply'
+            if sha256(helper.read_bytes()).hexdigest() != '38c14d8d6e5df1b7093561a352ebd13bb104d39e15157d264f8ffe09bf86df92':
+                raise AnsibleError(f'{name}: unexpected repair helper content')
+            paths[helper.name] = str(helper)
+            for relative, digest in reviewed.items():
+                path = output / relative
+                if sha256(path.read_bytes()).hexdigest() != digest:
+                    raise AnsibleError(f'{name}: unexpected combined content for {path.name}')
+                paths[path.name] = str(path)
+            shelf = '4f3756885dd5bd32b006fc556fd146a20b93b61f'
         return [dict(sources=paths, tools=tools, scripts=scripts, plain=defaults['platform_shelf_plain'],
                      shelf=shelf, previous=previous, previous_checksums=previous_checksums,
                      private_tool=private_tool)]
