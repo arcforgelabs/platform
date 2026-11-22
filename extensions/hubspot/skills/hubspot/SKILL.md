@@ -5,8 +5,8 @@ description: "Operate HubSpot CRM through native OpenClaw hs_* tools: contacts, 
 
 # HubSpot by Arc Forge
 
-Unofficial integration maintained by Arc Forge Labs; not affiliated with or
-endorsed by HubSpot, Inc.
+Community plugin for HubSpot CRM. Arc Forge Labs maintains it. This plugin is
+not affiliated with or endorsed by HubSpot, Inc.
 
 Use this plugin to operate **one** HubSpot portal through native `hs_*` tools.
 

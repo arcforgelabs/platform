@@ -1,6 +1,6 @@
 # HubSpot by Arc Forge
 
-Unofficial HubSpot integration maintained by Arc Forge Labs; not affiliated with or endorsed by HubSpot, Inc.
+Community plugin for HubSpot CRM. Arc Forge Labs maintains it. This plugin is not affiliated with or endorsed by HubSpot, Inc.
 
 `openclaw plugins install` copies the package. It does **not** accept a SecretRef
 object, JSON token, or `--config` flag. Noninteractive installs from this GitHub
