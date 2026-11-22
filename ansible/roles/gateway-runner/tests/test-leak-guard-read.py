@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import runpy
 import sys
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
@@ -24,6 +25,14 @@ class Response(io.BytesIO):
 
 
 class ProbeTests(unittest.TestCase):
+    def setUp(self):
+        self.shelves = Path(self.enterContext(TemporaryDirectory())).resolve()
+        self.release = self.shelves / "releases" / ("a" * 40)
+        self.release.mkdir(parents=True)
+        self.current = self.shelves / "current"
+        self.current.symlink_to(self.release)
+        self.enterContext(patch.dict(probe["check"].__globals__, SHELVES=self.shelves))
+
     def assert_admission_refused(self, args, *, tty, uid=0):
         with patch.object(sys, "argv", [str(SCRIPT), *args]), \
              patch.object(sys.stdin, "isatty", return_value=tty), \
@@ -60,12 +69,22 @@ class ProbeTests(unittest.TestCase):
             mint.return_value.stdout = "synthetic-unit-token\n"
             result = probe["check"]()
         command = mint.call_args.args[0]
-        self.assertEqual(command, ["/usr/local/libexec/platform-runner/platform-github-token", "platform:actions=read"])
+        self.assertEqual(command, [str(self.release / "libexec/platform-runner/platform-github-token"),
+                                   "platform:actions=read"])
         request = opener.open.call_args.args[0]
         self.assertEqual(request.get_method(), "GET")
         self.assertEqual(request.full_url, "https://api.github.com/repos/arcforgelabs/platform/environments?per_page=100")
         self.assertEqual(request.get_header("Authorization"), "Bearer synthetic-unit-token")
         return result
+
+    def test_refuses_a_shelf_outside_the_release_directory_before_mint(self):
+        stray = self.shelves / ("b" * 40)
+        stray.mkdir()
+        self.current.unlink()
+        self.current.symlink_to(stray)
+        with patch("subprocess.run") as mint, self.assertRaisesRegex(ValueError, "invalid gateway tool shelf"):
+            probe["check"]()
+        mint.assert_not_called()
 
     def test_complete_absence(self):
         self.assertTrue(self.read(b'{"total_count":0,"environments":[]}'))
