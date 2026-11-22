@@ -1,4 +1,5 @@
 """Authenticate immutable QCOW2; read exactly one regular file with user-space tools."""
+from contextlib import contextmanager
 import os
 import stat
 import tempfile
@@ -96,7 +97,9 @@ def geometry(table, size):
     return roots
 
 
-def extract(work, qcow, pin, dst, mark=lambda _: None):
+@contextmanager
+def converted_raw(work, qcow, pin, mark=lambda _: None, *, converter=None):
+    """Expose one bounded read-only raw file only for the authenticated input's lifetime."""
     need(digest(qcow) == pin, 'image pin mismatch before parser')
     size = header(qcow)
     # qemu-img writes only this private file. Suppress child logs rather than
@@ -112,12 +115,18 @@ def extract(work, qcow, pin, dst, mark=lambda _: None):
     with tempfile.TemporaryDirectory(dir=work) as tmp:
         raw = Path(tmp)/'disk.raw'
         mark('qemu-convert')
-        subprocess.run([qemu_img(), 'convert', '-f', 'qcow2', '-O', 'raw', '-S', '4096', str(qcow), str(raw)],
+        subprocess.run([converter or qemu_img(), 'convert', '-f', 'qcow2', '-O', 'raw', '-S', '4096', str(qcow), str(raw)],
                        env=dict(ENV, TMPDIR=str(work)), cwd=work, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                        stdin=subprocess.DEVNULL, check=True, timeout=240, preexec_fn=limits)
         st = raw.lstat()
         need(stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and st.st_size == size, 'wrong converted raw')
-        return dict(raw_status(work, raw, dst, mark), raw_allocated_bytes=st.st_blocks*512)
+        raw.chmod(0o400)
+        yield raw
+
+
+def extract(work, qcow, pin, dst, mark=lambda _: None):
+    with converted_raw(work, qcow, pin, mark) as raw:
+        return dict(raw_status(work, raw, dst, mark), raw_allocated_bytes=raw.stat().st_blocks*512)
 
 
 def gpt(raw, size):
@@ -192,7 +201,7 @@ def raw_status(work, raw, dst, mark=lambda _: None):
     return dict(partition_start=start, partition_sectors=sectors, inode=ino, virtual_bytes=size)
 
 
-def image_status(work, evidence, dst, pin):
+def authenticated_qcow(work, evidence, pin):
     hosts = {'cloud-images.ubuntu.com'}
     for name in ('SHA256SUMS', 'SHA256SUMS.gpg'):
         fetch(BASE+name, evidence/name, M, hosts)
@@ -201,6 +210,11 @@ def image_status(work, evidence, dst, pin):
     need(rows == [pin.encode()], 'signed image digest disagrees')
     qcow = work/NAME
     fetch(BASE+NAME, qcow, 2*G, hosts, pin)
+    return qcow
+
+
+def image_status(work, evidence, dst, pin):
+    qcow = authenticated_qcow(work, evidence, pin)
     proof = extract(work, qcow, pin, dst)
     qcow.unlink()
     return dict(proof, url=BASE+NAME, sha256=pin, status_sha256=digest(dst), signer=IMAGE_SIGNER, keyring_sha256=digest(Path(CLOUD)))
