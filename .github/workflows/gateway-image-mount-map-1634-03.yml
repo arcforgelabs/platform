@@ -1,0 +1,69 @@
+name: Gateway 1634 unbooted image mount map (03)
+on:
+  push:
+    branches: [proof/1634-image-mount-map-03]
+permissions:
+  contents: read
+jobs:
+  inspect:
+    if: >-
+      github.event.created && !github.event.deleted && !github.event.forced &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.event.repository.private && github.repository == 'arcforgelabs/platform' &&
+      github.repository_id == '1409878220' && github.run_number == '1' && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Bind sole parent and exact reviewed path set before executing source
+        run: |
+          set -euo pipefail
+          exec 3>&2 2>/dev/null
+          trap 'echo MOUNT_MAP_REFUSED source-tree >&3' ERR
+          base=e90454b4487fc560b1d652dcc3d57b80c782b994
+          test "$(git rev-list --parents -n1 HEAD)" = "$GITHUB_SHA $base"
+          f=docs/deploy-drafts/gateway-1634/full
+          added=(.github/workflows/gateway-image-mount-map-1634-03.yml)
+          modified=()
+          for name in README.md host.py mount_map.py test_host.py test_mount_map.py; do
+            modified+=("$f/mountmap/$name")
+          done
+          actual=$(git diff --no-renames --name-status "$base" HEAD | LC_ALL=C sort)
+          expected=$({ printf 'A\t%s\n' "${added[@]}"; printf 'M\t%s\n' "${modified[@]}"; } | LC_ALL=C sort)
+          test "$actual" = "$expected"
+          modes=$(git ls-tree -r HEAD -- "${added[@]}" "${modified[@]}" | cut -d' ' -f1 | sort -u)
+          test "$modes" = 100644
+          status=$(git status --porcelain --ignored --untracked-files=all --ignore-submodules=none)
+          test -z "$status"
+          trap - ERR
+          exec 2>&3 3>&-
+          /usr/bin/python3 -IB "$f/mountmap/host.py" admit
+      - name: Protect and verify the two pinned Noble keyrings
+        run: |
+          set -euo pipefail
+          exec 3>&2 2>/dev/null
+          code=keyring-directory
+          trap 'echo "MOUNT_MAP_REFUSED $code" >&3' ERR
+          root=/run/gateway-1634-keyrings
+          tool=docs/deploy-drafts/gateway-1634/full/stage/keyrings.py
+          sudo mkdir -m 0755 "$root"
+          for ring in ubuntu-archive-keyring.gpg ubuntu-cloudimage-keyring.gpg; do
+            case "$ring" in ubuntu-archive-keyring.gpg) code=keyring-archive;; *) code=keyring-cloud;; esac
+            /usr/bin/python3 -IB "$tool" emit "$ring" | sudo tee "$root/$ring" >/dev/null
+            sudo chmod 0444 "$root/$ring"
+          done
+          code=keyring-verify
+          /usr/bin/python3 -IB "$tool" verify
+      - name: Authenticate the image and read its intended mounts without booting
+        run: |
+          set -euo pipefail
+          umask 077
+          ulimit -c 0 -v 2097152 -t 1200
+          /usr/bin/python3 -IB docs/deploy-drafts/gateway-1634/full/mountmap/host.py inspect

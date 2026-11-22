@@ -16,7 +16,7 @@ import converter
 import mount_map
 from safeio import G, M, free, need
 
-REF = 'refs/heads/proof/1634-image-mount-map-02'
+REF = 'refs/heads/proof/1634-image-mount-map-03'
 REPO = 'arcforgelabs/platform'
 REPO_ID = 1409878220
 IMAGE_SHA = '7b90593f5532b49b7e3fe3d2743f0d1f0d822e5b07cebcd8e00c0df8069ecab9'

@@ -17,6 +17,7 @@ from safeio import G, M, need
 
 LINUX = '0fc63daf-8483-4772-8e79-3d69d8477de4'
 XROOT = '4f68bce3-e8cd-4db1-96e7-fbcaf984b709'
+XBOOTLDR = 'bc13c2ff-59e6-4262-a352-b275fd6f7172'
 ESP = 'c12a7328-f81f-11d2-ba4b-00a0c93ec93b'
 BIOS = '21686148-6449-6e6f-744e-656564454649'
 TARGETS = {'/': 'ext4', '/boot': 'ext4', '/boot/efi': 'vfat'}
@@ -70,7 +71,8 @@ def inventory(work, raw, size):
     with stage('gpt-layout'):
         kinds = [p['type_guid'] for p in parts]
         need(kinds.count(ESP) == 1 and kinds.count(BIOS) <= 1 and
-             sum(k in (LINUX,XROOT) for k in kinds) == 2 and all(k in (LINUX,XROOT,ESP,BIOS) for k in kinds),
+             kinds.count(XBOOTLDR) <= 1 and sum(k in (LINUX,XROOT,XBOOTLDR) for k in kinds) == 2 and
+             all(k in (LINUX,XROOT,XBOOTLDR,ESP,BIOS) for k in kinds) and any(k in (LINUX,XROOT) for k in kinds),
              'unsupported partition types')
     return dict(disk_guid=disk_id, sector_size=512, disk_sectors=size//512,
                 first_usable=table['firstlba'], last_usable=table['lastlba'], partitions=parts)
@@ -170,7 +172,8 @@ def resolve(data, rows, root):
             mapped[target] = matches[0]
     with stage('join-map'):
         need(set(mapped)==set(TARGETS) and len({p['slot'] for p in mapped.values()})==3 and mapped['/']==root
-             and mapped['/boot']['type_guid']==LINUX, 'incomplete or conflicting mount map')
+             and root['type_guid'] in (LINUX, XROOT)
+             and mapped['/boot']['type_guid'] in (LINUX, XBOOTLDR), 'incomplete or conflicting mount map')
     return [dict(target=t, fstype=TARGETS[t], **mapped[t]) for t in TARGETS]
 
 
@@ -190,7 +193,8 @@ def inspect_raw(work, raw):
             values = [fs[key] for _,fs in rows if fs[key]]
             need(len(set(values))==len(values), 'ambiguous filesystem identifiers')
     with stage('root-select'):
-        roots = [p for p,fs in rows if fs['LABEL']=='cloudimg-rootfs' and fs['fstype']=='ext4']
+        roots = [p for p,fs in rows if fs['LABEL']=='cloudimg-rootfs' and
+                 fs['fstype']=='ext4' and p['type_guid'] in (LINUX, XROOT)]
         need(len(roots)==1,'no unique Canonical root filesystem')
     mounts = resolve(fstab_bytes(work,raw,roots[0]),rows,roots[0])
     canonical = json.dumps(table,sort_keys=True,separators=(',',':')).encode('ascii')

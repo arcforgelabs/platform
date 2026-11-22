@@ -17,10 +17,10 @@ import host
 import image
 from test_mount_map import fixture
 
-WORKFLOW = host.HERE.parents[4]/'.github/workflows/gateway-image-mount-map-1634-02.yml'
-BASE = '954b905f0c09ad6f79c1e659de838bcc63d336a0'
+WORKFLOW = host.HERE.parents[4]/'.github/workflows/gateway-image-mount-map-1634-03.yml'
+BASE = 'e90454b4487fc560b1d652dcc3d57b80c782b994'
 SHA = 'e'*40
-BRANCH = 'refs/heads/proof/1634-image-mount-map-02'
+BRANCH = 'refs/heads/proof/1634-image-mount-map-03'
 
 
 class HostTest(unittest.TestCase):
@@ -87,9 +87,9 @@ class HostTest(unittest.TestCase):
         cmd, source = guard['run'].rsplit('/usr/bin/python3',1)
         self.assertIn('host.py" admit',source)
         full = 'docs/deploy-drafts/gateway-1634/full/'
-        names = ['A\t.github/workflows/'+WORKFLOW.name,'M\t'+full+'stage/image.py']
-        names += ['M\t'+full+'mountmap/'+s for s in ('host.py','mount_map.py','test_host.py','README.md')]
-        names += ['A\t'+full+'mountmap/'+s for s in ('converter.py','test_converter.py','preflight-evidence.md','refusal.py','test_measurement_stages.py')]
+        names = ['A\t.github/workflows/'+WORKFLOW.name]
+        names += ['M\t'+full+'mountmap/'+s for s in (
+            'README.md','host.py','mount_map.py','test_host.py','test_mount_map.py')]
         observations = dict(GITHUB_SHA=SHA, PERSON=SHA+' '+BASE, CHANGES='\n'.join(names), MODE='100644 blob', STATUS='')
         git = '''git() { case "$1" in
             rev-list) echo "$PERSON";; diff) echo "$CHANGES";; ls-tree) echo "$MODE";; status) echo "$STATUS";; *) return 2;; esac; }

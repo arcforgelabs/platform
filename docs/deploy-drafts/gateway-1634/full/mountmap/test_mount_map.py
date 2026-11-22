@@ -32,11 +32,11 @@ def tool(name, *args, stdin=None):
 
 
 def fixture(work, fstab=FSTAB, *, boot_uuid=BOOT_UUID, boot_label='BOOT',
-            bios_type=None, short=None, boot_fs='ext4'):
+            bios_type=None, short=None, boot_fs='ext4', boot_type='L', root_type='L'):
     raw = work / 'image.raw'
     with raw.open('xb') as disk:
         disk.truncate(64 << 20)
-    layout = [(BOOT, 'L'), (ROOT, 'L'), (ESP, 'U')]
+    layout = [(BOOT, boot_type), (ROOT, root_type), (ESP, 'U')]
     if bios_type:
         layout.append((BIOS, bios_type))
     lines = ['label: gpt']
@@ -91,6 +91,19 @@ class MountMapTest(unittest.TestCase):
                 with raw.open('rb') as f:
                     self.assertEqual(hashlib.file_digest(f, 'sha256').digest(), before)
                 self.assertEqual(raw.stat().st_mode & 0o777, 0o400)
+
+    def test_accepts_xbootldr_as_boot_only(self):
+        from mount_map import XBOOTLDR, XROOT
+        with tempfile.TemporaryDirectory() as work:
+            raw = fixture(Path(work), bios_type=BIOS_TYPE, boot_type=XBOOTLDR, root_type=XROOT)
+            mounts = self.inspect(raw)['mounts']
+            self.assertEqual([(m['target'], m['slot'], m['type_guid']) for m in mounts[:2]],
+                             [('/', ROOT[0], XROOT), ('/boot', BOOT[0], XBOOTLDR)])
+        for boot_type in ('L', XBOOTLDR):
+            with self.subTest(boot_type=boot_type), tempfile.TemporaryDirectory() as work:
+                raw = fixture(Path(work), boot_type=boot_type, root_type=XBOOTLDR)
+                with self.assertRaises(ValueError):
+                    self.inspect(raw)
 
     def test_refuses_inconsistent_or_unsupported_fstab(self):
         # All source IDs in the swapped map are genuine and unique: resolving
