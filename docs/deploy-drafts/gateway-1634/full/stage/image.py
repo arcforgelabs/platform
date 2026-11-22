@@ -96,7 +96,7 @@ def geometry(table, size):
     return roots
 
 
-def extract(work, qcow, pin, dst, mark=lambda _: None):
+def extract(work, qcow, pin, dst, mark=lambda _: None, inspect=None):
     need(digest(qcow) == pin, 'image pin mismatch before parser')
     size = header(qcow)
     # qemu-img writes only this private file. Suppress child logs rather than
@@ -117,7 +117,7 @@ def extract(work, qcow, pin, dst, mark=lambda _: None):
                        stdin=subprocess.DEVNULL, check=True, timeout=240, preexec_fn=limits)
         st = raw.lstat()
         need(stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and st.st_size == size, 'wrong converted raw')
-        return dict(raw_status(work, raw, dst, mark), raw_allocated_bytes=st.st_blocks*512)
+        return dict(raw_status(work, raw, dst, mark, inspect), raw_allocated_bytes=st.st_blocks*512)
 
 
 def gpt(raw, size):
@@ -168,7 +168,7 @@ def root_partition(raw, candidates):
     return roots[0]
 
 
-def raw_status(work, raw, dst, mark=lambda _: None):
+def raw_status(work, raw, dst, mark=lambda _: None, inspect=None):
     mark('gpt')
     size = raw.stat().st_size
     gpt(raw,size)
@@ -189,6 +189,8 @@ def raw_status(work, raw, dst, mark=lambda _: None):
     mark('debugfs-read')
     run([*dbg,'cat <'+ino+'>',str(part)],work,int(lens[0]),dst)
     need(dst.stat().st_size==int(lens[0]) and b'Status: install ok installed\n' in dst.read_bytes(),'invalid status bytes')
+    if inspect is not None:
+        inspect(part, dst)  # read-only observer; only while the private raw exists
     return dict(partition_start=start, partition_sectors=sectors, inode=ino, virtual_bytes=size)
 
 

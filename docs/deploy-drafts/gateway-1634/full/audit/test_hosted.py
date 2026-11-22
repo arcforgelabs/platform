@@ -34,7 +34,7 @@ class Hosted(unittest.TestCase):
     def test_route_excludes_consumed_attempt(self):
         workflows = Path(__file__).resolve().parents[5]/'.github/workflows'
         route = yaml.load((workflows/'gateway-audit-deps-1634-once.yml').read_bytes(), Loader=yaml.BaseLoader)['on']
-        self.assertEqual(route, {'push': {'branches': ['proof/1634-audit-deps-02']}})
+        self.assertEqual(route, {'push': {'branches': ['proof/1634-package-controls-01']}})
         self.assertEqual(job.AUDIT_REF, 'refs/heads/'+route['push']['branches'][0])
 
     def test_recreated_branch_with_prior_run_refused(self):
@@ -104,7 +104,7 @@ class Hosted(unittest.TestCase):
     def test_status_is_derived_from_external_image_only(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(hosted.signed,'verify_image'):
             p = Path(tmp)
-            def extract(work, qcow, pin, dest, mark):
+            def extract(work, qcow, pin, dest, mark, inspect):
                 self.assertEqual((work,qcow,pin),(p,p/'input'/job.IMAGE_NAME,job.IMAGE_SHA))
                 dest.write_bytes(b'original raw status bytes')
                 return dict(inode='42')

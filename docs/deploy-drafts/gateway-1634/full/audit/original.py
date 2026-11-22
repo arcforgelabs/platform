@@ -1,0 +1,166 @@
+"""Bounded reads of dpkg control bytes from the independently authenticated original.
+
+collect(work, part, names) -> (controls, file_registry, unincorp). `part` is the
+private ext image/offset selected by stage/image.py, NEVER a candidate locator.
+`names` identifies wanted packages. `controls` is keyed by exact installed info
+stem (package or package:arch), values are {known member name: exact bytes}.
+A requested package with no original info is omitted; a scriptless info stem
+can have an empty dict. File and Unincorp are exact bytes, not printable output.
+Includes every .triggers owner and every owner in File, not all installed scripts.
+"""
+from pathlib import Path
+import re
+import stat
+import sys
+import time
+
+from control_schema import MEMBERS
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent/'stage'))
+from image import M, need, run
+
+INFO_MEMBERS = MEMBERS | {'list'}
+STEM = re.compile(r'[a-z0-9][a-z0-9+.\-]+(?::[a-z0-9]+(?:-[a-z0-9]+)*)?')
+MAX_OWNERS, MAX_FILES, MAX_TOTAL = 256, 512, 16*M
+MAX_DIR = 4*M
+ROW = re.compile(rb'/([1-9][0-9]{0,9})/([0-7]{6})/[0-9]{1,10}/[0-9]{1,10}/([^/\x00-\x1f\x7f]{1,255})/([0-9]{0,20})/')
+
+
+def entries(raw, ino, parent):
+    need(raw.endswith(b'\n\n') and raw.count(b'\n') <= 32769, 'incomplete or oversized directory listing')
+    result = {}
+    for line in raw[:-2].split(b'\n'):
+        m = ROW.fullmatch(line)
+        need(m, 'malformed directory listing')
+        ident, mode, name, size = m.groups()
+        mode = int(mode, 8)
+        need(name not in result and bool(size) != stat.S_ISDIR(mode), 'duplicate or malformed directory entry')
+        result[name] = (int(ident), mode, int(size) if size else None)
+    for dot, expected in ((b'.', ino), (b'..', parent)):
+        entry = result.pop(dot, None)
+        need(entry and entry[0] == expected and stat.S_ISDIR(entry[1]), 'wrong directory ancestry')
+    return result
+
+
+def metadata(raw, ino, kind):
+    def one(pattern):
+        matches = re.findall(pattern, raw, re.M)
+        need(len(matches) == 1, 'ambiguous inode metadata')
+        return matches[0]
+    ident, typ, perms = one(rb'^Inode: ([1-9][0-9]{0,9}) +Type: (\w+) +Mode: +([0-7]{4,5}) ')
+    size = int(one(rb'^User: [^\n]*\bSize: ([0-9]{1,20})$'))
+    links = int(one(rb'^Links: ([0-9]{1,5}) +Blockcount: '))
+    need(int(ident) == ino and typ == kind, 'inode identity or type mismatch')
+    return int(perms, 8), size, links
+
+
+def stem(text):
+    need(isinstance(text, str) and len(text) <= 255 and STEM.fullmatch(text), 'invalid original package identity')
+    return text
+
+
+def file_owners(registry):
+    need(not registry or registry.endswith(b'\n'), 'incomplete trigger registry')
+    need(registry.count(b'\n') <= 4096, 'oversized trigger registry')
+    owners, interests = set(), set()
+    for line in registry.split(b'\n')[:-1]:
+        m = re.fullmatch(rb'(/[!-~]{1,4095}) ([a-z0-9:.+\-]{2,255})(?:/noawait)?', line)
+        need(m, 'unsupported trigger registry entry')
+        path, pkg = m.groups()
+        owner = stem(pkg.decode('ascii'))
+        need(not {b'', b'.', b'..'}.intersection(path[1:].split(b'/')) and (path, owner) not in interests,
+             'ambiguous trigger registry entry')
+        interests.add((path, owner))
+        owners.add(owner)
+    return owners
+
+
+def collect(work, part, names):
+    location, sep, offset = str(part).partition('?')
+    host = Path(location)
+    need(host.is_absolute() and host.is_relative_to(work) and host.resolve() == host and
+         (not sep or re.fullmatch(r'offset=(0|[1-9][0-9]{0,12})', offset)), 'invalid original image locator')
+    st = host.lstat()
+    need(stat.S_ISREG(st.st_mode) and st.st_nlink == 1, 'not a private original image file')
+    wanted = set()
+    need(not isinstance(names, (str, bytes)), 'expected a collection of package names')
+    for count, name in enumerate(names, 1):
+        need(count <= MAX_OWNERS, 'too many requested packages')
+        wanted.add(stem(name))
+
+    deadline = time.monotonic() + 120
+
+    def dbg(op, ino, limit):
+        # The only parameter in the debugfs command language is a parsed inode number.
+        remaining = int(deadline - time.monotonic())
+        need(remaining > 0, 'original inspection time limit')
+        return run(['/usr/sbin/debugfs', '-R', f'{op} <{ino}>', str(part)], work, limit, seconds=min(10, remaining))
+
+    directories = set()
+    def listing(entry, parent):
+        ino, mode, _ = entry
+        need(ino not in directories and stat.S_ISDIR(mode), 'not a distinct original directory')
+        perms, size, links = metadata(dbg('stat', ino, 65536), ino, b'directory')
+        need((mode == stat.S_IFDIR or perms == stat.S_IMODE(mode)) and 0 < size <= MAX_DIR and links >= 2,
+             'bad original directory metadata')
+        directories.add(ino)
+        return entries(dbg('ls -p', ino, MAX_DIR), ino, parent)
+
+    def get(table, name):
+        need(name in table, 'missing original dpkg entry')
+        return table[name]
+
+    entry, parent = (2, stat.S_IFDIR, None), 2
+    for name in (b'var', b'lib', b'dpkg'):
+        entry, parent = get(listing(entry, parent), name), entry[0]
+    dpkg = listing(entry, parent)
+    info = listing(get(dpkg, b'info'), entry[0])
+    triggers = listing(get(dpkg, b'triggers'), entry[0])
+    total, files = 0, set()
+
+    def checked(entry, limit):
+        ino, mode, size = entry
+        need(stat.S_ISREG(mode) and ino not in files and ino not in directories and len(files) < MAX_FILES and
+             size is not None and size <= limit, 'original control type, alias or limit')
+        perms, length, links = metadata(dbg('stat', ino, 65536), ino, b'regular')
+        need(links == 1 and perms == stat.S_IMODE(mode) and length == size, 'original control link or metadata mismatch')
+        files.add(ino)
+        return ino, size
+
+    def read(entry, limit):
+        nonlocal total
+        ino, size = checked(entry, limit)
+        total += size
+        need(total <= MAX_TOTAL, 'original control byte limit')
+        data = dbg('cat', ino, size)
+        need(len(data) == size, 'short original control read')
+        return data
+
+    registry = read(get(triggers, b'File'), M)
+    unincorp = read(get(triggers, b'Unincorp'), M)
+    owners = file_owners(registry)
+    by_stem, by_base = {}, {}
+    selected = set()
+    for name, ent in info.items():
+        prefix, dot, member = name.rpartition(b'.')
+        member = member.decode('ascii', 'replace')
+        if not dot or member not in INFO_MEMBERS:
+            continue
+        key = stem(prefix.decode('ascii', 'replace'))
+        by_base.setdefault(key.split(':')[0], set()).add(key)
+        members = by_stem.setdefault(key, {})
+        members[member] = ent
+        if member == 'triggers':
+            selected.add(key)
+    for name in wanted | owners:
+        matches = {name} & by_stem.keys() if ':' in name else by_base.get(name, set())
+        need(len(matches) <= 1 and (name not in owners or matches), 'missing trigger owner or ambiguous package stem')
+        selected.update(matches)
+    need(len(selected) <= MAX_OWNERS, 'too many original control owners')
+    controls = {}
+    for key in sorted(selected):
+        members = by_stem[key]
+        if members.keys() == {'list'}:
+            checked(members['list'], 32*M)  # identity marker only; never cat the payload list
+        controls[key] = {m: read(ent, 4*M) for m, ent in sorted(members.items()) if m != 'list'}
+    return controls, registry, unincorp

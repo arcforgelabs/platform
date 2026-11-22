@@ -61,6 +61,7 @@ class Policy(unittest.TestCase):
                       stage_commit='a'*40, image_signer='F'*40, snapshot_utc='20261109T000000Z', apt_version='2.8.4',
                       inrelease_sha256={k:'1'*64 for k in ('resolute','resolute-updates','resolute-security')},
                       independent_extraction=dict(partition_start=1, partition_sectors=2, inode='3', virtual_bytes=4, raw_allocated_bytes=5))
+        record['control_inventory'] = dict(activation='blocked', packages=[[n,None,'1','amd64','0'*64] for n in ['cloudflared',*[f'p{i}' for i in range(9)]]], controls=[],file_hits=[],declared_hits=[],declarations=[],units=[],registry_sha256='0'*64)
         self.assertEqual(json.loads(s.receipt(json.dumps(record).encode())),record)
         markers = b''.join(('audit:' + phase + '\n').encode() for phase in s.PHASES)
         self.assertEqual(json.loads(s.finish(markers + json.dumps(record).encode(), True)), record)

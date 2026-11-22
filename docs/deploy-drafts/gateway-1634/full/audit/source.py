@@ -15,7 +15,7 @@ WITNESS = FULL / 'audit/source-witness.json'
 # Only the reader entry and its local imports. In particular, no online intake,
 # producer entry, arbitrary files from the checkout, .git/config or alternates.
 READER = ('audit/hosted_verify.py', 'audit/job.py', 'audit/verify.py', 'audit/signed.py',
-          'audit/closure.py', 'deps/inputs.py', 'stage/image.py', 'stage/keyrings.py', 'stage/safeio.py')
+          'audit/closure.py', 'audit/controls.py', 'audit/control_schema.py', 'audit/original.py', 'audit/incoming.py', 'deps/inputs.py', 'stage/image.py', 'stage/keyrings.py', 'stage/safeio.py')
 PRE = 'aba85749b4943efe44e22c89d4331be5f578fefd'
 TARGET = 'd7a53f63c0195b6c3664eefe75a95d10f0317705'
 CANDIDATE = '8eb82f0fc924db040ef45c303c9ad2c05cb044ca'

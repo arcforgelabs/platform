@@ -1,7 +1,7 @@
-name: Gateway 1634 independent candidate audit (one attempt)
+name: Gateway 1634 read-only package control inventory (one attempt)
 on:
   push:
-    branches: [proof/1634-audit-deps-02]
+    branches: [proof/1634-package-controls-01]
 permissions:
   contents: read
   actions: read

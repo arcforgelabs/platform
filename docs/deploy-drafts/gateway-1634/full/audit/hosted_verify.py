@@ -6,6 +6,7 @@ import sys
 import tempfile
 
 import apt_pkg
+import controls
 import job
 import signed
 import verify
@@ -13,16 +14,18 @@ import verify
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent/'stage'))
 import image
 import keyrings
+import original
+import incoming
 
 
-def status_from_image(work, input_dir, cloud, mark=lambda _: None):
+def status_from_image(work, input_dir, cloud, mark=lambda _: None, inspect=None):
     mark('image-signature')
     signed.verify_image(work, input_dir, job.IMAGE_SHA, cloud, signed.IMAGE_SIGNER)
     status = work/'original-status'
     # extract() rehashes the fresh input before qemu-img, checks both GPT copies and selects
     # the clean ext root without using ANY candidate offset, inode, status, lock or receipt.
     mark('image-extract')
-    extraction = image.extract(work, input_dir/job.IMAGE_NAME, job.IMAGE_SHA, status, mark)
+    extraction = image.extract(work, input_dir/job.IMAGE_NAME, job.IMAGE_SHA, status, mark, inspect)
     return signed.digest(status), extraction
 
 
@@ -35,13 +38,26 @@ def run(work, input_dir, mark=lambda _: None):
     apt_pkg.init_system()
     plan = verify.inputs.plan()
     signed.need(verify.plan_digest(plan) == verify.PLAN_SHA256 and plan['image_sha256'] == job.IMAGE_SHA, 'original pins changed')
-    status_sha, extraction = status_from_image(work, input_dir, cloud, mark)
+    bundle = input_dir/'candidate.zip'
+    observed = {}
+    def inspect(part, status):
+        mark('original-controls')
+        signed.need(signed.digest(status)==controls.STATUS,'not the accepted original status')
+        rows = controls.packages(bundle, plan)
+        observed['rows'] = rows
+        observed['original'] = original.collect(work, part, {v['name'] for v in rows.values()})
+    status_sha, extraction = status_from_image(work, input_dir, cloud, mark, inspect)
     mark('zip')
     bundle = input_dir/'candidate.zip'
     signed.need(bundle.stat().st_size == job.ZIP_SIZE, 'wrong fixed artifact size')
     verify.unpack(bundle, work, plan, job.ZIP_SHA)
     result = verify.review(work, plan, status_sha, archive, cloud, signed.IMAGE_SIGNER, mark)
-    return dict(result, stage_run=job.RUN, stage_commit=job.COMMIT, artifact_id=job.ARTIFACT,
+    mark('incoming-controls')
+    signed.need(result['lock_sha256']==controls.LOCK and result['locked_ubuntu_debs']==9,'wrong reviewed transaction')
+    rows = observed['rows']
+    scans = {name: incoming.inspect_deb(work,work/'ubuntu'/name) for name in rows}
+    report = controls.assemble(rows, controls.installed(work/'original-status'), observed['original'], scans)
+    return dict(result, control_inventory=report, stage_run=job.RUN, stage_commit=job.COMMIT, artifact_id=job.ARTIFACT,
                 artifact_sha256=job.ZIP_SHA, artifact_bytes=job.ZIP_SIZE, independent_extraction=extraction)
 
 

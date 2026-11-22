@@ -8,6 +8,9 @@ import shutil
 import stat
 import sys
 
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+import control_schema
+
 M = 1 << 20
 G = 1 << 30
 KEYS = '/run/gateway-1634-keyrings'
@@ -86,10 +89,11 @@ def receipt(raw):
                'apt_version': '[A-Za-z0-9.+:~_-]{1,64}'}
     def matches(pattern, value):
         return isinstance(value, str) and re.fullmatch(pattern, value)
-    need(isinstance(data, dict) and set(data) == hashes | counts | strings.keys() | {'inrelease_sha256', 'independent_extraction'}
+    need(isinstance(data, dict) and set(data) == hashes | counts | strings.keys() | {'inrelease_sha256', 'independent_extraction','control_inventory'}
          and all(matches('[0-9a-f]{64}', data[k]) for k in hashes)
          and all(type(data[k]) is int and 0 <= data[k] < 2**63 for k in counts)
          and all(matches(p, data[k]) for k, p in strings.items()), 'not an audit receipt')
+    control_schema.validate(data['control_inventory'])
     releases = data['inrelease_sha256']
     need(isinstance(releases, dict) and set(releases) == {'resolute','resolute-updates','resolute-security'} and
          all(matches('[0-9a-f]{64}', v) for v in releases.values()), 'wrong snapshot receipt')
@@ -105,8 +109,8 @@ def receipt(raw):
 # Static, ordered stdout protocol. Do not quote any sandbox-controlled bytes,
 # even on invalid UTF-8/JSON, a killed reader, or a truncated/oversized reply.
 PHASES = ('keys', 'plan', 'image-signature', 'image-extract', 'raw-reserve', 'qemu-convert',
-          'gpt', 'partition', 'debugfs-stat', 'debugfs-read', 'zip', 'inventory',
-          'release', 'indexes', 'apt-index', 'apt-local', 'provenance', 'deb-check', 'receipt')
+          'gpt', 'partition', 'debugfs-stat', 'debugfs-read', 'original-controls', 'zip', 'inventory',
+          'release', 'indexes', 'apt-index', 'apt-local', 'provenance', 'deb-check', 'incoming-controls', 'receipt')
 
 
 def finish(raw, complete):
