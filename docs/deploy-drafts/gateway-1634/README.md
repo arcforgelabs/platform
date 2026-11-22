@@ -15,6 +15,8 @@ Requires Git, Python 3.11+, PyYAML, Jinja2 and (for the policy syntax tests) `/u
 
 `tools` keys are absolute fixed paths. Each record gives the repo source, path on its shelf, installed file mode, complete SHA-256, and fixed path disposition (plain `regular` copy or literal symlink target). `both` means identical pre/target records; `null` means absent. All entries are root:root. Symlinks are checked by type, owner and link text, not by chmod. Shelf IDs follow the role's [ordered hash](../../../ansible/roles/gateway-runner/tasks/name-shelf.yml), not JSON sorting. `fixed_regular` covers non-shelf release inputs, including the operator dispatcher, template and **offline-rendered** Arc sudoers digest, and register/user-sync inputs. The render pins `ansible_managed = Ansible managed` and the Arc account; it is not a host checksum. No credentials, trust records or generated metrics are exported.
 
+A separate [synthetic #1607 guest fixture](guest/README.md) prepares the modeled prestate for a later bounded boot. It does not run the combined role.
+
 ## What would change
 
 | Owner / record | Candidate effect |
