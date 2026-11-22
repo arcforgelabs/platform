@@ -34,7 +34,7 @@ class TestStage(unittest.TestCase):
         self.assertEqual(safeio.digest(stage.HERE/'plan.json'), stage.PLAN)
         wf = stage.HERE.parents[4]/'.github/workflows/gateway-stage-deps-1634-once.yml'
         y=yaml.load(wf.read_text(),Loader=yaml.BaseLoader)
-        self.assertEqual(y['on'],{'push':{'branches':['proof/1634-stage-deps-02']}})
+        self.assertEqual(y['on'],{'push':{'branches':['proof/1634-stage-deps-03']}})
         self.assertEqual(y['permissions'],{'contents':'read'})
         self.assertEqual(list(y['jobs']),['stage'])
         j=y['jobs']['stage']

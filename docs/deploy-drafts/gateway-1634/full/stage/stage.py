@@ -39,10 +39,15 @@ def releases(work, dest, p):
                     r['packagetype']=='bdist_wheel' and r['digests']['sha256']==pin['sha256']]
             need(len(rows)==1,'wheel metadata mismatch')
             url, hosts = rows[0]['url'], {'files.pythonhosted.org'}
+        elif name=='cloudflared_2026.8.2_amd64.deb':
+            # Same vendor, exact original bytes. Keep the historical plan immutable.
+            url='https://github.com/cloudflare/cloudflared/releases/download/2026.8.2/cloudflared-linux-amd64.deb'
+            hosts={'github.com','release-assets.githubusercontent.com'}
         elif hosts=={'github.com'}:
             hosts.add('release-assets.githubusercontent.com')
         elif hosts=={'dl.k8s.io'}:
             hosts.add('cdn.dl.k8s.io')
+        print('Verify release:', name, flush=True)
         fetch(url,dest/name,768*M,hosts,pin['sha256'])
         origins[name]=dict(url=url,sha256=pin['sha256'])
     return origins
@@ -119,7 +124,7 @@ def admission():
     env = os.environ
     expected = {'GITHUB_REPOSITORY':'arcforgelabs/platform','GITHUB_REPOSITORY_ID':'1409878220',
                 'GITHUB_EVENT_NAME':'push','GITHUB_RUN_ATTEMPT':'1',
-                'GITHUB_REF':'refs/heads/proof/1634-stage-deps-02','RUNNER_ENVIRONMENT':'github-hosted'}
+                'GITHUB_REF':'refs/heads/proof/1634-stage-deps-03','RUNNER_ENVIRONMENT':'github-hosted'}
     need(all(env.get(k)==v for k,v in expected.items()), 'wrong staging invocation')
     evt=json.loads(Path(env['GITHUB_EVENT_PATH']).read_bytes())
     need(evt['repository']['private'] is True and evt['created'] is True and evt['before']=='0'*40
