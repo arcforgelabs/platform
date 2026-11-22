@@ -404,6 +404,103 @@ class Run(unittest.TestCase):
         self.assertEqual([c[0] for c in self.calls], ["init", "plan"])
 
 
+class RoboForgeOutputRepair(unittest.TestCase):
+    """Exercise the repair owner with only the OpenTofu process replaced."""
+
+    instance = "abcdef01-2345-6789-abcd-ef0123456789"
+
+    def shown(self, *, repaired=False):
+        host = "prod-gw-c235hc-01"
+        entry = dict(account="c235hc", host=host, linode_id=None,
+                     ssh_hostname="c235hc-ssh.arcforge.space")
+        before = {"c235hc": dict(entry, server_id=self.instance if repaired else None)}
+        after = {"c235hc": dict(entry, server_id=self.instance)}
+        resource = row('module.team_server["c235hc"].vultr_bare_metal_server.gateway',
+                       ["no-op"], mode="managed")
+        identity = dict(id=self.instance, label=host, hostname=host)
+        resource["change"].update(before=identity.copy(), after=identity.copy())
+        shown = plan(resource)
+        shown["prior_state"] = {"values": {"outputs": {
+            "gateways": {"sensitive": False, "value": copy.deepcopy(after)}}}}
+        shown["output_changes"] = {} if repaired else {"gateways": {
+            "actions": ["update"], "before": before, "after": after,
+            "before_sensitive": False, "after_sensitive": False, "after_unknown": False}}
+        return shown
+
+    def run_fixture(self, plans):
+        calls = []
+        dest = "/unused"
+        with tempfile.TemporaryDirectory() as floor_dir:
+            def record(sha, path):
+                Path(path).write_text(sha)
+
+            def boundary(argv, **kwargs):
+                self.assertEqual(argv[2], "tofu/customers@box-c235hc")
+                self.assertEqual(kwargs["pass_fds"], (8,))
+                self.assertEqual(kwargs["stderr"], subprocess.DEVNULL)
+                command = argv[3]
+                calls.append(argv[3:])
+                if command == "apply":
+                    self.assertEqual(Path(floor_dir, "customers@box-c235hc").read_text(), SHA)
+                return subprocess.CompletedProcess(
+                    argv, 0, stdout=json.dumps(plans.pop(0)) if command == "show" else "")
+
+            with patch.multiple(ra, RS=types.SimpleNamespace(PATH="/usr/bin:/bin", record=record),
+                                SOURCE_SHA=SHA, STATE_LOCK=8, APPLIED_DIR=floor_dir, create=True), \
+                    patch.object(ra.subprocess, "run", side_effect=boundary):
+                try:
+                    result = ra.repair_roboforge_output(dest)
+                except (ra.Refused, ra.Applied) as error:
+                    result = error
+            return result, calls, Path(floor_dir, "customers@box-c235hc").exists()
+
+    def test_applies_only_the_saved_plan_and_rechecks_the_same_id(self):
+        result, calls, recorded = self.run_fixture([self.shown(), self.shown(repaired=True)])
+        self.assertEqual(result, 0)
+        self.assertTrue(recorded)
+        self.assertEqual([call[0] for call in calls], ["init", "plan", "show", "apply", "plan", "show"])
+        self.assertEqual(calls[3], ["apply", "-input=false", "-no-color", "reviewed.tfplan"])
+
+    def test_refuses_before_apply_or_floor_on_unreviewed_effect(self):
+        cases = {
+            "drift": lambda p: p.update(resource_drift=p["resource_changes"]),
+            "incomplete": lambda p: p.update(complete=False),
+            "deferred": lambda p: p.update(deferred_changes=[{}]),
+            "action": lambda p: p.update(action_invocations=[{}]),
+            "unproven check": lambda p: p.update(checks=[{"status": "unknown"}]),
+            "update": lambda p: p["resource_changes"][0]["change"].update(actions=["update"]),
+            "move": lambda p: p["resource_changes"][0].update(previous_address="other.host"),
+            "import": lambda p: p["resource_changes"][0]["change"].update(importing={"id": self.instance}),
+            "wrong box": lambda p: p["resource_changes"][0].update(address="different.gateway"),
+            "bad new id": lambda p: p["output_changes"]["gateways"]["after"]["c235hc"].update(server_id="wrong"),
+            "other output": lambda p: p["output_changes"].update(other={"actions": ["create"]}),
+            "other field": lambda p: p["output_changes"]["gateways"]["after"]["c235hc"].update(account="other"),
+            "sensitive": lambda p: p["output_changes"]["gateways"].update(after_sensitive=True),
+            "unknown output": lambda p: p["output_changes"]["gateways"].update(after_unknown=True),
+            "existing id": lambda p: p["output_changes"]["gateways"]["before"]["c235hc"].update(
+                server_id=self.instance),
+        }
+        for label, change in cases.items():
+            with self.subTest(label=label):
+                shown = self.shown()
+                change(shown)
+                result, calls, recorded = self.run_fixture([shown])
+                self.assertIsInstance(result, ra.Refused)
+                self.assertEqual([call[0] for call in calls], ["init", "plan", "show"])
+                self.assertFalse(recorded)
+
+    def test_reports_uncertain_result_if_postcheck_does_not_confirm_repair(self):
+        wrong = self.shown(repaired=True)
+        wrong["prior_state"]["values"]["outputs"]["gateways"]["value"]["c235hc"]["account"] = "other"
+        for label, after in (("pending change", self.shown()), ("wrong saved output", wrong)):
+            with self.subTest(label=label):
+                result, calls, recorded = self.run_fixture([self.shown(), after])
+                self.assertIsInstance(result, ra.Applied)
+                self.assertIn("postcheck", str(result))
+                self.assertTrue(recorded)
+                self.assertEqual([call[0] for call in calls].count("apply"), 1)
+
+
 class Count(unittest.TestCase):
     """#1191: count mode plans with the apply keys and prints addresses only; it never applies."""
 

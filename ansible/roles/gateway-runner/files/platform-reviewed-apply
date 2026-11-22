@@ -4,6 +4,7 @@
     platform-reviewed-apply tofu/<stack> <full reviewed main SHA> <add> <change>
     platform-reviewed-apply count tofu/keycloak|tofu/keycloak-host <full reviewed main SHA>
     platform-reviewed-apply support-plan tofu/customers@box-c235hc <full reviewed main SHA>
+    platform-reviewed-apply roboforge-repair-output <full reviewed main SHA> (Arc named-go)
 
 The #1534 own-state apply accepts only tofu/customers@box-c235hc and 0/1.
 It adds the existing support policy to the existing SSH application, preserving
@@ -256,7 +257,7 @@ def counts(plan: dict, stack: str = "") -> tuple[int, int]:
     return add, change
 
 
-def tofu(dest: str, stack: str, *args: str, out=None) -> subprocess.CompletedProcess:
+def tofu(dest: str, stack: str, *args: str, out=None, quiet=False) -> subprocess.CompletedProcess:
     # PLATFORM_TOFU_JOB lets platform-tofu run its root mode with no terminal,
     # for only the four commands that reviewed_apply_args allows.
     env = {"PATH": RS.PATH, "HOME": "/root", "LANG": "C.UTF-8", "PLATFORM_TOFU_JOB": "reviewed-apply"}
@@ -264,8 +265,11 @@ def tofu(dest: str, stack: str, *args: str, out=None) -> subprocess.CompletedPro
     if stack == SUPPORT_STACK:
         env["PLATFORM_TOFU_STATE_LOCK"] = str(STATE_LOCK)
         inherited = (STATE_LOCK,)
+    options = {"pass_fds": inherited} if inherited else {}
+    if quiet:
+        options["stderr"] = subprocess.DEVNULL
     result = subprocess.run([TOFU, "tofu", stack, *args], cwd=dest, env=env,
-                            stdin=subprocess.DEVNULL, stdout=out, **({"pass_fds": inherited} if inherited else {}))
+                            stdin=subprocess.DEVNULL, stdout=out, **options)
     if result.returncode:
         raise Refused(f"tofu {args[0]} exited {result.returncode}")
     return result
@@ -349,13 +353,91 @@ def run(stack: str, want: tuple[int, int], dest: str) -> int:
     return 0
 
 
+def roboforge_output_plan(dest: str, *, expected: dict | None = None) -> dict:
+    """Check the saved plan inside the owner. Keep verified values private."""
+    tofu(dest, SUPPORT_STACK, "plan", "-input=false", "-no-color", f"-out={PLAN}",
+         out=subprocess.DEVNULL, quiet=True)
+    plan = json.loads(tofu(dest, SUPPORT_STACK, "show", "-json", PLAN,
+                           out=subprocess.PIPE, quiet=True).stdout)
+    if (plan.get("errored") or plan.get("complete") is False
+            or plan.get("resource_drift") or plan.get("deferred_changes")
+            or plan.get("action_invocations")
+            or any(check.get("status") != "pass" for check in (plan.get("checks") or []))):
+        raise Refused("RoboForge output plan has drift, deferred work or an unproven check")
+
+    host = "prod-gw-c235hc-01"
+    address = 'module.team_server["c235hc"].vultr_bare_metal_server.gateway'
+    instance_ids = []
+    for row in plan["resource_changes"]:
+        change = row["change"]
+        if (change["actions"] != ["no-op"] or row.get("previous_address") or row.get("deposed")
+                or change.get("importing") is not None):
+            raise Refused("RoboForge output plan changes a resource")
+        if row["address"] == address and row.get("mode") == "managed":
+            before, after = change["before"], change["after"]
+            server_id = before.get("id")
+            if (not isinstance(server_id, str)
+                    or not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", server_id)
+                    or after.get("id") != server_id
+                    or any(v.get("label") != host or v.get("hostname") != host for v in (before, after))):
+                raise Refused("RoboForge output plan does not match the fixed bare-metal instance")
+            instance_ids.append(server_id)
+    if len(instance_ids) != 1 or (expected is not None and instance_ids[0] != expected["c235hc"]["server_id"]):
+        raise Refused("RoboForge output plan cannot prove an unchanged bare-metal instance")
+
+    outputs = plan.get("output_changes", {})
+    changes = {k: v for k, v in outputs.items() if v["actions"] != ["no-op"]}
+    if expected is not None:
+        saved = plan["prior_state"]["values"]["outputs"]["gateways"]
+        if changes or saved["sensitive"] is not False or saved["value"] != expected:
+            raise Refused("RoboForge postcheck did not confirm the approved gateways output")
+        return expected
+
+    # prior_state is the refreshed snapshot, not the last persisted output.
+    gateway = changes.get("gateways", {})
+    if (set(changes) != {"gateways"} or gateway.get("actions") != ["update"]
+            or gateway.get("before_sensitive") is not False or gateway.get("after_sensitive") is not False
+            or gateway.get("after_unknown") not in (False, None, {})):
+        raise Refused("RoboForge output plan is not the exact gateways output change")
+    before, after = gateway["before"], gateway["after"]
+    if not (isinstance(before, dict) and isinstance(after, dict)
+            and set(before) == set(after) == {"c235hc"}
+            and isinstance(old := before["c235hc"], dict)
+            and old.get("account") == "c235hc" and old.get("host") == host
+            and old.get("ssh_hostname") == "c235hc-ssh.arcforge.space"
+            and "linode_id" in old and old["linode_id"] is None
+            and old.get("server_id") is None
+            and after["c235hc"] == {**old, "server_id": instance_ids[0]}):
+        raise Refused("RoboForge output plan does not restore only the missing instance ID")
+    return after
+
+
+def repair_roboforge_output(dest: str) -> int:
+    tofu(dest, SUPPORT_STACK, "init", "-input=false", "-lockfile=readonly", "-no-color",
+         out=subprocess.DEVNULL, quiet=True)
+    expected = roboforge_output_plan(dest)
+    print("platform-reviewed-apply: verified c235hc server_id output only; no resource changes", file=sys.stderr)
+    RS.record(SOURCE_SHA, os.path.join(APPLIED_DIR, "customers@box-c235hc"))
+    try:
+        tofu(dest, SUPPORT_STACK, "apply", "-input=false", "-no-color", PLAN,
+             out=subprocess.DEVNULL, quiet=True)
+        roboforge_output_plan(dest, expected=expected)
+    except Exception as error:
+        raise Applied(f"RoboForge output repair or postcheck did not finish ({type(error).__name__})") from None
+    print("platform-reviewed-apply: c235hc output repair verified; no enrollment ran", file=sys.stderr)
+    return 0
+
+
 def main(argv: list[str]) -> int:
     global RS, SOURCE_SHA, STATE_LOCK
+    repair = len(argv) == 2 and argv[0] == "roboforge-repair-output" and re.fullmatch(r"[0-9a-f]{40}", argv[1])
     support_plan = len(argv) == 3 and argv[:2] == ["support-plan", SUPPORT_STACK]
     if support_plan:
         argv = ["count", *argv[1:]]
     counting = len(argv) == 3 and argv[0] == "count"
-    if counting:
+    if repair:
+        stack, sha, want = SUPPORT_STACK, argv[1], None
+    elif counting:
         if (argv[1] not in COUNT_STACKS and not support_plan) or not re.fullmatch(r"[0-9a-f]{40}", argv[2]):
             raise SystemExit(__doc__)
         stack, sha, want = argv[1], argv[2], None
@@ -366,7 +448,7 @@ def main(argv: list[str]) -> int:
         stack, sha = argv[0], argv[1]
         want = (int(argv[2]), int(argv[3]))
     SOURCE_SHA = sha
-    if stack == SUPPORT_STACK and not counting and want != (0, 1):
+    if stack == SUPPORT_STACK and not counting and not repair and want != (0, 1):
         raise SystemExit("support activation requires exactly 0 add, 1 change")
     if os.geteuid() != 0:
         raise SystemExit("run as root")
@@ -400,6 +482,8 @@ def main(argv: list[str]) -> int:
                 base = REPO.replace("/", "-")
                 RS.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
             print(f"platform-reviewed-apply: {stack} main source {sha}", file=sys.stderr)
+            if repair:
+                return repair_roboforge_output(dest)
             return count(stack, dest) if counting else run(stack, want, dest)
     except Applied as applied:
         print(f"platform-reviewed-apply: applied, then: {applied}; reconcile on the Deploy record", file=sys.stderr)

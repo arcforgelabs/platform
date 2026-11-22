@@ -421,3 +421,16 @@ The tools-only command cannot install those two files. Rehearse the full role
 against the installed state under Deploy #1628. Stop if the rehearsal shows
 unrelated changes. Preserve the box user-sync pin and the ClawHub wrapper.
 Installation does not run the audit. Run the audit separately with a named go.
+
+The `roboforge-binding-repair-1585` release is staged, not selected. Its
+only predecessor is the ClawHub shelf from Deploy #1643
+(`9a68d104aa262c526dcb5e37db71aff693dbec54`). It changes only
+`platform-reviewed-apply` on the shelf. The full role also installs the
+matching selector and Arc-only sudo rule. The package includes neither
+the Bubblewrap audit nor the OpenBao pilot.
+
+Do not select this release while Deploy #1648 owns the next cut. If the
+installed shelf changes, prepare a new release against the verified shelf.
+Do not roll back to #1643 to install this package. Rehearse the full role
+before selection for deployment. Installation does not run the repair,
+enroll RoboForge, or enable the private route.
