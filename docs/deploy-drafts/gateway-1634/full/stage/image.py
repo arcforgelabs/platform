@@ -1,5 +1,5 @@
 """Authenticate immutable QCOW2; read exactly one regular file with user-space tools."""
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import os
 import stat
 import tempfile
@@ -98,14 +98,17 @@ def geometry(table, size):
 
 
 @contextmanager
-def converted_raw(work, qcow, pin, mark=lambda _: None, *, converter=None):
+def converted_raw(work, qcow, pin, mark=lambda _: None, *, converter=None, stage=nullcontext):
     """Expose one bounded read-only raw file only for the authenticated input's lifetime."""
-    need(digest(qcow) == pin, 'image pin mismatch before parser')
-    size = header(qcow)
+    with stage('image-pin'):
+        need(digest(qcow) == pin, 'image pin mismatch before parser')
+    with stage('qcow-header'):
+        size = header(qcow)
     # qemu-img writes only this private file. Suppress child logs rather than
     # reserving three full-size streams. Explicit format, never open a device.
-    mark('raw-reserve')
-    room(work, size)
+    with stage('raw-reserve'):
+        mark('raw-reserve')
+        room(work, size)
     def limits():
         for key, val in ((resource.RLIMIT_FSIZE, size), (resource.RLIMIT_AS, 1536*M), (resource.RLIMIT_CORE, 0)):
             resource.setrlimit(key, (val, val))
@@ -114,13 +117,15 @@ def converted_raw(work, qcow, pin, mark=lambda _: None, *, converter=None):
     # approved image). There is never a second full-size partition copy.
     with tempfile.TemporaryDirectory(dir=work) as tmp:
         raw = Path(tmp)/'disk.raw'
-        mark('qemu-convert')
-        subprocess.run([converter or qemu_img(), 'convert', '-f', 'qcow2', '-O', 'raw', '-S', '4096', str(qcow), str(raw)],
-                       env=dict(ENV, TMPDIR=str(work)), cwd=work, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                       stdin=subprocess.DEVNULL, check=True, timeout=240, preexec_fn=limits)
-        st = raw.lstat()
-        need(stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and st.st_size == size, 'wrong converted raw')
-        raw.chmod(0o400)
+        with stage('qemu-convert'):
+            mark('qemu-convert')
+            subprocess.run([converter or qemu_img(), 'convert', '-f', 'qcow2', '-O', 'raw', '-S', '4096', str(qcow), str(raw)],
+                           env=dict(ENV, TMPDIR=str(work)), cwd=work, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           stdin=subprocess.DEVNULL, check=True, timeout=240, preexec_fn=limits)
+        with stage('raw-output'):
+            st = raw.lstat()
+            need(stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and st.st_size == size, 'wrong converted raw')
+            raw.chmod(0o400)
         yield raw
 
 
@@ -201,15 +206,19 @@ def raw_status(work, raw, dst, mark=lambda _: None):
     return dict(partition_start=start, partition_sectors=sectors, inode=ino, virtual_bytes=size)
 
 
-def authenticated_qcow(work, evidence, pin):
+def authenticated_qcow(work, evidence, pin, *, stage=nullcontext):
     hosts = {'cloud-images.ubuntu.com'}
-    for name in ('SHA256SUMS', 'SHA256SUMS.gpg'):
-        fetch(BASE+name, evidence/name, M, hosts)
-    signed(work,CLOUD,evidence/'SHA256SUMS',evidence/'SHA256SUMS.gpg')
-    rows = re.findall(rb'^([0-9a-f]{64}) [ *]'+re.escape(NAME.encode())+rb'$', (evidence/'SHA256SUMS').read_bytes(), re.M)
-    need(rows == [pin.encode()], 'signed image digest disagrees')
+    for name, code in (('SHA256SUMS', 'sums-fetch'), ('SHA256SUMS.gpg', 'signature-fetch')):
+        with stage(code):
+            fetch(BASE+name, evidence/name, M, hosts)
+    with stage('sums-signature'):
+        signed(work,CLOUD,evidence/'SHA256SUMS',evidence/'SHA256SUMS.gpg')
+    with stage('sums-pin'):
+        rows = re.findall(rb'^([0-9a-f]{64}) [ *]'+re.escape(NAME.encode())+rb'$', (evidence/'SHA256SUMS').read_bytes(), re.M)
+        need(rows == [pin.encode()], 'signed image digest disagrees')
     qcow = work/NAME
-    fetch(BASE+NAME, qcow, 2*G, hosts, pin)
+    with stage('image-fetch'):
+        fetch(BASE+NAME, qcow, 2*G, hosts, pin)
     return qcow
 
 

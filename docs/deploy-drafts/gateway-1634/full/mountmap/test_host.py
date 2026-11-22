@@ -1,4 +1,5 @@
 """Offline validation of the production route, trust-to-parser handoff and export boundary."""
+from contextlib import nullcontext
 import hashlib
 import json
 import os
@@ -16,10 +17,10 @@ import host
 import image
 from test_mount_map import fixture
 
-WORKFLOW = host.HERE.parents[4]/'.github/workflows/gateway-image-mount-map-1634-once.yml'
-BASE = '05b02714ec487237d28700783889a70548f0fcb8'
+WORKFLOW = host.HERE.parents[4]/'.github/workflows/gateway-image-mount-map-1634-02.yml'
+BASE = '954b905f0c09ad6f79c1e659de838bcc63d336a0'
 SHA = 'e'*40
-BRANCH = 'refs/heads/proof/1634-image-mount-map-01'
+BRANCH = 'refs/heads/proof/1634-image-mount-map-02'
 
 
 class HostTest(unittest.TestCase):
@@ -27,6 +28,9 @@ class HostTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.work = Path(tmp.name)
+        # Host/reader integration fixtures never invoke networked converter preparation.
+        selected=patch.object(host.converter,'prepared',side_effect=lambda _:nullcontext(image.QEMU_IMG))
+        selected.start(); self.addCleanup(selected.stop)
 
     def test_sole_private_creation(self):
         env = dict(GITHUB_EVENT_NAME='push', GITHUB_REF=BRANCH, GITHUB_SHA=SHA, GITHUB_RUN_ATTEMPT='1',
@@ -43,7 +47,31 @@ class HostTest(unittest.TestCase):
             with self.subTest(key), self.assertRaises(ValueError): host.creation(env,dict(event,repository=dict(repo, **{key:v})))
         result = subprocess.run(['/usr/bin/python3','-IB',host.HERE/'host.py','inspect'], env={}, capture_output=True)
         self.assertNotEqual(result.returncode,0)
-        self.assertEqual((result.stdout,result.stderr), (b'',b'image mount map refused\n'))
+        self.assertEqual((result.stdout,result.stderr), (b'',b'MOUNT_MAP_REFUSED env-route\n'))
+
+    def test_preflight_missing_reader_and_event_are_independent(self):
+        eventfile=self.work/'event'
+        env=dict(GITHUB_EVENT_PATH=str(eventfile),GITHUB_EVENT_NAME='push',GITHUB_REF=host.REF,GITHUB_SHA=SHA,
+                 GITHUB_RUN_ATTEMPT='1',GITHUB_RUN_NUMBER='1',GITHUB_RUN_ID='42',RUNNER_ENVIRONMENT='github-hosted',
+                 GITHUB_REPOSITORY=host.REPO,GITHUB_REPOSITORY_ID=str(host.REPO_ID),RUNNER_TEMP=str(self.work))
+        event=dict(ref=host.REF,created=True,forced=False,deleted=False,before='0'*40,after=SHA,
+                   repository=dict(full_name=host.REPO,id=host.REPO_ID,private=True))
+        with (patch.dict(os.environ,env),patch('os.getuid',return_value=1000),patch('os.geteuid',return_value=1000),
+              patch.object(host.platform,'machine',return_value='x86_64'),patch.object(host.platform,'freedesktop_os_release',
+                   return_value=dict(ID='ubuntu',VERSION_ID='24.04')),patch('os.access',return_value=True),
+              patch.object(host,'free',return_value=10*host.G),patch.object(image,'fetch',side_effect=AssertionError)):
+            eventfile.write_text(json.dumps(event))
+            for missing,code in [('/usr/bin/gpgv','reader-gpgv'),('/usr/sbin/blkid','reader-blkid'),
+                                 ('/usr/sbin/sfdisk','reader-sfdisk'),('/usr/sbin/debugfs','reader-debugfs')]:
+                with patch.object(Path,'is_file',lambda p:str(p)!=missing),self.assertRaisesRegex(host.Refusal,'^'+code+'$'):
+                    host.main(['admit'])
+            with patch.object(Path,'is_file',lambda p:str(p)!=image.QEMU_IMG):
+                self.assertEqual(host.admission(),self.work) # preparation still required before image intake
+            eventfile.write_text(json.dumps(event|{'before':SHA}))
+            with patch.object(Path,'is_file',side_effect=AssertionError),self.assertRaisesRegex(host.Refusal,'^event-sha$'):
+                host.admission()
+            eventfile.write_text('private-invalid')
+            with self.assertRaisesRegex(host.Refusal,'^event-json$'): host.admission()
 
     def test_exact_tree_gate_and_workflow(self):
         w = yaml.load(WORKFLOW.read_text(), Loader=yaml.BaseLoader)
@@ -60,7 +88,8 @@ class HostTest(unittest.TestCase):
         self.assertIn('host.py" admit',source)
         full = 'docs/deploy-drafts/gateway-1634/full/'
         names = ['A\t.github/workflows/'+WORKFLOW.name,'M\t'+full+'stage/image.py']
-        names += ['A\t'+full+'mountmap/'+s for s in ('host.py','mount_map.py','test_host.py','test_mount_map.py','README.md')]
+        names += ['M\t'+full+'mountmap/'+s for s in ('host.py','mount_map.py','test_host.py','README.md')]
+        names += ['A\t'+full+'mountmap/'+s for s in ('converter.py','test_converter.py','preflight-evidence.md','refusal.py','test_measurement_stages.py')]
         observations = dict(GITHUB_SHA=SHA, PERSON=SHA+' '+BASE, CHANGES='\n'.join(names), MODE='100644 blob', STATUS='')
         git = '''git() { case "$1" in
             rev-list) echo "$PERSON";; diff) echo "$CHANGES";; ls-tree) echo "$MODE";; status) echo "$STATUS";; *) return 2;; esac; }
@@ -78,15 +107,15 @@ class HostTest(unittest.TestCase):
             self.assertIn(dst.name,('SHA256SUMS','SHA256SUMS.gpg'))
             dst.write_bytes(b'untrusted')
         with (patch.object(host.keyrings,'checked_bytes',side_effect=ValueError('no anchors')),
-              patch.object(image,'fetch',side_effect=AssertionError), self.assertRaisesRegex(ValueError,'no anchors')):
+              patch.object(image,'fetch',side_effect=AssertionError), self.assertRaisesRegex(host.Refusal,'^keyring-archive$')):
             host.inspect(self.work)
         with (patch.object(host.keyrings,'checked_bytes'), patch.object(image,'fetch',side_effect=detached_only),
               patch.object(image,'signed',side_effect=ValueError('bad sig')),
-              patch.object(host.mount_map,'inspect_raw',side_effect=AssertionError), self.assertRaisesRegex(ValueError,'bad sig')):
+              patch.object(host.mount_map,'inspect_raw',side_effect=AssertionError), self.assertRaisesRegex(host.Refusal,'^sums-signature$')):
             host.inspect(self.work)
         self.assertEqual(list(self.work.iterdir()),[])
         with (patch.object(host.keyrings,'checked_bytes'), patch.object(image,'fetch',side_effect=detached_only),
-              patch.object(image,'signed'), self.assertRaisesRegex(ValueError,'signed image digest')):
+              patch.object(image,'signed'), self.assertRaisesRegex(host.Refusal,'^sums-pin$')):
             host.inspect(self.work)
         self.assertEqual(list(self.work.iterdir()),[])
 
