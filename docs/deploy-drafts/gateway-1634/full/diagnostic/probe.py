@@ -56,6 +56,12 @@ def observe():
     try: admission.require_guest()
     except admission.AdmissionError as exc:
         code=codes.MESSAGES.get(exc.args[0],'unclassified') if len(exc.args)==1 else 'unclassified'
+        if code=='evidence-unavailable':
+            # `from None` suppresses display, not __context__. Never format either exception.
+            cause=exc.__context__
+            if type(cause) is admission._InputFailure and len(cause.args)==1 and cause.args[0] in codes.INPUTS:
+                return 'input-'+cause.args[0]
+            raise ValueError('unmapped diagnostic failure') from None  # no generic receipt
         return nss_observation() if code=='nss-policy' else code
     return identity()
 

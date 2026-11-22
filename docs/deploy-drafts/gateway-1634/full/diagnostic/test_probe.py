@@ -6,19 +6,22 @@ import os
 import stat
 import sys
 import unittest
-from types import SimpleNamespace
+from types import SimpleNamespace,ModuleType
 from unittest.mock import patch
 
 HERE=Path(__file__).resolve().parent
 sys.path.extend(str(HERE.parent/d) for d in ('driver','qualify','observe'))
 import probe,codes,admission
-import control
+import control,diagnostic_seed
 
 
 class Paths(unittest.TestCase):
     def setUp(self):
         # Same positive observations as the reviewed driver admission unit fixture, not a guest transcript.
         self.stack=ExitStack(); self.addCleanup(self.stack.close)
+        self.diag=ModuleType('diagnostic_admission')
+        exec(diagnostic_seed.inputs()['admission.py'], self.diag.__dict__)
+        self.stack.enter_context(patch.object(probe,'admission',self.diag))
         self.root='25 1 253:1 / / rw,relatime - ext4 /dev/vda1 rw\n'
         self.fs={'/proc/1/comm':'systemd','/sys/class/dmi/id/product_serial':'fixture-1634-no-network',
                  '/sys/class/net/lo/type':'772','/sys/block/vda/ro':'0','/sys/block/vdb/ro':'1',
@@ -49,11 +52,61 @@ class Paths(unittest.TestCase):
                     self.assertEqual(control.controls(),'refused.loaded.loaded.untested.untested')
                     self.assertEqual(probe.observe(),reason)
 
+    def test_each_failed_input_operation(self):
+        # Add every optional mount partition and an inert loop, so each read is reachable.
+        self.fs.update({'/sys/class/block/vda16/dev':'253:16','/sys/class/block/vda15/dev':'253:15',
+                        '/sys/block/loop7/size':'0'})
+        self.fs['/proc/self/mountinfo']+=('26 25 253:16 / /boot rw - ext4 /dev/vda16 rw\n'
+                                         '27 25 253:15 / /boot/efi rw - vfat /dev/vda15 rw\n')
+        self.dirs['/sys/block'].append('loop7')
+        observed=set()
+        def check(label):
+            with self.assertRaisesRegex(admission.AdmissionError,'^guest evidence unavailable or invalid$'):
+                admission.require_guest()
+            reason=probe.observe(); self.assertEqual(reason,'input-'+label)
+            self.assertEqual(codes.parse(codes.line('f'*32,reason)+b'\n','f'*32),{'reason':reason}); observed.add(label)
+        for label,fn in [('uid','os.getuid'),('effective-uid','os.geteuid'),('system','platform.system'),
+                         ('machine','platform.machine'),('hostname','socket.gethostname'),('release','platform.freedesktop_os_release')]:
+            with self.subTest(label=label),patch('admission.'+fn,side_effect=OSError('private')): check(label)
+        for label,name in [('dmi','/sys/class/dmi/id/product_serial'),('init-name','/proc/1/comm'),
+                  ('loopback-type','/sys/class/net/lo/type'),('virtio-type','/sys/bus/virtio/devices/v1/device'),
+                  ('loop-size','/sys/block/loop7/size'),('system-disk-ro','/sys/block/vda/ro'),
+                  ('seed-disk-ro','/sys/block/vdb/ro'),('root-dev','/sys/class/block/vda1/dev'),
+                  ('boot-dev','/sys/class/block/vda16/dev'),('efi-dev','/sys/class/block/vda15/dev'),
+                  ('mountinfo','/proc/self/mountinfo'),('nss-read','/etc/nsswitch.conf'),('resolver-read','/etc/resolv.conf')]:
+            val=self.fs.pop(name)
+            with self.subTest(label=label): check(label)
+            self.fs[name]=val
+        for label,name in [('interfaces','/sys/class/net'),('virtio-list','/sys/bus/virtio/devices'),('block-list','/sys/block')]:
+            def listing(p):
+                if p==name: raise PermissionError('private')
+                return self.dirs[p]
+            with self.subTest(label=label),patch('os.listdir',side_effect=listing): check(label)
+        for label,first in [('root-compare','/'),('seed-compare','/dev/disk/by-label/cidata')]+[
+                    ('namespace-'+n,'/proc/self/ns/'+n) for n in ('mnt','net','pid','user','uts')]:
+            def compare(a,b):
+                if a==first: raise FileNotFoundError('private')
+                return True
+            with self.subTest(label=label),patch('os.path.samefile',side_effect=compare): check(label)
+        with patch.dict(self.fs,{'/etc/resolv.conf':'nameserver malformed.invalid'}): check('resolver-parse')
+        self.assertEqual(observed,codes.INPUTS)
+        self.assertEqual(probe.observe(),'no-refusal')
+
+    def test_decode_error_stays_at_file_site_and_unmapped_error_has_no_receipt(self):
+        original=Path.read_text
+        def decode(p,*a,**kw):
+            if str(p)=='/etc/resolv.conf': return b'\xff'.decode('utf-8')
+            return original(p,*a,**kw)
+        with patch.object(Path,'read_text',decode): self.assertEqual(probe.observe(),'input-resolver-read')
+        with patch.object(self.diag,'_check',side_effect=ValueError('private')):
+            with self.assertRaisesRegex(ValueError,'^unmapped diagnostic failure$'): probe.observe()
+        with self.assertRaises(ValueError): codes.line('0'*32,'evidence-unavailable')
+
     def test_other_real_checks(self):
         with patch.dict(self.fs,{'/proc/self/mountinfo':self.root.replace(' / / ',' /sub / ')}):
             self.assertEqual(probe.observe(),'mount-subtree')
         with patch.dict(self.dirs,{'/sys/block':['vda','vdb','extra']}): self.assertEqual(probe.observe(),'block-device')
-        del self.fs['/sys/block/vdb/ro']; self.assertEqual(probe.observe(),'evidence-unavailable')
+        del self.fs['/sys/block/vdb/ro']; self.assertEqual(probe.observe(),'input-seed-disk-ro')
 
     def test_later_identity_is_never_a_qualification(self):
         self.assertEqual(probe.observe(),'no-refusal')

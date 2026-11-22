@@ -8,7 +8,7 @@ import sys
 
 BRANCH = 'proof/1634-stock-witness-qualification-01'
 REF = 'refs/heads/' + BRANCH
-DIAGNOSTIC = 'refs/heads/proof/1634-admission-diagnostic-01'
+DIAGNOSTIC = 'refs/heads/proof/1634-admission-diagnostic-02'
 REPO = 'arcforgelabs/platform'
 REPO_ID = 1409878220
 

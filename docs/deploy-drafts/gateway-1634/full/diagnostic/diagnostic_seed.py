@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 import re
 import sys
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+import sites
 
 HERE = Path(__file__).resolve().parent
 GUEST = '/run/admission-diagnostic-1634/'
@@ -15,7 +17,7 @@ def inputs():
     admission = (HERE.parent/'driver/admission.py').read_bytes()
     if hashlib.sha256(admission).hexdigest() != ADMISSION_SHA:
         raise ValueError('admission differs from reviewed bytes')
-    return {'admission.py': admission, 'probe.py': (HERE/'probe.py').read_bytes(),
+    return {'admission.py': sites.instrument(admission), 'probe.py': (HERE/'probe.py').read_bytes(),
             'codes.py': (HERE/'codes.py').read_bytes()}
 
 

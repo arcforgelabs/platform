@@ -1,4 +1,5 @@
 """Offline tests for the boundary between diagnostic source, seed, one-use route and receipt."""
+import ast
 import base64
 from contextlib import redirect_stdout
 import io
@@ -27,7 +28,7 @@ class Diagnostic(unittest.TestCase):
                              {'instance-id':'iid-1634-diagnostic-01','local-hostname':'rehearsal-1634'})
         root = '/run/admission-diagnostic-1634/'
         here = host.HERE
-        expected = {root+'admission.py': (here.parent/'driver/admission.py').read_bytes(),
+        expected = {root+'admission.py': diagnostic_seed.sites.instrument((here.parent/'driver/admission.py').read_bytes()),
                     root+'probe.py': (here/'probe.py').read_bytes(), root+'codes.py': (here/'codes.py').read_bytes(),
                     root+'challenge': nonce.encode()}
         for item in cfg.pop('write_files'):
@@ -41,6 +42,18 @@ class Diagnostic(unittest.TestCase):
                                    power_state=dict(mode='poweroff', delay='now', timeout=30)))
         with patch.object(diagnostic_seed, 'ADMISSION_SHA', '0'*64), self.assertRaises(ValueError):
             diagnostic_seed.inputs()
+
+    def test_tag_erasure_restores_original_checker(self):
+        class Erase(ast.NodeTransformer):
+            def visit_Call(self,n):
+                if isinstance(n.func,ast.Name) and n.func.id=='_at':
+                    n.func=n.args[1]; n.args=n.args[2:]
+                return self.generic_visit(n)
+        tree=ast.parse(diagnostic_seed.inputs()['admission.py'])
+        self.assertEqual([n.name for n in tree.body[-2:]],['_InputFailure','_at'])
+        del tree.body[-2:]
+        original=ast.parse((host.HERE.parent/'driver/admission.py').read_bytes())
+        self.assertEqual(ast.dump(Erase().visit(tree)),ast.dump(original))
 
     def test_mutually_exclusive_routes(self):
         head = 'a'*40
@@ -59,9 +72,19 @@ class Diagnostic(unittest.TestCase):
             for field in event['repository']:
                 with self.assertRaises(ValueError):
                     admit.check(env,event | {'repository':event['repository'] | {field:'other'}},diagnostic=diag)
-        wf = host.HERE.parents[4]/'.github/workflows/gateway-admission-diagnostic-1634-once.yml'
+        wf = host.HERE.parents[4]/'.github/workflows/gateway-admission-diagnostic-1634-02.yml'
         route = yaml.load(wf.read_bytes(), Loader=yaml.BaseLoader)
-        self.assertEqual(route['on'], {'push':{'branches':['proof/1634-admission-diagnostic-01']}})
+        self.assertEqual(route['on'], {'push':{'branches':['proof/1634-admission-diagnostic-02']}})
+        self.assertEqual(set(route['jobs']),{'diagnose'})
+        job=route['jobs']['diagnose']
+        self.assertNotIn('strategy',job); self.assertNotIn('uses',job)
+        self.assertEqual(job['timeout-minutes'],'25')
+        self.assertEqual([s['uses'] for s in job['steps'] if 'uses' in s],
+                         ['actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'])
+        self.assertNotEqual(route['name'],'CI')  # the sole workflow_run follower watches CI
+        old='refs/heads/proof/1634-admission-diagnostic-01'
+        with self.assertRaises(ValueError):
+            admit.check(env | {'GITHUB_REF':old},event | {'ref':old},diagnostic=True)
         self.assertEqual(route['permissions'], {'contents':'read'})
 
     def test_receipt_from_diagnostic_only(self):

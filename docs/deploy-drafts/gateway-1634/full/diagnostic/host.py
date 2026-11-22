@@ -16,7 +16,7 @@ import image
 import job
 from safeio import need
 
-PARENT = '73ec38e63bbb8bfaf6cd8f4814c67b848fd4c602'
+PARENT = '2827132f1ab59bcee01af6385e5f66af9771e618'
 
 
 def main():

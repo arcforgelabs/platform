@@ -84,6 +84,7 @@ class Trust(unittest.TestCase):
             if 'workflow_run' in triggers: followers[f.name] = triggers['workflow_run']['workflows']
         self.assertEqual(pushes,{'ci.yml':['main'],'data.yml':['main'],'workflow-sanity.yml':['main'],
                          'gateway-admission-diagnostic-1634-once.yml':['proof/1634-admission-diagnostic-01'],
+                         'gateway-admission-diagnostic-1634-02.yml':['proof/1634-admission-diagnostic-02'],
                          'gateway-stock-witness-1634-once.yml':[admit.BRANCH]})
         self.assertEqual(followers,{'security-review.yml':['CI']})
 
