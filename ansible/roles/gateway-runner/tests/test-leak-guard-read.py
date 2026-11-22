@@ -91,10 +91,8 @@ class ProbeTests(unittest.TestCase):
     def test_complete_absence(self):
         self.assertTrue(self.read(b'{"total_count":0,"environments":[]}'))
 
-    def test_main_refuses_incomplete_response(self):
+    def assert_main_refuses_response(self, response):
         opener = Mock()
-        response = Response(b'{"total_count":0,"environments":[]}')
-        response.length += 8
         opener.open.return_value = response
         with patch.object(sys, "argv", [str(SCRIPT)]), \
              patch.object(sys.stdin, "isatty", return_value=True), \
@@ -104,6 +102,17 @@ class ProbeTests(unittest.TestCase):
             mint.return_value.stdout = "synthetic-unit-token"
             with self.assertRaisesRegex(SystemExit, "could not verify a complete inventory"):
                 probe["main"]()
+
+    def test_main_refuses_incomplete_response(self):
+        response = Response(b'{"total_count":0,"environments":[]}')
+        response.length += 8
+        self.assert_main_refuses_response(response)
+
+    def test_main_refuses_chunked_response(self):
+        response = Response(b'{"total_count":0,"environments":[]}')
+        response.chunked = True
+        response.length = None
+        self.assert_main_refuses_response(response)
 
     def test_case_insensitive_conflict(self):
         self.assertFalse(self.read(b'{"total_count":1,"environments":[{"name":"Leak-Guard"}]}'))

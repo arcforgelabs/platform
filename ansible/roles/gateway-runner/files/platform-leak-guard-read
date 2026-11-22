@@ -68,14 +68,14 @@ def check():
             raise ValueError("unexpected response")
         limit = 1024 * 1024
         expected = response.length
-        if expected is None and not response.chunked:
-            raise ValueError("inventory response has no length or chunk framing")
-        if expected is not None and expected > limit:
+        if expected is None or response.chunked:
+            raise ValueError("inventory response requires a fixed length")
+        if expected > limit:
             raise ValueError("inventory exceeds size limit")
         data = response.read(limit + 1)
         if len(data) > limit:
             raise ValueError("inventory exceeds size limit")
-        if expected is not None and len(data) != expected:
+        if len(data) != expected:
             raise ValueError("incomplete inventory response")
         return absent(json.loads(data, object_pairs_hook=unique_keys), response.headers.get("Link"))
 
