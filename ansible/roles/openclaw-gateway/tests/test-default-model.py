@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""The plan's routing default model (catalogue/router.json, Samuel 17 Nov 2026).
+"""The plan's routing default model (catalogue/router.json, Samuel 17 Nov 2026)
+and the box's own chat sandbox.
 
 Runs the real first tasks of tasks/recommended-setup.yml (build, read, merge,
-keep the box's own model) on synthetic saved configurations:
+keep the box's own model and sandbox) on synthetic saved configurations:
 1. a box with its router key and no default model gets the plan's default;
 2. a default model the box already has stays;
 3. a box with no router key gets no default model;
-4. a box whose file says model_default: plan takes the plan's default over its own.
+4. a box whose file says model_default: plan takes the plan's default over its own;
+5. a box Admin's sandbox (mode all) stays, and ours fills the rest;
+6. a box with the sandbox off or non-main gets ours again, and tools.elevated stays off.
 No Gateway, network or credentials. Run: python3 -I tests/test-default-model.py (Ansible on PATH).
 """
 import json
@@ -20,7 +23,7 @@ import unittest
 import yaml
 
 ROLE = Path(__file__).resolve().parents[1]
-LAST = "Keep the box's own default model"
+LAST = "Keep the box's own chat sandbox"
 
 
 class DefaultModel(unittest.TestCase):
@@ -82,6 +85,24 @@ class DefaultModel(unittest.TestCase):
         want = self.want({'gateway': {'auth': {}}}, has_key=False)
         self.assertNotIn('decisionModel', want['agents']['defaults'])
         self.assertNotIn('model', want['agents']['defaults'])
+
+    def test_an_admin_sandbox_stays(self):
+        mine = {'mode': 'all', 'scope': 'agent', 'workspaceAccess': 'ro', 'docker': {'network': 'bridge'}}
+        want = self.want({'gateway': {'auth': {}}, 'agents': {'defaults': {'sandbox': mine}}})
+        box = want['agents']['defaults']['sandbox']
+        self.assertEqual((box['mode'], box['scope'], box['workspaceAccess'], box['docker']['network']), ('all', 'agent', 'ro', 'bridge'))
+        # Ours fills only what the box leaves out.
+        self.assertEqual(box['backend'], 'docker')
+
+    def test_sandbox_off_gets_ours_again(self):
+        saved = {'gateway': {'auth': {}}, 'agents': {'defaults': {'sandbox': {'mode': 'off', 'scope': 'agent'}}},
+                 'tools': {'elevated': {'enabled': True}}}
+        want = self.want(saved)
+        self.assertEqual(want['agents']['defaults']['sandbox']['mode'], 'all')
+        self.assertFalse(want['tools']['elevated']['enabled'])
+        self.assertEqual(self.want({'gateway': {'auth': {}}})['agents']['defaults']['sandbox']['mode'], 'all')
+        non_main = {'gateway': {'auth': {}}, 'agents': {'defaults': {'sandbox': {'mode': 'non-main', 'scope': 'agent'}}}}
+        self.assertEqual(self.want(non_main)['agents']['defaults']['sandbox']['scope'], 'session')
 
 
 if __name__ == '__main__':

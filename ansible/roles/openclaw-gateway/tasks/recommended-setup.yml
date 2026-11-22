@@ -39,6 +39,16 @@
     - ((openclaw_gateway_config_now.agents | default({})).defaults | default({})).model | default(none) is not none
     - (openclaw_gateway_customer | default({})).model_default | default('own') != 'plan'
 
+# The chat sandbox is the box Admin's choice after the first run, as the
+# model above: a box that keeps every chat sandboxed (mode all) keeps its
+# own sandbox settings (scope, network, workspace access), and ours fill only
+# what it leaves out. Any other mode gets ours again: a chat outside the
+# sandbox could read the box's service keys. tools.elevated stays ours.
+- name: Keep the box's own chat sandbox
+  ansible.builtin.set_fact:
+    openclaw_gateway_config_want: "{{ openclaw_gateway_config_want | combine({'agents': {'defaults': {'sandbox': openclaw_gateway_config_now.agents.defaults.sandbox}}}, recursive=True) }}"
+  when: (((openclaw_gateway_config_now.agents | default({})).defaults | default({})).sandbox | default({})).mode | default('off') == 'all'
+
 # Internal role policy has one owner: remove old custom definitions/GitHub
 # assignments rather than retaining a privilege beside the reviewed roster.
 - name: Replace internal role policy without retaining legacy grants
