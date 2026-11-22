@@ -43,7 +43,7 @@
       "pluginSdkVersion": "2026.11.10-beta.1"
     }
   },
-  "description": "Unofficial HubSpot integration for OpenClaw, with bundled CLI and skill.",
+  "description": "Community plugin for HubSpot CRM in OpenClaw, with a bundled CLI and skill.",
   "license": "MIT",
   "author": {
     "name": "Arc Forge Labs"
