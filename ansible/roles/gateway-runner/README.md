@@ -363,8 +363,9 @@ See [source and gates](../../../docs/gateway-operator-route.md).
 
 ### The prod-forge-gateway runner release for #1626
 
-Only this inventory host selects `octopool-1626`. Both phases of a tools run
-and the full play read the shelf list, fixed-path layout, and inputs from the
+The `octopool-1626` release was the predecessor to `clawhub-allowlist` on
+`prod-forge-gateway`. Both phases of a tools run and the full play read the
+shelf list, fixed-path layout, and inputs from the
 retained #1607 checkout (`/var/lib/platform-role/aba85749b4943efe44e22c89d4331be5f578fefd`),
 not the ordinary shelf in the new checkout. The controller checks the #1607
 manifest and applies `releases/octopool-1626/release.diff` only to a temporary
@@ -380,8 +381,8 @@ helper changes among the 45 entries. Before creating the destination or moving
 `current`, each installer phase uses its existing access to check the
 three fixed plain files (SHA-256, regular file, mode and owner), all 42 fixed
 link targets and owners, the installation directories and the active shelf's
-contents. On the retained #1607 shelf only, `sbin` and `libexec/platform-runner`
-may contain root-owned `0755` `__pycache__` directories. Each file must be a
+contents. On the active shelf only, `sbin` and `libexec/platform-runner`
+may contain root-owned `0700` or `0755` `__pycache__` directories. Each file must be a
 safe, single-link regular file for a known imported tool and match the host
 interpreter's unoptimized timestamp bytecode compiled from that verified tool.
 Unknown or stale cache entries stop the run; nothing deletes, imports or copies
@@ -398,10 +399,16 @@ helper digest and pin before any separately approved customer check. There
 is no new operator command, grant, customer selector or timer activation.
 
 The host selection stays in later checkouts until explicitly changed in
-review. To undo, prepare a **newer main commit** whose selected package
+review. To undo the #1626 cut, prepare a **newer main commit** whose selected package
 reproduces the verified #1607 bytes and shelf ID while keeping the timer
 pin and operator rules. Rehearse it against the installed state and use the
 same tools-only owner under a Deploy record. Do not remove the selection
 as an undo (that would choose the full features), install an old SHA, move
 `current` by hand, or reset the floor. Retire the selection only with a
 separate review of the complete replacement and the user-sync source.
+
+The `clawhub-allowlist` selection starts from the verified Octopool shelf
+`4386f01ca91031c70b9b770cb719bdba5a3c588d`. It changes only `platform-tofu`
+and selects shelf `9a68d104aa262c526dcb5e37db71aff693dbec54`. It keeps the
+fixed paths, customer helper and box user-sync pin. Install with the tools-only
+command. Deploy the GitHub allowlist separately after verifying the tool.

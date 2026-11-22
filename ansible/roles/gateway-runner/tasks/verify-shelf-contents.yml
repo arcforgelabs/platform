@@ -32,18 +32,17 @@
   vars:
     path: "{{ installed_shelf }}/{{ tool_subpath }}"
     entry: "{{ platform_entries.files | selectattr('path', 'equalto', path) | first | default({}) }}"
-    # #1607 differs from the selected shelf only in this helper.
     expected_checksum: >-
-      {{ '874bd922c1abefb7e717d1ad93b4920491b5fea03a009456dd981ff072063b5d'
-         if installed_shelf != platform_shelf and item.dest == 'platform-customer-gateway' else reviewed_checksum }}
+      {{ platform_selected_inputs.previous_checksums.get(item.dest, reviewed_checksum)
+         if installed_shelf != platform_shelf else reviewed_checksum }}
   loop: "{{ platform_shelf_all }}"
   loop_control:
     label: "{{ item.dest }}"
 
-- name: Verify optional runtime caches on the retained shelf only
+- name: Verify optional runtime caches on the active shelf only
   verify_runner_pycache:
     shelf: "{{ installed_shelf }}"
-  when: installed_shelf != platform_shelf
+  when: installed_shelf == platform_current_link.stat.lnk_target
   register: platform_runtime_cache
 
 - name: Reject every entry outside the reviewed shelf and verified runtime caches

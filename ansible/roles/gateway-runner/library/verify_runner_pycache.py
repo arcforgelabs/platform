@@ -1,5 +1,5 @@
 #!/usr/bin/python
-"""Recognize CPython runtime artifacts on the retained #1607 shelf, read-only."""
+"""Recognize CPython runtime artifacts on the active shelf, read-only."""
 from importlib.util import MAGIC_NUMBER, cache_from_source
 import marshal
 from pathlib import Path
@@ -26,7 +26,7 @@ def verified_paths(shelf):
             info = directory.lstat()
         except FileNotFoundError:
             continue
-        if (info.st_uid, info.st_gid, info.st_mode) != (0, 0, stat.S_IFDIR | 0o755):
+        if (info.st_uid, info.st_gid) != (0, 0) or info.st_mode not in (stat.S_IFDIR | 0o700, stat.S_IFDIR | 0o755):
             raise ValueError(f'Unexpected runtime cache directory: {directory}')
         paths.append(str(directory))
         sources = {Path(cache_from_source(str(shelf / sub / tool), optimization='')): shelf / sub / tool for tool in tools}

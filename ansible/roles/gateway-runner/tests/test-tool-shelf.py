@@ -283,6 +283,36 @@ class ToolShelf(unittest.TestCase):
         self.assertEqual(pin.read_bytes(), old_pin)
         self.assertRegex(host.run(repo, selected, play), r"changed=0\s")
         destination = current.resolve()
+        next_release = {**selected, "platform_runner_release": "clawhub-allowlist"}
+
+        def cache_role_self(shelf):
+            source = shelf / "sbin/platform-role-self"
+            mask = os.umask(0o077)
+            try:
+                SourceFileLoader(source.name, str(source)).get_code(source.name)
+            finally:
+                os.umask(mask)
+            cache = Path(cache_from_source(str(source)))
+            self.assertEqual(stat.S_IMODE(cache.parent.stat().st_mode), 0o700)
+            return cache
+
+        old_cache = cache_role_self(destination)
+        host.run(repo, next_release, play)
+        self.assertEqual(host.current(), "9a68d104aa262c526dcb5e37db71aff693dbec54")
+        self.assertEqual(pin.read_bytes(), old_pin)
+        self.assertEqual(
+            {p.relative_to(current.resolve()).as_posix() for p in current.resolve().rglob("*")
+             if p.is_file() and p.read_bytes() != (destination / p.relative_to(current.resolve())).read_bytes()},
+            {"sbin/platform-tofu"},
+        )
+        active_cache = cache_role_self(current.resolve())
+        self.assertRegex(host.run(repo, next_release, play), r"changed=0\s")
+        active_cache.write_bytes(active_cache.read_bytes() + b"unexpected trailer")
+        with self.assertRaisesRegex(AssertionError, "Unexpected runtime cache bytes"):
+            host.run(repo, next_release, play)
+        self.assertEqual(current.resolve(), active_cache.parents[2])
+        old_cache.unlink()
+        old_cache.parent.rmdir()
         on_shelf = destination / "libexec/platform-runner/platform-github-token"
         current.unlink()
         current.symlink_to(host.tools / "releases" / old)
