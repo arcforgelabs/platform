@@ -247,6 +247,7 @@ At the time of writing (check the owner files above):
 |---|---|
 | `sudo -n platform-tofu plan tofu/<stack>` | Plan from any checkout |
 | `sudo -n platform-tofu apply tofu/<stack> <main commit>` | Apply that commit of `main` (the full 40 characters; fetched from GitHub, never the checkout). It shows the plan and asks yes or no |
+| `sudo -n platform-tofu apply tofu/github <main commit> --clawhub-allowlist-only` | Plan only the Platform Actions policy. Before it asks for confirmation, check that the saved plan only adds or removes the exact ClawHub workflow pin. The first addition can also import the existing policy. Use a Deploy record and independent review of the saved plan shown by the command. |
 | `sudo -n platform-tofu destroy-target tofu/<stack> <address> <main commit>` | Delete one resource, from that commit of `main`; it stops unless the plan is exactly that one delete |
 | `sudo -n platform-tofu new-state-key tofu/<stack>` | Print a new encrypted state passphrase file |
 | `sudo -n platform-tofu list-outputs tofu/<stack>` | Read the stack's outputs (addresses, IDs). Each sensitive output shows as `<sensitive>` |
