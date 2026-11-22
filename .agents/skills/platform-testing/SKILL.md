@@ -24,13 +24,8 @@ Use the unchanged `openclaw-testing` skill for OpenClaw work.
 - **Choose remote proof deliberately.** Use PR CI for broad proof.
   Use another admitted target only for a named workload, with available capacity and task authority.
   Never force heavy work onto a busy machine or chain providers.
-  Keep unavailable device, OS or live proof pending.
   The Crabbox hold remains in force until explicit test resumption.
-  Do not allocate workers to satisfy this skill.
 - **No test-line ratio or coverage target.** Coverage is information, not proof of behavior.
-- **Never rerun or re-push just for green.** Fix real failures or record their exact evidence and uncertainty.
-- Prove the changed contract, complete required gates, then finish.
-  Broaden or repeat only for changed inputs, failures or a named unresolved risk.
 - Follow scoped `AGENTS.md`. For test authoring or review, read the upstream
   [boundary guide](https://github.com/openclaw/openclaw/blob/baccc7e152916c7f4a48596b5cb544c12264ac54/docs/help/testing/writing-tests.md#prove-behavior-at-the-owning-boundary)
   and the unchanged [`test-audit`](../test-audit/SKILL.md) copy.
@@ -61,7 +56,6 @@ Use the unchanged `openclaw-testing` skill for OpenClaw work.
 - External API, authenticated-risk and native-device claims need their applicable live acceptance proof.
   Use the approved target, identity and runbook. A fixture cannot satisfy mandatory live proof.
   Record optional live gaps without overstating the source result.
-  If required proof is unavailable, keep the affected stage blocked and name its owner.
   Do not merge when the task or runbook requires that proof before merge.
 - Release proof: preserve source identities and exact results. Testing never grants release or deployment authority.
 
@@ -88,7 +82,6 @@ Use the unchanged `openclaw-testing` skill for OpenClaw work.
   Classify pre-existing, new or unknown failures from evidence, not matching job names alone.
 - Fix new failures within task scope. Record an external owner when repair needs separate authority.
   Do not start unrelated test campaigns or credential changes.
-- Never rerun jobs or push only to chase green. Never use a local full suite for CI repair.
 - Preserve the one required `platform/ci-gate` check.
   Read current protection before landing. A skipped or failed required check is not success.
   [Platform landing](../../../docs/github-alignment/platform-landing.md) owns protected merge and uncertain-effect recovery.
@@ -113,4 +106,4 @@ when their procedures apply. Read missing packaged references at their recorded 
   Continue independent work under normal CI and review gates.
 - An unresolved failure does not create a new approval requirement by itself.
   It does not waive an enforced required check. A passing replay is not a proven repair.
-- Never hide failures with retries, longer timeouts, weaker assertions, wider mocks or altered baselines.
+- Never hide failures with weaker assertions, wider mocks or altered baselines.

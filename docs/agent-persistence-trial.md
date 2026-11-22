@@ -1,0 +1,67 @@
+# Agent persistence trial
+
+Status: trial, started 22 November 2026. Owner: Samuel. Thread: "Find why Arc sessions stop working".
+
+Arc sessions stop too early. Example (22 Nov): one session waited 4 hours on a CI failure (Ubuntu mirror 502) and did not rerun the job. Another built a 45-entry shelf, then was idle for 1 hour and did not run the rehearsal.
+
+Samuel's direction (22 Nov 22:29 UTC): every line that limits persistence is a candidate to delete, even if it looks useful. Remove them all, record each one, measure, then add lines back one at a time.
+
+## Lines removed in this trial
+
+Add back one row at a time, in this order, and measure after each one. The text is the exact text that was removed.
+
+| # | File | Removed text | Why it limits persistence |
+|---|---|---|---|
+| 1 | `.agents/skills/platform-testing/SKILL.md` | `- **Never rerun or re-push just for green.** Fix real failures or record their exact evidence and uncertainty.` | A mirror 502 is not a "real failure" in the agent's code. So the agent records it and waits. This matches the 4-hour wait. |
+| 2 | `.agents/skills/platform-testing/SKILL.md` | `- Never rerun jobs or push only to chase green. Never use a local full suite for CI repair.` | Same as row 1, in the CI failures section. |
+| 3 | `.agents/skills/platform-pr-maintainer/references/landing.md` | `Never dispatch/rerun/re-push/update branches merely for green.` | Same as row 1, in the landing guide. |
+| 4 | `.agents/skills/platform-pr-maintainer/references/landing.md` | `Never \`gh run rerun\` to chase green; never local full suite for CI repair.` | It names the one command that fixes a mirror 502, and forbids it. |
+| 5 | `.agents/skills/platform-pr-maintainer/references/landing.md` | `Rerun alone ≠ repair.` | It tells the agent that a rerun is not progress. |
+| 6 | `.agents/skills/platform-testing/SKILL.md` | `- Prove the changed contract, complete required gates, then finish.` / `  Broaden or repeat only for changed inputs, failures or a named unresolved risk.` | "Then finish" and "repeat only for" tell the agent to stop after the first green check, before the next task step. |
+| 7 | `.agents/skills/platform-testing/SKILL.md` | `  If required proof is unavailable, keep the affected stage blocked and name its owner.` | It makes "blocked, named an owner" an acceptable end state. |
+| 8 | `.agents/skills/platform-testing/SKILL.md` | `  Keep unavailable device, OS or live proof pending.` | Same as row 7. |
+| 9 | `.agents/skills/platform-testing/SKILL.md` | `  Do not allocate workers to satisfy this skill.` | It stops the agent from starting help for proof work. |
+| 10 | `.agents/skills/platform-testing/SKILL.md` | `retries, longer timeouts,` (from `- Never hide failures with retries, longer timeouts, weaker assertions, wider mocks or altered baselines.`) | It puts a retry in the same class as cheating a test. The rest of the line stays: never weaken an assertion, widen a mock or change a baseline. |
+| 11 | `AGENTS.md` | `If blocked, hand off the owner, next action, and evidence;` | It makes "hand off" an easy exit. "Leave live worktrees intact" stays. |
+
+## Lines found in other repositories (not changed here)
+
+These lines are outside this repository. Each needs its own pull request in its owner repository.
+
+| Source | Text | Why it limits persistence |
+|---|---|---|
+| arcforgelabs/tools `docs/AGENTS.shared.md` line 34 | `After two identical tool failures without new evidence, or 10 minutes without progress, change to another authorized route. No blind retries, and no bypass of a guard.` | "No blind retries" again forbids a CI rerun. "Change to another route" can read as "stop this route". |
+| arcforgelabs/tools `docs/AGENTS.shared.md` line 35 | `When the behavior is proven and the required checks are green, finish. Do not add optional proof or extra scope.` | "Finish" after one green step. |
+| Project memory, rule "NO RED RE-PUSH" (16 Nov) | `every thread runs the failing check LOCALLY first and pushes only when it passes` | A mirror 502 cannot run locally, so the push never happens. This rule is for Claude threads; check if Arc also has a copy. |
+| Haven: Arc's workspace `AGENTS.md`, `SOUL.md` and installed skills | Not read yet. | Read them from a new probe Arc session and add their lines to this list. |
+
+## Gates kept (Samuel's firm rules)
+
+These limit actions, not persistence. They stay unless Samuel says otherwise. An agent that meets one of them must prepare the ask, post it, and keep working on all other steps.
+
+- Sensitive steps need Samuel's YubiKey (sign-in, PIN, approval link).
+- Every merge needs Samuel's own `Merge N` in the owning thread.
+- No gateway job or live change without a Deploy record and Samuel's go line in the relay thread.
+- Never print, commit or paste a secret. Service keys go in OpenBao.
+- Ask before new spend, a new supplier, a new target, a release, or a step that cannot be undone (decision framework cases D, E, F and G). The Crabbox hold is a spend hold and stays.
+- Never widen permissions or switch routes to get past an admission refusal.
+- No upstream publication without Samuel's approval.
+- Never weaken an assertion, widen a mock or change a baseline to get a green check.
+
+## Technical causes to check
+
+The instruction lines are one cause. The runtime is a second cause.
+
+1. **No Goal, so a normal reply ends the work.** In OpenClaw a turn ends when the model sends a reply with no tool call. Nothing starts the next turn until a person writes, or an event arrives. A session [Goal](../vendor/openclaw/docs/tools/goal.md#automatic-continuation) adds a hidden "advance the goal" turn after each normal reply. Automatic Goal continuation came in OpenClaw 2026.10.10. Haven was on 2026.10.9 when the A2A check ran (tofu/arc-a2a/README.md). Check the version now.
+2. **"I will wait for CI" has no wake.** A plain wait ends the turn. Only a background `exec` with `tools.exec.notifyOnExit` (default true), for example `gh run watch`, or a Goal, brings the session back ([exec docs](../vendor/openclaw/docs/tools/exec.md)).
+3. **Model fallback.** OpenAI sign-in fails in several Arc sessions, so they run on Grok. A terminal model error or timeout also pauses a Goal. Fix the OpenAI sign-in, then compare.
+4. **Gateway lock wait.** A gateway job stops after one hour of lock wait (`LOCK_WAIT`, [gateway access](gateway-access.md)). This is by design; the agent must start the job again.
+
+## How to measure
+
+Use the same task kind before and after: one PR that hits a CI infrastructure failure, and one multi-step lane (build, rehearsal, ask).
+
+- Count: idle gaps longer than 15 minutes while work was still open; pushes needed from a person; CI reruns done by the agent.
+- Before: the 22 Nov lane (4 h and 1 h idle, 2 or more pushes from a person).
+- After: run the same kind of task on this branch's instructions, with and without a Goal.
+- Add back one removed row at a time. Keep it only if the counts do not get worse.
