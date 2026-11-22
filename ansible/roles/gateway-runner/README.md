@@ -412,3 +412,12 @@ The `clawhub-allowlist` selection starts from the verified Octopool shelf
 and selects shelf `9a68d104aa262c526dcb5e37db71aff693dbec54`. It keeps the
 fixed paths, customer helper and box user-sync pin. Install with the tools-only
 command. Deploy the GitHub allowlist separately after verifying the tool.
+
+The `bubblewrap-audit-1628` selection starts from the verified ClawHub shelf
+`9a68d104aa262c526dcb5e37db71aff693dbec54`. It changes only the customer
+helper on the shelf and selects `63038a8c37e3e59c8bce2a93946ccd5e35e4f3ae`.
+The fixed operator selector and sudo rule add only the c235hc audit route.
+The tools-only command cannot install those two files. Rehearse the full role
+against the installed state under Deploy #1628. Stop if the rehearsal shows
+unrelated changes. Preserve the box user-sync pin and the ClawHub wrapper.
+Installation does not run the audit. Run the audit separately with a named go.

@@ -311,6 +311,19 @@ class ToolShelf(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "Unexpected runtime cache bytes"):
             host.run(repo, next_release, play)
         self.assertEqual(current.resolve(), active_cache.parents[2])
+        active_cache.write_bytes(active_cache.read_bytes()[:-len(b"unexpected trailer")])
+        clawhub = current.resolve()
+        audit = {**selected, "platform_runner_release": "bubblewrap-audit-1628"}
+        host.run(repo, audit, play)
+        self.assertEqual(host.current(), "63038a8c37e3e59c8bce2a93946ccd5e35e4f3ae")
+        self.assertEqual(pin.read_bytes(), old_pin)
+        self.assertEqual(
+            {f"{sub(item)}/{item['dest']}" for item in tools
+             if host.shelf(host.current(), item).read_bytes()
+             != (clawhub / sub(item) / item['dest']).read_bytes()},
+            {"sbin/platform-customer-gateway"},
+        )
+        self.assertRegex(host.run(repo, audit, play), r"changed=0\s")
         old_cache.unlink()
         old_cache.parent.rmdir()
         on_shelf = destination / "libexec/platform-runner/platform-github-token"
