@@ -9,11 +9,13 @@ can have an empty dict. File and Unincorp are exact bytes, not printable output.
 Includes every .triggers owner and every owner in File, not all installed scripts.
 """
 from pathlib import Path
+import hashlib
 import re
 import stat
 import sys
 import time
 
+import slotcheck
 from control_schema import MEMBERS
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent/'stage'))
@@ -26,18 +28,29 @@ MAX_DIR = 4*M
 ROW = re.compile(rb'/([1-9][0-9]{0,9})/([0-7]{6})/[0-9]{1,10}/[0-9]{1,10}/([^/\x00-\x1f\x7f]{1,255})/([0-9]{0,20})/')
 
 
-def entries(raw, ino, parent):
-    need(raw.endswith(b'\n\n') and raw.count(b'\n') <= 32769, 'incomplete or oversized directory listing')
+EMPTY = b'/0/000000/0/0//0/'
+
+
+def entries(raw, ino, parent, confirm=None):
+    need(len(raw) <= MAX_DIR and raw.endswith(b'\n\n') and raw.count(b'\n') <= 32769, 'incomplete or oversized directory listing')
     result = {}
+    h = hashlib.sha256(); empty = False
     for line in raw[:-2].split(b'\n'):
+        if line == EMPTY:
+            empty = True
+            slotcheck.add(h,0,b'')
+            continue
         m = ROW.fullmatch(line)
         if not m and line.startswith(b'/0/000000/0/0/'):
             raise ValueError('zero inode directory slot')  # still refused, never skipped
         need(m, 'malformed directory listing')
         ident, mode, name, size = m.groups()
+        slotcheck.add(h,int(ident),name)
         mode = int(mode, 8)
         need(name not in result and bool(size) != stat.S_ISDIR(mode), 'duplicate or malformed directory entry')
         result[name] = (int(ident), mode, int(size) if size else None)
+    if empty:
+        need(confirm is not None and confirm() == h.digest(),'zero inode directory slot')
     for dot, expected in ((b'.', ino), (b'..', parent)):
         entry = result.pop(dot, None)
         need(entry and entry[0] == expected and stat.S_ISDIR(entry[1]), 'wrong directory ancestry')
@@ -106,7 +119,12 @@ def collect(work, part, names):
         need((mode == stat.S_IFDIR or perms == stat.S_IMODE(mode)) and 0 < size <= MAX_DIR and links >= 2,
              'bad original directory metadata')
         directories.add(ino)
-        return entries(dbg('ls -p', ino, MAX_DIR), ino, parent)
+        def confirm():
+            remaining = int(deadline - time.monotonic())
+            need(remaining > 0, 'original inspection time limit')
+            return run(['/usr/bin/python3','-IB',str(Path(slotcheck.__file__).resolve()),str(part),str(ino)],
+                       work,32,seconds=min(10,remaining))
+        return entries(dbg('ls -p', ino, MAX_DIR), ino, parent, confirm)
 
     def get(table, name):
         need(name in table, 'missing original dpkg entry')
