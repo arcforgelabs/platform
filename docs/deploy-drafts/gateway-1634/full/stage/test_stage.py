@@ -164,7 +164,7 @@ class TestStage(unittest.TestCase):
         sg=self.d/'message.sig'; gpg('--output',sg,'--detach-sign',msg)
         ir=self.d/'InRelease'; gpg('--output',ir,'--clearsign',msg)
         ring.chmod(0o600); actual=ring.lstat()
-        with patch('image.ARCHIVE',str(ring)), patch('image.Path.lstat',return_value=type('Stat',(),{'st_uid':0,'st_mode':actual.st_mode})()):
+        with patch('image.ARCHIVE',str(ring)), patch('image.checked_bytes'):
             self.assertEqual(image.signed(self.d,str(ring),ir),msg.read_bytes())
             image.signed(self.d,str(ring),msg,sg)
             msg.write_bytes(b'Origin: Tampered\n')
@@ -172,7 +172,8 @@ class TestStage(unittest.TestCase):
 
     def test_unsigned_metadata_refused(self):
         f=self.d/'InRelease'; f.write_text('No signature')
-        with self.assertRaises(ValueError): image.signed(self.d,image.ARCHIVE,f)
+        with patch('image.ARCHIVE','/usr/share/keyrings/ubuntu-archive-keyring.gpg'), patch('image.checked_bytes'), self.assertRaises(ValueError):
+            image.signed(self.d,image.ARCHIVE,f)
 
 
 if __name__=='__main__': unittest.main()

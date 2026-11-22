@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 from zipfile import ZipFile, ZIP_STORED
 
 import apt_pkg
+from keyrings import checked_bytes
 from image import ARCHIVE, CLOUD, image_status, run
 from safeio import G, M, digest, fetch, need, room, scratch_admit, seal, small
 from snapshot import COMPONENTS, HOSTS, POCKETS, STAMP, indices, resolve, selection
@@ -131,7 +132,8 @@ def main():
     os.umask(0o077)
     for cmd in ('/usr/sbin/debugfs','/usr/sbin/sfdisk','apt-get','dpkg-deb','xz','gpgv'):
         need(shutil.which(cmd,path='/usr/bin:/bin') is not None,'missing preinstalled tool: '+cmd)
-    need(all(Path(k).is_file() for k in (ARCHIVE,CLOUD)), 'missing preinstalled keyring')
+    for k in (ARCHIVE, CLOUD):
+        checked_bytes(Path(k), anchor=True)
     host=Path(os.environ['RUNNER_TEMP'])
     root=host/'stage-1634/fs'
     scratch_admit(host,root)

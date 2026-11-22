@@ -8,9 +8,9 @@ mkdir -m 700 "$root"
 cd "$root"
 mkdir -p lists/partial debs/partial empty bin root
 cat > sources.list <<'SOURCES'
-deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu noble main universe
-deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu noble-updates main universe
-deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://security.ubuntu.com/ubuntu noble-security main universe
+deb [arch=amd64 signed-by=/run/gateway-1634-keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu noble main universe
+deb [arch=amd64 signed-by=/run/gateway-1634-keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu noble-updates main universe
+deb [arch=amd64 signed-by=/run/gateway-1634-keyrings/ubuntu-archive-keyring.gpg] https://security.ubuntu.com/ubuntu noble-security main universe
 SOURCES
 mkdir -p dpkg/updates
 cp /var/lib/dpkg/status dpkg/status

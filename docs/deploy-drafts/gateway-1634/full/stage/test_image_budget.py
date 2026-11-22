@@ -69,10 +69,10 @@ class ImageBudgetTest(unittest.TestCase):
         expected = b'[GNUPG:] VALIDSIG ' + image.IMAGE_SIGNER.encode() + b' 2026-11-14 ...\n'
         manifest, sig = self.work/'sums', self.work/'sig'
         # gpgv success alone would accept other signers on the same distro ring.
-        with patch('image.run', return_value=expected):
+        with patch('image.checked_bytes'), patch('image.run', return_value=expected):
             image.signed(self.work, image.CLOUD, manifest, sig)
         for result in (b'', expected+expected, expected.replace(image.IMAGE_SIGNER.encode(), b'F'*40)):
-            with patch('image.run', return_value=result), self.assertRaisesRegex(ValueError, 'signer'):
+            with patch('image.checked_bytes'), patch('image.run', return_value=result), self.assertRaisesRegex(ValueError, 'signer'):
                 image.signed(self.work, image.CLOUD, manifest, sig)
 
     def test_full_raw_reservation_and_cleanup(self):

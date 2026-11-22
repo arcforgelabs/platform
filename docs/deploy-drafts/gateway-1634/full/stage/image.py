@@ -14,8 +14,7 @@ from safeio import ENV, G, M, digest, fetch, need, room
 
 NAME = 'ubuntu-26.04-server-cloudimg-amd64.img'
 BASE = 'https://cloud-images.ubuntu.com/releases/resolute/release-20261108/'
-CLOUD = '/usr/share/keyrings/ubuntu-cloudimage-keyring.gpg'
-ARCHIVE = '/usr/share/keyrings/ubuntu-archive-keyring.gpg'
+from keyrings import ARCHIVE, CLOUD, checked_bytes
 # UEC Image Automatic Signing Key; verified against the distro cloud keyring.
 IMAGE_SIGNER = 'D2EB44626FDDC30B513D5BB71A5D6C4C7DB87C81'
 QEMU_IMG = '/usr/bin/qemu-img'
@@ -56,8 +55,8 @@ def run(cmd, work, limit, dest=None, seconds=60, env=None):
 
 
 def signed(work, ring, message, sig=None):
-    st = Path(ring).lstat()
-    need(ring in (CLOUD, ARCHIVE) and stat.S_ISREG(st.st_mode) and st.st_uid == 0 and not st.st_mode & 0o022, 'untrusted keyring')
+    need(ring in (CLOUD, ARCHIVE), 'unexpected keyring path')
+    checked_bytes(Path(ring), anchor=True)
     # No fallback keys, home, keyserver or online trust bootstrap. gpgv emits
     # the authenticated cleartext for an InRelease, not an ad-hoc armor strip.
     cmd = ['gpgv', '--homedir', str(work), '--keyring', ring]

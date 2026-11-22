@@ -35,6 +35,13 @@ jobs:
           mkfs.ext4 -q -F -m 0 -E nodiscard "$disk"
           sudo mount -t ext4 -o loop,nodev,nosuid,nodiscard "$disk" "$RUNNER_TEMP/stage-1634/fs"
           sudo chown "$(id -u):$(id -g)" "$RUNNER_TEMP/stage-1634/fs"
+          set -o pipefail
+          ringtool=docs/deploy-drafts/gateway-1634/full/stage/keyrings.py
+          sudo mkdir -m 0755 /run/gateway-1634-keyrings
+          for ring in ubuntu-archive-keyring.gpg ubuntu-cloudimage-keyring.gpg; do
+            /usr/bin/python3 -B "$ringtool" emit "$ring" | sudo install -m 0444 /dev/stdin "/run/gateway-1634-keyrings/$ring"
+          done
+          /usr/bin/python3 -B "$ringtool" verify
           bash docs/deploy-drafts/gateway-1634/full/stage/host-reader.sh
           /usr/bin/python3 -B docs/deploy-drafts/gateway-1634/full/stage/stage.py
       - name: Retain only the candidate archive
