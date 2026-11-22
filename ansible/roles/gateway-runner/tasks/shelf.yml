@@ -72,6 +72,17 @@
   loop_control:
     label: "{{ item.dest }}"
 
+- name: Link the selected attended command after switching shelves
+  when: ((platform_selected_inputs | default({})).attended_tool | default(none)) is string
+  ansible.builtin.file:
+    src: "{{ platform_tools_dir }}/current/sbin/{{ platform_selected_inputs.attended_tool }}"
+    dest: "{{ platform_sbin_dir }}/{{ platform_selected_inputs.attended_tool }}"
+    state: link
+    # Check mode does not create the source shelf or move current.
+    force: "{{ ansible_check_mode }}"
+    owner: root
+    group: root
+
 # The box user sync (box-users-sync.yml) runs this role run's commit, so a
 # tools-only role run moves it too. platform-role-self unpacks main at
 # /var/lib/platform-role/<commit>; anything else (a test checkout) writes an

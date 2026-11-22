@@ -44,7 +44,7 @@
     get_checksum: "{{ plain }}"
     get_mime: false
     get_attributes: false
-  loop: "{{ platform_shelf_all | rejectattr('dest', 'equalto', platform_selected_inputs.private_tool | default(none)) | list }}"
+  loop: "{{ platform_shelf_all | rejectattr('dest', 'equalto', (platform_selected_inputs.private_tool | default(none)) or (platform_selected_inputs.attended_tool | default(none))) | list }}"
   loop_control:
     label: "{{ item.dest }}"
   register: platform_fixed
@@ -55,6 +55,23 @@
     not fixed.exists or fixed.uid != 0 or fixed.gid != 0 or
     (plain and (not fixed.isreg or fixed.mode != item.mode or fixed.checksum != reviewed_checksum)) or
     (not plain and (not fixed.islnk or fixed.lnk_target != platform_tools_dir ~ '/current/' ~ tool_subpath))
+
+# The new command is the only fixed path this release may create.
+- name: Refuse to replace an existing attended command
+  when: (platform_selected_inputs.attended_tool | default(none)) is string
+  ansible.builtin.stat:
+    path: "{{ platform_sbin_dir }}/{{ platform_selected_inputs.attended_tool }}"
+    follow: false
+    get_checksum: false
+    get_mime: false
+    get_attributes: false
+  register: platform_attended_path
+  vars:
+    fixed: "{{ platform_attended_path.stat }}"
+  failed_when: >-
+    fixed.exists and
+    (not fixed.islnk or fixed.uid != 0 or fixed.gid != 0 or
+     fixed.lnk_target != platform_tools_dir ~ '/current/sbin/' ~ platform_selected_inputs.attended_tool)
 
 # Recheck the source shelf, not just the name in current. Also refuse a
 # partial destination left by an interrupted run instead of completing it.

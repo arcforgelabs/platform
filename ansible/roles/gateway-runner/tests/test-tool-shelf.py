@@ -78,7 +78,7 @@ class Host:
             dest.write_text(f"{item['dest']} {mark}\n")
         return repo
 
-    def run(self, repo: Path, more: dict | None = None, playbook: Path | None = None) -> str:
+    def run(self, repo: Path, more: dict | None = None, playbook: Path | None = None, *, check=False) -> str:
         ansible = shutil.which("ansible-playbook")
         if ansible is None:
             skip("ansible-playbook is required")
@@ -87,7 +87,7 @@ class Host:
                  "platform_config_dir": str(self.config), **(more or {})}
         env = dict(os.environ, ANSIBLE_ROLES_PATH=str(REPO / "ansible/roles"),
                    ANSIBLE_NOCOLOR="1", ANSIBLE_RETRY_FILES_ENABLED="0")
-        out = subprocess.run([ansible, str(playbook or self.root / "play.yml"), "-i", "localhost,", "-c", "local", "--tags", "shelf", "-e", json.dumps(extra)],
+        out = subprocess.run([ansible, str(playbook or self.root / "play.yml"), "-i", "localhost,", "-c", "local", "--tags", "shelf", "-e", json.dumps(extra), *(["--check"] if check else [])],
                              capture_output=True, text=True, env=env, cwd=self.root)
         if out.returncode:
             raise AssertionError(out.stdout + out.stderr)
@@ -350,6 +350,40 @@ class ToolShelf(unittest.TestCase):
             {"sbin/platform-customer-gateway"},
         )
         self.assertRegex(host.run(repo, audit, play), r"changed=0\s")
+
+        audit_shelf = current.resolve()
+        attended = {**selected, "platform_runner_release": "leak-guard-read-after-audit"}
+        fixed_reader = host.sbin / "platform-leak-guard-read"
+        self.assertFalse(fixed_reader.is_symlink())
+        fixed_reader.write_text("unmanaged command\n")
+        with self.assertRaisesRegex(AssertionError, "Refuse to replace an existing attended command"):
+            host.run(repo, attended, play)
+        self.assertEqual(fixed_reader.read_text(), "unmanaged command\n")
+        self.assertEqual(current.resolve(), audit_shelf)
+        fixed_reader.unlink()
+
+        shelves_before = set(audit_shelf.parent.iterdir())
+        preview = host.run(repo, attended, play, check=True)
+        self.assertRegex(preview, r"changed=[1-9]\d*\s")
+        self.assertEqual(set(audit_shelf.parent.iterdir()), shelves_before)
+        self.assertEqual(current.resolve(), audit_shelf)
+        self.assertFalse(os.path.lexists(fixed_reader))
+        self.assertEqual(pin.read_bytes(), old_pin)
+
+        host.run(repo, attended, play)
+        self.assertEqual(Path(os.readlink(fixed_reader)), current / "sbin" / fixed_reader.name)
+        self.assertEqual(fixed_reader.read_bytes(), (ROLE / "files" / fixed_reader.name).read_bytes())
+        self.assertEqual(stat.S_IMODE(fixed_reader.stat().st_mode), 0o700)
+        self.assertEqual((fixed_reader.stat().st_uid, fixed_reader.stat().st_gid), (0, 0))
+        self.assertEqual(pin.read_bytes(), old_pin)
+        self.assertEqual(
+            {p.relative_to(current.resolve()).as_posix() for p in current.resolve().rglob("*") if p.is_file()},
+            {f"{sub(item)}/{item['dest']}" for item in tools} | {"sbin/platform-leak-guard-read"},
+        )
+        for item in tools:
+            self.assertEqual(host.shelf(host.current(), item).read_bytes(),
+                             (audit_shelf / sub(item) / item["dest"]).read_bytes())
+        self.assertRegex(host.run(repo, attended, play), r"changed=0\s")
         old_cache.unlink()
         old_cache.parent.rmdir()
         on_shelf = destination / "libexec/platform-runner/platform-github-token"
@@ -422,9 +456,13 @@ class ShelfList(unittest.TestCase):
                      ROLE / "files/platform-operator-command"]:
             named |= set(re.findall(r"/usr/local/(sbin|libexec/platform-runner)/([\w.-]+)", path.read_text()))
         self.assertGreater(len(named), 15)
+        # This command is tested through the real selected-release install
+        # above. It must not join the ordinary shelf or get an ordinary link.
+        selected_only = {("sbin", "platform-leak-guard-read")}
+        self.assertTrue(selected_only.isdisjoint(on_shelf | plain))
         for place in sorted(named):
             with self.subTest(tool="/".join(place)):
-                self.assertIn(place, on_shelf | plain)
+                self.assertIn(place, on_shelf | plain | selected_only)
 
     def test_a_job_finds_bare_tool_names_on_its_own_shelf_first(self):
         source = (ROLE / "files/platform-role-self").read_text()
