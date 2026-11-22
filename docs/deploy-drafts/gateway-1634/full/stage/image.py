@@ -96,11 +96,12 @@ def geometry(table, size):
     return roots
 
 
-def extract(work, qcow, pin, dst):
+def extract(work, qcow, pin, dst, mark=lambda _: None):
     need(digest(qcow) == pin, 'image pin mismatch before parser')
     size = header(qcow)
     # qemu-img writes only this private file. Suppress child logs rather than
     # reserving three full-size streams. Explicit format, never open a device.
+    mark('raw-reserve')
     room(work, size)
     def limits():
         for key, val in ((resource.RLIMIT_FSIZE, size), (resource.RLIMIT_AS, 1536*M), (resource.RLIMIT_CORE, 0)):
@@ -110,12 +111,13 @@ def extract(work, qcow, pin, dst):
     # approved image). There is never a second full-size partition copy.
     with tempfile.TemporaryDirectory(dir=work) as tmp:
         raw = Path(tmp)/'disk.raw'
+        mark('qemu-convert')
         subprocess.run([qemu_img(), 'convert', '-f', 'qcow2', '-O', 'raw', '-S', '4096', str(qcow), str(raw)],
                        env=dict(ENV, TMPDIR=str(work)), cwd=work, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                        stdin=subprocess.DEVNULL, check=True, timeout=240, preexec_fn=limits)
         st = raw.lstat()
         need(stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and st.st_size == size, 'wrong converted raw')
-        return dict(raw_status(work, raw, dst), raw_allocated_bytes=st.st_blocks*512)
+        return dict(raw_status(work, raw, dst, mark), raw_allocated_bytes=st.st_blocks*512)
 
 
 def gpt(raw, size):
@@ -166,9 +168,11 @@ def root_partition(raw, candidates):
     return roots[0]
 
 
-def raw_status(work, raw, dst):
+def raw_status(work, raw, dst, mark=lambda _: None):
+    mark('gpt')
     size = raw.stat().st_size
     gpt(raw,size)
+    mark('partition')
     tree = json.loads(run(['/usr/sbin/sfdisk','--json', str(raw)], work, M))
     start, sectors = root_partition(raw, geometry(tree['partitiontable'], size))
     # libext2fs's unix_io manager accepts a byte offset on a regular file.
@@ -176,11 +180,13 @@ def raw_status(work, raw, dst):
     need('?' not in str(raw), 'ambiguous ext2fs filename')
     part = f'{raw}?offset={start*512}'
     dbg = ['/usr/sbin/debugfs','-R']  # read-only without -w
+    mark('debugfs-stat')
     info = run([*dbg,'stat /var/lib/dpkg/status',str(part)],work,M).decode()
     ids = re.findall(r'^Inode: ([1-9][0-9]*)\s+Type: regular\s',info,re.M)
     lens = re.findall(r'^User: .*\bSize: (\d+)$', info,re.M)
     need(len(ids)==len(lens)==1 and 0 < int(lens[0]) <= 32*M, 'ambiguous, nonregular or oversized status')
     ino=ids[0]
+    mark('debugfs-read')
     run([*dbg,'cat <'+ino+'>',str(part)],work,int(lens[0]),dst)
     need(dst.stat().st_size==int(lens[0]) and b'Status: install ok installed\n' in dst.read_bytes(),'invalid status bytes')
     return dict(partition_start=start, partition_sectors=sectors, inode=ino, virtual_bytes=size)

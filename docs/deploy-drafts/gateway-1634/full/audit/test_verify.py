@@ -2,6 +2,7 @@
 import hashlib
 import json
 import lzma
+import shlex
 from pathlib import Path
 import subprocess
 import tempfile
@@ -92,7 +93,7 @@ class Audit(unittest.TestCase):
                     image=dict(sha256=image, url=signed.IMAGE_URL, signer=cls.signer, status_sha256=sha(cls.status)))
         cls.data['provenance/candidate.json'] = encode(meta)
 
-    def audit(self, updates=None, status=None, signer=None, pockets=None):
+    def audit(self, updates=None, status=None, signer=None, pockets=None, mark=lambda _: None):
         data = dict(self.data, **(updates or {}))
         with tempfile.TemporaryDirectory() as tmp, patch.object(signed, 'POCKETS', pockets or self.pockets), patch.object(signed, 'COMPONENTS', ('main',)):
             root = Path(tmp)
@@ -105,10 +106,31 @@ class Audit(unittest.TestCase):
                     src.write_bytes(v)
                     z.write(src,k)
             verify.unpack(archive, work, self.plan, signed.digest(archive))
-            return verify.review(work, self.plan, status or sha(self.status), self.ring, self.ring, signer or self.signer)
+            return verify.review(work, self.plan, status or sha(self.status), self.ring, self.ring, signer or self.signer, mark)
 
     def test_signed_exact_delta(self):
-        self.assertEqual(self.audit()['lock_sha256'], sha(self.data['ubuntu/ubuntu.lock.json']))
+        seen = []
+        self.assertEqual(self.audit(mark=seen.append)['lock_sha256'], sha(self.data['ubuntu/ubuntu.lock.json']))
+        self.assertEqual(seen, ['inventory', 'release', 'indexes', 'apt-index', 'apt-local', 'provenance', 'deb-check'])
+
+    def test_provisioned_control_reader(self):
+        # Exercise the real no-newline dpkg-deb --show contract. Restrict PATH
+        # to fixture-relevant executables supplied by the requested packages;
+        # an installed host's Essential packages must not mask a missing rm.
+        sh = Path(__file__).with_name('sandbox.sh').read_text().splitlines()
+        install, = (shlex.split(line) for line in sh if '--no-install-recommends install ' in line)
+        selected = set(install[install.index('install')+1:])
+        owners = {'tar':'tar', 'rm':'coreutils', 'dpkg-deb':'dpkg', 'dpkg':'dpkg', 'git':'git', 'apt-get':'apt'}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tools, cache = root/'bin', root/'tmp'
+            tools.mkdir(); cache.mkdir()
+            for cmd, owner in owners.items():
+                if owner in selected:
+                    (tools/cmd).symlink_to('/usr/bin/'+cmd)
+            with patch.dict(verify.inputs.ENV, PATH=str(tools), TMPDIR=str(cache)):
+                self.assertEqual(self.audit()['lock_sha256'], sha(self.data['ubuntu/ubuntu.lock.json']))
+            self.assertEqual(list(cache.iterdir()), [])
 
     def test_image_status_not_self_attested(self):
         with self.assertRaisesRegex(ValueError, 'independent image'):

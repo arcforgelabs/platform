@@ -10,6 +10,7 @@ import hosted_verify as hosted
 import intake
 import job
 import verify
+import yaml
 
 
 class Response(io.BytesIO):
@@ -29,6 +30,12 @@ class Hosted(unittest.TestCase):
                 intake.admission(env, dict(event, **{key:val}))
         with self.assertRaises(ValueError):
             intake.admission(dict(env, GITHUB_RUN_ATTEMPT='2'),event)
+
+    def test_route_excludes_consumed_attempt(self):
+        workflows = Path(__file__).resolve().parents[5]/'.github/workflows'
+        route = yaml.load((workflows/'gateway-audit-deps-1634-once.yml').read_bytes(), Loader=yaml.BaseLoader)['on']
+        self.assertEqual(route, {'push': {'branches': ['proof/1634-audit-deps-02']}})
+        self.assertEqual(job.AUDIT_REF, 'refs/heads/'+route['push']['branches'][0])
 
     def test_recreated_branch_with_prior_run_refused(self):
         one = dict(id=24, head_sha='a'*40, head_branch=job.AUDIT_REF.split('/',2)[2], run_attempt=1,
@@ -86,8 +93,10 @@ class Hosted(unittest.TestCase):
                 patch.object(hosted.signed,'verify_image',side_effect=ValueError('untrusted original')) as sig, \
                 patch.object(hosted.image,'extract') as extract, patch.object(verify,'unpack') as unpack:
             p = Path(tmp)
+            seen = []
             with self.assertRaisesRegex(ValueError,'untrusted original'):
-                hosted.run(p, p/'inputs')
+                hosted.run(p, p/'inputs', seen.append)
+            self.assertEqual(seen, ['keys', 'plan', 'image-signature'])
             sig.assert_called_once_with(p, p/'inputs', job.IMAGE_SHA, Path(hosted.keyrings.CLOUD),hosted.signed.IMAGE_SIGNER)
             extract.assert_not_called()
             unpack.assert_not_called()
@@ -95,7 +104,7 @@ class Hosted(unittest.TestCase):
     def test_status_is_derived_from_external_image_only(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(hosted.signed,'verify_image'):
             p = Path(tmp)
-            def extract(work, qcow, pin, dest):
+            def extract(work, qcow, pin, dest, mark):
                 self.assertEqual((work,qcow,pin),(p,p/'input'/job.IMAGE_NAME,job.IMAGE_SHA))
                 dest.write_bytes(b'original raw status bytes')
                 return dict(inode='42')

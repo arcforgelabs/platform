@@ -98,7 +98,8 @@ def origin_matches(key, pin, receipt):
             not loc.fragment and loc.path.endswith('/'+key))
 
 
-def review(work, plan, status_pin, archive_ring, cloud_ring, signer):
+def review(work, plan, status_pin, archive_ring, cloud_ring, signer, mark=lambda _: None):
+    mark('inventory')
     rel, ub, ev = (work/name for name in ('release', 'ubuntu', 'provenance'))
     status = ub/inputs.STATUS
     need(digest(status) == status_pin, 'status differs from independent image extraction')
@@ -116,11 +117,13 @@ def review(work, plan, status_pin, archive_ring, cloud_ring, signer):
         need(re.fullmatch(DEB, filename) and set(row) == {'name', 'version', 'architecture', 'sha256'} and
              row['name'] != 'cloudflared' and row['name'] not in wanted, 'invalid or repeated locked package')
         wanted[row['name']] = (row['version'], row['architecture'])
+    mark('release')
     signed.verify_image(work, ev, plan['image_sha256'], cloud_ring, signer)
     inputs.release(rel, plan, True)  # generate derived runtime and receipt in this private copy only
     cf, = [key for key, pin in plan['assets'].items() if pin['name'] == 'cloudflared']
     os.link(rel/cf, ub/cf)  # the bundle carries only one copy
     locks, origins, records, indexes = {}, {}, [], []
+    mark('indexes')
     for xz, plain, evidence in signed.indices(work, ev, archive_ring):
         indexes.append(xz)
         records.append(evidence)
@@ -131,7 +134,9 @@ def review(work, plan, status_pin, archive_ring, cloud_ring, signer):
     requirements = sorted(set(plan['role_apt_names'] + plan['base_requirements']))
     expected = dict(wanted, cloudflared=(plan['assets'][cf]['version'], 'amd64'))
     for lists, packages in ((indexes, [ub/cf]), ([], [ub/cf, *(ub/f for f in sorted(debs))])):
+        mark('apt-index' if lists else 'apt-local')
         need(solve(work, status, lists, requirements, packages) == expected, 'lock is not exact offline APT selection')
+    mark('provenance')
     plan_hash = plan_digest(plan)
     facts = dict(plan_sha256=plan_hash, lock_sha256=lock_hash, snapshot_utc=signed.STAMP,
                  indices=records, ubuntu_debs=origins, requirements=requirements)
@@ -145,6 +150,7 @@ def review(work, plan, status_pin, archive_ring, cloud_ring, signer):
         need(origin_matches(key, pin, files[key]), 'release source disagreement')
     # The lock hash passed here is not trusted on arrival. All signed-index, selection and external status
     # checks above must have succeeded first. This last pass checks actual Debian control fields as well.
+    mark('deb-check')
     inputs.ubuntu(ub, plan, lock_hash)
     return dict(lock_sha256=lock_hash, source_plan_sha256=plan_hash, image_sha256=plan['image_sha256'],
                 status_sha256=status_pin, snapshot_utc=signed.STAMP, inrelease_sha256=signed.POCKETS,

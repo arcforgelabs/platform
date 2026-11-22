@@ -38,7 +38,7 @@ APT::Architecture "amd64";
 CONF
 apt=(env -i PATH=/usr/bin:/bin HOME=/nonexistent LC_ALL=C TMPDIR="$scratch/provision" APT_CONFIG="$scratch/provision/apt.conf" /usr/bin/apt-get)
 "${apt[@]}" -qq -o APT::Update::Error-Mode=any update
-"${apt[@]}" -qq -y --download-only --no-install-recommends install python3 python3-apt python3-yaml git gpgv apt dpkg tar dash xz-utils qemu-utils e2fsprogs fdisk
+"${apt[@]}" -qq -y --download-only --no-install-recommends install coreutils python3 python3-apt python3-yaml git gpgv apt dpkg tar dash xz-utils qemu-utils e2fsprogs fdisk
 root=$scratch/bundle/rootfs
 # Noble is merged-/usr; we extract data archives only. No host conffiles or
 # package database. All native programs AND shared libraries come from APT.
@@ -68,9 +68,9 @@ run=(sudo -n env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/bin/runc run --bundl
 /usr/bin/python3 -IB "$audit/sandbox.py" probe "$scratch" >bundle/config.json
 "${run[@]}" gateway-1634-probe </dev/null
 /usr/bin/python3 -IB "$audit/sandbox.py" config "$scratch" >bundle/config.json
-# Parser diagnostics are untrusted. Never connect them to the Actions command
-# stream; bound stdout even on failure and emit just single-line JSON on success.
-if ! "${run[@]}" gateway-1634-audit </dev/null 2>/dev/null | head -c 16385 >bundle/receipt; then
-  echo 'Offline audit failed; no receipt.' >&2; exit 1
-fi
-/usr/bin/python3 -IB "$audit/sandbox.py" receipt <bundle/receipt
+# Stderr stays disconnected. Bound even a misbehaving child; never echo stdout.
+# The host decodes a literal checkpoint prefix; only a zero exit with a complete
+# sequence and a validated typed receipt can succeed (including under pipefail).
+result=complete
+"${run[@]}" gateway-1634-audit </dev/null 2>/dev/null | head -c 16385 >bundle/receipt || result=failed
+/usr/bin/python3 -IB "$audit/sandbox.py" "$result" <bundle/receipt

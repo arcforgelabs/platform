@@ -36,7 +36,7 @@ if __name__ == '__main__':
         stream.write(b'ok')
     os.unlink('/work/.probe')
     apt_pkg.init_system()
-    for tool in ('git', 'apt-get', 'dpkg-deb', 'xz', 'gpgv', 'qemu-img', '/usr/sbin/sfdisk'):
+    for tool in ('git', 'apt-get', 'dpkg-deb', 'tar', 'rm', 'xz', 'gpgv', 'qemu-img', '/usr/sbin/sfdisk'):
         require(shutil.which(tool), tool)
         subprocess.run([tool, '--version'], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
     subprocess.run(['git', '-C', '/src', 'cat-file', '-e', '8eb82f0fc924db040ef45c303c9ad2c05cb044ca:versions.yaml'],

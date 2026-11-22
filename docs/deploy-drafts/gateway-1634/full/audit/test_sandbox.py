@@ -62,6 +62,16 @@ class Policy(unittest.TestCase):
                       inrelease_sha256={k:'1'*64 for k in ('resolute','resolute-updates','resolute-security')},
                       independent_extraction=dict(partition_start=1, partition_sectors=2, inode='3', virtual_bytes=4, raw_allocated_bytes=5))
         self.assertEqual(json.loads(s.receipt(json.dumps(record).encode())),record)
+        markers = b''.join(('audit:' + phase + '\n').encode() for phase in s.PHASES)
+        self.assertEqual(json.loads(s.finish(markers + json.dumps(record).encode(), True)), record)
+        for raw, ok, last in [(markers, True, 'receipt'), (markers+b'\xff', True, 'receipt'),
+                              (markers + json.dumps(record).encode(), False, 'receipt'),
+                              (b'audit:keys\naudit:plan\n::error::secret', False, 'plan'),
+                              (b'audit:receipt\n::error::secret', True, 'entry'),
+                              (markers + b' '*16385, True, 'receipt')]:
+            with self.assertRaises(SystemExit) as stop:
+                s.finish(raw, ok)
+            self.assertEqual(str(stop.exception), f'Offline audit failed at {last}; no receipt.')
         for raw in (b'{}', b'{"lock_sha256":"::warning::not a command"}', b'[]', b' ' * 16385):
             with self.assertRaises(ValueError):
                 s.receipt(raw)
@@ -69,7 +79,7 @@ class Policy(unittest.TestCase):
 
 class Admission(unittest.TestCase):
     def test_space_and_input_boundaries(self):
-        need = 3584*s.M + 64*s.M + 2*s.G
+        need = 3584*s.M + 100*s.M + 2*s.G
         with tempfile.TemporaryDirectory() as tmp, patch.object(Path, 'is_mount', return_value=True), \
                 patch.object(s.os, 'statvfs', return_value=SimpleNamespace(f_blocks=7680, f_frsize=s.M)), \
                 patch.object(s.shutil, 'disk_usage') as space:

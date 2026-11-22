@@ -31,8 +31,9 @@ def check(scratch):
         need(stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and st.st_dev == scratch.stat().st_dev,
              'unsafe input file')
     # Called again AFTER removing all APT archives and lists. Allow the worst
-    # case fully allocated fixed raw + status/temporary bookkeeping + 2 GiB.
-    need(shutil.disk_usage(scratch).free >= 3584*M + 64*M + 2*G, 'insufficient reader reserve')
+    # case fully allocated fixed raw + image.run(3 x 32 MiB status cap),
+    # rounding/metadata, and the 2 GiB floor. Never count sparse savings.
+    need(shutil.disk_usage(scratch).free >= 3584*M + 100*M + 2*G, 'insufficient reader reserve')
 
 
 def config(scratch, uid, gid):
@@ -101,9 +102,34 @@ def receipt(raw):
     return line
 
 
+# Static, ordered stdout protocol. Do not quote any sandbox-controlled bytes,
+# even on invalid UTF-8/JSON, a killed reader, or a truncated/oversized reply.
+PHASES = ('keys', 'plan', 'image-signature', 'image-extract', 'raw-reserve', 'qemu-convert',
+          'gpt', 'partition', 'debugfs-stat', 'debugfs-read', 'zip', 'inventory',
+          'release', 'indexes', 'apt-index', 'apt-local', 'provenance', 'deb-check', 'receipt')
+
+
+def finish(raw, complete):
+    last = 'entry'
+    for phase in PHASES:
+        marker = ('audit:' + phase + '\n').encode('ascii')
+        if not raw.startswith(marker):
+            break
+        raw = raw[len(marker):]
+        last = phase
+    else:
+        if complete:
+            try:
+                return receipt(raw)
+            except (ValueError, TypeError, RecursionError):
+                pass
+    raise SystemExit('Offline audit failed at ' + last + '; no receipt.')
+
+
 if __name__ == '__main__':
-    if sys.argv[1:] == ['receipt']:
-        print(receipt(sys.stdin.buffer.read(16385)))
+    if sys.argv[1:] in (['complete'], ['failed']):
+        raw = sys.stdin.buffer.read(16385)
+        print(finish(raw, sys.argv[1] == 'complete' and len(raw) <= 16384))
     else:
         action, path = sys.argv[1:]
         path = Path(path)

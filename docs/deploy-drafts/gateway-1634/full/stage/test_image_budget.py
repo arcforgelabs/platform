@@ -50,7 +50,9 @@ class ImageBudgetTest(unittest.TestCase):
         real_run = image.run
         out = self.work/'status'
         with patch('image.run', side_effect=observed):
-            self.assertEqual(image.raw_status(self.work, disk, out)['partition_start'], 18432)
+            seen = []
+            self.assertEqual(image.raw_status(self.work, disk, out, seen.append)['partition_start'], 18432)
+            self.assertEqual(seen, ['gpt', 'partition', 'debugfs-stat', 'debugfs-read'])
         self.assertEqual(original, digest(disk))
         self.assertEqual(out.read_bytes(), STATUS)
 
@@ -85,8 +87,10 @@ class ImageBudgetTest(unittest.TestCase):
         # 7.5 GiB minus a conservative 256 MiB FS overhead fits without banking
         # on sparse writes. safeio.room also reserves 2 GiB plus headroom.
         with patch('safeio.free', return_value=4*G-QCOW_BYTES), patch('image.subprocess.run') as tool:
+            phases = []
             with self.assertRaisesRegex(ValueError, 'free floor'):
-                image.extract(self.work, fixture, pin, self.work/'out')
+                image.extract(self.work, fixture, pin, self.work/'out', phases.append)
+            self.assertEqual(phases, ['raw-reserve'])
             tool.assert_not_called()
         def fail_after_create(cmd, **kwargs):
             self.assertEqual(cmd[:-1], [image.QEMU_IMG, 'convert', '-f', 'qcow2', '-O', 'raw', '-S', '4096', str(fixture)])
@@ -95,8 +99,10 @@ class ImageBudgetTest(unittest.TestCase):
         with (patch('safeio.free', return_value=7680*M-256*M-QCOW_BYTES),
               patch('image.qemu_img', return_value=image.QEMU_IMG),
               patch('image.subprocess.run', side_effect=fail_after_create)):
+            phases = []
             with self.assertRaises(subprocess.CalledProcessError):
-                image.extract(self.work, fixture, pin, self.work/'out')
+                image.extract(self.work, fixture, pin, self.work/'out', phases.append)
+            self.assertEqual(phases, ['raw-reserve', 'qemu-convert'])
         self.assertEqual(list(self.work.iterdir()), [fixture])
 
     def test_preselected_converter(self):

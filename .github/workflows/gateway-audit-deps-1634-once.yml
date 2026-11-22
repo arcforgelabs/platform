@@ -1,7 +1,7 @@
 name: Gateway 1634 independent candidate audit (one attempt)
 on:
   push:
-    branches: [proof/1634-audit-deps-once]
+    branches: [proof/1634-audit-deps-02]
 permissions:
   contents: read
   actions: read
