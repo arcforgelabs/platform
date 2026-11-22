@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+"""Run or reconcile one reviewed Console demo test on the Platform gateway."""
+import hashlib
+import http.client
+import json
+import os
+import pathlib
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+
+
+HERE = pathlib.Path(__file__).resolve().parent
+SOURCE = HERE.parents[1]
+KEY = pathlib.Path('/etc/arcforge/secrets/platform/boat-console/api-key')
+STATE = pathlib.Path('/var/lib/arcforge/boat-console')
+RUNTIME = '/run'
+CRABBOX = '/opt/platform-tools/bin/crabbox-boat'
+BOAT = '/opt/platform-tools/bin/boat'
+ORG = 'arcforgelabs'
+ISOLATION = ('--ascii-box-no-env', '--ascii-box-no-snapshots', '--ascii-box-visibility', 'private')
+REQUIRED = {'ui/e2e/demo-state.config.ts', 'ui/e2e/demo-state.browser.ts', 'ui/src/main.tsx', 'ui/pnpm-lock.yaml'}
+EXCLUDED = re.compile(r'^ui/(docs|test-results)/|(^|/)(\.env|\.dev\.vars|\.npmrc)|\.(pem|key)$')
+
+
+def call(args, env, *, output=False, timeout=60):
+    return subprocess.run(args, cwd=SOURCE, env=env, stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE if output else None,
+                          stderr=subprocess.DEVNULL if output else None,
+                          text=True, timeout=timeout, check=output)
+
+
+def environment(home):
+    return {'HOME': str(home), 'PATH': '/usr/bin:/bin', 'LANG': 'C.UTF-8',
+            'CRABBOX_CONFIG': str(HERE / 'boat-console.yaml'),
+            'CRABBOX_ASCII_BOX_CLI': BOAT}
+
+
+def plan(env):
+    out = call([CRABBOX, 'sync-plan', '--json', '--limit', '10000'], env, output=True)
+    record = json.loads(out.stdout)
+    paths = {item['path'] for item in record['topFiles']}
+    if (len(paths) != record['candidate']['files'] or not REQUIRED <= paths
+            or any(not p.startswith('ui/') or EXCLUDED.search(p) for p in paths)):
+        raise ValueError('Console sync scope check failed')
+    print(f"Console sync: {len(paths)} files, {record['candidate']['bytes']} bytes", flush=True)
+
+
+def offline_plan():
+    with tempfile.TemporaryDirectory() as home:
+        env = environment(pathlib.Path(home))
+        # The root-only main archive has no Git history. Crabbox needs an index.
+        call(['/usr/bin/git', 'init', '--quiet', '--template='], env, output=True)
+        call(['/usr/bin/git', 'add', '--', 'ui'], env, output=True)
+        plan(env)
+
+
+def read_key():
+    folder = KEY.parent.lstat()
+    if not stat.S_ISDIR(folder.st_mode) or folder.st_uid != 0 or stat.S_IMODE(folder.st_mode) != 0o700:
+        raise ValueError('Boat key directory must be root-owned 0700')
+    with os.fdopen(os.open(KEY, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)) as stream:
+        st = os.fstat(stream.fileno())
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != 0 or stat.S_IMODE(st.st_mode) != 0o600:
+            raise ValueError('Boat key file must be root-owned 0600')
+        token = stream.read(514).removesuffix('\n')
+    if not re.fullmatch(r'[\x21-\x7e]{16,512}', token):
+        raise ValueError('Boat key file must contain one token')
+    return token
+
+
+def organisation(token):
+    # A fixed TLS destination, with no redirect or personal wallet fallback.
+    conn = http.client.HTTPSConnection('boat.dev', timeout=15)
+    try:
+        conn.request('GET', '/api/v1/orgs', headers={'Authorization': 'Bearer ' + token})
+        response = conn.getresponse()
+        if response.status != 200:
+            raise ValueError(f'Boat organisation lookup returned HTTP {response.status}')
+        orgs = json.loads(response.read(1024 * 1024))['orgs']
+    finally:
+        conn.close()
+    ids = [org['id'] for org in orgs if org['name'] == ORG and org['type'] == 'org']
+    if len(ids) != 1 or not re.fullmatch(r'team_[0-9a-f-]{36}', ids[0]):
+        raise ValueError('the key did not identify the arcforgelabs Boat organisation')
+    return ids[0]
+
+
+def live(mode, sha, deploy):
+    run = STATE / 'pilot'
+    lease = 'cbx_' + hashlib.sha256(f'platform-boat-console:{deploy}'.encode()).hexdigest()[:12]
+    receipt = run / 'source.json'
+    released = run / 'released'
+    env = environment(run)
+    if mode == 'run':
+        STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if run.exists():
+            raise ValueError('this pilot permits one attempt; use boat-stop with the original Deploy record if needed')
+        offline_plan()
+        token = read_key()
+        org = organisation(token)
+        # Reserve one slot across all Deploy numbers, even if the launcher dies.
+        try:
+            run.mkdir(mode=0o700)
+        except FileExistsError:
+            raise ValueError('this pilot permits one attempt; use boat-stop with the original Deploy record if needed') from None
+        receipt.write_text(json.dumps({'commit': sha, 'deploy': deploy, 'org': org, 'lease': lease}) + '\n')
+    else:
+        record = json.loads(receipt.read_text())
+        if record['commit'] != sha or record['deploy'] != deploy or record['lease'] != lease:
+            raise ValueError('cleanup requires the original commit and Deploy record')
+        if released.is_file():
+            print(f'{lease}: release already verified')
+            return 0
+        org = record['org']
+        token = read_key()
+    print(f'Boat Console: Deploy #{deploy}; commit {sha}; lease {lease}', flush=True)
+    # Stock Crabbox writes a native CLI config and SSH key. Keep them in /run,
+    # away from Crabbox's durable claim. Stop uses that claim and the API key.
+    with tempfile.TemporaryDirectory(prefix='boat-console-', dir=RUNTIME) as cli_home:
+        env.update(ASCII_BOX_API_KEY=token, BOX_ORG=org, CRABBOX_ASCII_BOX_HOME=cli_home)
+        return execute(mode, lease, env, released)
+
+
+def execute(mode, lease, env, released):
+    rc = 1
+    try:
+        if mode == 'run':
+            warmup = call([CRABBOX, 'warmup', '--lease-id', lease, '--keep', '--timing-json',
+                           '--type', 'default', *ISOLATION], env, timeout=360).returncode
+            if warmup != 0:
+                rc = warmup
+            else:
+                rc = call([CRABBOX, 'run', '--id', lease, '--no-hydrate', '--stop-after', 'never',
+                           '--timing-json', *ISOLATION, '--script', str(HERE / 'boat-console-demo.sh')],
+                          env, timeout=1200).returncode
+        else:
+            rc = 0
+    finally:
+        try:
+            stopped = call([CRABBOX, 'stop', lease], env, timeout=240).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            stopped = False
+        if not stopped:
+            raise ValueError(f'{lease}: release unconfirmed; use boat-stop with the same Deploy record and commit')
+        released.touch()
+        print(f'{lease}: release verified', flush=True)
+    return rc
+
+
+def main(argv):
+    if os.geteuid() != 0:
+        raise SystemExit('use the installed platform-testbox command')
+    os.umask(0o077)
+    if len(argv) == 2 and argv[0] == 'plan':
+        offline_plan()
+        print('One default Boat sandbox; 30 minute TTL; estimated compute at most US$0.018 at list price.')
+        return 0
+    if (len(argv) != 3 or argv[0] not in ('run', 'stop') or not re.fullmatch(r'[0-9a-f]{40}', argv[1])
+            or not re.fullmatch(r'[1-9][0-9]{0,6}', argv[2])):
+        raise SystemExit('use the installed platform-testbox command with a full commit and Deploy record')
+    return live(*argv)
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except (OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError, http.client.HTTPException) as exc:
+        error = exc.args[0] if type(exc) is ValueError else type(exc).__name__
+        sys.exit(f'Boat Console: {error}')

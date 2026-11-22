@@ -108,6 +108,17 @@ tools:
     url: https://github.com/arcforgelabs/crabbox/releases/download/arcforge-22f70b8/crabbox_arcforge-22f70b8_linux_amd64.tar.gz
     sha256: 7b4cf2b56ec822203a60bed60624f030b08aa61e9e4eb344932011f9fb6af738
     files: [crabbox]
+  # Keep the existing Vultr/Linode build. Boat needs the stock isolation flags.
+  crabbox-boat:
+    version: 0.84.0
+    url: https://github.com/openclaw/crabbox/releases/download/v0.84.0/crabbox_0.84.0_linux_amd64.tar.gz
+    sha256: 1f1ca73ad99bf0baa2abbd02edd8862a9ce7686d062402c3675fc7beed57fdbc
+    files: [crabbox]
+    link_name: crabbox-boat
+  boat:
+    version: 1.0.105
+    url: https://github.com/ariana-dot-dev/agent-server/releases/download/boat-cli-v1.0.105/boat-linux-x64
+    sha256: 9f2fb5529ad7ca58e4d724bb6bfcd6ff94cb3077a7c12a0941e501aa0e9335ec
 
 # Wheel SHA-256 from PyPI. scripts/install-ansible verifies the core wheel.
 # Ubuntu supplies its signed Python runtime libraries.

@@ -1,0 +1,22 @@
+profile: platform-console-demo
+provider: boat
+ttl: 30m
+idleTimeout: 10m
+asciiBox:
+  noEnv: true
+  noSnapshots: true
+  visibility: private
+env:
+  allow: [CI]
+sync:
+  include:
+    - ui
+  exclude:
+    - ui/docs
+    - ui/test-results
+    - .env*
+    - .dev.vars*
+    - .npmrc
+    - '*.pem'
+    - '*.key'
+  gitSeed: false

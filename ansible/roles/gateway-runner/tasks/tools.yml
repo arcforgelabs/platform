@@ -61,7 +61,7 @@
 - name: Link into the tools path, {{ platform_tool.key }}
   ansible.builtin.file:
     src: "{{ platform_tool_dir }}/{{ item }}"
-    dest: "{{ platform_tools_dir }}/bin/{{ item | basename }}"
+    dest: "{{ platform_tools_dir }}/bin/{{ platform_tool.value.link_name | default(item | basename) }}"
     state: link
     force: true
     owner: root
