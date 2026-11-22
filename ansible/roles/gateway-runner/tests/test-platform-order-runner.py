@@ -1696,12 +1696,12 @@ class FixedGrant(unittest.TestCase):
                     tofu=tofu, checkout=checkout,
                     console_lock=console_lock, keycloak_new_box=mock.Mock(),
                     backup_key=mock.Mock(), gateway=mock.Mock(return_value=0))
-        def run():
+        def run(tree=root):
             (folder / (ORDER_B + ".json")).write_text(json.dumps(self.g))
-            return r.run_fixed_grant(dict(grant_id=ORDER_B, box=self.box), root, "sha", deps)
+            return r.run_fixed_grant(dict(grant_id=ORDER_B, box=self.box), tree, "sha", deps)
         with mock.patch.object(r.time, "time", return_value=2), mock.patch.object(r, "check_pair"), \
                 mock.patch.object(r, "list_box") as listed, mock.patch.object(r, "saved_plan",
-                    side_effect=[("one", plan), ("revoked", plan), ("two", plan), ("after", {"resource_changes": []})]):
+                    side_effect=[("one", plan), ("revoked", plan), ("two", plan), Refused("verification unavailable")]) as saved:
             self.assertEqual(run(), 1)
             quote["changes_sha256"] = hashlib.sha256(json.dumps(plan["resource_changes"],
                     sort_keys=True, separators=(",", ":")).encode()).hexdigest()
@@ -1713,6 +1713,19 @@ class FixedGrant(unittest.TestCase):
             deps["gh"].side_effect = None
             deps["backup_key"].side_effect = [Refused("mint unavailable"), None]
             self.assertEqual(run(), 1)
+            # The host apply succeeded, but verification failed. The retry
+            # gets a clean source checkout and the same durable ledger.
+            import shutil
+            fresh = root / "retry"
+            for name in ("config", "customers"):
+                shutil.copytree(root / name, fresh / name)
+            def verified_plan(_, tree, stack, name, state):
+                self.assertEqual(tree, fresh)
+                self.assertEqual(tofu.call_args.args,
+                                 (fresh, stack, "init", "-input=false", "-lockfile=readonly", "-no-color"))
+                return "after", {"resource_changes": []}
+            saved.side_effect = verified_plan
+            self.assertEqual(run(fresh), 1)  # backup key unavailable
             self.assertEqual(run(), 0)
             self.assertEqual(run(), 0)
             listed.assert_called_once()

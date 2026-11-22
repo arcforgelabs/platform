@@ -1787,6 +1787,7 @@ def run_fixed_grant(req, dest, sha, deps):
     def apply(name):
         tofu(dest, stack, "apply", "-input=false", "-no-color", name)
     def verify_host():
+        tofu(dest, stack, "init", "-input=false", "-lockfile=readonly", "-no-color")
         _, after = saved_plan(tofu, dest, stack, f"grant-{gid}-{box}-after", deps["state"])
         if changes(after):
             raise Refused("grant plan not empty after apply")
