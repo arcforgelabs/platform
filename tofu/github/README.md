@@ -236,3 +236,18 @@ cannot hold, and the runner-group and App read-back, are in
 `scripts/public-repo/settings-check`. Order and blockers:
 [docs/plans/public-repo-step-8-and-10.md](../../docs/plans/public-repo-step-8-and-10.md).
 Tests: `tofu -chdir=tofu/github test`.
+
+## Private Platform Actions allowlist
+
+`clawhub-actions.tf` imports the existing private repository policy. Keep the
+selected-actions mode, both existing patterns, and both existing allowances.
+The only new entry is the exact ClawHub workflow and commit used by
+`plugin-clawhub-release.yml`.
+
+Apply only if the gateway plan imports the policy and adds that one entry,
+with no other live changes. Read back both Actions permissions endpoints after
+the cut. Then dispatch the HubSpot release with `dry_run=true`. If GitHub
+names a blocked dependency, review that dependency separately.
+
+To roll back, remove only the ClawHub entry in a reviewed change. Do not
+remove the resource: deleting it can reset the Actions policy to allow all.
