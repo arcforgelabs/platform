@@ -1,0 +1,50 @@
+name: Gateway 1634 guest mount check
+on:
+  push:
+    branches: [proof/1634-guest-mount-once]
+permissions:
+  contents: read
+jobs:
+  diagnose:
+    if: >-
+      github.event.created && !github.event.deleted && !github.event.forced &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.event.repository.private && github.repository == 'arcforgelabs/platform' &&
+      github.repository_id == '1409878220' && github.run_attempt == '1' && github.run_number == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Bind exact parent and regular-file change set before running source
+        run: |
+          set -euo pipefail
+          b=4cdb5b8020c8b0499f2378f548f4648ff54aa2fc
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-list --parents -n1 HEAD)" = "$GITHUB_SHA $b"
+          f=docs/deploy-drafts/gateway-1634/full
+          added=(.github/workflows/gateway-guest-mount-1634-once.yml)
+          for name in mount_host.py mount_seed.py mount_probe.py mount_admission.py test_mount_observation.py test_mount_admission.py; do added+=("$f/diagnostic/$name"); done
+          modified=("$f/qualify/admit.py" "$f/qualify/test_host_trust.py" "$f/diagnostic/codes.py")
+          actual=$(git diff --no-renames --name-status "$b" HEAD | LC_ALL=C sort)
+          expected=$({ printf 'A\t%s\n' "${added[@]}"; printf 'M\t%s\n' "${modified[@]}"; } | LC_ALL=C sort)
+          test "$actual" = "$expected"
+          modes=$(git ls-tree -r HEAD -- "${added[@]}" "${modified[@]}" | cut -d' ' -f1 | sort -u)
+          test "$modes" = 100644
+          status=$(git status --porcelain --ignored --untracked-files=all --ignore-submodules=none)
+          test -z "$status"
+          test "$(df -PB1 "$RUNNER_TEMP" | awk 'NR==2 {print $4}')" -ge 10737418240
+          /usr/bin/python3 -IB "$f/qualify/admit.py" --diagnostic
+          /usr/bin/python3 -IB "$f/diagnostic/mount_seed.py" --check-inputs
+      - name: Stage reviewed host tools and test without booting
+        run: |
+          set -eu
+          f=docs/deploy-drafts/gateway-1634/full
+          bash "$f/qualify/host-tools.sh" --diagnostic
+          /usr/bin/python3 -B -m unittest discover -s "$f/qualify" -p 'test_host*.py'
+          /usr/bin/python3 -B -m unittest discover -s "$f/diagnostic" -p 'test_mount*.py'
+      - name: Measure mounts once in the signed no-network guest
+        run: /usr/bin/python3 -IB docs/deploy-drafts/gateway-1634/full/diagnostic/mount_host.py

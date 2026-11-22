@@ -19,7 +19,7 @@ INPUTS = frozenset(('uid effective-uid system machine hostname release dmi init-
     'seed-compare mountinfo nss-read resolver-read resolver-parse namespace-mnt namespace-net '
     'namespace-pid namespace-user namespace-uts root-dev boot-dev efi-dev').split())
 REASONS = (frozenset(MESSAGES.values()) - {'evidence-unavailable'}) | {'input-'+s for s in INPUTS} | {
-    'unclassified', 'operator-present', 'host-key-present', 'identity-unavailable', 'no-refusal',
+    'mounts-match', 'mount-check-refused', 'unclassified', 'operator-present', 'host-key-present', 'identity-unavailable', 'no-refusal',
     'nss-file', 'nss-format', 'nss-unreadable', 'nss-and-resolver-address', 'nss-and-resolver-policy',
     'nss-and-resolver-unavailable', 'nss-and-operator-present', 'nss-and-host-key-present',
     'nss-and-identity-unavailable', 'nss-preparation-not-run',

@@ -85,6 +85,7 @@ class Trust(unittest.TestCase):
         self.assertEqual(pushes,{'ci.yml':['main'],'data.yml':['main'],'workflow-sanity.yml':['main'],
                          'gateway-admission-diagnostic-1634-once.yml':['proof/1634-admission-diagnostic-01'],
                          'gateway-admission-diagnostic-1634-02.yml':['proof/1634-admission-diagnostic-02'],
+                         'gateway-guest-mount-1634-once.yml':['proof/1634-guest-mount-once'],
                          'gateway-stock-witness-1634-once.yml':[admit.BRANCH]})
         self.assertEqual(followers,{'security-review.yml':['CI']})
 
