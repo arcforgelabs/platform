@@ -6,6 +6,8 @@ import importlib.util
 import io
 import json
 import os
+import pathlib
+import runpy
 import tempfile
 import types
 import unittest
@@ -24,6 +26,74 @@ def load(name, path):
 
 ptb = load("platform_testbox", os.path.join(FILES, "platform-testbox"))
 SHA = "b" * 40
+CONSOLE = pathlib.Path(__file__).resolve().parents[4] / "scripts/crabbox/boat-console"
+
+
+class BoatConsoleTests(unittest.TestCase):
+    def test_failed_test_reconciles_same_lease_and_refuses_a_second_create(self):
+        live = runpy.run_path(str(CONSOLE))["live"]
+        calls = []
+        homes = []
+        stop_results = iter([1, 0])
+
+        def call(args, env, **kwargs):
+            calls.append(args)
+            self.assertEqual(env["BOX_ORG"], "team_test")
+            self.assertNotIn("synthetic-value", args)
+            home = pathlib.Path(env["CRABBOX_ASCII_BOX_HOME"])
+            self.assertTrue(home.is_dir())
+            self.assertNotEqual(home, pathlib.Path(env["HOME"]))
+            homes.append(home)
+            (home / "synthetic-config").write_text("test credential")
+            return types.SimpleNamespace(returncode={"warmup": 0, "run": 29}.get(args[1], 0)
+                                         if args[1] != "stop" else next(stop_results))
+
+        with tempfile.TemporaryDirectory() as work, mock.patch.dict(live.__globals__, {
+            "STATE": pathlib.Path(work) / "state", "RUNTIME": work,
+            "offline_plan": lambda: None, "read_key": lambda: "synthetic-value",
+            "organisation": lambda token: "team_test", "call": call,
+        }), contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(ValueError, "release unconfirmed"):
+                live("run", SHA, "12")
+            with self.assertRaisesRegex(ValueError, "permits one attempt"):
+                live("run", SHA, "13")
+            with self.assertRaisesRegex(ValueError, "original commit"):
+                live("stop", "a" * 40, "12")
+            self.assertEqual(live("stop", SHA, "12"), 0)
+            self.assertEqual(live("stop", SHA, "12"), 0)
+            self.assertTrue((pathlib.Path(work) / "state/pilot/released").is_file())
+            with self.assertRaisesRegex(ValueError, "permits one attempt"):
+                live("run", SHA, "13")
+            self.assertFalse(any(home.exists() for home in homes))
+        self.assertEqual([args[1] for args in calls], ["warmup", "run", "stop", "stop"])
+        lease = calls[0][calls[0].index("--lease-id") + 1]
+        self.assertEqual(calls[1][calls[1].index("--id") + 1], lease)
+        self.assertEqual([calls[2][-1], calls[3][-1]], [lease, lease])
+
+    def test_overlapping_preflight_cannot_admit_two_deploy_records(self):
+        live = runpy.run_path(str(CONSOLE))["live"]
+        calls = []
+
+        def organisation(_token):
+            # Another launcher completes while the first is still in preflight.
+            with mock.patch.dict(live.__globals__, {"organisation": lambda _: "team_test"}):
+                self.assertEqual(live("run", SHA, "13"), 0)
+            return "team_test"
+
+        def call(args, env, **kwargs):
+            calls.append(args[1])
+            return types.SimpleNamespace(returncode=0)
+
+        with tempfile.TemporaryDirectory() as work, mock.patch.dict(live.__globals__, {
+            "STATE": pathlib.Path(work) / "state", "RUNTIME": work,
+            "offline_plan": lambda: None, "read_key": lambda: "synthetic-value",
+            "organisation": organisation, "call": call,
+        }), contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(ValueError, "permits one attempt"):
+                live("run", SHA, "12")
+            with self.assertRaisesRegex(ValueError, "original commit and Deploy record"):
+                live("stop", SHA, "12")
+        self.assertEqual(calls, ["warmup", "run", "stop"])
 
 
 class PlatformTestboxTests(unittest.TestCase):
@@ -31,7 +101,9 @@ class PlatformTestboxTests(unittest.TestCase):
         with mock.patch.object(ptb.os, "geteuid", return_value=0):
             for argv in ([], ["sweep", "main"], ["sweep", "0", "main"], ["sweep", "12", "dev"],
                          ["plan", "main", "--dry-run"], ["plan", "main", "../x"], ["sweep", "12", SHA, "hetzner-cx22"],
-                         ["run", "main"], ["sweep", "12", "main", "vultr-vhp-4c; rm"]):
+                         ["run", "main"], ["sweep", "12", "main", "vultr-vhp-4c; rm"],
+                         ["boat-run", "12", "main"], ["boat-run", "12", SHA, "--keep"],
+                         ["boat-stop", "0", SHA], ["boat-plan", "main"]):
                 with self.assertRaises(SystemExit, msg=argv), contextlib.redirect_stderr(io.StringIO()):
                     ptb.main(argv)
 
@@ -71,6 +143,17 @@ class PlatformTestboxTests(unittest.TestCase):
             self.assertEqual(set(seen["env"]), {"PATH", "HOME", "LANG", "ANSIBLE_NOCOLOR"}, "a key reached the sweep's argv or env")
             self.assertIn(("testbox", False), rs.locks)
             self.assertIn(("gateway-role", True), rs.locks)
+
+    def test_boat_routes_only_to_the_reviewed_console_command(self):
+        for mode, args in (("plan", []), ("run", ["12"]), ("stop", ["12"])):
+            rs, work = self.fake()
+            with self.patched(rs, work), mock.patch.object(ptb.subprocess, "run") as run, \
+                    contextlib.redirect_stderr(io.StringIO()):
+                run.return_value.returncode = 0
+                self.assertEqual(ptb.main([f"boat-{mode}", *args, SHA]), 0)
+            cmd = run.call_args.args[0]
+            self.assertEqual(cmd[2:], [os.path.join(work, SHA, "scripts/crabbox/boat-console"), mode, SHA, *args])
+            self.assertNotIn("ASCII_BOX_API_KEY", run.call_args.kwargs["env"])
 
     def test_show_prints_one_runs_manifests_and_machine_lists_only(self):
         results = tempfile.mkdtemp()

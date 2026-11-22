@@ -4,6 +4,8 @@
     sudo -n platform-testbox plan main|<40-character commit on main> [<plan id> ...]
     sudo -n platform-testbox sweep <deploy record issue> main|<commit> [<plan id> ...]
     sudo -n platform-testbox show <run id>
+    sudo -n platform-testbox boat-plan <full reviewed main commit>
+    sudo -n platform-testbox boat-run|boat-stop <deploy record issue> <full reviewed main commit>
 
 plan   lists the plans and the cost of the sweep, and the Crabbox commands it
        would run. It calls no provider.
@@ -14,10 +16,12 @@ show   prints one run's saved results: each plan's manifest and the provider's
        Crabbox machines listed after it, so a left-over box shows. They hold
        no key; /var/lib/arcforge is root's, and an operator has no root shell.
 
+The Boat modes plan, run or reconcile the fixed Console demo-state test only.
+They do not use the Internal sweep provider keys.
+
 This fetches the commit the way platform-customer-gateway does and runs one
-fixed command. A plan id must name a file in testboxes/ at that commit. No
-other argument reaches the script. The provider keys are read by the script
-from their root-only env file; they are never in argv and never printed.
+fixed command. The scripts read provider keys from root-only files. No key is
+in argv or printed.
 """
 import importlib.machinery
 import importlib.util
@@ -44,6 +48,7 @@ TOOLS = tools_root(__file__)
 ROLE_SELF = f"{TOOLS}/sbin/platform-role-self"
 WORK = "/var/lib/platform-testbox"
 REF = re.compile(r"main|[0-9a-f]{40}")
+SHA = re.compile(r"[0-9a-f]{40}")
 PLAN_ID = re.compile(r"(vultr|linode)-[a-z0-9][a-z0-9-]{2,40}")
 DEPLOY = re.compile(r"[1-9][0-9]{0,6}")
 RUN = re.compile(r"[0-9]{8}T[0-9]{6}Z")
@@ -71,6 +76,11 @@ def parse(argv: list[str]) -> tuple[str, str, str, list[str]]:
         mode, deploy, ref, ids = "plan", "", argv[1], argv[2:]
     elif len(argv) >= 3 and argv[0] == "sweep" and DEPLOY.fullmatch(argv[1]) and REF.fullmatch(argv[2]):
         mode, deploy, ref, ids = "sweep", argv[1], argv[2], argv[3:]
+    elif len(argv) == 2 and argv[0] == "boat-plan" and SHA.fullmatch(argv[1]):
+        return argv[0], "", argv[1], []
+    elif (len(argv) == 3 and argv[0] in ("boat-run", "boat-stop")
+          and DEPLOY.fullmatch(argv[1]) and SHA.fullmatch(argv[2])):
+        return argv[0], argv[1], argv[2], []
     else:
         raise SystemExit(__doc__.split("\n\n")[1])
     if not all(PLAN_ID.fullmatch(i) for i in ids):
@@ -122,8 +132,13 @@ def main(argv: list[str]) -> int:
         print(f"platform-testbox: refused: {type(error).__name__}: {error}", file=sys.stderr)
         return 1
     print(f"platform-testbox: {mode} from main's code at {sha[:12]}", file=sys.stderr)
-    script = os.path.join(dest, "scripts", "testbox", "testbox")
-    return subprocess.run(["/usr/bin/python3", "-I", script, *command(mode, deploy, ids)], cwd=dest, env=env).returncode
+    if mode.startswith("boat-"):
+        script = os.path.join(dest, "scripts", "crabbox", "boat-console")
+        args = [mode.removeprefix("boat-"), sha, *([deploy] if deploy else [])]
+    else:
+        script = os.path.join(dest, "scripts", "testbox", "testbox")
+        args = command(mode, deploy, ids)
+    return subprocess.run(["/usr/bin/python3", "-I", script, *args], cwd=dest, env=env).returncode
 
 
 if __name__ == "__main__":

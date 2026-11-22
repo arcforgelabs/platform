@@ -25,8 +25,8 @@ Use the unchanged `openclaw-testing` skill for OpenClaw work.
   Use another admitted target only for a named workload, with available capacity and task authority.
   Never force heavy work onto a busy machine or chain providers.
   Keep unavailable device, OS or live proof pending.
-  The Crabbox hold remains in force until explicit test resumption.
-  Do not allocate workers to satisfy this skill.
+  The [Boat Console pilot](../../../scripts/crabbox/README.md) has explicit test resumption.
+  Use it only after the gateway admits the route. Do not resume unrelated held tests.
 - **No test-line ratio or coverage target.** Coverage is information, not proof of behavior.
 - **Never rerun or re-push just for green.** Fix real failures or record their exact evidence and uncertainty.
 - Prove the changed contract, complete required gates, then finish.
