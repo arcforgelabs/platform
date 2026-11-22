@@ -1,0 +1,94 @@
+import email.message
+import io
+import json
+from pathlib import Path
+import runpy
+import sys
+import unittest
+from unittest.mock import Mock, patch
+
+from jinja2 import Environment
+
+SCRIPT = Path(__file__).resolve().parents[1] / "files/platform-leak-guard-read"
+probe = runpy.run_path(str(SCRIPT))
+
+
+class Response(io.BytesIO):
+    status = 200
+
+    def __init__(self, data, link=None):
+        super().__init__(data)
+        self.headers = email.message.Message()
+        if link is not None:
+            self.headers["Link"] = link
+
+
+class ProbeTests(unittest.TestCase):
+    def assert_admission_refused(self, args, *, tty, uid=0):
+        with patch.object(sys, "argv", [str(SCRIPT), *args]), \
+             patch.object(sys.stdin, "isatty", return_value=tty), \
+             patch("os.geteuid", return_value=uid), \
+             patch("subprocess.run") as mint:
+            with self.assertRaisesRegex(SystemExit, "requires the attended gateway route"):
+                probe["main"]()
+            mint.assert_not_called()
+
+    def test_cli_refuses_no_tty(self):
+        self.assert_admission_refused([], tty=False)
+
+    def test_cli_refuses_arguments_even_on_a_root_tty(self):
+        self.assert_admission_refused(["unexpected"], tty=True)
+
+    def test_cli_refuses_non_root_even_on_a_tty(self):
+        self.assert_admission_refused([], tty=True, uid=1000)
+
+    def test_sudoers_admits_only_samuel_with_no_arguments(self):
+        path = SCRIPT.parents[1] / "templates/sudoers-operators.j2"
+        template = Environment().from_string(path.read_text())
+        for names in (["samuel", "forge-agent", "arc-operator"], ["forge-agent", "arc-operator"]):
+            with self.subTest(names=names):
+                rendered = template.render(platform_operators=[{"name": name} for name in names],
+                                           platform_mint_scripts=[])
+                grants = [line for line in rendered.splitlines() if "platform-leak-guard-read" in line]
+                expected = ['samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-leak-guard-read ""']
+                self.assertEqual(grants, expected if "samuel" in names else [])
+
+    def read(self, data, *, link=None):
+        opener = Mock()
+        opener.open.return_value = Response(data, link)
+        with patch("subprocess.run") as mint, patch("urllib.request.build_opener", return_value=opener):
+            mint.return_value.stdout = "synthetic-unit-token\n"
+            result = probe["check"]()
+        command = mint.call_args.args[0]
+        self.assertEqual(command, ["/usr/local/libexec/platform-runner/platform-github-token", "platform:actions=read"])
+        request = opener.open.call_args.args[0]
+        self.assertEqual(request.get_method(), "GET")
+        self.assertEqual(request.full_url, "https://api.github.com/repos/arcforgelabs/platform/environments?per_page=100")
+        self.assertEqual(request.get_header("Authorization"), "Bearer synthetic-unit-token")
+        return result
+
+    def test_complete_absence(self):
+        self.assertTrue(self.read(b'{"total_count":0,"environments":[]}'))
+
+    def test_case_insensitive_conflict(self):
+        self.assertFalse(self.read(b'{"total_count":1,"environments":[{"name":"Leak-Guard"}]}'))
+
+    def test_ambiguous_inventory(self):
+        cases = (
+            (b'{"total_count":1,"environments":[]}', None),
+            (b'{"total_count":false,"environments":[]}', None),
+            (b'{"total_count":0,"total_count":0,"environments":[]}', None),
+            (b'{"total_count":0,"environments":[]}', '<https://example.test/>; rel="next"'),
+            (json.dumps({"total_count": 2, "environments": [{"name": "qa"}, {"name": "QA"}]}).encode(), None),
+        )
+        for data, link in cases:
+            with self.subTest(data=data, link=link), self.assertRaises(ValueError):
+                self.read(data, link=link)
+
+    def test_does_not_follow_redirects(self):
+        self.assertIsNone(probe["NoRedirect"]().redirect_request(None, None, 302, None, None,
+                                                                "https://example.test/"))
+
+
+if __name__ == "__main__":
+    unittest.main()

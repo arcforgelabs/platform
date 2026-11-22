@@ -10,3 +10,8 @@ Defaults:{{ op.name }} env_reset, !requiretty
 {{ op.name }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-tofu plan tofu/*, /usr/local/sbin/platform-tofu apply tofu/*, /usr/local/sbin/platform-tofu new-state-key tofu/*, /usr/local/sbin/platform-tofu destroy-target tofu/*, /usr/local/sbin/platform-tofu list-outputs tofu/*{% for s in platform_mint_scripts %}, /usr/local/sbin/{{ s.dest }} *{% endfor %}
 
 {% endfor %}
+
+# No arguments and no admission for the certificate or workstation operators.
+{% if 'samuel' in (platform_operators | map(attribute='name') | list) %}
+samuel ALL=(root) NOPASSWD: /usr/local/sbin/platform-leak-guard-read ""
+{% endif %}

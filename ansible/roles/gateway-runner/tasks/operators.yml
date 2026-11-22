@@ -121,6 +121,15 @@
     state: absent
   when: platform_operators | length == 0
 
+- name: Install the attended Platform leak-guard reader
+  ansible.builtin.copy:
+    src: platform-leak-guard-read
+    dest: /usr/local/sbin/platform-leak-guard-read
+    owner: root
+    group: root
+    mode: "0700"
+  when: "'samuel' in (platform_operators | map(attribute='name') | list)"
+
 - name: Configure the dedicated OpenClaw certificate operator
   ansible.builtin.import_tasks: operator-cert.yml
 
