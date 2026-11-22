@@ -20,6 +20,7 @@ arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-plan ^tofu/(
 # #1191: the counts of a plan with the apply keys, for a stack with no read-only plan key yet; never applies.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^count tofu/(keycloak|keycloak-host) [0-9a-f]{40}$
 # #1534: fixed own-state SSH-only activation, exact 0/1 counts, never generic tofu.
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^roboforge-repair-output [0-9a-f]{40}$
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^support-plan tofu/customers@box-c235hc [0-9a-f]{40}$, /usr/local/sbin/platform-reviewed-apply ^tofu/customers@box-c235hc [0-9a-f]{40} 0 1$
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^tofu/(prod-forge-openbao|grafana|stripe|console|clawrouter-access|clawrouter-router|keycloak|keycloak-host|vultr-identities|ci-runner|website|edge-rules|customers) [0-9a-f]{40} (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})$
 # One touch for a sitting (30 minutes at most; #1299, #1306 step 1): the key entries or -, the queue go's digest or -, the named-go wires.

@@ -491,6 +491,12 @@ why = "serves arcforge.au from the Worker arcforge-website: Actions secrets, the
 lane = "named-go"
 why = "changes Cloudflare Access rows of the tofu/customers shared state only (the support group, the build token, and the sign-in apps and staff group of the test box); any other resource type, the own state of a box, a delete or a replace stops the run (#1439); Samuel's go names each apply on its Deploy record"
 
+[job."reviewed-apply.roboforge-repair-output"]
+lane = "named-go"
+why = "restore only the missing c235hc server_id in the saved gateways output (#1585)"
+owner = "Samuel"
+control = "Arc-only exact wire, reviewed main, source floors and own-state lock; no resource change, enrollment or private route"
+
 [job."reviewed-apply.support-plan"]
 lane = "no-stop"
 why = "reports the c235hc own-state support SSH plan only (#1534); never applies"
