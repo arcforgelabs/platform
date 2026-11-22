@@ -3,8 +3,9 @@
 This directory contains no enabled grant by default. A console order cannot
 select this route. The gateway role defaults to an empty
 `platform_fixed_grant_slots` list. For an approved deployment, that list
-names each requested `grant_id` and `box`; the role starts the installed
-order runner after releasing the role lock. No Stripe or console token is used.
+names each requested `grant_id` and `box`; the role enables a per-slot systemd timer. It first runs after one minute
+and retries ten minutes after each attempt ends, including after contention
+or failure. The timer starts again after reboot. No Stripe or console token is used.
 
 Review these together before activation:
 
@@ -26,3 +27,9 @@ Review these together before activation:
 An unresolved reservation blocks another apply. Reconcile provider and box
 state against the Deploy record; do not clear or delete the ledger to retry.
 Expiry prevents new provisioning. It does not destroy running infrastructure.
+
+For a selected pair, inspect `systemctl status platform-fixed-grant@UUID-BOX.timer`
+for the next attempt and `journalctl -u platform-fixed-grant@UUID-BOX.service`
+for runner outcomes. Timer activation alone is not provisioning success.
+Remove the pair from the reviewed list and apply the role to stop future
+attempts. Withdrawal does not interrupt an operation already in progress.

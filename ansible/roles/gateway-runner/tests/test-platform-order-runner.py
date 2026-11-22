@@ -1678,25 +1678,58 @@ class FixedGrant(unittest.TestCase):
         quote = dict(changes_sha256="wrong", monthly_usd_cents=2000)
         self.g.update(quotes={self.box: quote})
         tofu = mock.Mock()
-        deps = dict(main=lambda: "sha", halt=root / "HALT", state=str(root),
+        locked = []
+        @contextlib.contextmanager
+        def console_lock():
+            locked.append(True)
+            try:
+                yield
+            finally:
+                locked.pop()
+        def checkout(sha):
+            self.assertTrue(locked)
+            self.assertEqual(sha, "latest")
+            return contextlib.nullcontext(root)
+        deps = dict(main=lambda: "latest" if locked else "sha", halt=root / "HALT", state=str(root),
                     owner=lambda a, u: u == BUYER, gh=mock.Mock(return_value=dict(
                         state="open", labels=[dict(name="deploy")], body=f"<!-- fixed-grant:{ORDER_B} -->")),
-                    tofu=tofu, console_lock=contextlib.nullcontext, keycloak_new_box=mock.Mock(),
+                    tofu=tofu, checkout=checkout,
+                    console_lock=console_lock, keycloak_new_box=mock.Mock(),
                     backup_key=mock.Mock(), gateway=mock.Mock(return_value=0))
         def run():
             (folder / (ORDER_B + ".json")).write_text(json.dumps(self.g))
             return r.run_fixed_grant(dict(grant_id=ORDER_B, box=self.box), root, "sha", deps)
         with mock.patch.object(r.time, "time", return_value=2), mock.patch.object(r, "check_pair"), \
                 mock.patch.object(r, "list_box") as listed, mock.patch.object(r, "saved_plan",
-                    side_effect=[("one", plan), ("two", plan), ("after", {"resource_changes": []})]):
+                    side_effect=[("one", plan), ("revoked", plan), ("two", plan), ("after", {"resource_changes": []})]):
             self.assertEqual(run(), 1)
             quote["changes_sha256"] = hashlib.sha256(json.dumps(plan["resource_changes"],
                     sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+            # The Deploy closes after plan creation. A fresh request must
+            # still be able to reserve the slot once approval is restored.
+            approval = deps["gh"].return_value
+            deps["gh"].side_effect = [approval, approval, approval, dict(approval, state="closed")]
+            self.assertEqual(run(), 1)
+            deps["gh"].side_effect = None
+            deps["backup_key"].side_effect = [Refused("mint unavailable"), None]
+            self.assertEqual(run(), 1)
             self.assertEqual(run(), 0)
             self.assertEqual(run(), 0)
             listed.assert_called_once()
             self.assertEqual([call.args[-1] for call in tofu.call_args_list if "apply" in call.args], ["two"])
             deps["keycloak_new_box"].assert_called_once_with(self.account, self.box, BUYER)
+
+    def test_planning_does_not_lock_other_slots_or_allow_same_slot_planner(self):
+        import sqlite3
+        def prepare(account, box, rendered):
+            with sqlite3.connect(self.ledger, timeout=0) as db:
+                db.execute("BEGIN IMMEDIATE")
+            with self.assertRaisesRegex(Refused, "busy"):
+                self.provision()
+            return self.prepare(account, box, rendered)
+        self.deps["prepare"] = prepare
+        self.provision()
+        self.assertEqual(self.writes, [self.box])
 
     def test_replay_budget_and_retirement(self):
         mixed = self.provision()

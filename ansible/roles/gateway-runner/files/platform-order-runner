@@ -503,11 +503,12 @@ def render_file(order: dict, existing: str | None, used: set, choose, build: str
     return box, emit(account, boxes), True
 
 
-def provision_grant(grant_id, box, *, reviewed, owner, clock, inventory, prepare, ledger, apply):
+def provision_grant(grant_id, box, *, reviewed, owner, clock, inventory, prepare, ledger, apply, setup=()):
     """Offline adapter: reviewed() reads approved source, prepare() returns an
     immutable saved plan plus its monthly USD-cent quote. The operator entry point supplies those dependencies.
     An interrupted apply retains its reservation until independently reconciled.
     """
+    import fcntl
     import sqlite3
     from contextlib import closing
 
@@ -537,31 +538,47 @@ def provision_grant(grant_id, box, *, reviewed, owner, clock, inventory, prepare
     boxes[box] = entry
     rendered = emit(account, boxes)
     binding = json.dumps(g, sort_keys=True)
-    with closing(sqlite3.connect(ledger)) as db:
+    with open(f"{ledger}.{box}.lock", "a") as lock, closing(sqlite3.connect(ledger)) as db:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Refused("grant slot is busy") from None
         db.execute("PRAGMA synchronous=FULL")
         db.execute("""CREATE TABLE IF NOT EXISTS reservations
             (box TEXT PRIMARY KEY, grant_id TEXT NOT NULL, binding TEXT NOT NULL,
              cents INTEGER NOT NULL, done INTEGER NOT NULL)""")
-        db.execute("BEGIN IMMEDIATE")
         prior = db.execute("SELECT binding,done FROM reservations WHERE box=?", (box,)).fetchone()
-        if prior:
-            if prior != (binding, 1):
-                raise Refused("slot conflict or unresolved provider outcome")
+        # 0: uncertain host apply, 1: finished (including old ledgers).
+        # 2+: host confirmed, plus the number of completed setup steps.
+        if prior and (prior[0] != binding or not 1 <= prior[1] <= 2 + len(setup)):
+            raise Refused("slot conflict or unresolved provider outcome")
+        if prior and prior[1] == 1:
             return rendered
-        plan, cents, handle = prepare(account, box, rendered)
-        check_customers_plan(plan, box, STANDARD)
-        hosts = [c for c in changes(plan) if c["type"] == "linode_instance"]
-        if (len(hosts) != 1 or hosts[0]["address"] != f'module.gateway["{box}"].module.host.linode_instance.gateway'
-                or hosts[0]["change"]["after"].get("type") != g["plan"]):
-            raise Refused("provider plan mismatch")
-        spent, = db.execute("SELECT COALESCE(SUM(cents),0) FROM reservations WHERE grant_id=?",
-                            (grant_id,)).fetchone()
-        if type(cents) is not int or cents <= 0 or spent + cents > g["monthly_usd_cents"]:
-            raise Refused("provider quote exceeds approved monthly spend")
-        current()
-        db.execute("INSERT INTO reservations VALUES(?,?,?,?,0)", (box, grant_id, binding, cents))
-        db.commit()
-        apply(handle)
+        if not prior:
+            plan, cents, handle = prepare(account, box, rendered)
+            check_customers_plan(plan, box, STANDARD)
+            hosts = [c for c in changes(plan) if c["type"] == "linode_instance"]
+            if (len(hosts) != 1 or hosts[0]["address"] != f'module.gateway["{box}"].module.host.linode_instance.gateway'
+                    or hosts[0]["change"]["after"].get("type") != g["plan"]):
+                raise Refused("provider plan mismatch")
+            current()
+            db.execute("BEGIN IMMEDIATE")
+            spent, = db.execute("SELECT COALESCE(SUM(cents),0) FROM reservations WHERE grant_id=?",
+                                (grant_id,)).fetchone()
+            if type(cents) is not int or cents <= 0 or spent + cents > g["monthly_usd_cents"]:
+                raise Refused("provider quote exceeds approved monthly spend")
+            db.execute("INSERT INTO reservations VALUES(?,?,?,?,0)", (box, grant_id, binding, cents))
+            db.commit()
+            apply(handle)
+            db.execute("UPDATE reservations SET done=2 WHERE box=?", (box,))
+            db.commit()
+        for i, step in enumerate(setup):
+            if prior and prior[1] > 2 + i:
+                continue
+            current()
+            step()
+            db.execute("UPDATE reservations SET done=? WHERE box=?", (3 + i, box))
+            db.commit()
         db.execute("UPDATE reservations SET done=1 WHERE box=?", (box,))
         db.commit()
     return rendered
@@ -1605,7 +1622,8 @@ def tick(deps: dict, root, main_sha: str, *, grant_request=None) -> int:
             return 1
         try:
             provision_grant(**grant_request, **deps["grant"])
-        except Refused:
+        except Refused as error:
+            print(f"fixed grant {grant_request}: {error}")
             return 1
         return 0
 
@@ -1735,15 +1753,16 @@ def run_fixed_grant(req, dest, sha, deps):
     def reviewed(_):
         if deps["main"]() != sha or os.path.exists(deps["halt"]):
             raise Refused("main moved or runner halted")
-        return json.loads((Path(dest) / "config" / "fixed-grants" / (gid + ".json")).read_text())
+        grant = json.loads((Path(dest) / "config" / "fixed-grants" / (gid + ".json")).read_text())
+        if type(grant["deploy"]) is not int or grant["deploy"] < 1:
+            raise Refused("invalid grant Deploy record")
+        issue = deps["gh"]("GET", f"/repos/{TRACKER}/issues/{grant['deploy']}")
+        if ("pull_request" in issue or issue.get("state") != "open"
+                or "deploy" not in [label.get("name") for label in issue.get("labels", [])]
+                or f"<!-- fixed-grant:{gid} -->" not in (issue.get("body") or "").splitlines()):
+            raise Refused("missing open grant Deploy record")
+        return grant
     grant = reviewed(gid)
-    if type(grant["deploy"]) is not int or grant["deploy"] < 1:
-        raise Refused("invalid grant Deploy record")
-    issue = deps["gh"]("GET", f"/repos/{TRACKER}/issues/{grant['deploy']}")
-    if ("pull_request" in issue or issue.get("state") != "open"
-            or "deploy" not in [label.get("name") for label in issue.get("labels", [])]
-            or f"<!-- fixed-grant:{gid} -->" not in (issue.get("body") or "").splitlines()):
-        raise Refused("missing open grant Deploy record")
     def inventory(account):
         folder = Path(dest) / CUSTOMERS
         existing = (folder / (account + ".yaml")).read_text()
@@ -1767,20 +1786,33 @@ def run_fixed_grant(req, dest, sha, deps):
         return plan, quote["monthly_usd_cents"], name
     def apply(name):
         tofu(dest, stack, "apply", "-input=false", "-no-color", name)
+    def verify_host():
         _, after = saved_plan(tofu, dest, stack, f"grant-{gid}-{box}-after", deps["state"])
         if changes(after):
             raise Refused("grant plan not empty after apply")
+    def list_current():
         with deps["console_lock"]():
-            list_box(tofu, dest, f"grant-{gid}-{box}", box, grant["account"], deps["state"])
-        deps["keycloak_new_box"](grant["account"], box, grant["recipient"])
-        deps["backup_key"](box, sha)
-        for mode in ("apply", "restore-test"):
-            if deps["gateway"](mode, box, sha):
-                raise Refused("grant gateway build or restore test failed")
-        comment(deps["gh"], grant["deploy"], f"Fixed grant {gid}, slot {box}, at {sha}: restore test passed.")
+            current_sha = deps["main"]()
+            with deps["checkout"](current_sha) as tree:
+                latest = Path(tree) / "config" / "fixed-grants" / (gid + ".json")
+                if json.loads(latest.read_text()) != grant:
+                    raise Refused("grant changed while waiting for console lock")
+                path = Path(tree) / CUSTOMERS / (grant["account"] + ".yaml")
+                if parse(path.read_text(), grant["account"]).get(box) != {
+                        "grant": gid, "agent_name": grant["slots"][box]}:
+                    raise Refused("slot changed on main")
+                list_box(tofu, tree, f"grant-{gid}-{box}", box, grant["account"], deps["state"])
+    def gateway(mode):
+        if deps["gateway"](mode, box, sha):
+            raise Refused("grant gateway build or restore test failed")
+    setup = (verify_host, list_current,
+             lambda: deps["keycloak_new_box"](grant["account"], box, grant["recipient"]),
+             lambda: deps["backup_key"](box, sha), lambda: gateway("apply"),
+             lambda: gateway("restore-test"),
+             lambda: comment(deps["gh"], grant["deploy"], f"Fixed grant {gid}, slot {box}, at {sha}: restore test passed."))
     return tick({"grant": dict(reviewed=reviewed, owner=lambda account: grant["recipient"]
                                if deps["owner"](account, grant["recipient"]) is True else None,
-                               inventory=inventory, clock=time.time, prepare=prepare, apply=apply,
+                               inventory=inventory, clock=time.time, prepare=prepare, apply=apply, setup=setup,
                                ledger=os.path.join(deps["state"], "grant-reservations.sqlite"))},
                 dest, sha, grant_request=req)
 

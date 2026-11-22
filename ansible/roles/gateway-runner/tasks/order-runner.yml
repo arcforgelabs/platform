@@ -29,7 +29,7 @@
     owner: root
     group: root
     mode: "0644"
-  loop: ["platform-order-runner@.service", "platform-order-runner@.timer"]
+  loop: ["platform-order-runner@.service", "platform-order-runner@.timer", "platform-fixed-grant@.timer"]
   register: platform_order_runner_units
 
 # Before the pool there was one runner unit. Its timer must never run beside
@@ -124,25 +124,52 @@
     - platform_order_runner_enabled
     - platform_order_runner_gates.stdout_lines is defined
 
-# Start after the role releases its exclusive lock. The selected slot and
-# all financial terms must separately match reviewed main at execution.
-- name: Queue explicitly selected fixed grant slots
-  ansible.builtin.command:
-    argv:
-      - systemd-run
-      - --no-block
-      - --collect
-      - "--unit=platform-grant-{{ item.grant_id }}-{{ item.box }}"
-      - "{{ platform_libexec_dir }}/platform-order-runner"
-      - grant
-      - "{{ item.grant_id }}"
-      - "{{ item.box }}"
+# The timer instance runs only a concrete service rendered for a reviewed pair.
+- name: Validate fixed grant slot identifiers before using them in paths
+  ansible.builtin.assert:
+    that:
+      - item.grant_id is match('^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\Z')
+      - item.box is match('^b[0-9a-hjkmnp-tv-z]{5}\Z')
   loop: "{{ platform_fixed_grant_slots }}"
-  when:
-    - platform_order_runner_enabled
-    - not ansible_check_mode
-    - item.grant_id is match('^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')
-    - item.box is match('^b[0-9a-hjkmnp-tv-z]{5}$')
+
+- name: Determine the selected fixed grant instances
+  ansible.builtin.set_fact:
+    platform_grant_instances: "{{ platform_fixed_grant_slots | map(attribute='grant_id') | zip(platform_fixed_grant_slots | map(attribute='box')) | map('join', '-') | list if platform_order_runner_enabled else [] }}"
+
+- name: Find previously installed fixed grant services
+  ansible.builtin.find:
+    paths: /etc/systemd/system
+    patterns: 'platform-fixed-grant@*.service'
+    file_type: file
+  register: platform_grant_installed
+
+- name: Remove dispatch for withdrawn slots
+  ansible.builtin.include_tasks: withdraw-fixed-grant.yml
+  loop: "{{ platform_grant_installed.files }}"
+  loop_control:
+    loop_var: grant_file
+  vars:
+    grant_unit: "{{ grant_file.path | basename | splitext | first }}"
+  when: grant_unit.split('@')[1] not in platform_grant_instances
+
+- name: Install the selected fixed grant services
+  ansible.builtin.template:
+    src: platform-fixed-grant.service.j2
+    dest: "/etc/systemd/system/platform-fixed-grant@{{ item.grant_id }}-{{ item.box }}.service"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ platform_fixed_grant_slots }}"
+  when: platform_order_runner_enabled
+  register: platform_grant_services
+
+- name: Schedule durable fixed grant retries
+  ansible.builtin.systemd_service:
+    name: "platform-fixed-grant@{{ item }}.timer"
+    enabled: true
+    state: started
+    daemon_reload: "{{ platform_grant_services is changed or platform_order_runner_units is changed }}"
+  loop: "{{ platform_grant_instances }}"
 
 # Stage 7 with no person (#812 Route A): with this marker, the order runner
 # and platform-order-setup backup-key mint each box's backup key with the
