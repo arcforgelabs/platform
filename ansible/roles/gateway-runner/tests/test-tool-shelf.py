@@ -313,6 +313,19 @@ class ToolShelf(unittest.TestCase):
         self.assertEqual(current.resolve(), active_cache.parents[2])
         active_cache.write_bytes(active_cache.read_bytes()[:-len(b"unexpected trailer")])
         clawhub = current.resolve()
+        binding = {**selected, "platform_runner_release": "binding-field-1666"}
+        host.run(repo, binding, play)
+        self.assertEqual(
+            {f"{sub(item)}/{item['dest']}" for item in tools
+             if host.shelf(host.current(), item).read_bytes()
+             != (clawhub / sub(item) / item['dest']).read_bytes()},
+            {"sbin/platform-customer-gateway"},
+        )
+        self.assertIn(b"c235hc own-state binding mismatch:", host.shelf(host.current(), next(
+            item for item in tools if item['dest'] == 'platform-customer-gateway')).read_bytes())
+        self.assertRegex(host.run(repo, binding, play), r"changed=0\s")
+        current.unlink()
+        current.symlink_to(clawhub)
         pilot = {**selected, "platform_runner_release": "docs-site-openbao-install"}
         fixed = [host.fixed(item) for item in tools]
         links = {path: os.readlink(path) for path in fixed if path.is_symlink()}

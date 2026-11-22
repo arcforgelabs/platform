@@ -16,7 +16,7 @@ class LookupModule(LookupBase):
     def run(self, terms, variables=None, **kwargs):
         name, repo_root = terms
         if name not in ('octopool-1626', 'clawhub-allowlist', 'bubblewrap-audit-1628', 'docs-site-openbao-install',
-                        'boat-key-1645', 'roboforge-binding-repair-1585'):
+                        'boat-key-1645', 'roboforge-binding-repair-1585', 'binding-field-1666'):
             raise AnsibleError(f'Unknown gateway runner release: {name}')
         role = Path(__file__).resolve().parents[1]
         release = role / 'releases' / 'octopool-1626'
@@ -67,6 +67,21 @@ class LookupModule(LookupBase):
                 path = output / relative
                 if sha256(path.read_bytes()).hexdigest() != digest:
                     raise AnsibleError(f'{name}: unexpected audit content for {path.name}')
+        if name == 'binding-field-1666':
+            previous = shelf
+            helper = output / 'files/platform-customer-gateway'
+            previous_checksums = {'platform-customer-gateway': sha256(helper.read_bytes()).hexdigest()}
+            binding = role / 'releases' / name / 'release.patch'
+            subprocess.run(['/usr/bin/patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', binding],
+                           cwd=output, check=True, stdout=subprocess.PIPE)
+            if sha256(helper.read_bytes()).hexdigest() != 'ba3b90720e4dbb146812b7b51dc3fede6a47fcfb7913ddee24fc11c0ee180903':
+                raise AnsibleError(f'{name}: unexpected release content for platform-customer-gateway')
+            paths['platform-customer-gateway'] = str(helper)
+            manifest = ''.join(
+                f"{item['dir']}/{item['dest']} {item['mode']} "
+                f"{sha256(Path(paths[item['dest']]).read_bytes()).hexdigest()};"
+                for item in tools + [dict(t, dir='sbin', mode='0755') for t in scripts])
+            shelf = sha256(manifest.encode()).hexdigest()[:40]
         private_tool = None
         if name == 'docs-site-openbao-install':
             # The reader is called through platform-tofu's pinned shelf path.
