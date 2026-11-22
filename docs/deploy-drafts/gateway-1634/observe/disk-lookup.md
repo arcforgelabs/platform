@@ -1,0 +1,16 @@
+# Offline lookup investigation — no hosted proof
+
+**Observed boundary.** The dispatch owner reported that run `45012897599` (`b54a192c`) timed out on the **first** `debugfs -R 'stat /'`, before a guest boot or receipt. Its code had built a separate read-only partition slice and allowed 5 s per `stat`. The earlier successful `05b02714` audit used normal read-only `debugfs` on a **raw regular file with `?offset=<partition start in bytes>`**, with 60 s allowed per command. It inspected `/var/lib/dpkg/status` and read that inode, not `/` or these 41 directories. These were not equivalent operations or timing measurements.
+
+**Local comparison.** Neither the signed cloud disk nor the hosted worker was used. With e2fsprogs 1.47.0, the old `disk_rows()` returned all 41 rows on a 6 GiB sparse synthetic ext4 partition file in 0.31 s. The repaired lookup returned 41 rows in 0.42 s on a separate sparse GPT disk of 3,758,096,384 logical bytes (2,068,480 bytes allocated), with ext4 at 1 MiB. On the latter file, seven sequential `stat /` probes per condition gave these wall-time medians in milliseconds:
+
+| read-only mode | no pager variables | explicit `/bin/cat` |
+|---|---:|---:|
+| normal | 4.8 | 3.4 |
+| `-c` | 3.0 | 3.2 |
+
+Positive metadata and exact missing-name diagnostics agreed across both modes and pager settings. This is a small synthetic namespace on a local filesystem, not representative guest content, hosted I/O or a cold-cache benchmark. The old timeout did not reproduce. **Cause unknown**: none of the measurements establishes a stalled pager, expensive bitmaps, storage contention, or that 60 s would have sufficed on the failed worker.
+
+**Choice.** Reuse the audited libext2fs raw byte-offset interface, check GPT/clean root and filesystem block count against the partition extent, retain the fixed single-Linux-partition rule, and do not create a partition copy. Use ordinary `debugfs -R` (never `-w`). `-c` forces read-only but skips the initial inode and group bitmap reads; successful lookup in that mode cannot attest those bitmaps were read or valid. There is no evidence to justify it as a fallback. Normal `stat` is not a full filesystem consistency check either. Pin both pager variables to `/bin/cat` with stdin disconnected. Keep the proven 60 s single-command ceiling and one monotonic 90 s budget for **all** 41 lookups, not 41 retries. Nonzero exit, timeout, ambiguity, symlink, bad type, unreadable data, extra diagnostics or malformed output abort the inventory. Only the exact missing-name diagnostic for the requested non-root path can produce `kind:absent`; absence supplies no permission tuple. Never boot following a failed disk inventory.
+
+**Repeatable local checks:** `python3 -B -m unittest -v test_disk_lookup` here. They exercise a 3.5 GiB sparse ext4/GPT, both debugfs modes, pager and deadline behavior, wrong offsets and filesystem extent refusal, strict errors and missing paths. Real debugfs follows intermediate symlinks when given a nested pathname directly; the test verifies our allowlisted parent-first loop rejects the symlink itself **before issuing any descendant lookup**. Separate small-image tests check unchanged disk digest before/after. No network, mount, guest, spend or workflow change is part of this repair.
