@@ -34,7 +34,23 @@ These lines are outside this repository. Each needs its own pull request in its 
 | arcforgelabs/tools `docs/AGENTS.shared.md` line 34 | `After two identical tool failures without new evidence, or 10 minutes without progress, change to another authorized route. No blind retries, and no bypass of a guard.` | "No blind retries" again forbids a CI rerun. "Change to another route" can read as "stop this route". |
 | arcforgelabs/tools `docs/AGENTS.shared.md` line 35 | `When the behavior is proven and the required checks are green, finish. Do not add optional proof or extra scope.` | "Finish" after one green step. |
 | Project memory, rule "NO RED RE-PUSH" (16 Nov) | `every thread runs the failing check LOCALLY first and pushes only when it passes` | A mirror 502 cannot run locally, so the push never happens. This rule is for Claude threads; check if Arc also has a copy. |
-| Haven: Arc's workspace `AGENTS.md`, `SOUL.md` and installed skills | Not read yet. | Read them from a new probe Arc session and add their lines to this list. |
+
+## Arc workspace on Haven (changed by Arc, 22 Nov)
+
+A probe Arc session read Arc's workspace on Haven (OpenClaw 2026.11.10-beta.1). Arc made these edits itself. Backups and the exact removed text are in `~/.openclaw/workspace/PERSISTENCE-REGISTER.md` on Haven.
+
+| # | File on Haven | Removed text (summary) | Why it limits persistence | State |
+|---|---|---|---|---|
+| H1 | `SOUL.md` line 50 | "Silence is a response ... Use the platform's silent-reply mechanism." | A silent reply ends the turn like any other reply. | Removed |
+| H2 | `AGENTS.md` line 154 | "Stay quiet (NO_REPLY) when: it is 23:00-08:00 unless urgent; ... the last check was less than 30 minutes ago." | Quiet hours stop proactive follow-up for 9 hours. | Removed |
+| H3 | `AGENTS.md` line 156 | "When reach-out and quiet conditions both apply, stay quiet." | Same as H2. | Removed |
+| H4 | workshop skill `defect-investigation/SKILL.md` line 83 | "Stop when the original behavior and required checks pass; do not add optional proof without a specific unresolved risk." | Same as row 6. | Not changed: Skill Workshop must apply it |
+
+Arc found no general CI rerun ban and no "finish after one green check" line in its active workspace files.
+
+### Runtime setting found on Haven
+
+`agents.entries.arc.tools.exec.notifyOnExit = false`. The OpenClaw default is `true`. With `false`, a background command such as `gh run watch` does not wake Arc when it ends. So "I will wait for CI" has no wake. This is the most direct cause of the 4-hour CI wait. Changing it is a live config change and waits for Samuel's choice.
 
 ## Gates kept (Samuel's firm rules)
 
@@ -52,8 +68,8 @@ These limit actions, not persistence. They stay unless Samuel says otherwise. An
 
 The instruction lines are one cause. The runtime is a second cause.
 
-1. **No Goal, so a normal reply ends the work.** In OpenClaw a turn ends when the model sends a reply with no tool call. Nothing starts the next turn until a person writes, or an event arrives. A session [Goal](../vendor/openclaw/docs/tools/goal.md#automatic-continuation) adds a hidden "advance the goal" turn after each normal reply. Automatic Goal continuation came in OpenClaw 2026.10.10. Haven was on 2026.10.9 when the A2A check ran (tofu/arc-a2a/README.md). Check the version now.
-2. **"I will wait for CI" has no wake.** A plain wait ends the turn. Only a background `exec` with `tools.exec.notifyOnExit` (default true), for example `gh run watch`, or a Goal, brings the session back ([exec docs](../vendor/openclaw/docs/tools/exec.md)).
+1. **No Goal, so a normal reply ends the work.** In OpenClaw a turn ends when the model sends a reply with no tool call. Nothing starts the next turn until a person writes, or an event arrives. A session [Goal](../vendor/openclaw/docs/tools/goal.md#automatic-continuation) adds a hidden "advance the goal" turn after each normal reply. Haven and RoboForge run OpenClaw 2026.11.10-beta.1, which has automatic Goal continuation. The lane sessions did not set a Goal.
+2. **"I will wait for CI" has no wake.** A plain wait ends the turn. Only a background `exec` with `tools.exec.notifyOnExit` (default true, but set to false for Arc on Haven), for example `gh run watch`, or a Goal, brings the session back ([exec docs](../vendor/openclaw/docs/tools/exec.md)).
 3. **Model fallback.** OpenAI sign-in fails in several Arc sessions, so they run on Grok. A terminal model error or timeout also pauses a Goal. Fix the OpenAI sign-in, then compare.
 4. **Gateway lock wait.** A gateway job stops after one hour of lock wait (`LOCK_WAIT`, [gateway access](gateway-access.md)). This is by design; the agent must start the job again.
 
