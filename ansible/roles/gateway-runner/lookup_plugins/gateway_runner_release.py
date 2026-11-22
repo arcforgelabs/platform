@@ -1,4 +1,4 @@
-"""Resolve the selected role inputs from the retained #1607 checkout and one overlay."""
+"""Resolve the selected role inputs from the retained #1607 checkout and checked overlays."""
 from hashlib import sha256
 from pathlib import Path
 import shutil
@@ -15,7 +15,7 @@ from ansible.plugins.lookup import LookupBase
 class LookupModule(LookupBase):
     def run(self, terms, variables=None, **kwargs):
         name, repo_root = terms
-        if name not in ('octopool-1626', 'clawhub-allowlist'):
+        if name not in ('octopool-1626', 'clawhub-allowlist', 'bubblewrap-audit-1628', 'docs-site-openbao-install'):
             raise AnsibleError(f'Unknown gateway runner release: {name}')
         role = Path(__file__).resolve().parents[1]
         release = role / 'releases' / 'octopool-1626'
@@ -47,12 +47,60 @@ class LookupModule(LookupBase):
         shelf = '4386f01ca91031c70b9b770cb719bdba5a3c588d'
         previous = '16613ed291fabe040774b454d504f9cff45e87e3'
         previous_checksums = {'platform-customer-gateway': '874bd922c1abefb7e717d1ad93b4920491b5fea03a009456dd981ff072063b5d'}
-        if name == 'clawhub-allowlist':
+        if name != 'octopool-1626':
             previous, shelf = shelf, '9a68d104aa262c526dcb5e37db71aff693dbec54'
             previous_checksums = {'platform-tofu': '785ce9309b8e126bcb2b5470214bd81130c449c8124fa40d1250a541c48d6701'}
             wrapper = role / 'files/platform-tofu'
             if sha256(wrapper.read_bytes()).hexdigest() != '3088491e4bfef4aa791324bce5272b868b12287ea7b04bdccaae13aee2f1e991':
                 raise AnsibleError(f'{name}: unexpected platform-tofu content')
             paths['platform-tofu'] = str(wrapper)
+        if name == 'bubblewrap-audit-1628':
+            previous, shelf = shelf, '63038a8c37e3e59c8bce2a93946ccd5e35e4f3ae'
+            previous_checksums = {'platform-customer-gateway': sources['platform-customer-gateway'][1]}
+            audit = role / 'releases' / name
+            subprocess.run(['/usr/bin/patch', '--batch', '--forward', '--fuzz=0', '-p1',
+                            '-i', audit / 'release.patch'],
+                           cwd=output, check=True, stdout=subprocess.PIPE)
+            for line in (audit / 'SHA256SUMS').read_text().splitlines():
+                digest, relative = line.split()
+                path = output / relative
+                if sha256(path.read_bytes()).hexdigest() != digest:
+                    raise AnsibleError(f'{name}: unexpected audit content for {path.name}')
+        private_tool = None
+        if name == 'docs-site-openbao-install':
+            # The reader is called through platform-tofu's pinned shelf path.
+            # It needs no fixed link and is not an operator command.
+            previous = shelf
+            private_tool = 'platform-stack-keys'
+            tool = dict(src='ansible/roles/gateway-runner/files/platform-stack-keys',
+                        dir='libexec', dest=private_tool, mode='0700')
+            tools = [*tools, tool]
+            previous_checksums = {}
+            repository = Path(repo_root).resolve()
+            pilot_place_key = output / 'place-key'
+            shutil.copyfile(base / 'scripts/gateway/place-key', pilot_place_key)
+            subprocess.run(['/usr/bin/patch', '--batch', '--forward', '--fuzz=0', '-p1',
+                            '-i', role / 'releases' / name / 'place-key.patch'],
+                           cwd=output, check=True, stdout=subprocess.PIPE)
+            pilot_paths = {
+                private_tool: (role / 'files/platform-stack-keys',
+                               '9131e9eaf97aa980427b935268d3e8507e82f7d0eaf58dda3e0e5558885cd31e'),
+                'place-key': (pilot_place_key,
+                              'cfbbc288718c9704284ce7476ef775352359ab6c27dd2c233076bd69d7a95492'),
+                'mint-token': (repository / 'scripts/cloudflare/mint-token',
+                               '5a398091e085bbcfe50c3ecfe64ae0937417bc779aef3d614ce923959e4b846b'),
+            }
+            for key, (path, digest) in pilot_paths.items():
+                if sha256(path.read_bytes()).hexdigest() != digest:
+                    raise AnsibleError(f'{name}: unexpected release content for {key}')
+                if key in paths:
+                    previous_checksums[key] = sha256(Path(paths[key]).read_bytes()).hexdigest()
+                paths[key] = str(path)
+            manifest = ''.join(
+                f"{item['dir']}/{item['dest']} {item['mode']} "
+                f"{sha256(Path(paths[item['dest']]).read_bytes()).hexdigest()};"
+                for item in tools + [dict(t, dir='sbin', mode='0755') for t in scripts])
+            shelf = sha256(manifest.encode()).hexdigest()[:40]
         return [dict(sources=paths, tools=tools, scripts=scripts, plain=defaults['platform_shelf_plain'],
-                     shelf=shelf, previous=previous, previous_checksums=previous_checksums)]
+                     shelf=shelf, previous=previous, previous_checksums=previous_checksums,
+                     private_tool=private_tool)]
