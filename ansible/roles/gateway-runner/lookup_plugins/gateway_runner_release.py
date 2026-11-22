@@ -77,10 +77,15 @@ class LookupModule(LookupBase):
             tools = [*tools, tool]
             previous_checksums = {}
             repository = Path(repo_root).resolve()
+            pilot_place_key = output / 'place-key'
+            shutil.copyfile(base / 'scripts/gateway/place-key', pilot_place_key)
+            subprocess.run(['/usr/bin/patch', '--batch', '--forward', '--fuzz=0', '-p1',
+                            '-i', role / 'releases' / name / 'place-key.patch'],
+                           cwd=output, check=True, stdout=subprocess.PIPE)
             pilot_paths = {
                 private_tool: (role / 'files/platform-stack-keys',
                                '9131e9eaf97aa980427b935268d3e8507e82f7d0eaf58dda3e0e5558885cd31e'),
-                'place-key': (repository / 'scripts/gateway/place-key',
+                'place-key': (pilot_place_key,
                               'cfbbc288718c9704284ce7476ef775352359ab6c27dd2c233076bd69d7a95492'),
                 'mint-token': (repository / 'scripts/cloudflare/mint-token',
                                '5a398091e085bbcfe50c3ecfe64ae0937417bc779aef3d614ce923959e4b846b'),
