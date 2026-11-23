@@ -10,25 +10,29 @@ export function SidebarLive() {
   const { data: claws, isError } = useClaws()
   const total = claws?.length ?? 0
   const online = claws?.filter((c) => c.status === 'online').length ?? 0
-  const down = total - online
-  const ok = !isError && down === 0
-  const line = isError
-    ? 'Status unknown'
-    : total === 0
-      ? 'No agents yet'
-      : down === 0
-        ? 'All agents online'
-        : `${down} ${down === 1 ? 'agent' : 'agents'} offline`
+  // An agent with no status has not reported one: it is not offline.
+  const known = claws?.filter((c) => c.status).length ?? 0
+  const down = known - online
+  const shown = known ? String(online) : '–'
+  const ok = !isError && known > 0 && down === 0
+  const line =
+    isError || (total > 0 && known === 0)
+      ? 'Status unknown'
+      : total === 0
+        ? 'No agents yet'
+        : down === 0
+          ? 'All agents online'
+          : `${down} ${down === 1 ? 'agent' : 'agents'} offline`
 
   if (state === 'collapsed' && !isMobile)
     return (
       <div
         className='flex w-8 flex-col items-center gap-1 py-2 text-muted-foreground'
-        title={`${online} agents online. ${line}.`}
+        title={`${shown} agents online. ${line}.`}
       >
         <Bot className='size-4' />
         <span className='font-number text-xl leading-none font-medium text-strong tabular-nums'>
-          {online}
+          {shown}
         </span>
         <span
           className={`mt-1 size-1.5 rounded-full ${ok ? 'bg-ok' : 'bg-warn'}`}
@@ -45,7 +49,7 @@ export function SidebarLive() {
           </span>
           <span className='flex items-center gap-1.5'>
             <span className='font-number text-3xl leading-none font-medium text-strong tabular-nums'>
-              {online}
+              {shown}
             </span>
             <Bot className='size-4 text-muted-foreground' />
           </span>

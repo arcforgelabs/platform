@@ -96,8 +96,12 @@ function Hero() {
       {claw ? (
         <>
           <h2 className='text-2xl font-normal'>
-            {claw.label}{' '}
-            {claw.status === 'online' ? 'is ready' : `is ${claw.status}`}
+            {claw.label}
+            {claw.status === 'online'
+              ? ' is ready'
+              : claw.status
+                ? ` is ${claw.status}`
+                : ''}
           </h2>
           <p className='mt-1 mb-4 max-w-sm opacity-80'>
             Open your agent to give it a task. You sign in with your Arc Forge
@@ -190,7 +194,8 @@ function Stat({
 
 function AgentsTile() {
   const { data: claws } = useClaws()
-  if (!claws) return null
+  // No box reports a status yet: hide the tile, not a false 0.
+  if (!claws || !claws.some((c) => c.status)) return null
   const online = claws.filter((c) => c.status === 'online').length
   return (
     <Link

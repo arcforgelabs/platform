@@ -103,6 +103,16 @@ describe('Agents page', () => {
       .toBeVisible()
   })
 
+  it('counts an agent that reports no status as unknown, not offline', async () => {
+    const quiet: Claw[] = [
+      { name: 'ops', label: 'Acme ops', url: 'https://ops.example.test/' },
+    ]
+    const s = await renderRoute('/agents', { claws: quiet })
+    await expect
+      .element(s.getByRole('button', { name: /^Offline\s*0$/ }))
+      .toBeVisible()
+  })
+
   it('finds an agent by name and keeps the list view on this device', async () => {
     const two: Claw[] = [
       ...claws,
