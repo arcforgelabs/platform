@@ -32,6 +32,7 @@ import {
   type KeycloakEnv,
 } from './keycloak'
 import { handleAccounts } from './routes/accounts'
+import { handleActivity } from './routes/activity'
 import { claimAdoptedOrders, handleAdoptions } from './routes/adoptions'
 import { handleBackups, IMPORT_PART, IMPORT_PART_BYTES } from './routes/backups'
 import { handleBilling } from './routes/billing'
@@ -75,6 +76,7 @@ const routes: Route[] = [
   handleAdoptions,
   handleStaffAccounts,
   handleStaffPeople,
+  handleActivity,
   handleCancelFeedback,
   handleTeam,
   handleBoxes,

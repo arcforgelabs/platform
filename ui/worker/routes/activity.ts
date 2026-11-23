@@ -1,0 +1,63 @@
+// The account's Activity list (Citadel step 4: Samuel picked "customers see
+// staff actions"). GET /api/accounts/:id/activity -> {activity: [...]}
+// The last 50 audit rows, newest first, for the account's Owners and Admins.
+// A change made by Arc Forge staff shows as "Arc Forge support" with the
+// staff member's first name, so the customer always sees when we acted.
+import { ACCOUNT_ID } from '../access'
+import { authorize } from '../authz'
+import { json, type Route } from './context'
+
+const PATH = /^\/api\/accounts\/([a-z0-9]{6})\/activity$/
+// Staff-only routes that wrote their rows before Citadel named staff rows
+// "staff.*" (routes/grants.ts, routes/adoptions.ts).
+const STAFF_ACTIONS = new Set(['grant.set', 'grant.remove', 'order.adopt'])
+
+type Row = { actor_uid: string; action: string; target: string; at: number }
+
+export const handleActivity: Route = async (request, ctx) => {
+  const m = PATH.exec(ctx.url.pathname)
+  if (!m) return null
+  const id = m[1]
+  if (!ACCOUNT_ID.test(id) || !ctx.dir) return json({ error: 'not found' }, 404)
+  await authorize(ctx.dir, ctx.identity, id, 'members.invite')
+  if (request.method !== 'GET')
+    return json({ error: 'method not allowed' }, 405)
+  if (!ctx.db) return json({ activity: [] })
+  const rows = (
+    await ctx.db
+      .prepare(
+        'SELECT actor_uid, action, target, at FROM account_audit WHERE account_id = ? ORDER BY at DESC, id DESC LIMIT 50'
+      )
+      .bind(id)
+      .all<Row>()
+  ).results
+  const names = new Map<string, string>()
+  for (const p of await ctx.dir.members(id)) names.set(p.uid, p.name)
+  const staff = new Map<string, string>()
+  if (ctx.staffAccount && ctx.staffAccount !== id)
+    for (const p of await ctx.dir.members(ctx.staffAccount))
+      staff.set(p.uid, p.name.split(' ')[0])
+  return json({
+    activity: rows.map((r) => {
+      const byStaff =
+        r.action.startsWith('staff.') ||
+        STAFF_ACTIONS.has(r.action) ||
+        (staff.has(r.actor_uid) && !names.has(r.actor_uid))
+      const who = byStaff
+        ? `Arc Forge support${staff.get(r.actor_uid) ? ` (${staff.get(r.actor_uid)})` : ''}`
+        : (names.get(r.actor_uid) ?? 'A former member')
+      // A person's ID in the target reads as their name.
+      const target = r.target.replace(
+        /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g,
+        (uid) => names.get(uid) ?? uid
+      )
+      return {
+        at: r.at,
+        action: r.action.replace(/^staff\./, ''),
+        target,
+        by: who,
+        staff: byStaff,
+      }
+    }),
+  })
+}
