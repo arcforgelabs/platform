@@ -38,8 +38,11 @@ locals {
   # catalogue gives it; a person never chooses it). A team server is one bare
   # metal host with the same edge. Any other value goes to
   # module.gateway, which refuses it.
+  # A team cloud box (plan Team) is one Vultr cloud instance with a block
+  # volume for worktrees, with the same edge.
   team_boxes     = { for k, b in local.state_boxes : k => b if try(b.build, "standard") == "team-server" }
-  standard_boxes = { for k, b in local.state_boxes : k => b if !contains(keys(local.team_boxes), k) }
+  cloud_boxes    = { for k, b in local.state_boxes : k => b if try(b.build, "standard") == "team-cloud" }
+  standard_boxes = { for k, b in local.state_boxes : k => b if !contains(concat(keys(local.team_boxes), keys(local.cloud_boxes)), k) }
 
   # Every customer's support address joins the one shared group.
   support_emails = sort(distinct([for c in local.customers : c.support_email]))
@@ -205,6 +208,31 @@ module "gateway" {
 module "team_server" {
   source   = "../modules/team-server"
   for_each = local.team_boxes
+
+  client_id          = each.value.account
+  box_id             = each.key == each.value.account ? null : each.key
+  instance           = try(each.value.instance, "01")
+  login              = each.value.login
+  staff_email_domain = try(each.value.staff.email_domain, "")
+  staff_emails       = try(each.value.staff.emails, [])
+  agent_name         = each.value.agent_name
+
+  support_group_id       = local.support_group_id
+  account_id             = var.account_id
+  zone_id                = data.cloudflare_zone.space.zone_id
+  zone_name              = var.zone_name
+  team_name              = var.team_name
+  identity_provider_id   = local.idp_by_login[each.value.login]
+  gateway_ssh_public_key = var.gateway_ssh_public_key
+  build_service_token_id = local.build_token_id
+  support_until          = local.grant_ok[each.key] ? timeadd("${substr(tostring(each.value.support_access.until), 0, 10)}T00:00:00Z", "24h") : null
+}
+
+# A team cloud box: the same inputs and names, one Vultr cloud instance and
+# its worktree volume. Keep this call in step with module.team_server above.
+module "team_cloud" {
+  source   = "../modules/team-cloud"
+  for_each = local.cloud_boxes
 
   client_id          = each.value.account
   box_id             = each.key == each.value.account ? null : each.key

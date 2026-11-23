@@ -10,6 +10,8 @@ Layouts and what the plan does:
   mounted      the mount exists                       -> nothing
   made         our filesystem exists, not mounted     -> mount it
   spare-disks  two or more empty disks of one size    -> Btrfs raid1 on them
+  block-volume one empty disk, only with --single-volume (a team cloud box:
+               the provider's block volume)            -> Btrfs on it
   full-root    mirrored root uses the whole disks     -> a Btrfs image file on
                root, only when the role gives a size (--image-gib); else refuse
   spare-space  root disks have unpartitioned space    -> refuse (no step yet)
@@ -43,7 +45,7 @@ def _mounts(node):
     return [m for m in (node.get('mountpoints') or []) if m]
 
 
-def plan(lsblk, root_avail, worktree_fstype, image_gib=0, image_exists=False):
+def plan(lsblk, root_avail, worktree_fstype, image_gib=0, image_exists=False, single_volume=False):
     """Return the plan for one host. Pure: no command, no file access."""
     def refuse(layout, reason):
         return {'layout': layout, 'action': 'refuse', 'reason': reason}
@@ -85,6 +87,14 @@ def plan(lsblk, root_avail, worktree_fstype, image_gib=0, image_exists=False):
         return {'layout': 'spare-disks', 'action': 'make', 'devices': devices, 'fstab': fstab,
                 'mkfs': ['mkfs.btrfs', '--label', LABEL, '--data', 'raid1', '--metadata', 'raid1'] + devices,
                 'reason': 'Btrfs raid1 on the empty disks ' + ', '.join(devices)}
+    # A team cloud box (build team-cloud) has one root disk and one block
+    # volume. The provider keeps the volume's copies, so the filesystem on it
+    # is not mirrored here. Only the role turns this on, for that build.
+    if single_volume and len(empty) == 1:
+        device = empty[0]['path']
+        return {'layout': 'block-volume', 'action': 'make', 'devices': [device], 'fstab': fstab,
+                'mkfs': ['mkfs.btrfs', '--label', LABEL, device],
+                'reason': f'Btrfs on the empty block volume {device}'}
     if not root_mirrored:
         return refuse('not-mirrored', 'root is not on a raid1 array, so no layout here is mirrored')
     if len(empty) == 1:
@@ -117,11 +127,12 @@ def _json(argv):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--image-gib', type=int, default=0)
+    parser.add_argument('--single-volume', action='store_true')
     args = parser.parse_args()
     lsblk = _json(['lsblk', '--json', '--bytes', '--output', 'NAME,PATH,SIZE,TYPE,FSTYPE,LABEL,MOUNTPOINTS'])
     root = (_json(['findmnt', '--json', '--bytes', '--mountpoint', '/', '--output', 'AVAIL']).get('filesystems') or [{}])[0]
     work = (_json(['findmnt', '--json', '--mountpoint', MOUNT, '--output', 'FSTYPE']).get('filesystems') or [{}])[0]
-    json.dump(plan(lsblk, int(root.get('avail') or 0), work.get('fstype'), args.image_gib, os.path.exists(IMAGE)), sys.stdout)
+    json.dump(plan(lsblk, int(root.get('avail') or 0), work.get('fstype'), args.image_gib, os.path.exists(IMAGE), args.single_volume), sys.stdout)
 
 
 if __name__ == '__main__':

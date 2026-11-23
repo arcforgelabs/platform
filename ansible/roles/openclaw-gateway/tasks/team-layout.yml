@@ -1,11 +1,12 @@
 ---
-# A team server from the catalogue (build: team-server) gets its
+# A team server from the catalogue (build: team-server or team-cloud) gets its
 # worktree filesystem here, before the storage check. Nobody runs a command by
 # hand on a customer box. files/team-layout-plan.py reads the disks and gives
 # one plan; a layout it does not know is refused and the host stays unchanged.
 - name: Plan the team worktree filesystem
   ansible.builtin.script:
-    cmd: "team-layout-plan.py --image-gib {{ openclaw_gateway_team_worktrees_image_gib | int }}"
+    # A team cloud box has one block volume for worktrees (tofu/modules/team-cloud).
+    cmd: "team-layout-plan.py --image-gib {{ openclaw_gateway_team_worktrees_image_gib | int }}{{ ' --single-volume' if (openclaw_gateway_customer | default({})).build | default('standard') == 'team-cloud' else '' }}"
     executable: python3
   register: team_layout_run
   changed_when: false

@@ -77,7 +77,8 @@ provider "linode" {
   token = var.linode_token
 }
 
-# Only a team server (modules/team-server) uses Vultr. The provider needs a
+# Only a team server (modules/team-server) and a team cloud box
+# (modules/team-cloud) use Vultr. The provider needs a
 # value even when the plan holds no Vultr resource; the variable's default is
 # a placeholder, and such a plan calls no Vultr API.
 provider "vultr" {

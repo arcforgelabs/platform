@@ -3,7 +3,7 @@
 # state lists only its own boxes: the own state of a box lists that one box.
 output "gateways" {
   value = {
-    for k, g in merge(module.gateway, module.team_server) : k => {
+    for k, g in merge(module.gateway, module.team_server, module.team_cloud) : k => {
       account         = g.account
       hostname        = g.hostname
       widget_hostname = g.widget_hostname
@@ -27,7 +27,7 @@ output "gateways" {
 # Never printed (see the module's host_secrets).
 output "host_secrets" {
   sensitive = true
-  value     = { for k, g in merge(module.gateway, module.team_server) : k => g.host_secrets }
+  value     = { for k, g in merge(module.gateway, module.team_server, module.team_cloud) : k => g.host_secrets }
 }
 
 # Never printed. platform-customer-gateway gives it to cloudflared through
