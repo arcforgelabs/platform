@@ -1,8 +1,10 @@
 import { cn } from '@/lib/utils'
+import { SPRITES } from './pixel-sprites'
 
-// A pixel-art icon made from a name, as the Blacksmith console's pixel
-// tiles: a 5 by 5 grid, mirrored left to right, so each name gets its own
-// stable mark. Pure: the same name always draws the same icon.
+// A pixel-art item picked from a name, as the Blacksmith console's pixel
+// tiles: a rocket, key, robot, cat and more on a faint 12 by 12 grid, so each
+// agent gets a recognisable, stable mark (Samuel, 24 Nov 2026). Pure: the
+// same name always draws the same item.
 function hash(text: string) {
   let h = 2166136261
   for (let i = 0; i < text.length; i++) {
@@ -12,6 +14,12 @@ function hash(text: string) {
   return h >>> 0
 }
 
+const names = Object.keys(SPRITES)
+
+export function pixelItem(name: string) {
+  return names[hash(name) % names.length]
+}
+
 export function PixelIcon({
   name,
   className,
@@ -19,32 +27,18 @@ export function PixelIcon({
   name: string
   className?: string
 }) {
-  const bits = hash(name)
-  const cells: { x: number; y: number }[] = []
-  for (let y = 0; y < 5; y++)
-    for (let x = 0; x < 3; x++) {
-      if ((bits >>> (y * 3 + x)) & 1) {
-        cells.push({ x, y })
-        if (x < 2) cells.push({ x: 4 - x, y })
-      }
-    }
+  const rows = SPRITES[pixelItem(name)]
+  const cells: { x: number; y: number; tone: string }[] = []
+  rows.forEach((row, y) =>
+    [...row].forEach((tone, x) => cells.push({ x, y, tone }))
+  )
   return (
     <svg
-      viewBox='-1 -1 7 7'
+      viewBox='-1 -1 14 14'
       aria-hidden
       className={cn('shrink-0', className)}
       shapeRendering='crispEdges'
     >
-      {Array.from({ length: 25 }, (_, i) => (
-        <rect
-          key={`o${i}`}
-          x={(i % 5) + 0.1}
-          y={Math.floor(i / 5) + 0.1}
-          width={0.8}
-          height={0.8}
-          className='fill-current opacity-15'
-        />
-      ))}
       {cells.map((c) => (
         <rect
           key={`${c.x}-${c.y}`}
@@ -52,7 +46,14 @@ export function PixelIcon({
           y={c.y + 0.1}
           width={0.8}
           height={0.8}
-          className='fill-current'
+          className={cn(
+            'fill-current',
+            c.tone === '#'
+              ? 'opacity-100'
+              : c.tone === '+'
+                ? 'opacity-45'
+                : 'opacity-[0.07]'
+          )}
         />
       ))}
     </svg>

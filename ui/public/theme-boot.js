@@ -20,9 +20,9 @@
   try {
     var raw = localStorage.getItem('platform.console.theme.v1')
     var s = raw ? JSON.parse(raw) : null
-    var t = s && s.theme
     var m = s && s.themeMode
-    var theme = THEMES[t] ? t : 'knot'
+    // Arc Forge has one theme, Knot, in light and dark (Samuel, 24 Nov 2026).
+    var theme = 'knot'
     var mode = MODES[m] ? m : 'dark'
     if (mode === 'system') {
       mode = window.matchMedia('(prefers-color-scheme: light)').matches
