@@ -8,6 +8,7 @@ import {
   Settings,
   ShieldCheck,
   Users,
+  Wrench,
 } from 'lucide-react'
 import { type SidebarData } from '../types'
 
@@ -29,6 +30,7 @@ export const sidebarData: SidebarData = {
       place: 'bottom',
       items: [
         { title: 'Team', url: '/team', icon: Users },
+        { title: 'Staff', url: '/staff', icon: Wrench, staffOnly: true },
         {
           title: 'Usage and billing',
           url: '/usage',

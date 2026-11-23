@@ -2,8 +2,11 @@
 // price, Samuel 23 Nov 2026) gets the same account, order and box as a
 // console buyer.
 //   GET  /api/staff/adoptions -> {adoptions: [{order_id, account_id, ...}]}
-//   POST /api/staff/adoptions {subscription_id, email, account_name,
-//        agent_name, sku} -> 201 {order_id, account_id, stripe}
+//   POST /api/staff/adoptions {subscription_id, agent_name, sku, and
+//        either email + account_name (a new account) or account_id (an
+//        account that has an Owner)} -> 201 {order_id, account_id, stripe}
+// The result is a normal order: the runner builds it, and the customer's
+// console shows and bills it like a self-serve purchase.
 // Only an Owner of the staff account may adopt: an adoption makes an
 // account and an order. It moves no money and writes nothing in Stripe.
 //
@@ -27,7 +30,15 @@ const ORIGIN = 'staff-adoption'
 const AGENT = /^[A-Za-z0-9][A-Za-z0-9 -]{0,39}$/
 const SKU = /^[a-z][a-z0-9-]{0,39}$/
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
-const FIELDS = ['subscription_id', 'email', 'account_name', 'agent_name', 'sku']
+const ACCOUNT_ID = /^c[0-9a-hjkmnp-tv-z]{5}$/
+const FIELDS = [
+  'subscription_id',
+  'email',
+  'account_name',
+  'account_id',
+  'agent_name',
+  'sku',
+]
 
 export const handleAdoptions: Route = async (request, ctx) => {
   if (ctx.url.pathname !== '/api/staff/adoptions') return null
@@ -71,9 +82,20 @@ export const handleAdoptions: Route = async (request, ctx) => {
   const sku = typeof input.sku === 'string' ? input.sku : ''
   const subId =
     typeof input.subscription_id === 'string' ? input.subscription_id : ''
-  if (!EMAIL.test(email) || email.length > 254)
-    throw new HttpError(400, 'Give one email address')
-  if (!name) throw new HttpError(400, 'Give an account name')
+  const existing =
+    typeof input.account_id === 'string' ? input.account_id : null
+  if (existing !== null) {
+    if (
+      !ACCOUNT_ID.test(existing) ||
+      'email' in input ||
+      'account_name' in input
+    )
+      throw new HttpError(400, 'Give an account ID, or an email and a name')
+  } else {
+    if (!EMAIL.test(email) || email.length > 254)
+      throw new HttpError(400, 'Give one email address')
+    if (!name) throw new HttpError(400, 'Give an account name')
+  }
   if (!AGENT.test(agent))
     throw new HttpError(
       400,
@@ -102,13 +124,25 @@ export const handleAdoptions: Route = async (request, ctx) => {
   if (taken || sub.orderId)
     return json({ error: 'The subscription already belongs to an order' }, 409)
 
-  const account = await ctx.dir.createAccountFor(email, name)
+  // An existing account: its first Owner is the buyer at once, so the
+  // runner can build as soon as Stripe shows the link. A new account: the
+  // invited person becomes Owner and buyer when they join.
+  let account: { id: string }
+  let buyer: string | null = null
+  if (existing !== null) {
+    const owner = (await ctx.dir.members(existing)).find(
+      (m) => m.role === 'owner'
+    )
+    if (!owner) return json({ error: 'The account has no Owner yet' }, 409)
+    account = { id: existing }
+    buyer = owner.uid
+  } else account = await ctx.dir.createAccountFor(email, name!)
   const orderId = crypto.randomUUID()
   const now = Date.now()
   await ctx.db.batch([
     ctx.db
       .prepare(
-        'INSERT INTO checkout_orders (id, capability_hash, sku, price_id, created_at, origin, account_id, created_by, agent_name, account_name, paid_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)'
+        'INSERT INTO checkout_orders (id, capability_hash, sku, price_id, created_at, origin, account_id, created_by, agent_name, account_name, paid_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
       )
       .bind(
         orderId,
@@ -118,8 +152,9 @@ export const handleAdoptions: Route = async (request, ctx) => {
         now,
         ORIGIN,
         account.id,
+        buyer,
         agent,
-        name,
+        existing === null ? name : null,
         sub.paid ? now : null
       ),
     ctx.db

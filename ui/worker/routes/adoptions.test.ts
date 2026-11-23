@@ -17,6 +17,7 @@ vi.mock('../checkout', async (original) => ({
 const STAFF = 'c235hc'
 const ME = '154503e8-c46d-48e2-80f3-a6e05ee4278b'
 const ORIGIN = 'https://console.example'
+const OWNER = '22222222-2222-4222-8222-222222222222'
 const BODY = {
   subscription_id: 'sub_1Abcdefghij',
   email: 'Owner@Acme.example',
@@ -68,6 +69,10 @@ async function post(role: Role | null, body: unknown, t = table()) {
   const made: unknown[][] = []
   const dir = {
     roleOf: async (account: string) => (account === STAFF ? role : null),
+    members: async (account: string) =>
+      account === 'c9x8w7'
+        ? [{ uid: OWNER, email: 'o@x.example', name: 'o', role: 'owner' }]
+        : [],
     createAccountFor: async (email: string, name: string) => {
       made.push([email, name])
       return { id: 'c7k2mq', name }
@@ -146,7 +151,7 @@ describe('staff adoptions', () => {
     expect(order.args[3]).toBe('price_hand')
     expect(order.args[5]).toBe('staff-adoption')
     expect(order.args[6]).toBe('c7k2mq')
-    expect(order.sql).toContain('NULL')
+    expect(order.args[7]).toBe(null)
     const link = r.writes.find((w) =>
       w.sql.startsWith('INSERT INTO stripe_events')
     )!
@@ -180,6 +185,28 @@ describe('staff adoptions', () => {
     const r = await post('owner', BODY, t)
     expect(r.status).toBe(409)
     expect(r.made).toEqual([])
+  })
+
+  it('builds for an existing account with its Owner as the buyer', async () => {
+    const { email: _e, account_name: _n, ...rest } = BODY
+    void _e
+    void _n
+    const r = await post('owner', { ...rest, account_id: 'c9x8w7' })
+    expect(r.status).toBe(201)
+    expect(r.made).toEqual([])
+    const order = r.writes.find((w) =>
+      w.sql.startsWith('INSERT INTO checkout_orders')
+    )!
+    expect(order.args[6]).toBe('c9x8w7')
+    expect(order.args[7]).toBe(OWNER)
+    // An account with no Owner cannot take an order.
+    expect(
+      (await post('owner', { ...rest, account_id: 'c7k2mq' })).status
+    ).toBe(409)
+    // Not both forms at once.
+    expect(
+      (await post('owner', { ...BODY, account_id: 'c9x8w7' })).status
+    ).toBe(400)
   })
 
   it('refuses unknown fields and a bad agent name', async () => {
