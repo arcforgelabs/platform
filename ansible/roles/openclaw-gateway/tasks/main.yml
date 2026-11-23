@@ -61,6 +61,10 @@
   ansible.builtin.import_tasks: plugins.yml
   tags: [config]
 
+- name: Repair plugin pins and unused agent sandbox settings
+  ansible.builtin.import_tasks: audit-repair.yml
+  tags: [config]
+
 - name: Secrets file
   ansible.builtin.import_tasks: secrets.yml
   tags: [config]

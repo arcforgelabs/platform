@@ -1,0 +1,85 @@
+---
+# Repair two kinds of drift that the security audit counts as warnings, so a
+# box meets the audit gate in checks.yml. The audit is the source of truth for
+# what to repair; each repair is narrow and leaves behaviour the same.
+- name: Read the security audit before repairs
+  ansible.builtin.command:
+    argv: "{{ openclaw_gateway_cli + ['security', 'audit', '--json'] }}"
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env }}"
+  register: openclaw_gateway_pre_audit
+  changed_when: false
+  # A first install may have no config yet; then there is nothing to repair.
+  failed_when: false
+  check_mode: false
+
+- name: Find the drift to repair
+  vars:
+    findings: "{{ ((openclaw_gateway_pre_audit.stdout | from_json).findings | default([])) if openclaw_gateway_pre_audit.rc == 0 else [] }}"
+    unpinned: "{{ findings | selectattr('checkId', 'equalto', 'plugins.installs_unpinned_npm_specs') | map(attribute='detail') | join('\n') }}"
+    docker_off: "{{ findings | selectattr('checkId', 'equalto', 'sandbox.docker_config_mode_off') | map(attribute='detail') | join('\n') }}"
+  ansible.builtin.set_fact:
+    # OpenClaw installs an official plugin that the config names but that is
+    # missing, with a floating spec. Official packages share the core version.
+    openclaw_gateway_unpinned_official: >-
+      {{ unpinned | regex_findall('(?m)^- [a-z0-9-]+ \(@openclaw/([a-z0-9-]+)\)$') | unique }}
+    # Docker settings on an agent whose sandbox is off have no effect.
+    openclaw_gateway_unused_agent_docker: >-
+      {{ docker_off | regex_findall('(?m)^- (agents\.entries\.[A-Za-z0-9_-]+\.sandbox\.docker)$') | unique }}
+    # A check run writes nothing, so checks.yml discounts a finding only when
+    # these repairs cover every entry in it.
+    openclaw_gateway_audit_repairable: >-
+      {{ ([] if (unpinned | regex_findall('(?m)^- ') | length)
+                != (unpinned | regex_findall('(?m)^- [a-z0-9-]+ \(@openclaw/[a-z0-9-]+\)$') | length)
+          else ['plugins.installs_unpinned_npm_specs'])
+         + ([] if (docker_off | regex_findall('(?m)^- ') | length)
+                != (docker_off | regex_findall('(?m)^- agents\.entries\.[A-Za-z0-9_-]+\.sandbox\.docker$') | length)
+          else ['sandbox.docker_config_mode_off']) }}
+
+- name: Read the running OpenClaw version for official plugin pins
+  ansible.builtin.command:
+    argv: "{{ openclaw_gateway_cli + ['--version'] }}"
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env }}"
+  register: openclaw_gateway_pin_version
+  changed_when: false
+  check_mode: false
+  when: openclaw_gateway_unpinned_official | length > 0
+
+- name: The running OpenClaw version reads as a release
+  ansible.builtin.assert:
+    that: openclaw_gateway_pin_version.stdout | regex_search('[0-9]{4}[.][0-9]+[.][0-9]+') is not none
+    fail_msg: "No release version in: {{ openclaw_gateway_pin_version.stdout }}"
+    quiet: true
+  when: openclaw_gateway_unpinned_official | length > 0
+
+# --no-enable keeps the plugin's enablement, allowlists and denylists as they are.
+- name: Pin unpinned official plugins to the running version
+  ansible.builtin.command:
+    argv: >-
+      {{ openclaw_gateway_cli + ['plugins', 'install',
+         'npm:@openclaw/' ~ item ~ '@' ~ (openclaw_gateway_pin_version.stdout | regex_search('[0-9]{4}[.][0-9]+[.][0-9]+(-[0-9A-Za-z.]+)?')),
+         '--force', '--pin', '--no-enable', '--accept-capabilities'] }}
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env }}"
+  loop: "{{ openclaw_gateway_unpinned_official }}"
+  when: not ansible_check_mode
+  changed_when: true
+
+- name: Remove docker settings from agents whose sandbox is off
+  ansible.builtin.command:
+    argv: "{{ openclaw_gateway_cli + ['config', 'unset', item] }}"
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env }}"
+  loop: "{{ openclaw_gateway_unused_agent_docker }}"
+  when: not ansible_check_mode
+  changed_when: true
+
+- name: Report the repairs a check run would make
+  ansible.builtin.debug:
+    msg: "Would pin {{ openclaw_gateway_unpinned_official }}; would unset {{ openclaw_gateway_unused_agent_docker }}"
+  when: ansible_check_mode
