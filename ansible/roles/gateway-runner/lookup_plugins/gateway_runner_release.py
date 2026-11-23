@@ -17,7 +17,7 @@ class LookupModule(LookupBase):
         name, repo_root = terms
         if name not in ('octopool-1626', 'clawhub-allowlist', 'bubblewrap-audit-1628', 'docs-site-openbao-install',
                         'boat-key-1645', 'roboforge-binding-repair-1585', 'binding-field-1666', 'c235hc-combined',
-                        'docs-site-openbao-combined'):
+                        'docs-site-openbao-combined', 'docs-site-pilot-diagnostics'):
             raise AnsibleError(f'Unknown gateway runner release: {name}')
         role = Path(__file__).resolve().parents[1]
         release = role / 'releases' / 'octopool-1626'
@@ -140,6 +140,12 @@ class LookupModule(LookupBase):
                            cwd=output, check=True, stdout=subprocess.PIPE)
             if sha256(helper.read_bytes()).hexdigest() != '38c14d8d6e5df1b7093561a352ebd13bb104d39e15157d264f8ffe09bf86df92':
                 raise AnsibleError(f'{name}: unexpected repair helper content')
+        if name == 'docs-site-pilot-diagnostics':
+            # #1686: the repair helper names each failed plan guard. Every guard stays as strict.
+            helper = output / 'files/platform-reviewed-apply'
+            shutil.copyfile(role / 'files/platform-reviewed-apply', helper)
+            if sha256(helper.read_bytes()).hexdigest() != '1cab7ae54b1c0631ad11266fe695fc2909c56100404f92caf90bab95991cff52':
+                raise AnsibleError(f'{name}: unexpected repair helper content')
         if name == 'roboforge-binding-repair-1585':
             previous = shelf
             previous_checksums = {'platform-reviewed-apply': sha256(
@@ -160,7 +166,7 @@ class LookupModule(LookupBase):
                 f"{sha256(Path(paths[item['dest']]).read_bytes()).hexdigest()};"
                 for item in tools + [dict(t, dir='sbin', mode='0755') for t in scripts])
             shelf = sha256(manifest.encode()).hexdigest()[:40]
-        if name in ('c235hc-combined', 'docs-site-openbao-combined'):
+        if name in ('c235hc-combined', 'docs-site-openbao-combined', 'docs-site-pilot-diagnostics'):
             previous = shelf
             changed_tools = ('platform-customer-gateway', 'platform-reviewed-apply')
             previous_checksums = {
@@ -186,11 +192,15 @@ class LookupModule(LookupBase):
                     raise AnsibleError(f'{name}: unexpected combined content for {path.name}')
                 paths[path.name] = str(path)
             shelf = '4f3756885dd5bd32b006fc556fd146a20b93b61f'
-        if name == 'docs-site-openbao-combined':
+        if name in ('docs-site-openbao-combined', 'docs-site-pilot-diagnostics'):
             # The pilot tools on the installed c235hc shelf (#1674), feature off.
             # The combined release changes none of the pilot's three tools.
             previous = shelf
             shelf, tools, private_tool, previous_checksums = add_pilot(shelf, tools)
+        if name == 'docs-site-pilot-diagnostics':
+            # One install from 4f375688: the pilot's tools and the #1686 repair helper.
+            previous_checksums['platform-reviewed-apply'] = (
+                '38c14d8d6e5df1b7093561a352ebd13bb104d39e15157d264f8ffe09bf86df92')
         return [dict(sources=paths, tools=tools, scripts=scripts, plain=defaults['platform_shelf_plain'],
                      shelf=shelf, previous=previous, previous_checksums=previous_checksums,
                      private_tool=private_tool)]
