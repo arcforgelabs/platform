@@ -459,7 +459,7 @@ class ToolShelf(unittest.TestCase):
             {"sbin/place-key"},
         )
         self.assertEqual((boat_shelf / "sbin/place-key").read_bytes(),
-                         (REPO / "scripts/gateway/place-key").read_bytes())
+                         (ROLE / "releases/boat-key-1645/place-key").read_bytes())
         self.assertEqual(old_place_key.read_bytes(), old_place_key_bytes)
         self.assertEqual({path: os.readlink(path) for path in links}, links)
         self.assertEqual(pin.read_bytes(), old_pin)
