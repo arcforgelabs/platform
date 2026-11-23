@@ -47,6 +47,10 @@ export type SupportGrant = {
   at: string
 }
 export type Invitation = { id: string; email: string; sentAt?: string }
+// An account as staff search shows it: no role, since staff are not members.
+export type AccountRef = { id: string; name: string }
+// An email search reads at most this many accounts (one call each).
+export const EMAIL_SEARCH_LIMIT = 100
 
 export interface AccountsDirectory {
   // The caller's live role in one account, or null when not a member.
@@ -56,6 +60,15 @@ export interface AccountsDirectory {
   // non-member or a missing group.
   inGroup(accountId: string, uid: string, path: string): Promise<boolean>
   accountsOf(uid: string): Promise<Account[]>
+  // Staff search (Citadel). Read only: unlike accountsOf, these change
+  // nothing in Keycloak.
+  account(accountId: string): Promise<AccountRef | null>
+  accountsNamed(text: string): Promise<AccountRef[]>
+  // complete is false when there were more accounts than
+  // EMAIL_SEARCH_LIMIT to look in.
+  accountsWithEmail(
+    email: string
+  ): Promise<{ accounts: AccountRef[]; complete: boolean }>
   // Makes the account and invites its creator, who becomes its Owner after
   // the email link. A repeat returns the same pending account.
   createAccount(
@@ -421,6 +434,53 @@ export class KeycloakDirectory implements AccountsDirectory {
       console.error('sign-in rule not applied', uid, e)
     }
     return out.sort((a, b) => a.name.localeCompare(b.name))
+  }
+
+  async account(accountId: string): Promise<AccountRef | null> {
+    const org = await this.org(accountId)
+    return org ? { id: org.alias, name: accountName(org) } : null
+  }
+
+  // Keycloak's search matches the organisation name or a domain.
+  async accountsNamed(text: string): Promise<AccountRef[]> {
+    const all = await this.json<Org[]>(
+      await this.call(
+        'GET',
+        `?search=${encodeURIComponent(text)}&first=0&max=20&briefRepresentation=true`
+      ),
+      'find accounts'
+    )
+    return all
+      .filter((o) => ACCOUNT_ID.test(o.alias))
+      .map((o) => ({ id: o.alias, name: accountName(o) }))
+  }
+
+  // The edge lets the console reach no realm user search, only the
+  // Organizations API (tofu/keycloak-host admin-api.tf). So this looks in
+  // each account's members for the exact email.
+  async accountsWithEmail(email: string) {
+    const address = email.trim().toLowerCase()
+    const orgs = await this.json<Org[]>(
+      await this.call(
+        'GET',
+        `?first=0&max=${EMAIL_SEARCH_LIMIT + 1}&briefRepresentation=true`
+      ),
+      'list accounts'
+    )
+    const accounts: AccountRef[] = []
+    for (const org of orgs.slice(0, EMAIL_SEARCH_LIMIT)) {
+      if (!ACCOUNT_ID.test(org.alias)) continue
+      const found = await this.json<KcUser[]>(
+        await this.call(
+          'GET',
+          `/${org.id}/members?search=${encodeURIComponent(address)}&exact=true&first=0&max=5&briefRepresentation=true`
+        ),
+        'find member'
+      )
+      if (found.some((u) => (u.email ?? '').toLowerCase() === address))
+        accounts.push({ id: org.alias, name: accountName(org) })
+    }
+    return { accounts, complete: orgs.length <= EMAIL_SEARCH_LIMIT }
   }
 
   async signinRule(accountId: string): Promise<SigninRule> {
