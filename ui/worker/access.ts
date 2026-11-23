@@ -97,7 +97,11 @@ export async function verifyAccess(
     amr: (Array.isArray(amr) ? amr : []).filter(
       (m): m is string => typeof m === 'string' && AMR.includes(m)
     ),
-    ...(typeof authTime === 'number' && Number.isSafeInteger(authTime) && authTime > 0 ? { authTime } : {}),
+    ...(typeof authTime === 'number' &&
+    Number.isSafeInteger(authTime) &&
+    authTime > 0
+      ? { authTime }
+      : {}),
   }
 }
 
