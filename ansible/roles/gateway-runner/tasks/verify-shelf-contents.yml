@@ -2,7 +2,7 @@
 - name: Select the reviewed manifest for this installed shelf
   ansible.builtin.set_fact:
     reviewed_tools: >-
-      {{ platform_shelf_all if installed_shelf == platform_shelf else
+      {{ platform_shelf_all if installed_shelf == platform_shelf or platform_selected_inputs.previous_private | default(false) else
          platform_shelf_all | rejectattr('dest', 'equalto', platform_selected_inputs.private_tool | default(none)) | list }}
 
 - name: Require root-owned shelf directories before looking inside them

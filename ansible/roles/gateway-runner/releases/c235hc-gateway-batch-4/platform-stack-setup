@@ -1,0 +1,412 @@
+#!/usr/bin/python3 -I
+"""First set-up of one named OpenTofu stack: its state key and its two key files. Root only.
+
+    platform-stack-setup state-key|keys <stack> <full main SHA>
+
+A stack is a name of STACKS below, never a path. Its scopes, token names and
+files are fixed there; the caller gives the name and the reviewed SHA only.
+
+state-key: makes the state passphrase of tofu/<stack> once (platform-tofu
+new-state-key) and prints its SOPS ciphertext for a reviewed pull request
+(secrets/tofu-state/<stack>.sops.yaml). A second run prints the same
+ciphertext; it never makes a second key.
+
+keys: mints the plan token and the apply token of the stack into
+plan/<stack>.env (read) and apply/<stack>.env (write), under ONE approval on
+a person's device for the listed steps (mint-token --job-approval batch).
+For each missing file the list is: revoke the token of that name (only one
+bound to the gateway's address, --missing-ok), then mint it. A token whose
+file is missing has no key that anyone holds, and its name would block the
+new mint. Each token works only from the gateway's address and ends after
+90 days. It never writes over a file and never adds to one, so a run that
+stopped after the first token goes on at the second.
+
+Output names files and tokens only. Only state-key prints ciphertext. A key
+is never printed and never in argv. The state bucket, the plan and the apply
+are other jobs. A Deploy record remains an operational prerequisite.
+
+Uses the root-owned main resolver, source unpacker and gateway locks. No
+caller file, path, scope, credential, shell or option is admitted, and "main"
+is not a commit.
+"""
+import importlib.machinery
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+
+
+# The tool shelf this file runs from (/opt/platform-tools/releases/<id>),
+# else /usr/local. A job calls only the tools of its own shelf, so a role run
+# that fills a new shelf never changes the tools of a job that is running.
+def tools_root(path: str) -> str:
+    parts = os.path.realpath(path).split("/")
+    shelf = (len(parts) > 5 and parts[1:4] == ["opt", "platform-tools", "releases"]
+             and len(parts[4]) == 40 and set(parts[4]) <= set("0123456789abcdef"))
+    return "/".join(parts[:5]) if shelf else "/usr/local"
+
+
+TOOLS = tools_root(__file__)
+
+PLATFORM_TOFU = f"{TOOLS}/sbin/platform-tofu"
+MINT = f"{TOOLS}/sbin/mint-token"
+MODES = ("state-key", "keys")
+SHA = re.compile(r"[0-9a-f]{40}")
+SECRETS = Path("/etc/arcforge/secrets/platform")
+JOB = SECRETS / "stack-setup-job"
+STATE_KEYS = Path("/etc/arcforge/platform/tofu-state")
+GATEWAY_IP = "194.195.127.214/32"  # the gateway's egress (defaults/main.yml platform_ip_deny)
+# The stacks this job may set up. perms: the provider groups of the plan token
+# and of the apply token, all on the account. Each token also gets the item
+# scope (read or write) on the stack's own state bucket, and nothing else.
+STACKS = {
+    # Deploy #1196, register row clawrouter-access-stack.
+    "clawrouter-access": {
+        "plan": ("Access: Apps and Policies Read", "Access: Service Tokens Read"),
+        "apply": ("Access: Apps and Policies Write", "Access: Service Tokens Write"),
+    },
+    # Router upgrade Deploy record (#1279), register row clawrouter-router-stack.
+    # The stack manages the clawrouter-edge script only.
+    "clawrouter-router": {
+        "plan": ("Workers Scripts Read",),
+        "apply": ("Workers Scripts Write",),
+    },
+    # The own CI runner box (#1316), register row ci-runner-stack. No
+    # Cloudflare group: its tokens are the state bucket's keys only. The Vultr
+    # keys come from tofu/vultr-identities (vultr-place-keys), the App from
+    # place-key.
+    "ci-runner": {
+        "plan": (),
+        "apply": (),
+    },
+    # The Chatwoot support desk box (tofu/chatwoot-host, Citadel step 5),
+    # register row chatwoot-host-stack: its tunnel, its Access app and
+    # policy, and its DNS record on arcforge.au. It only reads the login
+    # methods (to find "Arc Forge sign-in"), so the apply token keeps that
+    # group Read. The Vultr keys come from tofu/vultr-identities
+    # (vultr-place-keys), the Tailscale join client from place-copied.
+    "chatwoot-host": {
+        "plan": ("Cloudflare Tunnel Read", "Access: Apps and Policies Read",
+                 "Access: Organizations, Identity Providers, and Groups Read"),
+        "apply": ("Cloudflare Tunnel Write", "Access: Apps and Policies Write",
+                  "Access: Organizations, Identity Providers, and Groups Read"),
+        "zone": ("arcforge.au", {"plan": ("DNS Read",), "apply": ("DNS Write",)}),
+    },
+    # arcforge.au on Cloudflare (tofu/website), register row website-stack.
+    # zone: groups on that one zone (mint-token --zone-name), with Zone Read,
+    # for the Workers custom domains. github: the one repo whose Actions
+    # secrets the stack sets (GITHUB_APP_PERMISSIONS, secrets read for a plan
+    # and write for an apply). upload: the bucket of the repo's upload key.
+    "website": {
+        "plan": ("Workers Scripts Read", "D1 Read"),
+        "apply": ("Workers Scripts Write", "D1 Write"),
+        "zone": ("arcforge.au", {"plan": ("Workers Routes Read", "DNS Read"),
+                                 "apply": ("Workers Routes Write", "DNS Write")}),
+        "github": "website",
+        "upload": "arcforge-website",
+    },
+}
+ENV_NAMES = {"CLOUDFLARE_API_TOKEN", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"}
+# The upload key's S3 pair, under the names the stack takes as input.
+UPLOAD_NAMES = ("TF_VAR_upload_access_key_id", "TF_VAR_upload_secret_access_key")
+
+
+def env_names(stack):
+    """The names of a whole key file of the stack: never more, never fewer."""
+    table = STACKS[stack]
+    return ENV_NAMES | ({"GITHUB_APP_PERMISSIONS"} if "github" in table else set()) \
+        | (set(UPLOAD_NAMES) if "upload" in table else set())
+RS = None
+
+
+class Refused(Exception):
+    """A stop with a fixed text of ours: it holds no key and no provider text."""
+
+
+class Stopped(Refused):
+    """An attended mint or revoke ended with an error (the #1225 stop text of platform-order-setup)."""
+
+    def __init__(self, code, step="", action="mint"):
+        # mint-token's own output is never shown: it can hold the approval link.
+        # Its exit code says which kind of stop it was. Exit 1 is every stop of
+        # mint-token's own, so its text names the kinds, not one cause.
+        cause = {1: "a refusal, no approval in time, or an OpenBao, network or file error",
+                 2: "its arguments were refused",
+                 3: "the result of the token request is not known"}.get(code, "the cause is not known")
+        if action == "revoke":
+            left = "the token can still exist"
+        else:
+            left = "a token can exist with no key file" if code not in (1, 2) else "no new token is left"
+        super().__init__(f"an attended mint or revoke stopped{step} with exit {code}: {cause}; {left}; reconcile before a new run")
+
+
+class Batch:
+    """One device approval for a listed batch of mint and revoke steps.
+
+    The protocol of platform-order-setup. The whole list goes to mint-token
+    first; it checks and prints every step before the sign-in, and says when
+    the person has approved. step() then asks for the next listed step and
+    waits for its end. A step that is not the next listed one is refused
+    here, and a listed step that did not start never runs."""
+
+    def __init__(self, steps):
+        self.steps, self.done, self.child = [list(step) for step in steps], 0, None
+        self.where, self.action = "", "mint"  # the place and the action a stop names
+
+    def start(self):
+        self.child = subprocess.Popen([MINT, "--job-approval", "batch"], stdin=subprocess.PIPE,
+                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                      env={"PATH": RS.PATH, "LANG": "C.UTF-8"})
+        print(f"platform-stack-setup: approval process {self.child.pid}", file=sys.stderr, flush=True)
+        for number, step in enumerate(self.steps, 1):
+            print(f"platform-stack-setup: this one approval covers step {number} of {len(self.steps)}: {step[0]} {step[1]}",
+                  file=sys.stderr, flush=True)
+        self.send(json.dumps(self.steps).encode() + b"\n")
+
+    def send(self, line):
+        try:
+            self.child.stdin.write(line)
+            self.child.stdin.flush()
+        except (OSError, ValueError):  # the child is gone, or this batch was closed
+            raise self.stopped() from None
+
+    def stopped(self, ended=True):
+        # mint-token's batch ends with the exit code of the step that stopped it.
+        # A child that is still there gave a line we do not know: no code.
+        self.close()
+        return Stopped(self.child.returncode if ended else None, self.where, self.action)
+
+    def step(self, args):
+        if self.done >= len(self.steps) or list(args) != self.steps[self.done]:
+            raise Refused("a step is not the next step of the approved list; nothing ran for it")
+        self.action = args[0]
+        if self.child is None:
+            self.where = " at the approval, before step 1"
+            self.start()
+            self.expect({"batch_ready": len(self.steps)})  # the person has approved
+        self.where = f" at step {self.done + 1} of {len(self.steps)} ({args[0]})"
+        self.send(b"next\n")
+        self.expect({"batch_step": self.done + 1, "of": len(self.steps), "done": args[0]})
+        self.done += 1
+
+    def expect(self, answer):
+        line = self.child.stdout.readline()
+        try:
+            given = json.loads(line)
+        except ValueError:
+            given = None
+        if given != answer:
+            raise self.stopped(ended=not line)
+
+    def close(self):
+        if self.child is None:
+            return
+        for stream in (self.child.stdin, self.child.stdout):
+            try:
+                stream.close()
+            except (OSError, ValueError):
+                pass
+        self.child.wait()
+
+
+def env():
+    return {"PATH": RS.PATH, "HOME": "/root", "LANG": "C.UTF-8"}
+
+
+def exclusive(path, data):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    directory = os.open(Path(path).parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
+def private(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    with os.fdopen(fd, "rb") as f:
+        info = os.fstat(f.fileno())
+        # This process is root (main), so "ours" is root's.
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+            raise Refused("a custody file is not a root-only file")
+        return f.read()
+
+
+def custody():
+    """The job's root-only folder."""
+    JOB.mkdir(mode=0o700, exist_ok=True)
+    info = JOB.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+        raise Refused("the job folder is not a root-only folder")
+
+
+def ciphertext(data):
+    # Checked as text: SOPS YAML with an encrypted passphrase and its MAC. No parser sees a key.
+    text = data.decode("utf-8", "strict")
+    if (not re.search(r"^passphrase: ENC\[AES256_GCM,", text, re.MULTILINE)
+            or not re.search(r"^sops:\n", text, re.MULTILINE)
+            or not re.search(r"^ +mac: ENC\[AES256_GCM,", text, re.MULTILINE)
+            or re.search(r"^[a-z_]+: (?!ENC\[)\S", text, re.MULTILINE)):
+        raise Refused("the state key is incomplete; reconcile the first run, never make a second key")
+    return data
+
+
+def state_key(stack, dest):
+    custody()
+    installed = STATE_KEYS / f"{stack}.sops.yaml"
+    pending = JOB / f"{stack}-state-key.sops.yaml"
+    if installed.exists():
+        data = ciphertext(private(installed))
+        if pending.exists() and private(pending) != data:
+            raise Refused("the installed state key and the kept one differ")
+        return data
+    if pending.exists():
+        return ciphertext(private(pending))
+    if (Path(dest) / f"secrets/tofu-state/{stack}.sops.yaml").exists():
+        raise Refused("main holds the state key; install it with a role run first")
+    # Reserve the file before the key is made: a run that stops here makes no second key.
+    exclusive(pending, b"")
+    result = subprocess.run([PLATFORM_TOFU, "new-state-key", f"tofu/{stack}"], cwd=dest, env=env(),
+                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    if result.returncode:
+        raise Refused("the state key was not made; reconcile the kept file")
+    data = ciphertext(result.stdout)
+    with open(pending, "wb") as f:  # the reserved file, also after a write that stopped
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    return data
+
+
+def names_of(path):
+    return {line.split("=", 1)[0] for line in private(path).decode().splitlines() if line}
+
+
+def keys(stack):
+    # mint-token never writes over a file and never makes a second token with
+    # a name in use, so a run that stopped after the first key goes on here.
+    # Every check that needs no approval comes before the batch starts.
+    table, done, steps = STACKS[stack], [], []
+    upload = SECRETS / "plan" / f"{stack}-upload.env"
+    targets = {kind: SECRETS / kind / f"{stack}.env" for kind in ("plan", "apply")}
+    if "upload" in table:
+        # The upload key goes into both files, so the two are made together:
+        # both whole, or neither there. Anything between is a stopped run.
+        there = [os.path.lexists(t) for t in targets.values()] + [os.path.lexists(upload)]
+        if any(there) and not (there == [True, True, False]
+                               and all(names_of(t) == env_names(stack) for t in targets.values())):
+            raise Refused(f"the key files of tofu/{stack} are part made; reconcile them, this job never adds to a file")
+    for kind, right in (("plan", "Read"), ("apply", "Write")):
+        target = targets[kind]
+        if os.path.lexists(target):
+            if names_of(target) != env_names(stack):
+                raise Refused(f"{kind}/{stack}.env is there with other names; this job never adds to a file")
+            continue
+        perms = [arg for perm in table[kind] for arg in ("--perm", perm)]
+        extra = []
+        if "zone" in table:
+            zone, groups = table["zone"]
+            perms += ["--perm", "Zone Read"] + [arg for perm in groups[kind] for arg in ("--perm", perm)]
+            extra += ["--zone-name", zone]
+        if "github" in table:
+            extra += ["--set", f"GITHUB_APP_PERMISSIONS={table['github']}:secrets={right.lower()}"]
+        # The file is missing, so no one holds a key of a token with this name:
+        # end it (only one bound to the gateway's address), then mint it again.
+        steps.append(["revoke", f"platform-{stack}-{kind}", "--only-ip", GATEWAY_IP, "--missing-ok"])
+        steps.append(["mint", f"platform-{stack}-{kind}", *perms,
+                      "--perm", f"Workers R2 Storage Bucket Item {right}",
+                      "--bucket", f"arcforge-platform-tfstate-{stack}", *extra, "--ttl", "90d", "--allow-ip", GATEWAY_IP,
+                      "--env-file", str(target), "--fields", "cf,s3"])
+        done.append(kind)
+    if steps and "upload" in table:
+        # The repo's upload key: object write on its one bucket, from any
+        # address (GitHub's hosted runners have none fixed). Its own file
+        # first; after the batch both key files get its two lines.
+        name = f"arcforge-{stack}-upload"
+        steps.append(["revoke", name, "--missing-ok"])
+        steps.append(["mint", name, "--perm", "Workers R2 Storage Bucket Item Write", "--bucket", table["upload"],
+                      "--any-ip", "--env-file", str(upload), "--fields", "s3", "--s3-names", ",".join(UPLOAD_NAMES)])
+    if steps:
+        batch = Batch(steps)
+        try:
+            for step in steps:
+                batch.step(step)
+        finally:
+            batch.close()
+        if "upload" in table:
+            add_upload(upload, targets.values())
+    print(f"platform-stack-setup: tofu/{stack} keys minted for " + (", ".join(done) or "no file (both are there)"), flush=True)
+
+
+def add_upload(upload, targets):
+    """Add the upload key's two lines to each key file, then remove its own file.
+
+    Each file is replaced whole (a new root-only file, then a rename), so a
+    stop leaves either the old file or the whole new one."""
+    lines = private(upload)
+    if {line.split(b"=", 1)[0].decode() for line in lines.splitlines() if line} != set(UPLOAD_NAMES):
+        raise Refused("the upload key file does not hold its two names; reconcile it")
+    for target in targets:
+        new = Path(f"{target}.new")
+        if os.path.lexists(new):
+            os.unlink(new)
+        exclusive(new, private(target) + lines)
+        os.replace(new, target)
+    os.unlink(upload)
+
+
+def run(mode, stack, dest):
+    if mode == "state-key":
+        sys.stdout.buffer.write(state_key(stack, dest))
+        sys.stdout.buffer.flush()
+    else:
+        keys(stack)
+
+
+def main(argv):
+    global RS
+    if len(argv) != 3 or argv[0] not in MODES or argv[1] not in STACKS or not SHA.fullmatch(argv[2]):
+        raise SystemExit(__doc__)
+    mode, stack, commit = argv
+    if os.geteuid() != 0:
+        raise SystemExit("run as root")
+    loader = importlib.machinery.SourceFileLoader("platform_role_self", f"{TOOLS}/sbin/platform-role-self")
+    RS = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(RS)
+    # One set-up job at a time, then the role lock shared: no role run
+    # changes the tools while keys move. Each lock is held until this
+    # process ends.
+    RS.host_lock("stack-setup")
+    RS.host_lock(RS.ROLE_LOCK, shared=True)
+    with open(RS.CONFIG) as stream:
+        repo = json.load(stream)["repo"]
+    tt = RS.load("platform_github_token", RS.LIBEXEC + "/platform-github-token")
+    ps = RS.load("platform_plan_source", RS.LIBEXEC + "/platform-plan-source")
+    token = tt.installation_token({"contents": "read"})
+    sha = RS.resolve(tt.github, repo, token, commit)
+    with tempfile.TemporaryDirectory(prefix="platform-stack-setup-", dir="/run") as dest:
+        with ps.tarball(repo, token, sha) as stream:
+            base = repo.replace("/", "-")
+            RS.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+        print(f"platform-stack-setup: {mode} of tofu/{stack} from main at {sha}", file=sys.stderr, flush=True)
+        run(mode, stack, dest)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except Refused as refused:
+        raise SystemExit("platform-stack-setup refused: " + str(refused))
+    except Exception as error:
+        # A parser or transport error can hold key text. Print its type only.
+        raise SystemExit("platform-stack-setup stopped: " + type(error).__name__)
