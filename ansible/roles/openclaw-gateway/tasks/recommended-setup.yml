@@ -58,6 +58,99 @@
   vars:
     openclaw_gateway_memory_scope_config: "{{ openclaw_gateway_config_want }}"
 
+# Validate the merged config with the installed OpenClaw before the Gateway
+# stops. A box on the Dev or Beta channel can run a newer OpenClaw than the
+# pinned one, and a key that release does not know must not take the box down
+# (c235hc, 23 Nov 2026: `skills: Unrecognized key: "workshop"` after the
+# stop, Deploy #1692). A check run validates too, so it reports this first.
+- name: Make a private folder for the config candidate
+  ansible.builtin.tempfile:
+    state: directory
+    prefix: openclaw-config-candidate-
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  check_mode: false
+  register: openclaw_gateway_candidate_dir
+
+- name: Validate the merged config before any stop or write
+  block:
+    - name: Write the config candidate
+      ansible.builtin.copy:
+        dest: "{{ openclaw_gateway_candidate_dir.path }}/openclaw.json"
+        content: "{{ openclaw_gateway_config_want | to_nice_json(indent=2) }}\n"
+        mode: "0600"
+      become: true
+      become_user: "{{ openclaw_gateway_user }}"
+      check_mode: false
+
+    - name: Validate the config candidate with the installed OpenClaw
+      ansible.builtin.command:
+        argv: "{{ openclaw_gateway_cli + ['config', 'validate', '--json'] }}"
+      become: true
+      become_user: "{{ openclaw_gateway_user }}"
+      environment: "{{ openclaw_gateway_env | combine({'OPENCLAW_CONFIG_PATH': openclaw_gateway_candidate_dir.path ~ '/openclaw.json'}) }}"
+      register: openclaw_gateway_candidate_check
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    # Newer OpenClaw moved the Workshop setting to the skill-workshop plugin
+    # (vendor/openclaw extensions/skill-workshop: plugins.entries.skill-workshop
+    # .config.autonomous.mode) and no longer accepts skills.workshop. Same
+    # policy, the place that release reads.
+    - name: Move the Workshop setting to the plugin when this OpenClaw has no skills.workshop
+      ansible.builtin.set_fact:
+        openclaw_gateway_config_want: >-
+          {%- set want = openclaw_gateway_config_want -%}
+          {%- set skills = want.skills | default({}) | dict2items | rejectattr('key', 'equalto', 'workshop') | items2dict -%}
+          {%- set moved = want | combine({'plugins': {'entries': {'skill-workshop': {'config': {'autonomous': (want.skills.workshop.autonomous | default({}))}}}}}, recursive=True) -%}
+          {%- set moved = moved | combine({'skills': skills}) -%}
+          {{ moved if skills | length > 0 else (moved | dict2items | rejectattr('key', 'equalto', 'skills') | items2dict) }}
+      when:
+        - openclaw_gateway_candidate_check.rc != 0
+        - (openclaw_gateway_candidate_check.stdout ~ openclaw_gateway_candidate_check.stderr) is search('Unrecognized key[^\n]*workshop')
+        - (openclaw_gateway_config_want.skills | default({})).workshop is defined
+
+    - name: Write the moved config candidate
+      ansible.builtin.copy:
+        dest: "{{ openclaw_gateway_candidate_dir.path }}/openclaw.json"
+        content: "{{ openclaw_gateway_config_want | to_nice_json(indent=2) }}\n"
+        mode: "0600"
+      become: true
+      become_user: "{{ openclaw_gateway_user }}"
+      check_mode: false
+      when: openclaw_gateway_candidate_check.rc != 0
+
+    - name: Validate the moved config candidate
+      ansible.builtin.command:
+        argv: "{{ openclaw_gateway_cli + ['config', 'validate', '--json'] }}"
+      become: true
+      become_user: "{{ openclaw_gateway_user }}"
+      environment: "{{ openclaw_gateway_env | combine({'OPENCLAW_CONFIG_PATH': openclaw_gateway_candidate_dir.path ~ '/openclaw.json'}) }}"
+      register: openclaw_gateway_candidate_recheck
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: openclaw_gateway_candidate_check.rc != 0
+
+    - name: Refuse a config the installed OpenClaw rejects, before the Gateway stops
+      ansible.builtin.assert:
+        that: openclaw_gateway_candidate_check.rc == 0 or (openclaw_gateway_candidate_recheck.rc | default(1)) == 0
+        fail_msg: >-
+          The installed OpenClaw rejects the merged config; the Gateway was not
+          stopped and nothing was written:
+          {{ (openclaw_gateway_candidate_recheck.stdout | default(openclaw_gateway_candidate_check.stdout))
+             ~ ' ' ~ (openclaw_gateway_candidate_recheck.stderr | default(openclaw_gateway_candidate_check.stderr)) }}
+        quiet: true
+  always:
+    - name: Remove the config candidate
+      ansible.builtin.file:
+        path: "{{ openclaw_gateway_candidate_dir.path }}"
+        state: absent
+      become: true
+      become_user: "{{ openclaw_gateway_user }}"
+      check_mode: false
+
 # Upstream: a config write can restart the Gateway, so the whole change is
 # one write with the Gateway stopped.
 - name: Stop the Gateway for the one config write

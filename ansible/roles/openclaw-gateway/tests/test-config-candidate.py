@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""recommended-setup.yml validates the merged config before the Gateway stops.
+
+c235hc (23 Nov 2026, Deploy #1692): a Dev-channel OpenClaw rejected
+`skills.workshop` after the role had stopped the Gateway and written the
+config, and the box stayed down. A synthetic CLI here accepts or rejects
+configs the way such a release does. No credentials, no network.
+"""
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+import yaml
+
+ROLE = Path(__file__).resolve().parents[1]
+
+CLI = r'''
+import json, os, sys
+log = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'calls.log')
+with open(log, 'a') as f:
+    f.write(' '.join(sys.argv[1:]) + ' ' + os.environ.get('OPENCLAW_CONFIG_PATH', '-') + '\n')
+mode = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mode')).read().strip()
+if sys.argv[1:3] == ['config', 'validate']:
+    path = os.environ.get('OPENCLAW_CONFIG_PATH') or os.path.expanduser('~/.openclaw/openclaw.json')
+    config = json.load(open(path))
+    if mode == 'reject-all':
+        print('plugins: Unrecognized key: "synthetic"'); sys.exit(1)
+    if mode == 'no-workshop' and 'workshop' in config.get('skills', {}):
+        print('skills: Unrecognized key: "workshop"'); sys.exit(1)
+sys.exit(0)
+'''
+
+
+class ConfigCandidate(unittest.TestCase):
+    def run_setup(self, mode, start=None):
+        defaults = yaml.safe_load((ROLE / 'defaults/main.yml').read_text())
+        customer = yaml.safe_load((ROLE / 'tests/recommended-setup-vars.yml').read_text())
+        tmp = tempfile.TemporaryDirectory(prefix='config-candidate-')
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        (root / '.openclaw').mkdir()
+        config = root / '.openclaw/openclaw.json'
+        config.write_text(json.dumps(start or {'plugins': {'entries': {'unrelated-test-plugin': {'enabled': True}}}}))
+        cli = root / 'cli/synthetic-cli.py'
+        cli.parent.mkdir()
+        cli.write_text(CLI)
+        (cli.parent / 'mode').write_text(mode)
+        values = defaults | customer | {
+            'openclaw_gateway_profile': 'customer',
+            'openclaw_gateway_user': os.environ['USER'], 'openclaw_gateway_home': str(root),
+            'openclaw_gateway_env': {'HOME': str(root)}, 'ansible_become': False,
+            'openclaw_gateway_cli': [shutil.which('python3'), str(cli)],
+        }
+        play = root / 'play.json'
+        play.write_text(json.dumps([{'hosts': 'localhost', 'connection': 'local', 'gather_facts': False,
+            'vars': values, 'tasks': [{'ansible.builtin.include_role': {'name': str(ROLE), 'tasks_from': 'recommended-setup'}}]}]))
+        result = subprocess.run([shutil.which('ansible-playbook'), '-i', 'localhost,', str(play)],
+            text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60,
+            env=dict(os.environ, ANSIBLE_ROLES_PATH=str(ROLE.parent)))
+        calls = (cli.parent / 'calls.log').read_text().splitlines() if (cli.parent / 'calls.log').exists() else []
+        leftovers = [p for p in Path(tempfile.gettempdir()).glob('openclaw-config-candidate-*') if p.stat().st_uid == os.getuid()]
+        return result, json.loads(config.read_text()), calls, leftovers
+
+    def test_a_release_with_skills_workshop_keeps_it(self):
+        result, written, calls, _ = self.run_setup('accept')
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(written['skills']['workshop'], {'autonomous': {'mode': 'off'}})
+        self.assertNotIn('skill-workshop', written['plugins']['entries'])
+        self.assertTrue(any(c.startswith('gateway stop') for c in calls))
+
+    def test_a_release_without_skills_workshop_gets_the_plugin_setting(self):
+        # The live c235hc case, including the key the failed run left on disk.
+        result, written, calls, leftovers = self.run_setup('no-workshop', {
+            'skills': {'workshop': {'autonomous': {'mode': 'off'}}},
+            'plugins': {'entries': {'unrelated-test-plugin': {'enabled': True}}}})
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertNotIn('skills', written)
+        self.assertEqual(written['plugins']['entries']['skill-workshop'], {'config': {'autonomous': {'mode': 'off'}}})
+        self.assertTrue(written['plugins']['entries']['unrelated-test-plugin']['enabled'])
+        validations = [c for c in calls if c.startswith('config validate')]
+        self.assertEqual(len(validations), 3, calls)  # candidate, moved candidate, written config
+        self.assertTrue(validations[-1].endswith(' -'), 'the written config is validated in place')
+        self.assertLess(calls.index(validations[1]), next(i for i, c in enumerate(calls) if c.startswith('gateway stop')))
+        self.assertEqual(leftovers, [])
+
+    def test_a_rejected_config_stops_nothing_and_writes_nothing(self):
+        start = {'plugins': {'entries': {'unrelated-test-plugin': {'enabled': True}}}}
+        result, written, calls, leftovers = self.run_setup('reject-all', start)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Gateway was not', result.stdout)
+        self.assertEqual(written, start)
+        self.assertFalse(any(c.startswith('gateway') for c in calls), calls)
+        self.assertEqual(leftovers, [])
+
+
+if __name__ == '__main__':
+    unittest.main()
