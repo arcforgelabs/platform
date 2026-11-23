@@ -118,3 +118,58 @@ export function useStaffAccount(id: string | null) {
     queryFn: () => getJson<StaffAccount>(`/api/staff/accounts/${id}`),
   })
 }
+
+// Citadel people actions (worker/routes/staff-people.ts). Invites are small
+// actions; a role change and the Support list need the step-up.
+export function useStaffPeople(accountId: string) {
+  const client = useQueryClient()
+  const done = () =>
+    client.invalidateQueries({ queryKey: ['staff-account', accountId] })
+  const base = `/api/staff/accounts/${accountId}`
+  return {
+    invite: useMutation({
+      mutationFn: (email: string) =>
+        sendJson('POST', `${base}/invites`, { email }),
+      onSuccess: done,
+    }),
+    resend: useMutation({
+      mutationFn: (inviteId: string) =>
+        sendJson('POST', `${base}/invites/${inviteId}/resend`, {}),
+      onSuccess: done,
+    }),
+    setRole: useMutation({
+      mutationFn: (v: { uid: string; role: string }) =>
+        sendHigh(
+          'PUT',
+          `/api/staff/high/accounts/${accountId}/members/${v.uid}/role`,
+          { role: v.role }
+        ),
+      onSuccess: done,
+    }),
+  }
+}
+
+export type StaffPerson = {
+  uid: string
+  name: string
+  email: string
+  admin: boolean
+  support: boolean
+}
+
+export function useSupportList() {
+  return useQuery({
+    queryKey: ['staff-support'],
+    queryFn: async () =>
+      (await getJson<{ staff: StaffPerson[] }>('/api/staff/support')).staff,
+  })
+}
+
+export function useSetSupport() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (v: { uid: string; on: boolean }) =>
+      sendHigh(v.on ? 'PUT' : 'DELETE', `/api/staff/high/support/${v.uid}`, {}),
+    onSuccess: () => client.invalidateQueries({ queryKey: ['staff-support'] }),
+  })
+}
