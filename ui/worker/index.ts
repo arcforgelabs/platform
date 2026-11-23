@@ -30,6 +30,7 @@ import {
   type KeycloakEnv,
 } from './keycloak'
 import { handleAccounts } from './routes/accounts'
+import { claimAdoptedOrders, handleAdoptions } from './routes/adoptions'
 import { handleBackups, IMPORT_PART, IMPORT_PART_BYTES } from './routes/backups'
 import { handleBilling } from './routes/billing'
 import { boxesOn, handleBoxes } from './routes/boxes'
@@ -61,6 +62,7 @@ const routes: Route[] = [
   handleCredits,
   handleBilling,
   handleGrants,
+  handleAdoptions,
   handleCancelFeedback,
   handleTeam,
   handleBoxes,
@@ -176,6 +178,8 @@ async function builtIn(url: URL, env: Env, ctx: RouteContext) {
       // Live roles, never from the token.
       const accounts =
         dir && identity.uid ? await dir.accountsOf(identity.uid) : []
+      if (identity.uid)
+        await claimAdoptedOrders(env.CHECKOUT_DB, identity.uid, accounts)
       // Staff = a member of the Arc Forge account, read live like any
       // other account. Its account goes first, so pages that open the
       // first account open Arc Forge's for staff.

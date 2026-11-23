@@ -174,3 +174,62 @@ describe('box support authority', () => {
     )
   })
 })
+
+describe('adopted account Owner', () => {
+  // An adopted account (createAccountFor) has no creator. The member whose
+  // checked email is its owner_email becomes Owner; nobody else does.
+  const uid = '00000000-0000-0000-0000-000000000002'
+  function keycloak(person: Record<string, unknown>) {
+    const puts: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        const method = init?.method ?? 'GET'
+        if (url.endsWith('/token'))
+          return Response.json({ access_token: 't', expires_in: 60 })
+        if (url.includes(`/members/${uid}/organizations`))
+          return Response.json([
+            {
+              id: 'o1',
+              alias: 'c7k2mq',
+              name: 'Acme (c7k2mq)',
+              attributes: { owner_email: ['owner@acme.example'] },
+            },
+          ])
+        if (url.includes(`/members/${uid}/groups`)) return Response.json([])
+        if (url.includes('/groups/group-by-path/owners'))
+          return Response.json({ id: 'go', name: 'owners', path: '/owners' })
+        if (url.includes('/groups/go/members') && method === 'GET')
+          return Response.json([])
+        if (url.endsWith(`/organizations/o1/members/${uid}`))
+          return Response.json({ id: uid, ...person })
+        if (method === 'PUT') {
+          puts.push(url.split('/organizations/o1')[1])
+          return new Response(null, { status: 204 })
+        }
+        return Response.json([])
+      }
+    )
+    return puts
+  }
+
+  it('makes the member with the checked owner email the Owner', async () => {
+    const puts = keycloak({ email: 'Owner@Acme.example', emailVerified: true })
+    const accounts = await directoryFrom(env)!.accountsOf(uid)
+    expect(accounts).toEqual([{ id: 'c7k2mq', name: 'Acme', role: 'owner' }])
+    expect(puts).toEqual([`/groups/go/members/${uid}`])
+  })
+
+  it('does not make Owner a member with another or an unchecked email', async () => {
+    for (const person of [
+      { email: 'someone@acme.example', emailVerified: true },
+      { email: 'owner@acme.example', emailVerified: false },
+    ]) {
+      const puts = keycloak(person)
+      const accounts = await directoryFrom(env)!.accountsOf(uid)
+      expect(accounts[0].role).toBe('member')
+      expect(puts).toEqual([])
+    }
+  })
+})
