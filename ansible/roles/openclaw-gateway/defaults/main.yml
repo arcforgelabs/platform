@@ -85,6 +85,22 @@ openclaw_gateway_has_clawrouter_key: false
 # Turn it on for a host whose OpenClaw has the adapter.
 openclaw_gateway_clawrouter_audio: false
 
+# Meeting capture (Samuel 23 Nov 2026: "Video meetings, captions only"). Off
+# unless the box's customer file says `meeting_capture: true`. On, the box gets
+# Google Chrome (headless, from Google's apt repo, key checked by fingerprint)
+# and the stock Zoom, Microsoft Teams and Google Meet meeting plugins at the
+# box's own OpenClaw version, each in transcribe mode: the agent joins a link
+# as a browser guest and reads the platform's captions. No audio leaves the
+# box and no speech-to-text provider is used. Meeting notes stay in the stock
+# transcript library. Auto-start stays empty (it is Discord voice only).
+openclaw_gateway_meeting_capture: "{{ (openclaw_gateway_customer | default({})).meeting_capture | default(false) | bool }}"
+openclaw_gateway_meeting_plugins: [zoom-meetings, teams-meetings, google-meet]
+# Google's Linux package signing key (read from dl.google.com on 2026-11-23).
+openclaw_gateway_chrome_key_url: https://dl.google.com/linux/linux_signing_key.pub
+openclaw_gateway_chrome_key_fprs: # gitleaks:allow (public key fingerprint)
+  - EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796
+openclaw_gateway_chrome_path: /usr/bin/google-chrome-stable
+
 # true runs the real chat turns in checks.yml (platform-customer-gateway
 # sandbox-test). They need the model sign-in and spend model tokens.
 openclaw_gateway_sandbox_test: false

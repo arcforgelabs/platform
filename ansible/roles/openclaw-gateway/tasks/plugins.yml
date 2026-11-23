@@ -39,3 +39,33 @@
     - openclaw_gateway_lossless_installed | length == 0
     - not ansible_check_mode
   changed_when: true
+
+# Meeting capture (defaults/main.yml): the stock meeting plugins at the box's
+# own OpenClaw version, installed once. Later versions are the stock update's
+# job (`openclaw update` updates installed plugins), so no drift check here.
+- name: Read the running OpenClaw version for the meeting plugins
+  ansible.builtin.command:
+    argv: "{{ openclaw_gateway_cli + ['--version'] }}"
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env }}"
+  register: openclaw_gateway_running_version
+  changed_when: false
+  check_mode: false
+  when: openclaw_gateway_meeting_capture | bool
+
+- name: Install the meeting plugins when absent
+  ansible.builtin.command:
+    argv: >-
+      {{ openclaw_gateway_cli + ['plugins', 'install',
+         'npm:@openclaw/' ~ item ~ '@' ~ (openclaw_gateway_running_version.stdout | regex_search('[0-9]{4}\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.]+)?')),
+         '--force', '--pin', '--no-enable', '--accept-capabilities'] }}
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env }}"
+  loop: "{{ openclaw_gateway_meeting_plugins }}"
+  when:
+    - openclaw_gateway_meeting_capture | bool
+    - (openclaw_gateway_plugin_inventory.stdout | from_json).plugins | selectattr('id', 'equalto', item) | list | length == 0
+    - not ansible_check_mode
+  changed_when: true
