@@ -175,6 +175,15 @@
 {%- set _ = setup.plugins.entries.update({p: {'enabled': true, 'config': {'defaultMode': 'transcribe'}}}) -%}
 {%- endfor -%}
 {%- endif -%}
+{#- HubSpot (defaults/main.yml, tasks/hubspot.yml): the token is a protected
+    store secret the box admin types into a masked prompt (HubSpot private
+    app). Until it is there the Gateway starts with the plugin degraded, not
+    down (checked on OpenClaw 2026.11.5). -#}
+{%- if openclaw_gateway_hubspot | default(false) | bool -%}
+{%- set _ = setup.plugins.entries.update({'arcforgelabs-hubspot': {'enabled': true, 'config': {
+  'accessToken': {'source': 'store', 'provider': 'default', 'id': 'HUBSPOT_TOKEN'},
+}}}) -%}
+{%- endif -%}
 {%- if openclaw_gateway_profile | default('customer') != 'customer' -%}
 {# Stock v2026.11.5-beta.1 has no email-to-role config assignment: only
    assignments.byGithubLogin and durable users.setRole(profileId, role).

@@ -119,8 +119,10 @@ class MeetingPluginPins(unittest.TestCase):
 
 
 class AuditGate(unittest.TestCase):
-    def gate(self, findings, check=False, repairable=None):
+    def gate(self, findings, check=False, repairable=None, hubspot=None):
         extra = {} if repairable is None else {"openclaw_gateway_audit_repairable": repairable}
+        if hubspot is not None:
+            extra["openclaw_gateway_hubspot"] = hubspot
         result, _ = run(gate_tasks(), findings, check=check, extra=extra)
         return result
 
@@ -131,6 +133,12 @@ class AuditGate(unittest.TestCase):
         result = self.gate(TRUSTED + lossless(("lossless-claw", "other")))
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("[warn] plugins.extensions_no_allowlist: Found 2 extension(s)", result.stdout)
+
+    def test_reviewed_hubspot_is_accepted_only_on_a_hubspot_box(self):
+        for extensions in (("arcforgelabs-hubspot",), ("arcforgelabs-hubspot", "lossless-claw")):
+            self.assertEqual(self.gate(TRUSTED + lossless(extensions), hubspot=True).returncode, 0, extensions)
+            self.assertNotEqual(self.gate(TRUSTED + lossless(extensions), hubspot=False).returncode, 0, extensions)
+        self.assertNotEqual(self.gate(TRUSTED + lossless(("arcforgelabs-hubspot", "other")), hubspot=True).returncode, 0)
 
     def test_unrepaired_drift_fails_an_apply(self):
         self.assertNotEqual(self.gate(TRUSTED + lossless() + [DOCKER_OFF, UNPINNED]).returncode, 0)

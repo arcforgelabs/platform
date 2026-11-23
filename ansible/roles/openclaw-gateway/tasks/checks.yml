@@ -51,12 +51,19 @@
     no_allowlist: "{{ findings | selectattr('checkId', 'equalto', 'plugins.extensions_no_allowlist') | map(attribute='detail') | join('\n') }}"
     # Older boxes keep the reviewed Lossless package (tasks/plugins.yml) in the
     # legacy extensions folder, which the audit reads; newer installs use the
-    # managed npm folder, which it does not. Accept those two findings only
-    # while Lossless is the one and only extension there.
-    lossless_only: "{{ reachable is match('Enabled extension plugins: lossless-claw\\.\n') }}"
+    # managed npm folder, which it does not. The reviewed HubSpot archive
+    # (tasks/hubspot.yml, only with `hubspot: true`) also lands in the legacy
+    # folder. Accept those two findings only while every extension there is
+    # one of these reviewed packages, each enabled, and nothing else is there.
+    reviewed_extensions: "{{ ['lossless-claw'] + (['arcforgelabs-hubspot'] if openclaw_gateway_hubspot | default(false) | bool else []) }}"
+    enabled_line: "{{ reachable.split('\n') | first }}"
+    enabled_extensions: >-
+      {{ (enabled_line | regex_replace('^Enabled extension plugins: ', '') | regex_replace('[.]$', '')).split(', ')
+         | reject('equalto', '') | list if enabled_line is match('Enabled extension plugins: [a-z0-9, -]+[.]$') else [] }}
+    reviewed_only: "{{ enabled_extensions | length > 0 and enabled_extensions | difference(reviewed_extensions) | length == 0 }}"
     accepted: >-
-      {{ (['plugins.tools_reachable_permissive_policy'] if lossless_only else [])
-         + (['plugins.extensions_no_allowlist'] if lossless_only and no_allowlist is match('Found 1 extension[(]s[)] ') else [])
+      {{ (['plugins.tools_reachable_permissive_policy'] if reviewed_only else [])
+         + (['plugins.extensions_no_allowlist'] if reviewed_only and no_allowlist is match('Found ' ~ (enabled_extensions | length) ~ ' extension[(]s[)] ') else [])
          + (openclaw_gateway_audit_repairable | default([]) if ansible_check_mode else []) }}
     warnings: "{{ findings | selectattr('severity', 'equalto', 'warn') | rejectattr('checkId', 'in', accepted) | list }}"
   ansible.builtin.assert:
