@@ -490,6 +490,37 @@ class RoboForgeOutputRepair(unittest.TestCase):
                 self.assertEqual([call[0] for call in calls], ["init", "plan", "show"])
                 self.assertFalse(recorded)
 
+    def support_drift(self, shown, actions=("no-op",)):
+        policy = row(ra.SUPPORT_POLICY, list(actions), mode="managed",
+                     type="cloudflare_zero_trust_access_policy")
+        policy["change"].update(before={}, after={})
+        shown["resource_changes"].append(policy)
+        shown["resource_drift"] = [copy.deepcopy(policy)]
+        return shown
+
+    def test_catches_up_support_policy_state_when_the_plan_changes_nothing(self):
+        result, calls, recorded = self.run_fixture(
+            [self.support_drift(self.shown()), self.shown(repaired=True)])
+        self.assertEqual(result, 0)
+        self.assertTrue(recorded)
+        self.assertEqual([call[0] for call in calls], ["init", "plan", "show", "apply", "plan", "show"])
+
+    def test_refuses_support_policy_drift_with_a_change_or_other_drift(self):
+        cases = {
+            "policy update": lambda: self.support_drift(self.shown(), actions=("update",)),
+            "other drift too": lambda: (lambda p: p.update(
+                resource_drift=p["resource_drift"] + [copy.deepcopy(p["resource_changes"][0])]) or p)(
+                    self.support_drift(self.shown())),
+            "drift with no plan row": lambda: (lambda p: p.update(
+                resource_changes=p["resource_changes"][:1]) or p)(self.support_drift(self.shown())),
+        }
+        for label, make in cases.items():
+            with self.subTest(label=label):
+                result, calls, recorded = self.run_fixture([make()])
+                self.assertIsInstance(result, ra.Refused)
+                self.assertEqual([call[0] for call in calls], ["init", "plan", "show"])
+                self.assertFalse(recorded)
+
     def test_names_every_failed_guard_without_plan_values(self):
         shown = self.shown()
         drift = copy.deepcopy(shown["resource_changes"][0])
