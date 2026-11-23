@@ -50,8 +50,9 @@ describe('staff roles', () => {
       expect(staffAllowed('support', big)).toBe(false)
   })
 
-  it('asks for the step-up on every action that makes, removes or waives', () => {
+  it('asks for the step-up on every action that makes, removes, waives or gives rights', () => {
     for (const big of [
+      'staff.roles',
       'staff.remove',
       'staff.accounts.create',
       'staff.boxes.build',
@@ -126,7 +127,8 @@ describe('the step-up path', () => {
     e: Env,
     amr: string[],
     to = '/staff',
-    role: Role | null = 'owner'
+    role: Role | null = 'owner',
+    authTime: number | undefined = Math.floor(Date.now() / 1000)
   ) => {
     const audiences: string[] = []
     const res = await handleApi(
@@ -137,7 +139,14 @@ describe('the step-up path', () => {
       {
         verify: async (_r, o) => {
           audiences.push(o.audience)
-          return { email: 'me@x.example', name: 'me', uid: ME, orgs: [], amr }
+          return {
+            email: 'me@x.example',
+            name: 'me',
+            uid: ME,
+            orgs: [],
+            amr,
+            authTime,
+          }
         },
         directory: directory(role).dir,
       }
@@ -170,6 +179,27 @@ describe('the step-up path', () => {
       (await ready(env('step-aud'), ['pwd', 'hwk'], '/staff', 'admin')).res
         .status
     ).toBe(404)
+  })
+
+  it('needs a Keycloak sign-in from the last 15 minutes', async () => {
+    const now = Math.floor(Date.now() / 1000)
+    for (const [authTime, status] of [
+      [now - 14 * 60, 302],
+      [now - 17 * 60, 403],
+      [now + 10 * 60, 403],
+      [0, 403],
+    ] as const)
+      expect(
+        (
+          await ready(
+            env('step-aud'),
+            ['pwd', 'hwk'],
+            '/staff',
+            'owner',
+            authTime
+          )
+        ).res.status
+      ).toBe(status)
   })
 
   it('never takes the step-up from the token, or from the console audience', async () => {

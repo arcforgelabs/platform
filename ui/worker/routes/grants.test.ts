@@ -93,6 +93,7 @@ async function call(
         uid: ME,
         orgs: [],
         amr: opts.amr ?? ['pwd', 'hwk'],
+        authTime: Math.floor(Date.now() / 1000),
       }),
       directory: dir,
     }

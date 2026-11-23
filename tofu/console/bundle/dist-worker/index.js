@@ -864,6 +864,7 @@ async function verifyAccess(request, options) {
   const uid = claim(payload, "uid");
   const orgs = claim(payload, "organization");
   const amr = claim(payload, "amr");
+  const authTime = Number(claim(payload, "auth_time"));
   return {
     email,
     name: email.split("@")[0],
@@ -871,7 +872,8 @@ async function verifyAccess(request, options) {
     orgs: (Array.isArray(orgs) ? orgs : typeof orgs === "string" ? [orgs] : []).filter((o) => typeof o === "string" && ACCOUNT_ID.test(o)).sort(),
     amr: (Array.isArray(amr) ? amr : []).filter(
       (m) => typeof m === "string" && AMR.includes(m)
-    )
+    ),
+    ...Number.isSafeInteger(authTime) && authTime > 0 ? { authTime } : {}
   };
 }
 __name(verifyAccess, "verifyAccess");
@@ -23172,11 +23174,20 @@ var handleAccounts = /* @__PURE__ */ __name((request, ctx) => accountsRoute((c) 
 // worker/staff.ts
 var SUPPORT_GROUP = "staff/support";
 var STEP_UP_PREFIX = "/api/staff/high/";
+var STEP_UP_SECONDS = 15 * 60;
+var SKEW_SECONDS = 60;
+function stepUpFresh(identity, now = Date.now()) {
+  const t = identity.authTime;
+  if (!t || !identity.amr?.includes("hwk")) return false;
+  const age = now / 1e3 - t;
+  return age >= -SKEW_SECONDS && age <= STEP_UP_SECONDS + SKEW_SECONDS;
+}
+__name(stepUpFresh, "stepUpFresh");
 var MATRIX2 = {
   "staff.read": { roles: ["admin", "support"], stepUp: false },
   "staff.invite": { roles: ["admin", "support"], stepUp: false },
   "staff.access.ask": { roles: ["admin", "support"], stepUp: false },
-  "staff.roles": { roles: ["admin"], stepUp: false },
+  "staff.roles": { roles: ["admin"], stepUp: true },
   "staff.grants.read": { roles: ["admin"], stepUp: false },
   "staff.support.manage": { roles: ["admin"], stepUp: true },
   "staff.remove": { roles: ["admin"], stepUp: true },
@@ -25159,7 +25170,7 @@ async function handleApi(request, env, deps = {}) {
     if (e instanceof AccessError) return json({ error: "not signed in" }, 401);
     throw e;
   }
-  identity.stepUp = stepUp && !!identity.amr?.includes("hwk");
+  identity.stepUp = stepUp && stepUpFresh(identity);
   if (report2) return handleErrorReport(request, env, deps.fetcher);
   const dir = deps.directory === void 0 ? directoryFrom(env) : deps.directory;
   const ctx = {

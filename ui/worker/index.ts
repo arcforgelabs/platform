@@ -45,7 +45,7 @@ import { handleStepUp } from './routes/step-up'
 import { handleSupport } from './routes/support'
 import { handleTeam } from './routes/team'
 import { handleRunner, type RunnerEnv } from './runner'
-import { STEP_UP_PREFIX, staffRoleOf } from './staff'
+import { STEP_UP_PREFIX, staffRoleOf, stepUpFresh } from './staff'
 
 export interface Env
   extends CheckoutEnv, CreditsEnv, ErrorsEnv, KeycloakEnv, RunnerEnv {
@@ -146,7 +146,7 @@ export async function handleApi(
     if (e instanceof AccessError) return json({ error: 'not signed in' }, 401)
     throw e
   }
-  identity.stepUp = stepUp && !!identity.amr?.includes('hwk')
+  identity.stepUp = stepUp && stepUpFresh(identity)
   if (report) return handleErrorReport(request, env, deps.fetcher)
 
   const dir = deps.directory === undefined ? directoryFrom(env) : deps.directory

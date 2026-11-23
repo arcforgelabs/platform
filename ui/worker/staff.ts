@@ -34,6 +34,18 @@ export const SUPPORT_GROUP = 'staff/support'
 // The path prefix of the step-up Access app.
 export const STEP_UP_PREFIX = '/api/staff/high/'
 
+// The step-up lasts 15 minutes from the Keycloak sign-in (auth_time), with
+// one minute for clocks that differ.
+const STEP_UP_SECONDS = 15 * 60
+const SKEW_SECONDS = 60
+
+export function stepUpFresh(identity: Identity, now = Date.now()): boolean {
+  const t = identity.authTime
+  if (!t || !identity.amr?.includes('hwk')) return false
+  const age = now / 1000 - t
+  return age >= -SKEW_SECONDS && age <= STEP_UP_SECONDS + SKEW_SECONDS
+}
+
 const MATRIX: Record<
   StaffAction,
   { roles: readonly StaffRole[]; stepUp: boolean }
@@ -41,7 +53,7 @@ const MATRIX: Record<
   'staff.read': { roles: ['admin', 'support'], stepUp: false },
   'staff.invite': { roles: ['admin', 'support'], stepUp: false },
   'staff.access.ask': { roles: ['admin', 'support'], stepUp: false },
-  'staff.roles': { roles: ['admin'], stepUp: false },
+  'staff.roles': { roles: ['admin'], stepUp: true },
   'staff.grants.read': { roles: ['admin'], stepUp: false },
   'staff.support.manage': { roles: ['admin'], stepUp: true },
   'staff.remove': { roles: ['admin'], stepUp: true },

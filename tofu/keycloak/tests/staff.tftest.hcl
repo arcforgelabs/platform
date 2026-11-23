@@ -129,8 +129,11 @@ run "staff_step_up" {
       keycloak_authentication_execution.step_up_password.requirement == "REQUIRED" &&
       keycloak_authentication_execution.step_up_key.authenticator == "webauthn-authenticator" &&
       keycloak_authentication_execution.step_up_key.requirement == "REQUIRED" &&
+      keycloak_authentication_execution.step_up_key.parent_flow_alias == keycloak_authentication_subflow.step_up_key.alias &&
+      keycloak_authentication_subflow.step_up_key.requirement == "CONDITIONAL" &&
+      keycloak_authentication_execution.step_up_key_condition.authenticator == "conditional-user-configured" &&
     keycloak_authentication_execution_config.step_up_amr["key"].config["default.reference.value"] == "hwk")
-    error_message = "The step-up flow asks for the password and a security key every time, with no cookie step, and names the key hwk."
+    error_message = "The step-up flow asks for the password and an existing security key every time, with no cookie step and no key registration, and names the key hwk."
   }
   assert {
     condition = (keycloak_openid_client.cloudflare_access_step_up.client_id == "cloudflare-access-step-up" &&

@@ -24,14 +24,38 @@ resource "keycloak_authentication_execution" "step_up_password" {
   priority          = 10
 }
 
-resource "keycloak_authentication_execution" "step_up_key" {
+# The key step runs only for a person who already has a security key. A
+# REQUIRED key step for a person with none would make Keycloak ask them to
+# register one there and then, so a password alone could make a new key and
+# pass. With no key the flow ends at the password, amr has no "hwk", and the
+# Worker refuses the big action (index.ts). A key is set up only through the
+# person's normal account page, under their normal sign-in rule.
+resource "keycloak_authentication_subflow" "step_up_key" {
   realm_id          = keycloak_realm.arcforge.id
   parent_flow_alias = keycloak_authentication_flow.step_up.alias
+  alias             = "arcforge staff step-up key"
+  requirement       = "CONDITIONAL"
+  priority          = 20
+
+  depends_on = [keycloak_authentication_execution.step_up_password]
+}
+
+resource "keycloak_authentication_execution" "step_up_key_condition" {
+  realm_id          = keycloak_realm.arcforge.id
+  parent_flow_alias = keycloak_authentication_subflow.step_up_key.alias
+  authenticator     = "conditional-user-configured"
+  requirement       = "REQUIRED"
+  priority          = 10
+}
+
+resource "keycloak_authentication_execution" "step_up_key" {
+  realm_id          = keycloak_realm.arcforge.id
+  parent_flow_alias = keycloak_authentication_subflow.step_up_key.alias
   authenticator     = "webauthn-authenticator"
   requirement       = "REQUIRED"
   priority          = 20
 
-  depends_on = [keycloak_authentication_execution.step_up_password]
+  depends_on = [keycloak_authentication_execution.step_up_key_condition]
 }
 
 resource "keycloak_authentication_execution_config" "step_up_amr" {
@@ -124,7 +148,7 @@ resource "cloudflare_zero_trust_access_identity_provider" "arcforge_step_up" {
     certs_url        = "${local.issuer}/protocol/openid-connect/certs"
     scopes           = ["openid", "email", "profile", "organization:*"]
     email_claim_name = "email"
-    claims           = ["organization", "uid", "amr"]
+    claims           = ["organization", "uid", "amr", "auth_time"]
     pkce_enabled     = true
   }
 }

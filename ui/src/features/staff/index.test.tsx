@@ -81,28 +81,48 @@ describe('Staff page', () => {
     ])
   })
 
-  it('sends a staff admin to the YubiKey step-up when the Worker asks', async () => {
-    vi.stubGlobal('fetch', async () =>
-      Response.json({ error: 'step-up needed' }, { status: 403 })
-    )
-    const s = await renderRoute('/staff', { me: staff, adoptions: [] })
-    await userEvent.fill(
-      s.getByRole('textbox', { name: 'Stripe subscription ID' }),
-      'sub_2Abcdefghij'
-    )
-    await userEvent.fill(
-      s.getByRole('textbox', { name: 'Customer email' }),
-      'owner@acme.example'
-    )
-    await userEvent.fill(
-      s.getByRole('textbox', { name: 'Account name' }),
-      'Acme'
-    )
-    await userEvent.click(s.getByRole('button', { name: 'Link and build' }))
-    await expect
-      .element(s.getByRole('link', { name: 'Confirm with your YubiKey' }))
-      .toHaveAttribute('href', '/api/staff/high/ready?to=%2Fstaff')
-  })
+  // The Worker's own answer, and the Access sign-in redirect that fetch
+  // cannot follow (no step-up session yet).
+  it.each([
+    [
+      'the Worker asks',
+      async () => Response.json({ error: 'step-up needed' }, { status: 403 }),
+    ],
+    [
+      'Access redirects to its sign-in',
+      async () => {
+        throw new TypeError('Failed to fetch')
+      },
+    ],
+  ])(
+    'sends a staff admin to the YubiKey step-up when %s',
+    async (_, answer) => {
+      vi.stubGlobal('fetch', answer)
+      const s = await renderRoute('/staff', { me: staff, adoptions: [] })
+      await userEvent.fill(
+        s.getByRole('textbox', { name: 'Stripe subscription ID' }),
+        'sub_2Abcdefghij'
+      )
+      await userEvent.fill(
+        s.getByRole('textbox', { name: 'Customer email' }),
+        'owner@acme.example'
+      )
+      await userEvent.fill(
+        s.getByRole('textbox', { name: 'Account name' }),
+        'Acme'
+      )
+      await userEvent.click(s.getByRole('button', { name: 'Link and build' }))
+      await expect
+        .element(s.getByRole('link', { name: 'Confirm with your YubiKey' }))
+        .toHaveAttribute('href', '/api/staff/high/ready?to=%2Fstaff')
+      await expect
+        .element(s.getByRole('link', { name: 'Confirm with your YubiKey' }))
+        .toHaveAttribute('target', '_blank')
+      await expect
+        .element(s.getByRole('textbox', { name: 'Account name' }))
+        .toHaveValue('Acme')
+    }
+  )
 
   it('shows Support the list but not the build form', async () => {
     const s = await renderRoute('/staff', {

@@ -117,10 +117,16 @@ function AdoptForm() {
       {error === STEP_UP_NEEDED ? (
         <p role='alert' className='text-sm'>
           This action needs your security key.{' '}
-          <a className='underline' href={stepUpHref('/staff')}>
+          <a
+            className='underline'
+            href={stepUpHref('/staff')}
+            target='_blank'
+            rel='noopener'
+          >
             Confirm with your YubiKey
-          </a>
-          , then send the form again.
+          </a>{' '}
+          in the new tab, then come back and send this form again. The
+          confirmation lasts 15 minutes.
         </p>
       ) : (
         error && (

@@ -1,0 +1,1 @@
+import{t as e}from"./forbidden--PN8OWO2.js";var t=e;export{t as component};
