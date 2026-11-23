@@ -659,11 +659,16 @@ The go names no commit; each job checks itself when it runs. Steps:
    failure first. Paste the output in the issue. The preflight refuses a key
    that misses a scope its resources need, for example `events:read_only`
    for a Linode box delete.
-3. Ask Samuel for one line, with the sign-in total from the preflight:
-   `go queue <n> with deletes <name> ...`. The line must name every delete on
-   the record, and no other.
-4. Run `queue-check go <record> "<his line>" --main <main now>` and post its
-   JSON on the issue. It holds the base commit and a fingerprint of each job.
+3. Ask Samuel for his go, with the sign-in total from the preflight. He does
+   not have to name or repeat the queue: a clear yes in reply to the one open
+   ask ("lets do it. go", "yes") is enough, and you record the queue. Only a
+   record with deletes needs the names in his line: `... with deletes <name> ...`
+   (every delete on the record, and no other). If more than one ask is open
+   and his reply could answer either, ask which one.
+4. Run `queue-check go <record> "<his line>" --main <main now> --ask` and post
+   its JSON on the issue. It holds the base commit and a fingerprint of each
+   job. `--ask` binds his plain go to this record; without it the line must be
+   `go queue <n> ...`.
 5. Before each job, run `queue-check job <record> <id> --approval <json> --head <newest main>`,
    with `--plan ADD,CHANGE,DESTROY` for a plan job. Exit 0: run the job at
    that main. A fix merged in the job's own files after the go still runs
@@ -719,7 +724,8 @@ a new pull request.
   run `queue-check auto <record> --main <main>` in place of `go`. It refuses a
   record that holds any other lane, a delete or window mode.
 - **one-sitting:** Samuel at his hardware key, once for the queue. No typed go.
-- **named-go:** Samuel's typed go that names it (`go queue <n> ...`): a
+- **named-go:** Samuel's typed go in reply to the ask for it (a plain "go"
+  is enough; the agent records the queue): a
   delete, a new cost, a new supplier, customer data or a first run. A job with
   no `type`, or with a delete, is in this lane.
 

@@ -282,5 +282,29 @@ class QueueCheckTests(unittest.TestCase):
         with self.assertRaisesRegex(qc.Refused, "needs wire"):
             qc.sitting(rec, approval)
 
+    def test_a_plain_go_that_answers_the_one_open_ask_counts(self):
+        # Samuel, 23 Nov 2026: "lets do it. go" was refused for not naming queue 1676.
+        rec = record()
+        del rec["job"][0]  # no deletes on this record
+        approval = qc.go(rec, "lets do it. go", MAIN, NOW, ask=True)
+        self.assertEqual((approval["queue"], approval["bound"], approval["line"]), (700, "ask", "lets do it. go"))
+        self.assertEqual(approval["digest"], qc.digest(approval))
+        own = lambda base, head, paths: []
+        self.assertEqual(job(rec, "unseal-playbook", approval, NEW, None, NOW, own)[0], qc.RUN)
+        for line in ("yes", "Approved", "go 700", "ok, do it"):
+            self.assertEqual(qc.go(rec, line, MAIN, NOW, ask=True)["bound"], "ask")
+        for line in ("go 1676", "no, wait", "go?", "don't do it", "maybe later", "go if CI is green"):
+            with self.assertRaises(qc.Refused, msg=line):
+                qc.go(rec, line, MAIN, NOW, ask=True)
+        with self.assertRaises(qc.Refused):  # without --ask the exact form is still required
+            qc.go(rec, "lets do it. go", MAIN, NOW)
+
+    def test_a_plain_go_still_names_each_delete(self):
+        rec = record()
+        with self.assertRaisesRegex(qc.Refused, "every delete"):
+            qc.go(rec, "yes go", MAIN, NOW, ask=True)
+        approval = qc.go(rec, "yes go with deletes prod-monitoring-93464052", MAIN, NOW, ask=True)
+        self.assertEqual(approval["bound"], "ask")
+
 if __name__ == "__main__":
     unittest.main()
