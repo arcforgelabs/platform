@@ -61,7 +61,7 @@ describe('support desk', () => {
       "default-src 'self'; script-src 'self' https://js.stripe.com; frame-src https://js.stripe.com; connect-src 'self'; frame-ancestors 'none'"
     expect(withDesk(csp, null)).toBe(csp)
     expect(withDesk(csp, 'https://support.arcforge.au')).toBe(
-      "default-src 'self'; script-src 'self' https://support.arcforge.au https://js.stripe.com; frame-src https://support.arcforge.au https://js.stripe.com; connect-src 'self'; frame-ancestors 'none'"
+      "default-src 'self'; script-src 'self' https://support.arcforge.au/packs/js/sdk.js https://js.stripe.com; frame-src https://support.arcforge.au https://js.stripe.com; connect-src 'self'; frame-ancestors 'none'"
     )
     expect(framedByDesk(csp, 'https://support.arcforge.au')).toContain(
       'frame-ancestors https://support.arcforge.au'

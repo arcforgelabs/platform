@@ -43,11 +43,11 @@ export function SupportDeskPanel() {
       )}
       {uid === null && (
         <p>
-          This contact did not come from a signed-in console person. Check who
-          they are before you do anything for an account.
+          This ticket is not from a signed-in console person (Chatwoot did not
+          verify it). Check who they are before you do anything for an account.
         </p>
       )}
-      {uid && <PersonAccounts uid={uid} />}
+      {uid && <PersonAccounts key={uid} uid={uid} />}
     </main>
   )
 }

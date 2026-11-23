@@ -696,7 +696,7 @@ run "staff_step_up_on_its_own_path" {
   }
 }
 
-run "support_desk_off_until_its_inbox_is_set" {
+run "support_desk_hand_plan_without_the_key" {
   command = plan
 
   variables {
@@ -704,9 +704,28 @@ run "support_desk_off_until_its_inbox_is_set" {
     chatwoot_website_token = "Hm6bkWekS5UQqSgMVVcUdjxW"
   }
 
+  # A hand plan from plan/console.env: the key is in the apply env only.
+  # Only the key's binding is left out, so the plan does not show the desk
+  # going away.
+  assert {
+    condition = toset([for b in cloudflare_workers_script.console["console"].bindings : b.name if startswith(b.name, "CHATWOOT_")]) == toset([
+      "CHATWOOT_URL", "CHATWOOT_WEBSITE_TOKEN",
+    ])
+    error_message = "Without the identity key only its binding is left out."
+  }
+}
+
+run "support_desk_off_without_the_token" {
+  command = plan
+
+  variables {
+    console_bundle_dir    = "tests/fixtures/bundle"
+    chatwoot_identity_key = "identity-key-from-the-inbox"
+  }
+
   assert {
     condition     = length([for b in cloudflare_workers_script.console["console"].bindings : b if startswith(b.name, "CHATWOOT_")]) == 0
-    error_message = "Without the identity key the Worker gets no support desk value."
+    error_message = "Without the inbox token the Worker gets no support desk value."
   }
 }
 

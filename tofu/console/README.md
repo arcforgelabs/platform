@@ -281,8 +281,11 @@ not secret) and its identity key (`TF_VAR_chatwoot_identity_key`, only in
   ticket, with the person's accounts (the staff account search, by person
   ID, read only).
 
-Without both values: no widget, no desk page, and the page policy as
-before. The key comes from the inbox's settings in Chatwoot:
+The token binds the desk's address and the token; the key binds only
+when it is set, so a hand plan from `plan/console.env` shows only that
+binding left out. The Worker turns the widget on only with all three.
+Without the token: no widget, no desk page, and the page policy as before.
+The key comes from the inbox's settings in Chatwoot:
 `scripts/gateway/place-copied apply/console.env TF_VAR_chatwoot_identity_key`.
 
 ## Apply

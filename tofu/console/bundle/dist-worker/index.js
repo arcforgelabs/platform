@@ -25431,7 +25431,7 @@ async function hmac2(key, text3) {
 __name(hmac2, "hmac");
 function withDesk(csp, origin) {
   if (!origin) return csp;
-  return csp.replace("script-src 'self'", `script-src 'self' ${origin}`).replace("frame-src ", `frame-src ${origin} `);
+  return csp.replace("script-src 'self'", `script-src 'self' ${origin}/packs/js/sdk.js`).replace("frame-src ", `frame-src ${origin} `);
 }
 __name(withDesk, "withDesk");
 function framedByDesk(csp, origin) {
@@ -25620,33 +25620,24 @@ var index_default = {
     }
     const out = new Response(res.body, res);
     for (const [k, v] of Object.entries(security)) out.headers.set(k, v);
-    const desk = deskOrigin(env);
-    out.headers.set(
-      "content-security-policy",
-      withDesk(security["content-security-policy"], desk)
-    );
-    if (desk && url.pathname === SUPPORT_DESK_PAGE) {
-      out.headers.set(
-        "content-security-policy",
-        framedByDesk(out.headers.get("content-security-policy"), desk)
+    const buy = url.pathname === "/buy" || url.pathname === "/buy/" || url.pathname === "/buy/status";
+    let csp = security["content-security-policy"];
+    if (buy)
+      csp = csp.replace(
+        "script-src 'self' https://js.stripe.com https://checkout.stripe.com",
+        "script-src 'self' https://js.stripe.com https://checkout.stripe.com https://challenges.cloudflare.com"
+      ).replace("frame-src ", "frame-src https://challenges.cloudflare.com ").replace(
+        "connect-src ",
+        "connect-src https://challenges.cloudflare.com "
       );
+    const desk = deskOrigin(env);
+    csp = withDesk(csp, desk);
+    if (desk && url.pathname === SUPPORT_DESK_PAGE) {
+      csp = framedByDesk(csp, desk);
       out.headers.delete("x-frame-options");
     }
-    if (url.pathname === "/buy" || url.pathname === "/buy/" || url.pathname === "/buy/status") {
-      out.headers.set(
-        "content-security-policy",
-        out.headers.get("content-security-policy").replace(
-          "script-src 'self' https://js.stripe.com https://checkout.stripe.com",
-          "script-src 'self' https://js.stripe.com https://checkout.stripe.com https://challenges.cloudflare.com"
-        )
-      );
-      out.headers.set(
-        "content-security-policy",
-        out.headers.get("content-security-policy").replace("frame-src ", "frame-src https://challenges.cloudflare.com ").replace(
-          "connect-src ",
-          "connect-src https://challenges.cloudflare.com "
-        )
-      );
+    out.headers.set("content-security-policy", csp);
+    if (buy) {
       out.headers.set("cache-control", "no-store");
     }
     if (!url.pathname.startsWith("/assets/") && !url.pathname.startsWith("/fonts/"))

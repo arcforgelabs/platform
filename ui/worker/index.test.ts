@@ -267,11 +267,18 @@ describe('fetch', () => {
     }
     // The widget's script and frame, on every page.
     const csp = (await at('/claws', desk)).get('content-security-policy')!
-    expect(csp).toContain("script-src 'self' https://support.arcforge.au ")
+    expect(csp).toContain(
+      "script-src 'self' https://support.arcforge.au/packs/js/sdk.js "
+    )
     expect(csp).toContain('frame-src https://support.arcforge.au ')
     expect((await at('/claws')).get('content-security-policy')).not.toContain(
       'support.arcforge.au'
     )
+    // The buy page keeps its Turnstile with the desk on.
+    const buy = (await at('/buy', desk)).get('content-security-policy')!
+    expect(buy).toMatch(/script-src [^;]*https:\/\/challenges\.cloudflare\.com/)
+    expect(buy).toMatch(/frame-src [^;]*https:\/\/challenges\.cloudflare\.com/)
+    expect(buy).toMatch(/frame-src [^;]*https:\/\/support\.arcforge\.au/)
   })
 
   it('gives a customer the chat widget, and staff only the desk address', async () => {

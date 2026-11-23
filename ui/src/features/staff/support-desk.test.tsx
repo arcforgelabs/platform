@@ -1,16 +1,25 @@
 import { renderRoute } from '@/test/render-route'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { identifierFrom } from '@/lib/support-desk'
 
 const DESK = 'https://support.example'
 const UID = '33333333-3333-4333-8333-333333333333'
-const context = (contact: Record<string, unknown>) =>
-  JSON.stringify({ event: 'appContext', data: { contact } })
+const context = (
+  contact: Record<string, unknown>,
+  meta: Record<string, unknown> = { hmac_verified: true }
+) =>
+  JSON.stringify({
+    event: 'appContext',
+    data: { contact, conversation: { meta } },
+  })
 const from = (origin: string, data: unknown) =>
   identifierFrom(DESK, new MessageEvent('message', { origin, data }))
 
 afterEach(() => {
   document.getElementById('support-chat-sdk')?.remove()
+  const w = window as unknown as Record<string, unknown>
+  delete w.chatwootSDK
+  delete w.$chatwoot
 })
 
 describe('support desk panel', () => {
@@ -27,6 +36,15 @@ describe('support desk panel', () => {
       )
     ).toBe(null)
     expect(from(DESK, context({ identifier: 'not-an-id' }))).toBe(null)
+    // A contact can carry an identifier on a ticket Chatwoot did not
+    // verify (an anonymous contact it merged by email).
+    expect(from(DESK, context({ identifier: UID }, {}))).toBe(null)
+    expect(
+      from(DESK, context({ identifier: UID }, { hmac_verified: false }))
+    ).toBe(null)
+    expect(
+      from(DESK, context({ identifier: UID }, { hmac_verified: 'true' }))
+    ).toBe(null)
     expect(from('https://evil.example', context({ identifier: UID }))).toBe(
       undefined
     )
@@ -57,6 +75,48 @@ describe('support desk panel', () => {
     })
     await expect.element(s.getByText('Waiting for the ticket…')).toBeVisible()
   })
+
+  it('takes the ticket only from the frame that holds it', async () => {
+    // The test page runs in a frame, as the panel does in the desk.
+    expect(window.parent).not.toBe(window)
+    const s = await renderRoute('/desk-panel', {
+      me: {
+        email: 'sam@arcforge.example',
+        name: 'sam',
+        accountsUrl: null,
+        staff: true,
+        staffRole: 'support',
+        supportDesk: DESK,
+      },
+    })
+    await expect.element(s.getByText('Waiting for the ticket…')).toBeVisible()
+    const unverified = context({ identifier: UID }, { hmac_verified: false })
+    // From another window (not the desk's frame): no change.
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        origin: DESK,
+        data: unverified,
+        source: window,
+      })
+    )
+    await new Promise((r) => setTimeout(r, 200))
+    expect(
+      s.getByText(/This ticket is not from a signed-in console person/).query()
+    ).toBe(null)
+    expect(s.getByText('Waiting for the ticket…').query()).not.toBe(null)
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        origin: DESK,
+        data: unverified,
+        source: window.parent,
+      })
+    )
+    await expect
+      .element(
+        s.getByText(/This ticket is not from a signed-in console person/)
+      )
+      .toBeVisible()
+  })
 })
 
 describe('support chat', () => {
@@ -67,7 +127,7 @@ describe('support chat', () => {
     accounts: [{ id: 'cqrs00', name: 'Quarry', role: 'owner' }],
   }
 
-  it("loads the desk's widget for a customer", async () => {
+  it("loads the desk's widget for a customer, with the ID, hash and a name only", async () => {
     const s = await renderRoute('/staff', {
       me: {
         ...customer,
@@ -87,6 +147,24 @@ describe('support chat', () => {
       'support-chat-sdk'
     ) as HTMLScriptElement | null
     expect(script?.src).toBe(`${DESK}/packs/js/sdk.js`)
+
+    // The desk's script loads and the widget says it is ready.
+    const run = vi.fn()
+    const setUser = vi.fn()
+    const w = window as unknown as Record<string, unknown>
+    w.chatwootSDK = { run }
+    w.$chatwoot = { setUser }
+    script!.dispatchEvent(new Event('load'))
+    expect(run).toHaveBeenCalledWith({
+      websiteToken: 'Hm6bkWekS5UQqSgMVVcUdjxW',
+      baseUrl: DESK,
+    })
+    window.dispatchEvent(new Event('chatwoot:ready'))
+    // Never the email: Chatwoot merges contacts by email.
+    expect(setUser).toHaveBeenCalledWith(UID, {
+      name: 'pat',
+      identifier_hash: 'a'.repeat(64),
+    })
   })
 
   it('loads nothing when the desk gives no widget', async () => {

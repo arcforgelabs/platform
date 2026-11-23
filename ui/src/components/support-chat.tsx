@@ -7,7 +7,7 @@ type ChatwootWindow = Window & {
   $chatwoot?: {
     setUser: (
       id: string,
-      user: { name: string; email: string; identifier_hash: string }
+      user: { name: string; identifier_hash: string }
     ) => void
   }
 }
@@ -15,12 +15,13 @@ type ChatwootWindow = Window & {
 // The chat with Arc Forge support (Citadel step 6): Chatwoot's widget from
 // the support desk. The Worker gives the settings only to a signed-in
 // customer, with a hash of their ID; Chatwoot takes the ID only with it.
-// The page sets nothing else: the desk's staff page trusts only the ID.
+// Besides, only a name (the widget needs one), never the email: Chatwoot
+// merges contacts by email, and anyone can put an email on their own
+// anonymous contact. The desk's staff page trusts only a verified ID.
 export function SupportChat() {
   const me = useMe()
   const chat = me.data?.supportChat
-  const name = me.data?.name ?? ''
-  const email = me.data?.email ?? ''
+  const name = me.data?.name || 'Console customer'
   useEffect(() => {
     if (!chat || document.getElementById('support-chat-sdk')) return
     const w = window as ChatwootWindow
@@ -28,7 +29,6 @@ export function SupportChat() {
     const ready = () =>
       w.$chatwoot?.setUser(chat.identifier, {
         name,
-        email,
         identifier_hash: chat.identifierHash,
       })
     window.addEventListener('chatwoot:ready', ready, { once: true })
@@ -39,6 +39,6 @@ export function SupportChat() {
     script.onload = () =>
       w.chatwootSDK?.run({ websiteToken: chat.websiteToken, baseUrl: chat.url })
     document.body.appendChild(script)
-  }, [chat, name, email])
+  }, [chat, name])
   return null
 }

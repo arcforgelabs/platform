@@ -1,1 +1,0 @@
-import{t as e}from"./forbidden-mdS_r8ax.js";var t=e;export{t as component};
