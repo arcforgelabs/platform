@@ -17,7 +17,8 @@ class LookupModule(LookupBase):
         name, repo_root = terms
         if name not in ('octopool-1626', 'clawhub-allowlist', 'bubblewrap-audit-1628', 'docs-site-openbao-install',
                         'boat-key-1645', 'roboforge-binding-repair-1585', 'binding-field-1666', 'c235hc-combined',
-                        'docs-site-openbao-combined', 'docs-site-pilot-diagnostics'):
+                        'docs-site-openbao-combined', 'docs-site-pilot-diagnostics',
+                        'c235hc-gateway-batch-2'):
             raise AnsibleError(f'Unknown gateway runner release: {name}')
         role = Path(__file__).resolve().parents[1]
         release = role / 'releases' / 'octopool-1626'
@@ -140,7 +141,7 @@ class LookupModule(LookupBase):
                            cwd=output, check=True, stdout=subprocess.PIPE)
             if sha256(helper.read_bytes()).hexdigest() != '38c14d8d6e5df1b7093561a352ebd13bb104d39e15157d264f8ffe09bf86df92':
                 raise AnsibleError(f'{name}: unexpected repair helper content')
-        if name == 'docs-site-pilot-diagnostics':
+        if name in ('docs-site-pilot-diagnostics', 'c235hc-gateway-batch-2'):
             # #1686: the repair helper names each failed plan guard. Every guard stays as strict.
             helper = output / 'files/platform-reviewed-apply'
             shutil.copyfile(role / 'files/platform-reviewed-apply', helper)
@@ -166,7 +167,8 @@ class LookupModule(LookupBase):
                 f"{sha256(Path(paths[item['dest']]).read_bytes()).hexdigest()};"
                 for item in tools + [dict(t, dir='sbin', mode='0755') for t in scripts])
             shelf = sha256(manifest.encode()).hexdigest()[:40]
-        if name in ('c235hc-combined', 'docs-site-openbao-combined', 'docs-site-pilot-diagnostics'):
+        if name in ('c235hc-combined', 'docs-site-openbao-combined', 'docs-site-pilot-diagnostics',
+                    'c235hc-gateway-batch-2'):
             previous = shelf
             changed_tools = ('platform-customer-gateway', 'platform-reviewed-apply')
             previous_checksums = {
@@ -192,15 +194,47 @@ class LookupModule(LookupBase):
                     raise AnsibleError(f'{name}: unexpected combined content for {path.name}')
                 paths[path.name] = str(path)
             shelf = '4f3756885dd5bd32b006fc556fd146a20b93b61f'
-        if name in ('docs-site-openbao-combined', 'docs-site-pilot-diagnostics'):
+        if name in ('docs-site-openbao-combined', 'docs-site-pilot-diagnostics', 'c235hc-gateway-batch-2'):
             # The pilot tools on the installed c235hc shelf (#1674), feature off.
             # The combined release changes none of the pilot's three tools.
             previous = shelf
             shelf, tools, private_tool, previous_checksums = add_pilot(shelf, tools)
-        if name == 'docs-site-pilot-diagnostics':
+        if name in ('docs-site-pilot-diagnostics', 'c235hc-gateway-batch-2'):
             # One install from 4f375688: the pilot's tools and the #1686 repair helper.
             previous_checksums['platform-reviewed-apply'] = (
                 '38c14d8d6e5df1b7093561a352ebd13bb104d39e15157d264f8ffe09bf86df92')
+        if name == 'c235hc-gateway-batch-2':
+            # Also from 4f375688: the #1628 ordinary-user probe in the Bubblewrap audit, and
+            # #1681's key-window-status and key-window-close routes with the mint-token they call.
+            subprocess.run(['/usr/bin/patch', '--batch', '--forward', '--fuzz=0', '-p1',
+                            '-i', role / 'releases/bubblewrap-probe-1628/release.patch'],
+                           cwd=output, check=True, stdout=subprocess.PIPE)
+            subprocess.run(['/usr/bin/patch', '--batch', '--forward', '--fuzz=0', '-p1',
+                            '-i', role / 'releases/key-window-1681/operator.patch'],
+                           cwd=output, check=True, stdout=subprocess.PIPE)
+            batch = {
+                output / 'files/platform-customer-gateway':
+                    'b49504fd24b318acabca14e78e62b59fed3473846cc6fb8aecaa489e0ec7b720',
+                output / 'files/platform-operator-command': '2176217c87d6a5bd2149ff9935a2dea8c24923050bfb31e5ca591f708de0912b',
+                output / 'templates/openclaw-operator-sudoers.j2': '5dc874ae29f16f283f972db9b182f68f1dc7381ccfc6de4bdf6449ea70f6b5d5',
+                role / 'files/platform-key-window':
+                    'dc6281988084f66a4a778a1b9200736e6d8701ef84cdde2a7d3a66cb87255c31',
+                Path(repo_root) / 'scripts/cloudflare/mint-token':
+                    '5245c917c891bc093ca388d641ccf2d6798a3a716b853822ad36e2e636abe14c',
+            }
+            for path, digest in batch.items():
+                if sha256(path.read_bytes()).hexdigest() != digest:
+                    raise AnsibleError(f'{name}: unexpected batch content for {path.name}')
+                paths[path.name] = str(path)
+            previous_checksums.update({
+                'platform-customer-gateway': '8fd911fac41088c978a8f5195f427850826f7189f25fcaa717619fa00f797740',
+                'platform-key-window': 'c35e5c949e19b2d578463db41ecfe8fc0deef8bb8e5bbee5f634e5e56a6a81c3',
+            })
+            manifest = ''.join(
+                f"{item['dir']}/{item['dest']} {item['mode']} "
+                f"{sha256(Path(paths[item['dest']]).read_bytes()).hexdigest()};"
+                for item in tools + [dict(t, dir='sbin', mode='0755') for t in scripts])
+            shelf = sha256(manifest.encode()).hexdigest()[:40]
         return [dict(sources=paths, tools=tools, scripts=scripts, plain=defaults['platform_shelf_plain'],
                      shelf=shelf, previous=previous, previous_checksums=previous_checksums,
                      private_tool=private_tool)]

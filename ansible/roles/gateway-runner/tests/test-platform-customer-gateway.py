@@ -367,6 +367,28 @@ tofu() {
         result = ns["classify"](['apparmor="DENIED" comm="codex-linux-san" capname="net_admin"'])
         self.assertEqual(result, {"matching_denials": 1, "net_admin": 1, "userns_create": 0})
 
+    def test_audit_runs_the_ordinary_user_probe_first_and_reports_only_its_exit(self):
+        ns = {"__name__": "audit_test"}
+        exec(pcg.BUBBLEWRAP_AUDIT, ns)
+        calls, output = [], io.StringIO()
+
+        def run(argv, **kwargs):
+            calls.append(argv)
+            if argv[0] == "/usr/bin/sudo":
+                self.assertEqual(argv[:6], ["/usr/bin/sudo", "-n", "-u", "openclaw", "-H", "bash"])
+                self.assertEqual(kwargs["stdout"], subprocess.DEVNULL)
+                return subprocess.CompletedProcess(argv, 1)
+            return subprocess.CompletedProcess(argv, 0, stdout=b'apparmor="DENIED" comm="bwrap" operation="userns_create" SECRET\n')
+
+        with mock.patch.object(ns["socket"], "gethostname", return_value="prod-gw-c235hc-01"), \
+                mock.patch.object(ns["subprocess"], "run", side_effect=run), mock.patch.object(ns["sys"], "argv", ["audit"]), \
+                contextlib.redirect_stdout(output):
+            self.assertEqual(ns["main"](), 0)
+        self.assertEqual([argv[0] for argv in calls], ["/usr/bin/sudo", "/usr/bin/journalctl"])
+        self.assertEqual(json.loads(output.getvalue()), {"probe_exit": 1, "visible_lines": 1, "matching_denials": 1,
+                                                         "net_admin": 0, "userns_create": 1})
+        self.assertNotIn("SECRET", output.getvalue())
+
     def test_package_job_only_uses_the_pinned_box_and_exclusive_box_lock(self):
         for mode, marker, payload in (("bubblewrap-only", "already installed", pcg.BUBBLEWRAP_ONLY),
                                       ("bubblewrap-audit", "matching_denials", pcg.BUBBLEWRAP_AUDIT)):

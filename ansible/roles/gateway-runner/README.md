@@ -444,3 +444,10 @@ fixed operator files, sudo rules or the box user-sync pin changes. The
 OpenBao Agent and every stack switch stay off. It replaces the older pilot
 selection, which starts from the ClawHub shelf and would roll c235hc back.
 Install it with `tools-run` under Deploy #1648 and queue #1649.
+
+The `bubblewrap-probe-1628` patch is staged, not selected. It applies to the
+customer helper of the installed c235hc shelf (`4f375688…`) and only changes
+the audit worker: the worker runs the ordinary-user Codex read-only probe
+before its journal read and adds `probe_exit` to the counts. Expected helper
+SHA-256 after the patch: `b49504fd24b318acabca14e78e62b59fed3473846cc6fb8aecaa489e0ec7b720`.
+Include it in the next combined release, after the c235hc patches.

@@ -392,6 +392,24 @@ class ToolShelf(unittest.TestCase):
         self.assertEqual(pin.read_bytes(), old_pin)
         self.assertRegex(host.run(repo, diagnostics, play), r"changed=0\s")
         current.unlink()
+        current.symlink_to(combined_shelf)
+        # Release 2 from 4f375688: also the #1628 probe and #1681's key-window routes.
+        batch = {**selected, "platform_runner_release": "c235hc-gateway-batch-2"}
+        host.run(repo, batch, play)
+        self.assertEqual(host.current(), "050ab72f619bddcdfaa70cb6bbfdddafc87d0abf")
+        self.assertEqual(
+            {f"{sub(item)}/{item['dest']}" for item in tools
+             if host.shelf(host.current(), item).read_bytes()
+             != (combined_shelf / sub(item) / item['dest']).read_bytes()},
+            {"sbin/place-key", "sbin/mint-token", "sbin/platform-reviewed-apply",
+             "sbin/platform-customer-gateway", "sbin/platform-key-window"},
+        )
+        reader = current.resolve() / "libexec/platform-runner/platform-stack-keys"
+        self.assertEqual(stat.S_IMODE(reader.stat().st_mode), 0o700)
+        self.assertFalse((host.libexec / reader.name).exists())
+        self.assertEqual(pin.read_bytes(), old_pin)
+        self.assertRegex(host.run(repo, batch, play), r"changed=0\s")
+        current.unlink()
         current.symlink_to(clawhub)
         audit = {**selected, "platform_runner_release": "bubblewrap-audit-1628"}
         host.run(repo, audit, play)
