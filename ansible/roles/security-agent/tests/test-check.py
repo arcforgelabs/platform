@@ -102,5 +102,30 @@ class WazuhDbHasAgentTests(unittest.TestCase):
         self.assertEqual(restart['ansible.builtin.systemd_service']['name'], 'wazuh-manager')
 
 
+class BoxStatusTests(unittest.TestCase):
+    """A managed customer box sends the console's two status series only."""
+
+    def test_status_file_sends_two_series_and_no_logs(self):
+        text = (ROLE / 'files/alloy/status.alloy').read_text()
+        self.assertNotIn('loki.', text)
+        self.assertNotIn('prometheus.exporter.unix', text)
+        self.assertIn('regex         = "up|probe_success"', text)
+        self.assertIn('replacement  = "alloy-status"', text)
+        self.assertIn('http://127.0.0.1:18789/healthz', text)
+
+    def test_a_status_box_gets_only_the_status_file_and_needs_the_customer_yes(self):
+        tasks = yaml.safe_load((ROLE / 'tasks/alloy.yml').read_text())
+        pick = next(t for t in tasks if t['name'] == "Pick this host's Alloy files")
+        self.assertIn("['status'] if security_agent_status_only", pick['ansible.builtin.set_fact']['security_agent_alloy_files'])
+        journal = next(t for t in tasks if t['name'] == 'Alloy reads the journal and auth logs')
+        self.assertEqual(journal['when'], 'not security_agent_status_only | bool')
+
+        plays = yaml.safe_load((ROOT / 'ansible/playbooks/openclaw-gateway.yml').read_text())
+        play = next(p for p in plays if p['name'] == 'Box status for the console')
+        self.assertIn('box_status | default(false) is sameas true', play['vars']['security_agent_customer_approved'])
+        self.assertFalse(play['vars']['security_agent_wazuh'])
+        self.assertEqual(play['tasks'][0]['when'], 'security_agent_customer_approved | bool')
+
+
 if __name__ == '__main__':
     unittest.main()

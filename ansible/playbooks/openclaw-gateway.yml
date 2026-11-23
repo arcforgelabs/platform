@@ -74,6 +74,30 @@
   roles:
     - openclaw-gateway
 
+# The console's online light (docs/handover/box-telemetry.md): Alloy with
+# status.alloy only, two series a box to Grafana, no logs. Off unless the
+# box's customer file sets box_status: true, which needs Samuel's step 10
+# yes for that box (customers/README.md). The config tag also runs it in the
+# short users and update runs.
+- name: Box status for the console
+  hosts: customer_gateways
+  gather_facts: false
+  become: true
+  tags: [config, box-status]
+  vars:
+    security_agent_customer: true
+    security_agent_customer_approved: "{{ openclaw_gateway_customer.box_status | default(false) is sameas true }}"
+    security_agent_status_only: true
+    security_agent_wazuh: false
+    security_agent_box: "{{ openclaw_gateway_customer.id }}"
+    security_agent_provider: "{{ 'vultr' if openclaw_gateway_customer.build | default('') == 'team-server' else 'linode' }}"
+    security_agent_platform_repo: "{{ playbook_dir }}/../.."
+  tasks:
+    - name: Box status (Alloy, status only)
+      ansible.builtin.include_role:
+        name: security-agent
+      when: security_agent_customer_approved | bool
+
 - name: Checks from the gateway
   hosts: customer_gateways
   gather_facts: false

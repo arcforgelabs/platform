@@ -688,6 +688,7 @@ class IntegrationTests(unittest.TestCase):
                  "console-runner-token": ("/usr/local/sbin/platform-console", "runner-token"),
                  "console-account-values": ("/usr/local/sbin/platform-console", "account-values"),
                  "console-metronome-values": ("/usr/local/sbin/platform-console", "metronome-values"),
+                 "console-box-status-values": ("/usr/local/sbin/platform-console", "box-status-values"),
                  "order-vultr-keys": ("/usr/local/sbin/platform-order-setup", "vultr-keys"),
                  "order-stripe-state-key": ("/usr/local/sbin/platform-order-setup", "stripe-state-key"),
                  "order-state-buckets": ("/usr/local/sbin/platform-order-setup", "state-buckets"),

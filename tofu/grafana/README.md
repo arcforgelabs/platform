@@ -367,3 +367,13 @@ After the gate test, and only with Samuel's go:
   needs his decision.
 - Australian cover for IRM SMS and phone calls is not confirmed. Gate test 14
   shows it.
+
+## Box status (console online light)
+
+`alloy.tf` gives each managed box with `box_status: true` in its customer
+file (`customers/README.md`) an Alloy push token, and makes
+`box-status-read`: `metrics:read` with a label policy on
+`{collector="alloy-status"}`, for the console Worker (output
+`box_status_read`, placed by `platform-console box-status-values`). Two
+series a box, about US$0.013 a month. These series stay out of the internal
+host rules (Host silent pages a phone; customer boxes must not).

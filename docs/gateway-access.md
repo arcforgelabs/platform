@@ -421,7 +421,7 @@ case it changes nothing and prints why. It revokes nothing and retries
 nothing; a revoke is a later reviewed step.
 Source support is NOT a live go. See the [ordered setup and uncertainty
 contract](../tofu/gateway-widgets/README.md#first-setup).
-The separate Arc-only `1166 console-migrate|console-stripe-values|console-runner-token|console-account-values|console-metronome-values SHA`
+The separate Arc-only `1166 console-migrate|console-stripe-values|console-runner-token|console-account-values|console-metronome-values|console-box-status-values SHA`
 and `1166 order-vultr-keys|order-stripe-state-key|order-state-buckets|order-stripe-state-keys|order-state-setup|order-console-key-scopes SHA`
 and `1166 order-backup-key-<box id> SHA` run root-owned platform-console and
 platform-order-setup for the first team server order: fixed modes at a full

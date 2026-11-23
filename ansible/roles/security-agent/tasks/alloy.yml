@@ -35,6 +35,13 @@
     - { path: /etc/alloy, owner: root, mode: "0755" }
     - { path: /var/lib/arcforge/metrics, owner: alloy, mode: "0775" }
 
+# A customer box gets status.alloy only (security_agent_status_only).
+- name: Pick this host's Alloy files
+  ansible.builtin.set_fact:
+    security_agent_alloy_files: >-
+      {{ ['status'] if security_agent_status_only | bool
+         else ['base'] + (security_agent_roles | select('in', ['wazuh-manager', 'openbao', 'keycloak']) | list) }}
+
 - name: Find Alloy files from earlier runs
   ansible.builtin.find:
     paths: /etc/alloy
@@ -46,7 +53,7 @@
     path: "{{ item.path }}"
     state: absent
   loop: "{{ security_agent_old_alloy.files }}"
-  when: (item.path | basename | splitext | first) not in (['base'] + security_agent_roles)
+  when: (item.path | basename | splitext | first) not in security_agent_alloy_files
   notify: Restart alloy
 
 - name: Alloy configuration (base and this host's roles)
@@ -56,10 +63,11 @@
     owner: root
     group: root
     mode: "0644"
-  loop: "{{ ['base'] + (security_agent_roles | select('in', ['wazuh-manager', 'openbao', 'keycloak']) | list) }}"
+  loop: "{{ security_agent_alloy_files }}"
   notify: Restart alloy
 
 - name: Alloy reads the journal and auth logs
+  when: not security_agent_status_only | bool
   ansible.builtin.user:
     name: alloy
     groups: >-
@@ -80,6 +88,9 @@
       ARCFORGE_HOST="{{ inventory_hostname }}"
       ARCFORGE_PROVIDER="{{ security_agent_provider }}"
       ARCFORGE_ROLE="{{ security_agent_roles | join(',') if security_agent_roles else 'server' }}"
+      {% if security_agent_status_only | bool %}
+      ARCFORGE_BOX="{{ security_agent_box }}"
+      {% endif %}
       {% if 'keycloak' in security_agent_roles %}
       KEYCLOAK_MANAGEMENT="{{ security_agent_keycloak_management }}"
       KEYCLOAK_MANAGEMENT_SCHEME="{{ security_agent_keycloak_management_scheme }}"

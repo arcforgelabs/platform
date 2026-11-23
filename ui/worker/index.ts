@@ -17,6 +17,7 @@
 import { AccessError, verifyAccess } from './access'
 import { withAppearances } from './agent-appearance'
 import { HttpError } from './authz'
+import { boxStatuses, type BoxStatusEnv } from './box-status'
 import { handleCancelFeedback } from './cancel-feedback'
 import {
   handleCheckout,
@@ -62,6 +63,7 @@ import {
 
 export interface Env
   extends
+    BoxStatusEnv,
     CheckoutEnv,
     CreditsEnv,
     ErrorsEnv,
@@ -256,10 +258,17 @@ async function builtIn(url: URL, env: Env, ctx: RouteContext) {
       const records = parseClaws(await env.CLAWS.get('claws'))
       const on =
         dir && identity.uid ? await boxesOn(dir, identity.uid, records) : []
+      const claws = clawsFor(identity.email, records, on)
+      // The online light from each box's own status series (box-status.ts).
+      // No series: the record's status, which the deploy never writes.
+      const live = await boxStatuses(
+        env,
+        claws.map((c) => c.name)
+      )
       return json({
         claws: await withAppearances(
           env.CHECKOUT_DB,
-          clawsFor(identity.email, records, on),
+          claws.map((c) => ({ ...c, status: live.get(c.name) ?? c.status })),
           records
         ),
       })
