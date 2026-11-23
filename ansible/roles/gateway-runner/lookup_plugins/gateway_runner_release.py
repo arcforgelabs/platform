@@ -125,6 +125,15 @@ class LookupModule(LookupBase):
                 raise AnsibleError(f'{name}: unexpected release content for place-key')
             previous_checksums = {'place-key': sha256(Path(paths['place-key']).read_bytes()).hexdigest()}
             paths['place-key'] = str(place_key)
+        if name in ('roboforge-binding-repair-1585', 'c235hc-combined'):
+            # Reconstruct the reviewed helper for the old shelves without selecting the diagnostic.
+            helper = output / 'files/platform-reviewed-apply'
+            shutil.copyfile(role / 'files/platform-reviewed-apply', helper)
+            subprocess.run(['/usr/bin/patch', '--batch', '--reverse', '--fuzz=0', '-p1',
+                            '-i', role / 'releases/roboforge-binding-repair-1585/output-diagnostics.patch'],
+                           cwd=output, check=True, stdout=subprocess.PIPE)
+            if sha256(helper.read_bytes()).hexdigest() != '38c14d8d6e5df1b7093561a352ebd13bb104d39e15157d264f8ffe09bf86df92':
+                raise AnsibleError(f'{name}: unexpected repair helper content')
         if name == 'roboforge-binding-repair-1585':
             previous = shelf
             previous_checksums = {'platform-reviewed-apply': sha256(
@@ -138,9 +147,6 @@ class LookupModule(LookupBase):
                 path = output / relative
                 if sha256(path.read_bytes()).hexdigest() != digest:
                     raise AnsibleError(f'{name}: unexpected operator content for {path.name}')
-            helper = role / 'files/platform-reviewed-apply'
-            if sha256(helper.read_bytes()).hexdigest() != '38c14d8d6e5df1b7093561a352ebd13bb104d39e15157d264f8ffe09bf86df92':
-                raise AnsibleError(f'{name}: unexpected repair helper content')
             paths[helper.name] = str(helper)
         if name in ('boat-key-1645', 'roboforge-binding-repair-1585'):
             manifest = ''.join(
@@ -167,9 +173,6 @@ class LookupModule(LookupBase):
                 'templates/openclaw-operator-sudoers.j2':
                     '4d4d072d2948a5418106ab26dda83ea0d7a4170c1bfddcca2680840427260ebf',
             }
-            helper = role / 'files/platform-reviewed-apply'
-            if sha256(helper.read_bytes()).hexdigest() != '38c14d8d6e5df1b7093561a352ebd13bb104d39e15157d264f8ffe09bf86df92':
-                raise AnsibleError(f'{name}: unexpected repair helper content')
             paths[helper.name] = str(helper)
             for relative, digest in reviewed.items():
                 path = output / relative
