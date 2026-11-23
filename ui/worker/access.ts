@@ -16,7 +16,7 @@ export type Identity = {
   // sign-in did not say.
   amr?: string[]
   // When Keycloak last asked the person to sign in, in seconds (claim
-  // auth_time, passed by the step-up login method only). The step-up must
+  // keycloak_auth_time, passed by the step-up login method only). The step-up must
   // be this fresh: Access alone could re-issue its token without Keycloak.
   authTime?: number
   // This request came through the step-up Access app (path
@@ -85,12 +85,8 @@ export async function verifyAccess(
   const uid = claim(payload, 'uid')
   const orgs = claim(payload, 'organization')
   const amr = claim(payload, 'amr')
-  // Access passed no auth_time from the step-up login method on the first
-  // live step-up (Deploy #1701, 24 November 2026), so fall back to the time
-  // Access issued this token. The step-up app's session is 15 minutes and
-  // its Keycloak flow asks for the password and key every time, so a fresh
-  // step-up token is issued at the sign-in.
-  const authTime = Number(claim(payload, 'auth_time') ?? payload.iat)
+  // Only Keycloak's sign-in time can establish hardware-key freshness.
+  const authTime = claim(payload, 'keycloak_auth_time')
   return {
     email,
     name: email.split('@')[0],
@@ -101,7 +97,7 @@ export async function verifyAccess(
     amr: (Array.isArray(amr) ? amr : []).filter(
       (m): m is string => typeof m === 'string' && AMR.includes(m)
     ),
-    ...(Number.isSafeInteger(authTime) && authTime > 0 ? { authTime } : {}),
+    ...(typeof authTime === 'number' && Number.isSafeInteger(authTime) && authTime > 0 ? { authTime } : {}),
   }
 }
 

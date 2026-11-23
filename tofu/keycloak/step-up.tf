@@ -135,6 +135,26 @@ resource "keycloak_generic_protocol_mapper" "step_up_amr" {
   }
 }
 
+# The stock basic scope omits auth_time from UserInfo. Access must receive
+# the real login time, not the time that it issues a new application token.
+# Limit this mapper to the staff client; keep the shared basic scope intact.
+resource "keycloak_generic_protocol_mapper" "step_up_auth_time" {
+  realm_id        = keycloak_realm.arcforge.id
+  client_id       = keycloak_openid_client.cloudflare_access_step_up.id
+  name            = "staff step-up auth time"
+  protocol        = "openid-connect"
+  protocol_mapper = "oidc-usersessionmodel-note-mapper"
+  config = {
+    "user.session.note"         = "AUTH_TIME"
+    "claim.name"                = "keycloak_auth_time"
+    "jsonType.label"            = "long"
+    "id.token.claim"            = "false"
+    "access.token.claim"        = "false"
+    "userinfo.token.claim"      = "true"
+    "introspection.token.claim" = "false"
+  }
+}
+
 resource "cloudflare_zero_trust_access_identity_provider" "arcforge_step_up" {
   account_id = var.account_id
   name       = "Arc Forge step-up"
@@ -148,7 +168,7 @@ resource "cloudflare_zero_trust_access_identity_provider" "arcforge_step_up" {
     certs_url        = "${local.issuer}/protocol/openid-connect/certs"
     scopes           = ["openid", "email", "profile", "organization:*"]
     email_claim_name = "email"
-    claims           = ["organization", "uid", "amr", "auth_time"]
+    claims           = ["organization", "uid", "amr", "keycloak_auth_time"]
     pkce_enabled     = true
   }
 }
