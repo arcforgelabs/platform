@@ -157,14 +157,20 @@ function Agents({
       ? true
       : filter === 'online'
         ? c.status === 'online'
-        : c.status !== 'online'
+        : !!c.status && c.status !== 'online'
   )
   return (
     <>
       <StatusChips
         filter={filter}
         onFilter={onFilter}
-        counts={{ all: found.length, online, offline: found.length - online }}
+        counts={{
+          all: found.length,
+          online,
+          // An agent with no status has not reported one: not offline.
+          offline: found.filter((c) => c.status && c.status !== 'online')
+            .length,
+        }}
       />
       {found.length === 0 ? (
         <NoMatch search={search} />

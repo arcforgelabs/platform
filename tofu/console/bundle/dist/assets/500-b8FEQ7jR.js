@@ -1,1 +1,0 @@
-import{a as e}from"./index-16_FRMTt.js";var t=e;export{t as component};
