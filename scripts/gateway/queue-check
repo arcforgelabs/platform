@@ -2,7 +2,7 @@
 """Check a queue record of gateway jobs: one typed go for the whole queue (platform#696).
 
     queue-check preflight <record>
-    queue-check go <record> "<typed line>" --main <40-character main commit>
+    queue-check go <record> "<typed line>" --main <40-character main commit> [--ask]
     queue-check auto <record> --main <40-character main commit>
     queue-check job <record> <job id> --approval <go output> --head <newest main> [--plan ADD,CHANGE,DESTROY]
     queue-check reads <record> <job id> [<job id> ...] --approval <go output>
@@ -24,6 +24,11 @@ The record's `mode` is the switch:
           at any checked main commit, with no files check, until the queue issue closes, or until
           the hours end when the line names them. A plan may not destroy more than
           the deletes the job names.
+--ask: the line is Samuel's reply to the one open ask for this record (Samuel, 23 Nov
+2026: he never has to name or repeat the queue). Then any clear yes counts ("lets do it.
+go", "yes", "approved"), and the agent records the queue itself. It is refused if the line
+hedges, asks a question or names another number. The agent passes --ask only when exactly
+one ask is open; with two or more open asks it asks which one. A plain go has no window clock.
 In both modes every delete on the record must be named in the line. A job whose
 table changed after the go (a new target, command, delete or plan) needs a new go.
 
@@ -172,9 +177,30 @@ def preflight(rec: dict, lanes=None) -> list:
     return lines
 
 
-def go(rec: dict, line: str, main: str, now: datetime.datetime) -> dict:
+YES = re.compile(r"\b(go|yes|yep|approved?|proceed|ok(ay)?|do it|go ahead|ship it|lgtm)\b")
+NOT_YES = re.compile(r"\b(no|not|don'?t|wait|hold|stop|cancel|later|unless|but|if)\b|\?")
+
+
+def plain_go(rec: dict, line: str) -> bool:
+    """A clear yes from Samuel in reply to the one open ask for this record (Samuel, 23 Nov 2026).
+
+    He need not name the queue: the agent binds his reply to the ask it answers. A line that
+    names another number, hedges, or asks a question is not a clear go."""
+    text = line.lower().strip()
+    numbers = set(re.findall(r"\d+", text))
+    return bool(YES.search(text)) and not NOT_YES.search(text) and numbers <= {str(rec["queue"])}
+
+
+def go(rec: dict, line: str, main: str, now: datetime.datetime, ask: bool = False) -> dict:
     if not SHA.fullmatch(main):
         raise Refused("--main is the 40-character main commit now")
+    head, _, named_part = line.partition(" with deletes ")
+    if ask and plain_go(rec, head):
+        # A delete cannot be undone: the line still names each one (firm rule).
+        if sorted(named_part.split()) != deletes(rec):
+            raise Refused(f"the line must name every delete on the record, and no other: {' '.join(deletes(rec)) or 'none'}")
+        return signed({"queue": rec["queue"], "mode": rec["mode"], "line": line, "base": main, "at": now.isoformat(),
+                       "until": None, "jobs": {j["id"]: fingerprint(j) for j in rec["job"]}, "bound": "ask"})
     words = line.split()
     named = []
     if "with" in words:
@@ -206,6 +232,8 @@ def go(rec: dict, line: str, main: str, now: datetime.datetime) -> dict:
 def digest(approval: dict) -> str:
     """The go's digest: what Samuel approved, in the order of the approval JSON."""
     body = {k: approval[k] for k in ("queue", "mode", "line", "base", "until", "jobs")}
+    if "bound" in approval:
+        body["bound"] = approval["bound"]
     return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
 
 
@@ -352,8 +380,8 @@ def main(argv: list, now=None) -> int:
         if len(argv) == 2 and argv[0] == "preflight":
             print("\n".join(preflight(load(argv[1]))))
             return 0
-        if len(argv) == 5 and argv[0] == "go" and argv[3] == "--main":
-            print(json.dumps(go(load(argv[1]), argv[2], argv[4], now), indent=2))
+        if len(argv) in (5, 6) and argv[0] == "go" and argv[3] == "--main" and argv[5:] in ([], ["--ask"]):
+            print(json.dumps(go(load(argv[1]), argv[2], argv[4], now, ask=argv[5:] == ["--ask"]), indent=2))
             return 0
         if len(argv) == 4 and argv[0] == "auto" and argv[2] == "--main":
             print(json.dumps(auto(load(argv[1]), argv[3], now), indent=2))

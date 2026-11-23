@@ -10,7 +10,7 @@ Arc can now take go lines from Samuel directly. Then no relay is needed.
 
 ## 2. How one go line flows
 
-1. **Samuel types the line.** Examples: `go console 1530 at 5e59d80`, `go role-run <sha>`, `Go #1515 at 9f67409: ...`, `go users c235hc <sha>`. Only his own typed line is a go. A line that another agent relays is not his approval.
+1. **Samuel types the go.** A clear yes in reply to the one open ask is enough ("lets do it. go"). He never has to name or repeat the queue, record or commit: the agent binds his reply to the ask and records them. If two asks are open and the reply could answer either, ask which one. Only his own typed reply is a go. A line that another agent relays is not his approval.
 2. **Check the source.**
    - The commit is on `main`: `git merge-base --is-ancestor <sha> origin/main`.
    - The main CI passed on it, or on a later main commit that contains it. A newer merge often cancels the CI run of an older commit. Then wait for the next run that passes.
