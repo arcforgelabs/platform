@@ -214,4 +214,47 @@ else
   grep -v -i 'experimentalwarning\|trace-warnings' "$work/out" || true
   fail=1
 fi
+
+# A HubSpot box with Limited Access, like the first Team customer's
+# (customer file hubspot: true, access: limited, Arc Forge sign-in): the
+# reviewed HubSpot archive installed as tasks/hubspot.yml does, its store
+# SecretRefs and webhook, and the role sandbox rules must pass the release.
+home="$work/home-hubspot"
+mkdir -p "$home/.openclaw"
+ANSIBLE_LOCALHOST_WARNING=false ansible localhost -c local -i localhost, \
+  -m ansible.builtin.copy \
+  -a "dest=$home/.openclaw/openclaw.json content={{ lookup('ansible.builtin.template', '$role/templates/recommended-setup.json.j2') }}" \
+  -e "@$role/defaults/main.yml" -e "@$role/tests/recommended-setup-vars.yml" \
+  -e '{"openclaw_gateway_customer": {"id": "b4x9tz", "login": "arcforge", "hubspot": true, "access": "limited"}, "openclaw_gateway_identity": {"id": "b4x9tz", "login": "arcforge", "agent_name": "Test", "support_email": "support@example.com"}, "openclaw_gateway_box_users": {"users": ["ann@example.com"], "administrators": ["bob@example.com"]}}' \
+  -e ansible_python_interpreter=auto_silent >/dev/null
+with_plugins "$home"
+hubspot_src="$role/../../../extensions/hubspot"
+build="$work/hubspot-build"
+mkdir -p "$build/pkg"
+cp -r "$hubspot_src"/{package.json,package-lock.json,tsconfig.json,openclaw.plugin.json,README.md,LICENSE,src,skills} "$build/"
+if (cd "$build" && npm ci --ignore-scripts --no-audit --no-fund --silent && npm run build --silent >/dev/null &&
+    cp -r package.json openclaw.plugin.json README.md LICENSE lib skills pkg/ && cd pkg && npm pack --silent >"$work/tgz") >>"$work/out" 2>&1 &&
+  HOME="$home" OPENCLAW_STATE_DIR="$home/.openclaw" OPENCLAW_CONFIG_PATH="$home/.openclaw/openclaw.json" \
+    "${openclaw[@]}" plugins install "$build/pkg/$(tail -n 1 "$work/tgz")" --force --accept-capabilities --acknowledge-install-policy-warning --no-enable >>"$work/out" 2>&1 &&
+  HOME="$home" OPENCLAW_STATE_DIR="$home/.openclaw" OPENCLAW_CONFIG_PATH="$home/.openclaw/openclaw.json" "${openclaw[@]}" config validate >"$work/out" 2>&1 &&
+  HOME="$home" OPENCLAW_STATE_DIR="$home/.openclaw" OPENCLAW_CONFIG_PATH="$home/.openclaw/openclaw.json" "${openclaw[@]}" plugins inspect arcforgelabs-hubspot --runtime --json >"$work/inspect" 2>>"$work/out" &&
+  HOME="$home" OPENCLAW_STATE_DIR="$home/.openclaw" OPENCLAW_CONFIG_PATH="$home/.openclaw/openclaw.json" "${openclaw[@]}" sandbox explain --json >"$work/explain" 2>>"$work/out" &&
+  node -e '
+    const fs = require("fs");
+    const c = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+    const raw = fs.readFileSync(process.argv[2], "utf8"); const plugin = JSON.parse(raw.slice(raw.indexOf("{"))).plugin;
+    const sandbox = JSON.parse(fs.readFileSync(process.argv[3], "utf8")).sandbox;
+    const h = c.plugins.entries["arcforgelabs-hubspot"], r = c.gateway.roles.definitions;
+    const ok = h.enabled && h.config.accessToken.source === "store" && h.config.accessToken.id === "HUBSPOT_TOKEN" &&
+      h.config.webhook.clientSecret.id === "HUBSPOT_WEBHOOK_SECRET" && h.config.webhook.publicUrl === "https://b4x9tz-hooks.arcforge.space" &&
+      plugin.status === "loaded" && plugin.toolNames.includes("hs_call_transcript") &&
+      sandbox.mode === "off" && r.member.sandbox === "required" && r.observer.sandbox === "required" && r.administrator.sandbox === undefined;
+    if (!ok) { console.error("status=" + plugin.status + " mode=" + sandbox.mode); process.exit(1); }' \
+    "$home/.openclaw/openclaw.json" "$work/inspect" "$work/explain" 2>>"$work/out"; then
+  echo "PASS hubspot limited access box"
+else
+  echo "FAIL hubspot limited access box"
+  grep -v -i 'experimentalwarning\|trace-warnings' "$work/out" || true
+  fail=1
+fi
 exit "$fail"

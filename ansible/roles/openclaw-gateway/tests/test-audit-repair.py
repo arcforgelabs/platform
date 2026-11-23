@@ -119,10 +119,12 @@ class MeetingPluginPins(unittest.TestCase):
 
 
 class AuditGate(unittest.TestCase):
-    def gate(self, findings, check=False, repairable=None, hubspot=None):
+    def gate(self, findings, check=False, repairable=None, hubspot=None, limited=None):
         extra = {} if repairable is None else {"openclaw_gateway_audit_repairable": repairable}
         if hubspot is not None:
             extra["openclaw_gateway_hubspot"] = hubspot
+        if limited is not None:
+            extra["openclaw_gateway_limited_access"] = limited
         result, _ = run(gate_tasks(), findings, check=check, extra=extra)
         return result
 
@@ -139,6 +141,15 @@ class AuditGate(unittest.TestCase):
             self.assertEqual(self.gate(TRUSTED + lossless(extensions), hubspot=True).returncode, 0, extensions)
             self.assertNotEqual(self.gate(TRUSTED + lossless(extensions), hubspot=False).returncode, 0, extensions)
         self.assertNotEqual(self.gate(TRUSTED + lossless(("arcforgelabs-hubspot", "other")), hubspot=True).returncode, 0)
+
+    def test_limited_access_keeps_the_default_docker_settings(self):
+        defaults_off = {"checkId": "sandbox.docker_config_mode_off", "severity": "warn", "detail":
+                        "These docker settings will not take effect until sandbox mode is enabled:\n- agents.defaults.sandbox.docker"}
+        both = dict(defaults_off, detail=defaults_off["detail"] + "\n- agents.entries.ultra.sandbox.docker")
+        extra = [dict(defaults_off, checkId="x.one"), dict(defaults_off, checkId="x.two")]
+        self.assertEqual(self.gate(TRUSTED + lossless() + [defaults_off] + extra[:1], limited=True).returncode, 0)
+        self.assertNotEqual(self.gate(TRUSTED + lossless() + [defaults_off] + extra[:1], limited=False).returncode, 0)
+        self.assertNotEqual(self.gate(TRUSTED + lossless() + [both] + extra[:1], limited=True).returncode, 0)
 
     def test_unrepaired_drift_fails_an_apply(self):
         self.assertNotEqual(self.gate(TRUSTED + lossless() + [DOCKER_OFF, UNPINNED]).returncode, 0)

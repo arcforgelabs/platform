@@ -14,7 +14,9 @@ TOKEN = {'source': 'store', 'provider': 'default', 'id': 'HUBSPOT_TOKEN'}
 def render(customer):
     values = yaml.safe_load((ROLE / 'defaults/main.yml').read_text()) | yaml.safe_load(
         (ROLE / 'tests/recommended-setup-vars.yml').read_text()) | {'openclaw_gateway_customer': customer}
-    for key in ('openclaw_gateway_hubspot', 'openclaw_gateway_meeting_capture'):
+    # In a role run the identity is the customer file (tasks/identity.yml).
+    values['openclaw_gateway_identity'] = values['openclaw_gateway_identity'] | customer
+    for key in ('openclaw_gateway_hubspot', 'openclaw_gateway_meeting_capture', 'openclaw_gateway_limited_access'):
         values[key] = trust_as_template(values[key])
     text = (ROLE / 'templates/recommended-setup.json.j2').read_text()
     return json.loads(Templar(loader=DataLoader(), variables=values).template(trust_as_template(text)))
@@ -62,6 +64,27 @@ class HubSpot(unittest.TestCase):
         for name in defaults['openclaw_gateway_hubspot_files']:
             self.assertTrue((source / name).exists(), name)
         self.assertNotIn('node_modules', defaults['openclaw_gateway_hubspot_files'])
+
+
+class LimitedAccess(unittest.TestCase):
+    def test_admins_on_host_members_sandboxed(self):
+        config = render({'id': 'c0test', 'login': 'arcforge', 'access': 'limited'})
+        self.assertEqual(config['agents']['defaults']['sandbox']['mode'], 'off')
+        self.assertEqual(config['agents']['defaults']['sandbox']['docker']['network'], 'bridge')
+        roles = config['gateway']['roles']['definitions']
+        self.assertEqual(roles['member']['sandbox'], 'required')
+        self.assertEqual(roles['observer']['sandbox'], 'required')
+        self.assertNotIn('sandbox', roles['administrator'])
+        self.assertFalse(config['tools']['elevated']['enabled'])
+
+    def test_every_chat_sandboxed_without_the_line_or_off_arcforge(self):
+        for customer in ({'id': 'c0test', 'login': 'arcforge'}, {'id': 'c0test', 'login': 'email_code', 'access': 'limited',
+                                                                  'staff': {'emails': ['a@example.com']}}):
+            config = render(customer)
+            self.assertEqual(config['agents']['defaults']['sandbox']['mode'], 'all')
+            self.assertEqual(config['agents']['defaults']['sandbox']['docker']['network'], 'none')
+            for role in config['gateway']['roles']['definitions'].values():
+                self.assertNotIn('sandbox', role)
 
 
 if __name__ == '__main__':

@@ -94,6 +94,15 @@
 {#- allowUsers is always the exact list here, so a listed person starts as
     member, not observer. A domain-wide version 1 list keeps observer. -#}
 {%- set _ = setup.gateway.roles.update({'default': 'member'}) -%}
+{#- Limited Access (defaults/main.yml): the agent no longer sandboxes every
+    chat; the member and observer roles require it for each chat they start,
+    with internet. Administrators (box-roles.yml) chat on the host. -#}
+{%- if openclaw_gateway_limited_access | default(false) | bool -%}
+{%- set _ = setup.agents.defaults.sandbox.update({'mode': 'off'}) -%}
+{%- set _ = setup.agents.defaults.sandbox.docker.update({'network': 'bridge'}) -%}
+{%- set _ = setup.gateway.roles.definitions.member.update({'sandbox': 'required'}) -%}
+{%- set _ = setup.gateway.roles.definitions.observer.update({'sandbox': 'required'}) -%}
+{%- endif -%}
 {%- endif -%}
 {#- Sandbox (platform#569, option B chosen 2 Nov 2026): every chat runs its
     shell and file tools in its own container with no network, so no chat can
