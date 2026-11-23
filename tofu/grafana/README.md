@@ -370,8 +370,8 @@ After the gate test, and only with Samuel's go:
 
 ## Box status (console online light)
 
-`alloy.tf` gives each managed box with `box_status: true` in its customer
-file (`customers/README.md`) an Alloy push token, and makes
+`alloy.tf` gives each managed box (unless its customer file sets
+`box_status: false`, `customers/README.md`) an Alloy push token, and makes
 `box-status-read`: `metrics:read` with a label policy on
 `{collector="alloy-status"}`, for the console Worker (output
 `box_status_read`, placed by `platform-console box-status-values`). Two

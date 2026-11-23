@@ -16,17 +16,17 @@ variables {
   customers_dir    = "tests/fixtures/customers"
 }
 
-run "only_a_box_with_box_status_gets_a_push_token" {
+run "every_box_gets_a_push_token_unless_box_status_false" {
   command = plan
 
   assert {
     condition     = contains(keys(grafana_cloud_access_policy_token.alloy), "prod-gw-cstat1-01")
-    error_message = "A box with box_status: true gets its own Alloy push token."
+    error_message = "A managed box gets its own Alloy push token by default."
   }
 
   assert {
     condition     = !contains(keys(grafana_cloud_access_policy_token.alloy), "prod-gw-bquiet-01")
-    error_message = "A box with no box_status line gets no token."
+    error_message = "A box with box_status: false gets no token."
   }
 
   assert {

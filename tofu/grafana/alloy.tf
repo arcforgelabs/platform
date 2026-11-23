@@ -19,8 +19,9 @@ resource "grafana_cloud_access_policy" "alloy_push" {
   }
 }
 
-# Managed customer boxes with box_status: true in their customer file
-# (customers/README.md) get a push token too, for status.alloy only.
+# Every managed customer box gets a push token too, for status.alloy only
+# (Samuel's step 10 yes, 23 Nov 2026); box_status: false in its customer
+# file (customers/README.md) leaves a box out.
 locals {
   customer_files = {
     for f in fileset(var.customers_dir, "*.yaml") :
@@ -30,7 +31,7 @@ locals {
     for k, c in local.customer_files : {
       for b, box in try(c.boxes, { (k) = {} }) :
       b => "prod-gw-${b}-${try(box.instance, c.instance, "01")}"
-      if try(box.box_status, c.box_status, false) == true
+      if try(box.box_status, c.box_status, true) == true
     }
   ]...)
   push_hosts = setunion(var.alloy_hosts, values(local.status_boxes))

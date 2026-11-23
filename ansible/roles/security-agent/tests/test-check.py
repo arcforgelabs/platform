@@ -122,7 +122,7 @@ class BoxStatusTests(unittest.TestCase):
 
         plays = yaml.safe_load((ROOT / 'ansible/playbooks/openclaw-gateway.yml').read_text())
         play = next(p for p in plays if p['name'] == 'Box status for the console')
-        self.assertIn('box_status | default(false) is sameas true', play['vars']['security_agent_customer_approved'])
+        self.assertIn('box_status | default(true) is sameas true', play['vars']['security_agent_customer_approved'])
         self.assertFalse(play['vars']['security_agent_wazuh'])
         self.assertEqual(play['tasks'][0]['when'], 'security_agent_customer_approved | bool')
 

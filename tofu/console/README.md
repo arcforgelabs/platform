@@ -320,8 +320,8 @@ for recovery, legacy reconciliation and the remaining activation gates.
 ## Box online light
 
 The console shows a box as online, offline or unknown from that box's own
-status series in Grafana (`ui/worker/box-status.ts`). A box with
-`box_status: true` in its customer file runs Alloy with
+status series in Grafana (`ui/worker/box-status.ts`). Every managed box
+(unless its customer file sets `box_status: false`) runs Alloy with
 `ansible/roles/security-agent/files/alloy/status.alloy`: two series a minute,
 `up` and the Gateway's `/healthz` probe, label `box`, `collector="alloy-status"`.
 The Worker reads them with `BOX_STATUS_READ`, a tofu/grafana token that can

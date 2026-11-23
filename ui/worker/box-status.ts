@@ -1,6 +1,6 @@
-// The online light for each box (docs/handover/box-telemetry.md). A box
-// with box_status: true runs Alloy with status.alloy, which sends two series
-// to our Grafana stack each minute: up (Alloy reports) and probe_success
+// The online light for each box (docs/handover/box-telemetry.md). Every
+// managed box (unless box_status: false) runs Alloy with status.alloy, which
+// sends two series to our Grafana stack each minute: up (Alloy reports) and probe_success
 // (the Gateway answers /healthz), both with collector="alloy-status" and the
 // box id as label box. BOX_STATUS_READ holds a read token whose label policy
 // shows only those series (tofu/grafana alloy.tf), placed by
