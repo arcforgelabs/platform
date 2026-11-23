@@ -1,0 +1,1 @@
+import{t as e}from"./forbidden-CLA10L-m.js";var t=e;export{t as component};
