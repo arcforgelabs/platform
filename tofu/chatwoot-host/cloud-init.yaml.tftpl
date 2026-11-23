@@ -1,0 +1,242 @@
+#cloud-config
+# First boot only. Joins the tailnet as tag:chatwoot (no Tailscale SSH),
+# installs Docker (Ubuntu's packages) and cloudflared, makes Chatwoot's
+# secrets on the host, prepares the database and starts Chatwoot and the
+# tunnel. Nothing secret is in this file except the one-off join key and the
+# tunnel token; both go to root-only files and leave /run.
+hostname: ${hostname}
+preserve_hostname: false
+package_update: true
+packages:
+  - jq
+  - nftables
+  - unattended-upgrades
+  - openssl
+  - gpg
+users:
+  - name: root
+    ssh_authorized_keys:
+      - ${gateway_ssh_public_key}
+write_files:
+  - path: /etc/ssh/sshd_config.d/10-chatwoot.conf
+    permissions: "0644"
+    content: |
+      # Key only, from prod-forge-gateway over the tailnet. nftables drops
+      # port 22 on every other interface.
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PermitRootLogin prohibit-password
+      AllowUsers root
+  - path: /etc/apt/apt.conf.d/20auto-upgrades
+    permissions: "0644"
+    content: |
+      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Unattended-Upgrade "1";
+  - path: /etc/apt/apt.conf.d/51chatwoot-hold
+    permissions: "0644"
+    content: |
+      // Security upgrades only. Tailscale moves by pull request
+      // (variables.tf), never by itself. Chatwoot's images are pinned.
+      Unattended-Upgrade::Package-Blacklist { "tailscale"; };
+  - path: /etc/nftables.conf
+    permissions: "0644"
+    content: |
+      #!/usr/sbin/nft -f
+      # Inbound: loopback, replies, and on tailscale0 only SSH (gateway).
+      # The tunnel connects out, so no web port is open. The Vultr
+      # firewall group already drops all internet traffic; this is the
+      # second wall. Only this table is replaced, so Docker's own tables
+      # stay.
+      table inet chatwoot_guard
+      delete table inet chatwoot_guard
+      table inet chatwoot_guard {
+        chain input {
+          type filter hook input priority 0; policy drop;
+          iif lo accept
+          ct state established,related accept
+          ct state invalid drop
+          iifname "tailscale0" tcp dport 22 accept
+          iifname "tailscale0" icmp type echo-request accept
+          udp dport 41641 accept comment "Tailscale direct connections"
+        }
+        # A container may not reach the cloud metadata service (it holds
+        # the user data), the tailnet or a private network. And no new
+        # connection from outside reaches a container through a Docker
+        # published port (Docker forwards those past the input chain).
+        chain forward {
+          type filter hook forward priority -10; policy accept;
+          ip daddr { 169.254.0.0/16, 100.64.0.0/10, 10.0.0.0/8 } ct state new drop
+          ct state new ct status dnat drop
+        }
+        # On the host, only root may read the metadata service.
+        chain output {
+          type filter hook output priority 0; policy accept;
+          ip daddr 169.254.169.254 meta skuid != 0 drop
+        }
+      }
+  - path: /etc/docker/daemon.json
+    permissions: "0644"
+    content: |
+      {"log-driver": "local", "log-opts": {"max-size": "20m", "max-file": "5"}}
+  - path: /run/tailscale-join.key
+    permissions: "0600"
+    content: ${authkey}
+  - path: /run/cloudflared.token
+    permissions: "0600"
+    content: "${tunnel_token}"
+  - path: /etc/chatwoot/docker-compose.yaml
+    permissions: "0644"
+    content: |
+      ${indent(6, compose)}
+  # The token is read from the file, so it never shows in the process list.
+  # The ingress rule lives in Cloudflare (tofu/chatwoot-host edge.tf).
+  - path: /etc/systemd/system/cloudflared.service
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=Cloudflare Tunnel connector for ${public_url}
+      After=network-online.target docker.service
+      Wants=network-online.target
+      [Service]
+      ExecStart=/usr/bin/cloudflared --no-autoupdate tunnel run --token-file /etc/cloudflared/token
+      Restart=on-failure
+      RestartSec=5
+      [Install]
+      WantedBy=multi-user.target
+  - path: /usr/local/sbin/chatwoot-firstboot
+    permissions: "0700"
+    content: |
+      #!/bin/bash
+      # Stops at the first error. If an apt key is not the expected one,
+      # nothing from that repo is installed and the host never joins. The
+      # two secrets never stay in /run, also on a failure. After a failure
+      # past the tailnet join the gateway can run it again over SSH; the
+      # tunnel token must then be put back first (README, First boot).
+      set -euo pipefail
+      umask 077
+      trap 'rm -f /run/tailscale-join.key /run/cloudflared.token' EXIT
+      # Vultr shows the first root password in its control panel and its
+      # web console accepts it. Lock it: the only way in is the gateway's
+      # SSH key over the tailnet.
+      passwd -l root
+      systemctl enable nftables
+      nft -f /etc/nftables.conf
+      systemctl try-restart ssh.service || true
+
+      # Ubuntu's first-boot apt jobs hold the dpkg lock for minutes (wazuh-1,
+      # 27 Oct 2026). Stop them until the install is done, and wait until no
+      # apt or dpkg process is left (15 minutes at most).
+      systemctl stop apt-daily.timer apt-daily-upgrade.timer
+      systemctl stop apt-daily.service apt-daily-upgrade.service unattended-upgrades.service || true
+      for _ in $(seq 180); do
+        pgrep -x 'apt|apt-get|dpkg|unattended-upgr' >/dev/null || break
+        sleep 5
+      done
+      if pgrep -x 'apt|apt-get|dpkg|unattended-upgr' >/dev/null; then
+        echo "apt or dpkg still running after 15 minutes; nothing installed" >&2
+        rm -f /run/tailscale-join.key /run/cloudflared.token
+        exit 1
+      fi
+
+      # trust_key <url> <fingerprint> <keyring>
+      trust_key() {
+        local key=/run/apt-key.gpg pubs got
+        curl -fsSL --proto '=https' "$1" -o "$key"
+        GNUPGHOME="$(mktemp -d)"
+        export GNUPGHOME
+        pubs="$(gpg --show-keys --with-colons "$key" | grep -c '^pub:')"
+        got="$(gpg --show-keys --with-colons "$key" | awk -F: '/^fpr:/ {print $10; exit}')"
+        rm -rf "$GNUPGHOME"
+        unset GNUPGHOME
+        if [ "$pubs" != 1 ] || [ "$got" != "$2" ]; then
+          echo "apt key mismatch for $1: got $got ($pubs keys), want $2" >&2
+          rm -f "$key" /run/tailscale-join.key /run/cloudflared.token
+          exit 1
+        fi
+        gpg --dearmor <"$key" >"$3" 2>/dev/null || install -m 0644 "$key" "$3"
+        chmod 0644 "$3"
+        rm -f "$key"
+      }
+
+      trust_key https://pkgs.tailscale.com/stable/ubuntu/resolute.noarmor.gpg \
+        ${tailscale_apt_key_fpr} /usr/share/keyrings/tailscale-archive-keyring.gpg
+      echo 'deb [signed-by=/usr/share/keyrings/tailscale-archive-keyring.gpg] https://pkgs.tailscale.com/stable/ubuntu resolute main' \
+        >/etc/apt/sources.list.d/tailscale.list
+      trust_key https://pkg.cloudflare.com/cloudflare-public-v2.gpg \
+        ${cloudflare_apt_key_fpr} /usr/share/keyrings/cloudflare-public-v2.gpg
+      echo 'deb [signed-by=/usr/share/keyrings/cloudflare-public-v2.gpg] https://pkg.cloudflare.com/cloudflared any main' \
+        >/etc/apt/sources.list.d/cloudflared.list
+
+      apt-get update
+      apt-get install -y "tailscale=${tailscale_version}" cloudflared docker.io
+      # Ubuntu names the Compose v2 plugin docker-compose-v2 up to 24.04.
+      apt-get install -y docker-compose-v2 || apt-get install -y docker-compose
+      docker compose version >/dev/null
+      apt-mark hold tailscale
+      # No --ssh: Tailscale SSH stays off (security#11).
+      if [ "$(tailscale status --json 2>/dev/null | jq -r '.BackendState' || true)" != Running ]; then
+        tailscale up --auth-key=file:/run/tailscale-join.key --hostname=${hostname} \
+          --advertise-tags=tag:chatwoot
+      fi
+      rm -f /run/tailscale-join.key
+
+      # The gateway reaches this exact name. If the tailnet gave another name
+      # (a "-1" suffix after a rebuild), stop: remove the old device first.
+      name="$(tailscale status --json | jq -r '.Self.DNSName' | sed 's/\.$//')"
+      if [ "$name" != "${fqdn}" ]; then
+        echo "tailnet name is $name, want ${fqdn}: remove the old device and rebuild" >&2
+        rm -f /run/cloudflared.token
+        exit 1
+      fi
+
+      install -d -m 0700 /etc/cloudflared
+      if [ -s /run/cloudflared.token ]; then
+        install -m 0600 /run/cloudflared.token /etc/cloudflared/token
+      fi
+      rm -f /run/cloudflared.token
+      test -s /etc/cloudflared/token
+
+      # Chatwoot's secrets, made here once. They never leave the host.
+      cd /etc/chatwoot
+      chmod 0700 /etc/chatwoot
+      if [ ! -f chatwoot.env ]; then
+        pg="$(openssl rand -hex 32)"
+        redis="$(openssl rand -hex 32)"
+        cat >chatwoot.env <<ENV
+      SECRET_KEY_BASE=$(openssl rand -hex 64)
+      FRONTEND_URL=${public_url}
+      FORCE_SSL=false
+      ENABLE_ACCOUNT_SIGNUP=false
+      INSTALLATION_ENV=docker
+      NODE_ENV=production
+      RAILS_ENV=production
+      RAILS_LOG_TO_STDOUT=true
+      LOG_LEVEL=info
+      POSTGRES_HOST=postgres
+      POSTGRES_USERNAME=postgres
+      POSTGRES_DATABASE=chatwoot
+      POSTGRES_PASSWORD=$pg
+      REDIS_URL=redis://redis:6379
+      REDIS_PASSWORD=$redis
+      ACTIVE_STORAGE_SERVICE=local
+      MAILER_SENDER_EMAIL=Arc Forge support <support@arcforge.au>
+      ENABLE_PUSH_RELAY_SERVER=false
+      DISABLE_TELEMETRY=true
+      ENV
+        printf 'POSTGRES_DB=chatwoot\nPOSTGRES_USER=postgres\nPOSTGRES_PASSWORD=%s\n' "$pg" >postgres.env
+        printf 'REDIS_PASSWORD=%s\n' "$redis" >redis.env
+        chmod 0600 chatwoot.env postgres.env redis.env
+        unset pg redis
+      fi
+
+      systemctl enable --now docker
+      docker compose pull
+      docker compose up -d postgres redis
+      docker compose run --rm rails bundle exec rails db:chatwoot_prepare
+      docker compose up -d
+
+      systemctl daemon-reload
+      systemctl enable --now cloudflared.service
+      systemctl start apt-daily.timer apt-daily-upgrade.timer
+runcmd:
+  - [/usr/local/sbin/chatwoot-firstboot]

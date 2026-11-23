@@ -32,6 +32,8 @@ Samuel (console): each user's API access = the gateway's two addresses; owner ke
 | `customers` | `provisioning`, `subscriptions`, `subscriptions_view` | `apply/customers.env` as `TF_VAR_vultr_api_key` | `tofu/customers` applies: team server bare metal hosts (`tofu/modules/team-server`). No firewall ACL: bare metal has no firewall group |
 | `ci-runner-read` | `subscriptions_view` | `plan/ci-runner.env` as `VULTR_API_KEY` | [`tofu/ci-runner`](../ci-runner/README.md) plans |
 | `ci-runner` | `provisioning`, `subscriptions`, `subscriptions_view`, `firewall` | `apply/ci-runner.env` as `VULTR_API_KEY` | `tofu/ci-runner` applies: ci-runner-1 and its firewall group |
+| `chatwoot-host-read` | `subscriptions_view` | `plan/chatwoot-host.env` as `VULTR_API_KEY` | [`tofu/chatwoot-host`](../chatwoot-host/README.md) plans |
+| `chatwoot-host` | `provisioning`, `subscriptions`, `subscriptions_view`, `firewall` | `apply/chatwoot-host.env` as `VULTR_API_KEY` | `tofu/chatwoot-host` applies: chatwoot-1, the Chatwoot support desk, and its firewall group |
 
 ## What the code refuses
 

@@ -72,13 +72,20 @@ class Inputs(unittest.TestCase):
             self.assertNotIn("private-token", err.getvalue())
 
     def test_the_table_holds_fixed_groups_and_the_register_row_exists(self):
-        self.assertEqual(sorted(m.STACKS), sorted([STACK, "clawrouter-router", "ci-runner", "website"]))
+        self.assertEqual(sorted(m.STACKS), sorted([STACK, "chatwoot-host", "clawrouter-router", "ci-runner", "website"]))
         for stack, kinds in m.STACKS.items():
             self.assertLessEqual({"apply", "plan"}, set(kinds))
             self.assertLessEqual(set(kinds), {"apply", "plan", "zone", "github", "upload"})
             self.assertTrue(all(p.endswith(" Read") for p in kinds["plan"]))
-            self.assertTrue(all(p.endswith(" Write") for p in kinds["apply"]))
-            self.assertEqual([p[:-5] for p in kinds["plan"]], [p[:-6] for p in kinds["apply"]])
+            # The apply token holds the Write form of each plan group. Only
+            # the login methods group may stay Read: a stack that looks up
+            # "Arc Forge sign-in" must not get the right to change it.
+            self.assertEqual(len(kinds["plan"]), len(kinds["apply"]))
+            for read, apply in zip(kinds["plan"], kinds["apply"]):
+                if apply == read:
+                    self.assertEqual(read, "Access: Organizations, Identity Providers, and Groups Read")
+                else:
+                    self.assertEqual(apply, read[:-5] + " Write")
             self.assertTrue((FILES.parents[3] / "tofu" / stack).is_dir())
             register = (FILES.parents[3] / "docs/secrets/register.toml").read_text()
             self.assertIn(f'id = "{stack}-stack"', register)

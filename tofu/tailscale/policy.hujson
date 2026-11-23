@@ -44,6 +44,11 @@
     // the dashboard on 443; only the gateway reaches SSH. It reaches
     // nothing. 1515 (enrolment), 9200 (indexer) and 55000 (API) stay local.
     "tag:wazuh": ["autogroup:owner"],
+    // chatwoot-1, the Chatwoot support desk on its own Vultr box
+    // (tofu/chatwoot-host, Citadel step 5). Staff reach it through its
+    // Cloudflare tunnel, not the tailnet; only the gateway reaches SSH. It
+    // reaches nothing.
+    "tag:chatwoot": ["autogroup:owner"],
     // The OpenBao box (platform#193) and the customer Keycloak box
     // (tofu/keycloak-host, #215 step 5.1). Both send Wazuh agent events
     // from first boot; their own grants are below.
@@ -289,6 +294,13 @@
       // keys, over normal SSH (not Tailscale SSH).
       "src": ["tag:gateway"],
       "dst": ["tag:wazuh"],
+      "ip": ["tcp:22"],
+    },
+    {
+      // prod-forge-gateway runs Chatwoot upgrades and checks on chatwoot-1
+      // over normal SSH (not Tailscale SSH).
+      "src": ["tag:gateway"],
+      "dst": ["tag:chatwoot"],
       "ip": ["tcp:22"],
     },
   ],
@@ -555,6 +567,24 @@
     {
       "src": "tag:customer",
       "deny": ["tag:wazuh:1514", "tag:wazuh:443", "tag:wazuh:22"],
+    },
+    {
+      // Only the gateway reaches chatwoot-1, and only SSH; it reaches nothing.
+      "src": "tag:gateway",
+      "accept": ["tag:chatwoot:22"],
+      "deny": ["tag:chatwoot:3000", "tag:chatwoot:5432", "tag:chatwoot:6379"],
+    },
+    {
+      "src": "group:operators",
+      "deny": ["tag:chatwoot:22", "tag:chatwoot:3000"],
+    },
+    {
+      "src": "tag:customer",
+      "deny": ["tag:chatwoot:22", "tag:chatwoot:3000"],
+    },
+    {
+      "src": "tag:chatwoot",
+      "deny": ["tag:gateway:2222", "tag:gateway:22", "tag:wazuh:1514", "tag:openbao:8200", "tag:keycloak:443", "tag:customer:2222", "tag:workstation:22"],
     },
     {
       // Customer hosts reach nothing on the tailnet, including each other.

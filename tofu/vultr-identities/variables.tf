@@ -92,6 +92,20 @@ variable "identities" {
       env_file = "apply/ci-runner.env"
       env_name = "VULTR_API_KEY"
     }
+    # tofu/chatwoot-host: the Chatwoot support desk box chatwoot-1 and its
+    # firewall group (Citadel step 5).
+    chatwoot-host-read = {
+      purpose  = "tofu/chatwoot-host plan: read chatwoot-1"
+      acl      = ["subscriptions_view"]
+      env_file = "plan/chatwoot-host.env"
+      env_name = "VULTR_API_KEY"
+    }
+    chatwoot-host = {
+      purpose  = "tofu/chatwoot-host apply: chatwoot-1 and its firewall"
+      acl      = ["provisioning", "subscriptions", "subscriptions_view", "firewall"]
+      env_file = "apply/chatwoot-host.env"
+      env_name = "VULTR_API_KEY"
+    }
   }
 
   validation {

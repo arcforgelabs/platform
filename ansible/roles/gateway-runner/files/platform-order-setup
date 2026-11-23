@@ -19,7 +19,7 @@ same ciphertext; it never makes a second key.
 
 state-buckets: makes the R2 state buckets of tofu/stripe,
 tofu/clawrouter-access, tofu/clawrouter-router (#1279), tofu/ci-runner
-(#1316) and tofu/website (#1365), and the website's site bucket
+(#1316), tofu/website (#1365) and tofu/chatwoot-host (Citadel step 5), and the website's site bucket
 arcforge-website, through tofu/bootstrap, and nothing else. One token
 with R2 write on the account, for 1 hour, is minted with a person's approval
 and revoked with a second approval when the job ends. The saved plan may hold
@@ -216,7 +216,7 @@ BACKUP_ENV = "/etc/arcforge/secrets/customers/{box}-backup.env"  # platform-orde
 ACCOUNT = "fdc03af65091401927c0557d895df743"
 GATEWAY_IP = "194.195.127.214/32"  # the gateway's egress (defaults/main.yml platform_ip_deny)
 # The state buckets this job may make, and the one it leaves out of its plan.
-STATE_BUCKETS = ("ci-runner", "clawrouter-access", "clawrouter-router", "stripe", "website")
+STATE_BUCKETS = ("chatwoot-host", "ci-runner", "clawrouter-access", "clawrouter-router", "stripe", "website")
 # Other buckets of tofu/bootstrap this job may make: address -> name. The
 # arcforge.au site's build output (tofu/website, #1365).
 SITE_BUCKETS = {"cloudflare_r2_bucket.website": "arcforge-website"}

@@ -74,6 +74,13 @@ servers:
     job: Platform's own GitHub Actions runner box, a new container for each job (no inbound, no shell, off the tailnet). Not applied yet.
     issue: 1316
 
+  chatwoot-1:
+    vendor: vultr
+    state: code
+    stack: tofu/chatwoot-host
+    job: Chatwoot Community edition, the Arc Forge support desk (no inbound; staff reach it through its Cloudflare tunnel and Access, the gateway reaches SSH over the tailnet). Not applied yet.
+    issue: 1698
+
   # Built by code, not yet applied. Listed so that the plan knows them the
   # day they appear.
   prod-forge-gateway:

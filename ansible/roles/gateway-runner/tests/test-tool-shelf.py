@@ -385,7 +385,7 @@ class ToolShelf(unittest.TestCase):
         )
         self.assertEqual(
             host.shelf(host.current(), next(item for item in tools if item['dest'] == 'platform-reviewed-apply')).read_bytes(),
-            (ROLE / "files/platform-reviewed-apply").read_bytes())
+            (ROLE / "releases/c235hc-gateway-batch-2/platform-reviewed-apply").read_bytes())
         reader = current.resolve() / "libexec/platform-runner/platform-stack-keys"
         self.assertEqual(stat.S_IMODE(reader.stat().st_mode), 0o700)
         self.assertFalse((host.libexec / reader.name).exists())

@@ -41,6 +41,11 @@ platform_deploy_keys:
     host: wazuh-1
     hostname: wazuh-1.tail652898.ts.net
     stack: wazuh-host
+  # chatwoot-1, the Chatwoot support desk (tofu/chatwoot-host, Citadel step 5).
+  - name: chatwoot-deploy
+    host: chatwoot-1
+    hostname: chatwoot-1.tail652898.ts.net
+    stack: chatwoot-host
   # The staff Keycloak (#182). Its host accepts this key during the build
   # window and while its door is open (tofu/staff-keycloak-host/door.tf). staff-keycloak-lock-down shreds it after the build; the
   # next role run makes a new one for the door.

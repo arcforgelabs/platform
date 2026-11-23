@@ -489,6 +489,10 @@ why = "adopts and upgrades the live router Worker clawrouter-edge (release upgra
 lane = "named-go"
 why = "makes the own CI runner box ci-runner-1 (about US$96 a month, Samuel 15 Nov 2026: \"lets get the own private box now\"); his go names the apply on its Deploy record"
 
+[job."reviewed-apply.apply-chatwoot-host"]
+lane = "named-go"
+why = "makes and changes the Chatwoot support desk box chatwoot-1, its tunnel, Access app and DNS record (about US$24 a month, Samuel 23 Nov 2026: \"Yes, build it\"); his go names each apply on its Deploy record"
+
 [job."reviewed-apply.apply-website"]
 lane = "named-go"
 why = "serves arcforge.au from the Worker arcforge-website: Actions secrets, the D1 lead database, the Worker and its custom domains (#1365); Samuel chose Cloudflare Workers on 16 Nov 2026; his go names each apply on its Deploy record"
@@ -589,7 +593,7 @@ control = "makes the key once, prints ciphertext only; no provider call"
 
 [job."order-setup.state-buckets"]
 lane = "named-go"
-why = "makes the stripe, clawrouter-access, clawrouter-router and ci-runner state buckets with an account R2 write token that lives 1 hour; Samuel approves its mint and its revoke on his device"
+why = "makes the stripe, clawrouter-access, clawrouter-router, ci-runner, website and chatwoot-host state buckets with an account R2 write token that lives 1 hour; Samuel approves its mint and its revoke on his device"
 
 [job."order-setup.stripe-state-keys"]
 lane = "one-sitting"

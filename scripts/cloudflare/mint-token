@@ -292,6 +292,7 @@ WINDOW_JOBS = {
     "stack-keys-clawrouter-access": ("platform-stack-setup", ("keys", "clawrouter-access")),
     "stack-keys-clawrouter-router": ("platform-stack-setup", ("keys", "clawrouter-router")),
     "stack-keys-website": ("platform-stack-setup", ("keys", "website")),
+    "stack-keys-chatwoot-host": ("platform-stack-setup", ("keys", "chatwoot-host")),
     "clawrouter-rotate-admin-token": ("platform-clawrouter", ("rotate-admin-token",)),
 }
 # Where a job tool may run from: a tool shelf, or this file's own tool folders
