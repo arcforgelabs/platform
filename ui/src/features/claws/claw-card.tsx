@@ -2,7 +2,6 @@ import { useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { ArchiveRestore, Ellipsis, RefreshCw, Shield } from 'lucide-react'
 import { toast } from 'sonner'
-import { agentPalette } from '@/lib/agent-palette'
 import { type Claw } from '@/lib/api'
 import { useUpdateClaw } from '@/lib/backups-api'
 import { useBackups } from '@/lib/console-api'
@@ -17,6 +16,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { AgentAvatar } from '@/components/agent-avatar'
+import { AsciiArt } from '@/components/ascii-art'
 import { OpenClawMark } from '@/components/openclaw-mark'
 import { SupportAccess } from './support-access'
 
@@ -63,8 +63,9 @@ const updateText = {
   failed: 'Last OpenClaw update failed',
 } as const
 
-// The agent card: its lobster sits on a 10% shell-colour band. The optional
-// pixel style keeps the console accent band, with the status tag;
+// The agent card: generated ASCII art from the agent's name on a faint accent
+// band (Samuel, 24 Nov 2026: one consistent style, the Lobsterdex art moves to
+// a small avatar beside the name), with the status tag;
 // a dashed live strip under the band; then the name, address, version, last
 // backup, and Open (View backups is in its more menu). Picked by Samuel on
 // 17 Nov 2026 from three drafts.
@@ -86,22 +87,15 @@ export function ClawCard({
       )}
     >
       <div
-        style={
-          claw.appearance?.style !== 'pixel'
-            ? {
-                backgroundColor:
-                  'color-mix(in srgb, ' +
-                  agentPalette(claw).shell +
-                  ' 10%, transparent)',
-              }
-            : undefined
-        }
         className={cn(
-          'relative flex items-center justify-center bg-primary/10 text-primary',
+          'relative flex items-center justify-center overflow-hidden bg-primary/5 text-primary/70',
           row ? 'h-20 shrink-0 sm:h-auto sm:w-28' : 'h-36'
         )}
       >
-        <AgentAvatar claw={claw} className={row ? 'size-14' : 'size-24'} />
+        <AsciiArt
+          seed={claw.name}
+          className='absolute inset-0 flex items-center justify-center [mask-image:radial-gradient(ellipse_at_center,black_55%,transparent_100%)]'
+        />
         {!row && (
           <span className='absolute end-4 top-4'>
             <ClawStatus claw={claw} />
@@ -117,7 +111,11 @@ export function ClawCard({
         }
       >
         <div className={cn('min-w-0', row && 'flex-1')}>
-          <div className={cn(row && 'flex flex-wrap items-center gap-3')}>
+          <div className='flex flex-wrap items-center gap-3'>
+            <AgentAvatar
+              claw={claw}
+              className='size-8 shrink-0 rounded-full border bg-muted/40 p-0.5'
+            />
             <h3
               className={cn(
                 'truncate leading-tight font-normal text-strong',
@@ -160,7 +158,7 @@ export function ClawStatus({ claw }: { claw: Claw }) {
   const online = claw.status === 'online'
   return (
     <span
-      className='flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs text-strong capitalize'
+      className='flex shrink-0 items-center gap-1.5 rounded-md border bg-background/80 px-2 py-0.5 text-xs text-strong capitalize backdrop-blur-sm'
       title={claw.version ? `Version ${claw.version}` : undefined}
     >
       <span
@@ -209,7 +207,7 @@ export function ClawActions({
             <DropdownMenuTrigger asChild>
               <Button
                 ref={menuButton}
-                variant='ghost'
+                variant='outline'
                 size='icon'
                 className={cn('rounded-full', grow && 'ms-auto')}
                 aria-label={`More for ${claw.label}`}

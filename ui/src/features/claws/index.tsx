@@ -73,7 +73,7 @@ export function Claws() {
     )
 
   return (
-    <Page title='Agents' description='Open an agent to start. No new password.'>
+    <Page title='Agents'>
       <TwoStepNudge />
       <CollectionToolbar
         search={search}
