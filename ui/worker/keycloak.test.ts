@@ -322,3 +322,59 @@ describe('staff account search', () => {
     ).toEqual({ accounts: [], complete: false })
   })
 })
+
+describe('staff support group changes', () => {
+  it('makes staff/support on the first add, then adds and takes the person', async () => {
+    const uid = '00000000-0000-0000-0000-000000000004'
+    const groups = new Map<string, string>()
+    const writes: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        const method = init?.method ?? 'GET'
+        if (url.endsWith('/token'))
+          return Response.json({ access_token: 't', expires_in: 60 })
+        if (url.includes('?q=alias'))
+          return Response.json([
+            { id: 'o1', alias: 'c235hc', name: 'Arc Forge' },
+          ])
+        const byPath = url.split('/groups/group-by-path/')[1]
+        if (byPath) {
+          const id = groups.get(byPath)
+          return id
+            ? Response.json({
+                id,
+                name: byPath.split('/').pop(),
+                path: `/${byPath}`,
+              })
+            : new Response(null, { status: 404 })
+        }
+        if (method === 'POST' && url.includes('/groups')) {
+          const name = JSON.parse(String(init?.body)).name as string
+          const parent = url.match(/groups\/([^/]+)\/children/)?.[1]
+          const parentPath = [...groups].find(([, id]) => id === parent)?.[0]
+          groups.set(
+            parentPath ? `${parentPath}/${name}` : name,
+            `g${groups.size}`
+          )
+          return new Response(null, { status: 201 })
+        }
+        if (method === 'PUT' || method === 'DELETE') {
+          writes.push(`${method} ${url.split('/organizations/o1')[1]}`)
+          return new Response(null, { status: 204 })
+        }
+        return Response.json([])
+      }
+    )
+    const dir = directoryFrom(env)!
+    await dir.setInGroup('c235hc', uid, 'staff/support', true)
+    await dir.setInGroup('c235hc', uid, 'staff/support', false)
+    const g = groups.get('staff/support')
+    expect([...groups.keys()].sort()).toEqual(['staff', 'staff/support'])
+    expect(writes).toEqual([
+      `PUT /groups/${g}/members/${uid}`,
+      `DELETE /groups/${g}/members/${uid}`,
+    ])
+  })
+})

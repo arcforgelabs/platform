@@ -42,6 +42,7 @@ import { handleGrants } from './routes/grants'
 import { handleLocalGateways } from './routes/local-gateways'
 import { handleMeAccount } from './routes/me-account'
 import { handleStaffAccounts } from './routes/staff-accounts'
+import { handleStaffPeople } from './routes/staff-people'
 import { handleStepUp } from './routes/step-up'
 import { handleSupport } from './routes/support'
 import { handleTeam } from './routes/team'
@@ -73,6 +74,7 @@ const routes: Route[] = [
   handleGrants,
   handleAdoptions,
   handleStaffAccounts,
+  handleStaffPeople,
   handleCancelFeedback,
   handleTeam,
   handleBoxes,

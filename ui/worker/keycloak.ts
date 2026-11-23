@@ -59,6 +59,15 @@ export interface AccountsDirectory {
   // path without the leading slash ("staff/support"). False for a
   // non-member or a missing group.
   inGroup(accountId: string, uid: string, path: string): Promise<boolean>
+  // The members of one account group, and a change to it. The group is made
+  // on the first add. Citadel uses them for the staff/support group.
+  groupMemberIds(accountId: string, path: string): Promise<string[]>
+  setInGroup(
+    accountId: string,
+    uid: string,
+    path: string,
+    on: boolean
+  ): Promise<void>
   accountsOf(uid: string): Promise<Account[]>
   // Staff search (Citadel). Read only: unlike accountsOf, these change
   // nothing in Keycloak.
@@ -394,6 +403,28 @@ export class KeycloakDirectory implements AccountsDirectory {
     const org = await this.org(accountId)
     if (!org) return null
     return this.roleIn(org, uid)
+  }
+
+  async groupMemberIds(accountId: string, path: string): Promise<string[]> {
+    const org = await this.mustOrg(accountId)
+    const g = await this.group(org, path)
+    return g ? (await this.groupMembers(org, g)).map((u) => u.id) : []
+  }
+
+  async setInGroup(accountId: string, uid: string, path: string, on: boolean) {
+    if (!USER_ID.test(uid)) throw new KeycloakError(404, 'no such person')
+    const org = await this.mustOrg(accountId)
+    const g = on
+      ? await this.ensureGroup(org, path)
+      : await this.group(org, path)
+    if (!g) return
+    await this.ok(
+      await this.call(
+        on ? 'PUT' : 'DELETE',
+        `/${org.id}/groups/${g.id}/members/${encodeURIComponent(uid)}`
+      ),
+      on ? 'add to group' : 'take from group'
+    )
   }
 
   async inGroup(accountId: string, uid: string, path: string) {

@@ -1,8 +1,12 @@
 import { useState } from 'react'
+import { useMe } from '@/lib/api'
 import {
+  STEP_UP_NEEDED,
   type StaffAccount,
+  stepUpHref,
   useAccountSearch,
   useStaffAccount,
+  useStaffPeople,
 } from '@/lib/staff-api'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -80,16 +84,49 @@ export function AccountSearch() {
 
 function AccountCard({ id }: { id: string }) {
   const account = useStaffAccount(id)
+  const admin = useMe().data?.staffRole === 'admin'
   return (
     <QueryView query={account} what='The account'>
-      {(a) => <Card a={a} />}
+      {(a) => <Card a={a} admin={admin} />}
     </QueryView>
+  )
+}
+
+const ROLES = ['owner', 'admin', 'member'] as const
+
+// A big action that needs the YubiKey step-up shows the link; any other
+// error shows its message.
+export function ActionError({ error }: { error: string }) {
+  if (!error) return null
+  if (error === STEP_UP_NEEDED)
+    return (
+      <p role='alert' className='text-sm'>
+        This action needs your security key.{' '}
+        <a
+          className='underline'
+          href={stepUpHref('/staff')}
+          target='_blank'
+          rel='noopener'
+        >
+          Confirm with your YubiKey
+        </a>{' '}
+        in the new tab, then come back and do it again. The confirmation lasts
+        15 minutes.
+      </p>
+    )
+  return (
+    <p role='alert' className='text-destructive'>
+      {error}
+    </p>
   )
 }
 
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10)
 
-function Card({ a }: { a: StaffAccount }) {
+function Card({ a, admin }: { a: StaffAccount; admin: boolean }) {
+  const people = useStaffPeople(a.account.id)
+  const [error, setError] = useState('')
+  const fail = { onError: (e: Error) => setError(e.message) }
   return (
     <article
       aria-label={`Account ${a.account.id}`}
@@ -116,7 +153,29 @@ function Card({ a }: { a: StaffAccount }) {
                 <TableCell>{m.name}</TableCell>
                 <TableCell>{m.email}</TableCell>
                 <TableCell>
-                  <Badge variant='outline'>{m.role}</Badge>
+                  {admin ? (
+                    <select
+                      aria-label={`Role of ${m.email}`}
+                      className='rounded border bg-background px-2 py-1'
+                      value={m.role}
+                      disabled={people.setRole.isPending}
+                      onChange={(e) => {
+                        setError('')
+                        people.setRole.mutate(
+                          { uid: m.uid, role: e.target.value },
+                          fail
+                        )
+                      }}
+                    >
+                      {ROLES.map((r) => (
+                        <option key={r} value={r}>
+                          {r}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <Badge variant='outline'>{m.role}</Badge>
+                  )}
                 </TableCell>
               </TableRow>
             ))}
@@ -124,13 +183,46 @@ function Card({ a }: { a: StaffAccount }) {
               <TableRow key={i.id}>
                 <TableCell className='text-muted-foreground'>Invited</TableCell>
                 <TableCell>{i.email}</TableCell>
-                <TableCell>
+                <TableCell className='space-x-2'>
                   <Badge variant='outline'>invite open</Badge>
+                  <Button
+                    size='sm'
+                    variant='outline'
+                    disabled={people.resend.isPending}
+                    onClick={() => {
+                      setError('')
+                      people.resend.mutate(i.id, fail)
+                    }}
+                  >
+                    Resend
+                  </Button>
                 </TableCell>
               </TableRow>
             ))}
           </TableBody>
         </Table>
+        <form
+          className='flex max-w-md items-end gap-2'
+          onSubmit={(e) => {
+            e.preventDefault()
+            const form = e.currentTarget
+            const email = String(new FormData(form).get('email') ?? '').trim()
+            setError('')
+            people.invite.mutate(email, {
+              ...fail,
+              onSuccess: () => form.reset(),
+            })
+          }}
+        >
+          <div className='flex-1 space-y-1'>
+            <Label htmlFor='staff-invite'>Invite a person</Label>
+            <Input id='staff-invite' name='email' type='email' />
+          </div>
+          <Button type='submit' disabled={people.invite.isPending}>
+            Invite
+          </Button>
+        </form>
+        <ActionError error={error} />
       </Part>
       <Part title='Boxes'>
         {a.boxes.length === 0 ? (
