@@ -41,6 +41,7 @@ describe('verifyAccess', () => {
       uid: '',
       orgs: [],
       amr: [],
+      authTime: expect.any(Number),
     })
   })
 
@@ -153,6 +154,9 @@ describe('verifyAccess', () => {
       ).authTime
     expect(await read({ auth_time: 1795000000 })).toBe(1795000000)
     expect(await read({ auth_time: 'soon' })).toBeUndefined()
-    expect(await read({})).toBeUndefined()
+    // No auth_time: the time Access issued the token.
+    const issued = await read({})
+    expect(issued).toBeGreaterThan(Date.now() / 1000 - 60)
+    expect(issued).toBeLessThanOrEqual(Date.now() / 1000 + 1)
   })
 })

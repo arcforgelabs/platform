@@ -864,7 +864,7 @@ async function verifyAccess(request, options) {
   const uid = claim(payload, "uid");
   const orgs = claim(payload, "organization");
   const amr = claim(payload, "amr");
-  const authTime = Number(claim(payload, "auth_time"));
+  const authTime = Number(claim(payload, "auth_time") ?? payload.iat);
   return {
     email,
     name: email.split("@")[0],
