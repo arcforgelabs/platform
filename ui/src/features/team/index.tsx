@@ -22,6 +22,7 @@ import {
 } from '@/components/ui/table'
 import { CollectionToolbar, NoMatch } from '@/components/collection-toolbar'
 import { Page, QueryView } from '@/components/page'
+import { Activity } from './activity'
 import { Invite, InviteActions } from './invite'
 import { RoleControl } from './role'
 import { SigninRuleCard } from './signin-rule'
@@ -69,6 +70,9 @@ export function Team() {
               team={data}
               search={search}
             />
+            {data.account && data.account.role !== 'member' && (
+              <Activity account={data.account.id} />
+            )}
           </>
         )}
       </QueryView>

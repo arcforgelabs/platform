@@ -23232,6 +23232,46 @@ async function orderRoute(request, ctx, orders, accountId, orderId) {
 __name(orderRoute, "orderRoute");
 var handleAccounts = /* @__PURE__ */ __name((request, ctx) => accountsRoute((c) => ordersFrom(c.checkout ?? {}))(request, ctx), "handleAccounts");
 
+// worker/routes/activity.ts
+var PATH = /^\/api\/accounts\/([a-z0-9]{6})\/activity$/;
+var STAFF_ACTIONS = /* @__PURE__ */ new Set(["grant.set", "grant.remove", "order.adopt"]);
+var handleActivity = /* @__PURE__ */ __name(async (request, ctx) => {
+  const m = PATH.exec(ctx.url.pathname);
+  if (!m) return null;
+  const id = m[1];
+  if (!ACCOUNT_ID.test(id) || !ctx.dir) return json({ error: "not found" }, 404);
+  await authorize(ctx.dir, ctx.identity, id, "members.invite");
+  if (request.method !== "GET")
+    return json({ error: "method not allowed" }, 405);
+  if (!ctx.db) return json({ activity: [] });
+  const rows2 = (await ctx.db.prepare(
+    "SELECT actor_uid, action, target, at FROM account_audit WHERE account_id = ? ORDER BY at DESC, id DESC LIMIT 50"
+  ).bind(id).all()).results;
+  const names = /* @__PURE__ */ new Map();
+  for (const p of await ctx.dir.members(id)) names.set(p.uid, p.name);
+  const staff = /* @__PURE__ */ new Map();
+  if (ctx.staffAccount && ctx.staffAccount !== id)
+    for (const p of await ctx.dir.members(ctx.staffAccount))
+      staff.set(p.uid, p.name.split(" ")[0]);
+  return json({
+    activity: rows2.map((r) => {
+      const byStaff = r.action.startsWith("staff.") || STAFF_ACTIONS.has(r.action) || staff.has(r.actor_uid) && !names.has(r.actor_uid);
+      const who = byStaff ? `Arc Forge support${staff.get(r.actor_uid) ? ` (${staff.get(r.actor_uid)})` : ""}` : names.get(r.actor_uid) ?? "A former member";
+      const target = r.target.replace(
+        /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g,
+        (uid) => names.get(uid) ?? uid
+      );
+      return {
+        at: r.at,
+        action: r.action.replace(/^staff\./, ""),
+        target,
+        by: who,
+        staff: byStaff
+      };
+    })
+  });
+}, "handleActivity");
+
 // worker/staff.ts
 var SUPPORT_GROUP = "staff/support";
 var STEP_UP_PREFIX = "/api/staff/high/";
@@ -24725,10 +24765,10 @@ var handleStepUp = /* @__PURE__ */ __name(async (request, ctx) => {
 }, "handleStepUp");
 
 // worker/routes/support.ts
-var PATH = /^\/api\/claws\/([bc][0-9a-hjkmnp-tv-z]{5})\/support$/;
+var PATH2 = /^\/api\/claws\/([bc][0-9a-hjkmnp-tv-z]{5})\/support$/;
 var WEEK = 7 * 24 * 60 * 60 * 1e3;
 var handleSupport = /* @__PURE__ */ __name(async (request, ctx) => {
-  const match = PATH.exec(ctx.url.pathname);
+  const match = PATH2.exec(ctx.url.pathname);
   if (!match) return null;
   if (!ctx.dir || !ctx.db) return json({ error: "not connected" }, 404);
   const record = parseClaws(await ctx.claws.get("claws")).find(
@@ -25357,6 +25397,7 @@ var routes = [
   handleAdoptions,
   handleStaffAccounts,
   handleStaffPeople,
+  handleActivity,
   handleCancelFeedback,
   handleTeam,
   handleBoxes,

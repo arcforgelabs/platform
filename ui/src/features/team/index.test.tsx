@@ -156,3 +156,56 @@ describe('Team page', () => {
 
 const U1 = '11111111-1111-4111-8111-111111111111'
 const U2 = '22222222-2222-4222-8222-222222222222'
+
+describe('Team activity', () => {
+  it('shows an Owner the last changes, with Arc Forge support marked', async () => {
+    vi.stubGlobal('fetch', async (path: string) =>
+      Response.json(
+        path === '/api/accounts/c7k2mq/activity'
+          ? {
+              activity: [
+                {
+                  at: Date.UTC(2026, 10, 23, 9, 5),
+                  action: 'role.set',
+                  target: 'Lou admin',
+                  by: 'Arc Forge support (Samuel)',
+                  staff: true,
+                },
+                {
+                  at: Date.UTC(2026, 10, 22, 8, 0),
+                  action: 'member.invite',
+                  target: 'new@acme.example',
+                  by: 'Kim',
+                  staff: false,
+                },
+              ],
+            }
+          : {}
+      )
+    )
+    const s = await renderRoute('/team', {
+      team: {
+        ...demoTeam,
+        account: { id: 'c7k2mq', name: 'Acme', role: 'owner' },
+      },
+    })
+    await expect
+      .element(s.getByText('Arc Forge support (Samuel)'))
+      .toBeVisible()
+    await expect.element(s.getByText('Changed a role Lou admin')).toBeVisible()
+    await expect.element(s.getByText('Invited new@acme.example')).toBeVisible()
+  })
+
+  it('shows no activity to a Member', async () => {
+    const s = await renderRoute('/team', {
+      team: {
+        ...demoTeam,
+        account: { id: 'c7k2mq', name: 'Acme', role: 'member' },
+      },
+    })
+    await expect.element(s.getByText('Jordan Lee')).toBeVisible()
+    await expect
+      .element(s.getByRole('heading', { name: 'Activity' }))
+      .not.toBeInTheDocument()
+  })
+})
