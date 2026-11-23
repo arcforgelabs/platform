@@ -79,11 +79,13 @@ function CardPicture({
   claw,
   picture,
   row,
+  tall = false,
   children,
 }: {
   claw: Claw
   picture: AgentPicture
   row: boolean
+  tall?: boolean
   children: React.ReactNode
 }) {
   const lobster = picture === 'lobsterdex'
@@ -106,7 +108,7 @@ function CardPicture({
           : picture === 'pixel'
             ? 'bg-primary/10 text-primary'
             : 'bg-primary/5 text-primary/70',
-        row ? 'h-20 shrink-0 sm:h-auto sm:w-28' : 'h-36'
+        row ? 'h-20 shrink-0 sm:h-auto sm:w-28' : tall ? 'h-56' : 'h-36'
       )}
     >
       {lobster ? (
@@ -135,7 +137,8 @@ export function ClawCard({
   layout = 'poster',
 }: {
   claw: Claw
-  layout?: 'poster' | 'row'
+  // feature: the poster with a taller picture, for the main agent on Home.
+  layout?: 'poster' | 'row' | 'feature'
 }) {
   const row = layout === 'row'
   const last = useLastBackup(claw.name)
@@ -148,12 +151,15 @@ export function ClawCard({
         row && 'sm:flex-row'
       )}
     >
-      <CardPicture claw={claw} picture={picture} row={row}>
-        {!row && (
-          <span className='absolute end-4 top-4'>
-            <ClawStatus claw={claw} />
-          </span>
-        )}
+      <CardPicture
+        claw={claw}
+        picture={picture}
+        row={row}
+        tall={layout === 'feature'}
+      >
+        {/* Open at the top left, the more menu at the top right (Samuel,
+            24 Nov 2026); the status tag sits at the foot of the card. */}
+        {!row && <ClawActions claw={claw} split />}
       </CardPicture>
       <StatusStrip claw={claw} row={row} />
       <div
@@ -202,7 +208,11 @@ export function ClawCard({
             row ? 'w-full sm:w-auto' : 'mt-4'
           )}
         >
-          <ClawActions claw={claw} grow={!row} />
+          {row ? (
+            <ClawActions claw={claw} grow={false} />
+          ) : (
+            <ClawStatus claw={claw} />
+          )}
         </div>
       </div>
     </Card>
@@ -227,13 +237,33 @@ export function ClawStatus({ claw }: { claw: Claw }) {
   )
 }
 
+// On the poster card each action sits in a top corner of the picture.
+function Corner({
+  split,
+  at,
+  children,
+}: {
+  split: boolean
+  at: string
+  children: React.ReactNode
+}) {
+  return split ? (
+    <span className={cn('absolute top-4', at)}>{children}</span>
+  ) : (
+    children
+  )
+}
+
 // Open is the primary action. The three-dot menu holds management tools.
 export function ClawActions({
   claw,
   grow = true,
+  split = false,
 }: {
   claw: Claw
   grow?: boolean
+  // On the poster card: Open and the menu sit in the picture's top corners.
+  split?: boolean
 }) {
   const { managed, update } = useUpdateState(claw.name)
   const updateClaw = useUpdateClaw()
@@ -247,74 +277,78 @@ export function ClawActions({
     <>
       {/* Only the OpenClaw lobster, in a round button the size of the more
           button (Samuel, 24 Nov 2026: not a large button). */}
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button
-            asChild
-            size='icon'
-            className={cn(
-              'rounded-full border border-primary/25 bg-background text-primary hover:bg-primary/10',
-              grow && 'ms-auto'
-            )}
-          >
-            <a
-              href={claw.url}
-              target='_blank'
-              rel='noopener noreferrer'
-              aria-label='Open'
+      <Corner split={split} at='start-4'>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              asChild
+              size='icon'
+              className={cn(
+                'rounded-full border border-primary/25 bg-background text-primary hover:bg-primary/10',
+                grow && !split && 'ms-auto'
+              )}
             >
-              <OpenClawMark className='size-4' />
-            </a>
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent side='bottom'>Open {claw.label}</TooltipContent>
-      </Tooltip>
+              <a
+                href={claw.url}
+                target='_blank'
+                rel='noopener noreferrer'
+                aria-label='Open'
+              >
+                <OpenClawMark className='size-4' />
+              </a>
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side='bottom'>Open {claw.label}</TooltipContent>
+        </Tooltip>
+      </Corner>
       {managed && (
         <>
-          <DropdownMenu modal={false}>
-            <DropdownMenuTrigger asChild>
-              <Button
-                ref={menuButton}
-                variant='outline'
-                size='icon'
-                className='rounded-full'
-                aria-label={`More for ${claw.label}`}
+          <Corner split={split} at='end-4'>
+            <DropdownMenu modal={false}>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  ref={menuButton}
+                  variant='outline'
+                  size='icon'
+                  className='rounded-full'
+                  aria-label={`More for ${claw.label}`}
+                >
+                  <Ellipsis />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align='end'
+                onCloseAutoFocus={(e) => {
+                  if (supportOpen) e.preventDefault()
+                }}
               >
-                <Ellipsis />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent
-              align='end'
-              onCloseAutoFocus={(e) => {
-                if (supportOpen) e.preventDefault()
-              }}
-            >
-              <DropdownMenuItem asChild>
-                <Link to='/agents' search={{ backup: claw.name }}>
-                  <ArchiveRestore /> View backups
-                </Link>
-              </DropdownMenuItem>
-              {/* Owners and Admins only. Stock `openclaw update` on the box's own
+                <DropdownMenuItem asChild>
+                  <Link to='/agents' search={{ backup: claw.name }}>
+                    <ArchiveRestore /> View backups
+                  </Link>
+                </DropdownMenuItem>
+                {/* Owners and Admins only. Stock `openclaw update` on the box's own
               channel; the agent restarts for about a minute. */}
-              <DropdownMenuItem
-                disabled={busy}
-                onSelect={() =>
-                  updateClaw.mutate(claw.name, {
-                    onSuccess: () =>
-                      toast.success(
-                        `Update asked for ${claw.label}. It restarts for about a minute when the update runs.`
-                      ),
-                    onError: (e: Error) => toast.error(e.message),
-                  })
-                }
-              >
-                <RefreshCw /> Update OpenClaw
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setSupportOpen(true)}>
-                <Shield /> Support access
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+                <DropdownMenuItem
+                  disabled={busy}
+                  onSelect={() =>
+                    updateClaw.mutate(claw.name, {
+                      onSuccess: () =>
+                        toast.success(
+                          `Update asked for ${claw.label}. It restarts for about a minute when the update runs.`
+                        ),
+                      onError: (e: Error) => toast.error(e.message),
+                    })
+                  }
+                >
+                  <RefreshCw /> Update OpenClaw
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setSupportOpen(true)}>
+                  <Shield /> Support access
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </Corner>
           <SupportAccess
             box={claw.name}
             label={claw.label}

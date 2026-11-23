@@ -1,19 +1,16 @@
 import { Link } from '@tanstack/react-router'
-import { Bot, Cpu } from 'lucide-react'
+import { Bot, Cpu, LifeBuoy, Plus } from 'lucide-react'
 import { type Claw, demo, useMe, useClaws } from '@/lib/api'
 import { useUsage } from '@/lib/console-api'
 import { money } from '@/lib/format'
-import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { AgentAvatar } from '@/components/agent-avatar'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
-import { OpenClawMark } from '@/components/openclaw-mark'
+import { ClawCard } from '@/features/claws/claw-card'
 
-// Home, as the Blacksmith console's home: a greeting, one coloured card for
-// the main thing to do (open your agent), tiles with pixel icons for the
-// other pages, and big numbers for what is live now. Every number here is
+// Home: a greeting, the main agent's card, and big numbers for what is live
+// now, with Support as one quiet link. Every number here is
 // real data from the same routes as the other pages; a part with no data
 // hides.
 export function Home() {
@@ -31,41 +28,18 @@ export function Home() {
             </h1>
             {demo && <Badge variant='outline'>Demo data</Badge>}
           </div>
-          <div className='grid items-start gap-4 lg:grid-cols-[1.3fr_1fr]'>
-            <div className='grid gap-4'>
-              <Hero />
-              {/* On a phone the live numbers come next, before the tiles. */}
-              <div className='grid gap-4 sm:grid-cols-2 lg:hidden'>
-                <AgentsTile />
-                <UsageTile />
-              </div>
-              <Link
-                to='/support'
-                className='flex items-center gap-5 rounded-xl border bg-card p-5 outline-hidden transition-colors hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring'
-              >
-                <Glyph
-                  rows={[
-                    '.####.',
-                    '##..##',
-                    '#.##.#',
-                    '#.##.#',
-                    '##..##',
-                    '.####.',
-                  ]}
-                />
-                <div>
-                  <span className='text-lg font-normal text-strong'>
-                    Support
-                  </span>
-                  <p className='mt-0.5 text-sm text-muted-foreground'>
-                    Ask the Arc Forge team. We answer by email.
-                  </p>
-                </div>
-              </Link>
-            </div>
-            <div className='hidden gap-4 lg:grid'>
+          <div className='grid items-start gap-4 lg:grid-cols-[1.6fr_1fr]'>
+            <MainAgent />
+            <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-1'>
               <AgentsTile />
               <UsageTile />
+              <Link
+                to='/support'
+                className='flex items-center gap-3 rounded-xl border bg-card px-5 py-4 text-strong outline-hidden transition-colors hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring'
+              >
+                <LifeBuoy className='size-4 text-muted-foreground' />
+                Support
+              </Link>
             </div>
           </div>
         </div>
@@ -80,82 +54,22 @@ function greeting(hour = new Date().getHours()) {
   return 'Good evening'
 }
 
-// The coloured card: the first agent that is online, with Open.
-function Hero() {
+// The main agent, as its Agents card with a taller picture: the first agent
+// that is online (Samuel, 24 Nov 2026: a quick way to the main agent, in the
+// Agents page style).
+function MainAgent() {
   const { data: claws } = useClaws()
   const claw: Claw | undefined =
     claws?.find((c) => c.status === 'online') ?? claws?.[0]
+  if (claw) return <ClawCard claw={claw} layout='feature' />
   return (
-    <div className='relative flex min-h-52 flex-col justify-end overflow-hidden rounded-xl bg-primary p-6 pt-24 text-primary-foreground sm:pt-6'>
-      {claw && (
-        <AgentAvatar
-          claw={claw}
-          className='absolute end-6 top-6 size-14 opacity-90 sm:size-24'
-        />
-      )}
-      {claw ? (
-        <>
-          <h2 className='text-2xl font-normal'>
-            {claw.label}
-            {claw.status === 'online'
-              ? ' is ready'
-              : claw.status
-                ? ` is ${claw.status}`
-                : ''}
-          </h2>
-          <p className='mt-1 mb-4 max-w-sm opacity-80'>
-            Open your agent to give it a task. You sign in with your Arc Forge
-            account.
-          </p>
-          <div>
-            <Button
-              asChild
-              className='rounded-full bg-primary-foreground text-primary hover:bg-primary-foreground/90'
-            >
-              <a href={claw.url} target='_blank' rel='noopener noreferrer'>
-                <OpenClawMark className='size-4' /> Open {claw.label}
-              </a>
-            </Button>
-          </div>
-        </>
-      ) : (
-        <>
-          <h2 className='text-2xl font-normal'>Create your first agent</h2>
-          <p className='mt-1 mb-4 max-w-sm opacity-80'>
-            Pick a plan and your agent is ready in minutes.
-          </p>
-          <div>
-            <Button
-              asChild
-              className='rounded-full bg-primary-foreground text-primary hover:bg-primary-foreground/90'
-            >
-              <Link to='/create-agent'>Create agent</Link>
-            </Button>
-          </div>
-        </>
-      )}
-    </div>
-  )
-}
-
-// Pixel glyphs for the tiles, 6 by 6, as Blacksmith's tile icons.
-function Glyph({ rows }: { rows: readonly string[] }) {
-  return (
-    <div
-      aria-hidden
-      className='grid shrink-0 grid-cols-6 gap-[3px] text-strong'
-    >
-      {rows.flatMap((r, y) =>
-        [...r].map((c, x) => (
-          <span
-            key={`${x}-${y}`}
-            className={cn(
-              'size-[7px] bg-current',
-              c === '#' ? '' : 'opacity-15'
-            )}
-          />
-        ))
-      )}
+    <div className='flex min-h-52 flex-col items-start justify-end gap-3 rounded-xl border bg-card p-6'>
+      <h2 className='text-xl font-normal text-strong'>No agent yet</h2>
+      <Button asChild>
+        <Link to='/create-agent'>
+          <Plus /> Create agent
+        </Link>
+      </Button>
     </div>
   )
 }
