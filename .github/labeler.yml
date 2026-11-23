@@ -129,6 +129,10 @@
   - changed-files:
       - any-glob-to-any-file:
           - "tofu/vultr-identities/**"
+"stack: chatwoot-host":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "tofu/chatwoot-host/**"
 "stack: wazuh-host":
   - changed-files:
       - any-glob-to-any-file:

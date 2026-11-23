@@ -904,7 +904,7 @@ approval for each job.
 The entries are the table `WINDOW_JOBS` in `scripts/cloudflare/mint-token`:
 `order-state-setup`, `order-console-key-scopes`, `keycloak-host-key-scopes`,
 `bootstrap-apply-revoke`, `widgets-setup`, `widgets-finish-mint`, `widgets-remint`, `stack-keys-clawrouter-access`,
-`stack-keys-clawrouter-router`, `stack-keys-website` and `clawrouter-rotate-admin-token`. The window
+`stack-keys-clawrouter-router`, `stack-keys-website`, `stack-keys-chatwoot-host` and `clawrouter-rotate-admin-token`. The window
 mints and changes nothing itself. It adds no job and no scope: each job keeps
 its own fixed steps and its Deploy record. Only one window can be open: it holds
 `/run/platform-key-window/lock` from before its approval to its close. A new

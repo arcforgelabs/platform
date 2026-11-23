@@ -84,6 +84,19 @@ STACKS = {
         "plan": (),
         "apply": (),
     },
+    # The Chatwoot support desk box (tofu/chatwoot-host, Citadel step 5),
+    # register row chatwoot-host-stack: its tunnel, its Access app and
+    # policy, and its DNS record on arcforge.au. It only reads the login
+    # methods (to find "Arc Forge sign-in"), so the apply token keeps that
+    # group Read. The Vultr keys come from tofu/vultr-identities
+    # (vultr-place-keys), the Tailscale join client from place-copied.
+    "chatwoot-host": {
+        "plan": ("Cloudflare Tunnel Read", "Access: Apps and Policies Read",
+                 "Access: Organizations, Identity Providers, and Groups Read"),
+        "apply": ("Cloudflare Tunnel Write", "Access: Apps and Policies Write",
+                  "Access: Organizations, Identity Providers, and Groups Read"),
+        "zone": ("arcforge.au", {"plan": ("DNS Read",), "apply": ("DNS Write",)}),
+    },
     # arcforge.au on Cloudflare (tofu/website), register row website-stack.
     # zone: groups on that one zone (mint-token --zone-name), with Zone Read,
     # for the Workers custom domains. github: the one repo whose Actions
