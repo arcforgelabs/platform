@@ -434,3 +434,13 @@ installed shelf changes, prepare a new release against the verified shelf.
 Do not roll back to #1643 to install this package. Rehearse the full role
 before selection for deployment. Installation does not run the repair,
 enroll RoboForge, or enable the private route.
+
+The `docs-site-openbao-combined` selection starts from the installed c235hc
+shelf `4f3756885dd5bd32b006fc556fd146a20b93b61f` (queue #1674). It adds the
+root-only `platform-stack-keys` reader and the reviewed `place-key` and
+`mint-token` from the `docs-site-openbao-install` pilot, and selects
+`5b266e5c5a298cdc675f89abe4ac564219d128db`. Nothing else on the shelf, the
+fixed operator files, sudo rules or the box user-sync pin changes. The
+OpenBao Agent and every stack switch stay off. It replaces the older pilot
+selection, which starts from the ClawHub shelf and would roll c235hc back.
+Install it with `tools-run` under Deploy #1648 and queue #1649.

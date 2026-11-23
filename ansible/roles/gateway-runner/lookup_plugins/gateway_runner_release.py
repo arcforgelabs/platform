@@ -16,7 +16,8 @@ class LookupModule(LookupBase):
     def run(self, terms, variables=None, **kwargs):
         name, repo_root = terms
         if name not in ('octopool-1626', 'clawhub-allowlist', 'bubblewrap-audit-1628', 'docs-site-openbao-install',
-                        'boat-key-1645', 'roboforge-binding-repair-1585', 'binding-field-1666', 'c235hc-combined'):
+                        'boat-key-1645', 'roboforge-binding-repair-1585', 'binding-field-1666', 'c235hc-combined',
+                        'docs-site-openbao-combined'):
             raise AnsibleError(f'Unknown gateway runner release: {name}')
         role = Path(__file__).resolve().parents[1]
         release = role / 'releases' / 'octopool-1626'
@@ -82,11 +83,10 @@ class LookupModule(LookupBase):
                 f"{sha256(Path(paths[item['dest']]).read_bytes()).hexdigest()};"
                 for item in tools + [dict(t, dir='sbin', mode='0755') for t in scripts])
             shelf = sha256(manifest.encode()).hexdigest()[:40]
-        private_tool = None
-        if name == 'docs-site-openbao-install':
+        def add_pilot(shelf, tools):
             # The reader is called through platform-tofu's pinned shelf path.
             # It needs no fixed link and is not an operator command.
-            previous = shelf
+            pilot = role / 'releases' / 'docs-site-openbao-install'
             private_tool = 'platform-stack-keys'
             tool = dict(src='ansible/roles/gateway-runner/files/platform-stack-keys',
                         dir='libexec', dest=private_tool, mode='0700')
@@ -95,7 +95,7 @@ class LookupModule(LookupBase):
             pilot_place_key = output / 'place-key'
             shutil.copyfile(base / 'scripts/gateway/place-key', pilot_place_key)
             subprocess.run(['/usr/bin/patch', '--batch', '--forward', '--fuzz=0', '-p1',
-                            '-i', role / 'releases' / name / 'place-key.patch'],
+                            '-i', pilot / 'place-key.patch'],
                            cwd=output, check=True, stdout=subprocess.PIPE)
             pilot_paths = {
                 private_tool: (role / 'files/platform-stack-keys',
@@ -104,7 +104,7 @@ class LookupModule(LookupBase):
                               'cfbbc288718c9704284ce7476ef775352359ab6c27dd2c233076bd69d7a95492'),
                 # The release's own copy: main's mint-token moves on (#1676) and
                 # this shelf keeps the bytes it was reviewed with.
-                'mint-token': (role / 'releases' / name / 'mint-token',
+                'mint-token': (pilot / 'mint-token',
                                '5a398091e085bbcfe50c3ecfe64ae0937417bc779aef3d614ce923959e4b846b'),
             }
             for key, (path, digest) in pilot_paths.items():
@@ -118,6 +118,12 @@ class LookupModule(LookupBase):
                 f"{sha256(Path(paths[item['dest']]).read_bytes()).hexdigest()};"
                 for item in tools + [dict(t, dir='sbin', mode='0755') for t in scripts])
             shelf = sha256(manifest.encode()).hexdigest()[:40]
+            return shelf, tools, private_tool, previous_checksums
+
+        private_tool = None
+        if name == 'docs-site-openbao-install':
+            previous = shelf
+            shelf, tools, private_tool, previous_checksums = add_pilot(shelf, tools)
         if name == 'boat-key-1645':
             previous = shelf
             place_key = role / 'releases' / name / 'place-key'
@@ -148,7 +154,7 @@ class LookupModule(LookupBase):
                 f"{sha256(Path(paths[item['dest']]).read_bytes()).hexdigest()};"
                 for item in tools + [dict(t, dir='sbin', mode='0755') for t in scripts])
             shelf = sha256(manifest.encode()).hexdigest()[:40]
-        if name == 'c235hc-combined':
+        if name in ('c235hc-combined', 'docs-site-openbao-combined'):
             previous = shelf
             changed_tools = ('platform-customer-gateway', 'platform-reviewed-apply')
             previous_checksums = {
@@ -177,6 +183,11 @@ class LookupModule(LookupBase):
                     raise AnsibleError(f'{name}: unexpected combined content for {path.name}')
                 paths[path.name] = str(path)
             shelf = '4f3756885dd5bd32b006fc556fd146a20b93b61f'
+        if name == 'docs-site-openbao-combined':
+            # The pilot tools on the installed c235hc shelf (#1674), feature off.
+            # The combined release changes none of the pilot's three tools.
+            previous = shelf
+            shelf, tools, private_tool, previous_checksums = add_pilot(shelf, tools)
         return [dict(sources=paths, tools=tools, scripts=scripts, plain=defaults['platform_shelf_plain'],
                      shelf=shelf, previous=previous, previous_checksums=previous_checksums,
                      private_tool=private_tool)]

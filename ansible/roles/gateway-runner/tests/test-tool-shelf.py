@@ -352,6 +352,28 @@ class ToolShelf(unittest.TestCase):
         reader.chmod(0o700)
         current.unlink()
         current.symlink_to(clawhub)
+        combined = {**selected, "platform_runner_release": "c235hc-combined"}
+        host.run(repo, combined, play)
+        combined_shelf = current.resolve()
+        self.assertEqual(host.current(), "4f3756885dd5bd32b006fc556fd146a20b93b61f")
+        # The pilot on the installed c235hc shelf (#1674): only the pilot's tools move.
+        pilot_on_combined = {**selected, "platform_runner_release": "docs-site-openbao-combined"}
+        host.run(repo, pilot_on_combined, play)
+        self.assertEqual(host.current(), "5b266e5c5a298cdc675f89abe4ac564219d128db")
+        self.assertEqual(
+            {f"{sub(item)}/{item['dest']}" for item in tools
+             if host.shelf(host.current(), item).read_bytes()
+             != (combined_shelf / sub(item) / item['dest']).read_bytes()},
+            {"sbin/place-key", "sbin/mint-token"},
+        )
+        reader = current.resolve() / "libexec/platform-runner/platform-stack-keys"
+        self.assertEqual(reader.read_bytes(), (ROLE / "files/platform-stack-keys").read_bytes())
+        self.assertEqual(stat.S_IMODE(reader.stat().st_mode), 0o700)
+        self.assertFalse((host.libexec / reader.name).exists())
+        self.assertEqual(pin.read_bytes(), old_pin)
+        self.assertRegex(host.run(repo, pilot_on_combined, play), r"changed=0\s")
+        current.unlink()
+        current.symlink_to(clawhub)
         audit = {**selected, "platform_runner_release": "bubblewrap-audit-1628"}
         host.run(repo, audit, play)
         self.assertEqual(host.current(), "63038a8c37e3e59c8bce2a93946ccd5e35e4f3ae")
