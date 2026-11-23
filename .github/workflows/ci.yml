@@ -829,7 +829,9 @@ jobs:
     needs: preflight
     if: needs.preflight.outputs.checks_roles == 'true'
     runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
-    timeout-minutes: 20
+    # 30: on a slow runner the apt step (7 min) and the tool shelf test
+    # (12 min, "about 5" normally) alone passed 20 (PR #1699, 23 Nov 2026).
+    timeout-minutes: 30
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
@@ -840,8 +842,31 @@ jobs:
       run: python3 -I scripts/github-alignment/test-pr-workflow.py
     - name: Install the versions.yaml Ansible core by checksum
       run: |
-        sudo apt-get update -qq
-        sudo apt-get install -y -qq python3-venv python3-yaml python3-jinja2 python3-cryptography python3-packaging python3-resolvelib
+        # The runner's Ubuntu mirror can be very slow (about 100 kB/s on
+        # archive.ubuntu.com; checks-roles hit the 20 minute job limit inside
+        # apt-get update, PR #1699). Skip apt when the image already has every
+        # package; otherwise fetch only the Packages indexes (no translations,
+        # icons or command-not-found data), bounded, at most twice.
+        pkgs=(python3-venv python3-yaml python3-jinja2 python3-cryptography python3-packaging python3-resolvelib)
+        if dpkg-query -W -f='${db:Status-Status}\n' "${pkgs[@]}" 2>/dev/null | grep -qvx installed ||
+           [ "$(dpkg-query -W -f='${db:Status-Status}\n' "${pkgs[@]}" 2>/dev/null | wc -l)" -ne "${#pkgs[@]}" ]; then
+          apt_opts=(-o DPkg::Lock::Timeout=120 -o Acquire::Retries=3 -o Acquire::http::Timeout=60
+                    -o Acquire::Languages=none
+                    -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false
+                    -o Acquire::IndexTargets::deb::DEP-11-icons::DefaultEnabled=false
+                    -o Acquire::IndexTargets::deb::DEP-11-icons-hidpi::DefaultEnabled=false
+                    -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false)
+          for try in 1 2; do
+            if sudo timeout 420 apt-get "${apt_opts[@]}" update -q &&
+               sudo timeout 240 apt-get "${apt_opts[@]}" install -y -qq "${pkgs[@]}"; then
+              break
+            fi
+            [ "$try" -lt 2 ] || { echo "::error::apt failed or timed out twice"; exit 1; }
+            echo "apt try $try failed or timed out; trying again"
+          done
+        else
+          echo "all apt packages already installed; skipping apt"
+        fi
         python3 scripts/install-ansible "$RUNNER_TEMP/venv"
         echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
     - name: platform-role-self takes one commit on main and runs a fixed command
@@ -1166,7 +1191,8 @@ jobs:
     needs: preflight
     if: needs.preflight.outputs.checks_customers_recommended_setup == 'true'
     runs-on: ${{ needs.preflight.outputs.box == 'true' && fromJSON('["self-hosted","arcforge-ci"]') || needs.preflight.outputs.blacksmith == 'true' && 'blacksmith-2vcpu-ubuntu-2604' || 'ubuntu-latest' }}
-    timeout-minutes: 10
+    # 20: the apt step alone passed 10 on a slow runner mirror (PR #1697).
+    timeout-minutes: 20
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
@@ -1176,8 +1202,31 @@ jobs:
         node-version: '24'
     - name: Recommended setup passes the pinned OpenClaw release
       run: |
-        sudo apt-get update -qq
-        sudo apt-get install -y -qq python3-venv python3-yaml python3-jinja2 python3-cryptography python3-packaging python3-resolvelib
+        # The runner's Ubuntu mirror can be very slow (about 100 kB/s on
+        # archive.ubuntu.com; checks-roles hit the 20 minute job limit inside
+        # apt-get update, PR #1699). Skip apt when the image already has every
+        # package; otherwise fetch only the Packages indexes (no translations,
+        # icons or command-not-found data), bounded, at most twice.
+        pkgs=(python3-venv python3-yaml python3-jinja2 python3-cryptography python3-packaging python3-resolvelib)
+        if dpkg-query -W -f='${db:Status-Status}\n' "${pkgs[@]}" 2>/dev/null | grep -qvx installed ||
+           [ "$(dpkg-query -W -f='${db:Status-Status}\n' "${pkgs[@]}" 2>/dev/null | wc -l)" -ne "${#pkgs[@]}" ]; then
+          apt_opts=(-o DPkg::Lock::Timeout=120 -o Acquire::Retries=3 -o Acquire::http::Timeout=60
+                    -o Acquire::Languages=none
+                    -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false
+                    -o Acquire::IndexTargets::deb::DEP-11-icons::DefaultEnabled=false
+                    -o Acquire::IndexTargets::deb::DEP-11-icons-hidpi::DefaultEnabled=false
+                    -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false)
+          for try in 1 2; do
+            if sudo timeout 420 apt-get "${apt_opts[@]}" update -q &&
+               sudo timeout 240 apt-get "${apt_opts[@]}" install -y -qq "${pkgs[@]}"; then
+              break
+            fi
+            [ "$try" -lt 2 ] || { echo "::error::apt failed or timed out twice"; exit 1; }
+            echo "apt try $try failed or timed out; trying again"
+          done
+        else
+          echo "all apt packages already installed; skipping apt"
+        fi
         python3 scripts/install-ansible "$RUNNER_TEMP/venv"
         PATH="$RUNNER_TEMP/venv/bin:$PATH" bash ansible/roles/openclaw-gateway/tests/test-recommended-setup.sh
     - name: Octopool first-install check predicts release, link and instructions without installing
