@@ -197,5 +197,9 @@
   become: true
   become_user: "{{ openclaw_gateway_user }}"
   environment: "{{ openclaw_gateway_env }}"
-  when: openclaw_gateway_config_write is changed
+  # A config repaired in config-repair.yml was rejected, so the Gateway may
+  # be down even when this run writes nothing more.
+  when: >-
+    openclaw_gateway_config_write is changed
+    or (openclaw_gateway_workshop_repair | default(false) | bool and not ansible_check_mode)
   changed_when: true
