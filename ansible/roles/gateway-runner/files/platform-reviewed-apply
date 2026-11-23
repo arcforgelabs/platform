@@ -359,11 +359,32 @@ def roboforge_output_plan(dest: str, *, expected: dict | None = None) -> dict:
          out=subprocess.DEVNULL, quiet=True)
     plan = json.loads(tofu(dest, SUPPORT_STACK, "show", "-json", PLAN,
                            out=subprocess.PIPE, quiet=True).stdout)
-    if (plan.get("errored") or plan.get("complete") is False
-            or plan.get("resource_drift") or plan.get("deferred_changes")
-            or plan.get("action_invocations")
-            or any(check.get("status") != "pass" for check in (plan.get("checks") or []))):
-        raise Refused("RoboForge output plan has drift, deferred work or an unproven check")
+    def address_only(value):
+        if isinstance(value, str) and re.fullmatch(r'[A-Za-z0-9_.\[\]"-]{1,512}', value):
+            return value
+        return "unnamed"
+
+    failed = []
+    if plan.get("errored"):
+        failed.append("errored")
+    if plan.get("complete") is False:
+        failed.append("incomplete")
+    if drift := plan.get("resource_drift"):
+        rows = drift if isinstance(drift, list) else []
+        addresses = [address_only(row.get("address")) for row in rows if isinstance(row, dict)]
+        failed.append(f"resource_drift ({', '.join(addresses) or 'unnamed'})")
+    for condition in ("deferred_changes", "action_invocations"):
+        if plan.get(condition):
+            failed.append(condition)
+    for check in plan.get("checks") or []:
+        status = check.get("status") if isinstance(check, dict) else None
+        if status != "pass":
+            address = check.get("address") if isinstance(check, dict) else None
+            name = address_only(address.get("to_display") if isinstance(address, dict) else None)
+            status = status if status in ("fail", "error", "unknown") else "unrecognized"
+            failed.append(f"check ({name}: {status})")
+    if failed:
+        raise Refused(f"RoboForge output plan refused: {'; '.join(failed)}")
 
     host = "prod-gw-c235hc-01"
     address = 'module.team_server["c235hc"].vultr_bare_metal_server.gateway'

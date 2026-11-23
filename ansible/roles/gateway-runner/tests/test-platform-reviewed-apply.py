@@ -463,6 +463,7 @@ class RoboForgeOutputRepair(unittest.TestCase):
 
     def test_refuses_before_apply_or_floor_on_unreviewed_effect(self):
         cases = {
+            "errored": lambda p: p.update(errored=True),
             "drift": lambda p: p.update(resource_drift=p["resource_changes"]),
             "incomplete": lambda p: p.update(complete=False),
             "deferred": lambda p: p.update(deferred_changes=[{}]),
@@ -488,6 +489,28 @@ class RoboForgeOutputRepair(unittest.TestCase):
                 self.assertIsInstance(result, ra.Refused)
                 self.assertEqual([call[0] for call in calls], ["init", "plan", "show"])
                 self.assertFalse(recorded)
+
+    def test_names_every_failed_guard_without_plan_values(self):
+        shown = self.shown()
+        drift = copy.deepcopy(shown["resource_changes"][0])
+        drift["change"]["before"]["other"] = "private-before"
+        shown.update(errored=True, complete=False, resource_drift=[drift],
+                     deferred_changes=[{"detail": "private-deferred"}],
+                     action_invocations=[{"detail": "private-invocation"}],
+                     checks=[
+                         {"address": {"to_display": "check.file_names"}, "status": "pass"},
+                         {"address": {"to_display": "check.box_ids"}, "status": "unknown",
+                          "instances": [{"problem": "private-check"}]},
+                     ])
+        result, calls, recorded = self.run_fixture([shown])
+        self.assertIsInstance(result, ra.Refused)
+        self.assertEqual([call[0] for call in calls], ["init", "plan", "show"])
+        self.assertFalse(recorded)
+        self.assertEqual(str(result), (
+            "RoboForge output plan refused: errored; incomplete; "
+            'resource_drift (module.team_server["c235hc"].vultr_bare_metal_server.gateway); '
+            "deferred_changes; action_invocations; check (check.box_ids: unknown)"
+        ))
 
     def test_reports_uncertain_result_if_postcheck_does_not_confirm_repair(self):
         wrong = self.shown(repaired=True)
