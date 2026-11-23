@@ -25,6 +25,9 @@ arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^suppo
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^tofu/(prod-forge-openbao|grafana|stripe|console|clawrouter-access|clawrouter-router|keycloak|keycloak-host|vultr-identities|ci-runner|website|edge-rules|customers) [0-9a-f]{40} (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})$
 # One touch for a sitting (30 minutes at most; #1299, #1306 step 1): the key entries or -, the queue go's digest or -, the named-go wires.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-key-window ^(-|(order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|bootstrap-apply-revoke|widgets-setup|widgets-finish-mint|widgets-remint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|stack-keys-website|clawrouter-rotate-admin-token)(,(order-state-setup|order-console-key-scopes|keycloak-host-key-scopes|bootstrap-apply-revoke|widgets-setup|widgets-finish-mint|widgets-remint|stack-keys-clawrouter-access|stack-keys-clawrouter-router|stack-keys-website|clawrouter-rotate-admin-token)){0,7}) (-|[0-9a-f]{64})( [A-Za-z0-9][A-Za-z0-9_-]{3,255}[A-Za-z0-9_-]{0,144}){0,16}$
+# #1676: the window's phase, and a close of the one window that this process runs.
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-key-window ^--status$
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-key-window ^--close [1-9][0-9]{0,6}$
 # First set-up of one named stack (#1196): state key ciphertext, and the attended mint of its two key files.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-stack-setup ^(state-key|keys) (clawrouter-access|clawrouter-router|website) [0-9a-f]{40}$
 # ClawRouter (#1287): the read-only snapshot before an upgrade, the attended admin token rotation,

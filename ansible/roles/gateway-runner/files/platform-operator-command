@@ -119,6 +119,8 @@ def lane_key(rows):
 def needs_go(rows):
     if rows[0][:2] == (BACKUP_RUNNER, "support-receipt-1534"):
         return False
+    if rows[0][0] == "/usr/local/sbin/platform-key-window" and rows[0][1] in ("--status", "--close"):
+        return False
     return rows[0][0] not in NO_GO and lane_key(rows) not in UNGATED
 
 
@@ -176,6 +178,14 @@ def route(original):
     # The key window opens only as a sitting (sitting_rows): its key jobs are named-go
     # jobs too, and a plain key window would spend Samuel's approval on jobs that the
     # go gate then refuses (#1306 step 1 review).
+    # #1676: read the last window's phase, or stop the one waiting or open window that
+    # process <pid> runs, so a fresh sitting can start at once. Neither reads a key or
+    # needs a go; a close never stops a newer window (mint-token window-close).
+    if original == "key-window-status":
+        return [("/usr/local/sbin/platform-key-window", "--status")]
+    closing = re.fullmatch(r"key-window-close ([1-9][0-9]{0,6})", original)
+    if closing:
+        return [("/usr/local/sbin/platform-key-window", "--close", closing[1])]
     # Tools only, beside other jobs (#1193): platform-role-self refuses if the rest of the role would change.
     tools = re.fullmatch(r"tools-run ([0-9a-f]{40})", original)
     if tools:

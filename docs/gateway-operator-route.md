@@ -707,9 +707,17 @@ Rules:
 - `job-read` gives whole lines while a job runs; the last part of a line comes
   in a later read. `follow` raises `FollowBroken` with the offset to read again
   from when a read fails.
-- A refusal (bad command, other account, limits) exits 2, which the client
-  reports like any nonzero transport result. Check `job-list` before you start
-  the same job again.
+- A refusal (bad command, other account, limits) exits 2. The client error
+  names the side that ended it (#1676): `ssh exit 255` means no SSH session
+  reached the gateway or it was cut; `the gateway command ended with exit N`
+  is the remote command's own code. The client never shows the raw diagnostics. Check `job-list`
+  before you start the same job again.
+- `read`, `jobs` and `window_status` only read, so the client tries a lost line
+  (ssh exit 255, or no answer from the certificate signing) three times in all,
+  after 5 and 15 seconds. A refusal from the gateway is not tried again, and no
+  route that starts or changes anything is ever tried again.
+- To test the route by hand, use port 2222. Port 22 is closed on the tailnet:
+  a probe there is dropped ("no rules matched") even when the gateway is well.
 - Revoke: jobs now outlive the connection. Before an explicit revoke, read
   `job-list` and reconcile every `running` job.
 - An owner already never prints a secret value (each owner's own rule). The job

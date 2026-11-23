@@ -86,7 +86,14 @@ def capture(argv, env, data=None):
                     chunks[key.data].extend(data)
             result = child.wait()
         if result:
-            failed = Refused("transport failed; remote outcome unknown, reconcile")
+            # #1676: say which side ended it, never the raw diagnostics. ssh ends with 255
+            # for its own failure (no route, host pin, sign-in, a cut line); any other
+            # code is the remote command's own exit (a forced-command refusal is 2).
+            failed = Refused("transport failed; remote outcome unknown, reconcile ("
+                             + (("ssh exit 255: no SSH session to the gateway, or it was cut" if result == 255 else
+                                 "the gateway command ended with exit " + str(result))
+                                if os.path.basename(argv[0]) == "ssh" else
+                                "exit " + str(result) + " from " + os.path.basename(argv[0])) + ")")
             failed.status = result
             failed.err = bytes(chunks["err"])  # Only send_key reads it, for the gateway's fixed refusal line.
             raise failed
@@ -222,7 +229,11 @@ def request(command, config, data=None):
     status = command_checked in ("wazuh-status", "wazuh-alloy-pause")
     # Piece E: the batch run, its dry run, its status and the timer switch; both machines.
     batch = re.fullmatch(r"batch-(status|timer-off)|batch-timer-on [1-9][0-9]{0,6}|batch-plan [0-9a-f]{40}|batch-run [1-9][0-9]{0,6} [0-9a-f]{40}", command_checked)
-    if not receipt and not health and not batch and not reads and not mail and not setup and not tools and not widgets and not plan and not lane and not apply and not retire and not cleanup and not check and not order and not job and not team and not status and not (pickup and int(pickup[1]) <= 4194304):
+    # #1676: the key window's phase, and a close of the one window of a process; Haven only.
+    window = re.fullmatch(r"key-window-(status|close [1-9][0-9]{0,6})", command_checked)
+    if window and started:
+        raise Refused("the key window status and close run in the foreground only")
+    if not window and not receipt and not health and not batch and not reads and not mail and not setup and not tools and not widgets and not plan and not lane and not apply and not retire and not cleanup and not check and not order and not job and not team and not status and not (pickup and int(pickup[1]) <= 4194304):
         raise Refused("invalid command")
     # Owner-installed selection only: role, principal and account are inseparable.
     identities = {
@@ -239,7 +250,7 @@ def request(command, config, data=None):
         raise Refused("RoboForge is limited to c0test health, support receipt and job reads")
     if health and identity not in ("prod-arc-haven", "prod-gw-c235hc-01"):
         raise Refused("health route is Arc/RoboForge only")
-    if (setup or mail or widgets or plan or lane or apply or retire or cleanup or check or order) and identity != "prod-arc-haven":
+    if (setup or mail or widgets or plan or lane or apply or retire or cleanup or check or order or window) and identity != "prod-arc-haven":
         raise Refused("plan, apply, retire, widgets, set-up, mail delivery, check and order routes are Haven only")
     signing_role, principal, account = identities[identity]
     host = config["gateway_host"]
@@ -348,19 +359,76 @@ def start(command, config, caller=None):
     return answer["job"]
 
 
-def read(job, offset, config):
+def read_again(command, config, *, tries=3, wait=(5, 15), sleep=time.sleep):
+    """A read that changes nothing, tried again after a lost line (#1676).
+
+    Only the job read, the job list and the window status come here: each one
+    only reads, so a second try cannot run anything twice. A refusal from the
+    gateway itself is not tried again."""
+    for attempt in range(tries):
+        try:
+            return request(command, config)
+        except Refused as failed:
+            if getattr(failed, "status", 255) != 255 or attempt == tries - 1:
+                raise
+        except (urllib.error.URLError, OSError):  # the certificate signing did not answer
+            if attempt == tries - 1:
+                raise Refused("read failed: the certificate signing did not answer; nothing changed, read again") from None
+        sleep(wait[min(attempt, len(wait) - 1)])
+
+
+def read(job, offset, config, *, sleep=time.sleep):
     """New output of a job from offset, and its state: starting, running, done or lost."""
     if not re.fullmatch(JOB_ID, job) or not isinstance(offset, int) or offset < 0:
         raise Refused("invalid job read")
-    answer = json.loads(request("job-read " + job + " " + str(offset), config))
+    answer = json.loads(read_again("job-read " + job + " " + str(offset), config, sleep=sleep))
     if answer.get("job") != job or answer.get("state") not in ("starting", "running", "done", "lost"):
         raise Refused("unexpected job-read answer")
     return answer
 
 
-def jobs(config):
+def jobs(config, *, sleep=time.sleep):
     """The newest 50 jobs of this machine's account, any session."""
-    return json.loads(request("job-list", config))["jobs"]
+    return json.loads(read_again("job-list", config, sleep=sleep))["jobs"]
+
+
+WINDOW_STATES = ("none", "waiting", "open", "closed", "gone")
+
+
+def window_status(config, *, sleep=time.sleep):
+    """The phase of the last key window, from the gateway's own record (#1676). Reads no key.
+
+    none: no window since the gateway started. waiting: the device approval is not
+    recorded yet. open: the approval is recorded; "unused" lists the turns left.
+    closed: it ended ("reason": all used, time limit, cancelled, not approved or
+    stopped). gone: its process ended with no close. Read this, not a clock,
+    before a new sitting: only waiting and open hold the lock."""
+    answer = json.loads(read_again("key-window-status", config, sleep=sleep))
+    if not isinstance(answer, dict) or answer.get("window_status") not in WINDOW_STATES:
+        raise Refused("unexpected key window status")
+    return answer
+
+
+def window_close(pid, config):
+    """Stop the waiting or open key window that process pid runs (#1676). Never tried again.
+
+    Use the pid from window_status. A waiting window drops its device code, so a
+    later approval of that code opens nothing; an open window gives no more turns.
+    A job that already had its turn runs on. Then read window_status again: closed
+    means a new sitting can start at once."""
+    if isinstance(pid, bool) or not isinstance(pid, int) or not 1 <= pid <= 4194304:
+        raise Refused("invalid window process")
+    try:
+        answer = json.loads(request("key-window-close " + str(pid), config))
+    except Refused as failed:
+        if getattr(failed, "status", 255) == 5:
+            raise Refused("no waiting or open window runs as this process; nothing changed") from None
+        if getattr(failed, "status", 255) == 4:
+            raise Refused("the window did not end in time; read window_status again") from None
+        raise
+    if not isinstance(answer, dict) or answer.get("window_close") != "closed" or answer.get("window") != pid:
+        raise Refused("unexpected key window close answer")
+    return answer
 
 
 def follow(job, config, on_output, *, offset=0, poll=10, sleep=time.sleep):
@@ -372,7 +440,7 @@ def follow(job, config, on_output, *, offset=0, poll=10, sleep=time.sleep):
     """
     while True:
         try:
-            answer = read(job, offset, config)
+            answer = read(job, offset, config, sleep=sleep)
         except Refused:
             raise FollowBroken(job, offset) from None
         if answer["text"]:

@@ -67,6 +67,20 @@ class KeyWindow(unittest.TestCase):
                 self.assertEqual(2, code)
                 execve.assert_not_called()
 
+    def test_status_and_close_become_the_mint_token_reads_only(self):
+        _, execve, _ = self.run_main(["--status"])
+        run = [m.TOOLS + "/sbin/mint-token", "window-status"]
+        execve.assert_called_once_with(run[0], run, m.ENV)
+        _, execve, _ = self.run_main(["--close", "676699"])
+        run = [m.TOOLS + "/sbin/mint-token", "window-close", "676699"]
+        execve.assert_called_once_with(run[0], run, m.ENV)
+        for argv in (["--status", "x"], ["--close"], ["--close", "0"], ["--close", "12345678"], ["--close", "1", "2"],
+                     ["--close", "-1"], ["--close", "1;id"], ["--status", "--close", "1"]):
+            with self.subTest(argv=argv):
+                code, execve, _ = self.run_main(argv)
+                self.assertEqual(2, code)
+                execve.assert_not_called()
+
     def test_the_list_matches_the_mint_token_window_table(self):
         loader = importlib.machinery.SourceFileLoader(
             "mint_cf", str(Path(__file__).resolve().parents[4] / "scripts/cloudflare/mint-token"))

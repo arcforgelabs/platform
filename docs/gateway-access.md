@@ -911,6 +911,33 @@ its own fixed steps and its Deploy record. Only one window can be open: it holds
 window removes a socket that a killed window left. The Linode parent and OpenBao's own sign-ins are not in
 the window.
 
+#### Read the window, and close it early (#1676)
+
+The window keeps its own record, `/run/platform-key-window/state.json` (root,
+`0600`). It holds the phase, the process id, the list, the digest and the turns.
+It never holds the device link, the code or a key. Two Arc lines read or stop it.
+Neither reads a key or needs a go:
+
+| Line | What it does |
+|---|---|
+| `key-window-status` | One JSON line, `window_status`: `none` (no window since boot), `waiting` (the device approval is not recorded yet), `open` (the approval is recorded: `approved_at`, `until`, `used`, `unused`), `closed` (`reason`: `all used`, `time limit`, `cancelled`, `not approved` or `stopped`) or `gone` (its process ended with no close). |
+| `key-window-close <pid>` | Stops the waiting or open window that process `<pid>` runs. `<pid>` must be the window in the record, with the same start time, and the process must be `mint-token --job-approval window`, so a close never stops a newer window. Exit 0: closed; 5: no such window, nothing changed; 4: it did not end in 15 seconds. |
+
+Before a new sitting, read `key-window-status`, not the clock. Only `waiting`
+and `open` hold the lock. A second sitting while one holds the lock is refused
+before any approval ("another key window is open"), so two codes are never
+both live for one gateway.
+
+When an open window has turns left that are still wanted, run the jobs. Do not
+open a new sitting. To start again at once (a wrong list, a code that went to
+the wrong place, or a lost approval message), close the window with its pid,
+read `closed` with `reason: cancelled`, then open the new sitting. A close
+drops a waiting window's device code: the process that polls for it ends, so a
+later approval of the old code reaches nothing and opens nothing. A close of an
+open window gives no more turns. A job that already had its turn runs on. The
+window exits with code 6 and prints `{"window_closed": ..., "reason":
+"cancelled"}`.
+
 ### The go gate: a typed go becomes a checked approval (#1306 step 1)
 
 Samuel chose "Yes, everyday infra" on 15 Nov 2026. A typed go is a sentence that code
