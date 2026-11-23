@@ -9,6 +9,8 @@
 #                                             of main, never from the checkout
 #   platform-tofu apply tofu/github <main commit> --clawhub-allowlist-only
 #                                             apply only the pinned ClawHub entry
+#   platform-tofu apply tofu/github <main commit> --leak-guard-only
+#                                             create only the protected environment
 #   platform-tofu tofu  tofu/<stack> <args>   root: any tofu command, write keys
 #   platform-tofu output tofu/<stack>         root, from a script too, in a
 #                                             root-only tree only: init, then
@@ -652,11 +654,91 @@ if "importing" in change and (change["importing"].get("id") != "platform" or pin
 '
 }
 
+
+# The first leak-guard cut may only create its exact environment and branch
+# policy. If a workflow already created the empty default, the live check
+# adopts only that object. A resumed cut may create the branch policy if the
+# environment already matches. Never repair any other live environment.
+check_leak_guard_plan() {
+  python3 -I -c '
+import json, sys
+
+env = "github_repository_environment.leak_guard"
+branch = "github_repository_environment_deployment_policy.leak_guard_main"
+
+def refuse():
+    sys.exit("platform-tofu: expected only the protected leak-guard environment and main branch; nothing applied")
+
+def unknown(value):
+    if isinstance(value, dict):
+        return any(unknown(item) for item in value.values())
+    if isinstance(value, list):
+        return any(unknown(item) for item in value)
+    return value is True
+
+plan = json.load(sys.stdin)
+if (plan.get("errored") or plan.get("applyable") is False or plan.get("resource_drift")
+        or plan.get("deferred_changes") or plan.get("output_changes")):
+    refuse()
+seen = set()
+creates = set()
+for row in plan["resource_changes"]:
+    address, change = row["address"], row["change"]
+    if ("previous_address" in row or "importing" in change
+            or row.get("deposed") is not None or "generated_config" in change):
+        refuse()
+    if address not in (env, branch):
+        if change["actions"] != ["no-op"]:
+            refuse()
+        continue
+    if address in seen or change["actions"] not in (["create"], ["no-op"]):
+        refuse()
+    seen.add(address)
+    if change["actions"] == ["create"]:
+        if change["before"] is not None:
+            refuse()
+        creates.add(address)
+    after = change["after"]
+    if after.get("repository") != "platform" or after.get("environment") != "leak-guard":
+        refuse()
+    wanted, computed = (
+        ({"can_admins_bypass": False, "prevent_self_review": False, "wait_timer": (None, 0),
+          "reviewers": [], "deployment_branch_policy": [
+              {"custom_branch_policies": True, "protected_branches": False}]},
+         {"id", "repository_id"})
+        if address == env else
+        ({"branch_pattern": "main", "tag_pattern": (None, "")}, {"id", "repository_id", "policy_id"})
+    )
+    unknowns = change.get("after_unknown", {})
+    if (set(after) - ({"repository", "environment"} | wanted.keys() | computed)
+            or any(unknown(value) for key, value in unknowns.items() if key not in computed)
+            or not wanted.keys() <= after.keys()
+            or any(after[key] not in value if isinstance(value, tuple) else after[key] != value
+                   for key, value in wanted.items())):
+        refuse()
+if seen != {env, branch} or creates not in ({branch}, {env, branch}):
+    refuse()
+print("fresh" if env in creates else "resume")
+'
+}
+
+leak_guard_preflight() {
+  python3 -I "$src/tree/tofu/github/leak_guard_preflight.py" "$1"
+}
+
 apply() {
-  local target=()
+  local target=() check= preflight=
   if [ $# -ne 2 ]; then
-    [ $# -eq 3 ] && [ "$1" = tofu/github ] && [ "$3" = --clawhub-allowlist-only ] || usage
-    target=(-target=github_actions_repository_permissions.platform)
+    [ $# -eq 3 ] && [ "$1" = tofu/github ] || usage
+    case "$3" in
+      --clawhub-allowlist-only)
+        target=(-target=github_actions_repository_permissions.platform)
+        check=check_clawhub_plan ;;
+      --leak-guard-only)
+        target=(-target=github_repository_environment_deployment_policy.leak_guard_main)
+        check=check_leak_guard_plan ;;
+      *) usage ;;
+    esac
   fi
   local stack="$1" sha="$2" name answer
   name="$(stack_name "$stack")"
@@ -669,13 +751,23 @@ apply() {
   tofu init -input=false -lockfile=readonly
   box_state
   tofu plan -input=false "${target[@]}" -out="$tmp/tfplan"
-  if [ "${#target[@]}" -ne 0 ]; then
-    tofu show -json "$tmp/tfplan" | check_clawhub_plan || die "ClawHub plan refused"
+  if [ "$check" = check_leak_guard_plan ]; then
+    preflight="$(tofu show -json "$tmp/tfplan" | "$check")" || die "$check refused"
+    leak_guard_preflight "$preflight" || die "leak-guard live preflight failed; nothing applied"
+  elif [ -n "$check" ]; then
+    tofu show -json "$tmp/tfplan" | "$check" || die "$check refused"
   fi
   read -r -p "Apply this plan to $stack${workspace:+@$workspace}? Type yes: " answer
   [ "$answer" = yes ] || die "not applied"
+  # Check again under the stack lock; confirmation can take time.
+  if [ -n "$preflight" ]; then
+    leak_guard_preflight "$preflight" || die "leak-guard live preflight failed; nothing applied"
+  fi
   applied_commit "$sha"
   tofu apply -input=false "$tmp/tfplan"
+  if [ -n "$preflight" ]; then
+    leak_guard_preflight verify || die "apply returned success but live verification failed; reconcile before retry"
+  fi
 }
 
 # One resource, by address, and nothing else. The plan must hold exactly one

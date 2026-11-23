@@ -248,6 +248,7 @@ At the time of writing (check the owner files above):
 | `sudo -n platform-tofu plan tofu/<stack>` | Plan from any checkout |
 | `sudo -n platform-tofu apply tofu/<stack> <main commit>` | Apply that commit of `main` (the full 40 characters; fetched from GitHub, never the checkout). It shows the plan and asks yes or no |
 | `sudo -n platform-tofu apply tofu/github <main commit> --clawhub-allowlist-only` | Plan only the Platform Actions policy. Before it asks for confirmation, check that the saved plan only adds or removes the exact ClawHub workflow pin. The first addition can also import the existing policy. Use a Deploy record and independent review of the saved plan shown by the command. |
+| `sudo -n platform-tofu apply tofu/github <main commit> --leak-guard-only` | Create the protected `leak-guard` environment and its exact `main` branch rule. The wrapper checks live state with the existing GitHub App before and after confirmation. Review the saved plan before confirmation. For a partial cut, reconcile state and all branch and tag rules before retrying. Do not place a key until GitHub confirms no admin bypass and main is the only rule. |
 | `sudo -n platform-tofu destroy-target tofu/<stack> <address> <main commit>` | Delete one resource, from that commit of `main`; it stops unless the plan is exactly that one delete |
 | `sudo -n platform-tofu new-state-key tofu/<stack>` | Print a new encrypted state passphrase file |
 | `sudo -n platform-tofu list-outputs tofu/<stack>` | Read the stack's outputs (addresses, IDs). Each sensitive output shows as `<sensitive>` |
@@ -255,6 +256,9 @@ At the time of writing (check the owner files above):
 | `sudo -n platform-testbox plan main` / `sweep <deploy record> main [<plan id> ...]` / `show <run id>` | Internal test boxes: `plan` shows the plans, cost and Crabbox commands and calls no provider; `sweep` makes, tests and deletes one cloud box per enabled plan from main's code; `show` prints one run's manifests and the Crabbox machine lists taken after each plan |
 | `sudo -n <script> ...` for each `platform_mint_scripts` entry | Mint or place a key (`mint-token`, `linode-mint-token`, `place-key`, ...), run a role or job (`platform-role-self`, `platform-openbao`, `platform-wazuh`, `platform-workstation`, `platform-customer-gateway`, `platform-staff-keycloak`, `platform-console migrate|stripe-values|runner-token`, `platform-order-setup vultr-keys|stripe-state-key|state-buckets|stripe-state-keys|state-setup|console-key-scopes|keycloak-host-key-scopes <main SHA>`, `backup-key <box id> <main SHA>`, `twilio-box plan|apply|release <box id> <main SHA>` and `twilio-box list`, `place-key|replace-key <slot>` and `remove-key vultr-owner`), staff Keycloak jobs |
 
+The leak guard cut requires the existing deployment App token to read environments and branch and tag rules (Actions: read).
+Keep the cut on hold until the admitted App can perform those reads.
+Do not use another identity or a broader token.
 
 These forms are root only, and **no operator can run them**:
 `platform-tofu tofu ...` (any tofu command, for example `-var`, `-replace`,
