@@ -115,3 +115,40 @@ Arc wrote a read-only script: `~/.openclaw/workspace/persistence-trial/measure` 
 | 2. Goal continuation | `/goal` with three steps. Step 1 ended with a normal reply at 01:14:26 UTC. | Goal nudges started the next turns with no person message (01:14:43, 01:14:48). Pass for continuation. Arc did two steps in one turn, so the strict one-step-per-turn test rule failed, and the Goal marked itself blocked after the same blocker repeated. |
 
 Every continuation turn in these tests fell back from OpenAI to Grok with reason `auth`. The OpenAI sign-in on Haven still fails often.
+
+### OpenAI route on Haven (23 Nov)
+
+Arc compared one direct turn with the Goal and command-wake turns in the same session (read-only; `~/.openclaw/workspace/openai-route-trial/compare.json` on Haven).
+
+| Turn | OpenAI attempt | Result |
+|---|---|---|
+| Direct, 01:14:07 UTC | `openai/gpt-6.2-sol` on the Codex runtime | Success |
+| Goal follow-up, 01:14:34 UTC | `openai/gpt-6.2-sol`, rejected before any request | `No route-compatible authentication source is configured for openai`; Grok ran the turn |
+| Command wake, 01:03:23 UTC | Same | Same error; Grok ran the turn |
+
+Cause: `agents.defaults.models["openai/*"].agentRuntime.id` is `openclaw`. That sends OpenAI turns to the OpenClaw runtime, but Haven's only OpenAI sign-in is a Codex OAuth profile. Direct turns work because the session picker sets a Codex runtime override for that session. Goal follow-ups and wakes do not keep that override.
+
+Changes on Haven (Samuel ran each guarded command, 23 Nov; no Gateway restart):
+
+1. `agents.entries.arc.models["openai/gpt-6.2-sol"].agentRuntime.id` = `codex` (01:50 UTC).
+2. `agents.defaults.models["openai/*"].agentRuntime.id` changed from `openclaw` to `codex` (02:35 UTC). Arc wrote the `openclaw` value on 30 Oct during the Arc and RoboForge runtime migration. Exact `openclaw` pins for GPT-6 Astra, GPT-6 Luna, GPT-6.1 Sol and the Terra models remain.
+3. `agents.entries.arc.model.fallbacks` = `["openai/gpt-6.1-sol", "xai/grok-4.7-build-fast"]` (03:11 UTC).
+
+| Test (GPT-6.2 Sol) | After change | Result |
+|---|---|---|
+| Command-finish wake (background `sleep 20`) | 2 | Woke 24 s after finish; ran on Codex; no fallback. Pass. |
+| Goal follow-up | 2 | Still rejected before any request: same error. Grok ran the turn. |
+| Goal follow-up on GPT-6.1 Sol (OpenClaw runtime, OAuth) | 2 | Both turns on OpenAI. Pass. |
+| Goal follow-up | 3 | 6.2 Sol rejected; fell back to GPT-6.1 Sol, not Grok. Pass for the workaround. |
+
+The remaining Goal failure matches open upstream issue [openclaw#202519](https://github.com/openclaw/openclaw/issues/202519): a queued Goal turn fails OpenAI route selection right after a successful Codex turn. Remove change 3 when an OpenClaw release fixes that issue, then rerun the Goal test.
+
+### RoboForge 7-day sample (c235hc Team Gateway)
+
+RoboForge wrote `~/.openclaw/workspace/persistence-trial/measure.mjs` in its own workspace. Rerun: `node ~/.openclaw/workspace/persistence-trial/measure.mjs <startZ> <endZ> <out.json>`.
+
+| Window (UTC) | Sessions active | Goal set | Turns | Gaps over 15 min | Person | Schedule | Command wake | Goal nudge | Unknown | CI rerun / watch / dispatch |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 16 Nov 01:23 - 23 Nov 01:23 | 90 of 96 | 12 | 1,307 | 185 | 114 | 12 | 1 | 0 | 58 | 0 / 141 / 0 |
+
+No history reads failed. The two longest open gaps (about 25.7 h each, the restore test #1459 and the client-box slots #1575) both ended with a person message.
