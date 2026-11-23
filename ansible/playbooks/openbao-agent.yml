@@ -14,7 +14,8 @@
 # audience, no host pin). This play runs on prod-forge-gateway, so the pin is
 # the gateway's own SSH host key, read here: no scan and no first-use trust.
 # Arc reads /etc/arcforge/arc-operator.json and imports
-# /usr/local/libexec/arc-operator-client.py (docs/gateway-operator-route.md).
+# /usr/local/libexec/arc-operator-client.py (docs/gateway-operator-route.md);
+# /usr/local/libexec/arc-operator-deliver sends a staff approval privately.
 - name: Arc operator client config
   hosts: prod-arc-haven
   gather_facts: false
@@ -62,6 +63,16 @@
         owner: root
         group: root
         mode: "0644"
+
+    # It sends the staff approval to samuel_private_audience through Arc's own
+    # Telegram bot and prints only the receipt (#1676).
+    - name: Install the private delivery front end
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../scripts/gateway/arc-operator-deliver"
+        dest: /usr/local/libexec/arc-operator-deliver
+        owner: root
+        group: root
+        mode: "0755"
 
     - name: Install the gateway host pin and the route settings
       ansible.builtin.copy:

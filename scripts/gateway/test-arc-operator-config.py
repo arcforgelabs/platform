@@ -77,6 +77,7 @@ class ArcOperatorConfig(unittest.TestCase):
             task.pop("become", None)
         tasks[0]["ansible.builtin.slurp"]["src"] = str(work / "host.pub")
         tasks[4]["ansible.builtin.copy"]["src"] = str(ROOT / "scripts/gateway/operator-client.py")
+        tasks[5]["ansible.builtin.copy"]["src"] = str(ROOT / "scripts/gateway/arc-operator-deliver")
         (work / "usr/local/libexec").mkdir(parents=True)
         play["tasks"] = tasks
         copy = work / "play.yml"
@@ -92,6 +93,9 @@ class ArcOperatorConfig(unittest.TestCase):
         self.assertEqual(config["machine_token_file"], "/run/openbao-agent/token")
         self.assertEqual(config["samuel_private_audience"], "telegram:12345678")
         self.assertEqual(len(config["openbao_addr"]), 5)
+        deliver = work / "usr/local/libexec/arc-operator-deliver"
+        self.assertEqual(deliver.read_bytes(), (ROOT / "scripts/gateway/arc-operator-deliver").read_bytes())
+        self.assertEqual(deliver.stat().st_mode & 0o777, 0o755)
         client = load_client()
         self.assertEqual(client.STAFF_ISSUER, config["staff_issuer"])
         # The client's own checks of a route setting pass for this config.

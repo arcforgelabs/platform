@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""Send a staff approval to Samuel's private chat from Haven, with no link in the output (#1676).
+
+  arc-operator-deliver --check
+  arc-operator-deliver --job <job id> --path <parent path>
+  arc-operator-deliver --pid <approval process> --path <parent path>
+
+--check signs in to Telegram as Arc's bot (getMe) and sends nothing.
+--job reads the job's output for its approval process and its step list (a batch
+job or a key window). --pid is for a job with one step and no list.
+
+The approval link and the code go from this process to Telegram only. The output
+is one JSON line: the receipt ({"pid", "delivered", "receipt_id"}), the check, or
+{"refused": "<fixed reason>"} with exit 2. A refusal after the send says to
+reconcile: never start the job again blindly.
+"""
+import argparse
+import importlib.machinery
+import importlib.util
+import json
+import os
+import sys
+import time
+
+CONFIG = "/etc/arcforge/arc-operator.json"
+LIBRARY = "/usr/local/libexec/arc-operator-client.py"
+
+
+def load_client(path):
+    loader = importlib.machinery.SourceFileLoader("arc_operator_client", path)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return module
+
+
+def job_approval(client, job, config, *, wait=180, poll=5, clock=time.monotonic, sleep=time.sleep):
+    """The approval process, step list and queue digest from a job's output, read from 0."""
+    text, offset, until = "", 0, clock() + wait
+    while True:
+        answer = client.read(job, offset, config, sleep=sleep)
+        text += answer["text"] if isinstance(answer["text"], str) else answer["text"].decode("utf-8", "replace")
+        offset = answer["next"]
+        if len(text) > 1048576:
+            raise client.Refused("job output too large to read for an approval")
+        if not answer["more"]:
+            try:
+                return client.approval_steps(text)
+            except client.Refused:
+                if answer["state"] in ("done", "lost") or clock() >= until:
+                    raise client.Refused("the job output holds no approval process and step list") from None
+            sleep(poll)
+
+
+def main(argv=None, *, client=None, config_path=CONFIG, out=sys.stdout, sleep=time.sleep):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--check", action="store_true")
+    mode.add_argument("--job")
+    mode.add_argument("--pid", type=int)
+    parser.add_argument("--path", choices=("kv-admin/data/cloudflare/master", "kv-admin/data/linode/parent"))
+    args = parser.parse_args(argv)
+    if not args.check and not args.path:
+        parser.error("--path is required with --job or --pid")
+    client = client or load_client(LIBRARY)
+    try:
+        with open(config_path) as stream:
+            config = json.load(stream)
+    except (OSError, ValueError):
+        print(json.dumps({"refused": "cannot read " + os.path.basename(config_path)}), file=out)
+        return 2
+    try:
+        if args.check:
+            result = client.telegram_check(config)
+        else:
+            if args.job:
+                found = job_approval(client, args.job, config, sleep=sleep)
+                pid, covers, digest = found["pid"], found["covers"], found["digest"]
+            else:
+                pid, covers, digest = args.pid, (), None
+            result = client.deliver_approval(pid, config, None, audience=config.get("samuel_private_audience"),
+                                             expected_path=args.path, covers=covers, digest=digest)
+    except client.Refused as refused:
+        print(json.dumps({"refused": str(refused)}), file=out)
+        return 2
+    print(json.dumps(result), file=out)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

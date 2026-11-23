@@ -885,6 +885,7 @@ jobs:
         python3 -I ansible/roles/gateway-runner/tests/test-platform-order-runner.py
         PLATFORM_TEST_NO_SKIP=1 python3 -I ansible/roles/gateway-runner/tests/test-platform-stack-keys.py
         PLATFORM_TEST_NO_SKIP=1 python3 -I scripts/gateway/test-arc-operator-config.py
+        python3 -I scripts/gateway/test-arc-operator-deliver.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-github-token.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-box-users-sync.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-clawrouter.py
