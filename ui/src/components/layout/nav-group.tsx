@@ -1,6 +1,7 @@
 import { type ReactNode } from 'react'
 import { Link, useLocation } from '@tanstack/react-router'
 import { ChevronRight } from 'lucide-react'
+import { useMe } from '@/lib/api'
 import {
   Collapsible,
   CollapsibleContent,
@@ -36,25 +37,32 @@ import {
 export function NavGroup({ title, items, place }: NavGroupProps) {
   const { state, isMobile } = useSidebar()
   const href = useLocation({ select: (location) => location.href })
+  const staff = useMe().data?.staff === true
   return (
     // No visible headings, as the Blacksmith console; the bottom group sits
     // at the foot of the sidebar.
     <SidebarGroup className={place === 'bottom' ? 'mt-auto' : undefined}>
       <SidebarGroupLabel className='sr-only'>{title}</SidebarGroupLabel>
       <SidebarMenu>
-        {items.map((item) => {
-          const key = `${item.title}-${item.url}`
+        {items
+          .filter((i) => staff || !i.staffOnly)
+          .map((item) => {
+            const key = `${item.title}-${item.url}`
 
-          if (!item.items)
-            return <SidebarMenuLink key={key} item={item} href={href} />
+            if (!item.items)
+              return <SidebarMenuLink key={key} item={item} href={href} />
 
-          if (state === 'collapsed' && !isMobile)
-            return (
-              <SidebarMenuCollapsedDropdown key={key} item={item} href={href} />
-            )
+            if (state === 'collapsed' && !isMobile)
+              return (
+                <SidebarMenuCollapsedDropdown
+                  key={key}
+                  item={item}
+                  href={href}
+                />
+              )
 
-          return <SidebarMenuCollapsible key={key} item={item} href={href} />
-        })}
+            return <SidebarMenuCollapsible key={key} item={item} href={href} />
+          })}
       </SidebarMenu>
     </SidebarGroup>
   )

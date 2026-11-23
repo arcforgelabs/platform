@@ -833,6 +833,52 @@ export async function handleCheckout(
   }
 }
 
+// A subscription made outside the console (a hand-made Stripe price), read
+// for a staff adoption (routes/adoptions.ts). Read only: the console key
+// cannot write a subscription, so the link in Stripe (the subscription's
+// metadata order_id, the price's metadata sku) is a dashboard step, and the
+// order runner still checks both before it builds.
+export type OutsideSubscription = {
+  id: string
+  livemode: boolean
+  active: boolean
+  paid: boolean
+  priceId: string
+  quantity: number | null
+  items: number
+  orderId: string | null
+}
+export async function readSubscription(
+  env: CheckoutEnv,
+  id: string
+): Promise<OutsideSubscription> {
+  const { stripe, live } = configured(env)
+  if (!/^sub_[A-Za-z0-9]{8,64}$/.test(id)) reject(400, 'Give a subscription ID')
+  let sub: Stripe.Subscription
+  try {
+    sub = await stripe.subscriptions.retrieve(id, {
+      expand: ['latest_invoice'],
+    })
+  } catch {
+    return reject(404, 'Subscription not found')
+  }
+  if (sub.livemode !== live)
+    reject(400, 'The subscription is in the other Stripe mode')
+  const invoice =
+    typeof sub.latest_invoice === 'object' ? sub.latest_invoice : null
+  const item = sub.items.data[0]
+  return {
+    id: sub.id,
+    livemode: sub.livemode,
+    active: sub.status === 'active',
+    paid: invoice?.status === 'paid',
+    priceId: item?.price.id ?? '',
+    quantity: item?.quantity ?? null,
+    items: sub.items.data.length,
+    orderId: sub.metadata?.order_id ?? null,
+  }
+}
+
 // Orders bound to an account (account model Part 1, PR 1.5). The console
 // route (routes/accounts.ts) checks that the caller is the account's Owner
 // first; these functions trust only that check, never the queue.

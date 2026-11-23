@@ -1,1 +1,0 @@
-import{x as e}from"./index-D5Al-MNZ.js";var t=e;export{t as component};

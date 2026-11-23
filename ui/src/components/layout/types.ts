@@ -7,6 +7,8 @@ type BaseNavItem = {
   // Other paths that make this item active, such as the pages of its
   // section sidebar.
   match?: string[]
+  // Shown only to staff (members of the Arc Forge account).
+  staffOnly?: boolean
 }
 
 type NavLink = BaseNavItem & {

@@ -27,6 +27,12 @@ export default defineConfig({
     projects: [
       {
         extends: true,
+        // Found at first load in CI: Vite then reloads the page mid-run and
+        // the browser test run hangs until the job times out. Listing them
+        // here bundles them before the first test.
+        optimizeDeps: {
+          include: ['@sentry/react', 'react-dom/client'],
+        },
         test: {
           name: 'ui',
           include: ['src/**/*.test.{ts,tsx}'],

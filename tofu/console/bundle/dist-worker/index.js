@@ -22128,6 +22128,33 @@ async function handleCheckout(request, env, accounts) {
   }
 }
 __name(handleCheckout, "handleCheckout");
+async function readSubscription(env, id) {
+  const { stripe, live } = configured2(env);
+  if (!/^sub_[A-Za-z0-9]{8,64}$/.test(id)) reject2(400, "Give a subscription ID");
+  let sub;
+  try {
+    sub = await stripe.subscriptions.retrieve(id, {
+      expand: ["latest_invoice"]
+    });
+  } catch {
+    return reject2(404, "Subscription not found");
+  }
+  if (sub.livemode !== live)
+    reject2(400, "The subscription is in the other Stripe mode");
+  const invoice = typeof sub.latest_invoice === "object" ? sub.latest_invoice : null;
+  const item = sub.items.data[0];
+  return {
+    id: sub.id,
+    livemode: sub.livemode,
+    active: sub.status === "active",
+    paid: invoice?.status === "paid",
+    priceId: item?.price.id ?? "",
+    quantity: item?.quantity ?? null,
+    items: sub.items.data.length,
+    orderId: sub.metadata?.order_id ?? null
+  };
+}
+__name(readSubscription, "readSubscription");
 function publishableKey(env) {
   const live = keyMode(env.STRIPE_SECRET_KEY);
   const key = env.STRIPE_PUBLISHABLE_KEY || "";
@@ -22539,10 +22566,24 @@ var KeycloakDirectory = class _KeycloakDirectory {
     return "member";
   }
   // A pending creator joins by the self-invite; at their first call after
-  // that, an account with no Owner gets its creator as Owner.
+  // that, an account with no Owner gets its creator as Owner. An adopted
+  // account (createAccountFor) has no creator: the member whose checked
+  // email is its owner_email becomes Owner instead.
   async heal(org, uid) {
-    if (org.attributes?.created_by?.[0] !== uid) return false;
+    const ownerEmail = org.attributes?.owner_email?.[0];
+    if (org.attributes?.created_by?.[0] !== uid && !ownerEmail) return false;
     const owners = await this.ensureGroup(org, "owners");
+    if (org.attributes?.created_by?.[0] !== uid) {
+      if ((await this.groupMembers(org, owners)).length > 0) return false;
+      const res = await this.call(
+        "GET",
+        `/${org.id}/members/${encodeURIComponent(uid)}`
+      );
+      if (res.status === 404) return false;
+      const person = await this.json(res, "member");
+      if (person.emailVerified !== true || (person.email ?? "").toLowerCase() !== ownerEmail)
+        return false;
+    }
     if ((await this.groupMembers(org, owners)).length > 0) return false;
     await this.ok(
       await this.call(
@@ -22686,6 +22727,34 @@ var KeycloakDirectory = class _KeycloakDirectory {
       await this.ensureGroup(org, "admins");
       await this.inviteSelf(org, uid);
       return { id, name: accountName(org), pending: true };
+    }
+    throw new KeycloakError(500, "no free account ID");
+  }
+  async createAccountFor(email, name) {
+    const address = email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address) || address.length > 254)
+      throw new ConflictError("give one email address");
+    const clean = name.trim().replace(/\s+/g, " ").slice(0, 80);
+    if (!clean) throw new ConflictError("name is empty");
+    for (let tries = 0; tries < 5; tries++) {
+      const id = newAccountId();
+      const res = await this.call("POST", "", {
+        name: `${clean} (${id})`,
+        alias: id,
+        enabled: true,
+        redirectUrl: this.env.CONSOLE_ORIGIN || void 0,
+        attributes: {
+          owner_email: [address],
+          created_at: [new Date(this.now()).toISOString()]
+        }
+      });
+      if (res.status === 409) continue;
+      await this.ok(res, "make account");
+      const org = await this.mustOrg(id);
+      await this.ensureGroup(org, "owners");
+      await this.ensureGroup(org, "admins");
+      await this.invite(id, address);
+      return { id, name: accountName(org) };
     }
     throw new KeycloakError(500, "no free account ID");
   }
@@ -23094,6 +23163,137 @@ async function orderRoute(request, ctx, orders, accountId, orderId) {
 __name(orderRoute, "orderRoute");
 var handleAccounts = /* @__PURE__ */ __name((request, ctx) => accountsRoute((c) => ordersFrom(c.checkout ?? {}))(request, ctx), "handleAccounts");
 
+// worker/routes/adoptions.ts
+var ORIGIN = "staff-adoption";
+var AGENT2 = /^[A-Za-z0-9][A-Za-z0-9 -]{0,39}$/;
+var SKU = /^[a-z][a-z0-9-]{0,39}$/;
+var EMAIL2 = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+var ACCOUNT_ID4 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
+var FIELDS = [
+  "subscription_id",
+  "email",
+  "account_name",
+  "account_id",
+  "agent_name",
+  "sku"
+];
+var handleAdoptions = /* @__PURE__ */ __name(async (request, ctx) => {
+  if (ctx.url.pathname !== "/api/staff/adoptions") return null;
+  if (!ctx.dir || !ctx.staffAccount || !ctx.db || !ctx.checkout)
+    return json({ error: "not found" }, 404);
+  await authorize(ctx.dir, ctx.identity, ctx.staffAccount, "owners.manage");
+  if (request.method === "GET") {
+    const rows2 = await ctx.db.prepare(
+      `SELECT o.id AS order_id, o.account_id, o.sku, o.agent_name,
+                o.created_by IS NOT NULL AS owner_joined, o.paid_at,
+                e.subscription_id, r.state, r.box_id
+           FROM checkout_orders o
+           JOIN stripe_events e ON e.event_id = 'adopt_' || o.id
+           LEFT JOIN runner_orders r ON r.order_id = o.id
+          WHERE o.origin = ? ORDER BY o.created_at`
+    ).bind(ORIGIN).all();
+    return json({ adoptions: rows2.results });
+  }
+  if (request.method !== "POST")
+    return json({ error: "method not allowed" }, 405);
+  let input2;
+  try {
+    input2 = await request.json();
+  } catch {
+    throw new HttpError(400, "Send JSON");
+  }
+  if (!input2 || typeof input2 !== "object" || Object.keys(input2).some((k) => !FIELDS.includes(k)))
+    throw new HttpError(400, "Only " + FIELDS.join(", "));
+  const email = typeof input2.email === "string" ? input2.email.trim().toLowerCase() : "";
+  const name = accountName2(input2.account_name);
+  const agent2 = typeof input2.agent_name === "string" ? input2.agent_name.trim() : "";
+  const sku = typeof input2.sku === "string" ? input2.sku : "";
+  const subId = typeof input2.subscription_id === "string" ? input2.subscription_id : "";
+  const existing = typeof input2.account_id === "string" ? input2.account_id : null;
+  if (existing !== null) {
+    if (!ACCOUNT_ID4.test(existing) || "email" in input2 || "account_name" in input2)
+      throw new HttpError(400, "Give an account ID, or an email and a name");
+  } else {
+    if (!EMAIL2.test(email) || email.length > 254)
+      throw new HttpError(400, "Give one email address");
+    if (!name) throw new HttpError(400, "Give an account name");
+  }
+  if (!AGENT2.test(agent2))
+    throw new HttpError(
+      400,
+      "Name the agent with 1 to 40 letters, digits, spaces or dashes"
+    );
+  if (!SKU.test(sku)) throw new HttpError(400, "Give a product");
+  let sub;
+  try {
+    sub = await readSubscription(ctx.checkout, subId);
+  } catch (e) {
+    if (e instanceof Rejection) return json({ error: e.message }, e.status);
+    throw e;
+  }
+  if (!sub.active) return json({ error: "The subscription is not active" }, 409);
+  if (sub.items !== 1 || sub.quantity !== 1)
+    return json({ error: "The subscription must hold one price, once" }, 409);
+  const taken = await ctx.db.prepare(
+    "SELECT order_id FROM stripe_events WHERE subscription_id = ? LIMIT 1"
+  ).bind(sub.id).first();
+  if (taken || sub.orderId)
+    return json({ error: "The subscription already belongs to an order" }, 409);
+  let account2;
+  let buyer = null;
+  if (existing !== null) {
+    const owner2 = (await ctx.dir.members(existing)).find(
+      (m) => m.role === "owner"
+    );
+    if (!owner2) return json({ error: "The account has no Owner yet" }, 409);
+    account2 = { id: existing };
+    buyer = owner2.uid;
+  } else account2 = await ctx.dir.createAccountFor(email, name);
+  const orderId = crypto.randomUUID();
+  const now = Date.now();
+  await ctx.db.batch([
+    ctx.db.prepare(
+      "INSERT INTO checkout_orders (id, capability_hash, sku, price_id, created_at, origin, account_id, created_by, agent_name, account_name, paid_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    ).bind(
+      orderId,
+      ORIGIN,
+      sku,
+      sub.priceId,
+      now,
+      ORIGIN,
+      account2.id,
+      buyer,
+      agent2,
+      existing === null ? name : null,
+      sub.paid ? now : null
+    ),
+    ctx.db.prepare(
+      "INSERT INTO stripe_events (event_id, order_id, subscription_id, received_at) VALUES (?, ?, ?, ?)"
+    ).bind("adopt_" + orderId, orderId, sub.id, now)
+  ]);
+  await audit(ctx, account2.id, "order.adopt", orderId + " " + sub.id);
+  return json(
+    {
+      order_id: orderId,
+      account_id: account2.id,
+      stripe: {
+        subscription: { id: sub.id, metadata: { order_id: orderId } },
+        price: { id: sub.priceId, metadata: { sku } }
+      }
+    },
+    201
+  );
+}, "handleAdoptions");
+async function claimAdoptedOrders(db, uid, accounts) {
+  if (!db) return;
+  const owned = accounts.filter((a) => a.role === "owner");
+  for (const a of owned)
+    await db.prepare(
+      "UPDATE checkout_orders SET created_by = ? WHERE account_id = ? AND origin = ? AND created_by IS NULL"
+    ).bind(uid, a.id, ORIGIN).run();
+}
+__name(claimAdoptedOrders, "claimAdoptedOrders");
+
 // worker/routes/backups.ts
 var BOX = "([bc][0-9a-hjkmnp-tv-z]{5})";
 var POINT_KEY = /^\d{8}T\d{6}Z-[0-9a-f]{8}\.tar\.gz$/;
@@ -23486,7 +23686,7 @@ var handleBackups = /* @__PURE__ */ __name(async (request, ctx) => {
 }, "handleBackups");
 
 // worker/routes/billing.ts
-var ACCOUNT_ID4 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
+var ACCOUNT_ID5 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
 var CONFIGURATION = /^bpc_[A-Za-z0-9]{1,64}$/;
 function portalFrom(env) {
   const live = keyMode(env.STRIPE_SECRET_KEY);
@@ -23521,7 +23721,7 @@ function billingRoute(portal) {
     );
     if (!m) return null;
     const accountId = m[1];
-    if (!ACCOUNT_ID4.test(accountId)) throw new HttpError(404, "not found");
+    if (!ACCOUNT_ID5.test(accountId)) throw new HttpError(404, "not found");
     if (request.method !== "POST")
       return json({ error: "method not allowed" }, 405);
     if (!ctx.dir || !ctx.db) return json({ error: "not connected" }, 404);
@@ -23676,7 +23876,7 @@ var handleBoxes = /* @__PURE__ */ __name(async (request, ctx) => {
 }, "handleBoxes");
 
 // worker/routes/credits.ts
-var ACCOUNT_ID5 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
+var ACCOUNT_ID6 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
 function topUpsFrom(env) {
   return {
     packs: /* @__PURE__ */ __name(async () => packs(env).map(({ sku, label, price_cents }) => ({
@@ -23695,7 +23895,7 @@ function creditsRoute(topUps) {
     if (!ctx.dir || !ctx.identity.uid)
       return json({ error: "not connected" }, 404);
     const accountId = m[1];
-    if (!ACCOUNT_ID5.test(accountId)) throw new HttpError(404, "not found");
+    if (!ACCOUNT_ID6.test(accountId)) throw new HttpError(404, "not found");
     if (request.method !== "GET" && request.method !== "POST")
       return json({ error: "method not allowed" }, 405);
     await authorize(ctx.dir, ctx.identity, accountId, "boxes.buy");
@@ -23731,7 +23931,7 @@ var handleCredits = /* @__PURE__ */ __name((request, ctx) => creditsRoute((c) =>
 ), "handleCredits");
 
 // worker/routes/grants.ts
-var ACCOUNT_ID6 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
+var ACCOUNT_ID7 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
 var NAME2 = /^[a-z][a-z0-9-]{0,39}$/;
 var handleGrants = /* @__PURE__ */ __name(async (request, ctx) => {
   const match = /^\/api\/staff\/accounts\/([^/]+)\/grants(?:\/([^/]+))?$/.exec(
@@ -23742,7 +23942,7 @@ var handleGrants = /* @__PURE__ */ __name(async (request, ctx) => {
   if (!ctx.dir || !ctx.staffAccount || !ctx.db)
     return json({ error: "not found" }, 404);
   await authorize(ctx.dir, ctx.identity, ctx.staffAccount, "owners.manage");
-  if (!ACCOUNT_ID6.test(accountId)) throw new HttpError(404, "not found");
+  if (!ACCOUNT_ID7.test(accountId)) throw new HttpError(404, "not found");
   if (sku === void 0) {
     if (request.method !== "GET")
       return json({ error: "method not allowed" }, 405);
@@ -24278,7 +24478,7 @@ var PATHS = {
   member: new RegExp(`^/api/accounts/([a-z0-9]{6})/members/(${UID3})$`),
   signin: new RegExp("^/api/accounts/([a-z0-9]{6})/signin-rule$")
 };
-var EMAIL2 = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,63}$/;
+var EMAIL3 = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,63}$/;
 var ROLES = ["owner", "admin", "member"];
 async function body3(request) {
   try {
@@ -24359,7 +24559,7 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
       await authorize(dir, me, id, "members.invite");
       staffRoster(ctx, id);
       const email = String((await body3(request)).email ?? "").trim().toLowerCase();
-      if (!EMAIL2.test(email)) throw new HttpError(400, "enter a valid email");
+      if (!EMAIL3.test(email)) throw new HttpError(400, "enter a valid email");
       await dir.invite(id, email);
       await audit(ctx, id, "member.invite", email);
       return json({ ok: true }, 202);
@@ -24818,6 +25018,7 @@ var routes = [
   handleCredits,
   handleBilling,
   handleGrants,
+  handleAdoptions,
   handleCancelFeedback,
   handleTeam,
   handleBoxes,
@@ -24907,6 +25108,8 @@ async function builtIn(url, env, ctx) {
   switch (url.pathname) {
     case "/api/me": {
       const accounts = dir && identity.uid ? await dir.accountsOf(identity.uid) : [];
+      if (identity.uid)
+        await claimAdoptedOrders(env.CHECKOUT_DB, identity.uid, accounts);
       const staff = !!ctx.staffAccount && accounts.some((a) => a.id === ctx.staffAccount);
       if (staff)
         accounts.sort(

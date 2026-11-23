@@ -58,6 +58,13 @@ export interface AccountsDirectory {
     uid: string,
     name: string
   ): Promise<{ id: string; name: string; pending: boolean }>
+  // Staff adoption (routes/adoptions.ts): an account for a customer who
+  // paid outside the console. It has no creator; it invites the email, and
+  // the person who joins with that checked email becomes its Owner.
+  createAccountFor(
+    email: string,
+    name: string
+  ): Promise<{ id: string; name: string }>
   members(accountId: string): Promise<Member[]>
   setRole(accountId: string, uid: string, role: Role): Promise<void>
   invite(accountId: string, email: string): Promise<void>
@@ -132,6 +139,7 @@ type KcUser = {
   firstName?: string
   lastName?: string
   username?: string
+  emailVerified?: boolean
 }
 
 // Null when a binding is missing: the account routes then answer 404, and
@@ -333,10 +341,27 @@ export class KeycloakDirectory implements AccountsDirectory {
   }
 
   // A pending creator joins by the self-invite; at their first call after
-  // that, an account with no Owner gets its creator as Owner.
+  // that, an account with no Owner gets its creator as Owner. An adopted
+  // account (createAccountFor) has no creator: the member whose checked
+  // email is its owner_email becomes Owner instead.
   private async heal(org: Org, uid: string): Promise<boolean> {
-    if (org.attributes?.created_by?.[0] !== uid) return false
+    const ownerEmail = org.attributes?.owner_email?.[0]
+    if (org.attributes?.created_by?.[0] !== uid && !ownerEmail) return false
     const owners = await this.ensureGroup(org, 'owners')
+    if (org.attributes?.created_by?.[0] !== uid) {
+      if ((await this.groupMembers(org, owners)).length > 0) return false
+      const res = await this.call(
+        'GET',
+        `/${org.id}/members/${encodeURIComponent(uid)}`
+      )
+      if (res.status === 404) return false
+      const person = await this.json<KcUser>(res, 'member')
+      if (
+        person.emailVerified !== true ||
+        (person.email ?? '').toLowerCase() !== ownerEmail
+      )
+        return false
+    }
     if ((await this.groupMembers(org, owners)).length > 0) return false
     await this.ok(
       await this.call(
@@ -504,6 +529,35 @@ export class KeycloakDirectory implements AccountsDirectory {
       await this.ensureGroup(org, 'admins')
       await this.inviteSelf(org, uid)
       return { id, name: accountName(org), pending: true }
+    }
+    throw new KeycloakError(500, 'no free account ID')
+  }
+
+  async createAccountFor(email: string, name: string) {
+    const address = email.trim().toLowerCase()
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address) || address.length > 254)
+      throw new ConflictError('give one email address')
+    const clean = name.trim().replace(/\s+/g, ' ').slice(0, 80)
+    if (!clean) throw new ConflictError('name is empty')
+    for (let tries = 0; tries < 5; tries++) {
+      const id = newAccountId()
+      const res = await this.call('POST', '', {
+        name: `${clean} (${id})`,
+        alias: id,
+        enabled: true,
+        redirectUrl: this.env.CONSOLE_ORIGIN || undefined,
+        attributes: {
+          owner_email: [address],
+          created_at: [new Date(this.now()).toISOString()],
+        },
+      })
+      if (res.status === 409) continue
+      await this.ok(res, 'make account')
+      const org = await this.mustOrg(id)
+      await this.ensureGroup(org, 'owners')
+      await this.ensureGroup(org, 'admins')
+      await this.invite(id, address)
+      return { id, name: accountName(org) }
     }
     throw new KeycloakError(500, 'no free account ID')
   }
