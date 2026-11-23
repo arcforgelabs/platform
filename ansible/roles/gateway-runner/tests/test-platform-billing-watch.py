@@ -181,12 +181,12 @@ class RunnerBoxes(unittest.TestCase):
 
 
 class Role(unittest.TestCase):
-    def test_off_by_default_and_on_only_by_the_marker(self):
+    def test_off_by_default_on_for_the_gateway_by_the_marker(self):
         defaults = (FILES.parent / "defaults" / "main.yml").read_text()
         self.assertIn("platform_billing_watch_enabled: false", defaults)
         self.assertIn("dest: platform-billing-watch", defaults)
         inventory = (FILES.parents[3] / "ansible" / "inventory" / "hosts.yml").read_text()
-        self.assertNotIn("platform_billing_watch_enabled", inventory, "go-live turns it on in its own pull request")
+        self.assertIn("platform_billing_watch_enabled: true", inventory, "go-live turned it on for the gateway")
         tasks = (FILES.parent / "tasks" / "billing-watch.yml").read_text()
         self.assertIn("dest: /etc/arcforge/platform/billing-watch.enabled", tasks)
         self.assertIn('enabled: "{{ platform_billing_watch_enabled }}"', tasks)
