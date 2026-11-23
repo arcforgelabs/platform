@@ -33,7 +33,7 @@ def lossless(extensions=("lossless-claw",)):
     ]
 
 
-def run(tasks, findings, check=False, extra=None):
+def run(tasks, findings, check=False, extra=None, audit_rc=0):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         calls = root / "calls.jsonl"
@@ -42,7 +42,9 @@ def run(tasks, findings, check=False, extra=None):
             "import json,sys\n"
             f"with open({str(calls)!r}, 'a') as f: f.write(json.dumps(sys.argv[1:]) + '\\n')\n"
             "if sys.argv[1:] == ['--version']: print('OpenClaw 2026.11.2 (abc1234)')\n"
-            f"elif sys.argv[1:3] == ['security', 'audit']: print(json.dumps({{'findings': {findings!r}}}))\n"
+            f"elif sys.argv[1:3] == ['security', 'audit']:\n"
+            f"    print(json.dumps({{'findings': {findings!r}}}) if {audit_rc} == 0 else 'no config yet')\n"
+            f"    sys.exit({audit_rc})\n"
             "elif sys.argv[1:3] == ['plugins', 'list']: print(json.dumps({'plugins': [{'id': 'lossless-claw', 'version': '1.2.0'}]}))\n"
         )
         play = root / "play.yml"
@@ -90,6 +92,11 @@ class AuditRepair(unittest.TestCase):
 
     def test_clean_box_needs_no_repair(self):
         result, calls = run(REPAIR, TRUSTED)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(calls, [["security", "audit", "--json"]])
+
+    def test_first_install_without_an_audit_repairs_nothing(self):
+        result, calls = run(REPAIR, TRUSTED + [DOCKER_OFF, UNPINNED], audit_rc=1)
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertEqual(calls, [["security", "audit", "--json"]])
 
