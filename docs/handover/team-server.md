@@ -31,6 +31,7 @@ c235hc: Samuel is box Admin (17 Nov 22:21 UTC). Samuel ran the OpenClaw Update b
 - **Channels (Samuel 17 Nov 22:37, firm):** Dev follows OpenClaw main. Every user may pick Stable, Beta or Dev for their box, and our jobs never reset it. The role never writes `update.channel` and never installs the package again.
 - **Official buttons:** the OpenClaw Update button and channel picker inside the box must keep working.
 - **Upstream direction:** upstream's team-server method (immutable releases, `openclaw update adopt-immutable`, from 2026.10.9) is moving into `openclaw update` itself. Stock Dev (a git checkout of main) works today and keeps the buttons. Move a box to the immutable layout only after upstream finishes that adapter.
+- **Cancel and missed payment (Samuel 23 Nov 2026, firm):** when the paid period ends (a Stripe cancel, or a payment that is not made), `platform-billing-watch` locks the box. The box stays 7 days, then it is reported as removal due; the removal itself runs only under a Deploy record with Samuel's go. Backups stay 30 days after the paid period, unless the customer deletes them. A payment in that time opens the box again.
 - **Sandbox and access design belongs to the Knowledge thread** (Samuel 17 Nov 23:53: the user picks Limited Access or Full Access at install). Do not design it here.
 
 ## 5. Open pull requests
