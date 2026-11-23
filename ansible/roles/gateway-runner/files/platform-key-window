@@ -3,6 +3,8 @@
 
 platform-key-window ENTRY[,ENTRY...]
 platform-key-window ENTRY[,ENTRY...]|- DIGEST|- [GO ...]   (a sitting: the go gate)
+platform-key-window --status          (the phase of the last window; #1676)
+platform-key-window --close PID       (stop the waiting or open window PID; #1676)
 
 Arc's fixed route to `mint-token --job-approval window` (Samuel's pick,
 15 Nov 2026). It runs as root through sudo and checks the list before
@@ -45,7 +47,13 @@ def command(argv):
 
     ENTRY[,ENTRY...] alone is a key window. A sitting (the go gate, #1306 step 1)
     is ENTRY[,ENTRY...]|- then the queue go's digest or -, then 0 to 16 named-go
-    wires in base64url; it needs at least one key entry or one wire."""
+    wires in base64url; it needs at least one key entry or one wire.
+    --status and --close PID read no key: they become mint-token window-status
+    and window-close PID, which read the window's own record."""
+    if argv == ["--status"]:
+        return [MINT, "window-status"]
+    if len(argv) == 2 and argv[0] == "--close" and re.fullmatch(r"[1-9][0-9]{0,6}", argv[1]):
+        return [MINT, "window-close", argv[1]]
     if not 1 <= len(argv) <= 18 or not (argv[0] == "-" and len(argv) > 2 or LIST.fullmatch(argv[0])):
         return None
     entries = argv[0].split(",")

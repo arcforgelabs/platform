@@ -16,6 +16,8 @@ that the platform stacks need, with plain `curl`.
     sudo mint-token minter-check --allow-ip <gateway egress>/32 [--bucket <name>-gw-backups]
     <steps> | sudo mint-token --job-approval batch
     sudo mint-token --job-approval window <entry>[,<entry> ...]
+    sudo mint-token window-status
+    sudo mint-token window-close <window pid>
 
 The master token comes from OpenBao kv-admin/cloudflare/master (field
 token), its only home since 3 Nov 2026. That read
@@ -201,12 +203,14 @@ import os
 import pathlib
 import re
 import shutil
+import signal
 import socket
 import stat
 import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import tomllib
 from datetime import datetime, timedelta, timezone
@@ -268,6 +272,14 @@ WINDOW_DIR = "/run/platform-key-window"
 WINDOW_SOCKET = WINDOW_DIR + "/socket"
 WINDOW_MINUTES = 30  # Samuel's pick on 15 Nov 2026
 WINDOW_PEER_UID = 0  # only a root process may ask the window
+# The window's own record of where it is (#1676): waiting, open or closed, with its
+# process, its list and its turns. No link, code or key. window-status reads it and
+# window-close stops the one window it names, so an agent never needs the job file
+# to know whether the approval was recorded.
+WINDOW_STATE = "state.json"
+WINDOW_PHASES = ("waiting", "open", "closed")
+WINDOW_CANCELLED = 6  # the exit code of a window that window-close stopped
+WINDOW_CLOSE_WAIT = 15  # seconds window-close waits for the window to end
 # A window entry: the job tool (file name) and the arguments that follow it.
 WINDOW_JOBS = {
     "order-state-setup": ("platform-order-setup", ("state-setup",)),
@@ -940,6 +952,128 @@ def read_line(conn, limit: int, until: float, clock) -> bytes:
     return data.split(b"\n", 1)[0]
 
 
+class WindowCancelled(BaseException):
+    """window-close stopped this window (SIGTERM). A BaseException, so no handler on the way catches it."""
+
+
+def process_ticks(pid: int) -> str | None:
+    """The start time of a process in clock ticks (/proc/<pid>/stat field 22), or None when there is none.
+
+    A process that has ended but is not yet reaped (state Z) counts as none."""
+    try:
+        fields = pathlib.Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+        return None if fields[0] in ("Z", "X") else fields[19]
+    except (OSError, IndexError, ValueError):
+        return None
+
+
+def utc_stamp() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def write_window_state(directory: str, state: dict) -> None:
+    """Write the window's record in full, then rename, so a reader never sees half of it."""
+    path = os.path.join(directory, WINDOW_STATE)
+    part = path + ".part"
+    try:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(part)
+        fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        with os.fdopen(fd, "w") as stream:
+            json.dump(state, stream)
+        os.replace(part, path)
+    except OSError as e:
+        # The window still works; only window-status cannot see this change.
+        print(f"mint-token: could not record the window state: {e.strerror}", file=sys.stderr, flush=True)
+
+
+def read_window_state(directory: str = WINDOW_DIR) -> dict | None:
+    """The last window's record, or None when there is none. Refused: an unsafe folder or file."""
+    try:
+        folder = os.lstat(directory)
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISDIR(folder.st_mode) or folder.st_uid != os.geteuid() or folder.st_mode & 0o077:
+        die("the key window folder is not a private folder")
+    try:
+        fd = os.open(os.path.join(directory, WINDOW_STATE), os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        die("the key window state is not a usable file")
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077 or info.st_size > 65536:
+            die("the key window state is not a private file")
+        try:
+            state = json.loads(stream.read(65537))
+        except ValueError:
+            die("the key window state is not JSON")
+    if (not isinstance(state, dict) or state.get("phase") not in WINDOW_PHASES
+            or not isinstance(state.get("window"), int) or not isinstance(state.get("start_ticks"), str)):
+        die("the key window state has an unknown form")
+    return state
+
+
+def window_live(state: dict, ticks=process_ticks) -> bool:
+    """True when the window's own process (same pid and same start time) still runs."""
+    return ticks(state["window"]) == state["start_ticks"]
+
+
+def cmd_window_status(directory: str = WINDOW_DIR, ticks=process_ticks) -> None:
+    """One JSON line: the phase of the last window and its turns. It reads and changes nothing else.
+
+    none: no window ran since the gateway started. waiting: the device approval is not
+    recorded yet. open: the approval is recorded and the window gives turns. closed: it
+    ended (see reason). gone: its process ended without a close (killed or a reboot)."""
+    state = read_window_state(directory)
+    if state is None:
+        print(json.dumps({"window_status": "none"}))
+        return
+    phase = state.pop("phase")
+    if phase != "closed" and not window_live(state, ticks):
+        phase = "gone"
+    print(json.dumps({"window_status": phase, **state}))
+
+
+def cmd_window_close(text: str, directory: str = WINDOW_DIR, ticks=process_ticks, argv_of=None, kill=os.kill,
+                     wait: float = WINDOW_CLOSE_WAIT, clock=time.monotonic, sleep=time.sleep) -> None:
+    """Stop the one window that process <pid> runs, waiting or open, so a new sitting can start at once.
+
+    The pid must be the window that the record names, with the same start time, and it
+    must run mint-token --job-approval window: a close never stops a newer window or
+    another process. A waiting window drops its device code: a later approval of that
+    code reaches no process and opens nothing. An open window gives no more turns. A
+    job that already had its turn runs on. Exit 0: closed; 5: no such window, nothing
+    changed; 4: the window did not end in time."""
+    argv_of = argv_of or cmdline
+    if not re.fullmatch(r"[1-9][0-9]{0,6}", text):
+        die("window-close takes the window's process id")
+    pid = int(text)
+    state = read_window_state(directory)
+    live = state is not None and state["window"] == pid and state["phase"] != "closed" and window_live(state, ticks)
+    try:
+        argv = argv_of(pid) if live else []
+    except (OSError, ValueError):
+        argv = []
+    if not (live and any(os.path.basename(arg) == "mint-token" for arg in argv[:3])
+            and "--job-approval" in argv and "window" in argv):
+        print(json.dumps({"window_close": "refused", "window": pid,
+                          "reason": "no waiting or open window runs as this process; nothing changed"}))
+        sys.exit(5)
+    kill(pid, signal.SIGTERM)
+    until = clock() + wait
+    while window_live(state, ticks):
+        if clock() >= until:
+            print(json.dumps({"window_close": "not ended", "window": pid,
+                              "reason": f"the window did not end within {wait:g} seconds; read window-status again"}))
+            sys.exit(4)
+        sleep(0.2)
+    after = read_window_state(directory) or {}
+    print(json.dumps({"window_close": "closed", "window": pid, "was": state["phase"],
+                      "used": after.get("used", []), "unused": after.get("unused", [])}))
+
+
 def cmd_window(text: str, now: datetime, minutes: int = WINDOW_MINUTES, directory: str = WINDOW_DIR,
                caller=window_caller, read_master=None, clock=time.monotonic, gos=(), digest: str | None = None,
                go_caller=window_go_caller, approve=None) -> None:
@@ -965,10 +1099,41 @@ def cmd_window(text: str, now: datetime, minutes: int = WINDOW_MINUTES, director
     except BlockingIOError:
         os.close(lock)
         die("another key window is open; nothing approved")
+    covers = entries + ["go " + wire for wire in gos]
+    state = {"window": os.getpid(), "start_ticks": process_ticks(os.getpid()) or "", "phase": "waiting",
+             "since": utc_stamp(), "digest": digest, "covers": covers}
+
+    def record(**change):
+        state.update(change)
+        write_window_state(directory, state)
+
+    # window-close sends SIGTERM. The main thread raises WindowCancelled, so each
+    # finally on the way runs: the pickup file goes, the socket closes, the master drops.
+    def cancel(signum, frame):
+        raise WindowCancelled()
+    old = signal.signal(signal.SIGTERM, cancel) if threading.current_thread() is threading.main_thread() else None
     try:
+        record()
         window_held(entries, now, minutes, os.path.join(directory, "socket"), caller, read_master, clock,
-                    gos, go_caller, approve)
+                    gos, go_caller, approve, record)
+    except WindowCancelled:
+        if state["phase"] != "closed":
+            record(phase="closed", reason="cancelled", closed_at=utc_stamp(), used=[], unused=covers)
+            print(json.dumps({"window_closed": state["closed_at"], "reason": "cancelled", "used": [], "unused": covers}),
+                  flush=True)
+        sys.exit(WINDOW_CANCELLED)
+    except BaseException:
+        if state["phase"] != "closed":  # the approval did not come (expired, denied) or the window stopped
+            record(phase="closed", reason="not approved" if state["phase"] == "waiting" else "stopped",
+                   closed_at=utc_stamp(), used=state.get("used", []), unused=state.get("unused", covers))
+        raise
     finally:
+        if old is not None:
+            # A close that came while the window was ending is dropped: it has ended.
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
+        if old is not None:
+            signal.signal(signal.SIGTERM, old)
         os.close(lock)
 
 
@@ -979,8 +1144,8 @@ def approve_only() -> None:
 
 
 def window_held(entries, now, minutes, path, caller, read_master, clock, gos=(), go_caller=window_go_caller,
-                approve=None) -> None:
-    """The window while this process holds the lock."""
+                approve=None, record=lambda **change: None) -> None:
+    """The window while this process holds the lock. record(...) keeps its state file current."""
     if os.path.lexists(path):
         # With the lock held, a socket here is from a window that was killed.
         if not stat.S_ISSOCK(os.lstat(path).st_mode):
@@ -992,7 +1157,7 @@ def window_held(entries, now, minutes, path, caller, read_master, clock, gos=(),
     else:
         (approve or approve_only)()
         master = None
-    unused, used, bound = list(entries), [], False
+    unused, used, bound, why = list(entries), [], False, "stopped"
     open_gos = {go_hash(wire): wire for wire in gos}
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
@@ -1004,61 +1169,80 @@ def window_held(entries, now, minutes, path, caller, read_master, clock, gos=(),
             os.umask(old)
         server.listen(4)
         deadline = clock() + minutes * 60
+        until = (datetime.now(timezone.utc) + timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        record(phase="open", approved_at=utc_stamp(), until=until, used=[],
+               unused=unused + ["go " + wire for wire in open_gos.values()])
         print(json.dumps({"window_ready": len(entries) + len(open_gos), "minutes": minutes,
                           "until": (now + timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")}), flush=True)
+        def turns():
+            record(used=list(used), unused=unused + ["go " + wire for wire in open_gos.values()])
         while (unused or open_gos) and clock() < deadline:
             server.settimeout(max(1.0, deadline - clock()))
             try:
                 conn, _ = server.accept()
             except socket.timeout:
                 break
-            with conn:
-                try:
-                    pid, uid, _ = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")))
-                    ask = json.loads(read_line(conn, 256, clock() + 10, clock) or b"{}")
-                except (OSError, ValueError):
-                    continue
-                stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                if uid == WINDOW_PEER_UID and isinstance(ask, dict) and set(ask) == {"go_check"}:
-                    listed = isinstance(ask["go_check"], str) and ask["go_check"] in open_gos
-                    with contextlib.suppress(OSError):
-                        conn.sendall(json.dumps({"listed": listed}).encode() + b"\n")
-                    continue
-                if isinstance(ask, dict) and set(ask) == {"go"}:
-                    wanted = ask["go"] if isinstance(ask["go"], str) else ""
-                    if uid == WINDOW_PEER_UID and wanted in open_gos and go_caller(pid, wanted):
-                        wire = open_gos.pop(wanted)
+            # A close waits until this asker has its answer and its turn is recorded.
+            signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+            try:
+                with conn:
+                    try:
+                        pid, uid, _ = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")))
+                        ask = json.loads(read_line(conn, 256, clock() + 10, clock) or b"{}")
+                    except (OSError, ValueError):
+                        continue
+                    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                    if uid == WINDOW_PEER_UID and isinstance(ask, dict) and set(ask) == {"go_check"}:
+                        listed = isinstance(ask["go_check"], str) and ask["go_check"] in open_gos
                         with contextlib.suppress(OSError):
-                            conn.sendall(json.dumps({"go_granted": wanted}).encode() + b"\n")
-                        used.append("go " + wire)
-                        print(json.dumps({"window_granted": "go " + wire, "at": stamp}), flush=True)
-                    else:
-                        reason = "not a listed named-go command, or it already had its turn"
+                            conn.sendall(json.dumps({"listed": listed}).encode() + b"\n")
+                        continue
+                    if isinstance(ask, dict) and set(ask) == {"go"}:
+                        wanted = ask["go"] if isinstance(ask["go"], str) else ""
+                        if uid == WINDOW_PEER_UID and wanted in open_gos and go_caller(pid, wanted):
+                            wire = open_gos.pop(wanted)
+                            with contextlib.suppress(OSError):
+                                conn.sendall(json.dumps({"go_granted": wanted}).encode() + b"\n")
+                            used.append("go " + wire)
+                            print(json.dumps({"window_granted": "go " + wire, "at": stamp}), flush=True)
+                            turns()
+                        else:
+                            reason = "not a listed named-go command, or it already had its turn"
+                            print(json.dumps({"window_refused": reason, "at": stamp}), flush=True)
+                            with contextlib.suppress(OSError):
+                                conn.sendall(json.dumps({"refused": reason}).encode() + b"\n")
+                        continue
+                    entry = (caller(pid, unused) if uid == WINDOW_PEER_UID and ask == {"path": MASTER_PATH}
+                             and master is not None else None)
+                    if entry is None:
+                        reason = "not a listed job, or that job already had its turn"
                         print(json.dumps({"window_refused": reason, "at": stamp}), flush=True)
                         with contextlib.suppress(OSError):
                             conn.sendall(json.dumps({"refused": reason}).encode() + b"\n")
-                    continue
-                entry = (caller(pid, unused) if uid == WINDOW_PEER_UID and ask == {"path": MASTER_PATH}
-                         and master is not None else None)
-                if entry is None:
-                    reason = "not a listed job, or that job already had its turn"
-                    print(json.dumps({"window_refused": reason, "at": stamp}), flush=True)
+                        continue
                     with contextlib.suppress(OSError):
-                        conn.sendall(json.dumps({"refused": reason}).encode() + b"\n")
-                    continue
-                with contextlib.suppress(OSError):
-                    conn.sendall(json.dumps({"master": master}).encode() + b"\n")
-                unused.remove(entry)
-                used.append(entry)
-                print(json.dumps({"window_granted": entry, "at": stamp}), flush=True)
+                        conn.sendall(json.dumps({"master": master}).encode() + b"\n")
+                    unused.remove(entry)
+                    used.append(entry)
+                    print(json.dumps({"window_granted": entry, "at": stamp}), flush=True)
+                    turns()
+            finally:
+                signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
+        why = "time limit" if unused or open_gos else "all used"
+    except WindowCancelled:
+        why = "cancelled"
+        raise
     finally:
+        # A close that comes now waits: the record must say what this window gave.
+        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
         server.close()
         if bound:
             with contextlib.suppress(OSError):
                 os.unlink(path)
         master = None
-        print(json.dumps({"window_closed": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                          "used": used, "unused": unused + ["go " + wire for wire in open_gos.values()]}), flush=True)
+        closed, left = utc_stamp(), unused + ["go " + wire for wire in open_gos.values()]
+        record(phase="closed", reason=why, closed_at=closed, used=list(used), unused=left)
+        print(json.dumps({"window_closed": closed, "reason": why, "used": used, "unused": left}), flush=True)
 
 
 def approval_test(path: str) -> None:
@@ -1817,6 +2001,9 @@ def parser() -> argparse.ArgumentParser:
     win.add_argument("entries", help="1 to 8 WINDOW_JOBS entries, joined with commas, or - with --go")
     win.add_argument("--digest", help="the queue go's digest (64 hex), printed with the jobs")
     win.add_argument("--go", action="append", default=[], help="a named-go wire command, base64url (at most 16)")
+    sub.add_parser("window-status", help="the phase of the last key window (waiting, open, closed, gone) and its turns; reads no key")
+    wc = sub.add_parser("window-close", help="stop the waiting or open key window of this process id; reads no key")
+    wc.add_argument("pid")
     ls = sub.add_parser("list")
     ls.add_argument("--prefix", default="")
     ls.add_argument("--perm", action="append", default=[],
@@ -1863,6 +2050,14 @@ def main(argv: list[str], stdin=sys.stdin, curl: str = CURL, now: datetime | Non
         if not a.job_approval:
             die("approval-test needs --job-approval")
         approval_test(MASTER_PATH if a.parent == "cloudflare" else "kv-admin/data/linode/parent")
+        return
+    if a.cmd in ("window-status", "window-close"):
+        if a.job_approval or a.master != "openbao":
+            die(f"{a.cmd} takes no --job-approval and no --master: it reads no key")
+        if a.cmd == "window-status":
+            cmd_window_status()
+        else:
+            cmd_window_close(a.pid)
         return
     if a.cmd == "window":
         if not a.job_approval:

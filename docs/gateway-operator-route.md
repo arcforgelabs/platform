@@ -707,9 +707,17 @@ Rules:
 - `job-read` gives whole lines while a job runs; the last part of a line comes
   in a later read. `follow` raises `FollowBroken` with the offset to read again
   from when a read fails.
-- A refusal (bad command, other account, limits) exits 2, which the client
-  reports like any nonzero transport result. Check `job-list` before you start
-  the same job again.
+- A refusal (bad command, other account, limits) exits 2. The client error
+  names the side that ended it (#1676): `ssh exit 255` means no SSH session
+  reached the gateway or it was cut; `the gateway command ended with exit N`
+  is the remote command's own code. The client never shows the raw diagnostics. Check `job-list`
+  before you start the same job again.
+- `read`, `jobs` and `window_status` only read, so the client tries a lost line
+  (ssh exit 255, or no answer from the certificate signing) three times in all,
+  after 5 and 15 seconds. A refusal from the gateway is not tried again, and no
+  route that starts or changes anything is ever tried again.
+- To test the route by hand, use port 2222. Port 22 is closed on the tailnet:
+  a probe there is dropped ("no rules matched") even when the gateway is well.
 - Revoke: jobs now outlive the connection. Before an explicit revoke, read
   `job-list` and reconcile every `running` job.
 - An owner already never prints a secret value (each owner's own rule). The job
@@ -842,6 +850,15 @@ token file, strict pinned known_hosts, no SSH agent/config/forwarding/multiplexi
 and bounded private capture. It is a library, not a raw-output CLI. Owner-installed config supplies
 gateway_host, openbao_addr (one origin, or a list of every Raft voter: the next voter is tried only when one is down, times out or answers 5xx; after a timeout the next voter may sign a second five-minute certificate), openbao_ca (if private trust), known_hosts, machine_token_file, staff_issuer
 and samuel_private_audience. These are trusted deployment settings, never chat overrides.
+On Haven the owner install is the play "Arc operator client config" in
+[openbao-agent.yml](../ansible/playbooks/openbao-agent.yml) (#1676), run by
+`openbao-agent <commit>`. It runs on the gateway, so the host pin is the gateway's own
+Ed25519 host key, read on the gateway (no scan, no first-use trust). It writes
+`/etc/arcforge/arc-operator.json`, `/etc/arcforge/arc-operator-known-hosts` and
+`/usr/local/libexec/arc-operator-client.py` (root, 0644), then proves the pin from Haven
+with an SSH key exchange that signs in as nobody. The private audience is the inventory
+value `arc_operator_private_audience` of prod-arc-haven. Arc loads that JSON file as the
+config; it never builds one in memory.
 The stock token sink is /run/openbao-agent/token, owned by openbao-agent:openbao-token mode 0640;
 the client accepts only that exact service owner/group/mode or a root/current-user owner-only file.
 Do not chmod, copy or re-own the Agent credential to accommodate the client. No actual

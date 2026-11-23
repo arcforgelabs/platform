@@ -302,7 +302,10 @@ class Client(unittest.TestCase):
 
     def test_follow_gives_back_the_offset_when_a_read_fails(self):
         job = "20261113T000000Z-000000ee"
-        replies = [json.dumps({"job": job, "state": "running", "text": "a\n", "next": 2, "more": False}).encode(), client.Refused("transport")]
+        # A lost line is tried three times in all (#1676), then follow gives back the offset.
+        lost = client.Refused("transport")
+        lost.status = 255
+        replies = [json.dumps({"job": job, "state": "running", "text": "a\n", "next": 2, "more": False}).encode(), *[lost] * 3]
         with patch.object(client, "request", side_effect=replies):
             with self.assertRaises(client.FollowBroken) as broken:
                 client.follow(job, {}, lambda text: None, sleep=lambda s: None)
@@ -326,6 +329,107 @@ class Client(unittest.TestCase):
             with self.subTest(label=label), patch.object(client, "request") as request, self.assertRaises(client.Refused):
                 client.start("role-run " + SHA, {}, caller=label)
             request.assert_not_called()
+
+    def test_a_lost_line_on_a_read_is_tried_again_and_a_refusal_is_not(self):
+        job = "20261123T014510Z-000000aa"
+        answer = json.dumps({"job": job, "state": "running", "text": "", "next": 0, "more": False}).encode()
+        lost = client.Refused("transport failed")
+        lost.status = 255
+        naps = []
+        with patch.object(client, "request", side_effect=[lost, OSError("signing"), answer]) as request:
+            self.assertEqual(client.read(job, 0, {}, sleep=naps.append)["state"], "running")
+        self.assertEqual((request.call_count, naps), (3, [5, 15]))
+        refused = client.Refused("transport failed")
+        refused.status = 2  # the forced command's own refusal
+        with patch.object(client, "request", side_effect=[refused, answer]) as request, self.assertRaises(client.Refused):
+            client.read(job, 0, {}, sleep=naps.append)
+        self.assertEqual(request.call_count, 1)
+        # A local refusal and a signer's own answer are not lost lines either.
+        import urllib.error
+        for failure in (client.Refused("invalid machine token"), urllib.error.HTTPError("https://bao.example", 403, "denied", {}, None)):
+            with self.subTest(failure=failure), patch.object(client, "request", side_effect=[failure, answer]) as request:
+                with self.assertRaises((client.Refused, urllib.error.HTTPError)):
+                    client.read(job, 0, {}, sleep=naps.append)
+            self.assertEqual(request.call_count, 1)
+
+    def test_the_transport_error_names_which_side_ended_it(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        ssh = Path(folder.name) / "ssh"  # stands in for /usr/bin/ssh: same name, fixed exit
+        ssh.write_text("#!/bin/sh\necho secret-diagnostic >&2\nexit $1\n")
+        ssh.chmod(0o700)
+        for argv, text in (([str(ssh), "255"], "ssh exit 255: no SSH session"), ([str(ssh), "2"], "the gateway command ended with exit 2"),
+                           (["/bin/sh", "-c", "exit 1"], "exit 1 from sh")):
+            with self.subTest(argv=argv), self.assertRaisesRegex(client.Refused, "remote outcome unknown, reconcile .*" + text):
+                client.capture(argv, {"PATH": "/usr/bin:/bin"})
+        with self.assertRaises(client.Refused) as failed:
+            client.capture(["/bin/sh", "-c", "echo secret-diagnostic >&2; exit 255"], {"PATH": "/usr/bin:/bin"})
+        self.assertNotIn("secret-diagnostic", str(failed.exception))
+
+    def test_window_status_and_close_check_their_answers(self):
+        with patch.object(client, "request", return_value=b'{"window_status": "open", "window": 676699, "unused": ["go x"]}') as request:
+            self.assertEqual(client.window_status({})["window"], 676699)
+        request.assert_called_once_with("key-window-status", {})
+        with patch.object(client, "request", return_value=b'{"window_status": "odd"}'), self.assertRaises(client.Refused):
+            client.window_status({})
+        with patch.object(client, "request", return_value=b'{"window_close": "closed", "window": 676699, "was": "open"}') as request:
+            self.assertEqual(client.window_close(676699, {})["was"], "open")
+        request.assert_called_once_with("key-window-close 676699", {})
+        for code, text in ((5, "nothing changed"), (4, "did not end in time")):
+            failed = client.Refused("transport failed")
+            failed.status = code
+            with self.subTest(code=code), patch.object(client, "request", side_effect=failed), self.assertRaisesRegex(client.Refused, text):
+                client.window_close(676699, {})
+        lost = client.Refused("transport failed")
+        lost.status = 255
+        with patch.object(client, "request", side_effect=lost) as request, self.assertRaises(client.Refused):
+            client.window_close(676699, {})
+        self.assertEqual(request.call_count, 1)  # a close is never sent twice
+        for pid in (0, -1, "1", 4194305, True):
+            with self.subTest(pid=pid), patch.object(client, "request") as request, self.assertRaises(client.Refused):
+                client.window_close(pid, {})
+            request.assert_not_called()
+
+    def test_window_routes_are_haven_foreground_reads(self):
+        for wire in ("job-start key-window-status", "job-start key-window-close 12", "key-window-close 0", "key-window-close x",
+                     "key-window-status now", "key-window-close 12345678"):
+            with self.subTest(wire=wire), patch.object(client, "trusted_file") as read:
+                with self.assertRaises(client.Refused):
+                    client.request(wire, {})
+                read.assert_not_called()
+        for identity in ("prod-arc-maint-01", "prod-gw-c235hc-01"):
+            with self.subTest(identity=identity), patch.object(client, "trusted_file") as read, self.assertRaises(client.Refused):
+                client.request("key-window-status", {"machine_identity": identity})
+            read.assert_not_called()
+
+
+class WindowRoutes(unittest.TestCase):
+    def test_status_and_close_need_no_go_and_are_arc_only(self):
+        self.assertEqual(forced.commands("key-window-status"), [("/usr/local/sbin/platform-key-window", "--status")])
+        self.assertEqual(forced.commands("key-window-close 676699"), [("/usr/local/sbin/platform-key-window", "--close", "676699")])
+        for wire in ("key-window-status", "key-window-close 676699"):
+            rows = forced.commands(wire)
+            self.assertIsNone(forced.gate(wire, rows))
+            self.assertTrue(forced.admitted(rows, "arc-operator"))
+            self.assertFalse(forced.admitted(rows, "aegis-operator"))
+            self.assertFalse(forced.admitted(rows, "roboforge-operator"))
+        for wire in ("key-window-close 0", "key-window-close 1 2", "key-window-status x", "key-window-close -1"):
+            with self.subTest(wire=wire), self.assertRaises(ValueError):
+                forced.commands(wire)
+        # Never a wire of a sitting.
+        with self.assertRaises(ValueError):
+            forced.commands("sitting - - | key-window-close 676699")
+
+    def test_the_sudoers_lines_take_only_these_forms(self):
+        import re as regex
+        text = (ROOT / "ansible/roles/gateway-runner/templates/openclaw-operator-sudoers.j2").read_text()
+        rules = [line.split("platform-key-window ", 1)[1] for line in text.splitlines()
+                 if line.startswith("arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-key-window ^--")]
+        self.assertEqual(rules, ["^--status$", "^--close [1-9][0-9]{0,6}$"])
+        for args, ok in (("--status", True), ("--close 676699", True), ("--close 0", False), ("--close 1 2", False),
+                         ("--status --close 1", False), ("--close 12345678", False)):
+            with self.subTest(args=args):
+                self.assertEqual(any(regex.fullmatch(rule.strip("^$"), args) for rule in rules), ok)
 
 
 if __name__ == "__main__":

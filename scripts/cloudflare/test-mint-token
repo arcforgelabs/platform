@@ -1587,6 +1587,152 @@ class KeyWindowTest(unittest.TestCase):
         self.assertIsNone(mt.master_from_window(os.path.join(tempfile.gettempdir(), "no-window-here", "socket")))
 
 
+class KeyWindowStateTest(unittest.TestCase):
+    """#1676: the window records its phase, window-status reads it, window-close stops it."""
+    WIRE = "1585 roboforge-repair-output-c235hc " + "c" * 40
+    CHILD = r"""
+import importlib.machinery, importlib.util, sys, time
+from datetime import datetime, timezone
+loader = importlib.machinery.SourceFileLoader("mint_token", sys.argv[1])
+mt = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+loader.exec_module(mt)
+approve = (lambda: time.sleep(60)) if sys.argv[3] == "waiting" else (lambda: None)
+mt.cmd_window("-", datetime(2026, 11, 23, tzinfo=timezone.utc), minutes=1, directory=sys.argv[2],
+              gos=[sys.argv[4]], digest="d" * 64, approve=approve)
+"""
+
+    def folder(self):
+        directory = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, directory, True)
+        os.chmod(directory, 0o700)
+        return directory
+
+    def start(self, phase):
+        """A real window in its own process (SIGTERM needs the main thread), up to the phase."""
+        import time as t
+        directory = self.folder()
+        child = subprocess.Popen([sys.executable, "-I", "-c", self.CHILD, os.path.join(HERE, "mint-token"), directory, phase, self.WIRE],
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        def stop():
+            if child.poll() is None:
+                child.kill()
+            child.communicate(timeout=10)
+        self.addCleanup(stop)
+        for _ in range(500):
+            state = mt.read_window_state(directory)
+            if state and state["phase"] == phase:
+                break
+            t.sleep(0.01)
+        self.assertEqual(state["phase"], phase)
+        self.assertEqual(state["window"], child.pid)
+        return directory, child
+
+    def status(self, directory, **kwargs):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            mt.cmd_window_status(directory, **kwargs)
+        return json.loads(out.getvalue())
+
+    def close(self, directory, pid, argv=None):
+        out, code = io.StringIO(), 0
+        argv = argv or ["/opt/platform-tools/releases/x/sbin/mint-token", "--job-approval", "window", "-"]
+        with redirect_stdout(out), redirect_stderr(io.StringIO()):
+            try:
+                mt.cmd_window_close(str(pid), directory, argv_of=lambda p: argv)
+            except SystemExit as e:
+                code = e.code
+        return code, json.loads(out.getvalue())
+
+    def test_no_window_reads_none(self):
+        self.assertEqual(self.status(self.folder()), {"window_status": "none"})
+        self.assertEqual(self.status(os.path.join(self.folder(), "not-made")), {"window_status": "none"})
+
+    def test_a_waiting_window_reads_waiting_and_a_close_drops_its_code(self):
+        directory, child = self.start("waiting")
+        seen = self.status(directory)
+        self.assertEqual((seen["window_status"], seen["covers"], seen["digest"]), ("waiting", ["go " + self.WIRE], "d" * 64))
+        self.assertNotIn("approved_at", seen)
+        code, answer = self.close(directory, child.pid)
+        self.assertEqual((code, answer["window_close"], answer["was"]), (0, "closed", "waiting"))
+        out, err = child.communicate(timeout=10)
+        self.assertEqual(child.returncode, mt.WINDOW_CANCELLED)
+        self.assertEqual(json.loads(out.splitlines()[-1])["reason"], "cancelled")
+        seen = self.status(directory)
+        self.assertEqual((seen["window_status"], seen["reason"], seen["unused"]), ("closed", "cancelled", ["go " + self.WIRE]))
+        # A new window can open at once: the lock is free.
+        import fcntl
+        lock = os.open(os.path.join(directory, "lock"), os.O_RDWR)
+        self.addCleanup(os.close, lock)
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def test_an_open_window_reads_open_and_a_close_ends_its_turns(self):
+        directory, child = self.start("open")
+        seen = self.status(directory)
+        self.assertEqual((seen["window_status"], seen["used"], seen["unused"]), ("open", [], ["go " + self.WIRE]))
+        self.assertIn("approved_at", seen)
+        self.assertIn("until", seen)
+        code, answer = self.close(directory, child.pid)
+        self.assertEqual((code, answer["was"], answer["unused"]), (0, "open", ["go " + self.WIRE]))
+        child.communicate(timeout=10)
+        self.assertEqual(child.returncode, mt.WINDOW_CANCELLED)
+        self.assertFalse(os.path.lexists(os.path.join(directory, "socket")))
+        self.assertEqual(self.status(directory)["reason"], "cancelled")
+
+    def test_a_close_stops_only_the_named_live_window(self):
+        directory, child = self.start("open")
+        for pid, argv in ((child.pid + 1, None), (child.pid, ["/usr/bin/python3", "-c", "x"]),
+                          (child.pid, ["/usr/local/sbin/mint-token", "list"])):
+            with self.subTest(pid=pid, argv=argv):
+                code, answer = self.close(directory, pid, argv)
+                self.assertEqual((code, answer["window_close"]), (5, "refused"))
+        self.assertIsNone(child.poll())  # still open
+        for bad in ("0", "-1", "12a", "1" * 8):
+            with self.subTest(bad=bad), self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+                mt.cmd_window_close(bad, directory)
+
+    def test_a_killed_window_reads_gone_and_cannot_be_closed(self):
+        directory, child = self.start("waiting")
+        child.kill()
+        child.communicate(timeout=10)
+        self.assertEqual(self.status(directory)["window_status"], "gone")
+        code, _ = self.close(directory, child.pid)
+        self.assertEqual(code, 5)
+
+    def test_the_record_holds_no_key_and_a_finished_window_reads_closed(self):
+        directory = self.folder()
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            mt.cmd_window("widgets-setup", datetime(2026, 11, 15, tzinfo=timezone.utc), minutes=0, directory=directory,
+                          read_master=lambda: "synthetic-master-" + "a" * 24)
+        with open(os.path.join(directory, mt.WINDOW_STATE)) as f:
+            raw = f.read()
+        self.assertNotIn("synthetic-master", raw)
+        self.assertEqual(stat.S_IMODE(os.stat(os.path.join(directory, mt.WINDOW_STATE)).st_mode), 0o600)
+        seen = self.status(directory)
+        self.assertEqual((seen["window_status"], seen["reason"], seen["unused"]), ("closed", "time limit", ["widgets-setup"]))
+
+    def test_an_approval_that_does_not_come_reads_not_approved(self):
+        directory = self.folder()
+        with self.assertRaises(SystemExit), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            mt.cmd_window("-", datetime(2026, 11, 15, tzinfo=timezone.utc), directory=directory, gos=[self.WIRE],
+                          approve=lambda: mt.die("The code expired. Start sign-in again."))
+        self.assertEqual(self.status(directory)["reason"], "not approved")
+
+    def test_an_unsafe_record_is_refused(self):
+        directory = self.folder()
+        path = os.path.join(directory, mt.WINDOW_STATE)
+        for body, mode in (("{}", 0o600), ("not json", 0o600), ('{"phase": "open", "window": 1, "start_ticks": "1"}', 0o644)):
+            with self.subTest(body=body):
+                with open(path, "w") as f:
+                    f.write(body)
+                os.chmod(path, mode)
+                with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+                    mt.read_window_state(directory)
+        os.unlink(path)
+        os.symlink("/etc/hostname", path)
+        with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+            mt.read_window_state(directory)
+
+
 class BackupMinterTest(MintTokenTest):
     """#812 Route A: the standing backup minter, read by the gateway with no approval."""
 

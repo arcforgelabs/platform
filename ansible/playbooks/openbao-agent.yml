@@ -8,3 +8,84 @@
   gather_facts: true
   roles:
     - openbao-agent
+
+# Arc's operator client on Haven (#1676). Arc's staff sittings need an
+# owner-installed config: the client refuses a chat-made one (no private
+# audience, no host pin). This play runs on prod-forge-gateway, so the pin is
+# the gateway's own SSH host key, read here: no scan and no first-use trust.
+# Arc reads /etc/arcforge/arc-operator.json and imports
+# /usr/local/libexec/arc-operator-client.py (docs/gateway-operator-route.md).
+- name: Arc operator client config
+  hosts: prod-arc-haven
+  gather_facts: false
+  become: true
+  vars:
+    arc_operator_gateway: prod-forge-gateway.tail652898.ts.net
+    # Every Raft voter: a standby forwards the signing request to the leader.
+    arc_operator_origins:
+      - https://prod-forge-openbao.tail652898.ts.net:8200
+      - https://prod-forge-openbao-2.tail652898.ts.net:8200
+      - https://prod-forge-openbao-3.tail652898.ts.net:8200
+      - https://prod-forge-openbao-4.tail652898.ts.net:8200
+      - https://prod-forge-openbao-5.tail652898.ts.net:8200
+  tasks:
+    - name: Read the gateway's own Ed25519 host key (this machine is the gateway)
+      ansible.builtin.slurp:
+        src: /etc/ssh/ssh_host_ed25519_key.pub
+      delegate_to: localhost
+      become: false
+      register: arc_operator_host_key
+
+    - name: Keep only the key type and the key
+      ansible.builtin.set_fact:
+        arc_operator_pin: "{{ (arc_operator_host_key.content | b64decode).split()[:2] | join(' ') }}"
+
+    - name: The pin is one Ed25519 public key
+      ansible.builtin.assert:
+        that:
+          - arc_operator_pin is match('^ssh-ed25519 AAAAC3NzaC1lZDI1NTE5[A-Za-z0-9+/]{48,52}={0,2}$')
+          - arc_operator_private_audience is match('^telegram:[1-9][0-9]{4,14}$')
+        quiet: true
+
+    - name: Make the settings folder
+      ansible.builtin.file:
+        path: /etc/arcforge
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Install the reviewed operator client
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../scripts/gateway/operator-client.py"
+        dest: /usr/local/libexec/arc-operator-client.py
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Install the gateway host pin and the route settings
+      ansible.builtin.copy:
+        content: "{{ item.content }}"
+        dest: "/etc/arcforge/{{ item.name }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop:
+        - name: arc-operator-known-hosts
+          content: "[{{ arc_operator_gateway }}]:2222 {{ arc_operator_pin }}\n"
+        - name: arc-operator.json
+          content: >-
+            {{ {'machine_identity': 'prod-arc-haven',
+                'gateway_host': arc_operator_gateway,
+                'known_hosts': '/etc/arcforge/arc-operator-known-hosts',
+                'machine_token_file': '/run/openbao-agent/token',
+                'openbao_addr': arc_operator_origins,
+                'staff_issuer': 'https://prod-staff-keycloak.tail652898.ts.net:8443/realms/staff',
+                'samuel_private_audience': arc_operator_private_audience} | to_nice_json }}
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Prove the pin from Haven through an encrypted SSH key exchange (no sign-in)
+      ansible.builtin.script:
+        cmd: "../files/roboforge-verify-operator-ssh {{ arc_operator_gateway }} 2222 /etc/arcforge/arc-operator-known-hosts"
+      changed_when: false
