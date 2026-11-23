@@ -115,3 +115,27 @@ Arc wrote a read-only script: `~/.openclaw/workspace/persistence-trial/measure` 
 | 2. Goal continuation | `/goal` with three steps. Step 1 ended with a normal reply at 01:14:26 UTC. | Goal nudges started the next turns with no person message (01:14:43, 01:14:48). Pass for continuation. Arc did two steps in one turn, so the strict one-step-per-turn test rule failed, and the Goal marked itself blocked after the same blocker repeated. |
 
 Every continuation turn in these tests fell back from OpenAI to Grok with reason `auth`. The OpenAI sign-in on Haven still fails often.
+
+### OpenAI route on Haven (23 Nov)
+
+Arc compared one direct turn with the Goal and command-wake turns in the same session (read-only; `~/.openclaw/workspace/openai-route-trial/compare.json` on Haven).
+
+| Turn | OpenAI attempt | Result |
+|---|---|---|
+| Direct, 01:14:07 UTC | `openai/gpt-6.2-sol` on the Codex runtime | Success |
+| Goal follow-up, 01:14:34 UTC | `openai/gpt-6.2-sol`, rejected before any request | `No route-compatible authentication source is configured for openai`; Grok ran the turn |
+| Command wake, 01:03:23 UTC | Same | Same error; Grok ran the turn |
+
+Cause: `agents.defaults.models["openai/*"].agentRuntime.id` is `openclaw`. That sends OpenAI turns to the OpenClaw runtime, but Haven's only OpenAI sign-in is a Codex OAuth profile. Direct turns work because the session picker sets a Codex runtime override for that session. Goal follow-ups and wakes do not keep that override.
+
+Proposed fix (needs Samuel's choice; not applied): set `agents.entries.arc.models["openai/gpt-6.2-sol"].agentRuntime.id` to `codex`. An exact-model policy wins over the `openai/*` wildcard ([runtime selection](../vendor/openclaw/docs/concepts/agent-runtimes.md)). Then rerun both wake tests.
+
+### RoboForge 7-day sample (c235hc Team Gateway)
+
+RoboForge wrote `~/.openclaw/workspace/persistence-trial/measure.mjs` in its own workspace. Rerun: `node ~/.openclaw/workspace/persistence-trial/measure.mjs <startZ> <endZ> <out.json>`.
+
+| Window (UTC) | Sessions active | Goal set | Turns | Gaps over 15 min | Person | Schedule | Command wake | Goal nudge | Unknown | CI rerun / watch / dispatch |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 16 Nov 01:23 - 23 Nov 01:23 | 90 of 96 | 12 | 1,307 | 185 | 114 | 12 | 1 | 0 | 58 | 0 / 141 / 0 |
+
+No history reads failed. The two longest open gaps (about 25.7 h each, the restore test #1459 and the client-box slots #1575) both ended with a person message.
