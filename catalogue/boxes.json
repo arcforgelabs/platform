@@ -18,6 +18,6 @@
     "build": "standard",
     "price_state": "locked",
     "draft_price_aud_month": 451.82,
-    "router_budget_aud_month": 50
+    "router_budget_aud_month": 100
   }
 }
