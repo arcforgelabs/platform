@@ -43,7 +43,7 @@ variable "customer_labels" {
 
 variable "customer_metal_labels" {
   type        = set(string)
-  description = "Vultr bare metal labels that tofu/customers builds: prod-gw-<box id>-<instance> for each box with build team-server."
+  description = "Vultr labels that tofu/customers builds: prod-gw-<box id>-<instance> for each box with build team-server (bare metal) or team-cloud (instance)."
   default     = []
 }
 

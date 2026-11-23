@@ -115,14 +115,17 @@ class Identity(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout)
 
     def test_team_server_box_is_accepted(self):
-        r = self.check('prod-gw-b4x9tz-02', self.box(build='team-server'), {'users': ['ann@quarry.example'], 'administrators': []})
-        self.assertEqual(r.returncode, 0, r.stdout)
+        for build in ('team-server', 'team-cloud'):
+            r = self.check('prod-gw-b4x9tz-02', self.box(build=build), {'users': ['ann@quarry.example'], 'administrators': []})
+            self.assertEqual(r.returncode, 0, (build, r.stdout))
 
     def test_only_a_team_server_may_run_ubuntu_24_04(self):
         good = {'users': ['ann@quarry.example'], 'administrators': []}
         r = self.check('prod-gw-b4x9tz-02', self.box(build='team-server'), good, release='noble')
         self.assertEqual(r.returncode, 0, r.stdout)
         self.assertNotEqual(self.check('prod-gw-b4x9tz-02', self.box(), good, release='noble').returncode, 0)
+        # A team cloud box is a Vultr instance: it runs 26.04 like any box.
+        self.assertNotEqual(self.check('prod-gw-b4x9tz-02', self.box(build='team-cloud'), good, release='noble').returncode, 0)
         self.assertNotEqual(self.check('prod-gw-b4x9tz-02', self.box(build='team-server'), good, release='jammy').returncode, 0)
 
     def test_refused(self):
@@ -159,11 +162,12 @@ class Rendered(unittest.TestCase):
         box = {'id': 'b4x9tz', 'login': 'arcforge', 'agent_name': 'Sales', 'support_email': 'support@arcforge.example'}
         users = {'users': ['ann@quarry.example'], 'administrators': ['ann@quarry.example']}
         standard = self.render_all(box, users)
-        team = self.render_all(box | {'build': 'team-server'}, users)
         self.assertNotIn('worktreeRoot', standard)
-        self.assertEqual(team['worktreeRoot'], '/srv/openclaw-worktrees')
-        # Nothing else differs: the same sign-in, users and roles as any box.
-        self.assertEqual({k: v for k, v in team.items() if k != 'worktreeRoot'}, standard)
+        for build in ('team-server', 'team-cloud'):
+            team = self.render_all(box | {'build': build}, users)
+            self.assertEqual(team['worktreeRoot'], '/srv/openclaw-worktrees')
+            # Nothing else differs: the same sign-in, users and roles as any box.
+            self.assertEqual({k: v for k, v in team.items() if k != 'worktreeRoot'}, standard)
         self.assertEqual(self.render_all(box | {'build': 'metal'}, users), standard)
 
     def test_arcforge_box(self):

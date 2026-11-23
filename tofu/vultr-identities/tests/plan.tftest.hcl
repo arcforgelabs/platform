@@ -47,11 +47,11 @@ run "three_service_users" {
     condition = (
       vultr_user.service["customers-read"].acl == toset(["subscriptions_view"]) &&
       output.placement["customers-read"].env_file == "plan/customers.env" &&
-      !contains(vultr_user.service["customers"].acl, "firewall") &&
+      contains(vultr_user.service["customers"].acl, "firewall") &&
       output.placement["customers"].env_file == "apply/customers.env" &&
       output.placement["customers"].env_name == "TF_VAR_vultr_api_key"
     )
-    error_message = "tofu/customers gets a read key for plans and a build key for applies, each as TF_VAR_vultr_api_key."
+    error_message = "tofu/customers gets a read key for plans and a build key (with firewall, for team-cloud boxes) for applies, each as TF_VAR_vultr_api_key."
   }
 
   assert {

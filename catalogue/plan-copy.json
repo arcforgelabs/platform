@@ -4,5 +4,8 @@
   },
   "team-server": {
     "summary": "An AI assistant for every person on your team."
+  },
+  "team": {
+    "summary": "An AI assistant for your whole team."
   }
 }

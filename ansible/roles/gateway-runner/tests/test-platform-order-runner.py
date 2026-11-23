@@ -64,6 +64,18 @@ def team_plan(box, extra=(), module="team_server"):
     ]}
 
 
+def cloud_plan(box, extra=()):
+    p = f'module.team_cloud["{box}"].'
+    return {"resource_changes": [
+        change(p + "vultr_instance.gateway", ["create"], "vultr_instance"),
+        change(p + "vultr_firewall_group.gateway", ["create"], "vultr_firewall_group"),
+        change(p + "vultr_block_storage.worktrees", ["create"], "vultr_block_storage"),
+        change(p + "random_bytes.tunnel_secret", ["create"], "random_bytes"),
+        change(p + 'module.edge.cloudflare_r2_bucket.backups', ["create"], "cloudflare_r2_bucket"),
+        *extra,
+    ]}
+
+
 def box_plan(box, extra=()):
     p = f'module.gateway["{box}"].'
     return {"resource_changes": [
@@ -348,6 +360,8 @@ class Plans(unittest.TestCase):
 
     def test_each_build_type_has_its_own_exact_plan_list(self):
         self.assertEqual(len(r.check_customers_plan(team_plan("b4x9tz"), "b4x9tz", TEAM)), 3)
+        # Plan Team: one Vultr instance, its firewall group and its worktree volume.
+        self.assertEqual(len(r.check_customers_plan(cloud_plan("b4x9tz"), "b4x9tz", "team-cloud")), 5)
         refused = [
             (team_plan("b4x9tz"), "standard"),
             (box_plan("b4x9tz"), TEAM),
@@ -356,6 +370,11 @@ class Plans(unittest.TestCase):
             (box_plan("b4x9tz", [change('module.gateway["b4x9tz"].vultr_bare_metal_server.gateway', ["create"], "vultr_bare_metal_server")]), "standard"),
             (team_plan("b4x9tz", [change('module.team_server["b4x9tz"].vultr_instance.x', ["create"], "vultr_instance")]), TEAM),
             (team_plan("b4x9tz"), "metal"),
+            (cloud_plan("b4x9tz"), TEAM),
+            (cloud_plan("b4x9tz"), "standard"),
+            (team_plan("b4x9tz", module="team_cloud"), "team-cloud"),
+            (cloud_plan("b4x9tz", [change('module.team_cloud["b4x9tz"].vultr_bare_metal_server.gateway', ["create"], "vultr_bare_metal_server")]), "team-cloud"),
+            (cloud_plan("b4x9tz", [change('module.team_cloud["b4x9tz"].module.host.linode_instance.gateway', ["create"], "linode_instance")]), "team-cloud"),
         ]
         for plan, build in refused:
             with self.subTest(build=build), self.assertRaises(Refused):

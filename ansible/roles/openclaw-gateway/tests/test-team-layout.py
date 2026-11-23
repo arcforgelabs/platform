@@ -101,6 +101,23 @@ class Plan(unittest.TestCase):
         self.assertEqual((got['action'], got['fstab']), ('mount', '/var/lib/openclaw-worktrees.img /srv/openclaw-worktrees btrfs loop,noatime 0 0'))
         self.assertNotIn('mkfs', got)
 
+    def test_a_team_cloud_box_gets_btrfs_on_its_one_block_volume_only_with_the_flag(self):
+        # tofu/modules/team-cloud: one root disk plus one empty Vultr block volume.
+        cloud = {'blockdevices': [disk('vda', [part('vda1', 120 * GIB, fstype='ext4', mount='/')], size=120 * GIB),
+                                  disk('vdb', size=40 * GIB)]}
+        got = layout.plan(cloud, 100 * GIB, None, single_volume=True)
+        self.assertEqual((got['layout'], got['action']), ('block-volume', 'make'))
+        self.assertEqual(got['mkfs'], ['mkfs.btrfs', '--label', 'openclaw-worktrees', '/dev/vdb'])
+        self.assertEqual(got['fstab'], 'LABEL=openclaw-worktrees /srv/openclaw-worktrees btrfs noatime 0 0')
+        self.assertNotIn('image', got)
+        self.assertEqual(layout.plan(cloud, 100 * GIB, None)['action'], 'refuse')
+        # A volume that holds anything, or two volumes of other sizes, is never formatted.
+        used = {'blockdevices': cloud['blockdevices'][:1] + [disk('vdb', size=40 * GIB, fstype='ext4')]}
+        self.assertEqual(layout.plan(used, 100 * GIB, None, single_volume=True)['action'], 'refuse')
+        # Made once, it is mounted on the next run and never made again.
+        made = {'blockdevices': cloud['blockdevices'][:1] + [disk('vdb', size=40 * GIB, fstype='btrfs', label='openclaw-worktrees')]}
+        self.assertEqual(layout.plan(made, 100 * GIB, None, single_volume=True)['action'], 'mount')
+
     def test_no_root_disk_is_refused(self):
         self.assertEqual(layout.plan({'blockdevices': []}, 0, None, image_gib=100)['action'], 'refuse')
 
@@ -112,7 +129,9 @@ class Tasks(unittest.TestCase):
         self.assertLess(files.index('team-disks.yml'), files.index('team-layout.yml'))
         self.assertLess(files.index('team-layout.yml'), files.index('team-storage.yml'))
         step = next(task for task in preflight if task['ansible.builtin.import_tasks'] == 'team-layout.yml')
-        self.assertEqual(step['when'], "(openclaw_gateway_customer | default({})).build | default('standard') == 'team-server'")
+        self.assertEqual(step['when'], "(openclaw_gateway_customer | default({})).build | default('standard') in ['team-server', 'team-cloud']")
+        plan_cmd = yaml.safe_load((ROLE / 'tasks/team-layout.yml').read_text())[0]['ansible.builtin.script']['cmd']
+        self.assertIn("' --single-volume' if (openclaw_gateway_customer | default({})).build | default('standard') == 'team-cloud' else ''", plan_cmd)
         self.assertEqual(yaml.safe_load((ROLE / 'defaults/main.yml').read_text())['openclaw_gateway_team_worktrees_image_gib'], 400)
 
     def test_a_refusal_stops_before_any_change_and_mkfs_has_no_force(self):
