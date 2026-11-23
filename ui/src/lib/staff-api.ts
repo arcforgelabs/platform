@@ -31,6 +31,14 @@ export type Adopted = {
   }
 }
 
+// A staff big action goes through the step-up path (worker/staff.ts). The
+// Worker answers 403 "step-up needed" until the person opens this address,
+// signs in again with a security key, and comes back to the page. The
+// step-up then lasts 15 minutes.
+export const STEP_UP_NEEDED = 'step-up needed'
+export const stepUpHref = (back: string) =>
+  `/api/staff/high/ready?to=${encodeURIComponent(back)}`
+
 export function useAdoptions() {
   return useQuery({
     queryKey: ['adoptions'],
@@ -44,7 +52,7 @@ export function useAdopt() {
   const client = useQueryClient()
   return useMutation({
     mutationFn: (input: AdoptInput) =>
-      sendJson<Adopted>('POST', '/api/staff/adoptions', input),
+      sendJson<Adopted>('POST', '/api/staff/high/adoptions', input),
     onSuccess: () => client.invalidateQueries({ queryKey: ['adoptions'] }),
   })
 }

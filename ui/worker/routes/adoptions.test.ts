@@ -5,7 +5,8 @@ import type { AccountsDirectory, Role } from '../keycloak'
 import { claimAdoptedOrders } from './adoptions'
 
 // The adoption route against an in-memory table, a stub directory and a
-// stub Stripe read. Only an Owner of the staff account may adopt; one
+// stub Stripe read. Only a staff admin (an Owner of the staff account),
+// after the step-up, may adopt; one
 // subscription gives one order; the order has no buyer until the invited
 // Owner visits.
 let sub: OutsideSubscription
@@ -65,10 +66,17 @@ function table() {
   return { db: db as unknown as D1Database, writes, taken }
 }
 
-async function post(role: Role | null, body: unknown, t = table()) {
+async function post(
+  role: Role | null,
+  body: unknown,
+  t = table(),
+  opts: { amr?: string[]; path?: string; support?: boolean } = {}
+) {
   const made: unknown[][] = []
   const dir = {
     roleOf: async (account: string) => (account === STAFF ? role : null),
+    inGroup: async (account: string, _uid: string, path: string) =>
+      account === STAFF && path === 'staff/support' && !!opts.support,
     members: async (account: string) =>
       account === 'c9x8w7'
         ? [{ uid: OWNER, email: 'o@x.example', name: 'o', role: 'owner' }]
@@ -83,12 +91,13 @@ async function post(role: Role | null, body: unknown, t = table()) {
     CLAWS: {} as KVNamespace,
     ACCESS_TEAM_DOMAIN: 'https://team.cloudflareaccess.com',
     ACCESS_AUD: 'aud',
+    STEP_UP_AUD: 'step-aud',
     CONSOLE_ORIGIN: ORIGIN,
     STAFF_ACCOUNT_ID: STAFF,
     CHECKOUT_DB: t.db,
   }
   const res = await handleApi(
-    new Request(`${ORIGIN}/api/staff/adoptions`, {
+    new Request(`${ORIGIN}${opts.path ?? '/api/staff/high/adoptions'}`, {
       method: 'POST',
       headers: { origin: ORIGIN, 'content-type': 'application/json' },
       body: JSON.stringify(body),
@@ -100,6 +109,7 @@ async function post(role: Role | null, body: unknown, t = table()) {
         name: 'me',
         uid: ME,
         orgs: [],
+        amr: opts.amr ?? ['pwd', 'hwk'],
       }),
       directory: dir,
     }
@@ -126,17 +136,29 @@ beforeEach(() => {
 })
 
 describe('staff adoptions', () => {
-  it('lets only an Owner of the staff account adopt', async () => {
-    for (const [role, status] of [
-      [null, 404],
-      ['member', 403],
-      ['admin', 403],
+  it('lets only a staff admin adopt, after the step-up', async () => {
+    for (const [role, status, support] of [
+      [null, 404, false],
+      ['member', 404, false],
+      ['admin', 404, false],
+      ['member', 403, true],
     ] as const) {
-      const r = await post(role, BODY)
+      const r = await post(role, BODY, table(), { support })
       expect(r.status).toBe(status)
       expect(r.made).toEqual([])
       expect(r.writes).toEqual([])
     }
+    // An Owner whose step-up sign-in used no security key.
+    const noKey = await post('owner', BODY, table(), { amr: ['pwd', 'otp'] })
+    expect(noKey.status).toBe(403)
+    expect(noKey.body).toEqual({ error: 'step-up needed' })
+    expect(noKey.writes).toEqual([])
+    // The plain path never adopts, whatever the sign-in.
+    const plain = await post('owner', BODY, table(), {
+      path: '/api/staff/adoptions',
+    })
+    expect(plain.status).toBe(405)
+    expect(plain.made).toEqual([])
   })
 
   it('makes an invited account and an order with no buyer yet', async () => {

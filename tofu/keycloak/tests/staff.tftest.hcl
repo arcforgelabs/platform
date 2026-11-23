@@ -121,3 +121,22 @@ run "signin_rules" {
     error_message = "Access gets amr; a security key step names hwk; every step keeps its name for the session."
   }
 }
+
+run "staff_step_up" {
+  command = plan
+  assert {
+    condition = (keycloak_authentication_execution.step_up_password.authenticator == "auth-username-password-form" &&
+      keycloak_authentication_execution.step_up_password.requirement == "REQUIRED" &&
+      keycloak_authentication_execution.step_up_key.authenticator == "webauthn-authenticator" &&
+      keycloak_authentication_execution.step_up_key.requirement == "REQUIRED" &&
+    keycloak_authentication_execution_config.step_up_amr["key"].config["default.reference.value"] == "hwk")
+    error_message = "The step-up flow asks for the password and a security key every time, with no cookie step, and names the key hwk."
+  }
+  assert {
+    condition = (keycloak_openid_client.cloudflare_access_step_up.client_id == "cloudflare-access-step-up" &&
+      !keycloak_openid_client.cloudflare_access_step_up.direct_access_grants_enabled &&
+      cloudflare_zero_trust_access_identity_provider.arcforge_step_up.name == "Arc Forge step-up" &&
+    contains(cloudflare_zero_trust_access_identity_provider.arcforge_step_up.config.claims, "amr"))
+    error_message = "Access signs staff in for a step-up through its own client and login method, with amr."
+  }
+}

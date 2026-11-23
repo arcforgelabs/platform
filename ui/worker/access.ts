@@ -15,6 +15,11 @@ export type Identity = {
   // pwd, otp (code app), hwk (security key or passkey). Empty when the
   // sign-in did not say.
   amr?: string[]
+  // This request came through the step-up Access app (path
+  // /api/staff/high, a fresh sign-in) and the sign-in used a security key.
+  // Set by index.ts, never from a claim. Staff big actions need it
+  // (staff.ts).
+  stepUp?: boolean
 }
 
 const AMR = ['pwd', 'otp', 'hwk']
