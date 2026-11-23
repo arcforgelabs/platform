@@ -1041,6 +1041,62 @@ function mayRemove(caller, target) {
 }
 __name(mayRemove, "mayRemove");
 
+// worker/box-status.ts
+var NOW = 'max by (box) (last_over_time(probe_success{collector="alloy-status"}[3m]))';
+var SEEN = 'max by (box) (last_over_time(up{collector="alloy-status"}[1d]))';
+function parseRead(raw) {
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw);
+    if (typeof v.url === "string" && /^https:\/\/[a-z0-9.-]+\/api\/prom$/.test(v.url) && typeof v.user === "string" && typeof v.token === "string")
+      return v;
+  } catch {
+  }
+  return null;
+}
+__name(parseRead, "parseRead");
+async function query(read, promql, fetcher) {
+  const res = await fetcher(
+    `${read.url}/api/v1/query?query=${encodeURIComponent(promql)}`,
+    {
+      headers: {
+        authorization: `Basic ${btoa(`${read.user}:${read.token}`)}`,
+        accept: "application/json"
+      },
+      signal: AbortSignal.timeout(3e3)
+    }
+  );
+  if (!res.ok) throw new Error(`grafana ${res.status}`);
+  const body6 = await res.json();
+  const out = /* @__PURE__ */ new Map();
+  for (const r of body6.data?.result ?? []) {
+    const box = r.metric?.box;
+    const value = Number(r.value?.[1]);
+    if (box && Number.isFinite(value)) out.set(box, value);
+  }
+  return out;
+}
+__name(query, "query");
+async function boxStatuses(env, boxes, fetcher = fetch) {
+  const out = /* @__PURE__ */ new Map();
+  const read = parseRead(env.BOX_STATUS_READ);
+  if (!read || boxes.length === 0) return out;
+  try {
+    const [now, seen] = await Promise.all([
+      query(read, NOW, fetcher),
+      query(read, SEEN, fetcher)
+    ]);
+    for (const box of boxes) {
+      if (now.get(box) === 1) out.set(box, "online");
+      else if (now.has(box) || seen.has(box)) out.set(box, "offline");
+    }
+  } catch {
+    return /* @__PURE__ */ new Map();
+  }
+  return out;
+}
+__name(boxStatuses, "boxStatuses");
+
 // worker/routes/context.ts
 var headers = {
   "content-type": "application/json; charset=utf-8",
@@ -23478,7 +23534,7 @@ var POINT = "(\\d{8}T\\d{6}Z-[0-9a-f]{8}\\.tar\\.gz)";
 var UUID2 = "([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})";
 var LIST2 = /^\/api\/backups$/;
 var SCHEDULE = new RegExp(`^/api/backups/${BOX}$`);
-var NOW = new RegExp(`^/api/backups/${BOX}/now$`);
+var NOW2 = new RegExp(`^/api/backups/${BOX}/now$`);
 var RESTORE = new RegExp(`^/api/backups/${BOX}/restore$`);
 var ONE = new RegExp(`^/api/backups/${BOX}/${POINT}$`);
 var EXPORT = new RegExp(`^/api/claws/${BOX}/export$`);
@@ -23779,7 +23835,7 @@ var handleBackups = /* @__PURE__ */ __name(async (request, ctx) => {
   const m = {
     list: LIST2.exec(path),
     schedule: SCHEDULE.exec(path),
-    now: NOW.exec(path),
+    now: NOW2.exec(path),
     restore: RESTORE.exec(path),
     one: ONE.exec(path),
     exp: EXPORT.exec(path),
@@ -25571,10 +25627,15 @@ async function builtIn(url, env, ctx) {
     case "/api/me/claws": {
       const records = parseClaws(await env.CLAWS.get("claws"));
       const on = dir && identity.uid ? await boxesOn(dir, identity.uid, records) : [];
+      const claws = clawsFor(identity.email, records, on);
+      const live = await boxStatuses(
+        env,
+        claws.map((c) => c.name)
+      );
       return json({
         claws: await withAppearances(
           env.CHECKOUT_DB,
-          clawsFor(identity.email, records, on),
+          claws.map((c) => ({ ...c, status: live.get(c.name) ?? c.status })),
           records
         )
       });
