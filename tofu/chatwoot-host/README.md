@@ -97,8 +97,13 @@ The Cloudflare tokens (platform-stack-setup `chatwoot-host`):
 By its own Deploy record, at the reviewed main SHA, with Samuel's go. The
 existing Arc routes, in this order:
 
-1. Role run at main (installs the `chatwoot-host` wires and the
-   `chatwoot-deploy` key).
+1. A gateway runner release with this stack's admission. The gateway
+   runs a pinned release (`platform_runner_release` in
+   `ansible/inventory/hosts.yml`), not main's copies of its tools, so a
+   pull request adds a release that carries main's `platform-tofu`,
+   `platform-reviewed-apply`, `platform-key-window`, `mint-token` and
+   operator lines, and selects it. Then the role run at main (it also
+   installs the `chatwoot-deploy` key).
 2. `1166 order-state-buckets SHA`: `tofu/bootstrap` makes
    `arcforge-platform-tfstate-chatwoot-host`.
 3. `1196 stack-state-key-chatwoot-host SHA`: the ciphertext goes into

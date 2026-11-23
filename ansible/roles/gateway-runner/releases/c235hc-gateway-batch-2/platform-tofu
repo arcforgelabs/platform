@@ -1,0 +1,919 @@
+#!/usr/bin/env bash
+# Run OpenTofu for one platform stack on prod-forge-gateway. Root only.
+#
+#   platform-tofu plan  tofu/<stack>          root or an operator, from any
+#                                             checkout
+#   platform-tofu apply tofu/<stack> <main commit>
+#                                             root or an operator, interactive:
+#                                             plan, ask, apply, from that commit
+#                                             of main, never from the checkout
+#   platform-tofu apply tofu/github <main commit> --clawhub-allowlist-only
+#                                             apply only the pinned ClawHub entry
+#   platform-tofu tofu  tofu/<stack> <args>   root: any tofu command, write keys
+#   platform-tofu output tofu/<stack>         root, from a script too, in a
+#                                             root-only tree only: init, then
+#                                             `tofu output -json` (mint scripts)
+#   platform-tofu roboforge-binding-input    root job; read only gateways in box-c235hc
+#   platform-tofu c0test-health-inputs       root job, reviewed root-only tree;
+#                                             read the fixed target and its Access token
+#   platform-tofu list-outputs tofu/<stack>   root or an operator, in the plan
+#                                             sandbox: init, then plain
+#                                             `tofu output`; a sensitive value
+#                                             shows as <sensitive>
+#   platform-tofu destroy-target tofu/<stack> <address> <main commit>
+#                                             root or an operator, interactive:
+#                                             destroy one resource only, from
+#                                             that commit of main (the
+#                                             operators' delete)
+#   platform-tofu new-state-key tofu/<stack>
+#                                             root: print a new encrypted
+#                                             secrets/tofu-state/<stack>.sops.yaml
+#
+# tofu/customers@box-<box id> in place of tofu/<stack> is the own state of one
+# customer box (an OpenTofu workspace of tofu/customers; its README, One
+# state for each box). It has its own host lock, so boxes build side by side.
+# Every mode but new-state-key takes it: the stack has one state passphrase.
+#
+# <main commit> is a full 40-character commit that is on main. Give main's
+# newest commit unless the Deploy record names another: an older commit runs
+# too, but it puts older settings back and can plan deletes. apply and
+# destroy-target never run the caller's checkout (#1306 step 1b; the idea is
+# from PR #484). Before they read any credential they fetch that commit from
+# GitHub into a new root-only folder on disk (platform-tofu-source, under
+# /var/lib/platform-tofu-source), print the commit, and run OpenTofu there.
+# A file that is only in the checkout (an override file, a local .tfvars) is
+# not used. A branch name, "main", a short commit or a commit that is not on
+# main stops the run. A commit behind the last one applied to that state
+# stops it too (the floor, /var/lib/platform-tofu-applied; #1312). Only a
+# root caller with PLATFORM_TOFU_OLDER_COMMIT=<that commit> may go back.
+#
+# plan treats the checkout as untrusted: a pull request can change any file,
+# and `tofu plan` runs provider code from it. So OpenTofu runs in a throwaway
+# systemd unit as a dynamic user that owns nothing on this host. The checkout
+# goes to the unit as a tar stream on stdin; nothing is bound by path. The
+# unit cannot see /etc/arcforge, sees an empty read-only /run (only its
+# credentials and the DNS stub's resolv.conf are bound in), may open only
+# IPv4, IPv6 and Unix sockets (OpenTofu talks to each provider over a Unix
+# socket in the unit's private /tmp), cannot connect to loopback, private
+# networks or this host's own addresses, and gets two systemd credentials:
+# the stack's read-only keys (plan/<stack>.env) and that stack's own state
+# passphrase. A plan never gets a write key.
+#
+# apply, destroy-target and tofu use the stack's write keys
+# (apply/<stack>.env). tofu runs only as root from a root shell or a root job,
+# in that job's own tree of main; output runs only in a root-only tree (a
+# root job's tree of main); plan and list-outputs send the caller's tree to
+# the sandbox; new-state-key reads only the checkout's .sops.yaml.
+#
+# Credentials, root:root 0600 in /etc/arcforge/secrets/platform/:
+#   plan/<stack>.env, apply/<stack>.env   KEY=value lines, names in the
+#       allowlist below. GITHUB_APP_PERMISSIONS=administration=read (for
+#       example) mints a GitHub App token for the job instead of storing one.
+# The gateway's SOPS key, /etc/arcforge/secrets/sops/platform.agekey (made by
+# hand once, gateway-runner README), decrypts
+# /etc/arcforge/platform/tofu-state/<stack>.sops.yaml.
+#
+# Before it runs anything as root, it checks that every directory on PATH,
+# and every tool it calls, is root-owned and not writable by anyone else.
+set -euo pipefail
+umask 077
+export PATH=/opt/platform-tools/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+SECRETS=/etc/arcforge/secrets/platform
+SOPS_KEY=/etc/arcforge/secrets/sops/platform.agekey
+CONFIG=/etc/arcforge/platform
+# The tool shelf this file runs from (/opt/platform-tools/releases/<id>),
+# else /usr/local: a run calls only the tools of its own shelf, so a role run
+# that fills a new shelf never changes the tools of a run that is running.
+TOOLS=/usr/local
+case "$(readlink -f "${BASH_SOURCE[0]}")" in
+  /opt/platform-tools/releases/*/sbin/platform-tofu)
+    shelf="$(readlink -f "${BASH_SOURCE[0]}")"; shelf="${shelf%/sbin/platform-tofu}"
+    [[ "${shelf#/opt/platform-tools/releases/}" =~ ^[0-9a-f]{40}$ ]] && TOOLS="$shelf" ;;
+esac
+LIBEXEC="$TOOLS/libexec/platform-runner"
+# Root-only (0700, made by tmpfiles.d): no job can pre-create a lock or plant
+# a link that root then writes through.
+LOCK_DIR=/run/platform-tofu
+SOURCE_DIR=/var/lib/platform-tofu-source
+# The last commit applied to each state, one file each (main_source).
+APPLIED_DIR=/var/lib/platform-tofu-applied
+applied=""
+ALLOWED='^(CLOUDFLARE_API_TOKEN|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|GITHUB_TOKEN|GITHUB_OWNER|TAILSCALE_OAUTH_CLIENT_ID|TAILSCALE_OAUTH_CLIENT_SECRET|VULTR_API_KEY|KEYCLOAK_CLIENT_ID|KEYCLOAK_CLIENT_SECRET|KEYCLOAK_ACCESS_TOKEN|GRAFANA_AUTH|GRAFANA_CLOUD_ACCESS_POLICY_TOKEN|TF_VAR_[a-z0-9_]+)$'
+
+die() { echo "platform-tofu: $*" >&2; exit 1; }
+usage() { sed -n '2,43p' "$0" >&2; exit 2; }
+
+[ "$(id -u)" = 0 ] || die "run as root"
+
+# A path is trusted when it and each directory above it are root-owned and
+# not writable by group or others. Symlinks are resolved first.
+trusted() {
+  local p owner mode
+  p="$(readlink -f -- "$1")" || die "cannot resolve $1"
+  while :; do
+    read -r owner mode < <(stat -c '%u %a' -- "$p") || die "cannot stat $p"
+    if [ "$owner" != 0 ] || (((8#$mode & 8#022) != 0)); then
+      die "$p is not root-owned and closed to others; refusing to run as root"
+    fi
+    [ "$p" = / ] && break
+    p="$(dirname -- "$p")"
+  done
+}
+check_path() {
+  local dir tool dirs
+  IFS=: read -r -a dirs <<<"$PATH"
+  for dir in "${dirs[@]}"; do
+    if [ -e "$dir" ]; then trusted "$dir"; fi
+  done
+  for tool in tofu sops age-plugin-yubikey openssl python3 systemd-run systemctl flock; do
+    if tool="$(command -v "$tool")"; then trusted "$tool"; fi
+  done
+  trusted "$0"
+  if [ -e "$LIBEXEC" ]; then trusted "$LIBEXEC"; fi
+}
+check_path
+mode="${1:-}"
+
+tmp="$(mktemp -d /run/platform-tofu.XXXXXX)"
+# The tree that apply and destroy-target fetch (main_source). Empty until then.
+src=""
+trap 'rm -rf "$tmp" "$src"' EXIT
+
+# One stack's state passphrase, decrypted with the gateway's SOPS key.
+# Each stack has its own file, so a plan gets only its own stack's key.
+state_passphrase() { # <stack name> <out file>
+  local file="$CONFIG/tofu-state/$1.sops.yaml"
+  [ -f "$file" ] || die "no $file; see tofu/bootstrap/README.md, state keys"
+  (cd / && SOPS_AGE_KEY_FILE="$SOPS_KEY" \
+    sops decrypt --extract '["passphrase"]' "$file") >"$2"
+}
+
+# The stack's credentials, as an env file with allowlisted names only.
+credentials() { # <plan|apply> <stack name> <out file>
+  local file="$SECRETS/$1/$2.env" key value token rc=0 own=false
+  if [ "${PLATFORM_TOFU_JOB:-}" = gateway-widgets ] && [ "$2" = bootstrap ]; then
+    file="$SECRETS/gateway-widgets-job/bootstrap.env" own=true
+  fi
+  if [ "${PLATFORM_TOFU_JOB:-}" = order-setup ] && [ "$2" = bootstrap ]; then
+    file="$SECRETS/order-setup-job/bootstrap.env" own=true
+  fi
+  # A stack that main switched to OpenBao (docs/stack-keys.md): its keys come
+  # from there, to the same root-only file in /run. After the switch a
+  # refused read stops the run; the old key file is never a fallback. A job
+  # with a key file of its own (above) keeps that file: it is not the stack's.
+  if ! $own && { [ -e "$CONFIG/stack-key-sources.json" ] || [ -L "$CONFIG/stack-key-sources.json" ]; }; then
+    "$LIBEXEC/platform-stack-keys" "$1" "$2" "$ALLOWED" >"$3.source" || rc=$?
+    case "$rc" in
+      0) file="$3.source" ;;
+      3) ;; # not switched: the stack's key file, below
+      *) die "OpenBao gave no $1 keys for $2; a switched stack never reads its old key file" ;;
+    esac
+  fi
+  [ -f "$file" ] || die "no $file; the stack has no $1 keys on this host"
+  : >"$3"
+  while IFS='=' read -r key value; do
+    case "$key" in '' | '#'*) continue ;; esac
+    if [ "$key" = GITHUB_APP_PERMISSIONS ]; then
+      if [ "$1" = plan ] && [[ "$value" == *=write* ]]; then
+        die "$file asks for a write permission; plan keys are read-only"
+      fi
+      token="$("$LIBEXEC/platform-github-token" "$value")" || die "GitHub token mint failed"
+      [ -n "$token" ] || die "GitHub token mint returned nothing"
+      printf 'GITHUB_TOKEN=%s\n' "$token" >>"$3"
+      continue
+    fi
+    if [ "$key" = PLAN_REFRESH ]; then
+      # A plan with no provider reads: the stack's plan keys can then be its
+      # own state bucket's read key and nothing else (tofu/bootstrap).
+      if [ "$1" != plan ] || [ "$value" != false ]; then
+        die "$file: PLAN_REFRESH=false is the only form, and only in plan keys"
+      fi
+    else
+      [[ "$key" =~ $ALLOWED ]] || die "$file: $key is not an allowed name"
+    fi
+    printf '%s=%s\n' "$key" "$value" >>"$3"
+  done <"$file"
+}
+
+stack_name() { # tofu/<a>[/<b>] -> <a>[-<b>]
+  [[ "${1:-}" =~ ^tofu/[a-z0-9][a-z0-9-]*(/[a-z0-9][a-z0-9-]*)?$ ]] ||
+    die "the stack must look like tofu/<name>, not '${1:-}'"
+  local name="${1#tofu/}"
+  echo "${name//\//-}"
+}
+
+# Write the checkout as a tar stream to stdout, without .git.
+pack() { # <dir>
+  tar -C "$1" --exclude=./.git -cf - .
+}
+
+# The deny list for the plan unit, as address prefixes only. The role's
+# ip-deny file starts with systemd's keywords (localhost, link-local,
+# multicast). A unit file accepts them in a list, but `systemd-run -p` in
+# systemd 255 accepts a keyword only on its own ("Failed to parse IP address
+# prefix: localhost"), so each keyword becomes the prefixes it stands for.
+deny_prefixes() {
+  local word out=()
+  for word in $(<"$CONFIG/ip-deny"); do
+    case "$word" in
+      localhost) out+=(127.0.0.0/8 ::1/128) ;;
+      link-local) out+=(169.254.0.0/16 fe80::/64) ;;
+      multicast) out+=(224.0.0.0/4 ff00::/8) ;;
+      any) die "ip-deny must not deny any" ;;
+      *[!0-9a-fA-F.:/]*) die "ip-deny: $word is not an address prefix or a known keyword" ;;
+      *) out+=("$word") ;;
+    esac
+  done
+  [ ${#out[@]} -gt 0 ] || die "ip-deny is empty"
+  echo "${out[*]}"
+}
+
+# Global, so the EXIT trap can still read it after plan() returns.
+unit=""
+
+# Start a plan of one stack in a throwaway unit, with the credentials in
+# $tmp; the sandbox does the rest.
+sandbox() { # <plan> <stack> <stack name> <checkout>
+  local what="$1" stack="$2" name="$3" src="$4" deny
+  deny="$(deny_prefixes)"
+  unit="platform-$what-$name-$(date +%s)-$$"
+  trap 'if [ -n "$unit" ]; then systemctl stop "$unit" 2>/dev/null || true; fi; rm -rf "$tmp"' EXIT
+  # No path goes to systemd, so nothing can change between a check and a
+  # bind. tar keeps a symlink as a link and never follows it.
+  pack "$src" | systemd-run --quiet --wait --pipe --collect --service-type=exec \
+    --unit="$unit" \
+    -p DynamicUser=yes \
+    -p LoadCredential="provider:$tmp/provider.env" \
+    -p LoadCredential="state-passphrase:$tmp/state-passphrase" \
+    -p InaccessiblePaths=/etc/arcforge \
+    -p InaccessiblePaths=-/etc/openbao-agent \
+    -p TemporaryFileSystem=/run:ro \
+    -p BindReadOnlyPaths=/run/systemd/resolve/stub-resolv.conf \
+    -p InaccessiblePaths=-/var/lib/tailscale \
+    -p ProtectSystem=strict -p ProtectHome=yes -p PrivateTmp=yes -p PrivateDevices=yes \
+    -p NoNewPrivileges=yes -p CapabilityBoundingSet= -p RestrictSUIDSGID=yes \
+    -p ProtectKernelTunables=yes -p ProtectKernelModules=yes -p ProtectKernelLogs=yes \
+    -p ProtectControlGroups=yes -p ProtectClock=yes -p ProtectHostname=yes \
+    -p RestrictNamespaces=yes -p LockPersonality=yes -p RestrictRealtime=yes \
+    -p SystemCallArchitectures=native \
+    -p RestrictAddressFamilies="AF_INET AF_INET6 AF_UNIX" \
+    -p IPAddressAllow=127.0.0.53/32 \
+    -p IPAddressDeny="$deny" \
+    -p MemoryMax=1G -p CPUWeight=50 -p TasksMax=256 -p RuntimeMaxSec=1200 \
+    "$LIBEXEC/platform-tofu-sandbox" "$what" "$stack" ${workspace:+"$workspace"}
+}
+
+plan() {
+  [ $# -eq 1 ] || usage
+  local stack="$1" name src
+  name="$(stack_name "$stack")"
+  src="$(pwd -P)"
+  role_shared # plans share a stack, but never overlap a role run
+  state_passphrase "$name" "$tmp/state-passphrase"
+  credentials plan "$name" "$tmp/provider.env"
+  sandbox plan "$stack" "$name" "$src"
+}
+
+# The order runner (platform-order-runner, platform#1078) runs root mode
+# "tofu" with no terminal, as PLATFORM_TOFU_JOB=order-runner, but only for
+# the own state of one box (tofu/customers@box-<box id>) and tofu/console,
+# and only these four commands: init, a plan saved to its own state folder,
+# show -json of that file, and apply of that saved file. Its own checks read
+# the saved plan before it applies it, so no other tofu command and no other
+# stack is open to it. The shared state of tofu/customers (the support group,
+# the build token, the boxes built before) is never open to it.
+order_runner_ok=0
+# >>> order-runner-args
+order_runner_args() { # <stack> <tofu args...>: return 0 only for an allowed command
+  local stack="$1" plan='/var/lib/platform-order-runner/[a-z0-9-]+\.tfplan'
+  shift
+  case "$stack" in
+    tofu/customers) [ -n "${workspace:-}" ] || return 1 ;;
+    tofu/console) [ -z "${workspace:-}" ] || return 1 ;;
+    *) return 1 ;;
+  esac
+  local a IFS=' '
+  for a in "$@"; do [[ "$a" =~ [[:space:]] ]] && return 1; done
+  [[ "$*" =~ ^init\ -input=false\ -lockfile=readonly(\ -no-color)?$ ]] && return 0
+  [[ "$*" =~ ^plan\ -input=false(\ -no-color)?\ -out=${plan}$ ]] && return 0
+  [[ "$*" =~ ^show\ -json\ ${plan}$ ]] && return 0
+  [[ "$*" =~ ^apply\ -input=false(\ -no-color)?\ ${plan}$ ]] && return 0
+  return 1
+}
+# <<< order-runner-args
+
+# platform-reviewed-apply (Arc's bounded apply, platform#1118) runs root mode
+# "tofu" with no terminal, as PLATFORM_TOFU_JOB=reviewed-apply, only for its
+# named stacks and only init, a plan saved to reviewed.tfplan in the fresh
+# source tree, show -json of that file and apply of that saved file. Its own
+# checks read the saved plan (exact counts, no delete) before it applies it.
+reviewed_apply_ok=0
+# >>> reviewed-apply-args
+reviewed_apply_args() { # <stack> <tofu args...>: return 0 only for an allowed command
+  local stack="$1" plan='reviewed\.tfplan'
+  shift
+  case "$stack" in tofu/prod-forge-openbao | tofu/grafana | tofu/stripe | tofu/console | tofu/clawrouter-access | tofu/clawrouter-router | tofu/keycloak | tofu/keycloak-host | tofu/vultr-identities | tofu/ci-runner | tofu/website | tofu/edge-rules) ;;
+    # Shared Access rows (#1439), or the fixed c235hc SSH support job (#1534).
+    tofu/customers) [ -z "${workspace:-}" ] || [ "${workspace:-}" = box-c235hc ] || return 1 ;;
+    *) return 1 ;;
+  esac
+  local a IFS=' '
+  for a in "$@"; do [[ "$a" =~ [[:space:]] ]] && return 1; done
+  [[ "$*" =~ ^init\ -input=false\ -lockfile=readonly\ -no-color$ ]] && return 0
+  [[ "$*" =~ ^plan\ -input=false\ -no-color\ -out=${plan}$ ]] && return 0
+  [[ "$*" =~ ^show\ -json\ ${plan}$ ]] && return 0
+  [[ "$*" =~ ^apply\ -input=false\ -no-color\ ${plan}$ ]] && return 0
+  return 1
+}
+# <<< reviewed-apply-args
+
+widgets_ok=0
+# >>> widgets-args
+widgets_args() {
+  local stack="$1"
+  shift
+  case "$stack" in tofu/bootstrap | tofu/gateway-widgets) ;; *) return 1 ;; esac
+  [ -z "${workspace:-}" ] || return 1
+  local a IFS=' '
+  for a in "$@"; do [[ "$a" =~ [[:space:]] ]] && return 1; done
+  [[ "$*" == 'init -input=false -lockfile=readonly -no-color' ]] && return 0
+  [[ "$*" == 'plan -input=false -no-color -out=widgets.tfplan' ]] && return 0
+  if [ "$stack" = tofu/gateway-widgets ] && [ "${PLATFORM_WIDGETS_PLAN:-}" = 1 ]; then
+    [[ "$*" == 'plan -input=false -no-color -lock=false -out=widgets.tfplan' ]] && return 0
+  fi
+  [[ "$*" == 'show -json widgets.tfplan' ]] && return 0
+  [[ "$*" == 'apply -input=false -no-color widgets.tfplan' ]] && return 0
+  return 1
+}
+# <<< widgets-args
+
+# platform-order-setup state-buckets (handover #1166) runs root mode "tofu"
+# with no terminal, as PLATFORM_TOFU_JOB=order-setup, only for tofu/bootstrap
+# and only these four commands. The plan leaves out the gateway-widgets
+# bucket (its own job makes it, #1184); the job's own checks read the saved
+# plan before it applies it. Its key is its own 1 hour file (credentials).
+order_setup_ok=0
+# >>> order-setup-args
+order_setup_args() { # <stack> <tofu args...>: return 0 only for an allowed command
+  local stack="$1"
+  shift
+  [ "$stack" = tofu/bootstrap ] || return 1
+  [ -z "${workspace:-}" ] || return 1
+  local a IFS=' '
+  for a in "$@"; do [[ "$a" =~ [[:space:]] ]] && return 1; done
+  [[ "$*" == 'init -input=false -lockfile=readonly -no-color' ]] && return 0
+  [[ "$*" == 'plan -input=false -no-color -exclude=cloudflare_r2_bucket.state["gateway-widgets"] -out=order-setup.tfplan' ]] && return 0
+  [[ "$*" == 'show -json order-setup.tfplan' ]] && return 0
+  [[ "$*" == 'apply -input=false -no-color order-setup.tfplan' ]] && return 0
+  return 1
+}
+# <<< order-setup-args
+
+# Root or an operator, interactive. apply and destroy-target then fetch their
+# commit of main (main_source); tofu runs in the root caller's own tree.
+root_only() {
+  # A reviewed root job with its own plan checks (platform-retire-worker,
+  # #1047) runs with no terminal. sudo's env_reset drops this name for every
+  # operator, so only root code can set it.
+  if [ "${PLATFORM_TOFU_JOB:-}" = retire-worker ] && [ "$(id -u)" = 0 ]; then
+    return 0
+  fi
+  if [ "${PLATFORM_TOFU_JOB:-}" = order-runner ] && [ "$(id -u)" = 0 ] && [ "$order_runner_ok" = 1 ]; then
+    return 0
+  fi
+  if [ "${PLATFORM_TOFU_JOB:-}" = reviewed-apply ] && [ "$(id -u)" = 0 ] && [ "$reviewed_apply_ok" = 1 ]; then
+    return 0
+  fi
+  if [ "${PLATFORM_TOFU_JOB:-}" = gateway-widgets ] && [ "$(id -u)" = 0 ] && [ "$widgets_ok" = 1 ]; then
+    return 0
+  fi
+  if [ "${PLATFORM_TOFU_JOB:-}" = order-setup ] && [ "$(id -u)" = 0 ] && [ "$order_setup_ok" = 1 ]; then
+    return 0
+  fi
+  [ -t 0 ] || die "$mode is interactive: run it from a root shell on the gateway"
+}
+
+load_env() { # <plan|apply> <stack name>
+  local key value
+  state_passphrase "$2" "$tmp/state-passphrase"
+  TF_VAR_state_passphrase="$(<"$tmp/state-passphrase")"
+  export TF_VAR_state_passphrase
+  credentials "$1" "$2" "$tmp/provider.env"
+  while IFS='=' read -r key value; do export "$key=$value"; done <"$tmp/provider.env"
+  export TF_IN_AUTOMATION=1
+}
+
+# The working directory is a tree that only root can change: it and each
+# directory above it are root-owned and closed to others, and so is every
+# file and folder in it (a link only needs to be root's). A root job's
+# fetched tree of main passes; an operator's checkout does not.
+root_tree() {
+  local top p owner perm bad=""
+  top="$(pwd -P)"
+  p="$(dirname -- "$top")"
+  while [ -z "$bad" ]; do
+    read -r owner perm < <(stat -c '%u %a' -- "$p") || die "cannot stat $p"
+    if [ "$owner" != 0 ] || (((8#$perm & 8#022) != 0)); then bad="$p"; fi
+    [ "$p" = / ] && break
+    p="$(dirname -- "$p")"
+  done
+  [ -n "$bad" ] || bad="$(find "$top" \( ! -uid 0 -o \( ! -type l -perm /022 \) \) -print -quit)" ||
+    die "cannot read $top"
+  [ -z "$bad" ] ||
+    die "$mode runs only in a root-only tree (a root job's tree of main), not in $top: $bad is not root's or is open to others"
+}
+
+root_dir() { # <dir>: a real directory, root:root 0700
+  local owner mode
+  if [ -L "$1" ] || [ ! -d "$1" ]; then
+    die "$1 is missing or not a directory (the role makes it)"
+  fi
+  read -r owner mode < <(stat -c '%u %a' -- "$1")
+  if [ "$owner" != 0 ] || [ "$mode" != 700 ]; then
+    die "$1 must be root:root 0700, not $owner $mode"
+  fi
+}
+
+# An apply unit outlives a platform-tofu that was killed (a cancelled job, a
+# lost session): systemd-run --wait does not take its unit down with it, and
+# the EXIT trap does not run on SIGKILL. The host lock goes with the killed
+# process, so without this check the next run could write a stack while the
+# old unit still does. A running apply unit for this stack stops every write
+# path to it; units of other stacks do not, so stacks run side by side
+# (#527). Unit names are platform-apply-<stack>-<seconds>-<pid>, so the exact
+# pattern keeps one stack from matching another stack. Fail closed when systemd
+# cannot be asked.
+no_apply_running() { # <stack name>
+  local units
+  units="$(systemctl list-units --plain --no-legend --type=service \
+    --state=active,activating,deactivating,reloading "platform-apply-$1-*")" ||
+    die "cannot list platform-apply units; refusing to start"
+  units="$(grep -E "^platform-apply-$1-[0-9]+-[0-9]+\.service" <<<"$units")" || true
+  if [ -n "$units" ]; then
+    die "an apply unit for $1 is still running (${units%% *}); wait for it, or stop it and plan before anything else"
+  fi
+}
+
+# A taken lock is a queue, not a refusal: wait for it, say so, and stop with
+# nothing done after LOCK_WAIT seconds (the same rule as platform-role-self).
+LOCK_WAIT=3600
+
+wait_lock() { # <fd> <flock mode flag> <lock file> <who holds it>
+  flock "$2" -n "$1" && return 0
+  # A caller that went away does not stop the run (the || true).
+  echo "waiting: $4 holds $3; this run starts when it ends (up to $LOCK_WAIT s)" >&2 || true
+  flock "$2" -w "$LOCK_WAIT" "$1" || die "$4 still holds $3 after $LOCK_WAIT s, or flock failed; nothing ran, run again"
+  echo "got $3; starting" >&2 || true
+}
+
+parent_holds_a_lock() { # a parent process holds a flock on a lock in $LOCK_DIR (/proc/locks)
+  # A wrong "yes" only skips the marker (fairness), never a lock. This run's
+  # own flocks show the short-lived flock helper's pid, so they are not seen:
+  # marker_wait runs once, before this run's first lock, instead.
+  local inodes holders pid=$PPID
+  inodes=" $(find "$LOCK_DIR" -maxdepth 1 -name '*.lock' -printf '%i ') " || return 1
+  holders=" $(awk -v i="$inodes" '$2 == "FLOCK" { n = split($6, a, ":"); if (index(i, " " a[n] " ")) printf "%s ", $5 }' /proc/locks) "
+  while [ "${pid:-0}" -ge 1 ]; do
+    case "$holders" in *" $pid "*) return 0 ;; esac
+    [ "$pid" -eq 1 ] && break
+    pid=$(sed 's/.*) //' "/proc/$pid/stat" 2>/dev/null | cut -d' ' -f2) || return 1
+  done
+  return 1
+}
+
+marker_passed=
+marker_wait() { # once per run, before its first lock, while it holds nothing
+  # A role run that waits for the role lock holds the marker alone: a new run
+  # waits behind it, so new runs cannot keep it out (platform-role-self
+  # host_lock). Only checked. A run started by a job that holds a lock (a box
+  # job, an order runner tick) skips it: the role run already waits for that
+  # job. Never checked while this run holds a lock, so no cycle with a child.
+  [ -z "$marker_passed" ] || return 0
+  marker_passed=1
+  parent_holds_a_lock && return 0
+  exec 7>"$LOCK_DIR/gateway-role.intent"
+  wait_lock 7 -s "$LOCK_DIR/gateway-role.intent" "a waiting gateway role run"
+  exec 7>&-
+}
+
+role_shared() { # a gateway role run (platform-role-self) holds it alone (#527)
+  root_dir "$LOCK_DIR"
+  marker_wait
+  exec 8>"$LOCK_DIR/gateway-role.lock"
+  wait_lock 8 -s "$LOCK_DIR/gateway-role.lock" "a gateway role run"
+}
+
+lock() { # one OpenTofu run per state on this host: a stack, or one box's own state
+  local key="$1${workspace:+@$workspace}"
+  root_dir "$LOCK_DIR"
+  # The fixed support wrapper holds this exact state's lock across init,
+  # plan validation, apply and the second plan. Verify its inherited FD,
+  # never a caller-provided path or a different state's lock.
+  if [ "${PLATFORM_TOFU_JOB:-}" = reviewed-apply ] && [ "$workspace" = box-c235hc ]; then
+    local fd="${PLATFORM_TOFU_STATE_LOCK:-}"
+    [[ "$fd" =~ ^[0-9]+$ ]] || die "support state lock is missing"
+    [ "$(readlink /proc/self/fd/$fd)" = "$LOCK_DIR/$key.lock" ] || die "wrong support state lock"
+    flock -n -x "$fd" || die "support state lock is not held"
+    role_shared
+    no_apply_running "$1"
+    return
+  fi
+  # The stack first, then the role lock shared: a run that waits in line
+  # for its stack does not hold the role lock, so a role run waits only for
+  # runs that really run. A role run takes no stack lock, so no deadlock.
+  # The own state of a box (customers@box-<box id>) has its own lock: it and
+  # the stack's shared state share no resource, so they run side by side.
+  marker_wait
+  exec 9>"$LOCK_DIR/$key.lock"
+  wait_lock 9 -x "$LOCK_DIR/$key.lock" "another run on this ${workspace:+box of the }stack"
+  role_shared
+  # Checked with the stack lock held, so the run we waited for has ended.
+  no_apply_running "$1"
+}
+
+# After init, never before: init refuses a workspace that does not exist yet,
+# and the first plan of a new box makes it.
+box_state() {
+  if [ -n "$workspace" ]; then export TF_WORKSPACE="$workspace"; fi
+}
+
+# apply and destroy-target run one commit of main, not the caller's checkout
+# (#1306 step 1b). The shape is checked first, before any lock or key.
+main_commit() { # <commit>
+  [[ "${1:-}" =~ ^[0-9a-f]{40}$ ]] ||
+    die "$mode needs a full 40-character commit on main as its last argument, not '${1:-}'"
+}
+
+# Fetch that commit into a new folder and go there. Called with the locks held
+# and before load_env, so a refusal reads no credential. The helper gets a
+# fixed environment: nothing of the caller's reaches it.
+#
+# The tree is on disk, in $SOURCE_DIR (root:root 0700), not in $tmp: the
+# host's /run may be mounted noexec and is kept in memory, and OpenTofu puts
+# the providers (programs it runs) in the tree. Credentials and the saved
+# plan stay in $tmp. A folder is named by its state, so a tree that a killed
+# run left is removed here, by the next run that holds the same lock.
+main_source() { # <commit> <stack>
+  local key="${2#tofu/}" v floor=()
+  key="${key//\//-}${workspace:+@$workspace}"
+  # Nothing of the caller's may add arguments, a var file, modules or
+  # providers from outside the commit. sudo already drops these names; this
+  # holds for a root caller too. TF_VAR_* stays: a root wrapper passes
+  # values that way (scripts/keycloak/gateway-deploy.sh).
+  while IFS= read -r v; do unset "$v"; done < <(compgen -e | grep -E '^TF_CLI_ARGS' || true)
+  unset TF_DATA_DIR TF_CLI_CONFIG_FILE TF_PLUGIN_CACHE_DIR
+  # OpenTofu reads its CLI settings (provider mirrors, credentials helpers)
+  # from HOME and XDG_*; a root caller's own values must not reach it (#1312).
+  while IFS= read -r v; do unset "$v"; done < <(compgen -e | grep -E '^XDG_' || true)
+  export HOME=/root
+  trusted "$LIBEXEC/platform-tofu-source"
+  # -p: two stacks may get here at once. A link or an open folder is refused next.
+  mkdir -p -m 0700 "$SOURCE_DIR" "$APPLIED_DIR"
+  root_dir "$SOURCE_DIR"
+  root_dir "$APPLIED_DIR"
+  applied="$APPLIED_DIR/$key"
+  # The floor: never a commit behind the last one applied to this state
+  # (#1312). Root only, for one named commit, may go back:
+  # PLATFORM_TOFU_OLDER_COMMIT=<that commit>. This command runs as root for
+  # everyone, so the name check is the whole rule: the operator sudo rules
+  # set env_reset, which drops the name (symlink-attack.sh proves it).
+  if [ -f "$applied" ] && [ ! -L "$applied" ]; then
+    read -r v <"$applied" || v=""
+    if [[ "$v" =~ ^[0-9a-f]{40}$ ]] && [ "$v" != "$1" ]; then
+      if [ "${PLATFORM_TOFU_OLDER_COMMIT:-}" = "$1" ]; then
+        echo "platform-tofu: PLATFORM_TOFU_OLDER_COMMIT: $1 may be older than the last apply ($v)" >&2
+      else
+        floor=("$v")
+      fi
+    fi
+  fi
+  unset PLATFORM_TOFU_OLDER_COMMIT
+  rm -rf -- "$SOURCE_DIR/$key."*
+  src="$(mktemp -d "$SOURCE_DIR/$key.XXXXXX")"
+  env -i PATH="$PATH" HOME=/root LANG=C.UTF-8 \
+    "$LIBEXEC/platform-tofu-source" "$1" "$src/tree" "${floor[@]}" </dev/null ||
+    die "no source for $1; no credential was read and nothing ran"
+  if [ -L "$src/tree/$2" ] || [ ! -d "$src/tree/$2" ]; then
+    die "main at $1 has no $2; no credential was read and nothing ran"
+  fi
+  cd "$src/tree"
+  echo "platform-tofu: $mode $2${workspace:+@$workspace} runs main's code at $1, not the caller's checkout" >&2
+}
+
+# Once the operator types yes, before the apply: the commit becomes this
+# state's floor (main_source). A failed or partial apply may still change the
+# state, so it records the floor too; the fix is a newer commit of main.
+applied_commit() { # <commit>
+  printf '%s\n' "$1" >"$applied.new"
+  mv -f -- "$applied.new" "$applied"
+}
+
+# The GitHub stack also owns labels, rulesets and environments. None of
+# their changes may be included in the ClawHub allowlist cut or rollback.
+check_clawhub_plan() {
+  python3 -I -c '
+import json, sys
+
+def refuse():
+    sys.exit("platform-tofu: expected only the pinned ClawHub allowlist change; nothing applied")
+
+def unknown(value):
+    if isinstance(value, dict):
+        return any(unknown(item) for item in value.values())
+    if isinstance(value, list):
+        return any(unknown(item) for item in value)
+    return value is True
+
+address = "github_actions_repository_permissions.platform"
+pin = "openclaw/clawhub/.github/workflows/package-publish.yml@9df44b87850c142bee56db44d86417be0c0f0efd"
+plan = json.load(sys.stdin)
+if (plan.get("errored") or plan.get("applyable") is False or plan.get("resource_drift")
+        or plan.get("deferred_changes") or plan.get("output_changes")):
+    refuse()
+changes = [row for row in plan["resource_changes"]
+           if row["change"]["actions"] != ["no-op"] or "importing" in row["change"] or "previous_address" in row]
+if len(changes) != 1 or changes[0]["address"] != address or "previous_address" in changes[0]:
+    refuse()
+change = changes[0]["change"]
+if change["actions"] != ["update"] or unknown(change.get("after_unknown", {})):
+    refuse()
+before, after = change["before"], change["after"]
+for settings in (before, after):
+    if (settings["id"] != "platform" or settings["repository"] != "platform"
+            or settings["allowed_actions"] != "selected" or settings["enabled"] is not True
+            or len(settings["allowed_actions_config"]) != 1):
+        refuse()
+old, new = (settings["allowed_actions_config"][0].pop("patterns_allowed") for settings in (before, after))
+if before != after or old is None or new is None or set(old) ^ set(new) != {pin}:
+    refuse()
+if "importing" in change and (change["importing"].get("id") != "platform" or pin not in new):
+    refuse()
+'
+}
+
+apply() {
+  local target=()
+  if [ $# -ne 2 ]; then
+    [ $# -eq 3 ] && [ "$1" = tofu/github ] && [ "$3" = --clawhub-allowlist-only ] || usage
+    target=(-target=github_actions_repository_permissions.platform)
+  fi
+  local stack="$1" sha="$2" name answer
+  name="$(stack_name "$stack")"
+  main_commit "$sha"
+  root_only
+  lock "$name"
+  main_source "$sha" "$stack"
+  load_env apply "$name"
+  cd "$stack"
+  tofu init -input=false -lockfile=readonly
+  box_state
+  tofu plan -input=false "${target[@]}" -out="$tmp/tfplan"
+  if [ "${#target[@]}" -ne 0 ]; then
+    tofu show -json "$tmp/tfplan" | check_clawhub_plan || die "ClawHub plan refused"
+  fi
+  read -r -p "Apply this plan to $stack${workspace:+@$workspace}? Type yes: " answer
+  [ "$answer" = yes ] || die "not applied"
+  applied_commit "$sha"
+  tofu apply -input=false "$tmp/tfplan"
+}
+
+# One resource, by address, and nothing else. The plan must hold exactly one
+# change, a delete of that address; anything more (a dependent resource, a
+# replacement, an import) stops it before the prompt. Operators may run this
+# (sudoers-operators.j2); "tofu" stays root-shell only.
+destroy_target() {
+  [ $# -eq 3 ] || usage
+  local stack="$1" address="$2" sha="$3" name answer
+  name="$(stack_name "$stack")"
+  # Module calls may come first, each with an optional ["key"]
+  # (module.gateway["c0test"].module.host.linode_instance.gateway, #996).
+  [[ "$address" =~ ^(module\.[a-z][a-z0-9_]*(\[\"[A-Za-z0-9._-]+\"\])?\.)*[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*(\[\"[A-Za-z0-9._-]+\"\])?$ ]] ||
+    die "the address must look like [module.name[\"key\"].]type.name[\"key\"], not '$address'"
+  # A whole module is many resources, not one target.
+  [[ ! "$address" =~ (^|\.)module\.[a-z][a-z0-9_]*(\[\"[A-Za-z0-9._-]+\"\])?$ ]] ||
+    die "the address must look like [module.name[\"key\"].]type.name[\"key\"], not '$address'"
+  main_commit "$sha"
+  root_only
+  lock "$name"
+  main_source "$sha" "$stack"
+  load_env apply "$name"
+  cd "$stack"
+  tofu init -input=false -lockfile=readonly
+  box_state
+  tofu plan -input=false -destroy -target="$address" -out="$tmp/tfplan"
+  tofu show -json "$tmp/tfplan" | python3 -I -c '
+import json, sys
+plan = json.load(sys.stdin)
+changes = [(c["address"], c["change"]["actions"]) for c in plan.get("resource_changes", [])
+           if c["change"]["actions"] != ["no-op"]]
+if changes != [(sys.argv[1], ["delete"])]:
+    sys.exit(f"platform-tofu: the plan is not exactly one delete of {sys.argv[1]}: {changes}; nothing destroyed")
+' "$address" || exit 1
+  read -r -p "Destroy $address in $stack${workspace:+@$workspace}? Type yes: " answer
+  [ "$answer" = yes ] || die "not destroyed"
+  applied_commit "$sha"
+  tofu apply -input=false "$tmp/tfplan"
+}
+
+raw() {
+  [ $# -ge 2 ] || usage
+  local stack="$1" name
+  name="$(stack_name "$stack")"
+  if [ "${PLATFORM_TOFU_JOB:-}" = order-runner ]; then
+    order_runner_args "$@" || die "the order runner may not run: tofu ${*:2} in $stack"
+    # No environment may add arguments or move state behind the check.
+    while IFS= read -r v; do unset "$v"; done < <(compgen -e | grep -E '^TF_CLI_ARGS' || true)
+    unset TF_DATA_DIR TF_WORKSPACE TF_CLI_CONFIG_FILE TF_PLUGIN_CACHE_DIR
+    order_runner_ok=1
+  fi
+  if [ "${PLATFORM_TOFU_JOB:-}" = reviewed-apply ]; then
+    reviewed_apply_args "$@" || die "the reviewed apply may not run: tofu ${*:2} in $stack"
+    while IFS= read -r v; do unset "$v"; done < <(compgen -e | grep -E '^TF_CLI_ARGS' || true)
+    unset TF_DATA_DIR TF_WORKSPACE TF_CLI_CONFIG_FILE TF_PLUGIN_CACHE_DIR
+    reviewed_apply_ok=1
+  fi
+  if [ "${PLATFORM_TOFU_JOB:-}" = gateway-widgets ]; then
+    widgets_args "$@" || die "fixed widget job command refused"
+    while IFS= read -r v; do unset "$v"; done < <(compgen -e | grep -E '^TF_CLI_ARGS' || true)
+    unset TF_DATA_DIR TF_WORKSPACE TF_CLI_CONFIG_FILE TF_PLUGIN_CACHE_DIR
+    widgets_ok=1
+  fi
+  if [ "${PLATFORM_TOFU_JOB:-}" = order-setup ]; then
+    order_setup_args "$@" || die "fixed order set-up command refused"
+    while IFS= read -r v; do unset "$v"; done < <(compgen -e | grep -E '^TF_CLI_ARGS' || true)
+    unset TF_DATA_DIR TF_WORKSPACE TF_CLI_CONFIG_FILE TF_PLUGIN_CACHE_DIR
+    order_setup_ok=1
+  fi
+  shift
+  root_only
+  lock "$name"
+  if [ "${PLATFORM_TOFU_JOB:-}" = gateway-widgets ] && [ "${PLATFORM_WIDGETS_PLAN:-}" = 1 ]; then
+    [ "$stack" = tofu/gateway-widgets ] && [ "$1" != apply ] || die "widget read-only job refused"
+    load_env plan "$name"
+  else
+    load_env apply "$name"
+  fi
+  cd "$stack"
+  if [ "$1" != init ]; then box_state; fi
+  tofu "$@"
+}
+
+# The stack's outputs as JSON, for the root scripts that copy minted keys to
+# their one destination (put-arc-keys.sh, place-keys, platform-workstation).
+# Those run with no terminal, so this mode does not ask for one. It runs only
+# init and output; nothing else reaches tofu (platform#592). It loads the
+# write keys and `tofu init` can run code from the tree, so it runs only in
+# a root-only tree, such as a root job's fetched tree of main: never in an
+# operator's checkout, also not through a mint script run with sudo (#1312).
+output() {
+  [ $# -eq 1 ] || usage
+  local stack="$1" name
+  name="$(stack_name "$stack")"
+  root_tree
+  lock "$name"
+  load_env apply "$name"
+  cd "$stack"
+  tofu init -input=false -lockfile=readonly -no-color >&2
+  box_state
+  tofu output -json
+}
+
+# Read only the non-secret gateway metadata from the internal Team box's own state.
+roboforge_binding_input() {
+  [ $# -eq 0 ] && [ -z "$workspace" ] || usage
+  workspace=box-c235hc
+  root_tree
+  lock customers
+  load_env plan customers
+  cd tofu/customers
+  tofu init -input=false -lockfile=readonly -no-color >&2
+  box_state
+  tofu output -json gateways
+}
+
+# Private pipe to the health owner. Never admit this through operator sudo.
+# c0test and the build token are both in the shared state. Only plan keys are
+# used, and the named reads avoid returning host_secrets to the owner.
+c0test_health_inputs() {
+  [ $# -eq 0 ] && [ -z "$workspace" ] || usage
+  root_tree
+  lock customers
+  load_env plan customers
+  cd tofu/customers
+  tofu init -input=false -lockfile=readonly -no-color >&2
+  tofu output -json gateways >"$tmp/gateways.json"
+  tofu output -json build_service_token >"$tmp/build.json"
+  python3 -I - "$tmp" <<'PYTHON'
+import json
+from pathlib import Path
+import sys
+
+work = Path(sys.argv[1])
+gateway = json.loads((work / "gateways.json").read_text())["c0test"]
+token = json.loads((work / "build.json").read_text())
+print(json.dumps({
+    "account": gateway["account"],
+    "ssh_hostname": gateway["ssh_hostname"],
+    "build_service_token": {"value": {
+        "client_id": token["client_id"], "client_secret": token["client_secret"],
+    }},
+}))
+PYTHON
+}
+
+# The stack's outputs as plain text, for operators (platform#634): addresses
+# and other facts that are not secret. Plain `tofu output` with no name prints
+# each sensitive output as <sensitive>, and OpenTofu refuses to apply an output
+# that holds a sensitive value without the sensitive mark. So this mode takes
+# no other argument: -json, -raw or an output name would print the value. It
+# reads with the plan keys, never the write keys, and takes no stack lock, so
+# it runs beside a plan or an apply. It runs only init and output, in the
+# plan's sandbox, and writes nothing in the checkout.
+list_outputs() {
+  [ $# -eq 1 ] || usage
+  local stack="$1" name src
+  name="$(stack_name "$stack")"
+  src="$(pwd -P)"
+  role_shared
+  # The checkout is untrusted, as for plan: init can run code from it. So it
+  # runs in the plan's throwaway unit, with the plan keys only (#1312).
+  state_passphrase "$name" "$tmp/state-passphrase"
+  credentials plan "$name" "$tmp/provider.env"
+  sandbox outputs "$stack" "$name" "$src"
+}
+
+# A new random state passphrase, encrypted to the recipients in the
+# checkout's .sops.yaml. The plain value exists only in a 0600 file on /run
+# for the second it takes to encrypt it.
+#
+# Every recipient must be real: any REPLACE_ME_ placeholder stops this.
+# The bootstrap rule never has a paper recipient (platform#193).
+new_state_key() {
+  local name config placeholders
+  [ $# -eq 1 ] || usage
+  [ -z "$workspace" ] || die "a box state has no key of its own: the stack has one state passphrase"
+  name="$(stack_name "$1")"
+  role_shared
+  config="$(pwd -P)/.sops.yaml"
+  [ -f "$config" ] || die "run from the root of a platform checkout"
+  trusted "$config"
+  # Placeholders in the rules only; comment lines may name them.
+  placeholders="$(grep -v '^[[:space:]]*#' "$config" | grep -o 'REPLACE_ME_[A-Za-z0-9_]*' | sort -u | tr '\n' ' ')" || true
+  [ -z "$placeholders" ] || die ".sops.yaml still has placeholder recipients: ${placeholders% }"
+  printf 'passphrase: %s\n' "$(openssl rand -hex 32)" >"$tmp/state.yaml"
+  (cd / && sops --config "$config" encrypt \
+    --filename-override "secrets/tofu-state/$name.sops.yaml" "$tmp/state.yaml")
+}
+
+shift || true
+# tofu/customers@box-<box id>: the own state of one box. The name is checked
+# here, once, before any mode reads it: it becomes a lock file name and
+# TF_WORKSPACE. Nothing else names a workspace: a TF_WORKSPACE from the
+# caller is dropped, so the lock always is the lock of the state that runs.
+# >>> box-state-arg
+workspace=""
+unset TF_WORKSPACE
+if [[ "${1:-}" == *@* ]]; then
+  [[ "$1" =~ ^tofu/customers@(box-[bc][0-9a-hjkmnp-tv-z]{5})$ ]] ||
+    die "a state for one box is tofu/customers@box-<box id>, not '$1'"
+  workspace="${BASH_REMATCH[1]}"
+  set -- tofu/customers "${@:2}"
+fi
+# <<< box-state-arg
+case "$mode" in
+  plan) plan "$@" ;;
+  apply) apply "$@" ;;
+  tofu) raw "$@" ;;
+  output) output "$@" ;;
+  roboforge-binding-input) roboforge_binding_input "$@" ;;
+  roboforge-provider-id)
+    [ $# -eq 0 ] && [ -z "$workspace" ] || usage
+    root_tree
+    # Do not pass the rest of the customer plan profile into the adapter.
+    provider_key=""
+    count=0
+    while IFS='=' read -r name value || [ -n "$name" ]; do
+      if [ "$name" = TF_VAR_vultr_api_key ]; then
+        count=$((count + 1))
+        provider_key="$value"
+      fi
+    done <"$SECRETS/plan/customers.env"
+    [ "$count" = 1 ] && [ -n "$provider_key" ] || die "no unique customer plan read credential"
+    python3 -I scripts/vultr/roboforge-binding.py <<<"$provider_key"
+    ;;
+  roboforge-build-transport)
+    [ $# -eq 0 ] && [ -z "$workspace" ] || usage
+    root_tree
+    lock customers
+    load_env plan customers
+    cd tofu/customers
+    tofu init -input=false -lockfile=readonly -no-color >&2
+    tofu output -json build_service_token
+    ;;
+  c0test-health-inputs) c0test_health_inputs "$@" ;;
+  list-outputs) list_outputs "$@" ;;
+  destroy-target) destroy_target "$@" ;;
+  new-state-key) new_state_key "$@" ;;
+  *) usage ;;
+esac

@@ -22,6 +22,9 @@ class LookupModule(LookupBase):
             raise AnsibleError(f'Unknown gateway runner release: {name}')
         role = Path(__file__).resolve().parents[1]
         release = role / 'releases' / 'octopool-1626'
+        # The installed shelves keep the bytes they were reviewed with. Main's copies of
+        # these four files move on with new stacks (#1705), so the releases carry their own.
+        pinned = role / 'releases' / 'c235hc-gateway-batch-2'
         # platform-role-self unpacks each main SHA into its own sibling directory;
         # these are tarball checkouts, not Git repositories.
         base = Path(repo_root).resolve().parent / 'aba85749b4943efe44e22c89d4331be5f578fefd'
@@ -53,7 +56,7 @@ class LookupModule(LookupBase):
         if name != 'octopool-1626':
             previous, shelf = shelf, '9a68d104aa262c526dcb5e37db71aff693dbec54'
             previous_checksums = {'platform-tofu': '785ce9309b8e126bcb2b5470214bd81130c449c8124fa40d1250a541c48d6701'}
-            wrapper = role / 'files/platform-tofu'
+            wrapper = pinned / 'platform-tofu'
             if sha256(wrapper.read_bytes()).hexdigest() != '3088491e4bfef4aa791324bce5272b868b12287ea7b04bdccaae13aee2f1e991':
                 raise AnsibleError(f'{name}: unexpected platform-tofu content')
             paths['platform-tofu'] = str(wrapper)
@@ -135,7 +138,7 @@ class LookupModule(LookupBase):
         if name in ('roboforge-binding-repair-1585', 'c235hc-combined', 'docs-site-openbao-combined'):
             # Reconstruct the reviewed helper for the old shelves without selecting the diagnostic.
             helper = output / 'files/platform-reviewed-apply'
-            shutil.copyfile(role / 'files/platform-reviewed-apply', helper)
+            shutil.copyfile(pinned / 'platform-reviewed-apply', helper)
             subprocess.run(['/usr/bin/patch', '--batch', '--reverse', '--fuzz=0', '-p1',
                             '-i', role / 'releases/roboforge-binding-repair-1585/output-diagnostics.patch'],
                            cwd=output, check=True, stdout=subprocess.PIPE)
@@ -144,7 +147,7 @@ class LookupModule(LookupBase):
         if name in ('docs-site-pilot-diagnostics', 'c235hc-gateway-batch-2'):
             # #1686: the repair helper names each failed plan guard. Every guard stays as strict.
             helper = output / 'files/platform-reviewed-apply'
-            shutil.copyfile(role / 'files/platform-reviewed-apply', helper)
+            shutil.copyfile(pinned / 'platform-reviewed-apply', helper)
             if sha256(helper.read_bytes()).hexdigest() != '1cab7ae54b1c0631ad11266fe695fc2909c56100404f92caf90bab95991cff52':
                 raise AnsibleError(f'{name}: unexpected repair helper content')
         if name == 'roboforge-binding-repair-1585':
@@ -217,9 +220,9 @@ class LookupModule(LookupBase):
                     'b49504fd24b318acabca14e78e62b59fed3473846cc6fb8aecaa489e0ec7b720',
                 output / 'files/platform-operator-command': '2176217c87d6a5bd2149ff9935a2dea8c24923050bfb31e5ca591f708de0912b',
                 output / 'templates/openclaw-operator-sudoers.j2': '5dc874ae29f16f283f972db9b182f68f1dc7381ccfc6de4bdf6449ea70f6b5d5',
-                role / 'files/platform-key-window':
+                pinned / 'platform-key-window':
                     'dc6281988084f66a4a778a1b9200736e6d8701ef84cdde2a7d3a66cb87255c31',
-                Path(repo_root) / 'scripts/cloudflare/mint-token':
+                pinned / 'mint-token':
                     '5245c917c891bc093ca388d641ccf2d6798a3a716b853822ad36e2e636abe14c',
             }
             for path, digest in batch.items():
