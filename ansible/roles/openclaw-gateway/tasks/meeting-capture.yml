@@ -54,11 +54,19 @@
     components: [main]
     signed_by: "{{ openclaw_gateway_cache_dir }}/google-linux.asc"
 
+# A check run writes no apt source, so apt cannot find the package before the
+# first real apply. Say what would happen instead of failing the rehearsal.
 - name: Install Google Chrome
   ansible.builtin.apt:
     name: google-chrome-stable
     state: present
     update_cache: true
+  when: not ansible_check_mode
+
+- name: Report the Chrome install a check run skips
+  ansible.builtin.debug:
+    msg: "Check run: the apply installs google-chrome-stable from Google's repo if it is not there yet."
+  when: ansible_check_mode
 
 - name: Check the OpenClaw user can start Chrome
   ansible.builtin.command:
