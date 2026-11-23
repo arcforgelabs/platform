@@ -41,7 +41,6 @@ describe('verifyAccess', () => {
       uid: '',
       orgs: [],
       amr: [],
-      authTime: expect.any(Number),
     })
   })
 
@@ -154,9 +153,8 @@ describe('verifyAccess', () => {
       ).authTime
     expect(await read({ auth_time: 1795000000 })).toBe(1795000000)
     expect(await read({ auth_time: 'soon' })).toBeUndefined()
-    // No auth_time: the time Access issued the token.
-    const issued = await read({})
-    expect(issued).toBeGreaterThan(Date.now() / 1000 - 60)
-    expect(issued).toBeLessThanOrEqual(Date.now() / 1000 + 1)
+    expect(await read({ keycloak_auth_time: 1795000001 })).toBe(1795000001)
+    // The time Access issued its token is not the Keycloak sign-in time.
+    expect(await read({})).toBeUndefined()
   })
 })

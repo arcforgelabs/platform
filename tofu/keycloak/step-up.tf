@@ -135,6 +135,28 @@ resource "keycloak_generic_protocol_mapper" "step_up_amr" {
   }
 }
 
+# The Keycloak sign-in time, under a name Access passes on. Access dropped
+# the standard auth_time claim on the first live step-up (Deploy #1701,
+# 24 November 2026: amr had "hwk", auth_time was missing), so the Worker
+# could never see a fresh step-up. This mapper copies the session's
+# AUTH_TIME note into keycloak_auth_time.
+resource "keycloak_generic_protocol_mapper" "step_up_auth_time" {
+  realm_id        = keycloak_realm.arcforge.id
+  client_id       = keycloak_openid_client.cloudflare_access_step_up.id
+  name            = "keycloak_auth_time"
+  protocol        = "openid-connect"
+  protocol_mapper = "oidc-usersessionmodel-note-mapper"
+  config = {
+    "user.session.note"         = "AUTH_TIME"
+    "claim.name"                = "keycloak_auth_time"
+    "jsonType.label"            = "long"
+    "id.token.claim"            = "true"
+    "access.token.claim"        = "true"
+    "userinfo.token.claim"      = "true"
+    "introspection.token.claim" = "true"
+  }
+}
+
 resource "cloudflare_zero_trust_access_identity_provider" "arcforge_step_up" {
   account_id = var.account_id
   name       = "Arc Forge step-up"
@@ -148,7 +170,7 @@ resource "cloudflare_zero_trust_access_identity_provider" "arcforge_step_up" {
     certs_url        = "${local.issuer}/protocol/openid-connect/certs"
     scopes           = ["openid", "email", "profile", "organization:*"]
     email_claim_name = "email"
-    claims           = ["organization", "uid", "amr", "auth_time"]
+    claims           = ["organization", "uid", "amr", "auth_time", "keycloak_auth_time"]
     pkce_enabled     = true
   }
 }
