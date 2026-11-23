@@ -88,6 +88,11 @@ run "login_rate_limit_fits_free_plan" {
   }
 
   assert {
+    condition     = strcontains(cloudflare_ruleset.rate_limit.rules[0].expression, "/api/v1/widget/*") && strcontains(cloudflare_ruleset.rate_limit.rules[0].expression, "http.request.method eq \"POST\"")
+    error_message = "The rule also covers posts to the public Chatwoot widget API (tofu/chatwoot-host)."
+  }
+
+  assert {
     condition     = !strcontains(cloudflare_ruleset.rate_limit.rules[0].expression, "http.host")
     error_message = "No host field: the Free plan allows only the path in a rate-limit expression."
   }

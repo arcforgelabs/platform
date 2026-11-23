@@ -409,6 +409,33 @@ class ToolShelf(unittest.TestCase):
         self.assertFalse((host.libexec / reader.name).exists())
         self.assertEqual(pin.read_bytes(), old_pin)
         self.assertRegex(host.run(repo, batch, play), r"changed=0\s")
+        # Release 3 and release 4 each start from the batch-2 shelf 050ab72f, which
+        # already holds the pilot's private tool. Release 3 changes only the repair
+        # helper; release 4 also adds the Chatwoot support desk's admission (#1705, #1710).
+        batch2_shelf = current.resolve()
+        batch3 = {**selected, "platform_runner_release": "c235hc-gateway-batch-3"}
+        host.run(repo, batch3, play)
+        self.assertEqual(host.current(), "4879fe3c6e6f43810c1634b19033aa5d47f68023")
+        current.unlink()
+        current.symlink_to(batch2_shelf)
+        batch4 = {**selected, "platform_runner_release": "c235hc-gateway-batch-4"}
+        host.run(repo, batch4, play)
+        self.assertEqual(host.current(), "9331f25b80d8ac7248282f170a0c003fe1b55931")
+        self.assertEqual(
+            {f"{sub(item)}/{item['dest']}" for item in tools
+             if host.shelf(host.current(), item).read_bytes()
+             != (batch2_shelf / sub(item) / item['dest']).read_bytes()},
+            {"sbin/platform-tofu", "sbin/platform-reviewed-plan", "sbin/platform-reviewed-apply",
+             "sbin/platform-key-window", "sbin/platform-stack-setup", "sbin/mint-token", "sbin/place-key",
+             "sbin/platform-order-setup"},
+        )
+        for item in tools:
+            if item['dest'] in ('platform-tofu', 'mint-token', 'place-key', 'platform-order-setup'):
+                self.assertIn(b"chatwoot", host.shelf(host.current(), item).read_bytes())
+        reader = current.resolve() / "libexec/platform-runner/platform-stack-keys"
+        self.assertEqual(stat.S_IMODE(reader.stat().st_mode), 0o700)
+        self.assertEqual(pin.read_bytes(), old_pin)
+        self.assertRegex(host.run(repo, batch4, play), r"changed=0\s")
         current.unlink()
         current.symlink_to(clawhub)
         audit = {**selected, "platform_runner_release": "bubblewrap-audit-1628"}
