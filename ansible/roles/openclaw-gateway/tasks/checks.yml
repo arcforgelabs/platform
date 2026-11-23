@@ -47,6 +47,18 @@
 - name: Only the expected trusted-proxy warnings remain
   vars:
     findings: "{{ (openclaw_gateway_audit.stdout | from_json).findings | default([]) }}"
+    reachable: "{{ findings | selectattr('checkId', 'equalto', 'plugins.tools_reachable_permissive_policy') | map(attribute='detail') | join('\n') }}"
+    no_allowlist: "{{ findings | selectattr('checkId', 'equalto', 'plugins.extensions_no_allowlist') | map(attribute='detail') | join('\n') }}"
+    # Older boxes keep the reviewed Lossless package (tasks/plugins.yml) in the
+    # legacy extensions folder, which the audit reads; newer installs use the
+    # managed npm folder, which it does not. Accept those two findings only
+    # while Lossless is the one and only extension there.
+    lossless_only: "{{ reachable is match('Enabled extension plugins: lossless-claw\\.\n') }}"
+    accepted: >-
+      {{ (['plugins.tools_reachable_permissive_policy'] if lossless_only else [])
+         + (['plugins.extensions_no_allowlist'] if lossless_only and no_allowlist is match('Found 1 extension[(]s[)] ') else [])
+         + (openclaw_gateway_audit_repairable | default([]) if ansible_check_mode else []) }}
+    warnings: "{{ findings | selectattr('severity', 'equalto', 'warn') | rejectattr('checkId', 'in', accepted) | list }}"
   ansible.builtin.assert:
     # OpenClaw rates trusted-proxy auth itself as critical. Trusted-proxy
     # behind Cloudflare Access is the recommended design (option B),
@@ -54,13 +66,13 @@
     that:
       - findings | selectattr('severity', 'equalto', 'critical')
           | rejectattr('checkId', 'equalto', 'gateway.trusted_proxy_auth') | list | length == 0
-      - findings | selectattr('severity', 'equalto', 'warn') | list | length <= openclaw_gateway_audit_max_warnings
+      - warnings | length <= openclaw_gateway_audit_max_warnings
     # Name each finding with its severity and detail (config paths, plugin ids,
     # install specs; the audit writes no secret values) so an operator can fix
     # it from the job result without a second read of the box.
     fail_msg: >-
-      Audit ({{ findings | selectattr('severity', 'equalto', 'warn') | list | length }} warnings,
-      limit {{ openclaw_gateway_audit_max_warnings }}):
+      Audit ({{ warnings | length }} counted warnings, limit {{ openclaw_gateway_audit_max_warnings }};
+      accepted {{ accepted }}):
       {% for f in findings if f.severity != 'info' %}
       [{{ f.severity }}] {{ f.checkId }}: {{ f.detail | default('') | replace('\n', ' | ') }};
       {% endfor %}
