@@ -106,3 +106,12 @@ Arc wrote a read-only script: `~/.openclaw/workspace/persistence-trial/measure` 
 | After (first) | 22 Nov 23:45 - 23 Nov 00:44 | 3 | 0 | 10 | 2 | 2 | 0 / 0 |
 
 7 of 118 history reads failed in the Before run; totals cover readable history only. The first After sample is too short to show a trend. No session set a Goal in either sample.
+
+### Wake tests (23 Nov, Arc on Haven)
+
+| Test | What ran | Result |
+|---|---|---|
+| 1. Command-finish wake | Background `sleep 300` (no platform CI run was in progress; it stands in for `gh run watch`). Turn ended 01:05:50 UTC. | Command finished 01:10:48; Arc was working again by 01:10:59. No person message. Pass. |
+| 2. Goal continuation | `/goal` with three steps. Step 1 ended with a normal reply at 01:14:26 UTC. | Goal nudges started the next turns with no person message (01:14:43, 01:14:48). Pass for continuation. Arc did two steps in one turn, so the strict one-step-per-turn test rule failed, and the Goal marked itself blocked after the same blocker repeated. |
+
+Every continuation turn in these tests fell back from OpenAI to Grok with reason `auth`. The OpenAI sign-in on Haven still fails often.
