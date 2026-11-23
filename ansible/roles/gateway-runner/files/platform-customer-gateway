@@ -199,19 +199,37 @@ def classify(lines):
             "userns_create": sum('operation="userns_create"' in line for line in messages)}
 
 
+# The ordinary gateway user reproduces the failure just before the journal
+# read, in the same job, so no second route or caller timing is needed (#1628).
+# Only its exit code crosses the SSH boundary, never its output.
+PROBE = ["/usr/bin/sudo", "-n", "-u", "openclaw", "-H", "bash", "-lc",
+         "exec codex sandbox --permission-profile :read-only -- /usr/bin/true"]
+
+
+def probe():
+    try:
+        return subprocess.run(PROBE, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, timeout=60).returncode
+    except subprocess.TimeoutExpired:
+        return "timeout"
+    except OSError:
+        return "unavailable"
+
+
 def main():
     if len(sys.argv) != 1 or socket.gethostname() != "prod-gw-c235hc-01":
         return 2
+    probe_exit = probe()
     try:
         result = subprocess.run(
             ["/usr/bin/journalctl", "-q", "-k", "-b", "--since=-2min",
              "-n", "128", "--no-pager", "-o", "cat"], capture_output=True,
             timeout=5, check=True, env={"LC_ALL": "C"})
     except (OSError, subprocess.SubprocessError):
-        print("kernel journal unavailable")
+        print(json.dumps({"probe_exit": probe_exit, "journal": "unavailable"}))
         return 1
     lines = result.stdout.decode(errors="replace").splitlines()
-    print(json.dumps({"visible_lines": len(lines), **classify(lines)}))
+    print(json.dumps({"probe_exit": probe_exit, "visible_lines": len(lines), **classify(lines)}))
     return 0
 
 

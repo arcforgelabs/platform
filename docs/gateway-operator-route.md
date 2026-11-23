@@ -241,9 +241,10 @@ then needs a full `role-run SHA`.
 The proposed Haven/Arc job `customer-bubblewrap-audit c235hc SHA` requires a
 one-time named-go admission for the exact reviewed wire. It uses the same
 box lock, pinned SSH host and reviewed-worker comparison as the package job
-below, but never calls APT or changes sandbox settings. After deployment,
-reproduce the failure as the ordinary gateway user immediately before the
-observation. The worker reads at most 128 kernel journal records from the
+below, but never calls APT or changes sandbox settings. The worker itself
+first runs the read-only Codex sandbox probe as the ordinary gateway user
+`openclaw` (`codex sandbox --permission-profile :read-only -- /usr/bin/true`)
+and reports only its exit code, so no second route to that user is needed. The worker reads at most 128 kernel journal records from the
 preceding two minutes and emits counts, not messages. Zero matches do not
 rule out a denial; matches are not proof of which process caused this probe
 to fail. No local runner or policy change is authorized by the result.
