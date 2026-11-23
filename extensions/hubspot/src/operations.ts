@@ -39,3 +39,16 @@ export async function properties(c: HubSpotClient, _cfg: ResolvedHubSpotConfig, 
 export async function owners(c: HubSpotClient, _cfg: ResolvedHubSpotConfig, p: D) { if (p.action === "get") return c.request("GET", `/crm/v3/owners/${id(p, "ownerId")}`); if (p.action === "list") return c.request("GET", "/crm/v3/owners", { query: { limit: capLimit(p.limit), after: p.after } }); throw new Error("Unsupported action."); }
 export async function lists(c: HubSpotClient, _cfg: ResolvedHubSpotConfig, p: D) { const action = required(p, "action", "hs_lists"); const lid = s(p.listId); if (action === "list") return c.request("GET", "/crm/v3/lists", { query: { limit: capLimit(p.limit), after: p.after } }); if (!lid || !IDS.test(lid)) throw new Error("Valid listId is required."); if (action === "get") return c.request("GET", `/crm/v3/lists/${lid}`); const ids = Array.isArray(p.recordIds) ? p.recordIds.map((item: unknown) => String(item).trim()).filter(Boolean) : []; if ((action === "add_memberships" || action === "remove_memberships") && (!ids.length || ids.some((item: string) => !IDS.test(item)))) throw new Error("recordIds must be an array of numeric HubSpot record IDs."); if (action === "add_memberships") return c.request("PUT", `/crm/v3/lists/${lid}/memberships/add`, { body: ids }); if (action === "remove_memberships") return c.request("PUT", `/crm/v3/lists/${lid}/memberships/remove`, { body: ids }); throw new Error("Unsupported action."); }
 export async function workflows(c: HubSpotClient, _cfg: ResolvedHubSpotConfig, p: D) { const action = required(p, "action", "hs_workflows"); if (action === "list") return c.request("GET", "/automation/v4/flows", { query: { limit: capLimit(p.limit), after: p.after } }); const wid = id(p, "workflowId"), cid = id(p, "contactId"); const path = `/automation/v4/flows/${wid}/enrollments`; if (action === "enroll") return c.request("POST", path, { body: { inputs: { contactId: cid } } }); if (action === "unenroll") return c.request("DELETE", `${path}/${cid}`); throw new Error("Unsupported action."); }
+const CALL_PROPERTIES = ["hs_call_title", "hs_call_body", "hs_call_summary", "hs_call_direction", "hs_call_disposition", "hs_call_duration", "hs_call_status", "hs_call_from_number", "hs_call_to_number", "hs_call_has_transcript", "hs_call_transcription_id", "hs_call_recording_url", "hs_timestamp", "hubspot_owner_id"];
+/** A call with its notes, its links, and its transcript when HubSpot gives one. */
+export async function callTranscript(c: HubSpotClient, _cfg: ResolvedHubSpotConfig, p: D) {
+  const callId = id(p);
+  const call = await c.request("GET", `/crm/v3/objects/calls/${callId}`, { query: { properties: CALL_PROPERTIES.join(","), associations: "contacts,companies,deals,tickets" } }) as D;
+  const transcriptId = s(call?.properties?.hs_call_transcription_id);
+  let transcript: unknown = null; let transcriptSource = "none: the call has no transcription id; read hs_call_body and notes on the linked records";
+  if (transcriptId && IDS.test(transcriptId)) {
+    try { transcript = await c.request("GET", `/crm/v3/extensions/calling/transcripts/${transcriptId}`); transcriptSource = "calling transcripts API"; }
+    catch { transcriptSource = "the calling transcripts API refused it; read hs_call_body and notes on the linked records"; }
+  }
+  return { call, transcript, transcriptSource };
+}

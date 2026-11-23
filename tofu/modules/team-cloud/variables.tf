@@ -152,3 +152,9 @@ variable "os_id" {
   description = "Ubuntu 26.04 LTS x64 (Vultr /v2/os id 2760), as BOX-OS-1 asks."
   default     = 2760
 }
+
+variable "hubspot" {
+  type        = bool
+  description = "The box file says hubspot: true: add the <box id>-hooks host for HubSpot's signed webhooks."
+  default     = false
+}

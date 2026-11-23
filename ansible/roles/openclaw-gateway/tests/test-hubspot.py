@@ -27,8 +27,14 @@ class HubSpot(unittest.TestCase):
 
     def test_on_uses_the_protected_store_token(self):
         config = render({'id': 'c0test', 'hubspot': True})
-        self.assertEqual(config['plugins']['entries']['arcforgelabs-hubspot'],
-                         {'enabled': True, 'config': {'accessToken': TOKEN}})
+        entry = config['plugins']['entries']['arcforgelabs-hubspot']
+        self.assertEqual(entry['enabled'], True)
+        self.assertEqual(entry['config']['accessToken'], TOKEN)
+        self.assertEqual(entry['config']['webhook'], {
+            'clientSecret': {'source': 'store', 'provider': 'default', 'id': 'HUBSPOT_WEBHOOK_SECRET'},
+            'publicUrl': 'https://c0test-hooks.arcforge.space',
+            'agentId': config['gateway']['roles']['definitions']['member']['agents'][0],
+        })
         # No token value anywhere in the rendered settings, and memory stays as it is.
         self.assertNotIn('pat-', json.dumps(config))
         self.assertEqual(config['plugins']['slots'], {'contextEngine': 'lossless-claw', 'memory': 'knowledge'})

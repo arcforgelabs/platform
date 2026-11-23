@@ -1,7 +1,7 @@
 # Both records wait for the tunnel's ingress rules, which wait for the Access
 # app: no address resolves before it is protected.
 resource "cloudflare_dns_record" "gateway" {
-  for_each = toset(compact([var.hostname, var.widget_hostname, var.ssh_hostname, var.voice_hostname]))
+  for_each = toset(compact([var.hostname, var.widget_hostname, var.ssh_hostname, var.voice_hostname, var.hooks_hostname]))
 
   zone_id = var.zone_id
   name    = each.key
