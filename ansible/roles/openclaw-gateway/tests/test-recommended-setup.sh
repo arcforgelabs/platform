@@ -178,4 +178,40 @@ else
   grep -v -i 'experimentalwarning\|trace-warnings' "$work/out" || true
   fail=1
 fi
+
+# A box with meeting capture (customer file meeting_capture: true): headless
+# Chrome and the stock Zoom, Teams and Meet plugins, each in transcribe mode,
+# must pass the release with the plugins installed at that release.
+home="$work/home-meetings"
+mkdir -p "$home/.openclaw"
+ANSIBLE_LOCALHOST_WARNING=false ansible localhost -c local -i localhost, \
+  -m ansible.builtin.copy \
+  -a "dest=$home/.openclaw/openclaw.json content={{ lookup('ansible.builtin.template', '$role/templates/recommended-setup.json.j2') }}" \
+  -e "@$role/defaults/main.yml" -e "@$role/tests/recommended-setup-vars.yml" \
+  -e '{"openclaw_gateway_customer": {"id": "c0test", "meeting_capture": true}}' \
+  -e ansible_python_interpreter=auto_silent >/dev/null
+with_plugins "$home"
+meeting_ok=1
+for plugin in zoom-meetings teams-meetings google-meet; do
+  HOME="$home" OPENCLAW_STATE_DIR="$home/.openclaw" OPENCLAW_CONFIG_PATH="$home/.openclaw/openclaw.json" \
+    "${openclaw[@]}" plugins install "npm:@openclaw/$plugin@$version" --force --pin --no-enable --accept-capabilities >>"$work/out" 2>&1 || meeting_ok=0
+done
+if [ "$meeting_ok" = 1 ] &&
+  HOME="$home" OPENCLAW_STATE_DIR="$home/.openclaw" OPENCLAW_CONFIG_PATH="$home/.openclaw/openclaw.json" "${openclaw[@]}" config validate >"$work/out" 2>&1 &&
+  HOME="$home" OPENCLAW_STATE_DIR="$home/.openclaw" OPENCLAW_CONFIG_PATH="$home/.openclaw/openclaw.json" "${openclaw[@]}" plugins list --json >"$work/plugins" 2>>"$work/out" &&
+  node -e '
+    const fs = require("fs");
+    const c = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+    const listed = Object.fromEntries(JSON.parse(fs.readFileSync(process.argv[2], "utf8")).plugins.map((p) => [p.id, p]));
+    const ids = ["zoom-meetings", "teams-meetings", "google-meet"];
+    const bad = ids.filter((id) => !listed[id] || !listed[id].enabled || c.plugins.entries[id].config.defaultMode !== "transcribe");
+    if (bad.length || c.browser.executablePath !== "/usr/bin/google-chrome-stable" || c.browser.headless !== true ||
+        c.tools.media !== undefined || c.transcripts !== undefined) { console.error("bad=" + bad.join(",")); process.exit(1); }' \
+    "$home/.openclaw/openclaw.json" "$work/plugins" 2>>"$work/out"; then
+  echo "PASS meeting capture box"
+else
+  echo "FAIL meeting capture box"
+  grep -v -i 'experimentalwarning\|trace-warnings' "$work/out" || true
+  fail=1
+fi
 exit "$fail"

@@ -373,6 +373,25 @@ class ToolShelf(unittest.TestCase):
         self.assertEqual(pin.read_bytes(), old_pin)
         self.assertRegex(host.run(repo, pilot_on_combined, play), r"changed=0\s")
         current.unlink()
+        current.symlink_to(combined_shelf)
+        # The pilot and the #1686 repair helper in one install from 4f375688.
+        diagnostics = {**selected, "platform_runner_release": "docs-site-pilot-diagnostics"}
+        host.run(repo, diagnostics, play)
+        self.assertEqual(
+            {f"{sub(item)}/{item['dest']}" for item in tools
+             if host.shelf(host.current(), item).read_bytes()
+             != (combined_shelf / sub(item) / item['dest']).read_bytes()},
+            {"sbin/place-key", "sbin/mint-token", "sbin/platform-reviewed-apply"},
+        )
+        self.assertEqual(
+            host.shelf(host.current(), next(item for item in tools if item['dest'] == 'platform-reviewed-apply')).read_bytes(),
+            (ROLE / "files/platform-reviewed-apply").read_bytes())
+        reader = current.resolve() / "libexec/platform-runner/platform-stack-keys"
+        self.assertEqual(stat.S_IMODE(reader.stat().st_mode), 0o700)
+        self.assertFalse((host.libexec / reader.name).exists())
+        self.assertEqual(pin.read_bytes(), old_pin)
+        self.assertRegex(host.run(repo, diagnostics, play), r"changed=0\s")
+        current.unlink()
         current.symlink_to(clawhub)
         audit = {**selected, "platform_runner_release": "bubblewrap-audit-1628"}
         host.run(repo, audit, play)
