@@ -12,7 +12,9 @@
       - security_agent_roles | difference(['docker', 'openbao', 'keycloak', 'wazuh-manager', 'gateway']) | length == 0
       - not (security_agent_customer | default(false)) or (security_agent_customer_approved | default(false))
       - not (security_agent_status_only | bool) or (not (security_agent_wazuh | bool) and security_agent_box is match('^[a-z0-9]+$'))
-    fail_msg: "Customer hosts need Samuel's separate yes (step 10): set security_agent_customer_approved in the inventory. A status-only box needs a box id and no Wazuh."
+    fail_msg: >-
+      Customer hosts need Samuel's separate yes (step 10): set security_agent_customer_approved in the inventory.
+      A status-only box needs a box id and no Wazuh.
     quiet: true
 
 # The token comes from tofu/grafana's sensitive output, on the controller,
