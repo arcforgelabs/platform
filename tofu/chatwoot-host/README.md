@@ -35,6 +35,12 @@ chatwoot-1   no inbound port
 | Only the gateway reaches SSH (tag:chatwoot), with its own deploy key. Tailscale SSH is off | `tofu/tailscale/policy.hujson`, gateway-runner `platform_deploy_keys` |
 | A container cannot read the metadata service (it holds the user data with the tunnel token), the tailnet or a private network | first-boot `nftables.conf` |
 
+The tunnel token is in the instance user data, as ci-runner's App key is.
+Whoever holds the token can run a second connector and see staff traffic
+after Access. Every Vultr key of the account that may view servers can read
+the user data; each such key works only from the gateway's address. A
+rebuild (`local.build`) makes a new tunnel, and so a new token.
+
 The public chat widget paths (`/widget`, `/packs`, `/cable`,
 `/api/v1/widget`) are not open yet. Citadel step 6 opens them for the
 console chat panel, with the account link (identity check). Until then every
@@ -51,10 +57,22 @@ Chatwoot's secrets with `openssl rand` into root-only files in
 starts Chatwoot and the tunnel.
 
 The first person to open `https://support.arcforge.au` (only staff can)
-sees Chatwoot's "create the first admin" page. Samuel makes that admin, and
-then each staff agent in Chatwoot. Mail (agent invites, password reset)
+sees Chatwoot's "create the first admin" page, so Samuel opens it right
+after the apply and makes that admin, and then each staff agent in
+Chatwoot. Mail (agent invites, password reset)
 comes later with Amazon SES. Until then an admin sets each agent password
 in Chatwoot's super admin page.
+
+The script stays at `/usr/local/sbin/chatwoot-firstboot`, and it removes
+the two secrets from `/run` when it ends, also on a failure. A failure
+before the tailnet join needs a rebuild. After the join, the gateway can
+run the script again over SSH; it skips the join, and it needs
+`/etc/cloudflared/token` in place (else the rebuild).
+
+Updates: Ubuntu security updates come by themselves. Tailscale, cloudflared
+and the Chatwoot images move by pull request and an operator job on the
+gateway (to come with Citadel step 6); cloudflared runs with
+`--no-autoupdate`.
 
 ## Keys
 

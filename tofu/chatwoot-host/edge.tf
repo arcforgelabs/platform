@@ -70,10 +70,16 @@ resource "cloudflare_zero_trust_access_application" "chatwoot" {
   ]
 }
 
+# A rebuild (local.build in main.tf) makes a new join key, and with it a new
+# tunnel: the old tunnel token stops working with the old box.
 resource "cloudflare_zero_trust_tunnel_cloudflared" "chatwoot" {
   account_id = var.account_id
   name       = var.label
   config_src = "cloudflare"
+
+  lifecycle {
+    replace_triggered_by = [tailscale_tailnet_key.join]
+  }
 }
 
 resource "cloudflare_zero_trust_tunnel_cloudflared_config" "chatwoot" {
@@ -84,7 +90,7 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "chatwoot" {
     ingress = [
       {
         hostname = var.hostname
-        service  = "http://localhost:3000"
+        service  = "http://127.0.0.1:3000"
         # cloudflared itself refuses a request without a valid Access token
         # for this app, so the tunnel is no way around Access.
         origin_request = {
@@ -116,7 +122,10 @@ resource "cloudflare_dns_record" "support" {
 }
 
 # The token the connector runs with. It is in the encrypted state and the
-# instance's user data only.
+# instance's user data. Whoever holds it can run a second connector of this
+# tunnel and see staff traffic after Access, and every Vultr key of the
+# account that may view servers can read the user data (each key works only
+# from the gateway's address). The same trade as ci-runner's App key.
 data "cloudflare_zero_trust_tunnel_cloudflared_token" "chatwoot" {
   account_id = var.account_id
   tunnel_id  = cloudflare_zero_trust_tunnel_cloudflared.chatwoot.id

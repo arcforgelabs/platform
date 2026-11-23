@@ -77,12 +77,15 @@ class Inputs(unittest.TestCase):
             self.assertLessEqual({"apply", "plan"}, set(kinds))
             self.assertLessEqual(set(kinds), {"apply", "plan", "zone", "github", "upload"})
             self.assertTrue(all(p.endswith(" Read") for p in kinds["plan"]))
-            # The apply token holds the Write form of each plan group, or the
-            # same Read group where the stack only reads (a login method).
+            # The apply token holds the Write form of each plan group. Only
+            # the login methods group may stay Read: a stack that looks up
+            # "Arc Forge sign-in" must not get the right to change it.
             self.assertEqual(len(kinds["plan"]), len(kinds["apply"]))
             for read, apply in zip(kinds["plan"], kinds["apply"]):
-                self.assertIn(apply, (read, read[:-5] + " Write"))
-            self.assertTrue(any(p.endswith(" Write") for p in kinds["apply"]) or not kinds["apply"])
+                if apply == read:
+                    self.assertEqual(read, "Access: Organizations, Identity Providers, and Groups Read")
+                else:
+                    self.assertEqual(apply, read[:-5] + " Write")
             self.assertTrue((FILES.parents[3] / "tofu" / stack).is_dir())
             register = (FILES.parents[3] / "docs/secrets/register.toml").read_text()
             self.assertIn(f'id = "{stack}-stack"', register)

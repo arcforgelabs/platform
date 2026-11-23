@@ -68,7 +68,7 @@ provider "vultr" {}
 
 # TAILSCALE_OAUTH_CLIENT_ID and TAILSCALE_OAUTH_CLIENT_SECRET come from
 # platform-tofu: an OAuth client with scope auth_keys for tag:chatwoot
-# (scripts/tailscale/place-oauth-client --stack chatwoot-host).
+# (scripts/gateway/place-copied --scopes auth_keys, README Apply step 8).
 provider "tailscale" {
   tailnet = "-"
 }

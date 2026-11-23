@@ -82,8 +82,8 @@ run "one_box_in_sydney_closed_to_the_internet" {
     error_message = "First boot drops all new inbound traffic except SSH from the tailnet."
   }
   assert {
-    condition     = strcontains(templatefile("cloud-init.yaml.tftpl", merge(local.first_boot, { authkey = "tskey-auth-kTEST", tunnel_token = "TOKEN" })), "ip daddr { 169.254.0.0/16, 100.64.0.0/10, 10.0.0.0/8 } ct state new drop")
-    error_message = "A container cannot read the metadata service (the tunnel token is in the user data) or reach the tailnet."
+    condition     = strcontains(templatefile("cloud-init.yaml.tftpl", merge(local.first_boot, { authkey = "tskey-auth-kTEST", tunnel_token = "TOKEN" })), "ip daddr { 169.254.0.0/16, 100.64.0.0/10, 10.0.0.0/8 } ct state new drop") && strcontains(templatefile("cloud-init.yaml.tftpl", merge(local.first_boot, { authkey = "tskey-auth-kTEST", tunnel_token = "TOKEN" })), "ct state new ct status dnat drop") && strcontains(templatefile("cloud-init.yaml.tftpl", merge(local.first_boot, { authkey = "tskey-auth-kTEST", tunnel_token = "TOKEN" })), "ip daddr 169.254.169.254 meta skuid != 0 drop")
+    error_message = "A container cannot read the metadata service (the tunnel token is in the user data) or reach the tailnet, no outside connection reaches a container through a published port, and only root on the host reads the metadata service."
   }
   assert {
     condition     = tailscale_tailnet_key.join.tags == toset(["tag:chatwoot"]) && !tailscale_tailnet_key.join.reusable && tailscale_tailnet_key.join.expiry == 3600
@@ -99,7 +99,7 @@ run "chatwoot_community_edition_on_loopback_only" {
     error_message = "The Community edition image, pinned by digest."
   }
   assert {
-    condition     = strcontains(templatefile("cloud-init.yaml.tftpl", merge(local.first_boot, { authkey = "tskey-auth-kTEST", tunnel_token = "TOKEN" })), "\"127.0.0.1:3000:3000\"") && length(regexall("[0-9.]*:[0-9]+:[0-9]+\"", templatefile("cloud-init.yaml.tftpl", merge(local.first_boot, { authkey = "tskey-auth-kTEST", tunnel_token = "TOKEN" })))) == 1
+    condition     = length(regexall("(?m)^\\s+ports:", local.first_boot.compose)) == 1 && regexall("(?m)^[ ]+- \"?[0-9.:]*[0-9]+:[0-9]+\"?[ ]*$", local.first_boot.compose) == tolist(["      - \"127.0.0.1:3000:3000\""])
     error_message = "Only Rails is published, and only on loopback; PostgreSQL and Redis have no port."
   }
   assert {
@@ -107,7 +107,7 @@ run "chatwoot_community_edition_on_loopback_only" {
     error_message = "No self sign-up, and the staff address is the one Chatwoot knows."
   }
   assert {
-    condition     = strcontains(templatefile("cloud-init.yaml.tftpl", merge(local.first_boot, { authkey = "tskey-auth-kTEST", tunnel_token = "TOKEN" })), "redis-server --requirepass \\\"$REDIS_PASSWORD\\\"") || strcontains(templatefile("cloud-init.yaml.tftpl", merge(local.first_boot, { authkey = "tskey-auth-kTEST", tunnel_token = "TOKEN" })), "$$REDIS_PASSWORD")
+    condition     = strcontains(local.first_boot.compose, "command: [\"sh\", \"-c\", \"exec redis-server --requirepass \\\"$$REDIS_PASSWORD\\\"\"]")
     error_message = "Redis takes its password from its environment, not from the compose file."
   }
 }
@@ -135,6 +135,9 @@ run "staff_only_behind_access" {
     condition = (
       length(cloudflare_zero_trust_tunnel_cloudflared_config.chatwoot.config.ingress) == 2 &&
       cloudflare_zero_trust_tunnel_cloudflared_config.chatwoot.config.ingress[0].origin_request.access.required &&
+      cloudflare_zero_trust_tunnel_cloudflared_config.chatwoot.config.ingress[0].origin_request.access.aud_tag == tolist([cloudflare_zero_trust_access_application.chatwoot.aud]) &&
+      cloudflare_zero_trust_tunnel_cloudflared_config.chatwoot.config.ingress[0].origin_request.access.team_name == "steep-queen-0096" &&
+      cloudflare_zero_trust_tunnel_cloudflared_config.chatwoot.config.ingress[0].service == "http://127.0.0.1:3000" &&
       cloudflare_zero_trust_tunnel_cloudflared_config.chatwoot.config.ingress[1].service == "http_status:404"
     )
     error_message = "cloudflared checks the Access token itself; any other host name gets a 404."

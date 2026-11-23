@@ -60,10 +60,13 @@ write_files:
           udp dport 41641 accept comment "Tailscale direct connections"
         }
         # A container may not reach the cloud metadata service (it holds
-        # the user data), the tailnet or a private network.
+        # the user data), the tailnet or a private network. And no new
+        # connection from outside reaches a container through a Docker
+        # published port (Docker forwards those past the input chain).
         chain forward {
           type filter hook forward priority -10; policy accept;
           ip daddr { 169.254.0.0/16, 100.64.0.0/10, 10.0.0.0/8 } ct state new drop
+          ct state new ct status dnat drop
         }
         # On the host, only root may read the metadata service.
         chain output {
@@ -100,14 +103,18 @@ write_files:
       RestartSec=5
       [Install]
       WantedBy=multi-user.target
-  - path: /run/chatwoot-firstboot.sh
+  - path: /usr/local/sbin/chatwoot-firstboot
     permissions: "0700"
     content: |
       #!/bin/bash
       # Stops at the first error. If an apt key is not the expected one,
-      # nothing from that repo is installed and the host never joins.
+      # nothing from that repo is installed and the host never joins. The
+      # two secrets never stay in /run, also on a failure. After a failure
+      # past the tailnet join the gateway can run it again over SSH; the
+      # tunnel token must then be put back first (README, First boot).
       set -euo pipefail
       umask 077
+      trap 'rm -f /run/tailscale-join.key /run/cloudflared.token' EXIT
       # Vultr shows the first root password in its control panel and its
       # web console accepts it. Lock it: the only way in is the gateway's
       # SSH key over the tailnet.
@@ -167,8 +174,10 @@ write_files:
       docker compose version >/dev/null
       apt-mark hold tailscale
       # No --ssh: Tailscale SSH stays off (security#11).
-      tailscale up --auth-key=file:/run/tailscale-join.key --hostname=${hostname} \
-        --advertise-tags=tag:chatwoot
+      if [ "$(tailscale status --json 2>/dev/null | jq -r '.BackendState' || true)" != Running ]; then
+        tailscale up --auth-key=file:/run/tailscale-join.key --hostname=${hostname} \
+          --advertise-tags=tag:chatwoot
+      fi
       rm -f /run/tailscale-join.key
 
       # The gateway reaches this exact name. If the tailnet gave another name
@@ -181,8 +190,11 @@ write_files:
       fi
 
       install -d -m 0700 /etc/cloudflared
-      install -m 0600 /run/cloudflared.token /etc/cloudflared/token
+      if [ -s /run/cloudflared.token ]; then
+        install -m 0600 /run/cloudflared.token /etc/cloudflared/token
+      fi
       rm -f /run/cloudflared.token
+      test -s /etc/cloudflared/token
 
       # Chatwoot's secrets, made here once. They never leave the host.
       cd /etc/chatwoot
@@ -227,4 +239,4 @@ write_files:
       systemctl enable --now cloudflared.service
       systemctl start apt-daily.timer apt-daily-upgrade.timer
 runcmd:
-  - [bash, /run/chatwoot-firstboot.sh]
+  - [/usr/local/sbin/chatwoot-firstboot]
