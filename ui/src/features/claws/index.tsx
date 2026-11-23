@@ -1,16 +1,34 @@
 import { useState } from 'react'
 import { Link, useSearch } from '@tanstack/react-router'
-import { LayoutGrid, List, Plus, Upload } from 'lucide-react'
+import {
+  Cable,
+  ChevronDown,
+  LayoutGrid,
+  List,
+  Plus,
+  Upload,
+} from 'lucide-react'
 import { useAccounts } from '@/lib/accounts-api'
 import { type Claw, useClaws } from '@/lib/api'
 import { matches } from '@/lib/search'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip'
 import { CollectionToolbar, NoMatch } from '@/components/collection-toolbar'
 import { Page, QueryView } from '@/components/page'
 import { AgentBackups, AgentImport } from '@/features/backups'
-import { LocalGateway } from '@/features/onboarding/local-gateway'
+import { PairGatewayDialog } from '@/features/onboarding/local-gateway'
 import { ClawCard } from './claw-card'
 import { ClawList } from './claw-list'
 import { TwoStepNudge } from './two-step-nudge'
@@ -35,6 +53,7 @@ export function Claws() {
   const [search, setSearch] = useState('')
   const [view, setView] = useState<View>(savedView)
   const [filter, setFilter] = useState<Filter>('all')
+  const [pairOpen, setPairOpen] = useState(false)
 
   function pick(v: string) {
     if (v !== 'cards' && v !== 'list') return
@@ -56,64 +75,66 @@ export function Claws() {
   return (
     <Page title='Agents' description='Open an agent to start. No new password.'>
       <TwoStepNudge />
-      <section
-        aria-labelledby='local-gateway-heading'
-        className='mb-6 rounded-xl border'
-      >
-        <h2
-          id='local-gateway-heading'
-          className='px-4 pt-4 text-lg font-semibold'
-        >
-          Local Gateways
-        </h2>
-        <p className='px-4 text-sm text-muted-foreground'>
-          Gateways running on your own Linux machines. Pairing does not give Arc
-          Forge control of the host.
-        </p>
-        {accounts?.map((account) => (
-          <LocalGateway
-            key={account.id}
-            account={account.id}
-            accountName={account.name}
-            canManage={account.role === 'owner'}
-          />
-        ))}
-      </section>
       <CollectionToolbar
         search={search}
         onSearch={setSearch}
         label='Search agents by name or address'
         action={
-          <>
-            <Button asChild variant='outline'>
-              <Link
-                to='/agents'
-                search={{ tool: 'import' }}
-                aria-label='Import agent'
-              >
-                <Upload />{' '}
-                <span className='hidden sm:inline'>Import agent</span>
-              </Link>
-            </Button>
-            <Button asChild>
+          <div className='flex'>
+            <Button asChild className='rounded-e-none'>
               <Link to='/create-agent'>
                 <Plus /> Create agent
               </Link>
             </Button>
-          </>
+            <DropdownMenu modal={false}>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      size='icon'
+                      aria-label='More ways to add an agent'
+                      className='rounded-s-none border-s border-primary-foreground/20'
+                    >
+                      <ChevronDown />
+                    </Button>
+                  </DropdownMenuTrigger>
+                </TooltipTrigger>
+                <TooltipContent side='bottom'>More ways to add</TooltipContent>
+              </Tooltip>
+              <DropdownMenuContent align='end' className='w-52'>
+                <DropdownMenuItem asChild>
+                  <Link to='/agents' search={{ tool: 'import' }}>
+                    <Upload /> Import agent
+                  </Link>
+                </DropdownMenuItem>
+                {!!accounts?.length && (
+                  <DropdownMenuItem onSelect={() => setPairOpen(true)}>
+                    <Cable /> Pair a Local Gateway
+                  </DropdownMenuItem>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
         }
       >
         <Tabs value={view} onValueChange={pick}>
           <TabsList aria-label='View'>
-            <TabsTrigger value='cards' aria-label='Cards' title='Cards'>
+            <ViewTab value='cards' label='Cards'>
               <LayoutGrid />
-            </TabsTrigger>
-            <TabsTrigger value='list' aria-label='List' title='List'>
+            </ViewTab>
+            <ViewTab value='list' label='List'>
               <List />
-            </TabsTrigger>
+            </ViewTab>
           </TabsList>
         </Tabs>
       </CollectionToolbar>
+      {!!accounts?.length && (
+        <PairGatewayDialog
+          accounts={accounts}
+          open={pairOpen}
+          onOpenChange={setPairOpen}
+        />
+      )}
       <QueryView query={query} what='The agent list'>
         {(claws) => (
           <Agents
@@ -126,6 +147,27 @@ export function Claws() {
         )}
       </QueryView>
     </Page>
+  )
+}
+
+function ViewTab({
+  value,
+  label,
+  children,
+}: {
+  value: View
+  label: string
+  children: React.ReactNode
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <TabsTrigger value={value} aria-label={label}>
+          {children}
+        </TabsTrigger>
+      </TooltipTrigger>
+      <TooltipContent side='bottom'>{label}</TooltipContent>
+    </Tooltip>
   )
 }
 

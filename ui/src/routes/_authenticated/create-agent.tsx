@@ -54,12 +54,18 @@ export const Route = createFileRoute('/_authenticated/create-agent')({
         {mode === 'cloud' ? (
           <BuyBox key={account} account={account} />
         ) : account ? (
-          <LocalGateway
-            key={account}
-            account={account}
-            accountName={selected?.name ?? 'account'}
-            canManage
-          />
+          <div className='space-y-4 p-4'>
+            <p>
+              Connect a Gateway you run on Linux. This does not grant Arc Forge
+              access to your machine.
+            </p>
+            <LocalGateway
+              key={account}
+              account={account}
+              accountName={selected?.name ?? 'account'}
+              canManage
+            />
+          </div>
         ) : (
           <p className='p-4'>
             An Arc Forge account owner can pair a Local Gateway.

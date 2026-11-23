@@ -1,5 +1,5 @@
 import { renderRoute } from '@/test/render-route'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Claw } from '@/lib/api'
 
 const claws: Claw[] = [
@@ -12,6 +12,50 @@ const claws: Claw[] = [
 ]
 
 describe('Agents page', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('pairs a Local Gateway from the Create agent menu, not a panel per account', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        Response.json([{ id: 'g1', name: 'studio-box', paired_at: 1 }])
+      )
+    )
+    const s = await renderRoute('/agents', {
+      claws,
+      me: {
+        email: 'jordan@acme.example',
+        name: 'Jordan',
+        accountsUrl: null,
+        accounts: [
+          { id: 'c7k2mq', name: 'Acme', role: 'owner' },
+          { id: 'd8m3nr', name: 'Beta', role: 'member' },
+        ],
+      },
+    })
+    await expect.element(s.getByText('Acme assistant')).toBeVisible()
+    await expect
+      .element(s.getByRole('heading', { name: 'Local Gateways' }))
+      .not.toBeInTheDocument()
+    await s.getByRole('button', { name: 'More ways to add an agent' }).click()
+    await expect
+      .element(s.getByRole('menuitem', { name: 'Import agent' }))
+      .toHaveAttribute('href', '/agents?tool=import')
+    await s.getByRole('menuitem', { name: 'Pair a Local Gateway' }).click()
+    await expect
+      .element(s.getByRole('dialog', { name: 'Pair a Local Gateway' }))
+      .toBeVisible()
+    await expect.element(s.getByText('studio-box')).toBeVisible()
+    await expect
+      .element(s.getByRole('button', { name: 'Disconnect studio-box' }))
+      .toBeVisible()
+    await expect
+      .element(s.getByRole('button', { name: 'Get a pairing code' }))
+      .toBeVisible()
+  })
+
   it('opens each agent at its own address in a new tab', async () => {
     const s = await renderRoute('/agents', { claws })
     await expect.element(s.getByText('Acme assistant')).toBeVisible()
