@@ -23,7 +23,10 @@ locals {
   archived_box_prices = {
     team-server = 11465
   }
-  locked_boxes = { for sku, b in local.boxes : sku => b if b.price_state == "locked" }
+  # A box locked after a draft sale gets its locked price as a second
+  # object. A box locked from its first price (Team, 23 November 2026) has
+  # one price only, stripe_price.box, which holds the lookup key.
+  locked_boxes = { for sku, b in local.boxes : sku => b if b.price_state == "locked" && contains(keys(local.archived_box_prices), sku) }
 
   # The events ui/worker/checkout.ts handles, and nothing else.
   webhook_events = [

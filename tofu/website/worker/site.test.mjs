@@ -257,9 +257,10 @@ test("every notify product and news has a SendGrid list", () => {
   assert.deepEqual(keys.sort(), [...NOTIFY_PRODUCTS, "news"].sort());
 });
 
-test("every catalogue box can take a notify request", () => {
+test("every catalogue box not on sale can take a notify request", () => {
   const boxes = JSON.parse(readFileSync(new URL("../../../catalogue/boxes.json", import.meta.url), "utf8"));
-  for (const key of Object.keys(boxes)) assert.ok(NOTIFY_PRODUCTS.includes(key), key);
+  // A box locked from its first price (Team, 23 Nov 2026) is on sale and shows no Notify me.
+  for (const [key, box] of Object.entries(boxes)) if (box.price_state === "draft") assert.ok(NOTIFY_PRODUCTS.includes(key), key);
   // Free and Your cloud are notify-only: no catalogue row, so no build.
   for (const key of ["free", "own-cloud"]) assert.ok(!(key in boxes), key);
 });
