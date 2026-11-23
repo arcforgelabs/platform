@@ -131,7 +131,7 @@ class LookupModule(LookupBase):
                 raise AnsibleError(f'{name}: unexpected release content for place-key')
             previous_checksums = {'place-key': sha256(Path(paths['place-key']).read_bytes()).hexdigest()}
             paths['place-key'] = str(place_key)
-        if name in ('roboforge-binding-repair-1585', 'c235hc-combined'):
+        if name in ('roboforge-binding-repair-1585', 'c235hc-combined', 'docs-site-openbao-combined'):
             # Reconstruct the reviewed helper for the old shelves without selecting the diagnostic.
             helper = output / 'files/platform-reviewed-apply'
             shutil.copyfile(role / 'files/platform-reviewed-apply', helper)
