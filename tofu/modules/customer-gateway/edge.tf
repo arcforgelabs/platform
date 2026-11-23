@@ -7,6 +7,7 @@ locals {
   widget_hostname = "${local.box_id}-widgets.${var.zone_name}"
   ssh_hostname    = "${local.box_id}-ssh.${var.zone_name}"
   voice_hostname  = var.voice ? "${local.box_id}-voice.${var.zone_name}" : ""
+  hooks_hostname  = var.hubspot ? "${local.box_id}-hooks.${var.zone_name}" : ""
 }
 # The tunnel secret, made here so the token is built in code and a read-only
 # plan never reads it from Cloudflare. It is in the encrypted
@@ -23,6 +24,7 @@ module "edge" {
   widget_hostname = local.widget_hostname
   ssh_hostname    = local.ssh_hostname
   voice_hostname  = local.voice_hostname
+  hooks_hostname  = local.hooks_hostname
   # The token is built from this secret, never read.
   token_from_secret = true
   tunnel_secret     = random_bytes.tunnel_secret.base64

@@ -44,6 +44,14 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "gateway" {
         path     = "^/voice/"
         service  = "http://localhost:3334"
       },
+      ], var.hooks_hostname == "" ? [] : [
+      {
+        # HubSpot's signed webhooks, to the HubSpot plugin's route on the
+        # Gateway. Only this exact path; any other falls to the 404 rule.
+        hostname = var.hooks_hostname
+        path     = "^/hubspot/webhook$"
+        service  = "http://localhost:18789"
+      },
       ], var.ssh_hostname == "" ? [] : [
       {
         # sshd on the host. Access (the SSH app) admits the request first.

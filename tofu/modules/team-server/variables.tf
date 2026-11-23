@@ -141,3 +141,9 @@ variable "os_id" {
   description = "Ubuntu 24.04 LTS x64 (Vultr /v2/os id 2284). Vultr refuses 26.04 (id 2760) on vbm-6c-32gb-amd: \"This OS currently cannot be used with the selected plan\" (order 2a294471, 17 November 2026)."
   default     = 2284
 }
+
+variable "hubspot" {
+  type        = bool
+  description = "The box file says hubspot: true: add the <box id>-hooks host for HubSpot's signed webhooks."
+  default     = false
+}

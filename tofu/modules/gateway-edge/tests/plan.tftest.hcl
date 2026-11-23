@@ -310,3 +310,40 @@ run "no_voice_route_by_default" {
     error_message = "No voice route unless the caller asks for one."
   }
 }
+
+# HubSpot webhook route: its own DNS record, only the exact /hubspot/webhook
+# path, to the Gateway on loopback, and no Access app (HubSpot cannot sign in;
+# the HubSpot plugin checks the HubSpot v3 signature).
+run "hooks_route" {
+  command = plan
+
+  variables {
+    hooks_hostname = "cacme0-hooks.arcforge.space"
+  }
+
+  assert {
+    condition     = contains(keys(cloudflare_dns_record.gateway), "cacme0-hooks.arcforge.space")
+    error_message = "The webhook host has its DNS record on the tunnel."
+  }
+  assert {
+    condition     = length([for r in cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress : r if r.hostname == "cacme0-hooks.arcforge.space" && r.path == "^/hubspot/webhook$" && r.service == "http://localhost:18789"]) == 1
+    error_message = "Only the exact HubSpot webhook path of the webhook host reaches the Gateway."
+  }
+  assert {
+    condition     = length([for r in cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress : r if r.hostname == "cacme0-hooks.arcforge.space"]) == 1
+    error_message = "The webhook host has no other route."
+  }
+  assert {
+    condition     = cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress[length(cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress) - 1].service == "http_status:404"
+    error_message = "Every other request still ends at the 404 rule."
+  }
+}
+
+run "no_hooks_route_by_default" {
+  command = plan
+
+  assert {
+    condition     = length([for r in cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress : r if try(strcontains(r.hostname, "-hooks."), false)]) == 0
+    error_message = "No webhook route unless the caller asks for one."
+  }
+}

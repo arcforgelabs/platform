@@ -151,3 +151,9 @@ variable "support_until" {
     error_message = "A customer grant always ends."
   }
 }
+
+variable "hubspot" {
+  type        = bool
+  description = "The box file says hubspot: true: add the <box id>-hooks host for HubSpot's signed webhooks."
+  default     = false
+}

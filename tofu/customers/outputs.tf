@@ -8,6 +8,7 @@ output "gateways" {
       hostname        = g.hostname
       widget_hostname = g.widget_hostname
       voice_hostname  = try(g.voice_hostname, "")
+      hooks_hostname  = try(g.hooks_hostname, "")
       host            = g.host
       ssh_hostname    = g.ssh_hostname
       ssh_ca_key      = g.ssh_ca_public_key
