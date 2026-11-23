@@ -864,7 +864,7 @@ async function verifyAccess(request, options) {
   const uid = claim(payload, "uid");
   const orgs = claim(payload, "organization");
   const amr = claim(payload, "amr");
-  const authTime = Number(claim(payload, "auth_time") ?? payload.iat);
+  const authTime = claim(payload, "keycloak_auth_time");
   return {
     email,
     name: email.split("@")[0],
@@ -873,7 +873,7 @@ async function verifyAccess(request, options) {
     amr: (Array.isArray(amr) ? amr : []).filter(
       (m) => typeof m === "string" && AMR.includes(m)
     ),
-    ...Number.isSafeInteger(authTime) && authTime > 0 ? { authTime } : {}
+    ...typeof authTime === "number" && Number.isSafeInteger(authTime) && authTime > 0 ? { authTime } : {}
   };
 }
 __name(verifyAccess, "verifyAccess");
