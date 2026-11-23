@@ -2,7 +2,7 @@
 """Offline tests for platform-billing-watch. No credentials.
 
 Gate: an unpaid subscription locks its box once; a paid one opens it again;
-a box locked three days is reported as removal due and never removed; a
+a box locked seven days is reported as removal due and never removed; a
 subscription that is neither paid nor unpaid (paused too), an empty Stripe
 list and a staff account box change nothing; the router follows the marker,
 and a failed switch keeps the lock and is tried again next pass; a busy box
@@ -104,12 +104,12 @@ class Pass(unittest.TestCase):
         self.assertEqual(self.switched, [(A, False), (A, True)], "one switch per change, none on a quiet pass")
         self.assertEqual(w.flagged(self.locks), [])
 
-    def test_three_days_is_removal_due_and_nothing_is_removed(self):
+    def test_seven_days_is_removal_due_and_nothing_is_removed(self):
         unpaid = {ORDER_A: ("unpaid", "sub_1"), ORDER_B: ("canceled", "sub_2")}
         self.run_pass(unpaid, 0)
         self.switched.clear()
-        self.assertEqual(self.run_pass(unpaid, 3 * DAY - 1)[0], [])
-        actions = self.run_pass(unpaid, 3 * DAY)[0]
+        self.assertEqual(self.run_pass(unpaid, 7 * DAY - 1)[0], [])
+        actions = self.run_pass(unpaid, 7 * DAY)[0]
         self.assertEqual(actions, [("removal-due", A), ("removal-due", B)])
         self.assertEqual(self.switched, [])
         self.assertTrue(Path(self.locks, A).exists())
@@ -167,7 +167,7 @@ class Pass(unittest.TestCase):
     def test_a_bad_lock_file_stays_locked(self):
         Path(self.locks, A).write_text("not json")
         self.assertEqual(w.locked_since(A, self.locks), 0.0)
-        actions = self.run_pass({ORDER_A: ("past_due", "sub_1"), ORDER_B: ("active", "sub_2")}, 3 * DAY)[0]
+        actions = self.run_pass({ORDER_A: ("past_due", "sub_1"), ORDER_B: ("active", "sub_2")}, 7 * DAY)[0]
         self.assertEqual(actions, [("removal-due", A)])
         with self.assertRaises(ValueError):
             w.locked_since("../etc", self.locks)
