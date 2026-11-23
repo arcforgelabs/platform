@@ -1,0 +1,75 @@
+---
+# c235hc, 23 Nov 2026 (Deploy #1692, job 20261123T132047Z-44c3ca61): the role
+# wrote `skills.workshop`, which the box's newer OpenClaw rejects, and stopped.
+# Every later CLI call that reads the config then refuses, so a re-run could
+# not reach recommended-setup.yml to correct it. Repair only that one known
+# rejection here: drop the old key and give the same Workshop mode to the
+# skill-workshop plugin through `config set`, which also records OpenClaw's
+# own migration markers. Any other rejection is left for the run to report.
+- name: Validate the current config with the installed OpenClaw
+  ansible.builtin.command:
+    argv: "{{ openclaw_gateway_cli + ['config', 'validate', '--json'] }}"
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env }}"
+  register: openclaw_gateway_config_now_check
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Decide whether only the old Workshop key is rejected
+  vars:
+    report: "{{ openclaw_gateway_config_now_check.stdout | default('') | from_json if (openclaw_gateway_config_now_check.stdout | default('') | trim)[:1] == '{' else {} }}"
+    issues: "{{ report.issues | default([]) }}"
+  ansible.builtin.set_fact:
+    openclaw_gateway_workshop_repair: >-
+      {{ openclaw_gateway_config_now_check.rc != 0
+         and issues | length > 0
+         and issues | rejectattr('path', 'equalto', 'skills') | list | length == 0
+         and issues | rejectattr('message', 'equalto', 'Unrecognized key: "workshop"') | list | length == 0 }}
+
+- name: Repair the old Workshop key
+  when: openclaw_gateway_workshop_repair | bool
+  block:
+    - name: Read the rejected config
+      ansible.builtin.slurp:
+        src: "{{ openclaw_gateway_home }}/.openclaw/openclaw.json"
+      register: openclaw_gateway_rejected_raw
+
+    - name: Work out the config without the old Workshop key
+      vars:
+        rejected: "{{ openclaw_gateway_rejected_raw.content | b64decode | from_json }}"
+        skills: "{{ rejected.skills | default({}) | dict2items | rejectattr('key', 'equalto', 'workshop') | items2dict }}"
+      ansible.builtin.set_fact:
+        openclaw_gateway_workshop_mode: "{{ ((rejected.skills | default({})).workshop | default({})).autonomous.mode | default('') }}"
+        openclaw_gateway_repaired_config: >-
+          {{ (rejected | combine({'skills': skills})) if skills | length > 0
+             else (rejected | dict2items | rejectattr('key', 'equalto', 'skills') | items2dict) }}
+
+    - name: Write the config without the old Workshop key (mode 0600)
+      ansible.builtin.copy:
+        dest: "{{ openclaw_gateway_home }}/.openclaw/openclaw.json"
+        content: "{{ openclaw_gateway_repaired_config | to_nice_json(indent=2) }}\n"
+        owner: "{{ openclaw_gateway_user }}"
+        group: "{{ openclaw_gateway_user }}"
+        mode: "0600"
+
+    - name: Give the same Workshop mode to the skill-workshop plugin
+      ansible.builtin.command:
+        argv: "{{ openclaw_gateway_cli + ['config', 'set', 'plugins.entries.skill-workshop.config.autonomous.mode', openclaw_gateway_workshop_mode] }}"
+      become: true
+      become_user: "{{ openclaw_gateway_user }}"
+      environment: "{{ openclaw_gateway_env }}"
+      when:
+        - openclaw_gateway_workshop_mode in ['off', 'propose', 'auto']
+        - not ansible_check_mode
+      changed_when: true
+
+    - name: The repaired config is valid
+      ansible.builtin.command:
+        argv: "{{ openclaw_gateway_cli + ['config', 'validate', '--json'] }}"
+      become: true
+      become_user: "{{ openclaw_gateway_user }}"
+      environment: "{{ openclaw_gateway_env }}"
+      changed_when: false
+      when: not ansible_check_mode

@@ -97,5 +97,89 @@ class ConfigCandidate(unittest.TestCase):
         self.assertEqual(leftovers, [])
 
 
+
+REPAIR_CLI = r'''
+import json, os, sys
+here = os.path.dirname(os.path.abspath(__file__))
+with open(os.path.join(here, 'calls.log'), 'a') as f:
+    f.write(' '.join(sys.argv[1:]) + '\n')
+path = os.path.expanduser('~/.openclaw/openclaw.json')
+config = json.load(open(path))
+if sys.argv[1:3] == ['config', 'validate']:
+    issues = [{'path': 'skills', 'message': 'Unrecognized key: "workshop"'}] if 'workshop' in config.get('skills', {}) else []
+    if open(os.path.join(here, 'mode')).read().strip() == 'other':
+        issues.append({'path': 'gateway', 'message': 'Unrecognized key: "synthetic"'})
+    print(json.dumps({'ok': not issues, 'valid': not issues, 'issues': issues}))
+    sys.exit(1 if issues else 0)
+if sys.argv[1:3] == ['config', 'set']:
+    node = config
+    *parents, leaf = sys.argv[3].split('.')
+    for key in parents:
+        node = node.setdefault(key, {})
+    node[leaf] = sys.argv[4]
+    config.setdefault('meta', {}).setdefault('migrations', {})['skillWorkshopPlugin'] = True
+    json.dump(config, open(path, 'w'))
+sys.exit(0)
+'''
+
+
+class ConfigRepair(unittest.TestCase):
+    """config-repair.yml runs before the first CLI call that reads the config."""
+
+    def run_repair(self, mode, start):
+        tmp = tempfile.TemporaryDirectory(prefix='config-repair-')
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        (root / '.openclaw').mkdir()
+        config = root / '.openclaw/openclaw.json'
+        config.write_text(json.dumps(start))
+        cli = root / 'cli/synthetic-cli.py'
+        cli.parent.mkdir()
+        cli.write_text(REPAIR_CLI)
+        (cli.parent / 'mode').write_text(mode)
+        play = root / 'play.json'
+        play.write_text(json.dumps([{'hosts': 'localhost', 'connection': 'local', 'gather_facts': False,
+            'vars': {'openclaw_gateway_user': os.environ['USER'], 'openclaw_gateway_home': str(root),
+                     'openclaw_gateway_env': {'HOME': str(root)}, 'ansible_become': False,
+                     'openclaw_gateway_cli': [shutil.which('python3'), str(cli)]},
+            'tasks': [{'ansible.builtin.include_role': {'name': str(ROLE), 'tasks_from': 'config-repair'}}]}]))
+        result = subprocess.run([shutil.which('ansible-playbook'), '-i', 'localhost,', str(play)],
+            text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60,
+            env=dict(os.environ, ANSIBLE_ROLES_PATH=str(ROLE.parent)))
+        calls = (cli.parent / 'calls.log').read_text().splitlines()
+        return result, json.loads(config.read_text()), calls
+
+    def test_the_c235hc_config_is_repaired(self):
+        result, written, calls = self.run_repair('only-workshop', {
+            'skills': {'workshop': {'autonomous': {'mode': 'off'}}},
+            'plugins': {'entries': {'unrelated-test-plugin': {'enabled': True}}}})
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertNotIn('skills', written)
+        self.assertEqual(written['plugins']['entries']['skill-workshop'], {'config': {'autonomous': {'mode': 'off'}}})
+        self.assertTrue(written['meta']['migrations']['skillWorkshopPlugin'])
+        self.assertTrue(written['plugins']['entries']['unrelated-test-plugin']['enabled'])
+        self.assertEqual(calls[-1], 'config validate --json')
+
+    def test_other_skills_settings_stay(self):
+        result, written, _ = self.run_repair('only-workshop', {
+            'skills': {'workshop': {'autonomous': {'mode': 'off'}}, 'install': {'nodeManager': 'npm'}}})
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(written['skills'], {'install': {'nodeManager': 'npm'}})
+
+    def test_a_valid_config_is_left_alone(self):
+        start = {'plugins': {'entries': {'unrelated-test-plugin': {'enabled': True}}}}
+        result, written, calls = self.run_repair('only-workshop', start)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(written, start)
+        self.assertEqual(calls, ['config validate --json'])
+
+    def test_any_other_rejection_is_not_touched(self):
+        start = {'skills': {'workshop': {'autonomous': {'mode': 'off'}}}}
+        result, written, calls = self.run_repair('other', start)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(written, start)
+        self.assertEqual(calls, ['config validate --json'])
+
+
 if __name__ == '__main__':
     unittest.main()

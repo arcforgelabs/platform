@@ -57,6 +57,12 @@
   ansible.builtin.import_tasks: brew.yml
   tags: [openclaw]
 
+# Before the first CLI call that reads the config: a config the installed
+# OpenClaw rejects makes `plugins list` and the installers refuse.
+- name: Repair a config this OpenClaw rejects only for the old Workshop key
+  ansible.builtin.import_tasks: config-repair.yml
+  tags: [config]
+
 - name: Memory plugins (Knowledge is bundled; Lossless is installed)
   ansible.builtin.import_tasks: plugins.yml
   tags: [config]
