@@ -251,3 +251,12 @@ names a blocked dependency, review that dependency separately.
 
 To roll back, remove only the ClawHub entry in a reviewed change. Do not
 remove the resource: deleting it can reset the Actions policy to allow all.
+
+GitHub disables the repository pattern field because Platform is private
+(Deploy #1644). The organization list is the one that counts: the enterprise
+lets each organization choose its own actions, and the organization uses
+selected actions. `platform-org-actions-pin clawhub` (gateway-runner role)
+adds only the same pin there. It takes a one-day fine-grained token with only
+organization Administration write on stdin, never stores it, and reads both
+organization endpoints before and after the one selected-actions write. The
+GitHub App keeps its current grants. Keep the imported repository resource.

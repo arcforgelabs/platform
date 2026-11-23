@@ -169,6 +169,12 @@ why = "stop the Agent and withdraw host-local custody on the exact reviewed Team
 owner = "Samuel"
 control = "fixed host and strict pin; no other customer service or provider change"
 
+[job."github-org.actions-pin"]
+lane = "named-go"
+why = "add the one pinned ClawHub workflow to the arcforgelabs org Actions allowlist (#1644)"
+owner = "Samuel"
+control = "fixed org and pattern; one-day token on stdin, never stored; reads both endpoints before and after; writes selected-actions only"
+
 [job."customer-gateway.bubblewrap-audit"]
 lane = "named-go"
 why = "count recent kernel denials on c235hc without exposing journal text"

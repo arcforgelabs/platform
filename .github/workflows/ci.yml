@@ -868,6 +868,8 @@ jobs:
       run: python3 -I ansible/roles/gateway-runner/tests/test-platform-tofu-source.py
     - name: ClawHub allowlist apply rejects changes outside the workflow pin
       run: python3 -I ansible/roles/gateway-runner/tests/test-clawhub-allowlist-cut.py
+    - name: Org Actions pin writes only the ClawHub entry (#1644)
+      run: python3 -I ansible/roles/gateway-runner/tests/test-platform-org-actions-pin.py
     - name: Bounded reviewed-main plan route (offline)
       run: |
         python3 -I ansible/roles/gateway-runner/tests/test-platform-reviewed-plan.py
