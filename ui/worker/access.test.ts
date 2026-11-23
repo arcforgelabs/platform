@@ -152,7 +152,8 @@ describe('verifyAccess', () => {
         })
       ).authTime
     expect(await read({ keycloak_auth_time: 1795000000 })).toBe(1795000000)
-    for (const invalid of ['soon', true, 0, 1.5]) {
+    expect(await read({ keycloak_auth_time: '1795000000' })).toBe(1795000000)
+    for (const invalid of ['soon', true, 0, 1.5, '17.5', '']) {
       expect(await read({ keycloak_auth_time: invalid })).toBeUndefined()
     }
     // The signed token has a fresh iat. It cannot replace the login time.

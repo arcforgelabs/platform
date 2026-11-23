@@ -864,7 +864,8 @@ async function verifyAccess(request, options) {
   const uid = claim(payload, "uid");
   const orgs = claim(payload, "organization");
   const amr = claim(payload, "amr");
-  const authTime = claim(payload, "keycloak_auth_time");
+  const rawAuthTime = claim(payload, "keycloak_auth_time");
+  const authTime = typeof rawAuthTime === "string" && /^[0-9]{1,15}$/.test(rawAuthTime) ? Number(rawAuthTime) : rawAuthTime;
   return {
     email,
     name: email.split("@")[0],
