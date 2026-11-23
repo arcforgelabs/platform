@@ -21,6 +21,13 @@ locals {
     "http.request.uri.path wildcard r\"/realms/*/protocol/openid-connect/token\"",
   ])
 
+  # The Chatwoot chat widget's API on support.arcforge.au (tofu/chatwoot-host,
+  # Citadel step 6): it skips Cloudflare Access, so anyone can post to it (new
+  # contacts, conversations, messages). No other host in the zone serves
+  # /api/v1/widget/. The Free plan has one rate-limit rule, so it shares the
+  # sign-in rule and its per-IP count.
+  widget_paths = "http.request.uri.path wildcard r\"/api/v1/widget/*\""
+
   # Keycloak's sign-up form (login-actions/registration) and the direct link
   # to it (openid-connect/registrations). Every method: a browser that passed
   # the challenge on the form keeps the clearance cookie for its post, and a
@@ -80,8 +87,8 @@ resource "cloudflare_ruleset" "rate_limit" {
   rules = [
     {
       ref         = "accounts_login_rate"
-      description = "accounts: limit sign-in and token requests per IP"
-      expression  = "(${local.login_paths}) and http.request.method eq \"POST\""
+      description = "accounts and support: limit sign-in, token and chat widget posts per IP"
+      expression  = "(${local.login_paths} or ${local.widget_paths}) and http.request.method eq \"POST\""
       action      = "block"
       enabled     = true
       ratelimit = {
