@@ -850,6 +850,15 @@ token file, strict pinned known_hosts, no SSH agent/config/forwarding/multiplexi
 and bounded private capture. It is a library, not a raw-output CLI. Owner-installed config supplies
 gateway_host, openbao_addr (one origin, or a list of every Raft voter: the next voter is tried only when one is down, times out or answers 5xx; after a timeout the next voter may sign a second five-minute certificate), openbao_ca (if private trust), known_hosts, machine_token_file, staff_issuer
 and samuel_private_audience. These are trusted deployment settings, never chat overrides.
+On Haven the owner install is the play "Arc operator client config" in
+[openbao-agent.yml](../ansible/playbooks/openbao-agent.yml) (#1676), run by
+`openbao-agent <commit>`. It runs on the gateway, so the host pin is the gateway's own
+Ed25519 host key, read on the gateway (no scan, no first-use trust). It writes
+`/etc/arcforge/arc-operator.json`, `/etc/arcforge/arc-operator-known-hosts` and
+`/usr/local/libexec/arc-operator-client.py` (root, 0644), then proves the pin from Haven
+with an SSH key exchange that signs in as nobody. The private audience is the inventory
+value `arc_operator_private_audience` of prod-arc-haven. Arc loads that JSON file as the
+config; it never builds one in memory.
 The stock token sink is /run/openbao-agent/token, owned by openbao-agent:openbao-token mode 0640;
 the client accepts only that exact service owner/group/mode or a root/current-user owner-only file.
 Do not chmod, copy or re-own the Agent credential to accommodate the client. No actual
