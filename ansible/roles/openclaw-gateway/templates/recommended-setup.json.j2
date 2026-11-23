@@ -164,6 +164,17 @@
 {%- endif -%}
 {%- set _ = setup.plugins.entries.update({'voice-call': {'enabled': true, 'config': voice}}) -%}
 {%- endif -%}
+{#- Meeting capture, captions only (defaults/main.yml): headless Google Chrome
+    and the stock Zoom, Teams and Meet plugins in transcribe mode. The agent
+    joins a link as a guest and reads the platform's captions; no audio bridge
+    and no speech-to-text provider. tasks/plugins.yml installs the plugins and
+    tasks/meeting-capture.yml installs Chrome. -#}
+{%- if openclaw_gateway_meeting_capture | default(false) | bool -%}
+{%- set _ = setup.update({'browser': {'executablePath': openclaw_gateway_chrome_path, 'headless': true}}) -%}
+{%- for p in openclaw_gateway_meeting_plugins -%}
+{%- set _ = setup.plugins.entries.update({p: {'enabled': true, 'config': {'defaultMode': 'transcribe'}}}) -%}
+{%- endfor -%}
+{%- endif -%}
 {%- if openclaw_gateway_profile | default('customer') != 'customer' -%}
 {# Stock v2026.11.5-beta.1 has no email-to-role config assignment: only
    assignments.byGithubLogin and durable users.setRole(profileId, role).

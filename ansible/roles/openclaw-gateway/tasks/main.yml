@@ -48,6 +48,11 @@
     - ansible_architecture == 'x86_64'
   tags: [octopool]
 
+- name: Google Chrome for meeting capture
+  ansible.builtin.import_tasks: meeting-capture.yml
+  when: openclaw_gateway_meeting_capture | bool
+  tags: [openclaw]
+
 - name: Homebrew for skill installers
   ansible.builtin.import_tasks: brew.yml
   tags: [openclaw]

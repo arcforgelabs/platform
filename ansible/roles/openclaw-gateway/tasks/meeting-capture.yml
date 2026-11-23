@@ -1,0 +1,70 @@
+---
+# Meeting capture, captions only (defaults/main.yml, openclaw_gateway_meeting_capture).
+# Google Chrome for the stock meeting plugins' browser guest. Headless is the
+# OpenClaw default for a managed profile, so the box needs no desktop or audio.
+- name: Google Chrome is built for x86_64 only
+  ansible.builtin.assert:
+    that: ansible_architecture == 'x86_64'
+    fail_msg: "Meeting capture needs Google Chrome, which has no {{ ansible_architecture }} package."
+    quiet: true
+
+# Chrome's package adds its own apt source unless this says no; we own the source.
+- name: Keep Chrome's package from adding a second apt source
+  ansible.builtin.copy:
+    dest: /etc/default/google-chrome
+    content: "repo_add_once=\"false\"\nrepo_reenable_on_distupgrade=\"false\"\n"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Download Google's package key
+  ansible.builtin.get_url:
+    url: "{{ openclaw_gateway_chrome_key_url }}"
+    dest: "{{ openclaw_gateway_cache_dir }}/google-linux.asc"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Read Google's package key fingerprint
+  ansible.builtin.shell:
+    cmd: >-
+      set -o pipefail;
+      GNUPGHOME="$(mktemp -d)" gpg --show-keys --with-colons {{ openclaw_gateway_cache_dir }}/google-linux.asc
+      | awk -F: '/^pub:/ {p=1; next} /^fpr:/ && p {print $10; p=0}' | sort
+    executable: /bin/bash
+  register: openclaw_gateway_chrome_fprs
+  changed_when: false
+  # A check run does not download the key, so a box without Chrome yet has none to read.
+  when: not ansible_check_mode
+
+- name: Stop unless it is Google's package key
+  ansible.builtin.assert:
+    that: openclaw_gateway_chrome_fprs.stdout_lines == (openclaw_gateway_chrome_key_fprs | sort)
+    fail_msg: "Google package key: got {{ openclaw_gateway_chrome_fprs.stdout_lines }}"
+    quiet: true
+  when: not ansible_check_mode
+
+- name: Trust Google's Chrome repo
+  ansible.builtin.deb822_repository:
+    name: google-chrome
+    types: [deb]
+    architectures: [amd64]
+    uris: https://dl.google.com/linux/chrome/deb/
+    suites: [stable]
+    components: [main]
+    signed_by: "{{ openclaw_gateway_cache_dir }}/google-linux.asc"
+
+- name: Install Google Chrome
+  ansible.builtin.apt:
+    name: google-chrome-stable
+    state: present
+    update_cache: true
+
+- name: Check the OpenClaw user can start Chrome
+  ansible.builtin.command:
+    argv: ["{{ openclaw_gateway_chrome_path }}", --version]
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env }}"
+  changed_when: false
+  when: not ansible_check_mode
