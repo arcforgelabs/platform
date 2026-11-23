@@ -1,5 +1,5 @@
 // Citadel account search and the account card (staff.ts: staff.read).
-//   GET /api/staff/accounts?q=<account ID | box ID | email | name>
+//   GET /api/staff/accounts?q=<account ID | box ID | person ID | email | name>
 //       -> {accounts: [{id, name}], complete}
 //   GET /api/staff/accounts/<account ID>
 //       -> {account, members, invitations, boxes, orders, activity}
@@ -16,6 +16,8 @@ const CARD = /^\/api\/staff\/accounts\/(c[0-9a-hjkmnp-tv-z]{5})$/
 const ACCOUNT_ID = /^c[0-9a-hjkmnp-tv-z]{5}$/
 const BOX_ID = /^[bc][0-9a-hjkmnp-tv-z]{5}$/
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+// A person's ID: the support desk's page asks with a ticket's contact.
+const UID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 export const handleStaffAccounts: Route = async (request, ctx) => {
   const path = ctx.url.pathname
@@ -43,6 +45,8 @@ export const handleStaffAccounts: Route = async (request, ctx) => {
         const account = await dir.account(accountId)
         if (account) found.set(account.id, account)
       }
+    } else if (UID.test(id)) {
+      for (const a of await dir.membershipsOf(id)) found.set(a.id, a)
     } else if (EMAIL.test(q)) {
       const result = await dir.accountsWithEmail(id)
       for (const a of result.accounts) found.set(a.id, a)

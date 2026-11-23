@@ -1,0 +1,1 @@
+import{x as e}from"./index-DhCa_DV0.js";var t=e;export{t as component};

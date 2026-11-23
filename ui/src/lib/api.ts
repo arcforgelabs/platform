@@ -12,6 +12,15 @@ export type Me = {
   staffRole?: 'admin' | 'support' | null
   // The customer accounts the person is in, with their live role.
   accounts?: { id: string; name: string; role: 'owner' | 'admin' | 'member' }[]
+  // The support desk's address, or null when it is off (worker/support-desk.ts).
+  supportDesk?: string | null
+  // The chat widget's settings for a customer; null for staff or when off.
+  supportChat?: {
+    url: string
+    websiteToken: string
+    identifier: string
+    identifierHash: string
+  } | null
 }
 
 export type Claw = {

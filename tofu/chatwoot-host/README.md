@@ -29,7 +29,7 @@ chatwoot-1   no inbound port
 | Wall | Where |
 |---|---|
 | Only members of the Arc Forge account: its Owners (staff admins) and its `staff/support` group (Support), the same people as the console's Citadel staff check. A customer is never a member of that account | Access policy `staff`, `edge.tf` |
-| The tunnel refuses a request with no valid Access token for this app, so the tunnel is no way around Access | tunnel ingress `origin_request.access`, `edge.tf` |
+| The tunnel refuses a request with no valid Access token for this app, so the tunnel is no way around Access. Only the chat widget's paths (below) skip it | tunnel ingress `origin_request.access`, `edge.tf` |
 | Chatwoot then asks for its own agent sign-in. Self sign-up is off | `ENABLE_ACCOUNT_SIGNUP=false`, first boot |
 | No inbound port: the Vultr firewall group has no rule, and the host firewall drops all new inbound traffic except SSH from the tailnet | `main.tf`, first-boot `nftables.conf` |
 | Only the gateway reaches SSH (tag:chatwoot), with its own deploy key. Tailscale SSH is off | `tofu/tailscale/policy.hujson`, gateway-runner `platform_deploy_keys` |
@@ -41,10 +41,37 @@ after Access. Every Vultr key of the account that may view servers can read
 the user data; each such key works only from the gateway's address. A
 rebuild (`local.build`) makes a new tunnel, and so a new token.
 
-The public chat widget paths (`/widget`, `/packs`, `/cable`,
-`/api/v1/widget`) are not open yet. Citadel step 6 opens them for the
-console chat panel, with the account link (identity check). Until then every
-path needs a staff sign-in.
+## Chat widget
+
+A customer asks for help from the console page: Chatwoot's chat widget,
+loaded from this desk (Citadel step 6, `ui/worker/support-desk.ts`). A
+customer has no staff sign-in, so these paths skip Access: their own
+Access app with a bypass policy, and a tunnel rule with no Access check
+ahead of the staff rule. They are the exact paths the widget asked for on a
+real Chatwoot 4.20.1 (23 November 2026, a local run of this compose file),
+and nothing else:
+
+| Path | What |
+|---|---|
+| `/packs/js/sdk.js` | the loader the console page runs |
+| `/widget` | the widget's page, in a frame |
+| `/vite/assets/*`, `/brand-assets/*` | its built scripts, styles and logo |
+| `/api/v1/widget/*` | its API: the inbox's website token and the contact's own token |
+| `/cable` | live updates; each stream needs its own token |
+
+The agent app, its API, `/super_admin` and the onboarding page keep the
+staff app and the tunnel's Access check (the tests try each). Files a
+person attaches (`/rails/active_storage`) stay behind Access, so the
+widget shows a customer's own attachment as a link only.
+
+The console inbox enforces identity validation. The console page sends
+each person's ID with a hash made by the Worker with the inbox's key
+(`chatwoot-identity-key`); Chatwoot refused a wrong hash (401) in the
+same local run and kept that contact with no identifier. Name, email and
+custom attributes come from the customer's browser, so nobody acts on
+them: the console's staff panel beside a ticket (a Chatwoot dashboard
+app, `https://platform.arcforge.au/desk-panel`) reads only the contact's
+identifier, and shows that person's accounts.
 
 ## First boot
 
@@ -101,8 +128,9 @@ existing Arc routes, in this order:
    runs a pinned release (`platform_runner_release` in
    `ansible/inventory/hosts.yml`), not main's copies of its tools, so a
    pull request adds a release that carries main's `platform-tofu`,
-   `platform-reviewed-apply`, `platform-key-window`, `mint-token` and
-   operator lines, and selects it. Then the role run at main (it also
+   `platform-reviewed-apply`, `platform-key-window`, `mint-token`,
+   `place-key` (the console's support desk key) and operator lines, and
+   selects it. Then the role run at main (it also
    installs the `chatwoot-deploy` key).
 2. `1166 order-state-buckets SHA`: `tofu/bootstrap` makes
    `arcforge-platform-tfstate-chatwoot-host`.
@@ -120,13 +148,23 @@ existing Arc routes, in this order:
    browser handoff), placed with `scripts/gateway/place-copied --scopes
    auth_keys apply/chatwoot-host.env TAILSCALE_OAUTH_CLIENT_SECRET` and
    `--scopes auth_keys:read plan/chatwoot-host.env`.
-9. `tofu-plan-chatwoot-host SHA`: 8 to add (join key, firewall group, box,
-   tunnel, tunnel rule, Access policy, Access app, DNS record), 0 change,
-   0 destroy.
-10. `1118 tofu-apply-chatwoot-host SHA 8 0` (named go).
+9. `tofu-plan-chatwoot-host SHA`: 10 to add (join key, firewall group,
+   box, tunnel, tunnel rules, two Access policies, two Access apps, DNS
+   record), 0 change, 0 destroy.
+10. `1118 tofu-apply-chatwoot-host SHA 10 0` (named go).
 11. Check: `https://support.arcforge.au` asks for Arc Forge sign-in; a
     member of the Arc Forge account gets Chatwoot's first admin page; any
-    other person is refused. The gateway reaches `chatwoot-1` on SSH.
+    other person is refused. `/packs/js/sdk.js` answers with no sign-in,
+    and `/app` and `/api/v1/profile` still ask for it. The gateway reaches
+    `chatwoot-1` on SSH.
+12. In Chatwoot, as its first admin: a Website inbox "Console" for
+    `platform.arcforge.au`, with "Enforce user identity validation" on, and
+    a dashboard app "Account" at `https://platform.arcforge.au/desk-panel`.
+13. The inbox's identity key into the console's apply file:
+    `scripts/gateway/place-copied apply/console.env
+    TF_VAR_chatwoot_identity_key`. Its website token goes into
+    `tofu/console` (`chatwoot_website_token`) by pull request. Then the
+    console's own plan and apply (its README, Support desk).
 
 ## Way back
 

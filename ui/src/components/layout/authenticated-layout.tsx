@@ -7,6 +7,7 @@ import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
 import { AppSidebar } from '@/components/layout/app-sidebar'
 import { SectionSidebar } from '@/components/layout/section-sidebar'
 import { SkipToMain } from '@/components/skip-to-main'
+import { SupportChat } from '@/components/support-chat'
 import { AccountGate } from '@/features/onboarding'
 
 type AuthenticatedLayoutProps = {
@@ -37,6 +38,7 @@ export function AuthenticatedLayout({ children }: AuthenticatedLayoutProps) {
             )}
           >
             <AccountGate>{children ?? <Outlet />}</AccountGate>
+            <SupportChat />
           </SidebarInset>
         </SidebarProvider>
       </LayoutProvider>

@@ -82,7 +82,7 @@ export function AccountSearch() {
   )
 }
 
-function AccountCard({ id }: { id: string }) {
+export function AccountCard({ id }: { id: string }) {
   const account = useStaffAccount(id)
   const admin = useMe().data?.staffRole === 'admin'
   return (

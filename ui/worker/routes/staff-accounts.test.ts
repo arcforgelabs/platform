@@ -121,6 +121,14 @@ async function call(uid: string, path: string, method = 'GET') {
       },
     ],
     invitations: async () => [{ id: 'i1', email: 'new@quarry.example' }],
+    // The support desk's page asks by a ticket's person ID.
+    membershipsOf: async (who: string) =>
+      who === CUSTOMER
+        ? [
+            { id: 'cqrs00', name: 'Quarry' },
+            { id: 'czed00', name: 'Zed' },
+          ]
+        : [],
     // A read must not heal Owners or apply a sign-in rule.
     accountsOf: async () => {
       touched.push('accountsOf')
@@ -182,6 +190,18 @@ describe('staff account search', () => {
       expect(await found(who, 'zed')).toEqual([{ id: 'czed00', name: 'Zed' }])
       expect(await found(who, 'cnone0')).toEqual([])
     }
+  })
+
+  it('finds the accounts of one person by their ID, for the support desk', async () => {
+    expect(await found(SUPPORT, CUSTOMER)).toEqual([
+      { id: 'cqrs00', name: 'Quarry' },
+      { id: 'czed00', name: 'Zed' },
+    ])
+    expect(await found(SUPPORT, CUSTOMER.toUpperCase())).toEqual([
+      { id: 'cqrs00', name: 'Quarry' },
+      { id: 'czed00', name: 'Zed' },
+    ])
+    expect(await found(SUPPORT, ADMIN)).toEqual([])
   })
 
   it('hides itself from anyone who is not staff, and takes only GET', async () => {

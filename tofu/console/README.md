@@ -264,6 +264,27 @@ list then says "+ GST in Australia ... No GST outside Australia." A live
 sale that takes money needs the active Australian tax registration (the
 checkout key reads it). `false`: the fixed `gst_tax_rates` on every line.
 
+## Support desk
+
+`support-desk.tf` (Citadel step 6, `ui/worker/support-desk.ts`): the
+support desk is Chatwoot on chatwoot-1 (`tofu/chatwoot-host`). With the
+console inbox's website token (`chatwoot_website_token`, by pull request,
+not secret) and its identity key (`TF_VAR_chatwoot_identity_key`, only in
+`apply/console.env`, register row `chatwoot-identity-key`), the Worker gets
+`CHATWOOT_URL`, `CHATWOOT_WEBSITE_TOKEN` and the secret
+`CHATWOOT_IDENTITY_KEY`. Then:
+
+- a customer's console page loads the desk's chat widget, with their ID
+  and its hash, so Chatwoot knows the person (identity validation);
+- the page policy allows the desk's script and frame;
+- `/desk-panel` may be framed by the desk only: staff see it beside each
+  ticket, with the person's accounts (the staff account search, by person
+  ID, read only).
+
+Without both values: no widget, no desk page, and the page policy as
+before. The key comes from the inbox's settings in Chatwoot:
+`scripts/gateway/place-copied apply/console.env TF_VAR_chatwoot_identity_key`.
+
 ## Apply
 
 After `tofu/keycloak` is applied (the plan fails until `Arc Forge sign-in`

@@ -69,6 +69,10 @@ export interface AccountsDirectory {
     on: boolean
   ): Promise<void>
   accountsOf(uid: string): Promise<Account[]>
+  // The accounts a person is in, without roles and only read: for staff
+  // looking at another person. accountsOf may heal an Owner and applies the
+  // sign-in rule; this changes nothing.
+  membershipsOf(uid: string): Promise<AccountRef[]>
   // Staff search (Citadel). Read only: unlike accountsOf, these change
   // nothing in Keycloak.
   account(accountId: string): Promise<AccountRef | null>
@@ -442,13 +446,24 @@ export class KeycloakDirectory implements AccountsDirectory {
     return role
   }
 
-  async accountsOf(uid: string): Promise<Account[]> {
+  private async orgsOf(uid: string): Promise<Org[]> {
     const res = await this.call(
       'GET',
       `/members/${encodeURIComponent(uid)}/organizations?briefRepresentation=false`
     )
     if (res.status === 404) return []
-    const orgs = await this.json<Org[]>(res, 'accounts of')
+    return this.json<Org[]>(res, 'accounts of')
+  }
+
+  async membershipsOf(uid: string): Promise<AccountRef[]> {
+    return (await this.orgsOf(uid))
+      .filter((org) => ACCOUNT_ID.test(org.alias))
+      .map((org) => ({ id: org.alias, name: accountName(org) }))
+      .sort((a, b) => a.name.localeCompare(b.name))
+  }
+
+  async accountsOf(uid: string): Promise<Account[]> {
+    const orgs = await this.orgsOf(uid)
     const out: Account[] = []
     for (const org of orgs) {
       if (!ACCOUNT_ID.test(org.alias)) continue

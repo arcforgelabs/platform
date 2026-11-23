@@ -41,6 +41,8 @@ describe('handleApi', () => {
       staff: false,
       staffRole: null,
       accounts: [],
+      supportDesk: null,
+      supportChat: null,
     })
     expect(res.headers.get('cache-control')).toBe('no-store')
   })
@@ -236,6 +238,76 @@ describe('fetch', () => {
     const res = await worker.fetch(get('/claws'), { ...env(), ASSETS: assets })
     return res.headers
   }
+
+  it('lets only the support desk frame only its own staff page', async () => {
+    const desk = { CHATWOOT_URL: 'https://support.arcforge.au' }
+    const at = async (path: string, extra = {}) =>
+      (
+        await worker.fetch(get(path), {
+          ...env(),
+          ...extra,
+          ASSETS: assets,
+        })
+      ).headers
+    const panel = await at('/desk-panel', desk)
+    expect(panel.get('content-security-policy')).toContain(
+      'frame-ancestors https://support.arcforge.au'
+    )
+    expect(panel.get('x-frame-options')).toBe(null)
+    for (const h of [
+      await at('/claws', desk),
+      await at('/desk-panel/x', desk),
+      await at('/staff', desk),
+      await at('/desk-panel'),
+    ]) {
+      expect(h.get('content-security-policy')).toContain(
+        "frame-ancestors 'none'"
+      )
+      expect(h.get('x-frame-options')).toBe('DENY')
+    }
+    // The widget's script and frame, on every page.
+    const csp = (await at('/claws', desk)).get('content-security-policy')!
+    expect(csp).toContain("script-src 'self' https://support.arcforge.au ")
+    expect(csp).toContain('frame-src https://support.arcforge.au ')
+    expect((await at('/claws')).get('content-security-policy')).not.toContain(
+      'support.arcforge.au'
+    )
+  })
+
+  it('gives a customer the chat widget, and staff only the desk address', async () => {
+    const desk = {
+      CHATWOOT_URL: 'https://support.arcforge.au',
+      CHATWOOT_WEBSITE_TOKEN: 'Hm6bkWekS5UQqSgMVVcUdjxW',
+      CHATWOOT_IDENTITY_KEY: 'k',
+      STAFF_ACCOUNT_ID: 'c235hc',
+    }
+    const me = async (orgs: string[]) =>
+      (await (
+        await handleApi(
+          get('/api/me'),
+          { ...env(), ...desk },
+          {
+            verify: signedIn,
+            directory: {
+              accountsOf: async () =>
+                orgs.map((id) => ({ id, name: id, role: 'member' })),
+              roleOf: async () => 'member',
+              inGroup: async () => false,
+            } as unknown as AccountsDirectory,
+          }
+        )
+      ).json()) as Record<string, unknown>
+    const customer = await me(['c7k2mq'])
+    expect(customer.supportDesk).toBe('https://support.arcforge.au')
+    expect(customer.supportChat).toMatchObject({
+      url: 'https://support.arcforge.au',
+      websiteToken: 'Hm6bkWekS5UQqSgMVVcUdjxW',
+      identifier: UID,
+    })
+    const staff = await me(['c235hc'])
+    expect(staff.supportDesk).toBe('https://support.arcforge.au')
+    expect(staff.supportChat).toBe(null)
+  })
 
   it('sends pages with headers that stop framing, outside scripts and referrers', async () => {
     const h = await page()

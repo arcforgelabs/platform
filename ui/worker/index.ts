@@ -12,6 +12,8 @@
 //   actions answer 404
 //   error reports (optional): var SENTRY_DSN (errors.ts)
 //   box export downloads (optional): R2 binding BOX_EXPORTS (routes/backups.ts)
+//   support desk (optional): vars CHATWOOT_URL, CHATWOOT_WEBSITE_TOKEN,
+//   secret CHATWOOT_IDENTITY_KEY (support-desk.ts)
 import { AccessError, verifyAccess } from './access'
 import { withAppearances } from './agent-appearance'
 import { HttpError } from './authz'
@@ -49,9 +51,23 @@ import { handleSupport } from './routes/support'
 import { handleTeam } from './routes/team'
 import { handleRunner, type RunnerEnv } from './runner'
 import { STEP_UP_PREFIX, staffRoleOf, stepUpFresh } from './staff'
+import {
+  deskOrigin,
+  framedByDesk,
+  SUPPORT_DESK_PAGE,
+  supportChat,
+  withDesk,
+  type SupportDeskEnv,
+} from './support-desk'
 
 export interface Env
-  extends CheckoutEnv, CreditsEnv, ErrorsEnv, KeycloakEnv, RunnerEnv {
+  extends
+    CheckoutEnv,
+    CreditsEnv,
+    ErrorsEnv,
+    KeycloakEnv,
+    RunnerEnv,
+    SupportDeskEnv {
   ASSETS: Fetcher
   CLAWS: KVNamespace
   ACCESS_TEAM_DOMAIN: string
@@ -229,6 +245,11 @@ async function builtIn(url: URL, env: Env, ctx: RouteContext) {
         staff,
         staffRole,
         accounts,
+        // The support desk's address (staff open tickets there), and the
+        // chat widget's settings for a customer (support-desk.ts). Staff
+        // get no widget: they answer in the desk.
+        supportDesk: deskOrigin(env),
+        supportChat: staff ? null : await supportChat(env, identity.uid),
       })
     }
     case '/api/me/claws': {
@@ -303,6 +324,18 @@ export default {
     }
     const out = new Response(res.body, res)
     for (const [k, v] of Object.entries(security)) out.headers.set(k, v)
+    const desk = deskOrigin(env)
+    out.headers.set(
+      'content-security-policy',
+      withDesk(security['content-security-policy'], desk)
+    )
+    if (desk && url.pathname === SUPPORT_DESK_PAGE) {
+      out.headers.set(
+        'content-security-policy',
+        framedByDesk(out.headers.get('content-security-policy')!, desk)
+      )
+      out.headers.delete('x-frame-options')
+    }
     if (
       url.pathname === '/buy' ||
       url.pathname === '/buy/' ||
@@ -310,10 +343,12 @@ export default {
     ) {
       out.headers.set(
         'content-security-policy',
-        security['content-security-policy'].replace(
-          "script-src 'self' https://js.stripe.com https://checkout.stripe.com",
-          "script-src 'self' https://js.stripe.com https://checkout.stripe.com https://challenges.cloudflare.com"
-        )
+        out.headers
+          .get('content-security-policy')!
+          .replace(
+            "script-src 'self' https://js.stripe.com https://checkout.stripe.com",
+            "script-src 'self' https://js.stripe.com https://checkout.stripe.com https://challenges.cloudflare.com"
+          )
       )
       out.headers.set(
         'content-security-policy',
