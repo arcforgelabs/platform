@@ -85,7 +85,12 @@ export async function verifyAccess(
   const uid = claim(payload, 'uid')
   const orgs = claim(payload, 'organization')
   const amr = claim(payload, 'amr')
-  const authTime = Number(claim(payload, 'auth_time'))
+  // Access passed no auth_time from the step-up login method on the first
+  // live step-up (Deploy #1701, 24 November 2026), so fall back to the time
+  // Access issued this token. The step-up app's session is 15 minutes and
+  // its Keycloak flow asks for the password and key every time, so a fresh
+  // step-up token is issued at the sign-in.
+  const authTime = Number(claim(payload, 'auth_time') ?? payload.iat)
   return {
     email,
     name: email.split('@')[0],
