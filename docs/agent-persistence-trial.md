@@ -91,3 +91,18 @@ Use the same task kind before and after: one PR that hits a CI infrastructure fa
 - Before: the 22 Nov lane (4 h and 1 h idle, 2 or more pushes from a person).
 - After: run the same kind of task on this branch's instructions, with and without a Goal.
 - Add back one removed row at a time. Keep it only if the counts do not get worse.
+
+### Measure script (on Haven)
+
+Arc wrote a read-only script: `~/.openclaw/workspace/persistence-trial/measure` on Haven. It reads the `arc` agent's session history for a UTC window and writes per-session counts and gap times, with no message text or tool arguments. Rerun for a window:
+
+```sh
+~/.openclaw/workspace/persistence-trial/measure 2026-11-22T23:45:00Z now --output sample.json
+```
+
+| Sample | Window (UTC) | Sessions | Goal set | Turns | Idle gaps over 15 min | Gaps ended by a person | CI reruns / watches |
+|---|---|---|---|---|---|---|---|
+| Before | 22 Nov 00:00-23:00 | 96 | 0 | 238 | 17 | 12 (5 unknown) | 1 / 1 |
+| After (first) | 22 Nov 23:45 - 23 Nov 00:44 | 3 | 0 | 10 | 2 | 2 | 0 / 0 |
+
+7 of 118 history reads failed in the Before run; totals cover readable history only. The first After sample is too short to show a trend. No session set a Goal in either sample.
