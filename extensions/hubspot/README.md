@@ -45,6 +45,35 @@ CLI environment: `HUBSPOT_TOKEN` (required), optional `HUBSPOT_PORTAL_ID` and `H
 Never pass credentials as arguments. Only the blank `ACCOUNT.template.md` ships; populated account
 profiles belong in a private authorised workspace.
 
+## Call follow-up webhook (0.1.3+)
+
+With `webhook` configured, the plugin serves `POST /hubspot/webhook` on the
+Gateway (`auth: "plugin"`). It accepts only requests that carry a valid HubSpot
+v3 signature (`X-HubSpot-Signature-v3`, HMAC-SHA256 of method, URI, body and
+timestamp, keyed by the app's client secret) no older than 5 minutes, and only
+call (`0-48`) and note (`0-46`) events for the configured `portalId`. It
+answers 200 at once and starts one agent turn per record in the session
+`agent:<agentId>:hubspot:<call|note>:<id>`, which follows the bundled
+`hubspot-call-follow-up` skill: read the transcript, make HubSpot tasks, add a
+source note, and save business facts to Knowledge. `hubspot-task-care` covers
+priority, stale tasks and edits in chat.
+
+```json5
+webhook: {
+  clientSecret: { source: "store", provider: "default", id: "HUBSPOT_WEBHOOK_SECRET" },
+  publicUrl: "https://<box>-hooks.example.com", // the origin HubSpot calls
+  agentId: "<agent id>",
+}
+```
+
+In the HubSpot private app: Webhooks, target URL `<publicUrl>/hubspot/webhook`,
+subscriptions Calls (created; property change `hs_call_has_transcript`,
+`hs_call_body`) and Notes (created). The app's client secret goes in the store
+as `HUBSPOT_WEBHOOK_SECRET`; its access token as `HUBSPOT_TOKEN`. Scopes for
+the follow-up: contacts, companies, deals and tickets read/write (engagements
+use the contacts scopes), `crm.objects.owners.read`, and
+`crm.extensions_calling_transcripts.read` for call transcripts.
+
 The tools perform live writes when invoked. Reads retry bounded 429/5xx responses; writes do not auto-retry.
 No customer write is used as a release test. Requires OpenClaw 2026.9.3 or newer; no upper bound.
 

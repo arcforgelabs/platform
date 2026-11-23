@@ -79,3 +79,7 @@ output "account" {
   description = "The account (client) ID: the customer file this box comes from."
   value       = var.client_id
 }
+
+output "hooks_hostname" {
+  value = local.hooks_hostname
+}

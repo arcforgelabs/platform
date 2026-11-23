@@ -76,3 +76,8 @@
     - (openclaw_gateway_plugin_inventory.stdout | from_json).plugins | selectattr('id', 'equalto', item) | list | length == 0
     - not ansible_check_mode
   changed_when: true
+
+# HubSpot (customer file `hubspot: true`, defaults/main.yml).
+- name: HubSpot plugin from the reviewed source
+  ansible.builtin.import_tasks: hubspot.yml
+  when: openclaw_gateway_hubspot | bool

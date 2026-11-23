@@ -75,6 +75,18 @@ variable "voice_hostname" {
     error_message = "The voice route needs its own hostname."
   }
 }
+# Signed app webhooks (HubSpot, customer file `hubspot: true`). Empty: no
+# webhook route. HubSpot cannot pass Access, so this host has no Access app:
+# only the exact path /hubspot/webhook reaches the Gateway, and the HubSpot
+# plugin checks each request's HubSpot v3 signature before it acts.
+variable "hooks_hostname" {
+  type    = string
+  default = ""
+  validation {
+    condition     = var.hooks_hostname == "" || !contains([var.hostname, var.widget_hostname, var.ssh_hostname, var.voice_hostname], var.hooks_hostname)
+    error_message = "The webhook route needs its own hostname."
+  }
+}
 # The shared Access service token that lets the gateway's build runs in.
 variable "build_service_token_id" {
   type    = string

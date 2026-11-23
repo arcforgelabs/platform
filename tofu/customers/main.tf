@@ -188,6 +188,8 @@ module "gateway" {
   build              = try(each.value.build, "standard")
   # A phone block (docs/plans/customer-phone-numbers.md) adds the voice host.
   voice = try(each.value.phone, null) != null
+  # hubspot: true adds the <box id>-hooks host for HubSpot's signed webhooks.
+  hubspot = try(each.value.hubspot, false) == true
 
   support_group_id       = local.support_group_id
   account_id             = var.account_id
@@ -216,6 +218,7 @@ module "team_server" {
   staff_email_domain = try(each.value.staff.email_domain, "")
   staff_emails       = try(each.value.staff.emails, [])
   agent_name         = each.value.agent_name
+  hubspot            = try(each.value.hubspot, false) == true
 
   support_group_id       = local.support_group_id
   account_id             = var.account_id
@@ -241,6 +244,7 @@ module "team_cloud" {
   staff_email_domain = try(each.value.staff.email_domain, "")
   staff_emails       = try(each.value.staff.emails, [])
   agent_name         = each.value.agent_name
+  hubspot            = try(each.value.hubspot, false) == true
 
   support_group_id       = local.support_group_id
   account_id             = var.account_id

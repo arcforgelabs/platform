@@ -15,6 +15,11 @@ manifest.configContracts = {
         ownerKind: "capability",
         expected: "string",
       },
+      {
+        path: "webhook.clientSecret",
+        ownerKind: "capability",
+        expected: "string",
+      },
     ],
   },
 };
@@ -36,6 +41,19 @@ manifest.uiHints = {
   timezone: {
     label: "Timezone",
     help: "IANA timezone for this portal. Optional; no regional default.",
+  },
+  "webhook.clientSecret": {
+    label: "Webhook client secret",
+    sensitive: true,
+    help: "The HubSpot app client secret that signs webhooks. Store it as a SecretRef.",
+  },
+  "webhook.publicUrl": {
+    label: "Webhook public origin",
+    help: "The public HTTPS origin HubSpot calls; the receiver path is /hubspot/webhook.",
+  },
+  "webhook.agentId": {
+    label: "Follow-up agent",
+    help: "The agent that reads each new call or note and makes HubSpot tasks.",
   },
 };
 

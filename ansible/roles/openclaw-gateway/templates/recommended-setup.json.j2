@@ -94,6 +94,15 @@
 {#- allowUsers is always the exact list here, so a listed person starts as
     member, not observer. A domain-wide version 1 list keeps observer. -#}
 {%- set _ = setup.gateway.roles.update({'default': 'member'}) -%}
+{#- Limited Access (defaults/main.yml): the agent no longer sandboxes every
+    chat; the member and observer roles require it for each chat they start,
+    with internet. Administrators (box-roles.yml) chat on the host. -#}
+{%- if openclaw_gateway_limited_access | default(false) | bool -%}
+{%- set _ = setup.agents.defaults.sandbox.update({'mode': 'off'}) -%}
+{%- set _ = setup.agents.defaults.sandbox.docker.update({'network': 'bridge'}) -%}
+{%- set _ = setup.gateway.roles.definitions.member.update({'sandbox': 'required'}) -%}
+{%- set _ = setup.gateway.roles.definitions.observer.update({'sandbox': 'required'}) -%}
+{%- endif -%}
 {%- endif -%}
 {#- Sandbox (platform#569, option B chosen 2 Nov 2026): every chat runs its
     shell and file tools in its own container with no network, so no chat can
@@ -174,6 +183,23 @@
 {%- for p in openclaw_gateway_meeting_plugins -%}
 {%- set _ = setup.plugins.entries.update({p: {'enabled': true, 'config': {'defaultMode': 'transcribe'}}}) -%}
 {%- endfor -%}
+{%- endif -%}
+{#- HubSpot (defaults/main.yml, tasks/hubspot.yml): the token is a protected
+    store secret the box admin types into a masked prompt (HubSpot private
+    app). Until it is there the Gateway starts with the plugin degraded, not
+    down (checked on OpenClaw 2026.11.5). -#}
+{%- if openclaw_gateway_hubspot | default(false) | bool -%}
+{#- The signed webhook (tofu: the <box id>-hooks host, exact path
+    /hubspot/webhook): the HubSpot app's client secret is the protected store
+    secret HUBSPOT_WEBHOOK_SECRET, added by the box admin like the token. -#}
+{%- set _ = setup.plugins.entries.update({'arcforgelabs-hubspot': {'enabled': true, 'config': {
+  'accessToken': {'source': 'store', 'provider': 'default', 'id': 'HUBSPOT_TOKEN'},
+  'webhook': {
+    'clientSecret': {'source': 'store', 'provider': 'default', 'id': 'HUBSPOT_WEBHOOK_SECRET'},
+    'publicUrl': 'https://' ~ openclaw_gateway_customer.id ~ '-hooks.arcforge.space',
+    'agentId': agent_id,
+  },
+}}}) -%}
 {%- endif -%}
 {%- if openclaw_gateway_profile | default('customer') != 'customer' -%}
 {# Stock v2026.11.5-beta.1 has no email-to-role config assignment: only
