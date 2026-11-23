@@ -1,0 +1,1 @@
+import{n as e}from"./checkout-BurIza3G.js";var t=e;export{t as component};

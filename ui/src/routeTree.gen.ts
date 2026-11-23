@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as AuthenticatedRouteRouteImport } from './routes/_authenticated/route'
 import { Route as BuyRouteImport } from './routes/buy'
+import { Route as DeskPanelRouteImport } from './routes/desk-panel'
 import { Route as errors401RouteImport } from './routes/(errors)/401'
 import { Route as errors403RouteImport } from './routes/(errors)/403'
 import { Route as errors404RouteImport } from './routes/(errors)/404'
@@ -42,6 +43,11 @@ const AuthenticatedRouteRoute = AuthenticatedRouteRouteImport.update({
 const BuyRoute = BuyRouteImport.update({
   id: '/buy',
   path: '/buy',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DeskPanelRoute = DeskPanelRouteImport.update({
+  id: '/desk-panel',
+  path: '/desk-panel',
   getParentRoute: () => rootRouteImport,
 } as any)
 const errors401Route = errors401RouteImport.update({
@@ -171,6 +177,7 @@ const AuthenticatedAccountsAccountBuyRoute =
 export interface FileRoutesByFullPath {
   '/': typeof AuthenticatedIndexRoute
   '/buy': typeof BuyRouteWithChildren
+  '/desk-panel': typeof DeskPanelRoute
   '/settings': typeof AuthenticatedSettingsRouteRouteWithChildren
   '/401': typeof errors401Route
   '/403': typeof errors403Route
@@ -195,6 +202,7 @@ export interface FileRoutesByFullPath {
   '/accounts/$account/buy': typeof AuthenticatedAccountsAccountBuyRoute
 }
 export interface FileRoutesByTo {
+  '/desk-panel': typeof DeskPanelRoute
   '/401': typeof errors401Route
   '/403': typeof errors403Route
   '/404': typeof errors404Route
@@ -222,6 +230,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/_authenticated': typeof AuthenticatedRouteRouteWithChildren
   '/buy': typeof BuyRouteWithChildren
+  '/desk-panel': typeof DeskPanelRoute
   '/_authenticated/settings': typeof AuthenticatedSettingsRouteRouteWithChildren
   '/(errors)/401': typeof errors401Route
   '/(errors)/403': typeof errors403Route
@@ -251,6 +260,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/buy'
+    | '/desk-panel'
     | '/settings'
     | '/401'
     | '/403'
@@ -275,6 +285,7 @@ export interface FileRouteTypes {
     | '/accounts/$account/buy'
   fileRoutesByTo: FileRoutesByTo
   to:
+    | '/desk-panel'
     | '/401'
     | '/403'
     | '/404'
@@ -301,6 +312,7 @@ export interface FileRouteTypes {
     | '__root__'
     | '/_authenticated'
     | '/buy'
+    | '/desk-panel'
     | '/_authenticated/settings'
     | '/(errors)/401'
     | '/(errors)/403'
@@ -329,6 +341,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   AuthenticatedRouteRoute: typeof AuthenticatedRouteRouteWithChildren
   BuyRoute: typeof BuyRouteWithChildren
+  DeskPanelRoute: typeof DeskPanelRoute
   errors401Route: typeof errors401Route
   errors403Route: typeof errors403Route
   errors404Route: typeof errors404Route
@@ -350,6 +363,13 @@ declare module '@tanstack/react-router' {
       path: '/buy'
       fullPath: '/buy'
       preLoaderRoute: typeof BuyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/desk-panel': {
+      id: '/desk-panel'
+      path: '/desk-panel'
+      fullPath: '/desk-panel'
+      preLoaderRoute: typeof DeskPanelRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/(errors)/401': {
@@ -584,6 +604,7 @@ const BuyRouteWithChildren = BuyRoute._addFileChildren(BuyRouteChildren)
 const rootRouteChildren: RootRouteChildren = {
   AuthenticatedRouteRoute: AuthenticatedRouteRouteWithChildren,
   BuyRoute: BuyRouteWithChildren,
+  DeskPanelRoute: DeskPanelRoute,
   errors401Route: errors401Route,
   errors403Route: errors403Route,
   errors404Route: errors404Route,

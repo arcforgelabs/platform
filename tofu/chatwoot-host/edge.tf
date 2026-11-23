@@ -3,9 +3,20 @@
 # only the tunnel token, in its first-boot user data (the state is
 # encrypted, and a container on the box cannot read the metadata service).
 #
-# The public chat widget paths (/widget, /packs, /cable, /api/v1/widget)
-# are not open yet: Citadel step 6 adds them with the console chat panel.
-# Until then every path needs a staff sign-in.
+# The chat widget's paths are public (Citadel step 6, the console chat
+# panel): a customer's browser loads the widget from here with no Arc Forge
+# staff sign-in. They are the exact paths the widget asked for on a real
+# Chatwoot 4.20.1 (README, Chat widget), and nothing else:
+#   /packs/js/sdk.js   the loader the console page runs
+#   /widget            the widget's own page, in a frame
+#   /vite/assets/*     its scripts and styles (built files, no data)
+#   /brand-assets/*    its logo
+#   /api/v1/widget/*   its API: the inbox's website token and the contact's
+#                      own token; Chatwoot takes a person ID only with the
+#                      console's hash (identity validation on)
+#   /cable             Chatwoot's live updates: each stream needs its token
+# Every other path, the agent app and its API among them, keeps the staff
+# app and the tunnel's Access check.
 
 data "cloudflare_zone" "site" {
   filter = {
@@ -70,6 +81,38 @@ resource "cloudflare_zero_trust_access_application" "chatwoot" {
   ]
 }
 
+locals {
+  widget_paths = ["packs/js/sdk.js", "widget", "vite/assets", "brand-assets", "api/v1/widget", "cable"]
+  # The tunnel's rule for the same paths, as one regular expression on the
+  # path (cloudflared matches the path only, not the query).
+  widget_path_re = "^/(packs/js/sdk\\.js|widget|vite/assets/[A-Za-z0-9._-]+|brand-assets/[A-Za-z0-9._-]+|api/v1/widget/[A-Za-z0-9/_-]+|cable)$"
+}
+
+resource "cloudflare_zero_trust_access_policy" "widget_public" {
+  account_id = var.account_id
+  name       = "Chatwoot chat widget: public, guarded by Chatwoot"
+  decision   = "bypass"
+  include    = [{ everyone = {} }]
+}
+
+# More specific than the staff app, so Access lets these paths through.
+resource "cloudflare_zero_trust_access_application" "widget" {
+  account_id = var.account_id
+  type       = "self_hosted"
+  name       = "Chatwoot chat widget (public)"
+  domain     = "${var.hostname}/widget"
+  destinations = [for p in local.widget_paths : {
+    type = "public"
+    uri  = "${var.hostname}/${p}"
+  }]
+
+  app_launcher_visible = false
+
+  policies = [
+    { id = cloudflare_zero_trust_access_policy.widget_public.id, precedence = 1 },
+  ]
+}
+
 # A rebuild (local.build in main.tf) makes a new join key, and with it a new
 # tunnel: the old tunnel token stops working with the old box.
 resource "cloudflare_zero_trust_tunnel_cloudflared" "chatwoot" {
@@ -88,6 +131,12 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "chatwoot" {
 
   config = {
     ingress = [
+      # The widget's paths: no Access token, since a customer has none.
+      {
+        hostname = var.hostname
+        path     = local.widget_path_re
+        service  = "http://127.0.0.1:3000"
+      },
       {
         hostname = var.hostname
         service  = "http://127.0.0.1:3000"

@@ -695,3 +695,68 @@ run "staff_step_up_on_its_own_path" {
     error_message = "The step-up path lets in only a fresh Arc Forge step-up sign-in."
   }
 }
+
+run "support_desk_hand_plan_without_the_key" {
+  command = plan
+
+  variables {
+    console_bundle_dir     = "tests/fixtures/bundle"
+    chatwoot_website_token = "Hm6bkWekS5UQqSgMVVcUdjxW"
+  }
+
+  # A hand plan from plan/console.env: the key is in the apply env only.
+  # Only the key's binding is left out, so the plan does not show the desk
+  # going away.
+  assert {
+    condition = toset([for b in cloudflare_workers_script.console["console"].bindings : b.name if startswith(b.name, "CHATWOOT_")]) == toset([
+      "CHATWOOT_URL", "CHATWOOT_WEBSITE_TOKEN",
+    ])
+    error_message = "Without the identity key only its binding is left out."
+  }
+}
+
+run "support_desk_off_without_the_token" {
+  command = plan
+
+  variables {
+    console_bundle_dir    = "tests/fixtures/bundle"
+    chatwoot_identity_key = "identity-key-from-the-inbox"
+  }
+
+  assert {
+    condition     = length([for b in cloudflare_workers_script.console["console"].bindings : b if startswith(b.name, "CHATWOOT_")]) == 0
+    error_message = "Without the inbox token the Worker gets no support desk value."
+  }
+}
+
+run "support_desk_bound_with_its_key_secret" {
+  command = plan
+
+  variables {
+    console_bundle_dir     = "tests/fixtures/bundle"
+    chatwoot_website_token = "Hm6bkWekS5UQqSgMVVcUdjxW"
+    chatwoot_identity_key  = "identity-key-from-the-inbox"
+  }
+
+  assert {
+    condition = toset([for b in cloudflare_workers_script.console["console"].bindings : "${b.type} ${b.name}" if startswith(b.name, "CHATWOOT_")]) == toset([
+      "plain_text CHATWOOT_URL", "plain_text CHATWOOT_WEBSITE_TOKEN", "secret_text CHATWOOT_IDENTITY_KEY",
+    ])
+    error_message = "The desk's address and the inbox token are plain; the identity key is a secret binding."
+  }
+
+  assert {
+    condition     = one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "CHATWOOT_URL"]) == "https://support.arcforge.au"
+    error_message = "The desk is support.arcforge.au."
+  }
+}
+
+run "support_desk_url_is_an_origin" {
+  command = plan
+
+  variables {
+    support_desk_url = "https://support.arcforge.au/app"
+  }
+
+  expect_failures = [var.support_desk_url]
+}

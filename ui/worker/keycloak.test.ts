@@ -221,6 +221,14 @@ describe('adopted account Owner', () => {
     expect(puts).toEqual([`/groups/go/members/${uid}`])
   })
 
+  it('lists the same accounts for staff without healing an Owner', async () => {
+    const puts = keycloak({ email: 'Owner@Acme.example', emailVerified: true })
+    expect(await directoryFrom(env)!.membershipsOf(uid)).toEqual([
+      { id: 'c7k2mq', name: 'Acme' },
+    ])
+    expect(puts).toEqual([])
+  })
+
   it('does not make Owner a member with another or an unchecked email', async () => {
     for (const person of [
       { email: 'someone@acme.example', emailVerified: true },

@@ -133,14 +133,44 @@ run "staff_only_behind_access" {
   }
   assert {
     condition = (
-      length(cloudflare_zero_trust_tunnel_cloudflared_config.chatwoot.config.ingress) == 2 &&
-      cloudflare_zero_trust_tunnel_cloudflared_config.chatwoot.config.ingress[0].origin_request.access.required &&
-      cloudflare_zero_trust_tunnel_cloudflared_config.chatwoot.config.ingress[0].origin_request.access.aud_tag == tolist([cloudflare_zero_trust_access_application.chatwoot.aud]) &&
-      cloudflare_zero_trust_tunnel_cloudflared_config.chatwoot.config.ingress[0].origin_request.access.team_name == "steep-queen-0096" &&
-      cloudflare_zero_trust_tunnel_cloudflared_config.chatwoot.config.ingress[0].service == "http://127.0.0.1:3000" &&
-      cloudflare_zero_trust_tunnel_cloudflared_config.chatwoot.config.ingress[1].service == "http_status:404"
+      length(cloudflare_zero_trust_tunnel_cloudflared_config.chatwoot.config.ingress) == 3 &&
+      cloudflare_zero_trust_tunnel_cloudflared_config.chatwoot.config.ingress[0].path == local.widget_path_re &&
+      cloudflare_zero_trust_tunnel_cloudflared_config.chatwoot.config.ingress[0].origin_request == null &&
+      cloudflare_zero_trust_tunnel_cloudflared_config.chatwoot.config.ingress[1].path == null &&
+      cloudflare_zero_trust_tunnel_cloudflared_config.chatwoot.config.ingress[1].origin_request.access.required &&
+      cloudflare_zero_trust_tunnel_cloudflared_config.chatwoot.config.ingress[1].origin_request.access.aud_tag == tolist([cloudflare_zero_trust_access_application.chatwoot.aud]) &&
+      cloudflare_zero_trust_tunnel_cloudflared_config.chatwoot.config.ingress[1].origin_request.access.team_name == "steep-queen-0096" &&
+      cloudflare_zero_trust_tunnel_cloudflared_config.chatwoot.config.ingress[1].service == "http://127.0.0.1:3000" &&
+      cloudflare_zero_trust_tunnel_cloudflared_config.chatwoot.config.ingress[2].service == "http_status:404"
     )
-    error_message = "cloudflared checks the Access token itself; any other host name gets a 404."
+    error_message = "Only the widget's paths skip the Access token; cloudflared checks it on every other path; any other host name gets a 404."
+  }
+  assert {
+    condition = (
+      cloudflare_zero_trust_access_policy.widget_public.decision == "bypass" &&
+      toset([for d in cloudflare_zero_trust_access_application.widget.destinations : d.uri]) == toset([
+        "support.arcforge.au/packs/js/sdk.js", "support.arcforge.au/widget", "support.arcforge.au/vite/assets",
+        "support.arcforge.au/brand-assets", "support.arcforge.au/api/v1/widget", "support.arcforge.au/cable",
+      ])
+    )
+    error_message = "Access lets through only the widget's paths."
+  }
+  assert {
+    # The paths the widget asked for on a real Chatwoot 4.20.1 (README).
+    condition = alltrue([for p in [
+      "/packs/js/sdk.js", "/widget", "/vite/assets/widget-GE_QS1I2.js", "/vite/assets/useBranding-DSFJg_3.css",
+      "/brand-assets/logo_thumbnail.svg", "/api/v1/widget/contact/set_user", "/api/v1/widget/messages",
+      "/api/v1/widget/conversations/toggle_typing", "/cable",
+    ] : can(regex(local.widget_path_re, p))])
+    error_message = "The tunnel's widget rule takes every path the widget uses."
+  }
+  assert {
+    condition = !anytrue([for p in [
+      "/", "/app/accounts/1/conversations", "/api/v1/accounts/1/contacts", "/api/v1/profile", "/super_admin",
+      "/installation/onboarding", "/auth/sign_in", "/rails/active_storage/blobs/x", "/widgets", "/widget/../app",
+      "/api/v1/widget", "/vite/assets/../../app", "/cable/x", "/packs/js/sdk.json",
+    ] : can(regex(local.widget_path_re, p))])
+    error_message = "The agent app, its API, the admin pages and look-alike paths keep the Access check."
   }
   assert {
     condition     = cloudflare_dns_record.support.content == "11111111-2222-3333-4444-555555555555.cfargotunnel.com" && cloudflare_dns_record.support.proxied

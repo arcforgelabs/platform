@@ -22633,13 +22633,19 @@ var KeycloakDirectory = class _KeycloakDirectory {
     if (role === "member" && await this.heal(org, uid)) return "owner";
     return role;
   }
-  async accountsOf(uid) {
+  async orgsOf(uid) {
     const res = await this.call(
       "GET",
       `/members/${encodeURIComponent(uid)}/organizations?briefRepresentation=false`
     );
     if (res.status === 404) return [];
-    const orgs = await this.json(res, "accounts of");
+    return this.json(res, "accounts of");
+  }
+  async membershipsOf(uid) {
+    return (await this.orgsOf(uid)).filter((org) => ACCOUNT_ID2.test(org.alias)).map((org) => ({ id: org.alias, name: accountName(org) })).sort((a, b) => a.name.localeCompare(b.name));
+  }
+  async accountsOf(uid) {
+    const orgs = await this.orgsOf(uid);
     const out = [];
     for (const org of orgs) {
       if (!ACCOUNT_ID2.test(org.alias)) continue;
@@ -24572,6 +24578,7 @@ var CARD = /^\/api\/staff\/accounts\/(c[0-9a-hjkmnp-tv-z]{5})$/;
 var ACCOUNT_ID8 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
 var BOX_ID2 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
 var EMAIL3 = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+var UID3 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 var handleStaffAccounts = /* @__PURE__ */ __name(async (request, ctx) => {
   const path = ctx.url.pathname;
   const card = CARD.exec(path);
@@ -24596,6 +24603,8 @@ var handleStaffAccounts = /* @__PURE__ */ __name(async (request, ctx) => {
         const account3 = await dir.account(accountId2);
         if (account3) found.set(account3.id, account3);
       }
+    } else if (UID3.test(id)) {
+      for (const a of await dir.membershipsOf(id)) found.set(a.id, a);
     } else if (EMAIL3.test(q)) {
       const result = await dir.accountsWithEmail(id);
       for (const a of result.accounts) found.set(a.id, a);
@@ -24641,14 +24650,14 @@ var handleStaffAccounts = /* @__PURE__ */ __name(async (request, ctx) => {
 }, "handleStaffAccounts");
 
 // worker/routes/staff-people.ts
-var UID3 = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+var UID4 = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 var ACC = "c[0-9a-hjkmnp-tv-z]{5}";
 var PATHS = {
   invites: new RegExp(`^/api/staff/accounts/(${ACC})/invites$`),
-  resend: new RegExp(`^/api/staff/accounts/(${ACC})/invites/(${UID3})/resend$`),
-  role: new RegExp(`^/api/staff/high/accounts/(${ACC})/members/(${UID3})/role$`),
+  resend: new RegExp(`^/api/staff/accounts/(${ACC})/invites/(${UID4})/resend$`),
+  role: new RegExp(`^/api/staff/high/accounts/(${ACC})/members/(${UID4})/role$`),
   support: /^\/api\/staff\/support$/,
-  supporter: new RegExp(`^/api/staff/high/support/(${UID3})$`)
+  supporter: new RegExp(`^/api/staff/high/support/(${UID4})$`)
 };
 var EMAIL4 = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,63}$/;
 var ROLES = ["owner", "admin", "member"];
@@ -24843,14 +24852,14 @@ var handleSupport = /* @__PURE__ */ __name(async (request, ctx) => {
 }, "handleSupport");
 
 // worker/routes/team.ts
-var UID4 = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+var UID5 = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 var PATHS2 = {
   team: new RegExp("^/api/accounts/([a-z0-9]{6})/team$"),
   invites: new RegExp("^/api/accounts/([a-z0-9]{6})/invites$"),
-  invite: new RegExp(`^/api/accounts/([a-z0-9]{6})/invites/(${UID4})$`),
-  resend: new RegExp(`^/api/accounts/([a-z0-9]{6})/invites/(${UID4})/resend$`),
-  role: new RegExp(`^/api/accounts/([a-z0-9]{6})/members/(${UID4})/role$`),
-  member: new RegExp(`^/api/accounts/([a-z0-9]{6})/members/(${UID4})$`),
+  invite: new RegExp(`^/api/accounts/([a-z0-9]{6})/invites/(${UID5})$`),
+  resend: new RegExp(`^/api/accounts/([a-z0-9]{6})/invites/(${UID5})/resend$`),
+  role: new RegExp(`^/api/accounts/([a-z0-9]{6})/members/(${UID5})/role$`),
+  member: new RegExp(`^/api/accounts/([a-z0-9]{6})/members/(${UID5})$`),
   signin: new RegExp("^/api/accounts/([a-z0-9]{6})/signin-rule$")
 };
 var EMAIL5 = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,63}$/;
@@ -25387,6 +25396,49 @@ async function finishUpload(db, exports, id, value) {
 }
 __name(finishUpload, "finishUpload");
 
+// worker/support-desk.ts
+var SUPPORT_DESK_PAGE = "/desk-panel";
+function deskOrigin(env) {
+  const value = env.CHATWOOT_URL ?? "";
+  return /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(value) ? value : null;
+}
+__name(deskOrigin, "deskOrigin");
+async function supportChat(env, uid) {
+  const url = deskOrigin(env);
+  const token = env.CHATWOOT_WEBSITE_TOKEN ?? "";
+  const key = env.CHATWOOT_IDENTITY_KEY ?? "";
+  if (!url || !/^[A-Za-z0-9]{8,64}$/.test(token) || !key || !uid) return null;
+  return {
+    url,
+    websiteToken: token,
+    identifier: uid,
+    identifierHash: await hmac2(key, uid)
+  };
+}
+__name(supportChat, "supportChat");
+async function hmac2(key, text3) {
+  const enc2 = new TextEncoder();
+  const k = await crypto.subtle.importKey(
+    "raw",
+    enc2.encode(key),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const sig2 = await crypto.subtle.sign("HMAC", k, enc2.encode(text3));
+  return [...new Uint8Array(sig2)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+__name(hmac2, "hmac");
+function withDesk(csp, origin) {
+  if (!origin) return csp;
+  return csp.replace("script-src 'self'", `script-src 'self' ${origin}/packs/js/sdk.js`).replace("frame-src ", `frame-src ${origin} `);
+}
+__name(withDesk, "withDesk");
+function framedByDesk(csp, origin) {
+  return csp.replace("frame-ancestors 'none'", `frame-ancestors ${origin}`);
+}
+__name(framedByDesk, "framedByDesk");
+
 // worker/index.ts
 var routes = [
   handleStepUp,
@@ -25508,7 +25560,12 @@ async function builtIn(url, env, ctx) {
         accountsUrl: env.ACCOUNTS_URL || null,
         staff,
         staffRole,
-        accounts
+        accounts,
+        // The support desk's address (staff open tickets there), and the
+        // chat widget's settings for a customer (support-desk.ts). Staff
+        // get no widget: they answer in the desk.
+        supportDesk: deskOrigin(env),
+        supportChat: staff ? null : await supportChat(env, identity.uid)
       });
     }
     case "/api/me/claws": {
@@ -25563,21 +25620,24 @@ var index_default = {
     }
     const out = new Response(res.body, res);
     for (const [k, v] of Object.entries(security)) out.headers.set(k, v);
-    if (url.pathname === "/buy" || url.pathname === "/buy/" || url.pathname === "/buy/status") {
-      out.headers.set(
-        "content-security-policy",
-        security["content-security-policy"].replace(
-          "script-src 'self' https://js.stripe.com https://checkout.stripe.com",
-          "script-src 'self' https://js.stripe.com https://checkout.stripe.com https://challenges.cloudflare.com"
-        )
+    const buy = url.pathname === "/buy" || url.pathname === "/buy/" || url.pathname === "/buy/status";
+    let csp = security["content-security-policy"];
+    if (buy)
+      csp = csp.replace(
+        "script-src 'self' https://js.stripe.com https://checkout.stripe.com",
+        "script-src 'self' https://js.stripe.com https://checkout.stripe.com https://challenges.cloudflare.com"
+      ).replace("frame-src ", "frame-src https://challenges.cloudflare.com ").replace(
+        "connect-src ",
+        "connect-src https://challenges.cloudflare.com "
       );
-      out.headers.set(
-        "content-security-policy",
-        out.headers.get("content-security-policy").replace("frame-src ", "frame-src https://challenges.cloudflare.com ").replace(
-          "connect-src ",
-          "connect-src https://challenges.cloudflare.com "
-        )
-      );
+    const desk = deskOrigin(env);
+    csp = withDesk(csp, desk);
+    if (desk && url.pathname === SUPPORT_DESK_PAGE) {
+      csp = framedByDesk(csp, desk);
+      out.headers.delete("x-frame-options");
+    }
+    out.headers.set("content-security-policy", csp);
+    if (buy) {
       out.headers.set("cache-control", "no-store");
     }
     if (!url.pathname.startsWith("/assets/") && !url.pathname.startsWith("/fonts/"))
