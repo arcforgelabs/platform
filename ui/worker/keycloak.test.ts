@@ -271,3 +271,54 @@ describe('staff support group', () => {
     }
   })
 })
+
+describe('staff account search', () => {
+  // Read only: the email search looks in each account's members, and the
+  // edge gives no realm user search (tofu/keycloak-host admin-api.tf).
+  function keycloak(count: number, holder: string) {
+    const calls: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        if (url.endsWith('/token'))
+          return Response.json({ access_token: 't', expires_in: 60 })
+        calls.push(`${init?.method ?? 'GET'} ${url}`)
+        expect(url).toContain('/admin/realms/arcforge/organizations')
+        if (url.includes('/organizations?first=0'))
+          return Response.json(
+            Array.from({ length: count }, (_, i) => {
+              const alias = 'c' + String(i).padStart(5, '0')
+              return { id: 'o' + i, alias, name: `Acme ${i} (${alias})` }
+            })
+          )
+        const member = url.match(/organizations\/(o\d+)\/members\?search=/)
+        if (member)
+          return Response.json(
+            member[1] === holder ? [{ id: 'u', email: 'Pat@Acme.example' }] : []
+          )
+        return Response.json([])
+      }
+    )
+    return calls
+  }
+
+  it('finds the accounts that hold an exact email, and changes nothing', async () => {
+    const calls = keycloak(3, 'o1')
+    expect(
+      await directoryFrom(env)!.accountsWithEmail('pat@acme.example')
+    ).toEqual({
+      accounts: [{ id: 'c00001', name: 'Acme 1' }],
+      complete: true,
+    })
+    expect(calls.every((c) => c.startsWith('GET '))).toBe(true)
+    expect(calls.filter((c) => c.includes('exact=true'))).toHaveLength(3)
+  })
+
+  it('says when there were more accounts than it may look in', async () => {
+    keycloak(101, 'o100')
+    expect(
+      await directoryFrom(env)!.accountsWithEmail('pat@acme.example')
+    ).toEqual({ accounts: [], complete: false })
+  })
+})

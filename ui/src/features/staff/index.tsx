@@ -21,6 +21,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { Page, QueryView } from '@/components/page'
+import { AccountSearch } from './accounts'
 
 // Staff only: build a box for a customer who paid outside the console, and
 // link it to that Stripe subscription. The Worker checks the staff role
@@ -39,9 +40,10 @@ export function Staff() {
   return (
     <Page
       title='Staff'
-      description='Build a box for a purchase made outside the console.'
+      description='Find a customer account, and build a box for a purchase made outside the console.'
     >
       <div className='space-y-8'>
+        <AccountSearch />
         {me.data?.staffRole === 'admin' && <AdoptForm />}
         <QueryView query={adoptions} what='The list of linked purchases'>
           {(rows) => <AdoptionTable rows={rows} />}

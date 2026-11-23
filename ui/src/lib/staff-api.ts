@@ -75,3 +75,46 @@ export function useAdopt() {
     onSuccess: () => client.invalidateQueries({ queryKey: ['adoptions'] }),
   })
 }
+
+// Citadel account search and the account card (worker/routes/staff-accounts.ts).
+// Both only read; Admin and Support may use them.
+export type StaffAccountRef = { id: string; name: string }
+export type StaffSearch = { accounts: StaffAccountRef[]; complete: boolean }
+export type StaffAccount = {
+  account: StaffAccountRef
+  members: { uid: string; email: string; name: string; role: string }[]
+  invitations: { id: string; email: string; sentAt?: string }[]
+  boxes: {
+    id: string
+    label: string
+    hostname: string
+    status: string | null
+    version: string | null
+  }[]
+  orders: {
+    id: string
+    sku: string
+    agent_name: string | null
+    origin: string
+    created_at: number
+    paid_at: number | null
+  }[]
+  activity: { actor_uid: string; action: string; target: string; at: number }[]
+}
+
+export function useAccountSearch(q: string) {
+  return useQuery({
+    queryKey: ['staff-search', q],
+    enabled: q.length >= 2,
+    queryFn: () =>
+      getJson<StaffSearch>(`/api/staff/accounts?q=${encodeURIComponent(q)}`),
+  })
+}
+
+export function useStaffAccount(id: string | null) {
+  return useQuery({
+    queryKey: ['staff-account', id],
+    enabled: !!id,
+    queryFn: () => getJson<StaffAccount>(`/api/staff/accounts/${id}`),
+  })
+}

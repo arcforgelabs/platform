@@ -149,4 +149,57 @@ describe('Staff page', () => {
       .element(s.getByRole('link', { name: 'Staff' }))
       .not.toBeInTheDocument()
   })
+
+  it('lets Support find an account by email and read its card', async () => {
+    const paths: string[] = []
+    vi.stubGlobal('fetch', async (url: string) => {
+      paths.push(url)
+      if (url.startsWith('/api/staff/accounts?'))
+        return Response.json({
+          accounts: [{ id: 'c7k2mq', name: 'Acme' }],
+          complete: true,
+        })
+      return Response.json({
+        account: { id: 'c7k2mq', name: 'Acme' },
+        members: [
+          {
+            uid: 'u1',
+            email: 'owner@acme.example',
+            name: 'Pat',
+            role: 'owner',
+          },
+        ],
+        invitations: [{ id: 'i1', email: 'new@acme.example' }],
+        boxes: [
+          {
+            id: 'b4x9tz',
+            label: 'Sales',
+            hostname: 'b4x9tz.arcforge.space',
+            status: 'ready',
+            version: null,
+          },
+        ],
+        orders: [],
+        activity: [],
+      })
+    })
+    const s = await renderRoute('/staff', {
+      me: { ...staff, staffRole: 'support' },
+      adoptions: rows,
+    })
+    await userEvent.fill(
+      s.getByRole('textbox', { name: 'Find an account' }),
+      'owner@acme.example'
+    )
+    await userEvent.click(s.getByRole('button', { name: 'Find' }))
+    await userEvent.click(s.getByRole('button', { name: /Acme/ }))
+    const card = s.getByRole('article', { name: 'Account c7k2mq' })
+    await expect.element(card.getByText('owner@acme.example')).toBeVisible()
+    await expect.element(card.getByText('new@acme.example')).toBeVisible()
+    await expect.element(card.getByText('Sales')).toBeVisible()
+    expect(paths).toEqual([
+      '/api/staff/accounts?q=owner%40acme.example',
+      '/api/staff/accounts/c7k2mq',
+    ])
+  })
 })

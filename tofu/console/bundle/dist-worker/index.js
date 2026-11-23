@@ -22386,6 +22386,7 @@ var RULE_ROLES = {
   "second-step": "signin-second-step",
   "security-key": "signin-security-key"
 };
+var EMAIL_SEARCH_LIMIT = 100;
 var KeycloakError = class extends Error {
   constructor(status2, message2) {
     super(message2);
@@ -22633,6 +22634,48 @@ var KeycloakDirectory = class _KeycloakDirectory {
       console.error("sign-in rule not applied", uid, e);
     }
     return out.sort((a, b) => a.name.localeCompare(b.name));
+  }
+  async account(accountId) {
+    const org = await this.org(accountId);
+    return org ? { id: org.alias, name: accountName(org) } : null;
+  }
+  // Keycloak's search matches the organisation name or a domain.
+  async accountsNamed(text3) {
+    const all = await this.json(
+      await this.call(
+        "GET",
+        `?search=${encodeURIComponent(text3)}&first=0&max=20&briefRepresentation=true`
+      ),
+      "find accounts"
+    );
+    return all.filter((o) => ACCOUNT_ID2.test(o.alias)).map((o) => ({ id: o.alias, name: accountName(o) }));
+  }
+  // The edge lets the console reach no realm user search, only the
+  // Organizations API (tofu/keycloak-host admin-api.tf). So this looks in
+  // each account's members for the exact email.
+  async accountsWithEmail(email) {
+    const address = email.trim().toLowerCase();
+    const orgs = await this.json(
+      await this.call(
+        "GET",
+        `?first=0&max=${EMAIL_SEARCH_LIMIT + 1}&briefRepresentation=true`
+      ),
+      "list accounts"
+    );
+    const accounts = [];
+    for (const org of orgs.slice(0, EMAIL_SEARCH_LIMIT)) {
+      if (!ACCOUNT_ID2.test(org.alias)) continue;
+      const found = await this.json(
+        await this.call(
+          "GET",
+          `/${org.id}/members?search=${encodeURIComponent(address)}&exact=true&first=0&max=5&briefRepresentation=true`
+        ),
+        "find member"
+      );
+      if (found.some((u) => (u.email ?? "").toLowerCase() === address))
+        accounts.push({ id: org.alias, name: accountName(org) });
+    }
+    return { accounts, complete: orgs.length <= EMAIL_SEARCH_LIMIT };
   }
   async signinRule(accountId) {
     return ruleOf(await this.mustOrg(accountId));
@@ -24465,6 +24508,80 @@ var handleMeAccount = /* @__PURE__ */ __name(async (request, ctx) => {
   throw new HttpError(404, "not found");
 }, "handleMeAccount");
 
+// worker/routes/staff-accounts.ts
+var SEARCH = "/api/staff/accounts";
+var CARD = /^\/api\/staff\/accounts\/(c[0-9a-hjkmnp-tv-z]{5})$/;
+var ACCOUNT_ID8 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
+var BOX_ID2 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
+var EMAIL3 = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+var handleStaffAccounts = /* @__PURE__ */ __name(async (request, ctx) => {
+  const path = ctx.url.pathname;
+  const card = CARD.exec(path);
+  if (path !== SEARCH && !card) return null;
+  await authorizeStaff(ctx.dir, ctx.staffAccount, ctx.identity, "staff.read");
+  const dir = ctx.dir;
+  if (request.method !== "GET")
+    return json({ error: "method not allowed" }, 405);
+  if (!card) {
+    const q = (ctx.url.searchParams.get("q") ?? "").trim();
+    if (q.length < 2 || q.length > 254)
+      throw new HttpError(400, "Give 2 to 254 letters to look for");
+    const id = q.toLowerCase();
+    const found = /* @__PURE__ */ new Map();
+    let complete = true;
+    if (ACCOUNT_ID8.test(id) || BOX_ID2.test(id)) {
+      const box = parseClaws(await ctx.claws.get("claws")).find(
+        (r) => r.name === id && r.account
+      );
+      for (const accountId2 of [id, box?.account]) {
+        if (!accountId2 || found.has(accountId2)) continue;
+        const account3 = await dir.account(accountId2);
+        if (account3) found.set(account3.id, account3);
+      }
+    } else if (EMAIL3.test(q)) {
+      const result = await dir.accountsWithEmail(id);
+      for (const a of result.accounts) found.set(a.id, a);
+      complete = result.complete;
+    } else {
+      for (const a of await dir.accountsNamed(q)) found.set(a.id, a);
+    }
+    return json({ accounts: [...found.values()], complete });
+  }
+  const accountId = card[1];
+  const account2 = await dir.account(accountId);
+  if (!account2) throw new HttpError(404, "no such account");
+  const [members, invitations, records] = await Promise.all([
+    dir.members(accountId),
+    dir.invitations(accountId),
+    ctx.claws.get("claws")
+  ]);
+  const boxes = parseClaws(records).filter((r) => r.account === accountId).map((r) => ({
+    id: r.name,
+    label: r.label,
+    hostname: r.hostname,
+    status: r.status ?? null,
+    version: r.version ?? null
+  }));
+  let orders = [];
+  let activity = [];
+  if (ctx.db) {
+    const [o, a] = await ctx.db.batch([
+      ctx.db.prepare(
+        `SELECT id, sku, agent_name, origin, created_at, paid_at
+             FROM checkout_orders WHERE account_id = ?
+            ORDER BY created_at DESC LIMIT 20`
+      ).bind(accountId),
+      ctx.db.prepare(
+        `SELECT actor_uid, action, target, at FROM account_audit
+            WHERE account_id = ? ORDER BY at DESC, id DESC LIMIT 20`
+      ).bind(accountId)
+    ]);
+    orders = o.results;
+    activity = a.results;
+  }
+  return json({ account: account2, members, invitations, boxes, orders, activity });
+}, "handleStaffAccounts");
+
 // worker/routes/step-up.ts
 var BACK = /^\/[a-z0-9/-]{0,80}$/;
 var handleStepUp = /* @__PURE__ */ __name(async (request, ctx) => {
@@ -24575,7 +24692,7 @@ var PATHS = {
   member: new RegExp(`^/api/accounts/([a-z0-9]{6})/members/(${UID3})$`),
   signin: new RegExp("^/api/accounts/([a-z0-9]{6})/signin-rule$")
 };
-var EMAIL3 = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,63}$/;
+var EMAIL4 = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,63}$/;
 var ROLES = ["owner", "admin", "member"];
 async function body3(request) {
   try {
@@ -24656,7 +24773,7 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
       await authorize(dir, me, id, "members.invite");
       staffRoster(ctx, id);
       const email = String((await body3(request)).email ?? "").trim().toLowerCase();
-      if (!EMAIL3.test(email)) throw new HttpError(400, "enter a valid email");
+      if (!EMAIL4.test(email)) throw new HttpError(400, "enter a valid email");
       await dir.invite(id, email);
       await audit(ctx, id, "member.invite", email);
       return json({ ok: true }, 202);
@@ -24708,7 +24825,7 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
 
 // worker/runner.ts
 var UUID3 = "([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})";
-var BOX_ID2 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
+var BOX_ID3 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
 var SUPPORT_RECEIPT = new RegExp(
   `^/api/runner/support-receipt-1534(?:/${UUID3})?$`
 );
@@ -24919,7 +25036,7 @@ async function reportOrder(db, orderId, value) {
     throw new BadRequest3("state is building, built or halted");
   if (typeof stage !== "number" || !Number.isInteger(stage) || stage < 0 || stage > 9)
     throw new BadRequest3("stage is a whole number from 0 to 9");
-  if (boxId !== null && (typeof boxId !== "string" || !BOX_ID2.test(boxId)))
+  if (boxId !== null && (typeof boxId !== "string" || !BOX_ID3.test(boxId)))
     throw new BadRequest3("invalid box id");
   if (state === "built" && (boxId === null || stage !== 9))
     throw new BadRequest3("a built order names its box at stage 9");
@@ -25117,6 +25234,7 @@ var routes = [
   handleBilling,
   handleGrants,
   handleAdoptions,
+  handleStaffAccounts,
   handleCancelFeedback,
   handleTeam,
   handleBoxes,
