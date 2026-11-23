@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Arc/Aegis transport library. No CLI/raw-output path; caller supplies native private messaging."""
+"""Arc/Aegis transport library. No CLI/raw-output path; arc-operator-deliver is the one
+front end, and it prints only receipts. Private messages go through telegram_sender
+or a caller's own send_private."""
 import json
 import grp
 import pwd
@@ -479,10 +481,12 @@ def approval_steps(output):
 
 
 def deliver_approval(pid, config, send_private, *, audience, expected_path, covers=(), digest=None):
-    """Native-tool adapter supplied by owning OpenClaw turn; no CLI/HTTP messaging fallback.
+    """Send the approval link to Samuel's private chat; return only the receipt.
 
     The owner must have verified this exact audience as Samuel's private destination.
-    Callback returns an accepted native delivery receipt. No URI/code in return/logs.
+    send_private returns an accepted delivery receipt. None uses telegram_sender: this
+    process posts through Arc's own bot, so the link and the code never reach the
+    caller's tool output (#1676). No URI/code in return/logs.
     covers: for a batch job, the "this one approval covers step ..." lines of the job
     output (step, verb and token name only; approval_steps reads them), so the message
     lists every step. The list must be steps 1 to m in order. It is the job's output as
@@ -501,6 +505,8 @@ def deliver_approval(pid, config, send_private, *, audience, expected_path, cove
         raise Refused("unverified private audience")
     if expected_path not in ("kv-admin/data/cloudflare/master", "kv-admin/data/linode/parent"):
         raise Refused("unverified parent request")
+    if send_private is None:
+        send_private = telegram_sender(config)
     raw = request("781 device-pickup " + str(pid), config)
     if len(raw) > 8192:
         raise Refused("pickup too large")
@@ -532,3 +538,119 @@ def deliver_approval(pid, config, send_private, *, audience, expected_path, cove
     if not isinstance(receipt, dict) or receipt.get("accepted") is not True or not isinstance(receipt.get("id"), str) or not re.fullmatch(r"[A-Za-z0-9:_-]{1,256}", receipt["id"]):
         raise Refused("delivery unconfirmed; do not restart flow or retry blindly")
     return {"pid": int(pid), "delivered": True, "receipt_id": receipt["id"]}
+
+
+# Haven-side private delivery (#1676): the approval message goes straight from this
+# process to Samuel's Telegram chat with Arc, through Arc's own bot. The link and the
+# code never come back to the caller, so they never enter a tool's output.
+OPENCLAW_CONFIG = "~/.openclaw/openclaw.json"
+TELEGRAM_API = "https://api.telegram.org"
+BOT_TOKEN = re.compile(r"[0-9]{5,15}:[A-Za-z0-9_-]{30,100}")
+
+
+def owned_text(path, limit):
+    """A regular file of this user or root, not a link, that no other user can change."""
+    try:
+        fd = os.open(os.path.expanduser(path), os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        raise Refused("cannot open " + os.path.basename(path)) from None
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid not in (0, os.getuid())
+                or info.st_mode & 0o022 or info.st_size > limit):
+            raise Refused("unsafe file " + os.path.basename(path))
+        return stream.read(limit + 1).decode("utf-8", "strict")
+
+
+def telegram_token(config, environ=os.environ):
+    """Arc's bot token, as OpenClaw finds it for the default Telegram account, and the
+    name of its form. The value stays in this process. tokenFile beats botToken, and
+    botToken beats TELEGRAM_BOT_TOKEN (the OpenClaw rule)."""
+    openclaw = json.loads(owned_text(config.get("openclaw_config") or OPENCLAW_CONFIG, 4194304))
+    telegram = (openclaw.get("channels") or {}).get("telegram") or {}
+    if not isinstance(telegram, dict):
+        raise Refused("OpenClaw has no Telegram channel")
+    if isinstance(telegram.get("tokenFile"), str):
+        form, token = "tokenFile", owned_text(telegram["tokenFile"], 4096).strip()
+    elif isinstance(telegram.get("botToken"), str):
+        value = telegram["botToken"]
+        name = re.fullmatch(r"\$\{([A-Z][A-Z0-9_]{0,127})\}|\$([A-Z][A-Z0-9_]{0,127})", value)
+        form, token = ("botToken env", environ.get(name.group(1) or name.group(2), "")) if name else ("botToken", value)
+    elif isinstance(telegram.get("botToken"), dict):
+        ref = telegram["botToken"]
+        source, provider, ref_id = ref.get("source"), ref.get("provider"), ref.get("id")
+        form = "botToken " + str(source) + " ref"
+        if source == "env" and isinstance(ref_id, str):
+            token = environ.get(ref_id, "")
+        elif source == "file" and isinstance(ref_id, str):
+            entry = ((openclaw.get("secrets") or {}).get("providers") or {}).get(provider) or {}
+            if not isinstance(entry, dict) or entry.get("source", "file") != "file" or not isinstance(entry.get("path"), str):
+                raise Refused("the Telegram token names a file provider that is not set")
+            text = owned_text(entry["path"], 1048576)
+            if entry.get("mode") == "singleValue":
+                token = text.rstrip("\n") if ref_id == "value" else ""
+            else:
+                token = json.loads(text)
+                if not ref_id.startswith("/"):
+                    raise Refused("the Telegram token file ref is not a JSON pointer")
+                for part in ref_id[1:].split("/"):
+                    part = part.replace("~1", "/").replace("~0", "~")
+                    token = token.get(part) if isinstance(token, dict) else None
+        else:
+            raise Refused("the Telegram token form '" + form + "' is not read here; give the bot a tokenFile")
+    else:
+        form, token = "TELEGRAM_BOT_TOKEN", environ.get("TELEGRAM_BOT_TOKEN", "")
+    if not isinstance(token, str) or not BOT_TOKEN.fullmatch(token):
+        raise Refused("no usable Telegram token (form: " + form + ")")
+    return token, form
+
+
+def telegram_call(token, method, body, *, opener=None):
+    """One Bot API call. An error never carries the address, because the address holds the token."""
+    opener = opener or urllib.request.build_opener(NoRedirect)
+    data = json.dumps(body).encode()
+    try:
+        with opener.open(urllib.request.Request(TELEGRAM_API + "/bot" + token + "/" + method, data=data,
+                                                headers={"Content-Type": "application/json"}), timeout=20) as reply:
+            answer = json.loads(reply.read(65536))
+    except urllib.error.HTTPError as failed:
+        raise Refused("Telegram refused " + method + " (HTTP " + str(failed.code) + ")") from None
+    except Exception:
+        raise Refused("Telegram did not answer " + method + "; outcome unknown") from None
+    if not isinstance(answer, dict) or answer.get("ok") is not True:
+        raise Refused("Telegram refused " + method)
+    return answer.get("result")
+
+
+def telegram_sender(config, *, opener=None, environ=os.environ):
+    """The send_private for deliver_approval: posts to the one verified audience only.
+    It returns only {accepted, id}."""
+    token, _ = telegram_token(config, environ)
+    audience = config.get("samuel_private_audience") or ""
+    chat = re.fullmatch(r"telegram:([1-9][0-9]{4,14})", audience)
+    if not chat:
+        raise Refused("unverified private audience")
+
+    def send_private(*, audience, message):
+        if audience != config["samuel_private_audience"]:
+            raise Refused("unverified private audience")
+        result = telegram_call(token, "sendMessage", {"chat_id": int(chat.group(1)), "text": message,
+                                                     "disable_web_page_preview": True, "protect_content": True},
+                               opener=opener)
+        message_id = result.get("message_id") if isinstance(result, dict) else None
+        if isinstance(message_id, bool) or not isinstance(message_id, int):
+            raise Refused("Telegram gave no message id")
+        return {"accepted": True, "id": "telegram:" + chat.group(1) + ":" + str(message_id)}
+    return send_private
+
+
+def telegram_check(config, *, opener=None, environ=os.environ):
+    """Proves the token and the audience with no message: the bot's own name and the token's form."""
+    token, form = telegram_token(config, environ)
+    if not re.fullmatch(r"telegram:[1-9][0-9]{4,14}", config.get("samuel_private_audience") or ""):
+        raise Refused("unverified private audience")
+    me = telegram_call(token, "getMe", {}, opener=opener)
+    name = me.get("username") if isinstance(me, dict) else None
+    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_]{3,64}", name):
+        raise Refused("Telegram gave no bot name")
+    return {"telegram": "ok", "bot": name, "token_form": form, "audience": config["samuel_private_audience"]}

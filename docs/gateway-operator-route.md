@@ -847,7 +847,7 @@ from a successful SSH login.
 [operator-client.py](../scripts/gateway/operator-client.py) now provides the Haven-side transport:
 ephemeral Ed25519 key/cert on /dev/shm, five-minute OpenBao signing with the existing explicit machine
 token file, strict pinned known_hosts, no SSH agent/config/forwarding/multiplexing/password fallback,
-and bounded private capture. It is a library, not a raw-output CLI. Owner-installed config supplies
+and bounded private capture. It is a library, not a raw-output CLI; its one front end, arc-operator-deliver, prints only receipts. Owner-installed config supplies
 gateway_host, openbao_addr (one origin, or a list of every Raft voter: the next voter is tried only when one is down, times out or answers 5xx; after a timeout the next voter may sign a second five-minute certificate), openbao_ca (if private trust), known_hosts, machine_token_file, staff_issuer
 and samuel_private_audience. These are trusted deployment settings, never chat overrides.
 On Haven the owner install is the play "Arc operator client config" in
@@ -855,7 +855,8 @@ On Haven the owner install is the play "Arc operator client config" in
 `openbao-agent <commit>`. It runs on the gateway, so the host pin is the gateway's own
 Ed25519 host key, read on the gateway (no scan, no first-use trust). It writes
 `/etc/arcforge/arc-operator.json`, `/etc/arcforge/arc-operator-known-hosts` and
-`/usr/local/libexec/arc-operator-client.py` (root, 0644), then proves the pin from Haven
+`/usr/local/libexec/arc-operator-client.py` (root, 0644) and
+`/usr/local/libexec/arc-operator-deliver` (root, 0755), then proves the pin from Haven
 with an SSH key exchange that signs in as nobody. The private audience is the inventory
 value `arc_operator_private_audience` of prod-arc-haven. Arc loads that JSON file as the
 config; it never builds one in memory.
@@ -893,18 +894,33 @@ size/capacity limits, process-start binding (PID-reuse protection), ten-minute a
 issuer. No other file/path or shell is accepted. Only this helper's encrypted SSH response contains the
 link; normal job stderr still carries non-secret PID/pickup metadata only.
 
-The client deliver_approval adapter takes a caller-supplied NATIVE private messaging function and
+The client deliver_approval adapter takes a private messaging function and the
 verified exact private audience, checks PID/issuer, sends only there and returns receipt metadata,
 never the URI/code. Missing or uncertain receipt is not success and must be reconciled without blind
-retry/new flow. No CLI/curl/RPC sender fallback exists. Synthetic tests execute the real root pickup
-and client adapter with a recorded native-message boundary; this is not a real delivery receipt.
+retry/new flow.
 
-The owning OpenClaw runtime has a native sender in the current direct WebChat. Its recorded-transcript
-result is not established to be the adapter fixture's {accepted, id} contract: do not fabricate a
-receipt or treat child tool absence as a project blocker. The owner must use the native tool's actual
-success/error semantics, preserve the current direct audience, and retain its real delivery evidence.
-No external destination has been verified. Native binding remains unproved, not impossible. Do not
-activate unattended use until native delivery is bound and live-proved.
+On Haven the sender is `telegram_sender` (#1676), used when `send_private` is None. A native
+OpenClaw send puts the text in the agent's tool call and can mirror it into the chat's session
+transcript, so the link and the code would enter model input. `telegram_sender` posts from the
+client's own process to `samuel_private_audience` (`telegram:<chat id>`) through Arc's own bot,
+with `protect_content`, and returns only `{accepted, id}` (`telegram:<chat>:<message id>`). It
+finds the bot token as OpenClaw does for the default Telegram account: `tokenFile`, then
+`botToken` (a value, `${VAR}`, or an env or file SecretRef), then `TELEGRAM_BOT_TOKEN`. An exec
+or store ref is refused by name; then give the bot a `tokenFile`. The token never leaves the
+process, and a failed call never shows the address (it holds the token).
+
+The front end is `/usr/local/libexec/arc-operator-deliver`, installed by the same play:
+
+- `arc-operator-deliver --check`: Telegram `getMe` as Arc's bot. It sends nothing and prints the
+  bot name, the token's form (never the value) and the audience.
+- `arc-operator-deliver --job <job id> --path <parent path>`: reads the job's output for its
+  approval process and step list (a batch job or a key window), picks up the link and sends it.
+- `arc-operator-deliver --pid <process> --path <parent path>`: the same for a job with one step.
+
+It prints one JSON line: the receipt, the check, or `{"refused": ...}` with exit 2. A refusal
+after the pickup says to reconcile; never start the flow again blindly.
+`scripts/gateway/test-arc-operator-deliver.py` proves this offline with a fake Bot API; it is not
+a real delivery receipt. The first live send is the first real proof.
 
 Phone Keycloak reachability and NFC success remain real acceptance tests; terminal PIN ceremonies
 remain computer-bound. Preserve exact expected-path matching, one unwrap, staff-token revocation and
