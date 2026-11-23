@@ -174,6 +174,21 @@ run "team_price_locked_at_497_with_gst" {
   }
 }
 
+run "team_annual_price_two_months_free" {
+  command = plan
+  assert {
+    condition = (
+      stripe_price.annual["team"].unit_amount == 451818 &&
+      stripe_price.annual["team"].tax_behavior == "exclusive" &&
+      stripe_price.annual["team"].recurring[0].interval == "year" &&
+      stripe_price.annual["team"].lookup_key == "team-annual" &&
+      stripe_price.annual["team"].metadata["sku"] == "team" &&
+      toset(keys(stripe_price.annual)) == toset(["team"])
+    )
+    error_message = "Team sells by the year at A$4,518.18 ex GST (A$4,970 with GST, 2 months free), metadata sku team so the runner builds the same box."
+  }
+}
+
 run "team_server_price_locked_at_samuels_price" {
   command = plan
   assert {
