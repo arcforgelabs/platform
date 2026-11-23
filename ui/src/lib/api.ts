@@ -8,6 +8,8 @@ export type Me = {
   secondStep?: boolean | null
   // A member of the Arc Forge account (STAFF_ACCOUNT_ID), read live.
   staff?: boolean
+  // The Citadel staff role (worker/staff.ts): admin, support, or null.
+  staffRole?: 'admin' | 'support' | null
   // The customer accounts the person is in, with their live role.
   accounts?: { id: string; name: string; role: 'owner' | 'admin' | 'member' }[]
 }

@@ -52,17 +52,21 @@ async function call(
   method: string,
   path: string,
   body?: unknown,
-  t = table()
+  t = table(),
+  opts: { amr?: string[]; plain?: boolean; support?: boolean } = {}
 ) {
   const dir = {
     // Roles in the staff account only: a customer Owner is not staff.
     roleOf: async (account: string) => (account === STAFF ? role : 'owner'),
+    inGroup: async (account: string, _uid: string, path: string) =>
+      account === STAFF && path === 'staff/support' && !!opts.support,
   } as unknown as AccountsDirectory
   const env: Env = {
     ASSETS: {} as Fetcher,
     CLAWS: {} as KVNamespace,
     ACCESS_TEAM_DOMAIN: 'https://team.cloudflareaccess.com',
     ACCESS_AUD: 'aud',
+    STEP_UP_AUD: 'step-aud',
     CONSOLE_ORIGIN: ORIGIN,
     STAFF_ACCOUNT_ID: STAFF,
     CHECKOUT_DB: t.db,
@@ -76,7 +80,11 @@ async function call(
     init.headers = { origin: ORIGIN, 'content-type': 'application/json' }
   }
   const res = await handleApi(
-    new Request(`${ORIGIN}/api/staff/accounts/${path}`, init),
+    // A change goes through the step-up path (staff.ts).
+    new Request(
+      `${ORIGIN}/api/staff/${method === 'GET' || opts.plain ? '' : 'high/'}accounts/${path}`,
+      init
+    ),
     env,
     {
       verify: async () => ({
@@ -84,13 +92,15 @@ async function call(
         name: 'me',
         uid: ME,
         orgs: [],
+        amr: opts.amr ?? ['pwd', 'hwk'],
+        authTime: Math.floor(Date.now() / 1000),
       }),
       directory: dir,
     }
   )
   return {
     status: res.status,
-    body: (await res.json()) as { grants?: unknown[] },
+    body: (await res.json()) as { grants?: unknown[]; error?: string },
     ...t,
   }
 }
@@ -98,24 +108,58 @@ async function call(
 const grant = { promotion: 'arcforge-team-server' }
 
 describe('staff grants', () => {
-  it('lets only an Owner of the staff account read or change a grant', async () => {
-    for (const [role, status] of [
-      [null, 404],
-      ['member', 403],
-      ['admin', 403],
+  it('lets only a staff admin read a grant, and change one after the step-up', async () => {
+    for (const [role, status, support] of [
+      [null, 404, false],
+      ['member', 404, false],
+      ['admin', 404, false],
+      ['member', 403, true],
     ] as const) {
-      expect((await call(role, 'GET', `${CUSTOMER}/grants`)).status).toBe(
-        status
-      )
+      const opts = { support }
+      expect(
+        (
+          await call(
+            role,
+            'GET',
+            `${CUSTOMER}/grants`,
+            undefined,
+            table(),
+            opts
+          )
+        ).status
+      ).toBe(status)
       const put = await call(
         role,
         'PUT',
         `${CUSTOMER}/grants/team-server`,
-        grant
+        grant,
+        table(),
+        opts
       )
       expect(put.status).toBe(status)
       expect(put.grants.size).toBe(0)
     }
+    const noKey = await call(
+      'owner',
+      'PUT',
+      `${CUSTOMER}/grants/team-server`,
+      grant,
+      table(),
+      { amr: ['pwd', 'otp'] }
+    )
+    expect(noKey.status).toBe(403)
+    expect(noKey.body.error).toBe('step-up needed')
+    expect(noKey.grants.size).toBe(0)
+    const plain = await call(
+      'owner',
+      'PUT',
+      `${CUSTOMER}/grants/team-server`,
+      grant,
+      table(),
+      { plain: true }
+    )
+    expect(plain.status).toBe(405)
+    expect(plain.grants.size).toBe(0)
   })
 
   it('sets, lists and removes a grant, with an audit row for each change', async () => {

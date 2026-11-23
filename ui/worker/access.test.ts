@@ -140,4 +140,19 @@ describe('verifyAccess', () => {
     )
     expect(id.amr).toEqual(['pwd', 'hwk'])
   })
+
+  it('reads the Keycloak sign-in time, and only a whole number', async () => {
+    const { keys, sign } = await setup()
+    const read = async (custom: Record<string, unknown>) =>
+      (
+        await verifyAccess(req(await sign({ email: 'a@b.example', custom })), {
+          teamDomain,
+          audience,
+          keys,
+        })
+      ).authTime
+    expect(await read({ auth_time: 1795000000 })).toBe(1795000000)
+    expect(await read({ auth_time: 'soon' })).toBeUndefined()
+    expect(await read({})).toBeUndefined()
+  })
 })

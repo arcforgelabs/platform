@@ -15,6 +15,15 @@ export type Identity = {
   // pwd, otp (code app), hwk (security key or passkey). Empty when the
   // sign-in did not say.
   amr?: string[]
+  // When Keycloak last asked the person to sign in, in seconds (claim
+  // auth_time, passed by the step-up login method only). The step-up must
+  // be this fresh: Access alone could re-issue its token without Keycloak.
+  authTime?: number
+  // This request came through the step-up Access app (path
+  // /api/staff/high, a fresh sign-in) and the sign-in used a security key.
+  // Set by index.ts, never from a claim. Staff big actions need it
+  // (staff.ts).
+  stepUp?: boolean
 }
 
 const AMR = ['pwd', 'otp', 'hwk']
@@ -76,6 +85,7 @@ export async function verifyAccess(
   const uid = claim(payload, 'uid')
   const orgs = claim(payload, 'organization')
   const amr = claim(payload, 'amr')
+  const authTime = Number(claim(payload, 'auth_time'))
   return {
     email,
     name: email.split('@')[0],
@@ -86,6 +96,7 @@ export async function verifyAccess(
     amr: (Array.isArray(amr) ? amr : []).filter(
       (m): m is string => typeof m === 'string' && AMR.includes(m)
     ),
+    ...(Number.isSafeInteger(authTime) && authTime > 0 ? { authTime } : {}),
   }
 }
 

@@ -51,6 +51,10 @@ export type Invitation = { id: string; email: string; sentAt?: string }
 export interface AccountsDirectory {
   // The caller's live role in one account, or null when not a member.
   roleOf(accountId: string, uid: string): Promise<Role | null>
+  // Whether the member is in one Organization group of the account, by
+  // path without the leading slash ("staff/support"). False for a
+  // non-member or a missing group.
+  inGroup(accountId: string, uid: string, path: string): Promise<boolean>
   accountsOf(uid: string): Promise<Account[]>
   // Makes the account and invites its creator, who becomes its Owner after
   // the email link. A repeat returns the same pending account.
@@ -377,6 +381,13 @@ export class KeycloakDirectory implements AccountsDirectory {
     const org = await this.org(accountId)
     if (!org) return null
     return this.roleIn(org, uid)
+  }
+
+  async inGroup(accountId: string, uid: string, path: string) {
+    const org = await this.org(accountId)
+    if (!org) return false
+    const groups = await this.memberGroups(org, uid)
+    return !!groups?.some((g) => g.path === `/${path}`)
   }
 
   private async roleIn(org: Org, uid: string): Promise<Role | null> {

@@ -31,6 +31,33 @@ export type Adopted = {
   }
 }
 
+// A staff big action goes through the step-up path (worker/staff.ts). The
+// Worker answers 403 "step-up needed" until the person opens this address,
+// signs in again with a security key, and comes back to the page. The
+// step-up then lasts 15 minutes.
+export const STEP_UP_NEEDED = 'step-up needed'
+export const stepUpHref = (back: string) =>
+  `/api/staff/high/ready?to=${encodeURIComponent(back)}`
+
+// With no step-up session yet, Cloudflare Access itself answers a step-up
+// call with a redirect to its sign-in page on another origin, so fetch fails
+// with no answer to read. That too means "step-up needed".
+async function sendHigh<T>(
+  method: 'POST' | 'PUT' | 'DELETE',
+  path: string,
+  body: unknown
+) {
+  try {
+    return await sendJson<T>(method, path, body)
+  } catch (e) {
+    // The app's TypeScript library has no Error cause; the failed fetch
+    // carries nothing to keep.
+    // eslint-disable-next-line preserve-caught-error
+    if (e instanceof TypeError) throw new Error(STEP_UP_NEEDED)
+    throw e
+  }
+}
+
 export function useAdoptions() {
   return useQuery({
     queryKey: ['adoptions'],
@@ -44,7 +71,7 @@ export function useAdopt() {
   const client = useQueryClient()
   return useMutation({
     mutationFn: (input: AdoptInput) =>
-      sendJson<Adopted>('POST', '/api/staff/adoptions', input),
+      sendHigh<Adopted>('POST', '/api/staff/high/adoptions', input),
     onSuccess: () => client.invalidateQueries({ queryKey: ['adoptions'] }),
   })
 }

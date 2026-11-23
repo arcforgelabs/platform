@@ -864,6 +864,7 @@ async function verifyAccess(request, options) {
   const uid = claim(payload, "uid");
   const orgs = claim(payload, "organization");
   const amr = claim(payload, "amr");
+  const authTime = Number(claim(payload, "auth_time"));
   return {
     email,
     name: email.split("@")[0],
@@ -871,7 +872,8 @@ async function verifyAccess(request, options) {
     orgs: (Array.isArray(orgs) ? orgs : typeof orgs === "string" ? [orgs] : []).filter((o) => typeof o === "string" && ACCOUNT_ID.test(o)).sort(),
     amr: (Array.isArray(amr) ? amr : []).filter(
       (m) => typeof m === "string" && AMR.includes(m)
-    )
+    ),
+    ...Number.isSafeInteger(authTime) && authTime > 0 ? { authTime } : {}
   };
 }
 __name(verifyAccess, "verifyAccess");
@@ -22599,6 +22601,12 @@ var KeycloakDirectory = class _KeycloakDirectory {
     if (!org) return null;
     return this.roleIn(org, uid);
   }
+  async inGroup(accountId, uid, path) {
+    const org = await this.org(accountId);
+    if (!org) return false;
+    const groups = await this.memberGroups(org, uid);
+    return !!groups?.some((g) => g.path === `/${path}`);
+  }
   async roleIn(org, uid) {
     const groups = await this.memberGroups(org, uid);
     if (!groups) return null;
@@ -23163,6 +23171,57 @@ async function orderRoute(request, ctx, orders, accountId, orderId) {
 __name(orderRoute, "orderRoute");
 var handleAccounts = /* @__PURE__ */ __name((request, ctx) => accountsRoute((c) => ordersFrom(c.checkout ?? {}))(request, ctx), "handleAccounts");
 
+// worker/staff.ts
+var SUPPORT_GROUP = "staff/support";
+var STEP_UP_PREFIX = "/api/staff/high/";
+var STEP_UP_SECONDS = 15 * 60;
+var SKEW_SECONDS = 60;
+function stepUpFresh(identity, now = Date.now()) {
+  const t = identity.authTime;
+  if (!t || !identity.amr?.includes("hwk")) return false;
+  const age = now / 1e3 - t;
+  return age >= -SKEW_SECONDS && age <= STEP_UP_SECONDS + SKEW_SECONDS;
+}
+__name(stepUpFresh, "stepUpFresh");
+var MATRIX2 = {
+  "staff.read": { roles: ["admin", "support"], stepUp: false },
+  "staff.invite": { roles: ["admin", "support"], stepUp: false },
+  "staff.access.ask": { roles: ["admin", "support"], stepUp: false },
+  "staff.roles": { roles: ["admin"], stepUp: true },
+  "staff.grants.read": { roles: ["admin"], stepUp: false },
+  "staff.support.manage": { roles: ["admin"], stepUp: true },
+  "staff.remove": { roles: ["admin"], stepUp: true },
+  "staff.accounts.create": { roles: ["admin"], stepUp: true },
+  "staff.boxes.build": { roles: ["admin"], stepUp: true },
+  "staff.grants": { roles: ["admin"], stepUp: true }
+};
+function staffAllowed(role, action) {
+  return MATRIX2[action].roles.includes(role);
+}
+__name(staffAllowed, "staffAllowed");
+function needsStepUp(action) {
+  return MATRIX2[action].stepUp;
+}
+__name(needsStepUp, "needsStepUp");
+async function staffRoleOf(dir, staffAccount, uid) {
+  if (!uid) return null;
+  const role = await dir.roleOf(staffAccount, uid);
+  if (role === "owner") return "admin";
+  if (!role) return null;
+  return await dir.inGroup(staffAccount, uid, SUPPORT_GROUP) ? "support" : null;
+}
+__name(staffRoleOf, "staffRoleOf");
+async function authorizeStaff(dir, staffAccount, identity, action) {
+  if (!dir || !staffAccount) throw new HttpError(404, "not found");
+  const role = await staffRoleOf(dir, staffAccount, identity.uid);
+  if (!role) throw new HttpError(404, "not found");
+  if (!staffAllowed(role, action)) throw new HttpError(403, "forbidden");
+  if (needsStepUp(action) && !identity.stepUp)
+    throw new HttpError(403, "step-up needed");
+  return role;
+}
+__name(authorizeStaff, "authorizeStaff");
+
 // worker/routes/adoptions.ts
 var ORIGIN = "staff-adoption";
 var AGENT2 = /^[A-Za-z0-9][A-Za-z0-9 -]{0,39}$/;
@@ -23177,12 +23236,17 @@ var FIELDS = [
   "agent_name",
   "sku"
 ];
+var LIST = "/api/staff/adoptions";
+var ADOPT = "/api/staff/high/adoptions";
 var handleAdoptions = /* @__PURE__ */ __name(async (request, ctx) => {
-  if (ctx.url.pathname !== "/api/staff/adoptions") return null;
+  const path = ctx.url.pathname;
+  if (path !== LIST && path !== ADOPT) return null;
   if (!ctx.dir || !ctx.staffAccount || !ctx.db || !ctx.checkout)
     return json({ error: "not found" }, 404);
-  await authorize(ctx.dir, ctx.identity, ctx.staffAccount, "owners.manage");
-  if (request.method === "GET") {
+  if (path === LIST) {
+    await authorizeStaff(ctx.dir, ctx.staffAccount, ctx.identity, "staff.read");
+    if (request.method !== "GET")
+      return json({ error: "method not allowed" }, 405);
     const rows2 = await ctx.db.prepare(
       `SELECT o.id AS order_id, o.account_id, o.sku, o.agent_name,
                 o.created_by IS NOT NULL AS owner_joined, o.paid_at,
@@ -23194,6 +23258,12 @@ var handleAdoptions = /* @__PURE__ */ __name(async (request, ctx) => {
     ).bind(ORIGIN).all();
     return json({ adoptions: rows2.results });
   }
+  await authorizeStaff(
+    ctx.dir,
+    ctx.staffAccount,
+    ctx.identity,
+    "staff.boxes.build"
+  );
   if (request.method !== "POST")
     return json({ error: "method not allowed" }, 405);
   let input2;
@@ -23299,7 +23369,7 @@ var BOX = "([bc][0-9a-hjkmnp-tv-z]{5})";
 var POINT_KEY = /^\d{8}T\d{6}Z-[0-9a-f]{8}\.tar\.gz$/;
 var POINT = "(\\d{8}T\\d{6}Z-[0-9a-f]{8}\\.tar\\.gz)";
 var UUID2 = "([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})";
-var LIST = /^\/api\/backups$/;
+var LIST2 = /^\/api\/backups$/;
 var SCHEDULE = new RegExp(`^/api/backups/${BOX}$`);
 var NOW = new RegExp(`^/api/backups/${BOX}/now$`);
 var RESTORE = new RegExp(`^/api/backups/${BOX}/restore$`);
@@ -23600,7 +23670,7 @@ var notYet = /* @__PURE__ */ __name(() => json(
 var handleBackups = /* @__PURE__ */ __name(async (request, ctx) => {
   const path = ctx.url.pathname;
   const m = {
-    list: LIST.exec(path),
+    list: LIST2.exec(path),
     schedule: SCHEDULE.exec(path),
     now: NOW.exec(path),
     restore: RESTORE.exec(path),
@@ -23778,7 +23848,7 @@ var handleBilling = /* @__PURE__ */ __name((request, ctx) => billingRoute((c) =>
 var ACCOUNT = "(c[0-9a-hjkmnp-tv-z]{5})";
 var BOX2 = "([bc][0-9a-hjkmnp-tv-z]{5})";
 var UID2 = "([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})";
-var LIST2 = new RegExp(`^/api/accounts/${ACCOUNT}/boxes$`);
+var LIST3 = new RegExp(`^/api/accounts/${ACCOUNT}/boxes$`);
 var USER = new RegExp(`^/api/accounts/${ACCOUNT}/boxes/${BOX2}/users/${UID2}$`);
 var LEVELS = ["operate", "administer"];
 async function accountBoxes(ctx, accountId) {
@@ -23825,7 +23895,7 @@ var BadRequest2 = class extends Error {
 };
 var handleBoxes = /* @__PURE__ */ __name(async (request, ctx) => {
   const path = ctx.url.pathname;
-  const list2 = LIST2.exec(path);
+  const list2 = LIST3.exec(path);
   const user = list2 ? null : USER.exec(path);
   if (!list2 && !user) return null;
   if (!ctx.dir) return json({ error: "not connected" }, 404);
@@ -23934,24 +24004,30 @@ var handleCredits = /* @__PURE__ */ __name((request, ctx) => creditsRoute((c) =>
 var ACCOUNT_ID7 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
 var NAME2 = /^[a-z][a-z0-9-]{0,39}$/;
 var handleGrants = /* @__PURE__ */ __name(async (request, ctx) => {
-  const match = /^\/api\/staff\/accounts\/([^/]+)\/grants(?:\/([^/]+))?$/.exec(
+  const match = /^\/api\/staff\/(high\/)?accounts\/([^/]+)\/grants(?:\/([^/]+))?$/.exec(
     ctx.url.pathname
   );
   if (!match) return null;
-  const [, accountId, sku] = match;
+  const [, high, accountId, sku] = match;
   if (!ctx.dir || !ctx.staffAccount || !ctx.db)
     return json({ error: "not found" }, 404);
-  await authorize(ctx.dir, ctx.identity, ctx.staffAccount, "owners.manage");
+  await authorizeStaff(
+    ctx.dir,
+    ctx.staffAccount,
+    ctx.identity,
+    high ? "staff.grants" : "staff.grants.read"
+  );
   if (!ACCOUNT_ID7.test(accountId)) throw new HttpError(404, "not found");
-  if (sku === void 0) {
-    if (request.method !== "GET")
+  if (!high) {
+    if (sku !== void 0 || request.method !== "GET")
       return json({ error: "method not allowed" }, 405);
     const rows2 = await ctx.db.prepare(
       "SELECT sku, promotion, granted_by, granted_at FROM account_grants WHERE account_id = ? ORDER BY sku"
     ).bind(accountId).all();
     return json({ grants: rows2.results });
   }
-  if (!NAME2.test(sku)) throw new HttpError(404, "not found");
+  if (sku === void 0 || !NAME2.test(sku))
+    throw new HttpError(404, "not found");
   if (request.method === "DELETE") {
     await ctx.db.prepare("DELETE FROM account_grants WHERE account_id = ? AND sku = ?").bind(accountId, sku).run();
     await audit(ctx, accountId, "grant.remove", sku);
@@ -24388,6 +24464,27 @@ var handleMeAccount = /* @__PURE__ */ __name(async (request, ctx) => {
   }
   throw new HttpError(404, "not found");
 }, "handleMeAccount");
+
+// worker/routes/step-up.ts
+var BACK = /^\/[a-z0-9/-]{0,80}$/;
+var handleStepUp = /* @__PURE__ */ __name(async (request, ctx) => {
+  if (ctx.url.pathname !== "/api/staff/high/ready") return null;
+  if (request.method !== "GET") return json({ error: "not found" }, 404);
+  await authorizeStaff(
+    ctx.dir,
+    ctx.staffAccount,
+    ctx.identity,
+    "staff.boxes.build"
+  );
+  const to = ctx.url.searchParams.get("to") ?? "";
+  return new Response(null, {
+    status: 302,
+    headers: {
+      location: BACK.test(to) && !to.startsWith("//") ? to : "/staff",
+      "cache-control": "no-store"
+    }
+  });
+}, "handleStepUp");
 
 // worker/routes/support.ts
 var PATH = /^\/api\/claws\/([bc][0-9a-hjkmnp-tv-z]{5})\/support$/;
@@ -25014,6 +25111,7 @@ __name(finishUpload, "finishUpload");
 
 // worker/index.ts
 var routes = [
+  handleStepUp,
   handleAccounts,
   handleCredits,
   handleBilling,
@@ -25060,16 +25158,19 @@ async function handleApi(request, env, deps = {}) {
   const report2 = url.pathname === "/api/errors";
   const refused = report2 ? null : writeRefused(request, env);
   if (refused) return refused;
+  const stepUp = url.pathname.startsWith(STEP_UP_PREFIX);
+  if (stepUp && !env.STEP_UP_AUD) return json({ error: "not found" }, 404);
   let identity;
   try {
     identity = await (deps.verify ?? verifyAccess)(request, {
       teamDomain: env.ACCESS_TEAM_DOMAIN,
-      audience: env.ACCESS_AUD
+      audience: stepUp ? env.STEP_UP_AUD : env.ACCESS_AUD
     });
   } catch (e) {
     if (e instanceof AccessError) return json({ error: "not signed in" }, 401);
     throw e;
   }
+  identity.stepUp = stepUp && stepUpFresh(identity);
   if (report2) return handleErrorReport(request, env, deps.fetcher);
   const dir = deps.directory === void 0 ? directoryFrom(env) : deps.directory;
   const ctx = {
@@ -25111,6 +25212,7 @@ async function builtIn(url, env, ctx) {
       if (identity.uid)
         await claimAdoptedOrders(env.CHECKOUT_DB, identity.uid, accounts);
       const staff = !!ctx.staffAccount && accounts.some((a) => a.id === ctx.staffAccount);
+      const staffRole = staff && dir && ctx.staffAccount ? await staffRoleOf(dir, ctx.staffAccount, identity.uid) : null;
       if (staff)
         accounts.sort(
           (a, b) => Number(b.id === ctx.staffAccount) - Number(a.id === ctx.staffAccount)
@@ -25124,6 +25226,7 @@ async function builtIn(url, env, ctx) {
         secondStep: identity.amr?.length ? identity.amr.some((m) => m === "otp" || m === "hwk") : null,
         accountsUrl: env.ACCOUNTS_URL || null,
         staff,
+        staffRole,
         accounts
       });
     }

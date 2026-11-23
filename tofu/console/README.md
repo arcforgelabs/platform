@@ -40,6 +40,18 @@ Customer accounts (`accounts.tf`) add, all or none:
 
 | `STAFF_ACCOUNT_ID` | plain var | `staff_account_id` (default `c235hc`, the same as `tofu/keycloak` output `internal_account_id`): the Arc Forge account. Only with the account values. Its live members get `staff: true` on `/api/me`, and that account comes first. Invites and removals on it answer 409: the staff roster owns its members. |
 
+Staff step-up (`step-up.tf`, var `staff_step_up`, default true):
+
+| Name | Kind | Value |
+|---|---|---|
+| `STEP_UP_AUD` | plain var | The audience of the Access app on `<hostname>/api/staff/high`: login method "Arc Forge step-up" only, 15-minute session. Staff big actions (`ui/worker/staff.ts`) go there; the Worker checks this audience, an `hwk` sign-in and a Keycloak `auth_time` from the last 15 minutes. Without it the step-up paths answer 404. |
+
+Apply `tofu/keycloak` first: it makes the "Arc Forge step-up" login method,
+and with `staff_step_up = true` this stack's plan stops until that login
+method exists. Before the go, prove on the real host that the console and the
+step-up Access apps on one hostname each keep their own sign-in (the
+step-up sign-in must not replace the console one).
+
 Error reports (optional):
 
 | Name | Kind | Value |

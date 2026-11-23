@@ -8,6 +8,8 @@
 //   KEYCLOAK_ACCESS_CLIENT_SECRET (keycloak.ts)
 //   order runner API (optional): var RUNNER_ACCESS_AUD, secret
 //   RUNNER_CLIENT_ID, and the D1 CHECKOUT_DB (runner.ts)
+//   staff step-up (optional): var STEP_UP_AUD (staff.ts); unset, staff big
+//   actions answer 404
 //   error reports (optional): var SENTRY_DSN (errors.ts)
 //   box export downloads (optional): R2 binding BOX_EXPORTS (routes/backups.ts)
 import { AccessError, verifyAccess } from './access'
@@ -39,9 +41,11 @@ import { handleCredits } from './routes/credits'
 import { handleGrants } from './routes/grants'
 import { handleLocalGateways } from './routes/local-gateways'
 import { handleMeAccount } from './routes/me-account'
+import { handleStepUp } from './routes/step-up'
 import { handleSupport } from './routes/support'
 import { handleTeam } from './routes/team'
 import { handleRunner, type RunnerEnv } from './runner'
+import { STEP_UP_PREFIX, staffRoleOf, stepUpFresh } from './staff'
 
 export interface Env
   extends CheckoutEnv, CreditsEnv, ErrorsEnv, KeycloakEnv, RunnerEnv {
@@ -52,12 +56,16 @@ export interface Env
   ACCOUNTS_URL?: string
   // The Arc Forge account: its members are staff (tofu/keycloak internal.tf).
   STAFF_ACCOUNT_ID?: string
+  // The aud tag of the staff step-up Access app (tofu/console/step-up.tf),
+  // on path /api/staff/high. Unset: no staff big action is possible.
+  STEP_UP_AUD?: string
   // Plain box exports, written by the gateway's backup runner.
   BOX_EXPORTS?: R2Bucket
 }
 
 // Each part of the account model owns one file; this list only joins them.
 const routes: Route[] = [
+  handleStepUp,
   handleAccounts,
   handleCredits,
   handleBilling,
@@ -124,16 +132,21 @@ export async function handleApi(
   const refused = report ? null : writeRefused(request, env)
   if (refused) return refused
 
+  // The step-up path has its own Access app (a fresh sign-in, 15 minutes),
+  // so its token carries that app's audience, never the console's.
+  const stepUp = url.pathname.startsWith(STEP_UP_PREFIX)
+  if (stepUp && !env.STEP_UP_AUD) return json({ error: 'not found' }, 404)
   let identity
   try {
     identity = await (deps.verify ?? verifyAccess)(request, {
       teamDomain: env.ACCESS_TEAM_DOMAIN,
-      audience: env.ACCESS_AUD,
+      audience: stepUp ? (env.STEP_UP_AUD as string) : env.ACCESS_AUD,
     })
   } catch (e) {
     if (e instanceof AccessError) return json({ error: 'not signed in' }, 401)
     throw e
   }
+  identity.stepUp = stepUp && stepUpFresh(identity)
   if (report) return handleErrorReport(request, env, deps.fetcher)
 
   const dir = deps.directory === undefined ? directoryFrom(env) : deps.directory
@@ -185,6 +198,12 @@ async function builtIn(url: URL, env: Env, ctx: RouteContext) {
       // first account open Arc Forge's for staff.
       const staff =
         !!ctx.staffAccount && accounts.some((a) => a.id === ctx.staffAccount)
+      // The Citadel role (staff.ts): admin, support, or null for a member
+      // of the Arc Forge account with no staff role.
+      const staffRole =
+        staff && dir && ctx.staffAccount
+          ? await staffRoleOf(dir, ctx.staffAccount, identity.uid)
+          : null
       if (staff)
         accounts.sort(
           (a, b) =>
@@ -202,6 +221,7 @@ async function builtIn(url: URL, env: Env, ctx: RouteContext) {
           : null,
         accountsUrl: env.ACCOUNTS_URL || null,
         staff,
+        staffRole,
         accounts,
       })
     }

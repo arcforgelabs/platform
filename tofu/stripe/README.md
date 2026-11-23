@@ -150,8 +150,11 @@ Samuel, 12 and 13 November 2026: a waived price or a deal is a Stripe coupon,
 never a field of ours, and nobody types a code (a code can be guessed).
 
 ```text
-staff (Owner of the Arc Forge account)
-  -> PUT /api/staff/accounts/<id>/grants/<product> {promotion}
+staff (Owner of the Arc Forge account, after the YubiKey step-up)
+  -> PUT /api/staff/high/accounts/<id>/grants/<product> {promotion}
+     (read: GET /api/staff/accounts/<id>/grants; the step-up is a fresh
+      sign-in with a security key at /api/staff/high/ready, 15 minutes,
+      ui/worker/staff.ts)
      -> D1 account_grants (the authority) + account_audit row
 buyer (Owner of the account) -> Buy
   -> checkout.ts admit: grant -> promotion -> this stack's coupon
