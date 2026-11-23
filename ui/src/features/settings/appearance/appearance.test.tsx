@@ -28,4 +28,20 @@ describe('Appearance', () => {
       { theme: 'tide', themeMode: 'light' }
     )
   })
+
+  it('sets the agent card picture on this device', async () => {
+    const s = await renderRoute('/settings/appearance', {})
+    await expect
+      .element(s.getByRole('radio', { name: 'ASCII art' }))
+      .toHaveAttribute('aria-checked', 'true')
+    await expect
+      .element(s.getByRole('radio', { name: /OpenClaw picture/ }))
+      .toBeDisabled()
+    await userEvent.click(s.getByRole('radio', { name: 'Pixel art' }))
+    await expect
+      .element(s.getByRole('radio', { name: 'Pixel art' }))
+      .toHaveAttribute('aria-checked', 'true')
+    expect(localStorage.getItem('agent-picture')).toBe('pixel')
+    localStorage.removeItem('agent-picture')
+  })
 })

@@ -49,6 +49,8 @@ In a likely order. Each one: draft as screenshots first, then a draft PR after S
 3. Coming-soon shell and an inline "Soon" tag, for pages that are not built (Apps, and plans that are not on sale). "Notify me" adds the person to our mailing list. It may stay inactive until SendGrid is live, but the list, form fields and config must be in place.
 4. Appearance: Blacksmith-style depth sliders (0 to 100, step 5) in Settings, Appearance.
 5. Home: more live tiles when their data exists (for example reports due, last restore).
+6. OpenClaw profile picture: each box reports the agent picture set in OpenClaw (the Gateway serves it at `/avatar/<agentId>` behind operator auth, so the browser cannot read it directly). Then turn on the "OpenClaw picture" option in Settings, Appearance, and show it in place of the generic agent icon on each card.
+7. Later, not a priority (Samuel, 24 Nov 2026): the agent's Lobsterdex walks along a thin strip above the dashed status line of its card, as the OpenClaw UI does.
 
 ## 6. How to work on it
 
