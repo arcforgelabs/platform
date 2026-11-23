@@ -1129,6 +1129,10 @@ def cmd_window(text: str, now: datetime, minutes: int = WINDOW_MINUTES, director
         raise
     finally:
         if old is not None:
+            # A close that came while the window was ending is dropped: it has ended.
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
+        if old is not None:
             signal.signal(signal.SIGTERM, old)
         os.close(lock)
 
@@ -1229,6 +1233,8 @@ def window_held(entries, now, minutes, path, caller, read_master, clock, gos=(),
         why = "cancelled"
         raise
     finally:
+        # A close that comes now waits: the record must say what this window gave.
+        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
         server.close()
         if bound:
             with contextlib.suppress(OSError):

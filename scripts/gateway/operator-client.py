@@ -369,8 +369,11 @@ def read_again(command, config, *, tries=3, wait=(5, 15), sleep=time.sleep):
         try:
             return request(command, config)
         except Refused as failed:
-            if getattr(failed, "status", 255) != 255 or attempt == tries - 1:
+            # Only ssh's own exit 255 is a lost line; a local refusal has no status.
+            if getattr(failed, "status", None) != 255 or attempt == tries - 1:
                 raise
+        except urllib.error.HTTPError:
+            raise  # the signer answered: a 4xx is its answer, and request tried every voter for a 5xx
         except (urllib.error.URLError, OSError):  # the certificate signing did not answer
             if attempt == tries - 1:
                 raise Refused("read failed: the certificate signing did not answer; nothing changed, read again") from None

@@ -303,8 +303,9 @@ class Client(unittest.TestCase):
     def test_follow_gives_back_the_offset_when_a_read_fails(self):
         job = "20261113T000000Z-000000ee"
         # A lost line is tried three times in all (#1676), then follow gives back the offset.
-        replies = [json.dumps({"job": job, "state": "running", "text": "a\n", "next": 2, "more": False}).encode(),
-                   *[client.Refused("transport")] * 3]
+        lost = client.Refused("transport")
+        lost.status = 255
+        replies = [json.dumps({"job": job, "state": "running", "text": "a\n", "next": 2, "more": False}).encode(), *[lost] * 3]
         with patch.object(client, "request", side_effect=replies):
             with self.assertRaises(client.FollowBroken) as broken:
                 client.follow(job, {}, lambda text: None, sleep=lambda s: None)
@@ -343,6 +344,13 @@ class Client(unittest.TestCase):
         with patch.object(client, "request", side_effect=[refused, answer]) as request, self.assertRaises(client.Refused):
             client.read(job, 0, {}, sleep=naps.append)
         self.assertEqual(request.call_count, 1)
+        # A local refusal and a signer's own answer are not lost lines either.
+        import urllib.error
+        for failure in (client.Refused("invalid machine token"), urllib.error.HTTPError("https://bao.example", 403, "denied", {}, None)):
+            with self.subTest(failure=failure), patch.object(client, "request", side_effect=[failure, answer]) as request:
+                with self.assertRaises((client.Refused, urllib.error.HTTPError)):
+                    client.read(job, 0, {}, sleep=naps.append)
+            self.assertEqual(request.call_count, 1)
 
     def test_the_transport_error_names_which_side_ended_it(self):
         folder = tempfile.TemporaryDirectory()
