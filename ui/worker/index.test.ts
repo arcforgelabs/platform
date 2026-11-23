@@ -39,6 +39,7 @@ describe('handleApi', () => {
       secondStep: null,
       accountsUrl: null,
       staff: false,
+      staffRole: null,
       accounts: [],
     })
     expect(res.headers.get('cache-control')).toBe('no-store')
@@ -136,6 +137,9 @@ describe('handleApi', () => {
         { id: 'c7k2mq', name: 'Acme', role: 'owner' },
         { id: 'c235hc', name: 'Arc Forge (c235hc)', role: 'member' },
       ],
+      roleOf: async () => 'member',
+      inGroup: async (_a: string, _u: string, path: string) =>
+        path === 'staff/support',
     } as unknown as AccountsDirectory
     const me = async (STAFF_ACCOUNT_ID?: string) =>
       (await (
@@ -147,12 +151,18 @@ describe('handleApi', () => {
             directory,
           }
         )
-      ).json()) as { staff: boolean; accounts: { id: string }[] }
+      ).json()) as {
+        staff: boolean
+        staffRole: string | null
+        accounts: { id: string }[]
+      }
     const staff = await me('c235hc')
     expect(staff.staff).toBe(true)
+    expect(staff.staffRole).toBe('support')
     expect(staff.accounts.map((a) => a.id)).toEqual(['c235hc', 'c7k2mq'])
     const unset = await me()
     expect(unset.staff).toBe(false)
+    expect(unset.staffRole).toBe(null)
     expect(unset.accounts.map((a) => a.id)).toEqual(['c7k2mq', 'c235hc'])
     expect((await me('c9zzzz')).staff).toBe(false)
   })

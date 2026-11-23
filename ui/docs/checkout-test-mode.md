@@ -20,7 +20,8 @@ Live mode (Samuel, 13 November 2026: go-live drips in). A locked catalogue
 price is on sale to every account. A draft price sells only to an account
 with a staff grant: a row of the D1 table `account_grants`
 (migrations/0007), set by an Owner of the staff account through
-`/api/staff/accounts/:id/grants/:sku` (routes/grants.ts), each change in
+`/api/staff/high/accounts/:id/grants/:sku` after the YubiKey step-up
+(routes/grants.ts, staff.ts; read at `/api/staff/accounts/:id/grants`), each change in
 `account_audit`. The Worker puts the grant's coupon on the Checkout Session
 (`discounts`), fixed on the order row for an exact replay. No person types a
 code, so `allow_promotion_codes` is never set. A restricted live key also

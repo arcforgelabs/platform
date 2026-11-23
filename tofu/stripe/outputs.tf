@@ -4,6 +4,13 @@ output "box_price_ids" {
   value       = { for sku, p in stripe_price.box : sku => try(stripe_price.locked[sku].id, p.id) }
 }
 
+# The yearly prices (product name -> live price ID). The console does not
+# sell them yet: annual checkout is its own change.
+output "annual_price_ids" {
+  description = "catalogue/boxes.json product name -> Stripe live yearly price ID."
+  value       = { for sku, p in stripe_price.annual : sku => p.id }
+}
+
 # For the console CREDIT_PACKS binding (ui/worker/credits.ts).
 output "credit_packs" {
   description = "CREDIT_PACKS: [{sku, label, price_id, price_cents, commit_cents}], commit = price / 1.1 rounded."

@@ -54,18 +54,19 @@ locals {
     for f in fileset(var.customers_dir, "*.yaml") :
     trimsuffix(f, ".yaml") => yamldecode(file("${var.customers_dir}/${f}"))
   }
-  # A box with build team-server is one Vultr bare metal host
-  # (tofu/modules/team-server); every other box is a Linode.
+  # A box with build team-server (Vultr bare metal, tofu/modules/team-server)
+  # or team-cloud (Vultr instance, tofu/modules/team-cloud) is on Vultr;
+  # every other box is a Linode.
   customer_labels = toset(flatten([
     for k, c in local.customer_files : [
       for b, box in try(c.boxes, { (k) = c }) : "prod-gw-${b}-${try(box.instance, "01")}"
-      if try(box.build, "standard") != "team-server"
+      if !contains(["team-server", "team-cloud"], try(box.build, "standard"))
     ]
   ]))
   customer_metal_labels = toset(flatten([
     for k, c in local.customer_files : [
       for b, box in try(c.boxes, { (k) = c }) : "prod-gw-${b}-${try(box.instance, "01")}"
-      if try(box.build, "standard") == "team-server"
+      if contains(["team-server", "team-cloud"], try(box.build, "standard"))
     ]
   ]))
 }

@@ -864,6 +864,7 @@ async function verifyAccess(request, options) {
   const uid = claim(payload, "uid");
   const orgs = claim(payload, "organization");
   const amr = claim(payload, "amr");
+  const authTime = Number(claim(payload, "auth_time"));
   return {
     email,
     name: email.split("@")[0],
@@ -871,7 +872,8 @@ async function verifyAccess(request, options) {
     orgs: (Array.isArray(orgs) ? orgs : typeof orgs === "string" ? [orgs] : []).filter((o) => typeof o === "string" && ACCOUNT_ID.test(o)).sort(),
     amr: (Array.isArray(amr) ? amr : []).filter(
       (m) => typeof m === "string" && AMR.includes(m)
-    )
+    ),
+    ...Number.isSafeInteger(authTime) && authTime > 0 ? { authTime } : {}
   };
 }
 __name(verifyAccess, "verifyAccess");
@@ -1045,8 +1047,8 @@ var headers = {
   "cache-control": "no-store",
   "x-content-type-options": "nosniff"
 };
-function json(body5, status2 = 200) {
-  return new Response(JSON.stringify(body5), { status: status2, headers });
+function json(body6, status2 = 200) {
+  return new Response(JSON.stringify(body6), { status: status2, headers });
 }
 __name(json, "json");
 
@@ -1501,12 +1503,12 @@ var HttpClientResponse = class {
   toJSON() {
     throw new Error("toJSON not implemented.");
   }
-  _parseResponseBody(body5) {
+  _parseResponseBody(body6) {
     try {
-      return JSON.parse(body5);
+      return JSON.parse(body6);
     } catch (e) {
       if (e instanceof Error) {
-        e.rawBody = body5;
+        e.rawBody = body6;
       }
       throw e;
     }
@@ -1629,11 +1631,11 @@ var FetchHttpClient = class _FetchHttpClient extends HttpClient {
     const url = new URL(`${isInsecureConnection ? "http" : "https"}://${host}${path}`);
     url.port = port;
     const methodHasPayload = method == "POST" || method == "PUT" || method == "PATCH";
-    const body5 = requestData || (methodHasPayload ? "" : void 0);
+    const body6 = requestData || (methodHasPayload ? "" : void 0);
     const { res, requestTimeout } = await this._fetchFn(url.toString(), {
       method,
       headers: parseHeadersForFetch(headers2),
-      body: body5
+      body: body6
     }, timeout);
     return new FetchHttpClientResponse(res, requestTimeout);
   }
@@ -1653,12 +1655,12 @@ var FetchHttpClientResponse = class _FetchHttpClientResponse extends HttpClientR
   dispose() {
     this._requestTimeout.release();
     this._requestTimeout.abort?.();
-    const body5 = this._res.body;
-    if (body5 && typeof body5.cancel === "function" && !body5.locked) {
-      body5.cancel().catch(() => {
+    const body6 = this._res.body;
+    if (body6 && typeof body6.cancel === "function" && !body6.locked) {
+      body6.cancel().catch(() => {
       });
-    } else if (body5 && typeof body5.destroy === "function") {
-      body5.destroy();
+    } else if (body6 && typeof body6.destroy === "function") {
+      body6.destroy();
     }
   }
   toStream(streamCompleteCallback) {
@@ -21029,14 +21031,14 @@ function configured(env) {
 }
 __name(configured, "configured");
 function metronomeClient(key) {
-  return async (method, path, body5) => {
+  return async (method, path, body6) => {
     const res = await fetch(METRONOME + path, {
       method,
       headers: {
         authorization: "Bearer " + key,
         "content-type": "application/json"
       },
-      body: body5 === void 0 ? void 0 : JSON.stringify(body5),
+      body: body6 === void 0 ? void 0 : JSON.stringify(body6),
       signal: AbortSignal.timeout(1e4)
     });
     const text3 = await res.text();
@@ -21455,8 +21457,8 @@ function scrubEvent(event) {
   return out;
 }
 __name(scrubEvent, "scrubEvent");
-function rewriteEnvelope(body5, dsn) {
-  const lines = body5.split("\n");
+function rewriteEnvelope(body6, dsn) {
+  const lines = body6.split("\n");
   let header;
   try {
     header = JSON.parse(lines[0]);
@@ -21535,9 +21537,9 @@ async function handleErrorReport(request, env, fetcher = fetch) {
     return new Response(null, { status: 413 });
   const target = parseDsn(env.SENTRY_DSN);
   if (!target) return new Response(null, { status: 204 });
-  const body5 = await readCapped(request, MAX_REPORT);
-  if (body5 === null) return new Response(null, { status: 413 });
-  const envelope = rewriteEnvelope(body5, target.dsn);
+  const body6 = await readCapped(request, MAX_REPORT);
+  if (body6 === null) return new Response(null, { status: 413 });
+  const envelope = rewriteEnvelope(body6, target.dsn);
   if (!envelope) return new Response(null, { status: 400 });
   const res = await forward(target, envelope, fetcher);
   return new Response(null, { status: res.ok ? 200 : 502 });
@@ -21591,10 +21593,10 @@ async function reportPurchase(order, env, fetcher = fetch) {
   );
 }
 __name(reportPurchase, "reportPurchase");
-async function send(body5, env, fetcher) {
+async function send(body6, env, fetcher) {
   const target = parseDsn(env.SENTRY_DSN);
   if (!target) return;
-  const event = JSON.stringify(body5);
+  const event = JSON.stringify(body6);
   const envelope = [
     JSON.stringify({ dsn: target.dsn, sent_at: (/* @__PURE__ */ new Date()).toISOString() }),
     JSON.stringify({
@@ -21823,8 +21825,8 @@ async function verifyHuman(request, env, token) {
       signal: AbortSignal.timeout(1e4)
     }
   );
-  const body5 = await result.json();
-  if (!result.ok || body5.success !== true || body5.hostname !== new URL(env.CHECKOUT_ORIGIN).hostname || body5.action !== "checkout")
+  const body6 = await result.json();
+  if (!result.ok || body6.success !== true || body6.hostname !== new URL(env.CHECKOUT_ORIGIN).hostname || body6.action !== "checkout")
     reject2(400, "Security check failed. Try again.");
 }
 __name(verifyHuman, "verifyHuman");
@@ -22083,12 +22085,12 @@ async function handleCheckout(request, env, accounts) {
     if (path === "/checkout/orders") {
       if (live)
         reject2(410, "Plans are in the console. Sign in and create an agent.");
-      const body5 = await input(request);
-      if (!body5 || Object.keys(body5).some((k) => !["sku", "turnstile_token"].includes(k)))
+      const body6 = await input(request);
+      if (!body6 || Object.keys(body6).some((k) => !["sku", "turnstile_token"].includes(k)))
         reject2(400, "Only a catalogue selection is accepted");
-      const product = catalogue(env).find((p) => p.sku === body5.sku);
+      const product = catalogue(env).find((p) => p.sku === body6.sku);
       if (!product) reject2(400, "Select an available product");
-      await verifyHuman(request, env, body5.turnstile_token);
+      await verifyHuman(request, env, body6.turnstile_token);
       const price = await stripe.prices.retrieve(product.price_id);
       if (price.livemode !== live || !price.active || price.type !== "recurring" || !shownPrice(product, price))
         reject2(503, "Subscription price unavailable");
@@ -22384,6 +22386,7 @@ var RULE_ROLES = {
   "second-step": "signin-second-step",
   "security-key": "signin-security-key"
 };
+var EMAIL_SEARCH_LIMIT = 100;
 var KeycloakError = class extends Error {
   constructor(status2, message2) {
     super(message2);
@@ -22444,16 +22447,16 @@ var KeycloakDirectory = class _KeycloakDirectory {
       }
     );
     if (!res.ok) throw new KeycloakError(res.status, "token");
-    const body5 = await res.json();
+    const body6 = await res.json();
     this.token = {
-      value: body5.access_token,
-      until: this.now() + Math.max(0, body5.expires_in - 10) * 1e3
+      value: body6.access_token,
+      until: this.now() + Math.max(0, body6.expires_in - 10) * 1e3
     };
-    return body5.access_token;
+    return body6.access_token;
   }
   // One admin call on the Organizations API. Only this path family is
   // routed at the edge, so the Worker never builds any other path.
-  async call(method, path, body5, form) {
+  async call(method, path, body6, form) {
     const headers2 = {
       authorization: `Bearer ${await this.accessToken()}`,
       "cf-access-client-id": this.env.KEYCLOAK_ACCESS_CLIENT_ID,
@@ -22461,9 +22464,9 @@ var KeycloakDirectory = class _KeycloakDirectory {
     };
     let payload;
     if (form) payload = new URLSearchParams(form);
-    else if (body5 !== void 0) {
+    else if (body6 !== void 0) {
       headers2["content-type"] = "application/json";
-      payload = JSON.stringify(body5);
+      payload = JSON.stringify(body6);
     }
     return this.fetcher(
       `${this.env.KEYCLOAK_ADMIN_ORIGIN}/admin/realms/arcforge/organizations${path}`,
@@ -22473,7 +22476,7 @@ var KeycloakDirectory = class _KeycloakDirectory {
   // The second path family: one person's realm role mappings, for the
   // sign-in rule. The edge routes only .../role-mappings/realm and
   // .../role-mappings/realm/available for a user ID.
-  async roleMappings(method, uid, available = false, body5) {
+  async roleMappings(method, uid, available = false, body6) {
     if (!USER_ID.test(uid)) throw new KeycloakError(404, "no such person");
     return this.fetcher(
       `${this.env.KEYCLOAK_ADMIN_ORIGIN}/admin/realms/arcforge/users/${uid}/role-mappings/realm${available ? "/available" : ""}`,
@@ -22483,9 +22486,9 @@ var KeycloakDirectory = class _KeycloakDirectory {
           authorization: `Bearer ${await this.accessToken()}`,
           "cf-access-client-id": this.env.KEYCLOAK_ACCESS_CLIENT_ID,
           "cf-access-client-secret": this.env.KEYCLOAK_ACCESS_CLIENT_SECRET,
-          ...body5 ? { "content-type": "application/json" } : {}
+          ...body6 ? { "content-type": "application/json" } : {}
         },
-        body: body5 ? JSON.stringify(body5) : void 0
+        body: body6 ? JSON.stringify(body6) : void 0
       }
     );
   }
@@ -22599,6 +22602,30 @@ var KeycloakDirectory = class _KeycloakDirectory {
     if (!org) return null;
     return this.roleIn(org, uid);
   }
+  async groupMemberIds(accountId, path) {
+    const org = await this.mustOrg(accountId);
+    const g = await this.group(org, path);
+    return g ? (await this.groupMembers(org, g)).map((u) => u.id) : [];
+  }
+  async setInGroup(accountId, uid, path, on) {
+    if (!USER_ID.test(uid)) throw new KeycloakError(404, "no such person");
+    const org = await this.mustOrg(accountId);
+    const g = on ? await this.ensureGroup(org, path) : await this.group(org, path);
+    if (!g) return;
+    await this.ok(
+      await this.call(
+        on ? "PUT" : "DELETE",
+        `/${org.id}/groups/${g.id}/members/${encodeURIComponent(uid)}`
+      ),
+      on ? "add to group" : "take from group"
+    );
+  }
+  async inGroup(accountId, uid, path) {
+    const org = await this.org(accountId);
+    if (!org) return false;
+    const groups = await this.memberGroups(org, uid);
+    return !!groups?.some((g) => g.path === `/${path}`);
+  }
   async roleIn(org, uid) {
     const groups = await this.memberGroups(org, uid);
     if (!groups) return null;
@@ -22625,6 +22652,48 @@ var KeycloakDirectory = class _KeycloakDirectory {
       console.error("sign-in rule not applied", uid, e);
     }
     return out.sort((a, b) => a.name.localeCompare(b.name));
+  }
+  async account(accountId) {
+    const org = await this.org(accountId);
+    return org ? { id: org.alias, name: accountName(org) } : null;
+  }
+  // Keycloak's search matches the organisation name or a domain.
+  async accountsNamed(text3) {
+    const all = await this.json(
+      await this.call(
+        "GET",
+        `?search=${encodeURIComponent(text3)}&first=0&max=20&briefRepresentation=true`
+      ),
+      "find accounts"
+    );
+    return all.filter((o) => ACCOUNT_ID2.test(o.alias)).map((o) => ({ id: o.alias, name: accountName(o) }));
+  }
+  // The edge lets the console reach no realm user search, only the
+  // Organizations API (tofu/keycloak-host admin-api.tf). So this looks in
+  // each account's members for the exact email.
+  async accountsWithEmail(email) {
+    const address = email.trim().toLowerCase();
+    const orgs = await this.json(
+      await this.call(
+        "GET",
+        `?first=0&max=${EMAIL_SEARCH_LIMIT + 1}&briefRepresentation=true`
+      ),
+      "list accounts"
+    );
+    const accounts = [];
+    for (const org of orgs.slice(0, EMAIL_SEARCH_LIMIT)) {
+      if (!ACCOUNT_ID2.test(org.alias)) continue;
+      const found = await this.json(
+        await this.call(
+          "GET",
+          `/${org.id}/members?search=${encodeURIComponent(address)}&exact=true&first=0&max=5&briefRepresentation=true`
+        ),
+        "find member"
+      );
+      if (found.some((u) => (u.email ?? "").toLowerCase() === address))
+        accounts.push({ id: org.alias, name: accountName(org) });
+    }
+    return { accounts, complete: orgs.length <= EMAIL_SEARCH_LIMIT };
   }
   async signinRule(accountId) {
     return ruleOf(await this.mustOrg(accountId));
@@ -23163,6 +23232,97 @@ async function orderRoute(request, ctx, orders, accountId, orderId) {
 __name(orderRoute, "orderRoute");
 var handleAccounts = /* @__PURE__ */ __name((request, ctx) => accountsRoute((c) => ordersFrom(c.checkout ?? {}))(request, ctx), "handleAccounts");
 
+// worker/routes/activity.ts
+var PATH = /^\/api\/accounts\/([a-z0-9]{6})\/activity$/;
+var STAFF_ACTIONS = /* @__PURE__ */ new Set(["grant.set", "grant.remove", "order.adopt"]);
+var handleActivity = /* @__PURE__ */ __name(async (request, ctx) => {
+  const m = PATH.exec(ctx.url.pathname);
+  if (!m) return null;
+  const id = m[1];
+  if (!ACCOUNT_ID.test(id) || !ctx.dir) return json({ error: "not found" }, 404);
+  await authorize(ctx.dir, ctx.identity, id, "members.invite");
+  if (request.method !== "GET")
+    return json({ error: "method not allowed" }, 405);
+  if (!ctx.db) return json({ activity: [] });
+  const rows2 = (await ctx.db.prepare(
+    "SELECT actor_uid, action, target, at FROM account_audit WHERE account_id = ? ORDER BY at DESC, id DESC LIMIT 50"
+  ).bind(id).all()).results;
+  const names = /* @__PURE__ */ new Map();
+  for (const p of await ctx.dir.members(id)) names.set(p.uid, p.name);
+  const staff = /* @__PURE__ */ new Map();
+  if (ctx.staffAccount && ctx.staffAccount !== id)
+    for (const p of await ctx.dir.members(ctx.staffAccount))
+      staff.set(p.uid, p.name.split(" ")[0]);
+  return json({
+    activity: rows2.map((r) => {
+      const byStaff = r.action.startsWith("staff.") || STAFF_ACTIONS.has(r.action) || staff.has(r.actor_uid) && !names.has(r.actor_uid);
+      const who = byStaff ? `Arc Forge support${staff.get(r.actor_uid) ? ` (${staff.get(r.actor_uid)})` : ""}` : names.get(r.actor_uid) ?? "A former member";
+      const target = r.target.replace(
+        /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g,
+        (uid) => names.get(uid) ?? uid
+      );
+      return {
+        at: r.at,
+        action: r.action.replace(/^staff\./, ""),
+        target,
+        by: who,
+        staff: byStaff
+      };
+    })
+  });
+}, "handleActivity");
+
+// worker/staff.ts
+var SUPPORT_GROUP = "staff/support";
+var STEP_UP_PREFIX = "/api/staff/high/";
+var STEP_UP_SECONDS = 15 * 60;
+var SKEW_SECONDS = 60;
+function stepUpFresh(identity, now = Date.now()) {
+  const t = identity.authTime;
+  if (!t || !identity.amr?.includes("hwk")) return false;
+  const age = now / 1e3 - t;
+  return age >= -SKEW_SECONDS && age <= STEP_UP_SECONDS + SKEW_SECONDS;
+}
+__name(stepUpFresh, "stepUpFresh");
+var MATRIX2 = {
+  "staff.read": { roles: ["admin", "support"], stepUp: false },
+  "staff.invite": { roles: ["admin", "support"], stepUp: false },
+  "staff.access.ask": { roles: ["admin", "support"], stepUp: false },
+  "staff.roles": { roles: ["admin"], stepUp: true },
+  "staff.grants.read": { roles: ["admin"], stepUp: false },
+  "staff.support.manage": { roles: ["admin"], stepUp: true },
+  "staff.remove": { roles: ["admin"], stepUp: true },
+  "staff.accounts.create": { roles: ["admin"], stepUp: true },
+  "staff.boxes.build": { roles: ["admin"], stepUp: true },
+  "staff.grants": { roles: ["admin"], stepUp: true }
+};
+function staffAllowed(role, action) {
+  return MATRIX2[action].roles.includes(role);
+}
+__name(staffAllowed, "staffAllowed");
+function needsStepUp(action) {
+  return MATRIX2[action].stepUp;
+}
+__name(needsStepUp, "needsStepUp");
+async function staffRoleOf(dir, staffAccount, uid) {
+  if (!uid) return null;
+  const role = await dir.roleOf(staffAccount, uid);
+  if (role === "owner") return "admin";
+  if (!role) return null;
+  return await dir.inGroup(staffAccount, uid, SUPPORT_GROUP) ? "support" : null;
+}
+__name(staffRoleOf, "staffRoleOf");
+async function authorizeStaff(dir, staffAccount, identity, action) {
+  if (!dir || !staffAccount) throw new HttpError(404, "not found");
+  const role = await staffRoleOf(dir, staffAccount, identity.uid);
+  if (!role) throw new HttpError(404, "not found");
+  if (!staffAllowed(role, action)) throw new HttpError(403, "forbidden");
+  if (needsStepUp(action) && !identity.stepUp)
+    throw new HttpError(403, "step-up needed");
+  return role;
+}
+__name(authorizeStaff, "authorizeStaff");
+
 // worker/routes/adoptions.ts
 var ORIGIN = "staff-adoption";
 var AGENT2 = /^[A-Za-z0-9][A-Za-z0-9 -]{0,39}$/;
@@ -23177,12 +23337,17 @@ var FIELDS = [
   "agent_name",
   "sku"
 ];
+var LIST = "/api/staff/adoptions";
+var ADOPT = "/api/staff/high/adoptions";
 var handleAdoptions = /* @__PURE__ */ __name(async (request, ctx) => {
-  if (ctx.url.pathname !== "/api/staff/adoptions") return null;
+  const path = ctx.url.pathname;
+  if (path !== LIST && path !== ADOPT) return null;
   if (!ctx.dir || !ctx.staffAccount || !ctx.db || !ctx.checkout)
     return json({ error: "not found" }, 404);
-  await authorize(ctx.dir, ctx.identity, ctx.staffAccount, "owners.manage");
-  if (request.method === "GET") {
+  if (path === LIST) {
+    await authorizeStaff(ctx.dir, ctx.staffAccount, ctx.identity, "staff.read");
+    if (request.method !== "GET")
+      return json({ error: "method not allowed" }, 405);
     const rows2 = await ctx.db.prepare(
       `SELECT o.id AS order_id, o.account_id, o.sku, o.agent_name,
                 o.created_by IS NOT NULL AS owner_joined, o.paid_at,
@@ -23194,6 +23359,12 @@ var handleAdoptions = /* @__PURE__ */ __name(async (request, ctx) => {
     ).bind(ORIGIN).all();
     return json({ adoptions: rows2.results });
   }
+  await authorizeStaff(
+    ctx.dir,
+    ctx.staffAccount,
+    ctx.identity,
+    "staff.boxes.build"
+  );
   if (request.method !== "POST")
     return json({ error: "method not allowed" }, 405);
   let input2;
@@ -23299,7 +23470,7 @@ var BOX = "([bc][0-9a-hjkmnp-tv-z]{5})";
 var POINT_KEY = /^\d{8}T\d{6}Z-[0-9a-f]{8}\.tar\.gz$/;
 var POINT = "(\\d{8}T\\d{6}Z-[0-9a-f]{8}\\.tar\\.gz)";
 var UUID2 = "([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})";
-var LIST = /^\/api\/backups$/;
+var LIST2 = /^\/api\/backups$/;
 var SCHEDULE = new RegExp(`^/api/backups/${BOX}$`);
 var NOW = new RegExp(`^/api/backups/${BOX}/now$`);
 var RESTORE = new RegExp(`^/api/backups/${BOX}/restore$`);
@@ -23600,7 +23771,7 @@ var notYet = /* @__PURE__ */ __name(() => json(
 var handleBackups = /* @__PURE__ */ __name(async (request, ctx) => {
   const path = ctx.url.pathname;
   const m = {
-    list: LIST.exec(path),
+    list: LIST2.exec(path),
     schedule: SCHEDULE.exec(path),
     now: NOW.exec(path),
     restore: RESTORE.exec(path),
@@ -23778,7 +23949,7 @@ var handleBilling = /* @__PURE__ */ __name((request, ctx) => billingRoute((c) =>
 var ACCOUNT = "(c[0-9a-hjkmnp-tv-z]{5})";
 var BOX2 = "([bc][0-9a-hjkmnp-tv-z]{5})";
 var UID2 = "([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})";
-var LIST2 = new RegExp(`^/api/accounts/${ACCOUNT}/boxes$`);
+var LIST3 = new RegExp(`^/api/accounts/${ACCOUNT}/boxes$`);
 var USER = new RegExp(`^/api/accounts/${ACCOUNT}/boxes/${BOX2}/users/${UID2}$`);
 var LEVELS = ["operate", "administer"];
 async function accountBoxes(ctx, accountId) {
@@ -23806,14 +23977,14 @@ function view(r, users) {
 }
 __name(view, "view");
 async function readLevel(request) {
-  let body5;
+  let body6;
   try {
-    body5 = await request.json();
+    body6 = await request.json();
   } catch {
     throw new BadRequest2('send {"level": "operate" | "administer"}');
   }
-  const level = body5?.level;
-  if (typeof body5 !== "object" || body5 === null || Object.keys(body5).some((k) => k !== "level") || !LEVELS.includes(level))
+  const level = body6?.level;
+  if (typeof body6 !== "object" || body6 === null || Object.keys(body6).some((k) => k !== "level") || !LEVELS.includes(level))
     throw new BadRequest2('send {"level": "operate" | "administer"}');
   return level;
 }
@@ -23825,7 +23996,7 @@ var BadRequest2 = class extends Error {
 };
 var handleBoxes = /* @__PURE__ */ __name(async (request, ctx) => {
   const path = ctx.url.pathname;
-  const list2 = LIST2.exec(path);
+  const list2 = LIST3.exec(path);
   const user = list2 ? null : USER.exec(path);
   if (!list2 && !user) return null;
   if (!ctx.dir) return json({ error: "not connected" }, 404);
@@ -23934,24 +24105,30 @@ var handleCredits = /* @__PURE__ */ __name((request, ctx) => creditsRoute((c) =>
 var ACCOUNT_ID7 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
 var NAME2 = /^[a-z][a-z0-9-]{0,39}$/;
 var handleGrants = /* @__PURE__ */ __name(async (request, ctx) => {
-  const match = /^\/api\/staff\/accounts\/([^/]+)\/grants(?:\/([^/]+))?$/.exec(
+  const match = /^\/api\/staff\/(high\/)?accounts\/([^/]+)\/grants(?:\/([^/]+))?$/.exec(
     ctx.url.pathname
   );
   if (!match) return null;
-  const [, accountId, sku] = match;
+  const [, high, accountId, sku] = match;
   if (!ctx.dir || !ctx.staffAccount || !ctx.db)
     return json({ error: "not found" }, 404);
-  await authorize(ctx.dir, ctx.identity, ctx.staffAccount, "owners.manage");
+  await authorizeStaff(
+    ctx.dir,
+    ctx.staffAccount,
+    ctx.identity,
+    high ? "staff.grants" : "staff.grants.read"
+  );
   if (!ACCOUNT_ID7.test(accountId)) throw new HttpError(404, "not found");
-  if (sku === void 0) {
-    if (request.method !== "GET")
+  if (!high) {
+    if (sku !== void 0 || request.method !== "GET")
       return json({ error: "method not allowed" }, 405);
     const rows2 = await ctx.db.prepare(
       "SELECT sku, promotion, granted_by, granted_at FROM account_grants WHERE account_id = ? ORDER BY sku"
     ).bind(accountId).all();
     return json({ grants: rows2.results });
   }
-  if (!NAME2.test(sku)) throw new HttpError(404, "not found");
+  if (sku === void 0 || !NAME2.test(sku))
+    throw new HttpError(404, "not found");
   if (request.method === "DELETE") {
     await ctx.db.prepare("DELETE FROM account_grants WHERE account_id = ? AND sku = ?").bind(accountId, sku).run();
     await audit(ctx, accountId, "grant.remove", sku);
@@ -24211,8 +24388,8 @@ async function start(ctx, key, now, opts) {
 __name(start, "start");
 function subOf(token) {
   try {
-    const body5 = JSON.parse(dec.decode(fromB64url(token.split(".")[1])));
-    return typeof body5.sub === "string" ? body5.sub : null;
+    const body6 = JSON.parse(dec.decode(fromB64url(token.split(".")[1])));
+    return typeof body6.sub === "string" ? body6.sub : null;
   } catch {
     return null;
   }
@@ -24252,11 +24429,11 @@ async function done(request, ctx, key, now) {
     }
   );
   if (!res.ok) return back("error", [clearFlow]);
-  const body5 = await res.json();
-  const token = body5.access_token ?? "";
+  const body6 = await res.json();
+  const token = body6.access_token ?? "";
   const sub = subOf(token);
   if (!sub || sub !== ctx.identity.uid) return back("error", [clearFlow]);
-  const seconds = Math.max(0, Math.min(300, (body5.expires_in ?? 0) - 10));
+  const seconds = Math.max(0, Math.min(300, (body6.expires_in ?? 0) - 10));
   const held2 = { token, sub, exp: now + seconds * 1e3 };
   return back(shown, [
     clearFlow,
@@ -24389,11 +24566,209 @@ var handleMeAccount = /* @__PURE__ */ __name(async (request, ctx) => {
   throw new HttpError(404, "not found");
 }, "handleMeAccount");
 
+// worker/routes/staff-accounts.ts
+var SEARCH = "/api/staff/accounts";
+var CARD = /^\/api\/staff\/accounts\/(c[0-9a-hjkmnp-tv-z]{5})$/;
+var ACCOUNT_ID8 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
+var BOX_ID2 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
+var EMAIL3 = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+var handleStaffAccounts = /* @__PURE__ */ __name(async (request, ctx) => {
+  const path = ctx.url.pathname;
+  const card = CARD.exec(path);
+  if (path !== SEARCH && !card) return null;
+  await authorizeStaff(ctx.dir, ctx.staffAccount, ctx.identity, "staff.read");
+  const dir = ctx.dir;
+  if (request.method !== "GET")
+    return json({ error: "method not allowed" }, 405);
+  if (!card) {
+    const q = (ctx.url.searchParams.get("q") ?? "").trim();
+    if (q.length < 2 || q.length > 254)
+      throw new HttpError(400, "Give 2 to 254 letters to look for");
+    const id = q.toLowerCase();
+    const found = /* @__PURE__ */ new Map();
+    let complete = true;
+    if (ACCOUNT_ID8.test(id) || BOX_ID2.test(id)) {
+      const box = parseClaws(await ctx.claws.get("claws")).find(
+        (r) => r.name === id && r.account
+      );
+      for (const accountId2 of [id, box?.account]) {
+        if (!accountId2 || found.has(accountId2)) continue;
+        const account3 = await dir.account(accountId2);
+        if (account3) found.set(account3.id, account3);
+      }
+    } else if (EMAIL3.test(q)) {
+      const result = await dir.accountsWithEmail(id);
+      for (const a of result.accounts) found.set(a.id, a);
+      complete = result.complete;
+    } else {
+      for (const a of await dir.accountsNamed(q)) found.set(a.id, a);
+    }
+    return json({ accounts: [...found.values()], complete });
+  }
+  const accountId = card[1];
+  const account2 = await dir.account(accountId);
+  if (!account2) throw new HttpError(404, "no such account");
+  const [members, invitations, records] = await Promise.all([
+    dir.members(accountId),
+    dir.invitations(accountId),
+    ctx.claws.get("claws")
+  ]);
+  const boxes = parseClaws(records).filter((r) => r.account === accountId).map((r) => ({
+    id: r.name,
+    label: r.label,
+    hostname: r.hostname,
+    status: r.status ?? null,
+    version: r.version ?? null
+  }));
+  let orders = [];
+  let activity = [];
+  if (ctx.db) {
+    const [o, a] = await ctx.db.batch([
+      ctx.db.prepare(
+        `SELECT id, sku, agent_name, origin, created_at, paid_at
+             FROM checkout_orders WHERE account_id = ?
+            ORDER BY created_at DESC LIMIT 20`
+      ).bind(accountId),
+      ctx.db.prepare(
+        `SELECT actor_uid, action, target, at FROM account_audit
+            WHERE account_id = ? ORDER BY at DESC, id DESC LIMIT 20`
+      ).bind(accountId)
+    ]);
+    orders = o.results;
+    activity = a.results;
+  }
+  return json({ account: account2, members, invitations, boxes, orders, activity });
+}, "handleStaffAccounts");
+
+// worker/routes/staff-people.ts
+var UID3 = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+var ACC = "c[0-9a-hjkmnp-tv-z]{5}";
+var PATHS = {
+  invites: new RegExp(`^/api/staff/accounts/(${ACC})/invites$`),
+  resend: new RegExp(`^/api/staff/accounts/(${ACC})/invites/(${UID3})/resend$`),
+  role: new RegExp(`^/api/staff/high/accounts/(${ACC})/members/(${UID3})/role$`),
+  support: /^\/api\/staff\/support$/,
+  supporter: new RegExp(`^/api/staff/high/support/(${UID3})$`)
+};
+var EMAIL4 = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,63}$/;
+var ROLES = ["owner", "admin", "member"];
+async function body3(request) {
+  try {
+    const b = await request.json();
+    if (b && typeof b === "object" && !Array.isArray(b))
+      return b;
+  } catch {
+  }
+  throw new HttpError(400, "body must be a JSON object");
+}
+__name(body3, "body");
+var handleStaffPeople = /* @__PURE__ */ __name(async (request, ctx) => {
+  const path = ctx.url.pathname;
+  const match = Object.entries(PATHS).map(([name2, re]) => [name2, path.match(re)]).find(([, m2]) => m2);
+  if (!match) return null;
+  const [name, m] = match;
+  const key = `${request.method} ${name}`;
+  const staff = /* @__PURE__ */ __name((action) => authorizeStaff(ctx.dir, ctx.staffAccount, ctx.identity, action), "staff");
+  const customer = /* @__PURE__ */ __name((id) => {
+    if (id === ctx.staffAccount)
+      throw new ConflictError("Change the Arc Forge team on its own page");
+    return id;
+  }, "customer");
+  switch (key) {
+    case "POST invites": {
+      await staff("staff.invite");
+      const id = customer(m[1]);
+      const email = String((await body3(request)).email ?? "").trim().toLowerCase();
+      if (!EMAIL4.test(email)) throw new HttpError(400, "enter a valid email");
+      await ctx.dir.invite(id, email);
+      await audit(ctx, id, "staff.member.invite", email);
+      return json({ ok: true }, 202);
+    }
+    case "POST resend": {
+      await staff("staff.invite");
+      const id = customer(m[1]);
+      await ctx.dir.resendInvite(id, m[2]);
+      await audit(ctx, id, "staff.member.invite.resend", m[2]);
+      return json({ ok: true }, 202);
+    }
+    case "PUT role": {
+      await staff("staff.roles");
+      const id = customer(m[1]);
+      const role = (await body3(request)).role;
+      if (!ROLES.includes(role))
+        throw new HttpError(400, "unknown role");
+      await ctx.dir.setRole(id, m[2], role);
+      await audit(ctx, id, "staff.role.set", `${m[2]} ${role}`);
+      return json({ ok: true });
+    }
+    case "GET support": {
+      await staff("staff.read");
+      const all = ctx.staffAccount;
+      const [members, support] = await Promise.all([
+        ctx.dir.members(all),
+        ctx.dir.groupMemberIds(all, SUPPORT_GROUP)
+      ]);
+      const on = new Set(support);
+      return json({
+        staff: members.map((p) => ({
+          uid: p.uid,
+          name: p.name,
+          email: p.email,
+          admin: p.role === "owner",
+          support: on.has(p.uid)
+        }))
+      });
+    }
+    case "PUT supporter":
+    case "DELETE supporter": {
+      await staff("staff.support.manage");
+      const all = ctx.staffAccount;
+      const uid = m[1];
+      const role = await ctx.dir.roleOf(all, uid);
+      if (!role) throw new HttpError(404, "not on the staff roster");
+      if (role === "owner")
+        throw new ConflictError("A staff admin is not also Support");
+      const on = request.method === "PUT";
+      await ctx.dir.setInGroup(all, uid, SUPPORT_GROUP, on);
+      await audit(
+        ctx,
+        all,
+        on ? "staff.support.add" : "staff.support.remove",
+        uid
+      );
+      return json({ ok: true });
+    }
+    default:
+      return json({ error: "method not allowed" }, 405);
+  }
+}, "handleStaffPeople");
+
+// worker/routes/step-up.ts
+var BACK = /^\/[a-z0-9/-]{0,80}$/;
+var handleStepUp = /* @__PURE__ */ __name(async (request, ctx) => {
+  if (ctx.url.pathname !== "/api/staff/high/ready") return null;
+  if (request.method !== "GET") return json({ error: "not found" }, 404);
+  await authorizeStaff(
+    ctx.dir,
+    ctx.staffAccount,
+    ctx.identity,
+    "staff.boxes.build"
+  );
+  const to = ctx.url.searchParams.get("to") ?? "";
+  return new Response(null, {
+    status: 302,
+    headers: {
+      location: BACK.test(to) && !to.startsWith("//") ? to : "/staff",
+      "cache-control": "no-store"
+    }
+  });
+}, "handleStepUp");
+
 // worker/routes/support.ts
-var PATH = /^\/api\/claws\/([bc][0-9a-hjkmnp-tv-z]{5})\/support$/;
+var PATH2 = /^\/api\/claws\/([bc][0-9a-hjkmnp-tv-z]{5})\/support$/;
 var WEEK = 7 * 24 * 60 * 60 * 1e3;
 var handleSupport = /* @__PURE__ */ __name(async (request, ctx) => {
-  const match = PATH.exec(ctx.url.pathname);
+  const match = PATH2.exec(ctx.url.pathname);
   if (!match) return null;
   if (!ctx.dir || !ctx.db) return json({ error: "not connected" }, 404);
   const record = parseClaws(await ctx.claws.get("claws")).find(
@@ -24468,19 +24843,19 @@ var handleSupport = /* @__PURE__ */ __name(async (request, ctx) => {
 }, "handleSupport");
 
 // worker/routes/team.ts
-var UID3 = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
-var PATHS = {
+var UID4 = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+var PATHS2 = {
   team: new RegExp("^/api/accounts/([a-z0-9]{6})/team$"),
   invites: new RegExp("^/api/accounts/([a-z0-9]{6})/invites$"),
-  invite: new RegExp(`^/api/accounts/([a-z0-9]{6})/invites/(${UID3})$`),
-  resend: new RegExp(`^/api/accounts/([a-z0-9]{6})/invites/(${UID3})/resend$`),
-  role: new RegExp(`^/api/accounts/([a-z0-9]{6})/members/(${UID3})/role$`),
-  member: new RegExp(`^/api/accounts/([a-z0-9]{6})/members/(${UID3})$`),
+  invite: new RegExp(`^/api/accounts/([a-z0-9]{6})/invites/(${UID4})$`),
+  resend: new RegExp(`^/api/accounts/([a-z0-9]{6})/invites/(${UID4})/resend$`),
+  role: new RegExp(`^/api/accounts/([a-z0-9]{6})/members/(${UID4})/role$`),
+  member: new RegExp(`^/api/accounts/([a-z0-9]{6})/members/(${UID4})$`),
   signin: new RegExp("^/api/accounts/([a-z0-9]{6})/signin-rule$")
 };
-var EMAIL3 = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,63}$/;
-var ROLES = ["owner", "admin", "member"];
-async function body3(request) {
+var EMAIL5 = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,63}$/;
+var ROLES2 = ["owner", "admin", "member"];
+async function body4(request) {
   try {
     const b = await request.json();
     if (b && typeof b === "object" && !Array.isArray(b))
@@ -24489,7 +24864,7 @@ async function body3(request) {
   }
   throw new HttpError(400, "body must be a JSON object");
 }
-__name(body3, "body");
+__name(body4, "body");
 async function boxesOf(ctx, accountId) {
   const all = parseClaws(await ctx.claws.get("claws"));
   return all.filter((b) => b.account === accountId).map((b) => ({ id: b.name, label: b.label }));
@@ -24544,7 +24919,7 @@ __name(staffRoster, "staffRoster");
 var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
   const path = ctx.url.pathname;
   if (!path.startsWith("/api/accounts/")) return null;
-  const match = Object.entries(PATHS).map(([name2, re]) => [name2, path.match(re)]).find(([, m2]) => m2);
+  const match = Object.entries(PATHS2).map(([name2, re]) => [name2, path.match(re)]).find(([, m2]) => m2);
   if (!match) return null;
   const [name, m] = match;
   const id = m[1];
@@ -24558,8 +24933,8 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
     case "POST invites": {
       await authorize(dir, me, id, "members.invite");
       staffRoster(ctx, id);
-      const email = String((await body3(request)).email ?? "").trim().toLowerCase();
-      if (!EMAIL3.test(email)) throw new HttpError(400, "enter a valid email");
+      const email = String((await body4(request)).email ?? "").trim().toLowerCase();
+      if (!EMAIL5.test(email)) throw new HttpError(400, "enter a valid email");
       await dir.invite(id, email);
       await audit(ctx, id, "member.invite", email);
       return json({ ok: true }, 202);
@@ -24578,8 +24953,8 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
     }
     case "PUT role": {
       await authorize(dir, me, id, "owners.manage");
-      const role = (await body3(request)).role;
-      if (!ROLES.includes(role))
+      const role = (await body4(request)).role;
+      if (!ROLES2.includes(role))
         throw new HttpError(400, "unknown role");
       await dir.setRole(id, m[2], role);
       await audit(ctx, id, "role.set", `${m[2]} ${role}`);
@@ -24597,7 +24972,7 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
     }
     case "PUT signin": {
       await authorize(dir, me, id, "signin.manage");
-      const rule = (await body3(request)).rule;
+      const rule = (await body4(request)).rule;
       if (!SIGNIN_RULES.includes(rule))
         throw new HttpError(400, "unknown rule");
       await dir.setSigninRule(id, rule);
@@ -24611,7 +24986,7 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
 
 // worker/runner.ts
 var UUID3 = "([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})";
-var BOX_ID2 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
+var BOX_ID3 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
 var SUPPORT_RECEIPT = new RegExp(
   `^/api/runner/support-receipt-1534(?:/${UUID3})?$`
 );
@@ -24667,7 +25042,7 @@ var BadRequest3 = class extends Error {
     __name(this, "BadRequest");
   }
 };
-async function body4(request, max = MAX_BODY) {
+async function body5(request, max = MAX_BODY) {
   const type = request.headers.get("content-type") ?? "";
   const length = Number(request.headers.get("content-length") ?? "NaN");
   if (!type.startsWith("application/json")) throw new BadRequest3("send JSON");
@@ -24683,7 +25058,7 @@ async function body4(request, max = MAX_BODY) {
     throw new BadRequest3("send a JSON object");
   return value;
 }
-__name(body4, "body");
+__name(body5, "body");
 function only2(value, keys) {
   if (Object.keys(value).some((k) => !keys.includes(k)))
     throw new BadRequest3("unknown field");
@@ -24722,7 +25097,7 @@ async function handleRunner(request, env, deps = {}) {
     if (order) {
       if (request.method !== "POST")
         return json({ error: "method not allowed" }, 405);
-      return await reportOrder(db, order[1], await body4(request));
+      return await reportOrder(db, order[1], await body5(request));
     }
     if (path === "/api/runner/backups") {
       if (request.method !== "GET")
@@ -24743,7 +25118,7 @@ async function handleRunner(request, env, deps = {}) {
         db,
         env.BOX_EXPORTS,
         backup[1],
-        await body4(request)
+        await body5(request)
       );
     }
     const upload = UPLOAD.exec(path);
@@ -24760,7 +25135,7 @@ async function handleRunner(request, env, deps = {}) {
         db,
         env.BOX_EXPORTS,
         done2[1],
-        await body4(request, MAX_LIST_BODY * 16)
+        await body5(request, MAX_LIST_BODY * 16)
       );
     }
     const part = PART.exec(path);
@@ -24779,7 +25154,7 @@ async function handleRunner(request, env, deps = {}) {
     if (box) {
       if (request.method !== "POST")
         return json({ error: "method not allowed" }, 405);
-      return await reportBox(db, box[1], await body4(request, MAX_LIST_BODY));
+      return await reportBox(db, box[1], await body5(request, MAX_LIST_BODY));
     }
     return json({ error: "not found" }, 404);
   } catch (e) {
@@ -24822,7 +25197,7 @@ async function reportOrder(db, orderId, value) {
     throw new BadRequest3("state is building, built or halted");
   if (typeof stage !== "number" || !Number.isInteger(stage) || stage < 0 || stage > 9)
     throw new BadRequest3("stage is a whole number from 0 to 9");
-  if (boxId !== null && (typeof boxId !== "string" || !BOX_ID2.test(boxId)))
+  if (boxId !== null && (typeof boxId !== "string" || !BOX_ID3.test(boxId)))
     throw new BadRequest3("invalid box id");
   if (state === "built" && (boxId === null || stage !== 9))
     throw new BadRequest3("a built order names its box at stage 9");
@@ -25014,11 +25389,15 @@ __name(finishUpload, "finishUpload");
 
 // worker/index.ts
 var routes = [
+  handleStepUp,
   handleAccounts,
   handleCredits,
   handleBilling,
   handleGrants,
   handleAdoptions,
+  handleStaffAccounts,
+  handleStaffPeople,
+  handleActivity,
   handleCancelFeedback,
   handleTeam,
   handleBoxes,
@@ -25060,16 +25439,19 @@ async function handleApi(request, env, deps = {}) {
   const report2 = url.pathname === "/api/errors";
   const refused = report2 ? null : writeRefused(request, env);
   if (refused) return refused;
+  const stepUp = url.pathname.startsWith(STEP_UP_PREFIX);
+  if (stepUp && !env.STEP_UP_AUD) return json({ error: "not found" }, 404);
   let identity;
   try {
     identity = await (deps.verify ?? verifyAccess)(request, {
       teamDomain: env.ACCESS_TEAM_DOMAIN,
-      audience: env.ACCESS_AUD
+      audience: stepUp ? env.STEP_UP_AUD : env.ACCESS_AUD
     });
   } catch (e) {
     if (e instanceof AccessError) return json({ error: "not signed in" }, 401);
     throw e;
   }
+  identity.stepUp = stepUp && stepUpFresh(identity);
   if (report2) return handleErrorReport(request, env, deps.fetcher);
   const dir = deps.directory === void 0 ? directoryFrom(env) : deps.directory;
   const ctx = {
@@ -25111,6 +25493,7 @@ async function builtIn(url, env, ctx) {
       if (identity.uid)
         await claimAdoptedOrders(env.CHECKOUT_DB, identity.uid, accounts);
       const staff = !!ctx.staffAccount && accounts.some((a) => a.id === ctx.staffAccount);
+      const staffRole = staff && dir && ctx.staffAccount ? await staffRoleOf(dir, ctx.staffAccount, identity.uid) : null;
       if (staff)
         accounts.sort(
           (a, b) => Number(b.id === ctx.staffAccount) - Number(a.id === ctx.staffAccount)
@@ -25124,6 +25507,7 @@ async function builtIn(url, env, ctx) {
         secondStep: identity.amr?.length ? identity.amr.some((m) => m === "otp" || m === "hwk") : null,
         accountsUrl: env.ACCOUNTS_URL || null,
         staff,
+        staffRole,
         accounts
       });
     }

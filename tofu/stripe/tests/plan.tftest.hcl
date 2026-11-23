@@ -159,6 +159,36 @@ run "short_managed_product_descriptions_leave_draft_prices_unchanged" {
   }
 }
 
+run "team_price_locked_at_497_with_gst" {
+  command = plan
+  assert {
+    condition = (
+      stripe_price.box["team"].unit_amount == 45182 &&
+      stripe_price.box["team"].tax_behavior == "exclusive" &&
+      stripe_price.box["team"].lookup_key == "team" &&
+      stripe_price.box["team"].active &&
+      stripe_price.box["team"].metadata["price_state"] == "locked" &&
+      !contains(keys(stripe_price.locked), "team")
+    )
+    error_message = "Team sells at A$451.82 a month ex GST (A$497 with GST, Samuel 23 November 2026): one active price that holds the lookup key team."
+  }
+}
+
+run "team_annual_price_two_months_free" {
+  command = plan
+  assert {
+    condition = (
+      stripe_price.annual["team"].unit_amount == 451818 &&
+      stripe_price.annual["team"].tax_behavior == "exclusive" &&
+      stripe_price.annual["team"].recurring[0].interval == "year" &&
+      stripe_price.annual["team"].lookup_key == "team-annual" &&
+      stripe_price.annual["team"].metadata["sku"] == "team" &&
+      toset(keys(stripe_price.annual)) == toset(["team"])
+    )
+    error_message = "Team sells by the year at A$4,518.18 ex GST (A$4,970 with GST, 2 months free), metadata sku team so the runner builds the same box."
+  }
+}
+
 run "team_server_price_locked_at_samuels_price" {
   command = plan
   assert {

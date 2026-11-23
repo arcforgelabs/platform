@@ -7,8 +7,8 @@
 //        account that has an Owner)} -> 201 {order_id, account_id, stripe}
 // The result is a normal order: the runner builds it, and the customer's
 // console shows and bills it like a self-serve purchase.
-// Only an Owner of the staff account may adopt: an adoption makes an
-// account and an order. It moves no money and writes nothing in Stripe.
+// Only a staff admin, after the step-up, may adopt: an adoption makes an
+// account and an order (staff.ts). It moves no money and writes nothing in Stripe.
 //
 // What happens next:
 // 1. Keycloak invites the email (createAccountFor). The person who joins
@@ -21,8 +21,9 @@
 //    invoice, and Keycloak shows the buyer as Owner (verify_order). So a
 //    wrong adoption builds nothing.
 import { audit } from '../audit'
-import { authorize, HttpError } from '../authz'
+import { HttpError } from '../authz'
 import { readSubscription, Rejection } from '../checkout'
+import { authorizeStaff } from '../staff'
 import { accountName } from './accounts'
 import { json, type Route } from './context'
 
@@ -40,12 +41,20 @@ const FIELDS = [
   'sku',
 ]
 
+// The list is a read; an adoption is a staff big action, so it goes through
+// the step-up path (staff.ts).
+const LIST = '/api/staff/adoptions'
+const ADOPT = '/api/staff/high/adoptions'
+
 export const handleAdoptions: Route = async (request, ctx) => {
-  if (ctx.url.pathname !== '/api/staff/adoptions') return null
+  const path = ctx.url.pathname
+  if (path !== LIST && path !== ADOPT) return null
   if (!ctx.dir || !ctx.staffAccount || !ctx.db || !ctx.checkout)
     return json({ error: 'not found' }, 404)
-  await authorize(ctx.dir, ctx.identity, ctx.staffAccount, 'owners.manage')
-  if (request.method === 'GET') {
+  if (path === LIST) {
+    await authorizeStaff(ctx.dir, ctx.staffAccount, ctx.identity, 'staff.read')
+    if (request.method !== 'GET')
+      return json({ error: 'method not allowed' }, 405)
     const rows = await ctx.db
       .prepare(
         `SELECT o.id AS order_id, o.account_id, o.sku, o.agent_name,
@@ -60,6 +69,12 @@ export const handleAdoptions: Route = async (request, ctx) => {
       .all()
     return json({ adoptions: rows.results })
   }
+  await authorizeStaff(
+    ctx.dir,
+    ctx.staffAccount,
+    ctx.identity,
+    'staff.boxes.build'
+  )
   if (request.method !== 'POST')
     return json({ error: 'method not allowed' }, 405)
   let input: Record<string, unknown>

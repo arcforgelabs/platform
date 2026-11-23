@@ -3,6 +3,8 @@ import { useMe } from '@/lib/api'
 import {
   type Adopted,
   type Adoption,
+  STEP_UP_NEEDED,
+  stepUpHref,
   useAdopt,
   useAdoptions,
 } from '@/lib/staff-api'
@@ -19,6 +21,8 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { Page, QueryView } from '@/components/page'
+import { AccountSearch } from './accounts'
+import { SupportPeople } from './support'
 
 // Staff only: build a box for a customer who paid outside the console, and
 // link it to that Stripe subscription. The Worker checks the staff role
@@ -37,10 +41,12 @@ export function Staff() {
   return (
     <Page
       title='Staff'
-      description='Build a box for a purchase made outside the console.'
+      description='Find a customer account, and build a box for a purchase made outside the console.'
     >
       <div className='space-y-8'>
-        <AdoptForm />
+        <AccountSearch />
+        {me.data?.staffRole === 'admin' && <AdoptForm />}
+        {me.data?.staffRole === 'admin' && <SupportPeople />}
         <QueryView query={adoptions} what='The list of linked purchases'>
           {(rows) => <AdoptionTable rows={rows} />}
         </QueryView>
@@ -112,10 +118,26 @@ function AdoptForm() {
       ) : (
         <Field id='account_id' label='Account ID' hint='c…' />
       )}
-      {error && (
-        <p role='alert' className='text-destructive'>
-          {error}
+      {error === STEP_UP_NEEDED ? (
+        <p role='alert' className='text-sm'>
+          This action needs your security key.{' '}
+          <a
+            className='underline'
+            href={stepUpHref('/staff')}
+            target='_blank'
+            rel='noopener'
+          >
+            Confirm with your YubiKey
+          </a>{' '}
+          in the new tab, then come back and send this form again. The
+          confirmation lasts 15 minutes.
         </p>
+      ) : (
+        error && (
+          <p role='alert' className='text-destructive'>
+            {error}
+          </p>
+        )
       )}
       <Button type='submit' disabled={adopt.isPending}>
         Link and build

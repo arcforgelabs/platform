@@ -40,6 +40,15 @@ mock_provider "vultr" {
   mock_resource "vultr_bare_metal_server" {
     defaults = { id = "metal-0001", main_ip = "192.0.2.10" }
   }
+  mock_resource "vultr_instance" {
+    defaults = { id = "cloud-0001", main_ip = "192.0.2.20" }
+  }
+  mock_resource "vultr_firewall_group" {
+    defaults = { id = "fwg-0001" }
+  }
+  mock_resource "vultr_block_storage" {
+    defaults = { id = "blk-0001" }
+  }
 }
 
 variables {
@@ -85,5 +94,38 @@ run "team_server_box_is_one_bare_metal_host_with_the_customer_edge" {
   assert {
     condition     = output.gateways["c7k2mq"].server_id == "metal-0001" && output.gateways["b4x9tz"].server_id == null
     error_message = "Only the Vultr Team server exposes a bare-metal server ID."
+  }
+}
+
+# Plan Team (catalogue team, build team-cloud): the same edge and names on one
+# Vultr VX1 instance with a firewall group of no rules and one block volume
+# for worktrees. The standard box beside it stays a Linode.
+run "team_cloud_box_is_one_vultr_instance_with_a_worktree_volume" {
+  command = plan
+
+  variables {
+    customers_dir = "tests/fixtures/team-cloud"
+  }
+
+  assert {
+    condition     = toset(keys(module.team_cloud)) == toset(["c7k2mq"]) && toset(keys(module.gateway)) == toset(["b4x9tz"]) && length(module.team_server) == 0
+    error_message = "Only the box with build team-cloud is a team cloud box."
+  }
+  assert {
+    condition = (
+      module.team_cloud["c7k2mq"].host == "prod-gw-c7k2mq-01" &&
+      module.team_cloud["c7k2mq"].hostname == "c7k2mq.arcforge.space" &&
+      module.team_cloud["c7k2mq"].backup_bucket == "c7k2mq-gw-backups" &&
+      module.team_cloud["c7k2mq"].linode_id == null
+    )
+    error_message = "A team cloud box takes the same names as any box of the account."
+  }
+  assert {
+    condition = (
+      module.team_cloud["c7k2mq"].server_id == "cloud-0001" &&
+      output.gateways["c7k2mq"].public_ips == ["192.0.2.20"] &&
+      output.gateways["b4x9tz"].server_id == null
+    )
+    error_message = "The gateways output lists the cloud box beside the Linode."
   }
 }

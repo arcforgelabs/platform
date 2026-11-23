@@ -23,7 +23,18 @@ locals {
   archived_box_prices = {
     team-server = 11465
   }
-  locked_boxes = { for sku, b in local.boxes : sku => b if b.price_state == "locked" }
+  # A box locked after a draft sale gets its locked price as a second
+  # object. A box locked from its first price (Team, 23 November 2026) has
+  # one price only, stripe_price.box, which holds the lookup key.
+  locked_boxes = { for sku, b in local.boxes : sku => b if b.price_state == "locked" && contains(keys(local.archived_box_prices), sku) }
+
+  # The yearly price of each box sold by the year (Samuel, 23 November
+  # 2026: 2 months free). A$ a year, ex GST: Team 10 x A$451.818 = A$4,518.18,
+  # which is A$4,970 with GST. Kept here, not in boxes.json, because the
+  # order runner admits no other field there.
+  annual_box_prices = {
+    team = 4518.18
+  }
 
   # The events ui/worker/checkout.ts handles, and nothing else.
   webhook_events = [
@@ -94,6 +105,26 @@ resource "stripe_price" "locked" {
       condition     = contains(keys(local.archived_box_prices), each.key)
       error_message = "A locked box needs its old draft amount in archived_box_prices, so that the lock is one create and one update."
     }
+  }
+}
+
+# The yearly price of a box in annual_box_prices. Its metadata sku is the
+# product name, so the order runner builds the same box for it; its lookup
+# key is "<sku>-annual", so the monthly price keeps the plain lookup key.
+resource "stripe_price" "annual" {
+  for_each = local.annual_box_prices
+
+  product             = stripe_product.box[each.key].id
+  currency            = "aud"
+  unit_amount         = each.value * 100
+  tax_behavior        = "exclusive"
+  lookup_key          = "${each.key}-annual"
+  transfer_lookup_key = true
+  nickname            = "${local.boxes[each.key].label}, yearly (${local.boxes[each.key].price_state})"
+  metadata            = { sku = each.key, price_state = local.boxes[each.key].price_state, interval = "year" }
+
+  recurring {
+    interval = "year"
   }
 }
 

@@ -2,32 +2,41 @@
 // table is migrations/0007_account_grants.sql; checkout.ts reads it when an
 // order is made and puts the promotion's coupon on the Stripe session.
 //   GET    /api/staff/accounts/:id/grants -> {grants: [{sku, promotion, ...}]}
-//   PUT    /api/staff/accounts/:id/grants/:sku {promotion} -> 200
-//   DELETE /api/staff/accounts/:id/grants/:sku -> 200
-// A grant waives real money, so only an Owner of the staff account (the Arc
-// Forge account) may read or change one. Every change is an audit row.
+//   PUT    /api/staff/high/accounts/:id/grants/:sku {promotion} -> 200
+//   DELETE /api/staff/high/accounts/:id/grants/:sku -> 200
+// A grant waives real money, so only a staff admin may read one, and a
+// change is a big action on the step-up path (staff.ts). Every change is an
+// audit row.
 import { audit } from '../audit'
-import { authorize, HttpError } from '../authz'
+import { HttpError } from '../authz'
 import { coupons } from '../checkout'
+import { authorizeStaff } from '../staff'
 import { json, type Route } from './context'
 
 const ACCOUNT_ID = /^c[0-9a-hjkmnp-tv-z]{5}$/
 const NAME = /^[a-z][a-z0-9-]{0,39}$/
 
 export const handleGrants: Route = async (request, ctx) => {
-  const match = /^\/api\/staff\/accounts\/([^/]+)\/grants(?:\/([^/]+))?$/.exec(
-    ctx.url.pathname
-  )
+  const match =
+    /^\/api\/staff\/(high\/)?accounts\/([^/]+)\/grants(?:\/([^/]+))?$/.exec(
+      ctx.url.pathname
+    )
   if (!match) return null
-  const [, accountId, sku] = match
+  const [, high, accountId, sku] = match
   // An outsider learns nothing: no staff account, no directory or not its
   // Owner are all "not found" or "forbidden" from authorize.
   if (!ctx.dir || !ctx.staffAccount || !ctx.db)
     return json({ error: 'not found' }, 404)
-  await authorize(ctx.dir, ctx.identity, ctx.staffAccount, 'owners.manage')
+  // A read on the plain path; a change only on the step-up path.
+  await authorizeStaff(
+    ctx.dir,
+    ctx.staffAccount,
+    ctx.identity,
+    high ? 'staff.grants' : 'staff.grants.read'
+  )
   if (!ACCOUNT_ID.test(accountId)) throw new HttpError(404, 'not found')
-  if (sku === undefined) {
-    if (request.method !== 'GET')
+  if (!high) {
+    if (sku !== undefined || request.method !== 'GET')
       return json({ error: 'method not allowed' }, 405)
     const rows = await ctx.db
       .prepare(
@@ -37,7 +46,8 @@ export const handleGrants: Route = async (request, ctx) => {
       .all()
     return json({ grants: rows.results })
   }
-  if (!NAME.test(sku)) throw new HttpError(404, 'not found')
+  if (sku === undefined || !NAME.test(sku))
+    throw new HttpError(404, 'not found')
   if (request.method === 'DELETE') {
     await ctx.db
       .prepare('DELETE FROM account_grants WHERE account_id = ? AND sku = ?')

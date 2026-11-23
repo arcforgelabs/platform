@@ -7,6 +7,7 @@ const staff = {
   name: 'samuel',
   accountsUrl: null,
   staff: true,
+  staffRole: 'admin',
 }
 const rows = [
   {
@@ -27,7 +28,9 @@ afterEach(() => vi.unstubAllGlobals())
 describe('Staff page', () => {
   it('links a purchase for a new customer and shows the two Stripe values to set', async () => {
     const sent: unknown[] = []
-    vi.stubGlobal('fetch', async (_url: string, init?: RequestInit) => {
+    const paths: string[] = []
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') paths.push(url)
       sent.push(JSON.parse(String(init?.body)))
       return Response.json(
         {
@@ -65,6 +68,8 @@ describe('Staff page', () => {
       .element(s.getByText('order_id = 22222222-2222-4222-8222-222222222222'))
       .toBeVisible()
     await expect.element(s.getByText('sku = team')).toBeVisible()
+    // A big action: the step-up path (worker/staff.ts).
+    expect(paths).toEqual(['/api/staff/high/adoptions'])
     expect(sent).toEqual([
       {
         subscription_id: 'sub_2Abcdefghij',
@@ -74,6 +79,62 @@ describe('Staff page', () => {
         account_name: 'Acme',
       },
     ])
+  })
+
+  // The Worker's own answer, and the Access sign-in redirect that fetch
+  // cannot follow (no step-up session yet).
+  it.each([
+    [
+      'the Worker asks',
+      async () => Response.json({ error: 'step-up needed' }, { status: 403 }),
+    ],
+    [
+      'Access redirects to its sign-in',
+      async () => {
+        throw new TypeError('Failed to fetch')
+      },
+    ],
+  ])(
+    'sends a staff admin to the YubiKey step-up when %s',
+    async (_, answer) => {
+      vi.stubGlobal('fetch', answer)
+      const s = await renderRoute('/staff', { me: staff, adoptions: [] })
+      await userEvent.fill(
+        s.getByRole('textbox', { name: 'Stripe subscription ID' }),
+        'sub_2Abcdefghij'
+      )
+      await userEvent.fill(
+        s.getByRole('textbox', { name: 'Customer email' }),
+        'owner@acme.example'
+      )
+      await userEvent.fill(
+        s.getByRole('textbox', { name: 'Account name' }),
+        'Acme'
+      )
+      await userEvent.click(s.getByRole('button', { name: 'Link and build' }))
+      await expect
+        .element(s.getByRole('link', { name: 'Confirm with your YubiKey' }))
+        .toHaveAttribute('href', '/api/staff/high/ready?to=%2Fstaff')
+      await expect
+        .element(s.getByRole('link', { name: 'Confirm with your YubiKey' }))
+        .toHaveAttribute('target', '_blank')
+      await expect
+        .element(s.getByRole('textbox', { name: 'Account name' }))
+        .toHaveValue('Acme')
+    }
+  )
+
+  it('shows Support the list but not the build form', async () => {
+    const s = await renderRoute('/staff', {
+      me: { ...staff, staffRole: 'support' },
+      adoptions: rows,
+    })
+    await expect
+      .element(s.getByText('Waiting for the customer to join'))
+      .toBeVisible()
+    await expect
+      .element(s.getByRole('button', { name: 'Link and build' }))
+      .not.toBeInTheDocument()
   })
 
   it('shows nothing to a person who is not staff', async () => {
@@ -87,5 +148,142 @@ describe('Staff page', () => {
     await expect
       .element(s.getByRole('link', { name: 'Staff' }))
       .not.toBeInTheDocument()
+  })
+
+  it('lets Support find an account by email and read its card', async () => {
+    const paths: string[] = []
+    vi.stubGlobal('fetch', async (url: string) => {
+      paths.push(url)
+      if (url.startsWith('/api/staff/accounts?'))
+        return Response.json({
+          accounts: [{ id: 'c7k2mq', name: 'Acme' }],
+          complete: true,
+        })
+      return Response.json({
+        account: { id: 'c7k2mq', name: 'Acme' },
+        members: [
+          {
+            uid: 'u1',
+            email: 'owner@acme.example',
+            name: 'Pat',
+            role: 'owner',
+          },
+        ],
+        invitations: [{ id: 'i1', email: 'new@acme.example' }],
+        boxes: [
+          {
+            id: 'b4x9tz',
+            label: 'Sales',
+            hostname: 'b4x9tz.arcforge.space',
+            status: 'ready',
+            version: null,
+          },
+        ],
+        orders: [],
+        activity: [],
+      })
+    })
+    const s = await renderRoute('/staff', {
+      me: { ...staff, staffRole: 'support' },
+      adoptions: rows,
+    })
+    await userEvent.fill(
+      s.getByRole('textbox', { name: 'Find an account' }),
+      'owner@acme.example'
+    )
+    await userEvent.click(s.getByRole('button', { name: 'Find' }))
+    await userEvent.click(s.getByRole('button', { name: /Acme/ }))
+    const card = s.getByRole('article', { name: 'Account c7k2mq' })
+    await expect.element(card.getByText('owner@acme.example')).toBeVisible()
+    await expect.element(card.getByText('new@acme.example')).toBeVisible()
+    await expect.element(card.getByText('Sales')).toBeVisible()
+    expect(paths).toEqual([
+      '/api/staff/accounts?q=owner%40acme.example',
+      '/api/staff/accounts/c7k2mq',
+    ])
+  })
+
+  it('lets staff invite from the card, and an admin change a role after the step-up', async () => {
+    const sent: string[] = []
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      const method = init?.method ?? 'GET'
+      if (method !== 'GET') {
+        sent.push(`${method} ${url} ${init?.body}`)
+        if (url.includes('/high/'))
+          return Response.json({ error: 'step-up needed' }, { status: 403 })
+        return Response.json({ ok: true }, { status: 202 })
+      }
+      if (url.startsWith('/api/staff/accounts?'))
+        return Response.json({
+          accounts: [{ id: 'c7k2mq', name: 'Acme' }],
+          complete: true,
+        })
+      return Response.json({
+        account: { id: 'c7k2mq', name: 'Acme' },
+        members: [
+          {
+            uid: '33333333-3333-4333-8333-333333333333',
+            email: 'pat@acme.example',
+            name: 'Pat',
+            role: 'member',
+          },
+        ],
+        invitations: [],
+        boxes: [],
+        orders: [],
+        activity: [],
+      })
+    })
+    const s = await renderRoute('/staff', {
+      me: staff,
+      adoptions: [],
+      'staff-support': [],
+    })
+    await userEvent.fill(
+      s.getByRole('textbox', { name: 'Find an account' }),
+      'c7k2mq'
+    )
+    await userEvent.click(s.getByRole('button', { name: 'Find' }))
+    await userEvent.click(s.getByRole('button', { name: /Acme/ }))
+    await userEvent.fill(
+      s.getByRole('textbox', { name: 'Invite a person' }),
+      'new@acme.example'
+    )
+    await userEvent.click(s.getByRole('button', { name: 'Invite' }))
+    await userEvent.selectOptions(
+      s.getByRole('combobox', { name: 'Role of pat@acme.example' }),
+      'admin'
+    )
+    await expect
+      .element(s.getByRole('link', { name: 'Confirm with your YubiKey' }))
+      .toBeVisible()
+    expect(sent).toEqual([
+      'POST /api/staff/accounts/c7k2mq/invites {"email":"new@acme.example"}',
+      'PUT /api/staff/high/accounts/c7k2mq/members/33333333-3333-4333-8333-333333333333/role {"role":"admin"}',
+    ])
+  })
+
+  it('lets a staff admin make a roster member Support', async () => {
+    const sent: string[] = []
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      sent.push(`${init?.method ?? 'GET'} ${url}`)
+      return Response.json({ ok: true })
+    })
+    const s = await renderRoute('/staff', {
+      me: staff,
+      adoptions: [],
+      'staff-support': [
+        { uid: 'u1', name: 'Sam', email: 'sam@x', admin: true, support: false },
+        {
+          uid: 'u2',
+          name: 'Ali',
+          email: 'ali@x',
+          admin: false,
+          support: false,
+        },
+      ],
+    })
+    await userEvent.click(s.getByRole('button', { name: 'Make Support' }))
+    await expect.poll(() => sent).toContain('PUT /api/staff/high/support/u2')
   })
 })

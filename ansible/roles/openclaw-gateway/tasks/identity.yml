@@ -18,7 +18,7 @@
       - inventory_hostname == 'prod-gw-' ~ openclaw_gateway_customer.id ~ '-' ~ (openclaw_gateway_customer.instance | default('01'))
       - openclaw_gateway_customer.login in ['email_code', 'arcforge']
       # The order runner writes build from the catalogue.
-      - openclaw_gateway_customer.build | default('standard') in ['standard', 'team-server']
+      - openclaw_gateway_customer.build | default('standard') in ['standard', 'team-server', 'team-cloud']
     quiet: true
   when: openclaw_gateway_profile == 'customer'
 

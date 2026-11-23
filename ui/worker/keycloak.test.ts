@@ -233,3 +233,148 @@ describe('adopted account Owner', () => {
     }
   })
 })
+
+describe('staff support group', () => {
+  // Citadel's Support role (staff.ts) is one Organization group of the Arc
+  // Forge account, matched by its full path.
+  const uid = '00000000-0000-0000-0000-000000000003'
+  function keycloak(groups: { path: string }[] | null) {
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.endsWith('/token'))
+        return Response.json({ access_token: 't', expires_in: 60 })
+      if (url.includes('?q='))
+        return Response.json([{ id: 'o1', alias: 'c235hc', name: 'Arc Forge' }])
+      if (url.includes(`/members/${uid}/groups`))
+        return groups
+          ? Response.json(groups)
+          : new Response(null, { status: 404 })
+      return Response.json([])
+    })
+  }
+
+  it('finds a member of staff/support only', async () => {
+    keycloak([{ path: '/staff/support' }])
+    expect(
+      await directoryFrom(env)!.inGroup('c235hc', uid, 'staff/support')
+    ).toBe(true)
+    for (const groups of [
+      [{ path: '/support' }],
+      [{ path: '/admins' }],
+      [],
+      null,
+    ]) {
+      keycloak(groups)
+      expect(
+        await directoryFrom(env)!.inGroup('c235hc', uid, 'staff/support')
+      ).toBe(false)
+    }
+  })
+})
+
+describe('staff account search', () => {
+  // Read only: the email search looks in each account's members, and the
+  // edge gives no realm user search (tofu/keycloak-host admin-api.tf).
+  function keycloak(count: number, holder: string) {
+    const calls: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        if (url.endsWith('/token'))
+          return Response.json({ access_token: 't', expires_in: 60 })
+        calls.push(`${init?.method ?? 'GET'} ${url}`)
+        expect(url).toContain('/admin/realms/arcforge/organizations')
+        if (url.includes('/organizations?first=0'))
+          return Response.json(
+            Array.from({ length: count }, (_, i) => {
+              const alias = 'c' + String(i).padStart(5, '0')
+              return { id: 'o' + i, alias, name: `Acme ${i} (${alias})` }
+            })
+          )
+        const member = url.match(/organizations\/(o\d+)\/members\?search=/)
+        if (member)
+          return Response.json(
+            member[1] === holder ? [{ id: 'u', email: 'Pat@Acme.example' }] : []
+          )
+        return Response.json([])
+      }
+    )
+    return calls
+  }
+
+  it('finds the accounts that hold an exact email, and changes nothing', async () => {
+    const calls = keycloak(3, 'o1')
+    expect(
+      await directoryFrom(env)!.accountsWithEmail('pat@acme.example')
+    ).toEqual({
+      accounts: [{ id: 'c00001', name: 'Acme 1' }],
+      complete: true,
+    })
+    expect(calls.every((c) => c.startsWith('GET '))).toBe(true)
+    expect(calls.filter((c) => c.includes('exact=true'))).toHaveLength(3)
+  })
+
+  it('says when there were more accounts than it may look in', async () => {
+    keycloak(101, 'o100')
+    expect(
+      await directoryFrom(env)!.accountsWithEmail('pat@acme.example')
+    ).toEqual({ accounts: [], complete: false })
+  })
+})
+
+describe('staff support group changes', () => {
+  it('makes staff/support on the first add, then adds and takes the person', async () => {
+    const uid = '00000000-0000-0000-0000-000000000004'
+    const groups = new Map<string, string>()
+    const writes: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        const method = init?.method ?? 'GET'
+        if (url.endsWith('/token'))
+          return Response.json({ access_token: 't', expires_in: 60 })
+        if (url.includes('?q=alias'))
+          return Response.json([
+            { id: 'o1', alias: 'c235hc', name: 'Arc Forge' },
+          ])
+        const byPath = url.split('/groups/group-by-path/')[1]
+        if (byPath) {
+          const id = groups.get(byPath)
+          return id
+            ? Response.json({
+                id,
+                name: byPath.split('/').pop(),
+                path: `/${byPath}`,
+              })
+            : new Response(null, { status: 404 })
+        }
+        if (method === 'POST' && url.includes('/groups')) {
+          const name = JSON.parse(String(init?.body)).name as string
+          const parent = url.match(/groups\/([^/]+)\/children/)?.[1]
+          const parentPath = [...groups].find(([, id]) => id === parent)?.[0]
+          groups.set(
+            parentPath ? `${parentPath}/${name}` : name,
+            `g${groups.size}`
+          )
+          return new Response(null, { status: 201 })
+        }
+        if (method === 'PUT' || method === 'DELETE') {
+          writes.push(`${method} ${url.split('/organizations/o1')[1]}`)
+          return new Response(null, { status: 204 })
+        }
+        return Response.json([])
+      }
+    )
+    const dir = directoryFrom(env)!
+    await dir.setInGroup('c235hc', uid, 'staff/support', true)
+    await dir.setInGroup('c235hc', uid, 'staff/support', false)
+    const g = groups.get('staff/support')
+    expect([...groups.keys()].sort()).toEqual(['staff', 'staff/support'])
+    expect(writes).toEqual([
+      `PUT /groups/${g}/members/${uid}`,
+      `DELETE /groups/${g}/members/${uid}`,
+    ])
+  })
+})
