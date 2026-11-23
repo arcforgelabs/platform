@@ -128,7 +128,20 @@ Arc compared one direct turn with the Goal and command-wake turns in the same se
 
 Cause: `agents.defaults.models["openai/*"].agentRuntime.id` is `openclaw`. That sends OpenAI turns to the OpenClaw runtime, but Haven's only OpenAI sign-in is a Codex OAuth profile. Direct turns work because the session picker sets a Codex runtime override for that session. Goal follow-ups and wakes do not keep that override.
 
-Proposed fix (needs Samuel's choice; not applied): set `agents.entries.arc.models["openai/gpt-6.2-sol"].agentRuntime.id` to `codex`. An exact-model policy wins over the `openai/*` wildcard ([runtime selection](../vendor/openclaw/docs/concepts/agent-runtimes.md)). Then rerun both wake tests.
+Changes on Haven (Samuel ran each guarded command, 23 Nov; no Gateway restart):
+
+1. `agents.entries.arc.models["openai/gpt-6.2-sol"].agentRuntime.id` = `codex` (01:50 UTC).
+2. `agents.defaults.models["openai/*"].agentRuntime.id` changed from `openclaw` to `codex` (02:35 UTC). Arc wrote the `openclaw` value on 30 Oct during the Arc and RoboForge runtime migration. Exact `openclaw` pins for GPT-6 Astra, GPT-6 Luna, GPT-6.1 Sol and the Terra models remain.
+3. `agents.entries.arc.model.fallbacks` = `["openai/gpt-6.1-sol", "xai/grok-4.7-build-fast"]` (03:11 UTC).
+
+| Test (GPT-6.2 Sol) | After change | Result |
+|---|---|---|
+| Command-finish wake (background `sleep 20`) | 2 | Woke 24 s after finish; ran on Codex; no fallback. Pass. |
+| Goal follow-up | 2 | Still rejected before any request: same error. Grok ran the turn. |
+| Goal follow-up on GPT-6.1 Sol (OpenClaw runtime, OAuth) | 2 | Both turns on OpenAI. Pass. |
+| Goal follow-up | 3 | 6.2 Sol rejected; fell back to GPT-6.1 Sol, not Grok. Pass for the workaround. |
+
+The remaining Goal failure matches open upstream issue [openclaw#202519](https://github.com/openclaw/openclaw/issues/202519): a queued Goal turn fails OpenAI route selection right after a successful Codex turn. Remove change 3 when an OpenClaw release fixes that issue, then rerun the Goal test.
 
 ### RoboForge 7-day sample (c235hc Team Gateway)
 
