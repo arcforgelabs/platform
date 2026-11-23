@@ -86,7 +86,12 @@ export async function verifyAccess(
   const orgs = claim(payload, 'organization')
   const amr = claim(payload, 'amr')
   // Only Keycloak's sign-in time can establish hardware-key freshness.
-  const authTime = claim(payload, 'keycloak_auth_time')
+  // Keycloak sends it as a string of digits (Access drops it as a number).
+  const rawAuthTime = claim(payload, 'keycloak_auth_time')
+  const authTime =
+    typeof rawAuthTime === 'string' && /^[0-9]{1,15}$/.test(rawAuthTime)
+      ? Number(rawAuthTime)
+      : rawAuthTime
   return {
     email,
     name: email.split('@')[0],

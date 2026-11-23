@@ -129,10 +129,10 @@ run "staff_step_up" {
       keycloak_generic_protocol_mapper.step_up_auth_time.protocol_mapper == "oidc-usersessionmodel-note-mapper" &&
       keycloak_generic_protocol_mapper.step_up_auth_time.config["user.session.note"] == "AUTH_TIME" &&
       keycloak_generic_protocol_mapper.step_up_auth_time.config["claim.name"] == "keycloak_auth_time" &&
-      keycloak_generic_protocol_mapper.step_up_auth_time.config["jsonType.label"] == "long" &&
+      keycloak_generic_protocol_mapper.step_up_auth_time.config["jsonType.label"] == "String" &&
       keycloak_generic_protocol_mapper.step_up_auth_time.config["userinfo.token.claim"] == "true" &&
-      keycloak_generic_protocol_mapper.step_up_auth_time.config["id.token.claim"] == "false" &&
-      keycloak_generic_protocol_mapper.step_up_auth_time.config["access.token.claim"] == "false" &&
+      keycloak_generic_protocol_mapper.step_up_auth_time.config["id.token.claim"] == "true" &&
+      keycloak_generic_protocol_mapper.step_up_auth_time.config["access.token.claim"] == "true" &&
       keycloak_generic_protocol_mapper.step_up_auth_time.config["introspection.token.claim"] == "false" &&
       contains(keycloak_openid_client_default_scopes.cloudflare_access_step_up.default_scopes, "basic") &&
     contains(cloudflare_zero_trust_access_identity_provider.arcforge_step_up.config.claims, "keycloak_auth_time"))
