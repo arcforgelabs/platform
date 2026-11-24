@@ -28,11 +28,11 @@ import { MascotPicker } from './mascot-picker'
 import { SupportAccess } from './support-access'
 
 // The status line under the picture (Samuel, 24 Nov 2026): a timeline of the
-// box's latest checks, one segment per check, newest on the right. Green is
-// online, yellow is "could not tell", red is offline. The segments always
-// fill the width: one check is one full line, and each new check comes in
-// from the right while the older ones narrow and move left, up to
-// CHECKS_MAX. An agent with no checks yet shows its single status, if any.
+// box's latest checks in a fixed number of marks, newest on the right. Green
+// is online, yellow is "could not tell", red is offline. Marks with no check
+// yet are grey, so every card always shows the same count. Each new check
+// takes the right-hand mark and the older ones step left. An agent with no
+// checks yet shows its single status, if any.
 function StatusStrip({ claw, row }: { claw: Claw; row: boolean }) {
   const checks: Check[] =
     claw.checks && claw.checks.length > 0
@@ -41,6 +41,7 @@ function StatusStrip({ claw, row }: { claw: Claw; row: boolean }) {
         ? [{ at: '', state: claw.status === 'online' ? 'ok' : 'down' }]
         : []
   if (checks.length === 0) return null
+  const empty = CHECKS_MAX - checks.length
   return (
     <div
       aria-hidden
@@ -49,17 +50,22 @@ function StatusStrip({ claw, row }: { claw: Claw; row: boolean }) {
         row && 'absolute inset-x-0 bottom-0'
       )}
     >
-      {checks.map((c, i) => (
-        <span
-          // Keyed by time, so only a new check mounts and grows in from the
-          // right (in steps, as all console motion); the rest keep their place.
-          key={c.at || i}
-          className={cn(
-            'min-w-0 flex-1 animate-[check-in_450ms_steps(6)]',
-            lineColor[c.state]
-          )}
-        />
-      ))}
+      {Array.from({ length: CHECKS_MAX }, (_, i) => {
+        const c = i < empty ? undefined : checks[i - empty]
+        const newest = i === CHECKS_MAX - 1
+        return (
+          <span
+            // The newest mark is keyed by its time, so it alone fades in (in
+            // steps, as all console motion) when a check arrives.
+            key={newest ? `new-${c?.at}` : i}
+            className={cn(
+              'min-w-0 flex-1',
+              c ? lineColor[c.state] : 'bg-muted-foreground/25',
+              newest && c && 'animate-[check-in_450ms_steps(3)]'
+            )}
+          />
+        )
+      })}
     </div>
   )
 }

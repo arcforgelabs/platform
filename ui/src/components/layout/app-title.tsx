@@ -14,7 +14,7 @@ import { sectionOf } from './data/sidebar-data'
 // Arc Forge word mark, with the collapse button at its right. The icon rail
 // shows only the AF of the word mark, at the same size and in the same place,
 // so the AF does not move when the sidebar opens or closes. The rail is
-// 3.5rem wide so the full AF fits. A click on it
+// 3rem wide; the full AF fits. A click on it
 // opens the sidebar again, and a tooltip says so. When a section shows its
 // second sidebar, the collapse button moves to the head of that sidebar, at
 // the far edge of the two, as in the Blacksmith console. On the rail the AF
