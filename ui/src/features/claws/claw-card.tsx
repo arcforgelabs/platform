@@ -174,6 +174,17 @@ export function ClawCard({
         pointer.current.inside = false
         setHover(false)
       }}
+      // On the Card, not the picture: the card-wide link lies on top of the
+      // picture and takes its pointer events, so a handler there never ran
+      // (Samuel, 24 Nov 2026: the mascot did not follow the pointer).
+      onPointerMove={(e) => {
+        const pic = e.currentTarget.querySelector('canvas[data-mascot]')
+        if (!pic) return
+        const r = pic.getBoundingClientRect()
+        pointer.current.x = (e.clientX - r.left) / r.width
+        pointer.current.y = (e.clientY - r.top) / r.height
+        pointer.current.at = performance.now()
+      }}
       onFocus={() => setHover(true)}
       onBlur={() => setHover(false)}
       className={cn(
@@ -200,15 +211,7 @@ export function ClawCard({
       >
         {/* The more menu at the top right, shown on hover or focus. */}
         {!row && (
-          <div
-            className='absolute inset-0'
-            onPointerMove={(e) => {
-              const r = e.currentTarget.getBoundingClientRect()
-              pointer.current.x = (e.clientX - r.left) / r.width
-              pointer.current.y = (e.clientY - r.top) / r.height
-              pointer.current.at = performance.now()
-            }}
-          >
+          <div className='absolute inset-0'>
             <ClawActions claw={claw} split />
           </div>
         )}
