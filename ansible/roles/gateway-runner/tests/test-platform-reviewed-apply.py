@@ -685,5 +685,88 @@ class SudoGrant(unittest.TestCase):
             self.assertFalse(any(path == "/usr/local/sbin/platform-tofu" for path, args in grants))
 
 
+VI = "tofu/vultr-identities"
+
+
+def user_update(user, old, new, **other):
+    before = {"name": f"svc-{user}", "acl": old, "api_enabled": True, "service_user": True}
+    after = dict(before, acl=new, **other)
+    return row(f'vultr_user.service["{user}"]', ["update"], type="vultr_user",
+               change_extra={"before": before, "after": after, "after_unknown": {}})
+
+
+def fix(r):
+    extra = r.pop("change_extra", None)
+    if extra:
+        r["change"].update(extra)
+    return r
+
+
+CREATES = [row(a, ["create"]) for a in ra.EXACT[VI]["create"]]
+CUSTOMERS = fix(user_update("customers", ["provisioning", "subscriptions", "subscriptions_view"],
+                            ["provisioning", "subscriptions", "subscriptions_view", "firewall"]))
+
+
+class VultrIdentitiesExact(unittest.TestCase):
+    """Deploy #1701: the Vultr users apply checks exact addresses and an ACL-only diff before the write."""
+
+    def setUp(self):
+        ra.RS = types.SimpleNamespace(PATH="/usr/bin:/bin")
+        self.calls = []
+
+    def boundary(self, plans):
+        def run(argv, cwd, env, stdin, stdout):
+            self.assertEqual(argv[:3], ["/usr/local/sbin/platform-tofu", "tofu", VI])
+            self.calls.append(argv[3:])
+            out = json.dumps(plans.pop(0)) if argv[3] == "show" else ""
+            return subprocess.CompletedProcess(argv, 0, stdout=out)
+        return run
+
+    def applied(self, first):
+        with patch.object(ra.subprocess, "run", side_effect=self.boundary([first, plan()])):
+            code = ra.run(VI, (8, 1), "/unused")
+        return code, [c[0] for c in self.calls]
+
+    def test_the_reviewed_list_applies_with_or_without_the_console_grant(self):
+        for first in (plan(*CREATES, CUSTOMERS), plan(*CREATES)):
+            self.calls = []
+            with self.subTest(customers_row="customers" in json.dumps(first)):
+                self.assertEqual(self.applied(first), (0, ["init", "plan", "show", "apply", "plan", "show"]))
+
+    def test_anything_off_the_list_never_applies(self):
+        other_acl = fix(user_update("customers", ["provisioning"], ["provisioning", "firewall", "dns"]))
+        removes = fix(user_update("customers", ["provisioning", "firewall", "subscriptions"], ["provisioning", "firewall"]))
+        renamed = fix(user_update("customers", ["provisioning"], ["provisioning", "firewall"], name="svc-other"))
+        wazuh = fix(user_update("wazuh-host", ["provisioning"], ["provisioning", "firewall"]))
+        bad = [
+            plan(*CREATES[:-1], row('vultr_user.service["other"]', ["create"]), CUSTOMERS),  # an unlisted user
+            plan(*CREATES[:-1], CUSTOMERS),  # a listed user missing
+            plan(*CREATES, other_acl), plan(*CREATES, removes), plan(*CREATES, renamed),
+            plan(*CREATES, wazuh), plan(*CREATES[1:], wazuh),
+            plan(*CREATES, row('vultr_user.service["customers"]', ["delete", "create"], type="vultr_user")),
+        ]
+        for first in bad:
+            self.calls = []
+            with self.subTest(plan=first), patch.object(ra.subprocess, "run", side_effect=self.boundary([first])), \
+                    self.assertRaises(ra.Refused):
+                ra.run(VI, (8, 1), "/unused")
+            self.assertNotIn("apply", [c[0] for c in self.calls])
+
+    def test_the_lines_name_addresses_and_acl_names_only(self):
+        import io
+        from contextlib import redirect_stderr
+        err = io.StringIO()
+        with redirect_stderr(err):
+            self.applied(plan(*CREATES, CUSTOMERS))
+        text = err.getvalue()
+        self.assertIn('reviewed: update: vultr_user.service["customers"] acl +firewall --', text)
+        self.assertIn('reviewed: create: vultr_user.service["ci-runner"]', text)
+        self.assertNotIn("svc-customers", text)
+
+    def test_other_stacks_keep_counts_only(self):
+        self.assertEqual(set(ra.EXACT), {VI})
+        self.assertEqual(ra.counts(plan(row("a.b", ["update"]), row("a.c", ["create"])), "tofu/stripe"), (1, 1))
+
+
 if __name__ == "__main__":
     unittest.main()
