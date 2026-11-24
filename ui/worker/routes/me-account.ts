@@ -219,9 +219,15 @@ async function done(
   const shown = status ? (STATUS.has(status) ? status : 'error') : null
   if (!flow || p.get('state') !== flow.state) return back('error', [clearFlow])
 
-  // No Keycloak session for a silent start: ask once on the sign-in page.
+  // No Keycloak session for a silent start. A change the person picked asks
+  // on the sign-in page. Only opening the page does not: the console session
+  // (Access, 8 hours) outlives the Keycloak one (1 hour idle), so Settings
+  // would land on the sign-in page (Samuel, 24 Nov 2026). The page asks
+  // instead, with a button.
   if (p.get('error') === 'login_required' && flow.silent)
-    return start(ctx, key, now, { silent: false, action: flow.action })
+    return flow.action
+      ? start(ctx, key, now, { silent: false, action: flow.action })
+      : back('sign-in', [clearFlow])
   const code = p.get('code')
   if (!code) return back(shown ?? 'error', [clearFlow])
 
@@ -398,7 +404,7 @@ export const handleMeAccount: Route = async (request, ctx) => {
   if (request.method === 'GET' && path === '/done')
     return done(request, ctx, key, now)
   if (request.method === 'GET' && path === '/connect')
-    return start(ctx, key, now, { silent: true })
+    return start(ctx, key, now, { silent: url.searchParams.get('ask') !== '1' })
   if (request.method === 'GET' && path === '/action') {
     const p = url.searchParams
     const add = p.get('add')

@@ -1,0 +1,176 @@
+import { useState } from 'react'
+import { since } from '@/lib/format'
+import {
+  type Ticket,
+  type TicketState,
+  useTicket,
+  useTicketAction,
+} from '@/lib/support-api'
+import { cn } from '@/lib/utils'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Label } from '@/components/ui/label'
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from '@/components/ui/sheet'
+import { Textarea } from '@/components/ui/textarea'
+import { QueryView } from '@/components/page'
+
+// What each state means to the reader: a customer, or Arc Forge staff.
+const customerLabel: Record<TicketState, string> = {
+  open: 'With Arc Forge',
+  waiting: 'Your reply',
+  closed: 'Closed',
+}
+const staffLabel: Record<TicketState, string> = {
+  open: 'Needs us',
+  waiting: 'With customer',
+  closed: 'Closed',
+}
+
+export function StateBadge({
+  state,
+  staff = false,
+}: {
+  state: TicketState
+  staff?: boolean
+}) {
+  // The badge stands out when the reader acts next.
+  const yours = staff ? state === 'open' : state === 'waiting'
+  return (
+    <Badge
+      className='shrink-0'
+      variant={state === 'closed' ? 'outline' : yours ? 'default' : 'secondary'}
+    >
+      {(staff ? staffLabel : customerLabel)[state]}
+    </Badge>
+  )
+}
+
+// One ticket in a side sheet: the messages, a reply box, close or open.
+export function TicketSheet({
+  ticket,
+  staff = false,
+  onClose,
+}: {
+  ticket: Ticket | null
+  staff?: boolean
+  onClose: () => void
+}) {
+  return (
+    <Sheet open={!!ticket} onOpenChange={(o) => !o && onClose()}>
+      <SheetContent className='w-full overflow-y-auto sm:max-w-lg'>
+        {ticket && <TicketBody ticket={ticket} staff={staff} />}
+      </SheetContent>
+    </Sheet>
+  )
+}
+
+function TicketBody({ ticket, staff }: { ticket: Ticket; staff: boolean }) {
+  const thread = useTicket(ticket, staff)
+  return (
+    <>
+      <SheetHeader>
+        <SheetTitle>{ticket.title}</SheetTitle>
+        <SheetDescription>
+          {staff ? `Account ${ticket.account} · ` : ''}
+          {ticket.box ? `Agent ${ticket.box} · ` : ''}
+          Opened by {ticket.openedName}
+          {ticket.source === 'agent' ? ' (agent)' : ''} ·{' '}
+          {since(ticket.created)}
+        </SheetDescription>
+      </SheetHeader>
+      <div className='space-y-4 px-4 pb-4'>
+        <QueryView query={thread} what='This ticket'>
+          {({ ticket: live, messages }) => (
+            <>
+              <StateBadge state={live.state} staff={staff} />
+              <ol className='space-y-3'>
+                {messages.map((m) => (
+                  <li
+                    key={m.id}
+                    className={cn(
+                      'rounded-lg border p-3 text-sm',
+                      m.kind === 'staff' && 'bg-muted'
+                    )}
+                  >
+                    <div className='mb-1 text-xs text-muted-foreground'>
+                      {m.kind === 'staff'
+                        ? `Arc Forge support · ${m.author}`
+                        : m.kind === 'agent'
+                          ? `Agent · ${m.author}`
+                          : m.author}{' '}
+                      · {since(m.at)}
+                    </div>
+                    <p className='whitespace-pre-wrap'>{m.body}</p>
+                  </li>
+                ))}
+              </ol>
+              <ReplyForm ticket={live} staff={staff} />
+            </>
+          )}
+        </QueryView>
+      </div>
+    </>
+  )
+}
+
+function ReplyForm({ ticket, staff }: { ticket: Ticket; staff: boolean }) {
+  const act = useTicketAction(ticket, staff)
+  const [body, setBody] = useState('')
+  const [error, setError] = useState('')
+  const run = (input: Parameters<typeof act.mutate>[0], clear = false) => {
+    setError('')
+    act.mutate(input, {
+      onSuccess: () => clear && setBody(''),
+      onError: (e) => setError(e.message),
+    })
+  }
+  const closed = ticket.state === 'closed'
+  return (
+    <form
+      className='space-y-3'
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (body.trim()) run({ body: body.trim() }, true)
+      }}
+    >
+      <Label htmlFor='ticket-reply'>Reply</Label>
+      <Textarea
+        id='ticket-reply'
+        rows={4}
+        maxLength={4000}
+        value={body}
+        onChange={(e) => setBody(e.target.value)}
+      />
+      {error && <p className='text-sm text-destructive'>{error}</p>}
+      <div className='flex flex-wrap gap-2'>
+        <Button type='submit' disabled={!body.trim() || act.isPending}>
+          {staff ? 'Send to customer' : closed ? 'Send and open again' : 'Send'}
+        </Button>
+        {staff && (
+          <Button
+            type='button'
+            variant='outline'
+            disabled={!body.trim() || act.isPending}
+            onClick={() => run({ body: body.trim(), state: 'closed' }, true)}
+          >
+            Send and close
+          </Button>
+        )}
+        <Button
+          type='button'
+          variant='ghost'
+          disabled={act.isPending}
+          onClick={() => run({ state: closed ? 'open' : 'closed' })}
+        >
+          {closed ? 'Open again' : 'Close ticket'}
+        </Button>
+      </div>
+    </form>
+  )
+}

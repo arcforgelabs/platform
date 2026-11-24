@@ -1,0 +1,2526 @@
+#!/usr/bin/python3 -I
+"""Build a paid box with no person: the order runner (account model, Part 3.6). Root only.
+
+    platform-order-runner preflight|run|status|halt
+    platform-order-runner resume <order id|console|orders|manual>
+
+Samuel's rule (design review Q1, 11 November 2026): one fixed gateway job may
+build a paid box and sync its users with no operator, as the one named
+exception to the manual cut. It may change only customers/<account>.yaml,
+apply only an exact one-box plan, and run only the fixed customer jobs. It
+opens and closes its own Deploy record per order. Any surprise stops it and
+leaves the record open for Samuel.
+
+NOT LIVE. This file holds every stage (to_merge, build_box) and the host
+wiring (run_once). It is installed off: no timer runs it until the activation
+Deploy record. `run` stops at the preflight until every gate below holds.
+
+Many orders at the same time: the role starts a pool of workers
+(platform-order-runner@<n>, platform_order_runner_workers). Each worker runs
+tick(): it takes a lease on the oldest open order that no other worker holds
+and whose account has no other order in work, and builds it. A waiting order
+(a check that still runs, the backup key) does not hold the line: the worker
+goes on to the next order. Each box has its own OpenTofu state and lock
+(box_state), so the builds do not wait for each other; only stage 5 runs one
+order at a time (list_box), because tofu/console is one state.
+
+Stages of one order (the order ID, a UUID, is the idempotency key):
+0. Gates: enabled marker, no halt latch, the shared role lock, preflight;
+   then the lease on the order and on its account (leases).
+1. Verify: the order from the console's runner API (GET /api/runner/orders,
+   ui/worker/runner.ts), then Stripe and Keycloak again (the console row is
+   only a hint and never trusted). Each stage reports POST
+   /api/runner/orders/<order id> {state, stage, box_id}.
+2. Deploy record: find or open the issue marked order-runner:<order id>.
+Which code each stage runs (docs/releasing.md, Order builds): the promoted
+cut. A Deploy record sets platform_order_cut, and the role run writes it to
+ORDER_CUT. Stage 4 pins it (state "cut") before it starts, and the order keeps
+it to the end: a merge to main never changes an order that runs. Its data is
+the customer file of its merge commit (the data commit), put over the cut's
+customers/ (checkout data=). A fix reaches a stopped order only through a new
+promoted cut and a resume line: the resumed order takes the cut of that time
+(repin). With no promoted cut, the order runs as before 24 November 2026: the
+newest main while its customer file is unchanged (build_commit).
+
+3. Desired state: if a box with this order is on main, use it. Otherwise
+   render the file (render_file), open a one-file pull request, wait for
+   platform/ci-gate (looking again every 10 seconds in the same tick, soon)
+   and squash-merge it at the expected head. The merge
+   commit must change exactly that file, to exactly the rendered bytes
+   (check_merge).
+4. tofu/customers in the box's own state (tofu/customers@box-<box id>,
+   box_state), at the build commit (build_commit): the newest main when the
+   customer file there is still the rendered bytes, else the merge commit.
+   So an order stopped at stage 4 by a code fault resumes on the reviewed
+   fix. Stages 7 and 8 use the same commit. Saved plan,
+   check_customers_plan, apply the saved plan, then a plan that must be
+   empty. The shared state of that stack is never open to the runner.
+5. tofu/console, one order at a time (list_box): the code of the last
+   commit applied to that state (CONSOLE_APPLIED, what is live), with the
+   customer files of the newest main. So a console merge that is not applied
+   yet never shows in this plan. check_console_plan: the box list only gains
+   records, and this box is one of them.
+6. Keycloak: the box's two groups, the buyer in /boxes/<box>/administer.
+7. The box's backup key. With the standing backup minter on (#812 Route A,
+   BACKUP_MINTER_ENABLED), the runner runs platform-order-setup backup-key
+   itself: no person (standing_backup_key). Before that, an operator mints it
+   with `mint-token` under this order's Deploy record; the runner asks once on
+   the record and waits (attended_backup_key).
+8. platform-customer-gateway restore-test: every apply task once, then the
+   restore gate. The slowest tasks go on the Deploy record.
+9. Close the Deploy record with the commit, plan addresses, test result and
+   the time of each stage (timing_lines), from the console's paid time.
+
+A surprise at any stage writes the stage and the error type (never a value)
+on the Deploy record, leaves it open, and stops that order (halt_order): no
+worker takes it again until a reviewed resume names it. Other orders go on.
+The third stopped order sets the halt latch, and so does bad data from the
+console or `halt` by hand: then no order runs until Samuel removes it. A
+taken lock or a check that is still running is not a surprise: the next tick
+tries again.
+
+Rebuild: the gateway keeps no state that a rebuild loses. The progress of
+each order, its stop and the halt latch live in the console order record
+(Progress, signed by the runner); the gateway's own folder holds only
+scratch. A rebuilt gateway with the same runner token reads them back, and
+each order goes on from its last finished stage.
+
+The build type of a box comes only from the catalogue on main (the order's
+product names one fixed build type, BUILDS). Each build type has its own
+exact plan list. The customer never names a build type or a host size.
+
+A customer types only agent_name. It must match AGENT_NAME, and the file is
+written by this script's own emitter, never by a shell or a template.
+"""
+import contextlib
+import json
+import os
+import re
+import sys
+import time
+
+
+# The tool shelf this file runs from (/opt/platform-tools/releases/<id>),
+# else /usr/local. A job calls only the tools of its own shelf, so a role run
+# that fills a new shelf never changes the tools of a job that is running.
+def tools_root(path: str) -> str:
+    parts = os.path.realpath(path).split("/")
+    shelf = (len(parts) > 5 and parts[1:4] == ["opt", "platform-tools", "releases"]
+             and len(parts[4]) == 40 and set(parts[4]) <= set("0123456789abcdef"))
+    return "/".join(parts[:5]) if shelf else "/usr/local"
+
+
+TOOLS = tools_root(__file__)
+# The shelf link that a role run moves (tasks/shelf.yml).
+CURRENT = "/opt/platform-tools/current"
+
+
+def tools_moved(tools: str = TOOLS, current: str = CURRENT) -> bool:
+    """True when a role run moved current away from the shelf that this
+    process loaded. A worker that waited for the role lock while a role ran
+    still holds the old code: it must stop and leave the order to the next
+    tick, which loads the new code (#1459: the order resumed at 07:06 on the
+    runner from before the role run, at the old commit)."""
+    if tools == "/usr/local":
+        return False  # not on a shelf (tests, first install): nothing moves
+    return os.path.realpath(current) != tools
+
+CUSTOMERS = "customers"
+# Its pull request branch; .github/scripts/order-runner-scope.py fails a pull
+# request from it that changes anything but one customers/c*.yaml.
+BRANCH_PREFIX = "order-runner/"
+# Scratch only: saved plans of one pass, and the halt file of this host
+# (halt). The progress of each order lives in the console (Progress). Before
+# the rebuildable gateway, it held one state file for each order and a
+# halted/ folder; Progress reads them once (legacy) and then the console.
+STATE = "/var/lib/platform-order-runner"
+HALT = STATE + "/HALT"
+HALTED = "halted"
+# This many stopped orders set the halt latch: one bad order stops itself, a
+# fault in the runner or a supplier stops every order.
+MAX_HALTED = 3
+ENABLED = "/etc/arcforge/platform/order-runner.enabled"
+# The promoted cut for orders: one full main commit, written by the role run
+# of a Deploy record (platform_order_cut). No file: no promoted cut.
+ORDER_CUT = "/etc/arcforge/platform/order-cut"
+# The last commit applied to tofu/console, by platform-tofu apply or
+# platform-reviewed-apply (the floor, #1312). Stage 5 plans that code.
+CONSOLE_APPLIED = "/var/lib/platform-tofu-applied/console"
+SECRETS = "/etc/arcforge/secrets/platform"
+# platform-customer-gateway reads the box's backup key pair from here
+# (tofu/customers README, Backup key).
+BACKUP_ENV = "/etc/arcforge/secrets/customers/{box}-backup.env"
+RUNNER_API_TOKEN = SECRETS + "/order-runner/runner-api-token.json"
+STRIPE_KEY = SECRETS + "/order-runner/stripe-restricted-key"
+TOFU = f"{TOOLS}/sbin/platform-tofu"
+CATALOGUE = "catalogue/boxes.json"
+TEST_ACCOUNTS = "catalogue/test-accounts.json"
+PROMOTIONS = "catalogue/promotions.json"
+PRICE_STATES = {"draft", "locked"}
+SUPPORT_EMAIL = "support@arcforge.au"
+MARKER = "# Written by platform-order-runner (account model 3.6). Change it only by a new order or a reviewed pull request."
+# The form this runner writes (docs/code-data-contract.md). The code commit's
+# scripts/customers/forms.py must accept it, and the file on main, or the
+# order stops: that code and data pair is not supported.
+FORM = 1
+FORMS = "scripts/customers/forms.py"
+
+ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz"
+ACCOUNT_ID = re.compile(r"c[0-9a-hjkmnp-tv-z]{5}")
+BOX_ID = re.compile(r"[bc][0-9a-hjkmnp-tv-z]{5}")
+UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
+AGENT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 .'-]{0,38}[A-Za-z0-9.]|[A-Za-z0-9]")
+SKU = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
+
+# What one new box adds in tofu/customers, under module.gateway["<box>"].
+# A plan that creates any other type, or changes anything outside the box,
+# is refused (the shared support group, another box, a stack resource).
+BOX_TYPES = {
+    "cloudflare_dns_record",
+    "cloudflare_r2_bucket",
+    "cloudflare_zero_trust_access_application",
+    "cloudflare_zero_trust_access_group",
+    "cloudflare_zero_trust_access_policy",
+    "cloudflare_zero_trust_access_short_lived_certificate",
+    "cloudflare_zero_trust_tunnel_cloudflared",
+    "cloudflare_zero_trust_tunnel_cloudflared_config",
+    "cloudflare_zero_trust_tunnel_cloudflared_token",
+    "linode_firewall",
+    "linode_instance",
+    "random_bytes",
+}
+CLAWS_KV = "cloudflare_workers_kv.claws"
+
+# One entry per build type: the module of tofu/customers that holds the box,
+# the types a one-box plan may create and the host it must create. A product in the catalogue names one of these
+# ({"<sku>": {"build": "<type>"}}; no build means standard). A team server
+# is the same box edge on one bare metal host: no Linode
+# resource may appear in its plan, and no bare metal in a standard plan.
+STANDARD = "standard"
+BUILDS = {
+    STANDARD: {"module": "gateway", "types": BOX_TYPES, "host": ".linode_instance.gateway"},
+    "team-server": {
+        "module": "team_server",
+        "types": (BOX_TYPES - {"linode_firewall", "linode_instance"}) | {"vultr_bare_metal_server"},
+        "host": ".vultr_bare_metal_server.gateway",
+    },
+    # Plan Team (catalogue team): one Vultr cloud instance, its firewall
+    # group and its worktree block volume (tofu/modules/team-cloud).
+    "team-cloud": {
+        "module": "team_cloud",
+        "types": (BOX_TYPES - {"linode_firewall", "linode_instance"})
+        | {"vultr_instance", "vultr_firewall_group", "vultr_block_storage"},
+        "host": ".vultr_instance.gateway",
+    },
+}
+
+
+class Refused(Exception):
+    """A surprise: stop, leave the Deploy record open, set the halt latch.
+
+    detail: short lines for the Deploy record (error_lines), or empty.
+    """
+
+    def __init__(self, message: str = "", detail: str = ""):
+        super().__init__(message)
+        self.detail = detail
+
+
+# A word that can name a credential, and a long run that can be one: a line
+# with either is left out of a Deploy record comment.
+SECRETISH = re.compile(r"(?i)token|secret|passw|private|bearer|authoriz|api[_-]?key|credential|BEGIN [A-Z ]*KEY"
+                       r"|[A-Za-z0-9+/_=-]{32,}")
+
+
+def error_lines(text: str, limit: int = 12, width: int = 200) -> str:
+    """OpenTofu's diagnostic lines from its error output, safe to post.
+
+    Keeps the lines from the first "Error:" on (the box frame removed); with
+    no "Error:" line (a refusal of platform-tofu or its sandbox, #1459), the
+    last `limit` lines. Drops any line that can hold a secret (SECRETISH) and
+    cuts to `limit` lines of `width` characters. The full output stays in the
+    journal.
+    """
+    lines = [re.sub(r"^[\s│╷╵]+", "", line).rstrip() for line in text.splitlines()]
+    lines = [line for line in lines if line]
+    start = next((i for i, line in enumerate(lines) if line.startswith("Error:")), None)
+    picked = lines[start:] if start is not None else lines[-limit:]
+    kept = [line[:width] for line in picked if not SECRETISH.search(line)]
+    return "\n".join(kept[:limit])
+
+
+def ansible_error_lines(text: str, limit: int = 16, width: int = 200, tail: int = 6) -> str:
+    """The failed tasks of a platform-customer-gateway run, safe to post.
+
+    For each failed task: its TASK line (RUNNING HANDLER for a handler; #1459
+    named the last task instead), then the host and Ansible's "msg"
+    (a no_log task says only that its output is hidden), then the last `tail`
+    lines of the command's stderr (else its stdout), indented: "The command
+    exited with a non-zero return code" alone names no cause (#1459, the
+    onboarding stop). Also a refusal of platform-customer-gateway itself.
+    With none, the last `limit` lines. The same SECRETISH filter and cut as
+    error_lines, line by line; the full output stays in the journal (#1459:
+    stage 8 stopped with "apply exited 2" and no cause).
+    """
+    lines = [line.rstrip() for line in text.splitlines() if line.strip()]
+    picked, task = [], None
+    for line in lines:
+        if line.startswith(("TASK [", "RUNNING HANDLER [")):
+            task = line.rstrip(" *")
+        elif line.startswith(("fatal:", "failed:")):
+            head, _, body = line.partition(" => ")
+            try:
+                result = json.loads(body)
+            except ValueError:
+                result = None
+            result = result if isinstance(result, dict) else {}
+            msg = result.get("msg", "")
+            if task and task not in picked:
+                picked.append(task)
+            picked.append(f"{head} {msg}".rstrip() if isinstance(msg, str) and msg else head)
+            for key in ("stderr_lines", "stdout_lines"):
+                output = [str(item).rstrip() for item in result.get(key) or [] if str(item).strip()]
+                if output:
+                    picked.extend(f"  {item.strip()}" for item in output[-tail:])
+                    break
+        elif line.startswith("platform-customer-gateway: refused"):
+            picked.append(line)
+    picked = picked or lines[-limit:]
+    kept = [line[:width] for line in picked if not SECRETISH.search(line)]
+    return "\n".join(kept[:limit])
+
+
+# ---- Stage 1: the order ----------------------------------------------------
+
+def check_order(order: dict, catalogue: dict, test_accounts: set) -> dict:
+    """The order's fields, checked; or Refused. Nothing in it is trusted yet.
+
+    order: the console's row, already cross-checked with Stripe and Keycloak
+    by the caller: order_id, account_id, buyer_uid, sku, agent_name, paid,
+    livemode, free (Stripe says the paid invoice was A$0 through one of our
+    own 100% coupons for this product: free_by_our_coupon). A test-mode
+    payment is free, so it builds a box only for an account on the
+    repository's test list.
+    """
+    expected = {"order_id", "account_id", "buyer_uid", "sku", "agent_name", "paid", "livemode", "free"}
+    if not isinstance(order, dict) or set(order) != expected:
+        raise Refused("the order does not have exactly the expected fields")
+    if not isinstance(order["order_id"], str) or not UUID.fullmatch(order["order_id"]):
+        raise Refused("invalid order id")
+    if not isinstance(order["account_id"], str) or not ACCOUNT_ID.fullmatch(order["account_id"]):
+        raise Refused("invalid account id")
+    # None: a staff adoption of a new account whose Owner has not joined yet
+    # (Samuel, 24 Nov 2026: the box does not wait for the invite).
+    if order["buyer_uid"] is not None and (not isinstance(order["buyer_uid"], str)
+                                           or not UUID.fullmatch(order["buyer_uid"])):
+        raise Refused("invalid buyer id")
+    if not isinstance(order["agent_name"], str) or not AGENT_NAME.fullmatch(order["agent_name"]):
+        raise Refused("the agent name does not match the allowed pattern")
+    if not isinstance(order["sku"], str) or not SKU.fullmatch(order["sku"]) or order["sku"] not in catalogue:
+        raise Refused("the order's product is not in the catalogue on main")
+    build_of(order["sku"], catalogue)
+    if not isinstance(order["livemode"], bool) or not isinstance(order["free"], bool):
+        raise Refused("the order's mode or its free flag is not true or false")
+    if order["paid"] is not True:
+        raise Refused("the order is not paid")
+    if order["livemode"] is not True and order["account_id"] not in test_accounts:
+        raise Refused("a test-mode order for an account that is not on the test list")
+    # Samuel, 12 Nov 2026: build with draft prices now, lock them as the last
+    # step. A draft price is never sold. Samuel, 13 Nov 2026: go-live drips
+    # in. A staff grant in the console database gives an account one of our
+    # coupons (our own team server first), so a live order at a draft price
+    # builds only when Stripe shows that coupon made its invoice A$0.
+    draft = catalogue[order["sku"]].get("price_state") != "locked"
+    if order["livemode"] is True and draft and order["free"] is not True:
+        raise Refused("a live order for a product whose price is still a draft")
+    return order
+
+
+def load_catalogue(root: str) -> tuple[dict, set, dict]:
+    """The catalogue, the test-account list and the promotions from a
+    checkout of main; or Refused."""
+    try:
+        with open(os.path.join(root, CATALOGUE)) as f:
+            catalogue = json.load(f)
+        with open(os.path.join(root, TEST_ACCOUNTS)) as f:
+            accounts = json.load(f)
+        with open(os.path.join(root, PROMOTIONS)) as f:
+            promotions = json.load(f)
+    except (OSError, ValueError, RecursionError):
+        raise Refused("the catalogue, the test-account list or the promotions cannot be read")
+    if not isinstance(catalogue, dict) or not catalogue:
+        raise Refused("the catalogue is not a map of products")
+    for sku, entry in catalogue.items():
+        if not SKU.fullmatch(sku) or not isinstance(entry, dict):
+            raise Refused("a catalogue product has an invalid name or entry")
+        if set(entry) - {"label", "build", "price_state", "draft_price_aud_month", "router_budget_aud_month"}:
+            raise Refused("a catalogue product has an unknown field")
+        if not isinstance(entry.get("price_state"), str) or entry["price_state"] not in PRICE_STATES:
+            raise Refused("a catalogue product has no price state")
+        build_of(sku, catalogue)
+    if not isinstance(accounts, list) or not all(isinstance(a, str) and ACCOUNT_ID.fullmatch(a) for a in accounts):
+        raise Refused("the test-account list is not a list of account IDs")
+    if not isinstance(promotions, dict) or not all(
+            isinstance(name, str) and SKU.fullmatch(name) and isinstance(p, dict)
+            and isinstance(p.get("products"), list) and p["products"]
+            and all(isinstance(sku, str) and sku in catalogue for sku in p["products"])
+            for name, p in promotions.items()):
+        raise Refused("a promotion does not name catalogue products")
+    return catalogue, set(accounts), promotions
+
+
+def build_of(sku: str, catalogue: dict) -> str:
+    """The one build type the catalogue on main gives this product."""
+    entry = catalogue.get(sku)
+    build = entry.get("build", STANDARD) if isinstance(entry, dict) else None
+    if not isinstance(build, str) or build not in BUILDS:
+        raise Refused("the product's build type is not one the runner builds")
+    return build
+
+
+# ---- Stage 3: the customer file --------------------------------------------
+
+def q(value: str) -> str:
+    """A YAML double-quoted scalar. Only for values our patterns allow."""
+    return json.dumps(value, ensure_ascii=True)
+
+
+def emit(account: str, boxes: dict, form: int = FORM) -> str:
+    """The canonical text of a runner-written version 2 file.
+
+    form 0 is the text from before the form line (docs/code-data-contract.md):
+    only parse() asks for it, to read such a file back byte for byte.
+    """
+    lines = [
+        MARKER,
+        *([f"form: {form}"] if form else []),
+        f"id: {account}",
+        "login: arcforge",
+        f"support_email: {q(SUPPORT_EMAIL)}",
+        "boxes:",
+    ]
+    for box in sorted(boxes, key=lambda b: (b != account, b)):
+        lines.append(f"  {box}:")
+        lines.append(f"    agent_name: {q(boxes[box]['agent_name'])}")
+        source = "grant" if "grant" in boxes[box] else "order"
+        lines.append(f"    {source}: {q(boxes[box][source])}")
+        # A standard box has no build line, so its file never changes form.
+        if boxes[box].get("build", STANDARD) != STANDARD:
+            lines.append(f"    build: {q(boxes[box]['build'])}")
+    return "\n".join(lines) + "\n"
+
+
+def parse(text: str, account: str) -> dict:
+    """{box: {agent_name, order[, build]}} of a runner-written file, or Refused.
+
+    Only the exact canonical form is read. A file a person wrote or changed
+    (a version 1 file, an email_code file, a staff list, comments) is refused:
+    the runner never edits it.
+    """
+    boxes = {}
+    lines = text.split("\n")
+    if lines[-1] != "":
+        raise Refused("the customer file is not in the runner's form")
+    # The form line, or none: a file the runner wrote before the contract.
+    form = 0
+    m_form = re.fullmatch(r"form: ([1-9][0-9]{0,2})", lines[1]) if len(lines) > 1 else None
+    if m_form:
+        form = int(m_form.group(1))
+        lines = lines[:1] + lines[2:]
+    head = [MARKER, f"id: {account}", "login: arcforge", f"support_email: {q(SUPPORT_EMAIL)}", "boxes:"]
+    if lines[:5] != head:
+        raise Refused("the customer file is not in the runner's form")
+    body = lines[5:-1]
+    i = 0
+    while i < len(body):
+        if i + 3 > len(body):
+            raise Refused("the customer file is not in the runner's form")
+        m_box = re.fullmatch(r"  ([bc][0-9a-hjkmnp-tv-z]{5}):", body[i])
+        m_name = re.fullmatch(r'    agent_name: "([^"\\]*)"', body[i + 1])
+        m_order = re.fullmatch(r'    (order|grant): "([^"\\]*)"', body[i + 2])
+        if not (m_box and m_name and m_order):
+            raise Refused("the customer file is not in the runner's form")
+        box, name, order = m_box.group(1), m_name.group(1), m_order.group(2)
+        i += 3
+        m_build = re.fullmatch(r'    build: "([^"\\]*)"', body[i]) if i < len(body) else None
+        if m_build:
+            i += 1
+            if m_build.group(1) not in BUILDS or m_build.group(1) == STANDARD:
+                raise Refused("the customer file is not in the runner's form")
+        if box in boxes or not AGENT_NAME.fullmatch(name) or not UUID.fullmatch(order):
+            raise Refused("the customer file is not in the runner's form")
+        if box.startswith("c") and box != account:
+            raise Refused("the customer file is not in the runner's form")
+        source = m_order.group(1)
+        if source == "grant" and (not box.startswith("b") or m_build):
+            raise Refused("grants require fixed standard client boxes")
+        boxes[box] = {"agent_name": name, source: order}
+        if m_build:
+            boxes[box]["build"] = m_build.group(1)
+    if account not in boxes:
+        raise Refused("the customer file is not in the runner's form")
+    if emit(account, boxes, form) != text:
+        raise Refused("the customer file is not in the runner's form")
+    return boxes
+
+
+def source_module(name: str, path: str):
+    """A module run from its source text: no bytecode is read or written, so
+    a stale cache in a checkout can never stand in for the file."""
+    import types
+    module = types.ModuleType(name)
+    module.__file__ = path
+    with open(path) as f:
+        exec(compile(f.read(), path, "exec"), module.__dict__)
+    return module
+
+
+def check_pair(root: str, existing: str | None) -> None:
+    """Refused unless the code at root accepts this runner's form and the file's.
+
+    root is the code checkout of the commit the order runs. Its
+    scripts/customers/forms.py is the one list of forms that code reads
+    (docs/code-data-contract.md). No list there is refused too: a code
+    commit from before the contract.
+    """
+    path = os.path.join(root, FORMS)
+    if not os.path.isfile(path):
+        raise Refused("unsupported code and data pair: the code commit has no form list")
+    forms = source_module("customer_forms", path)
+    if FORM not in forms.ACCEPTED:
+        raise Refused(f"unsupported code and data pair: the code does not accept form {FORM}, the form this runner writes")
+    if existing is not None:
+        try:
+            forms.check(existing)
+        except ValueError as error:
+            raise Refused(f"unsupported code and data pair: {error}") from None
+
+
+def used_box_ids(folder: str) -> set:
+    """Every file name and every box key in the folder (text scan, no YAML)."""
+    used = set()
+    for name in os.listdir(folder) if os.path.isdir(folder) else []:
+        if not name.endswith(".yaml"):
+            continue
+        used.add(name[:-5])
+        with open(os.path.join(folder, name)) as f:
+            for line in f:
+                m = re.fullmatch(r"  ([bc][0-9a-hjkmnp-tv-z]{5}):\s*(#.*)?\n?", line)
+                if m:
+                    used.add(m.group(1))
+    return used
+
+
+def render_file(order: dict, existing: str | None, used: set, choose, build: str = STANDARD) -> tuple[str, str, bool]:
+    """(box id, new file text, new) for this order.
+
+    existing: the text of customers/<account>.yaml on main, or None.
+    used: every ID in use (used_box_ids). choose(): five random characters.
+    build: build_of() for the order's product; it is written once, with the
+    box. An order already in the file is that box again (new is False): a
+    replay never builds a second box, and never changes its build type.
+    """
+    if build not in BUILDS:
+        raise Refused("the product's build type is not one the runner builds")
+    account = order["account_id"]
+    boxes = {} if existing is None else parse(existing, account)
+    for box, entry in boxes.items():
+        if entry.get("order") == order["order_id"]:
+            return box, existing, False
+    if existing is None:
+        if account in used:
+            raise Refused("the account ID is already used in the customers folder")
+        box = account
+    else:
+        for _ in range(20):
+            box = "b" + choose()
+            if BOX_ID.fullmatch(box) and box not in used and box not in boxes:
+                break
+        else:
+            raise Refused("no free box ID")
+    boxes[box] = {"agent_name": order["agent_name"], "order": order["order_id"]}
+    if build != STANDARD:
+        boxes[box]["build"] = build
+    return box, emit(account, boxes), True
+
+
+def provision_grant(grant_id, box, *, reviewed, owner, clock, inventory, prepare, ledger, apply, setup=()):
+    """Offline adapter: reviewed() reads approved source, prepare() returns an
+    immutable saved plan plus its monthly USD-cent quote. The operator entry point supplies those dependencies.
+    An interrupted apply retains its reservation until independently reconciled.
+    """
+    import fcntl
+    import sqlite3
+    from contextlib import closing
+
+    g = reviewed(grant_id)
+    if not g or not UUID.fullmatch(grant_id) or g.get("id") != grant_id:
+        raise Refused("unknown reviewed grant")
+    account, recipient = g["account"], g["recipient"]
+    slots = g["slots"]
+    if not (ACCOUNT_ID.fullmatch(account) and UUID.fullmatch(recipient)
+            and BOX_ID.fullmatch(box) and box.startswith("b") and box in slots
+            and AGENT_NAME.fullmatch(slots[box]) and g["plan"] == "g6-standard-2"
+            and type(g["deploy"]) is int and g["deploy"] > 0
+            and type(g["monthly_usd_cents"]) is int and g["monthly_usd_cents"] > 0):
+        raise Refused("invalid grant scope")
+
+    def current():
+        if (reviewed(grant_id) != g or owner(account) != recipient
+                or g["active"] is not True or not g["starts"] <= clock() < g["expires"]):
+            raise Refused("grant or ownership no longer valid")
+
+    current()
+    existing, used = inventory(account)
+    boxes = parse(existing, account)
+    entry = {"agent_name": slots[box], "grant": grant_id}
+    if box in boxes and boxes[box] != entry or box not in boxes and box in used:
+        raise Refused("slot already belongs to another source")
+    boxes[box] = entry
+    rendered = emit(account, boxes)
+    binding = json.dumps(g, sort_keys=True)
+    with open(f"{ledger}.{box}.lock", "a") as lock, closing(sqlite3.connect(ledger)) as db:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Refused("grant slot is busy") from None
+        db.execute("PRAGMA synchronous=FULL")
+        db.execute("""CREATE TABLE IF NOT EXISTS reservations
+            (box TEXT PRIMARY KEY, grant_id TEXT NOT NULL, binding TEXT NOT NULL,
+             cents INTEGER NOT NULL, done INTEGER NOT NULL)""")
+        prior = db.execute("SELECT binding,done FROM reservations WHERE box=?", (box,)).fetchone()
+        # 0: uncertain host apply, 1: finished (including old ledgers).
+        # 2+: host confirmed, plus the number of completed setup steps.
+        if prior and (prior[0] != binding or not 1 <= prior[1] <= 2 + len(setup)):
+            raise Refused("slot conflict or unresolved provider outcome")
+        if prior and prior[1] == 1:
+            return rendered
+        if not prior:
+            plan, cents, handle = prepare(account, box, rendered)
+            check_customers_plan(plan, box, STANDARD)
+            hosts = [c for c in changes(plan) if c["type"] == "linode_instance"]
+            if (len(hosts) != 1 or hosts[0]["address"] != f'module.gateway["{box}"].module.host.linode_instance.gateway'
+                    or hosts[0]["change"]["after"].get("type") != g["plan"]):
+                raise Refused("provider plan mismatch")
+            current()
+            db.execute("BEGIN IMMEDIATE")
+            spent, = db.execute("SELECT COALESCE(SUM(cents),0) FROM reservations WHERE grant_id=?",
+                                (grant_id,)).fetchone()
+            if type(cents) is not int or cents <= 0 or spent + cents > g["monthly_usd_cents"]:
+                raise Refused("provider quote exceeds approved monthly spend")
+            db.execute("INSERT INTO reservations VALUES(?,?,?,?,0)", (box, grant_id, binding, cents))
+            db.commit()
+            apply(handle)
+            db.execute("UPDATE reservations SET done=2 WHERE box=?", (box,))
+            db.commit()
+        for i, step in enumerate(setup):
+            if prior and prior[1] > 2 + i:
+                continue
+            current()
+            step()
+            db.execute("UPDATE reservations SET done=? WHERE box=?", (3 + i, box))
+            db.commit()
+        db.execute("UPDATE reservations SET done=1 WHERE box=?", (box,))
+        db.commit()
+    return rendered
+
+
+def box_build(text: str, account: str, box: str) -> str:
+    """The build type of a box, read from its file: the plan list to use.
+
+    Stage 4 takes the build type from here, never from build_of() again: a
+    catalogue change after the first run must not check a replayed box's plan
+    against another build type's list.
+    """
+    boxes = parse(text, account)
+    if box not in boxes:
+        raise Refused("the box is not in the customer file")
+    return boxes[box].get("build", STANDARD)
+
+
+def check_merge(changed: list, path: str, blob: bytes, rendered: str) -> None:
+    """The squash merge changed exactly the one file, to exactly the bytes."""
+    if changed != [path]:
+        raise Refused("the merge commit changes other files than the customer file")
+    if blob != rendered.encode():
+        raise Refused("the merged customer file is not the rendered file")
+
+
+# ---- Stages 4 and 5: the plans ---------------------------------------------
+
+def changes(plan: dict) -> list:
+    return [c for c in plan.get("resource_changes", []) if c["change"]["actions"] not in (["no-op"], ["read"])]
+
+
+def check_customers_plan(plan: dict, box: str, build: str = STANDARD) -> list:
+    """The addresses a one-box plan creates, or Refused.
+
+    Every change is a create under the build type's own module
+    (module.gateway["<box>"], or module.team_server["<box>"]) of a type on
+    its own list, and that build type's host is one of them. Nothing else changes: not the shared
+    support group, not another box, not a stack resource.
+    """
+    if not BOX_ID.fullmatch(box):
+        raise Refused("invalid box id")
+    if build not in BUILDS:
+        raise Refused("the product's build type is not one the runner builds")
+    types, host = BUILDS[build]["types"], BUILDS[build]["host"]
+    prefix = f'module.{BUILDS[build]["module"]}["{box}"].'
+    made, other = [], []
+    for c in changes(plan):
+        address, actions = c["address"], c["change"]["actions"]
+        if address.startswith(prefix) and actions == ["create"] and c.get("type") in types:
+            made.append(address)
+        else:
+            other.append((address, actions))
+    if other:
+        raise Refused(f"the plan changes more than the new box: {len(other)} other changes")
+    if not any(a.endswith(host) for a in made):
+        raise Refused("the plan does not make the box's host")
+    return sorted(made)
+
+
+def box_list(change: dict, side: str) -> list:
+    """The console's box list on one side (before, after) of its KV change."""
+    try:
+        records = json.loads(change["change"][side]["value"])
+    except (KeyError, TypeError, ValueError):
+        raise Refused("the console plan's box list cannot be read")
+    if not isinstance(records, list):
+        raise Refused("the console plan's box list cannot be read")
+    return records
+
+
+def is_box(record, box: str, account: str) -> bool:
+    return isinstance(record, dict) and record.get("name") == box and record.get("account") == account
+
+
+def check_console_plan(plan: dict, box: str, account: str) -> int:
+    """Exactly one change: the claws KV list gains records, and this box's
+    record is one of them. Returns how many other boxes it gains.
+
+    The list is made from every customer file on main, and orders run at the
+    same time. So the plan at the newest main can also add the box of another
+    order that is merged and not yet listed (its own stage 5 then finds it
+    there: listed). No record may leave the list or change, each new record
+    is one box, and no name is in the list twice.
+    """
+    found = changes(plan)
+    if [(c["address"], c["change"]["actions"]) for c in found] != [(CLAWS_KV, ["update"])]:
+        raise Refused("the console plan is not exactly one update of the box list")
+    before, after = box_list(found[0], "before"), box_list(found[0], "after")
+    if [r for r in before if r not in after]:
+        raise Refused("the console plan removes or changes a record of the box list")
+    added = [r for r in after if r not in before]
+    if len(after) != len(before) + len(added):
+        raise Refused("the console plan does not only add records")
+    names = [r.get("name") if isinstance(r, dict) else None for r in added]
+    if any(not isinstance(n, str) or not BOX_ID.fullmatch(n) for n in names):
+        raise Refused("the console plan adds a record that is not a box")
+    known = [r.get("name") for r in after if isinstance(r, dict)]
+    if len(set(known)) != len(known):
+        raise Refused("the console plan has a box name twice")
+    if len([r for r in added if is_box(r, box, account)]) != 1:
+        raise Refused("the console plan does not add the new box")
+    return len(added) - 1
+
+
+def listed(plan: dict, box: str, account: str) -> bool:
+    """An empty console plan whose box list already has this box's record
+    (another order's stage 5 added it, or this is a replay)."""
+    if changes(plan):
+        return False
+    same = [c for c in plan.get("resource_changes", []) if c.get("address") == CLAWS_KV]
+    return len(same) == 1 and any(is_box(r, box, account) for r in box_list(same[0], "after"))
+
+
+# ---- Stage 2 and 9: the Deploy record --------------------------------------
+
+def record_marker(order_id: str) -> str:
+    return f"<!-- order-runner:{order_id} -->"
+
+
+def record_body(order: dict, box: str) -> str:
+    """The Deploy record of one order. IDs only: no name, address or secret."""
+    return "\n".join([
+        record_marker(order["order_id"]),
+        f"Order runner: build box `{box}` for account `{order['account_id']}`.",
+        "",
+        "Authority: a paid order (design review Q1, 11 November 2026). The runner may",
+        f"change only `customers/{order['account_id']}.yaml`, apply only an exact",
+        "one-box plan and run only the fixed customer jobs.",
+        "",
+        "Each stage adds a comment. A surprise leaves this record open and sets the",
+        "halt latch on prod-forge-gateway; Samuel decides the next step.",
+    ])
+
+
+# ---- Transport ---------------------------------------------------------------
+# One HTTPS call: JSON in, JSON out. A redirect is an error (it would carry the
+# headers to another host). An HTTP error or a body that is not JSON is raised
+# as HTTPError with its status only: provider bodies can echo secrets.
+
+class HTTPError(Exception):
+    def __init__(self, status: int):
+        super().__init__(f"HTTP {status}")
+        self.status = status
+
+
+def https(method: str, url: str, headers: dict, body=None, form: bool = False):
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args, **kwargs):
+            return None
+
+    data = None
+    headers = dict(headers)
+    if body is not None:
+        if form:
+            data = urllib.parse.urlencode(body).encode()
+            headers["Content-Type"] = "application/x-www-form-urlencoded"
+        else:
+            data = json.dumps(body).encode()
+            headers["Content-Type"] = "application/json"
+    request = urllib.request.Request(url, method=method, data=data, headers=headers)
+    try:
+        with urllib.request.build_opener(NoRedirect).open(request, timeout=30) as response:
+            raw = response.read()
+    except urllib.error.HTTPError as error:
+        raise HTTPError(error.code) from None
+    try:
+        return json.loads(raw) if raw else {}
+    except ValueError:
+        raise HTTPError(0) from None
+
+
+# ---- The console runner API (ui/worker/runner.ts) --------------------------
+
+CONSOLE = "https://platform.arcforge.au"
+STRIPE = "https://api.stripe.com"
+SUBSCRIPTION = re.compile(r"sub_[A-Za-z0-9]{8,64}")
+STATES = ("building", "built", "halted")
+
+
+HALT_TAGS = ("console", "orders", "manual")
+
+
+class RunnerAPI:
+    """The console runner API (ui/worker/runner.ts), with the order runner's
+    Access service token (tofu/console runner.tf).
+
+    orders() also keeps what the same answer says about the whole runner:
+    latch, the console's halt latch (a tag or None), and halted, how many
+    orders are stopped."""
+
+    def __init__(self, token: dict, call=https, base: str = CONSOLE):
+        if not isinstance(token, dict) or set(token) != {"client_id", "client_secret"}:
+            raise Refused("the runner API token file is not the expected form")
+        self.headers = {
+            "CF-Access-Client-Id": token["client_id"],
+            "CF-Access-Client-Secret": token["client_secret"],
+            "User-Agent": "arcforge-platform-order-runner",
+        }
+        self.call, self.base = call, base
+        self.latch, self.halted = None, 0
+
+    def orders(self) -> list:
+        answer = self.call("GET", self.base + "/api/runner/orders", self.headers)
+        rows = answer.get("orders") if isinstance(answer, dict) else None
+        if not isinstance(rows, list):
+            raise Refused("the runner API did not give a list of orders")
+        latch, halted = answer.get("halt"), answer.get("halted", 0)
+        if latch is not None and latch not in HALT_TAGS:
+            raise Refused("the runner API gave an unknown halt latch")
+        if not isinstance(halted, int) or isinstance(halted, bool) or halted < 0:
+            raise Refused("the runner API gave an invalid count of stopped orders")
+        self.latch, self.halted = latch, halted
+        return rows
+
+    def order(self, order_id: str) -> dict:
+        """One order's row, built or not (resume reads it)."""
+        if not UUID.fullmatch(order_id):
+            raise Refused("an invalid order id")
+        answer = self.call("GET", f"{self.base}/api/runner/orders/{order_id}", self.headers)
+        row = answer.get("order") if isinstance(answer, dict) else None
+        if not isinstance(row, dict):
+            raise Refused("the runner API did not give the order")
+        return row
+
+    def save_progress(self, order_id: str, text: str) -> None:
+        if not UUID.fullmatch(order_id) or not isinstance(text, str) or len(text) > MAX_PROGRESS:
+            raise Refused("an invalid progress report to the runner API")
+        self.call("POST", f"{self.base}/api/runner/orders/{order_id}/progress", self.headers, {"progress": text})
+
+    def halt(self, tag: str) -> None:
+        if tag not in HALT_TAGS:
+            raise Refused("an invalid halt tag")
+        self.call("POST", f"{self.base}/api/runner/halt", self.headers, {"tag": tag})
+
+    def clear_halt(self, tag: str) -> None:
+        if tag not in HALT_TAGS:
+            raise Refused("an invalid halt tag")
+        self.call("POST", f"{self.base}/api/runner/halt/clear", self.headers, {"tag": tag})
+
+    def report(self, order_id: str, state: str, stage: int, box: str | None = None) -> None:
+        if not UUID.fullmatch(order_id) or state not in STATES or not 0 <= stage <= 9:
+            raise Refused("an invalid report to the runner API")
+        body = {"state": state, "stage": stage}
+        if box is not None:
+            body["box_id"] = box
+        self.call("POST", f"{self.base}/api/runner/orders/{order_id}", self.headers, body)
+
+
+# ---- Stage 1: verify the order ---------------------------------------------
+
+COUPON = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+
+def free_by_our_coupon(sub: dict, invoice: dict, sku: str, promotions: dict, stripe_get) -> bool:
+    """True only when the paid invoice is A$0 because of one of our coupons.
+
+    The console applies a grant's coupon to the checkout session
+    (checkout.ts admit). Stripe is asked what the subscription really holds:
+    exactly one discount, whose coupon is 100% off, in the subscription's
+    mode, and carries the metadata tofu/stripe gives a promotion of
+    catalogue/promotions.json that covers this product. The console's key
+    cannot make or change a coupon, and each coupon has a use limit.
+    """
+    if type(invoice.get("total")) is not int or invoice["total"] != 0 or invoice.get("amount_paid") != 0:
+        return False
+    discounts = sub.get("discounts")
+    if not isinstance(discounts, list) or len(discounts) != 1 or not isinstance(discounts[0], dict):
+        return False
+    # Stripe API versions differ: the coupon is discount.coupon or
+    # discount.source.coupon, an object or an ID. Only the ID is used.
+    found = discounts[0].get("coupon")
+    if found is None and isinstance(discounts[0].get("source"), dict):
+        found = discounts[0]["source"].get("coupon")
+    coupon_id = found.get("id") if isinstance(found, dict) else found
+    if not isinstance(coupon_id, str) or not COUPON.fullmatch(coupon_id):
+        return False
+    coupon = stripe_get(f"/v1/coupons/{coupon_id}")
+    metadata = coupon.get("metadata") if isinstance(coupon, dict) and isinstance(coupon.get("metadata"), dict) else {}
+    promotion = promotions.get(metadata.get("promotion")) if isinstance(metadata.get("promotion"), str) else None
+    return (
+        coupon.get("id") == coupon_id
+        and coupon.get("percent_off") == 100
+        and coupon.get("livemode") is sub.get("livemode")
+        and metadata.get("catalogue") == "promotions"
+        and isinstance(promotion, dict)
+        and promotion.get("percent_off") == 100
+        and sku in promotion.get("products", [])
+    )
+
+
+def verify_order(row: dict, stripe_get, is_owner, catalogue: dict, test_accounts: set,
+                 promotions: dict | None = None) -> dict:
+    """The order from the console row, with paid and livemode from Stripe.
+
+    The console row is a hint. Stripe is asked again with the read-only key:
+    the subscription must be active, carry this order's ID in its metadata
+    (checkout.ts sets it), have a paid latest invoice in the same mode, and
+    hold exactly one price of the order's product: its metadata sku, or with
+    none its lookup_key (tofu/stripe sets both to the catalogue sku). Keycloak is
+    asked again: is_owner(account, uid) must say the buyer is an Owner of the
+    account (its /owners group). An order with no buyer yet (a staff
+    adoption of a new account, whose Owner has not joined) builds at once
+    only if is_owner(account, None) says staff made the account for a named
+    Owner email (the Organization's owner_email): the box then has no
+    administrator until that verified email joins (adoptions.ts). So a
+    console that lies about the product, the account or the buyer builds
+    nothing, and gives the box to nobody.
+    """
+    if not isinstance(row, dict):
+        raise Refused("the console gave an order that is not an object")
+    sub_id = row.get("subscription_id")
+    if not isinstance(sub_id, str) or not SUBSCRIPTION.fullmatch(sub_id):
+        raise Refused("the order has no Stripe subscription yet")
+    sub = stripe_get(f"/v1/subscriptions/{sub_id}?expand[]=latest_invoice&expand[]=discounts")
+    invoice = sub.get("latest_invoice") if isinstance(sub, dict) else None
+    if not isinstance(invoice, dict):
+        raise Refused("Stripe gave no latest invoice for the subscription")
+    metadata = sub.get("metadata") if isinstance(sub.get("metadata"), dict) else {}
+    livemode = sub.get("livemode")
+    paid = (
+        sub.get("status") == "active"
+        and metadata.get("order_id") == row.get("order_id")
+        and invoice.get("status") == "paid"
+        and invoice.get("livemode") is livemode
+    )
+    items = sub.get("items", {}).get("data") if isinstance(sub.get("items"), dict) else None
+    if not isinstance(items, list) or len(items) != 1 or not isinstance(items[0], dict):
+        raise Refused("the subscription does not hold exactly one price")
+    price = items[0].get("price") if isinstance(items[0].get("price"), dict) else {}
+    # tofu/stripe sets price metadata sku, which stays on an old price after a
+    # price change moves the lookup key to the new one; lookup_key is the
+    # rule for a price with no sku in its metadata.
+    meta = price.get("metadata") if isinstance(price.get("metadata"), dict) else {}
+    sku = meta.get("sku") if "sku" in meta else price.get("lookup_key")
+    if sku != row.get("sku") or items[0].get("quantity") != 1:
+        raise Refused("the subscription's price is not the order's product")
+    order = {k: row.get(k) for k in ("order_id", "account_id", "buyer_uid", "sku", "agent_name")}
+    order["paid"] = paid
+    order["livemode"] = livemode
+    # A 100% coupon from a grant: Stripe marks the A$0 invoice paid.
+    order["free"] = paid and free_by_our_coupon(sub, invoice, row.get("sku"), promotions or {}, stripe_get)
+    order = check_order(order, catalogue, test_accounts)
+    if is_owner(order["account_id"], order["buyer_uid"]) is not True:
+        if order["buyer_uid"] is None:
+            raise Refused("Keycloak does not show the account as made by staff for a named Owner email")
+        raise Refused("Keycloak does not have the buyer as an Owner of the account")
+    return order
+
+
+def stripe_reader(key: str, call=https):
+    """GET on the Stripe API with the restricted read-only key."""
+    headers = {"Authorization": f"Bearer {key}", "User-Agent": "arcforge-platform-order-runner"}
+    return lambda path: call("GET", STRIPE + path, headers)
+
+
+# ---- Stage 2: the Deploy record --------------------------------------------
+
+REPO = "arcforgelabs/platform"
+# The tracker repo (Deploy records) and the customer-file repo, from
+# runner.json (platform-github-token repos(); #1306 step 7a). The code repo
+# stays REPO above: run_once refuses a runner.json that names another.
+TRACKER = REPO
+DATA = REPO
+LABELS = ["deploy", "order-runner"]
+
+
+def find_record(gh, order_id: str) -> int | None:
+    """The number of this order's Deploy record, open or closed, or None."""
+    marker = record_marker(order_id)
+    page = 1
+    while True:
+        issues = gh("GET", f"/repos/{TRACKER}/issues?labels=order-runner&state=all&per_page=100&page={page}")
+        if not isinstance(issues, list):
+            raise Refused("GitHub did not give a list of issues")
+        found = [i["number"] for i in issues if isinstance(i, dict) and str(i.get("body") or "").startswith(marker)
+                 and "pull_request" not in i]
+        if len(found) > 1:
+            raise Refused("more than one Deploy record names this order")
+        if found:
+            return found[0]
+        if len(issues) < 100:
+            return None
+        page += 1
+
+
+def open_record(gh, order: dict, box: str) -> int:
+    number = find_record(gh, order["order_id"])
+    if number is not None:
+        return number
+    made = gh("POST", f"/repos/{TRACKER}/issues", {
+        "title": f"Deploy: order runner — box {box} for account {order['account_id']}",
+        "body": record_body(order, box),
+        "labels": LABELS,
+    })
+    if not isinstance(made, dict) or not isinstance(made.get("number"), int):
+        raise Refused("GitHub did not open the Deploy record")
+    return made["number"]
+
+
+def pair_line(sha: str, data: str | None = None) -> str:
+    """The commit pair of a Deploy record (docs/code-data-contract.md).
+
+    With a promoted cut (repin) the code is the cut and the data is the
+    order's merge commit; before it, they are one commit of one repo.
+    """
+    return f"Commit pair: code `{REPO}@{sha}`, data `{DATA}@{data or sha}`, customer file form {FORM}."
+
+
+def comment(gh, number: int, text: str) -> None:
+    gh("POST", f"/repos/{TRACKER}/issues/{number}/comments", {"body": text})
+
+
+# ---- Stage 3: the one-file pull request ------------------------------------
+
+class Wait(Exception):
+    """Not a surprise: a check is still running. The next tick tries again."""
+
+
+class Soon(Wait):
+    """A wait that ends in seconds or minutes: platform/ci-gate still runs on
+    the order's pull request, or GitHub has not yet worked out that it can
+    merge it. to_merge looks again in the same tick (soon), so a green gate
+    merges at once and the box starts, not one timer tick later."""
+
+
+# The order runner's own pull request: look again every SOON_EVERY seconds
+# while the gate runs, for at most SOON_FOR seconds in one tick (run_once
+# sets it; 0 = raise at once). The cap keeps a slow CI run from holding the
+# worker and the shared role lock for long: after it, the next tick goes on.
+SOON_EVERY = 10
+SOON_FOR = 6 * 60
+
+
+def soon(call, deps: dict):
+    """call(), and while it raises Soon, call it again every SOON_EVERY seconds,
+    until deps["soon_for"] seconds have passed. Then the Soon goes up as a Wait."""
+    limit = deps.get("soon_for", 0)
+    clock, sleep = deps.get("clock", time.monotonic), deps.get("sleep", time.sleep)
+    end = clock() + limit
+    while True:
+        try:
+            return call()
+        except Soon:
+            if clock() + SOON_EVERY > end:
+                raise
+            sleep(SOON_EVERY)
+
+
+def pull_request(gh, order: dict, box: str, path: str, rendered: str, main_sha: str) -> str:
+    """Open (or find) the order's one-file pull request, and squash-merge it
+    once platform/ci-gate passes on its head. Returns the merge commit.
+
+    The branch is order-runner/<order id> (BRANCH_PREFIX; the ci-gate lane
+    .github/scripts/order-runner-scope.py checks it). Raises Soon while the
+    check runs. The merge commit must change exactly the file, to exactly
+    the rendered bytes (check_merge).
+    """
+    import base64
+
+    branch = BRANCH_PREFIX + order["order_id"]
+    owner = DATA.split("/")[0]
+    pulls = gh("GET", f"/repos/{DATA}/pulls?state=all&head={owner}:{branch}&per_page=10")
+    if not isinstance(pulls, list):
+        raise Refused("GitHub did not give a list of pull requests")
+    if len(pulls) > 1:
+        raise Refused("more than one pull request for this order")
+    if pulls:
+        pr = pulls[0]
+        if pr.get("merged_at"):
+            merge_sha = str(pr.get("merge_commit_sha") or "")
+        elif pr.get("state") != "open":
+            raise Refused("the order's pull request was closed without a merge")
+        else:
+            merge_sha = ""
+    else:
+        try:
+            gh("POST", f"/repos/{DATA}/git/refs", {"ref": f"refs/heads/{branch}", "sha": main_sha})
+        except HTTPError as error:
+            if error.status != 422:  # 422: the branch is there from a stopped tick
+                raise
+        put = {
+            "message": f"feat(customers): box {box} for account {order['account_id']} (order runner)",
+            "content": base64.b64encode(rendered.encode()).decode(),
+            "branch": branch,
+        }
+        try:
+            current = gh("GET", f"/repos/{DATA}/contents/{path}?ref={branch}")
+            if isinstance(current, dict) and isinstance(current.get("sha"), str):
+                put["sha"] = current["sha"]
+        except HTTPError as error:
+            if error.status != 404:
+                raise
+        gh("PUT", f"/repos/{DATA}/contents/{path}", put)
+        pr = gh("POST", f"/repos/{DATA}/pulls", {
+            "title": f"feat(customers): box {box} for account {order['account_id']} (order runner)",
+            "head": branch,
+            "base": "main",
+            "body": record_marker(order["order_id"]) + "\nOrder runner: one customer file. Merged by the runner when platform/ci-gate passes.",
+        })
+        merge_sha = ""
+    if not merge_sha:
+        head = str(pr.get("head", {}).get("sha", "")) if isinstance(pr.get("head"), dict) else ""
+        if not re.fullmatch(r"[0-9a-f]{40}", head):
+            raise Refused("the order's pull request has no head commit")
+        # Before any merge: the head holds exactly the one file, with exactly
+        # the rendered bytes. A branch left by a lost state, or a push by
+        # anyone else, is refused here, while main is unchanged.
+        files = gh("GET", f"/repos/{DATA}/pulls/{pr['number']}/files?per_page=10")
+        names = [f.get("filename") for f in files] if isinstance(files, list) else None
+        check_merge(names or [], path, blob_at(gh, path, head), rendered)
+        runs = gh("GET", f"/repos/{DATA}/commits/{head}/check-runs?check_name=platform/ci-gate")
+        found = runs.get("check_runs") if isinstance(runs, dict) else None
+        # Only the repository's own Actions run counts; another App with
+        # checks write could post a run of the same name.
+        found = [c for c in found if isinstance(c, dict) and isinstance(c.get("app"), dict)
+                 and c["app"].get("slug") == "github-actions"] if isinstance(found, list) else []
+        if not found or any(c.get("status") != "completed" for c in found):
+            raise Soon("platform/ci-gate has not finished")
+        if any(c.get("conclusion") != "success" for c in found):
+            raise Refused("platform/ci-gate failed on the order's pull request")
+        try:
+            merged = gh("PUT", f"/repos/{DATA}/pulls/{pr['number']}/merge", {"merge_method": "squash", "sha": head})
+        except HTTPError as error:
+            if error.status == 405:  # GitHub has not yet worked out that it can merge
+                raise Soon("GitHub cannot merge the pull request yet") from None
+            raise
+        merge_sha = str(merged.get("sha", "")) if isinstance(merged, dict) else ""
+    if not re.fullmatch(r"[0-9a-f]{40}", merge_sha):
+        raise Refused("GitHub gave no merge commit")
+    commit = gh("GET", f"/repos/{DATA}/commits/{merge_sha}")
+    changed = [f.get("filename") for f in commit.get("files", [])] if isinstance(commit, dict) else []
+    check_merge(changed, path, blob_at(gh, path, merge_sha), rendered)
+    return merge_sha
+
+
+def blob_at(gh, path: str, ref: str) -> bytes:
+    """The file's bytes at a commit, or b"" when it cannot be read."""
+    import base64
+    try:
+        blob = gh("GET", f"/repos/{DATA}/contents/{path}?ref={ref}")
+        return base64.b64decode(blob["content"]) if blob.get("encoding") == "base64" else b""
+    except (HTTPError, KeyError, TypeError, ValueError, AttributeError):
+        return b""
+
+
+# ---- One order, stages 1 to 3 ----------------------------------------------
+
+# ---- The runner's own state of each order: the console order record ------
+#
+# The progress of an order (the box, the rendered file, the Deploy record, the
+# commits, the done stages and their times) lives in the order's console row
+# (runner_orders.progress, ui/worker/runner.ts), not on the gateway. So a
+# rebuilt gateway goes on with each order from its last finished stage, and
+# the gateway holds no state that a rebuild loses.
+#
+# The console is not trusted with it: a changed row could skip a stage or name
+# a commit that is not reviewed code. So the runner signs each value with a
+# keyed hash (HMAC-SHA256) that binds the order ID, and checks it at each read.
+# The key comes from the runner's Access service token secret, which the
+# console never sees (Access checks it at the edge) and which lives in the
+# tofu/console state, so a rebuilt gateway gets the same token and the same
+# key. A new token makes old progress fail its check: those orders stop, and
+# a reviewed resume goes on with them. Only resume (a reviewed pull request
+# and a role run) takes a value that fails its check, signs it again with the
+# new key and prints its stage, box and Deploy record (Progress.load trust).
+#
+# What a signature does not stop: an old signed value sent again. That needs
+# the runner token or the Cloudflare account (the module docstring).
+
+PROGRESS_FORM = 1
+PROGRESS_MAC = re.compile(r"[0-9a-f]{64}")
+MAX_PROGRESS = 24 * 1024
+
+
+def progress_key(token: dict) -> bytes:
+    """The signing key of order progress, from the runner token's secret."""
+    import hashlib
+    import hmac
+    secret = token.get("client_secret") if isinstance(token, dict) else None
+    if not isinstance(secret, str) or len(secret) < 16:
+        raise Refused("the runner API token file is not the expected form")
+    return hmac.new(secret.encode(), b"platform-order-runner progress key v1", hashlib.sha256).digest()
+
+
+def _mac(key: bytes, order_id: str, body: str) -> str:
+    import hashlib
+    import hmac
+    return hmac.new(key, f"platform-order-runner progress v{PROGRESS_FORM}\n{order_id}\n{body}".encode(),
+                    hashlib.sha256).hexdigest()
+
+
+def seal(key: bytes, order_id: str, data: dict) -> str:
+    body = json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    text = json.dumps({"v": PROGRESS_FORM, "data": json.loads(body), "mac": _mac(key, order_id, body)},
+                      sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    if len(text) > MAX_PROGRESS:
+        raise Refused("the order's progress is too large for the console record")
+    return text
+
+
+def unseal(key: bytes, order_id: str, text: str, trust: bool = False) -> dict:
+    import hmac
+    try:
+        outer = json.loads(text)
+        data, mac = outer["data"], outer["mac"]
+        ok = (isinstance(outer, dict) and set(outer) == {"v", "data", "mac"} and outer["v"] == PROGRESS_FORM
+              and isinstance(data, dict) and isinstance(mac, str) and PROGRESS_MAC.fullmatch(mac) is not None)
+    except (TypeError, ValueError, KeyError):
+        ok = False
+    if not ok:
+        raise Refused("the order's progress in the console cannot be read")
+    body = json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    if not hmac.compare_digest(mac, _mac(key, order_id, body)) and not trust:
+        raise Refused("the order's progress in the console fails its signature check")
+    return data
+
+
+class Progress:
+    """Load and save the progress of orders in the console order record.
+
+    seen(rows) keeps the progress of each row of the last order list, so a
+    pass reads the console once. legacy is the folder of the runner's state
+    files before #1781: an order with no progress in the console takes its
+    file there once, and its first save moves it to the console.
+    """
+
+    def __init__(self, api, key: bytes, legacy: str | None = None):
+        self.api, self.key, self.legacy, self.known = api, key, legacy, {}
+
+    def seen(self, rows: list) -> None:
+        for row in rows:
+            if isinstance(row, dict) and isinstance(row.get("order_id"), str):
+                self.known[row["order_id"]] = row.get("progress")
+
+    def forget(self, order_id: str) -> None:
+        """Read the order's progress again at the next load. A worker calls
+        it after it takes the order's lease: the list it read before can be
+        older than the last save of another worker."""
+        self.known.pop(order_id, None)
+
+    def load(self, order_id: str, trust: bool = False) -> dict:
+        if order_id not in self.known:
+            self.known[order_id] = self.api.order(order_id).get("progress")
+        text = self.known[order_id]
+        if text is not None:
+            if not isinstance(text, str):
+                raise Refused("the order's progress in the console cannot be read")
+            return unseal(self.key, order_id, text, trust)
+        return self.load_legacy(order_id)
+
+    def load_legacy(self, order_id: str) -> dict:
+        if not self.legacy:
+            return {}
+        try:
+            with open(os.path.join(self.legacy, order_id + ".json")) as f:
+                data = json.load(f)
+        except FileNotFoundError:
+            data = {}
+        except (OSError, ValueError):
+            raise Refused("the runner's old state file for the order cannot be read")
+        if not isinstance(data, dict):
+            raise Refused("the runner's old state file for the order cannot be read")
+        if os.path.exists(os.path.join(self.legacy, HALTED, order_id)):
+            data["halted"] = True
+        return data
+
+    def save(self, order_id: str, data: dict) -> None:
+        """Write the progress to the console, or Wait: the runner never goes
+        on with a step the console does not hold."""
+        text = seal(self.key, order_id, data)
+        try:
+            self.api.save_progress(order_id, text)
+        except HTTPError as error:
+            raise Wait(f"the console did not take the order's progress (HTTP {error.status})") from None
+        self.known[order_id] = text
+
+
+def save_state(deps: dict, order_id: str, data: dict) -> None:
+    deps["progress"].save(order_id, data)
+
+
+def load_state(deps: dict, order_id: str) -> dict:
+    return deps["progress"].load(order_id)
+
+
+def mark(state: dict, stage: str, deps: dict) -> None:
+    """Record when a stage finished (epoch seconds), once. Times only, never values."""
+    times = state.setdefault("times", {})
+    times.setdefault(stage, int(deps.get("now", time.time)()))
+
+
+STAGE_NAMES = {
+    "1": "Stripe and Keycloak checked",
+    "3": "customer file merged",
+    "4": "tofu/customers applied (host, Cloudflare tunnel, DNS, Access, R2 bucket)",
+    "5": "tofu/console applied (box list)",
+    "6": "Keycloak groups",
+    "7": "backup key",
+    "8": "OpenClaw role applied and restore test passed",
+    "9": "built",
+}
+
+
+def timing_lines(times: dict) -> list:
+    """The time of each stage, as minutes since the paid time (or the first stage)."""
+    start = times.get("paid", times.get("1"))
+    if not isinstance(start, int):
+        return []
+    lines = ["| Stage | Finished | Minutes since paid |", "| --- | --- | --- |"]
+    for stage in sorted((k for k in times if k in STAGE_NAMES), key=int):
+        at = times[stage]
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(at))
+        lines.append(f"| {stage}. {STAGE_NAMES[stage]} | {stamp} | {(at - start) / 60:.1f} |")
+    return lines
+
+
+def to_merge(row: dict, root: str, main_sha: str, deps: dict) -> dict:
+    """Stages 1 to 3 of one order from a checkout of main at main_sha.
+
+    deps: api (RunnerAPI), stripe (stripe_reader), owner (is_owner for
+    Keycloak), gh (GitHub call), state (folder), choose (five random
+    characters). Returns the saved state:
+    order, box, build, rendered file, Deploy record and merge commit.
+
+    The box and the rendered file are chosen once and kept in the state
+    file, so a later tick never picks another box ID for the same order.
+    """
+    api, gh = deps["api"], deps["gh"]
+    catalogue, test_accounts, promotions = load_catalogue(root)
+    order = verify_order(row, deps["stripe"], deps["owner"], catalogue, test_accounts, promotions)
+    api.report(order["order_id"], "building", 1)
+    state = load_state(deps, order["order_id"])
+    path = f"{CUSTOMERS}/{order['account_id']}.yaml"
+    if not state:
+        existing = None
+        try:
+            with open(os.path.join(root, path)) as f:
+                existing = f.read()
+        except FileNotFoundError:
+            pass
+        check_pair(root, existing)
+        build = build_of(order["sku"], catalogue)
+        box, rendered, new = render_file(order, existing, used_box_ids(os.path.join(root, CUSTOMERS)),
+                                         deps["choose"], build)
+        state = {"order": order, "box": box, "build": box_build(rendered, order["account_id"], box),
+                 "rendered": rendered, "on_main": not new}
+        paid = row.get("paid_at")
+        if isinstance(paid, int) and not isinstance(paid, bool) and paid > 0:
+            state["times"] = {"paid": paid // 1000}  # the console's paid time, ms
+        mark(state, "1", deps)
+        if not new:
+            state["merge"] = main_sha
+        save_state(deps, order["order_id"], state)
+    elif state.get("order") != order:
+        saved = state.get("order") or {}
+        # The adopted account's Owner joined while the box was building: the
+        # order now has its buyer (Owner checked above). Nothing else may change.
+        if (saved.get("buyer_uid") is None and order["buyer_uid"] is not None
+                and {k: v for k, v in saved.items() if k != "buyer_uid"}
+                == {k: v for k, v in order.items() if k != "buyer_uid"}):
+            state["order"] = order
+            save_state(deps, order["order_id"], state)
+        else:
+            raise Refused("the order changed since the runner started it")
+    box = state["box"]
+    state["stage"] = 2
+    if "record" not in state:
+        state["record"] = open_record(gh, order, box)
+        save_state(deps, order["order_id"], state)
+        comment(gh, state["record"], f"Stage 1: paid order verified with Stripe (livemode {str(order['livemode']).lower()}). Box `{box}`.")
+    api.report(order["order_id"], "building", 3, box)
+    state["stage"] = 3
+    save_state(deps, order["order_id"], state)
+    if "merge" not in state:
+        state["merge"] = soon(lambda: pull_request(gh, order, box, path, state["rendered"], main_sha), deps)
+        mark(state, "3", deps)
+        save_state(deps, order["order_id"], state)
+        comment(gh, state["record"], f"Stage 3: `{path}` merged at {state['merge']}, one file, the rendered bytes.\n"
+                + pair_line(state["merge"]))
+    return state
+
+
+# ---- Stages 4 to 9 -----------------------------------------------------------
+
+GATEWAY_JOB = f"{TOOLS}/sbin/platform-customer-gateway"
+CLAWROUTER_JOB = f"{TOOLS}/libexec/platform-runner/platform-clawrouter"
+CLAWROUTER_ENABLED = "/etc/arcforge/platform/clawrouter.enabled"
+ORDER_SETUP = f"{TOOLS}/sbin/platform-order-setup"
+# The role writes it from platform_backup_minter_enabled once the minter passed #812's checks.
+BACKUP_MINTER_ENABLED = "/etc/arcforge/platform/backup-minter.enabled"
+
+
+def box_state(box: str) -> str:
+    """The own OpenTofu state of one box, as platform-tofu names it.
+
+    Each box has its own state and its own host lock (tofu/customers README,
+    One state for each box), so two orders build at the same time and a plan
+    here can hold no other box.
+    """
+    if not BOX_ID.fullmatch(box):
+        raise Refused("invalid box id")
+    return f"tofu/customers@box-{box}"
+
+
+def tofu_runner(path: str = TOFU):
+    """tofu(dest, stack, *args, out=None): one admitted platform-tofu command.
+
+    PLATFORM_TOFU_JOB=order-runner, as root, with no terminal; platform-tofu
+    admits only init, a saved plan into STATE, show -json of it and apply of
+    it, in the own state of one box (box_state) or in tofu/console
+    (order_runner_args). Output goes to the journal; it holds plan addresses,
+    never a secret value (the stacks mark them sensitive). On a failure the
+    error lines also go with the stop (error_lines), so the Deploy record
+    says why (#1459: only the journal knew).
+    """
+    import subprocess
+
+    def tofu(dest, stack, *args, out=False):
+        env = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/root",
+               "LANG": "C.UTF-8", "PLATFORM_TOFU_JOB": "order-runner"}
+        # Both streams are read: platform-tofu and its sandbox print some
+        # refusals on stdout (#1459 stopped with no stderr "Error:" line).
+        result = subprocess.run([path, "tofu", stack, *args], cwd=dest, env=env, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        def text(b):
+            return b.decode("utf-8", "replace") if isinstance(b, bytes) else (b or "")
+        err, said = text(result.stderr), ("" if out else text(result.stdout))
+        sys.stdout.write(said)  # still in the journal, in full
+        sys.stderr.write(err)
+        if result.returncode:
+            raise Refused(f"tofu {args[0]} in {stack} exited {result.returncode}", error_lines(said + "\n" + err))
+        return result.stdout if out else None
+    return tofu
+
+
+TASK_TIME = re.compile(r"^task-time: +[0-9]+(?:\.[0-9])?s  [^\n]{1,160}$", re.M)
+
+
+def task_times(text: str, limit: int = 12) -> list:
+    """The slowest-task lines that the role's task_time callback prints
+    (ansible/callback_plugins/task_time.py): task names and seconds only."""
+    return TASK_TIME.findall(text)[:limit]
+
+
+def gateway_run(argv: list, env: dict, mode: str, keep: list | None = None) -> int:
+    """One platform-customer-gateway run: 0, or Refused with its failed tasks.
+
+    Both streams go on to the journal in full. On a failure the stop carries
+    ansible_error_lines, so the Deploy record says which task failed and why.
+    keep, when given, gets the slowest-task lines (task_times).
+    """
+    import subprocess
+    result = subprocess.run(argv, env=env, stdin=subprocess.DEVNULL, capture_output=True)
+    said = (result.stdout or b"").decode("utf-8", "replace")
+    err = (result.stderr or b"").decode("utf-8", "replace")
+    sys.stdout.write(said)
+    sys.stderr.write(err)
+    if keep is not None:
+        keep[:] = task_times(said)
+    if result.returncode:
+        raise Refused(f"platform-customer-gateway {mode} exited {result.returncode}",
+                      ansible_error_lines(said + "\n" + err))
+    return 0
+
+
+def saved_plan(tofu, dest: str, stack: str, name: str, state_dir: str = STATE) -> tuple[str, dict]:
+    planfile = os.path.join(state_dir, name + ".tfplan")
+    tofu(dest, stack, "plan", "-input=false", "-no-color", f"-out={planfile}")
+    try:
+        plan = json.loads(tofu(dest, stack, "show", "-json", planfile, out=True))
+    except (TypeError, ValueError):
+        raise Refused(f"the {stack} plan cannot be read")
+    return planfile, plan
+
+
+def apply_stack(tofu, dest: str, stack: str, order_id: str, check, state: dict, flag: str, save, state_dir: str = STATE):
+    """init, a saved plan that check() accepts, apply it, then an empty plan.
+
+    A replay after the apply (flag already in state) accepts an empty first
+    plan; any other plan is checked again. Returns check()'s answer, or the
+    one saved before.
+    """
+    name = stack.split("/")[1].split("@")[0]  # customers or console: the plan file's name
+    tofu(dest, stack, "init", "-input=false", "-lockfile=readonly", "-no-color")
+    planfile, plan = saved_plan(tofu, dest, stack, f"{order_id}-{name}", state_dir)
+    if not changes(plan) and flag in state:
+        return state[flag]
+    answer = check(plan)
+    if flag not in state:  # keep the first answer: stage 9 reports what was made
+        state[flag] = answer if answer is not None else True
+    save()
+    tofu(dest, stack, "apply", "-input=false", "-no-color", planfile)
+    _, after = saved_plan(tofu, dest, stack, f"{order_id}-{name}-after", state_dir)
+    if changes(after):
+        raise Refused(f"{stack} is not empty after the apply")
+    return state[flag]
+
+
+def read_commit(path: str):
+    """The full commit in a root file, or None: no file, a link, or not one commit."""
+    try:
+        if os.path.islink(path):
+            return None
+        with open(path) as f:
+            text = f.read().strip()
+    except OSError:
+        return None
+    return text if re.fullmatch(r"[0-9a-f]{40}", text) else None
+
+
+def overlay_customers(code: str, data: str) -> None:
+    """Put the customer files of the data tree over the code tree's own.
+
+    The code commit and the data commit of one run (docs/code-data-contract.md,
+    A code and data pair). Only plain files move: a link is refused.
+    """
+    import shutil
+    source, target = os.path.join(data, CUSTOMERS), os.path.join(code, CUSTOMERS)
+    if os.path.islink(source) or not os.path.isdir(source):
+        raise Refused("the data commit has no customers folder")
+    names = sorted(os.listdir(source))
+    for name in names:
+        if os.path.islink(os.path.join(source, name)) or not os.path.isfile(os.path.join(source, name)):
+            raise Refused("the customers folder of the data commit holds more than plain files")
+    shutil.rmtree(target, ignore_errors=True)
+    os.makedirs(target)
+    for name in names:
+        shutil.copyfile(os.path.join(source, name), os.path.join(target, name))
+
+
+def check_data(root: str) -> None:
+    """check_pair for each customer file in the tree (after overlay_customers)."""
+    folder = os.path.join(root, CUSTOMERS)
+    for name in sorted(os.listdir(folder)):
+        if name.endswith(".yaml"):
+            with open(os.path.join(folder, name)) as f:
+                check_pair(root, f.read())
+
+
+def list_box(tofu, dest: str, order_id: str, box: str, account: str, state_dir: str = STATE,
+             still=lambda: True) -> int:
+    """Stage 5: the console's box list has this box. Returns how many other
+    boxes the same apply listed.
+
+    dest holds the customer files of the newest main, and the caller holds
+    the console lock: the list is one value made from every customer file, so
+    a plan with older files would take away the box of a newer order, and two
+    orders that plan at the same time would make each other's saved plan
+    stale. Its code is what is live (console_tree). still() is False when an
+    operator applied tofu/console during the plan: then Wait, and a later
+    tick plans again at the new code.
+    """
+    stack = "tofu/console"
+    tofu(dest, stack, "init", "-input=false", "-lockfile=readonly", "-no-color")
+    planfile, plan = saved_plan(tofu, dest, stack, f"{order_id}-console", state_dir)
+    if listed(plan, box, account):
+        return 0
+    others = check_console_plan(plan, box, account)
+    if not still():
+        raise Wait("tofu/console was applied at another commit during this plan")
+    tofu(dest, stack, "apply", "-input=false", "-no-color", planfile)
+    _, after = saved_plan(tofu, dest, stack, f"{order_id}-console-after", state_dir)
+    if not listed(after, box, account):
+        raise Refused(f"{stack} is not empty after the apply, or the box is not in the list")
+    return others
+
+
+@contextlib.contextmanager
+def console_tree(deps: dict):
+    """(tree, code, data) for stage 5: the code that is live on tofu/console
+    (deps console_applied) with the customer files of the newest main. The
+    caller holds the console lock. With no console_applied dep (tests, one
+    worker), both are the newest main."""
+    data = deps["main"]() if "main" in deps else None
+    if "console_applied" not in deps:
+        with deps["checkout"](data) as tree:
+            yield tree, data, data
+        return
+    code = deps["console_applied"]()
+    if code is None:
+        raise Wait("tofu/console has no applied commit on this gateway yet")
+    with deps["checkout"](code, data=data) as tree:
+        try:
+            check_data(tree)
+        except Refused as error:
+            # A form change on main waits for its console apply: not a fault of this order.
+            raise Wait(f"the live tofu/console code does not accept main's customer files yet ({error})") from None
+        yield tree, code, data
+
+
+def repin(state: dict, deps: dict, save) -> None:
+    """Pin the promoted cut (deps cut) on an order. Once, before stage 4
+    starts; again only on a stopped order that a resume line let go on, so a
+    fix reaches it only through a new promoted cut. An order that passed
+    stage 4 before the cut existed keeps its commits (no cut)."""
+    if "cut" not in deps:
+        return
+    done = set(state.get("done", []))
+    if "cut" in state and not state.get("stopped"):
+        return
+    new = deps["cut"]()
+    old = state.get("cut")
+    state.pop("stopped", None)
+    if "cut" not in state and (4 in done or "customers_plan" in state):
+        # Stage 4 began before the cut existed: its box resources stay on their commit.
+        state["cut"] = None
+    elif new is not None or "cut" not in state:
+        state["cut"] = new
+    save()
+    if state["cut"] and state["cut"] != old:
+        said = f"was `{old}`" if old else "first pin"
+        comment(deps["gh"], state["record"], f"Code: the promoted cut `{state['cut']}` ({said}). "
+                f"Data: `{CUSTOMERS}/{state['order']['account_id']}.yaml` from the merge commit `{state['merge']}`.")
+
+
+def build_box(state: dict, deps: dict) -> dict:
+    """Stages 4 to 9 for one merged order. deps as for to_merge, and:
+
+    checkout(sha): a context manager giving a fresh tree of main at that
+    commit; tofu (tofu_runner); keycloak_new_box(account, box, uid);
+    backup_key(box, sha); gateway(mode, box, sha) -> exit code; main() ->
+    the newest commit on main, and console_lock() -> a context manager that
+    lets one order at a time run stage 5 and raises Wait when another order
+    has it (both optional: one worker, the merge commit).
+
+    Each stage is recorded in the state file and on the Deploy record, so a
+    later tick goes on from the last finished stage.
+    """
+    order, box, build = state["order"], state["box"], state["build"]
+    oid, account = order["order_id"], order["account_id"]
+    api, gh = deps["api"], deps["gh"]
+    state_dir = deps["state"]
+
+    def save():
+        save_state(deps, oid, state)
+
+    repin(state, deps, save)
+    done = set(state.get("done", []))
+    cut = state.get("cut")
+    data = state["merge"] if cut else None
+    sha = build_commit(state, deps, 4 not in done)
+    if state.get("build_sha") != sha:
+        state["build_sha"] = sha
+        save()
+        if sha != state["merge"] and not cut:
+            comment(gh, state["record"], f"Stage 4 builds at {sha}, the newest main: `{CUSTOMERS}/{account}.yaml` "
+                    f"there is still the file merged at {state['merge']}.")
+
+    def begin(stage):
+        state["stage"] = stage
+        save()
+
+    def step(stage, text):
+        state["stage"] = stage
+        save()
+        comment(gh, state["record"], text)
+        api.report(oid, "building", stage, box)
+
+    def backup_key():
+        begin(7)
+        try:
+            deps["backup_key"](box, sha)
+        except Wait:
+            if not state.get("asked_backup_key"):
+                state["asked_backup_key"] = True
+                save()
+                comment(gh, state["record"], mint_ask(box))
+            raise
+        done.add(7)
+        state["done"] = sorted(done)
+        mark(state, "7", deps)
+        step(7, f"Stage 7: backup key for `{box}-gw-backups` placed.")
+
+    if done >= {4, 5, 6} and 7 not in done:
+        # An order that waits here for hours downloads no source tree.
+        backup_key()
+    with deps["checkout"](sha, data=data) if cut else deps["checkout"](sha) as dest:
+        if cut:
+            check_pair(dest, state.get("rendered"))
+        if 4 not in done:
+            begin(4)
+            made = apply_stack(deps["tofu"], dest, box_state(box), oid,
+                               lambda plan: check_customers_plan(plan, box, build), state, "customers_plan", save, state_dir)
+            done.add(4)
+            state["done"] = sorted(done)
+            mark(state, "4", deps)
+            step(4, f"Stage 4: `{box_state(box)}` at {sha}: applied {len(made)} new resources of box `{box}` in its own state; the next plan is empty.")
+        if 5 not in done:
+            begin(5)
+            with deps["console_lock"]() if "console_lock" in deps else contextlib.nullcontext():
+                if "main" not in deps:
+                    with deps["checkout"](sha) as tree:
+                        others = list_box(deps["tofu"], tree, oid, box, account, state_dir)
+                    code = newest = sha
+                else:
+                    with console_tree(deps) as (tree, code, newest):
+                        still = (lambda: deps["console_applied"]() == code) if "console_applied" in deps else (lambda: True)
+                        others = list_box(deps["tofu"], tree, oid, box, account, state_dir, still)
+            state["console_plan"] = True
+            done.add(5)
+            state["done"] = sorted(done)
+            mark(state, "5", deps)
+            also = f" (and {others} other new on main)" if others else ""
+            where = f"at {newest}" if code == newest else f"live code {code} with the customer files of {newest}"
+            step(5, f"Stage 5: tofu/console {where}: the box list has `{box}`{also}; the next plan is empty.")
+        if 6 not in done:
+            begin(6)
+            try:
+                deps["keycloak_new_box"](account, box, order["buyer_uid"])
+            except ValueError as error:
+                raise Refused(str(error)) from None
+            done.add(6)
+            state["done"] = sorted(done)
+            mark(state, "6", deps)
+            step(6, f"Stage 6: Keycloak groups of `{box}` made; the buyer administers it." if order["buyer_uid"]
+                 else f"Stage 6: Keycloak groups of `{box}` made; no Owner has joined yet, so the console "
+                      "adds them as administrator when they join.")
+        if 7 not in done:
+            backup_key()
+        if 8 not in done:
+            begin(8)
+            # The box's router policy, budget and key before its role run
+            # (platform-clawrouter ensure-box). Off until its own activation.
+            note = deps["router"](box, account, order["sku"], dest) if "router" in deps else None
+            if note and not state.get("router_noted"):
+                state["router_noted"] = True
+                save()
+                comment(gh, state["record"], f"Stage 8: ClawRouter: {note}")
+            # The role's code, not the box's resources: a reviewed role fix on
+            # main reaches an order that stopped here (#1459: the noatime fix).
+            role_sha = cut or newest_same_file(state, deps, sha)
+            if state.get("gateway_sha") != role_sha:
+                state["gateway_sha"] = role_sha
+                save()
+                if role_sha != sha and not cut:
+                    comment(gh, state["record"], f"Stage 8 runs at {role_sha}, the newest main: "
+                            f"`{CUSTOMERS}/{account}.yaml` there is still the file merged at {state['merge']}.")
+            # restore-test is apply plus the restore gate (platform-customer-gateway),
+            # so one run does every apply task once. Before 24 November 2026 the
+            # runner ran apply and then restore-test: the whole role two times.
+            code = (deps["gateway"]("restore-test", box, role_sha, data) if cut
+                    else deps["gateway"]("restore-test", box, role_sha))
+            if code:
+                raise Refused(f"platform-customer-gateway restore-test exited {code}")
+            done.add(8)
+            state["done"] = sorted(done)
+            mark(state, "8", deps)
+            slow = deps["slowest"]() if "slowest" in deps else []
+            step(8, f"Stage 8: platform-customer-gateway restore-test (apply and the restore gate) passed for `{box}` at {role_sha}."
+                 + ("\n\nSlowest role tasks (task names and seconds only):\n\n```text\n" + "\n".join(slow) + "\n```" if slow else ""))
+    state["stage"] = 9
+    state["done"] = sorted(done | {9})
+    mark(state, "9", deps)
+    save()
+    note_built(state_dir, state)
+    comment(gh, state["record"], "\n".join([
+        f"Stage 9: built. Box `{box}`, account `{account}`, commit {sha}"
+        + (" (the promoted cut)." if cut else "."),
+        pair_line(sha, data),
+        f"Created: {len(state.get('customers_plan') or [])} addresses under the box's module; one box list record.",
+        "Restore test passed. Closing this record.",
+        "",
+        *timing_lines(state.get("times", {})),
+    ]))
+    gh("PATCH", f"/repos/{TRACKER}/issues/{state['record']}", {"state": "closed", "state_reason": "completed"})
+    api.report(oid, "built", 9, box)
+    return state
+
+
+def note_built(state_dir: str, state: dict) -> None:
+    """A note of the built box for platform-box-users-sync (built_boxes):
+    the box, its account and the commit of its stage 8 role run. It syncs the
+    box's people before the next role run lists it. Not order state: a lost
+    note costs nothing, because the role run of a rebuild syncs every box."""
+    box = state["box"]
+    note = {"box": box, "done": [9], "order": {"account_id": state["order"]["account_id"]},
+            "gateway_sha": state.get("gateway_sha")}
+    folder = os.path.join(state_dir, "built")
+    try:
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        path = os.path.join(folder, box + ".json")
+        with open(os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+            json.dump(note, f, sort_keys=True)
+        os.replace(path + ".tmp", path)
+    except OSError as error:
+        print(f"platform-order-runner: {box}: no built note for the users sync ({type(error).__name__}); the next role run syncs it")
+
+
+def build_commit(state: dict, deps: dict, before_stage_4: bool) -> str:
+    """The commit of stages 4 and 7 for one order (stage 8 runs the role from newest_same_file).
+
+    Once stage 4 has started on a commit that is saved (build_sha), the order
+    keeps it after stage 4 is done. Before that, it is the newest main when
+    customers/<account>.yaml there is exactly the rendered file, so a
+    reviewed fix on main reaches an order that stopped at stage 4. Any other
+    file (another order changed it, or it is gone) keeps the merge commit.
+    """
+    if state.get("cut"):
+        return state["cut"]
+    saved = state.get("build_sha") or state["merge"]
+    if not before_stage_4:
+        return saved
+    return newest_same_file(state, deps, saved)
+
+
+def newest_same_file(state: dict, deps: dict, saved: str) -> str:
+    """The newest main when customers/<account>.yaml there is exactly the
+    rendered file, else saved. Stage 4 uses it before it starts (build_commit);
+    stage 8 uses it each time, because the playbook's code is not the box's
+    resources and a reviewed role fix must reach a stopped order (#1459)."""
+    if "main" not in deps or "rendered" not in state:
+        return saved
+    newest = deps["main"]()
+    if newest == saved:
+        return saved
+    path = f"{CUSTOMERS}/{state['order']['account_id']}.yaml"
+    with deps["checkout"](newest) as tree:
+        try:
+            with open(os.path.join(tree, path), "rb") as f:
+                same = f.read() == state["rendered"].encode()
+        except FileNotFoundError:
+            same = False
+    return newest if same else saved
+
+
+def attended_backup_key(box: str, path: str = BACKUP_ENV) -> None:
+    """Stage 7 before the standing R2 minter exists.
+
+    Each box's backup key is minted from the Cloudflare master, which needs a
+    person's approval. So an operator mints it under this order's Deploy
+    record (mint_ask gives the line) and the runner waits: no halt, the next
+    tick goes on once the key file is there. platform-customer-gateway checks
+    the file's two names at stage 8.
+    """
+    if not os.path.isfile(path.format(box=box)):
+        raise Wait(f"the backup key of `{box}` is not minted yet")
+
+
+def standing_backup_key(box: str, sha: str, run, enabled: str = BACKUP_MINTER_ENABLED, path: str = BACKUP_ENV) -> None:
+    """Stage 7 with no person: the standing backup minter (#812 Route A).
+
+    run(argv) -> exit code runs platform-order-setup backup-key at the
+    order's merge commit; that job reads the box's state and mints with the
+    minter (mint-token backup-key). With the minter off, attended_backup_key.
+    A key file that is there is the key: no second mint. A failed mint is a
+    surprise (the order stops): it can leave a token with no file.
+    """
+    if os.path.isfile(path.format(box=box)):
+        return
+    if not os.path.exists(enabled):
+        attended_backup_key(box, path)
+        return
+    code = run([ORDER_SETUP, "backup-key", box, sha])
+    if code:
+        raise Refused(f"platform-order-setup backup-key exited {code}")
+    if not os.path.isfile(path.format(box=box)):
+        raise Refused("the backup key file is not there after the standing minter's mint")
+
+
+def mint_ask(box: str) -> str:
+    """The one Deploy record comment that asks an operator for the backup key."""
+    return "\n".join([
+        f"Stage 7 waits: the backup key of `{box}` (no standing minter yet).",
+        f"Operator: read the host addresses with `sudo -n platform-tofu list-outputs {box_state(box)}`"
+        f" (`gateways` -> `{box}` -> `public_ips`), then mint the key with the YubiKey approval:",
+        "",
+        "```bash",
+        f"sudo mint-token mint {box}-gw-backups \\",
+        f"  --perm 'Workers R2 Storage Bucket Item Write' --bucket {box}-gw-backups \\",
+        "  --allow-ip <host IPv4>/32 --allow-ip <host IPv6>/128 \\",
+        "  --fields s3 --s3-names r2_access_key_id,r2_secret_access_key \\",
+        f"  --env-file {BACKUP_ENV.format(box=box)}",
+        "```",
+        "",
+        f"On Arc's route the fixed job `1166 order-backup-key-{box} <full main SHA>` does both steps"
+        " (platform-order-setup backup-key), with the same approval.",
+        "The runner goes on at its next tick. Never paste the key here.",
+    ])
+
+
+def halt(state_dir: str, halt_path: str, tag: str = "manual", api=None) -> None:
+    """Set the halt latch: no worker starts an order. It holds what stopped
+    first: "console" (bad data from the console), "orders" (MAX_HALTED
+    stopped orders) or "manual". It is set in two places: the console's
+    runner_halt row (api), which a rebuilt gateway reads, and the file
+    halt_path, which stops this gateway also when the console cannot take
+    it. A role run removes both only when platform_order_runner_resume names
+    that same tag (a reviewed pull request, tasks/order-runner.yml): no
+    shell, and a newer stop stays."""
+    if api is not None:
+        try:
+            api.halt(tag)
+        except Exception:
+            pass  # the file below still stops this gateway
+    os.makedirs(state_dir, mode=0o700, exist_ok=True)
+    try:
+        fd = os.open(halt_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        return
+    with open(fd, "w") as f:
+        f.write(tag + "\n")
+
+
+def is_halted(row: dict, state: dict) -> bool:
+    """A stopped order: its signed progress says so, or the console says so.
+
+    The console can stop an order (state halted) but not start one again: a
+    stop in the signed progress holds whatever the row's state is."""
+    runner = row.get("runner") if isinstance(row, dict) else None
+    return bool(state.get("halted")) or (isinstance(runner, dict) and runner.get("state") == "halted")
+
+
+def halt_order(deps: dict, order_id: str, state: dict) -> None:
+    """Stop one order: no worker takes it again. Other orders go on.
+
+    The stop is in the order's signed progress (halted) and its console
+    state (halted, reported by the caller). A role run lifts it when
+    platform_order_runner_resume names the order (a reviewed pull request,
+    tasks/order-runner.yml, resume). MAX_HALTED stopped orders set the halt
+    latch with the tag "orders".
+    """
+    if state:
+        state["halted"] = True
+        # A resume line lets it go on; repin then takes the promoted cut of that time.
+        state["stopped"] = True
+        try:
+            save_state(deps, order_id, state)
+        except Exception:
+            pass  # the console state halted below still stops it
+    if getattr(deps["api"], "halted", 0) + 1 >= MAX_HALTED:
+        halt(deps["state"], deps["halt"], "orders", deps["api"])
+
+
+def resume(deps: dict, target: str) -> str:
+    """Lift a stop that a reviewed resume names: a halt tag, or one order.
+
+    An order goes on from its last finished stage. Its progress keeps
+    stopped, so repin takes the promoted cut of this time."""
+    api = deps["api"]
+    if target in HALT_TAGS:
+        api.clear_halt(target)
+        return f"the console's halt latch {target}, if it was that tag, is cleared"
+    if not UUID.fullmatch(target):
+        raise Refused("resume names a halt tag or an order id")
+    row = api.order(target)
+    runner = row.get("runner") if isinstance(row.get("runner"), dict) else {}
+    if runner.get("state") != "halted":
+        # Built, going on, or not in the console: a resume value left in the
+        # repo lifts nothing and never takes a value that fails its check.
+        return f"order {target} is not stopped ({runner.get('state')}): nothing to resume"
+    try:
+        state = load_state(deps, target)
+        note = ""
+    except Refused:
+        # The reviewed resume is the trust step: take the value, sign it again.
+        state = deps["progress"].load(target, trust=True)
+        note = (f"; took progress that failed its signature check (stage {state.get('stage')}, "
+                f"box {state.get('box')}, Deploy record {state.get('record')})")
+    state.pop("halted", None)
+    if "order" in state:
+        state["stopped"] = True
+    else:
+        state = {}  # stopped before stage 1 wrote progress: start again
+    # Always save: a value in the console hides an old halted file.
+    save_state(deps, target, state)
+    stage = state.get("stage", runner.get("stage", 1))
+    api.report(target, "building", stage if isinstance(stage, int) and 0 <= stage <= 9 else 1, state.get("box"))
+    return f"order {target} goes on from stage {stage}{note}"
+
+
+def oldest_of_each_account(rows: list) -> dict:
+    """{account ID: the order ID of its oldest open order}, by the console's
+    paid time and then the order ID. The console lists a halted order last,
+    so the place in the list does not give the age. Only a hint, as the rows
+    are: it chooses which order may start, and stage 1 checks the order."""
+    oldest = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        account, order_id, paid = row.get("account_id"), row.get("order_id"), row.get("paid_at")
+        if not isinstance(account, str) or not ACCOUNT_ID.fullmatch(account) or not isinstance(order_id, str):
+            continue
+        age = (paid if isinstance(paid, int) and not isinstance(paid, bool) else float("inf"), order_id)
+        if account not in oldest or age < oldest[account]:
+            oldest[account] = age
+    return {account: age[1] for account, age in oldest.items()}
+
+
+def leases(deps: dict, row: dict, order_id: str):
+    """The leases of one order, or None when another worker has it.
+
+    One lease on the order, so two workers never build the same order. One
+    on its account, so two orders never change the same customer file at the
+    same time (the second waits for the first). The account ID is still only
+    the console's hint here: it is used only when it has the form of one,
+    and stage 1 checks it. deps without "lease" is one worker: no lease.
+    """
+    if "lease" not in deps:
+        return []
+    names = [f"order-{order_id}"]
+    account = row.get("account_id")
+    if isinstance(account, str) and ACCOUNT_ID.fullmatch(account):
+        names.append(f"order-account-{account}")
+    held = []
+    for name in names:
+        handle = deps["lease"](name)
+        if handle is None:
+            for h in held:
+                deps["release"](h)
+            return None
+        held.append(handle)
+    return held
+
+
+def tick(deps: dict, root, main_sha: str, *, grant_request=None) -> int:
+    """One worker's pass over the console's open orders, oldest first.
+
+    root is a tree of main at main_sha, or a function that gives one: the
+    pool's workers then download the source only for an order they take.
+
+    It skips a stopped order, an order (or account) that another worker
+    holds, and every order but the oldest of one account. Wait leaves the
+    order for the next tick and goes on to the next order. Refused, or any
+    other error, writes the error type on the Deploy record (when there is
+    one), reports halted and stops that order (halt_order). The pass ends
+    after the first order it built or stopped: the next one starts from a
+    fresh main.
+    """
+    # Only an in-process caller can select the grant source. A console
+    # order cannot opt out of payment verification by setting a row field.
+    if grant_request is not None:
+        if (not isinstance(grant_request, dict) or set(grant_request) != {"grant_id", "box"}
+                or not all(isinstance(v, str) for v in grant_request.values())
+                or not UUID.fullmatch(grant_request["grant_id"])
+                or not BOX_ID.fullmatch(grant_request["box"]) or "grant" not in deps):
+            return 1
+        try:
+            provision_grant(**grant_request, **deps["grant"])
+        except Refused as error:
+            print(f"fixed grant {grant_request}: {error}")
+            return 1
+        return 0
+
+    api = deps["api"]
+    try:
+        rows = api.orders()
+    except HTTPError as error:
+        # The console is down or busy: nothing started, try the next tick.
+        print(f"platform-order-runner: the runner API answered {error.status}; next tick")
+        return 0
+    except Exception as error:
+        halt(deps["state"], deps["halt"], "console", api)
+        reason = str(error) if isinstance(error, Refused) else type(error).__name__
+        print(f"platform-order-runner: halted: {reason}")
+        return 1
+    if api.latch is not None:
+        print(f"platform-order-runner: the console's halt latch is set ({api.latch}); no order")
+        return 1
+    deps["progress"].seen(rows)
+    first = oldest_of_each_account(rows)
+    for row in rows:
+        order_id = row.get("order_id") if isinstance(row, dict) else None
+        if not isinstance(order_id, str) or not UUID.fullmatch(order_id):
+            halt(deps["state"], deps["halt"], "console", api)
+            print("platform-order-runner: refused: the console gave an invalid order id; halted")
+            return 1
+        if os.path.exists(deps["halt"]):
+            print("platform-order-runner: the halt latch is set; no further order")
+            return 1
+        # One order of an account at a time, the oldest: a later order
+        # changes the same customer file, so it waits until the older one is
+        # built (also while the older one waits or is stopped).
+        account = row.get("account_id")
+        if isinstance(account, str) and first.get(account, order_id) != order_id:
+            continue
+        if is_halted(row, {}):
+            continue  # stopped in the console: its progress is not read again
+        try:
+            if is_halted(row, load_state(deps, order_id)):
+                continue
+        except Refused as error:
+            # A progress value that fails its check: stop the order, never build on it.
+            print(f"platform-order-runner: {order_id}: halted: {error}")
+            halt_order(deps, order_id, {})
+            try:
+                api.report(order_id, "halted", int((row.get("runner") or {}).get("stage") or 1))
+            except Exception:
+                pass
+            return 1
+        held = leases(deps, row, order_id)
+        if held is None:
+            continue  # another worker builds it, or another order of its account
+        deps["progress"].forget(order_id)
+        try:
+            state = to_merge(row, root() if callable(root) else root, main_sha, deps)
+            build_box(state, deps)
+            print(f"platform-order-runner: {order_id}: built box {state['box']}")
+            return 0
+        except Wait as waiting:
+            print(f"platform-order-runner: {order_id}: waiting: {waiting}")
+            continue
+        except Exception as error:
+            reason = str(error) if isinstance(error, Refused) else type(error).__name__
+            try:
+                state = load_state(deps, order_id)
+            except Exception:
+                state = {}
+            halt_order(deps, order_id, state)
+            try:
+                if state.get("record"):
+                    detail = getattr(error, "detail", "")
+                    comment(deps["gh"], state["record"], f"Stopped: {reason}. Order `{order_id}` is stopped; other orders go on. Samuel decides the next step. "
+                            f"To go on after a fix: a pull request sets `platform_order_runner_resume: \"{order_id}\"` "
+                            "in the gateway-runner role, then a role run. The order goes on from its last finished stage."
+                            + (f"\n\nError lines (lines that could hold a secret are left out; the full output is in the journal):\n\n```text\n{detail}\n```" if detail else ""))
+                api.report(order_id, "halted", int(state.get("stage", 1)), state.get("box"))
+            except Exception:
+                pass
+            print(f"platform-order-runner: {order_id}: halted: {reason}")
+            return 1
+        finally:
+            for handle in held:
+                deps["release"](handle)
+    return 0
+
+
+# ---- The host wiring (run) ---------------------------------------------------
+
+ROLE_SELF = f"{TOOLS}/sbin/platform-role-self"
+# Host locks of the workers, in platform-role-self's lock folder: one lease
+# for each order and account in work (leases), and one for stage 5.
+CONSOLE_LOCK = "order-runner-console"
+# What each repo needs: the code repo is read, the tracker gets the Deploy
+# record, the data repo gets the one-file pull request. One repo with two
+# roles gets both (repo_permissions).
+ROLE_PERMISSIONS = {
+    "code": {"contents": "read"},
+    "tracker": {"issues": "write"},
+    "data": {"contents": "write", "pull_requests": "write", "checks": "read"},
+}
+
+
+def repo_permissions(repos: dict, repo: str) -> dict:
+    """The token permissions for one repo: those of each role it has."""
+    out = {}
+    for role, name in repos.items():
+        if name == repo:
+            for key, level in ROLE_PERMISSIONS[role].items():
+                if out.get(key) != "write":
+                    out[key] = level
+    if not out:
+        raise Refused("a GitHub call to a repo that runner.json does not name")
+    return out
+
+
+def configure(repos: dict) -> None:
+    """Point the Deploy record and the customer file at runner.json's repos."""
+    global TRACKER, DATA
+    if repos.get("code") != REPO:
+        raise Refused("unexpected source repository")
+    TRACKER, DATA = repos["tracker"], repos["data"]
+
+
+def load_module(name: str, path: str):
+    import importlib.machinery
+    import importlib.util
+    loader = importlib.machinery.SourceFileLoader(name, path)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
+    loader.exec_module(module)
+    return module
+
+
+def run_fixed_grant(req, dest, sha, deps):
+    """Use only grant terms and inventory already reviewed onto main.
+
+    A per-slot full change-set digest binds the operator's total monthly
+    quote to the plan; a different plan needs a new review, never a guess.
+    """
+    import hashlib
+    from pathlib import Path
+    gid, box = req["grant_id"], req["box"]
+    if not UUID.fullmatch(gid) or not BOX_ID.fullmatch(box):
+        raise Refused("invalid grant selector")
+    def reviewed(_):
+        if deps["main"]() != sha or os.path.exists(deps["halt"]):
+            raise Refused("main moved or runner halted")
+        grant = json.loads((Path(dest) / "config" / "fixed-grants" / (gid + ".json")).read_text())
+        if type(grant["deploy"]) is not int or grant["deploy"] < 1:
+            raise Refused("invalid grant Deploy record")
+        issue = deps["gh"]("GET", f"/repos/{TRACKER}/issues/{grant['deploy']}")
+        if ("pull_request" in issue or issue.get("state") != "open"
+                or "deploy" not in [label.get("name") for label in issue.get("labels", [])]
+                or f"<!-- fixed-grant:{gid} -->" not in (issue.get("body") or "").splitlines()):
+            raise Refused("missing open grant Deploy record")
+        return grant
+    grant = reviewed(gid)
+    def inventory(account):
+        folder = Path(dest) / CUSTOMERS
+        existing = (folder / (account + ".yaml")).read_text()
+        check_pair(dest, existing)
+        if parse(existing, account).get(box) != {"grant": gid, "agent_name": grant["slots"][box]}:
+            raise Refused("slot absent from reviewed inventory")
+        for other in folder.glob("*.yaml"):
+            if other.stem != account and (other.stem == box or
+                    re.search(rf"^  {box}:", other.read_text(), re.M)):
+                raise Refused("duplicate inventory slot")
+        return existing, used_box_ids(folder)
+    tofu, stack = deps["tofu"], box_state(box)
+    def prepare(account, slot, rendered):
+        tofu(dest, stack, "init", "-input=false", "-lockfile=readonly", "-no-color")
+        name, plan = saved_plan(tofu, dest, stack, f"grant-{gid}-{box}", deps["state"])
+        digest = hashlib.sha256(json.dumps(plan["resource_changes"], sort_keys=True,
+                                           separators=(",", ":")).encode()).hexdigest()
+        quote = grant["quotes"][box]
+        if digest != quote["changes_sha256"]:
+            raise Refused("plan does not match the operator-reviewed quote")
+        return plan, quote["monthly_usd_cents"], name
+    def apply(name):
+        tofu(dest, stack, "apply", "-input=false", "-no-color", name)
+    def verify_host():
+        tofu(dest, stack, "init", "-input=false", "-lockfile=readonly", "-no-color")
+        _, after = saved_plan(tofu, dest, stack, f"grant-{gid}-{box}-after", deps["state"])
+        if changes(after):
+            raise Refused("grant plan not empty after apply")
+    def list_current():
+        with deps["console_lock"]():
+            current_sha = deps["main"]()
+            with deps["checkout"](current_sha) as tree:
+                latest = Path(tree) / "config" / "fixed-grants" / (gid + ".json")
+                if json.loads(latest.read_text()) != grant:
+                    raise Refused("grant changed while waiting for console lock")
+                path = Path(tree) / CUSTOMERS / (grant["account"] + ".yaml")
+                if parse(path.read_text(), grant["account"]).get(box) != {
+                        "grant": gid, "agent_name": grant["slots"][box]}:
+                    raise Refused("slot changed on main")
+            with console_tree(deps) as (code_tree, code, _):
+                still = (lambda: deps["console_applied"]() == code) if "console_applied" in deps else (lambda: True)
+                list_box(tofu, code_tree, f"grant-{gid}-{box}", box, grant["account"], deps["state"], still)
+    def gateway(mode):
+        if deps["gateway"](mode, box, sha):
+            raise Refused("grant gateway build or restore test failed")
+    setup = (verify_host, list_current,
+             lambda: deps["keycloak_new_box"](grant["account"], box, grant["recipient"]),
+             lambda: deps["backup_key"](box, sha), lambda: gateway("apply"),
+             lambda: gateway("restore-test"),
+             lambda: comment(deps["gh"], grant["deploy"], f"Fixed grant {gid}, slot {box}, at {sha}: restore test passed."))
+    return tick({"grant": dict(reviewed=reviewed, owner=lambda account: grant["recipient"]
+                               if deps["owner"](account, grant["recipient"]) is True else None,
+                               inventory=inventory, clock=time.time, prepare=prepare, apply=apply, setup=setup,
+                               ledger=os.path.join(deps["state"], "grant-reservations.sqlite"))},
+                dest, sha, grant_request=req)
+
+
+def run_once(grant_request=None) -> int:
+    """One worker's tick on prod-forge-gateway, once every gate holds (main)."""
+    import secrets
+    import subprocess
+    import tempfile
+    import urllib.error
+
+    rs = load_module("platform_role_self", ROLE_SELF)
+    role = None
+    try:
+        role = rs.host_lock(rs.ROLE_LOCK, shared=True, lock_dir=rs.LOCK_DIR)
+        if tools_moved():
+            print("platform-order-runner: a role run moved the tools while this tick waited; the next tick runs the new ones")
+            return 0
+        with open(rs.CONFIG) as f:
+            if json.load(f)["repo"] != REPO:
+                raise Refused("unexpected source repository")
+        token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
+        plan_source = rs.load("platform_plan_source", f"{rs.LIBEXEC}/platform-plan-source")
+        pcg = load_module("platform_customer_gateway", GATEWAY_JOB)
+        try:
+            repos = token_tool.repos()
+        except ValueError as error:
+            raise Refused(str(error)) from None
+        configure(repos)
+        import time
+        minted = {}
+
+        def fresh_token(repo=REPO):
+            # One token for each repo, with that repo's permissions. An
+            # installation token lasts one hour; a build can take longer.
+            held = minted.get(repo)
+            if held is None or time.monotonic() - held["at"] > 40 * 60:
+                held = minted[repo] = {"token": token_tool.installation_token(
+                    repo_permissions(repos, repo), repo.split("/", 1)[1]), "at": time.monotonic()}
+            return held["token"]
+
+        def gh(method, path, body=None):
+            m = re.match(r"/repos/([^/?]+/[^/?]+)/", path)
+            if not m:
+                raise Refused("a GitHub call outside the named repos")
+            try:
+                return token_tool.github(method, path, fresh_token(m.group(1)), body)
+            except urllib.error.HTTPError as error:
+                raise HTTPError(error.code) from None
+
+        def unpack(sha, dest):
+            with plan_source.tarball(REPO, fresh_token(), sha) as stream:
+                base = REPO.replace("/", "-")
+                rs.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+
+        @contextlib.contextmanager
+        def checkout(sha, data=None):
+            # The code of sha; with data, the customer files of that commit over it.
+            with tempfile.TemporaryDirectory(prefix="order-runner-", dir=rs.LOCK_DIR) as dest:
+                unpack(sha, dest)
+                if data and data != sha:
+                    with tempfile.TemporaryDirectory(prefix="order-runner-data-", dir=rs.LOCK_DIR) as other:
+                        unpack(data, other)
+                        overlay_customers(dest, other)
+                yield dest
+
+        api = stripe = progress = None
+        if grant_request is None:
+            with open(RUNNER_API_TOKEN) as f:
+                token = json.load(f)
+            api = RunnerAPI(token)
+            progress = Progress(api, progress_key(token), STATE)
+            with open(STRIPE_KEY) as f:
+                stripe = stripe_reader(f.read().strip())
+
+        def owner(account, uid):
+            try:
+                if uid is None:
+                    return pcg.keycloak_named_owner(account)
+                return pcg.keycloak_is_owner(account, uid)
+            except ValueError as error:
+                raise Refused(str(error)) from None
+
+        def router(box, account, sku, dest):
+            if not os.path.exists(CLAWROUTER_ENABLED):
+                return "not enabled yet; the box has no router key (platform-clawrouter)"
+            env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8", "PLATFORM_CHECKOUT": dest}
+            done = subprocess.run([CLAWROUTER_JOB, "ensure-box", box, account, sku], env=env,
+                                  stdin=subprocess.DEVNULL, capture_output=True, text=True)
+            if done.returncode:
+                raise Refused("platform-clawrouter ensure-box failed")
+            return done.stdout.strip().removeprefix("platform-clawrouter: ")
+
+        slowest = []
+
+        def gateway(mode, box, sha, data=None):
+            env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}
+            more = ["--data", data] if data and data != sha else []
+            return gateway_run([GATEWAY_JOB, mode, box, sha, *more], env, mode, slowest)
+
+        def backup_key(box, sha):
+            env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}
+            standing_backup_key(box, sha, lambda argv: subprocess.run(argv, env=env, stdin=subprocess.DEVNULL).returncode)
+
+        def lease(name):
+            # Held by another worker: not a wait, the worker takes another order.
+            try:
+                return rs.host_lock(name, wait=0)
+            except rs.Refused:
+                return None
+
+        @contextlib.contextmanager
+        def console_lock():
+            # Never a wait: this worker holds the role lock shared, and a wait
+            # here would hold a role run back for no work. The order goes on
+            # at a later pass.
+            try:
+                fd = rs.host_lock(CONSOLE_LOCK, wait=0)
+            except rs.Refused:
+                raise Wait("another order has the tofu/console stage") from None
+            try:
+                yield
+            finally:
+                os.close(fd)
+
+        def newest_main():
+            return rs.resolve(token_tool.github, REPO, fresh_token(), "main")
+
+        alphabet = ALPHABET
+        deps = {
+            "api": api, "progress": progress, "gh": gh, "stripe": stripe, "owner": owner, "state": STATE, "halt": HALT,
+            "choose": lambda: "".join(secrets.choice(alphabet) for _ in range(5)),
+            "checkout": checkout, "tofu": tofu_runner(), "keycloak_new_box": pcg.keycloak_new_box,
+            "backup_key": backup_key, "gateway": gateway, "router": router,
+            "lease": lease, "release": os.close, "console_lock": console_lock, "main": newest_main,
+            "cut": lambda: read_commit(ORDER_CUT), "console_applied": lambda: read_commit(CONSOLE_APPLIED),
+            "soon_for": SOON_FOR, "sleep": time.sleep, "clock": time.monotonic, "slowest": lambda: list(slowest),
+        }
+        main_sha = newest_main()
+        with contextlib.ExitStack() as stack:
+            tree = []
+
+            def root():
+                # Once, and only when a worker takes an order.
+                if not tree:
+                    tree.append(stack.enter_context(checkout(main_sha)))
+                return tree[0]
+
+            if grant_request is not None:
+                return run_fixed_grant(grant_request, root(), main_sha, deps)
+            return tick(deps, root, main_sha)
+    except Exception as error:
+        # Before any order started: GitHub, the lock, a key file. No halt;
+        # the next tick tries again. Type only: errors can carry secrets.
+        reason = str(error) if isinstance(error, Refused) else type(error).__name__
+        print(f"platform-order-runner: stopped before an order: {reason}")
+        return 1
+    finally:
+        if role is not None:
+            os.close(role)
+
+
+# ---- Gates -------------------------------------------------------------------
+
+def preflight(root: str = "/", *, grant=False) -> list:
+    """The reasons the runner cannot run now. Empty means every gate holds."""
+    def at(path):
+        return os.path.join(root, path.lstrip("/"))
+
+    blocked = []
+    if not os.path.exists(at(ENABLED)):
+        blocked.append("not enabled: no activation Deploy record has made " + ENABLED)
+    if os.path.exists(at(HALT)):
+        blocked.append("halted: a surprise or a person set " + HALT)
+    if not grant and not os.path.isfile(at(RUNNER_API_TOKEN)):
+        blocked.append("no Access service token for the console runner API")
+    if not grant and not os.path.isfile(at(STRIPE_KEY)):
+        blocked.append("no read-only Stripe key for re-checking a payment")
+    try:
+        with open(at(TOFU)) as f:
+            admitted = "PLATFORM_TOFU_JOB=order-runner" in f.read()
+    except OSError:
+        admitted = False
+    if not admitted:
+        blocked.append("platform-tofu does not admit the order-runner job")
+    # Stage 7 waits for an attended mint (attended_backup_key) until the
+    # standing minter is on (standing_backup_key): not a gate.
+    return blocked
+
+
+def main(argv: list) -> int:
+    grant = len(argv) == 4 and argv[1] == "grant" and UUID.fullmatch(argv[2]) and BOX_ID.fullmatch(argv[3])
+    resuming = len(argv) == 3 and argv[1] == "resume" and (argv[2] in HALT_TAGS or UUID.fullmatch(argv[2]))
+    if not grant and not resuming and (len(argv) != 2 or argv[1] not in ("preflight", "run", "status", "halt")):
+        print(__doc__.split("\n\n")[1], file=sys.stderr)
+        return 2
+    if os.geteuid() != 0:
+        print("platform-order-runner: root only", file=sys.stderr)
+        return 2
+    mode = argv[1]
+    if mode in ("halt", "status", "resume"):
+        try:
+            with open(RUNNER_API_TOKEN) as f:
+                token = json.load(f)
+            api = RunnerAPI(token)
+        except (OSError, ValueError, Refused) as error:
+            api = token = None
+            if mode == "resume" and isinstance(error, FileNotFoundError):
+                # Not activated yet (a new or rebuilt gateway): no stop to lift.
+                print("platform-order-runner: resume: the runner has no API token yet: nothing to resume")
+                return 0
+            if mode != "halt":
+                print(f"platform-order-runner: no runner API: {type(error).__name__}", file=sys.stderr)
+                return 1
+    if mode == "halt":
+        halt(STATE, HALT, "manual", api)
+        print("halted: no worker starts an order until a role run with platform_order_runner_resume naming the tag manual")
+        return 0
+    if mode == "status":
+        try:
+            rows = api.orders()
+        except HTTPError as error:
+            print(f"platform-order-runner: the runner API answered {error.status}", file=sys.stderr)
+            return 1
+        print(json.dumps({"halted": os.path.exists(HALT) or api.latch is not None, "latch": api.latch,
+                          "stopped_orders": api.halted,
+                          "orders": [{"order_id": r.get("order_id"), "runner": r.get("runner")}
+                                     for r in rows if isinstance(r, dict)]}))
+        return 0
+    if mode == "resume":
+        try:
+            print("platform-order-runner: resume: " + resume(
+                {"api": api, "progress": Progress(api, progress_key(token), STATE)}, argv[2]))
+        except (Refused, HTTPError, Wait) as error:
+            print(f"platform-order-runner: resume refused: {error}", file=sys.stderr)
+            return 1
+        return 0
+    blocked = preflight(grant=True) if grant else preflight()
+    for reason in blocked:
+        print("blocked: " + reason)
+    if blocked:
+        return 3
+    print("preflight: every gate holds")
+    if mode == "preflight":
+        return 0
+    return run_once({"grant_id": argv[2], "box": argv[3]}) if grant else run_once()
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

@@ -64,9 +64,18 @@ describe('Agents page', () => {
     await expect.element(open).toHaveAttribute('target', '_blank')
   })
 
-  it('opens backups for the selected agent from its menu', async () => {
+  it('changes the mascot from the agent menu, which has no backup or update item', async () => {
+    const put = vi.fn(async (_url: string, init?: RequestInit) =>
+      Response.json(JSON.parse(String(init?.body)))
+    )
+    vi.stubGlobal('fetch', put)
     const s = await renderRoute('/agents', {
-      claws,
+      claws: [
+        {
+          ...claws[0],
+          appearance: { style: 'pixel', palette: 'blue', mascot: 'cat' },
+        },
+      ],
       backups: [
         {
           claw: 'acme',
@@ -79,11 +88,32 @@ describe('Agents page', () => {
       ],
     })
     await s.getByRole('button', { name: 'More for Acme assistant' }).click()
-    await s.getByRole('menuitem', { name: 'View backups' }).click()
     await expect
-      .element(s.getByRole('button', { name: 'Back up now' }))
+      .element(s.getByRole('menuitem', { name: 'Support access' }))
       .toBeVisible()
-    expect(s.router.state.location.pathname).toBe('/agents')
+    expect(
+      s.getByRole('menuitem', { name: 'View backups' }).elements()
+    ).toHaveLength(0)
+    expect(
+      s.getByRole('menuitem', { name: 'Update OpenClaw' }).elements()
+    ).toHaveLength(0)
+    await s.getByRole('menuitem', { name: 'Change mascot' }).click()
+    await expect
+      .element(s.getByRole('radio', { name: 'Cat' }))
+      .toHaveAttribute('aria-checked', 'true')
+    await s.getByRole('radio', { name: 'Owl' }).click()
+    await expect.element(s.getByRole('dialog')).not.toBeInTheDocument()
+    expect(put).toHaveBeenCalledWith(
+      '/api/claws/acme/mascot',
+      expect.objectContaining({ method: 'PUT', body: '{"mascot":"owl"}' })
+    )
+    await expect
+      .poll(() =>
+        s.container
+          .querySelector('canvas[data-mascot]')
+          ?.getAttribute('data-mascot')
+      )
+      .toBe('owl')
   })
 
   it('offers no management menu on an agent the person does not manage', async () => {
@@ -96,7 +126,7 @@ describe('Agents page', () => {
       .not.toBeInTheDocument()
   })
 
-  it('shows a running update and offers no second one meanwhile', async () => {
+  it('shows a running update on the card', async () => {
     const box = {
       claw: 'acme',
       label: 'Acme assistant',
@@ -116,11 +146,6 @@ describe('Agents page', () => {
       ],
     })
     await expect.element(s.getByText('OpenClaw update running')).toBeVisible()
-    await s.getByRole('button', { name: 'More for Acme assistant' }).click()
-    // One job at a time: no second update while this one runs.
-    await expect
-      .element(s.getByRole('menuitem', { name: 'Update OpenClaw' }))
-      .toHaveAttribute('aria-disabled', 'true')
   })
 
   it('tells a person with no agents how to get one', async () => {

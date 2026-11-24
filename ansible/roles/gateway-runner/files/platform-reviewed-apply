@@ -12,7 +12,11 @@ The #1534 own-state apply accepts only tofu/customers@box-c235hc and 0/1.
 The #1722 hooks apply runs in the own state of one built box, at exactly 1 add
 and 1 change: the DNS record of <box>-hooks.arcforge.space and the one tunnel
 ingress rule for HubSpot's signed webhooks (path ^/hubspot/webhook$ to the
-Gateway on loopback). Every other row, field or value change stops the run.
+Gateway on loopback). #1783: or 1 add and 0 change, the DNS record only, for
+a box built before every box had a hooks host (the name alone has no route).
+Every other row, field or value change stops the run.
+The shared tofu/customers apply may also create the hooks DNS record of a box
+in SHARED_HOOKS (#1783), checked the same way; its other rows stay Access only.
 It adds the existing support policy to the existing SSH application, preserving
 the build attachment and every other field. No Control UI or host change passes.
 
@@ -103,6 +107,10 @@ APPLIED_DIR = "/var/lib/platform-tofu-applied"
 HOOKS_STACK = re.compile(r"tofu/customers@box-([bc][0-9abcdefghjkmnpqrstvwxyz]{5})")
 HOOKS_ZONE = "arcforge.space"
 HOOKS_RULE = {"path": "^/hubspot/webhook$", "service": "http://localhost:18789"}
+# #1783: boxes of the shared state built before every box had a <box>-hooks
+# host. Their one hooks DNS record is the only non-Access row the shared
+# tofu/customers apply may create (the host alone has no route to the box).
+SHARED_HOOKS = ("c0test",)
 # Stacks of the count mode: their plan route has no read-only provider key yet.
 COUNT_STACKS = ("tofu/keycloak", "tofu/keycloak-host")
 # The only imports an apply may carry: a fixed address list for each stack.
@@ -317,7 +325,7 @@ def counts(plan: dict, stack: str = "") -> tuple[int, int]:
                         != {"id": matches[0], "precedence": 2}):
                 raise Refused("support activation must preserve build and add only the existing support policy; shape="
                               + support_policy_shape(policies, after.get("policies"), matches))
-        if stack in ONLY_TYPES and row.get("type") not in ONLY_TYPES[stack]:
+        if stack in ONLY_TYPES and row.get("type") not in ONLY_TYPES[stack] and not shared_hooks_record(stack, row, actions):
             raise Refused(f"the plan changes {row['address']}; this stack's apply changes only {', '.join(ONLY_TYPES[stack])}")
         if len(actions) == 1 and (row["address"], actions[0]) in RETIRED.get(stack, ()) and body.get("importing") is None:
             continue
@@ -337,7 +345,7 @@ def own_state(stack: str) -> bool:
 
 
 def hooks_counts(plan: dict, stack: str) -> tuple[int, int]:
-    """(1, 1) for exactly the hooks host of this box, (0, 0) for an empty plan, else Refused.
+    """(1, 1) for exactly the hooks host and route of this box, (1, 0) for the host only, (0, 0) for an empty plan, else Refused.
 
     The create is the box edge's DNS record for <box>-hooks.<zone>, a proxied
     CNAME to the box's own tunnel. The update is the box's tunnel config, where
@@ -369,13 +377,7 @@ def hooks_counts(plan: dict, stack: str) -> tuple[int, int]:
         later = body.get("after_unknown") or {}
         if (actions == ["create"] and prefix and row.get("type") == "cloudflare_dns_record"
                 and address == prefix[0] + f'cloudflare_dns_record.gateway["{host}"]'):
-            # A new record always has provider-computed fields (id, created_on,
-            # and so on) unknown until apply. Only the four checked fields must be known.
-            if (not isinstance(later, dict) or any(unknown(later.get(k)) for k in ("name", "type", "proxied", "content"))
-                    or not isinstance(after, dict) or after.get("name") != host or after.get("type") != "CNAME"
-                    or after.get("proxied") is not True
-                    or not str(after.get("content", "")).endswith(".cfargotunnel.com")):
-                raise Refused(f"the hooks DNS record {address} is not a proxied CNAME to the box tunnel")
+            hooks_dns_record(row, host)
             add += 1
             continue
         tunnel = (actions == ["update"] and prefix
@@ -408,9 +410,42 @@ def hooks_counts(plan: dict, stack: str) -> tuple[int, int]:
             change += 1
             continue
         raise Refused(f"the plan has {actions} for {address}; the hooks apply changes only the hooks DNS record and tunnel rule")
-    if (add, change) not in ((0, 0), (1, 1)):
-        raise Refused(f"the hooks plan is {add} add, {change} change, not 1/1")
+    # 1/0 (#1783): a box built before every box had a hooks host gets the
+    # name only. With no webhook plugin on, the tunnel config does not change,
+    # so the name has no route to the box.
+    if (add, change) not in ((0, 0), (1, 0), (1, 1)):
+        raise Refused(f"the hooks plan is {add} add, {change} change, not 1/1 or 1/0")
     return add, change
+
+
+def hooks_dns_record(row: dict, host: str) -> None:
+    """Refused unless the create is a proxied CNAME named host, to a Cloudflare tunnel.
+
+    A new record always has provider-computed fields (id, created_on, and so
+    on) unknown until apply. Only the four checked fields must be known.
+    """
+    def unknown(value):
+        return any(unknown(v) for v in value.values()) if isinstance(value, dict) else (
+            any(unknown(v) for v in value) if isinstance(value, list) else value is True)
+    body = row["change"]
+    after, later = body.get("after"), body.get("after_unknown") or {}
+    if (not isinstance(later, dict) or any(unknown(later.get(k)) for k in ("name", "type", "proxied", "content"))
+            or not isinstance(after, dict) or after.get("name") != host or after.get("type") != "CNAME"
+            or after.get("proxied") is not True
+            or not str(after.get("content", "")).endswith(".cfargotunnel.com")):
+        raise Refused(f"the hooks DNS record {row['address']} is not a proxied CNAME to the box tunnel")
+
+
+def shared_hooks_record(stack: str, row: dict, actions: list) -> bool:
+    """True for the create of a SHARED_HOOKS box's hooks DNS record in the shared tofu/customers state."""
+    if stack != "tofu/customers" or actions != ["create"] or row.get("type") != "cloudflare_dns_record":
+        return False
+    for box in SHARED_HOOKS:
+        host = f"{box}-hooks.{HOOKS_ZONE}"
+        if row["address"] == f'module.gateway["{box}"].module.edge.cloudflare_dns_record.gateway["{host}"]':
+            hooks_dns_record(row, host)
+            return True
+    return False
 
 
 def tofu(dest: str, stack: str, *args: str, out=None, quiet=False) -> subprocess.CompletedProcess:
@@ -621,12 +656,25 @@ def roboforge_output_plan(dest: str, *, expected: dict | None = None) -> dict:
     if not (isinstance(before, dict) and isinstance(after, dict)
             and set(before) == set(after) == {"c235hc"}
             and isinstance(old := before["c235hc"], dict)
+            and isinstance(new := after["c235hc"], dict)
             and old.get("account") == "c235hc" and old.get("host") == host
             and old.get("ssh_hostname") == "c235hc-ssh.arcforge.space"
             and "linode_id" in old and old["linode_id"] is None
-            and old.get("server_id") is None
-            and after["c235hc"] == {**old, "server_id": instance_ids[0]}):
+            and old.get("server_id") is None):
         raise Refused("RoboForge output plan does not restore only the missing instance ID")
+    # #1676: the saved output predates fields that the code added since
+    # (hooks_hostname, #1721). A new field may appear only empty; every
+    # existing field must stay as it is, except the restored server_id.
+    def names(keys):
+        return ", ".join(sorted(k if re.fullmatch(r"[a-z_]{1,64}", k) else "unnamed" for k in keys)) or "none"
+    added = set(new) - set(old)
+    missing = set(old) - set(new)
+    filled = {k for k in added if k != "server_id" and new[k] not in ("", None)}
+    changed = {k for k in set(old) & set(new) if k != "server_id" and new[k] != old[k]}
+    if missing or filled or changed or new.get("server_id") != instance_ids[0]:
+        raise Refused("RoboForge output plan does not restore only the missing instance ID: "
+                      f"removed {names(missing)}; new non-empty {names(filled)}; changed {names(changed)}; "
+                      f"server_id {'matches' if new.get('server_id') == instance_ids[0] else 'differs'}")
     return after
 
 

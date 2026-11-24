@@ -39,6 +39,7 @@ import {
 import { handleAccounts } from './routes/accounts'
 import { handleActivity } from './routes/activity'
 import { claimAdoptedOrders, handleAdoptions } from './routes/adoptions'
+import { handleAppearance } from './routes/appearance'
 import { handleBackups, IMPORT_PART, IMPORT_PART_BYTES } from './routes/backups'
 import { handleBilling } from './routes/billing'
 import { boxesOn, handleBoxes } from './routes/boxes'
@@ -55,6 +56,8 @@ import { handleStepUp } from './routes/step-up'
 import { handleSupport } from './routes/support'
 import { handleSupportAccess } from './routes/support-access'
 import { handleTeam } from './routes/team'
+import { handleTicketAccess } from './routes/ticket-access'
+import { handleTickets } from './routes/tickets'
 import { handleRunner, type RunnerEnv } from './runner'
 import { handleSignOut } from './sign-out'
 import { STEP_UP_PREFIX, staffRoleOf, stepUpFresh } from './staff'
@@ -106,11 +109,14 @@ const routes: Route[] = [
   handleBoxes,
   handleSupport,
   handleSupportAccess,
+  handleTickets,
+  handleTicketAccess,
   handleBackups,
   handleDevices,
   handleConnectorSettings,
   handleMeAccount,
   handleLocalGateways,
+  handleAppearance,
 ]
 
 const MAX_BODY = 8 * 1024

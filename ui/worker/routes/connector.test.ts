@@ -52,7 +52,12 @@ beforeAll(async () => {
     'CHECKOUT_DB',
     'connector-d1'
   )) as unknown as D1Database
-  for (const file of ['0003_account_audit.sql', '0019_box_connector.sql']) {
+  for (const file of [
+    '0003_account_audit.sql',
+    '0019_box_connector.sql',
+    '0020_support_tickets.sql',
+    '0021_ticket_agent_access.sql',
+  ]) {
     const sql = readFileSync(`worker/migrations/${file}`, 'utf8').replace(
       /^--.*$/gm,
       ''
@@ -312,6 +317,15 @@ describe('box connector contract', () => {
       )
       expect(res.status).toBe(400)
     }
+  })
+
+  it('sends ticket calls on with the box from the token', async () => {
+    expect((await box('unknown.access', '/api/connector/tickets')).status).toBe(
+      403
+    )
+    const res = await box('sales.access', '/api/connector/tickets')
+    expect(res.status).toBe(200)
+    expect(((await res.json()) as { box: string }).box).toBe('b4x9tz')
   })
 
   it('answers 404 until the connector app exists', async () => {

@@ -5,12 +5,15 @@
 //   GET  /api/connector/wanted?after=<version>  the box's wanted state, or
 //                                               204 when it has nothing newer
 //   POST /api/connector/report                  what the box has now
+//   /api/connector/tickets*                     the agent's ticket tools
+//                                               (connector-tickets.ts)
 //
 // Each box has its own Cloudflare Access service token on the connector
 // Access app. The Worker checks the token (access.ts serviceClientId) and
 // finds the box by its client ID in box_connectors. A token reaches only
 // its own box: the box is never in the path. No row, no box.
 import { AccessError, serviceClientId } from './access'
+import { handleConnectorTickets } from './connector-tickets'
 import { ContractError, parseReport } from './connector/contract'
 import {
   keepReport,
@@ -25,6 +28,7 @@ export interface ConnectorEnv {
   // The connector Access app's audience. Unset: the API answers 404.
   CONNECTOR_ACCESS_AUD?: string
   CHECKOUT_DB?: D1Database
+  CLAWS: KVNamespace
 }
 
 // A report is a few short fields and a heartbeat.
@@ -55,6 +59,8 @@ export async function handleConnector(
   if (!row) return json({ error: 'forbidden' }, 403)
   const box = row.box_id
   const url = new URL(request.url)
+  if (url.pathname.startsWith('/api/connector/tickets'))
+    return handleConnectorTickets(request, db, box, env.CLAWS)
 
   if (url.pathname === '/api/connector/wanted') {
     if (request.method !== 'GET')

@@ -11,6 +11,7 @@
         { "subscriptionType": "object.creation", "objectType": "call", "active": true },
         { "subscriptionType": "object.propertyChange", "objectType": "call", "propertyName": "hs_call_has_transcript", "active": true },
         { "subscriptionType": "object.propertyChange", "objectType": "call", "propertyName": "hs_call_body", "active": true },
+        { "subscriptionType": "object.propertyChange", "objectType": "call", "propertyName": "hs_call_summary", "active": true },
         { "subscriptionType": "object.creation", "objectType": "note", "active": true }
       ]
     }

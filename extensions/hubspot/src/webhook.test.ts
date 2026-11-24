@@ -58,3 +58,12 @@ describe("HubSpot webhook", () => {
     const res2 = response(); await off(request("[]", {}), res2); expect(res2.statusCode).toBe(503);
   });
 });
+describe("follow-up without a transcript", () => {
+  it("tells the agent to use the call notes and summary, and to check the source note before it creates", async () => {
+    const { followUpMessage } = await import("./webhook.js");
+    const text = followUpMessage({ kind: "call", objectId: "11", reasons: ["object.creation"] });
+    expect(text).toContain("hs_call_summary");
+    expect(text).toContain("Tasks made from call");
+    expect(text).not.toContain("If it has no transcript yet, stop");
+  });
+});

@@ -545,6 +545,37 @@ class ToolShelf(unittest.TestCase):
             item for item in tools if item['dest'] == 'platform-customer-gateway')).read_bytes())
         self.assertEqual(pin.read_bytes(), old_pin)
         self.assertRegex(host.run(repo, batch11, play), r"changed=0\s")
+        # Release 12 starts from the batch-11 shelf: the hooks name of the older boxes (#1783).
+        batch11_shelf = current.resolve()
+        batch12 = {**selected, "platform_runner_release": "c235hc-gateway-batch-12"}
+        host.run(repo, batch12, play)
+        self.assertEqual(
+            {f"{sub(item)}/{item['dest']}" for item in tools
+             if host.shelf(host.current(), item).read_bytes()
+             != (batch11_shelf / sub(item) / item['dest']).read_bytes()},
+            {"sbin/platform-reviewed-apply"},
+        )
+        self.assertEqual(host.current(), "f50c8f29ca67b22936499fdbaa4bd109b026269f")
+        self.assertIn(b"SHARED_HOOKS", host.shelf(host.current(), next(
+            item for item in tools if item['dest'] == 'platform-reviewed-apply')).read_bytes())
+        self.assertEqual(pin.read_bytes(), old_pin)
+        self.assertRegex(host.run(repo, batch12, play), r"changed=0\s")
+        # Release 14 starts from the batch-13 shelf: the rebuildable gateway (#1785).
+        host.run(repo, {**selected, "platform_runner_release": "c235hc-gateway-batch-13"}, play)
+        batch13_shelf = current.resolve()
+        batch14 = {**selected, "platform_runner_release": "c235hc-gateway-batch-14"}
+        host.run(repo, batch14, play)
+        self.assertEqual(
+            {f"{sub(item)}/{item['dest']}" for item in tools
+             if host.shelf(host.current(), item).read_bytes()
+             != (batch13_shelf / sub(item) / item['dest']).read_bytes()},
+            {"libexec/platform-runner/platform-order-runner", "libexec/platform-runner/platform-box-users-sync"},
+        )
+        self.assertEqual(host.current(), "0ac2e3f3744c724f54485303cb172e3024115d2b")
+        self.assertIn(b"def resume(", host.shelf(host.current(), next(
+            item for item in tools if item['dest'] == 'platform-order-runner')).read_bytes())
+        self.assertEqual(pin.read_bytes(), old_pin)
+        self.assertRegex(host.run(repo, batch14, play), r"changed=0\s")
         current.unlink()
         current.symlink_to(clawhub)
         audit = {**selected, "platform_runner_release": "bubblewrap-audit-1628"}
