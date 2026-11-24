@@ -8,6 +8,7 @@
     "auth": {
       "type": "static",
       "requiredScopes": [
+        "oauth",
         "crm.objects.contacts.read",
         "crm.objects.contacts.write",
         "crm.objects.companies.read",
@@ -17,7 +18,21 @@
         "tickets",
         "crm.objects.owners.read",
         "crm.extensions_calling_transcripts.read"
-      ]
+      ],
+      "optionalScopes": [],
+      "conditionallyRequiredScopes": []
+    },
+    "permittedUrls": {
+      "fetch": [
+        "https://api.hubapi.com"
+      ],
+      "iframe": [],
+      "img": []
+    },
+    "support": {
+      "supportEmail": "support@arcforge.au",
+      "documentationUrl": "https://arcforge.au",
+      "supportUrl": "https://arcforge.au"
     }
   }
 }
