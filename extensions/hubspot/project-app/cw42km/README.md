@@ -18,10 +18,20 @@ The files follow HubSpot's own 2026.09 static private app and webhooks
 templates (github.com/HubSpot/hubspot-project-components): the `oauth`
 scope, `permittedUrls` and `support` are in those templates.
 
-Scopes: the owner asked for the widest app, so `requiredScopes` holds every
-scope HubSpot lists as available on all account tiers, except legacy and
-deprecated scopes, `settings.billing.write`, the partner scopes and the
-sensitive-data scopes. Static auth honours required scopes only, so a scope
-that needs a higher tier (Pro or Enterprise: sequences, leads, custom objects,
-campaigns, sensitive data) would block the install; add those only when the
-account has that tier.
+Scopes: the owner asked for the widest app. Static auth takes required scopes
+only, and one scope the portal will not grant fails the whole browser install
+with a generic error (seen on build #1 with 91 scopes, 24 Nov 2026). So install
+with `node ../install-widest.mjs cw42km` from the `project-app` folder: it tries
+the tiers wide (60, the file's default), mid (38), core (14) and min (10),
+installs through `hs project install-app` (which prints HubSpot's real error),
+and stops at the first tier that installs.
+
+Left out of every tier: the object-library objects (appointments, courses,
+listings, services; Pro or Enterprise and switched on per portal), hidden
+system files (`files.ui_hidden.*`), `account-info.security.read` (Enterprise
+security log), `cms.domains.*` (Content Hub), `media_bridge.*` and
+`external_integrations.forms.access` (partner integrations), `marketing-email`
+(Marketing Hub), schema writes beyond contacts, companies and deals, the
+duplicate `communication_preferences.read_write`, `settings.billing.write`,
+partner, sensitive-data and paid-tier scopes. Add one back only when the
+portal's plan includes it.
