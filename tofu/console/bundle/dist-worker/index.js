@@ -24055,6 +24055,61 @@ var handleBoxes = /* @__PURE__ */ __name(async (request, ctx) => {
   }
 }, "handleBoxes");
 
+// worker/routes/credits.ts
+var ACCOUNT_ID6 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
+function topUpsFrom(env) {
+  return {
+    packs: /* @__PURE__ */ __name(async () => packs(env).map(({ sku, label, price_cents }) => ({
+      sku,
+      label,
+      price_cents
+    })), "packs"),
+    create: /* @__PURE__ */ __name((input2) => createTopUp(env, input2), "create")
+  };
+}
+__name(topUpsFrom, "topUpsFrom");
+function creditsRoute(topUps) {
+  const route2 = /* @__PURE__ */ __name(async (request, ctx) => {
+    const m = ctx.url.pathname.match(/^\/api\/accounts\/([^/]+)\/topups$/);
+    if (!m) return null;
+    if (!ctx.dir || !ctx.identity.uid)
+      return json({ error: "not connected" }, 404);
+    const accountId = m[1];
+    if (!ACCOUNT_ID6.test(accountId)) throw new HttpError(404, "not found");
+    if (request.method !== "GET" && request.method !== "POST")
+      return json({ error: "method not allowed" }, 405);
+    await authorize(ctx.dir, ctx.identity, accountId, "boxes.buy");
+    try {
+      const port = topUps(ctx);
+      if (request.method === "GET") return json({ packs: await port.packs() });
+      let input2 = null;
+      try {
+        input2 = await request.json();
+      } catch {
+        input2 = null;
+      }
+      if (!input2 || typeof input2 !== "object" || Array.isArray(input2) || Object.keys(input2).some((k) => k !== "sku") || typeof input2.sku !== "string")
+        return json({ error: "Only a credit pack is accepted" }, 400);
+      const made = await port.create({
+        accountId,
+        uid: ctx.identity.uid,
+        sku: input2.sku
+      });
+      await audit(ctx, accountId, "topup.create", made.topup_id);
+      return json(made, 201);
+    } catch (e) {
+      if (e instanceof Rejection) return json({ error: e.message }, e.status);
+      throw e;
+    }
+  }, "route");
+  return route2;
+}
+__name(creditsRoute, "creditsRoute");
+var handleCredits = /* @__PURE__ */ __name((request, ctx) => creditsRoute((c) => topUpsFrom(c.checkout ?? {}))(
+  request,
+  ctx
+), "handleCredits");
+
 // worker/routes/devices.ts
 var ACCOUNT2 = "(c[0-9a-hjkmnp-tv-z]{5})";
 var BOX3 = "([bc][0-9a-hjkmnp-tv-z]{5})";
@@ -24364,61 +24419,6 @@ function deviceReport(value) {
   return out;
 }
 __name(deviceReport, "deviceReport");
-
-// worker/routes/credits.ts
-var ACCOUNT_ID6 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
-function topUpsFrom(env) {
-  return {
-    packs: /* @__PURE__ */ __name(async () => packs(env).map(({ sku, label, price_cents }) => ({
-      sku,
-      label,
-      price_cents
-    })), "packs"),
-    create: /* @__PURE__ */ __name((input2) => createTopUp(env, input2), "create")
-  };
-}
-__name(topUpsFrom, "topUpsFrom");
-function creditsRoute(topUps) {
-  const route2 = /* @__PURE__ */ __name(async (request, ctx) => {
-    const m = ctx.url.pathname.match(/^\/api\/accounts\/([^/]+)\/topups$/);
-    if (!m) return null;
-    if (!ctx.dir || !ctx.identity.uid)
-      return json({ error: "not connected" }, 404);
-    const accountId = m[1];
-    if (!ACCOUNT_ID6.test(accountId)) throw new HttpError(404, "not found");
-    if (request.method !== "GET" && request.method !== "POST")
-      return json({ error: "method not allowed" }, 405);
-    await authorize(ctx.dir, ctx.identity, accountId, "boxes.buy");
-    try {
-      const port = topUps(ctx);
-      if (request.method === "GET") return json({ packs: await port.packs() });
-      let input2 = null;
-      try {
-        input2 = await request.json();
-      } catch {
-        input2 = null;
-      }
-      if (!input2 || typeof input2 !== "object" || Array.isArray(input2) || Object.keys(input2).some((k) => k !== "sku") || typeof input2.sku !== "string")
-        return json({ error: "Only a credit pack is accepted" }, 400);
-      const made = await port.create({
-        accountId,
-        uid: ctx.identity.uid,
-        sku: input2.sku
-      });
-      await audit(ctx, accountId, "topup.create", made.topup_id);
-      return json(made, 201);
-    } catch (e) {
-      if (e instanceof Rejection) return json({ error: e.message }, e.status);
-      throw e;
-    }
-  }, "route");
-  return route2;
-}
-__name(creditsRoute, "creditsRoute");
-var handleCredits = /* @__PURE__ */ __name((request, ctx) => creditsRoute((c) => topUpsFrom(c.checkout ?? {}))(
-  request,
-  ctx
-), "handleCredits");
 
 // worker/routes/grants.ts
 var ACCOUNT_ID7 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
