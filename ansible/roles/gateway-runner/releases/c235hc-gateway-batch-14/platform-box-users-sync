@@ -1,0 +1,334 @@
+#!/usr/bin/python3 -I
+"""Keep each Arc Forge sign-in box's user list in step with Keycloak. Root only.
+
+A systemd timer runs this every few minutes (platform-box-users-sync.timer).
+It takes no argument and no input from any person.
+
+An Owner or admin puts a person on a box, or takes them off, in the Platform
+console. The console writes Keycloak only: the account Organization's groups
+/boxes/<box id>/operate and /administer. This job finds the change and runs
+the box's gateway job, which writes OpenClaw allowUsers and the administrators
+on the box (design review 3.5):
+
+1. the commit of the last gateway role run (REF, which the role writes):
+   a merge deploys nothing, so the code an automatic run uses
+   is the code an operator last cut, never newer main;
+2. every box of every customers/<client id>.yaml with login: arcforge at
+   that commit. A box the order runner built after that role run is synced
+   at the commit its own build ran (the order's gateway_sha, stage 8), so a
+   new box needs no role run for its people: that code already ran on it;
+3. for each box, its two Keycloak lists (platform-customer-gateway's own
+   reader: enabled, verified people only; it fails closed);
+4. when the lists differ from the last lists this job applied to that box,
+   `platform-customer-gateway users <box id> <commit>`.
+
+Arc Forge's own team box is synced the same way, but only while its stack's
+account_access is on at that commit (tofu/work-gateway variables.tf). Its
+box ID and account are platform-customer-gateway's constants, and the run is
+that host's own job: `platform-team-gateway apply <commit>`. Off, or
+unreadable: no run. The maintenance host is not in the console and is not
+synced.
+
+It keeps only a SHA-256 of each box's last applied lists, never an address.
+It prints box IDs and results only. A failed run is tried again with the same
+lists after RETRY seconds, so a broken box is not run on every tick. An empty
+list or a missing group is the gateway job's own refusal: nothing is written.
+To stop it, a role run with platform_box_users_sync_enabled: false stops
+and disables the timer (operators have no root shell).
+"""
+import hashlib
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+
+# The tool shelf this file runs from (/opt/platform-tools/releases/<id>),
+# else /usr/local. A job calls only the tools of its own shelf, so a role run
+# that fills a new shelf never changes the tools of a job that is running.
+def tools_root(path: str) -> str:
+    parts = os.path.realpath(path).split("/")
+    shelf = (len(parts) > 5 and parts[1:4] == ["opt", "platform-tools", "releases"]
+             and len(parts[4]) == 40 and set(parts[4]) <= set("0123456789abcdef"))
+    return "/".join(parts[:5]) if shelf else "/usr/local"
+
+
+TOOLS = tools_root(__file__)
+
+ROLE_SELF = f"{TOOLS}/sbin/platform-role-self"
+GATEWAY_JOB = f"{TOOLS}/sbin/platform-customer-gateway"
+STATE = "/var/lib/platform-box-users-sync"
+# The order runner's own state: one <order id>.json per order (root, 0700).
+ORDERS = "/var/lib/platform-order-runner"
+REF = "/etc/arcforge/platform/box-users-sync.ref"
+LOCK = "box-users-sync"
+RETRY = 3600
+# Part of each customer box's applied digest. Raise it when the users job
+# starts writing something new from the same lists: every customer box then
+# gets one users run at the next tick. 2: the box roles (box-roles.yml), so the
+# buyer of c235hc, who signed in before it existed, gets administrator (#1459).
+# Arc Forge's own boxes are left out: their run is a whole apply.
+USERS_FORM = 2
+CLIENT_ID = re.compile(r"c[a-z0-9]{5}")
+BOX_ID = re.compile(r"[bc][0-9abcdefghjkmnpqrstvwxyz]{5}")
+SHA = re.compile(r"[0-9a-f]{40}")
+
+
+def load(name: str, path: str):
+    loader = importlib.machinery.SourceFileLoader(name, path)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
+    loader.exec_module(module)
+    return module
+
+
+def say(line: str) -> None:
+    print(f"platform-box-users-sync: {line}", file=sys.stderr, flush=True)
+
+
+def arcforge_boxes(client: str, text: str) -> list[str]:
+    """The box IDs of one customer file, or [] when it is not login: arcforge.
+
+    Plain text, as platform-customer-gateway reads it: the top-level login:
+    line, then the keys at two spaces under boxes:. A file with no boxes: map
+    is one box, its client ID.
+    """
+    lines = text.splitlines()
+    logins = [m.group(1) for m in (re.fullmatch(r"login:\s*([a-z_]+)\s*(#.*)?", line) for line in lines) if m]
+    if logins != ["arcforge"]:
+        return []
+    start = next((i for i, line in enumerate(lines) if re.fullmatch(r"boxes:\s*(#.*)?", line)), None)
+    if start is None:
+        return [client]
+    boxes = []
+    for line in lines[start + 1:]:
+        if line.strip() and not line[0].isspace():
+            break
+        m = re.fullmatch(r"  ([a-z0-9]+):\s*(#.*)?", line)
+        if m and BOX_ID.fullmatch(m.group(1)):
+            boxes.append(m.group(1))
+    return boxes
+
+
+def boxes_on_main(github, repo: str, token: str, sha: str) -> list[tuple[str, str]]:
+    """[(account, box)] for every arcforge box in customers/ at the commit."""
+    import base64
+    listing = github("GET", f"/repos/{repo}/contents/customers?ref={sha}", token)
+    out = []
+    for entry in listing if isinstance(listing, list) else []:
+        name = entry.get("name", "") if isinstance(entry, dict) else ""
+        if entry.get("type") != "file" or not name.endswith(".yaml") or not CLIENT_ID.fullmatch(name[:-5]):
+            continue
+        blob = github("GET", f"/repos/{repo}/contents/customers/{name}?ref={sha}", token)
+        text = base64.b64decode(blob.get("content", "")).decode()
+        out += [(name[:-5], box) for box in arcforge_boxes(name[:-5], text)]
+    return out
+
+
+# Arc Forge's own boxes in the console: (stack, the box ID's name in platform-customer-gateway, the host's job).
+INTERNAL = (
+    ("tofu/work-gateway", "TEAM_BOX", f"{TOOLS}/sbin/platform-team-gateway"),
+)
+
+
+def account_access_on(text: str) -> bool:
+    """True when a stack's variables.tf has account_access with default = true.
+
+    Plain text: the one variable "account_access" block, and its one default
+    line. Anything else is off.
+    """
+    blocks = re.findall(r'^variable "account_access" \{\n(.*?)^\}', text, re.S | re.M)
+    if len(blocks) != 1:
+        return False
+    return re.findall(r"^\s*default\s*=\s*(\S+)\s*$", blocks[0], re.M) == ["true"]
+
+
+def internal_boxes(github, repo: str, token: str, sha: str, pcg) -> dict:
+    """{box: (account, job)} for each of our own boxes with account_access on at the commit."""
+    import base64
+    out = {}
+    for stack, name, job in INTERNAL:
+        box, account = getattr(pcg, name, ""), getattr(pcg, "STAFF_ACCOUNT", "")
+        if not BOX_ID.fullmatch(box) or not CLIENT_ID.fullmatch(account):
+            continue
+        try:
+            blob = github("GET", f"/repos/{repo}/contents/{stack}/variables.tf?ref={sha}", token)
+            text = base64.b64decode(blob.get("content", "")).decode()
+        except Exception:  # Unreadable is off: an automatic run needs a clear yes.
+            say(f"{box}: {stack} is unreadable at the commit; not synced")
+            continue
+        if account_access_on(text):
+            out[box] = (account, job)
+    return out
+
+
+def built_boxes(orders: str = ORDERS) -> dict:
+    """{box: (account, commit)} for each box the order runner finished.
+
+    The commit is the one its stage 8 role run used (gateway_sha). Only a
+    finished order (stage 9 done) counts. A file that cannot be read, or has
+    an odd shape, is left out: it gives no run.
+    """
+    out = {}
+    # The runner's note of each built box (built/<box>.json), and its state
+    # files from before the rebuildable gateway (<order>.json), same shape.
+    # A lost note costs nothing: the role run of a rebuild syncs every box.
+    paths = []
+    for folder in (orders, os.path.join(orders, "built")):
+        try:
+            paths += [os.path.join(folder, n) for n in sorted(os.listdir(folder)) if n.endswith(".json")]
+        except OSError:
+            pass
+    for path in paths:
+        try:
+            with open(path) as f:
+                state = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(state, dict) or not isinstance(state.get("done"), list) or 9 not in state["done"]:
+            continue
+        order = state.get("order") if isinstance(state.get("order"), dict) else {}
+        box, account, sha = state.get("box"), order.get("account_id"), state.get("gateway_sha")
+        if (isinstance(box, str) and BOX_ID.fullmatch(box) and isinstance(account, str)
+                and CLIENT_ID.fullmatch(account) and isinstance(sha, str) and SHA.fullmatch(sha)):
+            out[box] = (account, sha)
+    return out
+
+
+def later_boxes(github, repo: str, token: str, known: set, built: dict) -> dict:
+    """{(account, box): commit} for each built box that the role run commit
+    does not list, when its build commit lists it with login: arcforge."""
+    by_commit = {}
+    for box, (account, sha) in built.items():
+        if box not in known:
+            by_commit.setdefault(sha, []).append((account, box))
+    out = {}
+    for sha, pairs in sorted(by_commit.items()):
+        try:
+            listed = set(boxes_on_main(github, repo, token, sha))
+        except Exception:  # GitHub: try again next tick.
+            say(f"{', '.join(b for _, b in pairs)}: build commit {sha[:12]} is unreadable; not synced")
+            continue
+        for pair in pairs:
+            if pair in listed:
+                out[pair] = sha
+    return out
+
+
+def role_commit(path: str = REF) -> str:
+    """The 40-character commit the last role run came from, or ValueError."""
+    try:
+        with open(path) as f:
+            sha = f.read().strip()
+    except OSError:
+        sha = ""
+    if not SHA.fullmatch(sha):
+        raise ValueError(f"{path} holds no role-run commit")
+    return sha
+
+
+def with_form(lists: dict, internal: bool) -> dict:
+    """The lists a customer box's digest covers: USERS_FORM too. Not our own boxes."""
+    return lists if internal else {**lists, "form": USERS_FORM}
+
+
+def digest(lists: dict) -> str:
+    return hashlib.sha256(json.dumps(lists, sort_keys=True).encode()).hexdigest()
+
+
+def read_state(box: str, state: str = STATE) -> dict:
+    try:
+        with open(os.path.join(state, f"{box}.json")) as f:
+            got = json.load(f)
+        return got if isinstance(got, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def write_state(box: str, record: dict, state: str = STATE) -> None:
+    os.makedirs(state, mode=0o700, exist_ok=True)
+    path = os.path.join(state, f"{box}.json")
+    tmp = path + ".tmp"
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600), "w") as f:
+        json.dump(record, f)
+    os.replace(tmp, path)
+
+
+def due(box: str, want: str, now: float, state: str = STATE) -> bool:
+    """True when the box needs a run for these lists."""
+    last = read_state(box, state)
+    if last.get("applied") == want:
+        return False
+    if last.get("failed") == want and now - float(last.get("at", 0)) < RETRY:
+        return False
+    return True
+
+
+def sync(boxes, read_lists, run_job, now: float, state: str = STATE) -> int:
+    """One pass. Returns the number of boxes whose run failed."""
+    failed = 0
+    for account, box in boxes:
+        try:
+            lists = read_lists(account, box)
+        except ValueError as error:
+            # The gateway job would refuse the same way; nothing to write.
+            say(f"{box}: skipped: {error}")
+            continue
+        want = digest(lists)
+        if not due(box, want, now, state):
+            continue
+        say(f"{box}: user list changed; running the users job")
+        if run_job(box) == 0:
+            write_state(box, {"applied": want, "at": now}, state)
+            say(f"{box}: applied")
+        else:
+            failed += 1
+            record = read_state(box, state)
+            write_state(box, {**{k: v for k, v in record.items() if k == "applied"}, "failed": want, "at": now}, state)
+            say(f"{box}: users job failed; next try in {RETRY // 60} min or when the list changes")
+    return failed
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) != 1:
+        raise SystemExit("usage: platform-box-users-sync (no arguments; the timer runs it)")
+    if os.geteuid() != 0:
+        raise SystemExit("run as root")
+    rs = load("platform_role_self", ROLE_SELF)
+    try:
+        rs.host_lock(LOCK, wait=0)
+        with open(rs.CONFIG) as f:
+            repo = json.load(f)["repo"]
+        token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
+        sha = role_commit()
+        token = token_tool.installation_token({"contents": "read"})
+        sha = rs.resolve(token_tool.github, repo, token, sha)
+        boxes = boxes_on_main(token_tool.github, repo, token, sha)
+    except Exception as error:  # GitHub, the lock or no commit: try again next tick.
+        say(f"refused: {type(error).__name__}: {error if isinstance(error, ValueError) else ''}; nothing ran")
+        return 1
+    pcg = load("platform_customer_gateway", GATEWAY_JOB)
+    env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}
+    internal = internal_boxes(token_tool.github, repo, token, sha, pcg)
+    # A customer file can never hold one of our box IDs (client-id reserves them).
+    boxes = [pair for pair in boxes if pair[1] not in internal] + [(account, box) for box, (account, _) in internal.items()]
+    later = later_boxes(token_tool.github, repo, token, {box for _, box in boxes}, built_boxes())
+    boxes += sorted(later)
+    commits = {box: at for (_, box), at in later.items()}
+
+    def run_job(box: str) -> int:
+        cmd = [internal[box][1], "apply", sha] if box in internal else [GATEWAY_JOB, "users", box, commits.get(box, sha)]
+        return subprocess.run(cmd, env=env).returncode
+
+    def read_lists(account: str, box: str) -> dict:
+        return with_form(pcg.keycloak_box_users(account, box), box in internal)
+
+    failed = sync(boxes, read_lists, run_job, time.time())
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
