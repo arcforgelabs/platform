@@ -40,7 +40,10 @@ export function SettingsMenu({ active }: { active: boolean }) {
   const { isMobile, setOpenMobile } = useSidebar()
   const { data: me } = useMe()
   const { mode, setMode } = useTheme()
-  const who = me?.name || me?.email?.split('@')[0] || ''
+  // The sign-in the person used. Today the console knows the email of
+  // the sign-in (Google: the Google email; password: the email). The GitHub
+  // username needs the sign-in's provider from Keycloak first.
+  const who = me?.email || me?.name || ''
   return (
     <SidebarMenuItem>
       <DropdownMenu>
@@ -99,7 +102,10 @@ export function SettingsMenu({ active }: { active: boolean }) {
           <DropdownMenuItem onClick={() => window.location.assign(signOutUrl)}>
             <LogOut />
             Log out
-            <span className='ms-auto max-w-32 truncate text-xs text-muted-foreground'>
+            <span
+              title={who}
+              className='ms-auto max-w-36 truncate text-xs text-muted-foreground'
+            >
               {who}
             </span>
           </DropdownMenuItem>
