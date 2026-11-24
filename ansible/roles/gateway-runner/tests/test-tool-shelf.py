@@ -478,7 +478,7 @@ class ToolShelf(unittest.TestCase):
              != (batch6_shelf / sub(item) / item['dest']).read_bytes()},
             {"sbin/platform-reviewed-apply", "sbin/platform-tofu"},
         )
-        self.assertEqual(host.current(), "BATCH7_SHELF")
+        self.assertEqual(host.current(), "459d435b035da88553e2555bd8486e35516bc9c9")
         self.assertIn(b"hooks_counts", host.shelf(host.current(), next(
             item for item in tools if item['dest'] == 'platform-reviewed-apply')).read_bytes())
         self.assertEqual(pin.read_bytes(), old_pin)
