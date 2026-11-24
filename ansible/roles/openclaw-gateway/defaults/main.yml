@@ -14,7 +14,9 @@ openclaw_gateway_controller_secrets: ""
 # box's first install uses it; after that the box's own update owns the
 # version. New boxes get the newest stable (Samuel, 17 November 2026): the
 # OpenClaw stable workflow opens a pull request when npm's `latest` is newer.
-openclaw_gateway_version: 2026.11.5
+# 2026.11.6 or newer is required for team-storage boxes: older releases refuse
+# the storage drop-in that waits beside the unit at first install (platform#1739).
+openclaw_gateway_version: 2026.11.7
 # true only when the pinned OpenClaw accepts Cloudflare's email-code identity
 # (Access IdP type onetimepin). No release does yet (checked 16 Nov 2026 up to
 # 2026.11.5-beta.4); tasks/identity.yml refuses a login: email_code box until then.

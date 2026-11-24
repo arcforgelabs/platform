@@ -209,6 +209,8 @@ def request(command, config, data=None):
     apply = re.fullmatch(r"1118 tofu-apply-(prod-forge-openbao|grafana|stripe|console|clawrouter-access|clawrouter-router|keycloak|keycloak-host|vultr-identities|ci-runner|chatwoot-host|website|edge-rules|customers) [0-9a-f]{40} (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})", command_checked)
     apply = apply or re.fullmatch(r"1585 roboforge-repair-output-c235hc [0-9a-f]{40}", command_checked)
     apply = apply or re.fullmatch(r"1534 support-ssh-(plan|apply)-c235hc [0-9a-f]{40}", command_checked)
+    # #1722: the HubSpot hooks host of one built box, in its own state, Haven only.
+    apply = apply or re.fullmatch(r"1722 hooks-apply [bc][0-9abcdefghjkmnpqrstvwxyz]{5} [0-9a-f]{40}", command_checked)
     # #1191: the counts of a plan with the apply keys, never an apply, Haven only.
     apply = apply or re.fullmatch(r"1191 tofu-count-(keycloak|keycloak-host) [0-9a-f]{40}", command_checked)
     receipt = re.fullmatch(r"support-receipt-1534(?: [0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})?", command_checked)

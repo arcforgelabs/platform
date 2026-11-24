@@ -641,15 +641,18 @@ class PlatformTofuGate(unittest.TestCase):
             with self.subTest(args=args):
                 self.assertFalse(self.allowed(*args))
 
-    def test_customers_is_its_shared_state_only(self):
+    def test_customers_is_its_shared_state_or_one_box_state(self):
+        # A box's own state passes this gate only for platform-reviewed-apply's
+        # fixed own-state jobs (#1534, #1722), which check each row of the plan.
         args = ["show", "-json", "reviewed.tfplan"]
         self.assertTrue(self.allowed("tofu/customers", *args))
-        own = subprocess.run(["bash", "-c", "workspace=box-c0test; " + self.fn + 'reviewed_apply_args "$@"', "x",
-                              "tofu/customers", *args]).returncode
-        self.assertNotEqual(own, 0)
-        fixed = subprocess.run(["bash", "-c", "workspace=box-c235hc; " + self.fn + 'reviewed_apply_args "$@"', "x",
-                                "tofu/customers", *args]).returncode
-        self.assertEqual(fixed, 0)
+        def in_workspace(workspace):
+            return subprocess.run(["bash", "-c", f"workspace='{workspace}'; " + self.fn + 'reviewed_apply_args "$@"', "x",
+                                   "tofu/customers", *args]).returncode == 0
+        for workspace in ("box-c235hc", "box-c0test", "box-cw42km"):
+            self.assertTrue(in_workspace(workspace), workspace)
+        for workspace in ("default", "box-", "box-cw42k", "box-cw42kmm", "box-aw42km", "box-cw42kl", "box-../x", "box-c0test x"):
+            self.assertFalse(in_workspace(workspace), workspace)
 
     def test_stack_lists_match(self):
         text = (FILES / "platform-tofu").read_text()
@@ -767,6 +770,111 @@ class VultrIdentitiesExact(unittest.TestCase):
         self.assertEqual(set(ra.EXACT), {VI})
         self.assertEqual(ra.counts(plan(row("a.b", ["update"]), row("a.c", ["create"])), "tofu/stripe"), (1, 1))
 
+
+
+BOX = "cw42km"
+HOST = f"{BOX}-hooks.arcforge.space"
+EDGE = f'module.team_cloud["{BOX}"].module.edge.'
+DNS = EDGE + f'cloudflare_dns_record.gateway["{HOST}"]'
+TUNNEL = EDGE + "cloudflare_zero_trust_tunnel_cloudflared_config.gateway"
+INGRESS = [
+    {"hostname": f"{BOX}.arcforge.space", "service": "http://localhost:18789", "path": None,
+     "origin_request": {"access": {"required": True}}},
+    {"hostname": f"{BOX}-widgets.arcforge.space", "service": "http://localhost:18790", "path": None, "origin_request": None},
+    {"hostname": f"{BOX}-ssh.arcforge.space", "service": "ssh://localhost:2222", "path": None, "origin_request": None},
+    {"hostname": None, "service": "http_status:404", "path": None, "origin_request": None},
+]
+HOOK = {"hostname": HOST, "path": "^/hubspot/webhook$", "service": "http://localhost:18789", "origin_request": None}
+
+
+def hooks_plan(ingress=None, dns=None, extra=()):
+    tunnel = {"account_id": "a", "tunnel_id": "t", "config": {"ingress": INGRESS, "warp_routing": None}}
+    after = copy.deepcopy(tunnel)
+    after["config"]["ingress"] = ingress if ingress is not None else INGRESS[:2] + [HOOK] + INGRESS[2:]
+    record = dns or {"name": HOST, "type": "CNAME", "proxied": True, "content": "t.cfargotunnel.com", "ttl": 1}
+    rows = [
+        row(DNS, ["create"], type="cloudflare_dns_record"),
+        row(TUNNEL, ["update"], type="cloudflare_zero_trust_tunnel_cloudflared_config"),
+        row(EDGE + "cloudflare_zero_trust_tunnel_cloudflared.gateway", ["no-op"]),
+        *extra,
+    ]
+    rows[0]["change"].update({"before": None, "after": record, "after_unknown": {}})
+    rows[1]["change"].update({"before": tunnel, "after": after, "after_unknown": {}})
+    return plan(*rows)
+
+
+class HooksApply(unittest.TestCase):
+    """#1722: one box's own state, only the hooks DNS record and its one ingress rule."""
+
+    stack = f"tofu/customers@box-{BOX}"
+
+    def test_the_hooks_host_is_one_add_and_one_change(self):
+        self.assertEqual(ra.hooks_counts(hooks_plan(), self.stack), (1, 1))
+        self.assertEqual(ra.hooks_counts(plan(row(TUNNEL, ["no-op"])), self.stack), (0, 0))
+        server = hooks_plan()
+        for r in server["resource_changes"]:
+            r["address"] = r["address"].replace("team_cloud", "team_server")
+        self.assertEqual(ra.hooks_counts(server, self.stack), (1, 1))
+
+    def test_another_box_row_or_change_is_refused(self):
+        other = hooks_plan()
+        for r in other["resource_changes"]:
+            r["address"] = r["address"].replace(BOX, "c235hc")
+        widened = INGRESS[:2] + [dict(HOOK, path=None)] + INGRESS[2:]
+        moved = INGRESS[:2] + [dict(HOOK, service="http://localhost:3334")] + INGRESS[2:]
+        two = INGRESS[:2] + [HOOK, HOOK] + INGRESS[2:]
+        lost = INGRESS[:1] + [HOOK] + INGRESS[2:]
+        access_off = copy.deepcopy(INGRESS)
+        access_off[0]["origin_request"] = None
+        cases = {
+            "other box": other,
+            "no path": hooks_plan(widened),
+            "other service": hooks_plan(moved),
+            "two rules": hooks_plan(two),
+            "a rule lost": hooks_plan(lost),
+            "access dropped": hooks_plan(access_off[:2] + [HOOK] + access_off[2:]),
+            "dns not proxied": hooks_plan(dns={"name": HOST, "type": "CNAME", "proxied": False, "content": "t.cfargotunnel.com"}),
+            "dns elsewhere": hooks_plan(dns={"name": HOST, "type": "CNAME", "proxied": True, "content": "evil.example"}),
+            "extra create": hooks_plan(extra=[row(EDGE + "cloudflare_zero_trust_access_application.ssh[0]", ["update"])]),
+            "delete": hooks_plan(extra=[row(EDGE + 'cloudflare_dns_record.gateway["x"]', ["delete"])]),
+            "replace": plan(row(DNS, ["delete", "create"])),
+            "dns only": plan(*hooks_plan()["resource_changes"][:1]),
+        }
+        tunnel_field = hooks_plan()
+        tunnel_field["resource_changes"][1]["change"]["after"]["tunnel_id"] = "other"
+        cases["tunnel field"] = tunnel_field
+        unknown = hooks_plan()
+        unknown["resource_changes"][1]["change"]["after_unknown"] = {"config": {"ingress": [True]}}
+        cases["unknown"] = unknown
+        for name, shown in cases.items():
+            with self.subTest(name), self.assertRaises(ra.Refused):
+                ra.hooks_counts(shown, self.stack)
+
+    def test_only_the_hooks_argv_selects_the_hooks_check(self):
+        self.assertTrue(ra.own_state(self.stack))
+        self.assertTrue(ra.own_state(ra.SUPPORT_STACK))
+        self.assertFalse(ra.own_state("tofu/customers"))
+        self.assertFalse(ra.own_state("tofu/customers@box-aw42km"))
+        with patch.object(ra, "HOOKS_MODE", False), self.assertRaises(ra.Refused):
+            ra.counts(hooks_plan(), ra.STACKS[-1])
+
+    def test_sudo_and_operator_routes_name_one_box_and_a_sha(self):
+        template = Template((FILES.parent / "templates/openclaw-operator-sudoers.j2").read_text())
+        rendered = template.render(ansible_managed="offline", platform_cert_operator={"account": "arc-operator"})
+        rules = [r.strip() for line in rendered.splitlines() if "NOPASSWD:" in line
+                 for r in line.split("NOPASSWD:", 1)[1].split(", ")]
+        def allowed(args):
+            return any(r.partition(" ")[0] == "/usr/local/sbin/platform-reviewed-apply"
+                       and re.fullmatch(r.partition(" ")[2].strip("^$"), args) for r in rules)
+        self.assertTrue(allowed(f"hooks tofu/customers@box-{BOX} {SHA}"))
+        for bad in (f"hooks tofu/customers {SHA}", f"hooks tofu/customers@box-{BOX} main",
+                    f"hooks tofu/customers@box-{BOX} {SHA} 1 1", f"hooks tofu/grafana {SHA}"):
+            self.assertFalse(allowed(bad), bad)
+        oc = load("operator_command", FILES / "platform-operator-command")
+        self.assertEqual(oc.route(f"1722 hooks-apply {BOX} {SHA}"),
+                         [("/usr/local/sbin/platform-reviewed-apply", "hooks", f"tofu/customers@box-{BOX}", SHA)])
+        self.assertEqual(oc.lane_key([("/usr/local/sbin/platform-reviewed-apply", "hooks", f"tofu/customers@box-{BOX}", SHA)]),
+                         "reviewed-apply.hooks")
 
 if __name__ == "__main__":
     unittest.main()
