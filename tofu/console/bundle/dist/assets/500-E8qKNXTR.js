@@ -1,1 +1,0 @@
-import{a as e}from"./index-DRLO7m-b.js";var t=e;export{t as component};
