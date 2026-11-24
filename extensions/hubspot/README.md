@@ -54,7 +54,7 @@ timestamp, keyed by the app's client secret) no older than 5 minutes, and only
 call (`0-48`) and note (`0-46`) events for the configured `portalId`. It
 answers 200 at once and starts one agent turn per record in the session
 `agent:<agentId>:hubspot:<call|note>:<id>`, which follows the bundled
-`hubspot-call-follow-up` skill: read the transcript, make HubSpot tasks, add a
+`hubspot-inbound-triage` skill: read the transcript, make HubSpot tasks, add a
 source note, and save business facts to Knowledge. `hubspot-task-care` covers
 priority, stale tasks and edits in chat.
 
