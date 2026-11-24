@@ -23435,6 +23435,7 @@ __name(body, "body");
 function accountsRoute(orders) {
   const route2 = /* @__PURE__ */ __name(async (request, ctx) => {
     const path = ctx.url.pathname;
+    if (path === "/api/accounts") return emptyAccount(request, ctx);
     const order = path.match(
       /^\/api\/accounts\/([^/]+)\/orders(?:\/([^/]+)(\/session)?)?$/
     );
@@ -23474,6 +23475,31 @@ function accountsRoute(orders) {
   return route2;
 }
 __name(accountsRoute, "accountsRoute");
+async function emptyAccount(request, ctx) {
+  if (!ctx.dir || !ctx.identity.uid)
+    return json({ error: "not connected" }, 404);
+  if (request.method !== "POST")
+    return json({ error: "method not allowed" }, 405);
+  const input2 = await body(request);
+  if (Object.keys(input2).some((k) => k !== "name"))
+    return json({ error: "Only a name is accepted" }, 400);
+  const name = accountName2(input2.name);
+  if (!name) return json({ error: NAME_ERROR }, 400);
+  const uid = ctx.identity.uid;
+  const owned = (await ctx.dir.accountsOf(uid)).filter(
+    (a) => a.role === "owner"
+  );
+  if (owned.length >= MAX_OWNED)
+    return json(
+      { error: `You own ${MAX_OWNED} accounts, the most allowed` },
+      409
+    );
+  const made = await ctx.dir.createAccount(uid, name);
+  await audit(ctx, made.id, "account.create", made.id);
+  return json(made, 201);
+}
+__name(emptyAccount, "emptyAccount");
+var NAME_ERROR = "Name the account with 1 to 60 letters, digits, spaces or simple punctuation";
 async function firstBox(request, ctx, orders, orderId) {
   const uid = ctx.identity.uid;
   if (orderId !== void 0) {
@@ -23497,13 +23523,7 @@ async function firstBox(request, ctx, orders, orderId) {
       400
     );
   const name = accountName2(input2.account_name);
-  if (!name)
-    return json(
-      {
-        error: "Name the account with 1 to 60 letters, digits, spaces or simple punctuation"
-      },
-      400
-    );
+  if (!name) return json({ error: NAME_ERROR }, 400);
   const agentName = agent(input2);
   if (typeof input2.sku !== "string" || !input2.sku)
     return json({ error: "Select an available product" }, 400);
