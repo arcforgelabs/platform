@@ -20,9 +20,8 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { AgentAvatar } from '@/components/agent-avatar'
 import { AsciiArt } from '@/components/ascii-art'
-import { MASCOTS, mascotOf } from '@/components/mascots'
+import { mascotOf } from '@/components/mascots'
 import { OpenClawMark } from '@/components/openclaw-mark'
-import { PixelIcon } from '@/components/pixel-icon'
 import { PixelRain, type Pointer } from '@/components/pixel-rain'
 import { MascotPicker } from './mascot-picker'
 import { SupportAccess } from './support-access'
@@ -55,25 +54,18 @@ function useLastBackup(name: string) {
   return last ? ago(last) : undefined
 }
 
-// The latest Update OpenClaw job of an agent the person manages (an Owner or
-// Admin: the Backups list holds only those agents), or undefined.
+// Whether the person manages this agent (an Owner or
+// Admin: the Backups list holds only those agents).
 function useUpdateState(name: string) {
   const { data } = useBackups()
   const box = data?.find((b) => b.claw === name)
-  return { managed: Boolean(box), update: box?.update }
+  return { managed: Boolean(box) }
 }
-
-const updateText = {
-  queued: 'OpenClaw update asked',
-  running: 'OpenClaw update running',
-  done: 'OpenClaw updated',
-  failed: 'Last OpenClaw update failed',
-} as const
 
 // The card picture, as Settings, Appearance sets it. ASCII art and the pixel
 // mascot come from the agent's name; Lobsterdex is the agent's assigned
 // lobster on its shell colour. The OpenClaw profile picture is not readable
-// yet, so it shows the ASCII art. On the poster card the pixel mascot gets
+// yet, so it shows the ASCII art. In every layout the pixel mascot gets
 // the hover rain (PixelRain).
 function CardPicture({
   claw,
@@ -113,18 +105,11 @@ function CardPicture({
           : picture === 'pixel'
             ? 'bg-primary/10 text-primary'
             : 'bg-primary/5 text-primary/70',
-        row ? 'h-20 shrink-0 sm:h-auto sm:w-28' : tall ? 'h-56' : 'h-36'
+        row ? 'h-32 shrink-0 sm:w-40' : tall ? 'h-56' : 'h-36'
       )}
     >
       {lobster ? (
         <AgentAvatar claw={claw} className={row ? 'size-14' : 'size-24'} />
-      ) : picture === 'pixel' && row ? (
-        <PixelIcon
-          name={claw.name}
-          rows={MASCOTS[mascotOf(claw)]}
-          bare
-          className='size-12'
-        />
       ) : picture === 'pixel' ? (
         <PixelRain
           mascot={mascotOf(claw)}
@@ -160,7 +145,6 @@ export function ClawCard({
 }) {
   const row = layout === 'row'
   const last = useLastBackup(claw.name)
-  const { update } = useUpdateState(claw.name)
   const picture = useAgentPicture()
   const [hover, setHover] = useState(false)
   const pointer = useRef<Pointer>({ x: 0.5, y: 0.5, at: 0, inside: false })
@@ -251,11 +235,6 @@ export function ClawCard({
           <p className='mt-1 text-xs text-muted-foreground'>
             {last ? `Last backup ${last} ago` : 'No backup yet'}
           </p>
-          {update && update.state !== 'done' && (
-            <p className='mt-1 text-xs text-muted-foreground'>
-              {updateText[update.state]}
-            </p>
-          )}
         </div>
         <div
           className={cn(
