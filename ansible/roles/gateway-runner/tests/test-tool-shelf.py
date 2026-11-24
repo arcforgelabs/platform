@@ -493,7 +493,7 @@ class ToolShelf(unittest.TestCase):
              != (batch7_shelf / sub(item) / item['dest']).read_bytes()},
             {"sbin/platform-customer-gateway", "libexec/platform-runner/platform-order-runner"},
         )
-        self.assertEqual(host.current(), "SHELF8")
+        self.assertEqual(host.current(), "7d532dfde5a8c8d6e20f820b919e6b87bbde88e2")
         self.assertIn(b"overlay_customers", host.shelf(host.current(), next(
             item for item in tools if item['dest'] == 'platform-order-runner')).read_bytes())
         self.assertEqual(pin.read_bytes(), old_pin)
