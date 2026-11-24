@@ -8,6 +8,8 @@
 //   KEYCLOAK_ACCESS_CLIENT_SECRET (keycloak.ts)
 //   order runner API (optional): var RUNNER_ACCESS_AUD, secret
 //   RUNNER_CLIENT_ID, and the D1 CHECKOUT_DB (runner.ts)
+//   box connector API (optional): var CONNECTOR_ACCESS_AUD and the D1
+//   CHECKOUT_DB (connector-api.ts)
 //   staff step-up (optional): var STEP_UP_AUD (staff.ts); unset, staff big
 //   actions answer 404
 //   error reports (optional): var SENTRY_DSN (errors.ts)
@@ -24,6 +26,7 @@ import {
   type CheckoutEnv,
 } from './checkout'
 import { clawsFor, parseClaws } from './claws'
+import { handleConnector, type ConnectorEnv } from './connector-api'
 import type { CreditsEnv } from './credits'
 import { handleErrorReport, reportWorkerError, type ErrorsEnv } from './errors'
 import {
@@ -39,6 +42,7 @@ import { claimAdoptedOrders, handleAdoptions } from './routes/adoptions'
 import { handleBackups, IMPORT_PART, IMPORT_PART_BYTES } from './routes/backups'
 import { handleBilling } from './routes/billing'
 import { boxesOn, handleBoxes } from './routes/boxes'
+import { handleConnectorSettings } from './routes/connector'
 import { json, type Route, type RouteContext } from './routes/context'
 import { handleCredits } from './routes/credits'
 import { handleDevices } from './routes/devices'
@@ -66,6 +70,7 @@ import {
 export interface Env
   extends
     CheckoutEnv,
+    ConnectorEnv,
     CreditsEnv,
     ErrorsEnv,
     KeycloakEnv,
@@ -103,6 +108,7 @@ const routes: Route[] = [
   handleSupportAccess,
   handleBackups,
   handleDevices,
+  handleConnectorSettings,
   handleMeAccount,
   handleLocalGateways,
 ]
@@ -312,16 +318,18 @@ export default {
         ? (handleSignOut(request, env) ?? (await env.ASSETS.fetch(request)))
         : url.pathname.startsWith('/api/runner/')
           ? await handleRunner(request, env)
-          : url.pathname.startsWith('/api/')
-            ? await handleApi(request, env)
-            : url.pathname.startsWith('/checkout/') ||
-                url.pathname === '/webhooks/stripe'
-              ? await handleCheckout(
-                  request,
-                  env,
-                  directoryFrom(env) ?? undefined
-                )
-              : await env.ASSETS.fetch(request)
+          : url.pathname.startsWith('/api/connector/')
+            ? await handleConnector(request, env)
+            : url.pathname.startsWith('/api/')
+              ? await handleApi(request, env)
+              : url.pathname.startsWith('/checkout/') ||
+                  url.pathname === '/webhooks/stripe'
+                ? await handleCheckout(
+                    request,
+                    env,
+                    directoryFrom(env) ?? undefined
+                  )
+                : await env.ASSETS.fetch(request)
     } catch (e) {
       // An error no route handled: report it (path only), then answer 500.
       const sent = reportWorkerError(e, url.pathname, env)
