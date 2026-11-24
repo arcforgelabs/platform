@@ -57,7 +57,7 @@ export function EmptyAgents() {
               rows={lobster}
               className='size-20 text-primary'
             />
-            <span className='absolute -top-2 -right-4 font-mono text-xs text-muted-foreground motion-safe:animate-pulse'>
+            <span className='absolute -top-2 -right-4 font-mono text-xs text-muted-foreground'>
               z<sup className='text-[0.6rem]'>z</sup>
             </span>
           </div>
