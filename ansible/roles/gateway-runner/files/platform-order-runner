@@ -279,7 +279,10 @@ def check_order(order: dict, catalogue: dict, test_accounts: set) -> dict:
         raise Refused("invalid order id")
     if not isinstance(order["account_id"], str) or not ACCOUNT_ID.fullmatch(order["account_id"]):
         raise Refused("invalid account id")
-    if not isinstance(order["buyer_uid"], str) or not UUID.fullmatch(order["buyer_uid"]):
+    # None: a staff adoption of a new account whose Owner has not joined yet
+    # (Samuel, 24 Nov 2026: the box does not wait for the invite).
+    if order["buyer_uid"] is not None and (not isinstance(order["buyer_uid"], str)
+                                           or not UUID.fullmatch(order["buyer_uid"])):
         raise Refused("invalid buyer id")
     if not isinstance(order["agent_name"], str) or not AGENT_NAME.fullmatch(order["agent_name"]):
         raise Refused("the agent name does not match the allowed pattern")
@@ -853,8 +856,13 @@ def verify_order(row: dict, stripe_get, is_owner, catalogue: dict, test_accounts
     hold exactly one price of the order's product: its metadata sku, or with
     none its lookup_key (tofu/stripe sets both to the catalogue sku). Keycloak is
     asked again: is_owner(account, uid) must say the buyer is an Owner of the
-    account (its /owners group). So a console that lies about the product,
-    the account or the buyer builds nothing.
+    account (its /owners group). An order with no buyer yet (a staff
+    adoption of a new account, whose Owner has not joined) builds at once
+    only if is_owner(account, None) says staff made the account for a named
+    Owner email (the Organization's owner_email): the box then has no
+    administrator until that verified email joins (adoptions.ts). So a
+    console that lies about the product, the account or the buyer builds
+    nothing, and gives the box to nobody.
     """
     if not isinstance(row, dict):
         raise Refused("the console gave an order that is not an object")
@@ -891,6 +899,8 @@ def verify_order(row: dict, stripe_get, is_owner, catalogue: dict, test_accounts
     order["free"] = paid and free_by_our_coupon(sub, invoice, row.get("sku"), promotions or {}, stripe_get)
     order = check_order(order, catalogue, test_accounts)
     if is_owner(order["account_id"], order["buyer_uid"]) is not True:
+        if order["buyer_uid"] is None:
+            raise Refused("Keycloak does not show the account as made by staff for a named Owner email")
         raise Refused("Keycloak does not have the buyer as an Owner of the account")
     return order
 
@@ -1154,7 +1164,16 @@ def to_merge(row: dict, root: str, main_sha: str, deps: dict) -> dict:
             state["merge"] = main_sha
         save_state(deps["state"], order["order_id"], state)
     elif state.get("order") != order:
-        raise Refused("the order changed since the runner started it")
+        saved = state.get("order") or {}
+        # The adopted account's Owner joined while the box was building: the
+        # order now has its buyer (Owner checked above). Nothing else may change.
+        if (saved.get("buyer_uid") is None and order["buyer_uid"] is not None
+                and {k: v for k, v in saved.items() if k != "buyer_uid"}
+                == {k: v for k, v in order.items() if k != "buyer_uid"}):
+            state["order"] = order
+            save_state(deps["state"], order["order_id"], state)
+        else:
+            raise Refused("the order changed since the runner started it")
     box = state["box"]
     state["stage"] = 2
     if "record" not in state:
@@ -1387,7 +1406,9 @@ def build_box(state: dict, deps: dict) -> dict:
             done.add(6)
             state["done"] = sorted(done)
             mark(state, "6", deps)
-            step(6, f"Stage 6: Keycloak groups of `{box}` made; the buyer administers it.")
+            step(6, f"Stage 6: Keycloak groups of `{box}` made; the buyer administers it." if order["buyer_uid"]
+                 else f"Stage 6: Keycloak groups of `{box}` made; no Owner has joined yet, so the console "
+                      "adds them as administrator when they join.")
         if 7 not in done:
             backup_key()
         if 8 not in done:
@@ -1889,6 +1910,8 @@ def run_once(grant_request=None) -> int:
 
         def owner(account, uid):
             try:
+                if uid is None:
+                    return pcg.keycloak_named_owner(account)
                 return pcg.keycloak_is_owner(account, uid)
             except ValueError as error:
                 raise Refused(str(error)) from None

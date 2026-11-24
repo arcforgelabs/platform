@@ -321,6 +321,27 @@ describe('runner orders', () => {
     })
   })
 
+  it('lists a staff adoption with no buyer yet, and no other order without one', async () => {
+    const ADOPTED = '33333333-3333-4333-8333-333333333333'
+    const STRAY = '44444444-4444-4444-8444-444444444444'
+    const insert = db.prepare(
+      `INSERT INTO checkout_orders (id, capability_hash, sku, price_id, created_at, origin,
+         account_id, created_by, agent_name, paid_at)
+       VALUES (?, 'h', 'team', 'price_1', 1, ?, 'c7k2mq', NULL, 'Reef', ?)`
+    )
+    await db.batch([
+      insert.bind(ADOPTED, 'staff-adoption', 200),
+      insert.bind(STRAY, ORIGIN, 300),
+    ])
+    const list = (await (await call('/api/runner/orders')).json()) as {
+      orders: { order_id: string; buyer_uid: string | null }[]
+    }
+    expect(list.orders.map((o) => [o.order_id, o.buyer_uid])).toEqual([
+      [ORDER, BUYER],
+      [ADOPTED, null],
+    ])
+  })
+
   it('records each stage, then a built order leaves the list and stays built', async () => {
     const step = (body: unknown) =>
       call(`/api/runner/orders/${ORDER}`, 'POST', body)
