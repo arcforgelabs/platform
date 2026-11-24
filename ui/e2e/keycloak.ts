@@ -8,7 +8,7 @@ const ADMIN_USER = process.env.KC_ADMIN_USER ?? 'admin'
 const ADMIN_PASSWORD = process.env.KC_ADMIN_PASSWORD ?? 'local-test-only'
 export const CONSOLE = 'http://localhost:4173/'
 
-async function adminToken() {
+export async function adminToken() {
   const res = await fetch(
     `${KC}/realms/master/protocol/openid-connect/token`,
     {
@@ -552,7 +552,10 @@ export async function lastMail(to: string) {
       const m = (await (
         await fetch(`${MAIL}/api/v1/message/${found.messages[0].ID}`)
       ).json()) as { Subject: string; Text: string; HTML: string }
-      const link = m.Text.match(/https?:\/\/\S+\/action-token\?\S+/)?.[0]
+      // An invite to a new address links to sign-up (registrations).
+      const link = m.Text.match(
+        /https?:\/\/\S+\/(action-token|openid-connect\/registrations)\?\S+/
+      )?.[0]
       if (link) return { ...m, link }
     }
     await new Promise((r) => setTimeout(r, 250))
