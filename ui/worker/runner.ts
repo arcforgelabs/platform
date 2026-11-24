@@ -9,6 +9,7 @@
 //   GET  /api/runner/backups      backup asks not yet done (routes/backups.ts)
 //   POST /api/runner/backups/:id  {state, object?}
 //   POST /api/runner/boxes/:box/backups  {state, points}  what the box has
+//   GET  /api/runner/boxes/:box/devices/refused  computers refused there
 //   POST /api/runner/backups/:id/upload             start an export upload
 //   PUT  /api/runner/backups/:id/upload/:n?upload=  one part, raw bytes
 //   POST /api/runner/backups/:id/upload/done        {upload, parts}
@@ -28,6 +29,7 @@ import { AccessError, verifyService } from './access'
 import type { CheckoutEnv } from './checkout'
 import { POINT_KEY } from './routes/backups'
 import { json } from './routes/context'
+import { DEVICE_KINDS, deviceReport, refusals } from './routes/devices'
 
 export interface RunnerEnv extends CheckoutEnv {
   ACCESS_TEAM_DOMAIN: string
@@ -53,10 +55,15 @@ const UPLOAD_DONE = new RegExp(`^/api/runner/backups/${UUID}/upload/done$`)
 const IMPORT_GET = new RegExp(`^/api/runner/backups/${UUID}/import$`)
 // The import job's report: counts and names only (platform-backup-runner REPORT).
 const MAX_REPORT = 8 * 1024
+// A box's device list: up to 200 entries of about 200 bytes each.
+const MAX_DEVICE_REPORT = 48 * 1024
 // R2: every part but the last has the same size, at least 5 MiB.
 // 32 MiB: a part is read whole, well inside the Worker's 128 MB memory.
 export const PART_BYTES = 32 * 1024 * 1024
 const MAX_PARTS = 10000
+// The computers refused on a box: the device jobs refuse their new requests.
+const BOX_REFUSED =
+  /^\/api\/runner\/boxes\/([bc][0-9a-hjkmnp-tv-z]{5})\/devices\/refused$/
 const BOX_BACKUPS =
   /^\/api\/runner\/boxes\/([bc][0-9a-hjkmnp-tv-z]{5})\/backups$/
 // A plain export in the export bucket: exports/<box>/<request id>.tar.gz
@@ -193,7 +200,8 @@ export async function handleRunner(
         db,
         env.BOX_EXPORTS,
         backup[1],
-        await body(request)
+        // A devices read carries the box's list; other reports stay small.
+        await body(request, MAX_DEVICE_REPORT + MAX_BODY)
       )
     }
     const upload = UPLOAD.exec(path)
@@ -225,6 +233,13 @@ export async function handleRunner(
         request
       )
     }
+    const refused = BOX_REFUSED.exec(path)
+    if (refused) {
+      if (request.method !== 'GET')
+        return json({ error: 'method not allowed' }, 405)
+      const rows = await refusals(db, refused[1])
+      return json({ devices: rows.map((r) => r.device_id) })
+    }
     const box = BOX_BACKUPS.exec(path)
     if (box) {
       if (request.method !== 'POST')
@@ -239,7 +254,10 @@ export async function handleRunner(
 }
 
 // Paid orders that name an account, a buyer and an agent name, and that the
-// runner has not built. A halted order stays, with its state: the runner
+// runner has not built. A staff adoption of a new account has no buyer until
+// its Owner first visits: it is listed with buyer_uid null, so the box builds
+// at once (Samuel, 24 Nov 2026: no invite accept before the box). The runner
+// then asks Keycloak whether staff made the account for a named Owner email. A halted order stays, with its state: the runner
 // resumes it once Samuel removes the halt latch. The oldest first, halted
 // orders last, so they never hide a new paid order behind the page size.
 // subscription_id lets the runner ask Stripe again; paid is only a hint.
@@ -254,7 +272,8 @@ async function openOrders(db: D1Database) {
               r.state, r.stage, r.box_id
          FROM checkout_orders o LEFT JOIN runner_orders r ON r.order_id = o.id
         WHERE o.paid_at IS NOT NULL AND o.account_id IS NOT NULL
-          AND o.created_by IS NOT NULL AND o.agent_name IS NOT NULL
+          AND (o.created_by IS NOT NULL OR o.origin = 'staff-adoption')
+          AND o.agent_name IS NOT NULL
           AND (r.state IS NULL OR r.state != 'built')
         ORDER BY r.state = 'halted', o.paid_at, o.id LIMIT ?`
     )
@@ -263,7 +282,7 @@ async function openOrders(db: D1Database) {
   return rows.results.map((r) => ({
     order_id: r.order_id,
     account_id: r.account_id,
-    buyer_uid: r.buyer_uid,
+    buyer_uid: r.buyer_uid ?? null,
     sku: r.sku,
     agent_name: r.agent_name,
     paid_at: r.paid_at,
@@ -377,7 +396,16 @@ async function reportBackup(
     }>()
   if (!row) return json({ error: 'not found' }, 404)
   let reportText: string | null = null
-  if (report !== null) {
+  // Every device job ends with the box's list (platform-backup-runner).
+  const listing = (DEVICE_KINDS as readonly string[]).includes(row.kind)
+  if (listing && report !== null) {
+    // The devices read: the box's requests and paired computers, checked.
+    const list = state !== 'running' ? deviceReport(report) : null
+    if (!list) throw new BadRequest("report is the finished devices job's list")
+    reportText = JSON.stringify(list)
+    if (reportText.length > MAX_DEVICE_REPORT)
+      throw new BadRequest('the devices list is too long')
+  } else if (report !== null) {
     reportText = JSON.stringify(report)
     if (
       row.kind !== 'import' ||
@@ -387,6 +415,23 @@ async function reportBackup(
       reportText.length > MAX_REPORT
     )
       throw new BadRequest("report is the finished import job's report")
+  }
+  if (listing) {
+    if (object !== null) throw new BadRequest('a devices read names no object')
+    if (row.kind === 'devices' && state === 'done' && reportText === null)
+      throw new BadRequest('a done devices read gives its list')
+    const finished = row.state === 'done' || row.state === 'failed'
+    if (finished) {
+      if (row.state === state) return json({ id, state })
+      return json({ error: 'the ask is finished' }, 409)
+    }
+    await db
+      .prepare(
+        'UPDATE backup_requests SET state = ?, report = ?, updated_at = ? WHERE id = ?'
+      )
+      .bind(state, reportText, Date.now(), id)
+      .run()
+    return json({ id, state })
   }
   if (row.kind === 'import') {
     if (object !== null) throw new BadRequest('an import names no object')

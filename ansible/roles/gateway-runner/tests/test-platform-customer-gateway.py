@@ -47,6 +47,29 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
                 with self.assertRaises(SystemExit, msg=argv):
                     pcg.main(argv)
 
+    def test_device_modes_take_only_a_request_or_device_id(self):
+        req, dev = "1f0e2d3c-4b5a-4697-8a8b-9c0d1e2f3a4b", "ab" * 32
+        self.assertEqual(pcg.parse(["device-list", "c0test", SHA]), ("device-list", "c0test", SHA, ""))
+        self.assertEqual(pcg.parse(["device-approve", "c0test", SHA, req]), ("device-approve", "c0test", SHA, req))
+        self.assertEqual(pcg.parse(["device-remove", "c0test", SHA, dev]), ("device-remove", "c0test", SHA, dev))
+        for argv in (["device-approve", "c0test", SHA], ["device-approve", "c0test", SHA, dev],
+                     ["device-remove", "c0test", SHA, req], ["device-reject", "c0test", SHA, req + ";x"],
+                     ["device-list", "c0test", SHA, req]):
+            with self.assertRaises(SystemExit, msg=argv):
+                pcg.parse(argv)
+        self.assertEqual(pcg.MODE_TAGS["device-approve"], "preflight,device-jobs")
+
+    def test_refused_devices_reads_only_valid_ids(self):
+        with tempfile.TemporaryDirectory() as work:
+            self.assertEqual(pcg.refused_devices("c0test", work), [])
+            os.makedirs(os.path.join(work, "device-refused"))
+            path = os.path.join(work, "device-refused", "c0test.json")
+            Path(path).write_text(json.dumps(["cd" * 32, "ab" * 32, "cd" * 32]))
+            self.assertEqual(pcg.refused_devices("c0test", work), ["ab" * 32, "cd" * 32])
+            Path(path).write_text(json.dumps(["../etc"]))
+            with self.assertRaises(ValueError):
+                pcg.refused_devices("c0test", work)
+
     def test_binding_input_uses_plan_credentials_and_only_named_own_state_output(self):
         wrapper = (Path(FILES) / "platform-tofu").read_text()
         start = wrapper.index("roboforge_binding_input() {")
@@ -1629,6 +1652,25 @@ tofu() {
         for args in (("bad", "b4x9tz", self.BUYER), ("cqrs00", "x", self.BUYER), ("cqrs00", "b4x9tz", "x")):
             with self.assertRaises(ValueError):
                 pcg.keycloak_new_box(*args)
+
+    def test_a_box_with_no_buyer_yet_gets_only_its_groups(self):
+        # A staff adoption whose Owner has not joined (Samuel, 24 Nov 2026):
+        # the console adds the Owner when they join.
+        calls, groups, patch = self.org_fake(groups={"boxes": {"id": "90000000-0000-4000-8000-000000000000"}})
+        with patch:
+            pcg.keycloak_new_box("cqrs00", "b4x9tz", None)
+        self.assertEqual(sorted(groups), ["boxes", "boxes/b4x9tz", "boxes/b4x9tz/administer", "boxes/b4x9tz/operate"])
+        self.assertEqual([p for m, p, b in calls if m == "PUT"], [])
+
+    def test_a_named_owner_is_one_owner_email_set_by_staff(self):
+        for attributes, want in (({"owner_email": ["eli@example.com"]}, True), ({"owner_email": ["E@X.example"]}, True),
+                                 ({}, False), ({"owner_email": []}, False), ({"owner_email": ["a@x.example", "b@x.example"]}, False),
+                                 ({"owner_email": ["not an email"]}, False), (None, False)):
+            def call(method, path, body=None, missing=False, a=attributes):
+                self.assertEqual((method, path), ("GET", ""))
+                return {"id": self.ORG, "attributes": a}
+            with self.subTest(attributes=attributes), mock.patch.object(pcg, "keycloak_org", return_value=(call, self.ORG)):
+                self.assertIs(pcg.keycloak_named_owner("cqrs00"), want)
 
     def fake(self, on_main_status="identical", backup="r2_access_key_id=id-1\nr2_secret_access_key=sec-1\n",
              customer_file="id: c0test\nlogin: email_code\n", forms=True, box="c0test"):

@@ -436,6 +436,23 @@ class ToolShelf(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(reader.stat().st_mode), 0o700)
         self.assertEqual(pin.read_bytes(), old_pin)
         self.assertRegex(host.run(repo, batch4, play), r"changed=0\s")
+        # Release 5 starts from the batch-4 shelf: only the Vultr users apply guard, the
+        # owner key check (Deploy #1701) and the staff adoption build before the Owner joins.
+        batch4_shelf = current.resolve()
+        batch5 = {**selected, "platform_runner_release": "c235hc-gateway-batch-5"}
+        host.run(repo, batch5, play)
+        self.assertEqual(
+            {f"{sub(item)}/{item['dest']}" for item in tools
+             if host.shelf(host.current(), item).read_bytes()
+             != (batch4_shelf / sub(item) / item['dest']).read_bytes()},
+            {"sbin/platform-reviewed-apply", "sbin/platform-order-setup", "sbin/platform-customer-gateway",
+             "libexec/platform-runner/platform-order-runner"},
+        )
+        self.assertEqual(host.current(), "62b3599998c248e294c36f6b2091f27fa76bb626")
+        self.assertIn(b"EXACT", host.shelf(host.current(), next(
+            item for item in tools if item['dest'] == 'platform-reviewed-apply')).read_bytes())
+        self.assertEqual(pin.read_bytes(), old_pin)
+        self.assertRegex(host.run(repo, batch5, play), r"changed=0\s")
         current.unlink()
         current.symlink_to(clawhub)
         audit = {**selected, "platform_runner_release": "bubblewrap-audit-1628"}

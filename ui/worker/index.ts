@@ -41,6 +41,7 @@ import { handleBilling } from './routes/billing'
 import { boxesOn, handleBoxes } from './routes/boxes'
 import { json, type Route, type RouteContext } from './routes/context'
 import { handleCredits } from './routes/credits'
+import { handleDevices } from './routes/devices'
 import { handleGrants } from './routes/grants'
 import { handleLocalGateways } from './routes/local-gateways'
 import { handleMeAccount } from './routes/me-account'
@@ -98,6 +99,7 @@ const routes: Route[] = [
   handleBoxes,
   handleSupport,
   handleBackups,
+  handleDevices,
   handleMeAccount,
   handleLocalGateways,
 ]
@@ -214,7 +216,7 @@ async function builtIn(url: URL, env: Env, ctx: RouteContext) {
       const accounts =
         dir && identity.uid ? await dir.accountsOf(identity.uid) : []
       if (identity.uid)
-        await claimAdoptedOrders(env.CHECKOUT_DB, identity.uid, accounts)
+        await claimAdoptedOrders(env.CHECKOUT_DB, identity.uid, accounts, dir)
       // Staff = a member of the Arc Forge account, read live like any
       // other account. Its account goes first, so pages that open the
       // first account open Arc Forge's for staff.
