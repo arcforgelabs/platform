@@ -275,6 +275,8 @@ describe('records read from JSON', () => {
       bad({ scope: { kind: 'box', account: 'cw42km', box: ['cw42km'] } })
     ).toThrow(GrantError)
     expect(bad({ reason: 5 })).toThrow(GrantError)
+    expect(bad({ level: '__proto__', lane: undefined })).toThrow(GrantError)
+    expect(bad({ level: 'toString' })).toThrow(GrantError)
     expect(bad({ approval: { kind: 'customer', uid: [OWNER] } })).toThrow(
       GrantError
     )

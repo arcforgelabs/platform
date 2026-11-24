@@ -124,13 +124,15 @@ function fail(message: string): never {
 // valid. It does not say whether the grant is still open: use isOpen.
 // Who may ask (a staff Admin for a breakglass) is checked by the caller.
 export function checkGrant(g: Grant, now = Date.now()): Grant {
-  const level = LEVELS[g.level] ?? fail('unknown level')
+  if (!Object.prototype.hasOwnProperty.call(LEVELS, g.level))
+    fail('unknown level')
+  const level = LEVELS[g.level]
   if (g.lane !== level.lane) fail('the level is not in this lane')
   if (g.scope?.kind !== level.scope)
     fail(`the level needs ${level.scope} scope`)
   if (!text(g.scope.account, ACCOUNT)) fail('invalid account id')
   if (g.scope.kind === 'box' && !text(g.scope.box, BOX)) fail('invalid box id')
-  if (!SOURCES[g.level].includes(g.source))
+  if (!SOURCES[g.level].includes(g.source as Source))
     fail(`a ${g.source} grant cannot give ${g.level}`)
   if (!(ROLES as readonly string[]).includes(g.role)) fail('unknown role')
   if (g.lane === 'deep' && g.role !== 'support-deep')
