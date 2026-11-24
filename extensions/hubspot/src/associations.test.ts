@@ -9,7 +9,8 @@ describe("task to deal links", () => {
     const f = vi.fn(async () => ok()); const c = createHubSpotClient({ token: "x", fetchImpl: f as any });
     await associations(c, cfg, { action: "create", fromType: "tasks", fromId: "11", toType: "deals", toId: "22" });
     expect(String(f.mock.calls[0][0])).toContain("/crm/v4/objects/tasks/11/associations/deals/22");
-    expect(JSON.parse((f.mock.calls[0][1] as RequestInit).body as string).types[0].associationTypeId).toBe(216);
+    // The v4 labelled-link PUT takes a bare JSON array of types; an object body gets HTTP 400.
+    expect(JSON.parse((f.mock.calls[0][1] as RequestInit).body as string)).toEqual([{ associationCategory: "HUBSPOT_DEFINED", associationTypeId: 216 }]);
   });
   it("uses HubSpot's default link for pairs with no known type", async () => {
     const f = vi.fn(async () => ok()); const c = createHubSpotClient({ token: "x", fetchImpl: f as any });
