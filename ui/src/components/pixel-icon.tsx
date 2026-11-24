@@ -22,12 +22,18 @@ export function pixelItem(name: string) {
 
 export function PixelIcon({
   name,
+  item,
+  bare,
   className,
 }: {
   name: string
+  // Draw this item instead of the one picked from the name.
+  item?: keyof typeof SPRITES
+  // Leave out the faint grid behind the item.
+  bare?: boolean
   className?: string
 }) {
-  const rows = SPRITES[pixelItem(name)]
+  const rows = SPRITES[item ?? pixelItem(name)]
   const cells: { x: number; y: number; tone: string }[] = []
   rows.forEach((row, y) =>
     [...row].forEach((tone, x) => cells.push({ x, y, tone }))
@@ -39,23 +45,25 @@ export function PixelIcon({
       className={cn('shrink-0', className)}
       shapeRendering='crispEdges'
     >
-      {cells.map((c) => (
-        <rect
-          key={`${c.x}-${c.y}`}
-          x={c.x + 0.1}
-          y={c.y + 0.1}
-          width={0.8}
-          height={0.8}
-          className={cn(
-            'fill-current',
-            c.tone === '#'
-              ? 'opacity-100'
-              : c.tone === '+'
-                ? 'opacity-45'
-                : 'opacity-[0.07]'
-          )}
-        />
-      ))}
+      {cells
+        .filter((c) => !bare || c.tone !== '.')
+        .map((c) => (
+          <rect
+            key={`${c.x}-${c.y}`}
+            x={c.x + 0.1}
+            y={c.y + 0.1}
+            width={0.8}
+            height={0.8}
+            className={cn(
+              'fill-current',
+              c.tone === '#'
+                ? 'opacity-100'
+                : c.tone === '+'
+                  ? 'opacity-45'
+                  : 'opacity-[0.07]'
+            )}
+          />
+        ))}
     </svg>
   )
 }
