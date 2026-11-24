@@ -115,6 +115,7 @@ function CardPicture({
           mascot={mascotOf(claw)}
           active={hover}
           pointer={pointer}
+          sprite={row ? 5 : 7}
           className='absolute inset-0'
         />
       ) : (
