@@ -1,10 +1,13 @@
 import { useState } from 'react'
 import { ApiError, demo } from '@/lib/api'
+import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
+import { ComingSoon } from '@/components/coming-soon'
 import { Header } from '@/components/layout/header'
 import { HeaderActionsSlot } from '@/components/layout/header-actions'
 import { Main } from '@/components/layout/main'
+import { SoonContext, soonProps } from '@/components/soon-context'
 
 type PageProps = {
   title: string
@@ -15,8 +18,9 @@ type PageProps = {
 
 export function Page({ title, description, actions, children }: PageProps) {
   const [slot, setSlot] = useState<HTMLDivElement | null>(null)
+  const [soon, setSoon] = useState(false)
   return (
-    <>
+    <SoonContext value={{ soon, set: setSoon }}>
       {/* The account menu and theme live in the sidebar, once. */}
       <Header title={title} actionsRef={setSlot} />
       <Main>
@@ -35,11 +39,22 @@ export function Page({ title, description, actions, children }: PageProps) {
               </p>
             )}
           </div>
-          {actions && <div className='flex gap-2'>{actions}</div>}
+          {actions && (
+            // Faded and inert while the page is not connected yet.
+            <div
+              {...soonProps(soon)}
+              className={cn(
+                'flex gap-2 transition-opacity',
+                soonProps(soon).className
+              )}
+            >
+              {actions}
+            </div>
+          )}
         </div>
         <HeaderActionsSlot value={slot}>{children}</HeaderActionsSlot>
       </Main>
-    </>
+    </SoonContext>
   )
 }
 
@@ -53,11 +68,7 @@ type QueryViewProps<T> = {
 export function QueryView<T>({ query, what, children }: QueryViewProps<T>) {
   if (query.isPending) return <Skeleton className='h-64 rounded-xl' />
   if (query.error instanceof ApiError && query.error.status === 404)
-    return (
-      <div className='rounded-xl border border-dashed p-8 text-center text-muted-foreground'>
-        {what} is not connected yet. It comes in a later release.
-      </div>
-    )
+    return <ComingSoon what={what} />
   if (query.error || query.data === undefined)
     return (
       <p role='alert' className='text-destructive'>

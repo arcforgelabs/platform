@@ -1,7 +1,12 @@
 import { Bot } from 'lucide-react'
 import { lastState, lineColor } from '@/lib/agent-status'
-import { useClaws } from '@/lib/api'
+import { type Claw, useClaws } from '@/lib/api'
 import { cn } from '@/lib/utils'
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover'
 import { useSidebar } from '@/components/ui/sidebar'
 
 // The live box at the foot of the sidebar, as the Blacksmith console's
@@ -26,22 +31,51 @@ export function SidebarLive() {
           ? 'All agents online'
           : `${down} ${down === 1 ? 'agent' : 'agents'} offline`
 
+  const panel = <LivePanel claws={claws} shown={shown} ok={ok} line={line} />
+
+  // The rail: a click opens the full box in a small pop-out beside it, and
+  // the sidebar stays collapsed (Samuel, 24 Nov 2026).
   if (state === 'collapsed' && !isMobile)
     return (
-      <div
-        className='flex w-8 flex-col items-center gap-1 py-2 text-muted-foreground'
-        title={`${shown} agents online. ${line}.`}
-      >
-        <Bot className='size-4' />
-        <span className='font-number text-xl leading-none font-medium text-strong tabular-nums'>
-          {shown}
-        </span>
-        <span
-          className={`mt-1 size-1.5 rounded-full ${ok ? 'bg-ok' : 'bg-warn'}`}
-        />
-      </div>
+      <Popover>
+        <PopoverTrigger
+          aria-label={`${shown} agents online. ${line}. Show status.`}
+          onClick={(e) => e.stopPropagation()}
+          className='flex w-8 flex-col items-center gap-1 rounded-md py-2 text-muted-foreground outline-hidden transition-colors hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring'
+        >
+          <Bot className='size-4' />
+          <span className='font-number text-xl leading-none font-medium text-strong tabular-nums'>
+            {shown}
+          </span>
+          <span
+            className={`mt-1 size-1.5 rounded-full ${ok ? 'bg-ok' : 'bg-warn'}`}
+          />
+        </PopoverTrigger>
+        <PopoverContent
+          side='right'
+          align='end'
+          sideOffset={12}
+          className='w-60 bg-sidebar p-2'
+        >
+          {panel}
+        </PopoverContent>
+      </Popover>
     )
 
+  return panel
+}
+
+function LivePanel({
+  claws,
+  shown,
+  ok,
+  line,
+}: {
+  claws: Claw[] | undefined
+  shown: string
+  ok: boolean
+  line: string
+}) {
   return (
     <div className='flex flex-col gap-2'>
       <div className='rounded-md border border-sidebar-border px-3 py-2.5'>
