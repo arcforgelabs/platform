@@ -158,3 +158,24 @@ export function useSetBoxAccess() {
     },
   })
 }
+
+// Hide one box from a person and block them from it, or undo that. The Worker
+// takes them off the box's user list, refuses an Owner, and lets an Admin
+// block Users only. The box gets the change at its next gateway users run.
+export function useSetBoxBlocked() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: async (input: {
+      accountId: string
+      boxId: string
+      uid: string
+      blocked: boolean
+    }) => {
+      const path = `/api/accounts/${input.accountId}/boxes/${input.boxId}/blocked/${input.uid}`
+      if (input.blocked) await sendJson('PUT', path, {})
+      else await sendJson('DELETE', path)
+      await client.invalidateQueries({ queryKey: ['team'] })
+      return input.blocked
+    },
+  })
+}

@@ -84,3 +84,45 @@ export async function authorize(
 export function mayRemove(caller: Role, target: Role): boolean {
   return caller === 'owner' || (caller === 'admin' && target === 'member')
 }
+
+// A box's no-access list: the Organization group /boxes/<box id>/blocked.
+// An Owner or an Admin puts a person on it. For that person the box is gone:
+// no list shows it and every box route answers 404, as for a box that does
+// not exist. An Owner is never on it (routes/boxes.ts refuses).
+export const blockedPath = (boxId: string) => `boxes/${boxId}/blocked`
+
+export async function blockedFrom(
+  dir: AccountsDirectory,
+  accountId: string,
+  boxId: string,
+  uid: string | undefined
+): Promise<boolean> {
+  if (!uid) return true
+  return dir.inGroup(accountId, uid, blockedPath(boxId))
+}
+
+// authorize() for one box: also 404 when the person is on its no-access
+// list. Use it on every route that names a box.
+export async function authorizeBox(
+  dir: AccountsDirectory,
+  identity: Identity,
+  accountId: string,
+  boxId: string,
+  permission: Permission
+): Promise<Role> {
+  const role = await authorize(dir, identity, accountId, permission)
+  if (
+    role !== 'owner' &&
+    (await blockedFrom(dir, accountId, boxId, identity.uid))
+  )
+    throw new HttpError(404, 'not found')
+  return role
+}
+
+// Who may put whom on a box's no-access list. Nobody blocks an Owner, so an
+// account always keeps a person who can open every box. An Admin blocks
+// Users only, and never changes their own entry.
+export function mayBlock(caller: Role, target: Role, self: boolean): boolean {
+  if (target === 'owner' || self) return false
+  return caller === 'owner' || (caller === 'admin' && target === 'member')
+}

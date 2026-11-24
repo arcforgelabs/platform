@@ -1043,6 +1043,24 @@ function mayRemove(caller, target) {
   return caller === "owner" || caller === "admin" && target === "member";
 }
 __name(mayRemove, "mayRemove");
+var blockedPath = /* @__PURE__ */ __name((boxId) => `boxes/${boxId}/blocked`, "blockedPath");
+async function blockedFrom(dir, accountId, boxId, uid) {
+  if (!uid) return true;
+  return dir.inGroup(accountId, uid, blockedPath(boxId));
+}
+__name(blockedFrom, "blockedFrom");
+async function authorizeBox(dir, identity, accountId, boxId, permission) {
+  const role = await authorize(dir, identity, accountId, permission);
+  if (role !== "owner" && await blockedFrom(dir, accountId, boxId, identity.uid))
+    throw new HttpError(404, "not found");
+  return role;
+}
+__name(authorizeBox, "authorizeBox");
+function mayBlock(caller, target, self) {
+  if (target === "owner" || self) return false;
+  return caller === "owner" || caller === "admin" && target === "member";
+}
+__name(mayBlock, "mayBlock");
 
 // worker/routes/context.ts
 var headers = {
@@ -23244,18 +23262,25 @@ var handleAccounts = /* @__PURE__ */ __name((request, ctx) => accountsRoute((c) 
 // worker/routes/activity.ts
 var PATH = /^\/api\/accounts\/([a-z0-9]{6})\/activity$/;
 var STAFF_ACTIONS = /* @__PURE__ */ new Set(["grant.set", "grant.remove", "order.adopt"]);
+var BOX_TARGET = /^([bc][0-9a-hjkmnp-tv-z]{5})(?:\/|$)/;
 var handleActivity = /* @__PURE__ */ __name(async (request, ctx) => {
   const m = PATH.exec(ctx.url.pathname);
   if (!m) return null;
   const id = m[1];
   if (!ACCOUNT_ID.test(id) || !ctx.dir) return json({ error: "not found" }, 404);
-  await authorize(ctx.dir, ctx.identity, id, "members.invite");
+  const role = await authorize(ctx.dir, ctx.identity, id, "members.invite");
   if (request.method !== "GET")
     return json({ error: "method not allowed" }, 405);
   if (!ctx.db) return json({ activity: [] });
   const rows2 = (await ctx.db.prepare(
     "SELECT actor_uid, action, target, at FROM account_audit WHERE account_id = ? ORDER BY at DESC, id DESC LIMIT 50"
   ).bind(id).all()).results;
+  const hidden = /* @__PURE__ */ new Set();
+  if (role !== "owner") {
+    for (const box2 of new Set(rows2.map((r) => r.target.match(BOX_TARGET)?.[1])))
+      if (box2 && await blockedFrom(ctx.dir, id, box2, ctx.identity.uid))
+        hidden.add(box2);
+  }
   const names = /* @__PURE__ */ new Map();
   for (const p of await ctx.dir.members(id)) names.set(p.uid, p.name);
   const staff = /* @__PURE__ */ new Map();
@@ -23263,7 +23288,7 @@ var handleActivity = /* @__PURE__ */ __name(async (request, ctx) => {
     for (const p of await ctx.dir.members(ctx.staffAccount))
       staff.set(p.uid, p.name.split(" ")[0]);
   return json({
-    activity: rows2.map((r) => {
+    activity: rows2.filter((r) => !hidden.has(r.target.match(BOX_TARGET)?.[1] ?? "")).map((r) => {
       const byStaff = r.action.startsWith("staff.") || STAFF_ACTIONS.has(r.action) || staff.has(r.actor_uid) && !names.has(r.actor_uid);
       const who = byStaff ? `Arc Forge support${staff.get(r.actor_uid) ? ` (${staff.get(r.actor_uid)})` : ""}` : names.get(r.actor_uid) ?? "A former member";
       const target = r.target.replace(
@@ -23538,10 +23563,11 @@ async function managedBox(ctx, boxId) {
     (r) => r.name === boxId && r.account
   );
   if (!record || !ctx.dir) throw new HttpError(404, "not found");
-  await authorize(
+  await authorizeBox(
     ctx.dir,
     ctx.identity,
     record.account,
+    record.name,
     "boxes.backups.manage"
   );
   return record;
@@ -23701,7 +23727,13 @@ async function list(ctx, db) {
   const managed = new Set(
     (await ctx.dir.accountsOf(ctx.identity.uid)).filter((a) => a.role === "owner" || a.role === "admin").map((a) => a.id)
   );
-  const boxes = parseClaws(await ctx.claws.get("claws")).filter((r) => r.account && managed.has(r.account)).sort((a, b) => (a.label || a.name).localeCompare(b.label || b.name));
+  const mine = parseClaws(await ctx.claws.get("claws")).filter(
+    (r) => r.account && managed.has(r.account)
+  );
+  const blocked = await Promise.all(
+    mine.map((r) => blockedFrom(ctx.dir, r.account, r.name, ctx.identity.uid))
+  );
+  const boxes = mine.filter((_, i) => !blocked[i]).sort((a, b) => (a.label || a.name).localeCompare(b.label || b.name));
   const out = [];
   for (const r of boxes) {
     const seen = await db.prepare("SELECT state, points FROM box_backups WHERE box_id = ?").bind(r.name).first();
@@ -23973,7 +24005,9 @@ var ACCOUNT = "(c[0-9a-hjkmnp-tv-z]{5})";
 var BOX2 = "([bc][0-9a-hjkmnp-tv-z]{5})";
 var UID2 = "([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})";
 var LIST3 = new RegExp(`^/api/accounts/${ACCOUNT}/boxes$`);
-var USER = new RegExp(`^/api/accounts/${ACCOUNT}/boxes/${BOX2}/users/${UID2}$`);
+var USER = new RegExp(
+  `^/api/accounts/${ACCOUNT}/boxes/${BOX2}/(users|blocked)/${UID2}$`
+);
 var LEVELS = ["operate", "administer"];
 async function accountBoxes(ctx, accountId) {
   const records = parseClaws(await ctx.claws.get("claws"));
@@ -23986,16 +24020,21 @@ async function boxesOn(dir, uid, records) {
   const lists = await Promise.all(
     mine.map((r) => dir.boxUsers(r.account, r.name))
   );
-  return mine.filter((_, i) => lists[i].some((u) => u.uid === uid));
+  const on = mine.filter((_, i) => lists[i].some((u) => u.uid === uid));
+  const blocked = await Promise.all(
+    on.map((r) => dir.inGroup(r.account, uid, blockedPath(r.name)))
+  );
+  return on.filter((_, i) => !blocked[i]);
 }
 __name(boxesOn, "boxesOn");
-function view(r, users) {
+function view(r, users, blocked) {
   return {
     id: r.name,
     label: r.label || r.name,
     url: `https://${r.hostname}/`,
     ...r.status ? { status: r.status } : {},
-    ...users ? { users } : {}
+    ...users ? { users } : {},
+    ...blocked ? { blocked } : {}
   };
 }
 __name(view, "view");
@@ -24017,6 +24056,17 @@ var BadRequest2 = class extends Error {
     __name(this, "BadRequest");
   }
 };
+async function queueUsers(ctx, accountId, boxId) {
+  await ctx.queue?.send({
+    schema_version: 1,
+    source: "console",
+    kind: "box.users",
+    account_id: accountId,
+    box_id: boxId,
+    request_id: crypto.randomUUID()
+  });
+}
+__name(queueUsers, "queueUsers");
 var handleBoxes = /* @__PURE__ */ __name(async (request, ctx) => {
   const path = ctx.url.pathname;
   const list3 = LIST3.exec(path);
@@ -24031,22 +24081,57 @@ var handleBoxes = /* @__PURE__ */ __name(async (request, ctx) => {
       const accountId2 = list3[1];
       const role = await authorize(dir, ctx.identity, accountId2, "boxes.read");
       const records = await accountBoxes(ctx, accountId2);
-      const lists = await Promise.all(
-        records.map((r) => dir.boxUsers(accountId2, r.name))
-      );
+      const [lists, blocked] = await Promise.all([
+        Promise.all(records.map((r) => dir.boxUsers(accountId2, r.name))),
+        Promise.all(
+          records.map((r) => dir.groupMemberIds(accountId2, blockedPath(r.name)))
+        )
+      ]);
+      const me = ctx.identity.uid;
+      const open2 = records.map((r, i) => ({ r, users: lists[i], blocked: blocked[i] })).filter((b) => role === "owner" || !b.blocked.includes(me));
       if (role === "owner" || role === "admin")
-        return json({ boxes: records.map((r, i) => view(r, lists[i])) });
+        return json({
+          boxes: open2.map((b) => view(b.r, b.users, b.blocked))
+        });
       return json({
-        boxes: records.filter((_, i) => lists[i].some((u) => u.uid === ctx.identity.uid)).map((r) => view(r))
+        boxes: open2.filter((b) => b.users.some((u) => u.uid === me)).map((b) => view(b.r))
       });
     }
-    const [, accountId, boxId, uid] = user;
+    const [, accountId, boxId, list22, uid] = user;
     if (request.method !== "PUT" && request.method !== "DELETE")
       return json({ error: "method not allowed" }, 405);
-    await authorize(dir, ctx.identity, accountId, "boxes.users.manage");
+    const caller = await authorizeBox(
+      dir,
+      ctx.identity,
+      accountId,
+      boxId,
+      "boxes.users.manage"
+    );
     if (!(await accountBoxes(ctx, accountId)).some((r) => r.name === boxId))
       throw new HttpError(404, "not found");
+    const blockedGroup = blockedPath(boxId);
+    if (list22 === "blocked") {
+      const on = request.method === "PUT";
+      const target = await dir.roleOf(accountId, uid);
+      if (!target) throw new HttpError(404, "not found");
+      if (!mayBlock(caller, target, uid === ctx.identity.uid))
+        throw new HttpError(403, "forbidden");
+      if (on) await dir.setBoxUser(accountId, boxId, uid, null);
+      await dir.setInGroup(accountId, uid, blockedGroup, on);
+      await audit(
+        ctx,
+        accountId,
+        on ? "box.block" : "box.unblock",
+        `${boxId}/${uid}`
+      );
+      await queueUsers(ctx, accountId, boxId);
+      return json({ box: boxId, uid, blocked: on, applied: false });
+    }
     const level = request.method === "PUT" ? await readLevel(request) : null;
+    if (level && await dir.inGroup(accountId, uid, blockedGroup))
+      throw new ConflictError(
+        "This person is on the box no-access list. Unblock them first."
+      );
     await dir.setBoxUser(accountId, boxId, uid, level);
     await audit(
       ctx,
@@ -24054,14 +24139,7 @@ var handleBoxes = /* @__PURE__ */ __name(async (request, ctx) => {
       level ? `box.user.${level}` : "box.user.remove",
       `${boxId}/${uid}`
     );
-    await ctx.queue?.send({
-      schema_version: 1,
-      source: "console",
-      kind: "box.users",
-      account_id: accountId,
-      box_id: boxId,
-      request_id: crypto.randomUUID()
-    });
+    await queueUsers(ctx, accountId, boxId);
     return json({ box: boxId, uid, level, applied: false });
   } catch (e) {
     if (e instanceof BadRequest2) return json({ error: e.message }, 400);
@@ -25111,7 +25189,13 @@ var handleSupport = /* @__PURE__ */ __name(async (request, ctx) => {
     (r) => r.name === match[1] && r.account
   );
   if (!record?.account) throw new HttpError(404, "not found");
-  await authorize(ctx.dir, ctx.identity, record.account, "boxes.support.manage");
+  await authorizeBox(
+    ctx.dir,
+    ctx.identity,
+    record.account,
+    record.name,
+    "boxes.support.manage"
+  );
   const db = ctx.db;
   if (request.method === "GET") {
     const grant2 = await ctx.dir.supportGrant(record.account, record.name);
@@ -25220,17 +25304,31 @@ async function team(ctx, id) {
       seatsIncluded: null
     });
   }
-  const boxes = await boxesOf(ctx, id);
+  const all = await boxesOf(ctx, id);
+  const blockedOf = /* @__PURE__ */ new Map();
+  for (const b of all)
+    blockedOf.set(b.id, await dir.groupMemberIds(id, blockedPath(b.id)));
+  const boxes = all.filter(
+    (b) => role === "owner" || !blockedOf.get(b.id).includes(ctx.identity.uid)
+  );
   const onBox = /* @__PURE__ */ new Map();
-  for (const b of boxes)
+  const noAccess = /* @__PURE__ */ new Map();
+  for (const b of boxes) {
     for (const u of await dir.boxUsers(id, b.id))
       onBox.set(u.uid, [...onBox.get(u.uid) ?? [], b.id]);
+    for (const uid of blockedOf.get(b.id))
+      noAccess.set(uid, [...noAccess.get(uid) ?? [], b.id]);
+  }
   const invites = await dir.invitations(id);
   return json({
     role,
     signinRule,
     members: [
-      ...members.map((m) => ({ ...m, boxes: onBox.get(m.uid) ?? [] })),
+      ...members.map((m) => ({
+        ...m,
+        boxes: onBox.get(m.uid) ?? [],
+        blockedFrom: noAccess.get(m.uid) ?? []
+      })),
       ...invites.map((i) => ({
         inviteId: i.id,
         uid: null,

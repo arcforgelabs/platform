@@ -8,9 +8,10 @@ import {
 } from '@/lib/console-api'
 import { initials, since } from '@/lib/format'
 import { matches } from '@/lib/search'
-import { useSetBoxAccess } from '@/lib/team-api'
+import { useSetBoxAccess, useSetBoxBlocked } from '@/lib/team-api'
 import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import {
   Table,
@@ -119,9 +120,53 @@ function People({ team, search }: { team: TeamData; search: string }) {
   const [members, setMembers] = useState(team.members)
   const [openRow, setOpenRow] = useState<string | null>(null)
   const setAccess = useSetBoxAccess()
+  const setBlocked = useSetBoxBlocked()
   // The demo has no account: the switch changes the screen only.
   const live = !!team.account
   const manager = !live || team.account?.role !== 'member'
+  const viewer = team.account?.role
+
+  // The Worker's rule (ui/worker/authz.ts mayBlock): nobody blocks an Owner,
+  // an Admin blocks Users only and never themselves.
+  function mayBlock(m: TeamMember) {
+    if (!live || !m.uid || m.role === 'owner' || m.uid === team.me) return false
+    return viewer === 'owner' || (viewer === 'admin' && m.role === 'member')
+  }
+
+  async function block(member: TeamMember, claw: string, on: boolean) {
+    if (!team.account || !member.uid) return
+    const label = team.claws.find((c) => c.name === claw)?.label ?? claw
+    try {
+      await setBlocked.mutateAsync({
+        accountId: team.account.id,
+        boxId: claw,
+        uid: member.uid,
+        blocked: on,
+      })
+      setMembers((all) =>
+        all.map((m) =>
+          keyOf(m) !== keyOf(member)
+            ? m
+            : {
+                ...m,
+                claws: on ? m.claws.filter((c) => c !== claw) : m.claws,
+                blocked: on
+                  ? [...(m.blocked ?? []), claw]
+                  : (m.blocked ?? []).filter((c) => c !== claw),
+              }
+        )
+      )
+      toast(
+        on
+          ? `${label} is now hidden from ${member.name}, and they cannot open it. The agent gets the change at its next update.`
+          : `${member.name} is no longer blocked from ${label}. Turn on access to let them open it.`
+      )
+    } catch (e) {
+      toast.error(
+        `Not saved: ${e instanceof Error && e.message ? e.message : 'try again'}`
+      )
+    }
+  }
 
   function show(member: TeamMember, claw: string, on: boolean) {
     setMembers((all) =>
@@ -229,20 +274,51 @@ function People({ team, search }: { team: TeamData; search: string }) {
                           />
                         ) : (
                           <>
-                            {team.claws.map((c) => (
-                              <label
-                                key={c.name}
-                                className='flex items-center justify-between gap-3 text-sm'
-                              >
-                                {c.label}
-                                <Switch
-                                  aria-label={`${m.name} can open ${c.label}`}
-                                  checked={m.claws.includes(c.name)}
-                                  disabled={!manager || setAccess.isPending}
-                                  onCheckedChange={(v) => toggle(m, c.name, v)}
-                                />
-                              </label>
-                            ))}
+                            {team.claws.map((c) => {
+                              const blocked = !!m.blocked?.includes(c.name)
+                              return (
+                                <div
+                                  key={c.name}
+                                  className='flex items-center justify-between gap-3 text-sm'
+                                >
+                                  <span className='min-w-0'>
+                                    {c.label}
+                                    {blocked && (
+                                      <span className='block text-xs text-muted-foreground'>
+                                        Hidden and blocked
+                                      </span>
+                                    )}
+                                  </span>
+                                  <span className='flex shrink-0 items-center gap-2'>
+                                    {mayBlock(m) && (
+                                      <Button
+                                        type='button'
+                                        variant='ghost'
+                                        size='sm'
+                                        disabled={setBlocked.isPending}
+                                        onClick={() =>
+                                          block(m, c.name, !blocked)
+                                        }
+                                      >
+                                        {blocked ? 'Unblock' : 'Block'}
+                                      </Button>
+                                    )}
+                                    <Switch
+                                      aria-label={`${m.name} can open ${c.label}`}
+                                      checked={m.claws.includes(c.name)}
+                                      disabled={
+                                        !manager ||
+                                        blocked ||
+                                        setAccess.isPending
+                                      }
+                                      onCheckedChange={(v) =>
+                                        toggle(m, c.name, v)
+                                      }
+                                    />
+                                  </span>
+                                </div>
+                              )
+                            })}
                             {team.account?.role === 'owner' && m.uid && (
                               <RoleControl
                                 accountId={team.account.id}

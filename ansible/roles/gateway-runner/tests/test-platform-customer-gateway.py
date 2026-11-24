@@ -1575,6 +1575,21 @@ tofu() {
         self.assertIn(("GET", "/admin/realms/arcforge/organizations?q=alias%3Acqrs00&briefRepresentation=true&max=2"), asked)
         self.assertTrue(all(m == "GET" for m, p in asked if p.startswith("/admin/")), "the sync never writes Keycloak")
 
+    def test_a_person_on_the_no_access_list_is_never_on_the_box(self):
+        org = f"/admin/realms/arcforge/organizations/{self.ORG}"
+        blocked = "44444444-2222-3333-4444-555555555555"
+        replies = [
+            (f"{org}/groups/group-by-path/boxes/b4x9tz/blocked", (200, {"id": blocked})),
+            # A disabled person on the deny list still counts.
+            (f"{org}/groups/{blocked}/members", (200, [
+                {"email": "BOB@quarry.example", "enabled": False, "emailVerified": False}])),
+        ] + self.replies()
+        asked, bao, https = self.keycloak(replies)
+        with bao, https:
+            lists = pcg.keycloak_box_users("cqrs00", "b4x9tz")
+        self.assertEqual(lists, {"users": ["ann@quarry.example"], "administrators": []})
+        self.assertTrue(all(m == "GET" for m, p in asked if p.startswith("/admin/")), "the sync never writes Keycloak")
+
     def test_no_box_users_is_an_empty_list_not_an_error(self):
         asked, bao, https = self.keycloak(self.replies(operate=[], admins=[]))
         with bao, https:
