@@ -128,8 +128,10 @@ describe('the account page acts as the person', () => {
       '/settings/security?done=other-person'
     )
     expect(cookies).not.toContain('__Host-af-account=')
-    expect(seen[1].url).toBe(`${ISSUER}/protocol/openid-connect/logout`)
-    expect(Object.fromEntries(new URLSearchParams(seen[1].body))).toEqual({
+    const logout = seen.find(
+      (c) => c.url === `${ISSUER}/protocol/openid-connect/logout`
+    )
+    expect(Object.fromEntries(new URLSearchParams(logout?.body))).toEqual({
       client_id: 'console-account',
       refresh_token: 'fixture-refresh',
     })

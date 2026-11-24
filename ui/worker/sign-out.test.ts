@@ -20,7 +20,8 @@ const get = (path: string, e = env(), method = 'GET') =>
 function cleared(res: Response): string[] {
   return (res.headers as unknown as { getSetCookie(): string[] })
     .getSetCookie()
-    .filter((c) => c.includes('Max-Age=0'))
+    .filter((c) => c.includes('Max-Age=0; HttpOnly; Secure'))
+    .filter((c) => c.includes('; Path=/;') && !c.includes('Domain'))
     .map((c) => c.split('=')[0])
 }
 
