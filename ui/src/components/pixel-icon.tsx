@@ -23,17 +23,20 @@ export function pixelItem(name: string) {
 export function PixelIcon({
   name,
   item,
+  rows: own,
   bare,
   className,
 }: {
   name: string
   // Draw this item instead of the one picked from the name.
   item?: keyof typeof SPRITES
+  // Draw these 12 by 12 rows instead of a named item.
+  rows?: string[]
   // Leave out the faint grid behind the item.
   bare?: boolean
   className?: string
 }) {
-  const rows = SPRITES[item ?? pixelItem(name)]
+  const rows = own ?? SPRITES[item ?? pixelItem(name)]
   const cells: { x: number; y: number; tone: string }[] = []
   rows.forEach((row, y) =>
     [...row].forEach((tone, x) => cells.push({ x, y, tone }))
