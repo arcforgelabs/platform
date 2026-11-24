@@ -59,7 +59,7 @@ export function CodeField({
         aria-invalid={invalid}
         aria-describedby={describedBy}
         onInput={onInput}
-        className='h-12 w-full rounded-md border border-input bg-transparent px-3 text-center font-mono text-2xl tracking-[0.5em] shadow-xs transition-[color,box-shadow] outline-none placeholder:text-muted-foreground/40 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-invalid:border-destructive dark:bg-input/30'
+        className='h-12 w-full rounded-md border border-input bg-transparent px-3 text-center indent-[0.5em] font-mono text-2xl tracking-[0.5em] shadow-xs transition-[color,box-shadow] outline-none placeholder:text-muted-foreground/40 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-invalid:border-destructive dark:bg-input/30'
       />
     </div>
   )
