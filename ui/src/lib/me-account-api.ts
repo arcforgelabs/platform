@@ -56,6 +56,41 @@ const demoAccount: MeAccount = {
   ],
 }
 
+const CONNECT_KEY = 'me-account-connect'
+const CONNECT_WAIT = 2 * 60 * 1000
+
+function connectedRecently(): boolean {
+  try {
+    const at = Number(sessionStorage.getItem(CONNECT_KEY))
+    return at > 0 && Date.now() - at < CONNECT_WAIT
+  } catch {
+    // No storage: do not go automatically, so it cannot loop.
+    return true
+  }
+}
+
+function markConnect() {
+  try {
+    sessionStorage.setItem(CONNECT_KEY, String(Date.now()))
+  } catch {
+    // Not stored: connectedRecently() is then true.
+  }
+}
+
+function clearConnect() {
+  try {
+    sessionStorage.removeItem(CONNECT_KEY)
+  } catch {
+    // Nothing to clear.
+  }
+}
+
+// The button on the page: start the trip by hand, once.
+export function connectMeAccount() {
+  markConnect()
+  window.location.assign(`${BASE}/connect`)
+}
+
 export function useMeAccount() {
   return useQuery({
     queryKey: ['me-account'],
@@ -71,12 +106,18 @@ export function useMeAccount() {
         const { connect } = (await res.json().catch(() => ({}))) as {
           connect?: string
         }
-        if (connect?.startsWith('/api/me/account/')) {
+        // Go once. If the trip came back with no token (for example, the
+        // sign-in pages are signed in as another person), going again loops
+        // the page without end (Samuel, 24 Nov 2026). Then show the error
+        // and let the person start again by hand.
+        if (connect?.startsWith('/api/me/account/') && !connectedRecently()) {
+          markConnect()
           window.location.assign(connect)
           return new Promise<MeAccount>(() => {})
         }
       }
       if (!res.ok) throw new ApiError(res.status)
+      clearConnect()
       return (await res.json()) as MeAccount
     },
     staleTime: 60 * 1000,
