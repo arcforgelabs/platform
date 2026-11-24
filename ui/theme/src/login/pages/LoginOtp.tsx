@@ -1,14 +1,14 @@
 import { useState } from 'react'
 import { kcSanitize } from 'keycloakify/lib/kcSanitize'
 import type { PageProps } from 'keycloakify/login/pages/PageProps'
+import { CodeField } from '../CodeField'
 import type { KcContext } from '../KcContext'
 import type { I18n } from '../i18n'
-import { CodeField } from '../CodeField'
-import { lead, primaryButton, summary } from '../ui'
+import { primaryButton, summary } from '../ui'
 
 type Props = PageProps<Extract<KcContext, { pageId: 'login-otp.ftl' }>, I18n>
 
-// The code boxes, sent when the last digit is in. A person with more than
+// The code field, sent when the last digit is in. A person with more than
 // one code app picks it under "Use a different device".
 export default function LoginOtp(props: Props) {
   const { kcContext, i18n, doUseDefaultCss, Template, classes } = props
@@ -25,7 +25,6 @@ export default function LoginOtp(props: Props) {
       displayMessage={!messagesPerField.existsError('totp')}
       headerNode='Enter your code'
     >
-      <p className={lead}>Open your authenticator app and enter the code it shows.</p>
       <form
         id='kc-otp-login-form'
         action={url.loginAction}
@@ -39,7 +38,9 @@ export default function LoginOtp(props: Props) {
           label='Code from your authenticator app'
           invalid={messagesPerField.existsError('totp')}
           describedBy={
-            messagesPerField.existsError('totp') ? 'input-error-otp-code' : undefined
+            messagesPerField.existsError('totp')
+              ? 'input-error-otp-code'
+              : undefined
           }
           submitWhenFull
         />
