@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 
 export type Me = {
   email: string
@@ -36,7 +36,13 @@ export type Claw = {
   url: string
   status?: string
   version?: string
+  // The latest status checks of the box, oldest first, at most CHECKS_MAX
+  // (Samuel, 24 Nov 2026: the card's status line is a timeline of checks).
+  checks?: Check[]
 }
+
+export type Check = { at: string; state: 'ok' | 'unknown' | 'down' }
+export const CHECKS_MAX = 24
 
 export class ApiError extends Error {
   constructor(public status: number) {
@@ -112,13 +118,32 @@ export function useMe() {
   })
 }
 
+// Demo mode: each agent gets a new check every few seconds, mostly online,
+// so the status timeline can be seen filling up and moving left.
+function demoCheck(claw: Claw): Claw {
+  const r = Math.random()
+  const state: Check['state'] = r < 0.75 ? 'ok' : r < 0.92 ? 'unknown' : 'down'
+  const checks = [
+    ...(claw.checks ?? []),
+    { at: new Date().toISOString(), state },
+  ].slice(-CHECKS_MAX)
+  return {
+    ...claw,
+    checks,
+    status:
+      state === 'ok' ? 'online' : state === 'down' ? 'offline' : undefined,
+  }
+}
+
 export function useClaws() {
+  const client = useQueryClient()
   return useQuery({
     queryKey: ['claws'],
     queryFn: async () =>
       demo
-        ? demoClaws
+        ? (client.getQueryData<Claw[]>(['claws']) ?? demoClaws).map(demoCheck)
         : (await getJson<{ claws: Claw[] }>('/api/me/claws')).claws,
+    refetchInterval: demo ? 3000 : undefined,
   })
 }
 

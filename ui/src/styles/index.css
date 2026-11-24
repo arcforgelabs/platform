@@ -166,3 +166,19 @@
   height: 20px;
   stroke-width: 1.75;
 }
+
+/* A new check in the agent status timeline grows in from the right
+   (claw-card.tsx StatusStrip). */
+@keyframes check-in {
+  from {
+    flex-grow: 0;
+  }
+  to {
+    flex-grow: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  [class*='animate-[check-in'] {
+    animation: none;
+  }
+}

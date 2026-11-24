@@ -1,5 +1,7 @@
 import { Bot } from 'lucide-react'
+import { lastState, lineColor } from '@/lib/agent-status'
 import { useClaws } from '@/lib/api'
+import { cn } from '@/lib/utils'
 import { useSidebar } from '@/components/ui/sidebar'
 
 // The live box at the foot of the sidebar, as the Blacksmith console's
@@ -54,11 +56,18 @@ export function SidebarLive() {
             <Bot className='size-4 text-muted-foreground' />
           </span>
         </div>
-        <div
-          aria-hidden
-          className='mt-2 h-[3px] bg-[repeating-linear-gradient(90deg,var(--color-ok)_0_6px,transparent_6px_8px)] opacity-80'
-          style={{ width: total ? `${(online / total) * 100}%` : '0%' }}
-        />
+        {/* One segment per agent, coloured by its latest check, so the
+            line shows the whole fleet at a glance (Samuel, 24 Nov 2026). */}
+        {claws && claws.length > 0 && (
+          <div aria-hidden className='mt-2 flex h-[3px] gap-[2px] opacity-80'>
+            {claws.map((c) => (
+              <span
+                key={c.name}
+                className={cn('min-w-0 flex-1', lineColor[lastState(c)])}
+              />
+            ))}
+          </div>
+        )}
       </div>
       <div className='flex items-center gap-2 px-1 text-[10.5px] font-medium tracking-[0.08em] text-muted-foreground uppercase'>
         <span className={`size-1.5 rounded-full ${ok ? 'bg-ok' : 'bg-warn'}`} />

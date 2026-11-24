@@ -6,7 +6,8 @@ import {
   useAgentPicture,
   useBlobMotion,
 } from '@/lib/agent-picture'
-import { type Claw } from '@/lib/api'
+import { lineColor } from '@/lib/agent-status'
+import { type Check, CHECKS_MAX, type Claw } from '@/lib/api'
 import { useBackups } from '@/lib/console-api'
 import { ago } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -26,20 +27,40 @@ import { PixelRain, type Pointer } from '@/components/pixel-rain'
 import { MascotPicker } from './mascot-picker'
 import { SupportAccess } from './support-access'
 
+// The status line under the picture (Samuel, 24 Nov 2026): a timeline of the
+// box's latest checks, one segment per check, newest on the right. Green is
+// online, yellow is "could not tell", red is offline. The segments always
+// fill the width: one check is one full line, and each new check comes in
+// from the right while the older ones narrow and move left, up to
+// CHECKS_MAX. An agent with no checks yet shows its single status, if any.
 function StatusStrip({ claw, row }: { claw: Claw; row: boolean }) {
-  if (!claw.status) return null
-  const online = claw.status === 'online'
+  const checks: Check[] =
+    claw.checks && claw.checks.length > 0
+      ? claw.checks.slice(-CHECKS_MAX)
+      : claw.status
+        ? [{ at: '', state: claw.status === 'online' ? 'ok' : 'down' }]
+        : []
+  if (checks.length === 0) return null
   return (
     <div
       aria-hidden
       className={cn(
-        'h-[3px] opacity-80',
-        row && 'absolute inset-x-0 bottom-0',
-        online
-          ? 'bg-[repeating-linear-gradient(90deg,var(--color-ok)_0_6px,transparent_6px_8px)]'
-          : 'bg-[repeating-linear-gradient(90deg,var(--color-warn)_0_6px,transparent_6px_8px)]'
+        'flex h-[3px] gap-[2px] opacity-80',
+        row && 'absolute inset-x-0 bottom-0'
       )}
-    />
+    >
+      {checks.map((c, i) => (
+        <span
+          // Keyed by time, so only a new check mounts and grows in from the
+          // right (in steps, as all console motion); the rest keep their place.
+          key={c.at || i}
+          className={cn(
+            'min-w-0 flex-1 animate-[check-in_450ms_steps(6)]',
+            lineColor[c.state]
+          )}
+        />
+      ))}
+    </div>
   )
 }
 
