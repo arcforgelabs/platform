@@ -2,6 +2,7 @@
 """Build a paid box with no person: the order runner (account model, Part 3.6). Root only.
 
     platform-order-runner preflight|run|status|halt
+    platform-order-runner resume <order id|console|orders|manual>
 
 Samuel's rule (design review Q1, 11 November 2026): one fixed gateway job may
 build a paid box and sync its users with no operator, as the one named
@@ -78,6 +79,12 @@ console or `halt` by hand: then no order runs until Samuel removes it. A
 taken lock or a check that is still running is not a surprise: the next tick
 tries again.
 
+Rebuild: the gateway keeps no state that a rebuild loses. The progress of
+each order, its stop and the halt latch live in the console order record
+(Progress, signed by the runner); the gateway's own folder holds only
+scratch. A rebuilt gateway with the same runner token reads them back, and
+each order goes on from its last finished stage.
+
 The build type of a box comes only from the catalogue on main (the order's
 product names one fixed build type, BUILDS). Each build type has its own
 exact plan list. The customer never names a build type or a host size.
@@ -122,9 +129,12 @@ CUSTOMERS = "customers"
 # Its pull request branch; .github/scripts/order-runner-scope.py fails a pull
 # request from it that changes anything but one customers/c*.yaml.
 BRANCH_PREFIX = "order-runner/"
+# Scratch only: saved plans of one pass, and the halt file of this host
+# (halt). The progress of each order lives in the console (Progress). Before
+# the rebuildable gateway, it held one state file for each order and a
+# halted/ folder; Progress reads them once (legacy) and then the console.
 STATE = "/var/lib/platform-order-runner"
 HALT = STATE + "/HALT"
-# One empty file for each stopped order, named by the order ID (halt_order).
 HALTED = "halted"
 # This many stopped orders set the halt latch: one bad order stops itself, a
 # fault in the runner or a supplier stops every order.
@@ -794,9 +804,16 @@ SUBSCRIPTION = re.compile(r"sub_[A-Za-z0-9]{8,64}")
 STATES = ("building", "built", "halted")
 
 
+HALT_TAGS = ("console", "orders", "manual")
+
+
 class RunnerAPI:
-    """GET /api/runner/orders and POST /api/runner/orders/<id>, with the
-    order runner's Access service token (tofu/console runner.tf)."""
+    """The console runner API (ui/worker/runner.ts), with the order runner's
+    Access service token (tofu/console runner.tf).
+
+    orders() also keeps what the same answer says about the whole runner:
+    latch, the console's halt latch (a tag or None), and halted, how many
+    orders are stopped."""
 
     def __init__(self, token: dict, call=https, base: str = CONSOLE):
         if not isinstance(token, dict) or set(token) != {"client_id", "client_secret"}:
@@ -807,13 +824,45 @@ class RunnerAPI:
             "User-Agent": "arcforge-platform-order-runner",
         }
         self.call, self.base = call, base
+        self.latch, self.halted = None, 0
 
     def orders(self) -> list:
         answer = self.call("GET", self.base + "/api/runner/orders", self.headers)
         rows = answer.get("orders") if isinstance(answer, dict) else None
         if not isinstance(rows, list):
             raise Refused("the runner API did not give a list of orders")
+        latch, halted = answer.get("halt"), answer.get("halted", 0)
+        if latch is not None and latch not in HALT_TAGS:
+            raise Refused("the runner API gave an unknown halt latch")
+        if not isinstance(halted, int) or isinstance(halted, bool) or halted < 0:
+            raise Refused("the runner API gave an invalid count of stopped orders")
+        self.latch, self.halted = latch, halted
         return rows
+
+    def order(self, order_id: str) -> dict:
+        """One order's row, built or not (resume reads it)."""
+        if not UUID.fullmatch(order_id):
+            raise Refused("an invalid order id")
+        answer = self.call("GET", f"{self.base}/api/runner/orders/{order_id}", self.headers)
+        row = answer.get("order") if isinstance(answer, dict) else None
+        if not isinstance(row, dict):
+            raise Refused("the runner API did not give the order")
+        return row
+
+    def save_progress(self, order_id: str, text: str) -> None:
+        if not UUID.fullmatch(order_id) or not isinstance(text, str) or len(text) > MAX_PROGRESS:
+            raise Refused("an invalid progress report to the runner API")
+        self.call("POST", f"{self.base}/api/runner/orders/{order_id}/progress", self.headers, {"progress": text})
+
+    def halt(self, tag: str) -> None:
+        if tag not in HALT_TAGS:
+            raise Refused("an invalid halt tag")
+        self.call("POST", f"{self.base}/api/runner/halt", self.headers, {"tag": tag})
+
+    def clear_halt(self, tag: str) -> None:
+        if tag not in HALT_TAGS:
+            raise Refused("an invalid halt tag")
+        self.call("POST", f"{self.base}/api/runner/halt/clear", self.headers, {"tag": tag})
 
     def report(self, order_id: str, state: str, stage: int, box: str | None = None) -> None:
         if not UUID.fullmatch(order_id) or state not in STATES or not 0 <= stage <= 9:
@@ -1123,26 +1172,133 @@ def blob_at(gh, path: str, ref: str) -> bytes:
 
 # ---- One order, stages 1 to 3 ----------------------------------------------
 
-def save_state(state_dir: str, order_id: str, data: dict) -> None:
-    os.makedirs(state_dir, mode=0o700, exist_ok=True)
-    path = os.path.join(state_dir, order_id + ".json")
-    tmp = path + ".tmp"
-    with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
-        json.dump(data, f, sort_keys=True)
-    os.replace(tmp, path)
+# ---- The runner's own state of each order: the console order record ------
+#
+# The progress of an order (the box, the rendered file, the Deploy record, the
+# commits, the done stages and their times) lives in the order's console row
+# (runner_orders.progress, ui/worker/runner.ts), not on the gateway. So a
+# rebuilt gateway goes on with each order from its last finished stage, and
+# the gateway holds no state that a rebuild loses.
+#
+# The console is not trusted with it: a changed row could skip a stage or name
+# a commit that is not reviewed code. So the runner signs each value with a
+# keyed hash (HMAC-SHA256) that binds the order ID, and checks it at each read.
+# The key comes from the runner's Access service token secret, which the
+# console never sees (Access checks it at the edge) and which lives in the
+# tofu/console state, so a rebuilt gateway gets the same token and the same
+# key. A new token makes old progress fail its check: those orders stop, and
+# a reviewed resume goes on with them (progress_key, Progress.load).
+#
+# What a signature does not stop: an old signed value sent again. That needs
+# the runner token or the Cloudflare account (the module docstring).
+
+PROGRESS_FORM = 1
+MAX_PROGRESS = 24 * 1024
 
 
-def load_state(state_dir: str, order_id: str) -> dict:
+def progress_key(token: dict) -> bytes:
+    """The signing key of order progress, from the runner token's secret."""
+    import hashlib
+    import hmac
+    secret = token.get("client_secret") if isinstance(token, dict) else None
+    if not isinstance(secret, str) or len(secret) < 16:
+        raise Refused("the runner API token file is not the expected form")
+    return hmac.new(secret.encode(), b"platform-order-runner progress key v1", hashlib.sha256).digest()
+
+
+def _mac(key: bytes, order_id: str, body: str) -> str:
+    import hashlib
+    import hmac
+    return hmac.new(key, f"platform-order-runner progress v{PROGRESS_FORM}\n{order_id}\n{body}".encode(),
+                    hashlib.sha256).hexdigest()
+
+
+def seal(key: bytes, order_id: str, data: dict) -> str:
+    body = json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    text = json.dumps({"v": PROGRESS_FORM, "data": json.loads(body), "mac": _mac(key, order_id, body)},
+                      sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    if len(text) > MAX_PROGRESS:
+        raise Refused("the order's progress is too large for the console record")
+    return text
+
+
+def unseal(key: bytes, order_id: str, text: str) -> dict:
+    import hmac
     try:
-        with open(os.path.join(state_dir, order_id + ".json")) as f:
-            data = json.load(f)
-    except FileNotFoundError:
-        return {}
-    except (OSError, ValueError):
-        raise Refused("the runner's own state for the order cannot be read")
-    if not isinstance(data, dict):
-        raise Refused("the runner's own state for the order cannot be read")
+        outer = json.loads(text)
+        data, mac = outer["data"], outer["mac"]
+        ok = (isinstance(outer, dict) and set(outer) == {"v", "data", "mac"} and outer["v"] == PROGRESS_FORM
+              and isinstance(data, dict) and isinstance(mac, str))
+    except (TypeError, ValueError, KeyError):
+        ok = False
+    if not ok:
+        raise Refused("the order's progress in the console cannot be read")
+    body = json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    if not hmac.compare_digest(mac, _mac(key, order_id, body)):
+        raise Refused("the order's progress in the console fails its signature check")
     return data
+
+
+class Progress:
+    """Load and save the progress of orders in the console order record.
+
+    seen(rows) keeps the progress of each row of the last order list, so a
+    pass reads the console once. legacy is the folder of the runner's state
+    files before #1781: an order with no progress in the console takes its
+    file there once, and its first save moves it to the console.
+    """
+
+    def __init__(self, api, key: bytes, legacy: str | None = None):
+        self.api, self.key, self.legacy, self.known = api, key, legacy, {}
+
+    def seen(self, rows: list) -> None:
+        for row in rows:
+            if isinstance(row, dict) and isinstance(row.get("order_id"), str):
+                self.known[row["order_id"]] = row.get("progress")
+
+    def load(self, order_id: str) -> dict:
+        if order_id not in self.known:
+            self.known[order_id] = self.api.order(order_id).get("progress")
+        text = self.known[order_id]
+        if text is not None:
+            if not isinstance(text, str):
+                raise Refused("the order's progress in the console cannot be read")
+            return unseal(self.key, order_id, text)
+        return self.load_legacy(order_id)
+
+    def load_legacy(self, order_id: str) -> dict:
+        if not self.legacy:
+            return {}
+        try:
+            with open(os.path.join(self.legacy, order_id + ".json")) as f:
+                data = json.load(f)
+        except FileNotFoundError:
+            data = {}
+        except (OSError, ValueError):
+            raise Refused("the runner's old state file for the order cannot be read")
+        if not isinstance(data, dict):
+            raise Refused("the runner's old state file for the order cannot be read")
+        if os.path.exists(os.path.join(self.legacy, HALTED, order_id)):
+            data["halted"] = True
+        return data
+
+    def save(self, order_id: str, data: dict) -> None:
+        """Write the progress to the console, or Wait: the runner never goes
+        on with a step the console does not hold."""
+        text = seal(self.key, order_id, data)
+        try:
+            self.api.save_progress(order_id, text)
+        except HTTPError as error:
+            raise Wait(f"the console did not take the order's progress (HTTP {error.status})") from None
+        self.known[order_id] = text
+
+
+def save_state(deps: dict, order_id: str, data: dict) -> None:
+    deps["progress"].save(order_id, data)
+
+
+def load_state(deps: dict, order_id: str) -> dict:
+    return deps["progress"].load(order_id)
 
 
 def mark(state: dict, stage: str, deps: dict) -> None:
@@ -1191,7 +1347,7 @@ def to_merge(row: dict, root: str, main_sha: str, deps: dict) -> dict:
     catalogue, test_accounts, promotions = load_catalogue(root)
     order = verify_order(row, deps["stripe"], deps["owner"], catalogue, test_accounts, promotions)
     api.report(order["order_id"], "building", 1)
-    state = load_state(deps["state"], order["order_id"])
+    state = load_state(deps, order["order_id"])
     path = f"{CUSTOMERS}/{order['account_id']}.yaml"
     if not state:
         existing = None
@@ -1212,7 +1368,7 @@ def to_merge(row: dict, root: str, main_sha: str, deps: dict) -> dict:
         mark(state, "1", deps)
         if not new:
             state["merge"] = main_sha
-        save_state(deps["state"], order["order_id"], state)
+        save_state(deps, order["order_id"], state)
     elif state.get("order") != order:
         saved = state.get("order") or {}
         # The adopted account's Owner joined while the box was building: the
@@ -1221,22 +1377,22 @@ def to_merge(row: dict, root: str, main_sha: str, deps: dict) -> dict:
                 and {k: v for k, v in saved.items() if k != "buyer_uid"}
                 == {k: v for k, v in order.items() if k != "buyer_uid"}):
             state["order"] = order
-            save_state(deps["state"], order["order_id"], state)
+            save_state(deps, order["order_id"], state)
         else:
             raise Refused("the order changed since the runner started it")
     box = state["box"]
     state["stage"] = 2
     if "record" not in state:
         state["record"] = open_record(gh, order, box)
-        save_state(deps["state"], order["order_id"], state)
+        save_state(deps, order["order_id"], state)
         comment(gh, state["record"], f"Stage 1: paid order verified with Stripe (livemode {str(order['livemode']).lower()}). Box `{box}`.")
     api.report(order["order_id"], "building", 3, box)
     state["stage"] = 3
-    save_state(deps["state"], order["order_id"], state)
+    save_state(deps, order["order_id"], state)
     if "merge" not in state:
         state["merge"] = soon(lambda: pull_request(gh, order, box, path, state["rendered"], main_sha), deps)
         mark(state, "3", deps)
-        save_state(deps["state"], order["order_id"], state)
+        save_state(deps, order["order_id"], state)
         comment(gh, state["record"], f"Stage 3: `{path}` merged at {state['merge']}, one file, the rendered bytes.\n"
                 + pair_line(state["merge"]))
     return state
@@ -1494,7 +1650,7 @@ def build_box(state: dict, deps: dict) -> dict:
     state_dir = deps["state"]
 
     def save():
-        save_state(state_dir, oid, state)
+        save_state(deps, oid, state)
 
     repin(state, deps, save)
     done = set(state.get("done", []))
@@ -1614,6 +1770,7 @@ def build_box(state: dict, deps: dict) -> dict:
     state["done"] = sorted(done | {9})
     mark(state, "9", deps)
     save()
+    note_built(state_dir, state)
     comment(gh, state["record"], "\n".join([
         f"Stage 9: built. Box `{box}`, account `{account}`, commit {sha}"
         + (" (the promoted cut)." if cut else "."),
@@ -1626,6 +1783,25 @@ def build_box(state: dict, deps: dict) -> dict:
     gh("PATCH", f"/repos/{TRACKER}/issues/{state['record']}", {"state": "closed", "state_reason": "completed"})
     api.report(oid, "built", 9, box)
     return state
+
+
+def note_built(state_dir: str, state: dict) -> None:
+    """A note of the built box for platform-box-users-sync (built_boxes):
+    the box, its account and the commit of its stage 8 role run. It syncs the
+    box's people before the next role run lists it. Not order state: a lost
+    note costs nothing, because the role run of a rebuild syncs every box."""
+    box = state["box"]
+    note = {"box": box, "done": [9], "order": {"account_id": state["order"]["account_id"]},
+            "gateway_sha": state.get("gateway_sha")}
+    folder = os.path.join(state_dir, "built")
+    try:
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        path = os.path.join(folder, box + ".json")
+        with open(os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+            json.dump(note, f, sort_keys=True)
+        os.replace(path + ".tmp", path)
+    except OSError as error:
+        print(f"platform-order-runner: {box}: no built note for the users sync ({type(error).__name__}); the next role run syncs it")
 
 
 def build_commit(state: dict, deps: dict, before_stage_4: bool) -> str:
@@ -1720,12 +1896,20 @@ def mint_ask(box: str) -> str:
     ])
 
 
-def halt(state_dir: str, halt_path: str, tag: str = "manual") -> None:
-    """Set the halt latch: no worker starts an order. The file holds what
-    stopped first: "console" (bad data from the console), "orders"
-    (MAX_HALTED stopped orders) or "manual". A role run removes it only when
-    platform_order_runner_resume names that same tag (a reviewed pull
-    request, tasks/order-runner.yml): no shell, and a newer stop stays."""
+def halt(state_dir: str, halt_path: str, tag: str = "manual", api=None) -> None:
+    """Set the halt latch: no worker starts an order. It holds what stopped
+    first: "console" (bad data from the console), "orders" (MAX_HALTED
+    stopped orders) or "manual". It is set in two places: the console's
+    runner_halt row (api), which a rebuilt gateway reads, and the file
+    halt_path, which stops this gateway also when the console cannot take
+    it. A role run removes both only when platform_order_runner_resume names
+    that same tag (a reviewed pull request, tasks/order-runner.yml): no
+    shell, and a newer stop stays."""
+    if api is not None:
+        try:
+            api.halt(tag)
+        except Exception:
+            pass  # the file below still stops this gateway
     os.makedirs(state_dir, mode=0o700, exist_ok=True)
     try:
         fd = os.open(halt_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -1735,28 +1919,59 @@ def halt(state_dir: str, halt_path: str, tag: str = "manual") -> None:
         f.write(tag + "\n")
 
 
-def halted_orders(state_dir: str) -> list:
-    try:
-        return sorted(n for n in os.listdir(os.path.join(state_dir, HALTED)) if UUID.fullmatch(n))
-    except FileNotFoundError:
-        return []
+def is_halted(row: dict, state: dict) -> bool:
+    """A stopped order: its signed progress says so, or the console says so.
+
+    The console can stop an order (state halted) but not start one again: a
+    stop in the signed progress holds whatever the row's state is."""
+    runner = row.get("runner") if isinstance(row, dict) else None
+    return bool(state.get("halted")) or (isinstance(runner, dict) and runner.get("state") == "halted")
 
 
-def halt_order(state_dir: str, halt_path: str, order_id: str) -> None:
+def halt_order(deps: dict, order_id: str, state: dict) -> None:
     """Stop one order: no worker takes it again. Other orders go on.
 
-    A role run removes the stop when platform_order_runner_resume names the
-    order (a reviewed pull request, tasks/order-runner.yml). MAX_HALTED
-    stopped orders set the halt latch with the tag "orders".
+    The stop is in the order's signed progress (halted) and its console
+    state (halted, reported by the caller). A role run lifts it when
+    platform_order_runner_resume names the order (a reviewed pull request,
+    tasks/order-runner.yml, resume). MAX_HALTED stopped orders set the halt
+    latch with the tag "orders".
     """
-    folder = os.path.join(state_dir, HALTED)
-    os.makedirs(folder, mode=0o700, exist_ok=True)
-    try:
-        os.close(os.open(os.path.join(folder, order_id), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
-    except FileExistsError:
-        pass
-    if len(halted_orders(state_dir)) >= MAX_HALTED:
-        halt(state_dir, halt_path, "orders")
+    if state:
+        state["halted"] = True
+        # A resume line lets it go on; repin then takes the promoted cut of that time.
+        state["stopped"] = True
+        try:
+            save_state(deps, order_id, state)
+        except Exception:
+            pass  # the console state halted below still stops it
+    if getattr(deps["api"], "halted", 0) + 1 >= MAX_HALTED:
+        halt(deps["state"], deps["halt"], "orders", deps["api"])
+
+
+def resume(deps: dict, target: str) -> str:
+    """Lift a stop that a reviewed resume names: a halt tag, or one order.
+
+    An order goes on from its last finished stage. Its progress keeps
+    stopped, so repin takes the promoted cut of this time."""
+    api = deps["api"]
+    if target in HALT_TAGS:
+        api.clear_halt(target)
+        return f"the console's halt latch {target}, if it was that tag, is cleared"
+    if not UUID.fullmatch(target):
+        raise Refused("resume names a halt tag or an order id")
+    row = api.order(target)
+    runner = row.get("runner") if isinstance(row.get("runner"), dict) else {}
+    if runner.get("state") == "built":
+        raise Refused("the order is built: nothing to resume")
+    state = load_state(deps, target)
+    if state:
+        state.pop("halted", None)
+        state["stopped"] = True
+        save_state(deps, target, state)
+    stage = state.get("stage", runner.get("stage", 1))
+    api.report(target, "building", stage if isinstance(stage, int) and 0 <= stage <= 9 else 1, state.get("box"))
+    return f"order {target} goes on from stage {stage}"
 
 
 def oldest_of_each_account(rows: list) -> dict:
@@ -1840,15 +2055,19 @@ def tick(deps: dict, root, main_sha: str, *, grant_request=None) -> int:
         print(f"platform-order-runner: the runner API answered {error.status}; next tick")
         return 0
     except Exception as error:
-        halt(deps["state"], deps["halt"], "console")
+        halt(deps["state"], deps["halt"], "console", api)
         reason = str(error) if isinstance(error, Refused) else type(error).__name__
         print(f"platform-order-runner: halted: {reason}")
         return 1
+    if api.latch is not None:
+        print(f"platform-order-runner: the console's halt latch is set ({api.latch}); no order")
+        return 1
+    deps["progress"].seen(rows)
     first = oldest_of_each_account(rows)
     for row in rows:
         order_id = row.get("order_id") if isinstance(row, dict) else None
         if not isinstance(order_id, str) or not UUID.fullmatch(order_id):
-            halt(deps["state"], deps["halt"], "console")
+            halt(deps["state"], deps["halt"], "console", api)
             print("platform-order-runner: refused: the console gave an invalid order id; halted")
             return 1
         if os.path.exists(deps["halt"]):
@@ -1860,8 +2079,18 @@ def tick(deps: dict, root, main_sha: str, *, grant_request=None) -> int:
         account = row.get("account_id")
         if isinstance(account, str) and first.get(account, order_id) != order_id:
             continue
-        if order_id in halted_orders(deps["state"]):
-            continue
+        try:
+            if is_halted(row, load_state(deps, order_id)):
+                continue
+        except Refused as error:
+            # A progress value that fails its check: stop the order, never build on it.
+            print(f"platform-order-runner: {order_id}: halted: {error}")
+            halt_order(deps, order_id, {})
+            try:
+                api.report(order_id, "halted", int((row.get("runner") or {}).get("stage") or 1))
+            except Exception:
+                pass
+            return 1
         held = leases(deps, row, order_id)
         if held is None:
             continue  # another worker builds it, or another order of its account
@@ -1875,18 +2104,11 @@ def tick(deps: dict, root, main_sha: str, *, grant_request=None) -> int:
             continue
         except Exception as error:
             reason = str(error) if isinstance(error, Refused) else type(error).__name__
-            halt_order(deps["state"], deps["halt"], order_id)
             try:
-                state = load_state(deps["state"], order_id)
-            except Refused:
+                state = load_state(deps, order_id)
+            except Exception:
                 state = {}
-            if state:
-                # A resume line lets it go on; repin then takes the promoted cut of that time.
-                state["stopped"] = True
-                try:
-                    save_state(deps["state"], order_id, state)
-                except Exception:
-                    pass
+            halt_order(deps, order_id, state)
             try:
                 if state.get("record"):
                     detail = getattr(error, "detail", "")
@@ -2094,10 +2316,12 @@ def run_once(grant_request=None) -> int:
                         overlay_customers(dest, other)
                 yield dest
 
-        api = stripe = None
+        api = stripe = progress = None
         if grant_request is None:
             with open(RUNNER_API_TOKEN) as f:
-                api = RunnerAPI(json.load(f))
+                token = json.load(f)
+            api = RunnerAPI(token)
+            progress = Progress(api, progress_key(token), STATE)
             with open(STRIPE_KEY) as f:
                 stripe = stripe_reader(f.read().strip())
 
@@ -2156,7 +2380,7 @@ def run_once(grant_request=None) -> int:
 
         alphabet = ALPHABET
         deps = {
-            "api": api, "gh": gh, "stripe": stripe, "owner": owner, "state": STATE, "halt": HALT,
+            "api": api, "progress": progress, "gh": gh, "stripe": stripe, "owner": owner, "state": STATE, "halt": HALT,
             "choose": lambda: "".join(secrets.choice(alphabet) for _ in range(5)),
             "checkout": checkout, "tofu": tofu_runner(), "keycloak_new_box": pcg.keycloak_new_box,
             "backup_key": backup_key, "gateway": gateway, "router": router,
@@ -2218,21 +2442,42 @@ def preflight(root: str = "/", *, grant=False) -> list:
 
 def main(argv: list) -> int:
     grant = len(argv) == 4 and argv[1] == "grant" and UUID.fullmatch(argv[2]) and BOX_ID.fullmatch(argv[3])
-    if not grant and (len(argv) != 2 or argv[1] not in ("preflight", "run", "status", "halt")):
+    resuming = len(argv) == 3 and argv[1] == "resume" and (argv[2] in HALT_TAGS or UUID.fullmatch(argv[2]))
+    if not grant and not resuming and (len(argv) != 2 or argv[1] not in ("preflight", "run", "status", "halt")):
         print(__doc__.split("\n\n")[1], file=sys.stderr)
         return 2
     if os.geteuid() != 0:
         print("platform-order-runner: root only", file=sys.stderr)
         return 2
     mode = argv[1]
+    if mode in ("halt", "status", "resume"):
+        try:
+            with open(RUNNER_API_TOKEN) as f:
+                token = json.load(f)
+            api = RunnerAPI(token)
+        except (OSError, ValueError, Refused) as error:
+            api = token = None
+            if mode != "halt":
+                print(f"platform-order-runner: no runner API: {type(error).__name__}", file=sys.stderr)
+                return 1
     if mode == "halt":
-        halt(STATE, HALT, "manual")
-        print("halted: no worker starts an order until a role run with platform_order_runner_resume naming the tag in " + HALT)
+        halt(STATE, HALT, "manual", api)
+        print("halted: no worker starts an order until a role run with platform_order_runner_resume naming the tag manual")
         return 0
     if mode == "status":
-        names = sorted(n for n in os.listdir(STATE) if n.endswith(".json")) if os.path.isdir(STATE) else []
-        print(json.dumps({"halted": os.path.exists(HALT), "stopped_orders": halted_orders(STATE),
-                          "orders": [n[:-5] for n in names]}))
+        rows = api.orders()
+        print(json.dumps({"halted": os.path.exists(HALT) or api.latch is not None, "latch": api.latch,
+                          "stopped_orders": api.halted,
+                          "orders": [{"order_id": r.get("order_id"), "runner": r.get("runner")}
+                                     for r in rows if isinstance(r, dict)]}))
+        return 0
+    if mode == "resume":
+        try:
+            print("platform-order-runner: resume: " + resume(
+                {"api": api, "progress": Progress(api, progress_key(token), STATE)}, argv[2]))
+        except (Refused, HTTPError, Wait) as error:
+            print(f"platform-order-runner: resume refused: {error}", file=sys.stderr)
+            return 1
         return 0
     blocked = preflight(grant=True) if grant else preflight()
     for reason in blocked:

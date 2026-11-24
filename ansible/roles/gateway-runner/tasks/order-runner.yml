@@ -52,6 +52,16 @@
 #   The order goes on from its last finished stage. Other stopped orders stay.
 # - "console", "orders" or "manual": the halt latch, when it holds that tag
 #   (platform-order-runner halt()). Any other tag (a newer stop) stays.
+# The stop lives in the console order record (the rebuildable gateway), so
+# `platform-order-runner resume` lifts it there; the files below are the
+# host's own copy of the latch and the stops from before that change.
+- name: Lift in the console the stop that the reviewed resume names
+  ansible.builtin.command:
+    argv: ["{{ platform_libexec_dir }}/platform-order-runner", resume, "{{ platform_order_runner_resume }}"]
+  when: >-
+    platform_order_runner_resume in ['console', 'orders', 'manual']
+    or platform_order_runner_resume is match('^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')
+
 - name: Remove the stop of the order the reviewed resume names
   ansible.builtin.file:
     path: "/var/lib/platform-order-runner/halted/{{ platform_order_runner_resume }}"

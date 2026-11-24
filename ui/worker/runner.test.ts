@@ -40,6 +40,7 @@ beforeAll(async () => {
     '0011_box_update_jobs.sql',
     '0012_box_imports.sql',
     '0013_box_support_jobs.sql',
+    '0018_runner_progress.sql',
   ]) {
     const sql = readFileSync(`worker/migrations/${file}`, 'utf8').replace(
       /^--.*$/gm,
@@ -62,6 +63,7 @@ beforeEach(async () => {
     db.prepare('DELETE FROM backup_requests'),
     db.prepare('DELETE FROM account_audit'),
     db.prepare('DELETE FROM runner_orders'),
+    db.prepare('DELETE FROM runner_halt'),
     db.prepare('DELETE FROM stripe_events'),
     db.prepare('DELETE FROM checkout_orders'),
   ])
@@ -316,8 +318,11 @@ describe('runner orders', () => {
           paid_at: 100,
           subscription_id: 'sub_1',
           runner: null,
+          progress: null,
         },
       ],
+      halt: null,
+      halted: 0,
     })
   })
 
@@ -340,6 +345,23 @@ describe('runner orders', () => {
       [ORDER, BUYER],
       [ADOPTED, null],
     ])
+    // The runner can report on it and keep its progress, as on any listed order.
+    expect(
+      (
+        await call(`/api/runner/orders/${ADOPTED}`, 'POST', {
+          state: 'building',
+          stage: 1,
+        })
+      ).status
+    ).toBe(200)
+    expect(
+      (
+        await call(`/api/runner/orders/${STRAY}`, 'POST', {
+          state: 'building',
+          stage: 1,
+        })
+      ).status
+    ).toBe(404)
   })
 
   it('records each stage, then a built order leaves the list and stays built', async () => {
@@ -395,7 +417,7 @@ describe('runner orders', () => {
         })
       ).status
     ).toBe(404)
-    expect((await call(at, 'GET')).status).toBe(405)
+    expect((await call(at, 'PUT', {})).status).toBe(405)
   })
 
   it('a halted order stays listed with its state, to resume after the latch', async () => {
@@ -409,5 +431,96 @@ describe('runner orders', () => {
     expect(list.orders.map((o) => o.runner)).toEqual([
       { state: 'halted', stage: 4, box_id: null },
     ])
+  })
+})
+
+describe('runner progress: the rebuildable gateway', () => {
+  const SIGNED = JSON.stringify({ v: 1, data: { done: [4] }, mac: 'ab' })
+  const save = (progress: unknown, id = ORDER) =>
+    call(`/api/runner/orders/${id}/progress`, 'POST', { progress })
+
+  it('keeps the signed progress of a started order and gives it back', async () => {
+    // Not started yet: no row, nothing to keep.
+    expect((await save(SIGNED)).status).toBe(404)
+    await call(`/api/runner/orders/${ORDER}`, 'POST', {
+      state: 'building',
+      stage: 4,
+      box_id: 'cqrs00',
+    })
+    expect((await save(SIGNED)).status).toBe(200)
+    const list = (await (await call('/api/runner/orders')).json()) as {
+      orders: { progress: unknown }[]
+    }
+    expect(list.orders[0].progress).toBe(SIGNED)
+    const one = await call(`/api/runner/orders/${ORDER}`)
+    expect(await one.json()).toEqual({
+      order: {
+        order_id: ORDER,
+        runner: { state: 'building', stage: 4, box_id: 'cqrs00' },
+        progress: SIGNED,
+      },
+    })
+    // A built order keeps the progress it had.
+    await call(`/api/runner/orders/${ORDER}`, 'POST', {
+      state: 'built',
+      stage: 9,
+      box_id: 'cqrs00',
+    })
+    expect((await save('{"later":1}')).status).toBe(404)
+    const built = (await (
+      await call(`/api/runner/orders/${ORDER}`)
+    ).json()) as { order: { progress: string } }
+    expect(built.order.progress).toBe(SIGNED)
+  })
+
+  it('refuses a progress of a wrong form, and an unpaid order', async () => {
+    await call(`/api/runner/orders/${ORDER}`, 'POST', {
+      state: 'building',
+      stage: 1,
+    })
+    for (const bad of ['', 7, null, { a: 1 }, 'x'.repeat(24 * 1024 + 1)])
+      expect((await save(bad)).status).toBe(400)
+    expect(
+      (
+        await call(`/api/runner/orders/${ORDER}/progress`, 'POST', {
+          progress: SIGNED,
+          extra: 1,
+        })
+      ).status
+    ).toBe(400)
+    expect((await save(SIGNED, UNPAID)).status).toBe(404)
+    expect((await call(`/api/runner/orders/${UNPAID}`)).status).toBe(404)
+    expect((await call(`/api/runner/orders/${ORDER}/progress`)).status).toBe(
+      405
+    )
+  })
+
+  it('keeps the first halt latch and clears it only for the same tag', async () => {
+    const halt = (tag: unknown, clear = false) =>
+      call(`/api/runner/halt${clear ? '/clear' : ''}`, 'POST', { tag })
+    await halt('orders')
+    await halt('manual') // a newer stop does not replace the first
+    await call(`/api/runner/orders/${ORDER}`, 'POST', {
+      state: 'halted',
+      stage: 4,
+    })
+    let list = (await (await call('/api/runner/orders')).json()) as {
+      halt: string | null
+      halted: number
+    }
+    expect([list.halt, list.halted]).toEqual(['orders', 1])
+    expect(await (await halt('manual', true)).json()).toEqual({
+      halt: 'orders',
+      halted: 1,
+    })
+    await halt('orders', true)
+    list = (await (await call('/api/runner/orders')).json()) as {
+      halt: string | null
+      halted: number
+    }
+    expect(list.halt).toBeNull()
+    for (const bad of ['', 'all', 1, null])
+      expect((await halt(bad)).status).toBe(400)
+    expect((await call('/api/runner/halt')).status).toBe(405)
   })
 })

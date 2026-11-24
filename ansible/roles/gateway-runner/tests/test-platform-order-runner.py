@@ -530,6 +530,12 @@ class Gates(unittest.TestCase):
         latch = tasks.split("- name: Remove the halt latch the reviewed resume names\n")[1].split("\n- name:")[0]
         self.assertIn("path: " + r.HALT, latch)
         self.assertIn("| b64decode | trim) == platform_order_runner_resume", latch)
+        # The console holds the stops: the runner lifts the one the resume names there, before the files.
+        lift = tasks.split("- name: Lift in the console the stop that the reviewed resume names\n")[1].split("\n- name:")[0]
+        self.assertIn('argv: ["{{ platform_libexec_dir }}/platform-order-runner", resume, "{{ platform_order_runner_resume }}"]', lift)
+        self.assertIn("^" + r.UUID.pattern + "$", lift)
+        self.assertIn(str(list(r.HALT_TAGS)), lift)
+        self.assertLess(tasks.index("Lift in the console"), tasks.index("Remove the stop of the order the reviewed resume names"))
 
 
 class PlatformTofuAdmitsOnlyTheRunnersCommands(unittest.TestCase):
@@ -713,15 +719,55 @@ class FakeGitHub:
         raise AssertionError(f"unexpected GitHub call {method} {path}")
 
 
+KEY = b"k" * 32
+
+
+def stopped(api):
+    """The orders whose last report to the console is halted."""
+    return sorted(oid for oid, rep in api.runner.items() if rep[0] == "halted")
+
+
 class FakeAPI:
+    """The console runner API: order rows, reports, the signed progress of
+    each order and the halt latch, as runner.ts keeps them in D1."""
+
     def __init__(self, rows=()):
-        self.rows, self.reports = list(rows), []
+        self.rows, self.reports, self.saved, self.runner = list(rows), [], {}, {}
+        self.latch, self.halted = None, 0
 
     def orders(self):
-        return self.rows
+        last = self.runner
+        self.halted = sum(1 for rep in last.values() if rep[0] == "halted")
+        out = []
+        for row in self.rows:
+            row = dict(row, progress=self.saved.get(row.get("order_id")) if isinstance(row, dict) else None) \
+                if isinstance(row, dict) else row
+            if isinstance(row, dict) and not row.get("runner") and row.get("order_id") in last:
+                state, stage, box = last[row["order_id"]]
+                row["runner"] = {"state": state, "stage": stage, "box_id": box}
+            out.append(row)
+        return out
+
+    def order(self, order_id):
+        return {"order_id": order_id, "progress": self.saved.get(order_id)}
+
+    def save_progress(self, order_id, text):
+        self.saved[order_id] = text
+
+    def state(self, order_id):
+        """The order's progress as the console holds it, checked."""
+        return r.Progress(self, KEY).load(order_id)
+
+    def halt(self, tag):
+        self.latch = self.latch or tag
+
+    def clear_halt(self, tag):
+        if self.latch == tag:
+            self.latch = None
 
     def report(self, order_id, state, stage, box=None):
         self.reports.append((order_id, state, stage, box))
+        self.runner[order_id] = (state, stage, box if box is not None else (self.runner.get(order_id) or (0, 0, None))[2])
 
 
 def checkout(root, catalogue=None, files=None):
@@ -995,7 +1041,7 @@ class TaskTimes(unittest.TestCase):
 class ToMerge(unittest.TestCase):
     def deps(self, state, gh, api):
         picks = iter(["x4k9t"])
-        return {"api": api, "gh": gh, "state": state, "stripe": lambda path: subscription(), "owner": OWNER,
+        return {"api": api, "progress": r.Progress(api, KEY), "gh": gh, "state": state, "stripe": lambda path: subscription(), "owner": OWNER,
                 "choose": lambda: next(picks), "halt": os.path.join(state, "HALT")}
 
     def test_the_box_is_chosen_once_and_kept_across_ticks(self):
@@ -1023,11 +1069,11 @@ class ToMerge(unittest.TestCase):
             deps["owner"] = lambda a, u: True
             with self.assertRaises(r.Wait):
                 r.to_merge(row(buyer_uid=None), root, MAIN, deps)
-            self.assertIsNone(r.load_state(state, ORDER_A)["order"]["buyer_uid"])
+            self.assertIsNone(api.state(ORDER_A)["order"]["buyer_uid"])
             gh.ci = "success"
             done = r.to_merge(row(), root, MAIN, deps)
             self.assertEqual(done["order"]["buyer_uid"], BUYER)
-            self.assertEqual(r.load_state(state, ORDER_A)["order"]["buyer_uid"], BUYER)
+            self.assertEqual(api.state(ORDER_A)["order"]["buyer_uid"], BUYER)
             with self.assertRaisesRegex(Refused, "order changed"):
                 r.to_merge(row(buyer_uid="55555555-5555-4555-8555-555555555555"), root, MAIN, deps)
 
@@ -1063,7 +1109,7 @@ class Leases:
 
 class Tick(unittest.TestCase):
     def deps(self, state, api, stripe=None, gh=None, leases=None):
-        deps = {"api": api, "gh": gh or FakeGitHub(ci="running"), "state": state, "halt": os.path.join(state, "HALT"),
+        deps = {"api": api, "progress": r.Progress(api, KEY), "gh": gh or FakeGitHub(ci="running"), "state": state, "halt": os.path.join(state, "HALT"),
                 "stripe": stripe or (lambda path: subscription()), "owner": OWNER, "choose": lambda: "x4k9t"}
         if leases:
             deps.update(lease=leases.lease, release=leases.release)
@@ -1103,7 +1149,7 @@ class Tick(unittest.TestCase):
             api = FakeAPI([row()])
             deps = self.deps(state, api, stripe=lambda path: subscription(status="canceled"))
             self.assertEqual(r.tick(deps, root, MAIN), 1)
-            self.assertEqual(r.halted_orders(state), [ORDER_A])
+            self.assertEqual(stopped(api), [ORDER_A])
             self.assertFalse(os.path.exists(deps["halt"]), "one stopped order does not stop the others")
             self.assertEqual(api.reports[-1][:2], (ORDER_A, "halted"))
             # No worker takes it again.
@@ -1118,7 +1164,7 @@ class Tick(unittest.TestCase):
             deps = self.each_order_its_own_github(self.deps(state, api), self.by_order(A="canceled"))
             self.assertEqual(r.tick(deps, root, MAIN), 1)  # A stops; the pass ends
             self.assertEqual(r.tick(deps, root, MAIN), 0)  # B starts (and waits for its check)
-            self.assertEqual(r.halted_orders(state), [ORDER_A])
+            self.assertEqual(stopped(api), [ORDER_A])
             self.assertIn((ORDER_B, "building", 3, "cqrs00"), api.reports)
 
     def test_a_waiting_order_does_not_hold_the_line(self):
@@ -1129,7 +1175,7 @@ class Tick(unittest.TestCase):
             self.assertEqual(r.tick(deps, root, MAIN), 0)
             started = {rep[0] for rep in api.reports if rep[1:3] == ("building", 3)}
             self.assertEqual(started, {ORDER_A, ORDER_B}, "both orders are in work after one pass")
-            self.assertEqual(r.halted_orders(state), [])
+            self.assertEqual(stopped(api), [])
 
     def test_a_later_order_of_the_same_account_waits_for_the_older_one(self):
         with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as state:
@@ -1141,7 +1187,6 @@ class Tick(unittest.TestCase):
             self.assertEqual({rep[0] for rep in api.reports}, {ORDER_A})
             # Also behind a stopped order: Samuel decides that account first.
             # The console lists a halted order last; the paid time gives the age.
-            r.halt_order(state, deps["halt"], ORDER_A)
             older, newer = self.rows(ORDER_A, ORDER_B, account="c7k2mq")
             api.rows = [{**newer, "paid_at": 2000}, {**older, "paid_at": 1000, "runner": {"state": "halted"}}]
             del api.reports[:]
@@ -1167,7 +1212,7 @@ class Tick(unittest.TestCase):
             self.assertEqual([r.tick(deps, root, MAIN) for _ in range(2)], [1, 1])
             self.assertFalse(os.path.exists(deps["halt"]))
             self.assertEqual(r.tick(deps, root, MAIN), 1)
-            self.assertEqual(r.halted_orders(state), sorted([ORDER_A, ORDER_B, ORDER_C]))
+            self.assertEqual(stopped(api), sorted([ORDER_A, ORDER_B, ORDER_C]))
             self.assertEqual(Path(deps["halt"]).read_text(), "orders\n")
 
     def test_the_halt_latch_stops_the_pass(self):
@@ -1233,7 +1278,7 @@ class Tick(unittest.TestCase):
             api = FakeAPI([row(account_id="../../etc")])
             self.assertEqual(r.tick(self.deps(state, api, leases=leases), root, MAIN), 1)
             self.assertEqual(leases.log, ["order-" + ORDER_A])
-            self.assertEqual(r.halted_orders(state), [ORDER_A])
+            self.assertEqual(stopped(api), [ORDER_A])
 
     def test_a_console_that_is_down_is_not_a_surprise(self):
         class Down(FakeAPI):
@@ -1247,7 +1292,8 @@ class Tick(unittest.TestCase):
     def test_waiting_is_not_a_surprise(self):
         with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as state:
             checkout(root)
-            deps = {"api": FakeAPI([row()]), "gh": FakeGitHub(ci="running"), "state": state,
+            api = FakeAPI([row()])
+            deps = {"api": api, "progress": r.Progress(api, KEY), "gh": FakeGitHub(ci="running"), "state": state,
                     "halt": os.path.join(state, "HALT"), "stripe": lambda path: subscription(),
                     "owner": OWNER, "choose": lambda: "x4k9t"}
             self.assertEqual(r.tick(deps, root, MAIN), 0)
@@ -1298,6 +1344,132 @@ class FakeTofu:
         return b""
 
 
+class ConsoleProgress(unittest.TestCase):
+    """The rebuildable gateway: order progress lives in the console order
+    record, signed by the runner, and the gateway keeps no state of its own."""
+
+    def deps(self, state, api, **kw):
+        deps = {"api": api, "progress": r.Progress(api, KEY), "gh": FakeGitHub(ci="running"), "state": state,
+                "halt": os.path.join(state, "HALT"), "stripe": lambda path: subscription(), "owner": OWNER,
+                "choose": lambda: "x4k9t"}
+        deps.update(kw)
+        return deps
+
+    def test_the_signature_binds_the_data_and_the_order(self):
+        text = r.seal(KEY, ORDER_A, {"box": "bx4k9t", "done": [4]})
+        self.assertEqual(r.unseal(KEY, ORDER_A, text), {"box": "bx4k9t", "done": [4]})
+        changed = json.loads(text)
+        changed["data"]["done"] = [4, 5, 6, 7, 8]
+        for bad, why in ((json.dumps(changed), "signature"), (text, "signature"), ("[]", "cannot be read"),
+                         ("not json", "cannot be read"), (json.dumps({**changed, "v": 2}), "cannot be read")):
+            with self.subTest(bad=bad[:30]), self.assertRaisesRegex(Refused, why):
+                r.unseal(KEY, ORDER_B if bad == text else ORDER_A, bad)
+        with self.assertRaisesRegex(Refused, "signature"):
+            r.unseal(b"x" * 32, ORDER_A, text)
+        with self.assertRaisesRegex(Refused, "too large"):
+            r.seal(KEY, ORDER_A, {"rendered": "x" * r.MAX_PROGRESS})
+
+    def test_the_key_comes_from_the_runner_token_and_follows_it(self):
+        token = {"client_id": "id.access", "client_secret": "s" * 40}
+        self.assertEqual(r.progress_key(token), r.progress_key(dict(token)))
+        self.assertNotEqual(r.progress_key(token), r.progress_key({**token, "client_secret": "t" * 40}))
+        self.assertNotIn(b"s" * 16, r.progress_key(token))
+        with self.assertRaises(Refused):
+            r.progress_key({"client_id": "x"})
+
+    def test_a_rebuilt_gateway_goes_on_from_the_console(self):
+        account = r.emit("c7k2mq", {"c7k2mq": {"agent_name": "Acme", "order": ORDER_B}})
+        with tempfile.TemporaryDirectory() as root:
+            checkout(root, files={"c7k2mq.yaml": account})
+            gh, api = FakeGitHub(ci="running"), FakeAPI([row()])
+            with tempfile.TemporaryDirectory() as old:
+                picks = iter(["x4k9t"])
+                deps = self.deps(old, api, gh=gh, choose=lambda: next(picks))
+                self.assertEqual(r.tick(deps, root, MAIN), 0)  # waits for its check
+                self.assertEqual(os.listdir(old), [], "the gateway keeps no order state")
+            # The old gateway and its disk are gone. A new one reads the console.
+            gh.ci = "success"
+            with tempfile.TemporaryDirectory() as new:
+                deps = self.deps(new, api, gh=gh, choose=lambda: self.fail("a second box choice"))
+                state = r.to_merge(api.orders()[0], root, MAIN, deps)
+            self.assertEqual((state["box"], state["merge"]), ("bx4k9t", MERGE))
+            self.assertEqual(len([c for c in gh.calls if c == ("POST", f"/repos/{r.TRACKER}/issues")]), 1)
+
+    def test_a_changed_console_row_stops_the_order_and_builds_nothing(self):
+        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as state:
+            checkout(root)
+            api = FakeAPI([row()])
+            api.saved[ORDER_A] = r.seal(b"not the runner key".ljust(32), ORDER_A, {"done": [4, 5, 6, 7, 8]})
+            gh = FakeGitHub()
+            self.assertEqual(r.tick(self.deps(state, api, gh=gh), root, MAIN), 1)
+            self.assertEqual(stopped(api), [ORDER_A])
+            self.assertEqual(gh.calls, [])
+
+    def test_the_console_cannot_start_a_stopped_order_again(self):
+        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as state:
+            checkout(root)
+            api = FakeAPI([row(runner={"state": "building", "stage": 3, "box_id": "bx4k9t"})])
+            api.saved[ORDER_A] = r.seal(KEY, ORDER_A, {"halted": True, "stopped": True, "stage": 3})
+            self.assertEqual(r.tick(self.deps(state, api), root, MAIN), 0)
+            self.assertEqual(api.reports, [])
+
+    def test_a_save_the_console_does_not_take_is_a_wait(self):
+        class Lost(FakeAPI):
+            def save_progress(self, order_id, text):
+                raise r.HTTPError(503)
+        with self.assertRaisesRegex(r.Wait, "HTTP 503"):
+            r.Progress(Lost(), KEY).save(ORDER_A, {"stage": 4})
+
+    def test_the_consoles_halt_latch_stops_the_pass(self):
+        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as state:
+            checkout(root)
+            api = FakeAPI([row()])
+            deps = self.deps(state, api)
+            r.halt(state, deps["halt"], "manual", api)
+            self.assertEqual((api.latch, Path(deps["halt"]).read_text()), ("manual", "manual\n"))
+            os.remove(deps["halt"])  # a rebuild: the file is gone, the console row is not
+            self.assertEqual(r.tick(deps, root, MAIN), 1)
+            self.assertEqual(api.reports, [])
+
+    def test_the_third_stopped_order_counts_the_consoles_stops(self):
+        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as state:
+            checkout(root)
+            api = FakeAPI([row()])
+            api.runner = {ORDER_B: ("halted", 4, None), ORDER_C: ("halted", 8, None)}  # before a rebuild
+            deps = self.deps(state, api, stripe=lambda path: subscription(status="canceled"))
+            self.assertEqual(r.tick(deps, root, MAIN), 1)
+            self.assertEqual(api.latch, "orders")
+
+    def test_resume_lifts_one_stop_and_the_cut_is_taken_again(self):
+        api = FakeAPI([row()])
+        api.saved[ORDER_A] = r.seal(KEY, ORDER_A, {"halted": True, "stopped": True, "stage": 8, "box": "bx4k9t"})
+        api.report(ORDER_A, "halted", 8, "bx4k9t")
+        deps = {"api": api, "progress": r.Progress(api, KEY)}
+        r.resume(deps, ORDER_A)
+        self.assertEqual(api.state(ORDER_A), {"stopped": True, "stage": 8, "box": "bx4k9t"})
+        self.assertEqual(api.reports[-1], (ORDER_A, "building", 8, "bx4k9t"))
+        api.latch = "orders"
+        r.resume(deps, "manual")
+        self.assertEqual(api.latch, "orders", "a resume names the same tag")
+        r.resume(deps, "orders")
+        self.assertIsNone(api.latch)
+        with self.assertRaises(Refused):
+            r.resume(deps, "../x")
+
+    def test_old_state_files_move_to_the_console_once(self):
+        with tempfile.TemporaryDirectory() as legacy:
+            Path(legacy, ORDER_A + ".json").write_text(json.dumps({"box": "bx4k9t", "done": [4]}))
+            Path(legacy, r.HALTED).mkdir()
+            Path(legacy, r.HALTED, ORDER_B).write_text("")
+            api = FakeAPI()
+            progress = r.Progress(api, KEY, legacy)
+            self.assertEqual(progress.load(ORDER_A), {"box": "bx4k9t", "done": [4]})
+            self.assertEqual(progress.load(ORDER_B), {"halted": True})
+            progress.save(ORDER_A, {"box": "bx4k9t", "done": [4, 5]})
+            Path(legacy, ORDER_A + ".json").unlink()
+            self.assertEqual(r.Progress(api, KEY, legacy).load(ORDER_A), {"box": "bx4k9t", "done": [4, 5]})
+
+
 class ToolsMoved(unittest.TestCase):
     def test_a_worker_that_waited_through_a_role_run_stops(self):
         with tempfile.TemporaryDirectory() as d:
@@ -1321,9 +1493,18 @@ class ToolsMoved(unittest.TestCase):
 class BuildBox(unittest.TestCase):
     BOX = "bx4k9t"
 
+    def setUp(self):
+        self.store = {}  # the console's progress column, kept across ticks
+
+    def store_state(self):
+        api = FakeAPI()
+        api.saved = self.store
+        return api.state(ORDER_A)
+
     def run_build(self, state_dir, tofu, gateway=lambda mode, box, sha: 0, backup=lambda box, sha: None, state=None,
                   console_busy=False):
         gh, api, kc = FakeGitHub(), FakeAPI(), []
+        api.saved = self.store
         gh.issues.append({"number": 901, "body": r.record_marker(ORDER_A)})
         state = state or {"order": order(), "box": self.BOX, "build": "standard", "merge": MERGE, "record": 901}
         self.console_lock = []
@@ -1348,7 +1529,7 @@ class BuildBox(unittest.TestCase):
             finally:
                 self.console_lock.append("free")
 
-        deps = {"api": api, "gh": gh, "state": state_dir, "checkout": checkout, "tofu": tofu,
+        deps = {"api": api, "progress": r.Progress(api, KEY), "gh": gh, "state": state_dir, "checkout": checkout, "tofu": tofu,
                 "keycloak_new_box": lambda *a: kc.append(a), "backup_key": backup, "gateway": gateway,
                 "main": lambda: NEWEST, "console_lock": console_lock}
         return r.build_box(state, deps), gh, api, kc
@@ -1367,10 +1548,15 @@ class BuildBox(unittest.TestCase):
             tofu = FakeTofu({BOX_STATE: [box_plan(self.BOX)], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
             with self.assertRaises(r.Wait):
                 self.run_build(d, tofu, console_busy=True)
-            self.assertEqual(r.load_state(d, ORDER_A)["done"], [4])
+            self.assertEqual(self.store_state()["done"], [4])
             self.assertFalse([call for call in tofu.calls if call[0] == "tofu/console"])
-            state, gh, api, kc = self.run_build(d, tofu, state=r.load_state(d, ORDER_A))
+            state, gh, api, kc = self.run_build(d, tofu, state=self.store_state())
             self.assertEqual(state["done"], [4, 5, 6, 7, 8, 9])
+            # The built box's note for platform-box-users-sync (built_boxes): the only file an order leaves.
+            note = json.loads(Path(d, "built", self.BOX + ".json").read_text())
+            self.assertEqual(note, {"box": self.BOX, "done": [9], "order": {"account_id": "c7k2mq"},
+                                    "gateway_sha": state["gateway_sha"]})
+            self.assertEqual(self.store_state()["done"], [4, 5, 6, 7, 8, 9])
 
     def test_stage_5_finds_the_box_that_another_order_listed(self):
         # Another order's stage 5 ran first at a main that had both boxes.
@@ -1496,7 +1682,7 @@ class BuildBox(unittest.TestCase):
             tofu = FakeTofu({BOX_STATE: [box_plan(self.BOX)], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
             with self.assertRaises(Refused):
                 self.run_build(d, tofu, gateway=lambda mode, box, sha: 1 if mode == "restore-test" else 0)
-            saved = r.load_state(d, ORDER_A)
+            saved = self.store_state()
             self.assertEqual(saved["stage"], 8)
             self.assertNotIn(8, saved["done"])
 
@@ -1507,7 +1693,7 @@ class BuildBox(unittest.TestCase):
             backup = lambda box, sha: r.attended_backup_key(box, key)
             with self.assertRaises(r.Wait):
                 _, gh, _, _ = self.run_build(d, tofu, backup=backup)
-            saved = r.load_state(d, ORDER_A)
+            saved = self.store_state()
             self.assertEqual((saved["stage"], saved["done"]), (7, [4, 5, 6]))
             self.assertTrue(saved["asked_backup_key"])
             # A second tick asks no second time and downloads no source tree;
@@ -1516,7 +1702,7 @@ class BuildBox(unittest.TestCase):
                 self.run_build(d, tofu, backup=backup, state=saved)
             self.assertEqual(self.checkouts, [])
             Path(key.format(box=self.BOX)).write_text("")
-            state, gh, api, _ = self.run_build(d, tofu, backup=backup, state=r.load_state(d, ORDER_A))
+            state, gh, api, _ = self.run_build(d, tofu, backup=backup, state=self.store_state())
             self.assertEqual(state["done"], [4, 5, 6, 7, 8, 9])
             self.assertEqual(api.reports[-1], (ORDER_A, "built", 9, self.BOX))
 
@@ -1538,7 +1724,7 @@ class BuildBox(unittest.TestCase):
             self.assertEqual(ran, [])
             # On: the next tick mints with the fixed job at the order's merge commit, and the build goes on.
             Path(enabled).write_text("platform_backup_minter_enabled\n")
-            state, gh, api, _ = self.run_build(d, tofu, backup=backup, state=r.load_state(d, ORDER_A))
+            state, gh, api, _ = self.run_build(d, tofu, backup=backup, state=self.store_state())
             self.assertEqual(ran, [[r.ORDER_SETUP, "backup-key", self.BOX, MERGE]])
             self.assertEqual(state["done"], [4, 5, 6, 7, 8, 9])
             # A key file that is there is the key: no second mint.
@@ -1565,7 +1751,7 @@ class BuildBox(unittest.TestCase):
             def checkout(sha):
                 yield d
 
-            deps = {"api": api, "gh": gh, "state": d, "checkout": checkout, "tofu": tofu,
+            deps = {"api": api, "progress": r.Progress(api, KEY), "gh": gh, "state": d, "checkout": checkout, "tofu": tofu,
                     "keycloak_new_box": lambda *a: None, "backup_key": lambda box, sha: None,
                     "router": lambda box, account, sku, dest: order_seen.append((box, account, sku)) or "policy set",
                     "gateway": lambda mode, box, sha: ran.append(mode) or 0,
@@ -1600,7 +1786,7 @@ class BuildBox(unittest.TestCase):
             def checkout(sha):
                 yield d
 
-            deps = {"api": api, "gh": gh, "state": d, "checkout": checkout, "tofu": tofu, "now": lambda: next(clock),
+            deps = {"api": api, "progress": r.Progress(api, KEY), "gh": gh, "state": d, "checkout": checkout, "tofu": tofu, "now": lambda: next(clock),
                     "keycloak_new_box": lambda *a: None, "backup_key": lambda box, sha: None, "gateway": lambda *a: 0}
             done = r.build_box(state, deps)
             self.assertEqual(sorted(done["times"], key=lambda k: (k != "paid", k)), ["paid", "1", "3", "4", "5", "6", "7", "8", "9"])
@@ -1967,7 +2153,7 @@ class PromotedCut(unittest.TestCase):
             reads["n"] += 1
             return live if reads["n"] == 1 or live_after is None else live_after
 
-        deps = {"api": api, "gh": gh, "state": d, "checkout": checkout, "tofu": tofu,
+        deps = {"api": api, "progress": r.Progress(api, KEY), "gh": gh, "state": d, "checkout": checkout, "tofu": tofu,
                 "keycloak_new_box": lambda *a: None, "backup_key": lambda box, sha: self.keys.append(sha),
                 "gateway": lambda mode, box, sha, data=None: self.ran.append((mode, sha, data)) or 0,
                 "main": lambda: main, "console_lock": contextlib.nullcontext,
