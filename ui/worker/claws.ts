@@ -25,6 +25,8 @@ export type Claw = {
   label: string
   url: string
   status?: string
+  // The status strip: the last checks, oldest first (box-status.ts).
+  checks?: { at: string; state: 'ok' | 'unknown' | 'down' }[]
   version?: string
 }
 

@@ -1370,6 +1370,9 @@ __name(mayBlock, "mayBlock");
 // worker/box-status.ts
 var NOW = 'max by (box) (last_over_time(probe_success{collector="alloy-status"}[3m]))';
 var SEEN = 'max by (box) (last_over_time(up{collector="alloy-status"}[1d]))';
+var CHECKS = 24;
+var STEP = 60;
+var RANGE = 'max by (box) (last_over_time(probe_success{collector="alloy-status"}[1m]))';
 function parseRead(raw) {
   if (!raw) return null;
   try {
@@ -1403,18 +1406,65 @@ async function query(read2, promql, fetcher) {
   return out;
 }
 __name(query, "query");
-async function boxStatuses(env, boxes, fetcher = fetch) {
+async function history(read2, end, fetcher) {
+  const start2 = end - (CHECKS - 1) * STEP;
+  const res = await fetcher(
+    `${read2.url}/api/v1/query_range?query=${encodeURIComponent(RANGE)}&start=${start2}&end=${end}&step=${STEP}`,
+    {
+      headers: {
+        authorization: `Basic ${btoa(`${read2.user}:${read2.token}`)}`,
+        accept: "application/json"
+      },
+      signal: AbortSignal.timeout(3e3)
+    }
+  );
+  if (!res.ok) throw new Error(`grafana ${res.status}`);
+  const body7 = await res.json();
+  const out = /* @__PURE__ */ new Map();
+  for (const r of body7.data?.result ?? []) {
+    const box2 = r.metric?.box;
+    if (!box2) continue;
+    const points2 = /* @__PURE__ */ new Map();
+    for (const [at2, v] of r.values ?? []) {
+      const value = Number(v);
+      if (Number.isFinite(value)) points2.set(Math.round(at2), value);
+    }
+    out.set(box2, points2);
+  }
+  return out;
+}
+__name(history, "history");
+function checksOf(points2, end) {
+  const checks = [];
+  if (!points2) return checks;
+  for (let i = CHECKS - 1; i >= 0; i--) {
+    const at2 = end - i * STEP;
+    const v = points2.get(at2);
+    if (v === void 0 && checks.length === 0) continue;
+    checks.push({
+      at: new Date(at2 * 1e3).toISOString(),
+      state: v === void 0 ? "unknown" : v === 1 ? "ok" : "down"
+    });
+  }
+  return checks;
+}
+__name(checksOf, "checksOf");
+async function boxStatuses(env, boxes, fetcher = fetch, nowMs = Date.now()) {
   const out = /* @__PURE__ */ new Map();
   const read2 = parseRead(env.BOX_STATUS_READ);
   if (!read2 || boxes.length === 0) return out;
+  const end = Math.floor(nowMs / 1e3 / STEP) * STEP;
   try {
-    const [now, seen] = await Promise.all([
+    const [now, seen, past] = await Promise.all([
       query(read2, NOW, fetcher),
-      query(read2, SEEN, fetcher)
+      query(read2, SEEN, fetcher),
+      history(read2, end, fetcher)
     ]);
     for (const box2 of boxes) {
-      if (now.get(box2) === 1) out.set(box2, "online");
-      else if (now.has(box2) || seen.has(box2)) out.set(box2, "offline");
+      const checks = checksOf(past.get(box2), end);
+      if (now.get(box2) === 1) out.set(box2, { status: "online", checks });
+      else if (now.has(box2) || seen.has(box2))
+        out.set(box2, { status: "offline", checks });
     }
   } catch {
     return /* @__PURE__ */ new Map();
@@ -26981,7 +27031,10 @@ async function builtIn(url, env, ctx) {
       return json({
         claws: await withAppearances(
           env.CHECKOUT_DB,
-          claws.map((c) => ({ ...c, status: live.get(c.name) ?? c.status })),
+          claws.map((c) => {
+            const box2 = live.get(c.name);
+            return box2 ? { ...c, status: box2.status, checks: box2.checks } : c;
+          }),
           records
         )
       });

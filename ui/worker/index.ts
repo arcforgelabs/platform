@@ -275,7 +275,10 @@ async function builtIn(url: URL, env: Env, ctx: RouteContext) {
       return json({
         claws: await withAppearances(
           env.CHECKOUT_DB,
-          claws.map((c) => ({ ...c, status: live.get(c.name) ?? c.status })),
+          claws.map((c) => {
+            const box = live.get(c.name)
+            return box ? { ...c, status: box.status, checks: box.checks } : c
+          }),
           records
         ),
       })
