@@ -34,7 +34,12 @@ export function AuthenticatedLayout({ children }: AuthenticatedLayoutProps) {
 
               // If layout is fixed and sidebar is inset,
               // set the height to 100svh - spacing (total margins) to prevent overflow
-              'peer-data-[variant=inset]:has-data-[layout=fixed]:h-[calc(100svh-(var(--spacing)*4))]'
+              'peer-data-[variant=inset]:has-data-[layout=fixed]:h-[calc(100svh-(var(--spacing)*4))]',
+
+              // Desktop: the rounded panel keeps its shape at the window
+              // height, and long pages scroll inside it (Samuel, 24 Nov
+              // 2026). The scroll bar sits inside the panel.
+              'md:peer-data-[variant=inset]:h-[calc(100svh-(var(--spacing)*4))] md:peer-data-[variant=inset]:overflow-y-auto'
             )}
           >
             <AccountGate>{children ?? <Outlet />}</AccountGate>

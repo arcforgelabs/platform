@@ -309,10 +309,7 @@ export function SettingsSecurity() {
   }, [done, navigate])
 
   return (
-    <ContentSection
-      title='Sign-in and security'
-      desc='Your details, password, passkeys, two-step sign-in and devices.'
-    >
+    <ContentSection title='Sign-in and security'>
       {data ? (
         <Account a={data} />
       ) : signIn ? (

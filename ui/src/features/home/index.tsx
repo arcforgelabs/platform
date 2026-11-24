@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router'
-import { Bot, Cpu, LifeBuoy, Plus } from 'lucide-react'
+import { Activity, Cpu, LifeBuoy, Plus } from 'lucide-react'
 import { type Claw, demo, useMe, useClaws } from '@/lib/api'
 import { useUsage } from '@/lib/console-api'
 import { money } from '@/lib/format'
@@ -9,10 +9,8 @@ import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { ClawCard } from '@/features/claws/claw-card'
 
-// Home: a greeting, the main agent's card, and big numbers for what is live
-// now, with Support as one quiet link. Every number here is
-// real data from the same routes as the other pages; a part with no data
-// hides.
+// Home: a greeting, the main agent's card, and a column of three rows:
+// Support, Usage (with real spend when known) and Activity (Coming soon).
 export function Home() {
   const { data: me } = useMe()
   const first = (me?.name ?? '').split(' ')[0]
@@ -30,16 +28,16 @@ export function Home() {
           </div>
           <div className='grid items-start gap-4 lg:grid-cols-[1.6fr_1fr]'>
             <MainAgent />
-            <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-1'>
-              <AgentsTile />
-              <UsageTile />
-              <Link
-                to='/support'
-                className='flex items-center gap-3 rounded-xl border bg-card px-5 py-4 text-strong outline-hidden transition-colors hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring'
-              >
-                <LifeBuoy className='size-4 text-muted-foreground' />
-                Support
-              </Link>
+            <div className='grid gap-3'>
+              <HomeLink to='/support' icon={LifeBuoy} label='Support' />
+              <UsageLink />
+              <div className='relative flex items-center gap-3 overflow-hidden rounded-xl border border-dashed px-5 py-4 text-muted-foreground'>
+                <Activity className='size-4' />
+                Activity
+                <span className='ms-auto rounded-md border border-primary/40 bg-primary/10 px-1.5 py-px text-[11px] font-medium text-primary'>
+                  Coming soon
+                </span>
+              </div>
             </div>
           </div>
         </div>
@@ -74,89 +72,42 @@ function MainAgent() {
   )
 }
 
-function Stat({
-  value,
-  label,
+// One quiet row in the right column (Samuel, 24 Nov 2026: Support, Usage,
+// then Activity as Coming soon; only items that have pages are links).
+function HomeLink({
+  to,
   icon: Icon,
-  tag,
+  label,
   children,
 }: {
-  value: string
-  label: string
+  to: '/support' | '/usage'
   icon: React.ElementType
-  tag?: string
+  label: string
   children?: React.ReactNode
 }) {
   return (
-    <div className='relative rounded-xl border bg-card px-5 pt-5 pb-4'>
-      {tag && (
-        <span className='absolute end-3 top-3 rounded-md border px-1.5 py-px text-[11px] text-strong'>
-          {tag}
+    <Link
+      to={to}
+      className='flex items-center gap-3 rounded-xl border bg-card px-5 py-4 text-strong outline-hidden transition-colors hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring'
+    >
+      <Icon className='size-4 text-muted-foreground' />
+      {label}
+      {children}
+    </Link>
+  )
+}
+
+// Usage, with this month's AI spend on the right when the data is there.
+function UsageLink() {
+  const { data: usage } = useUsage()
+  return (
+    <HomeLink to='/usage' icon={Cpu} label='Usage'>
+      {usage && (
+        <span className='ms-auto text-sm text-muted-foreground tabular-nums'>
+          {money(usage.included.used, usage.currency)} of{' '}
+          {money(usage.included.limit, usage.currency)}
         </span>
       )}
-      <div className='font-number text-6xl leading-none font-medium text-strong tabular-nums'>
-        {value}
-      </div>
-      <div className='mt-3 flex items-center gap-2 text-[11px] font-medium tracking-[0.1em] text-muted-foreground uppercase'>
-        <Icon className='size-3.5' />
-        {label}
-      </div>
-      {children}
-    </div>
-  )
-}
-
-function AgentsTile() {
-  const { data: claws } = useClaws()
-  // No box reports a status yet: hide the tile, not a false 0.
-  if (!claws || !claws.some((c) => c.status)) return null
-  const online = claws.filter((c) => c.status === 'online').length
-  return (
-    <Link
-      to='/agents'
-      className='rounded-xl outline-hidden focus-visible:ring-2 focus-visible:ring-ring'
-    >
-      <Stat
-        value={String(online)}
-        label='Agents online'
-        icon={Bot}
-        tag={`of ${claws.length}`}
-      />
-    </Link>
-  )
-}
-
-function UsageTile() {
-  const { data: usage } = useUsage()
-  if (!usage) return null
-  const { used, limit } = usage.included
-  const pct = Math.min(100, Math.round((used / limit) * 100))
-  return (
-    <Link
-      to='/usage'
-      className='rounded-xl outline-hidden focus-visible:ring-2 focus-visible:ring-ring'
-    >
-      <Stat
-        value={money(used, usage.currency)}
-        label='AI used this month'
-        icon={Cpu}
-        tag={`Limit ${money(limit, usage.currency)}`}
-      >
-        <div
-          className='mt-4 h-2 overflow-hidden rounded-full bg-muted'
-          role='meter'
-          aria-label='Included plan used'
-          aria-valuenow={pct}
-          aria-valuemin={0}
-          aria-valuemax={100}
-        >
-          <div
-            className='h-full bg-[repeating-linear-gradient(90deg,var(--color-primary)_0_6px,transparent_6px_8px)]'
-            style={{ width: `${pct}%` }}
-          />
-        </div>
-        <div className='mt-2 text-xs text-muted-foreground'>{pct}% used</div>
-      </Stat>
-    </Link>
+    </HomeLink>
   )
 }

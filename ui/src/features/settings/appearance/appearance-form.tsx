@@ -15,6 +15,7 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { AsciiArt } from '@/components/ascii-art'
 import { MascotPreview } from '@/components/mascot-preview'
 import { MASCOTS } from '@/components/mascots'
+import { SettingRow } from '../components/content-section'
 
 const modes: { value: ThemeMode; label: string }[] = [
   { value: 'system', label: 'System' },
@@ -27,11 +28,12 @@ const modes: { value: ThemeMode; label: string }[] = [
 export function AppearanceForm() {
   const { mode, setMode } = useTheme()
   return (
-    <div className='grid gap-6'>
-      <div className='flex flex-wrap items-center justify-between gap-3'>
-        <span id='color-mode' className='text-sm font-medium'>
-          Colour mode
-        </span>
+    <div>
+      <SettingRow
+        id='color-mode'
+        label='Colour mode'
+        help='Follow the system, or pick one.'
+      >
         <Tabs value={mode} onValueChange={(v) => setMode(v as ThemeMode)}>
           <TabsList aria-labelledby='color-mode'>
             {modes.map((m) => (
@@ -41,7 +43,7 @@ export function AppearanceForm() {
             ))}
           </TabsList>
         </Tabs>
-      </div>
+      </SettingRow>
       <AgentPictures />
     </div>
   )
@@ -79,92 +81,71 @@ function AgentPictures() {
   const picture = useAgentPicture()
   const blobs = useBlobMotion()
   return (
-    <div className='grid gap-3'>
-      <span id='agent-picture' className='text-sm font-medium'>
-        Agent pictures
-      </span>
-      <div
-        role='radiogroup'
-        aria-labelledby='agent-picture'
-        className='grid grid-cols-2 gap-3 sm:grid-cols-4'
-      >
-        {AGENT_PICTURES.map((p) => {
-          const soon = p === 'openclaw'
-          const on = p === picture
-          return (
-            <button
-              key={p}
-              type='button'
-              role='radio'
-              aria-checked={on}
-              disabled={soon}
-              onClick={() => setAgentPicture(p)}
-              className={cn(
-                'group relative grid gap-2 rounded-xl border p-2 text-start text-sm transition-colors',
-                on ? 'border-primary ring-1 ring-primary' : 'hover:bg-muted/50',
-                soon && 'cursor-not-allowed opacity-60'
-              )}
-            >
-              <span className='flex h-20 items-center justify-center overflow-hidden rounded-lg bg-primary/5'>
-                <PicturePreview picture={p} />
-              </span>
-              <span className='flex items-center justify-between gap-2 px-1'>
-                {pictureNames[p]}
-                {soon && (
-                  <span className='rounded-md border px-1.5 text-[10px] text-muted-foreground'>
-                    Soon
+    <>
+      <SettingRow
+        id='agent-picture'
+        label='Agent pictures'
+        help='The picture on each agent card.'
+        below={
+          <div
+            role='radiogroup'
+            aria-labelledby='agent-picture'
+            className='grid grid-cols-2 gap-3 sm:grid-cols-4'
+          >
+            {AGENT_PICTURES.map((p) => {
+              const soon = p === 'openclaw'
+              const on = p === picture
+              return (
+                <button
+                  key={p}
+                  type='button'
+                  role='radio'
+                  aria-checked={on}
+                  disabled={soon}
+                  onClick={() => setAgentPicture(p)}
+                  className={cn(
+                    'group relative grid gap-2 rounded-xl border p-2 text-start text-sm transition-colors',
+                    on
+                      ? 'border-primary ring-1 ring-primary'
+                      : 'hover:bg-muted/50',
+                    soon && 'cursor-not-allowed opacity-60'
+                  )}
+                >
+                  <span className='flex h-20 items-center justify-center overflow-hidden rounded-lg bg-primary/5'>
+                    <PicturePreview picture={p} />
                   </span>
-                )}
-                {on && <Check className='size-4 text-primary' />}
-              </span>
-            </button>
-          )
-        })}
-      </div>
+                  <span className='flex items-center justify-between gap-2 px-1'>
+                    {pictureNames[p]}
+                    {soon && (
+                      <span className='rounded-md border px-1.5 text-[10px] text-muted-foreground'>
+                        Soon
+                      </span>
+                    )}
+                    {on && <Check className='size-4 text-primary' />}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+        }
+      />
       {picture === 'ascii' && (
-        <Choice
+        <SettingRow
           id='blob-motion'
           label='Blob motion'
-          value={blobs}
-          onChange={(v) => setBlobMotion(v as BlobMotion)}
-          options={[
-            { value: 'still', label: 'Still' },
-            { value: 'drift', label: 'Drift' },
-          ]}
-        />
+          help='For ASCII art only.'
+        >
+          <Tabs
+            value={blobs}
+            onValueChange={(v) => setBlobMotion(v as BlobMotion)}
+          >
+            <TabsList aria-labelledby='blob-motion'>
+              <TabsTrigger value='still'>Still</TabsTrigger>
+              <TabsTrigger value='drift'>Drift</TabsTrigger>
+            </TabsList>
+          </Tabs>
+        </SettingRow>
       )}
-    </div>
-  )
-}
-
-// A small labelled switch between two or three values, as Colour mode is.
-function Choice({
-  id,
-  label,
-  value,
-  onChange,
-  options,
-}: {
-  id: string
-  label: string
-  value: string
-  onChange: (v: string) => void
-  options: { value: string; label: string }[]
-}) {
-  return (
-    <div className='flex flex-wrap items-center justify-between gap-3'>
-      <span id={id} className='text-sm text-muted-foreground'>
-        {label}
-      </span>
-      <Tabs value={value} onValueChange={onChange}>
-        <TabsList aria-labelledby={id}>
-          {options.map((o) => (
-            <TabsTrigger key={o.value} value={o.value}>
-              {o.label}
-            </TabsTrigger>
-          ))}
-        </TabsList>
-      </Tabs>
-    </div>
+    </>
   )
 }
