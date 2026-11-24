@@ -1645,6 +1645,25 @@ tofu() {
             with self.assertRaises(ValueError):
                 pcg.keycloak_new_box(*args)
 
+    def test_a_box_with_no_buyer_yet_gets_only_its_groups(self):
+        # A staff adoption whose Owner has not joined (Samuel, 24 Nov 2026):
+        # the console adds the Owner when they join.
+        calls, groups, patch = self.org_fake(groups={"boxes": {"id": "90000000-0000-4000-8000-000000000000"}})
+        with patch:
+            pcg.keycloak_new_box("cqrs00", "b4x9tz", None)
+        self.assertEqual(sorted(groups), ["boxes", "boxes/b4x9tz", "boxes/b4x9tz/administer", "boxes/b4x9tz/operate"])
+        self.assertEqual([p for m, p, b in calls if m == "PUT"], [])
+
+    def test_a_named_owner_is_one_owner_email_set_by_staff(self):
+        for attributes, want in (({"owner_email": ["eli@example.com"]}, True), ({"owner_email": ["E@X.example"]}, True),
+                                 ({}, False), ({"owner_email": []}, False), ({"owner_email": ["a@x.example", "b@x.example"]}, False),
+                                 ({"owner_email": ["not an email"]}, False), (None, False)):
+            def call(method, path, body=None, missing=False, a=attributes):
+                self.assertEqual((method, path), ("GET", ""))
+                return {"id": self.ORG, "attributes": a}
+            with self.subTest(attributes=attributes), mock.patch.object(pcg, "keycloak_org", return_value=(call, self.ORG)):
+                self.assertIs(pcg.keycloak_named_owner("cqrs00"), want)
+
     def fake(self, on_main_status="identical", backup="r2_access_key_id=id-1\nr2_secret_access_key=sec-1\n",
              customer_file="id: c0test\nlogin: email_code\n", forms=True, box="c0test"):
         work = tempfile.mkdtemp()
