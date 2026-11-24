@@ -1787,5 +1787,31 @@ def load_tests(loader, tests, pattern):
     return tests
 
 
+class DataCommit(unittest.TestCase):
+    """The order runner's stage 8: code of the promoted cut, customer files of the merge commit."""
+
+    def test_only_apply_and_restore_test_take_a_data_commit(self):
+        code, data = "e" * 40, "c" * 40
+        self.assertEqual(pcg.split_data(["apply", "bx4k9t", code, "--data", data]), (["apply", "bx4k9t", code], data))
+        self.assertEqual(pcg.split_data(["restore-test", "bx4k9t", code]), (["restore-test", "bx4k9t", code], ""))
+        for bad in (["users", "bx4k9t", code, "--data", data], ["apply", "bx4k9t", "main", "--data", data],
+                    ["apply", "bx4k9t", code, "--data", "main"], ["apply", "nobox", code, "--data", data]):
+            with self.subTest(bad=bad), self.assertRaises(SystemExit):
+                pcg.split_data(bad)
+
+    def test_the_overlay_takes_only_plain_customer_files(self):
+        with tempfile.TemporaryDirectory() as d:
+            code, data = os.path.join(d, "code"), os.path.join(d, "data")
+            os.makedirs(os.path.join(code, "customers"))
+            os.makedirs(os.path.join(data, "customers"))
+            Path(code, "customers", "old.yaml").write_text("old")
+            Path(data, "customers", "c7k2mq.yaml").write_text("new")
+            pcg.overlay_customers(code, data)
+            self.assertEqual(os.listdir(os.path.join(code, "customers")), ["c7k2mq.yaml"])
+            os.symlink("/etc/passwd", os.path.join(data, "customers", "x.yaml"))
+            with self.assertRaises(ValueError):
+                pcg.overlay_customers(code, data)
+
+
 if __name__ == "__main__":
     unittest.main()
