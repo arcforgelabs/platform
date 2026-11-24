@@ -172,7 +172,7 @@ platform_order_runner_workers_max: 8
 # after the run. This default stays empty.
 platform_order_runner_resume: ""
 # The promoted cut for orders (docs/releasing.md, Order builds): one full
-# commit of main, or a commit of a beta or stable tag. Set it for the gateway
+# commit on main (a beta tag may name it). Set it for the gateway
 # (ansible/inventory/hosts.yml, group gateway) in the pull request of a Deploy
 # record. Empty: no promoted cut. This default stays empty.
 platform_order_cut: ""

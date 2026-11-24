@@ -1398,7 +1398,11 @@ def console_tree(deps: dict):
     if code is None:
         raise Wait("tofu/console has no applied commit on this gateway yet")
     with deps["checkout"](code, data=data) as tree:
-        check_data(tree)
+        try:
+            check_data(tree)
+        except Refused as error:
+            # A form change on main waits for its console apply: not a fault of this order.
+            raise Wait(f"the live tofu/console code does not accept main's customer files yet ({error})") from None
         yield tree, code, data
 
 
@@ -1415,7 +1419,8 @@ def repin(state: dict, deps: dict, save) -> None:
     new = deps["cut"]()
     old = state.get("cut")
     state.pop("stopped", None)
-    if "cut" not in state and 4 in done:
+    if "cut" not in state and (4 in done or "customers_plan" in state):
+        # Stage 4 began before the cut existed: its box resources stay on their commit.
         state["cut"] = None
     elif new is not None or "cut" not in state:
         state["cut"] = new

@@ -21,11 +21,11 @@ Samuel decided on 11 November 2026:
 | --- | --- |
 | Arc Forge's own infrastructure: the gateway, sign-in, payments, maintenance and every other Platform deploy | **Dev**: a chosen `main` commit. |
 | Customers who sign in to Arc Forge services | Whatever Arc Forge deploys, so dev. |
-| New customer boxes, built by the order runner | **The promoted cut**: a dev commit, a beta tag or a stable tag that a Deploy record names. See [Order builds](#order-builds). |
+| New customer boxes, built by the order runner | **The promoted cut**: one `main` commit that a Deploy record names. It may be the commit of a beta tag. See [Order builds](#order-builds). |
 | Outside users of this repository, when it is open source | Beta or stable tags, by their choice. |
 
-Beta and stable tags are for outside users, and may also be the promoted cut
-for orders. Arc Forge cuts them by hand, when the features deserve one.
+Beta and stable tags are for outside users. A beta tag that names a `main`
+commit may also be the promoted cut for orders. Arc Forge cuts them by hand, when the features deserve one.
 Upstream says the moving head of `main` must not run production. Our dev
 channel is never the moving head: each deploy names one commit.
 
@@ -40,7 +40,8 @@ its code from one pointer, the **promoted cut**, as an npm dist-tag points
 upstream installs at one version.
 
 - `platform_order_cut` (gateway inventory, `ansible/inventory/hosts.yml`) holds
-  one full commit: a dev commit, or the commit of a beta or stable tag. The
+  one full commit on `main`. The gateway tools refuse a commit that is not on
+  `main`, so a fix tag cut on a side branch cannot be the cut yet. The
   role run of a Deploy record writes it to `/etc/arcforge/platform/order-cut`.
   A merge alone changes nothing. Empty means no promoted cut: orders then run
   the newest `main` while their customer file is unchanged, as before.
@@ -66,10 +67,12 @@ upstream installs at one version.
 
 A promote is one Deploy record with Samuel's go. No order needs a go.
 
-1. Pick the cut: a `main` commit with a green `platform/ci-gate`, or a beta or
-   stable tag.
+1. Pick the cut: a `main` commit with a green `platform/ci-gate`. A beta tag
+   on `main` is fine.
 2. Check that every shared stack the runner touches plans empty at the live
-   code, so no unapplied change waits behind the cut.
+   code, so no unapplied change waits behind the cut. Check also that
+   `/var/lib/platform-tofu-applied/console` holds a commit: without it, stage 5
+   waits until the next console apply writes it.
 3. Run one test order (a `catalogue/test-accounts.json` account) through all
    nine stages at the candidate, with the restore test. This is our small form
    of upstream's Full Release Validation. Three stopped orders stop every

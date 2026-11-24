@@ -491,7 +491,7 @@ class ToolShelf(unittest.TestCase):
             {f"{sub(item)}/{item['dest']}" for item in tools
              if host.shelf(host.current(), item).read_bytes()
              != (batch7_shelf / sub(item) / item['dest']).read_bytes()},
-            {"sbin/platform-customer-gateway", "sbin/platform-order-runner"},
+            {"sbin/platform-customer-gateway", "libexec/platform-runner/platform-order-runner"},
         )
         self.assertEqual(host.current(), "SHELF8")
         self.assertIn(b"overlay_customers", host.shelf(host.current(), next(

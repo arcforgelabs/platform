@@ -390,7 +390,7 @@ class LookupModule(LookupBase):
             # The operator route does not change.
             release = role / 'releases' / name
             changed = {
-                'platform-order-runner': 'fa53383bac928a855b94ccf36177e2798da6ba172619a09e06795b95bc9e54d5',
+                'platform-order-runner': '41d1b0d72cc84edbfcad312dce1fb389d0954e03ab1e5ca6b0c6192a26f28b31',
                 'platform-customer-gateway': '8332946d5abfa5090d98c0871959a11ef80d50b7bda94e64f42961d7c0508d5b',
             }
             previous = shelf

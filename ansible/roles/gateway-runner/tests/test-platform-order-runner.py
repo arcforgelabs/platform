@@ -1955,13 +1955,13 @@ class PromotedCut(unittest.TestCase):
                 self.run_build(d, tofu, live_after="1" * 40)
             self.assertNotIn(("tofu/console", "apply"), tofu.calls)
 
-    def test_stage_5_refuses_customer_files_the_live_code_does_not_accept(self):
+    def test_stage_5_waits_while_the_live_code_does_not_accept_main_customer_files(self):
         with tempfile.TemporaryDirectory() as d:
             tree = os.path.join(d, LIVE[:1] + NEWEST[:1])
             checkout_tree(tree)
             Path(tree, r.CUSTOMERS, "c9zzzz.yaml").write_text("form: 99\nid: c9zzzz\n")
             tofu = FakeTofu({BOX_STATE: [box_plan(self.BOX)], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
-            with self.assertRaises(Refused):
+            with self.assertRaises(r.Wait):
                 self.run_build(d, tofu)
             self.assertNotIn(("tofu/console", "apply"), tofu.calls)
 
@@ -1973,14 +1973,16 @@ class PromotedCut(unittest.TestCase):
             # The old rule: the newest main while the customer file there is unchanged.
             self.assertEqual(self.ran, [("apply", NEWEST, None), ("restore-test", NEWEST, None)])
 
-    def test_an_order_past_stage_4_before_the_cut_keeps_its_commits(self):
-        with tempfile.TemporaryDirectory() as d:
-            tofu = FakeTofu({BOX_STATE: [], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
-            state = {"order": order(), "box": self.BOX, "build": "standard", "merge": MERGE, "record": 901,
-                     "done": [4], "customers_plan": [], "build_sha": MERGE}
-            done, gh = self.run_build(d, tofu, state=state)
-            self.assertIsNone(done["cut"])
-            self.assertEqual({sha for mode, sha, data in self.ran}, {MERGE})
+    def test_an_order_that_began_stage_4_before_the_cut_keeps_its_commits(self):
+        # Finished stage 4, or began it (its plan answer is saved) and stopped.
+        for done_before in ([4], []):
+            with self.subTest(done=done_before), tempfile.TemporaryDirectory() as d:
+                tofu = FakeTofu({BOX_STATE: [], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
+                state = {"order": order(), "box": self.BOX, "build": "standard", "merge": MERGE, "record": 901,
+                         "done": done_before, "customers_plan": [], "build_sha": MERGE}
+                done, gh = self.run_build(d, tofu, state=state)
+                self.assertIsNone(done["cut"])
+                self.assertEqual({sha for mode, sha, data in self.ran}, {MERGE})
 
     def test_a_resumed_order_takes_the_cut_of_that_time_and_a_running_one_does_not(self):
         for stopped, want in ((True, LATER_CUT), (False, CUT)):
