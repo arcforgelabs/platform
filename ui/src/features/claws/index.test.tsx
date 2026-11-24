@@ -133,9 +133,7 @@ describe('Agents page', () => {
     })
     await expect
       .element(
-        s.getByText(
-          'No agents yet. Create one, or ask your Arc Forge contact to add you.'
-        )
+        s.getByText('Create one, or ask your Arc Forge contact to add you.')
       )
       .toBeVisible()
     await expect
