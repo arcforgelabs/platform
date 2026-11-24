@@ -469,7 +469,7 @@ why = "gives the test box c0test its router policy (personal allowance, about A$
 
 [job."clawrouter.refresh-boxes"]
 lane = "named-go"
-why = "sets the reviewed box template of catalogue/router.json on main again on every box policy (providers and models; budgets, keys and other fields stay), with each account's provider grants first; run after a reviewed template change, such as DeepSeek (Samuel 24 Nov 2026); Samuel's go names it on its Deploy record"
+why = "sets the reviewed box template of catalogue/router.json on main again on every box policy (providers and models; budgets, keys and other fields stay), with each account's provider grants first; run after a reviewed template change, such as Baseten (Samuel 24 Nov 2026); Samuel's go names it on its Deploy record"
 
 [job."clawrouter.rotate-admin-token"]
 lane = "named-go"

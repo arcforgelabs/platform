@@ -5,7 +5,7 @@
     platform-clawrouter meter
     platform-clawrouter snapshot
     platform-clawrouter rotate-admin-token
-    platform-clawrouter reset-grants [openai|deepseek]
+    platform-clawrouter reset-grants [openai|baseten]
     platform-clawrouter refresh-boxes
 
 Samuel, 11 Nov 2026 (ClawRouter as an account feature): day one is ONE shared
@@ -17,10 +17,11 @@ ensure-box (the order runner calls it at stage 8, before the box's role run):
      (router_budget_aud_month, a draft price) at the catalogue's draft rate
      router_aud_per_usd; a product with no allowance gets no policy;
   2. the account's grant for each provider of the template that has a key
-     here (UPSTREAMS: openai, deepseek):
+     here (UPSTREAMS: openai, baseten):
      PUT /v1/admin/upstream-grants/tenants/<account id>/<provider>, an
      api_key grant with Arc Forge's boxes key of that provider (OpenAI
-     project "arcforge boxes"; DeepSeek, Samuel 24 Nov 2026).
+     project "arcforge boxes"; Baseten for DeepSeek V4.1 Flash with zero
+     data retention, Samuel 24 Nov 2026).
      The router keeps a grant per policy or per tenant only (upstream
      resolveGrantPool, release v0.5.0), so each account gets its own copy and
      every box of the account uses it. A usable grant that is there is kept.
@@ -109,7 +110,7 @@ but the admin token, which rotate-admin-token writes):
   /etc/arcforge/secrets/platform/clawrouter/admin-token     the router's admin token
   /etc/arcforge/secrets/platform/clawrouter/metronome-key   (sandbox)
   /etc/arcforge/secrets/platform/clawrouter/openai-boxes-key the OpenAI project "arcforge boxes" key
-  /etc/arcforge/secrets/platform/clawrouter/deepseek-boxes-key the DeepSeek boxes key
+  /etc/arcforge/secrets/platform/clawrouter/baseten-boxes-key the Baseten boxes key
   /etc/arcforge/platform/clawrouter.enabled                  (activation)
 Errors print their type or HTTP status only: provider bodies can echo secrets.
 """
@@ -156,13 +157,13 @@ METRONOME_KEY = SECRETS + "/metronome-key"
 OPENAI_KEY = SECRETS + "/openai-boxes-key"
 GRANT_LABEL = "Arc Forge boxes (OpenAI project arcforge boxes)"
 # Each provider a box policy can use through Arc Forge's own key: its name,
-# key file (place-key clawrouter/<provider>-boxes-key) and grant label. A
-# template provider with no row here gets no grant from this job.
+# key file (place-key clawrouter/<provider>-boxes-key), grant label and key
+# form. A template provider with no row here gets no grant from this job.
 UPSTREAMS = {
-    "openai": ("OpenAI", OPENAI_KEY, GRANT_LABEL),
-    "deepseek": ("DeepSeek", SECRETS + "/deepseek-boxes-key", "Arc Forge boxes (DeepSeek)"),
+    "openai": ("OpenAI", OPENAI_KEY, GRANT_LABEL, re.compile(r"sk-[A-Za-z0-9_-]{20,400}")),
+    "baseten": ("Baseten", SECRETS + "/baseten-boxes-key", "Arc Forge boxes (Baseten)",
+                re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{19,399}")),
 }
-KEY_FORM = re.compile(r"sk-[A-Za-z0-9_-]{20,400}")  # both providers' API keys
 ENABLED = "/etc/arcforge/platform/clawrouter.enabled"
 KEY_ENV = "/etc/arcforge/secrets/customers/{box}-router.env"
 STATE = "/var/lib/platform-clawrouter"
@@ -317,13 +318,13 @@ def write_key(path: str, key: str) -> None:
 
 def key_text(provider: str, path: str) -> str:
     """A provider's boxes key: the one line of its file, never printed."""
-    name = UPSTREAMS[provider][0]
+    name, form = UPSTREAMS[provider][0], UPSTREAMS[provider][3]
     try:
         text = private_text(path)
     except FileNotFoundError:
         raise Refused(f"no {name} boxes key (place-key clawrouter/{provider}-boxes-key places it)") from None
     value = text.strip("\n")
-    if not KEY_FORM.fullmatch(value):
+    if not form.fullmatch(value):
         raise Refused(f"the {name} boxes key file is not one key")
     return value
 
@@ -338,7 +339,7 @@ def grant_rows(router: Router) -> list:
 
 def ensure_grant(router: Router, account: str, provider: str, key_path: str, rows: list) -> str:
     """The account's grant for one provider: kept when usable, else set."""
-    name, _, label = UPSTREAMS[provider]
+    name, _, label, _ = UPSTREAMS[provider]
     key = f"oauth/tenants/{account}/{provider}"
     row = next((g for g in rows if isinstance(g, dict) and g.get("key") == key), None)
     if row is not None and row.get("usable") is True and row.get("provider") == provider:
@@ -352,7 +353,7 @@ def ensure_grant(router: Router, account: str, provider: str, key_path: str, row
 
 def reset_grants(router: Router, provider: str = "openai", key_path: str | None = None) -> str:
     """Set every account's grant for one provider again from its placed key (a rotation)."""
-    name, default_path, label = UPSTREAMS[provider]
+    name, default_path, label, _ = UPSTREAMS[provider]
     value = key_text(provider, key_path or default_path)
     accounts = {p.get("tenantId") for p in router.policies() if p["policyId"].startswith(POLICY_PREFIX)}
     for row in grant_rows(router):

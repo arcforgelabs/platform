@@ -28,7 +28,7 @@ CREDS = {"admin_token": "t", "access_client_id": "i", "access_client_secret": "s
 TEMPLATE = {"policyId": "staff", "providers": ["bedrock-au", "openai"], "models": None, "monthlyBudgetMicros": 9}
 SECRET = "ab" * 32
 OPENAI = "sk-proj-" + "Q" * 40  # synthetic
-DEEPSEEK = "sk-" + "d" * 32  # synthetic
+BASETEN = "AbCd1234." + "b" * 32  # synthetic
 BOX_TEMPLATE = {"providers": ["bedrock-au", "openai"], "models": ["openai/gpt-4o-transcribe"]}
 CATALOGUE = {"team-server": {"router_budget_aud_month": 153}, "personal": {},
              "_router": {"router_aud_per_usd": 1.53, "box_template": BOX_TEMPLATE}}
@@ -58,9 +58,9 @@ class FakeRouter:
         return {}
 
 
-def place_keys(d, openai, deepseek=None):
+def place_keys(d, openai, baseten=None):
     keys = {}
-    for provider, value in (("openai", openai), ("deepseek", deepseek)):
+    for provider, value in (("openai", openai), ("baseten", baseten)):
         keys[provider] = os.path.join(d, f"{provider}-boxes-key")
         if value is not None:
             os.close(os.open(keys[provider], os.O_WRONLY | os.O_CREAT, 0o600))
@@ -69,12 +69,12 @@ def place_keys(d, openai, deepseek=None):
 
 
 class EnsureBox(unittest.TestCase):
-    def run_ensure(self, fake, sku="team-server", keyfile=None, openai=OPENAI, catalogue=CATALOGUE, deepseek=None):
+    def run_ensure(self, fake, sku="team-server", keyfile=None, openai=OPENAI, catalogue=CATALOGUE, baseten=None):
         with tempfile.TemporaryDirectory() as d:
             env = os.path.join(d, "{box}-router.env")
             if keyfile is not None:
                 Path(env.format(box="c235hc")).write_text(keyfile)
-            keys = place_keys(d, openai, deepseek)
+            keys = place_keys(d, openai, baseten)
             note = c.ensure_box(c.Router(CREDS, fake), "c235hc", "c235hc", sku, catalogue, env, lambda: SECRET, keys)
             path = Path(env.format(box="c235hc"))
             return note, (path.read_text() if path.exists() else None), (path.stat().st_mode & 0o777 if path.exists() else None)
@@ -156,21 +156,21 @@ class EnsureBox(unittest.TestCase):
         self.assertIn("no provider grant", note)
 
     def test_each_provider_of_ours_gets_its_own_grant_before_the_policy(self):
-        # DeepSeek (Samuel 24 Nov 2026): its own key and label; the policy comes last.
-        template = {"providers": ["openai", "deepseek", "bedrock-au"], "models": ["deepseek/deepseek-v4-flash"]}
+        # Baseten for DeepSeek V4.1 Flash (Samuel 24 Nov 2026): its own key and label; the policy comes last.
+        template = {"providers": ["openai", "baseten", "bedrock-au"], "models": ["baseten/deepseek-ai/DeepSeek-V4.1-Flash"]}
         catalogue = {**CATALOGUE, "_router": {**CATALOGUE["_router"], "box_template": template}}
         fake = FakeRouter([TEMPLATE])
-        note, _, _ = self.run_ensure(fake, catalogue=catalogue, deepseek=DEEPSEEK)
+        note, _, _ = self.run_ensure(fake, catalogue=catalogue, baseten=BASETEN)
         puts = [x for x in fake.calls if x[0] == "PUT"]
         self.assertEqual([x[1] for x in puts], ["/v1/admin/upstream-grants/tenants/c235hc/openai?mode=replace",
-                                                "/v1/admin/upstream-grants/tenants/c235hc/deepseek?mode=replace",
+                                                "/v1/admin/upstream-grants/tenants/c235hc/baseten?mode=replace",
                                                 "/v1/admin/policies/box_c235hc"])
         self.assertEqual((puts[1][2]["provider"], puts[1][2]["credential"], puts[1][2]["label"]),
-                         ("deepseek", DEEPSEEK, "Arc Forge boxes (DeepSeek)"))
-        self.assertIn("OpenAI grant set; DeepSeek grant set", note)
-        # No DeepSeek key placed yet: nothing is written, not even the OpenAI grant's policy.
+                         ("baseten", BASETEN, "Arc Forge boxes (Baseten)"))
+        self.assertIn("OpenAI grant set; Baseten grant set", note)
+        # No Baseten key placed yet: nothing is written, not even the OpenAI grant's policy.
         fake = FakeRouter([TEMPLATE])
-        with self.assertRaisesRegex(c.Refused, "no DeepSeek boxes key"):
+        with self.assertRaisesRegex(c.Refused, "no Baseten boxes key"):
             self.run_ensure(fake, catalogue=catalogue)
         self.assertNotIn("/v1/admin/policies/box_c235hc", [x[1] for x in fake.calls])
 
@@ -193,21 +193,21 @@ class EnsureBox(unittest.TestCase):
 
 
 class ResetGrants(unittest.TestCase):
-    def run_reset(self, fake, openai=OPENAI, provider="openai", deepseek=None):
+    def run_reset(self, fake, openai=OPENAI, provider="openai", baseten=None):
         with tempfile.TemporaryDirectory() as d:
-            keys = place_keys(d, openai, deepseek)
+            keys = place_keys(d, openai, baseten)
             return c.reset_grants(c.Router(CREDS, fake), provider, keys[provider])
 
-    def test_deepseek_grants_are_set_again_from_the_deepseek_key(self):
-        grants = [{"key": "oauth/tenants/c9q4wd/deepseek", "label": "Arc Forge boxes (DeepSeek)"},
+    def test_baseten_grants_are_set_again_from_the_baseten_key(self):
+        grants = [{"key": "oauth/tenants/c9q4wd/baseten", "label": "Arc Forge boxes (Baseten)"},
                   {"key": "oauth/tenants/c5x8pz/openai", "label": c.GRANT_LABEL}]
         fake = FakeRouter([{"policyId": "box_c235hc", "tenantId": "c235hc"}], grants=grants)
-        note = self.run_reset(fake, provider="deepseek", deepseek=DEEPSEEK)
+        note = self.run_reset(fake, provider="baseten", baseten=BASETEN)
         puts = [x for x in fake.calls if x[0] == "PUT"]
-        self.assertEqual([x[1] for x in puts], [f"/v1/admin/upstream-grants/tenants/{a}/deepseek?mode=replace"
+        self.assertEqual([x[1] for x in puts], [f"/v1/admin/upstream-grants/tenants/{a}/baseten?mode=replace"
                                                 for a in ("c235hc", "c9q4wd")])
-        self.assertTrue(all(x[2]["credential"] == DEEPSEEK for x in puts))
-        self.assertEqual(note, "DeepSeek grant set again for 2 accounts")
+        self.assertTrue(all(x[2]["credential"] == BASETEN for x in puts))
+        self.assertEqual(note, "Baseten grant set again for 2 accounts")
 
 
     def test_every_box_account_and_every_grant_of_ours_is_set_again(self):
@@ -244,7 +244,7 @@ class ResetGrants(unittest.TestCase):
 
 class RefreshBoxes(unittest.TestCase):
     def test_every_box_policy_gets_the_template_and_keeps_the_rest(self):
-        template = {"providers": ["openai", "deepseek"], "models": ["deepseek/deepseek-v4-flash", "openai/gpt-6-luna"]}
+        template = {"providers": ["openai", "baseten"], "models": ["baseten/deepseek-ai/DeepSeek-V4.1-Flash", "openai/gpt-6-luna"]}
         catalogue = {**CATALOGUE, "_router": {**CATALOGUE["_router"], "box_template": template}}
         old = {"policyId": "box_bx4k9t", "tenantId": "c7k2mq", "enabled": False, "monthlyBudgetMicros": 13_000_000,
                "dailyBudgetMicros": 7, "providers": ["openai"], "models": ["openai/gpt-6-luna"]}
@@ -252,10 +252,10 @@ class RefreshBoxes(unittest.TestCase):
         usable = {"key": "oauth/tenants/c7k2mq/openai", "provider": "openai", "usable": True}
         fake = FakeRouter([TEMPLATE, second, old], grants=[usable])
         with tempfile.TemporaryDirectory() as d:
-            note = c.refresh_boxes(c.Router(CREDS, fake), catalogue, place_keys(d, None, DEEPSEEK))
+            note = c.refresh_boxes(c.Router(CREDS, fake), catalogue, place_keys(d, None, BASETEN))
         puts = [x for x in fake.calls if x[0] == "PUT"]
-        # One DeepSeek grant for the account, then each box policy; the staff policy is left alone.
-        self.assertEqual([x[1] for x in puts], ["/v1/admin/upstream-grants/tenants/c7k2mq/deepseek?mode=replace",
+        # One Baseten grant for the account, then each box policy; the staff policy is left alone.
+        self.assertEqual([x[1] for x in puts], ["/v1/admin/upstream-grants/tenants/c7k2mq/baseten?mode=replace",
                                                 "/v1/admin/policies/box_bx4k9t", "/v1/admin/policies/box_bx9k2m"])
         body = puts[1][2]
         self.assertEqual((body["providers"], body["models"]), (template["providers"], template["models"]))

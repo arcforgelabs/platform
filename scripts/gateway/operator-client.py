@@ -143,8 +143,8 @@ KEY_SLOTS = {
     "metronome-gateway": r"[\x21-\x7e]{16,512}",
     # An OpenAI API key (project or service account key).
     "openai-boxes": r"sk-[A-Za-z0-9_-]{20,400}",
-    # A DeepSeek API key (Samuel 24 Nov 2026: DeepSeek through ClawRouter).
-    "deepseek-boxes": r"sk-[A-Za-z0-9_-]{20,400}",
+    # A Baseten API key (Samuel 24 Nov 2026: DeepSeek V4.1 Flash on Baseten).
+    "baseten-boxes": r"[A-Za-z0-9][A-Za-z0-9._-]{19,399}",
     # A SendGrid API key: SG., a 22-character id, a dot, a 43-character secret.
     "website-sendgrid-plan": r"SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}",
     "website-sendgrid-apply": r"SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}",
