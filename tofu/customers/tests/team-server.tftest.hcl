@@ -129,3 +129,29 @@ run "team_cloud_box_is_one_vultr_instance_with_a_worktree_volume" {
     error_message = "The gateways output lists the cloud box beside the Linode."
   }
 }
+
+# Every box gets its <box id>-hooks host at build time, also with no webhook
+# plugin on (the gateway-edge tests prove the host alone has no route to the
+# box). hubspot: true only adds its path. hooks_host: false keeps a box built
+# before the host as it is until its rollout.
+run "every_box_has_a_hooks_host" {
+  command = plan
+
+  variables {
+    customers_dir      = "tests/fixtures/hooks"
+    shared_state_boxes = ["c7k2mq", "b4x9tz", "b5h3wq"]
+  }
+
+  assert {
+    condition     = module.gateway["b4x9tz"].hooks_hostname == "b4x9tz-hooks.arcforge.space" && output.gateways["b4x9tz"].hooks_hostname == "b4x9tz-hooks.arcforge.space"
+    error_message = "A box with no webhook plugin still gets <box id>-hooks."
+  }
+  assert {
+    condition     = module.team_cloud["c7k2mq"].hooks_hostname == "c7k2mq-hooks.arcforge.space" && output.gateways["c7k2mq"].hooks_hostname == "c7k2mq-hooks.arcforge.space"
+    error_message = "A HubSpot box keeps its <box id>-hooks host."
+  }
+  assert {
+    condition     = module.gateway["b5h3wq"].hooks_hostname == "" && output.gateways["b5h3wq"].hooks_hostname == ""
+    error_message = "hooks_host: false keeps an old box without the host until its rollout."
+  }
+}

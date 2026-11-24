@@ -8,6 +8,9 @@ display_name: Arc Forge golden test
 login: arcforge
 support_email: samuel@arcforge.au
 agent_name: Golden Test
+# Built before every box had a <box id>-hooks host: this line keeps its plan
+# unchanged until its rollout (Deploy record), which removes it.
+hooks_host: false
 # The plan's routing default (the router) always wins over a default model
 # the box kept: the old personal OpenAI sign-in of 4 Nov 2026 is gone, and the
 # sandbox test must chat as a customer box does (Deploy #1515).
