@@ -59,6 +59,24 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
                 pcg.parse(argv)
         self.assertEqual(pcg.MODE_TAGS["device-approve"], "preflight,device-jobs")
 
+    def test_device_modes_pass_their_id_to_the_role_run(self):
+        req, dev = "1f0e2d3c-4b5a-4697-8a8b-9c0d1e2f3a4b", "ab" * 32
+        reached = []
+
+        class Reached(Exception):
+            pass
+
+        def stop():
+            reached.append(True)
+            raise Reached()
+        with mock.patch.object(pcg.os, "geteuid", return_value=0), mock.patch.object(pcg, "load_role_self", stop):
+            for mode, point in (("device-approve", req), ("device-reject", req), ("device-remove", dev), ("device-list", "")):
+                with self.assertRaises(Reached, msg=mode):
+                    pcg.run_gateway(mode, "c0test", "main", point=point)
+            with self.assertRaises(SystemExit):
+                pcg.run_gateway("backup-on", "c0test", "main", point=req)
+        self.assertEqual(len(reached), 4)
+
     def test_refused_devices_reads_only_valid_ids(self):
         with tempfile.TemporaryDirectory() as work:
             self.assertEqual(pcg.refused_devices("c0test", work), [])

@@ -103,6 +103,16 @@ class ShortJobs(unittest.TestCase):
             for name in CONFIG + BACKUPS:
                 self.assertNotIn(name, listed)
 
+    def test_each_console_job_runs_after_the_service_user_environment_is_set(self):
+        # The jobs read openclaw_gateway_env, which base.yml sets (always tag).
+        first = {"backup-on": "Turn on backups every 6 hours", "update": "Read the version before the update",
+                 "device-list": "The device job is one the role knows"}
+        for mode, name in first.items():
+            listed = tasks(mode_tags()[mode])
+            env = listed.index("Set the service user's environment")
+            job = listed.index(name)
+            self.assertLess(env, job, mode)
+
     def test_no_short_job_touches_the_tunnel_or_the_runtime(self):
         for mode, tags in mode_tags().items():
             listed = tasks(tags)
