@@ -241,14 +241,65 @@ describe('staff adoptions', () => {
 })
 
 describe('claimAdoptedOrders', () => {
-  it('names an Owner as the buyer of their adopted orders only', async () => {
+  function open(rows: { order_id: string; box_id: string | null }[]) {
     const t = table()
+    const prepare = t.db.prepare.bind(t.db)
+    const asked: unknown[][] = []
+    ;(t.db as unknown as { prepare: unknown }).prepare = (sql: string) => {
+      const s = prepare(sql)
+      if (!sql.startsWith('SELECT')) return s
+      return {
+        bind: (...args: unknown[]) => {
+          asked.push(args)
+          return { all: async () => ({ results: rows }) }
+        },
+      }
+    }
+    return { t, asked }
+  }
+
+  it('names an Owner as the buyer of their adopted orders only', async () => {
+    const { t, asked } = open([{ order_id: 'o1', box_id: null }])
     await claimAdoptedOrders(t.db, ME, [
       { id: 'c7k2mq', role: 'owner' },
       { id: 'c9x8w7', role: 'member' },
     ])
+    expect(asked).toEqual([['c7k2mq', 'staff-adoption']])
     expect(t.writes.map((w) => w.args)).toEqual([
       [ME, 'c7k2mq', 'staff-adoption'],
     ])
+  })
+
+  it('makes the new Owner administer a box that was built before they joined', async () => {
+    const { t } = open([
+      { order_id: 'o1', box_id: 'b4k9tx' },
+      { order_id: 'o2', box_id: null },
+    ])
+    const set: unknown[][] = []
+    const dir = {
+      setBoxUser: async (...args: unknown[]) => {
+        set.push(args)
+      },
+    }
+    await claimAdoptedOrders(t.db, ME, [{ id: 'c7k2mq', role: 'owner' }], dir)
+    expect(set).toEqual([['c7k2mq', 'b4k9tx', ME, 'administer']])
+    expect(t.writes).toHaveLength(1)
+  })
+
+  it('keeps the order unclaimed when Keycloak fails, so the next visit tries again', async () => {
+    const { t } = open([{ order_id: 'o1', box_id: 'b4k9tx' }])
+    const dir = {
+      setBoxUser: async () => {
+        throw new Error('keycloak down')
+      },
+    }
+    await claimAdoptedOrders(t.db, ME, [{ id: 'c7k2mq', role: 'owner' }], dir)
+    expect(t.writes).toHaveLength(0)
+  })
+
+  it('writes nothing with no open adopted order', async () => {
+    const { t } = open([])
+    await claimAdoptedOrders(t.db, ME, [{ id: 'c7k2mq', role: 'owner' }])
+    expect(t.writes).toHaveLength(0)
   })
 })

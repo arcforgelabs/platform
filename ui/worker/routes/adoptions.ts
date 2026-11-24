@@ -11,18 +11,23 @@
 // account and an order (staff.ts). It moves no money and writes nothing in Stripe.
 //
 // What happens next:
-// 1. Keycloak invites the email (createAccountFor). The person who joins
-//    with that checked email becomes the account's Owner at their first
-//    console visit, and claimAdoptedOrders below names them as the buyer.
+// 1. Keycloak invites the email (createAccountFor). The box does not wait
+//    for them (Samuel, 24 Nov 2026): the runner builds as soon as Stripe
+//    shows the link. The person who joins with that checked email becomes
+//    the account's Owner at their first console visit, and
+//    claimAdoptedOrders below names them as the buyer and puts them in the
+//    box's administer group. Cloudflare Access still guards the box.
 // 2. A staff member sets two values in the Stripe dashboard, from the
 //    answer's `stripe` field: the subscription's metadata order_id, and the
 //    hand-made price's metadata sku. The console key cannot write them.
 // 3. The order runner builds only when Stripe shows both and a paid
-//    invoice, and Keycloak shows the buyer as Owner (verify_order). So a
-//    wrong adoption builds nothing.
+//    invoice, and Keycloak shows the buyer as Owner, or, with no buyer yet,
+//    that staff made the account for a named Owner email (verify_order).
+//    So a wrong adoption builds nothing, and nobody else gets the box.
 import { audit } from '../audit'
 import { HttpError } from '../authz'
 import { readSubscription, Rejection } from '../checkout'
+import type { AccountsDirectory } from '../keycloak'
 import { authorizeStaff } from '../staff'
 import { accountName } from './accounts'
 import { json, type Route } from './context'
@@ -193,20 +198,42 @@ export const handleAdoptions: Route = async (request, ctx) => {
 }
 
 // At the Owner's console visit (/api/me): an adopted order of an account
-// they own, with no buyer yet, takes them as its buyer. Only then does the
-// order runner see it (openOrders needs created_by).
+// they own, with no buyer yet, takes them as its buyer, and they administer
+// its box. The box may already be built (the runner does not wait for
+// them), or not yet: then the runner's stage 6 reads the buyer from the
+// order and adds them itself. setBoxUser makes the box groups if missing.
 export async function claimAdoptedOrders(
   db: D1Database | undefined,
   uid: string,
-  accounts: { id: string; role: string }[]
+  accounts: { id: string; role: string }[],
+  dir?: Pick<AccountsDirectory, 'setBoxUser'> | null
 ): Promise<void> {
   if (!db) return
   const owned = accounts.filter((a) => a.role === 'owner')
-  for (const a of owned)
+  for (const a of owned) {
+    const open = await db
+      .prepare(
+        `SELECT o.id AS order_id, r.box_id FROM checkout_orders o
+           LEFT JOIN runner_orders r ON r.order_id = o.id
+          WHERE o.account_id = ? AND o.origin = ? AND o.created_by IS NULL`
+      )
+      .bind(a.id, ORIGIN)
+      .all<{ order_id: string; box_id: string | null }>()
+    if (!open.results.length) continue
+    // The box first: if Keycloak fails, the order keeps no buyer and the
+    // next visit tries again. /api/me itself still answers.
+    try {
+      for (const o of open.results)
+        if (dir && o.box_id)
+          await dir.setBoxUser(a.id, o.box_id, uid, 'administer')
+    } catch {
+      continue
+    }
     await db
       .prepare(
         'UPDATE checkout_orders SET created_by = ? WHERE account_id = ? AND origin = ? AND created_by IS NULL'
       )
       .bind(uid, a.id, ORIGIN)
       .run()
+  }
 }

@@ -291,15 +291,21 @@ class LookupModule(LookupBase):
                 for item in tools + [dict(t, dir='sbin', mode='0755') for t in scripts])
             shelf = sha256(manifest.encode()).hexdigest()[:40]
         if name == 'c235hc-gateway-batch-5':
-            # From the batch-4 shelf 9331f25b (Deploy #1714 step 1 installs it first):
-            # the Vultr users apply checks its exact reviewed addresses and an ACL-only
-            # change before the write (platform-reviewed-apply EXACT), and the owner key
-            # leaves the host only once Vultr refuses it (platform-order-setup), Deploy #1701.
-            # Each file is main's copy; nothing else changes, the operator route included.
+            # From the batch-4 shelf 9331f25b (Deploy #1714 step 1 installs it first).
+            # Each file is the batch-4 shelf's bytes plus only this change, never main's
+            # newer copy of the same file:
+            # - platform-reviewed-apply: the Vultr users apply checks its exact reviewed
+            #   addresses and an ACL-only change before the write (EXACT, Deploy #1701);
+            # - platform-order-setup: the owner key leaves the host only once Vultr refuses it;
+            # - platform-order-runner and platform-customer-gateway: a staff adoption of a
+            #   new account builds before its Owner joins (Samuel's card, 24 Nov 2026).
+            # The operator route does not change.
             release = role / 'releases' / name
             changed = {
                 'platform-reviewed-apply': '8639121d9ee38f2e1861414143736c72e65f24228c7bbfed3f4f37edbb5e7e67',
                 'platform-order-setup': '1aaa08834a7abdde0bdab533a436c5a4848ad9704d756bd0d28b4bb063bdc485',
+                'platform-order-runner': '49797a3863c1756e5b47317f1c04b999396d5d72a8a3ea1c2bb382f45d999c08',
+                'platform-customer-gateway': '810ba8eb5a9d10ae9966ddf27564b59ad747c1ed4ec010a3ee8a003c54b4fc3f',
             }
             previous = shelf
             previous_checksums = {key: sha256(Path(paths[key]).read_bytes()).hexdigest() for key in changed}
