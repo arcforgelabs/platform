@@ -1,9 +1,9 @@
 ---
-name: hubspot-call-follow-up
+name: hubspot-inbound-triage
 description: "Turn a new HubSpot call transcript or job-update note into HubSpot tasks, a short source note, and Knowledge facts about the business. Runs when the HubSpot webhook starts a turn, or when asked to process a call."
 ---
 
-# HubSpot call follow-up
+# HubSpot inbound triage
 
 A signed HubSpot webhook starts this conversation when a call or a note is
 made or changed. One conversation exists for each record
