@@ -11,7 +11,9 @@ locals {
   hostname        = "${local.box_id}.${var.zone_name}"
   widget_hostname = "${local.box_id}-widgets.${var.zone_name}"
   ssh_hostname    = "${local.box_id}-ssh.${var.zone_name}"
-  hooks_hostname  = var.hubspot ? "${local.box_id}-hooks.${var.zone_name}" : ""
+  hooks_hostname  = var.hooks_host || var.hubspot ? "${local.box_id}-hooks.${var.zone_name}" : ""
+  # One webhook path for each supplier plugin that is on (gateway-edge hook_routes).
+  hook_routes = var.hubspot ? ["hubspot"] : []
 }
 
 resource "random_bytes" "tunnel_secret" {
@@ -25,6 +27,7 @@ module "edge" {
   widget_hostname        = local.widget_hostname
   ssh_hostname           = local.ssh_hostname
   hooks_hostname         = local.hooks_hostname
+  hook_routes            = local.hook_routes
   token_from_secret      = true
   tunnel_secret          = random_bytes.tunnel_secret.base64
   build_service_token_id = var.build_service_token_id
