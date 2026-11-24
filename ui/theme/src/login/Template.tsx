@@ -67,29 +67,45 @@ export default function Template(props: TemplateProps<KcContext, I18n>) {
       <div aria-hidden className='min-h-8 flex-[2]' />
 
       <main className='w-full max-w-sm rounded-xl border bg-card p-6 text-card-foreground shadow-sm sm:p-8'>
-        <a
-          href={url.loginRestartFlowUrl}
-          className='mb-6 flex w-fit items-center gap-2 text-sm font-semibold tracking-tight'
-          aria-label='Arc Forge'
+        {/* The top bar. After the email step, Back goes to the first step,
+            where the person can use another account. The account name under
+            the title only shows which account this is: it is not a control. */}
+        <div
+          className={`mb-6 flex items-center gap-3 ${showUsername ? 'justify-between border-b pb-4' : ''}`}
         >
-          <ArcForgeMark aria-hidden className='size-6' />
-          Arc Forge
-        </a>
+          {showUsername && (
+            <a
+              id='reset-login'
+              href={url.loginRestartFlowUrl}
+              className='inline-flex items-center gap-1 text-sm text-muted-foreground transition-colors hover:text-foreground'
+            >
+              <svg
+                aria-hidden
+                viewBox='0 0 24 24'
+                className='size-4 shrink-0'
+                fill='none'
+                stroke='currentColor'
+                strokeWidth='2'
+                strokeLinecap='round'
+                strokeLinejoin='round'
+              >
+                <path d='m15 18-6-6 6-6' />
+              </svg>
+              Back
+            </a>
+          )}
+          <span className='flex items-center gap-2 text-sm font-semibold tracking-tight'>
+            <ArcForgeMark aria-hidden className='size-6' />
+            Arc Forge
+          </span>
+        </div>
 
-        {/* Every step has a title (Google, Microsoft, GitHub, Stripe). After
-            the email step, the account chip sits under it: the person sees
-            which account this is, and the chip is the way to change it. */}
         <header className='mb-6 flex flex-col items-start gap-3'>
           <h1 id='kc-page-title' className='text-xl font-semibold'>
             {headerNode}
           </h1>
           {showUsername && (
-            <a
-              id='reset-login'
-              href={url.loginRestartFlowUrl}
-              title='Use another account'
-              className='inline-flex max-w-full items-center gap-2 rounded-full border py-1 ps-1 pe-2.5 text-sm transition-colors hover:bg-accent'
-            >
+            <p className='flex max-w-full items-center gap-2 text-sm'>
               <span
                 aria-hidden
                 className='grid size-6 shrink-0 place-items-center rounded-full bg-muted text-xs font-medium uppercase'
@@ -99,20 +115,7 @@ export default function Template(props: TemplateProps<KcContext, I18n>) {
               <span id='kc-attempted-username' className='truncate'>
                 {auth.attemptedUsername}
               </span>
-              <span className='sr-only'>, use another account</span>
-              <svg
-                aria-hidden
-                viewBox='0 0 24 24'
-                className='size-4 shrink-0 text-muted-foreground'
-                fill='none'
-                stroke='currentColor'
-                strokeWidth='2'
-                strokeLinecap='round'
-                strokeLinejoin='round'
-              >
-                <path d='m6 9 6 6 6-6' />
-              </svg>
-            </a>
+            </p>
           )}
         </header>
 
