@@ -20,7 +20,7 @@ describe('Appearance', () => {
       .element(s.getByRole('button', { name: 'Tide' }))
       .not.toBeInTheDocument()
 
-    await userEvent.click(s.getByRole('tab', { name: 'Light' }))
+    await userEvent.click(s.getByRole('radio', { name: 'Light' }))
 
     await expect.poll(() => root.dataset.theme).toBe('openknot-light')
     expect(root.dataset.themeMode).toBe('light')

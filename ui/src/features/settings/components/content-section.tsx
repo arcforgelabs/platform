@@ -9,11 +9,20 @@ export function ContentSection({
 }) {
   return (
     <div className='flex min-w-0 flex-1 flex-col'>
-      <h1 className='mb-6 text-2xl font-semibold tracking-tight text-strong'>
+      <h1 className='mb-4 text-xl font-normal tracking-tight text-strong'>
         {title}
       </h1>
-      <div className='pb-12'>{children}</div>
+      <div className='space-y-4 pb-12'>{children}</div>
     </div>
+  )
+}
+
+// A box of settings on a slightly lighter surface, as the Blacksmith
+// settings pages (Samuel, 24 Nov 2026): each box stands out from the page,
+// and a line parts the rows inside it.
+export function SettingsCard({ children }: { children: React.ReactNode }) {
+  return (
+    <div className='overflow-hidden rounded-xl border bg-card'>{children}</div>
   )
 }
 
@@ -33,7 +42,7 @@ export function SettingRow({
   below?: React.ReactNode
 }) {
   return (
-    <div className='grid gap-3 border-t py-5 first:border-t-0 first:pt-0'>
+    <div className='grid gap-3 border-t px-5 py-4 first:border-t-0'>
       <div className='flex flex-wrap items-center justify-between gap-3'>
         <div className='min-w-0'>
           <p id={id} className='text-sm font-medium text-strong'>

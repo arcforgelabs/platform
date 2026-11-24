@@ -29,11 +29,11 @@ export function Page({ title, description, actions, children }: PageProps) {
             connected yet: the title stays at the top left and the art sits
             in the middle (Samuel, 24 Nov 2026). */}
         <div className={cn(!soon && 'mx-auto w-full max-w-5xl')}>
-          <div className='mb-4 flex flex-wrap items-end justify-between gap-4 md:mb-6'>
+          <div className='mb-4 flex flex-wrap items-end justify-between gap-4'>
             <div className='min-w-0'>
               <div className='flex items-center gap-2'>
                 {/* Phones show the title in the header; it stays for screen readers. */}
-                <h1 className='text-xl font-medium tracking-tight text-strong max-md:sr-only'>
+                <h1 className='text-xl font-normal tracking-tight text-strong max-md:sr-only'>
                   {title}
                 </h1>
                 {demo && <Badge variant='outline'>Demo data</Badge>}

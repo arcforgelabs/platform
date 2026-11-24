@@ -19,7 +19,7 @@ export function Main({
       data-layout={fixed ? 'fixed' : 'auto'}
       className={cn(
         // Phones: the upstream 12px gutter.
-        'px-3 pt-1 pb-4 md:px-4 md:py-6',
+        'px-3 pt-1 pb-4 md:px-4 md:pt-4 md:pb-6',
 
         // If layout is fixed, make the main container flex and grow
         fixed && 'flex grow flex-col overflow-hidden',

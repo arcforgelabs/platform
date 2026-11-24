@@ -10,7 +10,7 @@ export function Settings() {
     <>
       <Header title='Settings' />
       <Main>
-        <div className='mx-auto flex w-full max-w-2xl md:pt-6'>
+        <div className='mx-auto flex w-full max-w-3xl'>
           <Outlet />
         </div>
       </Main>
