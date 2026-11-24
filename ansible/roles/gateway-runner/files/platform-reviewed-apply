@@ -621,12 +621,25 @@ def roboforge_output_plan(dest: str, *, expected: dict | None = None) -> dict:
     if not (isinstance(before, dict) and isinstance(after, dict)
             and set(before) == set(after) == {"c235hc"}
             and isinstance(old := before["c235hc"], dict)
+            and isinstance(new := after["c235hc"], dict)
             and old.get("account") == "c235hc" and old.get("host") == host
             and old.get("ssh_hostname") == "c235hc-ssh.arcforge.space"
             and "linode_id" in old and old["linode_id"] is None
-            and old.get("server_id") is None
-            and after["c235hc"] == {**old, "server_id": instance_ids[0]}):
+            and old.get("server_id") is None):
         raise Refused("RoboForge output plan does not restore only the missing instance ID")
+    # #1676: the saved output predates fields that the code added since
+    # (hooks_hostname, #1721). A new field may appear only empty; every
+    # existing field must stay as it is, except the restored server_id.
+    def names(keys):
+        return ", ".join(sorted(k if re.fullmatch(r"[a-z_]{1,64}", k) else "unnamed" for k in keys)) or "none"
+    added = set(new) - set(old)
+    missing = set(old) - set(new)
+    filled = {k for k in added if new[k] not in ("", None)}
+    changed = {k for k in set(old) & set(new) if k != "server_id" and new[k] != old[k]}
+    if missing or filled or changed or new.get("server_id") != instance_ids[0]:
+        raise Refused("RoboForge output plan does not restore only the missing instance ID: "
+                      f"removed {names(missing)}; new non-empty {names(filled)}; changed {names(changed)}; "
+                      f"server_id {'matches' if new.get('server_id') == instance_ids[0] else 'differs'}")
     return after
 
 

@@ -531,6 +531,41 @@ class RoboForgeOutputRepair(unittest.TestCase):
                 self.assertEqual([call[0] for call in calls], ["init", "plan", "show"])
                 self.assertFalse(recorded)
 
+    def with_after_field(self, name, value, *, repaired=False):
+        shown = self.shown(repaired=repaired)
+        if repaired:
+            shown["prior_state"]["values"]["outputs"]["gateways"]["value"]["c235hc"][name] = value
+        else:
+            shown["output_changes"]["gateways"]["after"]["c235hc"][name] = value
+        return shown
+
+    def test_accepts_a_new_output_field_only_when_it_is_empty(self):
+        for value in ("", None):
+            with self.subTest(value=value):
+                result, calls, recorded = self.run_fixture([
+                    self.with_after_field("hooks_hostname", value),
+                    self.with_after_field("hooks_hostname", value, repaired=True)])
+                self.assertEqual(result, 0)
+                self.assertTrue(recorded)
+
+    def test_names_the_output_field_that_breaks_the_repair(self):
+        removed = self.shown()
+        del removed["output_changes"]["gateways"]["after"]["c235hc"]["linode_id"]
+        cases = {
+            "new non-empty hooks_hostname": self.with_after_field("hooks_hostname", "c235hc-hooks.arcforge.space"),
+            "removed linode_id": removed,
+            "changed account": self.with_after_field("account", "other"),
+        }
+        for label, shown in cases.items():
+            with self.subTest(label=label):
+                result, calls, recorded = self.run_fixture([shown])
+                self.assertIsInstance(result, ra.Refused)
+                self.assertIn(label.split(" ", 1)[0] if label.startswith("new") else label.split()[0], str(result))
+                self.assertIn(label.rsplit(" ", 1)[1], str(result))
+                self.assertNotIn("arcforge.space", str(result))
+                self.assertEqual([call[0] for call in calls], ["init", "plan", "show"])
+                self.assertFalse(recorded)
+
     def test_names_every_failed_guard_without_plan_values(self):
         shown = self.shown()
         drift = copy.deepcopy(shown["resource_changes"][0])
