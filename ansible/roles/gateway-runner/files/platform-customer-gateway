@@ -56,13 +56,15 @@ device-list, device-approve, device-reject, device-remove
               a computer connection job from the console's Connect a computer
               (platform#1729), started by the backup runner; no sudo rule names
               them. Each runs the role's device-jobs tag (tasks/device-jobs.yml)
-              with stock commands: `openclaw devices reject` for each pending
-              request from a computer refused on the box (the runner leaves
-              those device ids in /var/lib/platform-customer-gateway/
-              device-refused/<box id>.json), then the one job (`devices approve`
-              and then `nodes approve` for the same computer; `devices reject`;
-              `devices remove`), then `devices list` and `nodes status` as raw
-              JSON in /var/lib/platform-customer-gateway/devices/<box id>/.
+              with stock pairing calls over the box's private loopback Gateway
+              (device-jobs.py): `device.pair.reject` for each pending request
+              from a computer refused on the box (the runner leaves those
+              device ids in /var/lib/platform-customer-gateway/device-refused/
+              <box id>.json), then the one job (`device.pair.approve` and then
+              `node.pair.approve` for the same computer; `device.pair.reject`;
+              `device.pair.remove`), then the cut list (ids, names, systems,
+              roles and times; never a token) in
+              /var/lib/platform-customer-gateway/devices/<box id>/devices.json.
 model-login   stock `openclaw models auth login --provider openai --method
               device-code --set-default` on the host, as the OpenClaw user. It
               shows OpenAI's link and a one-time code; the sign-in stays in

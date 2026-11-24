@@ -324,8 +324,11 @@ def device_job(console: Console, ask_id: str, box: str, kind: str, point, job=ga
     console.report(ask_id, "running")
     refused = console.refused(box)
     os.makedirs(refused_dir, 0o700, exist_ok=True)
-    with open(os.path.join(refused_dir, f"{box}.json"), "w") as f:
+    os.chmod(refused_dir, 0o700)
+    target = os.path.join(refused_dir, f"{box}.json")
+    with open(target + ".new", "w") as f:
         json.dump(refused, f)
+    os.replace(target + ".new", target)
 
     def finish(state, extra=None):
         seen = device_list(box, devices)
