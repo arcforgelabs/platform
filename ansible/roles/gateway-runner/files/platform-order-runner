@@ -1187,12 +1187,15 @@ def blob_at(gh, path: str, ref: str) -> bytes:
 # console never sees (Access checks it at the edge) and which lives in the
 # tofu/console state, so a rebuilt gateway gets the same token and the same
 # key. A new token makes old progress fail its check: those orders stop, and
-# a reviewed resume goes on with them (progress_key, Progress.load).
+# a reviewed resume goes on with them. Only resume (a reviewed pull request
+# and a role run) takes a value that fails its check, signs it again with the
+# new key and prints its stage, box and Deploy record (Progress.load trust).
 #
 # What a signature does not stop: an old signed value sent again. That needs
 # the runner token or the Cloudflare account (the module docstring).
 
 PROGRESS_FORM = 1
+PROGRESS_MAC = re.compile(r"[0-9a-f]{64}")
 MAX_PROGRESS = 24 * 1024
 
 
@@ -1222,19 +1225,19 @@ def seal(key: bytes, order_id: str, data: dict) -> str:
     return text
 
 
-def unseal(key: bytes, order_id: str, text: str) -> dict:
+def unseal(key: bytes, order_id: str, text: str, trust: bool = False) -> dict:
     import hmac
     try:
         outer = json.loads(text)
         data, mac = outer["data"], outer["mac"]
         ok = (isinstance(outer, dict) and set(outer) == {"v", "data", "mac"} and outer["v"] == PROGRESS_FORM
-              and isinstance(data, dict) and isinstance(mac, str))
+              and isinstance(data, dict) and isinstance(mac, str) and PROGRESS_MAC.fullmatch(mac) is not None)
     except (TypeError, ValueError, KeyError):
         ok = False
     if not ok:
         raise Refused("the order's progress in the console cannot be read")
     body = json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
-    if not hmac.compare_digest(mac, _mac(key, order_id, body)):
+    if not hmac.compare_digest(mac, _mac(key, order_id, body)) and not trust:
         raise Refused("the order's progress in the console fails its signature check")
     return data
 
@@ -1256,14 +1259,20 @@ class Progress:
             if isinstance(row, dict) and isinstance(row.get("order_id"), str):
                 self.known[row["order_id"]] = row.get("progress")
 
-    def load(self, order_id: str) -> dict:
+    def forget(self, order_id: str) -> None:
+        """Read the order's progress again at the next load. A worker calls
+        it after it takes the order's lease: the list it read before can be
+        older than the last save of another worker."""
+        self.known.pop(order_id, None)
+
+    def load(self, order_id: str, trust: bool = False) -> dict:
         if order_id not in self.known:
             self.known[order_id] = self.api.order(order_id).get("progress")
         text = self.known[order_id]
         if text is not None:
             if not isinstance(text, str):
                 raise Refused("the order's progress in the console cannot be read")
-            return unseal(self.key, order_id, text)
+            return unseal(self.key, order_id, text, trust)
         return self.load_legacy(order_id)
 
     def load_legacy(self, order_id: str) -> dict:
@@ -1963,15 +1972,25 @@ def resume(deps: dict, target: str) -> str:
     row = api.order(target)
     runner = row.get("runner") if isinstance(row.get("runner"), dict) else {}
     if runner.get("state") == "built":
-        raise Refused("the order is built: nothing to resume")
-    state = load_state(deps, target)
-    if state:
-        state.pop("halted", None)
+        return f"order {target} is built: nothing to resume"
+    try:
+        state = load_state(deps, target)
+        note = ""
+    except Refused:
+        # The reviewed resume is the trust step: take the value, sign it again.
+        state = deps["progress"].load(target, trust=True)
+        note = (f"; took progress that failed its signature check (stage {state.get('stage')}, "
+                f"box {state.get('box')}, Deploy record {state.get('record')})")
+    state.pop("halted", None)
+    if "order" in state:
         state["stopped"] = True
-        save_state(deps, target, state)
+    else:
+        state = {}  # stopped before stage 1 wrote progress: start again
+    # Always save: a value in the console hides an old halted file.
+    save_state(deps, target, state)
     stage = state.get("stage", runner.get("stage", 1))
     api.report(target, "building", stage if isinstance(stage, int) and 0 <= stage <= 9 else 1, state.get("box"))
-    return f"order {target} goes on from stage {stage}"
+    return f"order {target} goes on from stage {stage}{note}"
 
 
 def oldest_of_each_account(rows: list) -> dict:
@@ -2079,6 +2098,8 @@ def tick(deps: dict, root, main_sha: str, *, grant_request=None) -> int:
         account = row.get("account_id")
         if isinstance(account, str) and first.get(account, order_id) != order_id:
             continue
+        if is_halted(row, {}):
+            continue  # stopped in the console: its progress is not read again
         try:
             if is_halted(row, load_state(deps, order_id)):
                 continue
@@ -2094,6 +2115,7 @@ def tick(deps: dict, root, main_sha: str, *, grant_request=None) -> int:
         held = leases(deps, row, order_id)
         if held is None:
             continue  # another worker builds it, or another order of its account
+        deps["progress"].forget(order_id)
         try:
             state = to_merge(row, root() if callable(root) else root, main_sha, deps)
             build_box(state, deps)
@@ -2457,6 +2479,10 @@ def main(argv: list) -> int:
             api = RunnerAPI(token)
         except (OSError, ValueError, Refused) as error:
             api = token = None
+            if mode == "resume" and isinstance(error, FileNotFoundError):
+                # Not activated yet (a new or rebuilt gateway): no stop to lift.
+                print("platform-order-runner: resume: the runner has no API token yet: nothing to resume")
+                return 0
             if mode != "halt":
                 print(f"platform-order-runner: no runner API: {type(error).__name__}", file=sys.stderr)
                 return 1
@@ -2465,7 +2491,11 @@ def main(argv: list) -> int:
         print("halted: no worker starts an order until a role run with platform_order_runner_resume naming the tag manual")
         return 0
     if mode == "status":
-        rows = api.orders()
+        try:
+            rows = api.orders()
+        except HTTPError as error:
+            print(f"platform-order-runner: the runner API answered {error.status}", file=sys.stderr)
+            return 1
         print(json.dumps({"halted": os.path.exists(HALT) or api.latch is not None, "latch": api.latch,
                           "stopped_orders": api.halted,
                           "orders": [{"order_id": r.get("order_id"), "runner": r.get("runner")}

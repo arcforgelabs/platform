@@ -749,7 +749,9 @@ class FakeAPI:
         return out
 
     def order(self, order_id):
-        return {"order_id": order_id, "progress": self.saved.get(order_id)}
+        last = self.runner.get(order_id)
+        return {"order_id": order_id, "progress": self.saved.get(order_id),
+                "runner": {"state": last[0], "stage": last[1], "box_id": last[2]} if last else None}
 
     def save_progress(self, order_id, text):
         self.saved[order_id] = text
@@ -1442,11 +1444,11 @@ class ConsoleProgress(unittest.TestCase):
 
     def test_resume_lifts_one_stop_and_the_cut_is_taken_again(self):
         api = FakeAPI([row()])
-        api.saved[ORDER_A] = r.seal(KEY, ORDER_A, {"halted": True, "stopped": True, "stage": 8, "box": "bx4k9t"})
+        api.saved[ORDER_A] = r.seal(KEY, ORDER_A, {"order": order(), "halted": True, "stopped": True, "stage": 8, "box": "bx4k9t"})
         api.report(ORDER_A, "halted", 8, "bx4k9t")
         deps = {"api": api, "progress": r.Progress(api, KEY)}
         r.resume(deps, ORDER_A)
-        self.assertEqual(api.state(ORDER_A), {"stopped": True, "stage": 8, "box": "bx4k9t"})
+        self.assertEqual(api.state(ORDER_A), {"order": order(), "stopped": True, "stage": 8, "box": "bx4k9t"})
         self.assertEqual(api.reports[-1], (ORDER_A, "building", 8, "bx4k9t"))
         api.latch = "orders"
         r.resume(deps, "manual")
@@ -1455,6 +1457,51 @@ class ConsoleProgress(unittest.TestCase):
         self.assertIsNone(api.latch)
         with self.assertRaises(Refused):
             r.resume(deps, "../x")
+
+    def test_a_stopped_order_with_a_bad_signature_does_not_block_the_pass(self):
+        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as state:
+            checkout(root)
+            api = FakeAPI([row()])
+            api.saved[ORDER_A] = r.seal(b"the old runner key".ljust(32), ORDER_A, {"order": order(), "stage": 4, "box": "bx4k9t"})
+            deps = self.deps(state, api)
+            self.assertEqual(r.tick(deps, root, MAIN), 1)
+            self.assertEqual(stopped(api), [ORDER_A])
+            reports = len(api.reports)
+            self.assertEqual(r.tick(deps, root, MAIN), 0, "a stopped order is skipped, not stopped again")
+            self.assertEqual(len(api.reports), reports)
+            self.assertIsNone(api.latch)
+            # After a token rotation the reviewed resume takes the value and signs it again.
+            self.assertIn("failed its signature check", r.resume(deps, ORDER_A))
+            self.assertEqual(api.state(ORDER_A), {"order": order(), "stopped": True, "stage": 4, "box": "bx4k9t"})
+
+    def test_a_resume_value_left_in_the_repo_is_harmless(self):
+        api = FakeAPI([row()])
+        api.report(ORDER_A, "built", 9, "bx4k9t")
+        deps = {"api": api, "progress": r.Progress(api, KEY)}
+        self.assertIn("nothing to resume", r.resume(deps, ORDER_A))
+        self.assertEqual(api.saved, {})
+
+    def test_an_old_stop_before_stage_one_starts_again(self):
+        with tempfile.TemporaryDirectory() as legacy:
+            Path(legacy, r.HALTED).mkdir()
+            Path(legacy, r.HALTED, ORDER_A).write_text("")
+            api = FakeAPI([row()])
+            r.resume({"api": api, "progress": r.Progress(api, KEY, legacy)}, ORDER_A)
+            self.assertEqual(r.Progress(api, KEY, legacy).load(ORDER_A), {})
+
+    def test_a_worker_reads_the_progress_again_after_it_takes_the_lease(self):
+        api = FakeAPI([row()])
+        progress = r.Progress(api, KEY)
+        progress.seen(api.orders())
+        api.saved[ORDER_A] = r.seal(KEY, ORDER_A, {"stage": 3})  # another worker saved since
+        self.assertEqual(progress.load(ORDER_A), {})
+        progress.forget(ORDER_A)
+        self.assertEqual(progress.load(ORDER_A), {"stage": 3})
+
+    def test_a_malformed_signature_is_refused_not_a_crash(self):
+        text = json.dumps({"v": 1, "data": {}, "mac": "\u00e9" * 64})
+        with self.assertRaises(Refused):
+            r.unseal(KEY, ORDER_A, text)
 
     def test_old_state_files_move_to_the_console_once(self):
         with tempfile.TemporaryDirectory() as legacy:
