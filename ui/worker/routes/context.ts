@@ -2,6 +2,7 @@
 // part of the account model keeps its routes in its own file.
 import type { Identity } from '../access'
 import type { CheckoutEnv } from '../checkout'
+import type { HubSpotConfig } from '../hubspot'
 import type { AccountsDirectory } from '../keycloak'
 
 export type RouteContext = {
@@ -27,6 +28,10 @@ export type RouteContext = {
   // issuer of the arcforge realm, and the Worker secret its cookie key is
   // derived from. Absent: those routes answer 404.
   meAccount?: { issuer: string; keySource: string }
+  // The Arc Forge HubSpot app (hubspot.ts). Absent: its routes answer 404.
+  hubspot?: HubSpotConfig | null
+  // Outbound calls to HubSpot and to box hooks hosts; tests pass a fake.
+  fetcher?: typeof fetch
 }
 
 // A route answers with a Response, or null when the path is not its own.
