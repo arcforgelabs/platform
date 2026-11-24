@@ -242,8 +242,12 @@ resource "linode_placement_group" "voters" {
     # the plan first, so nothing is written. host_uuid comes from the refresh
     # of each voter. It names the labels that share a host, never the host.
     precondition {
+      condition     = alltrue([for h in values(local.voter_hosts) : h != null && h != ""])
+      error_message = "A voter has no Linode host in the refresh: ${join(", ", sort([for k, v in local.voter_hosts : k if v == null || v == ""]))}. The host check cannot run; plan again later."
+    }
+    precondition {
       condition     = length(distinct(values(local.voter_hosts))) == length(local.voter_hosts)
-      error_message = "Voters share a Linode host: ${join(", ", [for h in distinct(values(local.voter_hosts)) : join(" + ", sort([for k, v in local.voter_hosts : k if v == h])) if length([for k, v in local.voter_hosts : k if v == h]) > 1])}. Ask Linode support to move one of each pair, then plan again (README.md, Voter spread)."
+      error_message = "Voters share a Linode host: ${join(", ", [for h in distinct(values(local.voter_hosts)) : join(" + ", sort([for k, v in local.voter_hosts : k if v == h])) if length([for k, v in local.voter_hosts : k if v == h]) > 1])}. Ask Linode support to move voters until each is on its own host, then plan again (README.md, Voter spread)."
     }
   }
 }

@@ -220,3 +220,15 @@ run "voter_spread_shared_host_stops_plan" {
   # The host check fails the plan before any write.
   expect_failures = [linode_placement_group.voters]
 }
+
+run "voter_spread_missing_host_stops_plan" {
+  command = plan
+
+  # prod-forge-openbao-3 reports no host: the check cannot run, so it fails.
+  override_resource {
+    target = linode_instance.raft_node["prod-forge-openbao-3"]
+    values = { id = "1000006", host_uuid = "" }
+  }
+
+  expect_failures = [linode_placement_group.voters]
+}

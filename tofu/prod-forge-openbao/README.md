@@ -293,8 +293,10 @@ check above stops the plan before that can happen. When it fails:
 
 The plan checks the hosts first. A precondition on the group compares the
 `host_uuid` of the five voters, read in the refresh. When two voters share a
-host, the plan fails and names them, before anything is written, so the apply
-cannot stop half done. The same check runs on every later plan of this stack:
+host, or a voter reports no host, the plan fails and names them, before
+anything is written, so the apply cannot stop half done. A voter that is being
+replaced has no host until it exists, so for that plan the check runs during
+the apply, after the new Linode is built. The same check runs on every later plan of this stack:
 a plan that fails on it means Linode has put two voters on one host again.
 
 The way back is a pull request that removes the group and its assignments.
