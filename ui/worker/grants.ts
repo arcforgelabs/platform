@@ -89,8 +89,17 @@ export const ROLES = ['support', 'support-deep'] as const
 const ACCOUNT = /^c[0-9a-hjkmnp-tv-z]{5}$/
 const BOX = /^[bc][0-9a-hjkmnp-tv-z]{5}$/
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
-const JOB = /^[0-9a-f-]{36}$/
-const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/
+// A real UTC time in the one form toISOString writes. An impossible time
+// (hour 99, 30 February) parses to NaN or rolls over, so it fails here.
+function time(value: unknown): number | null {
+  if (typeof value !== 'string') return null
+  const t = Date.parse(value)
+  return Number.isFinite(t) && new Date(t).toISOString() === value ? t : null
+}
+
+function text(value: unknown, pattern: RegExp): boolean {
+  return typeof value === 'string' && pattern.test(value)
+}
 
 // Which sources may give which level. Root and whole-account Owner never
 // come from a standing setting. The deep lane is never standing.
@@ -110,27 +119,28 @@ function fail(message: string): never {
   throw new GrantError(message)
 }
 
-// Check one grant record. Throws GrantError with the first problem; returns
-// the record unchanged when it is valid at `now`.
+// Check one grant record, as read from JSON. Throws GrantError with the
+// first problem; returns the record unchanged when its shape and limits are
+// valid. It does not say whether the grant is still open: use isOpen.
+// Who may ask (a staff Admin for a breakglass) is checked by the caller.
 export function checkGrant(g: Grant, now = Date.now()): Grant {
   const level = LEVELS[g.level] ?? fail('unknown level')
   if (g.lane !== level.lane) fail('the level is not in this lane')
   if (g.scope?.kind !== level.scope)
     fail(`the level needs ${level.scope} scope`)
-  if (!ACCOUNT.test(g.scope.account)) fail('invalid account id')
-  if (g.scope.kind === 'box' && !BOX.test(g.scope.box)) fail('invalid box id')
+  if (!text(g.scope.account, ACCOUNT)) fail('invalid account id')
+  if (g.scope.kind === 'box' && !text(g.scope.box, BOX)) fail('invalid box id')
   if (!SOURCES[g.level].includes(g.source))
     fail(`a ${g.source} grant cannot give ${g.level}`)
   if (!(ROLES as readonly string[]).includes(g.role)) fail('unknown role')
   if (g.lane === 'deep' && g.role !== 'support-deep')
     fail('the deep lane needs the support-deep role')
-  const reason = (g.reason ?? '').trim()
+  const reason = typeof g.reason === 'string' ? g.reason.trim() : ''
   if (reason.length < 1 || reason.length > 500) fail('give a reason')
-  if (!ISO.test(g.at)) fail('invalid start time')
-  const at = Date.parse(g.at)
+  const at = time(g.at) ?? fail('invalid start time')
   if (at > now + 60 * 1000) fail('the start time is in the future')
 
-  if (!Array.isArray(g.holders) || g.holders.some((h) => !UUID.test(h)))
+  if (!Array.isArray(g.holders) || g.holders.some((h) => !text(h, UUID)))
     fail('invalid holders')
   const personal = g.source === 'self' || g.source === 'breakglass'
   if (personal && g.holders.length !== 1)
@@ -138,19 +148,29 @@ export function checkGrant(g: Grant, now = Date.now()): Grant {
   if (!personal && g.holders.length !== 0)
     fail('a customer grant goes to the role, not to named people')
 
-  const a = g.approval
-  if (personal) {
-    if (a?.kind !== 'yubikey-job') fail('needs a YubiKey-approved gateway job')
-    if (!JOB.test(a.job) || !UUID.test(a.approver)) fail('invalid approval')
-  } else if (a?.kind === 'yubikey-job' || !a || !UUID.test(a.uid)) {
-    fail('invalid approval')
+  // Who approves each source: a customer for a customer grant; a customer,
+  // or staff in Citadel, for standing access; a YubiKey-approved gateway
+  // job for a self-grant or a breakglass.
+  const a = g.approval as Partial<Record<string, unknown>> | undefined
+  const kinds: Record<Source, readonly Approval['kind'][]> = {
+    customer: ['customer'],
+    standing: ['customer', 'staff-console'],
+    self: ['yubikey-job'],
+    breakglass: ['yubikey-job'],
   }
+  if (!a || !kinds[g.source].includes(a.kind as Approval['kind']))
+    fail(personal ? 'needs a YubiKey-approved gateway job' : 'invalid approval')
+  if (
+    a.kind === 'yubikey-job'
+      ? !text(a.job, UUID) || !text(a.approver, UUID)
+      : !text(a.uid, UUID)
+  )
+    fail('invalid approval')
 
   if (g.source === 'standing') {
     if (g.until !== null) fail('standing access has no end')
   } else {
-    if (g.until === null || !ISO.test(g.until)) fail('needs an end time')
-    const until = Date.parse(g.until)
+    const until = time(g.until) ?? fail('needs an end time')
     if (until <= at) fail('the end is before the start')
     if (until - at > MAX_MS[g.source]) fail('the grant is too long')
   }
@@ -159,8 +179,11 @@ export function checkGrant(g: Grant, now = Date.now()): Grant {
 
 // Whether the grant is in force at `now`.
 export function isOpen(g: Grant, now = Date.now()): boolean {
-  if (Date.parse(g.at) > now) return false
-  return g.until === null || Date.parse(g.until) > now
+  const at = time(g.at)
+  if (at === null || at > now) return false
+  if (g.until === null) return true
+  const until = time(g.until)
+  return until !== null && until > now
 }
 
 // What the grant must alarm. Breakglass, whole-account access and root

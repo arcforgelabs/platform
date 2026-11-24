@@ -4,6 +4,7 @@ import {
   breakglassDelayMs,
   checkGrant,
   type Grant,
+  GrantError,
   isOpen,
   standingAll,
   standingFor,
@@ -200,5 +201,97 @@ describe('breakglass wait', () => {
     expect(breakglassDelayMs(15)).toBe(15 * 60 * 1000)
     expect(() => breakglassDelayMs(-1)).toThrow()
     expect(() => breakglassDelayMs(24 * 60 + 1)).toThrow()
+  })
+})
+
+describe('records read from JSON', () => {
+  it('refuses impossible times, so no time limit is skipped', () => {
+    expect(() =>
+      checkGrant(
+        glass({
+          at: '2026-11-24T99:00:00.000Z',
+          until: '2027-11-24T07:00:00.000Z',
+        }),
+        NOW
+      )
+    ).toThrow(/start time/)
+    expect(() =>
+      checkGrant(customer({ until: '2026-11-24T99:00:00.000Z' }), NOW)
+    ).toThrow(/end time/)
+    expect(() =>
+      checkGrant(
+        customer({
+          at: '2026-02-30T07:00:00.000Z',
+          until: '2026-03-01T07:00:00.000Z',
+        }),
+        NOW
+      )
+    ).toThrow(/start time/)
+    expect(isOpen(glass({ at: '2026-11-24T99:00:00.000Z' }), NOW)).toBe(false)
+  })
+
+  it('lets only the customer approve a customer grant', () => {
+    expect(() =>
+      checkGrant(
+        customer({
+          level: 'account.owner',
+          scope: { kind: 'account', account: 'cw42km' },
+          approval: { kind: 'staff-console', uid: STAFF },
+        }),
+        NOW
+      )
+    ).toThrow(/approval/)
+    expect(() =>
+      checkGrant(
+        customer({
+          approval: {
+            kind: 'nope',
+            uid: OWNER,
+          } as unknown as Grant['approval'],
+        }),
+        NOW
+      )
+    ).toThrow(/approval/)
+    expect(
+      checkGrant(
+        customer({
+          source: 'standing',
+          until: null,
+          approval: { kind: 'staff-console', uid: STAFF },
+        }),
+        NOW
+      )
+    ).toBeTruthy()
+  })
+
+  it('refuses wrong JSON types with a grant error', () => {
+    const bad = (over: Record<string, unknown>) => () =>
+      checkGrant({ ...customer(), ...over } as unknown as Grant, NOW)
+    expect(bad({ at: [iso(NOW)] })).toThrow(GrantError)
+    expect(
+      bad({ scope: { kind: 'box', account: ['cw42km'], box: 'cw42km' } })
+    ).toThrow(GrantError)
+    expect(
+      bad({ scope: { kind: 'box', account: 'cw42km', box: ['cw42km'] } })
+    ).toThrow(GrantError)
+    expect(bad({ reason: 5 })).toThrow(GrantError)
+    expect(bad({ approval: { kind: 'customer', uid: [OWNER] } })).toThrow(
+      GrantError
+    )
+  })
+
+  it('needs a real job id on a YubiKey approval', () => {
+    expect(() =>
+      checkGrant(
+        glass({
+          approval: {
+            kind: 'yubikey-job',
+            job: '-'.repeat(36),
+            approver: STAFF,
+          },
+        }),
+        NOW
+      )
+    ).toThrow(/approval/)
   })
 })
