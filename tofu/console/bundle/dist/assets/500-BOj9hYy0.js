@@ -1,0 +1,1 @@
+import{a as e}from"./index-CT2zknkh.js";var t=e;export{t as component};
