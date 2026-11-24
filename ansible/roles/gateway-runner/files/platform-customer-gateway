@@ -1257,7 +1257,9 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
     base_modes = tuple(m for m in MODES if m not in BACKUP_JOBS and m not in DEVICE_JOBS
                        and m not in ("update", "support"))
     modes = (*base_modes, "layout", "keys", "tunnel-proof", "tunnel-proof-cleanup") if team else (*base_modes, "keys") if maintenance else MODES
-    if mode == "restore" and not POINT.fullmatch(point) or mode != "restore" and point:
+    # restore takes a backup key; the device modes take the id that parse() checked.
+    with_point = ("restore", "device-approve", "device-reject", "device-remove")
+    if mode == "restore" and not POINT.fullmatch(point) or mode not in with_point and point:
         raise SystemExit("invalid Gateway deployment request")
     fixed_bwrap_job = mode in ("bubblewrap-only", "bubblewrap-audit") and not (maintenance or team) and client == "c235hc" and sha != "main"
     health_job = mode == "health" and not (maintenance or team) and client == "c0test" and sha != "main"

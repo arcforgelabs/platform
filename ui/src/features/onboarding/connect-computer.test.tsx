@@ -36,11 +36,15 @@ function devices(canApprove: boolean) {
       ? [{ device_id: 'ef'.repeat(32), name: 'Old phone', refused_at: 1 }]
       : [],
     job: null,
-    last: null,
+    last: null as null | { kind: string; state: string; at: number },
   }
 }
 
-function serve(role: 'owner' | 'member', sent: string[]) {
+function serve(
+  role: 'owner' | 'member',
+  sent: string[],
+  last: ReturnType<typeof devices>['last'] = null
+) {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
@@ -51,7 +55,7 @@ function serve(role: 'owner' | 'member', sent: string[]) {
       if (url.endsWith('/boxes'))
         return Response.json({ boxes: [{ id: 'cqrs00', label: 'Quarry' }] })
       if (url.endsWith('/devices'))
-        return Response.json(devices(role === 'owner'))
+        return Response.json({ ...devices(role === 'owner'), last })
       return Response.json([])
     })
   )
@@ -114,6 +118,18 @@ describe('Connect a computer', () => {
     await expect
       .element(s.getByRole('button', { name: 'Approve Sam laptop' }))
       .not.toBeInTheDocument()
+  })
+
+  it('says when the last check failed on the box', async () => {
+    const s = await serve('member', [], {
+      kind: 'devices',
+      state: 'failed',
+      at: 1764000000000,
+    })
+    await open(s)
+    await expect
+      .element(s.getByText('The last check did not finish.', { exact: false }))
+      .toBeVisible()
   })
 
   it('picks the download for the computer that opens the page', () => {

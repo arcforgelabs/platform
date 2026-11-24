@@ -408,13 +408,17 @@ function LastResult({
   devices: Devices
 }) {
   let text = ''
-  if (last.kind === 'device-auto') {
+  if (last.state === 'failed')
+    text =
+      last.kind === 'devices'
+        ? 'The last check did not finish. Check again in a minute.'
+        : 'The last change did not finish. Check again, then try again.'
+  else if (last.kind === 'device-auto') {
     const name = devices.devices.find((c) => c.id === last.approved)?.name
     text = last.approved
       ? `Connected: ${name || 'your computer'}.`
       : 'No single new computer asked in 10 minutes. Approve it below, or try again.'
-  } else if (last.state === 'failed')
-    text = 'The last change did not finish. Check again, then try again.'
+  }
   if (!text) return null
   return <p className='text-muted-foreground'>{text}</p>
 }

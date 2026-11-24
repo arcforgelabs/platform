@@ -149,12 +149,12 @@ async function openJob(db: D1Database, boxId: string) {
     .first<{ id: string; kind: string; point: string | null; state: string }>()
 }
 
-// The last device job that ended, so the page can say if an approval failed.
+// The last device job that ended, so the page can say if a read or an approval failed.
 async function lastDecision(db: D1Database, boxId: string) {
   return db
     .prepare(
       `SELECT kind, point, state, report, updated_at FROM backup_requests
-        WHERE box_id = ? AND kind IN ('device-auto', 'device-approve', 'device-refuse', 'device-remove')
+        WHERE box_id = ? AND kind IN ('devices', 'device-auto', 'device-approve', 'device-refuse', 'device-remove')
           AND state IN ('done', 'failed')
         ORDER BY updated_at DESC LIMIT 1`
     )
