@@ -4,6 +4,8 @@ export type SecretInput = string | SecretRef | undefined;
 export type BitwardenAutofillConfig = {
   /** agent-access: the owner approves each login in Bitwarden Agent Access. member: the claw's own Bitwarden member. */
   mode?: "agent-access" | "member";
+  /** ask: an OpenClaw Approve or Deny card before each fill. Default ask in member mode, off in agent-access mode. */
+  approval?: "ask" | "off";
   /** Chrome DevTools address of the managed browser profile, loopback only. */
   cdpUrl?: string;
   agentAccess?: { command?: string; relayUrl?: string };

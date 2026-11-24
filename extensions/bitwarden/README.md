@@ -21,6 +21,16 @@ plugin only asks it to fill one sign-in form.
    holds the username, the password or a TOTP code.
 7. The agent presses the sign-in button itself.
 
+## Approve or Deny card
+
+Before a fill, the plugin can show the stock OpenClaw approval card: "Sign in
+to example.com with Bitwarden", with **Allow once**, **Allow always** and
+**Deny**. It shows wherever the Gateway shows approvals: the Control UI chat on a
+desktop or a phone browser, and chat channels with approval buttons. The card
+waits up to 10 minutes. **Allow always** trusts that one site until the Gateway
+restarts. Set `approval` to `ask` or `off`. The default is `ask` in member mode
+and `off` in agent-access mode, because Agent Access asks by itself.
+
 ## Modes
 
 | Mode | Who approves | Use it for |

@@ -137,3 +137,26 @@ describe("config", () => {
     expect(resolveConfig({}).mode).toBe("agent-access");
   });
 });
+
+import { approvalFor, approvalMode, siteKey } from "./approval.js";
+describe("approval card", () => {
+  it("asks by default in member mode and not in agent-access mode", () => {
+    expect(approvalMode({ mode: "member" })).toBe("ask");
+    expect(approvalMode({})).toBe("off");
+    expect(approvalMode({ approval: "ask" })).toBe("ask");
+  });
+  it("names the site and holds no value", () => {
+    const r = approvalFor({ mode: "member" }, { site: "https://Login.Example.com/x" }, new Set());
+    expect(r?.requireApproval.title).toBe("Sign in to login.example.com with Bitwarden");
+    expect(r?.requireApproval.allowedDecisions).toEqual(["allow-once", "allow-always", "deny"]);
+  });
+  it("remembers allow always for that site only", () => {
+    const mem = new Set<string>();
+    approvalFor({ mode: "member" }, { site: "example.com" }, mem)!.requireApproval.onResolution("allow-always");
+    expect(approvalFor({ mode: "member" }, { site: "example.com" }, mem)).toBeUndefined();
+    expect(approvalFor({ mode: "member" }, { site: "other.test" }, mem)).toBeDefined();
+    approvalFor({ mode: "member" }, { site: "other.test" }, mem)!.requireApproval.onResolution("allow-once");
+    expect(mem.has("other.test")).toBe(false);
+  });
+  it("reads a bare host", () => { expect(siteKey(" Example.com ")).toBe("example.com"); expect(siteKey("")).toBe(""); });
+});

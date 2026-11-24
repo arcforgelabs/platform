@@ -19,6 +19,19 @@
         ],
         "description": "agent-access (default): the owner approves each login in Bitwarden Agent Access. member: the claw's own Bitwarden member reads a shared collection, for unattended jobs."
       },
+      "approval": {
+        "anyOf": [
+          {
+            "type": "string",
+            "const": "ask"
+          },
+          {
+            "type": "string",
+            "const": "off"
+          }
+        ],
+        "description": "ask: show an Approve or Deny card in OpenClaw before each fill. Default ask in member mode, off in agent-access mode (Agent Access asks itself)."
+      },
       "cdpUrl": {
         "type": "string",
         "description": "DevTools address of the managed browser profile. Loopback only. Default http://127.0.0.1:18800."
@@ -197,11 +210,6 @@
   "activation": {
     "onStartup": true
   },
-  "contracts": {
-    "tools": [
-      "bitwarden_autofill"
-    ]
-  },
   "skills": [
     "./skills"
   ],
@@ -223,14 +231,6 @@
           "ownerKind": "capability",
           "expected": "string"
         }
-      ]
-    }
-  },
-  "toolMetadata": {
-    "bitwarden_autofill": {
-      "profiles": [
-        "coding",
-        "messaging"
       ]
     }
   },
@@ -273,6 +273,19 @@
       "label": "Member master password",
       "sensitive": true,
       "help": "Store it as a SecretRef. Never paste it into chat."
+    }
+  },
+  "contracts": {
+    "tools": [
+      "bitwarden_autofill"
+    ]
+  },
+  "toolMetadata": {
+    "bitwarden_autofill": {
+      "profiles": [
+        "coding",
+        "messaging"
+      ]
     }
   }
 }
