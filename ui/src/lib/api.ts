@@ -118,8 +118,8 @@ export function useClaws() {
   })
 }
 
-// Cloudflare Access ends the session for every Access app at this path.
-export const signOutUrl = '/cdn-cgi/access/logout'
+// Ends the Arc Forge sign-in and the Access session (worker/sign-out.ts).
+export const signOutUrl = '/auth/sign-out'
 
 export function initialsOf(me: Me | undefined) {
   return (me?.name ?? '?').slice(0, 2).toUpperCase()

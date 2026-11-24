@@ -26,6 +26,8 @@ const shown = {
   success: 'Saved.',
   cancelled: 'Nothing was changed.',
   error: 'That did not work. Try again.',
+  'other-person':
+    'That sign-in was another person. To use another account, sign out first.',
 }
 
 function when(ms: number | null): string {
@@ -300,7 +302,7 @@ export function SettingsSecurity() {
     if (!done) return
     if (done === 'success') toast.success(shown.success)
     else if (done === 'cancelled') toast(shown.cancelled)
-    else toast.error(shown.error)
+    else toast.error(shown[done])
     void navigate({ search: {}, replace: true })
   }, [done, navigate])
 

@@ -172,6 +172,8 @@ async function start(
     code_challenge: await challengeOf(flow.verifier),
     code_challenge_method: 'S256',
   })
+  // The sign-in page opens on the person the console has, not a blank form.
+  if (ctx.identity.email) q.set('login_hint', ctx.identity.email)
   if (opts.silent) q.set('prompt', 'none')
   if (opts.action) q.set('kc_action', opts.action)
   return new Response(null, {
@@ -239,12 +241,29 @@ async function done(
   if (!res.ok) return back('error', [clearFlow])
   const body = (await res.json()) as {
     access_token?: string
+    refresh_token?: string
     expires_in?: number
   }
   const token = body.access_token ?? ''
   const sub = subOf(token)
-  // Only the person Access signed in.
-  if (!sub || sub !== ctx.identity.uid) return back('error', [clearFlow])
+  if (!sub) return back('error', [clearFlow])
+  // Only the person Access signed in. Another person's Keycloak session is
+  // ended at once: left alive, the next console sign-in would go through
+  // silently as that person.
+  if (sub !== ctx.identity.uid) {
+    if (body.refresh_token)
+      await fetch(
+        issuerUrl(ctx.meAccount!.issuer, '/protocol/openid-connect/logout'),
+        {
+          method: 'POST',
+          body: new URLSearchParams({
+            client_id: CLIENT_ID,
+            refresh_token: body.refresh_token,
+          }),
+        }
+      ).catch(() => undefined)
+    return back('other-person', [clearFlow])
+  }
   const seconds = Math.max(0, Math.min(300, (body.expires_in ?? 0) - 10))
   const held: Held = { token, sub, exp: now + seconds * 1000 }
   return back(shown, [

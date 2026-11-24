@@ -1,0 +1,1 @@
+import{t as e}from"./forbidden-NByP_NEw.js";var t=e;export{t as component};
