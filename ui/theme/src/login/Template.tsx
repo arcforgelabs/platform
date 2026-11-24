@@ -5,6 +5,7 @@ import type { TemplateProps } from 'keycloakify/login/TemplateProps'
 import { ArcForgeMark } from '../../../src/components/arc-forge-mark'
 import type { KcContext } from './KcContext'
 import type { I18n } from './i18n'
+import { otherTabUrl } from './other-tab'
 
 const alertTone = {
   success: 'border-emerald-500/40 bg-emerald-500/10',
@@ -47,7 +48,13 @@ export default function Template(props: TemplateProps<KcContext, I18n>) {
     document.title = documentTitle ?? msgStr('loginTitle', realm.displayName)
   }, [documentTitle, msgStr, realm.displayName])
 
-  const { isReadyToRender } = useInitialize({ kcContext, doUseDefaultCss })
+  const { isReadyToRender } = useInitialize({
+    kcContext: {
+      ...kcContext,
+      url: { ...kcContext.url, ssoLoginInOtherTabsUrl: otherTabUrl(kcContext) },
+    },
+    doUseDefaultCss,
+  })
   if (!isReadyToRender) return null
 
   const showUsername =
@@ -142,7 +149,10 @@ export default function Template(props: TemplateProps<KcContext, I18n>) {
         {socialProvidersNode}
 
         {displayInfo && (
-          <div id='kc-info' className='mt-6 text-center text-sm text-muted-foreground'>
+          <div
+            id='kc-info'
+            className='mt-6 text-center text-sm text-muted-foreground'
+          >
             {infoNode}
           </div>
         )}
@@ -167,7 +177,9 @@ export default function Template(props: TemplateProps<KcContext, I18n>) {
               <a
                 key={languageTag}
                 href={href}
-                aria-current={label === currentLanguage.label ? 'true' : undefined}
+                aria-current={
+                  label === currentLanguage.label ? 'true' : undefined
+                }
                 className='hover:text-foreground aria-[current]:text-foreground'
               >
                 {label}

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Cable, Download } from 'lucide-react'
+import { Cable, Download, Unplug } from 'lucide-react'
 import type { AccountSummary } from '@/lib/accounts-api'
 import { Button } from '@/components/ui/button'
 import {
@@ -108,6 +108,7 @@ export function LocalGateway({
                     })
                   }
                 >
+                  <Unplug />
                   Disconnect
                 </Button>
               )}
