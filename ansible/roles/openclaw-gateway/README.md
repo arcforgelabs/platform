@@ -223,8 +223,11 @@ The fixed team-gateway playbook admits only prod-arc-haven-02 / RoboForge.
 It reuses the internal staff-role, Knowledge/Lossless and sandbox owners;
 customers and Aegis keep their existing identities. Preflight refuses runtime
 mutation until root is ext4 and a separate noatime Btrfs worktree mount exists
-with at least 4 GiB free. The root-owned user-service drop-in refuses startup
-without that mount, and stock worktreeRoot points only there. No layout or
+with at least 4 GiB free. The service user's drop-in beside the stock unit
+(`~/.config/systemd/user/openclaw-gateway.service.d/20-team-storage.conf`)
+refuses startup without that mount. It is not in `/etc/systemd/user`: stock
+OpenClaw treats a root-owned unit drop-in as a sealed definition, so first
+onboarding stopped (platform#1739). Stock worktreeRoot points only there. No layout or
 fallback directory is created by the gate. G1 still owns mirror/persistence
 proof. The team-only stock service drop-in now sets MemoryHigh=20G,
 MemoryMax=24G, MemorySwapMax=1G and root-backed private TMPDIR. Preflight
