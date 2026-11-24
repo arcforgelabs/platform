@@ -25,7 +25,7 @@ export function ComingSoon({ what }: { what: string }) {
   const pointer = useRef<Pointer>({ x: 0.5, y: 0.5, at: 0, inside: false })
   return (
     <div
-      className='overflow-hidden rounded-xl border bg-card'
+      className='mx-auto mt-8 max-w-xl overflow-hidden rounded-xl border bg-card'
       onPointerEnter={() => {
         pointer.current.inside = true
         setHover(true)

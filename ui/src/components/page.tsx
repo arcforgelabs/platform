@@ -24,35 +24,41 @@ export function Page({ title, description, actions, children }: PageProps) {
       {/* The account menu and theme live in the sidebar, once. */}
       <Header title={title} actionsRef={setSlot} />
       <Main>
-        <div className='mb-4 flex flex-wrap items-end justify-between gap-4 md:mb-6'>
-          <div className='min-w-0'>
-            <div className='flex items-center gap-2'>
-              {/* Phones show the title in the header; it stays for screen readers. */}
-              <h1 className='text-2xl font-semibold tracking-tight max-md:sr-only'>
-                {title}
-              </h1>
-              {demo && <Badge variant='outline'>Demo data</Badge>}
+        {/* A content page: title and content in one centred column, as the
+            Blacksmith console's Usage & Billing. A page that is not
+            connected yet: the title stays at the top left and the art sits
+            in the middle (Samuel, 24 Nov 2026). */}
+        <div className={cn(!soon && 'mx-auto w-full max-w-5xl')}>
+          <div className='mb-4 flex flex-wrap items-end justify-between gap-4 md:mb-6'>
+            <div className='min-w-0'>
+              <div className='flex items-center gap-2'>
+                {/* Phones show the title in the header; it stays for screen readers. */}
+                <h1 className='text-xl font-medium tracking-tight text-strong max-md:sr-only'>
+                  {title}
+                </h1>
+                {demo && <Badge variant='outline'>Demo data</Badge>}
+              </div>
+              {description && (
+                <p className='text-muted-foreground max-md:text-sm'>
+                  {description}
+                </p>
+              )}
             </div>
-            {description && (
-              <p className='text-muted-foreground max-md:text-sm'>
-                {description}
-              </p>
+            {actions && (
+              // Faded and inert while the page is not connected yet.
+              <div
+                {...soonProps(soon)}
+                className={cn(
+                  'flex gap-2 transition-opacity',
+                  soonProps(soon).className
+                )}
+              >
+                {actions}
+              </div>
             )}
           </div>
-          {actions && (
-            // Faded and inert while the page is not connected yet.
-            <div
-              {...soonProps(soon)}
-              className={cn(
-                'flex gap-2 transition-opacity',
-                soonProps(soon).className
-              )}
-            >
-              {actions}
-            </div>
-          )}
+          <HeaderActionsSlot value={slot}>{children}</HeaderActionsSlot>
         </div>
-        <HeaderActionsSlot value={slot}>{children}</HeaderActionsSlot>
       </Main>
     </SoonContext>
   )
