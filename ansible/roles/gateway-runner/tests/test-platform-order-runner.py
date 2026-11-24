@@ -99,7 +99,7 @@ class OrderChecks(unittest.TestCase):
             order(account_id="C7K2MQ"),
             order(account_id="b4x9tz"),
             order(order_id="not-a-uuid"),
-            order(buyer_uid=None),
+            order(buyer_uid=""), order(buyer_uid=7),
             order(agent_name="Acme\nlogin: email_code"),
             order(agent_name='Acme"'),
             order(agent_name="$(reboot)"),
@@ -833,6 +833,23 @@ class VerifyOrder(unittest.TestCase):
             with self.assertRaises(Refused):
                 r.verify_order(row(subscription_id=sub_id), lambda path: subscription(), OWNER, CATALOGUE, set())
 
+    def test_an_adoption_with_no_buyer_builds_only_for_a_staff_made_account(self):
+        # Samuel, 24 Nov 2026: a staff adoption of a new account builds before
+        # the invite is accepted. Keycloak is asked with no buyer: was the
+        # account made by staff for a named Owner email?
+        asked = []
+        def named(account, uid):
+            asked.append((account, uid))
+            return uid is None
+        got = r.verify_order(row(buyer_uid=None), lambda path: subscription(), named, CATALOGUE, set())
+        self.assertIsNone(got["buyer_uid"])
+        self.assertEqual(asked, [(got["account_id"], None)])
+        with self.assertRaisesRegex(Refused, "named Owner email"):
+            r.verify_order(row(buyer_uid=None), lambda path: subscription(), lambda a, u: False, CATALOGUE, set())
+        # Stripe still decides: an unpaid or unlinked adoption builds nothing.
+        with self.assertRaises(Refused):
+            r.verify_order(row(buyer_uid=None), lambda path: subscription(status="past_due"), named, CATALOGUE, set())
+
     def test_the_stripe_path_names_only_the_subscription(self):
         seen = []
         r.verify_order(row(), lambda path: seen.append(path) or subscription(), OWNER, CATALOGUE, set())
@@ -942,6 +959,23 @@ class ToMerge(unittest.TestCase):
             self.assertEqual(done["merge"], MERGE)
             self.assertIn("bx4k9t:", gh.files[(MERGE, "customers/c7k2mq.yaml")])
             self.assertEqual(api.reports[-1], (ORDER_A, "building", 3, "bx4k9t"))
+
+    def test_an_owner_who_joins_mid_build_becomes_the_buyer_and_nothing_else_may_change(self):
+        account = r.emit("c7k2mq", {"c7k2mq": {"agent_name": "Acme", "order": ORDER_B}})
+        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as state:
+            checkout(root, files={"c7k2mq.yaml": account})
+            gh, api = FakeGitHub(ci="running"), FakeAPI()
+            deps = self.deps(state, gh, api)
+            deps["owner"] = lambda a, u: True
+            with self.assertRaises(r.Wait):
+                r.to_merge(row(buyer_uid=None), root, MAIN, deps)
+            self.assertIsNone(r.load_state(state, ORDER_A)["order"]["buyer_uid"])
+            gh.ci = "success"
+            done = r.to_merge(row(), root, MAIN, deps)
+            self.assertEqual(done["order"]["buyer_uid"], BUYER)
+            self.assertEqual(r.load_state(state, ORDER_A)["order"]["buyer_uid"], BUYER)
+            with self.assertRaisesRegex(Refused, "order changed"):
+                r.to_merge(row(buyer_uid="55555555-5555-4555-8555-555555555555"), root, MAIN, deps)
 
     def test_an_order_already_on_main_needs_no_pull_request(self):
         account = r.emit("c7k2mq", {"c7k2mq": {"agent_name": "Acme", "order": ORDER_A}})

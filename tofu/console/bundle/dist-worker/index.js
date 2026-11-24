@@ -23464,13 +23464,27 @@ var handleAdoptions = /* @__PURE__ */ __name(async (request, ctx) => {
     201
   );
 }, "handleAdoptions");
-async function claimAdoptedOrders(db, uid, accounts) {
+async function claimAdoptedOrders(db, uid, accounts, dir) {
   if (!db) return;
   const owned = accounts.filter((a) => a.role === "owner");
-  for (const a of owned)
+  for (const a of owned) {
+    const open2 = await db.prepare(
+      `SELECT o.id AS order_id, r.box_id FROM checkout_orders o
+           LEFT JOIN runner_orders r ON r.order_id = o.id
+          WHERE o.account_id = ? AND o.origin = ? AND o.created_by IS NULL`
+    ).bind(a.id, ORIGIN).all();
+    if (!open2.results.length) continue;
+    try {
+      for (const o of open2.results)
+        if (dir && o.box_id)
+          await dir.setBoxUser(a.id, o.box_id, uid, "administer");
+    } catch {
+      continue;
+    }
     await db.prepare(
       "UPDATE checkout_orders SET created_by = ? WHERE account_id = ? AND origin = ? AND created_by IS NULL"
     ).bind(uid, a.id, ORIGIN).run();
+  }
 }
 __name(claimAdoptedOrders, "claimAdoptedOrders");
 
@@ -25505,14 +25519,15 @@ async function openOrders(db) {
               r.state, r.stage, r.box_id
          FROM checkout_orders o LEFT JOIN runner_orders r ON r.order_id = o.id
         WHERE o.paid_at IS NOT NULL AND o.account_id IS NOT NULL
-          AND o.created_by IS NOT NULL AND o.agent_name IS NOT NULL
+          AND (o.created_by IS NOT NULL OR o.origin = 'staff-adoption')
+          AND o.agent_name IS NOT NULL
           AND (r.state IS NULL OR r.state != 'built')
         ORDER BY r.state = 'halted', o.paid_at, o.id LIMIT ?`
   ).bind(PAGE2).all();
   return rows2.results.map((r) => ({
     order_id: r.order_id,
     account_id: r.account_id,
-    buyer_uid: r.buyer_uid,
+    buyer_uid: r.buyer_uid ?? null,
     sku: r.sku,
     agent_name: r.agent_name,
     paid_at: r.paid_at,
@@ -25888,7 +25903,7 @@ async function builtIn(url, env, ctx) {
     case "/api/me": {
       const accounts = dir && identity.uid ? await dir.accountsOf(identity.uid) : [];
       if (identity.uid)
-        await claimAdoptedOrders(env.CHECKOUT_DB, identity.uid, accounts);
+        await claimAdoptedOrders(env.CHECKOUT_DB, identity.uid, accounts, dir);
       const staff = !!ctx.staffAccount && accounts.some((a) => a.id === ctx.staffAccount);
       const staffRole = staff && dir && ctx.staffAccount ? await staffRoleOf(dir, ctx.staffAccount, identity.uid) : null;
       if (staff)

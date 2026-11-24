@@ -216,7 +216,7 @@ async function builtIn(url: URL, env: Env, ctx: RouteContext) {
       const accounts =
         dir && identity.uid ? await dir.accountsOf(identity.uid) : []
       if (identity.uid)
-        await claimAdoptedOrders(env.CHECKOUT_DB, identity.uid, accounts)
+        await claimAdoptedOrders(env.CHECKOUT_DB, identity.uid, accounts, dir)
       // Staff = a member of the Arc Forge account, read live like any
       // other account. Its account goes first, so pages that open the
       // first account open Arc Forge's for staff.

@@ -996,11 +996,25 @@ def keycloak_is_owner(account: str, uid: str) -> bool:
     return any(isinstance(g, dict) and g.get("path") == "/owners" for g in groups)
 
 
-def keycloak_new_box(account: str, box: str, uid: str) -> None:
+def keycloak_named_owner(account: str) -> bool:
+    """True only when staff made the account for a named Owner email: the
+    Organization's owner_email attribute holds one address (createAccountFor
+    in ui/worker/keycloak.ts). The order runner builds a staff adoption with
+    no buyer yet only then. Read only."""
+    call, _ = keycloak_org(account)
+    org = call("GET", "")
+    emails = (org.get("attributes") or {}).get("owner_email") if isinstance(org, dict) else None
+    return (isinstance(emails, list) and len(emails) == 1 and isinstance(emails[0], str)
+            and bool(EMAIL.fullmatch(emails[0].lower())))
+
+
+def keycloak_new_box(account: str, box: str, uid: str | None) -> None:
     """A new box's two groups (/boxes/<box>/operate and /administer, made
     when missing) and its buyer in administer. The order runner's stage 6.
-    Writes nothing else."""
-    if not CLIENT_ID.fullmatch(account) or not BOX_ID.fullmatch(box) or not UUID.fullmatch(uid):
+    With no buyer yet (a staff adoption whose Owner has not joined), only
+    the groups: the console adds the Owner when they join. Writes nothing else."""
+    if (not CLIENT_ID.fullmatch(account) or not BOX_ID.fullmatch(box)
+            or (uid is not None and not UUID.fullmatch(uid))):
         raise ValueError("invalid account, box or person id")
     call, _ = keycloak_org(account)
 
@@ -1026,7 +1040,7 @@ def keycloak_new_box(account: str, box: str, uid: str) -> None:
 
     for level in BOX_LEVELS:
         made = ensure(["boxes", box, level])
-        if level == "administer":
+        if level == "administer" and uid is not None:
             call("PUT", f"/groups/{made['id']}/members/{urllib.parse.quote(uid, safe='')}")
 
 

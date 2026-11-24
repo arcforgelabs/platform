@@ -124,6 +124,32 @@
     - platform_order_runner_enabled
     - platform_order_runner_gates.stdout_lines is defined
 
+# Why an order stopped before its Deploy record: the runner prints one line
+# per order it waits on or stops ("<order>: halted: <reason>"), and the
+# operator has no journal read (Deploy #1701, 24 November 2026). Only those
+# summary lines are shown: the reason is a Refused message or an error type,
+# never command output.
+- name: Read the order runner's recent wait and stop lines
+  ansible.builtin.shell:
+    cmd: >-
+      set -o pipefail;
+      journalctl --no-pager -o short-iso -u 'platform-order-runner@*' --since '-6h'
+      | grep -E 'platform-order-runner: ([0-9a-f-]{36}: (halted|waiting)|halted|the halt latch)'
+      | tail -n 20 || true
+    executable: /bin/bash
+  register: platform_order_runner_recent
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  when: platform_order_runner_enabled
+
+- name: Show the order runner's recent wait and stop lines
+  ansible.builtin.debug:
+    msg: "{{ platform_order_runner_recent.stdout_lines }}"
+  when:
+    - platform_order_runner_enabled
+    - platform_order_runner_recent.stdout_lines is defined
+
 # The timer instance runs only a concrete service rendered for a reviewed pair.
 - name: Validate fixed grant slot identifiers before using them in paths
   ansible.builtin.assert:
