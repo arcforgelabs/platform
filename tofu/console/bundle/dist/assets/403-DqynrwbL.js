@@ -1,1 +1,0 @@
-import{t as e}from"./forbidden-CGvRmT92.js";var t=e;export{t as component};
