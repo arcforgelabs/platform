@@ -102,6 +102,7 @@ const dir = {
   },
   roleOf: async (account: string, uid: string) =>
     account === 'cqrs00' ? (roles[uid] ?? null) : null,
+  inGroup: async () => false,
   accountsOf: async (uid: string) =>
     roles[uid] ? [{ id: 'cqrs00', name: 'Quarry', role: roles[uid] }] : [],
 } as unknown as AccountsDirectory

@@ -106,6 +106,7 @@ describe('handleApi', () => {
     ])
     const directory = {
       accountsOf: async () => [{ id: 'c7k2mq', name: 'Acme', role: 'member' }],
+      inGroup: async () => false,
       boxUsers: async (_account: string, box: string) =>
         box === 'b23456'
           ? [{ uid: UID, email: 'a@acme.example', level: 'operate' }]

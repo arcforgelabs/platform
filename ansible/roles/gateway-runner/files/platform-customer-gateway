@@ -933,9 +933,39 @@ def keycloak_box_users(account: str, box: str) -> dict:
                 break
             first += 100
         lists[level] = sorted(set(emails))
-    administrators = lists["administer"]
-    users = [e for e in lists["operate"] if e not in administrators]
+    # The box's no-access list (ui/worker/authz.ts). The console takes a
+    # blocked person off both lists; this is the second check, so a bad group
+    # state never opens the box to them. A missing group is an empty list.
+    blocked = set(box_group_emails(call, f"boxes/{box}/blocked", any_state=True))
+    administrators = [e for e in lists["administer"] if e not in blocked]
+    users = [e for e in lists["operate"] if e not in administrators and e not in blocked]
     return {"users": users, "administrators": administrators}
+
+
+def box_group_emails(call, path: str, any_state: bool = False) -> list:
+    """The lower-case emails in one account group, or [] when the group is
+    missing. any_state counts disabled and unverified people too: right for
+    a deny list, where leaving a person out would let them in."""
+    group = call("GET", f"/groups/group-by-path/{path}", missing=True)
+    if group is None:
+        return []
+    if not isinstance(group, dict) or not isinstance(group.get("id"), str) or not UUID.fullmatch(group["id"]):
+        raise ValueError(f"the group {path} has an invalid shape")
+    emails, first = [], 0
+    while True:
+        page = call("GET", f"/groups/{group['id']}/members?first={first}&max=100&briefRepresentation=true")
+        if not isinstance(page, list):
+            raise ValueError("Keycloak member list has an invalid shape")
+        for m in page:
+            email = m.get("email") if isinstance(m, dict) else None
+            if not isinstance(email, str):
+                continue
+            if any_state or (m.get("enabled") is True and m.get("emailVerified") is True and EMAIL.fullmatch(email.lower())):
+                emails.append(email.lower())
+        if len(page) < 100:
+            break
+        first += 100
+    return sorted(set(emails))
 
 
 def keycloak_is_owner(account: str, uid: str) -> bool:

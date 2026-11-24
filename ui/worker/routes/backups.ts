@@ -28,7 +28,7 @@
 // (migrations/0011_box_update_jobs.sql), so it never races a backup. Owners
 // and Admins of the box's account may do this; a User may not.
 import { audit } from '../audit'
-import { authorize, HttpError } from '../authz'
+import { authorizeBox, HttpError } from '../authz'
 import { parseClaws, type ClawRecord } from '../claws'
 import { json, type Route, type RouteContext } from './context'
 
@@ -95,10 +95,11 @@ async function managedBox(
     (r) => r.name === boxId && r.account
   )
   if (!record || !ctx.dir) throw new HttpError(404, 'not found')
-  await authorize(
+  await authorizeBox(
     ctx.dir,
     ctx.identity,
     record.account!,
+    record.name,
     'boxes.backups.manage'
   )
   return record
