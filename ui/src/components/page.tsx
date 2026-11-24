@@ -24,7 +24,7 @@ export function Page({ title, description, actions, children }: PageProps) {
           <div className='min-w-0'>
             <div className='flex items-center gap-2'>
               {/* Phones show the title in the header; it stays for screen readers. */}
-              <h1 className='text-2xl font-bold tracking-tight max-md:sr-only'>
+              <h1 className='text-2xl font-semibold tracking-tight max-md:sr-only'>
                 {title}
               </h1>
               {demo && <Badge variant='outline'>Demo data</Badge>}
