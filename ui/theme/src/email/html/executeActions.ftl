@@ -9,5 +9,5 @@
 </#if>
 </#outputformat>
 <#import "template.ftl" as layout>
-<@layout.emailLayout title=title button=button link=link>
+<@layout.emailLayout title=title button=button link=link note=msg("arcLinkExpires", linkExpirationFormatter(linkExpiration))>
 </@layout.emailLayout>

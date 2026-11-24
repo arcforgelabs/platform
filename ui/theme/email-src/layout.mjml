@@ -38,7 +38,7 @@
         <mj-raw><#if button?has_content></mj-raw>
         <mj-button background-color="#141414" color="#ffffff" font-size="16px" font-weight="600" border-radius="8px" inner-padding="14px 28px" padding="28px 0 0" css-class="btn" href="${link}">${button}</mj-button>
         <mj-raw></#if></mj-raw>
-        <mj-text font-size="14px" line-height="20px" color="#6b6b6b" align="center" padding="24px 40px 0" css-class="m">${kcSanitize(msg("arcIgnore"))?no_esc}</mj-text>
+        <mj-text font-size="14px" line-height="20px" color="#6b6b6b" align="center" padding="24px 40px 0" css-class="m"><#if note?has_content>${note}<br/></#if>${kcSanitize(msg("arcIgnore"))?no_esc}</mj-text>
       </mj-column>
     </mj-section>
     <mj-section padding="24px 0 40px">
