@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds the ClawRouter edge Worker that tofu/clawrouter-router/bundle/RELEASE
-# names, and proves the committed bundle is that build. Needs no token
-# (openclaw/clawrouter is public). Runs on a GitHub-hosted runner only:
+# names, with the patches in tofu/clawrouter-router/patches, and proves the
+# committed bundle is that build. Needs no token (openclaw/clawrouter is
+# public). Runs on a GitHub-hosted runner only:
 # never on the gateway or a workstation with keys, where pnpm and upstream's
 # build scripts would run beside them (arcforge-proof).
 #   scripts/clawrouter/check-bundle.sh [bundle-dir] [out-dir]
@@ -35,6 +36,19 @@ else
     || { echo "$tag of $repo is not $commit" >&2; exit 1; }
 fi
 git -C "$work/src" -c advice.detachedHead=false checkout --quiet "$commit"
+
+# Our own reviewed changes to upstream source, in name order: model rows that
+# upstream does not have yet, with the supplier's list price (a hard-cap
+# policy budget refuses a model with no price). Each patch must apply cleanly.
+patches="$(dirname "$bundle")/patches"
+if [ -d "$patches" ]; then
+  for patch in $(find "$patches" -maxdepth 1 -type f -name '*.patch' | LC_ALL=C sort); do
+    git -C "$work/src" apply --check "$(realpath "$patch")" \
+      || { echo "$patch does not apply to $repo $commit" >&2; exit 1; }
+    git -C "$work/src" apply "$(realpath "$patch")"
+    echo "applied $(basename "$patch")"
+  done
+fi
 
 # The checked-in wrangler config with no routes: tofu owns the custom domain
 # and every binding. Upstream's build hook makes the provider snapshot and
