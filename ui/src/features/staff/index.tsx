@@ -23,6 +23,7 @@ import {
 import { Page, QueryView } from '@/components/page'
 import { AccountSearch } from './accounts'
 import { SupportPeople } from './support'
+import { StaffTickets } from './tickets'
 
 // Staff only: build a box for a customer who paid outside the console, and
 // link it to that Stripe subscription. The Worker checks the staff role
@@ -44,6 +45,7 @@ export function Staff() {
       description='Find a customer account, and build a box for a purchase made outside the console.'
     >
       <div className='space-y-8'>
+        <StaffTickets />
         <AccountSearch />
         {me.data?.staffRole === 'admin' && <AdoptForm />}
         {me.data?.staffRole === 'admin' && <SupportPeople />}

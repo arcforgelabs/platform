@@ -27,6 +27,7 @@ export type StaffAction =
   | 'staff.accounts.create'
   | 'staff.boxes.build'
   | 'staff.grants'
+  | 'staff.tickets'
 
 // The Arc Forge account group that holds the Support role.
 export const SUPPORT_GROUP = 'staff/support'
@@ -60,6 +61,8 @@ const MATRIX: Record<
   'staff.accounts.create': { roles: ['admin'], stepUp: true },
   'staff.boxes.build': { roles: ['admin'], stepUp: true },
   'staff.grants': { roles: ['admin'], stepUp: true },
+  // Read and answer every account's support tickets (routes/tickets.ts).
+  'staff.tickets': { roles: ['admin', 'support'], stepUp: false },
 }
 
 export function staffAllowed(role: StaffRole, action: StaffAction): boolean {

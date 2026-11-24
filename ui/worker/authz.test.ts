@@ -27,6 +27,7 @@ const table: Record<Permission, Record<Role, boolean>> = {
   'boxes.backups.manage': { owner: true, admin: true, member: false },
   'boxes.devices.manage': { owner: true, admin: true, member: false },
   'boxes.appearance.manage': { owner: true, admin: true, member: false },
+  'support.tickets': { owner: true, admin: true, member: true },
   'signin.manage': { owner: true, admin: false, member: false },
   'billing.manage': { owner: true, admin: false, member: false },
 }

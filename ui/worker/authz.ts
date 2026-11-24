@@ -23,6 +23,7 @@ export type Permission =
   | 'boxes.backups.manage'
   | 'boxes.devices.manage'
   | 'boxes.appearance.manage'
+  | 'support.tickets'
   | 'signin.manage'
   | 'billing.manage'
 
@@ -50,6 +51,9 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   'boxes.devices.manage': ['owner', 'admin'],
   // The agent's mascot on its card (routes/appearance.ts).
   'boxes.appearance.manage': ['owner', 'admin'],
+  // Open, read and answer support tickets (routes/tickets.ts). A User sees
+  // only the tickets they opened; Owners and Admins see every ticket.
+  'support.tickets': ['owner', 'admin', 'member'],
   // The account's sign-in rule (keycloak.ts): the Owner's choice.
   'signin.manage': ['owner'],
   // The card, the invoices and a cancel (Stripe customer portal).

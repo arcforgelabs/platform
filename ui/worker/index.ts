@@ -52,6 +52,7 @@ import { handleStepUp } from './routes/step-up'
 import { handleSupport } from './routes/support'
 import { handleSupportAccess } from './routes/support-access'
 import { handleTeam } from './routes/team'
+import { handleTickets } from './routes/tickets'
 import { handleRunner, type RunnerEnv } from './runner'
 import { handleSignOut } from './sign-out'
 import { STEP_UP_PREFIX, staffRoleOf, stepUpFresh } from './staff'
@@ -102,6 +103,7 @@ const routes: Route[] = [
   handleBoxes,
   handleSupport,
   handleSupportAccess,
+  handleTickets,
   handleBackups,
   handleDevices,
   handleMeAccount,
