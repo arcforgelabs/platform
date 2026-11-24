@@ -754,8 +754,11 @@ class RotateAdminToken(unittest.TestCase):
 
     def test_the_bundle_compares_the_sha256_of_the_bearer(self):
         bundle = (REPO / "tofu/clawrouter-router/bundle/index.js").read_text()
-        self.assertIn("safeEqual(await sha256Hex(token), expected2)", bundle)
+        self.assertRegex(bundle, r"const actual = (\w+) && expected2 \? await sha256Hex\(\1\) : null;")
+        self.assertIn("!safeEqual(actual, expected2)", bundle)
         self.assertIn("env.CLAWROUTER_ADMIN_TOKEN_SHA256", bundle)
+        # The admin token sign-in form stays closed while Access is set.
+        self.assertIn("if (env.CLAWROUTER_ACCESS_TEAM_DOMAIN || env.CLAWROUTER_ACCESS_AUD) return false;", bundle)
 
 
 if __name__ == "__main__":
