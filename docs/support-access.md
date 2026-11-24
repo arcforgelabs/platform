@@ -70,9 +70,12 @@ series.
 Nothing here is deployed. Each deploy needs its own Deploy record and
 Samuel's go.
 
-1. Grant record and rules: `ui/worker/grants.ts`. (This change.)
-2. Console: console view role (an allowlist, not "every GET"), customer
-   grant dialog with level and scope, standing switches.
+1. Grant record and rules: `ui/worker/support-grants.ts` (#1763).
+2. Console storage and routes: `ui/worker/routes/support-access.ts`. (This
+   change.) A box Owner or Admin sets `box.user` or `box.admin` on one box;
+   an Owner sets `console.view`, `account.admin` or `account.owner` on the
+   account, and the big standing switch for every box. The UI dialog and
+   the console view allowlist role come next.
 3. Keycloak and edge: `/support-access/<box>/<level>` groups for the
    console client; `/breakglass/<box>/<level>` groups for a new
    gateway-only client; one support rule per box web door that requires a
@@ -82,8 +85,30 @@ Samuel's go.
    `self` modes behind the YubiKey approval route.
 5. Grafana: the alarm rules above.
 
-Open proof: whether a Keycloak 26.8.1 group permission on a parent group
-covers its child groups; whether Cloudflare Access matches one value in the
+## Storage
+
+The console writes grant lines only. It never changes a group membership.
+
+- A box grant is a value of the `support_grants` attribute on the box's
+  Organization group `boxes/<box>`. An account grant is a value of the same
+  attribute on the Organization.
+- One line per grant: `1|level|source|until|at|approver uid|reason`. The
+  scope comes from where the line is stored. One line per level: a new
+  grant for a level replaces the old line.
+- Only `customer` and `standing` lines are stored there. The console can
+  write these attributes, so the gateway ignores any other source in them.
+  Self-grants and breakglass state live only on the gateway.
+- The gateway `users` job is the one writer of support group memberships.
+
+Proved on Keycloak 26.8.1 (local container, 24 November 2026):
+
+- An attribute value holds at most 255 characters. Many values are allowed.
+  So a reason is at most 100 characters.
+- A fine-grained group permission on a parent group does not cover its
+  child groups. Adding a member also needs a Users permission. This is why
+  the gateway, not the console, writes memberships.
+
+Open proof: whether Cloudflare Access matches one value in the
 `group_paths` array claim. A read-only box mirror needs the OpenClaw
 observer role set with `users.setRole`, so it comes after `box.user`.
 

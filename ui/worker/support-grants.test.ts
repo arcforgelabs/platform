@@ -3,12 +3,14 @@ import {
   alarmFor,
   breakglassDelayMs,
   checkGrant,
+  decodeGrant,
+  encodeGrant,
   type Grant,
   GrantError,
   isOpen,
   standingAll,
   standingFor,
-} from './grants'
+} from './support-grants'
 
 const NOW = Date.parse('2026-11-24T07:00:00.000Z')
 const STAFF = '154503e8-c46d-48e2-80f3-a6e05ee4278b'
@@ -295,5 +297,48 @@ describe('records read from JSON', () => {
         NOW
       )
     ).toThrow(/approval/)
+  })
+})
+
+describe('stored grant lines', () => {
+  const box = { kind: 'box', account: 'cw42km', box: 'cw42km' } as const
+
+  it('round-trips a customer grant and a standing grant', () => {
+    const g = customer()
+    expect(decodeGrant(encodeGrant(g), box, NOW)).toEqual(g)
+    const s = customer({ source: 'standing', until: null })
+    expect(encodeGrant(s)).toBe(
+      `1|box.user|standing||${iso(NOW)}|${OWNER}|Paste the HubSpot keys`
+    )
+    expect(decodeGrant(encodeGrant(s), box, NOW)).toEqual(s)
+  })
+
+  it('never stores a self-grant or a breakglass', () => {
+    expect(() => encodeGrant(glass())).toThrow(GrantError)
+    const line = `1|box.user|breakglass|${iso(NOW + 3600 * 1000)}|${iso(NOW)}|${OWNER}|x`
+    expect(() => decodeGrant(line, box, NOW)).toThrow(GrantError)
+  })
+
+  it('keeps a | in the reason', () => {
+    const g = customer({ reason: 'keys | logins' })
+    expect(decodeGrant(encodeGrant(g), box, NOW).reason).toBe('keys | logins')
+  })
+
+  it('refuses a broken, unknown or rule-breaking line', () => {
+    for (const line of [
+      '',
+      '2|box.user|customer||x|y|z',
+      `1|__proto__|customer|${iso(NOW + 1000)}|${iso(NOW)}|${OWNER}|x`,
+      // Standing Owner of the whole account is never allowed.
+      `1|account.owner|standing||${iso(NOW)}|${OWNER}|x`,
+      'x'.repeat(256),
+    ])
+      expect(() => decodeGrant(line, box, NOW)).toThrow(GrantError)
+  })
+
+  it('refuses a reason over 100 characters', () => {
+    expect(() => encodeGrant(customer({ reason: 'x'.repeat(101) }))).toThrow(
+      /too long/
+    )
   })
 })

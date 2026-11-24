@@ -120,6 +120,15 @@ export interface AccountsDirectory {
     uid: string,
     level: BoxLevel | null
   ): Promise<void>
+  // Customer and standing support grants (support-grants.ts), as stored
+  // lines: on the box group for a box, on the Organization when boxId is
+  // null. Each line is at most 255 characters.
+  supportGrants(accountId: string, boxId: string | null): Promise<string[]>
+  setSupportGrants(
+    accountId: string,
+    boxId: string | null,
+    values: string[]
+  ): Promise<void>
 }
 
 export interface KeycloakEnv {
@@ -877,6 +886,51 @@ export class KeycloakDirectory implements AccountsDirectory {
         },
       }),
       'set support grant'
+    )
+  }
+
+  async supportGrants(
+    accountId: string,
+    boxId: string | null
+  ): Promise<string[]> {
+    if (boxId !== null && !BOX_ID.test(boxId))
+      throw new KeycloakError(404, 'no such box')
+    const org = await this.mustOrg(accountId)
+    if (boxId === null) return org.attributes?.support_grants ?? []
+    const group = await this.group(org, `boxes/${boxId}`, true)
+    return group?.attributes?.support_grants ?? []
+  }
+
+  async setSupportGrants(
+    accountId: string,
+    boxId: string | null,
+    values: string[]
+  ): Promise<void> {
+    if (boxId !== null && !BOX_ID.test(boxId))
+      throw new KeycloakError(404, 'no such box')
+    if (values.some((v) => typeof v !== 'string' || v.length > 255))
+      throw new ConflictError('a grant line is too long')
+    const org = await this.mustOrg(accountId)
+    if (boxId === null) {
+      await this.ok(
+        await this.call('PUT', `/${org.id}`, {
+          ...org,
+          attributes: { ...org.attributes, support_grants: values },
+        }),
+        'set account support grants'
+      )
+      return
+    }
+    const group =
+      (await this.group(org, `boxes/${boxId}`, true)) ??
+      (await this.ensureGroup(org, `boxes/${boxId}`))
+    await this.ok(
+      await this.call('PUT', `/${org.id}/groups/${group.id}`, {
+        name: group.name,
+        description: group.description,
+        attributes: { ...group.attributes, support_grants: values },
+      }),
+      'set box support grants'
     )
   }
 
