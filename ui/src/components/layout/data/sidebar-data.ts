@@ -31,8 +31,10 @@ export const sidebarData: SidebarData = {
       items: [
         { title: 'Team', url: '/team', icon: Users },
         { title: 'Staff', url: '/staff', icon: Wrench, staffOnly: true },
+        // Usage keeps its own button, but its pages sit in Settings
+        // (Samuel, 24 Nov 2026): the button opens Settings on Usage.
         {
-          title: 'Usage and billing',
+          title: 'Usage',
           url: '/usage',
           icon: BarChart3,
           match: ['/usage', '/billing'],
@@ -48,17 +50,11 @@ export const sidebarData: SidebarData = {
   ],
   sections: [
     {
-      title: 'Usage and billing',
-      paths: ['/usage', '/billing'],
+      title: 'Settings',
+      paths: ['/settings', '/usage', '/billing'],
       items: [
         { title: 'Usage', url: '/usage', icon: BarChart3 },
         { title: 'Billing', url: '/billing', icon: CreditCard },
-      ],
-    },
-    {
-      title: 'Settings',
-      paths: ['/settings'],
-      items: [
         {
           title: 'Sign-in and security',
           url: '/settings/security',

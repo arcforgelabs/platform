@@ -1,4 +1,3 @@
-import { useEffect, useRef } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Check } from 'lucide-react'
 import { toast } from 'sonner'
@@ -11,6 +10,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { MascotPreview } from '@/components/mascot-preview'
 import { MASCOTS, mascotOf } from '@/components/mascots'
 
 const names = Object.keys(MASCOTS)
@@ -38,42 +38,6 @@ function useSetMascot(claw: Claw) {
     onSuccess: () => toast.success(`Mascot changed for ${claw.label}.`),
     onError: (e: Error) => toast.error(e.message),
   })
-}
-
-// One mascot drawn as the card draws it (pixel-rain.tsx): each sprite pixel
-// a filled square with a one-pixel gap, '#' full and '+' at 45%, on whole
-// device pixels so no cell blurs or drops out at any screen scale (Samuel,
-// 24 Nov 2026: the first previews, a scaled SVG, were not true to the art).
-const CELL = 5 // CSS px per sprite pixel; the card uses 7
-
-function MascotPreview({ rows }: { rows: string[] }) {
-  const ref = useRef<HTMLCanvasElement>(null)
-  useEffect(() => {
-    const cv = ref.current
-    const ctx = cv?.getContext('2d')
-    if (!cv || !ctx) return
-    const dpr = window.devicePixelRatio || 1
-    const cell = Math.max(2, Math.round(CELL * dpr))
-    const gap = Math.max(1, Math.round(dpr))
-    cv.width = cv.height = 12 * cell
-    cv.style.width = cv.style.height = `${(12 * cell) / dpr}px`
-    ctx.clearRect(0, 0, cv.width, cv.height)
-    ctx.fillStyle = getComputedStyle(cv).color
-    rows.forEach((row, y) =>
-      [...row].forEach((c, x) => {
-        if (c !== '#' && c !== '+') return
-        ctx.globalAlpha = c === '#' ? 1 : 0.45
-        ctx.fillRect(x * cell, y * cell, cell - gap, cell - gap)
-      })
-    )
-  }, [rows])
-  return (
-    <canvas
-      ref={ref}
-      aria-hidden
-      className='block text-primary [image-rendering:pixelated]'
-    />
-  )
 }
 
 // Change mascot, from the agent card's menu (Samuel, 24 Nov 2026): the 20

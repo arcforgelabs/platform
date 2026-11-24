@@ -17,7 +17,9 @@ export function SectionSidebar() {
       className='my-2 hidden w-52 shrink-0 flex-col gap-1 border-s border-sidebar-border px-2 py-1 md:flex'
     >
       <div className='flex h-11 items-center justify-between ps-2'>
-        <h2 className='text-[17px] font-normal text-strong'>{section.title}</h2>
+        <h2 className='text-[17px] font-semibold text-strong'>
+          {section.title}
+        </h2>
         <CollapseButton />
       </div>
       {section.items.map((item) => {

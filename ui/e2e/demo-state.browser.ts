@@ -21,9 +21,9 @@ test('invite and seat count survive stale navigation until reload', async ({
     page.getByText('5 of 10 seats used.', { exact: true })
   ).toBeVisible()
   await page.waitForTimeout(11_500)
-  // Billing sits in the Usage and billing section's own sidebar.
+  // Billing sits in Settings; the Usage button opens Settings on Usage.
   await page
-    .getByRole('link', { name: 'Usage and billing', exact: true })
+    .getByRole('link', { name: 'Usage', exact: true })
     .click()
   await page.getByRole('link', { name: 'Billing', exact: true }).click()
   await page.getByRole('heading', { name: /^Billing/ }).waitFor()
@@ -60,9 +60,9 @@ test('support preview survives stale navigation until reload', async ({
   })
   await expect(row).toBeVisible()
   await page.waitForTimeout(11_500)
-  // Billing sits in the Usage and billing section's own sidebar.
+  // Billing sits in Settings; the Usage button opens Settings on Usage.
   await page
-    .getByRole('link', { name: 'Usage and billing', exact: true })
+    .getByRole('link', { name: 'Usage', exact: true })
     .click()
   await page.getByRole('link', { name: 'Billing', exact: true }).click()
   await page.getByRole('heading', { name: /^Billing/ }).waitFor()
@@ -93,9 +93,9 @@ test('model choice survives stale navigation and reopen until reload', async ({
   await page.waitForTimeout(11_500)
   await page.getByRole('link', { name: 'Team', exact: true }).click()
   await page.getByRole('heading', { name: /^Team/ }).waitFor()
-  // Billing sits in the Usage and billing section's own sidebar.
+  // Billing sits in Settings; the Usage button opens Settings on Usage.
   await page
-    .getByRole('link', { name: 'Usage and billing', exact: true })
+    .getByRole('link', { name: 'Usage', exact: true })
     .click()
   await page.getByRole('link', { name: 'Billing', exact: true }).click()
   await settings.click()
