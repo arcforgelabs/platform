@@ -48,7 +48,12 @@ export async function callTranscript(c: HubSpotClient, _cfg: ResolvedHubSpotConf
   let transcript: unknown = null; let transcriptSource = "none: the call has no transcription id; read hs_call_body and notes on the linked records";
   if (transcriptId && IDS.test(transcriptId)) {
     try { transcript = await c.request("GET", `/crm/v3/extensions/calling/transcripts/${transcriptId}`); transcriptSource = "calling transcripts API"; }
-    catch { transcriptSource = "the calling transcripts API refused it; read hs_call_body and notes on the linked records"; }
+    catch (error) {
+      // Say why, so a refusal (403 scope or plan) and a missing transcript (404) can be told apart.
+      const e = error as { httpStatus?: number; body?: { category?: unknown; message?: unknown } };
+      const why = [e.httpStatus ? `HTTP ${e.httpStatus}` : undefined, typeof e.body?.category === "string" ? e.body.category : undefined, typeof e.body?.message === "string" ? e.body.message.slice(0, 200) : undefined].filter(Boolean).join(": ") || "unknown error";
+      transcriptSource = `the calling transcripts API refused it (${why}); read hs_call_summary, hs_call_body and notes on the linked records`;
+    }
   }
   return { call, transcript, transcriptSource };
 }
