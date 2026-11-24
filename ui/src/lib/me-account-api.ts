@@ -85,10 +85,11 @@ function clearConnect() {
   }
 }
 
-// The button on the page: start the trip by hand, once.
-export function connectMeAccount() {
+// The button on the page: start the trip by hand, once. ask: open the
+// sign-in page when Keycloak has no session.
+export function connectMeAccount(opts: { ask?: boolean } = {}) {
   markConnect()
-  window.location.assign(`${BASE}/connect`)
+  window.location.assign(`${BASE}/connect${opts.ask ? '?ask=1' : ''}`)
 }
 
 export function useMeAccount() {

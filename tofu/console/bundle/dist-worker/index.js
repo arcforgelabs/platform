@@ -25161,7 +25161,7 @@ async function done(request, ctx, key, now) {
   const shown = status2 ? STATUS.has(status2) ? status2 : "error" : null;
   if (!flow || p.get("state") !== flow.state) return back("error", [clearFlow]);
   if (p.get("error") === "login_required" && flow.silent)
-    return start(ctx, key, now, { silent: false, action: flow.action });
+    return flow.action ? start(ctx, key, now, { silent: false, action: flow.action }) : back("sign-in", [clearFlow]);
   const code = p.get("code");
   if (!code) return back(shown ?? "error", [clearFlow]);
   const res = await fetch(
@@ -25287,7 +25287,7 @@ var handleMeAccount = /* @__PURE__ */ __name(async (request, ctx) => {
   if (request.method === "GET" && path === "/done")
     return done(request, ctx, key, now);
   if (request.method === "GET" && path === "/connect")
-    return start(ctx, key, now, { silent: true });
+    return start(ctx, key, now, { silent: url.searchParams.get("ask") !== "1" });
   if (request.method === "GET" && path === "/action") {
     const p = url.searchParams;
     const add = p.get("add");

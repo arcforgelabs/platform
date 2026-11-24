@@ -1,7 +1,13 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { SettingsSecurity } from '@/features/settings/security'
 
-const DONE = ['success', 'cancelled', 'error', 'other-person'] as const
+const DONE = [
+  'success',
+  'cancelled',
+  'error',
+  'other-person',
+  'sign-in',
+] as const
 
 export const Route = createFileRoute('/_authenticated/settings/security')({
   // The result of a change on the sign-in pages (ui/worker/routes/me-account.ts).
