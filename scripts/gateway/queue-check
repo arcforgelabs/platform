@@ -336,11 +336,14 @@ def job(rec: dict, jid: str, approval: dict, head: str, plan, now: datetime.date
     # A named-go job whose wire names its commit runs exactly that commit: the sitting
     # and Samuel's device approval cover that wire only (#1676, 24 Nov 2026: a newer
     # main as --head stopped an approved run). Check the job at its pin, not at main.
+    # The go names that exact wire, so the go's base does not apply: the pin may be
+    # older than main was when Samuel typed the go. It must still be on main.
     pinned = re.findall(r"(?<![0-9a-f])[0-9a-f]{40}(?![0-9a-f])", j["wire"]) if isinstance(j.get("wire"), str) else []
-    if len(set(pinned)) == 1 and head != pinned[0]:
-        return STOP, (f"job {jid} is pinned to {pinned[0][:12]} by its wire: "
-                      f"pass --head {pinned[0]} (a newer main does not change a pinned job)")
-    if not ancestor(approval["base"], head):
+    pinned = pinned[0] if len(set(pinned)) == 1 else None
+    if pinned and head != pinned:
+        return STOP, (f"job {jid} is pinned to {pinned[:12]} by its wire: "
+                      f"pass --head {pinned} (a newer main does not change a pinned job)")
+    if not pinned and not ancestor(approval["base"], head):
         return STOP, f"--head {head[:12]} is not the go's base {approval['base'][:12]} or later"
     if not ancestor(head, main_ref):
         return STOP, f"--head {head[:12]} is not on {main_ref} (git fetch origin main, then check again)"

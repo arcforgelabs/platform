@@ -102,6 +102,14 @@ class QueueCheckTests(unittest.TestCase):
         code, reason = job(rec, "unseal-playbook", approval, NEW, None, NOW, other)
         self.assertEqual(code, qc.STOP)
         self.assertIn("pass --head " + MAIN, reason)
+        # The pin may be older than main was at the go; it must still be on main.
+        newer_go = qc.go(rec, "go queue 700 with deletes prod-monitoring-93464052", NEW, NOW)
+        older_ok = lambda older, newer: not (older == NEW and newer == MAIN)
+        self.assertEqual(qc.job(rec, "unseal-playbook", newer_go, MAIN, None, NOW, other,
+                                ancestor=older_ok)[0], qc.RUN)
+        off_main = lambda older, newer: newer != "origin/main"
+        self.assertEqual(qc.job(rec, "unseal-playbook", approval, MAIN, None, NOW, other,
+                                ancestor=off_main)[0], qc.STOP)
         # A 64-character digest in a wire is not a commit pin.
         rec["job"][1]["wire"] = "sitting - " + "c" * 64
         approval = qc.go(rec, "go queue 700 with deletes prod-monitoring-93464052", MAIN, NOW)
