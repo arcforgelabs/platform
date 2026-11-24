@@ -68,7 +68,7 @@ webhook: {
 
 In the HubSpot private app: Webhooks, target URL `<publicUrl>/hubspot/webhook`,
 subscriptions Calls (created; property change `hs_call_has_transcript`,
-`hs_call_body`) and Notes (created). The app's client secret goes in the store
+`hs_call_body`, `hs_call_summary`) and Notes (created). The app's client secret goes in the store
 as `HUBSPOT_WEBHOOK_SECRET`; its access token as `HUBSPOT_TOKEN`. Scopes for
 the follow-up: contacts, companies, deals and tickets read/write (engagements
 use the contacts scopes), `crm.objects.owners.read`, and
