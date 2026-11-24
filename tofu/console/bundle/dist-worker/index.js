@@ -24196,7 +24196,7 @@ __name(openJob, "openJob");
 async function lastDecision(db, boxId) {
   return db.prepare(
     `SELECT kind, point, state, report, updated_at FROM backup_requests
-        WHERE box_id = ? AND kind IN ('device-auto', 'device-approve', 'device-refuse', 'device-remove')
+        WHERE box_id = ? AND kind IN ('devices', 'device-auto', 'device-approve', 'device-refuse', 'device-remove')
           AND state IN ('done', 'failed')
         ORDER BY updated_at DESC LIMIT 1`
   ).bind(boxId).first();

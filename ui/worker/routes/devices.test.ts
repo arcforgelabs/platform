@@ -267,6 +267,14 @@ describe('device routes', () => {
     expect(body.checked_at).toBeTypeOf('number')
   })
 
+  it('a read that fails on the box shows as failed, not as never checked', async () => {
+    expect((await call(USER, `${BASE}/check`, 'POST', {})).status).toBe(202)
+    await finishOpen('failed')
+    const body = (await (await call(USER, BASE)).json()) as Devices
+    expect(body.job).toBeNull()
+    expect(body.last).toMatchObject({ kind: 'devices', state: 'failed' })
+  })
+
   it('the runner cannot report a list of the wrong shape', async () => {
     await call(OWNER, `${BASE}/check`, 'POST', {})
     const bad = await read({

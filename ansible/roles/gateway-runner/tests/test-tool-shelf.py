@@ -468,6 +468,19 @@ class ToolShelf(unittest.TestCase):
             item for item in tools if item['dest'] == 'platform-customer-gateway')).read_bytes())
         self.assertEqual(pin.read_bytes(), old_pin)
         self.assertRegex(host.run(repo, batch6, play), r"changed=0\s")
+        # Release 7 starts from the batch-6 shelf: only the device modes' id check.
+        batch6_shelf = current.resolve()
+        batch7 = {**selected, "platform_runner_release": "c235hc-gateway-batch-7"}
+        host.run(repo, batch7, play)
+        self.assertEqual(
+            {f"{sub(item)}/{item['dest']}" for item in tools
+             if host.shelf(host.current(), item).read_bytes()
+             != (batch6_shelf / sub(item) / item['dest']).read_bytes()},
+            {"sbin/platform-customer-gateway"},
+        )
+        self.assertEqual(host.current(), "72d92cbd461036c9b6294c7f020b87e0318a4842")
+        self.assertEqual(pin.read_bytes(), old_pin)
+        self.assertRegex(host.run(repo, batch7, play), r"changed=0\s")
         current.unlink()
         current.symlink_to(clawhub)
         audit = {**selected, "platform_runner_release": "bubblewrap-audit-1628"}
