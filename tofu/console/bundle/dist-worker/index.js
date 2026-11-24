@@ -26157,6 +26157,9 @@ var SUPPORT_RECEIPT = new RegExp(
   `^/api/runner/support-receipt-1534(?:/${UUID4})?$`
 );
 var ORDER = new RegExp(`^/api/runner/orders/${UUID4}$`);
+var PROGRESS = new RegExp(`^/api/runner/orders/${UUID4}/progress$`);
+var MAX_PROGRESS = 24 * 1024;
+var HALT_TAGS = ["console", "orders", "manual"];
 var BACKUP = new RegExp(`^/api/runner/backups/${UUID4}$`);
 var UPLOAD = new RegExp(`^/api/runner/backups/${UUID4}/upload$`);
 var PART = new RegExp(`^/api/runner/backups/${UUID4}/upload/(\\d{1,5})$`);
@@ -26259,13 +26262,29 @@ async function handleRunner(request, env, deps = {}) {
     if (path === "/api/runner/orders") {
       if (request.method !== "GET")
         return json({ error: "method not allowed" }, 405);
-      return json({ orders: await openOrders(db) });
+      return json({ orders: await openOrders(db), ...await latch(db) });
     }
     const order = ORDER.exec(path);
     if (order) {
+      if (request.method === "GET") return await oneOrder(db, order[1]);
       if (request.method !== "POST")
         return json({ error: "method not allowed" }, 405);
       return await reportOrder(db, order[1], await body6(request));
+    }
+    const progress = PROGRESS.exec(path);
+    if (progress) {
+      if (request.method !== "POST")
+        return json({ error: "method not allowed" }, 405);
+      return await saveProgress(
+        db,
+        progress[1],
+        await body6(request, MAX_PROGRESS + MAX_BODY)
+      );
+    }
+    if (path === "/api/runner/halt" || path === "/api/runner/halt/clear") {
+      if (request.method !== "POST")
+        return json({ error: "method not allowed" }, 405);
+      return await setHalt(db, path.endsWith("/clear"), await body6(request));
     }
     if (path === "/api/runner/backups") {
       if (request.method !== "GET")
@@ -26346,7 +26365,7 @@ async function openOrders(db) {
               (SELECT e.subscription_id FROM stripe_events e
                  WHERE e.order_id = o.id ORDER BY e.received_at LIMIT 1)
                 AS subscription_id,
-              r.state, r.stage, r.box_id
+              r.state, r.stage, r.box_id, r.progress
          FROM checkout_orders o LEFT JOIN runner_orders r ON r.order_id = o.id
         WHERE o.paid_at IS NOT NULL AND o.account_id IS NOT NULL
           AND (o.created_by IS NOT NULL OR o.origin = 'staff-adoption')
@@ -26362,10 +26381,68 @@ async function openOrders(db) {
     agent_name: r.agent_name,
     paid_at: r.paid_at,
     subscription_id: r.subscription_id ?? null,
-    runner: r.state === null || r.state === void 0 ? null : { state: r.state, stage: r.stage, box_id: r.box_id ?? null }
+    runner: r.state === null || r.state === void 0 ? null : { state: r.state, stage: r.stage, box_id: r.box_id ?? null },
+    progress: r.progress ?? null
   }));
 }
 __name(openOrders, "openOrders");
+async function latch(db) {
+  const [halt, halted] = await db.batch([
+    db.prepare("SELECT tag FROM runner_halt WHERE id = 1"),
+    db.prepare(
+      `SELECT COUNT(*) AS n FROM runner_orders WHERE state = 'halted'`
+    )
+  ]);
+  return {
+    halt: halt.results[0]?.tag ?? null,
+    halted: halted.results[0]?.n ?? 0
+  };
+}
+__name(latch, "latch");
+async function oneOrder(db, orderId) {
+  const row = await db.prepare(
+    `SELECT o.id AS order_id, r.state, r.stage, r.box_id, r.progress
+         FROM checkout_orders o LEFT JOIN runner_orders r ON r.order_id = o.id
+        WHERE o.id = ? AND o.paid_at IS NOT NULL`
+  ).bind(orderId).first();
+  if (!row) return json({ error: "not found" }, 404);
+  return json({
+    order: {
+      order_id: row.order_id,
+      runner: row.state === null ? null : { state: row.state, stage: row.stage, box_id: row.box_id },
+      progress: row.progress
+    }
+  });
+}
+__name(oneOrder, "oneOrder");
+async function saveProgress(db, orderId, value) {
+  only2(value, ["progress"]);
+  const { progress } = value;
+  if (typeof progress !== "string" || progress.length === 0 || progress.length > MAX_PROGRESS)
+    throw new BadRequest4("progress is one signed value");
+  const done2 = await db.prepare(
+    `UPDATE runner_orders SET progress = ?2, updated_at = ?3
+        WHERE order_id = ?1 AND state != 'built'`
+  ).bind(orderId, progress, Date.now()).run();
+  if (!done2.meta.changes)
+    return json({ error: "no started order that is not built" }, 404);
+  return json({ order_id: orderId });
+}
+__name(saveProgress, "saveProgress");
+async function setHalt(db, clear, value) {
+  only2(value, ["tag"]);
+  const { tag: tag2 } = value;
+  if (!HALT_TAGS.includes(tag2))
+    throw new BadRequest4("tag is console, orders or manual");
+  if (clear)
+    await db.prepare("DELETE FROM runner_halt WHERE id = 1 AND tag = ?").bind(tag2).run();
+  else
+    await db.prepare(
+      "INSERT OR IGNORE INTO runner_halt (id, tag, at) VALUES (1, ?, ?)"
+    ).bind(tag2, Date.now()).run();
+  return json(await latch(db));
+}
+__name(setHalt, "setHalt");
 async function reportOrder(db, orderId, value) {
   only2(value, ["state", "stage", "box_id"]);
   const { state, stage } = value;
@@ -26380,7 +26457,8 @@ async function reportOrder(db, orderId, value) {
     throw new BadRequest4("a built order names its box at stage 9");
   const paid = await db.prepare(
     `SELECT id FROM checkout_orders WHERE id = ? AND paid_at IS NOT NULL
-         AND account_id IS NOT NULL AND created_by IS NOT NULL
+         AND account_id IS NOT NULL
+         AND (created_by IS NOT NULL OR origin = 'staff-adoption')
          AND agent_name IS NOT NULL`
   ).bind(orderId).first();
   if (!paid) return json({ error: "not found" }, 404);

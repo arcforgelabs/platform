@@ -52,6 +52,33 @@
 #   The order goes on from its last finished stage. Other stopped orders stay.
 # - "console", "orders" or "manual": the halt latch, when it holds that tag
 #   (platform-order-runner halt()). Any other tag (a newer stop) stays.
+# The stop lives in the console order record (the rebuildable gateway), so
+# `platform-order-runner resume` lifts it there; the files below are the
+# host's own copy of the latch and the stops from before that change.
+- name: Lift in the console the stop that the reviewed resume names
+  ansible.builtin.command:
+    argv: ["{{ platform_libexec_dir }}/platform-order-runner", resume, "{{ platform_order_runner_resume }}"]
+  # A built order, or a runner with no API token yet (a new or rebuilt
+  # gateway), is "nothing to resume": a resume value left in the repo never
+  # stops a later role run. A console that does not answer fails the run.
+  register: order_runner_resume
+  changed_when: "'nothing to resume' not in order_runner_resume.stdout"
+  when: >-
+    platform_order_runner_resume in ['console', 'orders', 'manual']
+    or platform_order_runner_resume is match('^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')
+
+# In check mode the command above is skipped. This shows it as a change, so
+# a tools-only role run (platform-role-self tools) refuses.
+- name: Report a console resume in check mode
+  ansible.builtin.debug:
+    msg: "platform-order-runner resume {{ platform_order_runner_resume }} would run."
+  changed_when: true
+  when:
+    - ansible_check_mode
+    - >-
+      platform_order_runner_resume in ['console', 'orders', 'manual']
+      or platform_order_runner_resume is match('^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')
+
 - name: Remove the stop of the order the reviewed resume names
   ansible.builtin.file:
     path: "/var/lib/platform-order-runner/halted/{{ platform_order_runner_resume }}"
