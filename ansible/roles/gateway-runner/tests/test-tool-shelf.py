@@ -498,6 +498,21 @@ class ToolShelf(unittest.TestCase):
             item for item in tools if item['dest'] == 'platform-customer-gateway')).read_bytes())
         self.assertEqual(pin.read_bytes(), old_pin)
         self.assertRegex(host.run(repo, batch8, play), r"changed=0\s")
+        # Release 9 starts from the batch-8 shelf: only the box no-access list (#1730).
+        batch8_shelf = current.resolve()
+        batch9 = {**selected, "platform_runner_release": "c235hc-gateway-batch-9"}
+        host.run(repo, batch9, play)
+        self.assertEqual(
+            {f"{sub(item)}/{item['dest']}" for item in tools
+             if host.shelf(host.current(), item).read_bytes()
+             != (batch8_shelf / sub(item) / item['dest']).read_bytes()},
+            {"sbin/platform-customer-gateway"},
+        )
+        self.assertEqual(host.current(), "6a398dca9ddc07f42db6de41650cc2d07b2061ac")
+        self.assertIn(b"boxes/{box}/blocked", host.shelf(host.current(), next(
+            item for item in tools if item['dest'] == 'platform-customer-gateway')).read_bytes())
+        self.assertEqual(pin.read_bytes(), old_pin)
+        self.assertRegex(host.run(repo, batch9, play), r"changed=0\s")
         current.unlink()
         current.symlink_to(clawhub)
         audit = {**selected, "platform_runner_release": "bubblewrap-audit-1628"}
