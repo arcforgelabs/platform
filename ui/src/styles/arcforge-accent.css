@@ -4,9 +4,9 @@
    public/themes stay as copied; this file wins by a higher selector weight.
 
    Status colours are made in OKLCH from the accent. Amber moves toward
-   yellow and red sits at hue 20 ("true red", 14 degrees from Electric), so
-   neither looks like the orange accent; each passes 4.5:1 as text on its own
-   12% tint. One red family serves chips, alerts and solid danger buttons
+   yellow and red sits at hue 10 ("Deep crimson", R4, 24 degrees from
+   Electric, chosen by Samuel on 24 November), so neither looks like the
+   orange accent; each passes 4.5:1 as text on its own 12% tint. One red family serves chips, alerts and solid danger buttons
    (Samuel: no pink beside red); the solid fill is a deeper step of the same
    hue with white text. */
 :root:root[data-theme='openknot'] {
@@ -29,11 +29,11 @@
   --ok-subtle: color-mix(in srgb, var(--ok) 12%, transparent);
   --warn: #f3ba25;
   --warn-subtle: color-mix(in srgb, var(--warn) 12%, transparent);
-  --danger: #fb5663;
+  --danger: #f9557c;
   --danger-muted: color-mix(in srgb, var(--danger) 75%, transparent);
   --danger-subtle: color-mix(in srgb, var(--danger) 12%, transparent);
-  --destructive: #d31e3d;
-  --destructive-hover: #bd1b37;
+  --destructive: #d11d58;
+  --destructive-hover: #bb1a4f;
   --destructive-foreground: #ffffff;
 }
 
@@ -58,10 +58,10 @@
   --ok-subtle: color-mix(in srgb, var(--ok) 8%, transparent);
   --warn: #915c08;
   --warn-subtle: color-mix(in srgb, var(--warn) 8%, transparent);
-  --danger: #ba022f;
+  --danger: #b80049;
   --danger-muted: color-mix(in srgb, var(--danger) 75%, transparent);
   --danger-subtle: color-mix(in srgb, var(--danger) 8%, transparent);
-  --destructive: #ba022f;
-  --destructive-hover: #a3022a;
+  --destructive: #b80049;
+  --destructive-hover: #a10040;
   --destructive-foreground: #ffffff;
 }
