@@ -1,3 +1,4 @@
 <#import "template.ftl" as layout>
-<@layout.emailLayout title=msg("emailVerificationSubject") button=msg("arcButton.VERIFY_EMAIL") link=link note=msg("arcLinkExpires", linkExpirationFormatter(linkExpiration))>
+<#include "expiry.ftl">
+<@layout.emailLayout title=msg("emailVerificationSubject") button=msg("arcButton.VERIFY_EMAIL") link=link note=msg("arcLinkExpires", arcExpiry(linkExpiration))>
 </@layout.emailLayout>
