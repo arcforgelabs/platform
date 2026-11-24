@@ -97,7 +97,6 @@ STACKS = ("tofu/prod-forge-openbao", "tofu/grafana", "tofu/stripe", "tofu/consol
 COUNT = re.compile(r"(0|[1-9][0-9]{0,2})")
 # #1534: one existing own state, one existing SSH app; never the UI or host.
 SUPPORT_STACK = "tofu/customers@box-c235hc"
-SUPPORT_POLICY = 'module.team_server["c235hc"].module.edge.cloudflare_zero_trust_access_policy.support'
 SUPPORT_SSH = 'module.team_server["c235hc"].module.edge.cloudflare_zero_trust_access_application.ssh[0]'
 APPLIED_DIR = "/var/lib/platform-tofu-applied"
 # #1722: the own state of one box, for the hooks apply only (hooks_counts).
@@ -551,16 +550,16 @@ def roboforge_output_plan(dest: str, *, expected: dict | None = None) -> dict:
         failed.append("incomplete")
     if drift := plan.get("resource_drift"):
         rows = drift if isinstance(drift, list) else []
-        # #1676: Cloudflare's copy of the c235hc support policy can differ from
-        # state while the config already matches it. Every resource change must
-        # still be a no-op (below), so the apply only catches state up for this
-        # one policy. Any other drift refuses.
-        lag = [row for row in rows if isinstance(row, dict) and row.get("mode") == "managed"
-               and row.get("address") == SUPPORT_POLICY
-               and row.get("type") == "cloudflare_zero_trust_access_policy"]
-        if len(lag) != len(rows) or not any(
-                row.get("address") == SUPPORT_POLICY and row.get("change", {}).get("actions") == ["no-op"]
-                for row in plan.get("resource_changes") or []):
+        # #1676: Cloudflare's copy of an object can differ from state while the
+        # config already matches it (the support policy; the tunnel's live
+        # fields). Every resource change must still be a no-op (below), so the
+        # apply only catches state up, as a refresh does. Drift on an address
+        # that the plan does not show as a no-op refuses.
+        noop = {row.get("address") for row in plan.get("resource_changes") or []
+                if isinstance(row, dict) and row.get("mode") == "managed"
+                and row.get("change", {}).get("actions") == ["no-op"]}
+        if not rows or not all(isinstance(row, dict) and row.get("mode") == "managed"
+                               and row.get("address") in noop for row in rows):
             addresses = [address_only(row.get("address")) for row in rows if isinstance(row, dict)]
             failed.append(f"resource_drift ({', '.join(addresses) or 'unnamed'})")
     for condition in ("deferred_changes", "action_invocations"):
