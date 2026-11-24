@@ -517,6 +517,12 @@ control = "fixed state, reviewed main and installed/state floors, canonical stat
 lane = "named-go"
 why = "updates only the existing c235hc SSH app policy attachments in its own state (#1534), exactly 0 add/1 change; the Deploy record and exact-wire go remain required"
 
+[job."reviewed-apply.hooks"]
+lane = "named-go"
+why = "adds only the HubSpot webhook host of one built box in its own state (#1722): its DNS record and one tunnel ingress rule, exactly 1 add/1 change; Samuel's go names the box on its Deploy record"
+owner = "Samuel"
+control = "reviewed main, own-state lock and floor, saved plan checked row by row before the apply; any other row, field, delete or replace stops the run"
+
 [job."reviewed-apply.apply-edge-rules"]
 lane = "named-go"
 why = "changes the zone custom and rate-limit rules for arcforge.au (tofu/edge-rules); first use is the sign-up challenge before self sign-up (#1399); Samuel's go names each apply on its Deploy record"

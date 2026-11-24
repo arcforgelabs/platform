@@ -5,8 +5,14 @@
     platform-reviewed-apply count tofu/keycloak|tofu/keycloak-host <full reviewed main SHA>
     platform-reviewed-apply support-plan tofu/customers@box-c235hc <full reviewed main SHA>
     platform-reviewed-apply roboforge-repair-output <full reviewed main SHA> (Arc named-go)
+    platform-reviewed-apply hooks tofu/customers@box-<box id> <full reviewed main SHA> (#1722)
 
 The #1534 own-state apply accepts only tofu/customers@box-c235hc and 0/1.
+
+The #1722 hooks apply runs in the own state of one built box, at exactly 1 add
+and 1 change: the DNS record of <box>-hooks.arcforge.space and the one tunnel
+ingress rule for HubSpot's signed webhooks (path ^/hubspot/webhook$ to the
+Gateway on loopback). Every other row, field or value change stops the run.
 It adds the existing support policy to the existing SSH application, preserving
 the build attachment and every other field. No Control UI or host change passes.
 
@@ -94,6 +100,10 @@ SUPPORT_STACK = "tofu/customers@box-c235hc"
 SUPPORT_POLICY = 'module.team_server["c235hc"].module.edge.cloudflare_zero_trust_access_policy.support'
 SUPPORT_SSH = 'module.team_server["c235hc"].module.edge.cloudflare_zero_trust_access_application.ssh[0]'
 APPLIED_DIR = "/var/lib/platform-tofu-applied"
+# #1722: the own state of one box, for the hooks apply only (hooks_counts).
+HOOKS_STACK = re.compile(r"tofu/customers@box-([bc][0-9abcdefghjkmnpqrstvwxyz]{5})")
+HOOKS_ZONE = "arcforge.space"
+HOOKS_RULE = {"path": "^/hubspot/webhook$", "service": "http://localhost:18789"}
 # Stacks of the count mode: their plan route has no read-only provider key yet.
 COUNT_STACKS = ("tofu/keycloak", "tofu/keycloak-host")
 # The only imports an apply may carry: a fixed address list for each stack.
@@ -323,12 +333,81 @@ def counts(plan: dict, stack: str = "") -> tuple[int, int]:
     return add, change
 
 
+def own_state(stack: str) -> bool:
+    return stack == SUPPORT_STACK or bool(HOOKS_STACK.fullmatch(stack))
+
+
+def hooks_counts(plan: dict, stack: str) -> tuple[int, int]:
+    """(1, 1) for exactly the hooks host of this box, (0, 0) for an empty plan, else Refused.
+
+    The create is the box edge's DNS record for <box>-hooks.<zone>, a proxied
+    CNAME to the box's own tunnel. The update is the box's tunnel config, where
+    the ingress list gains only the one hooks rule and nothing else changes.
+    Refusals name addresses and fields only, never values.
+    """
+    box = HOOKS_STACK.fullmatch(stack)[1]
+    host = f"{box}-hooks.{HOOKS_ZONE}"
+    edge = re.compile(r'module\.(gateway|team_server|team_cloud)\["' + box + r'"\]\.module\.edge\.')
+    for check in plan.get("checks") or []:
+        if check.get("status") in ("fail", "error"):
+            raise Refused(f"the plan fails its check {check.get('address', {}).get('to_display', 'unnamed')}")
+    def unknown(value):
+        return any(unknown(v) for v in value.values()) if isinstance(value, dict) else (
+            any(unknown(v) for v in value) if isinstance(value, list) else value is True)
+    def bare(rule):
+        return {k: v for k, v in rule.items() if v is not None} if isinstance(rule, dict) else rule
+    add = change = 0
+    for row in plan.get("resource_changes", []):
+        body = row["change"]
+        actions = body["actions"]
+        address = row["address"]
+        if body.get("importing") is not None or row.get("previous_address"):
+            raise Refused(f"the hooks apply may not import or move {address}")
+        if actions in (["no-op"], ["read"]):
+            continue
+        prefix = edge.match(address)
+        after, before = body.get("after"), body.get("before")
+        if unknown(body.get("after_unknown")):
+            raise Refused(f"the hooks plan has unknown values for {address}")
+        if (actions == ["create"] and prefix and row.get("type") == "cloudflare_dns_record"
+                and address == prefix[0] + f'cloudflare_dns_record.gateway["{host}"]'):
+            if (not isinstance(after, dict) or after.get("name") != host or after.get("type") != "CNAME"
+                    or after.get("proxied") is not True
+                    or not str(after.get("content", "")).endswith(".cfargotunnel.com")):
+                raise Refused(f"the hooks DNS record {address} is not a proxied CNAME to the box tunnel")
+            add += 1
+            continue
+        if (actions == ["update"] and prefix and row.get("type") == "cloudflare_zero_trust_tunnel_cloudflared_config"
+                and address == prefix[0] + "cloudflare_zero_trust_tunnel_cloudflared_config.gateway"):
+            if not isinstance(before, dict) or not isinstance(after, dict):
+                raise Refused(f"the tunnel config {address} has no known values")
+            old, new = before.get("config"), after.get("config")
+            if ({k: v for k, v in before.items() if k != "config"} != {k: v for k, v in after.items() if k != "config"}
+                    or not isinstance(old, dict) or not isinstance(new, dict)
+                    or {k: v for k, v in old.items() if k != "ingress"} != {k: v for k, v in new.items() if k != "ingress"}):
+                raise Refused(f"the hooks apply may change only the ingress list of {address}")
+            rules, wanted = old.get("ingress"), new.get("ingress")
+            if not isinstance(rules, list) or not isinstance(wanted, list) or len(wanted) != len(rules) + 1:
+                raise Refused(f"the hooks apply must add exactly one ingress rule to {address}")
+            if any(bare(r).get("hostname") == host for r in rules if isinstance(r, dict)):
+                raise Refused(f"{address} already routes {host}")
+            added = [i for i in range(len(wanted)) if wanted[:i] + wanted[i + 1:] == rules]
+            if not added or bare(wanted[added[0]]) != {"hostname": host, **HOOKS_RULE}:
+                raise Refused(f"the hooks apply must add only the {host} rule to {address}")
+            change += 1
+            continue
+        raise Refused(f"the plan has {actions} for {address}; the hooks apply changes only the hooks DNS record and tunnel rule")
+    if (add, change) not in ((0, 0), (1, 1)):
+        raise Refused(f"the hooks plan is {add} add, {change} change, not 1/1")
+    return add, change
+
+
 def tofu(dest: str, stack: str, *args: str, out=None, quiet=False) -> subprocess.CompletedProcess:
     # PLATFORM_TOFU_JOB lets platform-tofu run its root mode with no terminal,
     # for only the four commands that reviewed_apply_args allows.
     env = {"PATH": RS.PATH, "HOME": "/root", "LANG": "C.UTF-8", "PLATFORM_TOFU_JOB": "reviewed-apply"}
     inherited = ()
-    if stack == SUPPORT_STACK:
+    if own_state(stack):
         env["PLATFORM_TOFU_STATE_LOCK"] = str(STATE_LOCK)
         inherited = (STATE_LOCK,)
     options = {"pass_fds": inherited} if inherited else {}
@@ -350,7 +429,7 @@ def plan_counts(dest: str, stack: str) -> tuple[int, int, bool]:
     tofu(dest, stack, "plan", "-input=false", "-no-color", f"-out={PLAN}")
     shown = tofu(dest, stack, "show", "-json", PLAN, out=subprocess.PIPE)
     plan = json.loads(shown.stdout)
-    got = (*counts(plan, stack), outputs_change(plan))
+    got = (*(hooks_counts(plan, stack) if HOOKS_MODE else counts(plan, stack)), outputs_change(plan))
     if stack in EXACT:
         got = exact_counts(plan, stack, got)
     for row in plan.get("resource_changes", []):
@@ -437,8 +516,8 @@ def run(stack: str, want: tuple[int, int], dest: str) -> int:
         raise Refused("the plan changes no resource and no output: nothing to apply")
     print(f"platform-reviewed-apply: plan is {got[0]} add, {got[1]} change, no unlisted delete, as expected; applying", file=sys.stderr)
     try:
-        if stack == SUPPORT_STACK:
-            RS.record(SOURCE_SHA, os.path.join(APPLIED_DIR, "customers@box-c235hc"))
+        if own_state(stack):
+            RS.record(SOURCE_SHA, os.path.join(APPLIED_DIR, stack.removeprefix("tofu/")))
         tofu(dest, stack, "apply", "-input=false", "-no-color", PLAN)
     except Refused as refused:
         raise Applied(f"{refused}; the apply may have changed part of the stack") from None
@@ -557,14 +636,18 @@ def repair_roboforge_output(dest: str) -> int:
 
 
 def main(argv: list[str]) -> int:
-    global RS, SOURCE_SHA, STATE_LOCK
+    global RS, SOURCE_SHA, STATE_LOCK, HOOKS_MODE
     repair = len(argv) == 2 and argv[0] == "roboforge-repair-output" and re.fullmatch(r"[0-9a-f]{40}", argv[1])
     support_plan = len(argv) == 3 and argv[:2] == ["support-plan", SUPPORT_STACK]
+    hooks = len(argv) == 3 and argv[0] == "hooks" and bool(HOOKS_STACK.fullmatch(argv[1])) and bool(re.fullmatch(r"[0-9a-f]{40}", argv[2]))
     if support_plan:
         argv = ["count", *argv[1:]]
     counting = len(argv) == 3 and argv[0] == "count"
     if repair:
         stack, sha, want = SUPPORT_STACK, argv[1], None
+    elif hooks:
+        stack, sha, want = argv[1], argv[2], (1, 1)
+        HOOKS_MODE = True
     elif counting:
         if (argv[1] not in COUNT_STACKS and not support_plan) or not re.fullmatch(r"[0-9a-f]{40}", argv[2]):
             raise SystemExit(__doc__)
@@ -586,8 +669,8 @@ def main(argv: list[str]) -> int:
     lock = None
     state_lock = None
     try:
-        if stack == SUPPORT_STACK:
-            state_lock = RS.host_lock("customers@box-c235hc", lock_dir=RS.LOCK_DIR)
+        if own_state(stack):
+            state_lock = RS.host_lock(stack.removeprefix("tofu/"), lock_dir=RS.LOCK_DIR)
             STATE_LOCK = state_lock
         lock = RS.host_lock(RS.ROLE_LOCK, shared=True, lock_dir=RS.LOCK_DIR)
         with open(RS.CONFIG) as source:
@@ -597,12 +680,12 @@ def main(argv: list[str]) -> int:
         plan_source = RS.load("platform_plan_source", f"{RS.LIBEXEC}/platform-plan-source")
         token = token_tool.installation_token({"contents": "read"})
         RS.resolve(token_tool.github, REPO, token, sha)
-        if stack == SUPPORT_STACK:
+        if own_state(stack):
             os.makedirs(APPLIED_DIR, mode=0o700, exist_ok=True)
             st = os.lstat(APPLIED_DIR)
             if not stat.S_ISDIR(st.st_mode) or st.st_uid != 0 or st.st_mode & 0o077:
                 raise Refused("state floor directory is not root-only")
-            floor = os.path.join(APPLIED_DIR, "customers@box-c235hc")
+            floor = os.path.join(APPLIED_DIR, stack.removeprefix("tofu/"))
             RS.not_older(token_tool.github, REPO, token, sha, path=floor, fallback=floor, shelves="/nonexistent")
             RS.not_older(token_tool.github, REPO, token, sha)
         with tempfile.TemporaryDirectory(prefix="reviewed-apply-", dir=RS.LOCK_DIR) as dest:
@@ -631,6 +714,7 @@ def main(argv: list[str]) -> int:
 
 
 RS = None
+HOOKS_MODE = False
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
