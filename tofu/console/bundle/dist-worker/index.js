@@ -874,7 +874,8 @@ async function verifyAccess(request, options) {
     amr: (Array.isArray(amr) ? amr : []).filter(
       (m) => typeof m === "string" && AMR.includes(m)
     ),
-    ...typeof authTime === "number" && Number.isSafeInteger(authTime) && authTime > 0 ? { authTime } : {}
+    ...typeof authTime === "number" && Number.isSafeInteger(authTime) && authTime > 0 ? { authTime } : {},
+    ...typeof payload.iat === "number" && Number.isSafeInteger(payload.iat) ? { issuedAt: payload.iat } : {}
   };
 }
 __name(verifyAccess, "verifyAccess");
@@ -25035,24 +25036,7 @@ var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
   return json({ error: "method not allowed" }, 405);
 }, "handleLocalGateways");
 
-// worker/routes/me-account.ts
-var CLIENT_ID = "console-account";
-var DONE_PATH = "/api/me/account/done";
-var PAGE = "/settings/security";
-var TOKEN_COOKIE = "__Host-af-account";
-var FLOW_COOKIE = "__Host-af-account-flow";
-var FLOW_SECONDS = 600;
-var ADD = {
-  name: "UPDATE_PROFILE",
-  password: "UPDATE_PASSWORD",
-  "code-app": "CONFIGURE_TOTP",
-  "recovery-codes": "CONFIGURE_RECOVERY_AUTHN_CODES",
-  passkey: "webauthn-register-passwordless",
-  "security-key": "webauthn-register"
-};
-var STATUS = /* @__PURE__ */ new Set(["success", "cancelled", "error"]);
-var ID = /^[0-9a-zA-Z-]{1,64}$/;
-var ALIAS = /^[a-z0-9-]{1,32}$/;
+// worker/sealed-cookie.ts
 var enc = new TextEncoder();
 var dec = new TextDecoder();
 function b64url(bytes) {
@@ -25131,9 +25115,31 @@ function setCookie(name, value, seconds) {
   return `${name}=${value}; Path=/; Max-Age=${seconds}; HttpOnly; Secure; SameSite=Lax`;
 }
 __name(setCookie, "setCookie");
+
+// worker/routes/me-account.ts
+var enc2 = new TextEncoder();
+var dec2 = new TextDecoder();
+var CLIENT_ID = "console-account";
+var DONE_PATH = "/api/me/account/done";
+var PAGE = "/settings/security";
+var SIGNED_OUT_PATH = "/auth/signed-out";
+var TOKEN_COOKIE = "__Host-af-account";
+var FLOW_COOKIE = "__Host-af-account-flow";
+var FLOW_SECONDS = 600;
+var ADD = {
+  name: "UPDATE_PROFILE",
+  password: "UPDATE_PASSWORD",
+  "code-app": "CONFIGURE_TOTP",
+  "recovery-codes": "CONFIGURE_RECOVERY_AUTHN_CODES",
+  passkey: "webauthn-register-passwordless",
+  "security-key": "webauthn-register"
+};
+var STATUS = /* @__PURE__ */ new Set(["success", "cancelled", "error"]);
+var ID = /^[0-9a-zA-Z-]{1,64}$/;
+var ALIAS = /^[a-z0-9-]{1,32}$/;
 async function challengeOf(verifier) {
   return b64url(
-    new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(verifier)))
+    new Uint8Array(await crypto.subtle.digest("SHA-256", enc2.encode(verifier)))
   );
 }
 __name(challengeOf, "challengeOf");
@@ -25148,6 +25154,7 @@ async function start(ctx, key, now, opts) {
     verifier: b64url(crypto.getRandomValues(new Uint8Array(32))),
     silent: opts.silent,
     action: opts.action,
+    ...opts.end ? { end: true } : {},
     exp: now + FLOW_SECONDS * 1e3
   };
   const q = new URLSearchParams({
@@ -25174,7 +25181,7 @@ async function start(ctx, key, now, opts) {
 __name(start, "start");
 function subOf(token) {
   try {
-    const body7 = JSON.parse(dec.decode(fromB64url(token.split(".")[1])));
+    const body7 = JSON.parse(dec2.decode(fromB64url(token.split(".")[1])));
     return typeof body7.sub === "string" ? body7.sub : null;
   } catch {
     return null;
@@ -25197,6 +25204,7 @@ async function done(request, ctx, key, now) {
   const status2 = p.get("kc_action_status");
   const shown = status2 ? STATUS.has(status2) ? status2 : "error" : null;
   if (!flow || p.get("state") !== flow.state) return back("error", [clearFlow]);
+  if (flow.end) return endKeycloak(ctx, flow, p.get("code"), clearFlow);
   if (p.get("error") === "login_required" && flow.silent)
     return flow.action ? start(ctx, key, now, { silent: false, action: flow.action }) : back("sign-in", [clearFlow]);
   const code = p.get("code");
@@ -25241,6 +25249,50 @@ async function done(request, ctx, key, now) {
   ]);
 }
 __name(done, "done");
+async function endKeycloak(ctx, flow, code, clearFlow) {
+  const issuer = ctx.meAccount.issuer;
+  const signedOut = `${ctx.url.origin}${SIGNED_OUT_PATH}`;
+  const go = /* @__PURE__ */ __name((location) => new Response(null, {
+    status: 302,
+    headers: {
+      location,
+      "cache-control": "no-store",
+      "set-cookie": clearFlow
+    }
+  }), "go");
+  if (!code) return go(signedOut);
+  const res = await fetch(issuerUrl(issuer, "/protocol/openid-connect/token"), {
+    method: "POST",
+    body: new URLSearchParams({
+      grant_type: "authorization_code",
+      client_id: CLIENT_ID,
+      code,
+      redirect_uri: `${ctx.url.origin}${DONE_PATH}`,
+      code_verifier: flow.verifier
+    })
+  }).catch(() => null);
+  const body7 = res?.ok ? await res.json().catch(() => ({})) : {};
+  if (body7.refresh_token) {
+    const out = await fetch(
+      issuerUrl(issuer, "/protocol/openid-connect/logout"),
+      {
+        method: "POST",
+        body: new URLSearchParams({
+          client_id: CLIENT_ID,
+          refresh_token: body7.refresh_token
+        })
+      }
+    ).catch(() => null);
+    if (out?.ok) return go(signedOut);
+  }
+  const q = new URLSearchParams({
+    client_id: CLIENT_ID,
+    post_logout_redirect_uri: signedOut
+  });
+  if (body7.id_token) q.set("id_token_hint", body7.id_token);
+  return go(`${issuerUrl(issuer, "/protocol/openid-connect/logout")}?${q}`);
+}
+__name(endKeycloak, "endKeycloak");
 var NeedSignIn = class extends Error {
   static {
     __name(this, "NeedSignIn");
@@ -25317,12 +25369,20 @@ var BASE2 = "/api/me/account";
 var handleMeAccount = /* @__PURE__ */ __name(async (request, ctx) => {
   const { url } = ctx;
   if (url.pathname !== BASE2 && !url.pathname.startsWith(`${BASE2}/`)) return null;
+  const path0 = url.pathname.slice(BASE2.length);
+  if (path0 === "/end" && (!ctx.meAccount || !ctx.identity.uid))
+    return new Response(null, {
+      status: 302,
+      headers: { location: SIGNED_OUT_PATH, "cache-control": "no-store" }
+    });
   if (!ctx.meAccount || !ctx.identity.uid) throw new HttpError(404, "not found");
   const key = await cookieKey(ctx.meAccount.keySource);
   const now = Date.now();
   const path = url.pathname.slice(BASE2.length);
   if (request.method === "GET" && path === "/done")
     return done(request, ctx, key, now);
+  if (request.method === "GET" && path === "/end")
+    return start(ctx, key, now, { silent: true, end: true });
   if (request.method === "GET" && path === "/connect")
     return start(ctx, key, now, { silent: url.searchParams.get("ask") !== "1" });
   if (request.method === "GET" && path === "/action") {
@@ -26700,11 +26760,48 @@ async function finishUpload(db, exports, id, value) {
 }
 __name(finishUpload, "finishUpload");
 
+// worker/session.ts
+var SESSION_COOKIE = "__Host-af-session";
+var SESSION_PATH = "/api/session";
+var IDLE_MS = 60 * 60 * 1e3;
+var COOKIE_SECONDS = 10 * 60 * 60;
+var MOVE_MS = 60 * 1e3;
+function whoOf(identity) {
+  return identity.uid || identity.email;
+}
+__name(whoOf, "whoOf");
+async function checkSession(request, identity, key, now, use) {
+  const who = whoOf(identity);
+  const held2 = await open(key, cookieOf(request, SESSION_COOKIE), now);
+  const signedIn = (identity.issuedAt ?? now / 1e3) * 1e3;
+  const last = Math.max(
+    held2 && held2.who === who && typeof held2.used === "number" ? held2.used : 0,
+    signedIn
+  );
+  if (now - last > IDLE_MS) return { idle: true };
+  const used = use && now - last >= MOVE_MS ? now : last;
+  const leftMs = IDLE_MS - (now - used);
+  if (held2 && held2.who === who && held2.used === used)
+    return { idle: false, leftMs };
+  const clock = { who, used, exp: now + COOKIE_SECONDS * 1e3 };
+  return {
+    idle: false,
+    leftMs,
+    cookie: setCookie(SESSION_COOKIE, await seal(key, clock), COOKIE_SECONDS)
+  };
+}
+__name(checkSession, "checkSession");
+
 // worker/sign-out.ts
 var SIGN_OUT = "/auth/sign-out";
 var SIGNED_OUT = "/auth/signed-out";
 var CLIENT_ID2 = "console-account";
-var COOKIES = ["__Host-af-account", "__Host-af-account-flow"];
+var COOKIES = [
+  "__Host-af-account",
+  "__Host-af-account-flow",
+  "__Host-af-session"
+];
+var END_TRIP = "/api/me/account/end";
 function accessLogout(origin, teamDomain) {
   const team2 = `${teamDomain.replace(/\/+$/, "")}/cdn-cgi/access/logout?returnTo=${encodeURIComponent(`${origin}/`)}`;
   return `/cdn-cgi/access/logout?returnTo=${encodeURIComponent(team2)}`;
@@ -26730,6 +26827,7 @@ function handleSignOut(request, env) {
   const access = accessLogout(origin, env.ACCESS_TEAM_DOMAIN);
   if (url.pathname === SIGNED_OUT || !env.KEYCLOAK_ISSUER)
     return to(access, true);
+  if (env.KEYCLOAK_CLIENT_SECRET) return to(END_TRIP, true);
   const q = new URLSearchParams({
     client_id: CLIENT_ID2,
     post_logout_redirect_uri: `${origin}${SIGNED_OUT}`
@@ -26760,15 +26858,15 @@ async function supportChat(env, uid) {
 }
 __name(supportChat, "supportChat");
 async function hmac2(key, text5) {
-  const enc2 = new TextEncoder();
+  const enc3 = new TextEncoder();
   const k = await crypto.subtle.importKey(
     "raw",
-    enc2.encode(key),
+    enc3.encode(key),
     { name: "HMAC", hash: "SHA-256" },
     false,
     ["sign"]
   );
-  const sig2 = await crypto.subtle.sign("HMAC", k, enc2.encode(text5));
+  const sig2 = await crypto.subtle.sign("HMAC", k, enc3.encode(text5));
   return [...new Uint8Array(sig2)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 __name(hmac2, "hmac");
@@ -26851,6 +26949,38 @@ async function handleApi(request, env, deps = {}) {
   }
   identity.stepUp = stepUp && stepUpFresh(identity);
   if (report2) return handleErrorReport(request, env, deps.fetcher);
+  let sessionCookie;
+  if (env.KEYCLOAK_CLIENT_SECRET && !SIGN_OUT_TRIP.has(url.pathname)) {
+    const check = await checkSession(
+      request,
+      identity,
+      await cookieKey(env.KEYCLOAK_CLIENT_SECRET),
+      Date.now(),
+      url.pathname === SESSION_PATH && request.headers.get("x-af-use") === "1"
+    );
+    if (check.idle) return json({ error: "idle" }, 401);
+    sessionCookie = check.cookie;
+    if (url.pathname === SESSION_PATH && request.method === "GET")
+      return withCookie(
+        json({ leftSeconds: Math.floor(check.leftMs / 1e3) }),
+        sessionCookie
+      );
+  }
+  return withCookie(
+    await routeApi(request, env, url, identity, deps),
+    sessionCookie
+  );
+}
+__name(handleApi, "handleApi");
+var SIGN_OUT_TRIP = /* @__PURE__ */ new Set(["/api/me/account/end", "/api/me/account/done"]);
+function withCookie(res, cookie) {
+  if (!cookie) return res;
+  const out = new Response(res.body, res);
+  out.headers.append("set-cookie", cookie);
+  return out;
+}
+__name(withCookie, "withCookie");
+async function routeApi(request, env, url, identity, deps) {
   const dir = deps.directory === void 0 ? directoryFrom(env) : deps.directory;
   const ctx = {
     url,
@@ -26882,7 +27012,7 @@ async function handleApi(request, env, deps = {}) {
     throw e;
   }
 }
-__name(handleApi, "handleApi");
+__name(routeApi, "routeApi");
 async function builtIn(url, env, ctx) {
   const { identity, dir } = ctx;
   switch (url.pathname) {

@@ -1,0 +1,1 @@
+import{n as e}from"./checkout-2ROuesS4.js";var t=e;export{t as component};
