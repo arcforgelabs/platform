@@ -30,4 +30,19 @@ describe("hs_call_transcript", () => {
     expect(out.recap.summary.value).toBe("Retaining walls in Eden Hills");
     expect(out.recapSource).toBe("conversation recap API");
   });
+  it("reads HubSpot's own transcript through the dated 2026-09 path first", async () => {
+    const paths: string[] = [];
+    const client: any = {
+      request: async (_m: string, path: string) => {
+        paths.push(path);
+        if (path.startsWith("/crm/v3/objects/calls/")) return { properties: { hs_call_transcription_id: "123" } };
+        if (path === "/crm/extensions/calling/2026-09/transcripts/123") return { transcriptSource: "HUBSPOT_GENERATED", transcriptUtterances: [{ text: "Hi" }] };
+        throw new HubSpotError(404, path, {});
+      },
+    };
+    const out: any = await callTranscript(client, { token: "t" }, { id: "9" });
+    expect(out.transcript.transcriptSource).toBe("HUBSPOT_GENERATED");
+    expect(out.transcriptSource).toBe("calling transcripts API 2026-09");
+    expect(paths).not.toContain("/crm/v3/extensions/calling/transcripts/123");
+  });
 });
