@@ -1,0 +1,37 @@
+{
+  "uid": "arc_forge",
+  "type": "app",
+  "config": {
+    "name": "Arc Forge",
+    "description": "Connects a HubSpot account to its Arc Forge agent box: the agent reads the CRM and writes follow-up tasks from calls.",
+    "distribution": "marketplace",
+    "auth": {
+      "type": "oauth",
+      "redirectUrls": ["https://platform.arcforge.au/api/hubspot/callback"],
+      "requiredScopes": [
+        "crm.objects.contacts.read",
+        "crm.objects.contacts.write",
+        "crm.objects.companies.read",
+        "crm.objects.companies.write",
+        "crm.objects.deals.read",
+        "crm.objects.deals.write",
+        "tickets",
+        "crm.objects.owners.read",
+        "crm.extensions_calling_transcripts.read"
+      ],
+      "optionalScopes": [],
+      "conditionallyRequiredScopes": []
+    },
+    "permittedUrls": {
+      "fetch": [],
+      "iframe": [],
+      "img": []
+    },
+    "support": {
+      "supportEmail": "support@arcforge.au",
+      "documentationUrl": "https://arcforge.au/docs/hubspot",
+      "supportUrl": "https://arcforge.au/support",
+      "supportPhone": ""
+    }
+  }
+}

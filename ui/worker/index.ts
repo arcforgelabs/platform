@@ -14,6 +14,9 @@
 //   box export downloads (optional): R2 binding BOX_EXPORTS (routes/backups.ts)
 //   support desk (optional): vars CHATWOOT_URL, CHATWOOT_WEBSITE_TOKEN,
 //   secret CHATWOOT_IDENTITY_KEY (support-desk.ts)
+//   HubSpot app (optional, all or none): vars HUBSPOT_CLIENT_ID,
+//   HUBSPOT_HOOKS_ZONE, CONSOLE_ORIGIN; secrets HUBSPOT_CLIENT_SECRET,
+//   HUBSPOT_BOX_KEY (hubspot.ts)
 import { AccessError, verifyAccess } from './access'
 import { withAppearances } from './agent-appearance'
 import { HttpError } from './authz'
@@ -26,6 +29,12 @@ import {
 import { clawsFor, parseClaws } from './claws'
 import type { CreditsEnv } from './credits'
 import { handleErrorReport, reportWorkerError, type ErrorsEnv } from './errors'
+import {
+  handleHubSpot,
+  handleHubSpotPublic,
+  hubspotFrom,
+  type HubSpotEnv,
+} from './hubspot'
 import {
   ConflictError,
   KeycloakError,
@@ -67,6 +76,7 @@ export interface Env
     CheckoutEnv,
     CreditsEnv,
     ErrorsEnv,
+    HubSpotEnv,
     KeycloakEnv,
     RunnerEnv,
     SupportDeskEnv {
@@ -103,6 +113,7 @@ const routes: Route[] = [
   handleDevices,
   handleMeAccount,
   handleLocalGateways,
+  handleHubSpot,
 ]
 
 const MAX_BODY = 8 * 1024
@@ -189,6 +200,8 @@ export async function handleApi(
       env.KEYCLOAK_ISSUER && env.KEYCLOAK_CLIENT_SECRET
         ? { issuer: env.KEYCLOAK_ISSUER, keySource: env.KEYCLOAK_CLIENT_SECRET }
         : undefined,
+    hubspot: hubspotFrom(env),
+    fetcher: deps.fetcher,
   }
   try {
     for (const route of routes) {
@@ -319,7 +332,9 @@ export default {
                   env,
                   directoryFrom(env) ?? undefined
                 )
-              : await env.ASSETS.fetch(request)
+              : ((await handleHubSpotPublic(request, env, {
+                  waitUntil: ctx ? (p) => ctx.waitUntil(p) : undefined,
+                })) ?? (await env.ASSETS.fetch(request)))
     } catch (e) {
       // An error no route handled: report it (path only), then answer 500.
       const sent = reportWorkerError(e, url.pathname, env)
