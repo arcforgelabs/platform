@@ -1,0 +1,1 @@
+import{b as e}from"./index-DRMNzbW7.js";var t=e;export{t as component};
