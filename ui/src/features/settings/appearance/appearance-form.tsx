@@ -3,13 +3,10 @@ import {
   AGENT_PICTURES,
   type AgentPicture,
   type BlobMotion,
-  type CardBackground,
   setAgentPicture,
   setBlobMotion,
-  setCardBackground,
   useAgentPicture,
   useBlobMotion,
-  useCardBackground,
 } from '@/lib/agent-picture'
 import { type ThemeMode } from '@/lib/theme'
 import { cn } from '@/lib/utils'
@@ -88,7 +85,6 @@ function PicturePreview({ picture }: { picture: AgentPicture }) {
 function AgentPictures() {
   const picture = useAgentPicture()
   const blobs = useBlobMotion()
-  const background = useCardBackground()
   return (
     <div className='grid gap-3'>
       <span id='agent-picture' className='text-sm font-medium'>
@@ -141,18 +137,6 @@ function AgentPictures() {
           options={[
             { value: 'still', label: 'Still' },
             { value: 'drift', label: 'Drift' },
-          ]}
-        />
-      )}
-      {picture === 'pixel' && (
-        <Choice
-          id='card-background'
-          label='Card background'
-          value={background}
-          onChange={(v) => setCardBackground(v as CardBackground)}
-          options={[
-            { value: 'tint', label: 'Tint' },
-            { value: 'black', label: 'Black' },
           ]}
         />
       )}

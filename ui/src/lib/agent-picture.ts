@@ -2,8 +2,7 @@ import { useSyncExternalStore } from 'react'
 
 // The picture on each agent card, chosen in Settings, Appearance, and kept on
 // this device as the theme is (Samuel, 24 Nov 2026). Pixel, the mascot with
-// hover rain, is the default. Two picture options sit beside it: ASCII blobs
-// can drift, and the pixel card can sit on the tint or on black.
+// hover rain, is the default. ASCII blobs can drift.
 export const AGENT_PICTURES = [
   'ascii',
   'pixel',
@@ -14,9 +13,6 @@ export type AgentPicture = (typeof AGENT_PICTURES)[number]
 
 export const BLOB_MOTIONS = ['still', 'drift'] as const
 export type BlobMotion = (typeof BLOB_MOTIONS)[number]
-
-export const CARD_BACKGROUNDS = ['tint', 'black'] as const
-export type CardBackground = (typeof CARD_BACKGROUNDS)[number]
 
 // One choice kept in localStorage, shared by every component that reads it.
 function deviceSetting<T extends string>(
@@ -65,9 +61,3 @@ export const [useBlobMotion, setBlobMotion] = deviceSetting<BlobMotion>(
   BLOB_MOTIONS,
   'still'
 )
-export const [useCardBackground, setCardBackground] =
-  deviceSetting<CardBackground>(
-    'agent-card-background',
-    CARD_BACKGROUNDS,
-    'tint'
-  )

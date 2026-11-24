@@ -7,7 +7,6 @@ import {
   type AgentPicture,
   useAgentPicture,
   useBlobMotion,
-  useCardBackground,
 } from '@/lib/agent-picture'
 import { type Claw } from '@/lib/api'
 import { useUpdateClaw } from '@/lib/backups-api'
@@ -97,9 +96,6 @@ function CardPicture({
 }) {
   const lobster = picture === 'lobsterdex'
   const drift = useBlobMotion() === 'drift'
-  // The pixel card sits on the accent tint, or on black (Samuel's two
-  // background options, 24 Nov 2026).
-  const black = useCardBackground() === 'black'
   return (
     <div
       style={
@@ -117,9 +113,7 @@ function CardPicture({
         lobster
           ? ''
           : picture === 'pixel'
-            ? black
-              ? 'bg-neutral-950 text-primary'
-              : 'bg-primary/10 text-primary'
+            ? 'bg-primary/10 text-primary'
             : 'bg-primary/5 text-primary/70',
         row ? 'h-20 shrink-0 sm:h-auto sm:w-28' : tall ? 'h-56' : 'h-36'
       )}
