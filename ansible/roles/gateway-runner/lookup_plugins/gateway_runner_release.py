@@ -18,7 +18,7 @@ class LookupModule(LookupBase):
         if name not in ('octopool-1626', 'clawhub-allowlist', 'bubblewrap-audit-1628', 'docs-site-openbao-install',
                         'boat-key-1645', 'roboforge-binding-repair-1585', 'binding-field-1666', 'c235hc-combined',
                         'docs-site-openbao-combined', 'docs-site-pilot-diagnostics',
-                        'c235hc-gateway-batch-2', 'c235hc-gateway-batch-3', 'c235hc-gateway-batch-4', 'c235hc-gateway-batch-5', 'c235hc-gateway-batch-6', 'c235hc-gateway-batch-7', 'c235hc-gateway-batch-8', 'c235hc-gateway-batch-9', 'c235hc-gateway-batch-10', 'c235hc-gateway-batch-11'):
+                        'c235hc-gateway-batch-2', 'c235hc-gateway-batch-3', 'c235hc-gateway-batch-4', 'c235hc-gateway-batch-5', 'c235hc-gateway-batch-6', 'c235hc-gateway-batch-7', 'c235hc-gateway-batch-8', 'c235hc-gateway-batch-9', 'c235hc-gateway-batch-10', 'c235hc-gateway-batch-11', 'c235hc-gateway-batch-12'):
             raise AnsibleError(f'Unknown gateway runner release: {name}')
         role = Path(__file__).resolve().parents[1]
         release = role / 'releases' / 'octopool-1626'
@@ -144,7 +144,7 @@ class LookupModule(LookupBase):
                            cwd=output, check=True, stdout=subprocess.PIPE)
             if sha256(helper.read_bytes()).hexdigest() != '38c14d8d6e5df1b7093561a352ebd13bb104d39e15157d264f8ffe09bf86df92':
                 raise AnsibleError(f'{name}: unexpected repair helper content')
-        if name in ('docs-site-pilot-diagnostics', 'c235hc-gateway-batch-2', 'c235hc-gateway-batch-3', 'c235hc-gateway-batch-4', 'c235hc-gateway-batch-5', 'c235hc-gateway-batch-6', 'c235hc-gateway-batch-7', 'c235hc-gateway-batch-8', 'c235hc-gateway-batch-9', 'c235hc-gateway-batch-10', 'c235hc-gateway-batch-11'):
+        if name in ('docs-site-pilot-diagnostics', 'c235hc-gateway-batch-2', 'c235hc-gateway-batch-3', 'c235hc-gateway-batch-4', 'c235hc-gateway-batch-5', 'c235hc-gateway-batch-6', 'c235hc-gateway-batch-7', 'c235hc-gateway-batch-8', 'c235hc-gateway-batch-9', 'c235hc-gateway-batch-10', 'c235hc-gateway-batch-11', 'c235hc-gateway-batch-12'):
             # #1686: the repair helper names each failed plan guard. Every guard stays as strict.
             helper = output / 'files/platform-reviewed-apply'
             shutil.copyfile(pinned / 'platform-reviewed-apply', helper)
@@ -171,7 +171,7 @@ class LookupModule(LookupBase):
                 for item in tools + [dict(t, dir='sbin', mode='0755') for t in scripts])
             shelf = sha256(manifest.encode()).hexdigest()[:40]
         if name in ('c235hc-combined', 'docs-site-openbao-combined', 'docs-site-pilot-diagnostics',
-                    'c235hc-gateway-batch-2', 'c235hc-gateway-batch-3', 'c235hc-gateway-batch-4', 'c235hc-gateway-batch-5', 'c235hc-gateway-batch-6', 'c235hc-gateway-batch-7', 'c235hc-gateway-batch-8', 'c235hc-gateway-batch-9', 'c235hc-gateway-batch-10', 'c235hc-gateway-batch-11'):
+                    'c235hc-gateway-batch-2', 'c235hc-gateway-batch-3', 'c235hc-gateway-batch-4', 'c235hc-gateway-batch-5', 'c235hc-gateway-batch-6', 'c235hc-gateway-batch-7', 'c235hc-gateway-batch-8', 'c235hc-gateway-batch-9', 'c235hc-gateway-batch-10', 'c235hc-gateway-batch-11', 'c235hc-gateway-batch-12'):
             previous = shelf
             changed_tools = ('platform-customer-gateway', 'platform-reviewed-apply')
             previous_checksums = {
@@ -197,16 +197,16 @@ class LookupModule(LookupBase):
                     raise AnsibleError(f'{name}: unexpected combined content for {path.name}')
                 paths[path.name] = str(path)
             shelf = '4f3756885dd5bd32b006fc556fd146a20b93b61f'
-        if name in ('docs-site-openbao-combined', 'docs-site-pilot-diagnostics', 'c235hc-gateway-batch-2', 'c235hc-gateway-batch-3', 'c235hc-gateway-batch-4', 'c235hc-gateway-batch-5', 'c235hc-gateway-batch-6', 'c235hc-gateway-batch-7', 'c235hc-gateway-batch-8', 'c235hc-gateway-batch-9', 'c235hc-gateway-batch-10', 'c235hc-gateway-batch-11'):
+        if name in ('docs-site-openbao-combined', 'docs-site-pilot-diagnostics', 'c235hc-gateway-batch-2', 'c235hc-gateway-batch-3', 'c235hc-gateway-batch-4', 'c235hc-gateway-batch-5', 'c235hc-gateway-batch-6', 'c235hc-gateway-batch-7', 'c235hc-gateway-batch-8', 'c235hc-gateway-batch-9', 'c235hc-gateway-batch-10', 'c235hc-gateway-batch-11', 'c235hc-gateway-batch-12'):
             # The pilot tools on the installed c235hc shelf (#1674), feature off.
             # The combined release changes none of the pilot's three tools.
             previous = shelf
             shelf, tools, private_tool, previous_checksums = add_pilot(shelf, tools)
-        if name in ('docs-site-pilot-diagnostics', 'c235hc-gateway-batch-2', 'c235hc-gateway-batch-3', 'c235hc-gateway-batch-4', 'c235hc-gateway-batch-5', 'c235hc-gateway-batch-6', 'c235hc-gateway-batch-7', 'c235hc-gateway-batch-8', 'c235hc-gateway-batch-9', 'c235hc-gateway-batch-10', 'c235hc-gateway-batch-11'):
+        if name in ('docs-site-pilot-diagnostics', 'c235hc-gateway-batch-2', 'c235hc-gateway-batch-3', 'c235hc-gateway-batch-4', 'c235hc-gateway-batch-5', 'c235hc-gateway-batch-6', 'c235hc-gateway-batch-7', 'c235hc-gateway-batch-8', 'c235hc-gateway-batch-9', 'c235hc-gateway-batch-10', 'c235hc-gateway-batch-11', 'c235hc-gateway-batch-12'):
             # One install from 4f375688: the pilot's tools and the #1686 repair helper.
             previous_checksums['platform-reviewed-apply'] = (
                 '38c14d8d6e5df1b7093561a352ebd13bb104d39e15157d264f8ffe09bf86df92')
-        if name in ('c235hc-gateway-batch-2', 'c235hc-gateway-batch-3', 'c235hc-gateway-batch-4', 'c235hc-gateway-batch-5', 'c235hc-gateway-batch-6', 'c235hc-gateway-batch-7', 'c235hc-gateway-batch-8', 'c235hc-gateway-batch-9', 'c235hc-gateway-batch-10', 'c235hc-gateway-batch-11'):
+        if name in ('c235hc-gateway-batch-2', 'c235hc-gateway-batch-3', 'c235hc-gateway-batch-4', 'c235hc-gateway-batch-5', 'c235hc-gateway-batch-6', 'c235hc-gateway-batch-7', 'c235hc-gateway-batch-8', 'c235hc-gateway-batch-9', 'c235hc-gateway-batch-10', 'c235hc-gateway-batch-11', 'c235hc-gateway-batch-12'):
             # Also from 4f375688: the #1628 ordinary-user probe in the Bubblewrap audit, and
             # #1681's key-window-status and key-window-close routes with the mint-token they call.
             subprocess.run(['/usr/bin/patch', '--batch', '--forward', '--fuzz=0', '-p1',
@@ -254,7 +254,7 @@ class LookupModule(LookupBase):
                 f"{sha256(Path(paths[item['dest']]).read_bytes()).hexdigest()};"
                 for item in tools + [dict(t, dir='sbin', mode='0755') for t in scripts])
             shelf = sha256(manifest.encode()).hexdigest()[:40]
-        if name in ('c235hc-gateway-batch-4', 'c235hc-gateway-batch-5', 'c235hc-gateway-batch-6', 'c235hc-gateway-batch-7', 'c235hc-gateway-batch-8', 'c235hc-gateway-batch-9', 'c235hc-gateway-batch-10', 'c235hc-gateway-batch-11'):
+        if name in ('c235hc-gateway-batch-4', 'c235hc-gateway-batch-5', 'c235hc-gateway-batch-6', 'c235hc-gateway-batch-7', 'c235hc-gateway-batch-8', 'c235hc-gateway-batch-9', 'c235hc-gateway-batch-10', 'c235hc-gateway-batch-11', 'c235hc-gateway-batch-12'):
             # From the installed batch-2 shelf 050ab72f (batch-3 never ran, Deploy queue #1709):
             # batch-3's repair helper change (#1708), the Chatwoot support desk's admission
             # (tofu/chatwoot-host, #1705) and the console's support desk key (#1710). Each file is
@@ -290,7 +290,7 @@ class LookupModule(LookupBase):
                 f"{sha256(Path(paths[item['dest']]).read_bytes()).hexdigest()};"
                 for item in tools + [dict(t, dir='sbin', mode='0755') for t in scripts])
             shelf = sha256(manifest.encode()).hexdigest()[:40]
-        if name in ('c235hc-gateway-batch-5', 'c235hc-gateway-batch-6', 'c235hc-gateway-batch-7', 'c235hc-gateway-batch-8', 'c235hc-gateway-batch-9', 'c235hc-gateway-batch-10', 'c235hc-gateway-batch-11'):
+        if name in ('c235hc-gateway-batch-5', 'c235hc-gateway-batch-6', 'c235hc-gateway-batch-7', 'c235hc-gateway-batch-8', 'c235hc-gateway-batch-9', 'c235hc-gateway-batch-10', 'c235hc-gateway-batch-11', 'c235hc-gateway-batch-12'):
             # From the batch-4 shelf 9331f25b (Deploy #1714 step 1 installs it first).
             # - platform-reviewed-apply: the Vultr users apply checks its exact reviewed
             #   addresses and an ACL-only change before the write (EXACT, Deploy #1701);
@@ -325,7 +325,7 @@ class LookupModule(LookupBase):
                 f"{sha256(Path(paths[item['dest']]).read_bytes()).hexdigest()};"
                 for item in tools + [dict(t, dir='sbin', mode='0755') for t in scripts])
             shelf = sha256(manifest.encode()).hexdigest()[:40]
-        if name in ('c235hc-gateway-batch-6', 'c235hc-gateway-batch-7', 'c235hc-gateway-batch-8', 'c235hc-gateway-batch-9', 'c235hc-gateway-batch-10', 'c235hc-gateway-batch-11'):
+        if name in ('c235hc-gateway-batch-6', 'c235hc-gateway-batch-7', 'c235hc-gateway-batch-8', 'c235hc-gateway-batch-9', 'c235hc-gateway-batch-10', 'c235hc-gateway-batch-11', 'c235hc-gateway-batch-12'):
             # From the batch-5 shelf 62b35999 (Deploy #1701 installs it first), for Connect
             # a computer (#1729, Deploy #1736):
             # - platform-backup-runner: main's copy at 460a033 (the installed copy plus only
@@ -350,7 +350,7 @@ class LookupModule(LookupBase):
                 f"{sha256(Path(paths[item['dest']]).read_bytes()).hexdigest()};"
                 for item in tools + [dict(t, dir='sbin', mode='0755') for t in scripts])
             shelf = sha256(manifest.encode()).hexdigest()[:40]
-        if name in ('c235hc-gateway-batch-7', 'c235hc-gateway-batch-8', 'c235hc-gateway-batch-9', 'c235hc-gateway-batch-10', 'c235hc-gateway-batch-11'):
+        if name in ('c235hc-gateway-batch-7', 'c235hc-gateway-batch-8', 'c235hc-gateway-batch-9', 'c235hc-gateway-batch-10', 'c235hc-gateway-batch-11', 'c235hc-gateway-batch-12'):
             # From the batch-6 shelf e67cf4a2 (Deploy #1736 installs it first), for the
             # HubSpot hooks host of one built box (#1722). Each file is main's copy with
             # only the #1722 lines (the batch-4 bytes are main's copies before it):
@@ -380,7 +380,7 @@ class LookupModule(LookupBase):
                 f"{sha256(Path(paths[item['dest']]).read_bytes()).hexdigest()};"
                 for item in tools + [dict(t, dir='sbin', mode='0755') for t in scripts])
             shelf = sha256(manifest.encode()).hexdigest()[:40]
-        if name in ('c235hc-gateway-batch-8', 'c235hc-gateway-batch-9', 'c235hc-gateway-batch-10', 'c235hc-gateway-batch-11'):
+        if name in ('c235hc-gateway-batch-8', 'c235hc-gateway-batch-9', 'c235hc-gateway-batch-10', 'c235hc-gateway-batch-11', 'c235hc-gateway-batch-12'):
             # From the batch-7 shelf 459d435b. platform-customer-gateway: the batch-6 bytes
             # plus only the device modes' id passing the request check (batch-6 refused
             # device-approve, device-reject and device-remove with "invalid Gateway
@@ -401,7 +401,7 @@ class LookupModule(LookupBase):
                 f"{sha256(Path(paths[item['dest']]).read_bytes()).hexdigest()};"
                 for item in tools + [dict(t, dir='sbin', mode='0755') for t in scripts])
             shelf = sha256(manifest.encode()).hexdigest()[:40]
-        if name in ('c235hc-gateway-batch-9', 'c235hc-gateway-batch-10', 'c235hc-gateway-batch-11'):
+        if name in ('c235hc-gateway-batch-9', 'c235hc-gateway-batch-10', 'c235hc-gateway-batch-11', 'c235hc-gateway-batch-12'):
             # The batch-8 shelf 8cdcc7a7 plus platform-reviewed-apply: the batch-7 bytes plus
             # only the hooks DNS create allowing provider-computed unknowns (id, created_on);
             # its name, type, proxied and content must stay known (Deploy #1722 refused the
@@ -423,7 +423,7 @@ class LookupModule(LookupBase):
                 f"{sha256(Path(paths[item['dest']]).read_bytes()).hexdigest()};"
                 for item in tools + [dict(t, dir='sbin', mode='0755') for t in scripts])
             shelf = sha256(manifest.encode()).hexdigest()[:40]
-        if name in ('c235hc-gateway-batch-10', 'c235hc-gateway-batch-11'):
+        if name in ('c235hc-gateway-batch-10', 'c235hc-gateway-batch-11', 'c235hc-gateway-batch-12'):
             # From the batch-9 shelf 92864767. platform-reviewed-apply: main's copy at #1780
             # plus only the hooks tunnel update allowing its provider-computed created_at,
             # source and version to be unknown (Deploy #1722 refused the real cw42km plan).
@@ -444,7 +444,7 @@ class LookupModule(LookupBase):
                 f"{sha256(Path(paths[item['dest']]).read_bytes()).hexdigest()};"
                 for item in tools + [dict(t, dir='sbin', mode='0755') for t in scripts])
             shelf = sha256(manifest.encode()).hexdigest()[:40]
-        if name == 'c235hc-gateway-batch-11':
+        if name in ('c235hc-gateway-batch-11', 'c235hc-gateway-batch-12'):
             # From the batch-10 shelf f8934557 (Deploy #1722 installs it first), for orders that
             # take the promoted cut (#1758, Deploy #1779):
             # - platform-order-runner: main's copy (pin the cut; stage 5 at the live
@@ -452,10 +452,32 @@ class LookupModule(LookupBase):
             #   with #1772: stage 3 waits for CI in the same tick, stage 8 one restore-test);
             # - platform-customer-gateway: the batch-8 bytes plus only the `--data <commit>`
             #   form of apply and restore-test. The operator route does not change.
-            release = role / 'releases' / name
+            release = role / 'releases' / 'c235hc-gateway-batch-11'
             changed = {
                 'platform-order-runner': '95f578bf8b391d14561a9514bedffeb39f482ffba532f85f0e26f3d924ef7e3c',
                 'platform-customer-gateway': '3dedf144318d133237c9b11373f67ea65f6987d605f245aa69caf8313fc89991',
+            }
+            previous = shelf
+            previous_checksums = {key: sha256(Path(paths[key]).read_bytes()).hexdigest() for key in changed}
+            for key, digest in changed.items():
+                path = release / key
+                if sha256(path.read_bytes()).hexdigest() != digest:
+                    raise AnsibleError(f'{name}: unexpected release content for {key}')
+                paths[key] = str(path)
+            manifest = ''.join(
+                f"{item['dir']}/{item['dest']} {item['mode']} "
+                f"{sha256(Path(paths[item['dest']]).read_bytes()).hexdigest()};"
+                for item in tools + [dict(t, dir='sbin', mode='0755') for t in scripts])
+            shelf = sha256(manifest.encode()).hexdigest()[:40]
+        if name == 'c235hc-gateway-batch-12':
+            # From the batch-11 shelf f9979d93, for the hooks name of the boxes built before
+            # every box had one (#1783). platform-reviewed-apply: main's copy (the batch-10
+            # bytes plus only #1783): the hooks apply also takes 1 add and 0 change (the
+            # DNS record only, no tunnel change), and the shared tofu/customers apply may
+            # create the one hooks DNS record of c0test. The operator route does not change.
+            release = role / 'releases' / name
+            changed = {
+                'platform-reviewed-apply': '79925e32507d628c7300061ccc1695e3c2cd26cec3ef2e743c042a8c60ba4d79',
             }
             previous = shelf
             previous_checksums = {key: sha256(Path(paths[key]).read_bytes()).hexdigest() for key in changed}
@@ -473,4 +495,4 @@ class LookupModule(LookupBase):
                      shelf=shelf, previous=previous, previous_checksums=previous_checksums,
                      private_tool=private_tool,
                      # The previous shelf holds the pilot's private tool already (#1674).
-                     previous_private=name in ('c235hc-gateway-batch-3', 'c235hc-gateway-batch-4', 'c235hc-gateway-batch-5', 'c235hc-gateway-batch-6', 'c235hc-gateway-batch-7', 'c235hc-gateway-batch-8', 'c235hc-gateway-batch-9', 'c235hc-gateway-batch-10', 'c235hc-gateway-batch-11'))]
+                     previous_private=name in ('c235hc-gateway-batch-3', 'c235hc-gateway-batch-4', 'c235hc-gateway-batch-5', 'c235hc-gateway-batch-6', 'c235hc-gateway-batch-7', 'c235hc-gateway-batch-8', 'c235hc-gateway-batch-9', 'c235hc-gateway-batch-10', 'c235hc-gateway-batch-11', 'c235hc-gateway-batch-12'))]

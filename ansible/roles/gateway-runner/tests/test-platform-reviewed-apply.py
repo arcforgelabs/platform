@@ -171,6 +171,35 @@ class Customers(unittest.TestCase):
             with self.subTest(row=bad["address"]), self.assertRaisesRegex(ra.Refused, "changes only"):
                 ra.counts(plan(bad), "tofu/customers")
 
+    def test_the_golden_test_hooks_name_is_the_one_dns_row_allowed(self):
+        # #1783: c0test was built before every box had a hooks host.
+        host = "c0test-hooks.arcforge.space"
+        address = GOLDEN + f'module.edge.cloudflare_dns_record.gateway["{host}"]'
+        record = {"name": host, "type": "CNAME", "proxied": True, "content": "t.cfargotunnel.com"}
+        def dns(addr=address, after=record, unknown=None):
+            r = row(addr, ["create"], type="cloudflare_dns_record")
+            r["change"].update({"before": None, "after": after, "after_unknown": unknown or {"id": True}})
+            return r
+        self.assertEqual(ra.counts(plan(dns()), "tofu/customers"), (1, 0))
+        self.assertEqual(ra.counts(plan(dns(), *self.GOLDEN_TEST["resource_changes"]), "tofu/customers"), (1, 4))
+        bad = {
+            "other box": dns(address.replace("c0test", "cacme0").replace("cacme0-hooks", "c0test-hooks")),
+            "other name": dns(address.replace("-hooks", "-voice")),
+            "not proxied": dns(after=dict(record, proxied=False)),
+            "elsewhere": dns(after=dict(record, content="evil.example")),
+            "name unknown": dns(unknown={"name": True}),
+        }
+        for name, r in bad.items():
+            with self.subTest(name), self.assertRaises(ra.Refused):
+                ra.counts(plan(r), "tofu/customers")
+        update = row(address, ["update"], type="cloudflare_dns_record")
+        with self.assertRaisesRegex(ra.Refused, "changes only"):
+            ra.counts(plan(update), "tofu/customers")
+        with self.assertRaisesRegex(ra.Refused, "changes only"):
+            ra.counts(plan(typed(GOLDEN + "module.edge.cloudflare_zero_trust_tunnel_cloudflared_config.gateway", ["update"]), dns()),
+                      "tofu/customers")
+        self.assertEqual(ra.SHARED_HOOKS, ("c0test",))
+
     def test_access_rows_still_never_delete_or_replace(self):
         for actions in (["delete"], ["delete", "create"], ["create", "delete"], ["forget"]):
             with self.subTest(actions=actions), self.assertRaises(ra.Refused):
@@ -827,6 +856,15 @@ class HooksApply(unittest.TestCase):
             r["address"] = r["address"].replace("team_cloud", "team_server")
         self.assertEqual(ra.hooks_counts(server, self.stack), (1, 1))
 
+    def test_an_old_box_gets_the_hooks_name_only(self):
+        # #1783: a box built before every box had a hooks host; no webhook plugin on,
+        # so the tunnel config does not change and the name has no route.
+        old = plan(*hooks_plan(dns_unknown={"id": True, "created_on": True})["resource_changes"][:1],
+                   row(TUNNEL, ["no-op"], type="cloudflare_zero_trust_tunnel_cloudflared_config"))
+        for r in old["resource_changes"]:
+            r["address"] = r["address"].replace("team_cloud", "team_server")
+        self.assertEqual(ra.hooks_counts(old, self.stack), (1, 0))
+
     def test_the_tunnel_update_may_have_computed_fields(self):
         # 24 Nov, Deploy #1722: a real update plan has created_at, source and version
         # unknown until apply, and leaves them out of "after".
@@ -864,7 +902,8 @@ class HooksApply(unittest.TestCase):
             "extra create": hooks_plan(extra=[row(EDGE + "cloudflare_zero_trust_access_application.ssh[0]", ["update"])]),
             "delete": hooks_plan(extra=[row(EDGE + 'cloudflare_dns_record.gateway["x"]', ["delete"])]),
             "replace": plan(row(DNS, ["delete", "create"])),
-            "dns only": plan(*hooks_plan()["resource_changes"][:1]),
+            "route only": plan(*hooks_plan()["resource_changes"][1:]),
+            "dns only, other name": plan(*hooks_plan(dns={"name": "x-hooks.arcforge.space", "type": "CNAME", "proxied": True, "content": "t.cfargotunnel.com"})["resource_changes"][:1]),
         }
         tunnel_field = hooks_plan()
         tunnel_field["resource_changes"][1]["change"]["after"]["tunnel_id"] = "other"
