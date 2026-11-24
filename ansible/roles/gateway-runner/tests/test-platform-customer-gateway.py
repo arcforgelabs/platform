@@ -47,6 +47,29 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
                 with self.assertRaises(SystemExit, msg=argv):
                     pcg.main(argv)
 
+    def test_device_modes_take_only_a_request_or_device_id(self):
+        req, dev = "1f0e2d3c-4b5a-4697-8a8b-9c0d1e2f3a4b", "ab" * 32
+        self.assertEqual(pcg.parse(["device-list", "c0test", SHA]), ("device-list", "c0test", SHA, ""))
+        self.assertEqual(pcg.parse(["device-approve", "c0test", SHA, req]), ("device-approve", "c0test", SHA, req))
+        self.assertEqual(pcg.parse(["device-remove", "c0test", SHA, dev]), ("device-remove", "c0test", SHA, dev))
+        for argv in (["device-approve", "c0test", SHA], ["device-approve", "c0test", SHA, dev],
+                     ["device-remove", "c0test", SHA, req], ["device-reject", "c0test", SHA, req + ";x"],
+                     ["device-list", "c0test", SHA, req]):
+            with self.assertRaises(SystemExit, msg=argv):
+                pcg.parse(argv)
+        self.assertEqual(pcg.MODE_TAGS["device-approve"], "preflight,device-jobs")
+
+    def test_refused_devices_reads_only_valid_ids(self):
+        with tempfile.TemporaryDirectory() as work:
+            self.assertEqual(pcg.refused_devices("c0test", work), [])
+            os.makedirs(os.path.join(work, "device-refused"))
+            path = os.path.join(work, "device-refused", "c0test.json")
+            Path(path).write_text(json.dumps(["cd" * 32, "ab" * 32, "cd" * 32]))
+            self.assertEqual(pcg.refused_devices("c0test", work), ["ab" * 32, "cd" * 32])
+            Path(path).write_text(json.dumps(["../etc"]))
+            with self.assertRaises(ValueError):
+                pcg.refused_devices("c0test", work)
+
     def test_binding_input_uses_plan_credentials_and_only_named_own_state_output(self):
         wrapper = (Path(FILES) / "platform-tofu").read_text()
         start = wrapper.index("roboforge_binding_input() {")

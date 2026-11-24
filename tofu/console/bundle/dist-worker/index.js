@@ -24067,6 +24067,13 @@ var CONNECT = new RegExp(`${BASE}/connect$`);
 var DECIDE = new RegExp(`${BASE}/requests/([0-9a-f-]{36})$`);
 var REMOVE = new RegExp(`${BASE}/([0-9a-f]{32,128})$`);
 var ALLOW = new RegExp(`${BASE}/refusals/([0-9a-f]{32,128})$`);
+var DEVICE_KINDS = [
+  "devices",
+  "device-auto",
+  "device-approve",
+  "device-refuse",
+  "device-remove"
+];
 var AUTO_WINDOW_MS = 10 * 60 * 1e3;
 var BadRequest3 = class extends Error {
   static {
@@ -24103,7 +24110,7 @@ __name(parse, "parse");
 async function lastRead(db, boxId) {
   return db.prepare(
     `SELECT report, updated_at FROM backup_requests
-        WHERE box_id = ? AND kind IN ('devices', 'device-auto')
+        WHERE box_id = ? AND kind IN ('devices', 'device-auto', 'device-approve', 'device-refuse', 'device-remove')
           AND report IS NOT NULL
         ORDER BY updated_at DESC LIMIT 1`
   ).bind(boxId).first();
@@ -25576,7 +25583,7 @@ async function reportBackup(db, exports, id, value) {
   ).bind(id).first();
   if (!row) return json({ error: "not found" }, 404);
   let reportText = null;
-  const listing = row.kind === "devices" || row.kind === "device-auto";
+  const listing = DEVICE_KINDS.includes(row.kind);
   if (listing && report2 !== null) {
     const list3 = state !== "running" ? deviceReport(report2) : null;
     if (!list3) throw new BadRequest4("report is the finished devices job's list");

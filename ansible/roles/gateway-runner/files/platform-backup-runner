@@ -27,6 +27,19 @@ ask (ui/worker/routes/backups.ts). Each tick of the timer:
    Any other kind fails. Restore is not a console job (Samuel, 17 November
    2026): Arc Forge support restores by hand in V0.5, automatic is V1. Delete:
    stock OpenClaw has none.
+   Device kinds (Connect a computer, platform#1729) run one device mode of
+   platform-customer-gateway, with the box's refused device ids
+   (GET /api/runner/boxes/<box id>/devices/refused) left for it first:
+     devices         device-list     read the box's waiting and paired computers
+     device-approve  device-approve  approve one request (point), then its node request
+     device-refuse   device-reject   refuse one request (point)
+     device-remove   device-remove   remove one computer (point)
+     device-auto     device-list, then device-approve of the one new request
+                     An Owner or Admin connects their own computer: for 10
+                     minutes from point (ms) the ask stays running; the one
+                     new request from a computer not refused is approved.
+                     Two or more: none is approved, and each waits.
+   Each device ask ends with the box's cut list as its report.
 3. POST /api/runner/boxes/<box id>/backups: on or off, and the backup keys in
    the box's folder (names and times only), so the console shows them.
 
@@ -48,6 +61,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 
@@ -78,6 +92,13 @@ POINT = re.compile(r"(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z-[0-9a-f]{8}\.t
 MODES = {"support": "support", "on": "backup-on", "off": "backup-off", "now": "backup-now", "export": "export", "update": "update",
          "import": "import"}
 MAX_POINTS = 200
+DEVICES = "/var/lib/platform-customer-gateway/devices"
+REFUSED = "/var/lib/platform-customer-gateway/device-refused"
+DEVICE_MODES = {"devices": "device-list", "device-approve": "device-approve", "device-refuse": "device-reject",
+                "device-remove": "device-remove"}
+DEVICE_REQUEST = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+DEVICE_ID = re.compile(r"[0-9a-f]{32,128}")
+AUTO_WINDOW_MS = 10 * 60 * 1000
 
 
 class Refused(Exception):
@@ -200,6 +221,13 @@ class Console:
     def fetch_import(self, ask: str, path: str) -> int:
         return self.download(f"{self.base}/api/runner/backups/{ask}/import", self.headers, path)
 
+    def refused(self, box: str) -> list:
+        answer = self.send("GET", f"{self.base}/api/runner/boxes/{box}/devices/refused", self.headers)
+        ids = answer.get("devices") if isinstance(answer, dict) else None
+        if not isinstance(ids, list) or not all(isinstance(i, str) and DEVICE_ID.fullmatch(i) for i in ids):
+            raise Refused("the console did not give the refused device list")
+        return ids
+
     def box(self, box: str, state: str, points: list) -> None:
         self.json("POST", f"/api/runner/boxes/{box}/backups", {"state": state, "points": points})
 
@@ -266,11 +294,85 @@ def take_upload(console: Console, ask_id: str, box: str, imports: str) -> bool:
         return False
 
 
+def device_list(box: str, devices: str = DEVICES) -> dict | None:
+    """The box's cut list from the device job (tasks/device-jobs.yml), or None."""
+    try:
+        with open(os.path.join(devices, box, "devices.json")) as f:
+            seen = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(seen, dict) or not isinstance(seen.get("requests"), list) or not isinstance(seen.get("devices"), list):
+        return None
+    return seen
+
+
+def device_job(console: Console, ask_id: str, box: str, kind: str, point, job=gateway,
+               devices: str = DEVICES, refused_dir: str = REFUSED, now=None) -> str:
+    """Run one device ask; returns its state (running: a device-auto window still open)."""
+    if kind == "device-auto":
+        since = int(point) if isinstance(point, str) and point.isdigit() else None
+        if since is None:
+            console.report(ask_id, "failed")
+            return "failed"
+    elif kind == "devices":
+        if point is not None:
+            console.report(ask_id, "failed")
+            return "failed"
+    elif not isinstance(point, str) or not (DEVICE_ID if kind == "device-remove" else DEVICE_REQUEST).fullmatch(point):
+        console.report(ask_id, "failed")
+        return "failed"
+    console.report(ask_id, "running")
+    refused = console.refused(box)
+    os.makedirs(refused_dir, 0o700, exist_ok=True)
+    with open(os.path.join(refused_dir, f"{box}.json"), "w") as f:
+        json.dump(refused, f)
+
+    def finish(state, extra=None):
+        seen = device_list(box, devices)
+        report = None
+        if seen is not None:
+            report = {"requests": seen["requests"], "devices": seen["devices"], **(extra or {})}
+        console.report(ask_id, state if report is not None or state == "failed" else "failed", None, report)
+        return state if report is not None else "failed"
+
+    if kind != "device-auto":
+        argv = [DEVICE_MODES[kind], box, "main"] + ([point] if kind != "devices" else [])
+        if job(argv) != 0:
+            return finish("failed")
+        seen = device_list(box, devices) or {}
+        # A request that is gone, or refused, is not a done approval.
+        ok = seen.get("result") in ("ok", "commands-waiting") or kind == "devices"
+        return finish("done" if ok else "failed")
+
+    # device-auto: the one new request from a computer that is not refused.
+    if job(["device-list", box, "main"]) != 0:
+        return finish("failed")
+    seen = device_list(box, devices) or {"requests": []}
+    new = [r for r in seen["requests"] if isinstance(r, dict) and isinstance(r.get("requested_at"), int)
+           and r["requested_at"] >= since and r.get("device_id") not in refused]
+    clock = now() if now else int(time.time() * 1000)
+    if len(new) == 1:
+        request = new[0]
+        if job(["device-approve", box, "main", request["id"]]) != 0:
+            return finish("failed")
+        after = device_list(box, devices) or {}
+        if after.get("result") not in ("ok", "commands-waiting"):
+            return finish("failed")
+        return finish("done", {"approved": request["device_id"]})
+    if len(new) > 1 or clock > since + AUTO_WINDOW_MS:
+        # Two or more ask at once, or none in 10 minutes: each waits for an approval.
+        return finish("done")
+    # Still open: the ask stays running, and the next tick looks again.
+    return "running"
+
+
 def one(console: Console, ask: dict, job=gateway, out: str = OUT, imports: str = IMPORTS) -> str:
     """Run one ask; returns its end state."""
     ask_id, box, kind, point = ask.get("id"), ask.get("box_id"), ask.get("kind"), ask.get("point")
     if not isinstance(ask_id, str) or not UUID.fullmatch(ask_id) or not isinstance(box, str) or not BOX_ID.fullmatch(box):
         raise Refused("the runner API gave an ask that is not the expected form")
+    if kind in DEVICE_MODES or kind == "device-auto":
+        return device_job(console, ask_id, box, kind, point, job)
     if kind not in MODES or point is not None:
         console.report(ask_id, "failed")
         return "failed"

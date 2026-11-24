@@ -4,6 +4,9 @@
     sudo platform-customer-gateway check|apply|users|sandbox-test|backup-now|restore-test|model-login <box id> main|<40-character commit on main>
     platform-customer-gateway backup-on|backup-off|export|backup-list|update|import <box id> main|<commit>
     platform-customer-gateway restore <box id> main|<commit> <backup key>
+    platform-customer-gateway device-list <box id> main|<commit>
+    platform-customer-gateway device-approve|device-reject <box id> main|<commit> <request id>
+    platform-customer-gateway device-remove <box id> main|<commit> <device id>
     platform-customer-gateway roboforge-provider-compare|roboforge-binding|roboforge-install|roboforge-withdraw c235hc <40-character commit on main>
     platform-customer-gateway health c0test <40-character commit on main>
     platform-customer-gateway bubblewrap-only c235hc <40-character commit on main>
@@ -49,6 +52,17 @@ update        stock `openclaw update --yes` on the box as the OpenClaw user, on
               The console's "Update OpenClaw" (through the box job runner,
               platform-backup-runner); no sudo rule names it. A customer box
               only: a team or maintenance host keeps its reviewed release pin.
+device-list, device-approve, device-reject, device-remove
+              a computer connection job from the console's Connect a computer
+              (platform#1729), started by the backup runner; no sudo rule names
+              them. Each runs the role's device-jobs tag (tasks/device-jobs.yml)
+              with stock commands: `openclaw devices reject` for each pending
+              request from a computer refused on the box (the runner leaves
+              those device ids in /var/lib/platform-customer-gateway/
+              device-refused/<box id>.json), then the one job (`devices approve`
+              and then `nodes approve` for the same computer; `devices reject`;
+              `devices remove`), then `devices list` and `nodes status` as raw
+              JSON in /var/lib/platform-customer-gateway/devices/<box id>/.
 model-login   stock `openclaw models auth login --provider openai --method
               device-code --set-default` on the host, as the OpenClaw user. It
               shows OpenAI's link and a one-time code; the sign-in stays in
@@ -138,10 +152,17 @@ CLIENT_ID = re.compile(r"c[a-z0-9]{5}")
 BOX_ID = re.compile(r"[bc][0-9abcdefghjkmnpqrstvwxyz]{5}")
 BILLING_LOCKS = "/var/lib/arcforge/billing-locks"
 MODES = ("check", "apply", "users", "support", "sandbox-test", "backup-now", "restore-test", "model-login",
-         "backup-on", "backup-off", "export", "restore", "backup-list", "update", "import")
+         "backup-on", "backup-off", "export", "restore", "backup-list", "update", "import",
+         "device-list", "device-approve", "device-reject", "device-remove")
 # Console backup jobs (tasks/backup-jobs.yml): the mode and the job it runs.
 BACKUP_JOBS = {"backup-on": "on", "backup-off": "off", "export": "export", "import": "import", "restore": "restore",
                "backup-list": "list"}
+# Console device jobs (tasks/device-jobs.yml): the mode and the job it runs.
+DEVICE_JOBS = {"device-list": "list", "device-approve": "approve", "device-reject": "reject",
+               "device-remove": "remove"}
+# Stock ids: a request is a random UUID; a device id is the hex hash of its key.
+DEVICE_REQUEST = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+DEVICE_ID = re.compile(r"[0-9a-f]{32,128}")
 # A stock offsite backup key (docs/cli/backup.md).
 POINT = re.compile(r"\d{8}T\d{6}Z-[0-9a-f]{8}\.tar\.gz")
 DEPLOY_KEY = "/root/.ssh/customers-deploy"
@@ -316,12 +337,33 @@ def parse(argv: list[str]) -> tuple[str, str, str, str]:
     if (len(argv) == 3 and argv[0] in ("bubblewrap-only", "bubblewrap-audit", *ROBOFORGE_MODES)
             and argv[1] == "c235hc" and re.fullmatch(r"[0-9a-f]{40}", argv[2])):
         return argv[0], argv[1], argv[2], ""
-    if len(argv) == 3 and argv[0] in MODES and argv[0] != "restore" and BOX_ID.fullmatch(argv[1]) and REF.fullmatch(argv[2]):
+    with_id = ("restore", "device-approve", "device-reject", "device-remove")
+    if len(argv) == 3 and argv[0] in MODES and argv[0] not in with_id and BOX_ID.fullmatch(argv[1]) \
+            and REF.fullmatch(argv[2]):
         return argv[0], argv[1], argv[2], ""
+    if len(argv) == 4 and argv[0] in ("device-approve", "device-reject") and BOX_ID.fullmatch(argv[1]) \
+            and REF.fullmatch(argv[2]) and DEVICE_REQUEST.fullmatch(argv[3]):
+        return argv[0], argv[1], argv[2], argv[3]
+    if len(argv) == 4 and argv[0] == "device-remove" and BOX_ID.fullmatch(argv[1]) and REF.fullmatch(argv[2]) \
+            and DEVICE_ID.fullmatch(argv[3]):
+        return argv[0], argv[1], argv[2], argv[3]
     if len(argv) == 4 and argv[0] == "restore" and BOX_ID.fullmatch(argv[1]) and REF.fullmatch(argv[2]) \
             and POINT.fullmatch(argv[3]):
         return argv[0], argv[1], argv[2], argv[3]
     raise SystemExit(__doc__.split("\n\n")[1])
+
+
+def refused_devices(client: str, work: str = WORK) -> list[str]:
+    """The device ids refused on this box, as the backup runner left them; none if the file is absent."""
+    path = os.path.join(work, "device-refused", f"{client}.json")
+    try:
+        with open(path) as f:
+            ids = json.load(f)
+    except FileNotFoundError:
+        return []
+    if not isinstance(ids, list) or len(ids) > 1000 or not all(isinstance(i, str) and DEVICE_ID.fullmatch(i) for i in ids):
+        raise ValueError("the refused device list is not the expected form")
+    return sorted(set(ids))
 
 
 def customer_outputs(dest: str, env: dict, client: str) -> dict:
@@ -1112,7 +1154,10 @@ MODE_TAGS = {"support": "support", "users": "preflight,config,checks", "backup-n
              # Stock `openclaw update`, then our box settings on the new version.
              "update": "preflight,update,config,checks",
              # The imported state has no backup schedule of ours: backups adds it again.
-             "import": "preflight,backup-jobs,config,backups,checks"}
+             "import": "preflight,backup-jobs,config,backups,checks",
+             # Stock device pairing commands only: no setting changes.
+             "device-list": "preflight,device-jobs", "device-approve": "preflight,device-jobs",
+             "device-reject": "preflight,device-jobs", "device-remove": "preflight,device-jobs"}
 # A read-only mode takes its box lock shared, so read-only runs on one box run together.
 # Every other mode writes and takes it alone.
 READ_MODES = ("roboforge-provider-compare", "check", "health", "roboforge-binding")
@@ -1131,7 +1176,8 @@ def run_gateway(mode: str, client: str, sha: str, maintenance: bool = False, tea
 def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool, made: list, point: str = "") -> int:
     valid_target = client == TEAM_HOST if team else client == MAINTENANCE_HOST if maintenance else BOX_ID.fullmatch(client)
     # A team or maintenance host updates through its reviewed release pin, not this job.
-    base_modes = tuple(m for m in MODES if m not in BACKUP_JOBS and m not in ("update", "support"))
+    base_modes = tuple(m for m in MODES if m not in BACKUP_JOBS and m not in DEVICE_JOBS
+                       and m not in ("update", "support"))
     modes = (*base_modes, "layout", "keys", "tunnel-proof", "tunnel-proof-cleanup") if team else (*base_modes, "keys") if maintenance else MODES
     if mode == "restore" and not POINT.fullmatch(point) or mode != "restore" and point:
         raise SystemExit("invalid Gateway deployment request")
@@ -1424,6 +1470,13 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
             extra.update(openclaw_gateway_backup_job=BACKUP_JOBS[mode], openclaw_gateway_backup_out=out)
             if point:
                 extra["openclaw_gateway_restore_point"] = point
+        if mode in DEVICE_JOBS:
+            out = os.path.join(WORK, "devices", client)
+            shutil.rmtree(out, ignore_errors=True)
+            os.makedirs(out, 0o700)
+            os.chmod(os.path.dirname(out), 0o700)
+            extra.update(openclaw_gateway_device_job=DEVICE_JOBS[mode], openclaw_gateway_device_out=out,
+                         openclaw_gateway_device_id=point, openclaw_gateway_device_refused=refused_devices(client))
         playbook = "playbooks/team-gateway.yml" if team else "playbooks/maintenance-gateway.yml" if maintenance else "playbooks/openclaw-gateway.yml"
         cmd = ["ansible-playbook", playbook, "--extra-vars", json.dumps(extra), *users_args]
         if mode == "check":

@@ -29,7 +29,7 @@ import { AccessError, verifyService } from './access'
 import type { CheckoutEnv } from './checkout'
 import { POINT_KEY } from './routes/backups'
 import { json } from './routes/context'
-import { deviceReport, refusals } from './routes/devices'
+import { DEVICE_KINDS, deviceReport, refusals } from './routes/devices'
 
 export interface RunnerEnv extends CheckoutEnv {
   ACCESS_TEAM_DOMAIN: string
@@ -392,7 +392,8 @@ async function reportBackup(
     }>()
   if (!row) return json({ error: 'not found' }, 404)
   let reportText: string | null = null
-  const listing = row.kind === 'devices' || row.kind === 'device-auto'
+  // Every device job ends with the box's list (platform-backup-runner).
+  const listing = (DEVICE_KINDS as readonly string[]).includes(row.kind)
   if (listing && report !== null) {
     // The devices read: the box's requests and paired computers, checked.
     const list = state !== 'running' ? deviceReport(report) : null

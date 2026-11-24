@@ -93,6 +93,16 @@ class ShortJobs(unittest.TestCase):
         for name in BACKUPS:
             self.assertNotIn(name, listed)
 
+    def test_a_device_job_runs_only_stock_pairing_calls_and_only_in_its_job(self):
+        # platform#1729: no setting, backup or check task; never in a full apply.
+        self.assertNotIn("Run the device job with stock pairing calls", tasks("all"))
+        for mode in ("device-list", "device-approve", "device-reject", "device-remove"):
+            listed = tasks(mode_tags()[mode])
+            for name in ALWAYS + ("The device job is one the role knows", "Run the device job with stock pairing calls"):
+                self.assertIn(name, listed)
+            for name in CONFIG + BACKUPS:
+                self.assertNotIn(name, listed)
+
     def test_no_short_job_touches_the_tunnel_or_the_runtime(self):
         for mode, tags in mode_tags().items():
             listed = tasks(tags)

@@ -130,7 +130,7 @@ async function lastRead(db: D1Database, boxId: string) {
   return db
     .prepare(
       `SELECT report, updated_at FROM backup_requests
-        WHERE box_id = ? AND kind IN ('devices', 'device-auto')
+        WHERE box_id = ? AND kind IN ('devices', 'device-auto', 'device-approve', 'device-refuse', 'device-remove')
           AND report IS NOT NULL
         ORDER BY updated_at DESC LIMIT 1`
     )

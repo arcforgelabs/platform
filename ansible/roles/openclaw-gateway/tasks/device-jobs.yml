@@ -1,0 +1,46 @@
+---
+# Connect a computer (platform#1729): a device job that a person on the box,
+# or the box's Owner or Admin, asked for in the console. The gateway's backup
+# runner starts platform-customer-gateway with one device mode, which sets
+# openclaw_gateway_device_job. Only stock Gateway pairing calls run
+# (files/device-jobs.py): no setting of the box changes.
+- name: The device job is one the role knows
+  ansible.builtin.assert:
+    that:
+      - openclaw_gateway_device_job in ['list', 'approve', 'reject', 'remove']
+      - openclaw_gateway_device_out is match('^/var/lib/platform-customer-gateway/devices/[bc][0-9a-hjkmnp-tv-z]{5}$')
+      - openclaw_gateway_device_job == 'list' or openclaw_gateway_device_id | length > 0
+      - openclaw_gateway_device_id is match('^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32,128})?$')
+      - openclaw_gateway_device_refused | select('match', '^[0-9a-f]{32,128}$') | list | length == openclaw_gateway_device_refused | length
+    fail_msg: "invalid device job"
+    quiet: true
+
+- name: Install the device job script
+  ansible.builtin.copy:
+    src: device-jobs.py
+    dest: /usr/local/libexec/openclaw-device-jobs
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Run the device job with stock pairing calls
+  ansible.builtin.command:
+    argv: >-
+      {{ ['python3', '/usr/local/libexec/openclaw-device-jobs', openclaw_gateway_device_job]
+         + ([openclaw_gateway_device_id] if openclaw_gateway_device_job != 'list' else [])
+         + (['--refused'] + openclaw_gateway_device_refused if openclaw_gateway_device_refused else []) }}
+    chdir: "{{ openclaw_gateway_home }}"
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env | combine({'OPENCLAW_CLI_JSON': openclaw_gateway_cli | to_json}) }}"
+  register: openclaw_gateway_device_result
+  changed_when: openclaw_gateway_device_job != 'list'
+
+# The runner reads this file and sends the cut list to the console.
+- name: Give the device list to the gateway
+  ansible.builtin.copy:
+    content: "{{ openclaw_gateway_device_result.stdout | from_json | to_json }}"
+    dest: "{{ openclaw_gateway_device_out }}/devices.json"
+    mode: "0600"
+  delegate_to: localhost
+  become: false
