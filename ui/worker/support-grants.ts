@@ -232,3 +232,82 @@ export function breakglassDelayMs(minutes: number | null | undefined): number {
     throw new GrantError('invalid breakglass wait')
   return minutes * 60 * 1000
 }
+
+// The levels a customer may set at each scope.
+// Secure Shell stays with the existing support_grant dialog (routes/support.ts).
+export const BOX_LEVELS: readonly Level[] = ['box.user', 'box.admin']
+export const ACCOUNT_LEVELS: readonly Level[] = [
+  'console.view',
+  'account.admin',
+  'account.owner',
+]
+
+// ---- Stored customer grants ----
+// Keycloak keeps a customer or standing grant as one attribute value,
+// support_grants, on the box group (box scope) or on the Organization
+// (account scope). Keycloak 26.8.1 refuses an attribute value longer than
+// 255 characters (proved 24 Nov 2026), so a grant is one short line:
+//   1|level|source|until|at|approver uid|reason
+// The scope comes from where the value is stored. Self-grants and
+// breakglass are never stored here: the console can write these
+// attributes, so the gateway ignores any other source in them.
+export const STORED_SOURCES = ['customer', 'standing'] as const
+export const REASON_MAX = 100
+export const VALUE_MAX = 255
+
+export function encodeGrant(g: Grant): string {
+  if (!(STORED_SOURCES as readonly string[]).includes(g.source))
+    throw new GrantError('only customer and standing grants are stored')
+  if (g.approval.kind === 'yubikey-job')
+    throw new GrantError('invalid approval')
+  const reason = g.reason.trim()
+  if (reason.length > REASON_MAX) throw new GrantError('the reason is too long')
+  const value = [
+    '1',
+    g.level,
+    g.source,
+    g.until ?? '',
+    g.at,
+    g.approval.uid,
+    reason,
+  ].join('|')
+  if (value.length > VALUE_MAX) throw new GrantError('the grant is too long')
+  return value
+}
+
+// One stored value back to a checked grant. A value that does not decode
+// or does not pass checkGrant is refused, never half-read.
+export function decodeGrant(
+  value: string,
+  scope: Scope,
+  now = Date.now()
+): Grant {
+  if (typeof value !== 'string' || value.length > VALUE_MAX)
+    throw new GrantError('invalid stored grant')
+  const parts = value.split('|')
+  if (parts.length < 7 || parts[0] !== '1')
+    throw new GrantError('invalid stored grant')
+  const [, level, source, until, at, uid] = parts
+  const reason = parts.slice(6).join('|')
+  if (!(STORED_SOURCES as readonly string[]).includes(source))
+    throw new GrantError('invalid stored grant')
+  // Only the mirror levels a customer may set at this scope are stored.
+  // A deep-lane line (box.shell) is refused even with a customer source.
+  const stored = scope.kind === 'box' ? BOX_LEVELS : ACCOUNT_LEVELS
+  if (!stored.includes(level as Level))
+    throw new GrantError('invalid stored grant')
+  const lvl = level as Level
+  const grant: Grant = {
+    lane: LEVELS[lvl].lane,
+    level: lvl,
+    scope,
+    source: source as Source,
+    role: LEVELS[lvl].lane === 'deep' ? 'support-deep' : 'support',
+    holders: [],
+    until: until === '' ? null : until,
+    at,
+    reason,
+    approval: { kind: 'customer', uid },
+  }
+  return checkGrant(grant, now)
+}

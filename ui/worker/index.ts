@@ -49,6 +49,7 @@ import { handleStaffAccounts } from './routes/staff-accounts'
 import { handleStaffPeople } from './routes/staff-people'
 import { handleStepUp } from './routes/step-up'
 import { handleSupport } from './routes/support'
+import { handleSupportAccess } from './routes/support-access'
 import { handleTeam } from './routes/team'
 import { handleRunner, type RunnerEnv } from './runner'
 import { handleSignOut } from './sign-out'
@@ -99,6 +100,7 @@ const routes: Route[] = [
   handleTeam,
   handleBoxes,
   handleSupport,
+  handleSupportAccess,
   handleBackups,
   handleDevices,
   handleMeAccount,
