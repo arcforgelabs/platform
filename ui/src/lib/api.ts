@@ -3,6 +3,8 @@ import { useQuery } from '@tanstack/react-query'
 export type Me = {
   email: string
   name: string
+  // The person's Keycloak ID; absent in the demo.
+  uid?: string
   accountsUrl: string | null
   // This sign-in used a second step. Null or absent: not known.
   secondStep?: boolean | null

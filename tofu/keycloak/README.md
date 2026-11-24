@@ -42,7 +42,11 @@ CI). The issuer is `https://accounts.arcforge.au/realms/arcforge`.
 An account is a Keycloak Organization: alias = client ID = account ID
 (`customers/README.md`). Owners and Admins are the Organization's own groups
 `/owners` and `/admins`. A box's user list is `/boxes/<box id>/operate` and
-`/boxes/<box id>/administer`. The console Worker reads these live through
+`/boxes/<box id>/administer`. A box's no-access list is
+`/boxes/<box id>/blocked`: the console hides the box from each person on it
+and refuses them on every box route, and the box users job leaves them out of
+`allowUsers`. Nobody can put an Owner on it, and an Admin can block Users
+only. The console Worker reads these live through
 `console-accounts` and never trusts a role in a token. Find an account with
 `GET /admin/realms/arcforge/organizations?q=alias:<account id>`, then check
 the alias.

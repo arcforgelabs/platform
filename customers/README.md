@@ -98,7 +98,8 @@ boxes:
   admits a person whose `organization` claim holds the account ID: one rule
   per account, the same for all its boxes. Who may use each box is OpenClaw's
   `allowUsers` on that box, from the box's user list in Keycloak (Organization
-  groups `/boxes/<box id>/operate` and `/boxes/<box id>/administer`).
+  groups `/boxes/<box id>/operate` and `/boxes/<box id>/administer`, less
+  anyone on the box's no-access list `/boxes/<box id>/blocked`).
 
 Version 2 is being built in steps. `tofu/customers`, `tofu/estate`, the host
 role and `platform-customer-gateway <mode> <box id>` read it now. An

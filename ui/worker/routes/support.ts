@@ -1,5 +1,5 @@
 // Keycloak is authority. D1 holds asks/history, not an effective host grant.
-import { authorize, HttpError } from '../authz'
+import { authorizeBox, HttpError } from '../authz'
 import { parseClaws } from '../claws'
 import type { SupportGrant } from '../keycloak'
 import { json, type Route } from './context'
@@ -15,7 +15,13 @@ export const handleSupport: Route = async (request, ctx) => {
     (r) => r.name === match[1] && r.account
   )
   if (!record?.account) throw new HttpError(404, 'not found')
-  await authorize(ctx.dir, ctx.identity, record.account, 'boxes.support.manage')
+  await authorizeBox(
+    ctx.dir,
+    ctx.identity,
+    record.account,
+    record.name,
+    'boxes.support.manage'
+  )
   const db = ctx.db
   if (request.method === 'GET') {
     const grant = await ctx.dir.supportGrant(record.account, record.name)

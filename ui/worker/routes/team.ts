@@ -11,7 +11,7 @@
 //   PUT    /api/accounts/:id/signin-rule              {rule}
 import { ACCOUNT_ID } from '../access'
 import { audit } from '../audit'
-import { HttpError, authorize, mayRemove } from '../authz'
+import { HttpError, authorize, blockedPath, mayRemove } from '../authz'
 import { parseClaws } from '../claws'
 import {
   ConflictError,
@@ -73,17 +73,32 @@ async function team(ctx: RouteContext, id: string) {
       seatsIncluded: null,
     })
   }
-  const boxes = await boxesOf(ctx, id)
+  // A box the caller is blocked from is gone for them (authz.ts).
+  const all = await boxesOf(ctx, id)
+  const blockedOf = new Map<string, string[]>()
+  for (const b of all)
+    blockedOf.set(b.id, await dir.groupMemberIds(id, blockedPath(b.id)))
+  const boxes = all.filter(
+    (b) => role === 'owner' || !blockedOf.get(b.id)!.includes(ctx.identity.uid!)
+  )
   const onBox = new Map<string, string[]>()
-  for (const b of boxes)
+  const noAccess = new Map<string, string[]>()
+  for (const b of boxes) {
     for (const u of await dir.boxUsers(id, b.id))
       onBox.set(u.uid, [...(onBox.get(u.uid) ?? []), b.id])
+    for (const uid of blockedOf.get(b.id)!)
+      noAccess.set(uid, [...(noAccess.get(uid) ?? []), b.id])
+  }
   const invites = await dir.invitations(id)
   return json({
     role,
     signinRule,
     members: [
-      ...members.map((m) => ({ ...m, boxes: onBox.get(m.uid) ?? [] })),
+      ...members.map((m) => ({
+        ...m,
+        boxes: onBox.get(m.uid) ?? [],
+        blockedFrom: noAccess.get(m.uid) ?? [],
+      })),
       ...invites.map((i) => ({
         inviteId: i.id,
         uid: null,
