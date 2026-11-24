@@ -1,0 +1,1 @@
+import{i as e}from"./index-BZUx4Dib.js";var t=e;export{t as component};

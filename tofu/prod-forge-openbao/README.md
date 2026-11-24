@@ -292,5 +292,14 @@ That failure is the finding this change exists for. Then:
 3. Check `bao operator raft list-peers` shows five voters again.
 4. Apply again. The plan shows only the missing assignment.
 
-The way back is a plan that removes the group: membership ends, and no host
-moves or restarts.
+Before the apply, compare `host_uuid` of the five voters with a read-only
+token (`GET /v4/linode/instances/<id>`). Five different values mean no
+assignment can be refused. Two the same: ask Linode to move one first, so the
+apply does not stop half done.
+
+The way back is a pull request that removes the group and its assignments.
+Keep `placement_group_externally_managed = true` on the voters while any
+assignment exists. `platform-reviewed-apply` refuses deletes, so that pull
+request also lists the six addresses in its `RETIRED` rows for this stack, or a
+person runs `platform-tofu destroy-target` under its own Deploy record. A Linode
+that leaves a group keeps its host: nothing moves or restarts.

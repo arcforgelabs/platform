@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { getRouteApi } from '@tanstack/react-router'
+import { Unlink } from 'lucide-react'
 import { toast } from 'sonner'
 import {
   type MeAccount,
@@ -276,6 +277,7 @@ function Account({ a }: { a: MeAccount }) {
                   })
                 }
               >
+                <Unlink />
                 Unlink
               </Button>
             ) : (

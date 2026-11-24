@@ -1,6 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { expect, test } from '@playwright/test'
 import {
+  CONSOLE,
+  KC,
+  admin,
+  adminToken,
   expectConsole,
   freshPage,
   lastMailLink,
@@ -95,5 +99,60 @@ test.describe('with sign-up on', () => {
       await p.getByRole('button', { name: 'Continue' }).click()
       await expect(p.getByText('Email already exists.')).toBeVisible()
     })
+  })
+
+  // An account invite runs under Keycloak's built-in `account` client. When
+  // the person opens the email check link in a new tab, the old "Check your
+  // email" tab follows to the console. Before the theme fix it went to a
+  // Keycloak restart link and showed "Invalid parameter: redirect_uri"
+  // (Eli, 23 Nov 2026).
+  test('an invite sign-up: the old tab follows the email check to the console', async ({
+    browser,
+  }) => {
+    const email = `e2e-${randomUUID().slice(0, 8)}@example.test`
+    const pw = `pw-${randomUUID()}`
+    const alias = `e2e${randomUUID().slice(0, 8)}`
+    const made = await admin('/organizations', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: alias,
+        alias,
+        enabled: true,
+        redirectUrl: CONSOLE,
+        domains: [{ name: `${alias}.test` }],
+      }),
+    })
+    expect(made.status).toBe(201)
+    const orgId = made.headers.get('location')!.split('/').pop()!
+    // invite-user takes a form, not JSON, so this call skips admin().
+    const invited = await fetch(
+      `${KC}/admin/realms/arcforge/organizations/${orgId}/members/invite-user`,
+      {
+        method: 'POST',
+        body: new URLSearchParams({ email }),
+        headers: { authorization: `Bearer ${await adminToken()}` },
+      }
+    )
+    expect(invited.status).toBe(204)
+
+    const first = await freshPage(browser)
+    await first.goto(await lastMailLink(email))
+    await expect(
+      first.getByRole('heading', { name: 'Create your account' })
+    ).toBeVisible()
+    await first.getByRole('button', { name: 'Continue' }).click()
+    await first.getByLabel('New Password').fill(pw)
+    await first.getByLabel('Confirm password').fill(pw)
+    await first.getByRole('button', { name: 'Submit' }).click()
+    await expect(
+      first.getByRole('heading', { name: 'Check your email' })
+    ).toBeVisible()
+
+    const second = await first.context().newPage()
+    await second.goto(await lastMailLink(email))
+    await expectConsole(second)
+
+    await first.waitForURL((u) => u.href.startsWith(CONSOLE))
+    await expect(first.getByText('Invalid parameter')).toHaveCount(0)
   })
 })

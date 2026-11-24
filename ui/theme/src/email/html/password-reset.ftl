@@ -1,4 +1,4 @@
 <#import "template.ftl" as layout>
-<@layout.emailLayout title=msg("passwordResetSubject") button=msg("arcButton.UPDATE_PASSWORD") link=link>
-${kcSanitize(msg("arcLinkWorks", linkExpirationFormatter(linkExpiration)))?no_esc}
+<#include "expiry.ftl">
+<@layout.emailLayout title=msg("passwordResetSubject") button=msg("arcButton.UPDATE_PASSWORD") link=link note=msg("arcLinkExpires", arcExpiry(linkExpiration))>
 </@layout.emailLayout>
