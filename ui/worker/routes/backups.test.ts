@@ -102,11 +102,13 @@ const dir = {
   },
   roleOf: async (account: string, uid: string) =>
     account === 'cqrs00' ? (roles[uid] ?? null) : null,
-  inGroup: async () => false,
+  inGroup: async (_a: string, uid: string, path: string) =>
+    blockedNow.has(`${path}:${uid}`),
   accountsOf: async (uid: string) =>
     roles[uid] ? [{ id: 'cqrs00', name: 'Quarry', role: roles[uid] }] : [],
 } as unknown as AccountsDirectory
 let supportGrant: unknown = null
+const blockedNow = new Set<string>()
 
 const env = (over: Partial<Env> = {}): Env =>
   ({
@@ -214,6 +216,18 @@ describe('backup routes', () => {
       })
     }
     expect(await (await call(USER, '/api/backups')).json()).toEqual([])
+  })
+
+  it('leaves out a box the Admin is blocked from', async () => {
+    blockedNow.add(`boxes/b4x9tz/blocked:${ADMIN}`)
+    try {
+      const boxes = (await (
+        await call(ADMIN, '/api/backups')
+      ).json()) as Listed[]
+      expect(boxes.map((b) => b.claw)).toEqual(['cqrs00'])
+    } finally {
+      blockedNow.clear()
+    }
   })
 
   it('reports import unavailable without archive storage and rejects the upload', async () => {

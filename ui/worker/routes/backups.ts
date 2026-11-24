@@ -28,7 +28,7 @@
 // (migrations/0011_box_update_jobs.sql), so it never races a backup. Owners
 // and Admins of the box's account may do this; a User may not.
 import { audit } from '../audit'
-import { authorizeBox, HttpError } from '../authz'
+import { authorizeBox, blockedFrom, HttpError } from '../authz'
 import { parseClaws, type ClawRecord } from '../claws'
 import { json, type Route, type RouteContext } from './context'
 
@@ -314,8 +314,16 @@ async function list(ctx: RouteContext, db: D1Database): Promise<Response> {
       .filter((a) => a.role === 'owner' || a.role === 'admin')
       .map((a) => a.id)
   )
-  const boxes = parseClaws(await ctx.claws.get('claws'))
-    .filter((r) => r.account && managed.has(r.account))
+  const mine = parseClaws(await ctx.claws.get('claws')).filter(
+    (r) => r.account && managed.has(r.account)
+  )
+  // A box the caller is blocked from is gone for them (authz.ts). An Owner
+  // is never on a no-access list.
+  const blocked = await Promise.all(
+    mine.map((r) => blockedFrom(ctx.dir!, r.account!, r.name, ctx.identity.uid))
+  )
+  const boxes = mine
+    .filter((_, i) => !blocked[i])
     .sort((a, b) => (a.label || a.name).localeCompare(b.label || b.name))
   const out = []
   for (const r of boxes) {

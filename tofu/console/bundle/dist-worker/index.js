@@ -23260,18 +23260,25 @@ var handleAccounts = /* @__PURE__ */ __name((request, ctx) => accountsRoute((c) 
 // worker/routes/activity.ts
 var PATH = /^\/api\/accounts\/([a-z0-9]{6})\/activity$/;
 var STAFF_ACTIONS = /* @__PURE__ */ new Set(["grant.set", "grant.remove", "order.adopt"]);
+var BOX_TARGET = /^([bc][0-9a-hjkmnp-tv-z]{5})(?:\/|$)/;
 var handleActivity = /* @__PURE__ */ __name(async (request, ctx) => {
   const m = PATH.exec(ctx.url.pathname);
   if (!m) return null;
   const id = m[1];
   if (!ACCOUNT_ID.test(id) || !ctx.dir) return json({ error: "not found" }, 404);
-  await authorize(ctx.dir, ctx.identity, id, "members.invite");
+  const role = await authorize(ctx.dir, ctx.identity, id, "members.invite");
   if (request.method !== "GET")
     return json({ error: "method not allowed" }, 405);
   if (!ctx.db) return json({ activity: [] });
   const rows2 = (await ctx.db.prepare(
     "SELECT actor_uid, action, target, at FROM account_audit WHERE account_id = ? ORDER BY at DESC, id DESC LIMIT 50"
   ).bind(id).all()).results;
+  const hidden = /* @__PURE__ */ new Set();
+  if (role !== "owner") {
+    for (const box of new Set(rows2.map((r) => r.target.match(BOX_TARGET)?.[1])))
+      if (box && await blockedFrom(ctx.dir, id, box, ctx.identity.uid))
+        hidden.add(box);
+  }
   const names = /* @__PURE__ */ new Map();
   for (const p of await ctx.dir.members(id)) names.set(p.uid, p.name);
   const staff = /* @__PURE__ */ new Map();
@@ -23279,7 +23286,7 @@ var handleActivity = /* @__PURE__ */ __name(async (request, ctx) => {
     for (const p of await ctx.dir.members(ctx.staffAccount))
       staff.set(p.uid, p.name.split(" ")[0]);
   return json({
-    activity: rows2.map((r) => {
+    activity: rows2.filter((r) => !hidden.has(r.target.match(BOX_TARGET)?.[1] ?? "")).map((r) => {
       const byStaff = r.action.startsWith("staff.") || STAFF_ACTIONS.has(r.action) || staff.has(r.actor_uid) && !names.has(r.actor_uid);
       const who = byStaff ? `Arc Forge support${staff.get(r.actor_uid) ? ` (${staff.get(r.actor_uid)})` : ""}` : names.get(r.actor_uid) ?? "A former member";
       const target = r.target.replace(
@@ -23704,7 +23711,13 @@ async function list(ctx, db) {
   const managed = new Set(
     (await ctx.dir.accountsOf(ctx.identity.uid)).filter((a) => a.role === "owner" || a.role === "admin").map((a) => a.id)
   );
-  const boxes = parseClaws(await ctx.claws.get("claws")).filter((r) => r.account && managed.has(r.account)).sort((a, b) => (a.label || a.name).localeCompare(b.label || b.name));
+  const mine = parseClaws(await ctx.claws.get("claws")).filter(
+    (r) => r.account && managed.has(r.account)
+  );
+  const blocked = await Promise.all(
+    mine.map((r) => blockedFrom(ctx.dir, r.account, r.name, ctx.identity.uid))
+  );
+  const boxes = mine.filter((_, i) => !blocked[i]).sort((a, b) => (a.label || a.name).localeCompare(b.label || b.name));
   const out = [];
   for (const r of boxes) {
     const seen = await db.prepare("SELECT state, points FROM box_backups WHERE box_id = ?").bind(r.name).first();

@@ -8,6 +8,7 @@ const OWNER = '11111111-1111-4111-8111-111111111111'
 const USER = '22222222-2222-4222-8222-222222222222'
 const SAM = '33333333-3333-4333-8333-333333333333'
 const GONE = '44444444-4444-4444-8444-444444444444'
+const ADMIN = '55555555-5555-4555-8555-555555555555'
 const ORIGIN = 'https://console.example'
 
 const rows = [
@@ -21,14 +22,22 @@ const rows = [
     at: 2,
   },
   { actor_uid: GONE, action: 'signin.rule.set', target: 'none', at: 1 },
+  { actor_uid: OWNER, action: 'box.block', target: `b4x9tz/${ADMIN}`, at: 0 },
 ]
 
 async function call(uid: string, method = 'GET') {
   const seen: unknown[] = []
-  const customer: Record<string, Role> = { [OWNER]: 'owner', [USER]: 'member' }
+  const customer: Record<string, Role> = {
+    [OWNER]: 'owner',
+    [ADMIN]: 'admin',
+    [USER]: 'member',
+  }
   const dir = {
     roleOf: async (account: string, who: string) =>
       account === 'cqrs00' ? (customer[who] ?? null) : null,
+    // The Admin is on box b4x9tz's no-access list.
+    inGroup: async (_a: string, who: string, path: string) =>
+      who === ADMIN && path === 'boxes/b4x9tz/blocked',
     members: async (account: string) =>
       account === STAFF
         ? [{ uid: SAM, name: 'Samuel Rodda', email: 's@x', role: 'owner' }]
@@ -114,7 +123,21 @@ describe('account activity', () => {
         by: 'A former member',
         staff: false,
       },
+      {
+        at: 0,
+        action: 'box.block',
+        target: `b4x9tz/${ADMIN}`,
+        by: 'Pat Lee',
+        staff: false,
+      },
     ])
+  })
+
+  it('hides the rows about a box from an Admin blocked from it', async () => {
+    const { status, body } = await call(ADMIN)
+    expect(status).toBe(200)
+    expect(body.activity).toHaveLength(5)
+    expect(JSON.stringify(body.activity)).not.toContain('b4x9tz')
   })
 
   it('is for Owners and Admins only', async () => {
