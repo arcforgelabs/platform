@@ -20,6 +20,12 @@ locals {
   # physical host carries two of them (host fault 17 Nov 2026). Only the live
   # cluster gets it; the drill workspace has one host and no group.
   spread = terraform.workspace == "default" && var.label == "prod-forge-openbao"
+
+  # Each live voter's Linode host, from the refresh: label => host_uuid.
+  voter_hosts = local.spread ? merge(
+    { (var.label) = linode_instance.openbao.host_uuid },
+    { for k, v in linode_instance.raft_node : k => v.host_uuid },
+  ) : {}
 }
 
 # A one-off key to join the tailnet, tagged tag:openbao. It is single use,
@@ -228,6 +234,18 @@ resource "linode_placement_group" "voters" {
   region                 = var.region
   placement_group_type   = "anti_affinity:local"
   placement_group_policy = "strict"
+
+  lifecycle {
+    # The host check (Deploy #1738, step 0): every voter must be on its own
+    # Linode host before the group exists. Linode would refuse a voter that
+    # shares a host, and the apply would stop half done. This check fails
+    # the plan first, so nothing is written. host_uuid comes from the refresh
+    # of each voter. It names the labels that share a host, never the host.
+    precondition {
+      condition     = length(distinct(values(local.voter_hosts))) == length(local.voter_hosts)
+      error_message = "Voters share a Linode host: ${join(", ", [for h in distinct(values(local.voter_hosts)) : join(" + ", sort([for k, v in local.voter_hosts : k if v == h])) if length([for k, v in local.voter_hosts : k if v == h]) > 1])}. Ask Linode support to move one of each pair, then plan again (README.md, Voter spread)."
+    }
+  }
 }
 
 # Membership is a separate resource, so joining the group is an in-place API

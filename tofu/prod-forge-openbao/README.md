@@ -282,20 +282,20 @@ is an API call on the existing Linode: it does not replace a host or its Raft
 data, and the plan shows no change to `linode_instance`. The group costs
 nothing. The token needs `linodes:read_write`, which the apply token has.
 
-Strict means Linode refuses an assignment that breaks the rule. So when two
-voters already share a host, the apply adds the others and fails on that one.
-That failure is the finding this change exists for. Then:
+Strict means Linode refuses an assignment that breaks the rule. The host
+check above stops the plan before that can happen. When it fails:
 
-1. Leave the voters that joined in the group.
+1. Record the labels it names on the Deploy record.
 2. Ask Linode support to move the refused voter to another host (a migration
    restarts it; its unseal is automatic through the transit unseal box).
 3. Check `bao operator raft list-peers` shows five voters again.
-4. Apply again. The plan shows only the missing assignment.
+4. Plan again. The host check passes, then apply.
 
-Before the apply, compare `host_uuid` of the five voters with a read-only
-token (`GET /v4/linode/instances/<id>`). Five different values mean no
-assignment can be refused. Two the same: ask Linode to move one first, so the
-apply does not stop half done.
+The plan checks the hosts first. A precondition on the group compares the
+`host_uuid` of the five voters, read in the refresh. When two voters share a
+host, the plan fails and names them, before anything is written, so the apply
+cannot stop half done. The same check runs on every later plan of this stack:
+a plan that fails on it means Linode has put two voters on one host again.
 
 The way back is a pull request that removes the group and its assignments.
 Keep `placement_group_externally_managed = true` on the voters while any
