@@ -36,6 +36,7 @@ import {
 import { handleAccounts } from './routes/accounts'
 import { handleActivity } from './routes/activity'
 import { claimAdoptedOrders, handleAdoptions } from './routes/adoptions'
+import { handleAppearance } from './routes/appearance'
 import { handleBackups, IMPORT_PART, IMPORT_PART_BYTES } from './routes/backups'
 import { handleBilling } from './routes/billing'
 import { boxesOn, handleBoxes } from './routes/boxes'
@@ -105,6 +106,7 @@ const routes: Route[] = [
   handleDevices,
   handleMeAccount,
   handleLocalGateways,
+  handleAppearance,
 ]
 
 const MAX_BODY = 8 * 1024
