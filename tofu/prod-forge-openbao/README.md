@@ -10,6 +10,7 @@ US$12 a month.
 | `linode_firewall.openbao` | Inbound: drop everything. Outbound: open (apt, Tailscale, the OpenBao release, R2). Attached through the instance's `firewall_id`, so it is in place at first boot |
 | `tailscale_tailnet_key.join` | A single-use, pre-approved key tagged `tag:openbao` that expires after one hour. The host uses it at first boot |
 | `linode_instance.raft_node`, `linode_firewall.raft_node`, `tailscale_tailnet_key.raft_node` | Nodes prod-forge-openbao-2 and -3 (#742), then -4 and -5 (five voters, as the OpenBao docs recommend; US$12 a month each): same 2GB Sydney shape, one single-use join key each, inbound DROP, gateway deploy key only. Default workspace and production label only; never in the drill |
+| `linode_placement_group.voters`, `linode_placement_group_assignment.voter` | One strict anti-affinity placement group, `prod-forge-openbao-voters`, with the five voters in it: no physical host carries two of them. Free. Default workspace and production label only; never in the drill. See [Voter spread](#voter-spread) |
 | `linode_instance.unseal`, `linode_firewall.unseal`, `tailscale_tailnet_key.unseal` | The transit unseal box `prod-forge-openbao-unseal` (#675): Nanode 1GB (`g6-nanode-1`), US$5 a month, the same shape as the main host, tag `tag:openbao-unseal`. Default workspace only (`unseal_box`, default `true`); the drill workspace never makes one |
 
 The stack builds the host and nothing inside it. At first boot, cloud-init
@@ -262,3 +263,34 @@ Two limits, on purpose:
 - The new drill tag changes only the drill's join key. A drill host that is
   already running keeps `tag:openbao`. Check that no drill host runs before
   this stack and `tofu/tailscale` are applied.
+
+## Voter spread
+
+The vault stays open while three of its five voters run. On 17 Nov 2026 one
+Linode host fault stopped prod-forge-gateway for about 40 minutes. If one host
+carried three voters, the same fault would close the vault.
+
+`linode_placement_group.voters` is a strict `anti_affinity:local` group in
+Sydney. Linode keeps each member in a different fault domain, and Linode also
+limits how many members get planned maintenance at the same time. Sydney
+allows five Linodes in a strict group, the exact voter count, so the unseal
+box stays out. A sixth voter needs a second group or a new region.
+
+Membership is `linode_placement_group_assignment.voter`, one per voter, and
+each voter sets `placement_group_externally_managed = true`. Joining the group
+is an API call on the existing Linode: it does not replace a host or its Raft
+data, and the plan shows no change to `linode_instance`. The group costs
+nothing. The token needs `linodes:read_write`, which the apply token has.
+
+Strict means Linode refuses an assignment that breaks the rule. So when two
+voters already share a host, the apply adds the others and fails on that one.
+That failure is the finding this change exists for. Then:
+
+1. Leave the voters that joined in the group.
+2. Ask Linode support to move the refused voter to another host (a migration
+   restarts it; its unseal is automatic through the transit unseal box).
+3. Check `bao operator raft list-peers` shows five voters again.
+4. Apply again. The plan shows only the missing assignment.
+
+The way back is a plan that removes the group: membership ends, and no host
+moves or restarts.
