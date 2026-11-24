@@ -470,14 +470,16 @@ class LookupModule(LookupBase):
                 for item in tools + [dict(t, dir='sbin', mode='0755') for t in scripts])
             shelf = sha256(manifest.encode()).hexdigest()[:40]
         if name == 'c235hc-gateway-batch-12':
-            # From the batch-11 shelf f9979d93 (shelf 2cb5e8f8), for the hooks name of the boxes built before
-            # every box had one (#1783). platform-reviewed-apply: main's copy (the batch-10
-            # bytes plus only #1783): the hooks apply also takes 1 add and 0 change (the
-            # DNS record only, no tunnel change), and the shared tofu/customers apply may
-            # create the one hooks DNS record of c0test. The operator route does not change.
+            # From the batch-11 shelf f9979d93 (shelf f50c8f29). platform-reviewed-apply: main's copy, the batch-10
+            # bytes plus only:
+            # - #1676 (from #1787): the c235hc server ID repair accepts new output fields that
+            #   are empty, and names removed, new non-empty or changed fields, never values;
+            # - #1783/#1789: the hooks apply also takes 1 add and 0 change (the DNS record
+            #   only, no tunnel change), and the shared tofu/customers apply may create the
+            #   one hooks DNS record of c0test. The operator route does not change.
             release = role / 'releases' / name
             changed = {
-                'platform-reviewed-apply': '79925e32507d628c7300061ccc1695e3c2cd26cec3ef2e743c042a8c60ba4d79',
+                'platform-reviewed-apply': '08b182900f5cef942aaffd3ed92c61db6a6f754f2ff493434edc8240620b43e8',
             }
             previous = shelf
             previous_checksums = {key: sha256(Path(paths[key]).read_bytes()).hexdigest() for key in changed}
