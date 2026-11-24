@@ -254,6 +254,11 @@ run "console_account_page_acts_as_the_person" {
   }
 
   assert {
+    condition     = keycloak_openid_client.me_account[0].valid_post_logout_redirect_uris == toset(["https://platform.arcforge.au/auth/signed-out"])
+    error_message = "After sign-out, Keycloak returns only to the console's sign-out route."
+  }
+
+  assert {
     condition     = toset(keys(keycloak_generic_role_mapper.me_account)) == toset(["view-profile", "manage-account", "manage-account-links"])
     error_message = "The token holds only the stock account page roles: no admin role."
   }

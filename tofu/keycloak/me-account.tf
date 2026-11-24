@@ -5,7 +5,7 @@
 # me-account.ts). The token holds only the account roles a person already
 # has for the stock account page, so the console can do no more than that
 # page: no admin role, and no secret (a public client, PKCE S256 required,
-# one exact return address).
+# one exact return address, one exact sign-out return address).
 resource "keycloak_openid_client" "me_account" {
   count = var.account_page_hostname == "" ? 0 : 1
 
@@ -21,8 +21,10 @@ resource "keycloak_openid_client" "me_account" {
   pkce_code_challenge_method   = "S256"
   full_scope_allowed           = false
 
-  valid_redirect_uris             = ["https://${var.account_page_hostname}/api/me/account/done"]
-  valid_post_logout_redirect_uris = []
+  valid_redirect_uris = ["https://${var.account_page_hostname}/api/me/account/done"]
+  # Console sign-out (ui/worker/sign-out.ts): Keycloak ends the person's
+  # session, then sends the browser back here to end the Access session too.
+  valid_post_logout_redirect_uris = ["https://${var.account_page_hostname}/auth/signed-out"]
   web_origins                     = []
 }
 
