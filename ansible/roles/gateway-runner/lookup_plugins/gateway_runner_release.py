@@ -402,18 +402,17 @@ class LookupModule(LookupBase):
                 for item in tools + [dict(t, dir='sbin', mode='0755') for t in scripts])
             shelf = sha256(manifest.encode()).hexdigest()[:40]
         if name == 'c235hc-gateway-batch-9':
-            # From the batch-8 shelf 8cdcc7a7, for orders that take the promoted cut (#1758):
-            # - platform-order-runner: main's copy (pin the cut; stage 5 at the live
-            #   tofu/console code; code from the cut, customers/ from the order's commit);
-            # - platform-customer-gateway: the batch-8 bytes plus only the `--data <commit>`
-            #   form of apply and restore-test. The operator route does not change.
+            # The batch-8 shelf 8cdcc7a7 plus platform-reviewed-apply: the batch-7 bytes plus
+            # only the hooks DNS create allowing provider-computed unknowns (id, created_on);
+            # its name, type, proxied and content must stay known (Deploy #1722 refused the
+            # real cw42km plan with "unknown values"). The operator route does not change.
+            # batch-8 was never installed, so this installs over the batch-7 shelf 459d435b
+            # (`previous` from the batch-8 step) and checks both changed files against it.
             release = role / 'releases' / name
             changed = {
-                'platform-order-runner': '95f578bf8b391d14561a9514bedffeb39f482ffba532f85f0e26f3d924ef7e3c',
-                'platform-customer-gateway': '3dedf144318d133237c9b11373f67ea65f6987d605f245aa69caf8313fc89991',
+                'platform-reviewed-apply': '6fe9f2884f75ecd3ec93da5de7f6689dd1286b3afd49b13eed9b14ae1823d787',
             }
-            previous = shelf
-            previous_checksums = {key: sha256(Path(paths[key]).read_bytes()).hexdigest() for key in changed}
+            previous_checksums.update({key: sha256(Path(paths[key]).read_bytes()).hexdigest() for key in changed})
             for key, digest in changed.items():
                 path = release / key
                 if sha256(path.read_bytes()).hexdigest() != digest:

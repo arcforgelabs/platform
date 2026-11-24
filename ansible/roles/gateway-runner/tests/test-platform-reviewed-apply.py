@@ -787,7 +787,7 @@ INGRESS = [
 HOOK = {"hostname": HOST, "path": "^/hubspot/webhook$", "service": "http://localhost:18789", "origin_request": None}
 
 
-def hooks_plan(ingress=None, dns=None, extra=()):
+def hooks_plan(ingress=None, dns=None, extra=(), dns_unknown=None):
     tunnel = {"account_id": "a", "tunnel_id": "t", "config": {"ingress": INGRESS, "warp_routing": None}}
     after = copy.deepcopy(tunnel)
     after["config"]["ingress"] = ingress if ingress is not None else INGRESS[:2] + [HOOK] + INGRESS[2:]
@@ -798,7 +798,7 @@ def hooks_plan(ingress=None, dns=None, extra=()):
         row(EDGE + "cloudflare_zero_trust_tunnel_cloudflared.gateway", ["no-op"]),
         *extra,
     ]
-    rows[0]["change"].update({"before": None, "after": record, "after_unknown": {}})
+    rows[0]["change"].update({"before": None, "after": record, "after_unknown": dns_unknown or {}})
     rows[1]["change"].update({"before": tunnel, "after": after, "after_unknown": {}})
     return plan(*rows)
 
@@ -815,6 +815,11 @@ class HooksApply(unittest.TestCase):
         for r in server["resource_changes"]:
             r["address"] = r["address"].replace("team_cloud", "team_server")
         self.assertEqual(ra.hooks_counts(server, self.stack), (1, 1))
+
+    def test_a_new_dns_record_may_have_computed_fields(self):
+        # 24 Nov: a real create plan has id, created_on and modified_on unknown until apply.
+        computed = {"id": True, "created_on": True, "modified_on": True, "meta": True, "settings": {}}
+        self.assertEqual(ra.hooks_counts(hooks_plan(dns_unknown=computed), self.stack), (1, 1))
 
     def test_another_box_row_or_change_is_refused(self):
         other = hooks_plan()
@@ -846,6 +851,8 @@ class HooksApply(unittest.TestCase):
         unknown = hooks_plan()
         unknown["resource_changes"][1]["change"]["after_unknown"] = {"config": {"ingress": [True]}}
         cases["unknown"] = unknown
+        for field in ("name", "type", "proxied", "content"):
+            cases[f"dns {field} unknown"] = hooks_plan(dns_unknown={"id": True, field: True})
         for name, shown in cases.items():
             with self.subTest(name), self.assertRaises(ra.Refused):
                 ra.hooks_counts(shown, self.stack)

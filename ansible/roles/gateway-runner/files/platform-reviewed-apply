@@ -367,16 +367,20 @@ def hooks_counts(plan: dict, stack: str) -> tuple[int, int]:
             continue
         prefix = edge.match(address)
         after, before = body.get("after"), body.get("before")
-        if unknown(body.get("after_unknown")):
-            raise Refused(f"the hooks plan has unknown values for {address}")
+        later = body.get("after_unknown") or {}
         if (actions == ["create"] and prefix and row.get("type") == "cloudflare_dns_record"
                 and address == prefix[0] + f'cloudflare_dns_record.gateway["{host}"]'):
-            if (not isinstance(after, dict) or after.get("name") != host or after.get("type") != "CNAME"
+            # A new record always has provider-computed fields (id, created_on,
+            # and so on) unknown until apply. Only the four checked fields must be known.
+            if (not isinstance(later, dict) or any(unknown(later.get(k)) for k in ("name", "type", "proxied", "content"))
+                    or not isinstance(after, dict) or after.get("name") != host or after.get("type") != "CNAME"
                     or after.get("proxied") is not True
                     or not str(after.get("content", "")).endswith(".cfargotunnel.com")):
                 raise Refused(f"the hooks DNS record {address} is not a proxied CNAME to the box tunnel")
             add += 1
             continue
+        if unknown(later):
+            raise Refused(f"the hooks plan has unknown values for {address}")
         if (actions == ["update"] and prefix and row.get("type") == "cloudflare_zero_trust_tunnel_cloudflared_config"
                 and address == prefix[0] + "cloudflare_zero_trust_tunnel_cloudflared_config.gateway"):
             if not isinstance(before, dict) or not isinstance(after, dict):
