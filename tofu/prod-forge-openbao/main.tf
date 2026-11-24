@@ -15,6 +15,17 @@ locals {
   # The transit unseal box exists once, for the live cluster only. The
   # restore-drill workspace (label prod-forge-openbao-drill) never makes one.
   unseal = var.label == "prod-forge-openbao" && var.unseal_box ? toset(["prod-forge-openbao-unseal"]) : toset([])
+
+  # The live voters share one strict anti-affinity placement group, so no
+  # physical host carries two of them (host fault 17 Nov 2026). Only the live
+  # cluster gets it; the drill workspace has one host and no group.
+  spread = terraform.workspace == "default" && var.label == "prod-forge-openbao"
+
+  # Each live voter's Linode host, from the refresh: label => host_uuid.
+  voter_hosts = local.spread ? merge(
+    { (var.label) = linode_instance.openbao.host_uuid },
+    { for k, v in linode_instance.raft_node : k => v.host_uuid },
+  ) : {}
 }
 
 # A one-off key to join the tailnet, tagged tag:openbao. It is single use,
@@ -53,6 +64,10 @@ resource "linode_instance" "openbao" {
   authorized_keys = [trimspace(var.gateway_ssh_public_key)]
 
   backups_enabled = false # Raft snapshots go to R2 every hour instead.
+
+  # linode_placement_group_assignment.voter owns the group membership, so a
+  # group change never touches the host itself.
+  placement_group_externally_managed = true
 
   # The firewall is attached when the Linode is created, so the host is never
   # reachable from the internet, not even during first boot.
@@ -176,6 +191,8 @@ resource "linode_instance" "raft_node" {
   backups_enabled = false
   firewall_id     = linode_firewall.raft_node[each.key].id
 
+  placement_group_externally_managed = true
+
   metadata {
     user_data = base64encode(templatefile("${path.module}/cloud-init.yaml.tftpl", {
       hostname               = each.key
@@ -201,4 +218,45 @@ resource "linode_firewall" "raft_node" {
   tags            = ["prod", "openbao", "platform"]
   inbound_policy  = "DROP"
   outbound_policy = "ACCEPT"
+}
+
+# Voter spread: one strict anti-affinity placement group for the five Raft
+# voters. The vault stays open while three of five run, so no single host may
+# carry two voters. Strict means Linode refuses a member that would break the
+# rule, so a refused assignment means Linode must first move that Linode
+# (README.md, Voter spread). Sydney allows five Linodes in a strict group: the
+# exact voter count. The unseal box stays out: it is not a voter, and a sixth
+# member would not fit. Free of charge.
+resource "linode_placement_group" "voters" {
+  count = local.spread ? 1 : 0
+
+  label                  = "prod-forge-openbao-voters"
+  region                 = var.region
+  placement_group_type   = "anti_affinity:local"
+  placement_group_policy = "strict"
+
+  lifecycle {
+    # The host check (Deploy #1738, step 0): every voter must be on its own
+    # Linode host before the group exists. Linode would refuse a voter that
+    # shares a host, and the apply would stop half done. This check fails
+    # the plan first, so nothing is written. host_uuid comes from the refresh
+    # of each voter. It names the labels that share a host, never the host.
+    precondition {
+      condition     = alltrue([for h in values(local.voter_hosts) : h != null && h != ""])
+      error_message = "A voter has no Linode host in the refresh: ${join(", ", sort([for k, v in local.voter_hosts : k if v == null || v == ""]))}. The host check cannot run; plan again later."
+    }
+    precondition {
+      condition     = length(distinct(values(local.voter_hosts))) == length(local.voter_hosts)
+      error_message = "Voters share a Linode host: ${join(", ", [for h in distinct(values(local.voter_hosts)) : join(" + ", sort([for k, v in local.voter_hosts : k if v == h])) if length([for k, v in local.voter_hosts : k if v == h]) > 1])}. Ask Linode support to move voters until each is on its own host, then plan again (README.md, Voter spread)."
+    }
+  }
+}
+
+# Membership is a separate resource, so joining the group is an in-place API
+# call: it never replaces a voter or its Raft data.
+resource "linode_placement_group_assignment" "voter" {
+  for_each = local.spread ? setunion(toset([var.label]), local.raft_nodes) : toset([])
+
+  placement_group_id = linode_placement_group.voters[0].id
+  linode_id          = each.key == var.label ? linode_instance.openbao.id : linode_instance.raft_node[each.key].id
 }

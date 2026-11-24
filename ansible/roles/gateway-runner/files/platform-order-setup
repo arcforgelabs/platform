@@ -95,7 +95,8 @@ input, at most 8192 bytes, and goes to place-key on its input; place-key
 checks its form and writes it. The caller names a slot (KEY_SLOTS), never a
 file or a name. place-key refuses a slot that holds a key; replace-key
 writes over it. remove-key takes the one-time Vultr owner key out again
-(tofu/vultr-identities README, step 6). These three take no commit: they run
+(tofu/vultr-identities README, step 6), only once Vultr refuses it: Samuel
+turns the key off in the console first, and a key that still works stays. These three take no commit: they run
 the installed place-key and read no source. Samuel, 14 November 2026, on
 keys in these jobs and not through OpenBao for this order: "you can do it in
 the jobs for this order of root. That's fine with me, so long as the result
@@ -196,6 +197,11 @@ KEY_SLOTS = {
     # each account's router grant. Placed in the ClawRouter activation record;
     # replace-key at a rotation (Samuel's card 15 Nov 2026: everyday infra).
     "openai-boxes": ("clawrouter/openai-boxes-key",),
+    # Arc Forge's Baseten API key (Samuel 24 Nov 2026: DeepSeek V4.1 Flash
+    # through ClawRouter on Baseten, zero data retention): ensure-box copies
+    # it into each account's baseten grant when the box template allows
+    # provider baseten. Same class as openai-boxes.
+    "baseten-boxes": ("clawrouter/baseten-boxes-key",),
     # The Twilio SendGrid key "arcforge-website-contacts" of tofu/website
     # (#1385: Marketing contacts and suppressions write, no mail send). The
     # Worker holds it as a secret binding, so plan and apply both need it.
@@ -1015,6 +1021,57 @@ def rotate_stopped(code, err):
                    "left as it is, and a token with no env file shows as unmapped in the next rotation")
 
 
+VULTR_ACCOUNT = "https://api.vultr.com/v2/account"
+
+
+def vultr_answers(key: str) -> int:
+    """The HTTP status Vultr gives this key on a read of the account; 0 if no answer."""
+    import urllib.error
+    import urllib.request
+    request = urllib.request.Request(VULTR_ACCOUNT, headers={
+        "Authorization": "Bearer " + key, "User-Agent": "arcforge-platform-order-setup"})
+    try:
+        with urllib.request.urlopen(request, timeout=20) as answer:
+            return answer.status
+    except urllib.error.HTTPError as error:
+        return error.code
+    except Exception:
+        return 0
+    finally:
+        request = None
+
+
+def owner_key_is_off(path: Path, name: str, ask=None) -> None:
+    """remove-key vultr-owner: prove the one-time owner key is off at Vultr first.
+
+    Samuel turns the owner API key off in the Vultr console, then this job
+    runs (tofu/vultr-identities README, step 6). Vultr must refuse the key
+    (401 or 403) before it leaves this host. If Vultr still takes it, or does
+    not answer, the key stays in its root-only file and the job stops, so a
+    live owner key is never forgotten: turn it off, then run the line again.
+    With no key in the file there is nothing to prove. Only the status is
+    printed, never the key.
+    """
+    try:
+        with open(path) as f:
+            values = [line[len(name) + 1:] for line in f.read().splitlines() if line.startswith(name + "=")]
+    except FileNotFoundError:
+        values = []
+    if not values:
+        print("platform-order-setup: no Vultr owner key on this host; nothing to check", flush=True)
+        return
+    status = (ask or vultr_answers)(values[-1])
+    values = None
+    if status in (401, 403):
+        print(f"platform-order-setup: Vultr refuses the owner key ({status}): it is off at Vultr", flush=True)
+        return
+    if 200 <= status < 300:
+        raise Refused("Vultr still accepts the owner key; it stays on this host. Turn the owner API key off "
+                      "in the Vultr console, then run this line again")
+    raise Refused(f"Vultr gave no clear answer about the owner key ({status or 'no answer'}); it stays on this "
+                  "host. Run this line again")
+
+
 def key_slot(verb, slot, stdin=None):
     """Give one key from the job's input to place-key for one fixed target.
 
@@ -1022,6 +1079,7 @@ def key_slot(verb, slot, stdin=None):
     the env name, never a value. Any other output is dropped."""
     target = list(KEY_SLOTS[slot])
     if verb == "remove-key":
+        owner_key_is_off(SECRETS / target[0], target[1])
         argv, data = [PLACE_KEY, "--remove", *target], None
     else:
         data = (stdin or sys.stdin.buffer).read(MAX_KEY_INPUT + 1)

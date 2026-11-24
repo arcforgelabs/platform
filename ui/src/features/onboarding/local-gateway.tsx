@@ -1,6 +1,23 @@
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Cable, Download, Unplug } from 'lucide-react'
+import type { AccountSummary } from '@/lib/accounts-api'
 import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { Textarea } from '@/components/ui/textarea'
 
 type Paired = { id: string; name: string; paired_at: number }
 
@@ -56,36 +73,55 @@ export function LocalGateway({
 
   return (
     <section
-      className='space-y-4 p-4'
+      className='min-w-0 space-y-4'
       aria-label={`Local Gateways for ${accountName}`}
     >
-      <p>
-        Connect a Gateway you run on Linux. This does not grant Arc Forge access
-        to your machine.
-      </p>
-      {list.isError && <p role='alert'>Could not load Local Gateways.</p>}
-      {list.data?.map((gateway) => (
-        <div key={gateway.id} className='flex items-center gap-3'>
-          <span>{gateway.name} · Paired</span>
-          {canManage && (
-            <Button
-              variant='outline'
-              disabled={busy}
-              onClick={() =>
-                void act(async () => {
-                  await request(path + '/' + gateway.id, 'DELETE')
-                })
-              }
-            >
-              Disconnect {gateway.name}
-            </Button>
-          )}
-        </div>
-      ))}
-      {list.data?.length === 0 && !canManage && (
-        <p>No Local Gateways are paired to this account yet.</p>
+      {list.isError && (
+        <p role='alert' className='text-sm text-destructive'>
+          Could not load Local Gateways.
+        </p>
       )}
-      {canManage && (
+      {!!list.data?.length && (
+        <ul className='divide-y rounded-lg border'>
+          {list.data.map((gateway) => (
+            <li
+              key={gateway.id}
+              className='flex items-center justify-between gap-3 px-3 py-2 text-sm'
+            >
+              <span className='flex min-w-0 items-center gap-2'>
+                <span
+                  aria-hidden
+                  className='size-2 shrink-0 rounded-full bg-emerald-500'
+                />
+                <span className='truncate font-medium'>{gateway.name}</span>
+                <span className='text-muted-foreground'>Paired</span>
+              </span>
+              {canManage && (
+                <Button
+                  size='sm'
+                  variant='ghost'
+                  disabled={busy}
+                  aria-label={`Disconnect ${gateway.name}`}
+                  onClick={() =>
+                    void act(async () => {
+                      await request(path + '/' + gateway.id, 'DELETE')
+                    })
+                  }
+                >
+                  <Unplug />
+                  Disconnect
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {list.data?.length === 0 && !canManage && (
+        <p className='text-sm text-muted-foreground'>
+          No Local Gateways are paired to this account yet.
+        </p>
+      )}
+      {canManage && !pairing && (
         <Button
           disabled={busy}
           onClick={() =>
@@ -100,56 +136,162 @@ export function LocalGateway({
             })
           }
         >
-          {pairing ? 'Get a new pairing code' : 'Pair a Local Gateway'}
+          Get a pairing code
         </Button>
       )}
       {pairing && canManage && (
-        <div className='space-y-3'>
-          <p>
-            Download the pairing helper and run it on the Linux machine as the
-            OpenClaw service user. The code expires in five minutes.
-          </p>
-          <a className='underline' href='/arcforge-local-pair.mjs' download>
-            Download pairing helper
-          </a>
-          <pre className='overflow-auto'>
-            {'node arcforge-local-pair.mjs ' +
-              account +
-              ' ' +
-              pairing +
-              ' "Gateway name"'}
-          </pre>
-          <label className='block'>
-            Pairing response
-            <textarea
-              className='block w-full rounded border p-2'
+        <ol className='space-y-4 text-sm'>
+          <Step n={1} title='Download the helper'>
+            <Button asChild size='sm' variant='outline'>
+              <a href='/arcforge-local-pair.mjs' download>
+                <Download /> arcforge-local-pair.mjs
+              </a>
+            </Button>
+          </Step>
+          <Step n={2} title='Run it as the OpenClaw user'>
+            <pre className='overflow-auto rounded-md bg-muted px-3 py-2 font-mono text-xs'>
+              {'node arcforge-local-pair.mjs ' +
+                account +
+                ' ' +
+                pairing +
+                ' "Gateway name"'}
+            </pre>
+            <p className='text-xs text-muted-foreground'>
+              Code expires in 5 min.{' '}
+              <button
+                type='button'
+                className='underline underline-offset-2'
+                disabled={busy}
+                onClick={() =>
+                  void act(async () => {
+                    const challenge = await request<{ pairing: string }>(
+                      path,
+                      'POST',
+                      {}
+                    )
+                    setPairing(challenge.pairing)
+                    setProof('')
+                  })
+                }
+              >
+                New code
+              </button>
+            </p>
+          </Step>
+          <Step n={3} title='Paste its reply'>
+            <Textarea
+              aria-label='Pairing response'
+              className='font-mono text-xs'
+              rows={4}
               value={proof}
               onChange={(event) => setProof(event.target.value)}
             />
-          </label>
-          <Button
-            disabled={busy || !proof.trim()}
-            onClick={() =>
-              void act(async () => {
-                let value: unknown
-                try {
-                  value = JSON.parse(proof)
-                } catch {
-                  throw new Error(
-                    'Paste the JSON response printed by the helper.'
-                  )
-                }
-                await request(path + '/' + pairing, 'PUT', value)
-                setPairing('')
-                setProof('')
-              })
-            }
-          >
-            Confirm pairing
-          </Button>
-        </div>
+            <Button
+              disabled={busy || !proof.trim()}
+              onClick={() =>
+                void act(async () => {
+                  let value: unknown
+                  try {
+                    value = JSON.parse(proof)
+                  } catch {
+                    throw new Error(
+                      'Paste the JSON response printed by the helper.'
+                    )
+                  }
+                  await request(path + '/' + pairing, 'PUT', value)
+                  setPairing('')
+                  setProof('')
+                })
+              }
+            >
+              Confirm pairing
+            </Button>
+          </Step>
+        </ol>
       )}
-      {error && <p role='alert'>{error}</p>}
+      {error && (
+        <p role='alert' className='text-sm text-destructive'>
+          {error}
+        </p>
+      )}
     </section>
+  )
+}
+
+function Step({
+  n,
+  title,
+  children,
+}: {
+  n: number
+  title: string
+  children: React.ReactNode
+}) {
+  return (
+    <li className='flex gap-3'>
+      <span
+        aria-hidden
+        className='flex size-6 shrink-0 items-center justify-center rounded-full border font-number text-xs'
+      >
+        {n}
+      </span>
+      <div className='min-w-0 flex-1 space-y-2'>
+        <p className='font-medium'>{title}</p>
+        {children}
+      </div>
+    </li>
+  )
+}
+
+// The Agents page opens this from the Create agent menu, so the page shows
+// no panel per account (Samuel, 24 Nov 2026: noisy parts go behind buttons).
+export function PairGatewayDialog({
+  accounts,
+  open,
+  onOpenChange,
+}: {
+  accounts: AccountSummary[]
+  open: boolean
+  onOpenChange: (open: boolean) => void
+}) {
+  const sorted = [...accounts].sort(
+    (a, b) => Number(b.role === 'owner') - Number(a.role === 'owner')
+  )
+  const [chosen, setChosen] = useState('')
+  const selected = sorted.find((a) => a.id === chosen) ?? sorted[0]
+  if (!selected) return null
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className='max-h-[90dvh] overflow-y-auto sm:max-w-xl [&>*]:min-w-0'>
+        <DialogHeader>
+          <DialogTitle className='flex items-center gap-2'>
+            <Cable className='size-5 text-primary' /> Pair a Local Gateway
+          </DialogTitle>
+          <DialogDescription>
+            Your own Linux machine. Arc Forge gets no access to it.
+          </DialogDescription>
+        </DialogHeader>
+        {sorted.length > 1 && (
+          <Select value={selected.id} onValueChange={setChosen}>
+            <SelectTrigger aria-label='Account' className='w-full'>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {sorted.map((a) => (
+                <SelectItem key={a.id} value={a.id}>
+                  {a.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
+        <LocalGateway
+          key={selected.id}
+          account={selected.id}
+          accountName={selected.name}
+          canManage={selected.role === 'owner'}
+        />
+      </DialogContent>
+    </Dialog>
   )
 }

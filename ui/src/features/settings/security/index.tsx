@@ -1,10 +1,13 @@
 import { useEffect } from 'react'
 import { getRouteApi } from '@tanstack/react-router'
+import { Unlink } from 'lucide-react'
 import { toast } from 'sonner'
 import {
   type MeAccount,
   actionUrl,
   useMeAccount,
+  connectMeAccount,
+  NeedAccountSignIn,
   useSignOutDevice,
   useUnlink,
 } from '@/lib/me-account-api'
@@ -24,6 +27,8 @@ const shown = {
   success: 'Saved.',
   cancelled: 'Nothing was changed.',
   error: 'That did not work. Try again.',
+  'other-person':
+    'That sign-in was another person. To use another account, sign out first.',
 }
 
 function when(ms: number | null): string {
@@ -276,6 +281,7 @@ function Account({ a }: { a: MeAccount }) {
                   })
                 }
               >
+                <Unlink />
                 Unlink
               </Button>
             ) : (
@@ -291,13 +297,14 @@ function Account({ a }: { a: MeAccount }) {
 export function SettingsSecurity() {
   const { done } = route.useSearch()
   const navigate = route.useNavigate()
-  const { data, isError, isPending } = useMeAccount()
+  const { data, error, isError, isPending } = useMeAccount()
+  const signIn = error instanceof NeedAccountSignIn
 
   useEffect(() => {
     if (!done) return
     if (done === 'success') toast.success(shown.success)
     else if (done === 'cancelled') toast(shown.cancelled)
-    else toast.error(shown.error)
+    else if (done !== 'sign-in') toast.error(shown[done])
     void navigate({ search: {}, replace: true })
   }, [done, navigate])
 
@@ -308,10 +315,28 @@ export function SettingsSecurity() {
     >
       {data ? (
         <Account a={data} />
+      ) : signIn ? (
+        <div className='space-y-3'>
+          <p className='text-sm text-muted-foreground'>
+            To see your sign-in settings, confirm it is you.
+          </p>
+          <Button size='sm' onClick={() => connectMeAccount({ ask: true })}>
+            Confirm it is you
+          </Button>
+        </div>
       ) : isError ? (
-        <p className='text-sm text-muted-foreground'>
-          Your sign-in settings are not available right now. Try again soon.
-        </p>
+        <div className='space-y-3'>
+          <p className='text-sm text-muted-foreground'>
+            Your sign-in settings are not available right now.
+          </p>
+          <Button
+            variant='outline'
+            size='sm'
+            onClick={() => connectMeAccount()}
+          >
+            Try again
+          </Button>
+        </div>
       ) : isPending ? (
         <p className='text-sm text-muted-foreground'>Loading…</p>
       ) : (

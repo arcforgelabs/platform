@@ -436,6 +436,130 @@ class ToolShelf(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(reader.stat().st_mode), 0o700)
         self.assertEqual(pin.read_bytes(), old_pin)
         self.assertRegex(host.run(repo, batch4, play), r"changed=0\s")
+        # Release 5 starts from the batch-4 shelf: only the Vultr users apply guard, the
+        # owner key check (Deploy #1701) and the staff adoption build before the Owner joins.
+        batch4_shelf = current.resolve()
+        batch5 = {**selected, "platform_runner_release": "c235hc-gateway-batch-5"}
+        host.run(repo, batch5, play)
+        self.assertEqual(
+            {f"{sub(item)}/{item['dest']}" for item in tools
+             if host.shelf(host.current(), item).read_bytes()
+             != (batch4_shelf / sub(item) / item['dest']).read_bytes()},
+            {"sbin/platform-reviewed-apply", "sbin/platform-order-setup", "sbin/platform-customer-gateway",
+             "libexec/platform-runner/platform-order-runner"},
+        )
+        self.assertEqual(host.current(), "62b3599998c248e294c36f6b2091f27fa76bb626")
+        self.assertIn(b"EXACT", host.shelf(host.current(), next(
+            item for item in tools if item['dest'] == 'platform-reviewed-apply')).read_bytes())
+        self.assertEqual(pin.read_bytes(), old_pin)
+        self.assertRegex(host.run(repo, batch5, play), r"changed=0\s")
+        # Release 6 starts from the batch-5 shelf: only the device jobs (#1729).
+        batch5_shelf = current.resolve()
+        batch6 = {**selected, "platform_runner_release": "c235hc-gateway-batch-6"}
+        host.run(repo, batch6, play)
+        self.assertEqual(
+            {f"{sub(item)}/{item['dest']}" for item in tools
+             if host.shelf(host.current(), item).read_bytes()
+             != (batch5_shelf / sub(item) / item['dest']).read_bytes()},
+            {"sbin/platform-customer-gateway", "libexec/platform-runner/platform-backup-runner"},
+        )
+        self.assertEqual(host.current(), "e67cf4a2d1f96a14c8542ac6177672db556d3ddb")
+        self.assertIn(b"device-jobs", host.shelf(host.current(), next(
+            item for item in tools if item['dest'] == 'platform-customer-gateway')).read_bytes())
+        self.assertEqual(pin.read_bytes(), old_pin)
+        self.assertRegex(host.run(repo, batch6, play), r"changed=0\s")
+        # Release 7 starts from the batch-6 shelf: only the #1722 hooks apply route.
+        batch6_shelf = current.resolve()
+        batch7 = {**selected, "platform_runner_release": "c235hc-gateway-batch-7"}
+        host.run(repo, batch7, play)
+        self.assertEqual(
+            {f"{sub(item)}/{item['dest']}" for item in tools
+             if host.shelf(host.current(), item).read_bytes()
+             != (batch6_shelf / sub(item) / item['dest']).read_bytes()},
+            {"sbin/platform-reviewed-apply", "sbin/platform-tofu"},
+        )
+        self.assertEqual(host.current(), "459d435b035da88553e2555bd8486e35516bc9c9")
+        self.assertIn(b"hooks_counts", host.shelf(host.current(), next(
+            item for item in tools if item['dest'] == 'platform-reviewed-apply')).read_bytes())
+        self.assertEqual(pin.read_bytes(), old_pin)
+        self.assertRegex(host.run(repo, batch7, play), r"changed=0\s")
+        # Release 8 starts from the batch-7 shelf: only the device modes' id (#1752).
+        batch7_shelf = current.resolve()
+        batch8 = {**selected, "platform_runner_release": "c235hc-gateway-batch-8"}
+        host.run(repo, batch8, play)
+        self.assertEqual(
+            {f"{sub(item)}/{item['dest']}" for item in tools
+             if host.shelf(host.current(), item).read_bytes()
+             != (batch7_shelf / sub(item) / item['dest']).read_bytes()},
+            {"sbin/platform-customer-gateway"},
+        )
+        self.assertEqual(host.current(), "8cdcc7a7c655e4123032b34adae681f0a5687f13")
+        self.assertIn(b"with_point", host.shelf(host.current(), next(
+            item for item in tools if item['dest'] == 'platform-customer-gateway')).read_bytes())
+        self.assertEqual(pin.read_bytes(), old_pin)
+        self.assertRegex(host.run(repo, batch8, play), r"changed=0\s")
+        # Release 9 installs over the batch-7 shelf (batch-8 never ran on the gateway):
+        # batch-8's device modes and the hooks DNS computed fields.
+        current.unlink()
+        current.symlink_to(batch7_shelf)
+        batch9 = {**selected, "platform_runner_release": "c235hc-gateway-batch-9"}
+        host.run(repo, batch9, play)
+        self.assertEqual(
+            {f"{sub(item)}/{item['dest']}" for item in tools
+             if host.shelf(host.current(), item).read_bytes()
+             != (batch7_shelf / sub(item) / item['dest']).read_bytes()},
+            {"sbin/platform-customer-gateway", "sbin/platform-reviewed-apply"},
+        )
+        self.assertEqual(host.current(), "9286476775022d252b7ea17881584e6ba45a6ad9")
+        self.assertIn(b"provider-computed", host.shelf(host.current(), next(
+            item for item in tools if item['dest'] == 'platform-reviewed-apply')).read_bytes())
+        self.assertEqual(pin.read_bytes(), old_pin)
+        self.assertRegex(host.run(repo, batch9, play), r"changed=0\s")
+        # Release 10 starts from the batch-9 shelf: only the hooks tunnel computed fields.
+        batch9_shelf = current.resolve()
+        batch10 = {**selected, "platform_runner_release": "c235hc-gateway-batch-10"}
+        host.run(repo, batch10, play)
+        self.assertEqual(
+            {f"{sub(item)}/{item['dest']}" for item in tools
+             if host.shelf(host.current(), item).read_bytes()
+             != (batch9_shelf / sub(item) / item['dest']).read_bytes()},
+            {"sbin/platform-reviewed-apply"},
+        )
+        self.assertEqual(host.current(), "f89345573b8af2ee22628c50453efc536e542dcb")
+        self.assertIn(b'"created_at", "source", "version"', host.shelf(host.current(), next(
+            item for item in tools if item['dest'] == 'platform-reviewed-apply')).read_bytes())
+        self.assertEqual(pin.read_bytes(), old_pin)
+        self.assertRegex(host.run(repo, batch10, play), r"changed=0\s")
+        # Release 11 starts from the batch-10 shelf: the promoted cut for orders (#1758).
+        batch10_shelf = current.resolve()
+        batch11 = {**selected, "platform_runner_release": "c235hc-gateway-batch-11"}
+        host.run(repo, batch11, play)
+        self.assertEqual(
+            {f"{sub(item)}/{item['dest']}" for item in tools
+             if host.shelf(host.current(), item).read_bytes()
+             != (batch10_shelf / sub(item) / item['dest']).read_bytes()},
+            {"sbin/platform-customer-gateway", "libexec/platform-runner/platform-order-runner"},
+        )
+        self.assertEqual(host.current(), "f9979d93115bd62bd1012c449081c1cfecb1a1f8")
+        self.assertIn(b"overlay_customers", host.shelf(host.current(), next(
+            item for item in tools if item['dest'] == 'platform-customer-gateway')).read_bytes())
+        self.assertEqual(pin.read_bytes(), old_pin)
+        self.assertRegex(host.run(repo, batch11, play), r"changed=0\s")
+        # Release 12 starts from the batch-11 shelf: the hooks name of the older boxes (#1783).
+        batch11_shelf = current.resolve()
+        batch12 = {**selected, "platform_runner_release": "c235hc-gateway-batch-12"}
+        host.run(repo, batch12, play)
+        self.assertEqual(
+            {f"{sub(item)}/{item['dest']}" for item in tools
+             if host.shelf(host.current(), item).read_bytes()
+             != (batch11_shelf / sub(item) / item['dest']).read_bytes()},
+            {"sbin/platform-reviewed-apply"},
+        )
+        self.assertEqual(host.current(), "f50c8f29ca67b22936499fdbaa4bd109b026269f")
+        self.assertIn(b"SHARED_HOOKS", host.shelf(host.current(), next(
+            item for item in tools if item['dest'] == 'platform-reviewed-apply')).read_bytes())
+        self.assertEqual(pin.read_bytes(), old_pin)
+        self.assertRegex(host.run(repo, batch12, play), r"changed=0\s")
         current.unlink()
         current.symlink_to(clawhub)
         audit = {**selected, "platform_runner_release": "bubblewrap-audit-1628"}

@@ -30,6 +30,7 @@ function fake(myRole: Role | null) {
     invitations: async () => [
       { id: INVITE, email: 'new@acme.example', sentAt: 1 },
     ],
+    groupMemberIds: async () => [],
     boxUsers: async (_: string, box: string) =>
       box === 'b7k2mq' ? [{ uid: USER, email: 'u', level: 'operate' }] : [],
     invite: async (_: string, email: string) =>

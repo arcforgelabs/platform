@@ -68,3 +68,4 @@ A pull request or a push to main that changes `customers/` runs `.github/workflo
 ## What is still open
 
 - Step 9: the gateway fetches the code from public main and the data from this repo, each bound by its own commit. Then the commit pair has two different commits, `data_repo` can be another repo, and the readers of `customers/` (`platform-billing-watch`, `platform-box-users-sync`, `tofu/customers` through `customers_dir`, the gateway playbook) take the data checkout.
+- Done early for orders: with a promoted cut ([release policy, Order builds](releasing.md#order-builds)), the order runner and its stage 8 run the cut's code with `customers/` from the order's merge commit, so the pair line names two commits. Both are still commits of this repo.

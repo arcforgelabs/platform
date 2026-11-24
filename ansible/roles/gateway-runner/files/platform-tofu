@@ -314,8 +314,10 @@ reviewed_apply_args() { # <stack> <tofu args...>: return 0 only for an allowed c
   local stack="$1" plan='reviewed\.tfplan'
   shift
   case "$stack" in tofu/prod-forge-openbao | tofu/grafana | tofu/stripe | tofu/console | tofu/clawrouter-access | tofu/clawrouter-router | tofu/keycloak | tofu/keycloak-host | tofu/vultr-identities | tofu/ci-runner | tofu/chatwoot-host | tofu/website | tofu/edge-rules) ;;
-    # Shared Access rows (#1439), or the fixed c235hc SSH support job (#1534).
-    tofu/customers) [ -z "${workspace:-}" ] || [ "${workspace:-}" = box-c235hc ] || return 1 ;;
+    # Shared Access rows (#1439), the fixed c235hc SSH support job (#1534), or
+    # the hooks apply of one box's own state (#1722); platform-reviewed-apply
+    # checks each row of that saved plan before it applies it.
+    tofu/customers) [ -z "${workspace:-}" ] || [[ "${workspace:-}" =~ ^box-[bc][0-9abcdefghjkmnpqrstvwxyz]{5}$ ]] || return 1 ;;
     *) return 1 ;;
   esac
   local a IFS=' '
@@ -510,7 +512,7 @@ lock() { # one OpenTofu run per state on this host: a stack, or one box's own st
   # The fixed support wrapper holds this exact state's lock across init,
   # plan validation, apply and the second plan. Verify its inherited FD,
   # never a caller-provided path or a different state's lock.
-  if [ "${PLATFORM_TOFU_JOB:-}" = reviewed-apply ] && [ "$workspace" = box-c235hc ]; then
+  if [ "${PLATFORM_TOFU_JOB:-}" = reviewed-apply ] && [ -n "$workspace" ]; then
     local fd="${PLATFORM_TOFU_STATE_LOCK:-}"
     [[ "$fd" =~ ^[0-9]+$ ]] || die "support state lock is missing"
     [ "$(readlink /proc/self/fd/$fd)" = "$LOCK_DIR/$key.lock" ] || die "wrong support state lock"

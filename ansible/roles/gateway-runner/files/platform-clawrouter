@@ -5,7 +5,8 @@
     platform-clawrouter meter
     platform-clawrouter snapshot
     platform-clawrouter rotate-admin-token
-    platform-clawrouter reset-grants
+    platform-clawrouter reset-grants [openai|baseten]
+    platform-clawrouter refresh-boxes
 
 Samuel, 11 Nov 2026 (ClawRouter as an account feature): day one is ONE shared
 router that Arc Forge runs (clawrouter.arcforge.au), one tenant per account and
@@ -15,9 +16,12 @@ ensure-box (the order runner calls it at stage 8, before the box's role run):
   1. the box's monthly model allowance comes from catalogue/boxes.json on main
      (router_budget_aud_month, a draft price) at the catalogue's draft rate
      router_aud_per_usd; a product with no allowance gets no policy;
-  2. the account's OpenAI grant, when the template allows provider openai:
-     PUT /v1/admin/upstream-grants/tenants/<account id>/openai, an api_key
-     grant with the key of the OpenAI project "arcforge boxes" (OPENAI_KEY).
+  2. the account's grant for each provider of the template that has a key
+     here (UPSTREAMS: openai, baseten):
+     PUT /v1/admin/upstream-grants/tenants/<account id>/<provider>, an
+     api_key grant with Arc Forge's boxes key of that provider (OpenAI
+     project "arcforge boxes"; Baseten for DeepSeek V4.1 Flash with zero
+     data retention, Samuel 24 Nov 2026).
      The router keeps a grant per policy or per tenant only (upstream
      resolveGrantPool, release v0.5.0), so each account gets its own copy and
      every box of the account uses it. A usable grant that is there is kept.
@@ -87,18 +91,26 @@ rotate-admin-token (attended; the router upgrade record #1287 and the
   first) or admin-token.new (the next run keeps it if the router takes it,
   with no approval). It needs no activation marker.
 
-reset-grants (attended; after replace-key of the OpenAI boxes key): every
-  account with a box policy, or with a grant this job made (label
-  GRANT_LABEL), gets its grant tenants/<account id>/openai set again from
-  OPENAI_KEY (PUT ?mode=replace). The key file is read and checked before the
-  first write. A stop part way is safe to run again. Then the old key is
-  revoked at OpenAI (record step). Needs the activation marker.
+reset-grants (attended; after replace-key of a boxes key; provider openai
+  when none is named): every account with a box policy, or with a grant this
+  job made for that provider (its UPSTREAMS label), gets its grant
+  tenants/<account id>/<provider> set again from that provider's key file
+  (PUT ?mode=replace). The key file is read and checked before the first
+  write. A stop part way is safe to run again. Then the old key is revoked at
+  the provider (record step). Needs the activation marker.
+
+refresh-boxes (attended; after a reviewed change of box_template on main):
+  every box_ policy gets the template's providers and models again, as
+  ensure-box would set them, with its account's grant for each provider
+  first. Its budget, its key and every other field stay. A stop part way is
+  safe to run again. Needs the activation marker.
 
 Files (names only; never printed; each is one line, placed with place-key,
 but the admin token, which rotate-admin-token writes):
   /etc/arcforge/secrets/platform/clawrouter/admin-token     the router's admin token
   /etc/arcforge/secrets/platform/clawrouter/metronome-key   (sandbox)
   /etc/arcforge/secrets/platform/clawrouter/openai-boxes-key the OpenAI project "arcforge boxes" key
+  /etc/arcforge/secrets/platform/clawrouter/baseten-boxes-key the Baseten boxes key
   /etc/arcforge/platform/clawrouter.enabled                  (activation)
 Errors print their type or HTTP status only: provider bodies can echo secrets.
 """
@@ -143,8 +155,15 @@ SECRETS = "/etc/arcforge/secrets/platform/clawrouter"
 ADMIN_TOKEN = SECRETS + "/admin-token"
 METRONOME_KEY = SECRETS + "/metronome-key"
 OPENAI_KEY = SECRETS + "/openai-boxes-key"
-OPENAI_KEY_FORM = re.compile(r"sk-[A-Za-z0-9_-]{20,400}")  # place-key clawrouter/openai-boxes-key
 GRANT_LABEL = "Arc Forge boxes (OpenAI project arcforge boxes)"
+# Each provider a box policy can use through Arc Forge's own key: its name,
+# key file (place-key clawrouter/<provider>-boxes-key), grant label and key
+# form. A template provider with no row here gets no grant from this job.
+UPSTREAMS = {
+    "openai": ("OpenAI", OPENAI_KEY, GRANT_LABEL, re.compile(r"sk-[A-Za-z0-9_-]{20,400}")),
+    "baseten": ("Baseten", SECRETS + "/baseten-boxes-key", "Arc Forge boxes (Baseten)",
+                re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{19,399}")),
+}
 ENABLED = "/etc/arcforge/platform/clawrouter.enabled"
 KEY_ENV = "/etc/arcforge/secrets/customers/{box}-router.env"
 STATE = "/var/lib/platform-clawrouter"
@@ -297,65 +316,68 @@ def write_key(path: str, key: str) -> None:
     os.replace(tmp, path)
 
 
-def openai_key_text(path: str) -> str:
-    """The OpenAI boxes key: the one line of its file, never printed."""
+def key_text(provider: str, path: str) -> str:
+    """A provider's boxes key: the one line of its file, never printed."""
+    name, form = UPSTREAMS[provider][0], UPSTREAMS[provider][3]
     try:
         text = private_text(path)
     except FileNotFoundError:
-        raise Refused("no OpenAI boxes key (activation record step 1 places it)") from None
+        raise Refused(f"no {name} boxes key (place-key clawrouter/{provider}-boxes-key places it)") from None
     value = text.strip("\n")
-    if not OPENAI_KEY_FORM.fullmatch(value):
-        raise Refused("the OpenAI boxes key file is not one key")
+    if not form.fullmatch(value):
+        raise Refused(f"the {name} boxes key file is not one key")
     return value
 
 
-def ensure_grant(router: Router, account: str, key_path: str = OPENAI_KEY) -> str:
-    """The account's OpenAI grant on the router: kept when usable, else set."""
-    key = f"oauth/tenants/{account}/openai"
+def grant_rows(router: Router) -> list:
     reply = router.get("/v1/admin/upstream-grants")
     rows = reply.get("grants") if isinstance(reply, dict) else None
     if not isinstance(rows, list):
         raise Refused("the router gave no grant list")
+    return rows
+
+
+def ensure_grant(router: Router, account: str, provider: str, key_path: str, rows: list) -> str:
+    """The account's grant for one provider: kept when usable, else set."""
+    name, _, label, _ = UPSTREAMS[provider]
+    key = f"oauth/tenants/{account}/{provider}"
     row = next((g for g in rows if isinstance(g, dict) and g.get("key") == key), None)
-    if row is not None and row.get("usable") is True and row.get("provider") == "openai":
-        return "OpenAI grant kept"
+    if row is not None and row.get("usable") is True and row.get("provider") == provider:
+        return f"{name} grant kept"
     # replace: a fresh credential over a revoked or broken grant, no merge.
-    router.put(f"/v1/admin/upstream-grants/tenants/{account}/openai?mode=replace",
-               {"provider": "openai", "kind": "api_key", "credential": openai_key_text(key_path),
-                "label": GRANT_LABEL, "enabled": True})
-    return "OpenAI grant set"
+    router.put(f"/v1/admin/upstream-grants/tenants/{account}/{provider}?mode=replace",
+               {"provider": provider, "kind": "api_key", "credential": key_text(provider, key_path),
+                "label": label, "enabled": True})
+    return f"{name} grant set"
 
 
-def reset_grants(router: Router, key_path: str = OPENAI_KEY) -> str:
-    """Set every account's OpenAI grant again from the placed key (a rotation)."""
-    value = openai_key_text(key_path)
+def reset_grants(router: Router, provider: str = "openai", key_path: str | None = None) -> str:
+    """Set every account's grant for one provider again from its placed key (a rotation)."""
+    name, default_path, label, _ = UPSTREAMS[provider]
+    value = key_text(provider, key_path or default_path)
     accounts = {p.get("tenantId") for p in router.policies() if p["policyId"].startswith(POLICY_PREFIX)}
-    reply = router.get("/v1/admin/upstream-grants")
-    rows = reply.get("grants") if isinstance(reply, dict) else None
-    if not isinstance(rows, list):
-        raise Refused("the router gave no grant list")
-    for row in rows:
+    for row in grant_rows(router):
         key = row.get("key") if isinstance(row, dict) else None
         parts = key.split("/") if isinstance(key, str) else []
-        if len(parts) == 4 and parts[:2] == ["oauth", "tenants"] and parts[3] == "openai" \
-                and row.get("label") == GRANT_LABEL:
+        if len(parts) == 4 and parts[:2] == ["oauth", "tenants"] and parts[3] == provider \
+                and row.get("label") == label:
             accounts.add(parts[2])
     accounts = sorted(a for a in accounts if isinstance(a, str) and ACCOUNT_ID.fullmatch(a))
     done = 0
     for account in accounts:
         try:
-            router.put(f"/v1/admin/upstream-grants/tenants/{account}/openai?mode=replace",
-                       {"provider": "openai", "kind": "api_key", "credential": value,
-                        "label": GRANT_LABEL, "enabled": True})
+            router.put(f"/v1/admin/upstream-grants/tenants/{account}/{provider}?mode=replace",
+                       {"provider": provider, "kind": "api_key", "credential": value,
+                        "label": label, "enabled": True})
         except HTTPError as error:
             raise Refused(f"{error} at account {account}; {done} of {len(accounts)} set; run it again") from None
         done += 1
-    return f"OpenAI grant set again for {done} accounts"
+    return f"{name} grant set again for {done} accounts"
 
 
 def ensure_box(router: Router, box: str, account: str, sku: str, catalogue: dict,
                key_env: str = KEY_ENV, new_secret=lambda: secrets.token_hex(32),
-               openai_key: str = OPENAI_KEY) -> str:
+               keys: dict | None = None) -> str:
     """Make or update the box's policy and key. Returns what it did."""
     if not BOX_ID.fullmatch(box) or not ACCOUNT_ID.fullmatch(account) or not SKU.fullmatch(sku):
         raise Refused("invalid box, account or product")
@@ -369,7 +391,12 @@ def ensure_box(router: Router, box: str, account: str, sku: str, catalogue: dict
     if old is not None and old.get("tenantId") not in (None, account):
         raise Refused("the box policy belongs to another account")
     body = box_policy(template, box, account, budget, old)
-    grant = ensure_grant(router, account, openai_key) if "openai" in body["providers"] else "no OpenAI grant"
+    # Every grant before the policy: a policy whose provider has no grant of
+    # its own could fall back to a Worker environment key.
+    keys = keys or {p: row[1] for p, row in UPSTREAMS.items()}
+    ours = [p for p in body["providers"] if p in UPSTREAMS]
+    rows = grant_rows(router) if ours else []
+    grant = "; ".join(ensure_grant(router, account, p, keys[p], rows) for p in ours) or "no provider grant"
     router.put(f"/v1/admin/policies/{policy_id}", body)
     path = key_env.format(box=box)
     if os.path.isfile(path):
@@ -396,6 +423,33 @@ def ensure_box(router: Router, box: str, account: str, sku: str, catalogue: dict
             raise
     write_key(path, wire_key(credential, secret))
     return f"{grant}; policy {policy_id} set ({budget} microUSD a month); key made"
+
+
+def refresh_boxes(router: Router, catalogue: dict, keys: dict | None = None) -> str:
+    """Give every box policy the reviewed template again (providers, models, grants)."""
+    template = box_template(catalogue)
+    keys = keys or {p: row[1] for p, row in UPSTREAMS.items()}
+    boxes = sorted((p for p in router.policies() if p["policyId"].startswith(POLICY_PREFIX)),
+                   key=lambda p: p["policyId"])
+    rows, granted = grant_rows(router), set()
+    done = 0
+    for old in boxes:
+        policy_id, account = old["policyId"], old.get("tenantId")
+        box = policy_id.removeprefix(POLICY_PREFIX)
+        budget = old.get("monthlyBudgetMicros")
+        if not BOX_ID.fullmatch(box) or not isinstance(account, str) or not ACCOUNT_ID.fullmatch(account) \
+                or not isinstance(budget, int):
+            raise Refused(f"policy {policy_id} is not a box policy of this job; {done} of {len(boxes)} set")
+        body = box_policy(template, box, account, budget, old)
+        try:
+            for p in [p for p in body["providers"] if p in UPSTREAMS and (account, p) not in granted]:
+                ensure_grant(router, account, p, keys[p], rows)
+                granted.add((account, p))
+            router.put(f"/v1/admin/policies/{policy_id}", body)
+        except HTTPError as error:
+            raise Refused(f"{error} at {policy_id}; {done} of {len(boxes)} set; run it again") from None
+        done += 1
+    return f"template set again on {done} box policies"
 
 
 def set_box_enabled(router: Router, box: str, enabled: bool) -> str:
@@ -880,9 +934,11 @@ def ensure_from(root: str, token: str, argv: list) -> int:
 
 def main(argv: list) -> int:
     usage = __doc__.split("\n\n")[1]
-    if len(argv) < 2 or argv[1] not in ("ensure-box", "meter", "snapshot", "rotate-admin-token", "reset-grants") \
+    if len(argv) < 2 or argv[1] not in ("ensure-box", "meter", "snapshot", "rotate-admin-token", "reset-grants",
+                                        "refresh-boxes") \
             or (argv[1] == "ensure-box") != (len(argv) == 5) \
-            or (argv[1] in ("meter", "snapshot", "rotate-admin-token", "reset-grants") and len(argv) != 2):
+            or (argv[1] in ("meter", "snapshot", "rotate-admin-token", "refresh-boxes") and len(argv) != 2) \
+            or (argv[1] == "reset-grants" and (len(argv) > 3 or (len(argv) == 3 and argv[2] not in UPSTREAMS))):
         print(usage, file=sys.stderr)
         return 2
     if os.geteuid() != 0:
@@ -913,7 +969,17 @@ def main(argv: list) -> int:
             rs.host_lock(rs.ROLE_LOCK, shared=True)
             with tree_of_main() as root:
                 router = Router({"admin_token": token, **access_token(root)})
-            print("platform-clawrouter: " + reset_grants(router), flush=True)
+            print("platform-clawrouter: " + reset_grants(router, argv[2] if len(argv) == 3 else "openai"), flush=True)
+            return 0
+        if argv[1] == "refresh-boxes":
+            # One admin change at a time, and no role run swaps the tools meanwhile.
+            rs = load_module("platform_role_self", ROLE_SELF)
+            rs.host_lock("clawrouter-admin")
+            rs.host_lock(rs.ROLE_LOCK, shared=True)
+            with tree_of_main() as root:
+                router = Router({"admin_token": token, **access_token(root)})
+                catalogue = load_catalogue(root)
+            print("platform-clawrouter: " + refresh_boxes(router, catalogue), flush=True)
             return 0
         if argv[1] == "snapshot":
             # No role run swaps the tools while the snapshot reads (Arc's route, #1287).

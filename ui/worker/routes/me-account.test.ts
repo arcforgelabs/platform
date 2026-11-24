@@ -70,7 +70,11 @@ async function signIn(sub = ME, start = '/api/me/account/connect') {
     'fetch',
     async (input: RequestInfo | URL, init?: RequestInit) => {
       seen.push({ url: String(input), body: init?.body?.toString() })
-      return Response.json({ access_token: jwt(sub), expires_in: 300 })
+      return Response.json({
+        access_token: jwt(sub),
+        refresh_token: 'fixture-refresh',
+        expires_in: 300,
+      })
     }
   )
   const go = await call(start)
@@ -95,6 +99,7 @@ describe('the account page acts as the person', () => {
       client_id: 'console-account',
       redirect_uri: `${ORIGIN}/api/me/account/done`,
       response_type: 'code',
+      login_hint: 'me@example.com',
       prompt: 'none',
       code_challenge_method: 'S256',
     })
@@ -117,10 +122,19 @@ describe('the account page acts as the person', () => {
     expect(cookies).not.toContain(jwt(ME))
   })
 
-  it('refuses a token for another person', async () => {
-    const { back, cookies } = await signIn(OTHER)
-    expect(back.headers.get('location')).toBe('/settings/security?done=error')
+  it('refuses a token for another person and ends that Keycloak session', async () => {
+    const { back, cookies, seen } = await signIn(OTHER)
+    expect(back.headers.get('location')).toBe(
+      '/settings/security?done=other-person'
+    )
     expect(cookies).not.toContain('__Host-af-account=')
+    const logout = seen.find(
+      (c) => c.url === `${ISSUER}/protocol/openid-connect/logout`
+    )
+    expect(Object.fromEntries(new URLSearchParams(logout?.body))).toEqual({
+      client_id: 'console-account',
+      refresh_token: 'fixture-refresh',
+    })
   })
 
   it('refuses a return with the wrong state', async () => {
@@ -143,6 +157,23 @@ describe('the account page acts as the person', () => {
     expect(to.searchParams.get('kc_action')).toBe(
       'webauthn-register-passwordless'
     )
+  })
+
+  it('comes back to the page, not the sign-in page, when only opening it finds no Keycloak session', async () => {
+    const go = await call('/api/me/account/connect')
+    const state = new URL(go.headers.get('location')!).searchParams.get('state')
+    const back = await call(
+      `/api/me/account/done?state=${state}&error=login_required`,
+      { headers: { cookie: jar(go) } }
+    )
+    expect(back.headers.get('location')).toBe('/settings/security?done=sign-in')
+  })
+
+  it('opens the sign-in page when the person asks', async () => {
+    const res = await call('/api/me/account/connect?ask=1')
+    const to = new URL(res.headers.get('location')!)
+    expect(to.searchParams.has('prompt')).toBe(false)
+    expect(to.searchParams.get('login_hint')).toBe('me@example.com')
   })
 
   it('starts each change as a Keycloak action, and nothing else', async () => {

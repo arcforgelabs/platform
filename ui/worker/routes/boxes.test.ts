@@ -37,7 +37,7 @@ const records = [
   },
 ]
 
-function fakeDir() {
+function fakeDir(blocked: Record<string, string[]> = {}) {
   const roles: Record<string, Role> = {
     [OWNER]: 'owner',
     [ADMIN]: 'admin',
@@ -55,6 +55,18 @@ function fakeDir() {
     roleOf: async (account: string, uid: string) =>
       account === 'cqrs00' ? (roles[uid] ?? null) : null,
     boxUsers: async (_a: string, box: string) => boxes[box] ?? [],
+    groupMemberIds: async (_a: string, path: string) =>
+      blocked[path.split('/')[1]] ?? [],
+    inGroup: async (_a: string, uid: string, path: string) =>
+      (blocked[path.split('/')[1]] ?? []).includes(uid),
+    setInGroup: async (
+      account: string,
+      uid: string,
+      path: string,
+      on: boolean
+    ) => {
+      calls.push(['group', account, uid, path, on])
+    },
     setBoxUser: async (
       account: string,
       box: string,
@@ -91,9 +103,10 @@ const call = (
   path: string,
   method = 'GET',
   body?: unknown,
-  e = env()
+  e = env(),
+  blocked: Record<string, string[]> = {}
 ) => {
-  const { dir, calls } = fakeDir()
+  const { dir, calls } = fakeDir(blocked)
   const init: RequestInit = { method, headers: { origin: ORIGIN } }
   if (body !== undefined) {
     const text = JSON.stringify(body)
@@ -236,6 +249,158 @@ describe('box routes', () => {
       expect(res.status, box).toBe(status)
       expect(calls).toEqual([])
     }
+  })
+
+  it('a box is gone for an Admin on its no-access list', async () => {
+    const blocked = { b4x9tz: [ADMIN] }
+    const { res } = await call(
+      ADMIN,
+      '/api/accounts/cqrs00/boxes',
+      'GET',
+      undefined,
+      env(),
+      blocked
+    )
+    const { boxes } = (await res.json()) as { boxes: { id: string }[] }
+    expect(boxes.map((b) => b.id)).toEqual(['cqrs00'])
+    // Every route on that box answers as for a box that is not there.
+    for (const [path, method, body] of [
+      [
+        `/api/accounts/cqrs00/boxes/b4x9tz/users/${ADMIN}`,
+        'PUT',
+        { level: 'operate' },
+      ],
+      [`/api/accounts/cqrs00/boxes/b4x9tz/users/${USER}`, 'DELETE', undefined],
+      [`/api/accounts/cqrs00/boxes/b4x9tz/blocked/${USER}`, 'PUT', {}],
+      [
+        `/api/accounts/cqrs00/boxes/b4x9tz/blocked/${ADMIN}`,
+        'DELETE',
+        undefined,
+      ],
+    ] as const) {
+      const out = await call(ADMIN, path, method, body, env(), blocked)
+      expect(out.res.status, `${method} ${path}`).toBe(404)
+      expect(out.calls).toEqual([])
+    }
+  })
+
+  it('an Owner sees every box and its no-access list', async () => {
+    const { res } = await call(
+      OWNER,
+      '/api/accounts/cqrs00/boxes',
+      'GET',
+      undefined,
+      env(),
+      { b4x9tz: [ADMIN] }
+    )
+    const { boxes } = (await res.json()) as {
+      boxes: { id: string; blocked?: string[] }[]
+    }
+    expect(boxes.map((b) => [b.id, b.blocked])).toEqual([
+      ['cqrs00', []],
+      ['b4x9tz', [ADMIN]],
+    ])
+  })
+
+  it('a User on a no-access list does not see the box, even if still on its user list', async () => {
+    const { res } = await call(
+      USER,
+      '/api/accounts/cqrs00/boxes',
+      'GET',
+      undefined,
+      env(),
+      { cqrs00: [USER] }
+    )
+    expect(await res.json()).toEqual({ boxes: [] })
+  })
+
+  it('an Owner blocks an Admin: off the user list, onto the no-access list, with a job hint', async () => {
+    const sent: unknown[] = []
+    const { res, calls } = await call(
+      OWNER,
+      `/api/accounts/cqrs00/boxes/b4x9tz/blocked/${ADMIN}`,
+      'PUT',
+      {},
+      env(sent)
+    )
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({
+      box: 'b4x9tz',
+      uid: ADMIN,
+      blocked: true,
+      applied: false,
+    })
+    expect(calls).toEqual([
+      ['cqrs00', 'b4x9tz', ADMIN, null],
+      ['group', 'cqrs00', ADMIN, 'boxes/b4x9tz/blocked', true],
+    ])
+    expect(sent).toEqual([
+      expect.objectContaining({ kind: 'box.users', box_id: 'b4x9tz' }),
+    ])
+  })
+
+  it('an Admin blocks and unblocks a User', async () => {
+    const put = await call(
+      ADMIN,
+      `/api/accounts/cqrs00/boxes/b4x9tz/blocked/${USER}`,
+      'PUT',
+      {}
+    )
+    expect(put.res.status).toBe(200)
+    const del = await call(
+      ADMIN,
+      `/api/accounts/cqrs00/boxes/b4x9tz/blocked/${USER}`,
+      'DELETE',
+      undefined,
+      env(),
+      { b4x9tz: [USER] }
+    )
+    expect(del.res.status).toBe(200)
+    expect(del.calls).toEqual([
+      ['group', 'cqrs00', USER, 'boxes/b4x9tz/blocked', false],
+    ])
+  })
+
+  it('nobody blocks an Owner; an Admin blocks no Admin, not even themselves; a User blocks no one', async () => {
+    for (const [caller, target] of [
+      [OWNER, OWNER],
+      [ADMIN, OWNER],
+      [ADMIN, ADMIN],
+      [USER, OTHER],
+    ]) {
+      const { res, calls } = await call(
+        caller,
+        `/api/accounts/cqrs00/boxes/b4x9tz/blocked/${target}`,
+        'PUT',
+        {}
+      )
+      expect(res.status, `${caller} blocks ${target}`).toBe(403)
+      expect(calls).toEqual([])
+    }
+  })
+
+  it('a block of a person outside the account is 404', async () => {
+    const { res, calls } = await call(
+      OWNER,
+      `/api/accounts/cqrs00/boxes/b4x9tz/blocked/${OUTSIDER}`,
+      'PUT',
+      {}
+    )
+    expect(res.status).toBe(404)
+    expect(calls).toEqual([])
+  })
+
+  it('a blocked person cannot be added to the box user list', async () => {
+    const { res, calls } = await call(
+      OWNER,
+      `/api/accounts/cqrs00/boxes/b4x9tz/users/${USER}`,
+      'PUT',
+      { level: 'operate' },
+      env(),
+      { b4x9tz: [USER] }
+    )
+    expect(res.status).toBe(409)
+    expect(calls).toEqual([])
   })
 
   it('answers 404 not connected until the Keycloak bindings exist', async () => {

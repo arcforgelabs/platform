@@ -467,6 +467,10 @@ control = "read-only; the record is root-only on the gateway"
 lane = "named-go"
 why = "gives the test box c0test its router policy (personal allowance, about A$20 a month at most) and key, as order stage 8 does for a paid box, so its sandbox test chats through the router (#1515); a new cost, so Samuel's go names it"
 
+[job."clawrouter.refresh-boxes"]
+lane = "named-go"
+why = "sets the reviewed box template of catalogue/router.json on main again on every box policy (providers and models; budgets, keys and other fields stay), with each account's provider grants first; run after a reviewed template change, such as Baseten (Samuel 24 Nov 2026); Samuel's go names it on its Deploy record"
+
 [job."clawrouter.rotate-admin-token"]
 lane = "named-go"
 why = "changes the live router Worker's admin token hash (a new Worker version, same code) and writes the gateway's admin token; one device approval for a 1 hour Workers Scripts Write token's mint and revoke; Samuel's go names it on its Deploy record; Samuel chose \"Yes, as everyday infra\" on 15 Nov 2026 00:40 UTC"
@@ -516,6 +520,12 @@ control = "fixed state, reviewed main and installed/state floors, canonical stat
 [job."reviewed-apply.support-c235hc"]
 lane = "named-go"
 why = "updates only the existing c235hc SSH app policy attachments in its own state (#1534), exactly 0 add/1 change; the Deploy record and exact-wire go remain required"
+
+[job."reviewed-apply.hooks"]
+lane = "named-go"
+why = "adds only the HubSpot webhook host of one built box in its own state (#1722): its DNS record and one tunnel ingress rule, exactly 1 add/1 change; Samuel's go names the box on its Deploy record"
+owner = "Samuel"
+control = "reviewed main, own-state lock and floor, saved plan checked row by row before the apply; any other row, field, delete or replace stops the run"
 
 [job."reviewed-apply.apply-edge-rules"]
 lane = "named-go"

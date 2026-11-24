@@ -28,6 +28,9 @@ export type TeamMember = {
   name: string
   role: Role
   claws: string[]
+  // The agents this person is hidden from and blocked on (no-access list).
+  // Owners and Admins see it; empty for a User's view and in the demo.
+  blocked?: string[]
   lastSignIn?: string
   invited?: boolean
 }
@@ -35,6 +38,8 @@ export type TeamMember = {
 export type Team = {
   // The account this list is for, and the viewer's live role in it.
   account?: { id: string; name: string; role: Role }
+  // The viewer's own person ID, so the page offers no block on themselves.
+  me?: string
   // Every account the viewer is in, for the account picker.
   accounts?: { id: string; name: string }[]
   claws: { name: string; label: string }[]
@@ -54,6 +59,7 @@ type TeamWire = {
     name: string
     role: Role
     boxes?: string[]
+    blockedFrom?: string[]
     invited?: boolean
   }[]
   boxes: { id: string; label: string }[]
@@ -71,6 +77,7 @@ async function liveTeam(pick?: string): Promise<Team> {
   const wire = await getJson<TeamWire>(`/api/accounts/${account.id}/team`)
   return {
     account: { ...account, role: wire.role },
+    me: me.uid ?? undefined,
     accounts: accounts.map(({ id, name }) => ({ id, name })),
     claws: wire.boxes.map((b) => ({ name: b.id, label: b.label })),
     seatsIncluded: wire.seatsIncluded,
@@ -82,6 +89,7 @@ async function liveTeam(pick?: string): Promise<Team> {
       name: m.name,
       role: m.role,
       claws: m.boxes ?? [],
+      blocked: m.blockedFrom ?? [],
       invited: m.invited,
     })),
   }

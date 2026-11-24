@@ -14,7 +14,9 @@ openclaw_gateway_controller_secrets: ""
 # box's first install uses it; after that the box's own update owns the
 # version. New boxes get the newest stable (Samuel, 17 November 2026): the
 # OpenClaw stable workflow opens a pull request when npm's `latest` is newer.
-openclaw_gateway_version: 2026.11.5
+# 2026.11.6 or newer is required for team-storage boxes: older releases refuse
+# the storage drop-in that waits beside the unit at first install (platform#1739).
+openclaw_gateway_version: 2026.11.7
 # true only when the pinned OpenClaw accepts Cloudflare's email-code identity
 # (Access IdP type onetimepin). No release does yet (checked 16 Nov 2026 up to
 # 2026.11.5-beta.4); tasks/identity.yml refuses a login: email_code box until then.
@@ -79,11 +81,14 @@ openclaw_gateway_clawrouter_url: https://clawrouter.arcforge.au
 # model (tasks/recommended-setup.yml keeps that). "" sets none.
 openclaw_gateway_clawrouter_model: openai/gpt-6-luna
 openclaw_gateway_has_clawrouter_key: false
-# ClawRouter audio transcription (tools.media). The stock adapter is in
-# 2026.11.5-beta.1 and later; stable 2026.11.3 and 2026.10.9 do not
-# have it (checked 14 Nov 2026 in each package's clawrouter plugin manifest).
-# Turn it on for a host whose OpenClaw has the adapter.
-openclaw_gateway_clawrouter_audio: false
+# ClawRouter audio transcription (tools.media): chat dictation and voice
+# notes on every box with a router key (Samuel 24 Nov 2026: "Yes,
+# gpt-4o-transcribe now"; gpt-transcribe later, #1479). The stock adapter is
+# in 2026.11.5-beta.1 and later (checked 14 Nov 2026), so in the pinned
+# version above and in current stable. It takes only gpt-4o-transcribe, which
+# box_template (catalogue/router.json) and the OpenAI project "arcforge boxes"
+# allow. A host with no router key gets no tools.media from this.
+openclaw_gateway_clawrouter_audio: true
 
 # Meeting capture (Samuel 23 Nov 2026: "Video meetings, captions only"). Off
 # unless the box's customer file says `meeting_capture: true`. On, the box gets
@@ -144,6 +149,14 @@ openclaw_gateway_update_now: false
 openclaw_gateway_backup_job: ""
 openclaw_gateway_backup_out: ""
 openclaw_gateway_restore_point: ""
+
+# A device job from the console (tasks/device-jobs.yml): list, approve,
+# reject or remove. platform-customer-gateway sets it with the folder on the
+# gateway for its list, the request or device id, and the refused device ids.
+openclaw_gateway_device_job: ""
+openclaw_gateway_device_out: ""
+openclaw_gateway_device_id: ""
+openclaw_gateway_device_refused: []
 
 # Internal hosts use their own profile, not customers/<id>.yaml.
 # Existing customer calls keep their current version and identity.

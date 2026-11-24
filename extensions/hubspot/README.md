@@ -54,7 +54,7 @@ timestamp, keyed by the app's client secret) no older than 5 minutes, and only
 call (`0-48`) and note (`0-46`) events for the configured `portalId`. It
 answers 200 at once and starts one agent turn per record in the session
 `agent:<agentId>:hubspot:<call|note>:<id>`, which follows the bundled
-`hubspot-call-follow-up` skill: read the transcript, make HubSpot tasks, add a
+`hubspot-inbound-triage` skill: read the transcript, make HubSpot tasks, add a
 source note, and save business facts to Knowledge. `hubspot-task-care` covers
 priority, stale tasks and edits in chat.
 
@@ -68,7 +68,7 @@ webhook: {
 
 In the HubSpot private app: Webhooks, target URL `<publicUrl>/hubspot/webhook`,
 subscriptions Calls (created; property change `hs_call_has_transcript`,
-`hs_call_body`) and Notes (created). The app's client secret goes in the store
+`hs_call_body`, `hs_call_summary`) and Notes (created). The app's client secret goes in the store
 as `HUBSPOT_WEBHOOK_SECRET`; its access token as `HUBSPOT_TOKEN`. Scopes for
 the follow-up: contacts, companies, deals and tickets read/write (engagements
 use the contacts scopes), `crm.objects.owners.read`, and

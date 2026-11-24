@@ -4,11 +4,18 @@
 // token (tofu/console runner.tf), and the Worker checks that token's
 // audience and client ID itself (access.ts verifyService).
 //
-//   GET  /api/runner/orders       paid orders not yet built
+//   GET  /api/runner/orders       paid orders not yet built, each with its
+//                                 signed progress; the halt latch; how many
+//                                 orders are halted
+//   GET  /api/runner/orders/:id   one order's row and progress (resume)
 //   POST /api/runner/orders/:id   {state, stage, box_id}
+//   POST /api/runner/orders/:id/progress  {progress}  the runner's own state
+//   POST /api/runner/halt         {tag}  set the halt latch
+//   POST /api/runner/halt/clear   {tag}  clear it, only with the same tag
 //   GET  /api/runner/backups      backup asks not yet done (routes/backups.ts)
 //   POST /api/runner/backups/:id  {state, object?}
 //   POST /api/runner/boxes/:box/backups  {state, points}  what the box has
+//   GET  /api/runner/boxes/:box/devices/refused  computers refused there
 //   POST /api/runner/backups/:id/upload             start an export upload
 //   PUT  /api/runner/backups/:id/upload/:n?upload=  one part, raw bytes
 //   POST /api/runner/backups/:id/upload/done        {upload, parts}
@@ -19,6 +26,11 @@
 // no request passes the Workers body limit and the gateway holds no bucket
 // key: the runner token is the only key (tofu/console runner.tf).
 //
+// The gateway keeps no order state of its own (the rebuildable gateway):
+// its progress for each order lives here, signed by the runner, and a
+// rebuilt gateway reads it back. The Worker stores it and gives it back; it
+// never reads inside it, and the runner refuses a value it did not sign.
+//
 // Nothing here is build authority. The runner checks each order again with
 // Stripe and Keycloak (platform-order-runner, stage 1). These routes only
 // say what to look at, and record what the runner did, so the console can
@@ -28,6 +40,7 @@ import { AccessError, verifyService } from './access'
 import type { CheckoutEnv } from './checkout'
 import { POINT_KEY } from './routes/backups'
 import { json } from './routes/context'
+import { DEVICE_KINDS, deviceReport, refusals } from './routes/devices'
 
 export interface RunnerEnv extends CheckoutEnv {
   ACCESS_TEAM_DOMAIN: string
@@ -46,6 +59,10 @@ const SUPPORT_RECEIPT = new RegExp(
   `^/api/runner/support-receipt-1534(?:/${UUID})?$`
 )
 const ORDER = new RegExp(`^/api/runner/orders/${UUID}$`)
+const PROGRESS = new RegExp(`^/api/runner/orders/${UUID}/progress$`)
+// platform-order-runner MAX_PROGRESS: one order's signed progress.
+export const MAX_PROGRESS = 24 * 1024
+const HALT_TAGS = ['console', 'orders', 'manual'] as const
 const BACKUP = new RegExp(`^/api/runner/backups/${UUID}$`)
 const UPLOAD = new RegExp(`^/api/runner/backups/${UUID}/upload$`)
 const PART = new RegExp(`^/api/runner/backups/${UUID}/upload/(\\d{1,5})$`)
@@ -53,10 +70,15 @@ const UPLOAD_DONE = new RegExp(`^/api/runner/backups/${UUID}/upload/done$`)
 const IMPORT_GET = new RegExp(`^/api/runner/backups/${UUID}/import$`)
 // The import job's report: counts and names only (platform-backup-runner REPORT).
 const MAX_REPORT = 8 * 1024
+// A box's device list: up to 200 entries of about 200 bytes each.
+const MAX_DEVICE_REPORT = 48 * 1024
 // R2: every part but the last has the same size, at least 5 MiB.
 // 32 MiB: a part is read whole, well inside the Worker's 128 MB memory.
 export const PART_BYTES = 32 * 1024 * 1024
 const MAX_PARTS = 10000
+// The computers refused on a box: the device jobs refuse their new requests.
+const BOX_REFUSED =
+  /^\/api\/runner\/boxes\/([bc][0-9a-hjkmnp-tv-z]{5})\/devices\/refused$/
 const BOX_BACKUPS =
   /^\/api\/runner\/boxes\/([bc][0-9a-hjkmnp-tv-z]{5})\/backups$/
 // A plain export in the export bucket: exports/<box>/<request id>.tar.gz
@@ -166,13 +188,29 @@ export async function handleRunner(
     if (path === '/api/runner/orders') {
       if (request.method !== 'GET')
         return json({ error: 'method not allowed' }, 405)
-      return json({ orders: await openOrders(db) })
+      return json({ orders: await openOrders(db), ...(await latch(db)) })
     }
     const order = ORDER.exec(path)
     if (order) {
+      if (request.method === 'GET') return await oneOrder(db, order[1])
       if (request.method !== 'POST')
         return json({ error: 'method not allowed' }, 405)
       return await reportOrder(db, order[1], await body(request))
+    }
+    const progress = PROGRESS.exec(path)
+    if (progress) {
+      if (request.method !== 'POST')
+        return json({ error: 'method not allowed' }, 405)
+      return await saveProgress(
+        db,
+        progress[1],
+        await body(request, MAX_PROGRESS + MAX_BODY)
+      )
+    }
+    if (path === '/api/runner/halt' || path === '/api/runner/halt/clear') {
+      if (request.method !== 'POST')
+        return json({ error: 'method not allowed' }, 405)
+      return await setHalt(db, path.endsWith('/clear'), await body(request))
     }
     if (path === '/api/runner/backups') {
       if (request.method !== 'GET')
@@ -193,7 +231,8 @@ export async function handleRunner(
         db,
         env.BOX_EXPORTS,
         backup[1],
-        await body(request)
+        // A devices read carries the box's list; other reports stay small.
+        await body(request, MAX_DEVICE_REPORT + MAX_BODY)
       )
     }
     const upload = UPLOAD.exec(path)
@@ -225,6 +264,13 @@ export async function handleRunner(
         request
       )
     }
+    const refused = BOX_REFUSED.exec(path)
+    if (refused) {
+      if (request.method !== 'GET')
+        return json({ error: 'method not allowed' }, 405)
+      const rows = await refusals(db, refused[1])
+      return json({ devices: rows.map((r) => r.device_id) })
+    }
     const box = BOX_BACKUPS.exec(path)
     if (box) {
       if (request.method !== 'POST')
@@ -239,7 +285,10 @@ export async function handleRunner(
 }
 
 // Paid orders that name an account, a buyer and an agent name, and that the
-// runner has not built. A halted order stays, with its state: the runner
+// runner has not built. A staff adoption of a new account has no buyer until
+// its Owner first visits: it is listed with buyer_uid null, so the box builds
+// at once (Samuel, 24 Nov 2026: no invite accept before the box). The runner
+// then asks Keycloak whether staff made the account for a named Owner email. A halted order stays, with its state: the runner
 // resumes it once Samuel removes the halt latch. The oldest first, halted
 // orders last, so they never hide a new paid order behind the page size.
 // subscription_id lets the runner ask Stripe again; paid is only a hint.
@@ -251,10 +300,11 @@ async function openOrders(db: D1Database) {
               (SELECT e.subscription_id FROM stripe_events e
                  WHERE e.order_id = o.id ORDER BY e.received_at LIMIT 1)
                 AS subscription_id,
-              r.state, r.stage, r.box_id
+              r.state, r.stage, r.box_id, r.progress
          FROM checkout_orders o LEFT JOIN runner_orders r ON r.order_id = o.id
         WHERE o.paid_at IS NOT NULL AND o.account_id IS NOT NULL
-          AND o.created_by IS NOT NULL AND o.agent_name IS NOT NULL
+          AND (o.created_by IS NOT NULL OR o.origin = 'staff-adoption')
+          AND o.agent_name IS NOT NULL
           AND (r.state IS NULL OR r.state != 'built')
         ORDER BY r.state = 'halted', o.paid_at, o.id LIMIT ?`
     )
@@ -263,7 +313,7 @@ async function openOrders(db: D1Database) {
   return rows.results.map((r) => ({
     order_id: r.order_id,
     account_id: r.account_id,
-    buyer_uid: r.buyer_uid,
+    buyer_uid: r.buyer_uid ?? null,
     sku: r.sku,
     agent_name: r.agent_name,
     paid_at: r.paid_at,
@@ -272,7 +322,107 @@ async function openOrders(db: D1Database) {
       r.state === null || r.state === undefined
         ? null
         : { state: r.state, stage: r.stage, box_id: r.box_id ?? null },
+    progress: r.progress ?? null,
   }))
+}
+
+// The halt latch and the count of halted orders: the runner reads both with
+// the order list, so a rebuilt gateway stays halted, and the third halted
+// order still sets the latch.
+async function latch(db: D1Database) {
+  const [halt, halted] = await db.batch<{ tag?: string; n?: number }>([
+    db.prepare('SELECT tag FROM runner_halt WHERE id = 1'),
+    db.prepare(
+      `SELECT COUNT(*) AS n FROM runner_orders WHERE state = 'halted'`
+    ),
+  ])
+  return {
+    halt: halt.results[0]?.tag ?? null,
+    halted: halted.results[0]?.n ?? 0,
+  }
+}
+
+// One order's row, built or not: a resume reads its progress even when the
+// order list's page does not reach it.
+async function oneOrder(db: D1Database, orderId: string): Promise<Response> {
+  const row = await db
+    .prepare(
+      `SELECT o.id AS order_id, r.state, r.stage, r.box_id, r.progress
+         FROM checkout_orders o LEFT JOIN runner_orders r ON r.order_id = o.id
+        WHERE o.id = ? AND o.paid_at IS NOT NULL`
+    )
+    .bind(orderId)
+    .first<{
+      order_id: string
+      state: string | null
+      stage: number | null
+      box_id: string | null
+      progress: string | null
+    }>()
+  if (!row) return json({ error: 'not found' }, 404)
+  return json({
+    order: {
+      order_id: row.order_id,
+      runner:
+        row.state === null
+          ? null
+          : { state: row.state, stage: row.stage, box_id: row.box_id },
+      progress: row.progress,
+    },
+  })
+}
+
+// The runner's signed progress of one order it has started (a runner_orders
+// row). A built order keeps the progress it had: no change after built.
+async function saveProgress(
+  db: D1Database,
+  orderId: string,
+  value: Record<string, unknown>
+): Promise<Response> {
+  only(value, ['progress'])
+  const { progress } = value
+  if (
+    typeof progress !== 'string' ||
+    progress.length === 0 ||
+    progress.length > MAX_PROGRESS
+  )
+    throw new BadRequest('progress is one signed value')
+  const done = await db
+    .prepare(
+      `UPDATE runner_orders SET progress = ?2, updated_at = ?3
+        WHERE order_id = ?1 AND state != 'built'`
+    )
+    .bind(orderId, progress, Date.now())
+    .run()
+  if (!done.meta.changes)
+    return json({ error: 'no started order that is not built' }, 404)
+  return json({ order_id: orderId })
+}
+
+// Set the halt latch (the first stop stays: a newer tag does not replace
+// it), or clear it only when the same tag is named (a reviewed resume).
+async function setHalt(
+  db: D1Database,
+  clear: boolean,
+  value: Record<string, unknown>
+): Promise<Response> {
+  only(value, ['tag'])
+  const { tag } = value
+  if (!HALT_TAGS.includes(tag as (typeof HALT_TAGS)[number]))
+    throw new BadRequest('tag is console, orders or manual')
+  if (clear)
+    await db
+      .prepare('DELETE FROM runner_halt WHERE id = 1 AND tag = ?')
+      .bind(tag)
+      .run()
+  else
+    await db
+      .prepare(
+        'INSERT OR IGNORE INTO runner_halt (id, tag, at) VALUES (1, ?, ?)'
+      )
+      .bind(tag, Date.now())
+      .run()
+  return json(await latch(db))
 }
 
 // The runner's report on one order. A built order stays built: only the
@@ -302,7 +452,8 @@ async function reportOrder(
   const paid = await db
     .prepare(
       `SELECT id FROM checkout_orders WHERE id = ? AND paid_at IS NOT NULL
-         AND account_id IS NOT NULL AND created_by IS NOT NULL
+         AND account_id IS NOT NULL
+         AND (created_by IS NOT NULL OR origin = 'staff-adoption')
          AND agent_name IS NOT NULL`
     )
     .bind(orderId)
@@ -377,7 +528,16 @@ async function reportBackup(
     }>()
   if (!row) return json({ error: 'not found' }, 404)
   let reportText: string | null = null
-  if (report !== null) {
+  // Every device job ends with the box's list (platform-backup-runner).
+  const listing = (DEVICE_KINDS as readonly string[]).includes(row.kind)
+  if (listing && report !== null) {
+    // The devices read: the box's requests and paired computers, checked.
+    const list = state !== 'running' ? deviceReport(report) : null
+    if (!list) throw new BadRequest("report is the finished devices job's list")
+    reportText = JSON.stringify(list)
+    if (reportText.length > MAX_DEVICE_REPORT)
+      throw new BadRequest('the devices list is too long')
+  } else if (report !== null) {
     reportText = JSON.stringify(report)
     if (
       row.kind !== 'import' ||
@@ -387,6 +547,23 @@ async function reportBackup(
       reportText.length > MAX_REPORT
     )
       throw new BadRequest("report is the finished import job's report")
+  }
+  if (listing) {
+    if (object !== null) throw new BadRequest('a devices read names no object')
+    if (row.kind === 'devices' && state === 'done' && reportText === null)
+      throw new BadRequest('a done devices read gives its list')
+    const finished = row.state === 'done' || row.state === 'failed'
+    if (finished) {
+      if (row.state === state) return json({ id, state })
+      return json({ error: 'the ask is finished' }, 409)
+    }
+    await db
+      .prepare(
+        'UPDATE backup_requests SET state = ?, report = ?, updated_at = ? WHERE id = ?'
+      )
+      .bind(state, reportText, Date.now(), id)
+      .run()
+    return json({ id, state })
   }
   if (row.kind === 'import') {
     if (object !== null) throw new BadRequest('an import names no object')

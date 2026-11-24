@@ -98,7 +98,8 @@ boxes:
   admits a person whose `organization` claim holds the account ID: one rule
   per account, the same for all its boxes. Who may use each box is OpenClaw's
   `allowUsers` on that box, from the box's user list in Keycloak (Organization
-  groups `/boxes/<box id>/operate` and `/boxes/<box id>/administer`).
+  groups `/boxes/<box id>/operate` and `/boxes/<box id>/administer`, less
+  anyone on the box's no-access list `/boxes/<box id>/blocked`).
 
 Version 2 is being built in steps. `tofu/customers`, `tofu/estate`, the host
 role and `platform-customer-gateway <mode> <box id>` read it now. An
@@ -123,6 +124,7 @@ the Keycloak account roles (Part 2) follow. Do not add a version 2 file or a
 | `meeting_capture` | Optional, per box. `true`: the role installs headless Google Chrome and the stock Zoom, Microsoft Teams and Google Meet meeting plugins in transcribe mode (captions only, no audio leaves the box). The agent joins a meeting when someone gives it a link; notes go to the stock transcript library. No line: off ([role README](../ansible/roles/openclaw-gateway/README.md)) |
 | `box_status` | Optional, per box. On by default (Samuel's step 10 yes for every managed box, 23 November 2026, status only): the box runs Grafana Alloy with `status.alloy` only and sends two series to our Grafana stack (`up` and `probe_success` of the Gateway's `/healthz`, label `box`), for the console's online light. No logs, no host metrics, no customer content; about US$0.013 a month ([box telemetry](../docs/handover/box-telemetry.md)). `false`: the box sends nothing, and the console shows its status as unknown |
 | `hubspot` | Optional, per box. `true`: the role builds HubSpot by Arc Forge from this commit's reviewed source (`extensions/hubspot`), installs the packed archive with the stock installer, and turns it on with its token as the protected store secret `HUBSPOT_TOKEN`. The box admin types the token (a HubSpot private app) into a masked prompt; Arc Forge never reads it. No line: off ([role README](../ansible/roles/openclaw-gateway/README.md)) |
+| `hooks_host` | Optional, per box. Every box has the `<box id>-hooks` host for signed supplier webhooks; the name alone has no route to the box (the tunnel answers 404). `hubspot: true` adds the one path `/hubspot/webhook`. `false` only on a box built before the host, until its rollout pull request removes the line. Any other value means on |
 | `access` | Optional, Arc Forge sign-in boxes only. `limited`: Limited Access. Agent chats run on the host so Knowledge can collect facts; members and observers stay in a sandbox (role `sandbox: "required"`); administrators work on the host and can read box files. No line: every chat sandboxed ([role README](../ansible/roles/openclaw-gateway/README.md)) |
 | `order` | Version 2 box only, written by the order runner (not live, `platform-order-runner`): the paid order that made the box. Nothing reads it but the runner, so a replayed order never makes a second box. A runner-written file starts with its marker line; the runner never edits a file without it |
 | `backup_prefix` | Optional. The backup folder in `<client id>-gw-backups`, default `openclaw`. Set a new one only when the old backups cannot be read (their passphrase is lost), so the host can start clean. The old objects stay in the bucket |

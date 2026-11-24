@@ -9,6 +9,6 @@
 </#if>
 </#outputformat>
 <#import "template.ftl" as layout>
-<@layout.emailLayout title=title button=button link=link>
-${kcSanitize(msg("arcExecuteActionsLine", linkExpirationFormatter(linkExpiration)))?no_esc}
+<#include "expiry.ftl">
+<@layout.emailLayout title=title button=button link=link note=msg("arcLinkExpires", arcExpiry(linkExpiration))>
 </@layout.emailLayout>

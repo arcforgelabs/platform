@@ -242,6 +242,33 @@ class KeyInput(unittest.TestCase):
         self.assertNotIn("input", kwargs)
         self.assertEqual(m.REMOVE_SLOTS, ("vultr-owner",))
 
+    def test_the_owner_key_leaves_only_once_vultr_refuses_it(self):
+        with tempfile.TemporaryDirectory() as work:
+            env = Path(work) / "vultr-identities.env"
+            env.write_text("AWS_ACCESS_KEY_ID=r2\nVULTR_API_KEY=OWNERKEY\n")
+            asked = []
+            for status in (401, 403):
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    m.owner_key_is_off(env, "VULTR_API_KEY", ask=lambda key: asked.append(key) or status)
+                self.assertIn(f"refuses the owner key ({status})", out.getvalue())
+                self.assertNotIn("OWNERKEY", out.getvalue())
+            self.assertEqual(asked, ["OWNERKEY", "OWNERKEY"])
+            for status, said in ((200, "still accepts"), (0, "no answer"), (500, "500")):
+                with self.subTest(status=status), self.assertRaisesRegex(m.Refused, said) as caught:
+                    m.owner_key_is_off(env, "VULTR_API_KEY", ask=lambda key: status)
+                self.assertNotIn("OWNERKEY", str(caught.exception))
+            env.write_text("AWS_ACCESS_KEY_ID=r2\n")
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                m.owner_key_is_off(env, "VULTR_API_KEY", ask=lambda key: self.fail("asked with no key"))
+                m.owner_key_is_off(Path(work) / "missing.env", "VULTR_API_KEY", ask=lambda key: self.fail("asked"))
+            self.assertIn("nothing to check", out.getvalue())
+
+    def test_a_live_owner_key_is_never_removed(self):
+        with patch.object(m, "owner_key_is_off", side_effect=m.Refused("Vultr still accepts the owner key")), \
+                patch.object(m.subprocess, "run") as run, self.assertRaises(m.Refused):
+            m.key_slot("remove-key", "vultr-owner")
+        run.assert_not_called()
+
     def test_an_empty_or_long_input_runs_nothing_and_a_refusal_never_shows_other_output(self):
         # self.KEY with no new line: an input that was cut off still has the form of a key.
         for data in (b"", b"\n", b"k" * (m.MAX_KEY_INPUT + 1), self.KEY, self.KEY[:-2]):
@@ -263,7 +290,7 @@ class KeyInput(unittest.TestCase):
         pk_loader.exec_module(pk)
         self.assertEqual(m.MAX_KEY_INPUT, pk.MAX_INPUT)
         sendgrid = "SG." + "G" * 22 + "." + "g" * 43  # synthetic
-        values = {"vultr-owner": "V" * 36, "openai-boxes": "sk-proj-" + "O" * 40,
+        values = {"vultr-owner": "V" * 36, "openai-boxes": "sk-proj-" + "O" * 40, "baseten-boxes": "AbCd1234." + "b" * 32,
                   "website-sendgrid-plan": sendgrid, "website-sendgrid-apply": sendgrid}
         with tempfile.TemporaryDirectory() as work, patch.object(pk, "OWNER", os.getuid()):
             os.chmod(work, 0o700)
@@ -284,7 +311,7 @@ class KeyInput(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 pk.main(["--remove", *m.KEY_SLOTS["vultr-owner"]], secrets=work)
             self.assertEqual(Path(work, "apply/vultr-identities.env").read_text(), "AWS_ACCESS_KEY_ID=synthetic\n")
-        self.assertEqual(sorted(m.KEY_SLOTS), ["console-checkout", "metronome-console", "metronome-gateway", "openai-boxes", "runner-stripe", "stripe-apply", "stripe-plan", "vultr-owner", "website-sendgrid-apply", "website-sendgrid-plan"])
+        self.assertEqual(sorted(m.KEY_SLOTS), ["baseten-boxes", "console-checkout", "metronome-console", "metronome-gateway", "openai-boxes", "runner-stripe", "stripe-apply", "stripe-plan", "vultr-owner", "website-sendgrid-apply", "website-sendgrid-plan"])
 
 
 def stat_mode(path):

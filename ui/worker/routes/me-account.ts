@@ -172,6 +172,8 @@ async function start(
     code_challenge: await challengeOf(flow.verifier),
     code_challenge_method: 'S256',
   })
+  // The sign-in page opens on the person the console has, not a blank form.
+  if (ctx.identity.email) q.set('login_hint', ctx.identity.email)
   if (opts.silent) q.set('prompt', 'none')
   if (opts.action) q.set('kc_action', opts.action)
   return new Response(null, {
@@ -217,9 +219,15 @@ async function done(
   const shown = status ? (STATUS.has(status) ? status : 'error') : null
   if (!flow || p.get('state') !== flow.state) return back('error', [clearFlow])
 
-  // No Keycloak session for a silent start: ask once on the sign-in page.
+  // No Keycloak session for a silent start. A change the person picked asks
+  // on the sign-in page. Only opening the page does not: the console session
+  // (Access, 8 hours) outlives the Keycloak one (1 hour idle), so Settings
+  // would land on the sign-in page (Samuel, 24 Nov 2026). The page asks
+  // instead, with a button.
   if (p.get('error') === 'login_required' && flow.silent)
-    return start(ctx, key, now, { silent: false, action: flow.action })
+    return flow.action
+      ? start(ctx, key, now, { silent: false, action: flow.action })
+      : back('sign-in', [clearFlow])
   const code = p.get('code')
   if (!code) return back(shown ?? 'error', [clearFlow])
 
@@ -239,12 +247,29 @@ async function done(
   if (!res.ok) return back('error', [clearFlow])
   const body = (await res.json()) as {
     access_token?: string
+    refresh_token?: string
     expires_in?: number
   }
   const token = body.access_token ?? ''
   const sub = subOf(token)
-  // Only the person Access signed in.
-  if (!sub || sub !== ctx.identity.uid) return back('error', [clearFlow])
+  if (!sub) return back('error', [clearFlow])
+  // Only the person Access signed in. Another person's Keycloak session is
+  // ended at once: left alive, the next console sign-in would go through
+  // silently as that person.
+  if (sub !== ctx.identity.uid) {
+    if (body.refresh_token)
+      await fetch(
+        issuerUrl(ctx.meAccount!.issuer, '/protocol/openid-connect/logout'),
+        {
+          method: 'POST',
+          body: new URLSearchParams({
+            client_id: CLIENT_ID,
+            refresh_token: body.refresh_token,
+          }),
+        }
+      ).catch(() => undefined)
+    return back('other-person', [clearFlow])
+  }
   const seconds = Math.max(0, Math.min(300, (body.expires_in ?? 0) - 10))
   const held: Held = { token, sub, exp: now + seconds * 1000 }
   return back(shown, [
@@ -379,7 +404,7 @@ export const handleMeAccount: Route = async (request, ctx) => {
   if (request.method === 'GET' && path === '/done')
     return done(request, ctx, key, now)
   if (request.method === 'GET' && path === '/connect')
-    return start(ctx, key, now, { silent: true })
+    return start(ctx, key, now, { silent: url.searchParams.get('ask') !== '1' })
   if (request.method === 'GET' && path === '/action') {
     const p = url.searchParams
     const add = p.get('add')

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { ApiError } from './api'
+import { NeedAccountSignIn } from './me-account-api'
 import { createQueryClient } from './session'
 
 function memoryStorage() {
@@ -49,5 +50,14 @@ describe('signed out (API answers 401)', () => {
 
     expect(later.reload).toHaveBeenCalledTimes(1)
     expect(later.showSignedOut).not.toHaveBeenCalled()
+  })
+
+  it('does not reload when only the Keycloak token for Settings is missing', async () => {
+    const storage = memoryStorage()
+    const load = await pageLoad(storage, () =>
+      Promise.reject(new NeedAccountSignIn())
+    )
+    expect(load.reload).not.toHaveBeenCalled()
+    expect(load.showSignedOut).not.toHaveBeenCalled()
   })
 })

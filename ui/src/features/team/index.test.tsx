@@ -78,6 +78,67 @@ describe('Team page', () => {
     await expect.element(s.getByText('Invited')).toBeVisible()
   })
 
+  it('hides and blocks an agent for a User, and an Owner gets no Block button', async () => {
+    const writes: string[] = []
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+      if (init?.method) {
+        writes.push(`${init.method} ${path}`)
+        return new Response(JSON.stringify({ applied: false }))
+      }
+      if (path === '/api/me')
+        return new Response(
+          JSON.stringify({
+            uid: U1,
+            accounts: [{ id: 'c0test', name: 'Golden Test', role: 'owner' }],
+          })
+        )
+      return new Response(
+        JSON.stringify({
+          role: 'owner',
+          boxes: [{ id: 'c0test', label: 'Golden Test' }],
+          seatsIncluded: null,
+          members: [
+            {
+              uid: U1,
+              email: 'sam@example.test',
+              name: 'Sam',
+              role: 'owner',
+              boxes: [],
+            },
+            {
+              uid: U2,
+              email: 'lou@example.test',
+              name: 'Lou',
+              role: 'member',
+              boxes: ['c0test'],
+              blockedFrom: [],
+            },
+          ],
+        })
+      )
+    })
+    const s = await renderRoute('/team', {})
+    await userEvent.click(s.getByText('Sam', { exact: true }))
+    await expect
+      .element(s.getByRole('switch', { name: 'Sam can open Golden Test' }))
+      .toBeVisible()
+    expect(s.getByRole('button', { name: 'Block' }).elements()).toHaveLength(0)
+
+    await userEvent.click(s.getByText('Lou', { exact: true }))
+    await userEvent.click(s.getByRole('button', { name: 'Block' }))
+    await expect
+      .poll(() => writes)
+      .toContain(`PUT /api/accounts/c0test/boxes/c0test/blocked/${U2}`)
+    const lou = s.getByRole('switch', { name: 'Lou can open Golden Test' })
+    await expect.element(lou).not.toBeChecked()
+    await expect.element(lou).toBeDisabled()
+    await expect.element(s.getByText('Hidden and blocked')).toBeVisible()
+
+    await userEvent.click(s.getByRole('button', { name: 'Unblock' }))
+    await expect
+      .poll(() => writes)
+      .toContain(`DELETE /api/accounts/c0test/boxes/c0test/blocked/${U2}`)
+  })
   it('saves an agent switch to the box user list, and picks the account', async () => {
     const writes: string[] = []
     let fail = false

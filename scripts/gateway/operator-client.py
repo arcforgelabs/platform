@@ -143,6 +143,8 @@ KEY_SLOTS = {
     "metronome-gateway": r"[\x21-\x7e]{16,512}",
     # An OpenAI API key (project or service account key).
     "openai-boxes": r"sk-[A-Za-z0-9_-]{20,400}",
+    # A Baseten API key (Samuel 24 Nov 2026: DeepSeek V4.1 Flash on Baseten).
+    "baseten-boxes": r"[A-Za-z0-9][A-Za-z0-9._-]{19,399}",
     # A SendGrid API key: SG., a 22-character id, a dot, a 43-character secret.
     "website-sendgrid-plan": r"SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}",
     "website-sendgrid-apply": r"SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}",
@@ -184,7 +186,7 @@ def request(command, config, data=None):
     setup = re.fullmatch(r"1196 stack-(state-key|keys)-(chatwoot-host|clawrouter-access|clawrouter-router|website) [0-9a-f]{40}", command_checked)
     tools = re.fullmatch(r"tools-run [0-9a-f]{40}", command_checked)
     # #1287: the ClawRouter snapshot and admin token rotation, Haven only.
-    setup = setup or re.fullmatch(r"1287 clawrouter-(snapshot|rotate-admin-token|ensure-box-c0test)", command_checked)
+    setup = setup or re.fullmatch(r"1287 clawrouter-(snapshot|rotate-admin-token|refresh-boxes|ensure-box-c0test)", command_checked)
     # The go gate (#1306 step 1): one approval for key entries and named-go wires, Haven only.
     # The gateway checks that each wire is a named-go route; here only its form.
     head, *wires = command_checked.split(" | ")
@@ -209,6 +211,8 @@ def request(command, config, data=None):
     apply = re.fullmatch(r"1118 tofu-apply-(prod-forge-openbao|grafana|stripe|console|clawrouter-access|clawrouter-router|keycloak|keycloak-host|vultr-identities|ci-runner|chatwoot-host|website|edge-rules|customers) [0-9a-f]{40} (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})", command_checked)
     apply = apply or re.fullmatch(r"1585 roboforge-repair-output-c235hc [0-9a-f]{40}", command_checked)
     apply = apply or re.fullmatch(r"1534 support-ssh-(plan|apply)-c235hc [0-9a-f]{40}", command_checked)
+    # #1722: the HubSpot hooks host of one built box, in its own state, Haven only.
+    apply = apply or re.fullmatch(r"1722 hooks-apply [bc][0-9abcdefghjkmnpqrstvwxyz]{5} [0-9a-f]{40}", command_checked)
     # #1191: the counts of a plan with the apply keys, never an apply, Haven only.
     apply = apply or re.fullmatch(r"1191 tofu-count-(keycloak|keycloak-host) [0-9a-f]{40}", command_checked)
     receipt = re.fullmatch(r"support-receipt-1534(?: [0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})?", command_checked)

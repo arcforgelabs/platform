@@ -1,5 +1,5 @@
 import { renderRoute } from '@/test/render-route'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Claw } from '@/lib/api'
 
 const claws: Claw[] = [
@@ -12,17 +12,70 @@ const claws: Claw[] = [
 ]
 
 describe('Agents page', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('pairs a Local Gateway from the Create agent menu, not a panel per account', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        Response.json([{ id: 'g1', name: 'studio-box', paired_at: 1 }])
+      )
+    )
+    const s = await renderRoute('/agents', {
+      claws,
+      me: {
+        email: 'jordan@acme.example',
+        name: 'Jordan',
+        accountsUrl: null,
+        accounts: [
+          { id: 'c7k2mq', name: 'Acme', role: 'owner' },
+          { id: 'd8m3nr', name: 'Beta', role: 'member' },
+        ],
+      },
+    })
+    await expect.element(s.getByText('Acme assistant')).toBeVisible()
+    await expect
+      .element(s.getByRole('heading', { name: 'Local Gateways' }))
+      .not.toBeInTheDocument()
+    await s.getByRole('button', { name: 'More ways to add an agent' }).click()
+    await expect
+      .element(s.getByRole('menuitem', { name: 'Import agent' }))
+      .toHaveAttribute('href', '/agents?tool=import')
+    await s.getByRole('menuitem', { name: 'Pair a Local Gateway' }).click()
+    await expect
+      .element(s.getByRole('dialog', { name: 'Pair a Local Gateway' }))
+      .toBeVisible()
+    await expect.element(s.getByText('studio-box')).toBeVisible()
+    await expect
+      .element(s.getByRole('button', { name: 'Disconnect studio-box' }))
+      .toBeVisible()
+    await expect
+      .element(s.getByRole('button', { name: 'Get a pairing code' }))
+      .toBeVisible()
+  })
+
   it('opens each agent at its own address in a new tab', async () => {
     const s = await renderRoute('/agents', { claws })
     await expect.element(s.getByText('Acme assistant')).toBeVisible()
-    const open = s.getByRole('link', { name: 'Open' })
+    const open = s.getByRole('link', { name: 'Open Acme assistant' })
     await expect.element(open).toHaveAttribute('href', claws[0].url)
     await expect.element(open).toHaveAttribute('target', '_blank')
   })
 
-  it('opens backups for the selected agent from its menu', async () => {
+  it('changes the mascot from the agent menu, which has no backup or update item', async () => {
+    const put = vi.fn(async (_url: string, init?: RequestInit) =>
+      Response.json(JSON.parse(String(init?.body)))
+    )
+    vi.stubGlobal('fetch', put)
     const s = await renderRoute('/agents', {
-      claws,
+      claws: [
+        {
+          ...claws[0],
+          appearance: { style: 'pixel', palette: 'blue', mascot: 'cat' },
+        },
+      ],
       backups: [
         {
           claw: 'acme',
@@ -35,22 +88,45 @@ describe('Agents page', () => {
       ],
     })
     await s.getByRole('button', { name: 'More for Acme assistant' }).click()
-    await s.getByRole('menuitem', { name: 'View backups' }).click()
     await expect
-      .element(s.getByRole('button', { name: 'Back up now' }))
+      .element(s.getByRole('menuitem', { name: 'Support access' }))
       .toBeVisible()
-    expect(s.router.state.location.pathname).toBe('/agents')
+    expect(
+      s.getByRole('menuitem', { name: 'View backups' }).elements()
+    ).toHaveLength(0)
+    expect(
+      s.getByRole('menuitem', { name: 'Update OpenClaw' }).elements()
+    ).toHaveLength(0)
+    await s.getByRole('menuitem', { name: 'Change mascot' }).click()
+    await expect
+      .element(s.getByRole('radio', { name: 'Cat' }))
+      .toHaveAttribute('aria-checked', 'true')
+    await s.getByRole('radio', { name: 'Owl' }).click()
+    await expect.element(s.getByRole('dialog')).not.toBeInTheDocument()
+    expect(put).toHaveBeenCalledWith(
+      '/api/claws/acme/mascot',
+      expect.objectContaining({ method: 'PUT', body: '{"mascot":"owl"}' })
+    )
+    await expect
+      .poll(() =>
+        s.container
+          .querySelector('canvas[data-mascot]')
+          ?.getAttribute('data-mascot')
+      )
+      .toBe('owl')
   })
 
   it('offers no management menu on an agent the person does not manage', async () => {
     const user = await renderRoute('/agents', { claws, backups: [] })
-    await expect.element(user.getByRole('link', { name: 'Open' })).toBeVisible()
+    await expect
+      .element(user.getByRole('link', { name: 'Open Acme assistant' }))
+      .toBeInTheDocument()
     await expect
       .element(user.getByRole('button', { name: 'More for Acme assistant' }))
       .not.toBeInTheDocument()
   })
 
-  it('shows a running update and offers no second one meanwhile', async () => {
+  it('shows a running update on the card', async () => {
     const box = {
       claw: 'acme',
       label: 'Acme assistant',
@@ -70,11 +146,6 @@ describe('Agents page', () => {
       ],
     })
     await expect.element(s.getByText('OpenClaw update running')).toBeVisible()
-    await s.getByRole('button', { name: 'More for Acme assistant' }).click()
-    // One job at a time: no second update while this one runs.
-    await expect
-      .element(s.getByRole('menuitem', { name: 'Update OpenClaw' }))
-      .toHaveAttribute('aria-disabled', 'true')
   })
 
   it('tells a person with no agents how to get one', async () => {
@@ -89,9 +160,7 @@ describe('Agents page', () => {
     })
     await expect
       .element(
-        s.getByText(
-          'No agents yet. Create one, or ask your Arc Forge contact to add you.'
-        )
+        s.getByText('Create one, or ask your Arc Forge contact to add you.')
       )
       .toBeVisible()
     await expect

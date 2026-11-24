@@ -173,15 +173,18 @@ def built_boxes(orders: str = ORDERS) -> dict:
     an odd shape, is left out: it gives no run.
     """
     out = {}
-    try:
-        names = sorted(os.listdir(orders))
-    except OSError:
-        return out
-    for name in names:
-        if not name.endswith(".json"):
-            continue
+    # The runner's note of each built box (built/<box>.json), and its state
+    # files from before the rebuildable gateway (<order>.json), same shape.
+    # A lost note costs nothing: the role run of a rebuild syncs every box.
+    paths = []
+    for folder in (orders, os.path.join(orders, "built")):
         try:
-            with open(os.path.join(orders, name)) as f:
+            paths += [os.path.join(folder, n) for n in sorted(os.listdir(folder)) if n.endswith(".json")]
+        except OSError:
+            pass
+    for path in paths:
+        try:
+            with open(path) as f:
                 state = json.load(f)
         except (OSError, ValueError):
             continue

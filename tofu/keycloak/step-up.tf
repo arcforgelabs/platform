@@ -145,11 +145,15 @@ resource "keycloak_generic_protocol_mapper" "step_up_auth_time" {
   protocol        = "openid-connect"
   protocol_mapper = "oidc-usersessionmodel-note-mapper"
   config = {
-    "user.session.note"         = "AUTH_TIME"
-    "claim.name"                = "keycloak_auth_time"
-    "jsonType.label"            = "long"
-    "id.token.claim"            = "false"
-    "access.token.claim"        = "false"
+    "user.session.note" = "AUTH_TIME"
+    "claim.name"        = "keycloak_auth_time"
+    # Access read neither auth_time nor a userinfo-only keycloak_auth_time
+    # on the live step-up (Deploy #1701, 24 November 2026), while amr, which
+    # is in the ID token as a string list, arrived. So this claim is also in
+    # the ID token, as a string; the Worker reads it with Number().
+    "jsonType.label"            = "String"
+    "id.token.claim"            = "true"
+    "access.token.claim"        = "true"
     "userinfo.token.claim"      = "true"
     "introspection.token.claim" = "false"
   }

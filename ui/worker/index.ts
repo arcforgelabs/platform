@@ -37,11 +37,13 @@ import {
 import { handleAccounts } from './routes/accounts'
 import { handleActivity } from './routes/activity'
 import { claimAdoptedOrders, handleAdoptions } from './routes/adoptions'
+import { handleAppearance } from './routes/appearance'
 import { handleBackups, IMPORT_PART, IMPORT_PART_BYTES } from './routes/backups'
 import { handleBilling } from './routes/billing'
 import { boxesOn, handleBoxes } from './routes/boxes'
 import { json, type Route, type RouteContext } from './routes/context'
 import { handleCredits } from './routes/credits'
+import { handleDevices } from './routes/devices'
 import { handleGrants } from './routes/grants'
 import { handleLocalGateways } from './routes/local-gateways'
 import { handleMeAccount } from './routes/me-account'
@@ -49,8 +51,10 @@ import { handleStaffAccounts } from './routes/staff-accounts'
 import { handleStaffPeople } from './routes/staff-people'
 import { handleStepUp } from './routes/step-up'
 import { handleSupport } from './routes/support'
+import { handleSupportAccess } from './routes/support-access'
 import { handleTeam } from './routes/team'
 import { handleRunner, type RunnerEnv } from './runner'
+import { handleSignOut } from './sign-out'
 import { STEP_UP_PREFIX, staffRoleOf, stepUpFresh } from './staff'
 import {
   deskOrigin,
@@ -99,9 +103,12 @@ const routes: Route[] = [
   handleTeam,
   handleBoxes,
   handleSupport,
+  handleSupportAccess,
   handleBackups,
+  handleDevices,
   handleMeAccount,
   handleLocalGateways,
+  handleAppearance,
 ]
 
 const MAX_BODY = 8 * 1024
@@ -216,7 +223,7 @@ async function builtIn(url: URL, env: Env, ctx: RouteContext) {
       const accounts =
         dir && identity.uid ? await dir.accountsOf(identity.uid) : []
       if (identity.uid)
-        await claimAdoptedOrders(env.CHECKOUT_DB, identity.uid, accounts)
+        await claimAdoptedOrders(env.CHECKOUT_DB, identity.uid, accounts, dir)
       // Staff = a member of the Arc Forge account, read live like any
       // other account. Its account goes first, so pages that open the
       // first account open Arc Forge's for staff.
@@ -312,18 +319,20 @@ export default {
     try {
       // The runner API has its own Access app and token (runner.ts): it never
       // takes a person's sign-in, and a person's route never takes the token.
-      res = url.pathname.startsWith('/api/runner/')
-        ? await handleRunner(request, env)
-        : url.pathname.startsWith('/api/')
-          ? await handleApi(request, env)
-          : url.pathname.startsWith('/checkout/') ||
-              url.pathname === '/webhooks/stripe'
-            ? await handleCheckout(
-                request,
-                env,
-                directoryFrom(env) ?? undefined
-              )
-            : await env.ASSETS.fetch(request)
+      res = url.pathname.startsWith('/auth/')
+        ? (handleSignOut(request, env) ?? (await env.ASSETS.fetch(request)))
+        : url.pathname.startsWith('/api/runner/')
+          ? await handleRunner(request, env)
+          : url.pathname.startsWith('/api/')
+            ? await handleApi(request, env)
+            : url.pathname.startsWith('/checkout/') ||
+                url.pathname === '/webhooks/stripe'
+              ? await handleCheckout(
+                  request,
+                  env,
+                  directoryFrom(env) ?? undefined
+                )
+              : await env.ASSETS.fetch(request)
     } catch (e) {
       // An error no route handled: report it (path only), then answer 500.
       const sent = reportWorkerError(e, url.pathname, env)

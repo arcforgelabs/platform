@@ -319,6 +319,7 @@ run "hooks_route" {
 
   variables {
     hooks_hostname = "cacme0-hooks.arcforge.space"
+    hook_routes    = ["hubspot"]
   }
 
   assert {
@@ -346,4 +347,83 @@ run "no_hooks_route_by_default" {
     condition     = length([for r in cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress : r if try(strcontains(r.hostname, "-hooks."), false)]) == 0
     error_message = "No webhook route unless the caller asks for one."
   }
+}
+
+# Every box has its hooks host, also with no webhook plugin on. The name alone
+# is a DNS record only: no ingress rule names it, so every request to it ends
+# at the 404 rule and reaches no service on the box.
+run "hooks_host_without_routes_reaches_nothing" {
+  command = plan
+
+  variables {
+    hooks_hostname = "cacme0-hooks.arcforge.space"
+  }
+
+  assert {
+    condition     = contains(keys(cloudflare_dns_record.gateway), "cacme0-hooks.arcforge.space") && cloudflare_dns_record.gateway["cacme0-hooks.arcforge.space"].proxied
+    error_message = "The hooks host has its proxied DNS record on the tunnel."
+  }
+  assert {
+    condition     = length([for r in cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress : r if r.hostname == "cacme0-hooks.arcforge.space"]) == 0
+    error_message = "With no hook route, no ingress rule names the hooks host."
+  }
+  assert {
+    condition     = length(cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress) == 3 && cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress[2].service == "http_status:404" && cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress[2].hostname == null
+    error_message = "The ingress list is the same as a box with no hooks host: UI, widgets, 404."
+  }
+  assert {
+    condition     = cloudflare_zero_trust_access_application.gateway.domain == "cacme0.arcforge.space"
+    error_message = "The hooks host is not on the UI Access app."
+  }
+}
+
+# One exact path for each supplier plugin that is on (one host, one path per supplier).
+run "one_exact_path_per_supplier" {
+  command = plan
+
+  variables {
+    hooks_hostname = "cacme0-hooks.arcforge.space"
+    hook_routes    = ["hubspot", "stripe"]
+  }
+
+  assert {
+    condition     = [for r in cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress : r.path if r.hostname == "cacme0-hooks.arcforge.space"] == ["^/hubspot/webhook$", "^/stripe/webhook$"]
+    error_message = "Each supplier gets only its exact webhook path."
+  }
+  assert {
+    condition     = alltrue([for r in cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress : r.service == "http://localhost:18789" && r.origin_request == null if r.hostname == "cacme0-hooks.arcforge.space"])
+    error_message = "Each webhook path goes to the Gateway on loopback, with no other origin settings."
+  }
+}
+
+run "a_hook_route_needs_the_hooks_host" {
+  command = plan
+
+  variables {
+    hook_routes = ["hubspot"]
+  }
+
+  expect_failures = [var.hook_routes]
+}
+
+run "a_hook_route_is_one_supplier_name" {
+  command = plan
+
+  variables {
+    hooks_hostname = "cacme0-hooks.arcforge.space"
+    hook_routes    = [".*"]
+  }
+
+  expect_failures = [var.hook_routes]
+}
+
+run "a_hook_route_is_listed_once" {
+  command = plan
+
+  variables {
+    hooks_hostname = "cacme0-hooks.arcforge.space"
+    hook_routes    = ["hubspot", "hubspot"]
+  }
+
+  expect_failures = [var.hook_routes]
 }

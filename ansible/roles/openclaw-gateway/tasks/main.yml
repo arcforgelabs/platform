@@ -7,6 +7,12 @@
   ansible.builtin.import_tasks: preflight.yml
   tags: [preflight]
 
+- name: Base setup
+  ansible.builtin.import_tasks: base.yml
+  tags: [base]
+
+# The console's short jobs run after base.yml: its always-tagged tasks set
+# openclaw_gateway_env (the service user's uid), which each job needs.
 # A backup job (platform-customer-gateway backup-on, backup-off, export,
 # restore, backup-list) runs before config, so a restore gets our box
 # settings written on top. Only those modes give this tag.
@@ -15,16 +21,20 @@
   when: openclaw_gateway_backup_job | length > 0
   tags: [backup-jobs, never]
 
+# A device job (platform-customer-gateway device-list, device-approve,
+# device-reject, device-remove): stock pairing calls only. Only those modes
+# give this tag.
+- name: Device job the console asked for
+  ansible.builtin.import_tasks: device-jobs.yml
+  when: openclaw_gateway_device_job | length > 0
+  tags: [device-jobs, never]
+
 # Update OpenClaw (platform-customer-gateway update): only that mode gives
 # this tag. Before config, so our box settings are written on the new version.
 - name: Update OpenClaw, as the console asked
   ansible.builtin.import_tasks: update.yml
   when: openclaw_gateway_update_now | bool
   tags: [update, never]
-
-- name: Base setup
-  ansible.builtin.import_tasks: base.yml
-  tags: [base]
 
 - name: Only root may reach the metadata service on customer hosts
   ansible.builtin.import_tasks: metadata-guard.yml

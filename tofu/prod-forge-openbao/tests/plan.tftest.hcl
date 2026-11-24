@@ -7,8 +7,37 @@ mock_provider "linode" {
   mock_resource "linode_firewall" {
     defaults = { id = "1000002" }
   }
+  mock_resource "linode_instance" {
+    defaults = { id = "1000003" }
+  }
+  mock_resource "linode_placement_group" {
+    defaults = { id = "1000004" }
+  }
 }
 mock_provider "tailscale" {}
+
+# Each voter on its own Linode host, as the live plan must find them. The
+# mock gives every instance the same host_uuid otherwise.
+override_resource {
+  target = linode_instance.openbao
+  values = { id = "1000003", host_uuid = "host-a" }
+}
+override_resource {
+  target = linode_instance.raft_node["prod-forge-openbao-2"]
+  values = { id = "1000005", host_uuid = "host-b" }
+}
+override_resource {
+  target = linode_instance.raft_node["prod-forge-openbao-3"]
+  values = { id = "1000006", host_uuid = "host-c" }
+}
+override_resource {
+  target = linode_instance.raft_node["prod-forge-openbao-4"]
+  values = { id = "1000007", host_uuid = "host-d" }
+}
+override_resource {
+  target = linode_instance.raft_node["prod-forge-openbao-5"]
+  values = { id = "1000008", host_uuid = "host-e" }
+}
 
 variables {
   state_passphrase       = "test-passphrase-that-is-long-enough-000"
@@ -78,6 +107,27 @@ run "drill_label" {
   assert {
     condition     = length(linode_instance.unseal) == 0 && length(tailscale_tailnet_key.unseal) == 0 && length(linode_instance.raft_node) == 0 && length(tailscale_tailnet_key.raft_node) == 0 && length(linode_firewall.raft_node) == 0
     error_message = "The drill workspace never makes an unseal box."
+  }
+  assert {
+    condition     = length(linode_placement_group.voters) == 0 && length(linode_placement_group_assignment.voter) == 0
+    error_message = "The drill host joins no placement group: the group is for the live voters only."
+  }
+}
+
+run "voter_spread" {
+  command = plan
+
+  assert {
+    condition     = linode_placement_group.voters[0].placement_group_type == "anti_affinity:local" && linode_placement_group.voters[0].placement_group_policy == "strict" && linode_placement_group.voters[0].region == "ap-southeast"
+    error_message = "One strict anti-affinity group in Sydney: no host carries two voters."
+  }
+  assert {
+    condition     = toset(keys(linode_placement_group_assignment.voter)) == toset(["prod-forge-openbao", "prod-forge-openbao-2", "prod-forge-openbao-3", "prod-forge-openbao-4", "prod-forge-openbao-5"])
+    error_message = "All five voters join the group, and nothing else (Sydney allows five in a strict group)."
+  }
+  assert {
+    condition     = linode_instance.openbao.placement_group_externally_managed == true && alltrue([for v in linode_instance.raft_node : v.placement_group_externally_managed == true])
+    error_message = "The assignment resources own membership, so a group change never replaces a voter."
   }
 }
 
@@ -156,4 +206,29 @@ run "additional_voters" {
     ])
     error_message = "Each voter gets its own single-use, pre-approved tag:openbao key."
   }
+}
+
+run "voter_spread_shared_host_stops_plan" {
+  command = plan
+
+  # prod-forge-openbao-2 on host-a, the same host as prod-forge-openbao.
+  override_resource {
+    target = linode_instance.raft_node["prod-forge-openbao-2"]
+    values = { id = "1000005", host_uuid = "host-a" }
+  }
+
+  # The host check fails the plan before any write.
+  expect_failures = [linode_placement_group.voters]
+}
+
+run "voter_spread_missing_host_stops_plan" {
+  command = plan
+
+  # prod-forge-openbao-3 reports no host: the check cannot run, so it fails.
+  override_resource {
+    target = linode_instance.raft_node["prod-forge-openbao-3"]
+    values = { id = "1000006", host_uuid = "" }
+  }
+
+  expect_failures = [linode_placement_group.voters]
 }

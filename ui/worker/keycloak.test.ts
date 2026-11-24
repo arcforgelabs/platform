@@ -175,6 +175,64 @@ describe('box support authority', () => {
   })
 })
 
+describe('staff support access lines', () => {
+  it('keeps other attributes and refuses a line over 255 characters', async () => {
+    let group = {
+      id: 'g1',
+      name: 'b4x9tz',
+      path: '/boxes/b4x9tz',
+      description: 'Keep this',
+      attributes: { support_grant: ['{}'] } as Record<string, string[]>,
+    }
+    let org: Record<string, unknown> = {
+      id: 'o1',
+      alias: 'cqrs00',
+      name: 'Quarry',
+      attributes: { owner_email: ['p@x'] },
+    }
+    vi.stubGlobal(
+      'fetch',
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        if (url.endsWith('/token'))
+          return Response.json({ access_token: 't', expires_in: 60 })
+        if (url.includes('?q=alias')) return Response.json([org])
+        if (
+          url.endsWith(
+            '/groups/group-by-path/boxes/b4x9tz?briefRepresentation=false'
+          )
+        )
+          return Response.json(group)
+        if (url.endsWith('/groups/g1') && init?.method === 'PUT') {
+          group = { ...group, ...JSON.parse(String(init.body)) }
+          return new Response(null, { status: 204 })
+        }
+        if (url.endsWith('/organizations/o1') && init?.method === 'PUT') {
+          org = JSON.parse(String(init.body))
+          return new Response(null, { status: 204 })
+        }
+        throw new Error('Unexpected stock API request: ' + url)
+      }
+    )
+    const directory = directoryFrom(env)!
+    await directory.setSupportGrants('cqrs00', 'b4x9tz', ['a', 'b'])
+    expect(await directory.supportGrants('cqrs00', 'b4x9tz')).toEqual([
+      'a',
+      'b',
+    ])
+    expect(group.attributes.support_grant).toEqual(['{}'])
+    expect(group.description).toBe('Keep this')
+    await directory.setSupportGrants('cqrs00', null, ['c'])
+    expect(await directory.supportGrants('cqrs00', null)).toEqual(['c'])
+    expect((org.attributes as Record<string, string[]>).owner_email).toEqual([
+      'p@x',
+    ])
+    await expect(
+      directory.setSupportGrants('cqrs00', null, ['x'.repeat(256)])
+    ).rejects.toThrow('too long')
+  })
+})
+
 describe('adopted account Owner', () => {
   // An adopted account (createAccountFor) has no creator. The member whose
   // checked email is its owner_email becomes Owner; nobody else does.

@@ -17,9 +17,12 @@ export type Permission =
   | 'boxes.read'
   | 'boxes.users.manage'
   | 'boxes.support.manage'
+  | 'support.account.manage'
   | 'boxes.buy'
   | 'local-gateways.manage'
   | 'boxes.backups.manage'
+  | 'boxes.devices.manage'
+  | 'boxes.appearance.manage'
   | 'signin.manage'
   | 'billing.manage'
 
@@ -37,10 +40,16 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   'boxes.read': ['owner', 'admin', 'member'],
   'boxes.users.manage': ['owner', 'admin'],
   'boxes.support.manage': ['owner', 'admin'],
+  // Staff support access across the whole account (routes/support-access.ts).
+  'support.account.manage': ['owner'],
   'boxes.buy': ['owner'],
   'local-gateways.manage': ['owner'],
   // Back up, restore, delete and export a box (routes/backups.ts).
   'boxes.backups.manage': ['owner', 'admin'],
+  // Approve, refuse or remove a computer on a box (routes/devices.ts).
+  'boxes.devices.manage': ['owner', 'admin'],
+  // The agent's mascot on its card (routes/appearance.ts).
+  'boxes.appearance.manage': ['owner', 'admin'],
   // The account's sign-in rule (keycloak.ts): the Owner's choice.
   'signin.manage': ['owner'],
   // The card, the invoices and a cancel (Stripe customer portal).
@@ -79,5 +88,47 @@ export async function authorize(
 // Removing a person: an Admin may remove a User only. Removing an Admin or
 // an Owner needs a live Owner. Role changes are Owner only (the matrix).
 export function mayRemove(caller: Role, target: Role): boolean {
+  return caller === 'owner' || (caller === 'admin' && target === 'member')
+}
+
+// A box's no-access list: the Organization group /boxes/<box id>/blocked.
+// An Owner or an Admin puts a person on it. For that person the box is gone:
+// no list shows it and every box route answers 404, as for a box that does
+// not exist. An Owner is never on it (routes/boxes.ts refuses).
+export const blockedPath = (boxId: string) => `boxes/${boxId}/blocked`
+
+export async function blockedFrom(
+  dir: AccountsDirectory,
+  accountId: string,
+  boxId: string,
+  uid: string | undefined
+): Promise<boolean> {
+  if (!uid) return true
+  return dir.inGroup(accountId, uid, blockedPath(boxId))
+}
+
+// authorize() for one box: also 404 when the person is on its no-access
+// list. Use it on every route that names a box.
+export async function authorizeBox(
+  dir: AccountsDirectory,
+  identity: Identity,
+  accountId: string,
+  boxId: string,
+  permission: Permission
+): Promise<Role> {
+  const role = await authorize(dir, identity, accountId, permission)
+  if (
+    role !== 'owner' &&
+    (await blockedFrom(dir, accountId, boxId, identity.uid))
+  )
+    throw new HttpError(404, 'not found')
+  return role
+}
+
+// Who may put whom on a box's no-access list. Nobody blocks an Owner, so an
+// account always keeps a person who can open every box. An Admin blocks
+// Users only, and never changes their own entry.
+export function mayBlock(caller: Role, target: Role, self: boolean): boolean {
+  if (target === 'owner' || self) return false
   return caller === 'owner' || (caller === 'admin' && target === 'member')
 }

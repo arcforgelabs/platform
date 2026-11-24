@@ -56,9 +56,9 @@ export function followUpMessage(change: WatchedChange): string {
   const tool = change.kind === "call" ? "hs_call_transcript" : "hs_notes (action get)";
   return [
     `A HubSpot ${change.kind} changed: id ${change.objectId} (${change.reasons.join(", ")}).`,
-    `Follow the hubspot-call-follow-up skill. Read the ${change.kind} with ${tool} and its associated contact, company and deal.`,
-    "If it has no transcript yet, stop: another event comes when the transcript lands.",
-    "If this conversation already made tasks for this record, do not make them again; only add what is new.",
+    `Follow the hubspot-inbound-triage skill. Read the ${change.kind} with ${tool} and its associated contact, company and deal.`,
+    "Use the transcript if HubSpot gives one; if not, use hs_call_body and hs_call_summary. Stop only if all three are empty: another event comes when one lands.",
+    "Before you create, look for a note \"Tasks made from call <id>\" on the contact or deal. If one exists, do not make the same tasks again; only add what is new.",
   ].join("\n");
 }
 

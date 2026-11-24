@@ -18,7 +18,7 @@ class LookupModule(LookupBase):
         if name not in ('octopool-1626', 'clawhub-allowlist', 'bubblewrap-audit-1628', 'docs-site-openbao-install',
                         'boat-key-1645', 'roboforge-binding-repair-1585', 'binding-field-1666', 'c235hc-combined',
                         'docs-site-openbao-combined', 'docs-site-pilot-diagnostics',
-                        'c235hc-gateway-batch-2', 'c235hc-gateway-batch-3', 'c235hc-gateway-batch-4'):
+                        'c235hc-gateway-batch-2', 'c235hc-gateway-batch-3', 'c235hc-gateway-batch-4', 'c235hc-gateway-batch-5', 'c235hc-gateway-batch-6', 'c235hc-gateway-batch-7', 'c235hc-gateway-batch-8', 'c235hc-gateway-batch-9', 'c235hc-gateway-batch-10', 'c235hc-gateway-batch-11', 'c235hc-gateway-batch-12', 'c235hc-gateway-batch-13'):
             raise AnsibleError(f'Unknown gateway runner release: {name}')
         role = Path(__file__).resolve().parents[1]
         release = role / 'releases' / 'octopool-1626'
@@ -144,7 +144,7 @@ class LookupModule(LookupBase):
                            cwd=output, check=True, stdout=subprocess.PIPE)
             if sha256(helper.read_bytes()).hexdigest() != '38c14d8d6e5df1b7093561a352ebd13bb104d39e15157d264f8ffe09bf86df92':
                 raise AnsibleError(f'{name}: unexpected repair helper content')
-        if name in ('docs-site-pilot-diagnostics', 'c235hc-gateway-batch-2', 'c235hc-gateway-batch-3', 'c235hc-gateway-batch-4'):
+        if name in ('docs-site-pilot-diagnostics', 'c235hc-gateway-batch-2', 'c235hc-gateway-batch-3', 'c235hc-gateway-batch-4', 'c235hc-gateway-batch-5', 'c235hc-gateway-batch-6', 'c235hc-gateway-batch-7', 'c235hc-gateway-batch-8', 'c235hc-gateway-batch-9', 'c235hc-gateway-batch-10', 'c235hc-gateway-batch-11', 'c235hc-gateway-batch-12', 'c235hc-gateway-batch-13'):
             # #1686: the repair helper names each failed plan guard. Every guard stays as strict.
             helper = output / 'files/platform-reviewed-apply'
             shutil.copyfile(pinned / 'platform-reviewed-apply', helper)
@@ -171,7 +171,7 @@ class LookupModule(LookupBase):
                 for item in tools + [dict(t, dir='sbin', mode='0755') for t in scripts])
             shelf = sha256(manifest.encode()).hexdigest()[:40]
         if name in ('c235hc-combined', 'docs-site-openbao-combined', 'docs-site-pilot-diagnostics',
-                    'c235hc-gateway-batch-2', 'c235hc-gateway-batch-3', 'c235hc-gateway-batch-4'):
+                    'c235hc-gateway-batch-2', 'c235hc-gateway-batch-3', 'c235hc-gateway-batch-4', 'c235hc-gateway-batch-5', 'c235hc-gateway-batch-6', 'c235hc-gateway-batch-7', 'c235hc-gateway-batch-8', 'c235hc-gateway-batch-9', 'c235hc-gateway-batch-10', 'c235hc-gateway-batch-11', 'c235hc-gateway-batch-12', 'c235hc-gateway-batch-13'):
             previous = shelf
             changed_tools = ('platform-customer-gateway', 'platform-reviewed-apply')
             previous_checksums = {
@@ -197,16 +197,16 @@ class LookupModule(LookupBase):
                     raise AnsibleError(f'{name}: unexpected combined content for {path.name}')
                 paths[path.name] = str(path)
             shelf = '4f3756885dd5bd32b006fc556fd146a20b93b61f'
-        if name in ('docs-site-openbao-combined', 'docs-site-pilot-diagnostics', 'c235hc-gateway-batch-2', 'c235hc-gateway-batch-3', 'c235hc-gateway-batch-4'):
+        if name in ('docs-site-openbao-combined', 'docs-site-pilot-diagnostics', 'c235hc-gateway-batch-2', 'c235hc-gateway-batch-3', 'c235hc-gateway-batch-4', 'c235hc-gateway-batch-5', 'c235hc-gateway-batch-6', 'c235hc-gateway-batch-7', 'c235hc-gateway-batch-8', 'c235hc-gateway-batch-9', 'c235hc-gateway-batch-10', 'c235hc-gateway-batch-11', 'c235hc-gateway-batch-12', 'c235hc-gateway-batch-13'):
             # The pilot tools on the installed c235hc shelf (#1674), feature off.
             # The combined release changes none of the pilot's three tools.
             previous = shelf
             shelf, tools, private_tool, previous_checksums = add_pilot(shelf, tools)
-        if name in ('docs-site-pilot-diagnostics', 'c235hc-gateway-batch-2', 'c235hc-gateway-batch-3', 'c235hc-gateway-batch-4'):
+        if name in ('docs-site-pilot-diagnostics', 'c235hc-gateway-batch-2', 'c235hc-gateway-batch-3', 'c235hc-gateway-batch-4', 'c235hc-gateway-batch-5', 'c235hc-gateway-batch-6', 'c235hc-gateway-batch-7', 'c235hc-gateway-batch-8', 'c235hc-gateway-batch-9', 'c235hc-gateway-batch-10', 'c235hc-gateway-batch-11', 'c235hc-gateway-batch-12', 'c235hc-gateway-batch-13'):
             # One install from 4f375688: the pilot's tools and the #1686 repair helper.
             previous_checksums['platform-reviewed-apply'] = (
                 '38c14d8d6e5df1b7093561a352ebd13bb104d39e15157d264f8ffe09bf86df92')
-        if name in ('c235hc-gateway-batch-2', 'c235hc-gateway-batch-3', 'c235hc-gateway-batch-4'):
+        if name in ('c235hc-gateway-batch-2', 'c235hc-gateway-batch-3', 'c235hc-gateway-batch-4', 'c235hc-gateway-batch-5', 'c235hc-gateway-batch-6', 'c235hc-gateway-batch-7', 'c235hc-gateway-batch-8', 'c235hc-gateway-batch-9', 'c235hc-gateway-batch-10', 'c235hc-gateway-batch-11', 'c235hc-gateway-batch-12', 'c235hc-gateway-batch-13'):
             # Also from 4f375688: the #1628 ordinary-user probe in the Bubblewrap audit, and
             # #1681's key-window-status and key-window-close routes with the mint-token they call.
             subprocess.run(['/usr/bin/patch', '--batch', '--forward', '--fuzz=0', '-p1',
@@ -254,14 +254,14 @@ class LookupModule(LookupBase):
                 f"{sha256(Path(paths[item['dest']]).read_bytes()).hexdigest()};"
                 for item in tools + [dict(t, dir='sbin', mode='0755') for t in scripts])
             shelf = sha256(manifest.encode()).hexdigest()[:40]
-        if name == 'c235hc-gateway-batch-4':
+        if name in ('c235hc-gateway-batch-4', 'c235hc-gateway-batch-5', 'c235hc-gateway-batch-6', 'c235hc-gateway-batch-7', 'c235hc-gateway-batch-8', 'c235hc-gateway-batch-9', 'c235hc-gateway-batch-10', 'c235hc-gateway-batch-11', 'c235hc-gateway-batch-12', 'c235hc-gateway-batch-13'):
             # From the installed batch-2 shelf 050ab72f (batch-3 never ran, Deploy queue #1709):
             # batch-3's repair helper change (#1708), the Chatwoot support desk's admission
             # (tofu/chatwoot-host, #1705) and the console's support desk key (#1710). Each file is
             # main's copy at 7fe824f; against the installed bytes each adds only chatwoot-host
             # lines, platform-reviewed-apply also #1708's support policy catch-up, and place-key
             # also the reviewed boat-console/api-key slot (b2ee101).
-            release = role / 'releases' / name
+            release = role / 'releases' / 'c235hc-gateway-batch-4'
             changed = {
                 'platform-tofu': '0c69a9922214c68d11b07ec51287c2129c32138d45df030150b6c164fcdd955f',
                 'platform-reviewed-plan': 'f61164ea9d775875fac8de0bef2229a70d78f17f146785d921e3c50d80df3585',
@@ -290,8 +290,231 @@ class LookupModule(LookupBase):
                 f"{sha256(Path(paths[item['dest']]).read_bytes()).hexdigest()};"
                 for item in tools + [dict(t, dir='sbin', mode='0755') for t in scripts])
             shelf = sha256(manifest.encode()).hexdigest()[:40]
+        if name in ('c235hc-gateway-batch-5', 'c235hc-gateway-batch-6', 'c235hc-gateway-batch-7', 'c235hc-gateway-batch-8', 'c235hc-gateway-batch-9', 'c235hc-gateway-batch-10', 'c235hc-gateway-batch-11', 'c235hc-gateway-batch-12', 'c235hc-gateway-batch-13'):
+            # From the batch-4 shelf 9331f25b (Deploy #1714 step 1 installs it first).
+            # - platform-reviewed-apply: the Vultr users apply checks its exact reviewed
+            #   addresses and an ACL-only change before the write (EXACT, Deploy #1701);
+            # - platform-order-setup: the owner key leaves the host only once Vultr refuses it;
+            # - platform-customer-gateway: the batch-4 bytes plus only the staff adoption
+            #   change (keycloak_named_owner, a box with no buyer yet), not main's copy, which
+            #   also has the c235hc support host staging that batch-4 leaves out;
+            # - platform-order-runner: main's copy at cd5330c. The batch-4 runner predates
+            #   #1694, so it has no team-cloud build and stopped Eli's Team order aebe579b
+            #   ("the product's build type is not one the runner builds"). Main's copy adds
+            #   team-cloud, the staff adoption change (Samuel's card, 24 Nov 2026) and the
+            #   fixed grant source (#1621), which runs only for platform_fixed_grant_slots
+            #   (empty) and needs no other new tool.
+            # platform-reviewed-apply and platform-order-setup are main's copies too.
+            # The operator route does not change.
+            release = role / 'releases' / 'c235hc-gateway-batch-5'
+            changed = {
+                'platform-reviewed-apply': '8639121d9ee38f2e1861414143736c72e65f24228c7bbfed3f4f37edbb5e7e67',
+                'platform-order-setup': '1aaa08834a7abdde0bdab533a436c5a4848ad9704d756bd0d28b4bb063bdc485',
+                'platform-order-runner': '77a52f5c44be7e11a06eb9cbb7855cb0cd2247bbddb3e7e5819557ae78917ef0',
+                'platform-customer-gateway': '810ba8eb5a9d10ae9966ddf27564b59ad747c1ed4ec010a3ee8a003c54b4fc3f',
+            }
+            previous = shelf
+            previous_checksums = {key: sha256(Path(paths[key]).read_bytes()).hexdigest() for key in changed}
+            for key, digest in changed.items():
+                path = release / key
+                if sha256(path.read_bytes()).hexdigest() != digest:
+                    raise AnsibleError(f'{name}: unexpected release content for {key}')
+                paths[key] = str(path)
+            manifest = ''.join(
+                f"{item['dir']}/{item['dest']} {item['mode']} "
+                f"{sha256(Path(paths[item['dest']]).read_bytes()).hexdigest()};"
+                for item in tools + [dict(t, dir='sbin', mode='0755') for t in scripts])
+            shelf = sha256(manifest.encode()).hexdigest()[:40]
+        if name in ('c235hc-gateway-batch-6', 'c235hc-gateway-batch-7', 'c235hc-gateway-batch-8', 'c235hc-gateway-batch-9', 'c235hc-gateway-batch-10', 'c235hc-gateway-batch-11', 'c235hc-gateway-batch-12', 'c235hc-gateway-batch-13'):
+            # From the batch-5 shelf 62b35999 (Deploy #1701 installs it first), for Connect
+            # a computer (#1729, Deploy #1736):
+            # - platform-backup-runner: main's copy at 460a033 (the installed copy plus only
+            #   the five device kinds; it leaves the refused device ids for the job);
+            # - platform-customer-gateway: the batch-5 bytes plus only the four device modes
+            #   (tag device-jobs, stock pairing calls on the box; no sudo rule names them).
+            # The operator route does not change.
+            release = role / 'releases' / 'c235hc-gateway-batch-6'
+            changed = {
+                'platform-backup-runner': '141d189705dec7e850e409120c61553df43b34d669c2c895f26c954ba9ff34b9',
+                'platform-customer-gateway': '8cdc6a47ae77826a821164f4b1dde9127bdefefc422018f3eb6a8f24ea7207c2',
+            }
+            previous = shelf
+            previous_checksums = {key: sha256(Path(paths[key]).read_bytes()).hexdigest() for key in changed}
+            for key, digest in changed.items():
+                path = release / key
+                if sha256(path.read_bytes()).hexdigest() != digest:
+                    raise AnsibleError(f'{name}: unexpected release content for {key}')
+                paths[key] = str(path)
+            manifest = ''.join(
+                f"{item['dir']}/{item['dest']} {item['mode']} "
+                f"{sha256(Path(paths[item['dest']]).read_bytes()).hexdigest()};"
+                for item in tools + [dict(t, dir='sbin', mode='0755') for t in scripts])
+            shelf = sha256(manifest.encode()).hexdigest()[:40]
+        if name in ('c235hc-gateway-batch-7', 'c235hc-gateway-batch-8', 'c235hc-gateway-batch-9', 'c235hc-gateway-batch-10', 'c235hc-gateway-batch-11', 'c235hc-gateway-batch-12', 'c235hc-gateway-batch-13'):
+            # From the batch-6 shelf e67cf4a2 (Deploy #1736 installs it first), for the
+            # HubSpot hooks host of one built box (#1722). Each file is main's copy with
+            # only the #1722 lines (the batch-4 bytes are main's copies before it):
+            # - platform-reviewed-apply: the hooks mode (hooks_counts), the own-state
+            #   lock and floor for any box in that mode;
+            # - platform-tofu: the reviewed apply may run in one box's own state;
+            # - platform-operator-command and its sudo rules: the 1722 hooks-apply route.
+            release = role / 'releases' / 'c235hc-gateway-batch-7'
+            changed = {
+                'platform-reviewed-apply': '14e39e927df72436ab9f99912e6135abbe76f1ffe7c2346610392819a1d277d9',
+                'platform-tofu': '87fb809cd8e45e3e71f6d4b5b06215aa31a44d6907e2373d8dcf8253c379cc29',
+            }
+            # The operator route and its sudo rules are role files, not shelf tools.
+            operator = {
+                'platform-operator-command': '97da5794f60ce6b7f78eddf730a57f416dd2f37aec1466027843345f463e0e08',
+                'openclaw-operator-sudoers.j2': 'a4b1df9dad9c6fdb2d3e581482edee91d6f2ef5c3d97a0fba4773b9f77e3e9fd',
+            }
+            previous = shelf
+            previous_checksums = {key: sha256(Path(paths[key]).read_bytes()).hexdigest() for key in changed}
+            for key, digest in {**changed, **operator}.items():
+                path = release / key
+                if sha256(path.read_bytes()).hexdigest() != digest:
+                    raise AnsibleError(f'{name}: unexpected release content for {key}')
+                paths[key] = str(path)
+            manifest = ''.join(
+                f"{item['dir']}/{item['dest']} {item['mode']} "
+                f"{sha256(Path(paths[item['dest']]).read_bytes()).hexdigest()};"
+                for item in tools + [dict(t, dir='sbin', mode='0755') for t in scripts])
+            shelf = sha256(manifest.encode()).hexdigest()[:40]
+        if name in ('c235hc-gateway-batch-8', 'c235hc-gateway-batch-9', 'c235hc-gateway-batch-10', 'c235hc-gateway-batch-11', 'c235hc-gateway-batch-12', 'c235hc-gateway-batch-13'):
+            # From the batch-7 shelf 459d435b. platform-customer-gateway: the batch-6 bytes
+            # plus only the device modes' id passing the request check (batch-6 refused
+            # device-approve, device-reject and device-remove with "invalid Gateway
+            # deployment request"; #1752). The operator route does not change.
+            release = role / 'releases' / 'c235hc-gateway-batch-8'
+            changed = {
+                'platform-customer-gateway': '2bb5e63f01f9dcb0fcbce17734fe0677ef5426b78a865f09374934463b039469',
+            }
+            previous = shelf
+            previous_checksums = {key: sha256(Path(paths[key]).read_bytes()).hexdigest() for key in changed}
+            for key, digest in changed.items():
+                path = release / key
+                if sha256(path.read_bytes()).hexdigest() != digest:
+                    raise AnsibleError(f'{name}: unexpected release content for {key}')
+                paths[key] = str(path)
+            manifest = ''.join(
+                f"{item['dir']}/{item['dest']} {item['mode']} "
+                f"{sha256(Path(paths[item['dest']]).read_bytes()).hexdigest()};"
+                for item in tools + [dict(t, dir='sbin', mode='0755') for t in scripts])
+            shelf = sha256(manifest.encode()).hexdigest()[:40]
+        if name in ('c235hc-gateway-batch-9', 'c235hc-gateway-batch-10', 'c235hc-gateway-batch-11', 'c235hc-gateway-batch-12', 'c235hc-gateway-batch-13'):
+            # The batch-8 shelf 8cdcc7a7 plus platform-reviewed-apply: the batch-7 bytes plus
+            # only the hooks DNS create allowing provider-computed unknowns (id, created_on);
+            # its name, type, proxied and content must stay known (Deploy #1722 refused the
+            # real cw42km plan with "unknown values"). The operator route does not change.
+            # batch-8 was never installed, so this installs over the batch-7 shelf 459d435b
+            # (`previous` from the batch-8 step) and checks both changed files against it.
+            release = role / 'releases' / 'c235hc-gateway-batch-9'
+            changed = {
+                'platform-reviewed-apply': '6fe9f2884f75ecd3ec93da5de7f6689dd1286b3afd49b13eed9b14ae1823d787',
+            }
+            previous_checksums.update({key: sha256(Path(paths[key]).read_bytes()).hexdigest() for key in changed})
+            for key, digest in changed.items():
+                path = release / key
+                if sha256(path.read_bytes()).hexdigest() != digest:
+                    raise AnsibleError(f'{name}: unexpected release content for {key}')
+                paths[key] = str(path)
+            manifest = ''.join(
+                f"{item['dir']}/{item['dest']} {item['mode']} "
+                f"{sha256(Path(paths[item['dest']]).read_bytes()).hexdigest()};"
+                for item in tools + [dict(t, dir='sbin', mode='0755') for t in scripts])
+            shelf = sha256(manifest.encode()).hexdigest()[:40]
+        if name in ('c235hc-gateway-batch-10', 'c235hc-gateway-batch-11', 'c235hc-gateway-batch-12', 'c235hc-gateway-batch-13'):
+            # From the batch-9 shelf 92864767. platform-reviewed-apply: main's copy at #1780
+            # plus only the hooks tunnel update allowing its provider-computed created_at,
+            # source and version to be unknown (Deploy #1722 refused the real cw42km plan).
+            # The ingress check stays exact. The operator route does not change.
+            release = role / 'releases' / 'c235hc-gateway-batch-10'
+            changed = {
+                'platform-reviewed-apply': '331160f5e34a2e2d0c5bdfd2ba26f687c3f3da2f08bd1a72382230756226bb65',
+            }
+            previous = shelf
+            previous_checksums = {key: sha256(Path(paths[key]).read_bytes()).hexdigest() for key in changed}
+            for key, digest in changed.items():
+                path = release / key
+                if sha256(path.read_bytes()).hexdigest() != digest:
+                    raise AnsibleError(f'{name}: unexpected release content for {key}')
+                paths[key] = str(path)
+            manifest = ''.join(
+                f"{item['dir']}/{item['dest']} {item['mode']} "
+                f"{sha256(Path(paths[item['dest']]).read_bytes()).hexdigest()};"
+                for item in tools + [dict(t, dir='sbin', mode='0755') for t in scripts])
+            shelf = sha256(manifest.encode()).hexdigest()[:40]
+        if name in ('c235hc-gateway-batch-11', 'c235hc-gateway-batch-12', 'c235hc-gateway-batch-13'):
+            # From the batch-10 shelf f8934557 (Deploy #1722 installs it first), for orders that
+            # take the promoted cut (#1758, Deploy #1779):
+            # - platform-order-runner: main's copy (pin the cut; stage 5 at the live
+            #   tofu/console code; code from the cut, customers/ from the order's commit;
+            #   with #1772: stage 3 waits for CI in the same tick, stage 8 one restore-test);
+            # - platform-customer-gateway: the batch-8 bytes plus only the `--data <commit>`
+            #   form of apply and restore-test. The operator route does not change.
+            release = role / 'releases' / 'c235hc-gateway-batch-11'
+            changed = {
+                'platform-order-runner': '95f578bf8b391d14561a9514bedffeb39f482ffba532f85f0e26f3d924ef7e3c',
+                'platform-customer-gateway': '3dedf144318d133237c9b11373f67ea65f6987d605f245aa69caf8313fc89991',
+            }
+            previous = shelf
+            previous_checksums = {key: sha256(Path(paths[key]).read_bytes()).hexdigest() for key in changed}
+            for key, digest in changed.items():
+                path = release / key
+                if sha256(path.read_bytes()).hexdigest() != digest:
+                    raise AnsibleError(f'{name}: unexpected release content for {key}')
+                paths[key] = str(path)
+            manifest = ''.join(
+                f"{item['dir']}/{item['dest']} {item['mode']} "
+                f"{sha256(Path(paths[item['dest']]).read_bytes()).hexdigest()};"
+                for item in tools + [dict(t, dir='sbin', mode='0755') for t in scripts])
+            shelf = sha256(manifest.encode()).hexdigest()[:40]
+        if name in ('c235hc-gateway-batch-12', 'c235hc-gateway-batch-13'):
+            # From the batch-11 shelf f9979d93 (shelf f50c8f29). platform-reviewed-apply: main's copy, the batch-10
+            # bytes plus only:
+            # - #1676 (from #1787): the c235hc server ID repair accepts new output fields that
+            #   are empty, and names removed, new non-empty or changed fields, never values;
+            # - #1783/#1789: the hooks apply also takes 1 add and 0 change (the DNS record
+            #   only, no tunnel change), and the shared tofu/customers apply may create the
+            #   one hooks DNS record of c0test. The operator route does not change.
+            release = role / 'releases' / 'c235hc-gateway-batch-12'
+            changed = {
+                'platform-reviewed-apply': '08b182900f5cef942aaffd3ed92c61db6a6f754f2ff493434edc8240620b43e8',
+            }
+            previous = shelf
+            previous_checksums = {key: sha256(Path(paths[key]).read_bytes()).hexdigest() for key in changed}
+            for key, digest in changed.items():
+                path = release / key
+                if sha256(path.read_bytes()).hexdigest() != digest:
+                    raise AnsibleError(f'{name}: unexpected release content for {key}')
+                paths[key] = str(path)
+            manifest = ''.join(
+                f"{item['dir']}/{item['dest']} {item['mode']} "
+                f"{sha256(Path(paths[item['dest']]).read_bytes()).hexdigest()};"
+                for item in tools + [dict(t, dir='sbin', mode='0755') for t in scripts])
+            shelf = sha256(manifest.encode()).hexdigest()[:40]
+        if name == 'c235hc-gateway-batch-13':
+            # From the batch-12 shelf f50c8f29, for the #1676 repair (job 20261124T211810Z-ce6177e8):
+            # platform-reviewed-apply is the batch-12 bytes plus only server_id never counting as a
+            # new output field, because the saved c235hc output has no server_id key at all.
+            release = role / 'releases' / name
+            changed = {
+                'platform-reviewed-apply': '8ccb010e701463697010f9aa2ce54cd75b39814f9ede9f60a4d2b7d07cac50b5',
+            }
+            previous = shelf
+            previous_checksums = {key: sha256(Path(paths[key]).read_bytes()).hexdigest() for key in changed}
+            for key, digest in changed.items():
+                path = release / key
+                if sha256(path.read_bytes()).hexdigest() != digest:
+                    raise AnsibleError(f'{name}: unexpected release content for {key}')
+                paths[key] = str(path)
+            manifest = ''.join(
+                f"{item['dir']}/{item['dest']} {item['mode']} "
+                f"{sha256(Path(paths[item['dest']]).read_bytes()).hexdigest()};"
+                for item in tools + [dict(t, dir='sbin', mode='0755') for t in scripts])
+            shelf = sha256(manifest.encode()).hexdigest()[:40]
         return [dict(sources=paths, tools=tools, scripts=scripts, plain=defaults['platform_shelf_plain'],
                      shelf=shelf, previous=previous, previous_checksums=previous_checksums,
                      private_tool=private_tool,
                      # The previous shelf holds the pilot's private tool already (#1674).
-                     previous_private=name in ('c235hc-gateway-batch-3', 'c235hc-gateway-batch-4'))]
+                     previous_private=name in ('c235hc-gateway-batch-3', 'c235hc-gateway-batch-4', 'c235hc-gateway-batch-5', 'c235hc-gateway-batch-6', 'c235hc-gateway-batch-7', 'c235hc-gateway-batch-8', 'c235hc-gateway-batch-9', 'c235hc-gateway-batch-10', 'c235hc-gateway-batch-11', 'c235hc-gateway-batch-12', 'c235hc-gateway-batch-13'))]

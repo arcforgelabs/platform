@@ -43,8 +43,8 @@ describe('support access controls', () => {
     const more = s.getByRole('button', { name: 'More for Team server' })
     await expect.element(more).toBeVisible()
     await expect
-      .element(s.getByRole('link', { name: 'Open', exact: true }))
-      .toBeVisible()
+      .element(s.getByRole('link', { name: 'Open Team server', exact: true }))
+      .toBeInTheDocument()
     await expect
       .element(s.getByRole('button', { name: 'Support access', exact: true }))
       .not.toBeInTheDocument()
