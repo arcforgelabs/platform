@@ -59,7 +59,7 @@ describe('Agents page', () => {
   it('opens each agent at its own address in a new tab', async () => {
     const s = await renderRoute('/agents', { claws })
     await expect.element(s.getByText('Acme assistant')).toBeVisible()
-    const open = s.getByRole('link', { name: 'Open' })
+    const open = s.getByRole('link', { name: 'Open Acme assistant' })
     await expect.element(open).toHaveAttribute('href', claws[0].url)
     await expect.element(open).toHaveAttribute('target', '_blank')
   })
@@ -88,7 +88,9 @@ describe('Agents page', () => {
 
   it('offers no management menu on an agent the person does not manage', async () => {
     const user = await renderRoute('/agents', { claws, backups: [] })
-    await expect.element(user.getByRole('link', { name: 'Open' })).toBeVisible()
+    await expect
+      .element(user.getByRole('link', { name: 'Open Acme assistant' }))
+      .toBeInTheDocument()
     await expect
       .element(user.getByRole('button', { name: 'More for Acme assistant' }))
       .not.toBeInTheDocument()

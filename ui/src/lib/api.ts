@@ -26,7 +26,11 @@ export type Me = {
 }
 
 export type Claw = {
-  appearance?: { style: 'lobster' | 'pixel'; palette: string }
+  appearance?: {
+    style: 'lobster' | 'pixel'
+    palette: string
+    mascot?: string | null
+  }
   name: string
   label: string
   url: string

@@ -1,1 +1,0 @@
-import{a as e}from"./index-CvWT_C8l.js";var t=e;export{t as component};

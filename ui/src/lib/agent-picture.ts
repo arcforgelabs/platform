@@ -1,7 +1,8 @@
 import { useSyncExternalStore } from 'react'
 
 // The picture on each agent card, chosen in Settings, Appearance, and kept on
-// this device as the theme is (Samuel, 24 Nov 2026).
+// this device as the theme is (Samuel, 24 Nov 2026). Pixel, the mascot with
+// hover rain, is the default.
 export const AGENT_PICTURES = [
   'ascii',
   'pixel',
@@ -18,9 +19,9 @@ function read(): AgentPicture {
     const v = localStorage.getItem(KEY)
     return AGENT_PICTURES.includes(v as AgentPicture)
       ? (v as AgentPicture)
-      : 'ascii'
+      : 'pixel'
   } catch {
-    return 'ascii'
+    return 'pixel'
   }
 }
 
@@ -43,6 +44,6 @@ export function useAgentPicture(): AgentPicture {
       return () => listeners.delete(l)
     },
     () => (current ??= read()),
-    () => 'ascii'
+    () => 'pixel'
   )
 }
