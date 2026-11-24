@@ -15,4 +15,19 @@ describe("hs_call_transcript", () => {
     expect(out.transcriptSource).toContain("HTTP 403: MISSING_SCOPES");
     expect(out.transcriptSource).toContain("hs_call_summary");
   });
+  it("adds HubSpot's call recap when the transcript is refused", async () => {
+    const paths: string[] = [];
+    const client: any = {
+      request: async (_m: string, path: string) => {
+        paths.push(path);
+        if (path.startsWith("/crm/v3/objects/calls/")) return { properties: { hs_call_transcription_id: "123" } };
+        if (path.startsWith("/notetaker/")) return { summary: { value: "Retaining walls in Eden Hills" }, actionItems: { items: [] } };
+        throw new HubSpotError(403, path, {});
+      },
+    };
+    const out: any = await callTranscript(client, { token: "t" }, { id: "9" });
+    expect(paths).toContain("/notetaker/2026-09/conversation/recap/0-48/9");
+    expect(out.recap.summary.value).toBe("Retaining walls in Eden Hills");
+    expect(out.recapSource).toBe("conversation recap API");
+  });
 });

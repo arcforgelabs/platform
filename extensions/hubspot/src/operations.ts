@@ -41,6 +41,10 @@ export async function lists(c: HubSpotClient, _cfg: ResolvedHubSpotConfig, p: D)
 export async function workflows(c: HubSpotClient, _cfg: ResolvedHubSpotConfig, p: D) { const action = required(p, "action", "hs_workflows"); if (action === "list") return c.request("GET", "/automation/v4/flows", { query: { limit: capLimit(p.limit), after: p.after } }); const wid = id(p, "workflowId"), cid = id(p, "contactId"); const path = `/automation/v4/flows/${wid}/enrollments`; if (action === "enroll") return c.request("POST", path, { body: { inputs: { contactId: cid } } }); if (action === "unenroll") return c.request("DELETE", `${path}/${cid}`); throw new Error("Unsupported action."); }
 const CALL_PROPERTIES = ["hs_call_title", "hs_call_body", "hs_call_summary", "hs_call_direction", "hs_call_disposition", "hs_call_duration", "hs_call_status", "hs_call_from_number", "hs_call_to_number", "hs_call_has_transcript", "hs_call_transcription_id", "hs_call_recording_url", "hs_timestamp", "hubspot_owner_id"];
 /** A call with its notes, its links, and its transcript when HubSpot gives one. */
+function refusal(error: unknown) {
+  const e = error as { httpStatus?: number; body?: { category?: unknown; message?: unknown } };
+  return [e.httpStatus ? `HTTP ${e.httpStatus}` : undefined, typeof e.body?.category === "string" ? e.body.category : undefined, typeof e.body?.message === "string" ? e.body.message.slice(0, 200) : undefined].filter(Boolean).join(": ") || "unknown error";
+}
 export async function callTranscript(c: HubSpotClient, _cfg: ResolvedHubSpotConfig, p: D) {
   const callId = id(p);
   const call = await c.request("GET", `/crm/v3/objects/calls/${callId}`, { query: { properties: CALL_PROPERTIES.join(","), associations: "contacts,companies,deals,tickets" } }) as D;
@@ -50,10 +54,13 @@ export async function callTranscript(c: HubSpotClient, _cfg: ResolvedHubSpotConf
     try { transcript = await c.request("GET", `/crm/v3/extensions/calling/transcripts/${transcriptId}`); transcriptSource = "calling transcripts API"; }
     catch (error) {
       // Say why, so a refusal (403 scope or plan) and a missing transcript (404) can be told apart.
-      const e = error as { httpStatus?: number; body?: { category?: unknown; message?: unknown } };
-      const why = [e.httpStatus ? `HTTP ${e.httpStatus}` : undefined, typeof e.body?.category === "string" ? e.body.category : undefined, typeof e.body?.message === "string" ? e.body.message.slice(0, 200) : undefined].filter(Boolean).join(": ") || "unknown error";
-      transcriptSource = `the calling transcripts API refused it (${why}); read hs_call_summary, hs_call_body and notes on the linked records`;
+      const why = refusal(error);
+      transcriptSource = `the calling transcripts API refused it (${why}); read recap, hs_call_summary, hs_call_body and notes on the linked records`;
     }
   }
-  return { call, transcript, transcriptSource };
+  // HubSpot's own call recap: AI summary, action items, questions and answers, participants. Best effort.
+  let recap: unknown = null; let recapSource = "conversation recap API";
+  try { recap = await c.request("GET", `/notetaker/2026-09/conversation/recap/0-48/${callId}`); }
+  catch (error) { recapSource = `no recap (${refusal(error)})`; }
+  return { call, transcript, transcriptSource, recap, recapSource };
 }

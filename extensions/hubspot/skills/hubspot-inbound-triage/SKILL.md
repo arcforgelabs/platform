@@ -13,8 +13,10 @@ record land here and can see what was already done.
 ## 1. Read the record
 
 - **Call:** `hs_call_transcript` with the call id. Use, in this order:
-  the `transcript` field, then `call.properties.hs_call_body`, then
-  `hs_call_summary`.
+  the `transcript` field, then `recap` (HubSpot's summary, action items, and
+  questions and answers), then `call.properties.hs_call_body`, then
+  `hs_call_summary`. HubSpot's own call transcripts are often not readable
+  by apps; the recap is the next best source.
 - **Note:** `hs_notes` with `action: "get"`, the id, and
   `associations: ["contacts","companies","deals","tickets"]`. A note is a
   transcript or a job update when its body holds spoken words, a call summary,
