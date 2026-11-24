@@ -6,6 +6,7 @@ import {
   type MeAccount,
   actionUrl,
   useMeAccount,
+  connectMeAccount,
   useSignOutDevice,
   useUnlink,
 } from '@/lib/me-account-api'
@@ -311,9 +312,14 @@ export function SettingsSecurity() {
       {data ? (
         <Account a={data} />
       ) : isError ? (
-        <p className='text-sm text-muted-foreground'>
-          Your sign-in settings are not available right now. Try again soon.
-        </p>
+        <div className='space-y-3'>
+          <p className='text-sm text-muted-foreground'>
+            Your sign-in settings are not available right now.
+          </p>
+          <Button variant='outline' size='sm' onClick={connectMeAccount}>
+            Try again
+          </Button>
+        </div>
       ) : isPending ? (
         <p className='text-sm text-muted-foreground'>Loading…</p>
       ) : (
