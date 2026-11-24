@@ -1971,8 +1971,10 @@ def resume(deps: dict, target: str) -> str:
         raise Refused("resume names a halt tag or an order id")
     row = api.order(target)
     runner = row.get("runner") if isinstance(row.get("runner"), dict) else {}
-    if runner.get("state") == "built":
-        return f"order {target} is built: nothing to resume"
+    if runner.get("state") != "halted":
+        # Built, going on, or not in the console: a resume value left in the
+        # repo lifts nothing and never takes a value that fails its check.
+        return f"order {target} is not stopped ({runner.get('state')}): nothing to resume"
     try:
         state = load_state(deps, target)
         note = ""

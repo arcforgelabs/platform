@@ -1479,13 +1479,18 @@ class ConsoleProgress(unittest.TestCase):
         api.report(ORDER_A, "built", 9, "bx4k9t")
         deps = {"api": api, "progress": r.Progress(api, KEY)}
         self.assertIn("nothing to resume", r.resume(deps, ORDER_A))
-        self.assertEqual(api.saved, {})
+        api.report(ORDER_A, "building", 4, "bx4k9t")
+        api.saved[ORDER_A] = r.seal(b"not the runner key".ljust(32), ORDER_B, {"stage": 9})
+        self.assertIn("nothing to resume", r.resume(deps, ORDER_A), "a value is trusted only for a stopped order")
+        self.assertIn("nothing to resume", r.resume(deps, ORDER_C), "no console row")
+        self.assertEqual(set(api.saved), {ORDER_A})
 
     def test_an_old_stop_before_stage_one_starts_again(self):
         with tempfile.TemporaryDirectory() as legacy:
             Path(legacy, r.HALTED).mkdir()
             Path(legacy, r.HALTED, ORDER_A).write_text("")
             api = FakeAPI([row()])
+            api.report(ORDER_A, "halted", 1)
             r.resume({"api": api, "progress": r.Progress(api, KEY, legacy)}, ORDER_A)
             self.assertEqual(r.Progress(api, KEY, legacy).load(ORDER_A), {})
 
