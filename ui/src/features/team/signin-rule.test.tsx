@@ -50,7 +50,9 @@ describe('Sign-in rule', () => {
   it('lets the Owner ask every person for a security key', async () => {
     const writes = worker('owner')
     const s = await renderRoute('/team', { team: team('owner') })
-    await userEvent.click(s.getByLabelText('Security key for everyone'))
+    await userEvent.click(
+      s.getByLabelText('Security key required', { exact: false })
+    )
     await expect
       .poll(() => writes)
       .toEqual(['PUT /api/accounts/c7k2mq/signin-rule {"rule":"security-key"}'])
@@ -60,7 +62,7 @@ describe('Sign-in rule', () => {
     worker('admin')
     const s = await renderRoute('/team', { team: team('admin') })
     await expect
-      .element(s.getByText('Each person chooses.', { exact: false }))
+      .element(s.getByText('Optional.', { exact: false }))
       .toBeVisible()
     expect(s.getByRole('radio').elements()).toHaveLength(0)
   })

@@ -27,7 +27,7 @@ const LABELS: Record<string, string> = {
   'member.invite.resend': 'Resent an invite',
   'member.remove': 'Removed',
   'role.set': 'Changed a role',
-  'signin.rule.set': 'Changed the sign-in rule',
+  'signin.rule.set': 'Changed two-step sign-in',
   'order.create': 'Ordered a box',
   'order.adopt': 'Linked a purchase',
   'grant.set': 'Gave a price',
@@ -37,6 +37,14 @@ const LABELS: Record<string, string> = {
   'backup.import': 'Imported a backup',
   'support.grant': 'Let support onto a box',
   'support.end': 'Ended support on a box',
+}
+
+// A long id (an order's UUID) shows its first 8 characters; the full id is
+// in the audit log. Box names (c235hc) and emails stay as they are.
+function short(target: string) {
+  return /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(target)
+    ? target.slice(0, 8)
+    : target
 }
 
 export function Activity({ account }: { account: string }) {
@@ -53,8 +61,8 @@ export function Activity({ account }: { account: string }) {
   // The list is extra: if it cannot load, the Team page stays as it is.
   if (demo || query.isError) return null
   return (
-    <section className='mt-8 space-y-2'>
-      <h2 className='text-lg font-semibold'>Activity</h2>
+    <section className='mt-8 space-y-3'>
+      <h2 className='font-semibold text-strong'>Activity</h2>
       <QueryView query={query} what='The activity list'>
         {(rows) =>
           rows.length === 0 ? (
@@ -71,17 +79,20 @@ export function Activity({ account }: { account: string }) {
               <TableBody>
                 {rows.map((r, n) => (
                   <TableRow key={n}>
-                    <TableCell>
-                      {new Date(r.at)
-                        .toISOString()
-                        .slice(0, 16)
-                        .replace('T', ' ')}
+                    <TableCell className='whitespace-nowrap text-muted-foreground'>
+                      {new Date(r.at).toLocaleString(undefined, {
+                        dateStyle: 'medium',
+                        timeStyle: 'short',
+                      })}
                     </TableCell>
                     <TableCell>
                       {r.staff ? <Badge variant='outline'>{r.by}</Badge> : r.by}
                     </TableCell>
                     <TableCell>
-                      {LABELS[r.action] ?? r.action} {r.target}
+                      {LABELS[r.action] ?? r.action}{' '}
+                      <span className='font-mono text-xs text-muted-foreground'>
+                        {short(r.target)}
+                      </span>
                     </TableCell>
                   </TableRow>
                 ))}
