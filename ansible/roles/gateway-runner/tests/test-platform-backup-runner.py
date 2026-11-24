@@ -42,6 +42,8 @@ class FakeConsole:
         self.calls.append((method, path, body))
         if path == "/api/runner/backups":
             return {"requests": self.asks}
+        if path.endswith("/devices/refused"):
+            return {"devices": getattr(self, "refused", [])}
         if path.endswith("/upload"):
             return {"upload": "u-1", "part_bytes": 5 * 1024 * 1024}
         if path.endswith("/upload/done"):
@@ -249,6 +251,95 @@ class BackupRunnerTests(unittest.TestCase):
         console.assert_not_called()
         with self.assertRaises(SystemExit):
             br.main(["run", "--now"])
+
+REQ = "0f8fad5b-d9cb-469f-a165-70867728950e"
+REQ2 = "1b4e28ba-2fa1-41d2-883f-0016d3cca427"
+DEV, DEV2 = "ab" * 32, "cd" * 32
+
+
+class DeviceJobTests(unittest.TestCase):
+    """Connect a computer (platform#1729): device asks run device modes and report the box's list."""
+
+    def setUp(self):
+        self.devices, self.refused_dir = tempfile.mkdtemp(), tempfile.mkdtemp()
+        self.jobs = []
+
+    def tearDown(self):
+        shutil.rmtree(self.devices)
+        shutil.rmtree(self.refused_dir)
+
+    def job(self, requests=(), result="ok", rc=0):
+        def run(argv):
+            self.jobs.append(argv)
+            box = os.path.join(self.devices, argv[1])
+            shutil.rmtree(box, ignore_errors=True)
+            os.makedirs(box)
+            with open(os.path.join(box, "devices.json"), "w") as f:
+                json.dump({"result": result, "requests": list(requests), "devices": []}, f)
+            return rc
+        return run
+
+    def run_ask(self, ask, refused=(), now=None, **kw):
+        fake = FakeConsole([ask])
+        fake.refused = list(refused)
+        console = br.Console(TOKEN, send=fake)
+        state = br.device_job(console, ask["id"], ask["box_id"], ask["kind"], ask.get("point"), self.job(**kw),
+                              self.devices, self.refused_dir, now=now)
+        reports = [c[2] for c in fake.calls if c[0] == "POST"]
+        return state, reports
+
+    def request(self, rid=REQ, dev=DEV, at=2000):
+        return {"id": rid, "device_id": dev, "name": "Mac", "platform": "macos", "roles": ["node"], "requested_at": at}
+
+    def test_a_read_runs_device_list_with_the_refused_ids_and_reports_the_list(self):
+        state, reports = self.run_ask({"id": ASK, "box_id": "cqrs00", "kind": "devices", "point": None},
+                                      refused=[DEV2], requests=[self.request()])
+        self.assertEqual(state, "done")
+        self.assertEqual(self.jobs, [["device-list", "cqrs00", "main"]])
+        with open(os.path.join(self.refused_dir, "cqrs00.json")) as f:
+            self.assertEqual(json.load(f), [DEV2])
+        self.assertEqual(reports[-1]["state"], "done")
+        self.assertEqual(reports[-1]["report"]["requests"][0]["id"], REQ)
+        self.assertNotIn("result", reports[-1]["report"])
+
+    def test_approve_refuse_remove_pass_one_checked_id(self):
+        for kind, point, mode in (("device-approve", REQ, "device-approve"), ("device-refuse", REQ, "device-reject"),
+                                  ("device-remove", DEV, "device-remove")):
+            self.jobs = []
+            state, _ = self.run_ask({"id": ASK, "box_id": "cqrs00", "kind": kind, "point": point})
+            self.assertEqual((state, self.jobs), ("done", [[mode, "cqrs00", "main", point]]))
+        # An id of the wrong form runs no job.
+        self.jobs = []
+        state, reports = self.run_ask({"id": ASK, "box_id": "cqrs00", "kind": "device-approve", "point": "x; rm"})
+        self.assertEqual((state, self.jobs, reports[-1]["state"]), ("failed", [], "failed"))
+
+    def test_an_approval_of_a_request_that_is_gone_fails(self):
+        state, _ = self.run_ask({"id": ASK, "box_id": "cqrs00", "kind": "device-approve", "point": REQ}, result="gone")
+        self.assertEqual(state, "failed")
+
+    def test_auto_approves_the_one_new_request_and_names_its_device(self):
+        ask = {"id": ASK, "box_id": "cqrs00", "kind": "device-auto", "point": "1000"}
+        state, reports = self.run_ask(ask, now=lambda: 5000, requests=[self.request(at=500), self.request(REQ2, DEV2)])
+        self.assertEqual(state, "done")
+        self.assertEqual(self.jobs, [["device-list", "cqrs00", "main"], ["device-approve", "cqrs00", "main", REQ2]])
+        self.assertEqual(reports[-1]["report"]["approved"], DEV2)
+
+    def test_auto_waits_while_none_asks_and_approves_none_of_two_or_a_refused_one(self):
+        ask = {"id": ASK, "box_id": "cqrs00", "kind": "device-auto", "point": "1000"}
+        state, reports = self.run_ask(ask, now=lambda: 5000, requests=[])
+        self.assertEqual((state, [r["state"] for r in reports]), ("running", ["running"]))
+        self.jobs = []
+        state, reports = self.run_ask(ask, now=lambda: 5000, requests=[self.request(), self.request(REQ2, DEV2)])
+        self.assertEqual(state, "done")
+        self.assertEqual(self.jobs, [["device-list", "cqrs00", "main"]])
+        self.assertNotIn("approved", reports[-1]["report"])
+        self.jobs = []
+        state, _ = self.run_ask(ask, refused=[DEV], now=lambda: 5000, requests=[self.request()])
+        self.assertEqual((state, self.jobs), ("running", [["device-list", "cqrs00", "main"]]))
+        # The window closes after 10 minutes.
+        state, reports = self.run_ask(ask, now=lambda: 1000 + br.AUTO_WINDOW_MS + 1, requests=[])
+        self.assertEqual(state, "done")
+        self.assertNotIn("approved", reports[-1]["report"])
 
 
 if __name__ == "__main__":

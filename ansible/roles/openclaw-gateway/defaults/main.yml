@@ -145,6 +145,14 @@ openclaw_gateway_backup_job: ""
 openclaw_gateway_backup_out: ""
 openclaw_gateway_restore_point: ""
 
+# A device job from the console (tasks/device-jobs.yml): list, approve,
+# reject or remove. platform-customer-gateway sets it with the folder on the
+# gateway for its list, the request or device id, and the refused device ids.
+openclaw_gateway_device_job: ""
+openclaw_gateway_device_out: ""
+openclaw_gateway_device_id: ""
+openclaw_gateway_device_refused: []
+
 # Internal hosts use their own profile, not customers/<id>.yaml.
 # Existing customer calls keep their current version and identity.
 openclaw_gateway_profile: customer

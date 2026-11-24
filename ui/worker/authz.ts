@@ -20,6 +20,7 @@ export type Permission =
   | 'boxes.buy'
   | 'local-gateways.manage'
   | 'boxes.backups.manage'
+  | 'boxes.devices.manage'
   | 'signin.manage'
   | 'billing.manage'
 
@@ -41,6 +42,8 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   'local-gateways.manage': ['owner'],
   // Back up, restore, delete and export a box (routes/backups.ts).
   'boxes.backups.manage': ['owner', 'admin'],
+  // Approve, refuse or remove a computer on a box (routes/devices.ts).
+  'boxes.devices.manage': ['owner', 'admin'],
   // The account's sign-in rule (keycloak.ts): the Owner's choice.
   'signin.manage': ['owner'],
   // The card, the invoices and a cancel (Stripe customer portal).
