@@ -1,5 +1,5 @@
 import { renderRoute } from '@/test/render-route'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const account = {
   profile: {
@@ -42,6 +42,35 @@ const account = {
 }
 
 describe('Sign-in and security page', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    sessionStorage.clear()
+  })
+
+  it('does not go to the sign-in pages again after a trip that came back with no token', async () => {
+    // The trip just went and came back with ?done=error (Samuel, 24 Nov
+    // 2026: the page reloaded without end).
+    sessionStorage.setItem('me-account-connect', String(Date.now()))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        Response.json(
+          { error: 'sign in again', connect: '/api/me/account/connect' },
+          { status: 401 }
+        )
+      )
+    )
+    const s = await renderRoute('/settings/security?done=error', {})
+    await expect
+      .element(
+        s.getByText('Your sign-in settings are not available right now.')
+      )
+      .toBeVisible()
+    await expect
+      .element(s.getByRole('button', { name: 'Try again' }))
+      .toBeVisible()
+  })
+
   it('shows every part of the account in the console, with no Keycloak link', async () => {
     const s = await renderRoute('/settings/security', { 'me-account': account })
     await expect

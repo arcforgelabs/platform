@@ -1,0 +1,1 @@
+import{i as e}from"./index-TFp_JsY6.js";var t=e;export{t as component};
