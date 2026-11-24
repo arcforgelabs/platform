@@ -1,3 +1,4 @@
+import { useRef, useState } from 'react'
 import { Bot } from 'lucide-react'
 import { lastState, lineColor } from '@/lib/agent-status'
 import { type Claw, useClaws } from '@/lib/api'
@@ -36,33 +37,79 @@ export function SidebarLive() {
   // The rail: a click opens the full box in a small pop-out beside it, and
   // the sidebar stays collapsed (Samuel, 24 Nov 2026).
   if (state === 'collapsed' && !isMobile)
-    return (
-      <Popover>
-        <PopoverTrigger
-          aria-label={`${shown} agents online. ${line}. Show status.`}
-          onClick={(e) => e.stopPropagation()}
-          className='flex w-8 flex-col items-center gap-1 rounded-md py-2 text-muted-foreground outline-hidden transition-colors hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring'
-        >
-          <Bot className='size-4' />
-          <span className='font-number text-xl leading-none font-medium text-strong tabular-nums'>
-            {shown}
-          </span>
-          <span
-            className={`mt-1 size-1.5 rounded-full ${ok ? 'bg-ok' : 'bg-warn'}`}
-          />
-        </PopoverTrigger>
-        <PopoverContent
-          side='right'
-          align='end'
-          sideOffset={12}
-          className='w-60 bg-sidebar p-2'
-        >
-          {panel}
-        </PopoverContent>
-      </Popover>
-    )
+    return <RailLive {...{ shown, line, ok, panel }} />
 
   return panel
+}
+
+// The rail: the full box comes out beside it on hover (and on click or
+// focus for touch and keyboard), and the sidebar stays collapsed (Samuel,
+// 24 Nov 2026, as the Blacksmith console).
+function RailLive({
+  shown,
+  line,
+  ok,
+  panel,
+}: {
+  shown: string
+  line: string
+  ok: boolean
+  panel: React.ReactNode
+}) {
+  const [open, setOpen] = useState(false)
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const enter = () => {
+    clearTimeout(timer.current)
+    setOpen(true)
+  }
+  const leave = () => {
+    clearTimeout(timer.current)
+    timer.current = setTimeout(() => setOpen(false), 150)
+  }
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        onPointerEnter={enter}
+        onPointerLeave={leave}
+        aria-label={`${shown} agents online. ${line}. Show status.`}
+        onClick={(e) => e.stopPropagation()}
+        className='flex w-8 flex-col items-center gap-1 rounded-md py-2 text-muted-foreground outline-hidden transition-colors hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring'
+      >
+        <Bot className='size-4' />
+        <span className='font-number text-xl leading-none font-medium text-strong tabular-nums'>
+          {shown}
+        </span>
+        <span
+          className={`mt-1 size-1.5 rounded-full ${ok ? 'bg-ok' : 'bg-warn'}`}
+        />
+      </PopoverTrigger>
+      <PopoverContent
+        side='right'
+        align='end'
+        sideOffset={12}
+        className='w-60 bg-sidebar p-2'
+        onPointerEnter={enter}
+        onPointerLeave={leave}
+        onOpenAutoFocus={(e) => e.preventDefault()}
+      >
+        {panel}
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+// The overall status: green with a quiet pulse when every agent is online,
+// else amber and still.
+function StatusDot({ ok, className }: { ok: boolean; className?: string }) {
+  return (
+    <span
+      className={cn(
+        'relative size-1.5 shrink-0 rounded-full',
+        ok ? 'status-pulse bg-ok text-ok' : 'bg-warn',
+        className
+      )}
+    />
+  )
 }
 
 function LivePanel({
@@ -104,7 +151,7 @@ function LivePanel({
         )}
       </div>
       <div className='flex items-center gap-2 px-1 text-[10.5px] font-medium tracking-[0.08em] text-muted-foreground uppercase'>
-        <span className={`size-1.5 rounded-full ${ok ? 'bg-ok' : 'bg-warn'}`} />
+        <StatusDot ok={ok} />
         {line}
       </div>
     </div>

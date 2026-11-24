@@ -1,5 +1,6 @@
 import {
   BarChart3,
+  Bell,
   Bot,
   CreditCard,
   House,
@@ -39,11 +40,19 @@ export const sidebarData: SidebarData = {
           icon: BarChart3,
           match: ['/usage', '/billing'],
         },
+        // Opens the person's menu, as the Blacksmith console.
         {
           title: 'Settings',
           url: '/settings/security',
           icon: Settings,
           match: ['/settings'],
+          menu: 'settings',
+        },
+        {
+          title: 'Notifications',
+          url: '/',
+          icon: Bell,
+          menu: 'notifications',
         },
       ],
     },
