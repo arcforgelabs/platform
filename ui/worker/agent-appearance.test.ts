@@ -20,10 +20,10 @@ beforeAll(async () => {
     })
   )
   db = (await mf.getD1Database('DB', 'appearance')) as unknown as D1Database
-  const sql = readFileSync(
-    'worker/migrations/0014_agent_appearance.sql',
-    'utf8'
-  ).replace(/^--.*$/gm, '')
+  const sql = ['0014_agent_appearance.sql', '0017_agent_mascot.sql']
+    .map((f) => readFileSync('worker/migrations/' + f, 'utf8'))
+    .join(';\n')
+    .replace(/^--.*$/gm, '')
   await db.batch(
     sql
       .split(';')
@@ -77,6 +77,15 @@ it('assigns distinct characters, retains them across reads, and keeps the pixel 
   expect(first.every((c) => /^[a-z]+$/.test(c.appearance?.palette ?? ''))).toBe(
     true
   )
+  // 50 agents share the 20 mascots evenly: each is used 2 or 3 times.
+  const uses = new Map<string, number>()
+  for (const c of first)
+    uses.set(
+      c.appearance?.mascot ?? '',
+      (uses.get(c.appearance?.mascot ?? '') ?? 0) + 1
+    )
+  expect(uses.size).toBe(20)
+  expect([...uses.values()].every((n) => n === 2 || n === 3)).toBe(true)
   const saved = new Map(first.map((c) => [c.name, c.appearance]))
   records.reverse()
   records.find((c) => c.name === 'agent-0')!.label = 'Renamed'
@@ -90,6 +99,15 @@ it('assigns distinct characters, retains them across reads, and keeps the pixel 
         .first<{ n: number }>()
     )?.n
   ).toBe(50)
+  // An agent saved before mascots existed gets one on its next listing.
+  await db
+    .prepare(
+      "UPDATE agent_appearance SET mascot = NULL WHERE box_id = 'agent-1'"
+    )
+    .run()
+  const filled = (await get()).find((c) => c.name === 'agent-1')?.appearance
+  expect(filled?.mascot).toMatch(/^[a-z]+$/)
+  expect(filled?.palette).toBe(saved.get('agent-1')?.palette)
   await db
     .prepare(
       "UPDATE agent_appearance SET style = 'pixel' WHERE box_id = 'agent-0'"

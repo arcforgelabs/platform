@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
-import { ArchiveRestore, Bot, Ellipsis, RefreshCw, Shield } from 'lucide-react'
+import { ArchiveRestore, Ellipsis, RefreshCw, Shield } from 'lucide-react'
 import { toast } from 'sonner'
 import { agentPalette } from '@/lib/agent-palette'
 import { type AgentPicture, useAgentPicture } from '@/lib/agent-picture'
@@ -17,15 +17,12 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from '@/components/ui/tooltip'
 import { AgentAvatar } from '@/components/agent-avatar'
 import { AsciiArt } from '@/components/ascii-art'
+import { MASCOTS, mascotOf } from '@/components/mascots'
 import { OpenClawMark } from '@/components/openclaw-mark'
 import { PixelIcon } from '@/components/pixel-icon'
+import { PixelRain, type Pointer } from '@/components/pixel-rain'
 import { SupportAccess } from './support-access'
 
 function StatusStrip({ claw, row }: { claw: Claw; row: boolean }) {
@@ -71,21 +68,26 @@ const updateText = {
   failed: 'Last OpenClaw update failed',
 } as const
 
-// The card picture, as Settings, Appearance sets it. ASCII art and pixel art
-// come from the agent's name; Lobsterdex is the agent's assigned lobster on its
-// shell colour. The OpenClaw profile picture is not readable yet, so it shows
-// the ASCII art.
+// The card picture, as Settings, Appearance sets it. ASCII art and the pixel
+// mascot come from the agent's name; Lobsterdex is the agent's assigned
+// lobster on its shell colour. The OpenClaw profile picture is not readable
+// yet, so it shows the ASCII art. On the poster card the pixel mascot gets
+// the hover rain (PixelRain).
 function CardPicture({
   claw,
   picture,
   row,
   tall = false,
+  hover,
+  pointer,
   children,
 }: {
   claw: Claw
   picture: AgentPicture
   row: boolean
   tall?: boolean
+  hover: boolean
+  pointer: React.RefObject<Pointer>
   children: React.ReactNode
 }) {
   const lobster = picture === 'lobsterdex'
@@ -113,8 +115,20 @@ function CardPicture({
     >
       {lobster ? (
         <AgentAvatar claw={claw} className={row ? 'size-14' : 'size-24'} />
+      ) : picture === 'pixel' && row ? (
+        <PixelIcon
+          name={claw.name}
+          rows={MASCOTS[mascotOf(claw)]}
+          bare
+          className='size-12'
+        />
       ) : picture === 'pixel' ? (
-        <PixelIcon name={claw.name} className={row ? 'size-12' : 'size-24'} />
+        <PixelRain
+          mascot={mascotOf(claw)}
+          active={hover}
+          pointer={pointer}
+          className='absolute inset-0'
+        />
       ) : (
         <AsciiArt
           seed={claw.name}
@@ -144,22 +158,56 @@ export function ClawCard({
   const last = useLastBackup(claw.name)
   const { update } = useUpdateState(claw.name)
   const picture = useAgentPicture()
+  const [hover, setHover] = useState(false)
+  const pointer = useRef<Pointer>({ x: 0.5, y: 0.5, at: 0, inside: false })
   return (
     <Card
+      onPointerEnter={() => {
+        pointer.current.inside = true
+        setHover(true)
+      }}
+      onPointerLeave={() => {
+        pointer.current.inside = false
+        setHover(false)
+      }}
+      onFocus={() => setHover(true)}
+      onBlur={() => setHover(false)}
       className={cn(
-        'relative gap-0 overflow-hidden py-0',
+        'group/card relative gap-0 overflow-hidden py-0 transition-colors hover:border-foreground/20',
         row && 'sm:flex-row'
       )}
     >
+      {/* The whole card opens the agent (Samuel, 24 Nov 2026: no Open
+          button). The link covers the card; the more menu sits above it. */}
+      <a
+        href={claw.url}
+        target='_blank'
+        rel='noopener noreferrer'
+        aria-label={`Open ${claw.label}`}
+        className='absolute inset-0 z-[1] rounded-[inherit] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50'
+      />
       <CardPicture
         claw={claw}
         picture={picture}
         row={row}
         tall={layout === 'feature'}
+        hover={hover}
+        pointer={pointer}
       >
-        {/* Open at the top left, the more menu at the top right (Samuel,
-            24 Nov 2026); the status tag sits at the foot of the card. */}
-        {!row && <ClawActions claw={claw} split />}
+        {/* The more menu at the top right, shown on hover or focus. */}
+        {!row && (
+          <div
+            className='absolute inset-0'
+            onPointerMove={(e) => {
+              const r = e.currentTarget.getBoundingClientRect()
+              pointer.current.x = (e.clientX - r.left) / r.width
+              pointer.current.y = (e.clientY - r.top) / r.height
+              pointer.current.at = performance.now()
+            }}
+          >
+            <ClawActions claw={claw} split />
+          </div>
+        )}
       </CardPicture>
       <StatusStrip claw={claw} row={row} />
       <div
@@ -171,13 +219,13 @@ export function ClawCard({
       >
         <div className={cn('min-w-0', row && 'flex-1')}>
           <div className='flex flex-wrap items-center gap-3'>
-            {/* A generic agent picture until each box reports the profile
+            {/* The outline OpenClaw mark until each box reports the profile
                 picture set in OpenClaw (Samuel, 24 Nov 2026). */}
             <span
               aria-hidden
               className='flex size-8 shrink-0 items-center justify-center rounded-full border bg-muted/40 text-muted-foreground'
             >
-              <Bot className='size-4' />
+              <OpenClawMark outline className='size-4' />
             </span>
             <h3
               className={cn(
@@ -208,11 +256,7 @@ export function ClawCard({
             row ? 'w-full sm:w-auto' : 'mt-4'
           )}
         >
-          {row ? (
-            <ClawActions claw={claw} grow={false} />
-          ) : (
-            <ClawStatus claw={claw} />
-          )}
+          {row ? <ClawActions claw={claw} /> : <ClawStatus claw={claw} />}
         </div>
       </div>
     </Card>
@@ -248,21 +292,26 @@ function Corner({
   children: React.ReactNode
 }) {
   return split ? (
-    <span className={cn('absolute top-4', at)}>{children}</span>
+    <span
+      className={cn(
+        'absolute top-4 z-[2] opacity-0 transition-opacity group-focus-within/card:opacity-100 group-hover/card:opacity-100 has-[[data-state=open]]:opacity-100 [@media(hover:none)]:opacity-100',
+        at
+      )}
+    >
+      {children}
+    </span>
   ) : (
-    children
+    <span className='relative z-[2]'>{children}</span>
   )
 }
 
-// Open is the primary action. The three-dot menu holds management tools.
+// The three-dot menu holds management tools. The card itself opens the agent.
 export function ClawActions({
   claw,
-  grow = true,
   split = false,
 }: {
   claw: Claw
-  grow?: boolean
-  // On the poster card: Open and the menu sit in the picture's top corners.
+  // On the poster card: the menu sits in the picture's top corner.
   split?: boolean
 }) {
   const { managed, update } = useUpdateState(claw.name)
@@ -275,32 +324,6 @@ export function ClawActions({
     update?.state === 'running'
   return (
     <>
-      {/* Only the OpenClaw lobster, in a round button the size of the more
-          button (Samuel, 24 Nov 2026: not a large button). */}
-      <Corner split={split} at='start-4'>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              asChild
-              size='icon'
-              className={cn(
-                'rounded-full border border-primary/25 bg-background text-primary hover:bg-primary/10',
-                grow && !split && 'ms-auto'
-              )}
-            >
-              <a
-                href={claw.url}
-                target='_blank'
-                rel='noopener noreferrer'
-                aria-label='Open'
-              >
-                <OpenClawMark className='size-4' />
-              </a>
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent side='bottom'>Open {claw.label}</TooltipContent>
-        </Tooltip>
-      </Corner>
       {managed && (
         <>
           <Corner split={split} at='end-4'>
