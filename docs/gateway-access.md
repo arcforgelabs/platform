@@ -202,6 +202,16 @@ third stopped order, bad data from the console or `platform-order-runner halt`
 sets the halt latch, and then no order runs. A reviewed pull request
 (`platform_order_runner_resume`) and a role run resume one order or the latch.
 
+The gateway keeps no order state that a rebuild loses. The progress of each
+order, its stop and the halt latch live in the console order record
+(`runner_orders.progress` and `runner_halt`, `ui/worker/runner.ts`). The
+runner signs each progress value with a key that comes from its own runner
+token secret, and it refuses a value that it did not sign. A rebuilt gateway
+with the same runner token reads them back, and each order goes on from its
+last finished stage. `/var/lib/platform-order-runner/` holds only scratch:
+saved plans, the host's copy of the halt latch, and a note of each built box
+for `platform-box-users-sync`.
+
 `platform-tofu` admits it (`PLATFORM_TOFU_JOB=order-runner`, root only, no
 terminal) for four commands on the own state of one box
 (`tofu/customers@box-<box id>`) and on `tofu/console` only:
