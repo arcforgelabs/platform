@@ -468,6 +468,21 @@ class ToolShelf(unittest.TestCase):
             item for item in tools if item['dest'] == 'platform-customer-gateway')).read_bytes())
         self.assertEqual(pin.read_bytes(), old_pin)
         self.assertRegex(host.run(repo, batch6, play), r"changed=0\s")
+        # Release 7 starts from the batch-6 shelf: only the #1722 hooks apply route.
+        batch6_shelf = current.resolve()
+        batch7 = {**selected, "platform_runner_release": "c235hc-gateway-batch-7"}
+        host.run(repo, batch7, play)
+        self.assertEqual(
+            {f"{sub(item)}/{item['dest']}" for item in tools
+             if host.shelf(host.current(), item).read_bytes()
+             != (batch6_shelf / sub(item) / item['dest']).read_bytes()},
+            {"sbin/platform-reviewed-apply", "sbin/platform-tofu"},
+        )
+        self.assertEqual(host.current(), "459d435b035da88553e2555bd8486e35516bc9c9")
+        self.assertIn(b"hooks_counts", host.shelf(host.current(), next(
+            item for item in tools if item['dest'] == 'platform-reviewed-apply')).read_bytes())
+        self.assertEqual(pin.read_bytes(), old_pin)
+        self.assertRegex(host.run(repo, batch7, play), r"changed=0\s")
         current.unlink()
         current.symlink_to(clawhub)
         audit = {**selected, "platform_runner_release": "bubblewrap-audit-1628"}
