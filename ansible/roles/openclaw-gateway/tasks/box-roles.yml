@@ -54,6 +54,23 @@
         User={{ openclaw_gateway_user }}
         Environment=HOME={{ openclaw_gateway_home }}
         ExecStart=/usr/bin/python3 /usr/local/libexec/openclaw-provision-staff-roles --box-roster /etc/openclaw-box-roles.json
+    # The watch sets a person's role a few seconds after their first open of
+    # the box (a cheap read every 2 seconds); the timer stays as the fallback.
+    - name: openclaw-box-roles-watch.service
+      content: |
+        [Unit]
+        Description=Give a person their console role seconds after their first open of the box
+        After=network-online.target
+        [Service]
+        Type=simple
+        User={{ openclaw_gateway_user }}
+        Environment=HOME={{ openclaw_gateway_home }}
+        ExecStart=/usr/bin/python3 /usr/local/libexec/openclaw-provision-staff-roles --box-roster /etc/openclaw-box-roles.json --watch
+        Restart=always
+        RestartSec=30
+        Nice=10
+        [Install]
+        WantedBy=multi-user.target
     - name: openclaw-box-roles.timer
       content: |
         [Unit]
@@ -67,12 +84,13 @@
     label: "{{ item.name }}"
   register: openclaw_gateway_box_roles_units
 
-- name: Start the box role timer
+- name: Start the box role timer and watch
   ansible.builtin.systemd_service:
-    name: openclaw-box-roles.timer
+    name: "{{ item }}"
     enabled: true
     state: started
     daemon_reload: "{{ openclaw_gateway_box_roles_units is changed }}"
+  loop: [openclaw-box-roles.timer, openclaw-box-roles-watch.service]
   # A check run writes no unit, so there is nothing to start yet.
   when: not ansible_check_mode or openclaw_gateway_box_roles_units is not changed
 
