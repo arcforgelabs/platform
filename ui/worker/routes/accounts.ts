@@ -1,6 +1,9 @@
-// Account model, Part 1 (self sign-up): buy a box. An account is made on
-// purchase of its first box, never on its own (Samuel, 11 Nov 2026), so
-// there is no route that makes only an account.
+// Account model, Part 1 (self sign-up): buy a box, or make an empty
+// account. New people still start with a first box: that is the onboarding
+// path, not a rule. A person who is signed in may make an empty account and
+// is then guided to its first agent, with a Skip (Samuel, 24 Nov 2026).
+//   POST /api/accounts {name} -> 201 {id, name, pending}: an empty account;
+//        the creator becomes its Owner after the email link (keycloak.ts)
 //   GET  /api/orders -> {products: [{sku, label}]} (signed in)
 //   POST /api/orders {sku, agent_name?, account_name, request_id} -> 201 {order_id}:
 //        a first box; the first paid invoice makes the account (checkout.ts)
@@ -95,6 +98,7 @@ async function body(request: Request): Promise<Record<string, unknown>> {
 export function accountsRoute(orders: (ctx: RouteContext) => OrdersPort) {
   const route: Route = async (request, ctx) => {
     const path = ctx.url.pathname
+    if (path === '/api/accounts') return emptyAccount(request, ctx)
     const order = path.match(
       /^\/api\/accounts\/([^/]+)\/orders(?:\/([^/]+)(\/session)?)?$/
     )
@@ -135,6 +139,34 @@ export function accountsRoute(orders: (ctx: RouteContext) => OrdersPort) {
   return route
 }
 
+// An empty account. KeycloakError and ConflictError go to index.ts.
+async function emptyAccount(request: Request, ctx: RouteContext) {
+  if (!ctx.dir || !ctx.identity.uid)
+    return json({ error: 'not connected' }, 404)
+  if (request.method !== 'POST')
+    return json({ error: 'method not allowed' }, 405)
+  const input = await body(request)
+  if (Object.keys(input).some((k) => k !== 'name'))
+    return json({ error: 'Only a name is accepted' }, 400)
+  const name = accountName(input.name)
+  if (!name) return json({ error: NAME_ERROR }, 400)
+  const uid = ctx.identity.uid
+  const owned = (await ctx.dir.accountsOf(uid)).filter(
+    (a) => a.role === 'owner'
+  )
+  if (owned.length >= MAX_OWNED)
+    return json(
+      { error: `You own ${MAX_OWNED} accounts, the most allowed` },
+      409
+    )
+  const made = await ctx.dir.createAccount(uid, name)
+  await audit(ctx, made.id, 'account.create', made.id)
+  return json(made, 201)
+}
+
+const NAME_ERROR =
+  'Name the account with 1 to 60 letters, digits, spaces or simple punctuation'
+
 // A first box, for a person who will own its new account.
 async function firstBox(
   request: Request,
@@ -166,14 +198,7 @@ async function firstBox(
       400
     )
   const name = accountName(input.account_name)
-  if (!name)
-    return json(
-      {
-        error:
-          'Name the account with 1 to 60 letters, digits, spaces or simple punctuation',
-      },
-      400
-    )
+  if (!name) return json({ error: NAME_ERROR }, 400)
   const agentName = agent(input)
   if (typeof input.sku !== 'string' || !input.sku)
     return json({ error: 'Select an available product' }, 400)

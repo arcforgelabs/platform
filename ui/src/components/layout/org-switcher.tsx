@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Check, ChevronsUpDown, Plus } from 'lucide-react'
 import { useMe } from '@/lib/api'
 import {
@@ -13,6 +14,7 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from '@/components/ui/sidebar'
+import { AddOrgDialog } from './add-org-dialog'
 
 function Initials({ name }: { name: string }) {
   return (
@@ -33,6 +35,7 @@ export function OrgSwitcher() {
   const accounts = me?.accounts ?? []
   const current = accounts[0]
   const name = current?.name ?? me?.name ?? ''
+  const [adding, setAdding] = useState(false)
 
   return (
     <SidebarMenu>
@@ -54,16 +57,9 @@ export function OrgSwitcher() {
             align='start'
             sideOffset={4}
           >
-            {/* Making an organisation on its own is not built yet: today
-                one is made with its first agent. */}
-            <DropdownMenuItem disabled className='justify-between'>
-              <span className='flex items-center gap-2'>
-                <Plus />
-                Add an organisation
-              </span>
-              <span className='rounded-md border px-1.5 text-[10px] text-muted-foreground'>
-                Soon
-              </span>
+            <DropdownMenuItem onSelect={() => setAdding(true)}>
+              <Plus />
+              Add an organisation
             </DropdownMenuItem>
             {accounts.length > 0 && <DropdownMenuSeparator />}
             {accounts.map((a) => (
@@ -81,6 +77,7 @@ export function OrgSwitcher() {
             ))}
           </DropdownMenuContent>
         </DropdownMenu>
+        <AddOrgDialog open={adding} onOpenChange={setAdding} />
       </SidebarMenuItem>
     </SidebarMenu>
   )
