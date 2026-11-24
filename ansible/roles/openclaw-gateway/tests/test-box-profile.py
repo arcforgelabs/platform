@@ -177,6 +177,15 @@ class Rendered(unittest.TestCase):
         self.assertEqual(gw['auth']['identityScopes'], {'support@arcforge.example': ['operator.admin'], 'bob@quarry.example': ['operator.admin']})
         self.assertEqual(gw['roles']['default'], 'member')
 
+    def test_owner_only_arcforge_box_starts_people_as_administrator(self):
+        box = {'id': 'b4x9tz', 'login': 'arcforge', 'agent_name': 'Sales', 'support_email': 'support@arcforge.example'}
+        gw = self.render(box, {'users': [], 'administrators': ['Eli@quarry.example']})
+        self.assertEqual(gw['auth']['trustedProxy']['allowUsers'], ['eli@quarry.example'])
+        self.assertEqual(gw['roles']['default'], 'administrator')
+        # The first staff member brings the member default back.
+        gw = self.render(box, {'users': ['ann@quarry.example'], 'administrators': ['eli@quarry.example']})
+        self.assertEqual(gw['roles']['default'], 'member')
+
     def test_arcforge_box_with_no_users_is_closed(self):
         gw = self.render({'id': 'b4x9tz', 'login': 'arcforge', 'agent_name': 'Sales', 'support_email': 'support@arcforge.example'},
                          {'users': [], 'administrators': []})

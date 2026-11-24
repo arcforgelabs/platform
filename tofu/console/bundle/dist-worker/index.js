@@ -70,8 +70,8 @@ var JWTClaimValidationFailed = class extends JOSEError {
   claim;
   reason;
   payload;
-  constructor(message2, payload, claim2 = "unspecified", reason = "unspecified") {
-    super(message2, { cause: { claim: claim2, reason, payload } }), this.claim = claim2, this.reason = reason, this.payload = payload;
+  constructor(message2, payload, claim2 = "unspecified", reason2 = "unspecified") {
+    super(message2, { cause: { claim: claim2, reason: reason2, payload } }), this.claim = claim2, this.reason = reason2, this.payload = payload;
   }
 };
 var JWTExpired = class extends JOSEError {
@@ -83,8 +83,8 @@ var JWTExpired = class extends JOSEError {
   claim;
   reason;
   payload;
-  constructor(message2, payload, claim2 = "unspecified", reason = "unspecified") {
-    super(message2, { cause: { claim: claim2, reason, payload } }), this.claim = claim2, this.reason = reason, this.payload = payload;
+  constructor(message2, payload, claim2 = "unspecified", reason2 = "unspecified") {
+    super(message2, { cause: { claim: claim2, reason: reason2, payload } }), this.claim = claim2, this.reason = reason2, this.payload = payload;
   }
 };
 var JOSEAlgNotAllowed = class extends JOSEError {
@@ -904,6 +904,290 @@ async function verifyService(request, options) {
 }
 __name(verifyService, "verifyService");
 
+// src/components/mascots.json
+var mascots_default = {
+  lobster: [
+    ".##......##.",
+    "#..#....#..#",
+    "#.##....##.#",
+    ".##......##.",
+    "..#.#..#.#..",
+    "...######...",
+    "..#.####.#..",
+    "...######...",
+    "..#.####.#..",
+    "....####....",
+    "....####....",
+    "...##..##..."
+  ],
+  robot: [
+    ".....#......",
+    ".....#......",
+    "..########..",
+    ".##########.",
+    ".##.####.##.",
+    ".##########.",
+    ".###++++###.",
+    "..########..",
+    "....#..#....",
+    "..########..",
+    "..#......#..",
+    "..##....##.."
+  ],
+  cat: [
+    ".#........#.",
+    ".##......##.",
+    ".###....###.",
+    ".##########.",
+    ".##########.",
+    ".##+####+##.",
+    ".##########.",
+    ".####++####.",
+    "..########..",
+    "...######...",
+    "...#....#...",
+    "..##....##.."
+  ],
+  rocket: [
+    ".....##.....",
+    "....####....",
+    "....####....",
+    "....#++#....",
+    "....####....",
+    "...######...",
+    "...##++##...",
+    "..########..",
+    ".##.####.##.",
+    ".#..####..#.",
+    "....+..+....",
+    "...+....+..."
+  ],
+  star: [
+    ".....##.....",
+    "....####....",
+    "...######...",
+    "############",
+    ".##########.",
+    "..########..",
+    "...######...",
+    "..########..",
+    "..##....##..",
+    ".##......##.",
+    ".#........#.",
+    "............"
+  ],
+  owl: [
+    ".#........#.",
+    ".##......##.",
+    ".##########.",
+    ".#+++##+++#.",
+    ".#+.+##+.+#.",
+    ".#+++##+++#.",
+    ".####++####.",
+    ".##########.",
+    ".##+#++#+##.",
+    "..########..",
+    "...######...",
+    "...#....#..."
+  ],
+  ghost: [
+    "....####....",
+    "..########..",
+    ".##########.",
+    ".##########.",
+    ".##.####.##.",
+    ".##########.",
+    ".####++####.",
+    ".##########.",
+    ".##########.",
+    ".##########.",
+    ".##.##.##.#.",
+    ".#..#..#..#."
+  ],
+  octopus: [
+    "....####....",
+    "..########..",
+    ".##########.",
+    ".##.####.##.",
+    ".##########.",
+    ".####++####.",
+    "..########..",
+    ".#.#.##.#.#.",
+    ".#.#.##.#.#.",
+    "#..#.#..#..#",
+    "#.#..#...#.#",
+    "............"
+  ],
+  frog: [
+    ".###....###.",
+    "#.##....##.#",
+    "############",
+    ".##########.",
+    "############",
+    "############",
+    "#.########.#",
+    ".#++++++++#.",
+    "..########..",
+    "..#......#..",
+    ".##......##.",
+    "............"
+  ],
+  bee: [
+    "...#....#...",
+    "....#..#....",
+    "..+######+..",
+    ".+.#.##.#.+.",
+    "..+######+..",
+    "...++++++...",
+    "...######...",
+    "...++++++...",
+    "...######...",
+    "....####....",
+    ".....##.....",
+    "............"
+  ],
+  whale: [
+    "............",
+    ".........#.#",
+    "..........#.",
+    "...######.#.",
+    "..########..",
+    ".##.#######.",
+    ".##########.",
+    "############",
+    ".++++++++++#",
+    "..++++++++#.",
+    "...######...",
+    "............"
+  ],
+  mushroom: [
+    "....####....",
+    "..########..",
+    ".##++##++##.",
+    "############",
+    "#++######++#",
+    "############",
+    "....####....",
+    "....#..#....",
+    "....####....",
+    "....####....",
+    "...######...",
+    "............"
+  ],
+  cactus: [
+    ".....##.....",
+    "....####....",
+    ".#..####....",
+    ".#..####..#.",
+    ".##.####..#.",
+    "..######.##.",
+    "....######..",
+    "....####....",
+    "....####....",
+    "..########..",
+    "..########..",
+    "...######..."
+  ],
+  bird: [
+    "............",
+    "......###...",
+    ".....#####..",
+    ".....#.###++",
+    ".....#####..",
+    "#...######..",
+    "##.#######..",
+    ".##++++###..",
+    "..########..",
+    "...#####....",
+    "....#..#....",
+    "...##..##..."
+  ],
+  chick: [
+    "............",
+    "....####....",
+    "...######...",
+    "...#.##.#...",
+    "..###++###..",
+    "..########..",
+    ".##########.",
+    ".##########.",
+    "..########..",
+    "...######...",
+    "....#..#....",
+    "...##..##..."
+  ],
+  penguin: [
+    "....####....",
+    "...######...",
+    "..##.##.##..",
+    "..###++###..",
+    ".###++++###.",
+    ".##++++++##.",
+    "#.#++++++#.#",
+    "..#++++++#..",
+    "..#++++++#..",
+    "...######...",
+    "...++..++...",
+    "............"
+  ],
+  rabbit: [
+    "...#....#...",
+    "..#+#..#+#..",
+    "..#+#..#+#..",
+    "..#+#..#+#..",
+    "..########..",
+    ".##########.",
+    ".##.####.##.",
+    ".####++####.",
+    "..########..",
+    "...######...",
+    "..##....##..",
+    "............"
+  ],
+  bear: [
+    ".##......##.",
+    ".###....###.",
+    "..########..",
+    ".##########.",
+    ".##.####.##.",
+    ".##########.",
+    ".####++####.",
+    "..########..",
+    "..########..",
+    ".##########.",
+    ".###....###.",
+    "............"
+  ],
+  alien: [
+    ".#........#.",
+    "..#......#..",
+    "...######...",
+    "..########..",
+    ".##########.",
+    ".##.####.##.",
+    ".##########.",
+    "..###++###..",
+    "...######...",
+    "..#.####.#..",
+    ".#..#..#..#.",
+    "............"
+  ],
+  fox: [
+    "#..........#",
+    "##........##",
+    "#+#......#+#",
+    "#++######++#",
+    "############",
+    "##.######.##",
+    ".##########.",
+    "..++####++..",
+    "...++##++...",
+    "....++++....",
+    ".....##.....",
+    "............"
+  ]
+};
+
 // vendor/openclaw-lobsterdex/shell-colors.json
 var shell_colors_default = {
   crimson: "#ff4f40",
@@ -959,29 +1243,46 @@ var shell_colors_default = {
 
 // worker/agent-appearance.ts
 var palettes = Object.keys(shell_colors_default);
+var mascots = Object.keys(mascots_default);
 async function withAppearances(db, claws, records) {
   if (!db || claws.length === 0) return claws;
   const select = /* @__PURE__ */ __name(() => db.prepare(
-    "SELECT box_id, style, palette FROM agent_appearance WHERE box_id IN (SELECT value FROM json_each(?))"
+    "SELECT box_id, style, palette, mascot FROM agent_appearance WHERE box_id IN (SELECT value FROM json_each(?))"
   ).bind(JSON.stringify(claws.map((c) => c.name))).all(), "select");
   let saved = await select();
   const known = new Set(saved.results.map((r) => r.box_id));
   const missing = claws.filter((c) => !known.has(c.name));
-  if (missing.length) {
-    await db.batch(
-      missing.map(
+  const bare = saved.results.filter((r) => !r.mascot).map((r) => r.box_id);
+  if (missing.length || bare.length) {
+    const account2 = /* @__PURE__ */ __name((name) => records.find((r) => r.name === name)?.account ?? "legacy", "account");
+    await db.batch([
+      ...missing.map(
         (claw) => db.prepare(
-          `INSERT INTO agent_appearance (box_id, account_id, palette)
-       SELECT ?1, ?2, value FROM json_each(?3)
+          `INSERT INTO agent_appearance (box_id, account_id, palette, mascot)
+       SELECT ?1, ?2, value, (
+         SELECT m.value FROM json_each(?4) m
+         ORDER BY (SELECT COUNT(*) FROM agent_appearance WHERE account_id = ?2 AND mascot = m.value), random()
+         LIMIT 1)
+       FROM json_each(?3)
        ORDER BY (SELECT COUNT(*) FROM agent_appearance WHERE account_id = ?2 AND palette = value), random()
        LIMIT 1 ON CONFLICT(box_id) DO NOTHING`
         ).bind(
           claw.name,
-          records.find((r) => r.name === claw.name)?.account ?? "legacy",
-          JSON.stringify(palettes)
+          account2(claw.name),
+          JSON.stringify(palettes),
+          JSON.stringify(mascots)
         )
+      ),
+      ...bare.map(
+        (box2) => db.prepare(
+          `UPDATE agent_appearance SET mascot = (
+         SELECT m.value FROM json_each(?2) m
+         ORDER BY (SELECT COUNT(*) FROM agent_appearance a WHERE a.account_id = agent_appearance.account_id AND a.mascot = m.value), random()
+         LIMIT 1)
+       WHERE box_id = ?1 AND mascot IS NULL`
+        ).bind(box2, JSON.stringify(mascots))
       )
-    );
+    ]);
     saved = await select();
   }
   const appearances = new Map(
@@ -1006,6 +1307,8 @@ var MATRIX = {
   "boxes.read": ["owner", "admin", "member"],
   "boxes.users.manage": ["owner", "admin"],
   "boxes.support.manage": ["owner", "admin"],
+  // Staff support access across the whole account (routes/support-access.ts).
+  "support.account.manage": ["owner"],
   "boxes.buy": ["owner"],
   "local-gateways.manage": ["owner"],
   // Back up, restore, delete and export a box (routes/backups.ts).
@@ -1068,8 +1371,8 @@ var headers = {
   "cache-control": "no-store",
   "x-content-type-options": "nosniff"
 };
-function json(body6, status2 = 200) {
-  return new Response(JSON.stringify(body6), { status: status2, headers });
+function json(body7, status2 = 200) {
+  return new Response(JSON.stringify(body7), { status: status2, headers });
 }
 __name(json, "json");
 
@@ -1314,7 +1617,7 @@ function normalizeHeaders(obj) {
 }
 __name(normalizeHeaders, "normalizeHeaders");
 function normalizeHeader(header) {
-  return header.split("-").map((text4) => text4.charAt(0).toUpperCase() + text4.substr(1).toLowerCase()).join("-");
+  return header.split("-").map((text5) => text5.charAt(0).toUpperCase() + text5.substr(1).toLowerCase()).join("-");
 }
 __name(normalizeHeader, "normalizeHeader");
 function pascalToCamelCase(name) {
@@ -1524,12 +1827,12 @@ var HttpClientResponse = class {
   toJSON() {
     throw new Error("toJSON not implemented.");
   }
-  _parseResponseBody(body6) {
+  _parseResponseBody(body7) {
     try {
-      return JSON.parse(body6);
+      return JSON.parse(body7);
     } catch (e) {
       if (e instanceof Error) {
-        e.rawBody = body6;
+        e.rawBody = body7;
       }
       throw e;
     }
@@ -1652,11 +1955,11 @@ var FetchHttpClient = class _FetchHttpClient extends HttpClient {
     const url = new URL(`${isInsecureConnection ? "http" : "https"}://${host}${path}`);
     url.port = port;
     const methodHasPayload = method == "POST" || method == "PUT" || method == "PATCH";
-    const body6 = requestData || (methodHasPayload ? "" : void 0);
+    const body7 = requestData || (methodHasPayload ? "" : void 0);
     const { res, requestTimeout } = await this._fetchFn(url.toString(), {
       method,
       headers: parseHeadersForFetch(headers2),
-      body: body6
+      body: body7
     }, timeout);
     return new FetchHttpClientResponse(res, requestTimeout);
   }
@@ -1676,12 +1979,12 @@ var FetchHttpClientResponse = class _FetchHttpClientResponse extends HttpClientR
   dispose() {
     this._requestTimeout.release();
     this._requestTimeout.abort?.();
-    const body6 = this._res.body;
-    if (body6 && typeof body6.cancel === "function" && !body6.locked) {
-      body6.cancel().catch(() => {
+    const body7 = this._res.body;
+    if (body7 && typeof body7.cancel === "function" && !body7.locked) {
+      body7.cancel().catch(() => {
       });
-    } else if (body6 && typeof body6.destroy === "function") {
-      body6.destroy();
+    } else if (body7 && typeof body7.destroy === "function") {
+      body7.destroy();
     }
   }
   toStream(streamCompleteCallback) {
@@ -1690,15 +1993,15 @@ var FetchHttpClientResponse = class _FetchHttpClientResponse extends HttpClientR
     return this._res.body;
   }
   async toJSON() {
-    let text4;
+    let text5;
     try {
-      text4 = await this._requestTimeout.guard(this._res.text());
+      text5 = await this._requestTimeout.guard(this._res.text());
     } catch (e) {
       throw HttpClient.makeResponseBodyError(e);
     } finally {
       this._requestTimeout.release();
     }
-    return this._parseResponseBody(text4);
+    return this._parseResponseBody(text5);
   }
   static _transformHeadersToObject(headers2) {
     const headersObj = {};
@@ -21052,20 +21355,20 @@ function configured(env) {
 }
 __name(configured, "configured");
 function metronomeClient(key) {
-  return async (method, path, body6) => {
+  return async (method, path, body7) => {
     const res = await fetch(METRONOME + path, {
       method,
       headers: {
         authorization: "Bearer " + key,
         "content-type": "application/json"
       },
-      body: body6 === void 0 ? void 0 : JSON.stringify(body6),
+      body: body7 === void 0 ? void 0 : JSON.stringify(body7),
       signal: AbortSignal.timeout(1e4)
     });
-    const text4 = await res.text();
+    const text5 = await res.text();
     let data;
     try {
-      data = text4 ? JSON.parse(text4) : null;
+      data = text5 ? JSON.parse(text5) : null;
     } catch {
       data = null;
     }
@@ -21358,8 +21661,8 @@ function parseDsn(value) {
 }
 __name(parseDsn, "parseDsn");
 var EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
-function redact(text4) {
-  return text4.replace(EMAIL, "[email]");
+function redact(text5) {
+  return text5.replace(EMAIL, "[email]");
 }
 __name(redact, "redact");
 function pathOnly(url) {
@@ -21478,8 +21781,8 @@ function scrubEvent(event) {
   return out;
 }
 __name(scrubEvent, "scrubEvent");
-function rewriteEnvelope(body6, dsn) {
-  const lines = body6.split("\n");
+function rewriteEnvelope(body7, dsn) {
+  const lines = body7.split("\n");
   let header;
   try {
     header = JSON.parse(lines[0]);
@@ -21558,9 +21861,9 @@ async function handleErrorReport(request, env, fetcher = fetch) {
     return new Response(null, { status: 413 });
   const target = parseDsn(env.SENTRY_DSN);
   if (!target) return new Response(null, { status: 204 });
-  const body6 = await readCapped(request, MAX_REPORT);
-  if (body6 === null) return new Response(null, { status: 413 });
-  const envelope = rewriteEnvelope(body6, target.dsn);
+  const body7 = await readCapped(request, MAX_REPORT);
+  if (body7 === null) return new Response(null, { status: 413 });
+  const envelope = rewriteEnvelope(body7, target.dsn);
   if (!envelope) return new Response(null, { status: 400 });
   const res = await forward(target, envelope, fetcher);
   return new Response(null, { status: res.ok ? 200 : 502 });
@@ -21614,10 +21917,10 @@ async function reportPurchase(order, env, fetcher = fetch) {
   );
 }
 __name(reportPurchase, "reportPurchase");
-async function send(body6, env, fetcher) {
+async function send(body7, env, fetcher) {
   const target = parseDsn(env.SENTRY_DSN);
   if (!target) return;
-  const event = JSON.stringify(body6);
+  const event = JSON.stringify(body7);
   const envelope = [
     JSON.stringify({ dsn: target.dsn, sent_at: (/* @__PURE__ */ new Date()).toISOString() }),
     JSON.stringify({
@@ -21846,8 +22149,8 @@ async function verifyHuman(request, env, token) {
       signal: AbortSignal.timeout(1e4)
     }
   );
-  const body6 = await result.json();
-  if (!result.ok || body6.success !== true || body6.hostname !== new URL(env.CHECKOUT_ORIGIN).hostname || body6.action !== "checkout")
+  const body7 = await result.json();
+  if (!result.ok || body7.success !== true || body7.hostname !== new URL(env.CHECKOUT_ORIGIN).hostname || body7.action !== "checkout")
     reject2(400, "Security check failed. Try again.");
 }
 __name(verifyHuman, "verifyHuman");
@@ -22106,12 +22409,12 @@ async function handleCheckout(request, env, accounts) {
     if (path === "/checkout/orders") {
       if (live)
         reject2(410, "Plans are in the console. Sign in and create an agent.");
-      const body6 = await input(request);
-      if (!body6 || Object.keys(body6).some((k) => !["sku", "turnstile_token"].includes(k)))
+      const body7 = await input(request);
+      if (!body7 || Object.keys(body7).some((k) => !["sku", "turnstile_token"].includes(k)))
         reject2(400, "Only a catalogue selection is accepted");
-      const product = catalogue(env).find((p) => p.sku === body6.sku);
+      const product = catalogue(env).find((p) => p.sku === body7.sku);
       if (!product) reject2(400, "Select an available product");
-      await verifyHuman(request, env, body6.turnstile_token);
+      await verifyHuman(request, env, body7.turnstile_token);
       const price = await stripe.prices.retrieve(product.price_id);
       if (price.livemode !== live || !price.active || price.type !== "recurring" || !shownPrice(product, price))
         reject2(503, "Subscription price unavailable");
@@ -22468,16 +22771,16 @@ var KeycloakDirectory = class _KeycloakDirectory {
       }
     );
     if (!res.ok) throw new KeycloakError(res.status, "token");
-    const body6 = await res.json();
+    const body7 = await res.json();
     this.token = {
-      value: body6.access_token,
-      until: this.now() + Math.max(0, body6.expires_in - 10) * 1e3
+      value: body7.access_token,
+      until: this.now() + Math.max(0, body7.expires_in - 10) * 1e3
     };
-    return body6.access_token;
+    return body7.access_token;
   }
   // One admin call on the Organizations API. Only this path family is
   // routed at the edge, so the Worker never builds any other path.
-  async call(method, path, body6, form) {
+  async call(method, path, body7, form) {
     const headers2 = {
       authorization: `Bearer ${await this.accessToken()}`,
       "cf-access-client-id": this.env.KEYCLOAK_ACCESS_CLIENT_ID,
@@ -22485,9 +22788,9 @@ var KeycloakDirectory = class _KeycloakDirectory {
     };
     let payload;
     if (form) payload = new URLSearchParams(form);
-    else if (body6 !== void 0) {
+    else if (body7 !== void 0) {
       headers2["content-type"] = "application/json";
-      payload = JSON.stringify(body6);
+      payload = JSON.stringify(body7);
     }
     return this.fetcher(
       `${this.env.KEYCLOAK_ADMIN_ORIGIN}/admin/realms/arcforge/organizations${path}`,
@@ -22497,7 +22800,7 @@ var KeycloakDirectory = class _KeycloakDirectory {
   // The second path family: one person's realm role mappings, for the
   // sign-in rule. The edge routes only .../role-mappings/realm and
   // .../role-mappings/realm/available for a user ID.
-  async roleMappings(method, uid, available = false, body6) {
+  async roleMappings(method, uid, available = false, body7) {
     if (!USER_ID.test(uid)) throw new KeycloakError(404, "no such person");
     return this.fetcher(
       `${this.env.KEYCLOAK_ADMIN_ORIGIN}/admin/realms/arcforge/users/${uid}/role-mappings/realm${available ? "/available" : ""}`,
@@ -22507,9 +22810,9 @@ var KeycloakDirectory = class _KeycloakDirectory {
           authorization: `Bearer ${await this.accessToken()}`,
           "cf-access-client-id": this.env.KEYCLOAK_ACCESS_CLIENT_ID,
           "cf-access-client-secret": this.env.KEYCLOAK_ACCESS_CLIENT_SECRET,
-          ...body6 ? { "content-type": "application/json" } : {}
+          ...body7 ? { "content-type": "application/json" } : {}
         },
-        body: body6 ? JSON.stringify(body6) : void 0
+        body: body7 ? JSON.stringify(body7) : void 0
       }
     );
   }
@@ -22685,11 +22988,11 @@ var KeycloakDirectory = class _KeycloakDirectory {
     return org ? { id: org.alias, name: accountName(org) } : null;
   }
   // Keycloak's search matches the organisation name or a domain.
-  async accountsNamed(text4) {
+  async accountsNamed(text5) {
     const all = await this.json(
       await this.call(
         "GET",
-        `?search=${encodeURIComponent(text4)}&first=0&max=20&briefRepresentation=true`
+        `?search=${encodeURIComponent(text5)}&first=0&max=20&briefRepresentation=true`
       ),
       "find accounts"
     );
@@ -23005,19 +23308,53 @@ var KeycloakDirectory = class _KeycloakDirectory {
       "set support grant"
     );
   }
+  async supportGrants(accountId, boxId) {
+    if (boxId !== null && !BOX_ID.test(boxId))
+      throw new KeycloakError(404, "no such box");
+    const org = await this.mustOrg(accountId);
+    if (boxId === null) return org.attributes?.support_grants ?? [];
+    const group = await this.group(org, `boxes/${boxId}`, true);
+    return group?.attributes?.support_grants ?? [];
+  }
+  async setSupportGrants(accountId, boxId, values) {
+    if (boxId !== null && !BOX_ID.test(boxId))
+      throw new KeycloakError(404, "no such box");
+    if (values.some((v) => typeof v !== "string" || v.length > 255))
+      throw new ConflictError("a grant line is too long");
+    const org = await this.mustOrg(accountId);
+    if (boxId === null) {
+      await this.ok(
+        await this.call("PUT", `/${org.id}`, {
+          ...org,
+          attributes: { ...org.attributes, support_grants: values }
+        }),
+        "set account support grants"
+      );
+      return;
+    }
+    const group = await this.group(org, `boxes/${boxId}`, true) ?? await this.ensureGroup(org, `boxes/${boxId}`);
+    await this.ok(
+      await this.call("PUT", `/${org.id}/groups/${group.id}`, {
+        name: group.name,
+        description: group.description,
+        attributes: { ...group.attributes, support_grants: values }
+      }),
+      "set box support grants"
+    );
+  }
   async boxUsers(accountId, boxId) {
     if (!BOX_ID.test(boxId)) throw new KeycloakError(404, "no such box");
     const org = await this.mustOrg(accountId);
     const out = /* @__PURE__ */ new Map();
-    for (const level of ["operate", "administer"]) {
-      const g = await this.group(org, `boxes/${boxId}/${level}`);
+    for (const level2 of ["operate", "administer"]) {
+      const g = await this.group(org, `boxes/${boxId}/${level2}`);
       if (!g) continue;
       for (const u of await this.groupMembers(org, g))
-        out.set(u.id, { uid: u.id, email: u.email ?? "", level });
+        out.set(u.id, { uid: u.id, email: u.email ?? "", level: level2 });
     }
     return [...out.values()];
   }
-  async setBoxUser(accountId, boxId, uid, level) {
+  async setBoxUser(accountId, boxId, uid, level2) {
     if (!BOX_ID.test(boxId)) throw new KeycloakError(404, "no such box");
     const org = await this.mustOrg(accountId);
     const groups = await this.memberGroups(org, uid);
@@ -23027,7 +23364,7 @@ var KeycloakDirectory = class _KeycloakDirectory {
       const path = `boxes/${boxId}/${l}`;
       const g = await this.ensureGroup(org, path);
       const at2 = `/${org.id}/groups/${g.id}/members/${encodeURIComponent(uid)}`;
-      if (l === level) await this.ok(await this.call("PUT", at2), "set box user");
+      if (l === level2) await this.ok(await this.call("PUT", at2), "set box user");
       else if (inside.has(`/${path}`))
         await this.ok(await this.call("DELETE", at2), "unset box user");
     }
@@ -23702,20 +24039,20 @@ async function finishImport(ctx, db, record, id, value) {
   return json({ request: id, state: "queued" }, 202);
 }
 __name(finishImport, "finishImport");
-function report(text4) {
-  if (!text4) return null;
+function report(text5) {
+  if (!text5) return null;
   try {
-    const value = JSON.parse(text4);
+    const value = JSON.parse(text5);
     return typeof value === "object" && value && !Array.isArray(value) ? value : null;
   } catch {
     return null;
   }
 }
 __name(report, "report");
-function points(text4) {
-  if (!text4) return [];
+function points(text5) {
+  if (!text5) return [];
   try {
-    const list3 = JSON.parse(text4);
+    const list3 = JSON.parse(text5);
     return Array.isArray(list3) ? list3 : [];
   } catch {
     return [];
@@ -24039,16 +24376,16 @@ function view(r, users, blocked) {
 }
 __name(view, "view");
 async function readLevel(request) {
-  let body6;
+  let body7;
   try {
-    body6 = await request.json();
+    body7 = await request.json();
   } catch {
     throw new BadRequest2('send {"level": "operate" | "administer"}');
   }
-  const level = body6?.level;
-  if (typeof body6 !== "object" || body6 === null || Object.keys(body6).some((k) => k !== "level") || !LEVELS.includes(level))
+  const level2 = body7?.level;
+  if (typeof body7 !== "object" || body7 === null || Object.keys(body7).some((k) => k !== "level") || !LEVELS.includes(level2))
     throw new BadRequest2('send {"level": "operate" | "administer"}');
-  return level;
+  return level2;
 }
 __name(readLevel, "readLevel");
 var BadRequest2 = class extends Error {
@@ -24127,20 +24464,20 @@ var handleBoxes = /* @__PURE__ */ __name(async (request, ctx) => {
       await queueUsers(ctx, accountId, boxId);
       return json({ box: boxId, uid, blocked: on, applied: false });
     }
-    const level = request.method === "PUT" ? await readLevel(request) : null;
-    if (level && await dir.inGroup(accountId, uid, blockedGroup))
+    const level2 = request.method === "PUT" ? await readLevel(request) : null;
+    if (level2 && await dir.inGroup(accountId, uid, blockedGroup))
       throw new ConflictError(
         "This person is on the box no-access list. Unblock them first."
       );
-    await dir.setBoxUser(accountId, boxId, uid, level);
+    await dir.setBoxUser(accountId, boxId, uid, level2);
     await audit(
       ctx,
       accountId,
-      level ? `box.user.${level}` : "box.user.remove",
+      level2 ? `box.user.${level2}` : "box.user.remove",
       `${boxId}/${uid}`
     );
     await queueUsers(ctx, accountId, boxId);
-    return json({ box: boxId, uid, level, applied: false });
+    return json({ box: boxId, uid, level: level2, applied: false });
   } catch (e) {
     if (e instanceof BadRequest2) return json({ error: e.message }, 400);
     throw e;
@@ -24244,10 +24581,10 @@ async function viewer(ctx, accountId, boxId) {
   return role;
 }
 __name(viewer, "viewer");
-function parse(text4) {
-  if (!text4) return null;
+function parse(text5) {
+  if (!text5) return null;
   try {
-    const value = JSON.parse(text4);
+    const value = JSON.parse(text5);
     return Array.isArray(value.requests) && Array.isArray(value.devices) ? value : null;
   } catch {
     return null;
@@ -24289,20 +24626,20 @@ async function refusals(db, boxId) {
 }
 __name(refusals, "refusals");
 async function list2(db, record, role) {
-  const [read, job, decision, refused] = await Promise.all([
+  const [read2, job, decision, refused] = await Promise.all([
     lastRead(db, record.name),
     openJob(db, record.name),
     lastDecision(db, record.name),
     refusals(db, record.name)
   ]);
-  const report2 = parse(read?.report ?? null);
+  const report2 = parse(read2?.report ?? null);
   const no = new Set(refused.map((r) => r.device_id));
   const manage = allowed(role, "boxes.devices.manage");
   return json({
     box: record.name,
     url: `https://${record.hostname}/`,
     can_approve: manage,
-    checked_at: read ? read.updated_at : null,
+    checked_at: read2 ? read2.updated_at : null,
     requests: (report2?.requests ?? []).filter((r) => !no.has(r.device_id)),
     refused: manage ? refused : [],
     devices: report2?.devices ?? [],
@@ -24785,6 +25122,7 @@ async function start(ctx, key, now, opts) {
     code_challenge: await challengeOf(flow.verifier),
     code_challenge_method: "S256"
   });
+  if (ctx.identity.email) q.set("login_hint", ctx.identity.email);
   if (opts.silent) q.set("prompt", "none");
   if (opts.action) q.set("kc_action", opts.action);
   return new Response(null, {
@@ -24799,8 +25137,8 @@ async function start(ctx, key, now, opts) {
 __name(start, "start");
 function subOf(token) {
   try {
-    const body6 = JSON.parse(dec.decode(fromB64url(token.split(".")[1])));
-    return typeof body6.sub === "string" ? body6.sub : null;
+    const body7 = JSON.parse(dec.decode(fromB64url(token.split(".")[1])));
+    return typeof body7.sub === "string" ? body7.sub : null;
   } catch {
     return null;
   }
@@ -24840,11 +25178,25 @@ async function done(request, ctx, key, now) {
     }
   );
   if (!res.ok) return back("error", [clearFlow]);
-  const body6 = await res.json();
-  const token = body6.access_token ?? "";
+  const body7 = await res.json();
+  const token = body7.access_token ?? "";
   const sub = subOf(token);
-  if (!sub || sub !== ctx.identity.uid) return back("error", [clearFlow]);
-  const seconds = Math.max(0, Math.min(300, (body6.expires_in ?? 0) - 10));
+  if (!sub) return back("error", [clearFlow]);
+  if (sub !== ctx.identity.uid) {
+    if (body7.refresh_token)
+      await fetch(
+        issuerUrl(ctx.meAccount.issuer, "/protocol/openid-connect/logout"),
+        {
+          method: "POST",
+          body: new URLSearchParams({
+            client_id: CLIENT_ID,
+            refresh_token: body7.refresh_token
+          })
+        }
+      ).catch(() => void 0);
+    return back("other-person", [clearFlow]);
+  }
+  const seconds = Math.max(0, Math.min(300, (body7.expires_in ?? 0) - 10));
   const held2 = { token, sub, exp: now + seconds * 1e3 };
   return back(shown, [
     clearFlow,
@@ -25168,11 +25520,11 @@ var handleStepUp = /* @__PURE__ */ __name(async (request, ctx) => {
     ctx.identity,
     "staff.boxes.build"
   );
-  const to = ctx.url.searchParams.get("to") ?? "";
+  const to2 = ctx.url.searchParams.get("to") ?? "";
   return new Response(null, {
     status: 302,
     headers: {
-      location: BACK.test(to) && !to.startsWith("//") ? to : "/staff",
+      location: BACK.test(to2) && !to2.startsWith("//") ? to2 : "/staff",
       "cache-control": "no-store"
     }
   });
@@ -25215,7 +25567,7 @@ var handleSupport = /* @__PURE__ */ __name(async (request, ctx) => {
   if (request.method !== "PUT" && request.method !== "DELETE")
     return json({ error: "method not allowed" }, 405);
   let until = null;
-  let reason = "";
+  let reason2 = "";
   const now = Date.now();
   if (request.method === "PUT") {
     let value;
@@ -25232,11 +25584,11 @@ var handleSupport = /* @__PURE__ */ __name(async (request, ctx) => {
       );
     }
     until = new Date(v.until).toISOString();
-    reason = v.reason.trim();
+    reason2 = v.reason.trim();
   }
   const grant = {
     until,
-    reason,
+    reason: reason2,
     granted_by: ctx.identity.uid,
     at: new Date(now).toISOString()
   };
@@ -25262,6 +25614,386 @@ var handleSupport = /* @__PURE__ */ __name(async (request, ctx) => {
   );
 }, "handleSupport");
 
+// worker/support-grants.ts
+var LEVELS2 = {
+  "console.view": { lane: "mirror", scope: "account" },
+  "box.user": { lane: "mirror", scope: "box" },
+  "box.admin": { lane: "mirror", scope: "box" },
+  "account.admin": { lane: "mirror", scope: "account" },
+  "account.owner": { lane: "mirror", scope: "account" },
+  "box.shell": { lane: "deep", scope: "box" },
+  "box.root": { lane: "deep", scope: "box" }
+};
+var HOUR = 3600 * 1e3;
+var MAX_MS = {
+  customer: 7 * 24 * HOUR,
+  self: 8 * HOUR,
+  breakglass: 4 * HOUR
+};
+var ROLES2 = ["support", "support-deep"];
+var ACCOUNT3 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
+var BOX4 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
+var UUID3 = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+function time2(value) {
+  if (typeof value !== "string") return null;
+  const t = Date.parse(value);
+  return Number.isFinite(t) && new Date(t).toISOString() === value ? t : null;
+}
+__name(time2, "time");
+function text4(value, pattern) {
+  return typeof value === "string" && pattern.test(value);
+}
+__name(text4, "text");
+var SOURCES = {
+  "console.view": ["customer", "standing", "breakglass"],
+  "box.user": ["customer", "standing", "breakglass"],
+  "box.admin": ["customer", "standing", "breakglass"],
+  "account.admin": ["customer", "standing", "breakglass"],
+  "account.owner": ["customer", "breakglass"],
+  "box.shell": ["customer", "self", "breakglass"],
+  "box.root": ["self", "breakglass"]
+};
+var GrantError = class extends Error {
+  static {
+    __name(this, "GrantError");
+  }
+};
+function fail(message2) {
+  throw new GrantError(message2);
+}
+__name(fail, "fail");
+function checkGrant(g, now = Date.now()) {
+  if (!Object.prototype.hasOwnProperty.call(LEVELS2, g.level))
+    fail("unknown level");
+  const level2 = LEVELS2[g.level];
+  if (g.lane !== level2.lane) fail("the level is not in this lane");
+  if (g.scope?.kind !== level2.scope)
+    fail(`the level needs ${level2.scope} scope`);
+  if (!text4(g.scope.account, ACCOUNT3)) fail("invalid account id");
+  if (g.scope.kind === "box" && !text4(g.scope.box, BOX4)) fail("invalid box id");
+  if (!SOURCES[g.level].includes(g.source))
+    fail(`a ${g.source} grant cannot give ${g.level}`);
+  if (!ROLES2.includes(g.role)) fail("unknown role");
+  if (g.lane === "deep" && g.role !== "support-deep")
+    fail("the deep lane needs the support-deep role");
+  const reason2 = typeof g.reason === "string" ? g.reason.trim() : "";
+  if (reason2.length < 1 || reason2.length > 500) fail("give a reason");
+  const at2 = time2(g.at) ?? fail("invalid start time");
+  if (at2 > now + 60 * 1e3) fail("the start time is in the future");
+  if (!Array.isArray(g.holders) || g.holders.some((h) => !text4(h, UUID3)))
+    fail("invalid holders");
+  const personal = g.source === "self" || g.source === "breakglass";
+  if (personal && g.holders.length !== 1)
+    fail("a self-grant or breakglass names exactly the person who asked");
+  if (!personal && g.holders.length !== 0)
+    fail("a customer grant goes to the role, not to named people");
+  const a = g.approval;
+  const kinds = {
+    customer: ["customer"],
+    standing: ["customer", "staff-console"],
+    self: ["yubikey-job"],
+    breakglass: ["yubikey-job"]
+  };
+  if (!a || !kinds[g.source].includes(a.kind))
+    fail(personal ? "needs a YubiKey-approved gateway job" : "invalid approval");
+  if (a.kind === "yubikey-job" ? !text4(a.job, UUID3) || !text4(a.approver, UUID3) : !text4(a.uid, UUID3))
+    fail("invalid approval");
+  if (g.source === "standing") {
+    if (g.until !== null) fail("standing access has no end");
+  } else {
+    const until = time2(g.until) ?? fail("needs an end time");
+    if (until <= at2) fail("the end is before the start");
+    if (until - at2 > MAX_MS[g.source]) fail("the grant is too long");
+  }
+  return g;
+}
+__name(checkGrant, "checkGrant");
+function isOpen(g, now = Date.now()) {
+  const at2 = time2(g.at);
+  if (at2 === null || at2 > now) return false;
+  if (g.until === null) return true;
+  const until = time2(g.until);
+  return until !== null && until > now;
+}
+__name(isOpen, "isOpen");
+var MAX_DELAY_MINUTES = 24 * 60;
+var BOX_LEVELS = ["box.user", "box.admin"];
+var ACCOUNT_LEVELS = [
+  "console.view",
+  "account.admin",
+  "account.owner"
+];
+var STORED_SOURCES = ["customer", "standing"];
+var REASON_MAX = 100;
+var VALUE_MAX = 255;
+function encodeGrant(g) {
+  if (!STORED_SOURCES.includes(g.source))
+    throw new GrantError("only customer and standing grants are stored");
+  if (g.approval.kind === "yubikey-job")
+    throw new GrantError("invalid approval");
+  const reason2 = g.reason.trim();
+  if (reason2.length > REASON_MAX) throw new GrantError("the reason is too long");
+  const value = [
+    "1",
+    g.level,
+    g.source,
+    g.until ?? "",
+    g.at,
+    g.approval.uid,
+    reason2
+  ].join("|");
+  if (value.length > VALUE_MAX) throw new GrantError("the grant is too long");
+  return value;
+}
+__name(encodeGrant, "encodeGrant");
+function decodeGrant(value, scope, now = Date.now()) {
+  if (typeof value !== "string" || value.length > VALUE_MAX)
+    throw new GrantError("invalid stored grant");
+  const parts = value.split("|");
+  if (parts.length < 7 || parts[0] !== "1")
+    throw new GrantError("invalid stored grant");
+  const [, level2, source, until, at2, uid] = parts;
+  const reason2 = parts.slice(6).join("|");
+  if (!STORED_SOURCES.includes(source))
+    throw new GrantError("invalid stored grant");
+  const stored = scope.kind === "box" ? BOX_LEVELS : ACCOUNT_LEVELS;
+  if (!stored.includes(level2))
+    throw new GrantError("invalid stored grant");
+  const lvl = level2;
+  const grant = {
+    lane: LEVELS2[lvl].lane,
+    level: lvl,
+    scope,
+    source,
+    role: LEVELS2[lvl].lane === "deep" ? "support-deep" : "support",
+    holders: [],
+    until: until === "" ? null : until,
+    at: at2,
+    reason: reason2,
+    approval: { kind: "customer", uid }
+  };
+  return checkGrant(grant, now);
+}
+__name(decodeGrant, "decodeGrant");
+
+// worker/routes/support-access.ts
+var BOX_PATH = /^\/api\/claws\/([bc][0-9a-hjkmnp-tv-z]{5})\/support\/access$/;
+var ACCOUNT_PATH = /^\/api\/accounts\/([a-z0-9]{6})\/support\/access$/;
+var SWITCH_PATH = /^\/api\/accounts\/([a-z0-9]{6})\/support\/access\/boxes$/;
+async function read(ctx, scope) {
+  const box2 = scope.kind === "box" ? scope.box : null;
+  const lines = await ctx.dir.supportGrants(scope.account, box2);
+  const now = Date.now();
+  const grants = [];
+  let invalid2 = 0;
+  for (const line of lines) {
+    try {
+      grants.push(decodeGrant(line, scope, now));
+    } catch {
+      invalid2++;
+    }
+  }
+  return { grants, invalid: invalid2 };
+}
+__name(read, "read");
+async function write(ctx, scope, grants) {
+  const box2 = scope.kind === "box" ? scope.box : null;
+  const now = Date.now();
+  await ctx.dir.setSupportGrants(
+    scope.account,
+    box2,
+    grants.filter((g) => isOpen(g, now)).map(encodeGrant)
+  );
+}
+__name(write, "write");
+async function change(ctx, scope, edit, holds) {
+  for (let i = 0; i < 3; i++) {
+    await write(ctx, scope, edit((await read(ctx, scope)).grants));
+    if (holds((await read(ctx, scope)).grants)) return;
+  }
+  throw new ConflictError(
+    "another change was saved at the same time; try again"
+  );
+}
+__name(change, "change");
+function view2(g) {
+  return {
+    level: g.level,
+    source: g.source,
+    until: g.until,
+    at: g.at,
+    by: g.approval.kind === "yubikey-job" ? null : g.approval.uid,
+    reason: g.reason
+  };
+}
+__name(view2, "view");
+async function body4(request) {
+  let value;
+  try {
+    value = await request.json();
+  } catch {
+    throw new HttpError(400, "send JSON");
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new HttpError(400, "send an object");
+  return value;
+}
+__name(body4, "body");
+function level(value, allowedLevels) {
+  if (typeof value !== "string" || !allowedLevels.includes(value))
+    throw new HttpError(400, `level must be one of ${allowedLevels.join(", ")}`);
+  return value;
+}
+__name(level, "level");
+function reason(value) {
+  const r = typeof value === "string" ? value.trim() : "";
+  if (!r || r.length > REASON_MAX)
+    throw new HttpError(400, `give a reason (1-${REASON_MAX} characters)`);
+  return r;
+}
+__name(reason, "reason");
+function build(scope, lvl, until, why, uid, now) {
+  let end = null;
+  if (until !== null) {
+    const t = typeof until === "string" ? Date.parse(until) : NaN;
+    if (!/^\d{4}-\d\d-\d\dT/.test(String(until)) || !Number.isFinite(t))
+      throw new HttpError(400, "until is an ISO time, or null for standing");
+    end = new Date(t).toISOString();
+  }
+  const g = {
+    lane: LEVELS2[lvl].lane,
+    level: lvl,
+    scope,
+    source: end === null ? "standing" : "customer",
+    role: "support",
+    holders: [],
+    until: end,
+    at: new Date(now).toISOString(),
+    reason: why,
+    approval: { kind: "customer", uid }
+  };
+  try {
+    checkGrant(g, now);
+    encodeGrant(g);
+  } catch (e) {
+    if (e instanceof GrantError) throw new HttpError(400, e.message);
+    throw e;
+  }
+  if (g.until !== null && Date.parse(g.until) <= now)
+    throw new HttpError(400, "the end is in the past");
+  return g;
+}
+__name(build, "build");
+async function scoped(request, ctx, scope, allowedLevels) {
+  const target = scope.kind === "box" ? scope.box : "account";
+  if (request.method === "GET") {
+    const { grants, invalid: invalid2 } = await read(ctx, scope);
+    const now = Date.now();
+    return json({
+      grants: grants.filter((g) => isOpen(g, now)).map(view2),
+      invalid: invalid2,
+      levels: allowedLevels
+    });
+  }
+  const uid = ctx.identity.uid;
+  if (!uid) throw new HttpError(404, "not found");
+  if (request.method === "PUT") {
+    const v = await body4(request);
+    if (Object.keys(v).some((k) => !["level", "until", "reason"].includes(k)))
+      throw new HttpError(400, "send {level, until, reason}");
+    const lvl = level(v.level, allowedLevels);
+    const g = build(scope, lvl, v.until, reason(v.reason), uid, Date.now());
+    await change(
+      ctx,
+      scope,
+      (grants) => [...grants.filter((x) => x.level !== lvl), g],
+      (grants) => grants.some((x) => x.level === lvl && x.at === g.at)
+    );
+    await audit(ctx, scope.account, "support.access.grant", `${target}/${lvl}`);
+    return json({ grant: view2(g) });
+  }
+  if (request.method === "DELETE") {
+    const lvl = level(ctx.url.searchParams.get("level"), allowedLevels);
+    await change(
+      ctx,
+      scope,
+      (grants) => grants.filter((x) => x.level !== lvl),
+      (grants) => !grants.some((x) => x.level === lvl)
+    );
+    await audit(ctx, scope.account, "support.access.end", `${target}/${lvl}`);
+    return json({ ended: lvl });
+  }
+  return json({ error: "method not allowed" }, 405);
+}
+__name(scoped, "scoped");
+async function bigSwitch(request, ctx, account2) {
+  if (request.method !== "PUT")
+    return json({ error: "method not allowed" }, 405);
+  const uid = ctx.identity.uid;
+  if (!uid) throw new HttpError(404, "not found");
+  const v = await body4(request);
+  if (Object.keys(v).some((k) => !["on", "level", "reason"].includes(k)))
+    throw new HttpError(400, "send {on, level, reason}");
+  if (typeof v.on !== "boolean") throw new HttpError(400, "on is true or false");
+  const boxes = parseClaws(await ctx.claws.get("claws")).filter((r) => r.account === account2).map((r) => r.name);
+  const now = Date.now();
+  const lvl = v.on ? level(v.level, BOX_LEVELS) : null;
+  const why = v.on ? reason(v.reason) : "";
+  for (const box2 of boxes) {
+    const scope = { kind: "box", account: account2, box: box2 };
+    const g = lvl ? build(scope, lvl, null, why, uid, now) : null;
+    await change(
+      ctx,
+      scope,
+      (grants) => {
+        const kept = grants.filter((x) => x.source !== "standing");
+        return g ? [...kept.filter((x) => x.level !== g.level), g] : kept;
+      },
+      (grants) => g ? grants.some((x) => x.level === g.level && x.at === g.at) : !grants.some((x) => x.source === "standing")
+    );
+    await audit(
+      ctx,
+      account2,
+      v.on ? "support.access.all-on" : "support.access.all-off",
+      lvl ? `${box2}/${lvl}` : box2
+    );
+  }
+  return json({ on: v.on, level: lvl, boxes });
+}
+__name(bigSwitch, "bigSwitch");
+var handleSupportAccess = /* @__PURE__ */ __name(async (request, ctx) => {
+  const path = ctx.url.pathname;
+  const b = BOX_PATH.exec(path);
+  const a = ACCOUNT_PATH.exec(path);
+  const s = SWITCH_PATH.exec(path);
+  if (!b && !a && !s) return null;
+  if (!ctx.dir) return json({ error: "not connected" }, 404);
+  if (b) {
+    const record = parseClaws(await ctx.claws.get("claws")).find(
+      (r) => r.name === b[1] && r.account
+    );
+    if (!record?.account) throw new HttpError(404, "not found");
+    await authorizeBox(
+      ctx.dir,
+      ctx.identity,
+      record.account,
+      record.name,
+      "boxes.support.manage"
+    );
+    return scoped(
+      request,
+      ctx,
+      { kind: "box", account: record.account, box: record.name },
+      BOX_LEVELS
+    );
+  }
+  const account2 = (a ?? s)[1];
+  if (!ACCOUNT_ID.test(account2)) throw new HttpError(404, "not found");
+  await authorize(ctx.dir, ctx.identity, account2, "support.account.manage");
+  if (s) return bigSwitch(request, ctx, account2);
+  return scoped(request, ctx, { kind: "account", account: account2 }, ACCOUNT_LEVELS);
+}, "handleSupportAccess");
+
 // worker/routes/team.ts
 var UID5 = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 var PATHS2 = {
@@ -25274,8 +26006,8 @@ var PATHS2 = {
   signin: new RegExp("^/api/accounts/([a-z0-9]{6})/signin-rule$")
 };
 var EMAIL5 = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,63}$/;
-var ROLES2 = ["owner", "admin", "member"];
-async function body4(request) {
+var ROLES3 = ["owner", "admin", "member"];
+async function body5(request) {
   try {
     const b = await request.json();
     if (b && typeof b === "object" && !Array.isArray(b))
@@ -25284,7 +26016,7 @@ async function body4(request) {
   }
   throw new HttpError(400, "body must be a JSON object");
 }
-__name(body4, "body");
+__name(body5, "body");
 async function boxesOf(ctx, accountId) {
   const all = parseClaws(await ctx.claws.get("claws"));
   return all.filter((b) => b.account === accountId).map((b) => ({ id: b.name, label: b.label }));
@@ -25367,7 +26099,7 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
     case "POST invites": {
       await authorize(dir, me, id, "members.invite");
       staffRoster(ctx, id);
-      const email = String((await body4(request)).email ?? "").trim().toLowerCase();
+      const email = String((await body5(request)).email ?? "").trim().toLowerCase();
       if (!EMAIL5.test(email)) throw new HttpError(400, "enter a valid email");
       await dir.invite(id, email);
       await audit(ctx, id, "member.invite", email);
@@ -25387,8 +26119,8 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
     }
     case "PUT role": {
       await authorize(dir, me, id, "owners.manage");
-      const role = (await body4(request)).role;
-      if (!ROLES2.includes(role))
+      const role = (await body5(request)).role;
+      if (!ROLES3.includes(role))
         throw new HttpError(400, "unknown role");
       await dir.setRole(id, m[2], role);
       await audit(ctx, id, "role.set", `${m[2]} ${role}`);
@@ -25406,7 +26138,7 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
     }
     case "PUT signin": {
       await authorize(dir, me, id, "signin.manage");
-      const rule = (await body4(request)).rule;
+      const rule = (await body5(request)).rule;
       if (!SIGNIN_RULES.includes(rule))
         throw new HttpError(400, "unknown rule");
       await dir.setSigninRule(id, rule);
@@ -25419,17 +26151,17 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
 }, "handleTeam");
 
 // worker/runner.ts
-var UUID3 = "([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})";
+var UUID4 = "([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})";
 var BOX_ID3 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
 var SUPPORT_RECEIPT = new RegExp(
-  `^/api/runner/support-receipt-1534(?:/${UUID3})?$`
+  `^/api/runner/support-receipt-1534(?:/${UUID4})?$`
 );
-var ORDER = new RegExp(`^/api/runner/orders/${UUID3}$`);
-var BACKUP = new RegExp(`^/api/runner/backups/${UUID3}$`);
-var UPLOAD = new RegExp(`^/api/runner/backups/${UUID3}/upload$`);
-var PART = new RegExp(`^/api/runner/backups/${UUID3}/upload/(\\d{1,5})$`);
-var UPLOAD_DONE = new RegExp(`^/api/runner/backups/${UUID3}/upload/done$`);
-var IMPORT_GET = new RegExp(`^/api/runner/backups/${UUID3}/import$`);
+var ORDER = new RegExp(`^/api/runner/orders/${UUID4}$`);
+var BACKUP = new RegExp(`^/api/runner/backups/${UUID4}$`);
+var UPLOAD = new RegExp(`^/api/runner/backups/${UUID4}/upload$`);
+var PART = new RegExp(`^/api/runner/backups/${UUID4}/upload/(\\d{1,5})$`);
+var UPLOAD_DONE = new RegExp(`^/api/runner/backups/${UUID4}/upload/done$`);
+var IMPORT_GET = new RegExp(`^/api/runner/backups/${UUID4}/import$`);
 var MAX_REPORT2 = 8 * 1024;
 var MAX_DEVICE_REPORT = 48 * 1024;
 var PART_BYTES = 32 * 1024 * 1024;
@@ -25468,7 +26200,7 @@ async function supportReceipt(db, requestId) {
   if (results.length === 0) return json({ lookup: "not_found" });
   if (results.length > 1) return json({ lookup: "ambiguous" });
   const { grant_matches, ...request } = results[0];
-  if (grant_matches !== 1 || !new RegExp(`^${UUID3}$`).test(request.request_id))
+  if (grant_matches !== 1 || !new RegExp(`^${UUID4}$`).test(request.request_id))
     return json({ lookup: "unconfirmed_grant" });
   return json({ lookup: requestId === null ? "candidate" : "matched", request });
 }
@@ -25478,7 +26210,7 @@ var BadRequest4 = class extends Error {
     __name(this, "BadRequest");
   }
 };
-async function body5(request, max = MAX_BODY) {
+async function body6(request, max = MAX_BODY) {
   const type = request.headers.get("content-type") ?? "";
   const length = Number(request.headers.get("content-length") ?? "NaN");
   if (!type.startsWith("application/json")) throw new BadRequest4("send JSON");
@@ -25494,7 +26226,7 @@ async function body5(request, max = MAX_BODY) {
     throw new BadRequest4("send a JSON object");
   return value;
 }
-__name(body5, "body");
+__name(body6, "body");
 function only2(value, keys) {
   if (Object.keys(value).some((k) => !keys.includes(k)))
     throw new BadRequest4("unknown field");
@@ -25533,7 +26265,7 @@ async function handleRunner(request, env, deps = {}) {
     if (order) {
       if (request.method !== "POST")
         return json({ error: "method not allowed" }, 405);
-      return await reportOrder(db, order[1], await body5(request));
+      return await reportOrder(db, order[1], await body6(request));
     }
     if (path === "/api/runner/backups") {
       if (request.method !== "GET")
@@ -25555,7 +26287,7 @@ async function handleRunner(request, env, deps = {}) {
         env.BOX_EXPORTS,
         backup[1],
         // A devices read carries the box's list; other reports stay small.
-        await body5(request, MAX_DEVICE_REPORT + MAX_BODY)
+        await body6(request, MAX_DEVICE_REPORT + MAX_BODY)
       );
     }
     const upload = UPLOAD.exec(path);
@@ -25572,7 +26304,7 @@ async function handleRunner(request, env, deps = {}) {
         db,
         env.BOX_EXPORTS,
         done2[1],
-        await body5(request, MAX_LIST_BODY * 16)
+        await body6(request, MAX_LIST_BODY * 16)
       );
     }
     const part = PART.exec(path);
@@ -25598,7 +26330,7 @@ async function handleRunner(request, env, deps = {}) {
     if (box2) {
       if (request.method !== "POST")
         return json({ error: "method not allowed" }, 405);
-      return await reportBox(db, box2[1], await body5(request, MAX_LIST_BODY));
+      return await reportBox(db, box2[1], await body6(request, MAX_LIST_BODY));
     }
     return json({ error: "not found" }, 404);
   } catch (e) {
@@ -25853,6 +26585,45 @@ async function finishUpload(db, exports, id, value) {
 }
 __name(finishUpload, "finishUpload");
 
+// worker/sign-out.ts
+var SIGN_OUT = "/auth/sign-out";
+var SIGNED_OUT = "/auth/signed-out";
+var CLIENT_ID2 = "console-account";
+var COOKIES = ["__Host-af-account", "__Host-af-account-flow"];
+function accessLogout(origin, teamDomain) {
+  const team2 = `${teamDomain.replace(/\/+$/, "")}/cdn-cgi/access/logout?returnTo=${encodeURIComponent(`${origin}/`)}`;
+  return `/cdn-cgi/access/logout?returnTo=${encodeURIComponent(team2)}`;
+}
+__name(accessLogout, "accessLogout");
+function to(location, clear) {
+  const headers2 = new Headers({ location, "cache-control": "no-store" });
+  if (clear)
+    for (const name of COOKIES)
+      headers2.append(
+        "set-cookie",
+        `${name}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`
+      );
+  return new Response(null, { status: 302, headers: headers2 });
+}
+__name(to, "to");
+function handleSignOut(request, env) {
+  const url = new URL(request.url);
+  if (url.pathname !== SIGN_OUT && url.pathname !== SIGNED_OUT) return null;
+  if (request.method !== "GET")
+    return new Response(null, { status: 405, headers: { allow: "GET" } });
+  const origin = env.CONSOLE_ORIGIN || url.origin;
+  const access = accessLogout(origin, env.ACCESS_TEAM_DOMAIN);
+  if (url.pathname === SIGNED_OUT || !env.KEYCLOAK_ISSUER)
+    return to(access, true);
+  const q = new URLSearchParams({
+    client_id: CLIENT_ID2,
+    post_logout_redirect_uri: `${origin}${SIGNED_OUT}`
+  });
+  const issuer = env.KEYCLOAK_ISSUER.replace(/\/+$/, "");
+  return to(`${issuer}/protocol/openid-connect/logout?${q}`, true);
+}
+__name(handleSignOut, "handleSignOut");
+
 // worker/support-desk.ts
 var SUPPORT_DESK_PAGE = "/desk-panel";
 function deskOrigin(env) {
@@ -25873,7 +26644,7 @@ async function supportChat(env, uid) {
   };
 }
 __name(supportChat, "supportChat");
-async function hmac2(key, text4) {
+async function hmac2(key, text5) {
   const enc2 = new TextEncoder();
   const k = await crypto.subtle.importKey(
     "raw",
@@ -25882,7 +26653,7 @@ async function hmac2(key, text4) {
     false,
     ["sign"]
   );
-  const sig2 = await crypto.subtle.sign("HMAC", k, enc2.encode(text4));
+  const sig2 = await crypto.subtle.sign("HMAC", k, enc2.encode(text5));
   return [...new Uint8Array(sig2)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 __name(hmac2, "hmac");
@@ -25911,6 +26682,7 @@ var routes = [
   handleTeam,
   handleBoxes,
   handleSupport,
+  handleSupportAccess,
   handleBackups,
   handleDevices,
   handleMeAccount,
@@ -26065,7 +26837,7 @@ var index_default = {
     const url = new URL(request.url);
     let res;
     try {
-      res = url.pathname.startsWith("/api/runner/") ? await handleRunner(request, env) : url.pathname.startsWith("/api/") ? await handleApi(request, env) : url.pathname.startsWith("/checkout/") || url.pathname === "/webhooks/stripe" ? await handleCheckout(
+      res = url.pathname.startsWith("/auth/") ? handleSignOut(request, env) ?? await env.ASSETS.fetch(request) : url.pathname.startsWith("/api/runner/") ? await handleRunner(request, env) : url.pathname.startsWith("/api/") ? await handleApi(request, env) : url.pathname.startsWith("/checkout/") || url.pathname === "/webhooks/stripe" ? await handleCheckout(
         request,
         env,
         directoryFrom(env) ?? void 0

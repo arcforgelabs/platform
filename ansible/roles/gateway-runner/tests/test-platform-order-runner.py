@@ -938,6 +938,60 @@ class PullRequest(unittest.TestCase):
             self.assertFalse(gh.merged)
 
 
+class Soon(unittest.TestCase):
+    """The runner looks again every 10 seconds while the gate runs, in the same tick."""
+
+    def setUp(self):
+        self.path = "customers/c7k2mq.yaml"
+        self.text = r.emit("c7k2mq", {"c7k2mq": {"agent_name": "Acme", "order": ORDER_A}})
+
+    def clock(self, gh, green_after):
+        now, slept = [0.0], []
+
+        def sleep(seconds):
+            slept.append(seconds)
+            now[0] += seconds
+            if now[0] >= green_after:
+                gh.ci = "success"
+        return {"soon_for": r.SOON_FOR, "clock": lambda: now[0], "sleep": sleep}, slept
+
+    def test_a_gate_that_turns_green_merges_in_the_same_tick(self):
+        gh = FakeGitHub(ci="running")
+        deps, slept = self.clock(gh, 70)
+        merged = r.soon(lambda: r.pull_request(gh, order(), "c7k2mq", self.path, self.text, MAIN), deps)
+        self.assertEqual(merged, MERGE)
+        self.assertEqual(slept, [r.SOON_EVERY] * 7)
+        self.assertEqual(sum(1 for m, p in gh.calls if m == "POST" and p.endswith("/pulls")), 1)
+
+    def test_a_slow_gate_goes_up_as_a_wait_after_the_cap(self):
+        gh = FakeGitHub(ci="running")
+        deps, slept = self.clock(gh, 10 ** 6)
+        with self.assertRaises(r.Wait):
+            r.soon(lambda: r.pull_request(gh, order(), "c7k2mq", self.path, self.text, MAIN), deps)
+        self.assertEqual(sum(slept), r.SOON_FOR)
+        self.assertFalse(gh.merged)
+
+    def test_without_soon_for_it_waits_at_once_and_a_refusal_is_not_retried(self):
+        gh = FakeGitHub(ci="running")
+        with self.assertRaises(r.Wait):
+            r.soon(lambda: r.pull_request(gh, order(), "c7k2mq", self.path, self.text, MAIN), {})
+        gh, calls = FakeGitHub(ci="failure"), []
+        deps, slept = self.clock(gh, 0)
+        with self.assertRaises(Refused):
+            r.soon(lambda: calls.append(1) or r.pull_request(gh, order(), "c7k2mq", self.path, self.text, MAIN), deps)
+        self.assertEqual((calls, slept), ([1], []))
+
+
+class TaskTimes(unittest.TestCase):
+    def test_only_the_callback_lines_and_at_most_the_limit(self):
+        out = "TASK [x]\nok: [h]\ntask-time:   83.4s  openclaw-gateway : Install Homebrew, first time only\n" \
+              "token=abc task-time: nothing\n" + "".join(f"task-time:    1.0s  t{i}\n" for i in range(20))
+        lines = r.task_times(out)
+        self.assertEqual(lines[0], "task-time:   83.4s  openclaw-gateway : Install Homebrew, first time only")
+        self.assertEqual(len(lines), 12)
+        self.assertNotIn("token", "".join(lines))
+
+
 class ToMerge(unittest.TestCase):
     def deps(self, state, gh, api):
         picks = iter(["x4k9t"])
@@ -1352,7 +1406,8 @@ class BuildBox(unittest.TestCase):
             state, gh, api, kc = self.run_build(d, tofu, gateway=lambda mode, box, sha: ran.append((mode, box, sha)) or 0)
             self.assertEqual(state["done"], [4, 5, 6, 7, 8, 9])
             self.assertEqual(kc, [("c7k2mq", self.BOX, BUYER)])
-            self.assertEqual(ran, [("apply", self.BOX, MERGE), ("restore-test", self.BOX, MERGE)])
+            # restore-test runs every apply task, then the restore gate: one role run, not two.
+            self.assertEqual(ran, [("restore-test", self.BOX, MERGE)])
             self.assertEqual([c for c in tofu.calls if c[1] == "apply"], [(BOX_STATE, "apply"), ("tofu/console", "apply")])
             self.assertIn(("PATCH", f"/repos/{r.REPO}/issues/901"), gh.calls)
             self.assertEqual(api.reports[-1], (ORDER_A, "built", 9, self.BOX))
@@ -1375,7 +1430,7 @@ class BuildBox(unittest.TestCase):
                                                    backup=lambda box, sha: keys.append(sha))
                 self.assertEqual(done["build_sha"], want)
                 self.assertEqual({tree for stack, _, tree in tofu.trees if stack == BOX_STATE}, {os.path.join(d, want[:1])})
-                self.assertEqual((ran, keys), ([want, want], [want]))
+                self.assertEqual((ran, keys), ([want], [want]))
                 said = [c for c in gh.comments if "builds at" in c]
                 self.assertEqual(len(said), 1 if want == NEWEST else 0)
 
@@ -1394,7 +1449,7 @@ class BuildBox(unittest.TestCase):
                 done, gh, api, kc = self.run_build(d, tofu, state=state,
                                                    gateway=lambda mode, box, sha: ran.append(sha) or 0,
                                                    backup=lambda box, sha: keys.append(sha))
-                self.assertEqual((done["build_sha"], keys, ran, done["gateway_sha"]), (MERGE, [MERGE], [want, want], want))
+                self.assertEqual((done["build_sha"], keys, ran, done["gateway_sha"]), (MERGE, [MERGE], [want], want))
                 self.assertEqual(len([c for c in gh.comments if c.startswith("Stage 8 runs at")]), 1 if want == NEWEST else 0)
                 self.assertEqual(len([c for c in gh.comments if "builds at" in c]), 0)
 
@@ -1513,12 +1568,17 @@ class BuildBox(unittest.TestCase):
             deps = {"api": api, "gh": gh, "state": d, "checkout": checkout, "tofu": tofu,
                     "keycloak_new_box": lambda *a: None, "backup_key": lambda box, sha: None,
                     "router": lambda box, account, sku, dest: order_seen.append((box, account, sku)) or "policy set",
-                    "gateway": lambda mode, box, sha: ran.append(mode) or 0}
+                    "gateway": lambda mode, box, sha: ran.append(mode) or 0,
+                    "slowest": lambda: ["task-time:   83.4s  openclaw-gateway : Install Homebrew, first time only"]}
             state = {"order": order(), "box": self.BOX, "build": "standard", "merge": MERGE, "record": 901}
             done = r.build_box(state, deps)
             self.assertEqual(order_seen, [(self.BOX, "c7k2mq", order()["sku"])])
             self.assertTrue(done["router_noted"])
-            self.assertEqual(ran, ["apply", "restore-test"])
+            self.assertEqual(ran, ["restore-test"])
+            # The slowest role tasks go on the record with stage 8.
+            stage8 = [c for c in gh.comments if c.startswith("Stage 8: platform-customer-gateway")]
+            self.assertEqual(len(stage8), 1)
+            self.assertIn("83.4s  openclaw-gateway : Install Homebrew", stage8[0])
 
     def test_the_mint_ask_names_only_the_box_and_no_value(self):
         ask = r.mint_ask(self.BOX)
@@ -1921,7 +1981,7 @@ class PromotedCut(unittest.TestCase):
             self.assertEqual((state["cut"], state["build_sha"], state["gateway_sha"]), (CUT, CUT, CUT))
             self.assertIn((CUT, MERGE), self.checkouts)
             self.assertEqual(self.keys, [CUT])
-            self.assertEqual(self.ran, [("apply", CUT, MERGE), ("restore-test", CUT, MERGE)])
+            self.assertEqual(self.ran, [("restore-test", CUT, MERGE)])
             self.assertTrue(any("promoted cut" in c and CUT in c for c in gh.comments))
             self.assertTrue(any(f"data `{r.DATA}@{MERGE}`" in c for c in gh.comments))
 
@@ -1971,7 +2031,7 @@ class PromotedCut(unittest.TestCase):
             state, gh = self.run_build(d, tofu, cut=None)
             self.assertIsNone(state["cut"])
             # The old rule: the newest main while the customer file there is unchanged.
-            self.assertEqual(self.ran, [("apply", NEWEST, None), ("restore-test", NEWEST, None)])
+            self.assertEqual(self.ran, [("restore-test", NEWEST, None)])
 
     def test_an_order_that_began_stage_4_before_the_cut_keeps_its_commits(self):
         # Finished stage 4, or began it (its plan answer is saved) and stopped.

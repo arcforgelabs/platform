@@ -43,7 +43,8 @@ newest main while its customer file is unchanged (build_commit).
 
 3. Desired state: if a box with this order is on main, use it. Otherwise
    render the file (render_file), open a one-file pull request, wait for
-   platform/ci-gate and squash-merge it at the expected head. The merge
+   platform/ci-gate (looking again every 10 seconds in the same tick, soon)
+   and squash-merge it at the expected head. The merge
    commit must change exactly that file, to exactly the rendered bytes
    (check_merge).
 4. tofu/customers in the box's own state (tofu/customers@box-<box id>,
@@ -64,7 +65,8 @@ newest main while its customer file is unchanged (build_commit).
    itself: no person (standing_backup_key). Before that, an operator mints it
    with `mint-token` under this order's Deploy record; the runner asks once on
    the record and waits (attended_backup_key).
-8. platform-customer-gateway apply, then restore-test.
+8. platform-customer-gateway restore-test: every apply task once, then the
+   restore gate. The slowest tasks go on the Deploy record.
 9. Close the Deploy record with the commit, plan addresses, test result and
    the time of each stage (timing_lines), from the console's paid time.
 
@@ -992,12 +994,42 @@ class Wait(Exception):
     """Not a surprise: a check is still running. The next tick tries again."""
 
 
+class Soon(Wait):
+    """A wait that ends in seconds or minutes: platform/ci-gate still runs on
+    the order's pull request, or GitHub has not yet worked out that it can
+    merge it. to_merge looks again in the same tick (soon), so a green gate
+    merges at once and the box starts, not one timer tick later."""
+
+
+# The order runner's own pull request: look again every SOON_EVERY seconds
+# while the gate runs, for at most SOON_FOR seconds in one tick (run_once
+# sets it; 0 = raise at once). The cap keeps a slow CI run from holding the
+# worker and the shared role lock for long: after it, the next tick goes on.
+SOON_EVERY = 10
+SOON_FOR = 6 * 60
+
+
+def soon(call, deps: dict):
+    """call(), and while it raises Soon, call it again every SOON_EVERY seconds,
+    until deps["soon_for"] seconds have passed. Then the Soon goes up as a Wait."""
+    limit = deps.get("soon_for", 0)
+    clock, sleep = deps.get("clock", time.monotonic), deps.get("sleep", time.sleep)
+    end = clock() + limit
+    while True:
+        try:
+            return call()
+        except Soon:
+            if clock() + SOON_EVERY > end:
+                raise
+            sleep(SOON_EVERY)
+
+
 def pull_request(gh, order: dict, box: str, path: str, rendered: str, main_sha: str) -> str:
     """Open (or find) the order's one-file pull request, and squash-merge it
     once platform/ci-gate passes on its head. Returns the merge commit.
 
     The branch is order-runner/<order id> (BRANCH_PREFIX; the ci-gate lane
-    .github/scripts/order-runner-scope.py checks it). Raises Wait while the
+    .github/scripts/order-runner-scope.py checks it). Raises Soon while the
     check runs. The merge commit must change exactly the file, to exactly
     the rendered bytes (check_merge).
     """
@@ -1061,14 +1093,14 @@ def pull_request(gh, order: dict, box: str, path: str, rendered: str, main_sha: 
         found = [c for c in found if isinstance(c, dict) and isinstance(c.get("app"), dict)
                  and c["app"].get("slug") == "github-actions"] if isinstance(found, list) else []
         if not found or any(c.get("status") != "completed" for c in found):
-            raise Wait("platform/ci-gate has not finished")
+            raise Soon("platform/ci-gate has not finished")
         if any(c.get("conclusion") != "success" for c in found):
             raise Refused("platform/ci-gate failed on the order's pull request")
         try:
             merged = gh("PUT", f"/repos/{DATA}/pulls/{pr['number']}/merge", {"merge_method": "squash", "sha": head})
         except HTTPError as error:
             if error.status == 405:  # GitHub has not yet worked out that it can merge
-                raise Wait("GitHub cannot merge the pull request yet") from None
+                raise Soon("GitHub cannot merge the pull request yet") from None
             raise
         merge_sha = str(merged.get("sha", "")) if isinstance(merged, dict) else ""
     if not re.fullmatch(r"[0-9a-f]{40}", merge_sha):
@@ -1202,7 +1234,7 @@ def to_merge(row: dict, root: str, main_sha: str, deps: dict) -> dict:
     state["stage"] = 3
     save_state(deps["state"], order["order_id"], state)
     if "merge" not in state:
-        state["merge"] = pull_request(gh, order, box, path, state["rendered"], main_sha)
+        state["merge"] = soon(lambda: pull_request(gh, order, box, path, state["rendered"], main_sha), deps)
         mark(state, "3", deps)
         save_state(deps["state"], order["order_id"], state)
         comment(gh, state["record"], f"Stage 3: `{path}` merged at {state['merge']}, one file, the rendered bytes.\n"
@@ -1263,11 +1295,21 @@ def tofu_runner(path: str = TOFU):
     return tofu
 
 
-def gateway_run(argv: list, env: dict, mode: str) -> int:
+TASK_TIME = re.compile(r"^task-time: +[0-9]+(?:\.[0-9])?s  [^\n]{1,160}$", re.M)
+
+
+def task_times(text: str, limit: int = 12) -> list:
+    """The slowest-task lines that the role's task_time callback prints
+    (ansible/callback_plugins/task_time.py): task names and seconds only."""
+    return TASK_TIME.findall(text)[:limit]
+
+
+def gateway_run(argv: list, env: dict, mode: str, keep: list | None = None) -> int:
     """One platform-customer-gateway run: 0, or Refused with its failed tasks.
 
     Both streams go on to the journal in full. On a failure the stop carries
     ansible_error_lines, so the Deploy record says which task failed and why.
+    keep, when given, gets the slowest-task lines (task_times).
     """
     import subprocess
     result = subprocess.run(argv, env=env, stdin=subprocess.DEVNULL, capture_output=True)
@@ -1275,6 +1317,8 @@ def gateway_run(argv: list, env: dict, mode: str) -> int:
     err = (result.stderr or b"").decode("utf-8", "replace")
     sys.stdout.write(said)
     sys.stderr.write(err)
+    if keep is not None:
+        keep[:] = task_times(said)
     if result.returncode:
         raise Refused(f"platform-customer-gateway {mode} exited {result.returncode}",
                       ansible_error_lines(said + "\n" + err))
@@ -1553,14 +1597,19 @@ def build_box(state: dict, deps: dict) -> dict:
                 if role_sha != sha and not cut:
                     comment(gh, state["record"], f"Stage 8 runs at {role_sha}, the newest main: "
                             f"`{CUSTOMERS}/{account}.yaml` there is still the file merged at {state['merge']}.")
-            for mode in ("apply", "restore-test"):
-                code = deps["gateway"](mode, box, role_sha, data) if cut else deps["gateway"](mode, box, role_sha)
-                if code:
-                    raise Refused(f"platform-customer-gateway {mode} exited {code}")
+            # restore-test is apply plus the restore gate (platform-customer-gateway),
+            # so one run does every apply task once. Before 24 November 2026 the
+            # runner ran apply and then restore-test: the whole role two times.
+            code = (deps["gateway"]("restore-test", box, role_sha, data) if cut
+                    else deps["gateway"]("restore-test", box, role_sha))
+            if code:
+                raise Refused(f"platform-customer-gateway restore-test exited {code}")
             done.add(8)
             state["done"] = sorted(done)
             mark(state, "8", deps)
-            step(8, f"Stage 8: platform-customer-gateway apply and restore-test passed for `{box}` at {role_sha}.")
+            slow = deps["slowest"]() if "slowest" in deps else []
+            step(8, f"Stage 8: platform-customer-gateway restore-test (apply and the restore gate) passed for `{box}` at {role_sha}."
+                 + ("\n\nSlowest role tasks (task names and seconds only):\n\n```text\n" + "\n".join(slow) + "\n```" if slow else ""))
     state["stage"] = 9
     state["done"] = sorted(done | {9})
     mark(state, "9", deps)
@@ -2070,10 +2119,12 @@ def run_once(grant_request=None) -> int:
                 raise Refused("platform-clawrouter ensure-box failed")
             return done.stdout.strip().removeprefix("platform-clawrouter: ")
 
+        slowest = []
+
         def gateway(mode, box, sha, data=None):
             env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}
             more = ["--data", data] if data and data != sha else []
-            return gateway_run([GATEWAY_JOB, mode, box, sha, *more], env, mode)
+            return gateway_run([GATEWAY_JOB, mode, box, sha, *more], env, mode, slowest)
 
         def backup_key(box, sha):
             env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}
@@ -2111,6 +2162,7 @@ def run_once(grant_request=None) -> int:
             "backup_key": backup_key, "gateway": gateway, "router": router,
             "lease": lease, "release": os.close, "console_lock": console_lock, "main": newest_main,
             "cut": lambda: read_commit(ORDER_CUT), "console_applied": lambda: read_commit(CONSOLE_APPLIED),
+            "soon_for": SOON_FOR, "sleep": time.sleep, "clock": time.monotonic, "slowest": lambda: list(slowest),
         }
         main_sha = newest_main()
         with contextlib.ExitStack() as stack:

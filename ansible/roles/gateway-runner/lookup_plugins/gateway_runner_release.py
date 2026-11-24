@@ -409,7 +409,7 @@ class LookupModule(LookupBase):
             #   form of apply and restore-test. The operator route does not change.
             release = role / 'releases' / name
             changed = {
-                'platform-order-runner': '41d1b0d72cc84edbfcad312dce1fb389d0954e03ab1e5ca6b0c6192a26f28b31',
+                'platform-order-runner': '95f578bf8b391d14561a9514bedffeb39f482ffba532f85f0e26f3d924ef7e3c',
                 'platform-customer-gateway': '3dedf144318d133237c9b11373f67ea65f6987d605f245aa69caf8313fc89991',
             }
             previous = shelf

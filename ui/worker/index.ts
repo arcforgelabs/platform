@@ -49,8 +49,10 @@ import { handleStaffAccounts } from './routes/staff-accounts'
 import { handleStaffPeople } from './routes/staff-people'
 import { handleStepUp } from './routes/step-up'
 import { handleSupport } from './routes/support'
+import { handleSupportAccess } from './routes/support-access'
 import { handleTeam } from './routes/team'
 import { handleRunner, type RunnerEnv } from './runner'
+import { handleSignOut } from './sign-out'
 import { STEP_UP_PREFIX, staffRoleOf, stepUpFresh } from './staff'
 import {
   deskOrigin,
@@ -98,6 +100,7 @@ const routes: Route[] = [
   handleTeam,
   handleBoxes,
   handleSupport,
+  handleSupportAccess,
   handleBackups,
   handleDevices,
   handleMeAccount,
@@ -305,18 +308,20 @@ export default {
     try {
       // The runner API has its own Access app and token (runner.ts): it never
       // takes a person's sign-in, and a person's route never takes the token.
-      res = url.pathname.startsWith('/api/runner/')
-        ? await handleRunner(request, env)
-        : url.pathname.startsWith('/api/')
-          ? await handleApi(request, env)
-          : url.pathname.startsWith('/checkout/') ||
-              url.pathname === '/webhooks/stripe'
-            ? await handleCheckout(
-                request,
-                env,
-                directoryFrom(env) ?? undefined
-              )
-            : await env.ASSETS.fetch(request)
+      res = url.pathname.startsWith('/auth/')
+        ? (handleSignOut(request, env) ?? (await env.ASSETS.fetch(request)))
+        : url.pathname.startsWith('/api/runner/')
+          ? await handleRunner(request, env)
+          : url.pathname.startsWith('/api/')
+            ? await handleApi(request, env)
+            : url.pathname.startsWith('/checkout/') ||
+                url.pathname === '/webhooks/stripe'
+              ? await handleCheckout(
+                  request,
+                  env,
+                  directoryFrom(env) ?? undefined
+                )
+              : await env.ASSETS.fetch(request)
     } catch (e) {
       // An error no route handled: report it (path only), then answer 500.
       const sent = reportWorkerError(e, url.pathname, env)

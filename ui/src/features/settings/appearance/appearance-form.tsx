@@ -10,6 +10,7 @@ import { cn } from '@/lib/utils'
 import { useTheme } from '@/context/theme-provider'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { AsciiArt } from '@/components/ascii-art'
+import { MASCOTS } from '@/components/mascots'
 import { PixelIcon } from '@/components/pixel-icon'
 
 const modes: { value: ThemeMode; label: string }[] = [
@@ -61,7 +62,14 @@ function PicturePreview({ picture }: { picture: AgentPicture }) {
       />
     )
   if (picture === 'pixel')
-    return <PixelIcon name='arcforge' className='size-12 text-primary' />
+    return (
+      <PixelIcon
+        name='lobster'
+        rows={MASCOTS.lobster}
+        bare
+        className='size-12 text-primary'
+      />
+    )
   if (picture === 'lobsterdex')
     return <img src='/lobsterdex/crimson.svg' alt='' className='size-12' />
   return <CircleUserRound className='size-10 text-muted-foreground' />

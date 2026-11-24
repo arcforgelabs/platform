@@ -1,0 +1,1 @@
+import{b as e}from"./index-BoFRpQDL.js";var t=e;export{t as component};
