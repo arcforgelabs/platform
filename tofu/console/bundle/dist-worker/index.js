@@ -1010,6 +1010,8 @@ var MATRIX = {
   "local-gateways.manage": ["owner"],
   // Back up, restore, delete and export a box (routes/backups.ts).
   "boxes.backups.manage": ["owner", "admin"],
+  // Approve, refuse or remove a computer on a box (routes/devices.ts).
+  "boxes.devices.manage": ["owner", "admin"],
   // The account's sign-in rule (keycloak.ts): the Owner's choice.
   "signin.manage": ["owner"],
   // The card, the invoices and a cancel (Stripe customer portal).
@@ -1294,7 +1296,7 @@ function normalizeHeaders(obj) {
 }
 __name(normalizeHeaders, "normalizeHeaders");
 function normalizeHeader(header) {
-  return header.split("-").map((text3) => text3.charAt(0).toUpperCase() + text3.substr(1).toLowerCase()).join("-");
+  return header.split("-").map((text4) => text4.charAt(0).toUpperCase() + text4.substr(1).toLowerCase()).join("-");
 }
 __name(normalizeHeader, "normalizeHeader");
 function pascalToCamelCase(name) {
@@ -1670,15 +1672,15 @@ var FetchHttpClientResponse = class _FetchHttpClientResponse extends HttpClientR
     return this._res.body;
   }
   async toJSON() {
-    let text3;
+    let text4;
     try {
-      text3 = await this._requestTimeout.guard(this._res.text());
+      text4 = await this._requestTimeout.guard(this._res.text());
     } catch (e) {
       throw HttpClient.makeResponseBodyError(e);
     } finally {
       this._requestTimeout.release();
     }
-    return this._parseResponseBody(text3);
+    return this._parseResponseBody(text4);
   }
   static _transformHeadersToObject(headers2) {
     const headersObj = {};
@@ -21042,10 +21044,10 @@ function metronomeClient(key) {
       body: body6 === void 0 ? void 0 : JSON.stringify(body6),
       signal: AbortSignal.timeout(1e4)
     });
-    const text3 = await res.text();
+    const text4 = await res.text();
     let data;
     try {
-      data = text3 ? JSON.parse(text3) : null;
+      data = text4 ? JSON.parse(text4) : null;
     } catch {
       data = null;
     }
@@ -21100,12 +21102,12 @@ async function ensureContract(db, metronome, mc, accountId, now) {
   });
   if (made.status === 200) contract = text(at(made.data, "data", "id"));
   else if (made.status === 409) {
-    const list2 = await metronome("POST", "/v2/contracts/list", {
+    const list3 = await metronome("POST", "/v2/contracts/list", {
       customer_id: customer
     });
     contract = text(
       at(
-        rows(at(list2.data, "data")).find(
+        rows(at(list3.data, "data")).find(
           (c) => at(c, "rate_card_id") === mc.rate_card_id
         ),
         "id"
@@ -21338,8 +21340,8 @@ function parseDsn(value) {
 }
 __name(parseDsn, "parseDsn");
 var EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
-function redact(text3) {
-  return text3.replace(EMAIL, "[email]");
+function redact(text4) {
+  return text4.replace(EMAIL, "[email]");
 }
 __name(redact, "redact");
 function pathOnly(url) {
@@ -21445,9 +21447,9 @@ function scrubEvent(event) {
     out.contexts = keep;
   }
   const crumbs = event.breadcrumbs;
-  const list2 = Array.isArray(crumbs) ? crumbs : isObject3(crumbs) ? crumbs.values : void 0;
-  if (Array.isArray(list2))
-    out.breadcrumbs = list2.filter(isObject3).filter((b) => b.category === "navigation").slice(-20).map((b) => {
+  const list3 = Array.isArray(crumbs) ? crumbs : isObject3(crumbs) ? crumbs.values : void 0;
+  if (Array.isArray(list3))
+    out.breadcrumbs = list3.filter(isObject3).filter((b) => b.category === "navigation").slice(-20).map((b) => {
       const data = isObject3(b.data) ? b.data : {};
       return {
         category: "navigation",
@@ -21702,11 +21704,11 @@ function checkoutTax(env, behaviour) {
 __name(checkoutTax, "checkoutTax");
 async function australiaRegistered(stripe) {
   try {
-    const list2 = await stripe.tax.registrations.list({
+    const list3 = await stripe.tax.registrations.list({
       status: "active",
       limit: 100
     });
-    return list2.data.some((r) => r.country === "AU");
+    return list3.data.some((r) => r.country === "AU");
   } catch {
     return false;
   }
@@ -22665,11 +22667,11 @@ var KeycloakDirectory = class _KeycloakDirectory {
     return org ? { id: org.alias, name: accountName(org) } : null;
   }
   // Keycloak's search matches the organisation name or a domain.
-  async accountsNamed(text3) {
+  async accountsNamed(text4) {
     const all = await this.json(
       await this.call(
         "GET",
-        `?search=${encodeURIComponent(text3)}&first=0&max=20&briefRepresentation=true`
+        `?search=${encodeURIComponent(text4)}&first=0&max=20&briefRepresentation=true`
       ),
       "find accounts"
     );
@@ -23033,11 +23035,11 @@ function randomBytes(n) {
 __name(randomBytes, "randomBytes");
 
 // worker/audit.ts
-async function audit(ctx, accountId, action, target) {
+async function audit(ctx, accountId, action2, target) {
   if (!ctx.db) return;
   await ctx.db.prepare(
     "INSERT INTO account_audit (account_id, actor_uid, action, target, at) VALUES (?, ?, ?, ?, ?)"
-  ).bind(accountId, ctx.identity.uid ?? "", action, target, Date.now()).run();
+  ).bind(accountId, ctx.identity.uid ?? "", action2, target, Date.now()).run();
 }
 __name(audit, "audit");
 
@@ -23303,12 +23305,12 @@ var MATRIX2 = {
   "staff.boxes.build": { roles: ["admin"], stepUp: true },
   "staff.grants": { roles: ["admin"], stepUp: true }
 };
-function staffAllowed(role, action) {
-  return MATRIX2[action].roles.includes(role);
+function staffAllowed(role, action2) {
+  return MATRIX2[action2].roles.includes(role);
 }
 __name(staffAllowed, "staffAllowed");
-function needsStepUp(action) {
-  return MATRIX2[action].stepUp;
+function needsStepUp(action2) {
+  return MATRIX2[action2].stepUp;
 }
 __name(needsStepUp, "needsStepUp");
 async function staffRoleOf(dir, staffAccount, uid) {
@@ -23319,12 +23321,12 @@ async function staffRoleOf(dir, staffAccount, uid) {
   return await dir.inGroup(staffAccount, uid, SUPPORT_GROUP) ? "support" : null;
 }
 __name(staffRoleOf, "staffRoleOf");
-async function authorizeStaff(dir, staffAccount, identity, action) {
+async function authorizeStaff(dir, staffAccount, identity, action2) {
   if (!dir || !staffAccount) throw new HttpError(404, "not found");
   const role = await staffRoleOf(dir, staffAccount, identity.uid);
   if (!role) throw new HttpError(404, "not found");
-  if (!staffAllowed(role, action)) throw new HttpError(403, "forbidden");
-  if (needsStepUp(action) && !identity.stepUp)
+  if (!staffAllowed(role, action2)) throw new HttpError(403, "forbidden");
+  if (needsStepUp(action2) && !identity.stepUp)
     throw new HttpError(403, "step-up needed");
   return role;
 }
@@ -23580,7 +23582,7 @@ async function ask(ctx, db, record, kind, point = null, start2) {
   return json({ request: id, state: "queued" }, 202);
 }
 __name(ask, "ask");
-var importObject = /* @__PURE__ */ __name((box, id) => `imports/${box}/${id}.tar.gz`, "importObject");
+var importObject = /* @__PURE__ */ __name((box2, id) => `imports/${box2}/${id}.tar.gz`, "importObject");
 function startImport(ctx, db, record, value) {
   only(value, ["bytes"]);
   const { bytes } = value;
@@ -23601,11 +23603,11 @@ function startImport(ctx, db, record, value) {
   });
 }
 __name(startImport, "startImport");
-async function uploading(db, box, id) {
+async function uploading(db, box2, id) {
   const row = await db.prepare(
     `SELECT state, object FROM backup_requests
         WHERE id = ? AND box_id = ? AND kind = 'import'`
-  ).bind(id, box).first();
+  ).bind(id, box2).first();
   if (!row) throw new HttpError(404, "not found");
   if (row.state !== "uploading") throw new BadRequest("this upload is finished");
   return row.object;
@@ -23637,14 +23639,14 @@ async function finishImport(ctx, db, record, id, value) {
     throw new BadRequest("name the upload");
   if (!Array.isArray(parts) || parts.length < 1 || parts.length > MAX_PARTS)
     throw new BadRequest("parts is a list of {part, etag}");
-  const list2 = parts.map((p, i) => {
+  const list3 = parts.map((p, i) => {
     const { part, etag } = p ?? {};
     if (part !== i + 1 || typeof etag !== "string" || etag.length > 256)
       throw new BadRequest("parts is a list of {part, etag}, in order");
     return { partNumber: part, etag };
   });
   const key = await uploading(db, record.name, id);
-  const done2 = await exports.resumeMultipartUpload(key, upload).complete(list2);
+  const done2 = await exports.resumeMultipartUpload(key, upload).complete(list3);
   if (done2.size > IMPORT_MAX_BYTES) {
     await exports.delete(key);
     await db.prepare(
@@ -23660,21 +23662,21 @@ async function finishImport(ctx, db, record, id, value) {
   return json({ request: id, state: "queued" }, 202);
 }
 __name(finishImport, "finishImport");
-function report(text3) {
-  if (!text3) return null;
+function report(text4) {
+  if (!text4) return null;
   try {
-    const value = JSON.parse(text3);
+    const value = JSON.parse(text4);
     return typeof value === "object" && value && !Array.isArray(value) ? value : null;
   } catch {
     return null;
   }
 }
 __name(report, "report");
-function points(text3) {
-  if (!text3) return [];
+function points(text4) {
+  if (!text4) return [];
   try {
-    const list2 = JSON.parse(text3);
-    return Array.isArray(list2) ? list2 : [];
+    const list3 = JSON.parse(text4);
+    return Array.isArray(list3) ? list3 : [];
   } catch {
     return [];
   }
@@ -24003,16 +24005,16 @@ var BadRequest2 = class extends Error {
 };
 var handleBoxes = /* @__PURE__ */ __name(async (request, ctx) => {
   const path = ctx.url.pathname;
-  const list2 = LIST3.exec(path);
-  const user = list2 ? null : USER.exec(path);
-  if (!list2 && !user) return null;
+  const list3 = LIST3.exec(path);
+  const user = list3 ? null : USER.exec(path);
+  if (!list3 && !user) return null;
   if (!ctx.dir) return json({ error: "not connected" }, 404);
   const dir = ctx.dir;
   try {
-    if (list2) {
+    if (list3) {
       if (request.method !== "GET")
         return json({ error: "method not allowed" }, 405);
-      const accountId2 = list2[1];
+      const accountId2 = list3[1];
       const role = await authorize(dir, ctx.identity, accountId2, "boxes.read");
       const records = await accountBoxes(ctx, accountId2);
       const lists = await Promise.all(
@@ -24052,6 +24054,309 @@ var handleBoxes = /* @__PURE__ */ __name(async (request, ctx) => {
     throw e;
   }
 }, "handleBoxes");
+
+// worker/routes/devices.ts
+var ACCOUNT2 = "(c[0-9a-hjkmnp-tv-z]{5})";
+var BOX3 = "([bc][0-9a-hjkmnp-tv-z]{5})";
+var REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+var DEVICE_ID = /^[0-9a-f]{32,128}$/;
+var BASE = `^/api/accounts/${ACCOUNT2}/boxes/${BOX3}/devices`;
+var LIST4 = new RegExp(`${BASE}$`);
+var CHECK = new RegExp(`${BASE}/check$`);
+var CONNECT = new RegExp(`${BASE}/connect$`);
+var DECIDE = new RegExp(`${BASE}/requests/([0-9a-f-]{36})$`);
+var REMOVE = new RegExp(`${BASE}/([0-9a-f]{32,128})$`);
+var ALLOW = new RegExp(`${BASE}/refusals/([0-9a-f]{32,128})$`);
+var AUTO_WINDOW_MS = 10 * 60 * 1e3;
+var BadRequest3 = class extends Error {
+  static {
+    __name(this, "BadRequest");
+  }
+};
+async function box(ctx, accountId, boxId) {
+  const record = parseClaws(await ctx.claws.get("claws")).find(
+    (r) => r.name === boxId && r.account === accountId
+  );
+  if (!record) throw new HttpError(404, "not found");
+  return record;
+}
+__name(box, "box");
+async function viewer(ctx, accountId, boxId) {
+  const role = await authorize(ctx.dir, ctx.identity, accountId, "boxes.read");
+  if (role === "owner" || role === "admin") return role;
+  const users = await ctx.dir.boxUsers(accountId, boxId);
+  if (!users.some((u) => u.uid === ctx.identity.uid))
+    throw new HttpError(404, "not found");
+  return role;
+}
+__name(viewer, "viewer");
+function parse(text4) {
+  if (!text4) return null;
+  try {
+    const value = JSON.parse(text4);
+    return Array.isArray(value.requests) && Array.isArray(value.devices) ? value : null;
+  } catch {
+    return null;
+  }
+}
+__name(parse, "parse");
+async function lastRead(db, boxId) {
+  return db.prepare(
+    `SELECT report, updated_at FROM backup_requests
+        WHERE box_id = ? AND kind IN ('devices', 'device-auto')
+          AND report IS NOT NULL
+        ORDER BY updated_at DESC LIMIT 1`
+  ).bind(boxId).first();
+}
+__name(lastRead, "lastRead");
+async function openJob(db, boxId) {
+  return db.prepare(
+    `SELECT id, kind, point, state FROM backup_requests
+        WHERE box_id = ? AND state IN ('uploading', 'queued', 'running')
+        ORDER BY requested_at LIMIT 1`
+  ).bind(boxId).first();
+}
+__name(openJob, "openJob");
+async function lastDecision(db, boxId) {
+  return db.prepare(
+    `SELECT kind, point, state, report, updated_at FROM backup_requests
+        WHERE box_id = ? AND kind IN ('device-auto', 'device-approve', 'device-refuse', 'device-remove')
+          AND state IN ('done', 'failed')
+        ORDER BY updated_at DESC LIMIT 1`
+  ).bind(boxId).first();
+}
+__name(lastDecision, "lastDecision");
+async function refusals(db, boxId) {
+  const rows2 = await db.prepare(
+    `SELECT device_id, name, refused_at FROM box_device_refusals
+        WHERE box_id = ? ORDER BY refused_at DESC`
+  ).bind(boxId).all();
+  return rows2.results;
+}
+__name(refusals, "refusals");
+async function list2(db, record, role) {
+  const [read, job, decision, refused] = await Promise.all([
+    lastRead(db, record.name),
+    openJob(db, record.name),
+    lastDecision(db, record.name),
+    refusals(db, record.name)
+  ]);
+  const report2 = parse(read?.report ?? null);
+  const no = new Set(refused.map((r) => r.device_id));
+  const manage = allowed(role, "boxes.devices.manage");
+  return json({
+    box: record.name,
+    url: `https://${record.hostname}/`,
+    can_approve: manage,
+    checked_at: read ? read.updated_at : null,
+    requests: (report2?.requests ?? []).filter((r) => !no.has(r.device_id)),
+    refused: manage ? refused : [],
+    devices: report2?.devices ?? [],
+    job: job ? { kind: job.kind, state: job.state } : null,
+    last: decision ? {
+      kind: decision.kind,
+      state: decision.state,
+      at: decision.updated_at,
+      ...decision.kind === "device-auto" ? { approved: parse(decision.report)?.approved ?? null } : {}
+    } : null
+  });
+}
+__name(list2, "list");
+async function ask2(ctx, db, record, kind, point) {
+  const open2 = await openJob(db, record.name);
+  if (open2) {
+    if (kind === "devices" && open2.kind === "devices")
+      return json({ request: open2.id, state: open2.state }, 202);
+    return json(
+      {
+        error: "Another job is still running on this box. Try again when it ends."
+      },
+      409
+    );
+  }
+  const id = crypto.randomUUID();
+  const now = Date.now();
+  await db.prepare(
+    `INSERT INTO backup_requests
+         (id, account_id, box_id, kind, point, state, requested_by, requested_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?)`
+  ).bind(
+    id,
+    record.account,
+    record.name,
+    kind,
+    point,
+    ctx.identity.uid ?? "",
+    now,
+    now
+  ).run();
+  if (kind !== "devices")
+    await audit(
+      ctx,
+      record.account,
+      `box.${kind}`,
+      kind === "device-auto" ? record.name : `${record.name}/${point}`
+    );
+  return json({ request: id, state: "queued" }, 202);
+}
+__name(ask2, "ask");
+async function action(request) {
+  let value;
+  try {
+    value = await request.json();
+  } catch {
+    value = null;
+  }
+  const a = value?.action;
+  if (typeof value !== "object" || value === null || Object.keys(value).some((k) => k !== "action") || a !== "approve" && a !== "refuse")
+    throw new BadRequest3('send {"action": "approve" | "refuse"}');
+  return a;
+}
+__name(action, "action");
+var handleDevices = /* @__PURE__ */ __name(async (request, ctx) => {
+  const path = ctx.url.pathname;
+  const m = {
+    list: LIST4.exec(path),
+    check: CHECK.exec(path),
+    connect: CONNECT.exec(path),
+    decide: DECIDE.exec(path),
+    remove: REMOVE.exec(path),
+    allow: ALLOW.exec(path)
+  };
+  const hit = m.list ?? m.check ?? m.connect ?? m.decide ?? m.remove ?? m.allow;
+  if (!hit) return null;
+  if (!ctx.db || !ctx.dir) return json({ error: "not connected" }, 404);
+  const db = ctx.db;
+  const [, accountId, boxId] = hit;
+  try {
+    const record = await box(ctx, accountId, boxId);
+    if (m.list) {
+      if (request.method !== "GET")
+        return json({ error: "method not allowed" }, 405);
+      return await list2(db, record, await viewer(ctx, accountId, boxId));
+    }
+    if (m.check) {
+      if (request.method !== "POST")
+        return json({ error: "method not allowed" }, 405);
+      await viewer(ctx, accountId, boxId);
+      return await ask2(ctx, db, record, "devices", null);
+    }
+    if (m.connect) {
+      if (request.method !== "POST")
+        return json({ error: "method not allowed" }, 405);
+      await authorize(ctx.dir, ctx.identity, accountId, "boxes.devices.manage");
+      return await ask2(ctx, db, record, "device-auto", String(Date.now()));
+    }
+    if (m.decide) {
+      if (request.method !== "POST")
+        return json({ error: "method not allowed" }, 405);
+      await authorize(ctx.dir, ctx.identity, accountId, "boxes.devices.manage");
+      const id = m.decide[3];
+      if (!REQUEST_ID.test(id)) throw new BadRequest3("invalid request id");
+      const verb = await action(request);
+      const report3 = parse((await lastRead(db, record.name))?.report ?? null);
+      const asked = report3?.requests.find((r) => r.id === id);
+      if (!asked) throw new HttpError(404, "not found");
+      const answer = await ask2(
+        ctx,
+        db,
+        record,
+        verb === "approve" ? "device-approve" : "device-refuse",
+        id
+      );
+      if (verb === "approve" && answer.status === 202)
+        await db.prepare(
+          "DELETE FROM box_device_refusals WHERE box_id = ? AND device_id = ?"
+        ).bind(record.name, asked.device_id).run();
+      if (verb === "refuse" && answer.status === 202)
+        await db.prepare(
+          `INSERT INTO box_device_refusals (box_id, device_id, name, refused_by, refused_at)
+             VALUES (?, ?, ?, ?, ?)
+             ON CONFLICT (box_id, device_id) DO NOTHING`
+        ).bind(
+          record.name,
+          asked.device_id,
+          asked.name,
+          ctx.identity.uid ?? "",
+          Date.now()
+        ).run();
+      return answer;
+    }
+    if (m.allow) {
+      if (request.method !== "DELETE")
+        return json({ error: "method not allowed" }, 405);
+      await authorize(ctx.dir, ctx.identity, accountId, "boxes.devices.manage");
+      const device2 = m.allow[3];
+      const done2 = await db.prepare(
+        "DELETE FROM box_device_refusals WHERE box_id = ? AND device_id = ?"
+      ).bind(record.name, device2).run();
+      if (!done2.meta.changes) throw new HttpError(404, "not found");
+      await audit(
+        ctx,
+        accountId,
+        "box.device-allow",
+        `${record.name}/${device2}`
+      );
+      return json({ box: record.name, device: device2, refused: false });
+    }
+    if (request.method !== "DELETE")
+      return json({ error: "method not allowed" }, 405);
+    await authorize(ctx.dir, ctx.identity, accountId, "boxes.devices.manage");
+    const device = m.remove[3];
+    const report2 = parse((await lastRead(db, record.name))?.report ?? null);
+    if (!report2?.devices.some((d) => d.id === device))
+      throw new HttpError(404, "not found");
+    return await ask2(ctx, db, record, "device-remove", device);
+  } catch (e) {
+    if (e instanceof BadRequest3) return json({ error: e.message }, 400);
+    throw e;
+  }
+}, "handleDevices");
+var MAX_ITEMS = 100;
+var text3 = /* @__PURE__ */ __name((v) => typeof v === "string" ? v.slice(0, 80) : "", "text");
+var roles = /* @__PURE__ */ __name((v) => Array.isArray(v) ? v.filter((r) => typeof r === "string").map((r) => r.slice(0, 32)).slice(0, 8) : [], "roles");
+var time = /* @__PURE__ */ __name((v) => typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : null, "time");
+function deviceReport(value) {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    return null;
+  const { requests, devices } = value;
+  if (!Array.isArray(requests) || !Array.isArray(devices) || requests.length > MAX_ITEMS || devices.length > MAX_ITEMS)
+    return null;
+  const out = { requests: [], devices: [] };
+  const approved = value.approved;
+  if (approved !== void 0 && approved !== null) {
+    if (typeof approved !== "string" || !DEVICE_ID.test(approved)) return null;
+    out.approved = approved;
+  }
+  for (const r of requests) {
+    const o = r ?? {};
+    if (typeof o.id !== "string" || !REQUEST_ID.test(o.id)) return null;
+    if (typeof o.device_id !== "string" || !DEVICE_ID.test(o.device_id))
+      return null;
+    out.requests.push({
+      id: o.id,
+      device_id: o.device_id,
+      name: text3(o.name),
+      platform: text3(o.platform),
+      roles: roles(o.roles),
+      requested_at: time(o.requested_at) ?? 0
+    });
+  }
+  for (const d of devices) {
+    const o = d ?? {};
+    if (typeof o.id !== "string" || !DEVICE_ID.test(o.id)) return null;
+    out.devices.push({
+      id: o.id,
+      name: text3(o.name),
+      platform: text3(o.platform),
+      roles: roles(o.roles),
+      connected: o.connected === true,
+      last_seen: time(o.last_seen)
+    });
+  }
+  return out;
+}
+__name(deviceReport, "deviceReport");
 
 // worker/routes/credits.ts
 var ACCOUNT_ID6 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
@@ -24520,14 +24825,14 @@ async function overview(ctx, token) {
   };
 }
 __name(overview, "overview");
-var BASE = "/api/me/account";
+var BASE2 = "/api/me/account";
 var handleMeAccount = /* @__PURE__ */ __name(async (request, ctx) => {
   const { url } = ctx;
-  if (url.pathname !== BASE && !url.pathname.startsWith(`${BASE}/`)) return null;
+  if (url.pathname !== BASE2 && !url.pathname.startsWith(`${BASE2}/`)) return null;
   if (!ctx.meAccount || !ctx.identity.uid) throw new HttpError(404, "not found");
   const key = await cookieKey(ctx.meAccount.keySource);
   const now = Date.now();
-  const path = url.pathname.slice(BASE.length);
+  const path = url.pathname.slice(BASE2.length);
   if (request.method === "GET" && path === "/done")
     return done(request, ctx, key, now);
   if (request.method === "GET" && path === "/connect")
@@ -24538,14 +24843,14 @@ var handleMeAccount = /* @__PURE__ */ __name(async (request, ctx) => {
     const remove = p.get("remove");
     const link = p.get("link");
     const given = [add, remove, link].filter((v) => v !== null);
-    let action;
+    let action2;
     if (given.length === 1) {
-      if (add) action = ADD[add];
-      else if (remove && ID.test(remove)) action = `delete_credential:${remove}`;
-      else if (link && ALIAS.test(link)) action = `idp_link:${link}`;
+      if (add) action2 = ADD[add];
+      else if (remove && ID.test(remove)) action2 = `delete_credential:${remove}`;
+      else if (link && ALIAS.test(link)) action2 = `idp_link:${link}`;
     }
-    if (!action) throw new HttpError(400, "unknown action");
-    return start(ctx, key, now, { silent: true, action });
+    if (!action2) throw new HttpError(400, "unknown action");
+    return start(ctx, key, now, { silent: true, action: action2 });
   }
   try {
     const token = await held(request, ctx, key, now);
@@ -24567,7 +24872,7 @@ var handleMeAccount = /* @__PURE__ */ __name(async (request, ctx) => {
     }
   } catch (e) {
     if (e instanceof NeedSignIn)
-      return json({ error: "sign in again", connect: `${BASE}/connect` }, 401);
+      return json({ error: "sign in again", connect: `${BASE2}/connect` }, 401);
     throw e;
   }
   throw new HttpError(404, "not found");
@@ -24596,10 +24901,10 @@ var handleStaffAccounts = /* @__PURE__ */ __name(async (request, ctx) => {
     const found = /* @__PURE__ */ new Map();
     let complete = true;
     if (ACCOUNT_ID8.test(id) || BOX_ID2.test(id)) {
-      const box = parseClaws(await ctx.claws.get("claws")).find(
+      const box2 = parseClaws(await ctx.claws.get("claws")).find(
         (r) => r.name === id && r.account
       );
-      for (const accountId2 of [id, box?.account]) {
+      for (const accountId2 of [id, box2?.account]) {
         if (!accountId2 || found.has(accountId2)) continue;
         const account3 = await dir.account(accountId2);
         if (account3) found.set(account3.id, account3);
@@ -24678,7 +24983,7 @@ var handleStaffPeople = /* @__PURE__ */ __name(async (request, ctx) => {
   if (!match) return null;
   const [name, m] = match;
   const key = `${request.method} ${name}`;
-  const staff = /* @__PURE__ */ __name((action) => authorizeStaff(ctx.dir, ctx.staffAccount, ctx.identity, action), "staff");
+  const staff = /* @__PURE__ */ __name((action2) => authorizeStaff(ctx.dir, ctx.staffAccount, ctx.identity, action2), "staff");
   const customer = /* @__PURE__ */ __name((id) => {
     if (id === ctx.staffAccount)
       throw new ConflictError("Change the Arc Forge team on its own page");
@@ -25007,8 +25312,10 @@ var PART = new RegExp(`^/api/runner/backups/${UUID3}/upload/(\\d{1,5})$`);
 var UPLOAD_DONE = new RegExp(`^/api/runner/backups/${UUID3}/upload/done$`);
 var IMPORT_GET = new RegExp(`^/api/runner/backups/${UUID3}/import$`);
 var MAX_REPORT2 = 8 * 1024;
+var MAX_DEVICE_REPORT = 48 * 1024;
 var PART_BYTES = 32 * 1024 * 1024;
 var MAX_PARTS2 = 1e4;
+var BOX_REFUSED = /^\/api\/runner\/boxes\/([bc][0-9a-hjkmnp-tv-z]{5})\/devices\/refused$/;
 var BOX_BACKUPS = /^\/api\/runner\/boxes\/([bc][0-9a-hjkmnp-tv-z]{5})\/backups$/;
 var EXPORT_OBJECT = /^exports\/[bc][0-9a-hjkmnp-tv-z]{5}\/[0-9a-f-]{36}\.tar\.gz$/;
 var POINT_KINDS = ["scheduled", "manual", "before-restore"];
@@ -25047,7 +25354,7 @@ async function supportReceipt(db, requestId) {
   return json({ lookup: requestId === null ? "candidate" : "matched", request });
 }
 __name(supportReceipt, "supportReceipt");
-var BadRequest3 = class extends Error {
+var BadRequest4 = class extends Error {
   static {
     __name(this, "BadRequest");
   }
@@ -25055,23 +25362,23 @@ var BadRequest3 = class extends Error {
 async function body5(request, max = MAX_BODY) {
   const type = request.headers.get("content-type") ?? "";
   const length = Number(request.headers.get("content-length") ?? "NaN");
-  if (!type.startsWith("application/json")) throw new BadRequest3("send JSON");
+  if (!type.startsWith("application/json")) throw new BadRequest4("send JSON");
   if (!Number.isFinite(length) || length > max)
-    throw new BadRequest3("too large");
+    throw new BadRequest4("too large");
   let value;
   try {
     value = JSON.parse(await request.text());
   } catch {
-    throw new BadRequest3("send JSON");
+    throw new BadRequest4("send JSON");
   }
   if (typeof value !== "object" || value === null || Array.isArray(value))
-    throw new BadRequest3("send a JSON object");
+    throw new BadRequest4("send a JSON object");
   return value;
 }
 __name(body5, "body");
 function only2(value, keys) {
   if (Object.keys(value).some((k) => !keys.includes(k)))
-    throw new BadRequest3("unknown field");
+    throw new BadRequest4("unknown field");
 }
 __name(only2, "only");
 async function handleRunner(request, env, deps = {}) {
@@ -25128,7 +25435,8 @@ async function handleRunner(request, env, deps = {}) {
         db,
         env.BOX_EXPORTS,
         backup[1],
-        await body5(request)
+        // A devices read carries the box's list; other reports stay small.
+        await body5(request, MAX_DEVICE_REPORT + MAX_BODY)
       );
     }
     const upload = UPLOAD.exec(path);
@@ -25160,15 +25468,22 @@ async function handleRunner(request, env, deps = {}) {
         request
       );
     }
-    const box = BOX_BACKUPS.exec(path);
-    if (box) {
+    const refused = BOX_REFUSED.exec(path);
+    if (refused) {
+      if (request.method !== "GET")
+        return json({ error: "method not allowed" }, 405);
+      const rows2 = await refusals(db, refused[1]);
+      return json({ devices: rows2.map((r) => r.device_id) });
+    }
+    const box2 = BOX_BACKUPS.exec(path);
+    if (box2) {
       if (request.method !== "POST")
         return json({ error: "method not allowed" }, 405);
-      return await reportBox(db, box[1], await body5(request, MAX_LIST_BODY));
+      return await reportBox(db, box2[1], await body5(request, MAX_LIST_BODY));
     }
     return json({ error: "not found" }, 404);
   } catch (e) {
-    if (e instanceof BadRequest3) return json({ error: e.message }, 400);
+    if (e instanceof BadRequest4) return json({ error: e.message }, 400);
     throw e;
   }
 }
@@ -25204,13 +25519,13 @@ async function reportOrder(db, orderId, value) {
   const { state, stage } = value;
   const boxId = value.box_id ?? null;
   if (!STATES.includes(state))
-    throw new BadRequest3("state is building, built or halted");
+    throw new BadRequest4("state is building, built or halted");
   if (typeof stage !== "number" || !Number.isInteger(stage) || stage < 0 || stage > 9)
-    throw new BadRequest3("stage is a whole number from 0 to 9");
+    throw new BadRequest4("stage is a whole number from 0 to 9");
   if (boxId !== null && (typeof boxId !== "string" || !BOX_ID3.test(boxId)))
-    throw new BadRequest3("invalid box id");
+    throw new BadRequest4("invalid box id");
   if (state === "built" && (boxId === null || stage !== 9))
-    throw new BadRequest3("a built order names its box at stage 9");
+    throw new BadRequest4("a built order names its box at stage 9");
   const paid = await db.prepare(
     `SELECT id FROM checkout_orders WHERE id = ? AND paid_at IS NOT NULL
          AND account_id IS NOT NULL AND created_by IS NOT NULL
@@ -25255,19 +25570,40 @@ async function reportBackup(db, exports, id, value) {
   const object = value.object ?? null;
   const report2 = value.report ?? null;
   if (state !== "running" && state !== "done" && state !== "failed")
-    throw new BadRequest3("state is running, done or failed");
+    throw new BadRequest4("state is running, done or failed");
   const row = await db.prepare(
     "SELECT box_id, kind, state, object, report FROM backup_requests WHERE id = ?"
   ).bind(id).first();
   if (!row) return json({ error: "not found" }, 404);
   let reportText = null;
-  if (report2 !== null) {
+  const listing = row.kind === "devices" || row.kind === "device-auto";
+  if (listing && report2 !== null) {
+    const list3 = state !== "running" ? deviceReport(report2) : null;
+    if (!list3) throw new BadRequest4("report is the finished devices job's list");
+    reportText = JSON.stringify(list3);
+    if (reportText.length > MAX_DEVICE_REPORT)
+      throw new BadRequest4("the devices list is too long");
+  } else if (report2 !== null) {
     reportText = JSON.stringify(report2);
     if (row.kind !== "import" || state === "running" || typeof report2 !== "object" || Array.isArray(report2) || reportText.length > MAX_REPORT2)
-      throw new BadRequest3("report is the finished import job's report");
+      throw new BadRequest4("report is the finished import job's report");
+  }
+  if (listing) {
+    if (object !== null) throw new BadRequest4("a devices read names no object");
+    if (row.kind === "devices" && state === "done" && reportText === null)
+      throw new BadRequest4("a done devices read gives its list");
+    const finished2 = row.state === "done" || row.state === "failed";
+    if (finished2) {
+      if (row.state === state) return json({ id, state });
+      return json({ error: "the ask is finished" }, 409);
+    }
+    await db.prepare(
+      "UPDATE backup_requests SET state = ?, report = ?, updated_at = ? WHERE id = ?"
+    ).bind(state, reportText, Date.now(), id).run();
+    return json({ id, state });
   }
   if (row.kind === "import") {
-    if (object !== null) throw new BadRequest3("an import names no object");
+    if (object !== null) throw new BadRequest4("an import names no object");
     const finished2 = row.state === "done" || row.state === "failed";
     if (finished2) {
       if (row.state === state) return json({ id, state });
@@ -25283,14 +25619,14 @@ async function reportBackup(db, exports, id, value) {
   }
   if (object !== null) {
     if (row.kind !== "export" || state !== "done" || typeof object !== "string" || !EXPORT_OBJECT.test(object) || !object.startsWith(`exports/${row.box_id}/${id}`))
-      throw new BadRequest3(
+      throw new BadRequest4(
         "object is the export archive of this ask, when done"
       );
   } else if (row.kind === "export" && state === "done")
-    throw new BadRequest3("a done export names its archive");
+    throw new BadRequest4("a done export names its archive");
   const finished = row.state === "done" || row.state === "failed";
   if (!finished && typeof object === "string" && !await exports?.head(object))
-    throw new BadRequest3("the archive is not in the export bucket");
+    throw new BadRequest4("the archive is not in the export bucket");
   if (finished) {
     if (row.state === state && row.object === object) return json({ id, state });
     return json({ error: "the ask is finished" }, 409);
@@ -25325,16 +25661,16 @@ __name(importArchive, "importArchive");
 async function reportBox(db, boxId, value) {
   only2(value, ["state", "points"]);
   if (value.state !== "on" && value.state !== "off")
-    throw new BadRequest3("state is on or off");
-  const list2 = value.points;
-  if (!Array.isArray(list2) || list2.length > MAX_POINTS)
-    throw new BadRequest3(`points is a list of at most ${MAX_POINTS}`);
-  const points2 = list2.map((p) => {
+    throw new BadRequest4("state is on or off");
+  const list3 = value.points;
+  if (!Array.isArray(list3) || list3.length > MAX_POINTS)
+    throw new BadRequest4(`points is a list of at most ${MAX_POINTS}`);
+  const points2 = list3.map((p) => {
     if (typeof p !== "object" || p === null || Array.isArray(p))
-      throw new BadRequest3("a point is {id, at, kind}");
+      throw new BadRequest4("a point is {id, at, kind}");
     const { id, at: at2, kind } = p;
     if (Object.keys(p).some((k) => !["id", "at", "kind"].includes(k)) || typeof id !== "string" || !POINT_KEY.test(id) || typeof at2 !== "string" || Number.isNaN(Date.parse(at2)) || !POINT_KINDS.includes(kind))
-      throw new BadRequest3("a point is {id, at, kind}");
+      throw new BadRequest4("a point is {id, at, kind}");
     return { id, at: at2, kind };
   });
   await db.prepare(
@@ -25346,9 +25682,9 @@ async function reportBox(db, boxId, value) {
 __name(reportBox, "reportBox");
 async function exportAsk(db, id) {
   const row = await db.prepare("SELECT box_id, kind, state FROM backup_requests WHERE id = ?").bind(id).first();
-  if (!row || row.kind !== "export") throw new BadRequest3("not an export ask");
+  if (!row || row.kind !== "export") throw new BadRequest4("not an export ask");
   if (row.state !== "running")
-    throw new BadRequest3("report the export running first");
+    throw new BadRequest4("report the export running first");
   return `exports/${row.box_id}/${id}.tar.gz`;
 }
 __name(exportAsk, "exportAsk");
@@ -25365,14 +25701,14 @@ async function putPart(db, exports, id, n, request) {
   if (!exports) return json({ error: "not found" }, 404);
   const uploadId = new URL(request.url).searchParams.get("upload") ?? "";
   const length = Number(request.headers.get("content-length") ?? "NaN");
-  if (n < 1 || n > MAX_PARTS2) throw new BadRequest3("part is 1 to 10000");
+  if (n < 1 || n > MAX_PARTS2) throw new BadRequest4("part is 1 to 10000");
   if (!uploadId || uploadId.length > 1024)
-    throw new BadRequest3("name the upload");
+    throw new BadRequest4("name the upload");
   if (!Number.isInteger(length) || length < 1 || length > PART_BYTES)
-    throw new BadRequest3("a part is 1 byte to 32 MiB");
+    throw new BadRequest4("a part is 1 byte to 32 MiB");
   const key = await exportAsk(db, id);
   const bytes = await request.arrayBuffer();
-  if (bytes.byteLength !== length) throw new BadRequest3("send the whole part");
+  if (bytes.byteLength !== length) throw new BadRequest4("send the whole part");
   const part = await exports.resumeMultipartUpload(key, uploadId).uploadPart(n, bytes);
   return json({ part: part.partNumber, etag: part.etag });
 }
@@ -25382,17 +25718,17 @@ async function finishUpload(db, exports, id, value) {
   only2(value, ["upload", "parts"]);
   const { upload, parts } = value;
   if (typeof upload !== "string" || !upload || upload.length > 1024)
-    throw new BadRequest3("name the upload");
+    throw new BadRequest4("name the upload");
   if (!Array.isArray(parts) || parts.length < 1 || parts.length > MAX_PARTS2)
-    throw new BadRequest3("parts is a list of {part, etag}");
-  const list2 = parts.map((p, i) => {
+    throw new BadRequest4("parts is a list of {part, etag}");
+  const list3 = parts.map((p, i) => {
     const { part, etag } = p ?? {};
     if (part !== i + 1 || typeof etag !== "string" || etag.length > 256)
-      throw new BadRequest3("parts is a list of {part, etag}, in order");
+      throw new BadRequest4("parts is a list of {part, etag}, in order");
     return { partNumber: part, etag };
   });
   const key = await exportAsk(db, id);
-  await exports.resumeMultipartUpload(key, upload).complete(list2);
+  await exports.resumeMultipartUpload(key, upload).complete(list3);
   return json({ object: key });
 }
 __name(finishUpload, "finishUpload");
@@ -25417,7 +25753,7 @@ async function supportChat(env, uid) {
   };
 }
 __name(supportChat, "supportChat");
-async function hmac2(key, text3) {
+async function hmac2(key, text4) {
   const enc2 = new TextEncoder();
   const k = await crypto.subtle.importKey(
     "raw",
@@ -25426,7 +25762,7 @@ async function hmac2(key, text3) {
     false,
     ["sign"]
   );
-  const sig2 = await crypto.subtle.sign("HMAC", k, enc2.encode(text3));
+  const sig2 = await crypto.subtle.sign("HMAC", k, enc2.encode(text4));
   return [...new Uint8Array(sig2)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 __name(hmac2, "hmac");
@@ -25456,6 +25792,7 @@ var routes = [
   handleBoxes,
   handleSupport,
   handleBackups,
+  handleDevices,
   handleMeAccount,
   handleLocalGateways
 ];

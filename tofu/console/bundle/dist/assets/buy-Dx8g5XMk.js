@@ -1,0 +1,1 @@
+import{b as e}from"./index-CC_PBHts.js";var t=e;export{t as component};

@@ -3,6 +3,7 @@ import { Link, useSearch } from '@tanstack/react-router'
 import {
   Cable,
   ChevronDown,
+  Laptop,
   LayoutGrid,
   List,
   Plus,
@@ -28,6 +29,7 @@ import {
 import { CollectionToolbar, NoMatch } from '@/components/collection-toolbar'
 import { Page, QueryView } from '@/components/page'
 import { AgentBackups, AgentImport } from '@/features/backups'
+import { ConnectComputerDialog } from '@/features/onboarding/connect-computer'
 import { PairGatewayDialog } from '@/features/onboarding/local-gateway'
 import { ClawCard } from './claw-card'
 import { ClawList } from './claw-list'
@@ -54,6 +56,7 @@ export function Claws() {
   const [view, setView] = useState<View>(savedView)
   const [filter, setFilter] = useState<Filter>('all')
   const [pairOpen, setPairOpen] = useState(false)
+  const [connectOpen, setConnectOpen] = useState(false)
 
   function pick(v: string) {
     if (v !== 'cards' && v !== 'list') return
@@ -108,6 +111,11 @@ export function Claws() {
                   </Link>
                 </DropdownMenuItem>
                 {!!accounts?.length && (
+                  <DropdownMenuItem onSelect={() => setConnectOpen(true)}>
+                    <Laptop /> Connect a computer
+                  </DropdownMenuItem>
+                )}
+                {!!accounts?.length && (
                   <DropdownMenuItem onSelect={() => setPairOpen(true)}>
                     <Cable /> Pair a Local Gateway
                   </DropdownMenuItem>
@@ -128,6 +136,13 @@ export function Claws() {
           </TabsList>
         </Tabs>
       </CollectionToolbar>
+      {!!accounts?.length && (
+        <ConnectComputerDialog
+          accounts={accounts}
+          open={connectOpen}
+          onOpenChange={setConnectOpen}
+        />
+      )}
       {!!accounts?.length && (
         <PairGatewayDialog
           accounts={accounts}

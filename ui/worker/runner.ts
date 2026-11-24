@@ -9,6 +9,7 @@
 //   GET  /api/runner/backups      backup asks not yet done (routes/backups.ts)
 //   POST /api/runner/backups/:id  {state, object?}
 //   POST /api/runner/boxes/:box/backups  {state, points}  what the box has
+//   GET  /api/runner/boxes/:box/devices/refused  computers refused there
 //   POST /api/runner/backups/:id/upload             start an export upload
 //   PUT  /api/runner/backups/:id/upload/:n?upload=  one part, raw bytes
 //   POST /api/runner/backups/:id/upload/done        {upload, parts}
@@ -28,6 +29,7 @@ import { AccessError, verifyService } from './access'
 import type { CheckoutEnv } from './checkout'
 import { POINT_KEY } from './routes/backups'
 import { json } from './routes/context'
+import { deviceReport, refusals } from './routes/devices'
 
 export interface RunnerEnv extends CheckoutEnv {
   ACCESS_TEAM_DOMAIN: string
@@ -53,10 +55,15 @@ const UPLOAD_DONE = new RegExp(`^/api/runner/backups/${UUID}/upload/done$`)
 const IMPORT_GET = new RegExp(`^/api/runner/backups/${UUID}/import$`)
 // The import job's report: counts and names only (platform-backup-runner REPORT).
 const MAX_REPORT = 8 * 1024
+// A box's device list: up to 200 entries of about 200 bytes each.
+const MAX_DEVICE_REPORT = 48 * 1024
 // R2: every part but the last has the same size, at least 5 MiB.
 // 32 MiB: a part is read whole, well inside the Worker's 128 MB memory.
 export const PART_BYTES = 32 * 1024 * 1024
 const MAX_PARTS = 10000
+// The computers refused on a box: the device jobs refuse their new requests.
+const BOX_REFUSED =
+  /^\/api\/runner\/boxes\/([bc][0-9a-hjkmnp-tv-z]{5})\/devices\/refused$/
 const BOX_BACKUPS =
   /^\/api\/runner\/boxes\/([bc][0-9a-hjkmnp-tv-z]{5})\/backups$/
 // A plain export in the export bucket: exports/<box>/<request id>.tar.gz
@@ -193,7 +200,8 @@ export async function handleRunner(
         db,
         env.BOX_EXPORTS,
         backup[1],
-        await body(request)
+        // A devices read carries the box's list; other reports stay small.
+        await body(request, MAX_DEVICE_REPORT + MAX_BODY)
       )
     }
     const upload = UPLOAD.exec(path)
@@ -224,6 +232,13 @@ export async function handleRunner(
         Number(part[2]),
         request
       )
+    }
+    const refused = BOX_REFUSED.exec(path)
+    if (refused) {
+      if (request.method !== 'GET')
+        return json({ error: 'method not allowed' }, 405)
+      const rows = await refusals(db, refused[1])
+      return json({ devices: rows.map((r) => r.device_id) })
     }
     const box = BOX_BACKUPS.exec(path)
     if (box) {
@@ -377,7 +392,15 @@ async function reportBackup(
     }>()
   if (!row) return json({ error: 'not found' }, 404)
   let reportText: string | null = null
-  if (report !== null) {
+  const listing = row.kind === 'devices' || row.kind === 'device-auto'
+  if (listing && report !== null) {
+    // The devices read: the box's requests and paired computers, checked.
+    const list = state !== 'running' ? deviceReport(report) : null
+    if (!list) throw new BadRequest("report is the finished devices job's list")
+    reportText = JSON.stringify(list)
+    if (reportText.length > MAX_DEVICE_REPORT)
+      throw new BadRequest('the devices list is too long')
+  } else if (report !== null) {
     reportText = JSON.stringify(report)
     if (
       row.kind !== 'import' ||
@@ -387,6 +410,23 @@ async function reportBackup(
       reportText.length > MAX_REPORT
     )
       throw new BadRequest("report is the finished import job's report")
+  }
+  if (listing) {
+    if (object !== null) throw new BadRequest('a devices read names no object')
+    if (row.kind === 'devices' && state === 'done' && reportText === null)
+      throw new BadRequest('a done devices read gives its list')
+    const finished = row.state === 'done' || row.state === 'failed'
+    if (finished) {
+      if (row.state === state) return json({ id, state })
+      return json({ error: 'the ask is finished' }, 409)
+    }
+    await db
+      .prepare(
+        'UPDATE backup_requests SET state = ?, report = ?, updated_at = ? WHERE id = ?'
+      )
+      .bind(state, reportText, Date.now(), id)
+      .run()
+    return json({ id, state })
   }
   if (row.kind === 'import') {
     if (object !== null) throw new BadRequest('an import names no object')

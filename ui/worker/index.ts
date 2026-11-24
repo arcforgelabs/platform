@@ -39,6 +39,7 @@ import { claimAdoptedOrders, handleAdoptions } from './routes/adoptions'
 import { handleBackups, IMPORT_PART, IMPORT_PART_BYTES } from './routes/backups'
 import { handleBilling } from './routes/billing'
 import { boxesOn, handleBoxes } from './routes/boxes'
+import { handleDevices } from './routes/devices'
 import { json, type Route, type RouteContext } from './routes/context'
 import { handleCredits } from './routes/credits'
 import { handleGrants } from './routes/grants'
@@ -98,6 +99,7 @@ const routes: Route[] = [
   handleBoxes,
   handleSupport,
   handleBackups,
+  handleDevices,
   handleMeAccount,
   handleLocalGateways,
 ]
