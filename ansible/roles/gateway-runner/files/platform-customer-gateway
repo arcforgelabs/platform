@@ -9,6 +9,7 @@
     platform-customer-gateway device-remove <box id> main|<commit> <device id>
     platform-customer-gateway roboforge-provider-compare|roboforge-binding|roboforge-install|roboforge-withdraw c235hc <40-character commit on main>
     platform-customer-gateway health c0test <40-character commit on main>
+    platform-customer-gateway apply|restore-test <box id> <commit> --data <commit>   (root: the order runner)
     platform-customer-gateway bubblewrap-only c235hc <40-character commit on main>
 
 check         ansible-playbook playbooks/openclaw-gateway.yml -e customer=<box id> --check --diff
@@ -1182,9 +1183,39 @@ def team_layout(dest: str, env: dict) -> int:
     return result.returncode
 
 
+# The order runner's stage 8 (docs/releasing.md, Order builds): the code of
+# the promoted cut with the customer files of the order's merge commit (the
+# data commit, docs/code-data-contract.md). Root only, two modes, full commits.
+DATA_MODES = ("apply", "restore-test")
+
+
+def split_data(argv: list[str]) -> tuple[list[str], str]:
+    if len(argv) == 5 and argv[3] == "--data":
+        if (argv[0] not in DATA_MODES or not BOX_ID.fullmatch(argv[1])
+                or not re.fullmatch(r"[0-9a-f]{40}", argv[2]) or not re.fullmatch(r"[0-9a-f]{40}", argv[4])):
+            raise SystemExit(__doc__.split("\n\n")[1])
+        return argv[:3], argv[4]
+    return argv, ""
+
+
+def overlay_customers(code: str, data: str) -> None:
+    """The customer files of the data tree in place of the code tree's own. Plain files only."""
+    source, target = os.path.join(data, "customers"), os.path.join(code, "customers")
+    if os.path.islink(source) or not os.path.isdir(source):
+        raise ValueError("the data commit has no customers folder")
+    names = sorted(os.listdir(source))
+    if any(os.path.islink(os.path.join(source, n)) or not os.path.isfile(os.path.join(source, n)) for n in names):
+        raise ValueError("the customers folder of the data commit holds more than plain files")
+    shutil.rmtree(target, ignore_errors=True)
+    os.makedirs(target)
+    for name in names:
+        shutil.copyfile(os.path.join(source, name), os.path.join(target, name))
+
+
 def main(argv: list[str]) -> int:
+    argv, data = split_data(argv)
     mode, client, sha, point = parse(argv)
-    return run_gateway(mode, client, sha, point=point)
+    return run_gateway(mode, client, sha, point=point, data=data)
 
 
 # A short job (platform side-by-side step C): a mode that changes one area runs only the
@@ -1210,16 +1241,17 @@ READ_MODES = ("roboforge-provider-compare", "check", "health", "roboforge-bindin
 
 
 def run_gateway(mode: str, client: str, sha: str, maintenance: bool = False, team: bool = False,
-                point: str = "") -> int:
+                point: str = "", data: str = "") -> int:
     made = []
     try:
-        return _run_gateway(mode, client, sha, maintenance, team, made, point)
+        return _run_gateway(mode, client, sha, maintenance, team, made, point, data)
     finally:
         for folder in made:
             shutil.rmtree(folder, ignore_errors=True)
 
 
-def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool, made: list, point: str = "") -> int:
+def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool, made: list, point: str = "",
+                 data: str = "") -> int:
     valid_target = client == TEAM_HOST if team else client == MAINTENANCE_HOST if maintenance else BOX_ID.fullmatch(client)
     # A team or maintenance host updates through its reviewed release pin, not this job.
     base_modes = tuple(m for m in MODES if m not in BACKUP_JOBS and m not in DEVICE_JOBS
@@ -1232,6 +1264,8 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
     fixed_bwrap_job = mode in ("bubblewrap-only", "bubblewrap-audit") and not (maintenance or team) and client == "c235hc" and sha != "main"
     health_job = mode == "health" and not (maintenance or team) and client == "c0test" and sha != "main"
     roboforge_job = mode in ROBOFORGE_MODES and not (maintenance or team) and client == "c235hc" and sha != "main"
+    if data and (maintenance or team or mode not in DATA_MODES or not re.fullmatch(r"[0-9a-f]{40}", data)):
+        raise SystemExit("invalid Gateway deployment request")
     if (maintenance and team or not valid_target or not REF.fullmatch(sha)
             or (mode not in modes and not (fixed_bwrap_job or health_job or roboforge_job))):
         raise SystemExit("invalid Gateway deployment request")
@@ -1283,6 +1317,14 @@ def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool
         with plan_source.tarball(repo, token, sha) as stream:
             base = repo.replace("/", "-")
             rs.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+        if data and data != sha:
+            data = rs.resolve(token_tool.github, repo, token, data)
+            other = tempfile.mkdtemp(prefix=f"{data}.data-", dir=target_work)
+            made.append(other)
+            with plan_source.tarball(repo, token, data) as stream:
+                rs.unpack(stream, other, (f"{base}-{data}", f"{base}-{data[:7]}"))
+            overlay_customers(dest, other)
+            print(f"platform-customer-gateway: code {sha}, customer files from {data}", file=sys.stderr)
         account, login = None, None
         if maintenance or team:
             manifest = os.path.join(dest, "hosts", client, "gateway.yml")

@@ -171,6 +171,11 @@ platform_order_runner_workers_max: 8
 # gateway) in a reviewed pull request after the fix, and remove it there
 # after the run. This default stays empty.
 platform_order_runner_resume: ""
+# The promoted cut for orders (docs/releasing.md, Order builds): one full
+# commit on main (a beta tag may name it). Set it for the gateway
+# (ansible/inventory/hosts.yml, group gateway) in the pull request of a Deploy
+# record. Empty: no promoted cut. This default stays empty.
+platform_order_cut: ""
 platform_fixed_grant_slots: []
 
 # ClawRouter for paid boxes (tasks/clawrouter.yml). Off: only its activation

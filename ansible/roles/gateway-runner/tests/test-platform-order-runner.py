@@ -1938,5 +1938,174 @@ class FixedGrant(unittest.TestCase):
         self.assertEqual(self.writes, [])
 
 
+CUT = "e" * 40      # the promoted cut (platform_order_cut)
+LIVE = "f" * 40     # the last commit applied to tofu/console
+LATER_CUT = "a" * 40
+
+
+class PromotedCut(unittest.TestCase):
+    """docs/releasing.md, Order builds: one promoted cut per order, the data
+    from its merge commit, and stage 5 at the live console code."""
+    BOX = "bx4k9t"
+
+    def run_build(self, d, tofu, state=None, cut=CUT, live=LIVE, live_after=None, main=NEWEST):
+        gh, api = FakeGitHub(), FakeAPI()
+        state = state or {"order": order(), "box": self.BOX, "build": "standard", "merge": MERGE, "record": 901,
+                          "rendered": "form: 1\nid: c7k2mq\n"}
+        self.checkouts, self.ran, self.keys = [], [], []
+        reads = {"n": 0}
+
+        @contextlib.contextmanager
+        def checkout(sha, data=None):
+            self.checkouts.append((sha, data))
+            tree = os.path.join(d, sha[:1] + (data or "")[:1])
+            if not os.path.isdir(tree):
+                checkout_tree(tree)
+            yield tree
+
+        def applied():
+            reads["n"] += 1
+            return live if reads["n"] == 1 or live_after is None else live_after
+
+        deps = {"api": api, "gh": gh, "state": d, "checkout": checkout, "tofu": tofu,
+                "keycloak_new_box": lambda *a: None, "backup_key": lambda box, sha: self.keys.append(sha),
+                "gateway": lambda mode, box, sha, data=None: self.ran.append((mode, sha, data)) or 0,
+                "main": lambda: main, "console_lock": contextlib.nullcontext,
+                "cut": lambda: cut, "console_applied": applied}
+        return r.build_box(state, deps), gh
+
+    def test_every_stage_runs_the_cut_with_the_data_of_the_merge_commit(self):
+        with tempfile.TemporaryDirectory() as d:
+            tofu = FakeTofu({BOX_STATE: [box_plan(self.BOX)], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
+            state, gh = self.run_build(d, tofu)
+            self.assertEqual((state["cut"], state["build_sha"], state["gateway_sha"]), (CUT, CUT, CUT))
+            self.assertIn((CUT, MERGE), self.checkouts)
+            self.assertEqual(self.keys, [CUT])
+            self.assertEqual(self.ran, [("restore-test", CUT, MERGE)])
+            self.assertTrue(any("promoted cut" in c and CUT in c for c in gh.comments))
+            self.assertTrue(any(f"data `{r.DATA}@{MERGE}`" in c for c in gh.comments))
+
+    def test_a_newer_main_never_moves_a_pinned_order(self):
+        with tempfile.TemporaryDirectory() as d:
+            tofu = FakeTofu({BOX_STATE: [box_plan(self.BOX)], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
+            state, gh = self.run_build(d, tofu, main="9" * 40)
+            self.assertEqual({sha for mode, sha, data in self.ran}, {CUT})
+            self.assertFalse([c for c in gh.comments if c.startswith("Stage 8 runs at") or "builds at" in c])
+
+    def test_stage_5_plans_the_live_console_code_with_the_newest_customer_files(self):
+        with tempfile.TemporaryDirectory() as d:
+            tofu = FakeTofu({BOX_STATE: [box_plan(self.BOX)], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
+            state, gh = self.run_build(d, tofu)
+            self.assertIn((LIVE, NEWEST), self.checkouts)
+            self.assertEqual({tree for stack, _, tree in tofu.trees if stack == "tofu/console"},
+                             {os.path.join(d, LIVE[:1] + NEWEST[:1])})
+            self.assertTrue(any(f"live code {LIVE} with the customer files of {NEWEST}" in c for c in gh.comments))
+
+    def test_stage_5_waits_with_no_applied_console_commit(self):
+        with tempfile.TemporaryDirectory() as d:
+            tofu = FakeTofu({BOX_STATE: [box_plan(self.BOX)], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
+            with self.assertRaises(r.Wait):
+                self.run_build(d, tofu, live=None)
+            self.assertFalse([c for c in tofu.calls if c[0] == "tofu/console"])
+
+    def test_stage_5_waits_when_the_console_is_applied_during_its_plan(self):
+        with tempfile.TemporaryDirectory() as d:
+            tofu = FakeTofu({BOX_STATE: [box_plan(self.BOX)], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
+            with self.assertRaises(r.Wait):
+                self.run_build(d, tofu, live_after="1" * 40)
+            self.assertNotIn(("tofu/console", "apply"), tofu.calls)
+
+    def test_stage_5_waits_while_the_live_code_does_not_accept_main_customer_files(self):
+        with tempfile.TemporaryDirectory() as d:
+            tree = os.path.join(d, LIVE[:1] + NEWEST[:1])
+            checkout_tree(tree)
+            Path(tree, r.CUSTOMERS, "c9zzzz.yaml").write_text("form: 99\nid: c9zzzz\n")
+            tofu = FakeTofu({BOX_STATE: [box_plan(self.BOX)], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
+            with self.assertRaises(r.Wait):
+                self.run_build(d, tofu)
+            self.assertNotIn(("tofu/console", "apply"), tofu.calls)
+
+    def test_no_promoted_cut_keeps_the_old_rule(self):
+        with tempfile.TemporaryDirectory() as d:
+            tofu = FakeTofu({BOX_STATE: [box_plan(self.BOX)], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
+            state, gh = self.run_build(d, tofu, cut=None)
+            self.assertIsNone(state["cut"])
+            # The old rule: the newest main while the customer file there is unchanged.
+            self.assertEqual(self.ran, [("restore-test", NEWEST, None)])
+
+    def test_an_order_that_began_stage_4_before_the_cut_keeps_its_commits(self):
+        # Finished stage 4, or began it (its plan answer is saved) and stopped.
+        for done_before in ([4], []):
+            with self.subTest(done=done_before), tempfile.TemporaryDirectory() as d:
+                tofu = FakeTofu({BOX_STATE: [], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
+                state = {"order": order(), "box": self.BOX, "build": "standard", "merge": MERGE, "record": 901,
+                         "done": done_before, "customers_plan": [], "build_sha": MERGE}
+                done, gh = self.run_build(d, tofu, state=state)
+                self.assertIsNone(done["cut"])
+                self.assertEqual({sha for mode, sha, data in self.ran}, {MERGE})
+
+    def test_a_resumed_order_takes_the_cut_of_that_time_and_a_running_one_does_not(self):
+        for stopped, want in ((True, LATER_CUT), (False, CUT)):
+            with self.subTest(stopped=stopped), tempfile.TemporaryDirectory() as d:
+                tofu = FakeTofu({BOX_STATE: [], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
+                state = {"order": order(), "box": self.BOX, "build": "standard", "merge": MERGE, "record": 901,
+                         "rendered": "form: 1\nid: c7k2mq\n", "done": [4], "customers_plan": [],
+                         "cut": CUT, "build_sha": CUT}
+                if stopped:
+                    state["stopped"] = True
+                done, gh = self.run_build(d, tofu, state=state, cut=LATER_CUT)
+                self.assertEqual((done["cut"], done["gateway_sha"]), (want, want))
+                self.assertNotIn("stopped", done)
+                self.assertEqual(len([c for c in gh.comments if f"was `{CUT}`" in c]), 1 if stopped else 0)
+
+
+def checkout_tree(tree):
+    os.makedirs(os.path.join(tree, r.CUSTOMERS))
+    Path(tree, r.CUSTOMERS, "c7k2mq.yaml").write_text("form: 1\nid: c7k2mq\n")
+    Path(tree, "scripts/customers").mkdir(parents=True)
+    Path(tree, r.FORMS).write_text((REPO / r.FORMS).read_text())
+
+
+class CommitFiles(unittest.TestCase):
+    def test_read_commit_takes_one_full_commit_in_a_plain_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "cut")
+            self.assertIsNone(r.read_commit(path))
+            Path(path).write_text(CUT + "\n")
+            self.assertEqual(r.read_commit(path), CUT)
+            Path(path).write_text("main\n")
+            self.assertIsNone(r.read_commit(path))
+            os.remove(path)
+            os.symlink(os.path.join(d, "other"), path)
+            Path(d, "other").write_text(CUT)
+            self.assertIsNone(r.read_commit(path))
+
+    def test_overlay_puts_only_the_data_customer_files_in_the_code_tree(self):
+        with tempfile.TemporaryDirectory() as d:
+            code, data = os.path.join(d, "code"), os.path.join(d, "data")
+            os.makedirs(os.path.join(code, r.CUSTOMERS))
+            os.makedirs(os.path.join(data, r.CUSTOMERS))
+            Path(code, r.CUSTOMERS, "old.yaml").write_text("old")
+            Path(data, r.CUSTOMERS, "c7k2mq.yaml").write_text("new")
+            r.overlay_customers(code, data)
+            self.assertEqual(os.listdir(os.path.join(code, r.CUSTOMERS)), ["c7k2mq.yaml"])
+            os.symlink("/etc/passwd", os.path.join(data, r.CUSTOMERS, "x.yaml"))
+            with self.assertRaises(Refused):
+                r.overlay_customers(code, data)
+
+
+class CutPointer(unittest.TestCase):
+    def test_the_role_writes_the_file_the_runner_reads_and_the_default_is_empty(self):
+        tasks = (FILES.parent / "tasks" / "order-runner.yml").read_text()
+        self.assertIn(f"dest: {r.ORDER_CUT}", tasks)
+        self.assertIn(f"path: {r.ORDER_CUT}", tasks)
+        self.assertIn("platform_order_cut is match('^[0-9a-f]{40}$')", tasks)
+        self.assertIn('\nplatform_order_cut: ""\n', (FILES.parent / "defaults" / "main.yml").read_text())
+
+    def test_the_console_floor_is_the_file_platform_tofu_writes(self):
+        tofu = (FILES / "platform-tofu").read_text()
+        self.assertIn("APPLIED_DIR=" + os.path.dirname(r.CONSOLE_APPLIED) + "\n", tofu)
+
+
 if __name__ == "__main__":
     unittest.main()
