@@ -4,7 +4,8 @@
 // the portal will not grant fails the whole install with a generic error in
 // the browser. This script tries the scope tiers widest first, installs through
 // the CLI (which prints HubSpot's real error), and stops at the first tier that
-// installs. It uses the HubSpot CLI's existing signed-in account; it never
+// installs. It uses the HubSpot CLI with --use-env (the key is only in the
+// environment, HUBSPOT_ACCOUNT_ID and HUBSPOT_PERSONAL_ACCESS_KEY); it never
 // reads, prints or stores a key.
 //
 // Usage, from the folder that holds the project folder:
@@ -14,7 +15,7 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-const CLI = ["-y", "@hubspot/cli@8.19.0"];
+const CLI = ["-y", "-p", "@hubspot/cli@8.19.0", "hs"];
 const rw = (b) => [`${b}.read`, `${b}.write`];
 
 // Original set the box plugin needs for call follow-ups.
@@ -62,14 +63,14 @@ function main() {
       app.config.auth.requiredScopes = [...new Set(scopes)];
       writeFileSync(join(dir, meta), `${JSON.stringify(app, null, 2)}\n`);
       console.log(`\n== tier ${name}: ${app.config.auth.requiredScopes.length} scopes: upload`);
-      const up = run(["project", "upload", "--force", "-m", `scope tier ${name}`], dir);
+      const up = run(["project", "upload", "--use-env", "--force", "-m", `scope tier ${name}`], dir);
       if (!up.ok) {
         console.log(up.out.trim().split("\n").slice(-25).join("\n"));
         console.log(`== tier ${name}: upload failed. Stopping: report the lines above.`);
         process.exit(1);
       }
       console.log(`== tier ${name}: install`);
-      const ins = run(["project", "install-app", "--force"], dir);
+      const ins = run(["project", "install-app", "--use-env", "--force"], dir);
       console.log(ins.out.trim().split("\n").slice(-25).join("\n"));
       if (ins.ok) {
         console.log(`\nINSTALLED with tier ${name} (${app.config.auth.requiredScopes.length} scopes).`);
