@@ -1,0 +1,1 @@
+import{b as e}from"./index-CSfuGA5E.js";var t=e;export{t as component};
