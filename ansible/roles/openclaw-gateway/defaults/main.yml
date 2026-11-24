@@ -81,11 +81,14 @@ openclaw_gateway_clawrouter_url: https://clawrouter.arcforge.au
 # model (tasks/recommended-setup.yml keeps that). "" sets none.
 openclaw_gateway_clawrouter_model: openai/gpt-6-luna
 openclaw_gateway_has_clawrouter_key: false
-# ClawRouter audio transcription (tools.media). The stock adapter is in
-# 2026.11.5-beta.1 and later; stable 2026.11.3 and 2026.10.9 do not
-# have it (checked 14 Nov 2026 in each package's clawrouter plugin manifest).
-# Turn it on for a host whose OpenClaw has the adapter.
-openclaw_gateway_clawrouter_audio: false
+# ClawRouter audio transcription (tools.media): chat dictation and voice
+# notes on every box with a router key (Samuel 24 Nov 2026: "Yes,
+# gpt-4o-transcribe now"; gpt-transcribe later, #1479). The stock adapter is
+# in 2026.11.5-beta.1 and later (checked 14 Nov 2026), so in the pinned
+# version above and in current stable. It takes only gpt-4o-transcribe, which
+# box_template (catalogue/router.json) and the OpenAI project "arcforge boxes"
+# allow. A host with no router key gets no tools.media from this.
+openclaw_gateway_clawrouter_audio: true
 
 # Meeting capture (Samuel 23 Nov 2026: "Video meetings, captions only"). Off
 # unless the box's customer file says `meeting_capture: true`. On, the box gets

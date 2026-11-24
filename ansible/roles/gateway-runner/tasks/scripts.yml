@@ -23,7 +23,8 @@
     - "{{ platform_secrets_dir }}"
     - "{{ platform_secrets_dir }}/plan"
     - "{{ platform_secrets_dir }}/apply"
-    # platform-clawrouter's keys (admin-token, metronome-key, openai-boxes-key).
+    # platform-clawrouter's keys (admin-token, metronome-key, openai-boxes-key,
+    # deepseek-boxes-key).
     # place-key refuses a folder open to group or others (Deploy #1334 step 1).
     - "{{ platform_secrets_dir }}/clawrouter"
     # Each customer Gateway's backup key (tofu/customers README, Backup key)

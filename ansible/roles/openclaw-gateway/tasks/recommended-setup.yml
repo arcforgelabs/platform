@@ -27,6 +27,15 @@
     - openclaw_gateway_has_clawrouter_key | default(false) | bool
     - openclaw_gateway_config_want.agents.defaults.decisionModel is not defined
 
+# Router dictation (tools.media, defaults/main.yml) is a first default only,
+# as the default model below: transcription settings the box already has
+# stay, so a person's own pick survives every role run (Samuel's user config
+# rule, 23 Nov 2026).
+- name: Keep the box's own transcription settings
+  ansible.builtin.set_fact:
+    openclaw_gateway_config_want: "{{ openclaw_gateway_config_want | combine({'tools': openclaw_gateway_config_want.tools | combine({'media': openclaw_gateway_config_now.tools.media})}) }}"
+  when: (openclaw_gateway_config_now.tools | default({})).media | default(none) is not none
+
 # The plan's routing default is a first default only: a default model the box
 # already has stays, so a person's own pick survives every role run. A box
 # whose customer file says `model_default: plan` always takes the plan's

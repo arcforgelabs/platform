@@ -500,6 +500,7 @@ sitting.
 | `metronome-console` | `apply/console.env` `TF_VAR_metronome_api_key` (live; `replace-key` over the sandbox key, in the record that turns live credits on) |
 | `metronome-gateway` | `clawrouter/metronome-key` (live; `replace-key` over the sandbox key, in the ClawRouter activation record) |
 | `openai-boxes` | `clawrouter/openai-boxes-key` (the OpenAI project "arcforge boxes" API key; `place-key` in the ClawRouter activation record, `replace-key` at a rotation; Samuel's card 15 Nov 2026 09:04 UTC: everyday infra, no key step) |
+| `deepseek-boxes` | `clawrouter/deepseek-boxes-key` (Arc Forge's DeepSeek API key, prepaid; `place-key` in the DeepSeek Deploy record, `replace-key` at a rotation; same class as `openai-boxes`, Samuel 24 Nov 2026) |
 | `website-sendgrid-plan` | `plan/website.env` `TF_VAR_sendgrid_api_key` (the Twilio SendGrid key `arcforge-website-contacts`, #1385; Arc makes it in the SendGrid console and places it in the same sitting; never in Bitwarden) |
 | `website-sendgrid-apply` | `apply/website.env` `TF_VAR_sendgrid_api_key` (the same key) |
 
