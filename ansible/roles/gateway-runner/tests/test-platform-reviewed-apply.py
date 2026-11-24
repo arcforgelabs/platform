@@ -827,6 +827,16 @@ class HooksApply(unittest.TestCase):
             r["address"] = r["address"].replace("team_cloud", "team_server")
         self.assertEqual(ra.hooks_counts(server, self.stack), (1, 1))
 
+    def test_the_tunnel_update_may_have_computed_fields(self):
+        # 24 Nov, Deploy #1722: a real update plan has created_at, source and version
+        # unknown until apply, and leaves them out of "after".
+        shown = hooks_plan()
+        change = shown["resource_changes"][1]["change"]
+        change["before"].update({"id": "t", "created_at": "2026-11-01T00:00:00Z", "source": "cloudflare", "version": 7})
+        change["after"].update({"id": "t"})
+        change["after_unknown"] = {"created_at": True, "source": True, "version": True, "config": {"ingress": [{}, {}, {}, {}, {}]}}
+        self.assertEqual(ra.hooks_counts(shown, self.stack), (1, 1))
+
     def test_a_new_dns_record_may_have_computed_fields(self):
         # 24 Nov: a real create plan has id, created_on and modified_on unknown until apply.
         computed = {"id": True, "created_on": True, "modified_on": True, "meta": True, "settings": {}}
@@ -862,6 +872,14 @@ class HooksApply(unittest.TestCase):
         unknown = hooks_plan()
         unknown["resource_changes"][1]["change"]["after_unknown"] = {"config": {"ingress": [True]}}
         cases["unknown"] = unknown
+        for field, value in (("config", True), ("config", {"ingress": [True]}), ("tunnel_id", True), ("account_id", True)):
+            shown = hooks_plan()
+            shown["resource_changes"][1]["change"]["after_unknown"] = {"version": True, field: value}
+            cases[f"tunnel {field} unknown {value}"] = shown
+        moved = hooks_plan()
+        moved["resource_changes"][1]["change"]["before"]["source"] = "cloudflare"
+        moved["resource_changes"][1]["change"]["after"]["source"] = "local"
+        cases["tunnel source changed"] = moved
         for field in ("name", "type", "proxied", "content"):
             cases[f"dns {field} unknown"] = hooks_plan(dns_unknown={"id": True, field: True})
         for name, shown in cases.items():
