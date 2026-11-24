@@ -233,6 +233,15 @@ export function breakglassDelayMs(minutes: number | null | undefined): number {
   return minutes * 60 * 1000
 }
 
+// The levels a customer may set at each scope.
+// Secure Shell stays with the existing support_grant dialog (routes/support.ts).
+export const BOX_LEVELS: readonly Level[] = ['box.user', 'box.admin']
+export const ACCOUNT_LEVELS: readonly Level[] = [
+  'console.view',
+  'account.admin',
+  'account.owner',
+]
+
 // ---- Stored customer grants ----
 // Keycloak keeps a customer or standing grant as one attribute value,
 // support_grants, on the box group (box scope) or on the Organization
@@ -282,7 +291,10 @@ export function decodeGrant(
   const reason = parts.slice(6).join('|')
   if (!(STORED_SOURCES as readonly string[]).includes(source))
     throw new GrantError('invalid stored grant')
-  if (!Object.prototype.hasOwnProperty.call(LEVELS, level))
+  // Only the mirror levels a customer may set at this scope are stored.
+  // A deep-lane line (box.shell) is refused even with a customer source.
+  const stored = scope.kind === 'box' ? BOX_LEVELS : ACCOUNT_LEVELS
+  if (!stored.includes(level as Level))
     throw new GrantError('invalid stored grant')
   const lvl = level as Level
   const grant: Grant = {
@@ -299,12 +311,3 @@ export function decodeGrant(
   }
   return checkGrant(grant, now)
 }
-
-// The levels a customer may set at each scope.
-// Secure Shell stays with the existing support_grant dialog (routes/support.ts).
-export const BOX_LEVELS: readonly Level[] = ['box.user', 'box.admin']
-export const ACCOUNT_LEVELS: readonly Level[] = [
-  'console.view',
-  'account.admin',
-  'account.owner',
-]

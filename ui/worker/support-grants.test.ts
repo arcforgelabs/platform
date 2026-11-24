@@ -329,11 +329,26 @@ describe('stored grant lines', () => {
       '',
       '2|box.user|customer||x|y|z',
       `1|__proto__|customer|${iso(NOW + 1000)}|${iso(NOW)}|${OWNER}|x`,
-      // Standing Owner of the whole account is never allowed.
-      `1|account.owner|standing||${iso(NOW)}|${OWNER}|x`,
+      // The deep lane is never stored, even with a customer source.
+      `1|box.shell|customer|${iso(NOW + 1000)}|${iso(NOW)}|${OWNER}|x`,
+      // An account level is never stored on a box.
+      `1|console.view|customer|${iso(NOW + 1000)}|${iso(NOW)}|${OWNER}|x`,
       'x'.repeat(256),
     ])
       expect(() => decodeGrant(line, box, NOW)).toThrow(GrantError)
+  })
+
+  it('never decodes standing Owner of the whole account', () => {
+    const account = { kind: 'account', account: 'cw42km' } as const
+    const ok = `1|account.owner|customer|${iso(NOW + 1000)}|${iso(NOW)}|${OWNER}|x`
+    expect(decodeGrant(ok, account, NOW).level).toBe('account.owner')
+    expect(() =>
+      decodeGrant(
+        `1|account.owner|standing||${iso(NOW)}|${OWNER}|x`,
+        account,
+        NOW
+      )
+    ).toThrow(/standing/)
   })
 
   it('refuses a reason over 100 characters', () => {

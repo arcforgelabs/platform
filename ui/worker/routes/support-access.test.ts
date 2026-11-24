@@ -174,6 +174,45 @@ describe('box support access', () => {
   })
 })
 
+describe('a change that loses a race', () => {
+  it('writes again until an end holds, then gives up with 409', async () => {
+    const line = (lvl: string) =>
+      `1|${lvl}|standing||${new Date().toISOString()}|${OWNER}|x`
+    store.b4x9tz = [line('box.admin')]
+    // A racing write puts the ended line back once, right after our write.
+    let races = 1
+    store = new Proxy(store, {
+      get(t, k) {
+        if (k === 'b4x9tz' && races > 0 && t.b4x9tz?.length === 0) {
+          races--
+          t.b4x9tz = [line('box.admin')]
+        }
+        return Reflect.get(t, k)
+      },
+    })
+    const res = await call(OWNER, 'DELETE', `${BOX}?level=box.admin`)
+    expect(res.status).toBe(200)
+    expect(store.b4x9tz).toEqual([])
+    races = 99
+    store.b4x9tz = [line('box.admin')]
+    expect((await call(OWNER, 'DELETE', `${BOX}?level=box.admin`)).status).toBe(
+      409
+    )
+  })
+
+  it('takes an end time without milliseconds', async () => {
+    const until = new Date(Date.now() + 2 * HOUR)
+      .toISOString()
+      .replace(/\.\d{3}Z$/, 'Z')
+    const res = await call(OWNER, 'PUT', BOX, {
+      level: 'box.user',
+      until,
+      reason: 'x',
+    })
+    expect(res.status).toBe(200)
+  })
+})
+
 describe('account support access', () => {
   it('is Owner only', async () => {
     expect((await call(ADMIN, 'GET', ACCOUNT)).status).toBe(403)
@@ -240,7 +279,10 @@ describe('the big standing switch', () => {
     // The timed grant stays to its end.
     expect(store.b4x9tz).toHaveLength(1)
     expect(store.b4x9tz[0]).toContain('|customer|')
-    expect(audit.at(-1)?.[2]).toBe('support.access.all-off')
+    expect(audit.at(-1)?.slice(2, 4)).toEqual([
+      'support.access.all-off',
+      'b7k2mn',
+    ])
   })
 
   it('is Owner only', async () => {

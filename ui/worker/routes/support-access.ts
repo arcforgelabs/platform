@@ -16,6 +16,7 @@ import { ACCOUNT_ID } from '../access'
 import { audit } from '../audit'
 import { authorize, authorizeBox, HttpError } from '../authz'
 import { parseClaws } from '../claws'
+import { ConflictError } from '../keycloak'
 import {
   ACCOUNT_LEVELS,
   BOX_LEVELS,
@@ -67,6 +68,25 @@ async function write(ctx: RouteContext, scope: Scope, grants: Grant[]) {
   )
 }
 
+// Keycloak has no compare-and-set, so two changes to one scope can race:
+// each reads the old lines and the last write wins. Read back after the
+// write and try again until this change holds, so an ended grant never
+// comes back unseen. Give up with 409 after three tries.
+async function change(
+  ctx: RouteContext,
+  scope: Scope,
+  edit: (grants: Grant[]) => Grant[],
+  holds: (grants: Grant[]) => boolean
+): Promise<void> {
+  for (let i = 0; i < 3; i++) {
+    await write(ctx, scope, edit((await read(ctx, scope)).grants))
+    if (holds((await read(ctx, scope)).grants)) return
+  }
+  throw new ConflictError(
+    'another change was saved at the same time; try again'
+  )
+}
+
 function view(g: Grant) {
   return {
     level: g.level,
@@ -113,16 +133,22 @@ function build(
   uid: string,
   now: number
 ): Grant {
-  if (until !== null && typeof until !== 'string')
-    throw new HttpError(400, 'until is an ISO time, or null for standing')
+  // Accept any ISO form ("...T00:00:00Z"); store the one toISOString form.
+  let end: string | null = null
+  if (until !== null) {
+    const t = typeof until === 'string' ? Date.parse(until) : NaN
+    if (!/^\d{4}-\d\d-\d\dT/.test(String(until)) || !Number.isFinite(t))
+      throw new HttpError(400, 'until is an ISO time, or null for standing')
+    end = new Date(t).toISOString()
+  }
   const g: Grant = {
     lane: LEVELS[lvl].lane,
     level: lvl,
     scope,
-    source: until === null ? 'standing' : 'customer',
+    source: end === null ? 'standing' : 'customer',
     role: 'support',
     holders: [],
-    until,
+    until: end,
     at: new Date(now).toISOString(),
     reason: why,
     approval: { kind: 'customer', uid },
@@ -163,18 +189,22 @@ async function scoped(
       throw new HttpError(400, 'send {level, until, reason}')
     const lvl = level(v.level, allowedLevels)
     const g = build(scope, lvl, v.until, reason(v.reason), uid, Date.now())
-    const { grants } = await read(ctx, scope)
-    await write(ctx, scope, [...grants.filter((x) => x.level !== lvl), g])
+    await change(
+      ctx,
+      scope,
+      (grants) => [...grants.filter((x) => x.level !== lvl), g],
+      (grants) => grants.some((x) => x.level === lvl && x.at === g.at)
+    )
     await audit(ctx, scope.account, 'support.access.grant', `${target}/${lvl}`)
     return json({ grant: view(g) })
   }
   if (request.method === 'DELETE') {
     const lvl = level(ctx.url.searchParams.get('level'), allowedLevels)
-    const { grants } = await read(ctx, scope)
-    await write(
+    await change(
       ctx,
       scope,
-      grants.filter((x) => x.level !== lvl)
+      (grants) => grants.filter((x) => x.level !== lvl),
+      (grants) => !grants.some((x) => x.level === lvl)
     )
     await audit(ctx, scope.account, 'support.access.end', `${target}/${lvl}`)
     return json({ ended: lvl })
@@ -205,24 +235,30 @@ async function bigSwitch(
   const now = Date.now()
   const lvl = v.on ? level(v.level, BOX_LEVELS) : null
   const why = v.on ? reason(v.reason) : ''
+  // One audit row per box, written as each box changes, so a failure part
+  // way through still shows which boxes changed.
   for (const box of boxes) {
     const scope: Scope = { kind: 'box', account, box }
-    const { grants } = await read(ctx, scope)
-    const kept = grants.filter((g) => g.source !== 'standing')
-    const next = lvl
-      ? [
-          ...kept.filter((g) => g.level !== lvl),
-          build(scope, lvl, null, why, uid, now),
-        ]
-      : kept
-    await write(ctx, scope, next)
+    const g = lvl ? build(scope, lvl, null, why, uid, now) : null
+    await change(
+      ctx,
+      scope,
+      (grants) => {
+        const kept = grants.filter((x) => x.source !== 'standing')
+        return g ? [...kept.filter((x) => x.level !== g.level), g] : kept
+      },
+      (grants) =>
+        g
+          ? grants.some((x) => x.level === g.level && x.at === g.at)
+          : !grants.some((x) => x.source === 'standing')
+    )
+    await audit(
+      ctx,
+      account,
+      v.on ? 'support.access.all-on' : 'support.access.all-off',
+      lvl ? `${box}/${lvl}` : box
+    )
   }
-  await audit(
-    ctx,
-    account,
-    v.on ? 'support.access.all-on' : 'support.access.all-off',
-    lvl ? `account/${lvl}` : 'account'
-  )
   return json({ on: v.on, level: lvl, boxes })
 }
 
