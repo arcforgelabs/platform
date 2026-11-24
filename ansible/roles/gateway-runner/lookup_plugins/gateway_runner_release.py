@@ -470,7 +470,7 @@ class LookupModule(LookupBase):
                 for item in tools + [dict(t, dir='sbin', mode='0755') for t in scripts])
             shelf = sha256(manifest.encode()).hexdigest()[:40]
         if name == 'c235hc-gateway-batch-12':
-            # From the batch-11 shelf f9979d93, for the hooks name of the boxes built before
+            # From the batch-11 shelf f9979d93 (shelf 2cb5e8f8), for the hooks name of the boxes built before
             # every box had one (#1783). platform-reviewed-apply: main's copy (the batch-10
             # bytes plus only #1783): the hooks apply also takes 1 add and 0 change (the
             # DNS record only, no tunnel change), and the shared tofu/customers apply may

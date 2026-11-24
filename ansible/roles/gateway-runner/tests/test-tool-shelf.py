@@ -555,7 +555,7 @@ class ToolShelf(unittest.TestCase):
              != (batch11_shelf / sub(item) / item['dest']).read_bytes()},
             {"sbin/platform-reviewed-apply"},
         )
-        self.assertEqual(host.current(), "SHELF12")
+        self.assertEqual(host.current(), "2cb5e8f83871a759ede549ce257a3e6239e02072")
         self.assertIn(b"SHARED_HOOKS", host.shelf(host.current(), next(
             item for item in tools if item['dest'] == 'platform-reviewed-apply')).read_bytes())
         self.assertEqual(pin.read_bytes(), old_pin)
