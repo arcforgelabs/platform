@@ -464,7 +464,7 @@ class RoboForgeOutputRepair(unittest.TestCase):
     def test_refuses_before_apply_or_floor_on_unreviewed_effect(self):
         cases = {
             "errored": lambda p: p.update(errored=True),
-            "drift": lambda p: p.update(resource_drift=p["resource_changes"]),
+            "drift": lambda p: p.update(resource_drift=[row("cloudflare_dns_record.other", ["update"], mode="managed")]),
             "incomplete": lambda p: p.update(complete=False),
             "deferred": lambda p: p.update(deferred_changes=[{}]),
             "action": lambda p: p.update(action_invocations=[{}]),
@@ -490,29 +490,39 @@ class RoboForgeOutputRepair(unittest.TestCase):
                 self.assertEqual([call[0] for call in calls], ["init", "plan", "show"])
                 self.assertFalse(recorded)
 
-    def support_drift(self, shown, actions=("no-op",)):
-        policy = row(ra.SUPPORT_POLICY, list(actions), mode="managed",
-                     type="cloudflare_zero_trust_access_policy")
-        policy["change"].update(before={}, after={})
-        shown["resource_changes"].append(policy)
-        shown["resource_drift"] = [copy.deepcopy(policy)]
+    POLICY = 'module.team_server["c235hc"].module.edge.cloudflare_zero_trust_access_policy.support'
+    TUNNEL = 'module.team_server["c235hc"].module.edge.cloudflare_zero_trust_tunnel_cloudflared.gateway'
+
+    def drifted(self, shown, address, actions=("no-op",)):
+        resource = row(address, list(actions), mode="managed")
+        resource["change"].update(before={}, after={})
+        shown["resource_changes"].append(resource)
+        shown.setdefault("resource_drift", []).append(copy.deepcopy(resource))
         return shown
 
-    def test_catches_up_support_policy_state_when_the_plan_changes_nothing(self):
-        result, calls, recorded = self.run_fixture(
-            [self.support_drift(self.shown()), self.shown(repaired=True)])
+    def test_catches_up_state_for_drift_the_plan_does_not_change(self):
+        shown = self.drifted(self.drifted(self.shown(), self.POLICY), self.TUNNEL)
+        result, calls, recorded = self.run_fixture([shown, self.shown(repaired=True)])
         self.assertEqual(result, 0)
         self.assertTrue(recorded)
         self.assertEqual([call[0] for call in calls], ["init", "plan", "show", "apply", "plan", "show"])
 
-    def test_refuses_support_policy_drift_with_a_change_or_other_drift(self):
+    def test_refuses_drift_with_a_change_or_without_a_no_op_row(self):
+        def no_row():
+            shown = self.drifted(self.shown(), self.TUNNEL)
+            shown["resource_changes"].pop()
+            return shown
+
+        def data_drift():
+            shown = self.drifted(self.shown(), self.TUNNEL)
+            shown["resource_drift"][0]["mode"] = "data"
+            return shown
+
         cases = {
-            "policy update": lambda: self.support_drift(self.shown(), actions=("update",)),
-            "other drift too": lambda: (lambda p: p.update(
-                resource_drift=p["resource_drift"] + [copy.deepcopy(p["resource_changes"][0])]) or p)(
-                    self.support_drift(self.shown())),
-            "drift with no plan row": lambda: (lambda p: p.update(
-                resource_changes=p["resource_changes"][:1]) or p)(self.support_drift(self.shown())),
+            "policy update": lambda: self.drifted(self.shown(), self.POLICY, actions=("update",)),
+            "drift with no plan row": no_row,
+            "drift that is not managed": data_drift,
+            "malformed drift": lambda: (lambda p: p.update(resource_drift=["x"]) or p)(self.shown()),
         }
         for label, make in cases.items():
             with self.subTest(label=label):
@@ -524,6 +534,7 @@ class RoboForgeOutputRepair(unittest.TestCase):
     def test_names_every_failed_guard_without_plan_values(self):
         shown = self.shown()
         drift = copy.deepcopy(shown["resource_changes"][0])
+        drift["address"] = "cloudflare_dns_record.other"
         drift["change"]["before"]["other"] = "private-before"
         shown.update(errored=True, complete=False, resource_drift=[drift],
                      deferred_changes=[{"detail": "private-deferred"}],
@@ -539,7 +550,7 @@ class RoboForgeOutputRepair(unittest.TestCase):
         self.assertFalse(recorded)
         self.assertEqual(str(result), (
             "RoboForge output plan refused: errored; incomplete; "
-            'resource_drift (module.team_server["c235hc"].vultr_bare_metal_server.gateway); '
+            "resource_drift (cloudflare_dns_record.other); "
             "deferred_changes; action_invocations; check (check.box_ids: unknown)"
         ))
 
