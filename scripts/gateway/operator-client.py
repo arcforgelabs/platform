@@ -143,6 +143,8 @@ KEY_SLOTS = {
     "metronome-gateway": r"[\x21-\x7e]{16,512}",
     # An OpenAI API key (project or service account key).
     "openai-boxes": r"sk-[A-Za-z0-9_-]{20,400}",
+    # A Baseten API key (Samuel 24 Nov 2026: DeepSeek V4.1 Flash on Baseten).
+    "baseten-boxes": r"[A-Za-z0-9][A-Za-z0-9._-]{19,399}",
     # A SendGrid API key: SG., a 22-character id, a dot, a 43-character secret.
     "website-sendgrid-plan": r"SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}",
     "website-sendgrid-apply": r"SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}",
@@ -184,7 +186,7 @@ def request(command, config, data=None):
     setup = re.fullmatch(r"1196 stack-(state-key|keys)-(chatwoot-host|clawrouter-access|clawrouter-router|website) [0-9a-f]{40}", command_checked)
     tools = re.fullmatch(r"tools-run [0-9a-f]{40}", command_checked)
     # #1287: the ClawRouter snapshot and admin token rotation, Haven only.
-    setup = setup or re.fullmatch(r"1287 clawrouter-(snapshot|rotate-admin-token|ensure-box-c0test)", command_checked)
+    setup = setup or re.fullmatch(r"1287 clawrouter-(snapshot|rotate-admin-token|refresh-boxes|ensure-box-c0test)", command_checked)
     # The go gate (#1306 step 1): one approval for key entries and named-go wires, Haven only.
     # The gateway checks that each wire is a named-go route; here only its form.
     head, *wires = command_checked.split(" | ")

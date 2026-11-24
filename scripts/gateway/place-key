@@ -12,6 +12,7 @@
     <value> | sudo place-key clawrouter/admin-token [--replace]
     <value> | sudo place-key clawrouter/metronome-key [--replace]
     <value> | sudo place-key clawrouter/openai-boxes-key [--replace]
+    <value> | sudo place-key clawrouter/baseten-boxes-key [--replace]
     <json>  | sudo place-key order-runner/runner-api-token.json [--replace]
     <value> | sudo place-key boat-console/api-key [--replace]
 
@@ -252,6 +253,8 @@ KEY_FILES = {
     "clawrouter/metronome-key": re.compile(f"^{HEADER_VALUE}$"),
     # platform-clawrouter OPENAI_KEY: the OpenAI project "arcforge boxes" API key.
     "clawrouter/openai-boxes-key": re.compile(r"^sk-[A-Za-z0-9_-]{20,400}$"),
+    # platform-clawrouter UPSTREAMS["baseten"]: Arc Forge's Baseten API key.
+    "clawrouter/baseten-boxes-key": re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{19,399}$"),
     "boat-console/api-key": re.compile(f"^{HEADER_VALUE}$"),
 }
 # platform-order-runner RUNNER_API_TOKEN: the two Access headers of the
