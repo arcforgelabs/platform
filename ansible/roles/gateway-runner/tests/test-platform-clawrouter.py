@@ -88,7 +88,7 @@ class EnsureBox(unittest.TestCase):
         self.assertEqual((grant[2]["provider"], grant[2]["kind"], grant[2]["credential"]), ("openai", "api_key", OPENAI))
         self.assertEqual(put[1], "/v1/admin/policies/box_c235hc")
         body = put[2]
-        self.assertEqual((body["tenantId"], body["monthlyBudgetMicros"], body["budgetMode"]), ("c235hc", 100_000_000, "reserve"))
+        self.assertEqual((body["tenantId"], body["monthlyBudgetMicros"], body["budgetMode"]), ("c235hc", 100_000_000, "soft"))
         self.assertEqual((body["providers"], body["models"]), (BOX_TEMPLATE["providers"], BOX_TEMPLATE["models"]))
         self.assertFalse(body["retainRequestContent"])
         post = [x for x in fake.calls if x[0] == "POST"][0]
