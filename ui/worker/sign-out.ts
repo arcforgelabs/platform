@@ -8,22 +8,32 @@
 // went through Keycloak silently as the same person, or as whoever last
 // signed in on that browser. And it ended on Cloudflare's own page.
 //
-// Order: Keycloak first (its own Arc Forge page asks "sign out?"), then it
-// sends the browser back here while Access still lets it in, then the Access
-// app cookie, then the Access team session, then the console address. With
-// no session left, that address opens the Arc Forge sign-in page.
+// Order: Keycloak first, then the Access app cookie, then the Access team
+// session, then the console address. With no session left, that address
+// opens the Arc Forge sign-in page. The Keycloak step is a silent trip
+// (routes/me-account.ts, /api/me/account/end) that ends the session from
+// the Worker, so no "sign out?" page shows. Without the Worker's Keycloak
+// secret, Keycloak's own logout page asks instead. Either way the browser
+// comes back to SIGNED_OUT while Access still lets it in.
 
 const SIGN_OUT = '/auth/sign-out'
 const SIGNED_OUT = '/auth/signed-out'
 // The public client that may come back to SIGNED_OUT (tofu/keycloak
 // me-account.tf).
 const CLIENT_ID = 'console-account'
-// The console's own cookies that hold a person's Keycloak token.
-const COOKIES = ['__Host-af-account', '__Host-af-account-flow']
+// The console's own cookies: the person's Keycloak token, its trip, and the
+// idle clock (session.ts).
+const COOKIES = [
+  '__Host-af-account',
+  '__Host-af-account-flow',
+  '__Host-af-session',
+]
+const END_TRIP = '/api/me/account/end'
 
 interface SignOutEnv {
   ACCESS_TEAM_DOMAIN: string
   KEYCLOAK_ISSUER?: string
+  KEYCLOAK_CLIENT_SECRET?: string
   CONSOLE_ORIGIN?: string
 }
 
@@ -57,6 +67,7 @@ export function handleSignOut(
   const access = accessLogout(origin, env.ACCESS_TEAM_DOMAIN)
   if (url.pathname === SIGNED_OUT || !env.KEYCLOAK_ISSUER)
     return to(access, true)
+  if (env.KEYCLOAK_CLIENT_SECRET) return to(END_TRIP, true)
   const q = new URLSearchParams({
     client_id: CLIENT_ID,
     post_logout_redirect_uri: `${origin}${SIGNED_OUT}`,

@@ -19,6 +19,9 @@ export type Identity = {
   // keycloak_auth_time, passed by the step-up login method only). The step-up must
   // be this fresh: Access alone could re-issue its token without Keycloak.
   authTime?: number
+  // When Access issued this token (claim iat), in seconds: a new Access
+  // sign-in starts the console's idle clock again (session.ts).
+  issuedAt?: number
   // This request came through the step-up Access app (path
   // /api/staff/high, a fresh sign-in) and the sign-in used a security key.
   // Set by index.ts, never from a claim. Staff big actions need it
@@ -106,6 +109,9 @@ export async function verifyAccess(
     Number.isSafeInteger(authTime) &&
     authTime > 0
       ? { authTime }
+      : {}),
+    ...(typeof payload.iat === 'number' && Number.isSafeInteger(payload.iat)
+      ? { issuedAt: payload.iat }
       : {}),
   }
 }

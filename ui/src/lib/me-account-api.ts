@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ApiError, demo, sendJson } from '@/lib/api'
+import { apiErrorOf, demo, sendJson } from '@/lib/api'
 
 // The person's own account (ui/worker/routes/me-account.ts). The Worker
 // reads it from Keycloak as the person; Keycloak never shows its own page.
@@ -111,9 +111,10 @@ export function useMeAccount() {
       // The short-lived token has run out: get a new one, with no page when
       // the person is still signed in, and come back here.
       if (res.status === 401) {
-        const { connect } = (await res.json().catch(() => ({}))) as {
-          connect?: string
-        }
+        const { connect } = (await res
+          .clone()
+          .json()
+          .catch(() => ({}))) as { connect?: string }
         // Go once. If the trip came back with no token (for example, the
         // sign-in pages are signed in as another person), going again loops
         // the page without end (Samuel, 24 Nov 2026). Then show the error
@@ -131,7 +132,7 @@ export function useMeAccount() {
           throw new NeedAccountSignIn()
         }
       }
-      if (!res.ok) throw new ApiError(res.status)
+      if (!res.ok) throw await apiErrorOf(res)
       clearConnect()
       return (await res.json()) as MeAccount
     },

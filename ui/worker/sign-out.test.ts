@@ -45,7 +45,18 @@ describe('sign out', () => {
     expect(cleared(res)).toEqual([
       '__Host-af-account',
       '__Host-af-account-flow',
+      '__Host-af-session',
     ])
+  })
+
+  it('with the Worker secret, ends Keycloak from the Worker (no "sign out?" page)', async () => {
+    const res = await get('/auth/sign-out', {
+      ...env(),
+      KEYCLOAK_CLIENT_SECRET: 'secret',
+    } as Env)
+    expect(res.status).toBe(302)
+    expect(res.headers.get('location')).toBe('/api/me/account/end')
+    expect(cleared(res)).toContain('__Host-af-session')
   })
 
   it('then ends the Access app and team sessions and opens the console', async () => {
