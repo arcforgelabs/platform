@@ -140,7 +140,7 @@ resource "vultr_instance" "probe" {
   # The probe's own first-boot user data: the role of a real box's tunnel
   # token. If cloud-init thinks the box is old, this never runs and the probe
   # stays on.
-  user_data = file("${path.module}/probe.yaml")
+  user_data = templatefile("${path.module}/probe.yaml.tftpl", {})
 }
 
 resource "time_sleep" "probe" {

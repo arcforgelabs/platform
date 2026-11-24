@@ -9,6 +9,15 @@ users: []
 disable_root: true
 ssh_pwauth: false
 write_files:
+  # No password and no root sign-in, though the builder has no key and no
+  # inbound path. A box from the image writes its own file at first boot.
+  - path: /etc/ssh/sshd_config.d/10-arcforge.conf
+    permissions: "0644"
+    owner: root:root
+    content: |
+      PermitRootLogin no
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
   - path: /run/arcforge-image.sh
     permissions: "0700"
     owner: root:root
