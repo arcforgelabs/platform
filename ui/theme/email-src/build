@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 html=$(npx -y mjml@4.15.3 email-src/layout.mjml -s --config.validationLevel=strict --config.minify=false --config.keepComments=false)
 {
   echo '<#-- Generated from email-src/layout.mjml by email-src/build. Do not edit by hand. -->'
-  echo '<#macro emailLayout title="" button="" link="" note="">'
+  echo '<#macro emailLayout title="" button="" link="">'
   echo '<#assign body><#nested></#assign>'
   printf '%s\n' "$html" | grep -v '^<!-- FILE: '
   echo '</#macro>'
