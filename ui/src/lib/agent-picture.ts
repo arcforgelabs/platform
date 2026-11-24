@@ -2,7 +2,8 @@ import { useSyncExternalStore } from 'react'
 
 // The picture on each agent card, chosen in Settings, Appearance, and kept on
 // this device as the theme is (Samuel, 24 Nov 2026). Pixel, the mascot with
-// hover rain, is the default.
+// hover rain, is the default. Two picture options sit beside it: ASCII blobs
+// can drift, and the pixel card can sit on the tint or on black.
 export const AGENT_PICTURES = [
   'ascii',
   'pixel',
@@ -11,39 +12,62 @@ export const AGENT_PICTURES = [
 ] as const
 export type AgentPicture = (typeof AGENT_PICTURES)[number]
 
-const KEY = 'agent-picture'
-const listeners = new Set<() => void>()
+export const BLOB_MOTIONS = ['still', 'drift'] as const
+export type BlobMotion = (typeof BLOB_MOTIONS)[number]
 
-function read(): AgentPicture {
-  try {
-    const v = localStorage.getItem(KEY)
-    return AGENT_PICTURES.includes(v as AgentPicture)
-      ? (v as AgentPicture)
-      : 'pixel'
-  } catch {
-    return 'pixel'
+export const CARD_BACKGROUNDS = ['tint', 'black'] as const
+export type CardBackground = (typeof CARD_BACKGROUNDS)[number]
+
+// One choice kept in localStorage, shared by every component that reads it.
+function deviceSetting<T extends string>(
+  key: string,
+  values: readonly T[],
+  fallback: T
+) {
+  const listeners = new Set<() => void>()
+  let current: T | undefined
+  const read = (): T => {
+    try {
+      const v = localStorage.getItem(key)
+      return values.includes(v as T) ? (v as T) : fallback
+    } catch {
+      return fallback
+    }
   }
+  const set = (v: T) => {
+    try {
+      localStorage.setItem(key, v)
+    } catch {
+      // The choice then lasts until the page reloads.
+    }
+    current = v
+    listeners.forEach((l) => l())
+  }
+  const use = (): T =>
+    useSyncExternalStore(
+      (l) => {
+        listeners.add(l)
+        return () => listeners.delete(l)
+      },
+      () => (current ??= read()),
+      () => fallback
+    )
+  return [use, set] as const
 }
 
-export function setAgentPicture(v: AgentPicture) {
-  try {
-    localStorage.setItem(KEY, v)
-  } catch {
-    // The choice then lasts until the page reloads.
-  }
-  current = v
-  listeners.forEach((l) => l())
-}
-
-let current: AgentPicture | undefined
-
-export function useAgentPicture(): AgentPicture {
-  return useSyncExternalStore(
-    (l) => {
-      listeners.add(l)
-      return () => listeners.delete(l)
-    },
-    () => (current ??= read()),
-    () => 'pixel'
+export const [useAgentPicture, setAgentPicture] = deviceSetting<AgentPicture>(
+  'agent-picture',
+  AGENT_PICTURES,
+  'pixel'
+)
+export const [useBlobMotion, setBlobMotion] = deviceSetting<BlobMotion>(
+  'agent-picture-blobs',
+  BLOB_MOTIONS,
+  'still'
+)
+export const [useCardBackground, setCardBackground] =
+  deviceSetting<CardBackground>(
+    'agent-card-background',
+    CARD_BACKGROUNDS,
+    'tint'
   )
-}

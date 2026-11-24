@@ -37,11 +37,28 @@ describe('Appearance', () => {
     await expect
       .element(s.getByRole('radio', { name: /OpenClaw picture/ }))
       .toBeDisabled()
+    // Pixel cards sit on the tint, or on black.
+    await userEvent.click(s.getByRole('tab', { name: 'Black' }))
+    expect(localStorage.getItem('agent-card-background')).toBe('black')
+    await expect
+      .element(s.getByRole('tab', { name: 'Drift' }))
+      .not.toBeInTheDocument()
     await userEvent.click(s.getByRole('radio', { name: 'ASCII art' }))
     await expect
       .element(s.getByRole('radio', { name: 'ASCII art' }))
       .toHaveAttribute('aria-checked', 'true')
     expect(localStorage.getItem('agent-picture')).toBe('ascii')
-    localStorage.removeItem('agent-picture')
+    // ASCII blobs can drift.
+    await userEvent.click(s.getByRole('tab', { name: 'Drift' }))
+    expect(localStorage.getItem('agent-picture-blobs')).toBe('drift')
+    await userEvent.click(s.getByRole('tab', { name: 'Still' }))
+    await userEvent.click(s.getByRole('radio', { name: 'Pixel art' }))
+    await userEvent.click(s.getByRole('tab', { name: 'Tint' }))
+    for (const key of [
+      'agent-picture',
+      'agent-picture-blobs',
+      'agent-card-background',
+    ])
+      localStorage.removeItem(key)
   })
 })

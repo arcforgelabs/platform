@@ -3,7 +3,12 @@ import { Link } from '@tanstack/react-router'
 import { ArchiveRestore, Ellipsis, RefreshCw, Shield } from 'lucide-react'
 import { toast } from 'sonner'
 import { agentPalette } from '@/lib/agent-palette'
-import { type AgentPicture, useAgentPicture } from '@/lib/agent-picture'
+import {
+  type AgentPicture,
+  useAgentPicture,
+  useBlobMotion,
+  useCardBackground,
+} from '@/lib/agent-picture'
 import { type Claw } from '@/lib/api'
 import { useUpdateClaw } from '@/lib/backups-api'
 import { useBackups } from '@/lib/console-api'
@@ -91,6 +96,10 @@ function CardPicture({
   children: React.ReactNode
 }) {
   const lobster = picture === 'lobsterdex'
+  const drift = useBlobMotion() === 'drift'
+  // The pixel card sits on the accent tint, or on black (Samuel's two
+  // background options, 24 Nov 2026).
+  const black = useCardBackground() === 'black'
   return (
     <div
       style={
@@ -108,7 +117,9 @@ function CardPicture({
         lobster
           ? ''
           : picture === 'pixel'
-            ? 'bg-primary/10 text-primary'
+            ? black
+              ? 'bg-neutral-950 text-primary'
+              : 'bg-primary/10 text-primary'
             : 'bg-primary/5 text-primary/70',
         row ? 'h-20 shrink-0 sm:h-auto sm:w-28' : tall ? 'h-56' : 'h-36'
       )}
@@ -132,6 +143,7 @@ function CardPicture({
       ) : (
         <AsciiArt
           seed={claw.name}
+          drift={drift}
           className='absolute inset-0 flex items-center justify-center [mask-image:radial-gradient(ellipse_at_center,black_55%,transparent_100%)]'
         />
       )}
