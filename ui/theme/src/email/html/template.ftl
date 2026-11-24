@@ -1,5 +1,5 @@
 <#-- Generated from email-src/layout.mjml by email-src/build. Do not edit by hand. -->
-<#macro emailLayout title="" button="" link="">
+<#macro emailLayout title="" button="" link="" note="">
 <#assign body><#nested></#assign>
 <!doctype html>
 <html lang="en" dir="auto" xmlns="http://www.w3.org/1999/xhtml" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">
@@ -195,7 +195,9 @@
                     </#if>
                     <tr>
                       <td align="center" class="m" style="font-size:0px;padding:24px 40px 0;word-break:break-word;">
-                        <div style="font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;font-size:14px;line-height:20px;text-align:center;color:#6b6b6b;">${msg("arcIgnore")}</div>
+                        <div style="font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;font-size:14px;line-height:20px;text-align:center;color:#6b6b6b;">
+                          <#if note?has_content>${note}<br /></#if>${msg("arcIgnore")}
+                        </div>
                       </td>
                     </tr>
                   </tbody>

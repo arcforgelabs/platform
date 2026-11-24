@@ -121,7 +121,7 @@ test('a new account, its Owner, an Admin and a box user', async ({
     for (const part of [mail.Subject, mail.Text, mail.HTML])
       expect(part).not.toContain(`(${made.id})`)
     expect(mail.Text).toContain(`join the "${made.name}" account on Arc Forge`)
-    expect(mail.Text).toContain('This link works for 1 day.')
+    expect(mail.Text).toContain('For your security, this link expires in 1 day.')
     expect(mail.HTML).toContain(`Join ${made.name}`)
     const page = await freshPage(browser)
     await accept(page, mail.link)
