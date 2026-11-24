@@ -17,7 +17,10 @@ import { sectionOf } from './data/sidebar-data'
 // 3.5rem wide so the full AF fits. A click on it
 // opens the sidebar again, and a tooltip says so. When a section shows its
 // second sidebar, the collapse button moves to the head of that sidebar, at
-// the far edge of the two, as in the Blacksmith console.
+// the far edge of the two, as in the Blacksmith console. On the rail the AF
+// sits in a centred 40 px square (its hover shape), pulled 4 px left so the AF
+// stays where the open word mark has it (Samuel, 24 Nov 2026: the hover box
+// was a tall strip with the AF on its left edge).
 export function AppTitle() {
   const { setOpenMobile, state, isMobile, toggleSidebar } = useSidebar()
   const inSection = useLocation({ select: (l) => !!sectionOf(l.pathname) })
@@ -31,7 +34,7 @@ export function AppTitle() {
               <button
                 type='button'
                 onClick={toggleSidebar}
-                className='flex h-12 w-full items-center rounded-md text-strong outline-hidden hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring'
+                className='-ms-1 flex size-10 items-center justify-center rounded-md text-strong outline-hidden hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring'
               >
                 <ArcForgeWordmarkAF aria-hidden className='h-8 w-auto' />
                 <span className='sr-only'>Expand sidebar</span>
