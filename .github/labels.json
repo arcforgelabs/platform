@@ -272,6 +272,11 @@
       "description": "OpenTofu stack tofu/vultr-identities"
     },
     {
+      "name": "stack: box-images",
+      "color": "c2e0c6",
+      "description": "OpenTofu stack tofu/box-images"
+    },
+    {
       "name": "stack: chatwoot-host",
       "color": "c2e0c6",
       "description": "OpenTofu stack tofu/chatwoot-host"

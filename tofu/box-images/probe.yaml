@@ -1,0 +1,20 @@
+#cloud-config
+# The probe's own first boot (tofu/box-images). It proves three things, then
+# powers off: cloud-init ran this user data on a box from the image, the box
+# made its own SSH host keys and machine ID, and the image's software is
+# there. A failed check leaves the probe on, and the apply stops.
+users: []
+disable_root: true
+ssh_pwauth: false
+runcmd:
+  - - bash
+    - -euc
+    - |
+      test -s /etc/arcforge/box-image
+      test -s /etc/machine-id
+      ls /etc/ssh/ssh_host_ed25519_key >/dev/null
+      command -v node gh docker git >/dev/null
+      test -x /home/linuxbrew/.linuxbrew/bin/brew
+      runuser -l openclaw -c 'command -v openclaw' >/dev/null
+      cloud-init status --long >/var/log/box-image-probe.log 2>&1 || true
+      poweroff
