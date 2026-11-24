@@ -83,7 +83,7 @@ class TeamProfile(unittest.TestCase):
             self.assertTrue((root / 'yes.seen').exists())
             self.assertTrue((root / 'no.seen').exists())
 
-    def test_startup_guard_is_root_owned_and_has_no_home_fallback(self):
+    def test_startup_guard_waits_beside_the_stock_unit_and_has_no_home_fallback(self):
         import configparser
         tasks = yaml.safe_load((ROLE/'tasks/team-service.yml').read_text())
         copy = next(task['ansible.builtin.copy'] for task in tasks if 'ansible.builtin.copy' in task)
@@ -92,8 +92,17 @@ class TeamProfile(unittest.TestCase):
         self.assertEqual(unit['Service']['MemoryMax'], '24G')
         self.assertEqual(unit['Service']['MemorySwapMax'], '1G')
         self.assertEqual(unit['Service']['Environment'], '"TMPDIR=/home/openclaw/tmp"')
-        self.assertEqual(copy['owner'], 'root')
+        # platform#1739: stock OpenClaw admits only drop-ins it owns beside its unit
+        # before the first service install; a root-owned /etc drop-in stops onboarding.
+        self.assertEqual(copy['dest'], '{{ openclaw_gateway_home }}/.config/systemd/user/openclaw-gateway.service.d/20-team-storage.conf')
+        self.assertEqual(copy['owner'], '{{ openclaw_gateway_user }}')
         self.assertEqual(copy['mode'], '0644')
+        old = next(task['ansible.builtin.file'] for task in tasks
+                   if task.get('ansible.builtin.file', {}).get('state') == 'absent')
+        self.assertEqual(old['path'], '/etc/systemd/user/openclaw-gateway.service.d')
+        names = [task['name'] for task in tasks]
+        self.assertLess(names.index('Refuse service starts without the real Btrfs worktree mount'),
+                        names.index('Remove the old root-owned team drop-in'))
         self.assertEqual(unit['Unit']['ConditionPathIsMountPoint'], '/srv/openclaw-worktrees')
         self.assertEqual(unit['Service']['ExecStartPre'], '/usr/bin/findmnt --noheadings --mountpoint /srv/openclaw-worktrees --types btrfs')
 

@@ -15,17 +15,30 @@
     group: "{{ openclaw_gateway_user }}"
     mode: "0700"
 
-- name: Make the root-owned team service drop-in directory
+# The drop-in sits beside the stock unit, owned by the service user. Stock
+# OpenClaw (2026.11.6+) fingerprints drop-ins that wait in the unit's own
+# `.d` folder before its first service install. A root-owned drop-in in
+# /etc/systemd/user is a foreign-owned definition to OpenClaw: systemd shows
+# it only after the first unit is written, so first onboarding stopped with
+# "Managed service artifacts changed during publication" (platform#1739).
+# Root ownership gave no real guard: the same user owns the unit and can
+# shadow an /etc drop-in by name from its own systemd folder.
+- name: Make the service user's systemd folders for the team drop-in
   ansible.builtin.file:
-    path: /etc/systemd/user/openclaw-gateway.service.d
+    path: "{{ item }}"
     state: directory
-    owner: root
-    group: root
-    mode: "0755"
+    owner: "{{ openclaw_gateway_user }}"
+    group: "{{ openclaw_gateway_user }}"
+    mode: "{{ item is search('/systemd') | ternary('0755', '0700') }}"
+  loop:
+    - "{{ openclaw_gateway_home }}/.config"
+    - "{{ openclaw_gateway_home }}/.config/systemd"
+    - "{{ openclaw_gateway_home }}/.config/systemd/user"
+    - "{{ openclaw_gateway_home }}/.config/systemd/user/openclaw-gateway.service.d"
 
 - name: Refuse service starts without the real Btrfs worktree mount
   ansible.builtin.copy:
-    dest: /etc/systemd/user/openclaw-gateway.service.d/20-team-storage.conf
+    dest: "{{ openclaw_gateway_home }}/.config/systemd/user/openclaw-gateway.service.d/20-team-storage.conf"
     content: |
       # Managed by the team profile; never create a fallback directory here.
       [Unit]
@@ -37,10 +50,18 @@
       MemorySwapMax=1G
       Environment="TMPDIR={{ openclaw_gateway_home }}/tmp"
       ExecStartPre=/usr/bin/findmnt --noheadings --mountpoint /srv/openclaw-worktrees --types btrfs
-    owner: root
-    group: root
+    owner: "{{ openclaw_gateway_user }}"
+    group: "{{ openclaw_gateway_user }}"
     mode: "0644"
   register: team_storage_unit
+
+# Boxes built before platform#1739 have the same guard in /etc. Remove that
+# copy only now that the user copy is in place, so no start runs unguarded.
+- name: Remove the old root-owned team drop-in
+  ansible.builtin.file:
+    path: /etc/systemd/user/openclaw-gateway.service.d
+    state: absent
+  register: team_storage_old_unit
 
 # Immediate, not a handler: the guard must apply before first onboarding starts a service.
 - name: Reload the service user's manager for the storage guard # noqa: no-handler
@@ -50,4 +71,4 @@
   become: true
   become_user: "{{ openclaw_gateway_user }}"
   environment: "{{ openclaw_gateway_env }}"
-  when: team_storage_unit is changed
+  when: team_storage_unit is changed or team_storage_old_unit is changed
