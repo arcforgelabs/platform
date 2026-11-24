@@ -1320,6 +1320,8 @@ var MATRIX = {
   // Open, read and answer support tickets (routes/tickets.ts). A User sees
   // only the tickets they opened; Owners and Admins see every ticket.
   "support.tickets": ["owner", "admin", "member"],
+  // What a box's agent may do with tickets (routes/ticket-access.ts).
+  "boxes.tickets.manage": ["owner", "admin"],
   // The account's sign-in rule (keycloak.ts): the Owner's choice.
   "signin.manage": ["owner"],
   // The card, the invoices and a cancel (Stripe customer portal).
@@ -23351,15 +23353,15 @@ var KeycloakDirectory = class _KeycloakDirectory {
     if (!BOX_ID.test(boxId)) throw new KeycloakError(404, "no such box");
     const org = await this.mustOrg(accountId);
     const out = /* @__PURE__ */ new Map();
-    for (const level2 of ["operate", "administer"]) {
-      const g = await this.group(org, `boxes/${boxId}/${level2}`);
+    for (const level3 of ["operate", "administer"]) {
+      const g = await this.group(org, `boxes/${boxId}/${level3}`);
       if (!g) continue;
       for (const u of await this.groupMembers(org, g))
-        out.set(u.id, { uid: u.id, email: u.email ?? "", level: level2 });
+        out.set(u.id, { uid: u.id, email: u.email ?? "", level: level3 });
     }
     return [...out.values()];
   }
-  async setBoxUser(accountId, boxId, uid, level2) {
+  async setBoxUser(accountId, boxId, uid, level3) {
     if (!BOX_ID.test(boxId)) throw new KeycloakError(404, "no such box");
     const org = await this.mustOrg(accountId);
     const groups = await this.memberGroups(org, uid);
@@ -23369,7 +23371,7 @@ var KeycloakDirectory = class _KeycloakDirectory {
       const path = `boxes/${boxId}/${l}`;
       const g = await this.ensureGroup(org, path);
       const at2 = `/${org.id}/groups/${g.id}/members/${encodeURIComponent(uid)}`;
-      if (l === level2) await this.ok(await this.call("PUT", at2), "set box user");
+      if (l === level3) await this.ok(await this.call("PUT", at2), "set box user");
       else if (inside.has(`/${path}`))
         await this.ok(await this.call("DELETE", at2), "unset box user");
     }
@@ -24424,10 +24426,10 @@ async function readLevel(request) {
   } catch {
     throw new BadRequest2('send {"level": "operate" | "administer"}');
   }
-  const level2 = body7?.level;
-  if (typeof body7 !== "object" || body7 === null || Object.keys(body7).some((k) => k !== "level") || !LEVELS.includes(level2))
+  const level3 = body7?.level;
+  if (typeof body7 !== "object" || body7 === null || Object.keys(body7).some((k) => k !== "level") || !LEVELS.includes(level3))
     throw new BadRequest2('send {"level": "operate" | "administer"}');
-  return level2;
+  return level3;
 }
 __name(readLevel, "readLevel");
 var BadRequest2 = class extends Error {
@@ -24506,20 +24508,20 @@ var handleBoxes = /* @__PURE__ */ __name(async (request, ctx) => {
       await queueUsers(ctx, accountId, boxId);
       return json({ box: boxId, uid, blocked: on, applied: false });
     }
-    const level2 = request.method === "PUT" ? await readLevel(request) : null;
-    if (level2 && await dir.inGroup(accountId, uid, blockedGroup))
+    const level3 = request.method === "PUT" ? await readLevel(request) : null;
+    if (level3 && await dir.inGroup(accountId, uid, blockedGroup))
       throw new ConflictError(
         "This person is on the box no-access list. Unblock them first."
       );
-    await dir.setBoxUser(accountId, boxId, uid, level2);
+    await dir.setBoxUser(accountId, boxId, uid, level3);
     await audit(
       ctx,
       accountId,
-      level2 ? `box.user.${level2}` : "box.user.remove",
+      level3 ? `box.user.${level3}` : "box.user.remove",
       `${boxId}/${uid}`
     );
     await queueUsers(ctx, accountId, boxId);
-    return json({ box: boxId, uid, level: level2, applied: false });
+    return json({ box: boxId, uid, level: level3, applied: false });
   } catch (e) {
     if (e instanceof BadRequest2) return json({ error: e.message }, 400);
     throw e;
@@ -25707,10 +25709,10 @@ __name(fail, "fail");
 function checkGrant(g, now = Date.now()) {
   if (!Object.prototype.hasOwnProperty.call(LEVELS2, g.level))
     fail("unknown level");
-  const level2 = LEVELS2[g.level];
-  if (g.lane !== level2.lane) fail("the level is not in this lane");
-  if (g.scope?.kind !== level2.scope)
-    fail(`the level needs ${level2.scope} scope`);
+  const level3 = LEVELS2[g.level];
+  if (g.lane !== level3.lane) fail("the level is not in this lane");
+  if (g.scope?.kind !== level3.scope)
+    fail(`the level needs ${level3.scope} scope`);
   if (!text4(g.scope.account, ACCOUNT3)) fail("invalid account id");
   if (g.scope.kind === "box" && !text4(g.scope.box, BOX4)) fail("invalid box id");
   if (!SOURCES[g.level].includes(g.source))
@@ -25794,14 +25796,14 @@ function decodeGrant(value, scope, now = Date.now()) {
   const parts = value.split("|");
   if (parts.length < 7 || parts[0] !== "1")
     throw new GrantError("invalid stored grant");
-  const [, level2, source, until, at2, uid] = parts;
+  const [, level3, source, until, at2, uid] = parts;
   const reason2 = parts.slice(6).join("|");
   if (!STORED_SOURCES.includes(source))
     throw new GrantError("invalid stored grant");
   const stored = scope.kind === "box" ? BOX_LEVELS : ACCOUNT_LEVELS;
-  if (!stored.includes(level2))
+  if (!stored.includes(level3))
     throw new GrantError("invalid stored grant");
-  const lvl = level2;
+  const lvl = level3;
   const grant = {
     lane: LEVELS2[lvl].lane,
     level: lvl,
@@ -26192,6 +26194,108 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
   }
 }, "handleTeam");
 
+// worker/ticket-access.ts
+var DEFAULT_ACCESS = {
+  own: "write",
+  for: "none",
+  boxes: {},
+  anyBox: "none",
+  account: "none"
+};
+var RANK = { none: 0, read: 1, write: 2 };
+var LEVELS3 = Object.keys(RANK);
+var BOX_ID3 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
+var MAX_BOXES = 50;
+function level2(value, what) {
+  if (value === void 0) return "none";
+  if (typeof value !== "string" || !LEVELS3.includes(value))
+    throw new HttpError(400, `${what} is none, read or write`);
+  return value;
+}
+__name(level2, "level");
+function parseAccess(value, accountBoxes2, self) {
+  const keys = ["own", "for", "boxes", "anyBox", "account"];
+  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some((k) => !keys.includes(k)))
+    throw new HttpError(400, `send {${keys.join(", ")}}`);
+  const v = value;
+  const boxes = {};
+  const raw = v.boxes ?? {};
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw))
+    throw new HttpError(400, "boxes is {<box ID>: {opened, for}}");
+  const entries = Object.entries(raw);
+  if (entries.length > MAX_BOXES)
+    throw new HttpError(400, `Name at most ${MAX_BOXES} boxes.`);
+  for (const [box2, b] of entries) {
+    if (!BOX_ID3.test(box2) || box2 === self || !accountBoxes2.has(box2))
+      throw new HttpError(400, `${box2} is not another box of this account`);
+    if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).some((k) => k !== "opened" && k !== "for"))
+      throw new HttpError(400, "each box is {opened, for}");
+    const e = b;
+    const entry = {
+      opened: level2(e.opened, "opened"),
+      for: level2(e.for, "for")
+    };
+    if (entry.opened !== "none" || entry.for !== "none") boxes[box2] = entry;
+  }
+  return {
+    own: level2(v.own, "own"),
+    for: level2(v.for, "for"),
+    boxes,
+    anyBox: level2(v.anyBox, "anyBox"),
+    account: level2(v.account, "account")
+  };
+}
+__name(parseAccess, "parseAccess");
+async function readAccess(db, box2) {
+  const row = await db.prepare("SELECT access FROM ticket_agent_access WHERE box_id = ?").bind(box2).first();
+  if (!row) return DEFAULT_ACCESS;
+  return { ...DEFAULT_ACCESS, ...JSON.parse(row.access) };
+}
+__name(readAccess, "readAccess");
+async function saveAccess(db, account2, box2, access, by, now = Date.now()) {
+  await db.prepare(
+    `INSERT INTO ticket_agent_access (box_id, account_id, access, updated_by, updated_at)
+       VALUES (?1, ?2, ?3, ?4, ?5)
+       ON CONFLICT (box_id) DO UPDATE SET access = ?3, updated_by = ?4, updated_at = ?5`
+  ).bind(box2, account2, JSON.stringify(access), by, now).run();
+}
+__name(saveAccess, "saveAccess");
+
+// worker/routes/ticket-access.ts
+var PATH3 = /^\/api\/claws\/([bc][0-9a-hjkmnp-tv-z]{5})\/ticket-access$/;
+var handleTicketAccess = /* @__PURE__ */ __name(async (request, ctx) => {
+  const m = PATH3.exec(ctx.url.pathname);
+  if (!m) return null;
+  if (!ctx.dir || !ctx.db) return json({ error: "not connected" }, 404);
+  const box2 = m[1];
+  const all = parseClaws(await ctx.claws.get("claws"));
+  const account2 = all.find((r) => r.name === box2 && r.account)?.account;
+  if (!account2) throw new HttpError(404, "not found");
+  const records = all.filter((r) => r.account === account2);
+  await authorizeBox(
+    ctx.dir,
+    ctx.identity,
+    account2,
+    box2,
+    "boxes.tickets.manage"
+  );
+  const boxes = records.filter((r) => r.name !== box2).map((r) => ({ id: r.name, label: r.label }));
+  if (request.method === "GET")
+    return json({ access: await readAccess(ctx.db, box2), boxes });
+  if (request.method !== "PUT")
+    return json({ error: "method not allowed" }, 405);
+  let value;
+  try {
+    value = await request.json();
+  } catch {
+    throw new HttpError(400, "send {own, for, boxes, anyBox, account}");
+  }
+  const access = parseAccess(value, new Set(boxes.map((b) => b.id)), box2);
+  await saveAccess(ctx.db, account2, box2, access, ctx.identity.uid);
+  await audit(ctx, account2, "box.ticket-access", box2);
+  return json({ access, boxes });
+}, "handleTicketAccess");
+
 // worker/support-tickets.ts
 var TICKET_ID = /^s[0-9a-hjkmnp-tv-z]{9}$/;
 var STATES = ["open", "waiting", "closed"];
@@ -26362,11 +26466,11 @@ var ACCOUNT4 = new RegExp(
   `^/api/accounts/(c[0-9a-hjkmnp-tv-z]{5})/tickets(?:/(${T})(/messages)?)?$`
 );
 var STAFF = new RegExp(`^/api/staff/tickets(?:/(${T})(/messages)?)?$`);
-var BOX_ID3 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
+var BOX_ID4 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
 var PICK_BOX = "Pick one of the account's agents, or none.";
 async function accountBox(ctx, account2, value) {
   if (value === void 0 || value === null || value === "") return null;
-  if (typeof value !== "string" || !BOX_ID3.test(value))
+  if (typeof value !== "string" || !BOX_ID4.test(value))
     throw new HttpError(400, PICK_BOX);
   const record = parseClaws(await ctx.claws.get("claws")).find(
     (r) => r.name === value && r.account === account2
@@ -26530,7 +26634,7 @@ __name(staffRoute, "staffRoute");
 
 // worker/runner.ts
 var UUID4 = "([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})";
-var BOX_ID4 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
+var BOX_ID5 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
 var SUPPORT_RECEIPT = new RegExp(
   `^/api/runner/support-receipt-1534(?:/${UUID4})?$`
 );
@@ -26829,7 +26933,7 @@ async function reportOrder(db, orderId, value) {
     throw new BadRequest4("state is building, built or halted");
   if (typeof stage !== "number" || !Number.isInteger(stage) || stage < 0 || stage > 9)
     throw new BadRequest4("stage is a whole number from 0 to 9");
-  if (boxId !== null && (typeof boxId !== "string" || !BOX_ID4.test(boxId)))
+  if (boxId !== null && (typeof boxId !== "string" || !BOX_ID5.test(boxId)))
     throw new BadRequest4("invalid box id");
   if (state === "built" && (boxId === null || stage !== 9))
     throw new BadRequest4("a built order names its box at stage 9");
@@ -27140,6 +27244,7 @@ var routes = [
   handleSupport,
   handleSupportAccess,
   handleTickets,
+  handleTicketAccess,
   handleBackups,
   handleDevices,
   handleMeAccount,
