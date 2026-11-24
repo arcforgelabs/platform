@@ -1315,6 +1315,8 @@ var MATRIX = {
   "boxes.backups.manage": ["owner", "admin"],
   // Approve, refuse or remove a computer on a box (routes/devices.ts).
   "boxes.devices.manage": ["owner", "admin"],
+  // The agent's mascot on its card (routes/appearance.ts).
+  "boxes.appearance.manage": ["owner", "admin"],
   // The account's sign-in rule (keycloak.ts): the Owner's choice.
   "signin.manage": ["owner"],
   // The card, the invoices and a cancel (Stripe customer portal).
@@ -23618,19 +23620,19 @@ var handleActivity = /* @__PURE__ */ __name(async (request, ctx) => {
       if (box2 && await blockedFrom(ctx.dir, id, box2, ctx.identity.uid))
         hidden.add(box2);
   }
-  const names = /* @__PURE__ */ new Map();
-  for (const p of await ctx.dir.members(id)) names.set(p.uid, p.name);
+  const names2 = /* @__PURE__ */ new Map();
+  for (const p of await ctx.dir.members(id)) names2.set(p.uid, p.name);
   const staff = /* @__PURE__ */ new Map();
   if (ctx.staffAccount && ctx.staffAccount !== id)
     for (const p of await ctx.dir.members(ctx.staffAccount))
       staff.set(p.uid, p.name.split(" ")[0]);
   return json({
     activity: rows2.filter((r) => !hidden.has(r.target.match(BOX_TARGET)?.[1] ?? "")).map((r) => {
-      const byStaff = r.action.startsWith("staff.") || STAFF_ACTIONS.has(r.action) || staff.has(r.actor_uid) && !names.has(r.actor_uid);
-      const who = byStaff ? `Arc Forge support${staff.get(r.actor_uid) ? ` (${staff.get(r.actor_uid)})` : ""}` : names.get(r.actor_uid) ?? "A former member";
+      const byStaff = r.action.startsWith("staff.") || STAFF_ACTIONS.has(r.action) || staff.has(r.actor_uid) && !names2.has(r.actor_uid);
+      const who = byStaff ? `Arc Forge support${staff.get(r.actor_uid) ? ` (${staff.get(r.actor_uid)})` : ""}` : names2.get(r.actor_uid) ?? "A former member";
       const target = r.target.replace(
         /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g,
-        (uid) => names.get(uid) ?? uid
+        (uid) => names2.get(uid) ?? uid
       );
       return {
         at: r.at,
@@ -23849,6 +23851,41 @@ async function claimAdoptedOrders(db, uid, accounts, dir) {
   }
 }
 __name(claimAdoptedOrders, "claimAdoptedOrders");
+
+// worker/routes/appearance.ts
+var MASCOT = /^\/api\/claws\/([bc][0-9a-hjkmnp-tv-z]{5})\/mascot$/;
+var names = new Set(Object.keys(mascots_default));
+var handleAppearance = /* @__PURE__ */ __name(async (request, ctx) => {
+  const m = MASCOT.exec(ctx.url.pathname);
+  if (!m) return null;
+  if (request.method !== "PUT")
+    return json({ error: "method not allowed" }, 405);
+  if (!ctx.db || !ctx.dir) return json({ error: "not connected" }, 404);
+  const record = parseClaws(await ctx.claws.get("claws")).find(
+    (r) => r.name === m[1] && r.account
+  );
+  if (!record) throw new HttpError(404, "not found");
+  await authorizeBox(
+    ctx.dir,
+    ctx.identity,
+    record.account,
+    record.name,
+    "boxes.appearance.manage"
+  );
+  let value;
+  try {
+    value = await request.json();
+  } catch {
+    value = null;
+  }
+  const mascot = typeof value === "object" && value !== null && !Array.isArray(value) && Object.keys(value).length === 1 ? value.mascot : void 0;
+  if (typeof mascot !== "string" || !names.has(mascot))
+    return json({ error: 'send {"mascot": <one of the mascot names>}' }, 400);
+  const done2 = await ctx.db.prepare("UPDATE agent_appearance SET mascot = ?1 WHERE box_id = ?2").bind(mascot, record.name).run();
+  if (!done2.meta.changes) return json({ error: "not found" }, 404);
+  await audit(ctx, record.account, "box.mascot", `${record.name}/${mascot}`);
+  return json({ mascot });
+}, "handleAppearance");
 
 // worker/routes/backups.ts
 var BOX = "([bc][0-9a-hjkmnp-tv-z]{5})";
@@ -26764,7 +26801,8 @@ var routes = [
   handleBackups,
   handleDevices,
   handleMeAccount,
-  handleLocalGateways
+  handleLocalGateways,
+  handleAppearance
 ];
 var MAX_BODY2 = 8 * 1024;
 var MAX_IMPORT_DONE_BODY = 32 * 1024;
