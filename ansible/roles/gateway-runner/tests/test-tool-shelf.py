@@ -448,7 +448,7 @@ class ToolShelf(unittest.TestCase):
             {"sbin/platform-reviewed-apply", "sbin/platform-order-setup", "sbin/platform-customer-gateway",
              "libexec/platform-runner/platform-order-runner"},
         )
-        self.assertEqual(host.current(), "2b9e0db5bb333d06f22beaf69de73eafc69426a9")
+        self.assertEqual(host.current(), "62b3599998c248e294c36f6b2091f27fa76bb626")
         self.assertIn(b"EXACT", host.shelf(host.current(), next(
             item for item in tools if item['dest'] == 'platform-reviewed-apply')).read_bytes())
         self.assertEqual(pin.read_bytes(), old_pin)
