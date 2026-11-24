@@ -2,12 +2,12 @@ import { useEffect } from 'react'
 import { getRouteApi } from '@tanstack/react-router'
 import { Unlink } from 'lucide-react'
 import { toast } from 'sonner'
-import { ApiError } from '@/lib/api'
 import {
   type MeAccount,
   actionUrl,
   useMeAccount,
   connectMeAccount,
+  NeedAccountSignIn,
   useSignOutDevice,
   useUnlink,
 } from '@/lib/me-account-api'
@@ -298,7 +298,7 @@ export function SettingsSecurity() {
   const { done } = route.useSearch()
   const navigate = route.useNavigate()
   const { data, error, isError, isPending } = useMeAccount()
-  const signIn = error instanceof ApiError && error.status === 401
+  const signIn = error instanceof NeedAccountSignIn
 
   useEffect(() => {
     if (!done) return
