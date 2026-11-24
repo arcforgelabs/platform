@@ -31,6 +31,13 @@ The owner creates:
   service token (non-identity, 1 h), a tunnel ingress to `ssh://localhost:2222`
   before the catch-all 404, a third CNAME and an Access short-lived SSH
   certificate CA (public key output).
+- Hooks host (`hooks_hostname`, every customer box): a proxied CNAME with no
+  Access app, because suppliers cannot pass Access. The name alone has no
+  ingress rule, so every request to it ends at the catch-all 404 in the
+  tunnel and reaches no service on the box. `hook_routes` adds one exact path
+  `^/<supplier>/webhook$` to localhost:18789 for each supplier plugin that is
+  on (for example `["hubspot"]`); that plugin checks each request's supplier
+  signature before it acts.
 - Support access (`support_until`): internal callers pass `"always"`, and
   the support policy is on the UI and SSH apps. Customer callers pass the
   end of the customer's grant (RFC 3339): the support policy is on the SSH

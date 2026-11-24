@@ -144,6 +144,12 @@ variable "os_id" {
 
 variable "hubspot" {
   type        = bool
-  description = "The box file says hubspot: true: add the <box id>-hooks host for HubSpot's signed webhooks."
+  description = "The box file says hubspot: true: route ^/hubspot/webhook$ on the <box id>-hooks host to the Gateway."
   default     = false
+}
+
+variable "hooks_host" {
+  type        = bool
+  description = "The <box id>-hooks host (DNS name only, no route unless a webhook plugin is on). True for every box; false only in a box file whose rollout has not run yet."
+  default     = true
 }
