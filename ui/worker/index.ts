@@ -41,6 +41,7 @@ import { handleBilling } from './routes/billing'
 import { boxesOn, handleBoxes } from './routes/boxes'
 import { json, type Route, type RouteContext } from './routes/context'
 import { handleCredits } from './routes/credits'
+import { handleDevices } from './routes/devices'
 import { handleGrants } from './routes/grants'
 import { handleLocalGateways } from './routes/local-gateways'
 import { handleMeAccount } from './routes/me-account'
@@ -98,6 +99,7 @@ const routes: Route[] = [
   handleBoxes,
   handleSupport,
   handleBackups,
+  handleDevices,
   handleMeAccount,
   handleLocalGateways,
 ]

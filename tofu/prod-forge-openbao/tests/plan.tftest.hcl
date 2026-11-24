@@ -7,6 +7,12 @@ mock_provider "linode" {
   mock_resource "linode_firewall" {
     defaults = { id = "1000002" }
   }
+  mock_resource "linode_instance" {
+    defaults = { id = "1000003" }
+  }
+  mock_resource "linode_placement_group" {
+    defaults = { id = "1000004" }
+  }
 }
 mock_provider "tailscale" {}
 
@@ -78,6 +84,27 @@ run "drill_label" {
   assert {
     condition     = length(linode_instance.unseal) == 0 && length(tailscale_tailnet_key.unseal) == 0 && length(linode_instance.raft_node) == 0 && length(tailscale_tailnet_key.raft_node) == 0 && length(linode_firewall.raft_node) == 0
     error_message = "The drill workspace never makes an unseal box."
+  }
+  assert {
+    condition     = length(linode_placement_group.voters) == 0 && length(linode_placement_group_assignment.voter) == 0
+    error_message = "The drill host joins no placement group: the group is for the live voters only."
+  }
+}
+
+run "voter_spread" {
+  command = plan
+
+  assert {
+    condition     = linode_placement_group.voters[0].placement_group_type == "anti_affinity:local" && linode_placement_group.voters[0].placement_group_policy == "strict" && linode_placement_group.voters[0].region == "ap-southeast"
+    error_message = "One strict anti-affinity group in Sydney: no host carries two voters."
+  }
+  assert {
+    condition     = toset(keys(linode_placement_group_assignment.voter)) == toset(["prod-forge-openbao", "prod-forge-openbao-2", "prod-forge-openbao-3", "prod-forge-openbao-4", "prod-forge-openbao-5"])
+    error_message = "All five voters join the group, and nothing else (Sydney allows five in a strict group)."
+  }
+  assert {
+    condition     = linode_instance.openbao.placement_group_externally_managed == true && alltrue([for v in linode_instance.raft_node : v.placement_group_externally_managed == true])
+    error_message = "The assignment resources own membership, so a group change never replaces a voter."
   }
 }
 

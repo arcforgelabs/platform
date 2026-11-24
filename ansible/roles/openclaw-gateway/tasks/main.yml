@@ -15,6 +15,14 @@
   when: openclaw_gateway_backup_job | length > 0
   tags: [backup-jobs, never]
 
+# A device job (platform-customer-gateway device-list, device-approve,
+# device-reject, device-remove): stock pairing calls only. Only those modes
+# give this tag.
+- name: Device job the console asked for
+  ansible.builtin.import_tasks: device-jobs.yml
+  when: openclaw_gateway_device_job | length > 0
+  tags: [device-jobs, never]
+
 # Update OpenClaw (platform-customer-gateway update): only that mode gives
 # this tag. Before config, so our box settings are written on the new version.
 - name: Update OpenClaw, as the console asked
