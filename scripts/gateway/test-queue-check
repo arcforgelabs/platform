@@ -91,6 +91,22 @@ class QueueCheckTests(unittest.TestCase):
         rec["job"][1]["commands"].append("sudo -n platform-openbao unseal-init <main>")
         self.assertEqual(job(rec, "unseal-playbook", approval, NEW, None, NOW, other)[0], qc.PAUSE)
 
+    def test_a_job_pinned_by_its_wire_runs_at_its_pin_after_main_moves(self):
+        # #1676, 24 Nov 2026: the device approval covered the wire at its pin, but the
+        # check used a newer main as --head, so the approved run stopped.
+        rec = record()
+        rec["job"][1]["wire"] = "1585 roboforge-repair-output-c235hc " + MAIN
+        approval = qc.go(rec, "go queue 700 with deletes prod-monitoring-93464052", MAIN, NOW)
+        other = lambda base, head, paths: []
+        self.assertEqual(job(rec, "unseal-playbook", approval, MAIN, None, NOW, other)[0], qc.RUN)
+        code, reason = job(rec, "unseal-playbook", approval, NEW, None, NOW, other)
+        self.assertEqual(code, qc.STOP)
+        self.assertIn("pass --head " + MAIN, reason)
+        # A 64-character digest in a wire is not a commit pin.
+        rec["job"][1]["wire"] = "sitting - " + "c" * 64
+        approval = qc.go(rec, "go queue 700 with deletes prod-monitoring-93464052", MAIN, NOW)
+        self.assertEqual(job(rec, "unseal-playbook", approval, NEW, None, NOW, other)[0], qc.RUN)
+
     def test_window_go_skips_the_files_check_and_ends_on_time(self):
         rec = record("window")
         with self.assertRaisesRegex(qc.Refused, "window mode"):

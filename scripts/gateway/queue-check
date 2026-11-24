@@ -4,7 +4,7 @@
     queue-check preflight <record>
     queue-check go <record> "<typed line>" --main <40-character main commit> [--ask]
     queue-check auto <record> --main <40-character main commit>
-    queue-check job <record> <job id> --approval <go output> --head <newest main> [--plan ADD,CHANGE,DESTROY]
+    queue-check job <record> <job id> --approval <go output> --head <newest main, or the job's wire pin> [--plan ADD,CHANGE,DESTROY]
     queue-check reads <record> <job id> [<job id> ...] --approval <go output>
     queue-check sitting <record> --approval <go output>
 
@@ -43,7 +43,8 @@ scopes miss a scope that its resources need (SCOPE_NEEDS). Run it before the ask
 go prints the approval as JSON: post it on the queue issue and keep it for `job`.
 job exits 0 to run, 3 to pause (ask a new go for this job), 4 to stop (nothing runs).
 In both modes --head is the 40-character main commit checked now: the go's base or
-later, and on origin/main (git fetch origin main first). Exit 0 names it, and the job
+later, and on origin/main (git fetch origin main first). A job whose wire names a
+commit runs at that commit: --head must be it, even after main moves. Exit 0 names it, and the job
 runs exactly that commit: each gateway script takes it in place of "main", and
 platform-tofu apply and destroy-target take it as their last argument (they fetch
 it themselves and never run the checkout). A platform-tofu plan still runs the
@@ -332,6 +333,13 @@ def job(rec: dict, jid: str, approval: dict, head: str, plan, now: datetime.date
     # an older commit would undo reviewed fixes under the same go.
     if not SHA.fullmatch(head):
         return STOP, "--head is the 40-character newest main"
+    # A named-go job whose wire names its commit runs exactly that commit: the sitting
+    # and Samuel's device approval cover that wire only (#1676, 24 Nov 2026: a newer
+    # main as --head stopped an approved run). Check the job at its pin, not at main.
+    pinned = re.findall(r"(?<![0-9a-f])[0-9a-f]{40}(?![0-9a-f])", j["wire"]) if isinstance(j.get("wire"), str) else []
+    if len(set(pinned)) == 1 and head != pinned[0]:
+        return STOP, (f"job {jid} is pinned to {pinned[0][:12]} by its wire: "
+                      f"pass --head {pinned[0]} (a newer main does not change a pinned job)")
     if not ancestor(approval["base"], head):
         return STOP, f"--head {head[:12]} is not the go's base {approval['base'][:12]} or later"
     if not ancestor(head, main_ref):
