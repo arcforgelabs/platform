@@ -24785,6 +24785,7 @@ async function start(ctx, key, now, opts) {
     code_challenge: await challengeOf(flow.verifier),
     code_challenge_method: "S256"
   });
+  if (ctx.identity.email) q.set("login_hint", ctx.identity.email);
   if (opts.silent) q.set("prompt", "none");
   if (opts.action) q.set("kc_action", opts.action);
   return new Response(null, {
@@ -24843,7 +24844,21 @@ async function done(request, ctx, key, now) {
   const body6 = await res.json();
   const token = body6.access_token ?? "";
   const sub = subOf(token);
-  if (!sub || sub !== ctx.identity.uid) return back("error", [clearFlow]);
+  if (!sub) return back("error", [clearFlow]);
+  if (sub !== ctx.identity.uid) {
+    if (body6.refresh_token)
+      await fetch(
+        issuerUrl(ctx.meAccount.issuer, "/protocol/openid-connect/logout"),
+        {
+          method: "POST",
+          body: new URLSearchParams({
+            client_id: CLIENT_ID,
+            refresh_token: body6.refresh_token
+          })
+        }
+      ).catch(() => void 0);
+    return back("other-person", [clearFlow]);
+  }
   const seconds = Math.max(0, Math.min(300, (body6.expires_in ?? 0) - 10));
   const held2 = { token, sub, exp: now + seconds * 1e3 };
   return back(shown, [
@@ -25168,11 +25183,11 @@ var handleStepUp = /* @__PURE__ */ __name(async (request, ctx) => {
     ctx.identity,
     "staff.boxes.build"
   );
-  const to = ctx.url.searchParams.get("to") ?? "";
+  const to2 = ctx.url.searchParams.get("to") ?? "";
   return new Response(null, {
     status: 302,
     headers: {
-      location: BACK.test(to) && !to.startsWith("//") ? to : "/staff",
+      location: BACK.test(to2) && !to2.startsWith("//") ? to2 : "/staff",
       "cache-control": "no-store"
     }
   });
@@ -25853,6 +25868,45 @@ async function finishUpload(db, exports, id, value) {
 }
 __name(finishUpload, "finishUpload");
 
+// worker/sign-out.ts
+var SIGN_OUT = "/auth/sign-out";
+var SIGNED_OUT = "/auth/signed-out";
+var CLIENT_ID2 = "console-account";
+var COOKIES = ["__Host-af-account", "__Host-af-account-flow"];
+function accessLogout(origin, teamDomain) {
+  const team2 = `${teamDomain.replace(/\/+$/, "")}/cdn-cgi/access/logout?returnTo=${encodeURIComponent(`${origin}/`)}`;
+  return `/cdn-cgi/access/logout?returnTo=${encodeURIComponent(team2)}`;
+}
+__name(accessLogout, "accessLogout");
+function to(location, clear) {
+  const headers2 = new Headers({ location, "cache-control": "no-store" });
+  if (clear)
+    for (const name of COOKIES)
+      headers2.append(
+        "set-cookie",
+        `${name}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`
+      );
+  return new Response(null, { status: 302, headers: headers2 });
+}
+__name(to, "to");
+function handleSignOut(request, env) {
+  const url = new URL(request.url);
+  if (url.pathname !== SIGN_OUT && url.pathname !== SIGNED_OUT) return null;
+  if (request.method !== "GET")
+    return new Response(null, { status: 405, headers: { allow: "GET" } });
+  const origin = env.CONSOLE_ORIGIN || url.origin;
+  const access = accessLogout(origin, env.ACCESS_TEAM_DOMAIN);
+  if (url.pathname === SIGNED_OUT || !env.KEYCLOAK_ISSUER)
+    return to(access, true);
+  const q = new URLSearchParams({
+    client_id: CLIENT_ID2,
+    post_logout_redirect_uri: `${origin}${SIGNED_OUT}`
+  });
+  const issuer = env.KEYCLOAK_ISSUER.replace(/\/+$/, "");
+  return to(`${issuer}/protocol/openid-connect/logout?${q}`, true);
+}
+__name(handleSignOut, "handleSignOut");
+
 // worker/support-desk.ts
 var SUPPORT_DESK_PAGE = "/desk-panel";
 function deskOrigin(env) {
@@ -26065,7 +26119,7 @@ var index_default = {
     const url = new URL(request.url);
     let res;
     try {
-      res = url.pathname.startsWith("/api/runner/") ? await handleRunner(request, env) : url.pathname.startsWith("/api/") ? await handleApi(request, env) : url.pathname.startsWith("/checkout/") || url.pathname === "/webhooks/stripe" ? await handleCheckout(
+      res = url.pathname.startsWith("/auth/") ? handleSignOut(request, env) ?? await env.ASSETS.fetch(request) : url.pathname.startsWith("/api/runner/") ? await handleRunner(request, env) : url.pathname.startsWith("/api/") ? await handleApi(request, env) : url.pathname.startsWith("/checkout/") || url.pathname === "/webhooks/stripe" ? await handleCheckout(
         request,
         env,
         directoryFrom(env) ?? void 0
