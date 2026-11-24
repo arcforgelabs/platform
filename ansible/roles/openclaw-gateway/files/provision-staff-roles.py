@@ -10,8 +10,10 @@ import argparse
 import json
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
+import time
 
 
 def assignments(identity, profiles):
@@ -59,6 +61,52 @@ def box_assignments(roster, profiles):
     return wanted
 
 
+# The watch only reads the stock state database to notice a new or changed
+# profile; every role change still goes through users.setRole (main). A read
+# that fails (another schema, another backend) leaves the minute timer in charge.
+PROFILE_QUERY = ('SELECT p.id, p.role, e.email FROM user_profiles p '
+                 'LEFT JOIN user_profile_emails e ON e.profile_id = p.id '
+                 'WHERE p.merged_into IS NULL')
+
+
+def read_profiles(db):
+    """The profiles as users.list shapes them (id, role, emails), read only."""
+    con = sqlite3.connect(f'file:{db}?mode=ro', uri=True, timeout=1)
+    try:
+        rows = con.execute(PROFILE_QUERY).fetchall()
+    finally:
+        con.close()
+    profiles = {}
+    for profile_id, role, email in rows:
+        profile = profiles.setdefault(profile_id, {'id': profile_id, 'role': role, 'emails': []})
+        if email:
+            profile['emails'].append(email)
+    return list(profiles.values())
+
+
+def roles_due(roster, profiles):
+    """True when a signed-in person's stored role is not their console role."""
+    wanted = box_assignments(roster, profiles)
+    return any(p.get('role') != wanted[p['id']] for p in profiles if p['id'] in wanted)
+
+
+def watch(roster_path, db, reconcile, interval=2.0, backoff=30.0, sleep=time.sleep, rounds=None):
+    """Set a person's console role a few seconds after their first open of the
+    box, not up to a minute later: a cheap read every interval, and the stock
+    reconcile only when a role is due. A failure waits backoff seconds."""
+    while rounds is None or rounds > 0:
+        if rounds is not None:
+            rounds -= 1
+        wait = interval
+        try:
+            if roles_due(json.loads(Path(roster_path).read_text()), read_profiles(db)):
+                reconcile()
+        except (KeyError, ValueError, OSError, sqlite3.Error, subprocess.TimeoutExpired) as error:
+            print('Box role watch: ' + type(error).__name__ + ': ' + str(error), file=sys.stderr, flush=True)
+            wait = backoff
+        sleep(wait)
+
+
 def main(argv=()):
     parser = argparse.ArgumentParser()
     parser.add_argument('--cli-json', type=json.loads,
@@ -66,15 +114,27 @@ def main(argv=()):
     # An Arc Forge sign-in box (customer profile, login arcforge): the
     # roster file the role writes from the console's lists; a box timer runs it.
     parser.add_argument('--box-roster', type=Path)
+    # Keep running: set a box role within seconds of a person's first open.
+    parser.add_argument('--watch', action='store_true')
     args = parser.parse_args(argv)
+    if args.watch:
+        if not args.box_roster:
+            raise ValueError('--watch needs --box-roster')
+        db = Path.home() / '.openclaw/state/openclaw.sqlite'
+        watch(args.box_roster, db, lambda: main(['--box-roster', str(args.box_roster)]))
+        return
     cli = args.cli_json
     home = Path.home()
     config = json.loads((home / '.openclaw/openclaw.json').read_text())
     if args.box_roster:
         identity = json.loads(args.box_roster.read_text())
         listed = sorted({e.lower() for e in identity['users'] + identity['administrators']})
+        # An owner-only box (every listed person an administrator) starts
+        # people as administrator; any other box as member (the template).
+        admins = {e.lower() for e in identity['administrators']}
+        default = 'administrator' if admins and set(listed) <= admins else 'member'
         if (config['gateway']['mode'] != 'local' or config['gateway']['bind'] != 'loopback' or
-                config['gateway']['roles']['default'] != 'member'):
+                config['gateway']['roles']['default'] != default):
             raise ValueError('the box role settings are not installed')
         if sorted(config['gateway']['auth']['trustedProxy']['allowUsers']) != (listed or ['no-box-user@closed.invalid']):
             raise ValueError('origin admission and the box roster disagree')

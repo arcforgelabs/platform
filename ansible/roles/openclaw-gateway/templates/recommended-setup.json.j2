@@ -92,8 +92,13 @@
 {%- endfor -%}
 {%- set _ = setup.gateway.auth.update({'identityScopes': admin_scopes}) -%}
 {#- allowUsers is always the exact list here, so a listed person starts as
-    member, not observer. A domain-wide version 1 list keeps observer. -#}
-{%- set _ = setup.gateway.roles.update({'default': 'member'}) -%}
+    member, not observer. A domain-wide version 1 list keeps observer.
+    When every listed person is an administrator (an owner-only box), the
+    default is administrator: OpenClaw keeps a role on a profile, which exists
+    only after the first open, so the owner would otherwise start as member.
+    Adding the first staff member re-renders this with member. -#}
+{%- set owner_only = box_admins | length > 0 and box_users.users | default([]) | map('lower') | reject('in', box_admins) | list | length == 0 -%}
+{%- set _ = setup.gateway.roles.update({'default': 'administrator' if owner_only else 'member'}) -%}
 {#- Limited Access (defaults/main.yml): the agent no longer sandboxes every
     chat; the member and observer roles require it for each chat they start,
     with internet. Administrators (box-roles.yml) chat on the host. -#}
