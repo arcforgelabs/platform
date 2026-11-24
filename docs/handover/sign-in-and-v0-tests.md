@@ -11,7 +11,7 @@ Samuel's focus on 18 Nov: essential tests for isolation and account security bef
 | Customer sign-in | Keycloak at `accounts.arcforge.au`, realm `arcforge`, on `prod-keycloak` (Deploy #677). |
 | Console | `platform.arcforge.au`. Self sign-up is live behind a Cloudflare challenge. |
 | Golden Test box | `c0test` (`prod-gw-c0test-01`), account `c0test` = Keycloak Organization `c0test`. It uses `login: arcforge`. Golden Test passed (Deploy #1439, role run at 787e2a0). |
-| Box users | From Keycloak Organization groups `/boxes/<box id>/operate` and `/administer`. Owner and Admin get administer; Member gets operate (#1483). The console Team page sets them. |
+| Box users | From Keycloak Organization groups `/boxes/<box id>/operate` and `/administer`. Every account member is on every box by default (Samuel, 24 Nov 2026): Owner and Admin get administer; Member gets operate (#1483). The groups add people; `/boxes/<box id>/blocked` takes them off. The Team page no longer shows these controls. |
 | Second step (MFA) | The person's choice, unless the account's sign-in rule asks for it. Local Keycloak tests prove sign-in, second step, recovery, passkey and the rules. The live second step is not proved yet (test 3 below). |
 | Customer SSO (an Organization's own identity provider) | V1, after #821. Not built. |
 

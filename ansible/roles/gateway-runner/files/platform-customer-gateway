@@ -79,7 +79,8 @@ built the host.
 An Arc Forge sign-in box (login: arcforge) has no staff list in git. Every
 run reads the box's user list from Keycloak over the tailnet: the members of
 the account's Organization groups /boxes/<box id>/operate and /administer,
-with the console-accounts client from OpenBao
+plus every member of the account by default (Owners and Admins administer),
+less the box's no-access list, with the console-accounts client from OpenBao
 secret/keycloak-customer/console-accounts-client. The list reaches Ansible
 in a 0600 file. No answer means no run. An empty list closes the box
 (the role's closed allowUsers), so removing the last user takes effect.
@@ -978,6 +979,14 @@ def keycloak_box_users(account: str, box: str) -> dict:
                 break
             first += 100
         lists[level] = sorted(set(emails))
+    # Every member opens every box of their account by default (Samuel,
+    # 24 Nov 2026): Owners and Admins administer it, Users operate it. The
+    # box groups add to that; the no-access list below takes a person off.
+    # The console's reader (ui/worker/keycloak.ts boxUsers) does the same.
+    everyone = set(org_member_emails(call))
+    managers = set(box_group_emails(call, "owners")) | set(box_group_emails(call, "admins"))
+    lists["administer"] = sorted(set(lists["administer"]) | (everyone & managers))
+    lists["operate"] = sorted(set(lists["operate"]) | everyone)
     # The box's no-access list (ui/worker/authz.ts). The console takes a
     # blocked person off both lists; this is the second check, so a bad group
     # state never opens the box to them. A missing group is an empty list.
@@ -985,6 +994,24 @@ def keycloak_box_users(account: str, box: str) -> dict:
     administrators = [e for e in lists["administer"] if e not in blocked]
     users = [e for e in lists["operate"] if e not in administrators and e not in blocked]
     return {"users": users, "administrators": administrators}
+
+
+def org_member_emails(call) -> list:
+    """The lower-case emails of the Organization's enabled members with a
+    verified email. Fails closed (ValueError) on any bad answer."""
+    emails, first = [], 0
+    while True:
+        page = call("GET", f"/members?first={first}&max=100&briefRepresentation=true")
+        if not isinstance(page, list):
+            raise ValueError("Keycloak member list has an invalid shape")
+        for m in page:
+            email = m.get("email") if isinstance(m, dict) else None
+            if m.get("enabled") is True and m.get("emailVerified") is True and isinstance(email, str) and EMAIL.fullmatch(email.lower()):
+                emails.append(email.lower())
+        if len(page) < 100:
+            break
+        first += 100
+    return sorted(set(emails))
 
 
 def box_group_emails(call, path: str, any_state: bool = False) -> list:

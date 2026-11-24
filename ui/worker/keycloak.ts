@@ -934,16 +934,31 @@ export class KeycloakDirectory implements AccountsDirectory {
     )
   }
 
+  // The people who can open a box. Every member opens every box of their
+  // account by default (Samuel, 24 Nov 2026): Owners and Admins administer
+  // it, Users operate it. The box groups /operate and /administer add to
+  // that, and the box's no-access list (/blocked) takes a person off.
+  // platform-customer-gateway reads the same lists in the same way.
   async boxUsers(accountId: string, boxId: string): Promise<BoxUser[]> {
     if (!BOX_ID.test(boxId)) throw new KeycloakError(404, 'no such box')
     const org = await this.mustOrg(accountId)
     const out = new Map<string, BoxUser>()
+    for (const m of await this.members(accountId))
+      out.set(m.uid, {
+        uid: m.uid,
+        email: m.email,
+        level: m.role === 'member' ? 'operate' : 'administer',
+      })
     for (const level of ['operate', 'administer'] as const) {
       const g = await this.group(org, `boxes/${boxId}/${level}`)
       if (!g) continue
       for (const u of await this.groupMembers(org, g))
-        out.set(u.id, { uid: u.id, email: u.email ?? '', level })
+        if (level === 'administer' || out.get(u.id)?.level !== 'administer')
+          out.set(u.id, { uid: u.id, email: u.email ?? '', level })
     }
+    const blocked = await this.group(org, `boxes/${boxId}/blocked`)
+    if (blocked)
+      for (const u of await this.groupMembers(org, blocked)) out.delete(u.id)
     return [...out.values()]
   }
 

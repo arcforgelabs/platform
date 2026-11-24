@@ -65,6 +65,51 @@ describe('account names', () => {
 })
 
 describe('box user lists', () => {
+  it('gives every member every box by default, by role, less the no-access list', async () => {
+    const id = (n: number) => `00000000-0000-0000-0000-00000000000${n}`
+    const groups: Record<string, { id: string; members: number[] }> = {
+      owners: { id: 'g1', members: [1] },
+      admins: { id: 'g2', members: [2] },
+      'boxes/c0test/operate': { id: 'g3', members: [4] },
+      'boxes/c0test/administer': { id: 'g4', members: [3] },
+      'boxes/c0test/blocked': { id: 'g5', members: [5] },
+    }
+    const user = (n: number) => ({ id: id(n), email: `p${n}@acme.example` })
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.endsWith('/token'))
+        return Response.json({ access_token: 't', expires_in: 60 })
+      if (url.includes('?q=alias'))
+        return Response.json([
+          { id: 'o1', alias: 'c0test', name: 'Golden Test (c0test)' },
+        ])
+      const byPath = url.split('/groups/group-by-path/')[1]
+      if (byPath) {
+        const g = groups[byPath]
+        return g
+          ? Response.json({ id: g.id, name: byPath, path: `/${byPath}` })
+          : new Response(null, { status: 404 })
+      }
+      const gid = url.match(/\/groups\/(g\d)\/members/)?.[1]
+      if (gid)
+        return Response.json(
+          Object.values(groups)
+            .find((g) => g.id === gid)!
+            .members.map(user)
+        )
+      if (url.includes('/o1/members?'))
+        return Response.json([1, 2, 3, 4, 5].map(user))
+      return Response.json([])
+    })
+    const users = await directoryFrom(env)!.boxUsers('c0test', 'c0test')
+    expect(Object.fromEntries(users.map((u) => [u.email, u.level]))).toEqual({
+      'p1@acme.example': 'administer',
+      'p2@acme.example': 'administer',
+      'p3@acme.example': 'administer',
+      'p4@acme.example': 'operate',
+    })
+  })
+
   it('makes both box groups, so the gateway can read the list', async () => {
     const uid = '00000000-0000-0000-0000-000000000001'
     const groups = new Map<string, string>()

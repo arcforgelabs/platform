@@ -1549,10 +1549,11 @@ tofu() {
     OPERATE = "22222222-2222-3333-4444-555555555555"
     ADMIN = "33333333-2222-3333-4444-555555555555"
 
-    def replies(self, orgs=None, operate=None, admins=None):
+    def replies(self, orgs=None, operate=None, admins=None, members=None):
         org = f"/admin/realms/arcforge/organizations/{self.ORG}"
         return [
             ("/realms/arcforge/protocol/openid-connect/token", (200, {"access_token": "kc-token"})),
+            (f"{org}/members?", (200, members if members is not None else [])),
             ("/admin/realms/arcforge/organizations?", (200, orgs if orgs is not None else [{"id": self.ORG, "alias": "cqrs00", "enabled": True}])),
             (f"{org}/groups/group-by-path/boxes/b4x9tz/operate", (200, {"id": self.OPERATE})),
             (f"{org}/groups/group-by-path/boxes/b4x9tz/administer", (200, {"id": self.ADMIN})),
@@ -1591,6 +1592,25 @@ tofu() {
             lists = pcg.keycloak_box_users("cqrs00", "b4x9tz")
         self.assertEqual(lists, {"users": ["ann@quarry.example"], "administrators": ["bob@quarry.example"]})
         self.assertIn(("GET", "/admin/realms/arcforge/organizations?q=alias%3Acqrs00&briefRepresentation=true&max=2"), asked)
+        self.assertTrue(all(m == "GET" for m, p in asked if p.startswith("/admin/")), "the sync never writes Keycloak")
+
+    def test_every_member_is_on_every_box_by_default(self):
+        org = f"/admin/realms/arcforge/organizations/{self.ORG}"
+        owners = "55555555-2222-3333-4444-555555555555"
+        blocked = "66666666-2222-3333-4444-555555555555"
+        person = lambda e, ok=True: {"email": e, "enabled": ok, "emailVerified": True}
+        replies = [
+            (f"{org}/groups/group-by-path/owners", (200, {"id": owners})),
+            (f"{org}/groups/{owners}/members", (200, [person("Olive@quarry.example")])),
+            (f"{org}/groups/group-by-path/boxes/b4x9tz/blocked", (200, {"id": blocked})),
+            (f"{org}/groups/{blocked}/members", (200, [person("nope@quarry.example")])),
+        ] + self.replies(operate=[], admins=[], members=[
+            person("olive@quarry.example"), person("Uma@quarry.example"),
+            person("nope@quarry.example"), person("off@quarry.example", ok=False)])
+        asked, bao, https = self.keycloak(replies)
+        with bao, https:
+            lists = pcg.keycloak_box_users("cqrs00", "b4x9tz")
+        self.assertEqual(lists, {"users": ["uma@quarry.example"], "administrators": ["olive@quarry.example"]})
         self.assertTrue(all(m == "GET" for m, p in asked if p.startswith("/admin/")), "the sync never writes Keycloak")
 
     def test_a_person_on_the_no_access_list_is_never_on_the_box(self):

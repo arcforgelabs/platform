@@ -54,10 +54,13 @@ export class ApiError extends Error {
 // local work and screenshots only; a production build never sets it.
 export const demo = import.meta.env.VITE_DEMO === '1'
 
+// Everyone who uses the console has an organisation: the demo shows its
+// default one (Samuel, 24 Nov 2026).
 const demoMe: Me = {
   email: 'jordan@acme.example',
   name: 'jordan',
   accountsUrl: null,
+  accounts: [{ id: 'c7k2mq', name: 'Acme', role: 'owner' }],
 }
 
 const demoClaws: Claw[] = [
