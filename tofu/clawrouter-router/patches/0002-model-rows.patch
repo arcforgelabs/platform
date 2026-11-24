@@ -1,8 +1,8 @@
 diff --git a/providers/baseten.provider.yaml b/providers/baseten.provider.yaml
-index 03f8ca3..8c82dbb 100644
+index 19b8354..c8d0fe9 100644
 --- a/providers/baseten.provider.yaml
 +++ b/providers/baseten.provider.yaml
-@@ -84,6 +84,48 @@ models:
+@@ -63,6 +63,48 @@ models:
              sources: [https://docs.baseten.co/inference/model-apis/overview, https://docs.baseten.co/inference/model-apis/vision]
              checkedAt: "2026-11-03"
              input: [text, image]

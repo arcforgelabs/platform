@@ -1,7 +1,10 @@
 # The ClawRouter edge Worker (upstream openclaw/clawrouter worker/index.ts),
-# a reviewed commit of upstream main (no release tags it yet: Samuel 24 Nov
-# 2026 chose Baseten for DeepSeek V4.1 Flash and Sol 6.2 now, over waiting
-# for a release), built from that commit by
+# a reviewed commit of upstream main (12 Nov 2026, the last before #1003
+# moved large requests into Cloudflare Containers: new Durable Objects, a v6
+# migration and a container cost). No release tags it. Samuel chose on 24 Nov
+# 2026 Baseten for DeepSeek V4.1 Flash, Sol 6.2 and Muse Ember over waiting
+# for a release. tofu/clawrouter-router/patches adds the GPT-6.2 rows
+# (upstream 198a6d7, daaa24c) and our priced model rows. Built by
 # scripts/clawrouter/check-bundle.sh on a GitHub-hosted runner with no
 # secrets (never on the gateway or Haven, where pnpm would run beside keys):
 #   pnpm install --frozen-lockfile
@@ -13,4 +16,4 @@
 # rebuilds and compares on every change (scripts/clawrouter/check-bundle.sh).
 repo=openclaw/clawrouter
 tag=main
-commit=563b277c5afb76112fd47fb37682914c57e8526f
+commit=09371b41880d9423fda389f0197f84c7505a24e0
