@@ -1,0 +1,209 @@
+// Staff support grants: the one record shape for every Arc Forge staff
+// permission on a customer account or box (docs/support-access.md).
+//
+// Two lanes:
+//   mirror = what the customer sees: console view, or the same permissions
+//            as a box or account role. Every action names the staff person.
+//   deep   = what no customer role has: support shell and root on one box.
+// Four sources (keys):
+//   customer   = a box Owner or Admin grants it until a date.
+//   standing   = the customer's on-until-off setting (never the deep lane).
+//   self       = a staff self-grant for deep support, one YubiKey-approved
+//                gateway job per session.
+//   breakglass = emergency access with no customer grant, opened only by a
+//                YubiKey-approved gateway job, 4 hours at most.
+// Narrow by default: a grant names one level and one scope. A grant goes to
+// a support role; the role goes to named staff people, who use their own
+// Arc Forge sign-in. There is no shared support account.
+//
+// This file is pure: it validates records and decides alarms. It reads and
+// writes nothing. Storage, doors and timers are separate changes.
+
+export type Lane = 'mirror' | 'deep'
+
+export type Level =
+  | 'console.view'
+  | 'box.user'
+  | 'box.admin'
+  | 'account.admin'
+  | 'account.owner'
+  | 'box.shell'
+  | 'box.root'
+
+export type Source = 'customer' | 'standing' | 'self' | 'breakglass'
+
+export type Scope =
+  | { kind: 'account'; account: string }
+  | { kind: 'box'; account: string; box: string }
+
+// How the grant was approved. A self-grant or a breakglass needs the
+// gateway job that a human approved with a YubiKey touch. A customer or
+// standing grant names the customer person who set it.
+export type Approval =
+  | { kind: 'customer'; uid: string }
+  | { kind: 'staff-console'; uid: string }
+  | { kind: 'yubikey-job'; job: string; approver: string }
+
+export type Alarm = 'critical' | 'email' | 'log'
+
+export type Grant = {
+  lane: Lane
+  level: Level
+  scope: Scope
+  source: Source
+  // The support role that holds the grant (a group of named staff).
+  role: string
+  // Named staff people. Required for self and breakglass: only the person
+  // who asked. Empty for customer and standing grants: every member of the
+  // role.
+  holders: string[]
+  // ISO time. null only for standing access.
+  until: string | null
+  at: string
+  reason: string
+  approval: Approval
+}
+
+export const LEVELS: Record<Level, { lane: Lane; scope: Scope['kind'] }> = {
+  'console.view': { lane: 'mirror', scope: 'account' },
+  'box.user': { lane: 'mirror', scope: 'box' },
+  'box.admin': { lane: 'mirror', scope: 'box' },
+  'account.admin': { lane: 'mirror', scope: 'account' },
+  'account.owner': { lane: 'mirror', scope: 'account' },
+  'box.shell': { lane: 'deep', scope: 'box' },
+  'box.root': { lane: 'deep', scope: 'box' },
+}
+
+const HOUR = 3600 * 1000
+// The longest grant for each source. Standing has no end.
+export const MAX_MS: Record<Exclude<Source, 'standing'>, number> = {
+  customer: 7 * 24 * HOUR,
+  self: 8 * HOUR,
+  breakglass: 4 * HOUR,
+}
+
+// The support roles. A role is a group of named staff in the Arc Forge
+// account; a grant names the role, never a shared account.
+export const ROLES = ['support', 'support-deep'] as const
+
+const ACCOUNT = /^c[0-9a-hjkmnp-tv-z]{5}$/
+const BOX = /^[bc][0-9a-hjkmnp-tv-z]{5}$/
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+const JOB = /^[0-9a-f-]{36}$/
+const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/
+
+// Which sources may give which level. Root and whole-account Owner never
+// come from a standing setting. The deep lane is never standing.
+const SOURCES: Record<Level, readonly Source[]> = {
+  'console.view': ['customer', 'standing', 'breakglass'],
+  'box.user': ['customer', 'standing', 'breakglass'],
+  'box.admin': ['customer', 'standing', 'breakglass'],
+  'account.admin': ['customer', 'standing', 'breakglass'],
+  'account.owner': ['customer', 'breakglass'],
+  'box.shell': ['customer', 'self', 'breakglass'],
+  'box.root': ['self', 'breakglass'],
+}
+
+export class GrantError extends Error {}
+
+function fail(message: string): never {
+  throw new GrantError(message)
+}
+
+// Check one grant record. Throws GrantError with the first problem; returns
+// the record unchanged when it is valid at `now`.
+export function checkGrant(g: Grant, now = Date.now()): Grant {
+  const level = LEVELS[g.level] ?? fail('unknown level')
+  if (g.lane !== level.lane) fail('the level is not in this lane')
+  if (g.scope?.kind !== level.scope)
+    fail(`the level needs ${level.scope} scope`)
+  if (!ACCOUNT.test(g.scope.account)) fail('invalid account id')
+  if (g.scope.kind === 'box' && !BOX.test(g.scope.box)) fail('invalid box id')
+  if (!SOURCES[g.level].includes(g.source))
+    fail(`a ${g.source} grant cannot give ${g.level}`)
+  if (!(ROLES as readonly string[]).includes(g.role)) fail('unknown role')
+  if (g.lane === 'deep' && g.role !== 'support-deep')
+    fail('the deep lane needs the support-deep role')
+  const reason = (g.reason ?? '').trim()
+  if (reason.length < 1 || reason.length > 500) fail('give a reason')
+  if (!ISO.test(g.at)) fail('invalid start time')
+  const at = Date.parse(g.at)
+  if (at > now + 60 * 1000) fail('the start time is in the future')
+
+  if (!Array.isArray(g.holders) || g.holders.some((h) => !UUID.test(h)))
+    fail('invalid holders')
+  const personal = g.source === 'self' || g.source === 'breakglass'
+  if (personal && g.holders.length !== 1)
+    fail('a self-grant or breakglass names exactly the person who asked')
+  if (!personal && g.holders.length !== 0)
+    fail('a customer grant goes to the role, not to named people')
+
+  const a = g.approval
+  if (personal) {
+    if (a?.kind !== 'yubikey-job') fail('needs a YubiKey-approved gateway job')
+    if (!JOB.test(a.job) || !UUID.test(a.approver)) fail('invalid approval')
+  } else if (a?.kind === 'yubikey-job' || !a || !UUID.test(a.uid)) {
+    fail('invalid approval')
+  }
+
+  if (g.source === 'standing') {
+    if (g.until !== null) fail('standing access has no end')
+  } else {
+    if (g.until === null || !ISO.test(g.until)) fail('needs an end time')
+    const until = Date.parse(g.until)
+    if (until <= at) fail('the end is before the start')
+    if (until - at > MAX_MS[g.source]) fail('the grant is too long')
+  }
+  return g
+}
+
+// Whether the grant is in force at `now`.
+export function isOpen(g: Grant, now = Date.now()): boolean {
+  if (Date.parse(g.at) > now) return false
+  return g.until === null || Date.parse(g.until) > now
+}
+
+// What the grant must alarm. Breakglass, whole-account access and root
+// always page, even on purpose: they must never become normal work. A door
+// into a box emails the account's Owners, so a grant they did not make is
+// seen. Console view is logged.
+export function alarmFor(g: Pick<Grant, 'level' | 'source'>): Alarm {
+  if (g.source === 'breakglass') return 'critical'
+  if (
+    g.level === 'account.admin' ||
+    g.level === 'account.owner' ||
+    g.level === 'box.root'
+  )
+    return 'critical'
+  if (g.level === 'console.view') return 'log'
+  return 'email'
+}
+
+// The customer's standing access setting: one big switch for the whole
+// account, and an on or off override per box.
+export type StandingSetting = {
+  all: boolean
+  boxes: Record<string, boolean>
+}
+
+export function standingFor(s: StandingSetting | null, box: string): boolean {
+  if (!s) return false
+  const own = s.boxes[box]
+  return typeof own === 'boolean' ? own : s.all
+}
+
+// The big switch: every box on or every box off, with no overrides left.
+export function standingAll(on: boolean): StandingSetting {
+  return { all: on, boxes: {} }
+}
+
+// Extra security for chosen accounts: a wait before a breakglass opens.
+// The standard is no wait (Samuel, 24 Nov 2026).
+export const MAX_DELAY_MINUTES = 24 * 60
+
+export function breakglassDelayMs(minutes: number | null | undefined): number {
+  if (minutes == null) return 0
+  if (!Number.isInteger(minutes) || minutes < 0 || minutes > MAX_DELAY_MINUTES)
+    throw new GrantError('invalid breakglass wait')
+  return minutes * 60 * 1000
+}
