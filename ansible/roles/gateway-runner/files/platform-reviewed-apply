@@ -378,14 +378,22 @@ def hooks_counts(plan: dict, stack: str) -> tuple[int, int]:
                 raise Refused(f"the hooks DNS record {address} is not a proxied CNAME to the box tunnel")
             add += 1
             continue
-        if unknown(later):
+        tunnel = (actions == ["update"] and prefix
+                  and row.get("type") == "cloudflare_zero_trust_tunnel_cloudflared_config"
+                  and address == prefix[0] + "cloudflare_zero_trust_tunnel_cloudflared_config.gateway")
+        # An update of the tunnel config leaves the provider-computed created_at,
+        # source and version unknown until apply (cloudflare 5.27.0 schema). Only
+        # those may be unknown; they are left out of the compare below.
+        later_keys = {k for k, v in later.items() if unknown(v)} if isinstance(later, dict) else None
+        if (unknown(later) and not tunnel) or (tunnel and (
+                later_keys is None or not later_keys <= {"created_at", "source", "version"})):
             raise Refused(f"the hooks plan has unknown values for {address}")
-        if (actions == ["update"] and prefix and row.get("type") == "cloudflare_zero_trust_tunnel_cloudflared_config"
-                and address == prefix[0] + "cloudflare_zero_trust_tunnel_cloudflared_config.gateway"):
+        if tunnel:
             if not isinstance(before, dict) or not isinstance(after, dict):
                 raise Refused(f"the tunnel config {address} has no known values")
             old, new = before.get("config"), after.get("config")
-            if ({k: v for k, v in before.items() if k != "config"} != {k: v for k, v in after.items() if k != "config"}
+            skip = {"config", *later_keys}
+            if ({k: v for k, v in before.items() if k not in skip} != {k: v for k, v in after.items() if k not in skip}
                     or not isinstance(old, dict) or not isinstance(new, dict)
                     or {k: v for k, v in old.items() if k != "ingress"} != {k: v for k, v in new.items() if k != "ingress"}):
                 raise Refused(f"the hooks apply may change only the ingress list of {address}")

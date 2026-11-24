@@ -515,7 +515,7 @@ class ToolShelf(unittest.TestCase):
             item for item in tools if item['dest'] == 'platform-reviewed-apply')).read_bytes())
         self.assertEqual(pin.read_bytes(), old_pin)
         self.assertRegex(host.run(repo, batch9, play), r"changed=0\s")
-        # Release 10 starts from the batch-9 shelf: the promoted cut for orders (#1758).
+        # Release 10 starts from the batch-9 shelf: only the hooks tunnel computed fields.
         batch9_shelf = current.resolve()
         batch10 = {**selected, "platform_runner_release": "c235hc-gateway-batch-10"}
         host.run(repo, batch10, play)
@@ -523,13 +523,28 @@ class ToolShelf(unittest.TestCase):
             {f"{sub(item)}/{item['dest']}" for item in tools
              if host.shelf(host.current(), item).read_bytes()
              != (batch9_shelf / sub(item) / item['dest']).read_bytes()},
+            {"sbin/platform-reviewed-apply"},
+        )
+        self.assertEqual(host.current(), "f89345573b8af2ee22628c50453efc536e542dcb")
+        self.assertIn(b'"created_at", "source", "version"', host.shelf(host.current(), next(
+            item for item in tools if item['dest'] == 'platform-reviewed-apply')).read_bytes())
+        self.assertEqual(pin.read_bytes(), old_pin)
+        self.assertRegex(host.run(repo, batch10, play), r"changed=0\s")
+        # Release 11 starts from the batch-10 shelf: the promoted cut for orders (#1758).
+        batch10_shelf = current.resolve()
+        batch11 = {**selected, "platform_runner_release": "c235hc-gateway-batch-11"}
+        host.run(repo, batch11, play)
+        self.assertEqual(
+            {f"{sub(item)}/{item['dest']}" for item in tools
+             if host.shelf(host.current(), item).read_bytes()
+             != (batch10_shelf / sub(item) / item['dest']).read_bytes()},
             {"sbin/platform-customer-gateway", "libexec/platform-runner/platform-order-runner"},
         )
-        self.assertEqual(host.current(), "f7e302890509abad9340bb9619659e00e13672da")
+        self.assertEqual(host.current(), "f9979d93115bd62bd1012c449081c1cfecb1a1f8")
         self.assertIn(b"overlay_customers", host.shelf(host.current(), next(
             item for item in tools if item['dest'] == 'platform-customer-gateway')).read_bytes())
         self.assertEqual(pin.read_bytes(), old_pin)
-        self.assertRegex(host.run(repo, batch10, play), r"changed=0\s")
+        self.assertRegex(host.run(repo, batch11, play), r"changed=0\s")
         current.unlink()
         current.symlink_to(clawhub)
         audit = {**selected, "platform_runner_release": "bubblewrap-audit-1628"}
