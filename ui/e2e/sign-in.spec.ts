@@ -66,14 +66,20 @@ test('set up, sign in with a code, sign in with a recovery code', async ({
   await test.step('next sign-in asks for the code', async () => {
     const p = await freshPage(browser)
     await password(p, user.username, user.password)
-    await expect(
-      p.getByLabel('Code from your authenticator app')
-    ).toBeVisible()
-    // Keycloak refuses a code twice, so use the app's next code.
-    await p
-      .getByLabel('Code from your authenticator app')
-      .fill(totp(key, Date.now() + 30_000))
-    // The code page sends itself on the last digit.
+    await expect(p.getByLabel('Code from your authenticator app')).toBeVisible()
+    // Fill the way a password manager does (Bitwarden): write the value and
+    // send input events, with no key presses. Keycloak refuses a code twice,
+    // so use the app's next code.
+    await p.getByLabel('Code from your authenticator app').evaluate(
+      (el: HTMLInputElement, code: string) => {
+        el.focus()
+        el.value = code
+        el.dispatchEvent(new Event('input', { bubbles: true }))
+        el.dispatchEvent(new Event('change', { bubbles: true }))
+      },
+      totp(key, Date.now() + 30_000)
+    )
+    // The code page sends itself when the code is complete.
     await expectConsole(p)
   })
 
