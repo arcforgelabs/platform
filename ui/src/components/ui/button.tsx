@@ -2,6 +2,7 @@ import * as React from 'react'
 import { Slot } from '@radix-ui/react-slot'
 import { cva, type VariantProps } from 'class-variance-authority'
 import { cn } from '@/lib/utils'
+
 // Button text is 550, a little heavier than medium (Samuel, 24 Nov 2026).
 
 const buttonVariants = cva(
