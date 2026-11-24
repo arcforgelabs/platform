@@ -1,0 +1,1 @@
+import{i as e}from"./index-BQPy-15k.js";var t=e;export{t as component};

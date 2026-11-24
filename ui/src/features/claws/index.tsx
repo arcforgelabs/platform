@@ -33,6 +33,7 @@ import { ConnectComputerDialog } from '@/features/onboarding/connect-computer'
 import { PairGatewayDialog } from '@/features/onboarding/local-gateway'
 import { ClawCard } from './claw-card'
 import { ClawList } from './claw-list'
+import { EmptyAgents } from './empty-agents'
 import { TwoStepNudge } from './two-step-nudge'
 
 type View = 'cards' | 'list'
@@ -199,12 +200,7 @@ function Agents({
   filter: Filter
   onFilter: (f: Filter) => void
 }) {
-  if (claws.length === 0)
-    return (
-      <div className='rounded-xl border border-dashed p-8 text-center text-muted-foreground'>
-        No agents yet. Create one, or ask your Arc Forge contact to add you.
-      </div>
-    )
+  if (claws.length === 0) return <EmptyAgents />
   const found = claws.filter((c) =>
     matches(search, c.label, c.name, new URL(c.url).host)
   )
