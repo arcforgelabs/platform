@@ -21,14 +21,67 @@ Samuel decided on 11 November 2026:
 | --- | --- |
 | Arc Forge's own infrastructure: the gateway, sign-in, payments, maintenance and every other Platform deploy | **Dev**: a chosen `main` commit. |
 | Customers who sign in to Arc Forge services | Whatever Arc Forge deploys, so dev. |
+| New customer boxes, built by the order runner | **The promoted cut**: a dev commit, a beta tag or a stable tag that a Deploy record names. See [Order builds](#order-builds). |
 | Outside users of this repository, when it is open source | Beta or stable tags, by their choice. |
 
-Beta and stable tags are for outside users. Arc Forge cuts them by hand, when
-the features deserve one. Arc Forge does not deploy its own infrastructure
-from them.
+Beta and stable tags are for outside users, and may also be the promoted cut
+for orders. Arc Forge cuts them by hand, when the features deserve one.
+Upstream says the moving head of `main` must not run production. Our dev
+channel is never the moving head: each deploy names one commit.
 
 The OpenClaw update channel on a customer box is a separate thing. A new
 customer box installs OpenClaw stable by default. The customer may change it.
+
+## Order builds
+
+The order runner builds a paid box with no person (`platform-order-runner`).
+It is the one production path with no operator to name a commit, so it takes
+its code from one pointer, the **promoted cut**, as an npm dist-tag points
+upstream installs at one version.
+
+- `platform_order_cut` (gateway inventory, `ansible/inventory/hosts.yml`) holds
+  one full commit: a dev commit, or the commit of a beta or stable tag. The
+  role run of a Deploy record writes it to `/etc/arcforge/platform/order-cut`.
+  A merge alone changes nothing. Empty means no promoted cut: orders then run
+  the newest `main` while their customer file is unchanged, as before.
+- Each order pins the cut before stage 4 and keeps it to stage 9, like an
+  upstream update campaign pins the commit it announced. A merge to `main`
+  never changes an order that runs.
+- The code is the cut. The data is the order's own customer file, from the
+  commit that merged it (the data commit, [code and data
+  contract](code-data-contract.md)). The runner and stage 8
+  (`platform-customer-gateway apply|restore-test <box> <cut> --data <commit>`)
+  put `customers/` of the data commit over the cut, and the form check runs
+  on that pair.
+- Stage 5 adds the box to the console list. It plans `tofu/console` with the
+  code that is live there (the last applied commit,
+  `/var/lib/platform-tofu-applied/console`) and the customer files of the
+  newest `main`. So a console merge that is not applied yet never stops an
+  order. A console apply during that plan makes the order wait one tick.
+- A fix reaches a stopped order only through a new promoted cut and a resume
+  line (`platform_order_runner_resume`). The resumed order takes the cut of
+  that time, and its Deploy record names the old and the new cut.
+
+### Promote a cut
+
+A promote is one Deploy record with Samuel's go. No order needs a go.
+
+1. Pick the cut: a `main` commit with a green `platform/ci-gate`, or a beta or
+   stable tag.
+2. Check that every shared stack the runner touches plans empty at the live
+   code, so no unapplied change waits behind the cut.
+3. Run one test order (a `catalogue/test-accounts.json` account) through all
+   nine stages at the candidate, with the restore test. This is our small form
+   of upstream's Full Release Validation. Three stopped orders stop every
+   order, so a bad cut must fail here first.
+4. Set `platform_order_cut` in a pull request, then the role run under the
+   Deploy record. Write the previous value on the record: a rollback is the
+   same steps with that value.
+
+The gateway tool shelf (`platform_runner_release`) is the tooling that runs a
+cut. Upstream keeps the candidate apart from the publisher tooling, and tests
+both together. Here too: a new shelf and a new cut are qualified together
+when both change.
 
 ## Release channels
 
@@ -113,6 +166,11 @@ Platform cuts beta and stable when the features deserve it, with no timer.
 
 - Extended-stable (numbers 33 and up): not used.
 - npm dist-tags, Full Release Validation and the release orchestration scripts:
-  Platform publishes no package. The Git tag is the release.
+  Platform publishes no package. The Git tag is the release. Orders copy the
+  idea of a dist-tag (the promoted cut) and use one test order in place of
+  Full Release Validation ([Order builds](#order-builds)).
+- Correction numbers such as `2026.9.6-1`: upstream lists them, but its
+  channel page calls them legacy, and they sort as a prerelease. A fix takes
+  the next free number.
 - Signed tags: upstream signs release tags. Platform tags are annotated only
   until a signing key is set up.

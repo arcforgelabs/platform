@@ -74,6 +74,32 @@
     - platform_order_runner_halt.content is defined
     - (platform_order_runner_halt.content | b64decode | trim) == platform_order_runner_resume
 
+# The promoted cut for orders (docs/releasing.md, Order builds): one full main
+# commit that a Deploy record names. Each order pins it before stage 4 and
+# keeps it. Empty: no promoted cut, and orders run the old rule (newest main
+# while the customer file is unchanged).
+- name: Check the promoted cut for orders
+  ansible.builtin.assert:
+    that:
+      - platform_order_cut is string
+      - platform_order_cut == '' or platform_order_cut is match('^[0-9a-f]{40}$')
+    fail_msg: platform_order_cut must be empty or one full 40-character main commit.
+
+- name: Write the promoted cut for orders
+  ansible.builtin.copy:
+    content: "{{ platform_order_cut }}\n"
+    dest: /etc/arcforge/platform/order-cut
+    owner: root
+    group: root
+    mode: "0644"
+  when: platform_order_cut | length > 0
+
+- name: Remove the promoted cut for orders
+  ansible.builtin.file:
+    path: /etc/arcforge/platform/order-cut
+    state: absent
+  when: platform_order_cut | length == 0
+
 # The marker of the service (ConditionPathExists) and of the runner's own
 # preflight. It follows the same reviewed switch as the timers: operators have
 # no root shell, so no person writes or removes it by hand

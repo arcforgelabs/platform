@@ -31,6 +31,16 @@ Stages of one order (the order ID, a UUID, is the idempotency key):
    only a hint and never trusted). Each stage reports POST
    /api/runner/orders/<order id> {state, stage, box_id}.
 2. Deploy record: find or open the issue marked order-runner:<order id>.
+Which code each stage runs (docs/releasing.md, Order builds): the promoted
+cut. A Deploy record sets platform_order_cut, and the role run writes it to
+ORDER_CUT. Stage 4 pins it (state "cut") before it starts, and the order keeps
+it to the end: a merge to main never changes an order that runs. Its data is
+the customer file of its merge commit (the data commit), put over the cut's
+customers/ (checkout data=). A fix reaches a stopped order only through a new
+promoted cut and a resume line: the resumed order takes the cut of that time
+(repin). With no promoted cut, the order runs as before 24 November 2026: the
+newest main while its customer file is unchanged (build_commit).
+
 3. Desired state: if a box with this order is on main, use it. Otherwise
    render the file (render_file), open a one-file pull request, wait for
    platform/ci-gate and squash-merge it at the expected head. The merge
@@ -43,9 +53,11 @@ Stages of one order (the order ID, a UUID, is the idempotency key):
    fix. Stages 7 and 8 use the same commit. Saved plan,
    check_customers_plan, apply the saved plan, then a plan that must be
    empty. The shared state of that stack is never open to the runner.
-5. tofu/console at the newest main, one order at a time (list_box):
-   check_console_plan (the box list only gains records, and this box is one
-   of them).
+5. tofu/console, one order at a time (list_box): the code of the last
+   commit applied to that state (CONSOLE_APPLIED, what is live), with the
+   customer files of the newest main. So a console merge that is not applied
+   yet never shows in this plan. check_console_plan: the box list only gains
+   records, and this box is one of them.
 6. Keycloak: the box's two groups, the buyer in /boxes/<box>/administer.
 7. The box's backup key. With the standing backup minter on (#812 Route A,
    BACKUP_MINTER_ENABLED), the runner runs platform-order-setup backup-key
@@ -116,6 +128,12 @@ HALTED = "halted"
 # fault in the runner or a supplier stops every order.
 MAX_HALTED = 3
 ENABLED = "/etc/arcforge/platform/order-runner.enabled"
+# The promoted cut for orders: one full main commit, written by the role run
+# of a Deploy record (platform_order_cut). No file: no promoted cut.
+ORDER_CUT = "/etc/arcforge/platform/order-cut"
+# The last commit applied to tofu/console, by platform-tofu apply or
+# platform-reviewed-apply (the floor, #1312). Stage 5 plans that code.
+CONSOLE_APPLIED = "/var/lib/platform-tofu-applied/console"
 SECRETS = "/etc/arcforge/secrets/platform"
 # platform-customer-gateway reads the box's backup key pair from here
 # (tofu/customers README, Backup key).
@@ -955,13 +973,13 @@ def open_record(gh, order: dict, box: str) -> int:
     return made["number"]
 
 
-def pair_line(sha: str) -> str:
+def pair_line(sha: str, data: str | None = None) -> str:
     """The commit pair of a Deploy record (docs/code-data-contract.md).
 
-    Until the gateway fetches the data commit apart (#1306 step 9), the
-    code and the customer file are one commit of one repo.
+    With a promoted cut (repin) the code is the cut and the data is the
+    order's merge commit; before it, they are one commit of one repo.
     """
-    return f"Commit pair: code `{REPO}@{sha}`, data `{DATA}@{sha}`, customer file form {FORM}."
+    return f"Commit pair: code `{REPO}@{sha}`, data `{DATA}@{data or sha}`, customer file form {FORM}."
 
 
 def comment(gh, number: int, text: str) -> None:
@@ -1296,14 +1314,59 @@ def apply_stack(tofu, dest: str, stack: str, order_id: str, check, state: dict, 
     return state[flag]
 
 
-def list_box(tofu, dest: str, order_id: str, box: str, account: str, state_dir: str = STATE) -> int:
+def read_commit(path: str):
+    """The full commit in a root file, or None: no file, a link, or not one commit."""
+    try:
+        if os.path.islink(path):
+            return None
+        with open(path) as f:
+            text = f.read().strip()
+    except OSError:
+        return None
+    return text if re.fullmatch(r"[0-9a-f]{40}", text) else None
+
+
+def overlay_customers(code: str, data: str) -> None:
+    """Put the customer files of the data tree over the code tree's own.
+
+    The code commit and the data commit of one run (docs/code-data-contract.md,
+    A code and data pair). Only plain files move: a link is refused.
+    """
+    import shutil
+    source, target = os.path.join(data, CUSTOMERS), os.path.join(code, CUSTOMERS)
+    if os.path.islink(source) or not os.path.isdir(source):
+        raise Refused("the data commit has no customers folder")
+    names = sorted(os.listdir(source))
+    for name in names:
+        if os.path.islink(os.path.join(source, name)) or not os.path.isfile(os.path.join(source, name)):
+            raise Refused("the customers folder of the data commit holds more than plain files")
+    shutil.rmtree(target, ignore_errors=True)
+    os.makedirs(target)
+    for name in names:
+        shutil.copyfile(os.path.join(source, name), os.path.join(target, name))
+
+
+def check_data(root: str) -> None:
+    """check_pair for each customer file in the tree (after overlay_customers)."""
+    folder = os.path.join(root, CUSTOMERS)
+    for name in sorted(os.listdir(folder)):
+        if name.endswith(".yaml"):
+            with open(os.path.join(folder, name)) as f:
+                check_pair(root, f.read())
+
+
+def list_box(tofu, dest: str, order_id: str, box: str, account: str, state_dir: str = STATE,
+             still=lambda: True) -> int:
     """Stage 5: the console's box list has this box. Returns how many other
     boxes the same apply listed.
 
-    dest is a tree of the newest main, and the caller holds the console lock:
-    the list is one value made from every customer file, so a plan at an
-    older commit would take away the box of a newer order, and two orders
-    that plan at the same time would make each other's saved plan stale.
+    dest holds the customer files of the newest main, and the caller holds
+    the console lock: the list is one value made from every customer file, so
+    a plan with older files would take away the box of a newer order, and two
+    orders that plan at the same time would make each other's saved plan
+    stale. Its code is what is live (console_tree). still() is False when an
+    operator applied tofu/console during the plan: then Wait, and a later
+    tick plans again at the new code.
     """
     stack = "tofu/console"
     tofu(dest, stack, "init", "-input=false", "-lockfile=readonly", "-no-color")
@@ -1311,11 +1374,56 @@ def list_box(tofu, dest: str, order_id: str, box: str, account: str, state_dir: 
     if listed(plan, box, account):
         return 0
     others = check_console_plan(plan, box, account)
+    if not still():
+        raise Wait("tofu/console was applied at another commit during this plan")
     tofu(dest, stack, "apply", "-input=false", "-no-color", planfile)
     _, after = saved_plan(tofu, dest, stack, f"{order_id}-console-after", state_dir)
     if not listed(after, box, account):
         raise Refused(f"{stack} is not empty after the apply, or the box is not in the list")
     return others
+
+
+@contextlib.contextmanager
+def console_tree(deps: dict):
+    """(tree, code, data) for stage 5: the code that is live on tofu/console
+    (deps console_applied) with the customer files of the newest main. The
+    caller holds the console lock. With no console_applied dep (tests, one
+    worker), both are the newest main."""
+    data = deps["main"]() if "main" in deps else None
+    if "console_applied" not in deps:
+        with deps["checkout"](data) as tree:
+            yield tree, data, data
+        return
+    code = deps["console_applied"]()
+    if code is None:
+        raise Wait("tofu/console has no applied commit on this gateway yet")
+    with deps["checkout"](code, data=data) as tree:
+        check_data(tree)
+        yield tree, code, data
+
+
+def repin(state: dict, deps: dict, save) -> None:
+    """Pin the promoted cut (deps cut) on an order. Once, before stage 4
+    starts; again only on a stopped order that a resume line let go on, so a
+    fix reaches it only through a new promoted cut. An order that passed
+    stage 4 before the cut existed keeps its commits (no cut)."""
+    if "cut" not in deps:
+        return
+    done = set(state.get("done", []))
+    if "cut" in state and not state.get("stopped"):
+        return
+    new = deps["cut"]()
+    old = state.get("cut")
+    state.pop("stopped", None)
+    if "cut" not in state and 4 in done:
+        state["cut"] = None
+    elif new is not None or "cut" not in state:
+        state["cut"] = new
+    save()
+    if state["cut"] and state["cut"] != old:
+        said = f"was `{old}`" if old else "first pin"
+        comment(deps["gh"], state["record"], f"Code: the promoted cut `{state['cut']}` ({said}). "
+                f"Data: `{CUSTOMERS}/{state['order']['account_id']}.yaml` from the merge commit `{state['merge']}`.")
 
 
 def build_box(state: dict, deps: dict) -> dict:
@@ -1339,12 +1447,15 @@ def build_box(state: dict, deps: dict) -> dict:
     def save():
         save_state(state_dir, oid, state)
 
+    repin(state, deps, save)
     done = set(state.get("done", []))
+    cut = state.get("cut")
+    data = state["merge"] if cut else None
     sha = build_commit(state, deps, 4 not in done)
     if state.get("build_sha") != sha:
         state["build_sha"] = sha
         save()
-        if sha != state["merge"]:
+        if sha != state["merge"] and not cut:
             comment(gh, state["record"], f"Stage 4 builds at {sha}, the newest main: `{CUSTOMERS}/{account}.yaml` "
                     f"there is still the file merged at {state['merge']}.")
 
@@ -1376,7 +1487,9 @@ def build_box(state: dict, deps: dict) -> dict:
     if done >= {4, 5, 6} and 7 not in done:
         # An order that waits here for hours downloads no source tree.
         backup_key()
-    with deps["checkout"](sha) as dest:
+    with deps["checkout"](sha, data=data) if cut else deps["checkout"](sha) as dest:
+        if cut:
+            check_pair(dest, state.get("rendered"))
         if 4 not in done:
             begin(4)
             made = apply_stack(deps["tofu"], dest, box_state(box), oid,
@@ -1388,15 +1501,21 @@ def build_box(state: dict, deps: dict) -> dict:
         if 5 not in done:
             begin(5)
             with deps["console_lock"]() if "console_lock" in deps else contextlib.nullcontext():
-                newest = deps["main"]() if "main" in deps else sha
-                with deps["checkout"](newest) as tree:
-                    others = list_box(deps["tofu"], tree, oid, box, account, state_dir)
+                if "main" not in deps:
+                    with deps["checkout"](sha) as tree:
+                        others = list_box(deps["tofu"], tree, oid, box, account, state_dir)
+                    code = newest = sha
+                else:
+                    with console_tree(deps) as (tree, code, newest):
+                        still = (lambda: deps["console_applied"]() == code) if "console_applied" in deps else (lambda: True)
+                        others = list_box(deps["tofu"], tree, oid, box, account, state_dir, still)
             state["console_plan"] = True
             done.add(5)
             state["done"] = sorted(done)
             mark(state, "5", deps)
             also = f" (and {others} other new on main)" if others else ""
-            step(5, f"Stage 5: tofu/console at {newest}: the box list has `{box}`{also}; the next plan is empty.")
+            where = f"at {newest}" if code == newest else f"live code {code} with the customer files of {newest}"
+            step(5, f"Stage 5: tofu/console {where}: the box list has `{box}`{also}; the next plan is empty.")
         if 6 not in done:
             begin(6)
             try:
@@ -1422,15 +1541,15 @@ def build_box(state: dict, deps: dict) -> dict:
                 comment(gh, state["record"], f"Stage 8: ClawRouter: {note}")
             # The role's code, not the box's resources: a reviewed role fix on
             # main reaches an order that stopped here (#1459: the noatime fix).
-            role_sha = newest_same_file(state, deps, sha)
+            role_sha = cut or newest_same_file(state, deps, sha)
             if state.get("gateway_sha") != role_sha:
                 state["gateway_sha"] = role_sha
                 save()
-                if role_sha != sha:
+                if role_sha != sha and not cut:
                     comment(gh, state["record"], f"Stage 8 runs at {role_sha}, the newest main: "
                             f"`{CUSTOMERS}/{account}.yaml` there is still the file merged at {state['merge']}.")
             for mode in ("apply", "restore-test"):
-                code = deps["gateway"](mode, box, role_sha)
+                code = deps["gateway"](mode, box, role_sha, data) if cut else deps["gateway"](mode, box, role_sha)
                 if code:
                     raise Refused(f"platform-customer-gateway {mode} exited {code}")
             done.add(8)
@@ -1442,8 +1561,9 @@ def build_box(state: dict, deps: dict) -> dict:
     mark(state, "9", deps)
     save()
     comment(gh, state["record"], "\n".join([
-        f"Stage 9: built. Box `{box}`, account `{account}`, commit {sha}.",
-        pair_line(sha),
+        f"Stage 9: built. Box `{box}`, account `{account}`, commit {sha}"
+        + (" (the promoted cut)." if cut else "."),
+        pair_line(sha, data),
         f"Created: {len(state.get('customers_plan') or [])} addresses under the box's module; one box list record.",
         "Restore test passed. Closing this record.",
         "",
@@ -1463,6 +1583,8 @@ def build_commit(state: dict, deps: dict, before_stage_4: bool) -> str:
     reviewed fix on main reaches an order that stopped at stage 4. Any other
     file (another order changed it, or it is gone) keeps the merge commit.
     """
+    if state.get("cut"):
+        return state["cut"]
     saved = state.get("build_sha") or state["merge"]
     if not before_stage_4:
         return saved
@@ -1704,6 +1826,13 @@ def tick(deps: dict, root, main_sha: str, *, grant_request=None) -> int:
                 state = load_state(deps["state"], order_id)
             except Refused:
                 state = {}
+            if state:
+                # A resume line lets it go on; repin then takes the promoted cut of that time.
+                state["stopped"] = True
+                try:
+                    save_state(deps["state"], order_id, state)
+                except Exception:
+                    pass
             try:
                 if state.get("record"):
                     detail = getattr(error, "detail", "")
@@ -1831,7 +1960,9 @@ def run_fixed_grant(req, dest, sha, deps):
                 if parse(path.read_text(), grant["account"]).get(box) != {
                         "grant": gid, "agent_name": grant["slots"][box]}:
                     raise Refused("slot changed on main")
-                list_box(tofu, tree, f"grant-{gid}-{box}", box, grant["account"], deps["state"])
+            with console_tree(deps) as (code_tree, code, _):
+                still = (lambda: deps["console_applied"]() == code) if "console_applied" in deps else (lambda: True)
+                list_box(tofu, code_tree, f"grant-{gid}-{box}", box, grant["account"], deps["state"], still)
     def gateway(mode):
         if deps["gateway"](mode, box, sha):
             raise Refused("grant gateway build or restore test failed")
@@ -1893,12 +2024,20 @@ def run_once(grant_request=None) -> int:
             except urllib.error.HTTPError as error:
                 raise HTTPError(error.code) from None
 
+        def unpack(sha, dest):
+            with plan_source.tarball(REPO, fresh_token(), sha) as stream:
+                base = REPO.replace("/", "-")
+                rs.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+
         @contextlib.contextmanager
-        def checkout(sha):
+        def checkout(sha, data=None):
+            # The code of sha; with data, the customer files of that commit over it.
             with tempfile.TemporaryDirectory(prefix="order-runner-", dir=rs.LOCK_DIR) as dest:
-                with plan_source.tarball(REPO, fresh_token(), sha) as stream:
-                    base = REPO.replace("/", "-")
-                    rs.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+                unpack(sha, dest)
+                if data and data != sha:
+                    with tempfile.TemporaryDirectory(prefix="order-runner-data-", dir=rs.LOCK_DIR) as other:
+                        unpack(data, other)
+                        overlay_customers(dest, other)
                 yield dest
 
         api = stripe = None
@@ -1926,9 +2065,10 @@ def run_once(grant_request=None) -> int:
                 raise Refused("platform-clawrouter ensure-box failed")
             return done.stdout.strip().removeprefix("platform-clawrouter: ")
 
-        def gateway(mode, box, sha):
+        def gateway(mode, box, sha, data=None):
             env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}
-            return gateway_run([GATEWAY_JOB, mode, box, sha], env, mode)
+            more = ["--data", data] if data and data != sha else []
+            return gateway_run([GATEWAY_JOB, mode, box, sha, *more], env, mode)
 
         def backup_key(box, sha):
             env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}
@@ -1965,6 +2105,7 @@ def run_once(grant_request=None) -> int:
             "checkout": checkout, "tofu": tofu_runner(), "keycloak_new_box": pcg.keycloak_new_box,
             "backup_key": backup_key, "gateway": gateway, "router": router,
             "lease": lease, "release": os.close, "console_lock": console_lock, "main": newest_main,
+            "cut": lambda: read_commit(ORDER_CUT), "console_applied": lambda: read_commit(CONSOLE_APPLIED),
         }
         main_sha = newest_main()
         with contextlib.ExitStack() as stack:
