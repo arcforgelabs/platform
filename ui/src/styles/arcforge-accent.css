@@ -1,38 +1,66 @@
-/* Arc Forge accent: the OpenClaw website's orange-red (openclaw.ai buttons,
-   #eb724e), chosen by Samuel on 17 November 2026, on the Knot theme. The
-   upstream theme files in public/themes stay as copied; this file wins by a
-   higher selector weight. Set --accent once per mode. Danger stays red. */
+/* Arc Forge accent: "Electric" #ff5530, chosen by Samuel on 24 November 2026
+   on the accent design page, on the Knot theme. It replaces the softer
+   #eb724e (openclaw.ai buttons) from 17 November. The upstream theme files in
+   public/themes stay as copied; this file wins by a higher selector weight.
+
+   Status colours are made in OKLCH from the accent: red moves to rose (hue 8)
+   and amber toward yellow, so neither looks like the orange accent; the
+   three share one lightness per mode and pass 4.5:1 as text on their own 12%
+   tint. Solid danger buttons use a separate deep red with white text, so a
+   destructive action never looks "pink and pretty". */
 :root:root[data-theme='openknot'] {
-  --accent: #eb724e;
+  --accent: #ff5530;
   --ring: var(--accent);
-  --accent-hover: #ee8b6f;
+  --accent-hover: #ff6f4f;
   --accent-muted: var(--accent);
   --accent-subtle: color-mix(in srgb, var(--accent) 12%, transparent);
   --accent-glow: color-mix(in srgb, var(--accent) 24%, transparent);
   --primary: var(--accent);
-  --primary-hover: #ee8b6f;
-  /* Dark text on the orange, as openclaw.ai: white on it is too faint. */
+  --primary-hover: #ff6f4f;
+  /* Dark text on the orange (6.0:1): white on it is too faint. */
   --primary-foreground: #160d09;
   --accent-foreground: #160d09;
   --focus: color-mix(in srgb, var(--accent) 20%, transparent);
-  --link: #ef8463;
-  --link-on-tint: #f29a7e;
+  --link: #ff6949;
+  --link-on-tint: #ff8466;
+
+  --ok: #47cf79;
+  --ok-subtle: color-mix(in srgb, var(--ok) 12%, transparent);
+  --warn: #f3ba25;
+  --warn-subtle: color-mix(in srgb, var(--warn) 12%, transparent);
+  --danger: #fb6188;
+  --danger-muted: color-mix(in srgb, var(--danger) 75%, transparent);
+  --danger-subtle: color-mix(in srgb, var(--danger) 12%, transparent);
+  --destructive: #cc2631;
+  --destructive-hover: #b8222c;
+  --destructive-foreground: #ffffff;
 }
 
-/* Light mode: a deeper step of the same hue, so white text on it and the
-   orange on white both stay readable. */
+/* Light mode: a deeper step of the same hue, so white text on it (5.0:1) and
+   the orange on the light canvas both stay readable. */
 :root:root[data-theme='openknot-light'] {
-  --accent: #bd4a27;
+  --accent: #c84123;
   --ring: var(--accent);
-  --accent-hover: #a33f20;
+  --accent-hover: #b0391f;
   --accent-muted: var(--accent);
   --accent-subtle: color-mix(in srgb, var(--accent) 8%, transparent);
   --accent-glow: color-mix(in srgb, var(--accent) 12%, transparent);
   --primary: var(--accent);
-  --primary-hover: #a33f20;
+  --primary-hover: #b0391f;
   --primary-foreground: #ffffff;
   --accent-foreground: #ffffff;
   --focus: color-mix(in srgb, var(--accent) 20%, transparent);
-  --link: #a33f20;
-  --link-on-tint: #8f371c;
+  --link: #b0391f;
+  --link-on-tint: #9a321b;
+
+  --ok: #05773b;
+  --ok-subtle: color-mix(in srgb, var(--ok) 8%, transparent);
+  --warn: #915c08;
+  --warn-subtle: color-mix(in srgb, var(--warn) 8%, transparent);
+  --danger: #b01f4f;
+  --danger-muted: color-mix(in srgb, var(--danger) 75%, transparent);
+  --danger-subtle: color-mix(in srgb, var(--danger) 8%, transparent);
+  --destructive: #b7162d;
+  --destructive-hover: #a1132a;
+  --destructive-foreground: #ffffff;
 }
