@@ -3,7 +3,11 @@ import { Link } from '@tanstack/react-router'
 import { ArchiveRestore, Ellipsis, RefreshCw, Shield } from 'lucide-react'
 import { toast } from 'sonner'
 import { agentPalette } from '@/lib/agent-palette'
-import { type AgentPicture, useAgentPicture } from '@/lib/agent-picture'
+import {
+  type AgentPicture,
+  useAgentPicture,
+  useBlobMotion,
+} from '@/lib/agent-picture'
 import { type Claw } from '@/lib/api'
 import { useUpdateClaw } from '@/lib/backups-api'
 import { useBackups } from '@/lib/console-api'
@@ -91,6 +95,7 @@ function CardPicture({
   children: React.ReactNode
 }) {
   const lobster = picture === 'lobsterdex'
+  const drift = useBlobMotion() === 'drift'
   return (
     <div
       style={
@@ -132,6 +137,7 @@ function CardPicture({
       ) : (
         <AsciiArt
           seed={claw.name}
+          drift={drift}
           className='absolute inset-0 flex items-center justify-center [mask-image:radial-gradient(ellipse_at_center,black_55%,transparent_100%)]'
         />
       )}

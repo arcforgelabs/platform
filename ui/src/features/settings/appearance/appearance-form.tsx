@@ -2,8 +2,11 @@ import { Check, CircleUserRound } from 'lucide-react'
 import {
   AGENT_PICTURES,
   type AgentPicture,
+  type BlobMotion,
   setAgentPicture,
+  setBlobMotion,
   useAgentPicture,
+  useBlobMotion,
 } from '@/lib/agent-picture'
 import { type ThemeMode } from '@/lib/theme'
 import { cn } from '@/lib/utils'
@@ -52,10 +55,12 @@ const pictureNames: Record<AgentPicture, string> = {
 }
 
 function PicturePreview({ picture }: { picture: AgentPicture }) {
+  const drift = useBlobMotion() === 'drift'
   if (picture === 'ascii')
     return (
       <AsciiArt
         seed='arcforge'
+        drift={drift}
         cols={30}
         rows={8}
         className='text-[7px] leading-[7px] text-primary/70'
@@ -79,6 +84,7 @@ function PicturePreview({ picture }: { picture: AgentPicture }) {
 // to report it first, so it is shown but not yet selectable.
 function AgentPictures() {
   const picture = useAgentPicture()
+  const blobs = useBlobMotion()
   return (
     <div className='grid gap-3'>
       <span id='agent-picture' className='text-sm font-medium'>
@@ -122,6 +128,50 @@ function AgentPictures() {
           )
         })}
       </div>
+      {picture === 'ascii' && (
+        <Choice
+          id='blob-motion'
+          label='Blob motion'
+          value={blobs}
+          onChange={(v) => setBlobMotion(v as BlobMotion)}
+          options={[
+            { value: 'still', label: 'Still' },
+            { value: 'drift', label: 'Drift' },
+          ]}
+        />
+      )}
+    </div>
+  )
+}
+
+// A small labelled switch between two or three values, as Colour mode is.
+function Choice({
+  id,
+  label,
+  value,
+  onChange,
+  options,
+}: {
+  id: string
+  label: string
+  value: string
+  onChange: (v: string) => void
+  options: { value: string; label: string }[]
+}) {
+  return (
+    <div className='flex flex-wrap items-center justify-between gap-3'>
+      <span id={id} className='text-sm text-muted-foreground'>
+        {label}
+      </span>
+      <Tabs value={value} onValueChange={onChange}>
+        <TabsList aria-labelledby={id}>
+          {options.map((o) => (
+            <TabsTrigger key={o.value} value={o.value}>
+              {o.label}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </Tabs>
     </div>
   )
 }
