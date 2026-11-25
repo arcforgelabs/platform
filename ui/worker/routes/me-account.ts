@@ -375,8 +375,9 @@ async function overview(ctx: RouteContext, token: string) {
         id: s.id,
         device: [d.browser, d.os].filter(Boolean).join(' on '),
         ip: s.ipAddress ?? '',
-        started: s.started ?? null,
-        lastAccess: s.lastAccess ?? null,
+        // Keycloak gives session times in seconds; the page wants ms.
+        started: s.started ? s.started * 1000 : null,
+        lastAccess: s.lastAccess ? s.lastAccess * 1000 : null,
         current: !!s.current,
       }))
     ),

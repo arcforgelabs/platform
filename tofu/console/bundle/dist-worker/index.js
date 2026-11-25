@@ -26143,8 +26143,9 @@ async function overview(ctx, token) {
         id: s.id,
         device: [d.browser, d.os].filter(Boolean).join(" on "),
         ip: s.ipAddress ?? "",
-        started: s.started ?? null,
-        lastAccess: s.lastAccess ?? null,
+        // Keycloak gives session times in seconds; the page wants ms.
+        started: s.started ? s.started * 1e3 : null,
+        lastAccess: s.lastAccess ? s.lastAccess * 1e3 : null,
         current: !!s.current
       }))
     ),
