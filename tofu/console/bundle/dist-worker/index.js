@@ -22746,6 +22746,7 @@ function directoryFrom(env, fetcher = globalFetch) {
   return new KeycloakDirectory(env, fetcher);
 }
 __name(directoryFrom, "directoryFrom");
+var ARC_FORGE_ACCOUNT = "c235hc";
 var KeycloakDirectory = class _KeycloakDirectory {
   constructor(env, fetcher = globalFetch, now = Date.now) {
     this.env = env;
@@ -23353,12 +23354,25 @@ var KeycloakDirectory = class _KeycloakDirectory {
     if (!BOX_ID.test(boxId)) throw new KeycloakError(404, "no such box");
     const org = await this.mustOrg(accountId);
     const out = /* @__PURE__ */ new Map();
-    for (const m of await this.members(accountId))
-      out.set(m.uid, {
-        uid: m.uid,
-        email: m.email,
-        level: m.role === "member" ? "operate" : "administer"
-      });
+    const all = accountId === ARC_FORGE_ACCOUNT ? [] : await this.json(
+      await this.call(
+        "GET",
+        `/${org.id}/members?first=0&max=1000&briefRepresentation=true`
+      ),
+      "members"
+    );
+    const managers = /* @__PURE__ */ new Set();
+    for (const path of ["owners", "admins"]) {
+      const g = await this.group(org, path);
+      if (g) for (const u of await this.groupMembers(org, g)) managers.add(u.id);
+    }
+    for (const u of all)
+      if (u.enabled === true && u.emailVerified === true && u.email)
+        out.set(u.id, {
+          uid: u.id,
+          email: u.email,
+          level: managers.has(u.id) ? "administer" : "operate"
+        });
     for (const level2 of ["operate", "administer"]) {
       const g = await this.group(org, `boxes/${boxId}/${level2}`);
       if (!g) continue;
