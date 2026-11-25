@@ -422,6 +422,28 @@ class Plans(unittest.TestCase):
         self.assertFalse(r.listed(self.console([], [new]), "b4x9tz", "c7k2mq"), "a plan with a change is not empty")
 
 
+    def test_the_grafana_plan_makes_only_the_box_push_token(self):
+        token = r.token_address("b4x9tz")
+        self.assertEqual(token, 'grafana_cloud_access_policy_token.alloy["prod-gw-b4x9tz-01"]')
+        policy = change("grafana_cloud_access_policy.alloy_push", ["no-op"], "grafana_cloud_access_policy")
+        self.assertTrue(r.check_grafana_plan({"resource_changes": [policy, change(token, ["create"])]}, "b4x9tz"))
+        self.assertFalse(r.check_grafana_plan({"resource_changes": [policy, change(token, ["no-op"])]}, "b4x9tz"))
+        bad = [
+            [],                                                     # the code makes no token for the box
+            [policy],
+            [change(token, ["update"])],
+            [change(token, ["delete", "create"])],
+            [change(token, ["create"]), change("grafana_cloud_access_policy.alloy_push", ["update"])],
+            [change(r.token_address("b5y0v1"), ["create"])],
+            [change(token, ["create"]), change(r.token_address("b5y0v1"), ["create"])],
+        ]
+        for rows in bad:
+            with self.subTest(rows=rows), self.assertRaises(Refused):
+                r.check_grafana_plan({"resource_changes": rows}, "b4x9tz")
+        with self.assertRaises(Refused):
+            r.token_address("../x")
+
+
 class Record(unittest.TestCase):
     def test_the_record_holds_ids_only(self):
         body = r.record_body(order(agent_name="Secret Project"), "b4x9tz")
@@ -571,6 +593,28 @@ class PlatformTofuAdmitsOnlyTheRunnersCommands(unittest.TestCase):
                          ["apply", "-input=false", "-no-color", plan]):
                 with self.subTest(stack=stack, args=args):
                     self.assertTrue(self.allowed(stack, *args))
+
+    def test_grafana_only_with_a_plan_that_targets_one_box_push_token(self):
+        plan = "/var/lib/platform-order-runner/order-1-grafana.tfplan"
+        token = '-target=grafana_cloud_access_policy_token.alloy["prod-gw-b4x9tz-01"]'
+        for args in (["init", "-input=false", "-lockfile=readonly", "-no-color"],
+                     ["plan", "-input=false", "-no-color", token, "-out=" + plan],
+                     ["show", "-json", plan], ["apply", "-input=false", "-no-color", plan]):
+            with self.subTest(args=args):
+                self.assertTrue(self.allowed("tofu/grafana", *args))
+        for args in (["plan", "-input=false", "-no-color", "-out=" + plan],
+                     ["plan", "-input=false", "-no-color", "-target=grafana_cloud_access_policy.alloy_push", "-out=" + plan],
+                     ["plan", "-input=false", "-no-color", token.replace("b4x9tz", "wazuh1"), "-out=" + plan],
+                     ["plan", "-input=false", "-no-color", token.replace("-01", "-02"), "-out=" + plan],
+                     ["plan", "-input=false", "-no-color", token, token, "-out=" + plan],
+                     ["plan", "-input=false", "-no-color", token, "-destroy", "-out=" + plan],
+                     ["plan", "-input=false", "-no-color", token + ",x", "-out=" + plan],
+                     ["output", "-json"], ["apply", "-input=false", "-auto-approve"]):
+            with self.subTest(args=args):
+                self.assertFalse(self.allowed("tofu/grafana", *args))
+        self.assertFalse(self.allowed("tofu/console", "plan", "-input=false", "-no-color", token, "-out=" + plan))
+        self.assertFalse(self.allowed("tofu/customers@box-b4x9tz", "plan", "-input=false", "-no-color", token, "-out=" + plan))
+        self.assertEqual(self.split("tofu/grafana@box-b4x9tz")[0], 9)
 
     def test_the_shared_customers_state_is_closed_to_the_runner(self):
         plan = "/var/lib/platform-order-runner/order-1.tfplan"
@@ -2238,6 +2282,59 @@ class PromotedCut(unittest.TestCase):
             self.assertEqual({tree for stack, _, tree in tofu.trees if stack == "tofu/console"},
                              {os.path.join(d, LIVE[:1] + NEWEST[:1])})
             self.assertTrue(any(f"live code {LIVE} with the customer files of {NEWEST}" in c for c in gh.comments))
+
+    def grafana_build(self, d, tofu, grafana_after=None, **kw):
+        reads = {"n": 0}
+
+        def grafana():
+            reads["n"] += 1
+            return LIVE if reads["n"] == 1 or grafana_after is None else grafana_after
+
+        real = r.build_box
+        with mock.patch.object(r, "build_box", lambda state, deps: real(state, {**deps, "grafana_applied": grafana,
+                                                                                  "grafana_lock": contextlib.nullcontext})):
+            return self.run_build(d, tofu, **kw)
+
+    def token_plan(self):
+        return {"resource_changes": [change(r.token_address(self.BOX), ["create"])]}
+
+    def test_stage_8_makes_the_box_push_token_at_the_live_grafana_code_before_the_role_run(self):
+        with tempfile.TemporaryDirectory() as d:
+            tofu = FakeTofu({BOX_STATE: [box_plan(self.BOX)], "tofu/console": [console_plan(self.BOX, "c7k2mq")],
+                             "tofu/grafana": [self.token_plan()]})
+            state, gh = self.grafana_build(d, tofu)
+            self.assertTrue(state["push_token"])
+            self.assertIn(("tofu/grafana", "apply"), tofu.calls)
+            self.assertEqual({tree for stack, _, tree in tofu.trees if stack == "tofu/grafana"},
+                             {os.path.join(d, LIVE[:1] + NEWEST[:1])})
+            self.assertTrue(any(f"push token `{r.token_address(self.BOX)}` made" in c for c in gh.comments))
+            # The token comment comes before the role run's comment.
+            at = [i for i, c in enumerate(gh.comments) if "push token" in c or "restore-test" in c]
+            self.assertIn("push token", gh.comments[at[0]])
+
+    def test_stage_8_waits_when_grafana_is_applied_during_its_plan(self):
+        with tempfile.TemporaryDirectory() as d:
+            tofu = FakeTofu({BOX_STATE: [box_plan(self.BOX)], "tofu/console": [console_plan(self.BOX, "c7k2mq")],
+                             "tofu/grafana": [self.token_plan()]})
+            with self.assertRaises(r.Wait):
+                self.grafana_build(d, tofu, grafana_after="1" * 40)
+            self.assertNotIn(("tofu/grafana", "apply"), tofu.calls)
+            self.assertEqual(self.ran, [])
+
+    def test_stage_8_stops_on_a_grafana_plan_that_changes_more(self):
+        with tempfile.TemporaryDirectory() as d:
+            more = self.token_plan()
+            more["resource_changes"].append(change("grafana_cloud_access_policy.alloy_push", ["update"]))
+            tofu = FakeTofu({BOX_STATE: [box_plan(self.BOX)], "tofu/console": [console_plan(self.BOX, "c7k2mq")],
+                             "tofu/grafana": [more]})
+            with self.assertRaises(Refused):
+                self.grafana_build(d, tofu)
+            self.assertNotIn(("tofu/grafana", "apply"), tofu.calls)
+            self.assertEqual(self.ran, [])
+
+    def test_the_grafana_floor_is_the_file_platform_tofu_writes(self):
+        self.assertEqual(os.path.dirname(r.GRAFANA_APPLIED), os.path.dirname(r.CONSOLE_APPLIED))
+        self.assertEqual(os.path.basename(r.GRAFANA_APPLIED), "grafana")
 
     def test_stage_5_waits_with_no_applied_console_commit(self):
         with tempfile.TemporaryDirectory() as d:
