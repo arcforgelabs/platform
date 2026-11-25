@@ -1,0 +1,1 @@
+import{i as e}from"./index-COOHN4sO.js";var t=e;export{t as component};

@@ -1,0 +1,1 @@
+import{t as e}from"./forbidden-Cwsdit5h.js";var t=e;export{t as component};
