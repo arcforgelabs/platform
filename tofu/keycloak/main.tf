@@ -65,7 +65,10 @@ resource "keycloak_realm" "arcforge" {
   password_policy = "length(12) and notUsername and notEmail and passwordHistory(3)"
 
   # The claw gate session is set in Access; this caps the sign-in itself.
-  sso_session_idle_timeout = "1h"
+  # Idle 8h matches the console's Access session: the console signs out
+  # after 1 hour with no use itself (ui/worker/session.ts), so Settings
+  # never asks for a new sign-in in the middle of use (Samuel, 24 Nov 2026).
+  sso_session_idle_timeout = "8h"
   sso_session_max_lifespan = "10h"
   access_token_lifespan    = "5m"
   # Links in emails an admin sends (account invite, security key, set-up)

@@ -4,8 +4,9 @@ import { QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider, createRouter } from '@tanstack/react-router'
 // Styles
 import { toast } from 'sonner'
+import { demo, signOutUrl } from '@/lib/api'
 import { reactErrorHooks, startErrorReports } from '@/lib/error-reports'
-import { createQueryClient } from '@/lib/session'
+import { createQueryClient, startUseTicker } from '@/lib/session'
 import { DirectionProvider } from './context/direction-provider'
 import { ThemeProvider } from './context/theme-provider'
 // Generated Routes
@@ -21,7 +22,22 @@ const queryClient = createQueryClient({
     window.location.reload()
   },
   showSignedOut: () => router.navigate({ to: '/401' }),
+  signOutIdle,
 })
+
+// After 1 hour with no use: show the person they are signed out at once,
+// then end every sign-in (worker/sign-out.ts). That opens the Arc Forge
+// sign-in page.
+let signingOut = false
+function signOutIdle() {
+  if (signingOut) return
+  signingOut = true
+  toast('You were signed out after 1 hour with no use.')
+  void router.navigate({ to: '/401' })
+  setTimeout(() => window.location.assign(signOutUrl), 2000)
+}
+
+if (!demo) startUseTicker(signOutIdle)
 
 // Create a new router instance
 const router = createRouter({

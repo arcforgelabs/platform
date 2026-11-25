@@ -64,7 +64,8 @@ The sign-in tests run on a real Keycloak 26.8.1 with a realm that copies
 | Know Arc Forge staff; open the Arc Forge account first | profile menu, Team | `/api/me` `staff` (`STAFF_ACCOUNT_ID`) | `worker/index.test.ts`, `worker/routes/team.test.ts` | Built, not live |
 | Suggest two-step sign-in, with Skip      | Agents, `/`                           | `/api/me` `accountsUrl`              | `src/features/claws/index.test.tsx`                         | Live    |
 | Change the theme on this device         | Appearance, `/settings/appearance`   | none (browser only)                  | `src/features/settings/appearance/appearance.test.tsx`      | Live    |
-| Sign out                                | profile menu                         | `/auth/sign-out`                      | `worker/sign-out.test.ts`                                   | Live    |
+| Sign out                                | profile menu                         | `/auth/sign-out`                      | `worker/sign-out.test.ts`, `worker/routes/me-account.test.ts` | Live    |
+| Sign out after 1 hour with no use       | every page                           | `/api/session` (`worker/session.ts`)  | `worker/session.test.ts`, `src/lib/session.test.ts`         | Built, not live |
 
 ### Customer accounts
 

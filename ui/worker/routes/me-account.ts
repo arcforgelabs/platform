@@ -19,11 +19,25 @@
 // person Access signed in: a cookie from another person is refused.
 import { HttpError } from '../authz'
 import { KeycloakError } from '../keycloak'
+import {
+  b64url,
+  cookieKey,
+  cookieOf,
+  fromB64url,
+  open,
+  seal,
+  setCookie,
+} from '../sealed-cookie'
 import { json, type Route, type RouteContext } from './context'
+
+const enc = new TextEncoder()
+const dec = new TextDecoder()
 
 export const CLIENT_ID = 'console-account'
 export const DONE_PATH = '/api/me/account/done'
 export const PAGE = '/settings/security'
+// Where the sign-out trip goes on (sign-out.ts).
+const SIGNED_OUT_PATH = '/auth/signed-out'
 // Your name is under General (Samuel, 25 Nov 2026); a name change goes back
 // there.
 const GENERAL = '/settings/general'
@@ -51,96 +65,14 @@ type Flow = {
   // The kc_action that started this flow, if any; it is asked again when a
   // silent start finds no Keycloak session.
   action?: string
+  // This trip only ends the Keycloak session (sign-out.ts): it gets the
+  // person's refresh token, so the logout needs no "sign out?" page.
+  end?: boolean
   // The page to come back to, when it is not Security.
   page?: typeof GENERAL
   exp: number
 }
 type Held = { token: string; sub: string; exp: number }
-
-// --- sealed cookies -------------------------------------------------------
-
-const enc = new TextEncoder()
-const dec = new TextDecoder()
-
-function b64url(bytes: Uint8Array): string {
-  let s = ''
-  for (const b of bytes) s += String.fromCharCode(b)
-  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
-}
-
-function fromB64url(s: string): Uint8Array {
-  const b = atob(s.replace(/-/g, '+').replace(/_/g, '/'))
-  return Uint8Array.from(b, (c) => c.charCodeAt(0))
-}
-
-async function cookieKey(source: string): Promise<CryptoKey> {
-  const base = await crypto.subtle.importKey(
-    'raw',
-    enc.encode(source),
-    'HKDF',
-    false,
-    ['deriveKey']
-  )
-  return crypto.subtle.deriveKey(
-    {
-      name: 'HKDF',
-      hash: 'SHA-256',
-      salt: enc.encode('arcforge-console'),
-      info: enc.encode('me-account-cookie-v1'),
-    },
-    base,
-    { name: 'AES-GCM', length: 256 },
-    false,
-    ['encrypt', 'decrypt']
-  )
-}
-
-async function seal(key: CryptoKey, value: unknown): Promise<string> {
-  const iv = crypto.getRandomValues(new Uint8Array(12))
-  const ct = new Uint8Array(
-    await crypto.subtle.encrypt(
-      { name: 'AES-GCM', iv },
-      key,
-      enc.encode(JSON.stringify(value))
-    )
-  )
-  const out = new Uint8Array(iv.length + ct.length)
-  out.set(iv)
-  out.set(ct, iv.length)
-  return b64url(out)
-}
-
-async function open<T extends { exp: number }>(
-  key: CryptoKey,
-  sealed: string | undefined,
-  now: number
-): Promise<T | null> {
-  if (!sealed) return null
-  try {
-    const raw = fromB64url(sealed)
-    const pt = await crypto.subtle.decrypt(
-      { name: 'AES-GCM', iv: raw.slice(0, 12) },
-      key,
-      raw.slice(12)
-    )
-    const v = JSON.parse(dec.decode(pt)) as T
-    return typeof v.exp === 'number' && v.exp > now ? v : null
-  } catch {
-    return null
-  }
-}
-
-function cookieOf(request: Request, name: string): string | undefined {
-  for (const part of (request.headers.get('cookie') ?? '').split(';')) {
-    const [k, ...v] = part.trim().split('=')
-    if (k === name) return v.join('=')
-  }
-  return undefined
-}
-
-function setCookie(name: string, value: string, seconds: number): string {
-  return `${name}=${value}; Path=/; Max-Age=${seconds}; HttpOnly; Secure; SameSite=Lax`
-}
 
 // --- the sign-in round trip ------------------------------------------------
 
@@ -158,7 +90,12 @@ async function start(
   ctx: RouteContext,
   key: CryptoKey,
   now: number,
-  opts: { silent: boolean; action?: string; page?: typeof GENERAL }
+  opts: {
+    silent: boolean
+    action?: string
+    end?: boolean
+    page?: typeof GENERAL
+  }
 ): Promise<Response> {
   const { issuer } = ctx.meAccount!
   const flow: Flow = {
@@ -166,6 +103,7 @@ async function start(
     verifier: b64url(crypto.getRandomValues(new Uint8Array(32))),
     silent: opts.silent,
     action: opts.action,
+    ...(opts.end ? { end: true } : {}),
     page: opts.page,
     exp: now + FLOW_SECONDS * 1000,
   }
@@ -224,6 +162,7 @@ async function done(
   const status = p.get('kc_action_status')
   const shown = status ? (STATUS.has(status) ? status : 'error') : null
   if (!flow || p.get('state') !== flow.state) return back('error', [clearFlow])
+  if (flow.end) return endKeycloak(ctx, flow, p.get('code'), clearFlow)
   const page = flow.page ?? PAGE
 
   // No Keycloak session for a silent start. A change the person picked asks
@@ -288,6 +227,65 @@ async function done(
     [clearFlow, setCookie(TOKEN_COOKIE, await seal(key, held), seconds)],
     page
   )
+}
+
+// The sign-out trip (sign-out.ts): a silent sign-in for the refresh token,
+// then a logout with it from the Worker, so Keycloak shows no "sign out?"
+// page. No Keycloak session (login_required): nothing to end. Whoever the
+// session belongs to, it ends: left alive, the next sign-in would go
+// through as that person. If that logout fails, Keycloak's own logout page
+// ends it (with the ID token, so it does not ask).
+async function endKeycloak(
+  ctx: RouteContext,
+  flow: Flow,
+  code: string | null,
+  clearFlow: string
+): Promise<Response> {
+  const issuer = ctx.meAccount!.issuer
+  const signedOut = `${ctx.url.origin}${SIGNED_OUT_PATH}`
+  const go = (location: string) =>
+    new Response(null, {
+      status: 302,
+      headers: {
+        location,
+        'cache-control': 'no-store',
+        'set-cookie': clearFlow,
+      },
+    })
+  if (!code) return go(signedOut)
+  const res = await fetch(issuerUrl(issuer, '/protocol/openid-connect/token'), {
+    method: 'POST',
+    body: new URLSearchParams({
+      grant_type: 'authorization_code',
+      client_id: CLIENT_ID,
+      code,
+      redirect_uri: `${ctx.url.origin}${DONE_PATH}`,
+      code_verifier: flow.verifier,
+    }),
+  }).catch(() => null)
+  const body = (res?.ok ? await res.json().catch(() => ({})) : {}) as {
+    refresh_token?: string
+    id_token?: string
+  }
+  if (body.refresh_token) {
+    const out = await fetch(
+      issuerUrl(issuer, '/protocol/openid-connect/logout'),
+      {
+        method: 'POST',
+        body: new URLSearchParams({
+          client_id: CLIENT_ID,
+          refresh_token: body.refresh_token,
+        }),
+      }
+    ).catch(() => null)
+    if (out?.ok) return go(signedOut)
+  }
+  const q = new URLSearchParams({
+    client_id: CLIENT_ID,
+    post_logout_redirect_uri: signedOut,
+  })
+  if (body.id_token) q.set('id_token_hint', body.id_token)
+  return go(`${issuerUrl(issuer, '/protocol/openid-connect/logout')}?${q}`)
 }
 
 // --- the Account REST API, as the person ------------------------------------
@@ -409,6 +407,13 @@ const BASE = '/api/me/account'
 export const handleMeAccount: Route = async (request, ctx) => {
   const { url } = ctx
   if (url.pathname !== BASE && !url.pathname.startsWith(`${BASE}/`)) return null
+  const path0 = url.pathname.slice(BASE.length)
+  // Sign-out goes on even when there is no account to end.
+  if (path0 === '/end' && (!ctx.meAccount || !ctx.identity.uid))
+    return new Response(null, {
+      status: 302,
+      headers: { location: SIGNED_OUT_PATH, 'cache-control': 'no-store' },
+    })
   if (!ctx.meAccount || !ctx.identity.uid) throw new HttpError(404, 'not found')
   const key = await cookieKey(ctx.meAccount.keySource)
   const now = Date.now()
@@ -416,6 +421,8 @@ export const handleMeAccount: Route = async (request, ctx) => {
 
   if (request.method === 'GET' && path === '/done')
     return done(request, ctx, key, now)
+  if (request.method === 'GET' && path === '/end')
+    return start(ctx, key, now, { silent: true, end: true })
   const page = url.searchParams.get('from') === 'general' ? GENERAL : undefined
   if (request.method === 'GET' && path === '/connect')
     return start(ctx, key, now, {

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { ApiError } from './api'
 import { NeedAccountSignIn } from './me-account-api'
-import { createQueryClient } from './session'
+import { createQueryClient, startUseTicker } from './session'
 
 function memoryStorage() {
   const items = new Map<string, string>()
@@ -20,9 +20,15 @@ async function pageLoad(
 ) {
   const reload = vi.fn()
   const showSignedOut = vi.fn()
-  const client = createQueryClient({ storage, reload, showSignedOut })
+  const signOutIdle = vi.fn()
+  const client = createQueryClient({
+    storage,
+    reload,
+    showSignedOut,
+    signOutIdle,
+  })
   await client.fetchQuery({ queryKey: ['me'], queryFn: answer }).catch(() => {})
-  return { reload, showSignedOut }
+  return { reload, showSignedOut, signOutIdle }
 }
 
 const signedOut = () => Promise.reject(new ApiError(401))
@@ -59,5 +65,72 @@ describe('signed out (API answers 401)', () => {
     )
     expect(load.reload).not.toHaveBeenCalled()
     expect(load.showSignedOut).not.toHaveBeenCalled()
+  })
+})
+
+describe('after 1 hour with no use (API answers 401 idle)', () => {
+  it('signs out at once, with no reload', async () => {
+    const load = await pageLoad(memoryStorage(), () =>
+      Promise.reject(new ApiError(401, 'idle'))
+    )
+    expect(load.signOutIdle).toHaveBeenCalledTimes(1)
+    expect(load.reload).not.toHaveBeenCalled()
+  })
+})
+
+describe('the use ticker', () => {
+  function page() {
+    const on = new Map<string, () => void>()
+    const listen = {
+      addEventListener: (e: string, f: () => void) => void on.set(e, f),
+    }
+    let t = 1000
+    const sent: (string | undefined)[] = []
+    let answer: Response = Response.json({ leftSeconds: 3600 })
+    const fetch = vi.fn(async (_: unknown, init?: RequestInit) => {
+      sent.push((init?.headers as Record<string, string>)['x-af-use'])
+      return answer.clone()
+    })
+    const signOutIdle = vi.fn()
+    const stop = startUseTicker(signOutIdle, {
+      fetch: fetch as unknown as typeof globalThis.fetch,
+      target: listen as unknown as Window,
+      doc: { ...listen, visibilityState: 'visible' } as unknown as Document,
+      now: () => t,
+    })
+    return {
+      on,
+      sent,
+      signOutIdle,
+      stop,
+      later: (ms: number) => void (t += ms),
+      answer: (r: Response) => void (answer = r),
+    }
+  }
+
+  it('counts opening the page as use, and a minute with no input as none', async () => {
+    vi.useFakeTimers()
+    const p = page()
+    await vi.advanceTimersByTimeAsync(0)
+    p.later(60_000)
+    await vi.advanceTimersByTimeAsync(60_000)
+    p.later(1_000)
+    p.on.get('keydown')!()
+    p.later(59_000)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(p.sent).toEqual(['1', undefined, '1'])
+    p.stop()
+    vi.useRealTimers()
+  })
+
+  it('signs out once when the Worker says idle', async () => {
+    vi.useFakeTimers()
+    const p = page()
+    p.answer(Response.json({ error: 'idle' }, { status: 401 }))
+    await vi.advanceTimersByTimeAsync(0)
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(p.signOutIdle).toHaveBeenCalledTimes(1)
+    p.stop()
+    vi.useRealTimers()
   })
 })
