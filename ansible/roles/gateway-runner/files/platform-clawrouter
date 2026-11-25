@@ -5,7 +5,7 @@
     platform-clawrouter meter
     platform-clawrouter snapshot
     platform-clawrouter rotate-admin-token
-    platform-clawrouter reset-grants [openai|baseten]
+    platform-clawrouter reset-grants [openai|baseten|meta]
     platform-clawrouter refresh-boxes
 
 Samuel, 11 Nov 2026 (ClawRouter as an account feature): day one is ONE shared
@@ -17,7 +17,7 @@ ensure-box (the order runner calls it at stage 8, before the box's role run):
      (router_budget_aud_month, a draft price) at the catalogue's draft rate
      router_aud_per_usd; a product with no allowance gets no policy;
   2. the account's grant for each provider of the template that has a key
-     here (UPSTREAMS: openai, baseten):
+     here (UPSTREAMS: openai, baseten, meta):
      PUT /v1/admin/upstream-grants/tenants/<account id>/<provider>, an
      api_key grant with Arc Forge's boxes key of that provider (OpenAI
      project "arcforge boxes"; Baseten for DeepSeek V4.1 Flash with zero
@@ -114,6 +114,7 @@ but the admin token, which rotate-admin-token writes):
   /etc/arcforge/secrets/platform/clawrouter/metronome-key   (sandbox)
   /etc/arcforge/secrets/platform/clawrouter/openai-boxes-key the OpenAI project "arcforge boxes" key
   /etc/arcforge/secrets/platform/clawrouter/baseten-boxes-key the Baseten boxes key
+  /etc/arcforge/secrets/platform/clawrouter/meta-boxes-key the Meta boxes key
   /etc/arcforge/platform/clawrouter.enabled                  (activation)
 Errors print their type or HTTP status only: provider bodies can echo secrets.
 """
@@ -166,6 +167,8 @@ UPSTREAMS = {
     "openai": ("OpenAI", OPENAI_KEY, GRANT_LABEL, re.compile(r"sk-[A-Za-z0-9_-]{20,400}")),
     "baseten": ("Baseten", SECRETS + "/baseten-boxes-key", "Arc Forge boxes (Baseten)",
                 re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{19,399}")),
+    "meta": ("Meta", SECRETS + "/meta-boxes-key", "Arc Forge boxes (Meta)",
+             re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{19,399}")),
 }
 ENABLED = "/etc/arcforge/platform/clawrouter.enabled"
 KEY_ENV = "/etc/arcforge/secrets/customers/{box}-router.env"
