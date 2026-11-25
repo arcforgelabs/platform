@@ -44,8 +44,12 @@
   check_mode: false
   tags: [checks]
 
+# Samuel's rule (25 Nov 2026): a setting that differs from the recommended
+# setup is observed and noted, and the run carries on. A check blocks only
+# when the finding stops what the run installs from working. So a critical
+# finding blocks; warnings (drift a person may have chosen) are noted.
 - name: Only the expected trusted-proxy warnings remain
-  vars:
+  vars: &audit_vars
     findings: "{{ (openclaw_gateway_audit.stdout | from_json).findings | default([]) }}"
     reachable: "{{ findings | selectattr('checkId', 'equalto', 'plugins.tools_reachable_permissive_policy') | map(attribute='detail') | join('\n') }}"
     no_allowlist: "{{ findings | selectattr('checkId', 'equalto', 'plugins.extensions_no_allowlist') | map(attribute='detail') | join('\n') }}"
@@ -78,7 +82,6 @@
     that:
       - findings | selectattr('severity', 'equalto', 'critical')
           | rejectattr('checkId', 'equalto', 'gateway.trusted_proxy_auth') | list | length == 0
-      - warnings | length <= openclaw_gateway_audit_max_warnings
     # Name each finding with its severity and detail (config paths, plugin ids,
     # install specs; the audit writes no secret values) so an operator can fix
     # it from the job result without a second read of the box.
@@ -89,6 +92,18 @@
       [{{ f.severity }}] {{ f.checkId }}: {{ f.detail | default('') | replace('\n', ' | ') }};
       {% endfor %}
     quiet: true
+  tags: [checks]
+
+- name: Note audit warnings over the limit (they do not stop the run)
+  vars: *audit_vars
+  ansible.builtin.debug:
+    msg: >-
+      Noted, not blocking: audit ({{ warnings | length }} counted warnings, limit {{ openclaw_gateway_audit_max_warnings }};
+      accepted {{ accepted }}):
+      {% for f in warnings %}
+      [{{ f.severity }}] {{ f.checkId }}: {{ f.detail | default('') | replace('\n', ' | ') }};
+      {% endfor %}
+  when: warnings | length > openclaw_gateway_audit_max_warnings
   tags: [checks]
 
 # Check the configured image, not an upstream default that can change.
@@ -145,7 +160,21 @@
       - "'browser' in box.tools.deny"
     fail_msg: "Sandbox: mode {{ box.mode }}, scope {{ box.scope }}, sandboxed {{ box.sessionIsSandboxed }}, allow {{ box.tools.allow }}"
     quiet: true
-  when: not (openclaw_gateway_limited_access | bool)
+  when:
+    - not (openclaw_gateway_limited_access | bool)
+    - (openclaw_gateway_sandbox.stdout | from_json).sandbox.mode == 'all'
+  tags: [checks]
+
+# A box whose person turned the sandbox off keeps that choice (Samuel, 25 Nov
+# 2026): the role keeps the mode (recommended-setup.yml) and notes it here.
+- name: Note the box's own sandbox choice (it does not stop the run)
+  vars:
+    box: "{{ (openclaw_gateway_sandbox.stdout | from_json).sandbox }}"
+  ansible.builtin.debug:
+    msg: "Noted, not blocking: the main chat's sandbox mode is {{ box.mode }}, the box's own choice; the recommended setup is all."
+  when:
+    - not (openclaw_gateway_limited_access | bool)
+    - box.mode != 'all'
   tags: [checks]
 
 # Limited Access: an operator CLI session (an administrator) is on the host,
@@ -208,7 +237,9 @@
   loop: "{{ openclaw_gateway_sandbox_sessions.results }}"
   loop_control:
     label: "{{ item.item }}"
-  when: not (openclaw_gateway_limited_access | bool)
+  when:
+    - not (openclaw_gateway_limited_access | bool)
+    - (openclaw_gateway_sandbox.stdout | from_json).sandbox.mode == 'all'
   tags: [checks]
 
 # A real chat turn through the signed-in model.
