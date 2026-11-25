@@ -42,9 +42,10 @@ export function SidebarLive() {
   return panel
 }
 
-// The rail: the full box comes out beside it on hover (and on click or
-// focus for touch and keyboard), and the sidebar stays collapsed (Samuel,
-// 24 Nov 2026, as the Blacksmith console).
+// The rail: on hover (and on click or focus for touch and keyboard) a small
+// drawer slides out of the rail over this spot, and shows the foot of the
+// open sidebar, the same size and in the same place (Samuel, 25 Nov 2026:
+// part of the sidebar, not a pop-out). The sidebar stays collapsed.
 function RailLive({
   shown,
   line,
@@ -86,8 +87,10 @@ function RailLive({
       <PopoverContent
         side='right'
         align='end'
-        sideOffset={12}
-        className='w-60 bg-sidebar p-2'
+        // Back over the rail: the drawer starts at the rail's left edge,
+        // where the open sidebar's foot starts (8 px padding + 32 px item).
+        sideOffset={-40}
+        className='w-(--sidebar-width) rounded-s-none rounded-e-lg border-0 border-e border-sidebar-border bg-sidebar p-2 shadow-lg data-[side=right]:slide-in-from-left-12 data-[state=closed]:zoom-out-100 data-[state=open]:zoom-in-100'
         onPointerEnter={enter}
         onPointerLeave={leave}
         onOpenAutoFocus={(e) => e.preventDefault()}

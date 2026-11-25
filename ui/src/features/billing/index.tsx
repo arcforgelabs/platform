@@ -7,7 +7,7 @@ import {
   Mail,
 } from 'lucide-react'
 import { toast } from 'sonner'
-import { demo, useMe } from '@/lib/api'
+import { ApiError, demo, useMe } from '@/lib/api'
 import {
   type Billing as BillingData,
   type PortalBox,
@@ -18,6 +18,7 @@ import {
 import { day, money } from '@/lib/format'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { EmptyState } from '@/components/empty-state'
 import { More } from '@/components/more'
 import { Page, QueryView } from '@/components/page'
 import { ModelSettings } from './model-settings'
@@ -25,13 +26,28 @@ import { ModelSettings } from './model-settings'
 const soon = () =>
   toast('Billing opens the Stripe customer portal when it is connected.')
 
+// Before billing is connected: the same layout, with dashes and no
+// invoices (Samuel, 25 Nov 2026: the layout is always there, never a
+// Coming soon card).
+const notConnected: BillingData = {
+  plan: '–',
+  renews: '',
+  items: [],
+  invoices: [],
+}
+
 export function Billing() {
   const query = useBilling()
+  const missing = query.error instanceof ApiError && query.error.status === 404
   return (
     <Page title='Billing'>
-      <QueryView query={query} what='Billing'>
-        {(billing) => <BillingView billing={billing} />}
-      </QueryView>
+      {missing ? (
+        <BillingView billing={notConnected} />
+      ) : (
+        <QueryView query={query} what='Billing'>
+          {(billing) => <BillingView billing={billing} />}
+        </QueryView>
+      )}
     </Page>
   )
 }
@@ -78,20 +94,25 @@ function BillingView({ billing }: { billing: BillingData }) {
           <div className='font-number text-4xl font-semibold text-strong tabular-nums'>
             {usage ? money(usage.included.used, usage.currency) : '–'}
           </div>
-          {usage && (
-            <p className='mt-1 text-sm text-muted-foreground'>
-              {day(usage.periodStart)} – {day(usage.periodEnd)}
-            </p>
-          )}
+          <p className='mt-1 text-sm text-muted-foreground'>
+            {usage
+              ? `${day(usage.periodStart)} – ${day(usage.periodEnd)}`
+              : 'This period'}
+          </p>
           <dl className='mt-5 divide-y border-t text-sm'>
             <Line label='Plan' value={billing.plan} />
-            {usage && (
-              <Line
-                label='AI included'
-                value={`${money(usage.included.used, usage.currency)} of ${money(usage.included.limit, usage.currency)}`}
-              />
-            )}
-            <Line label='Renews' value={day(billing.renews)} />
+            <Line
+              label='AI included'
+              value={
+                usage
+                  ? `${money(usage.included.used, usage.currency)} of ${money(usage.included.limit, usage.currency)}`
+                  : '–'
+              }
+            />
+            <Line
+              label='Renews'
+              value={billing.renews ? day(billing.renews) : '–'}
+            />
           </dl>
         </Card>
         <Card className='gap-5 p-6'>
@@ -144,9 +165,9 @@ function BillingView({ billing }: { billing: BillingData }) {
           </div>
         )}
         {billing.invoices.length === 0 ? (
-          <div className='rounded-lg border p-8 text-center text-sm text-muted-foreground'>
-            No invoice history yet.
-          </div>
+          <EmptyState item='gem' title='No invoice history yet'>
+            Each invoice shows here, with its PDF.
+          </EmptyState>
         ) : (
           <ul className='divide-y rounded-lg border text-sm'>
             {billing.invoices.map((inv) => (

@@ -20,6 +20,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { EmptyState } from '@/components/empty-state'
 import { Page, QueryView } from '@/components/page'
 import { AccountSearch } from './accounts'
 import { SupportPeople } from './support'
@@ -202,11 +203,7 @@ function NextSteps({ done }: { done: Adopted }) {
 
 function AdoptionTable({ rows }: { rows: Adoption[] }) {
   if (rows.length === 0)
-    return (
-      <div className='rounded-lg border border-dashed p-8 text-center text-muted-foreground'>
-        No linked purchases yet.
-      </div>
-    )
+    return <EmptyState item='key' title='No linked purchases yet' />
   return (
     <Table>
       <TableHeader>

@@ -21,11 +21,6 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover'
-import {
   SidebarMenuButton,
   SidebarMenuItem,
   useSidebar,
@@ -65,7 +60,7 @@ export function SettingsMenu({ active }: { active: boolean }) {
           className='min-w-60 rounded-lg'
         >
           <DropdownMenuItem asChild>
-            <Link to='/settings/security' onClick={() => setOpenMobile(false)}>
+            <Link to='/settings/general' onClick={() => setOpenMobile(false)}>
               <Settings />
               Settings
             </Link>
@@ -120,28 +115,16 @@ export function SettingsMenu({ active }: { active: boolean }) {
   )
 }
 
-// The bell under Settings, as the Blacksmith console. No notifications are
-// sent yet, so it says so.
-// No notification system yet (Samuel, 25 Nov 2026): hover or click shows
-// that there is nothing new, and the bell goes nowhere.
+// The bell under Settings, as the Blacksmith console. No notification
+// system yet: hover says there is nothing new, and a click does nothing
+// (Samuel, 25 Nov 2026: the click popover was confusing).
 export function NotificationsButton() {
   return (
     <SidebarMenuItem>
-      <Popover>
-        <PopoverTrigger asChild>
-          <SidebarMenuButton tooltip='No new notifications'>
-            <Bell />
-            <span>Notifications</span>
-          </SidebarMenuButton>
-        </PopoverTrigger>
-        <PopoverContent
-          side='right'
-          align='end'
-          className='w-56 p-3 text-sm text-muted-foreground'
-        >
-          No new notifications
-        </PopoverContent>
-      </Popover>
+      <SidebarMenuButton tooltip='No new notifications'>
+        <Bell />
+        <span>Notifications</span>
+      </SidebarMenuButton>
     </SidebarMenuItem>
   )
 }

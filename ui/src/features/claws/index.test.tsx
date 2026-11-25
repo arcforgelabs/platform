@@ -203,7 +203,7 @@ describe('Agents page', () => {
 
     await s.getByRole('searchbox').fill('nothing here')
     await expect
-      .element(s.getByText('Nothing matches “nothing here”.'))
+      .element(s.getByText('Nothing matches “nothing here”'))
       .toBeVisible()
   })
 

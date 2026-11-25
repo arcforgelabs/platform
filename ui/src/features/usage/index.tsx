@@ -6,6 +6,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
+import { ApiError } from '@/lib/api'
 import {
   type Usage as UsageData,
   type UsageRow,
@@ -25,17 +26,47 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { More } from '@/components/more'
 import { Page, QueryView } from '@/components/page'
 
+// Before usage is connected: the same layout for this month, with zeros
+// (Samuel, 25 Nov 2026: the layout is always there, never a Coming soon
+// card).
+function notConnected(now = new Date()): UsageData {
+  const y = now.getFullYear()
+  const m = now.getMonth()
+  const iso = (d: number) =>
+    `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`
+  const last = new Date(y, m + 1, 0).getDate()
+  return {
+    currency: 'AUD',
+    periodStart: iso(1),
+    periodEnd: iso(last),
+    included: { used: 0, limit: 0 },
+    ownSubscription: { connected: false, claws: [] },
+    daily: Array.from({ length: last }, (_, i) => ({
+      date: iso(i + 1),
+      cost: 0,
+    })),
+    byPerson: [],
+    byClaw: [],
+    byModel: [],
+  }
+}
+
 export function Usage() {
   const query = useUsage()
-  const d = query.data
+  const missing = query.error instanceof ApiError && query.error.status === 404
+  const d = missing ? notConnected() : query.data
   return (
     <Page
       title='Usage'
       description={d && `${day(d.periodStart)} – ${day(d.periodEnd)}`}
     >
-      <QueryView query={query} what='Usage'>
-        {(usage) => <UsageView usage={usage} />}
-      </QueryView>
+      {missing && d ? (
+        <UsageView usage={d} />
+      ) : (
+        <QueryView query={query} what='Usage'>
+          {(usage) => <UsageView usage={usage} />}
+        </QueryView>
+      )}
     </Page>
   )
 }
@@ -47,7 +78,7 @@ function UsageView({ usage }: { usage: UsageData }) {
   const { used, limit } = usage.included
   const days = usage.daily.length || 1
   const perDay = usage.daily.reduce((s, x) => s + x.cost, 0) / days
-  const pct = Math.min(100, Math.round((used / limit) * 100))
+  const pct = limit ? Math.min(100, Math.round((used / limit) * 100)) : 0
   const own = usage.ownSubscription
 
   return (
@@ -163,6 +194,16 @@ function Breakdown(props: {
           </TableRow>
         </TableHeader>
         <TableBody>
+          {props.rows.length === 0 && (
+            <TableRow>
+              <TableCell
+                colSpan={4}
+                className='py-6 text-center text-muted-foreground'
+              >
+                No usage yet.
+              </TableCell>
+            </TableRow>
+          )}
           {props.rows.map((r) => (
             <TableRow key={r.key}>
               <TableCell className='font-medium'>{r.key}</TableCell>
