@@ -126,6 +126,12 @@
             "type": "string",
             "minLength": 1,
             "description": "The agent that runs the call follow-up."
+          },
+          "followUpPrompt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8000,
+            "description": "Optional call-to-tasks prompt; replaces the built-in prompt."
           }
         },
         "additionalProperties": false
@@ -181,6 +187,10 @@
     "webhook.agentId": {
       "label": "Follow-up agent",
       "help": "The agent that reads each new call or note and makes HubSpot tasks."
+    },
+    "webhook.followUpPrompt": {
+      "label": "Call follow-up prompt",
+      "help": "Optional. The prompt the agent follows for each new call or note. Leave empty to use the built-in prompt."
     }
   },
   "contracts": {

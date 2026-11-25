@@ -67,3 +67,13 @@ describe("follow-up without a transcript", () => {
     expect(text).not.toContain("If it has no transcript yet, stop");
   });
 });
+describe("follow-up prompt", () => {
+  it("uses the configured prompt in place of the built-in one, and keeps the record line", async () => {
+    const { followUpMessage, DEFAULT_FOLLOW_UP_PROMPT } = await import("./webhook.js");
+    const text = followUpMessage({ kind: "call", objectId: "12", reasons: ["object.creation"] }, "Make one task only.");
+    expect(text).toContain("id 12");
+    expect(text).toContain("Make one task only.");
+    expect(text).not.toContain(DEFAULT_FOLLOW_UP_PROMPT);
+    expect(followUpMessage({ kind: "call", objectId: "12", reasons: [] }, "  ")).toContain(DEFAULT_FOLLOW_UP_PROMPT);
+  });
+});

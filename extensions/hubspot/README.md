@@ -63,8 +63,15 @@ webhook: {
   clientSecret: { source: "store", provider: "default", id: "HUBSPOT_WEBHOOK_SECRET" },
   publicUrl: "https://<box>-hooks.example.com", // the origin HubSpot calls
   agentId: "<agent id>",
+  // Optional: the call-to-tasks prompt each turn follows. Leave it out to use
+  // the built-in prompt (DEFAULT_FOLLOW_UP_PROMPT in src/webhook.ts).
+  followUpPrompt: "<your prompt>",
 }
 ```
+
+The prompt is a guiding prompt to workshop, kept apart from the skills. The
+`hubspot` skill holds the fixed HubSpot formats and the portal walk; the
+business's own workflows belong in Knowledge, not in the package.
 
 In the HubSpot private app: Webhooks, target URL `<publicUrl>/hubspot/webhook`,
 subscriptions Calls (created; property change `hs_call_has_transcript`,
