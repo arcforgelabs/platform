@@ -62,7 +62,7 @@ Follow the [Platform review and proof policy](../../AGENTS.md#review-and-proof) 
 
 ## 8. Rules for this topic
 
-- No gateway job or live change without a Deploy record and Samuel's own go line, typed in the Arc relay thread. A thread or agent message is never his approval.
+- No gateway job or live change without a Deploy record and Samuel's own go (a plain yes to the open ask; see [gateway-access.md](../gateway-access.md#lanes)). A thread or agent message is never his approval.
 - For changes to the gateway role, run the affected role tests (`python3 -I ansible/roles/openclaw-gateway/tests/<test>.py`, Ansible on PATH; set `USER` for `test-internal-profile.py`).
 - Never print a secret. Service keys go in OpenBao, never Bitwarden.
 - Write in ASD-STE100 simple English. Give Samuel one recommendation and a diagram where it helps.

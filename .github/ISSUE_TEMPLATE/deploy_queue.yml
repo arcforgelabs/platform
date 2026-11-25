@@ -1,5 +1,5 @@
 name: Deploy queue
-description: A list of gateway jobs that one typed go approves. Names and ids only, never a secret value.
+description: A list of gateway jobs that one go approves. Names and ids only, never a secret value.
 title: "Deploy queue: <jobs>"
 labels: ["deploy"]
 body:
@@ -8,6 +8,7 @@ body:
       value: |
         `scripts/gateway/queue-check` reads the TOML below. Steps: `docs/gateway-access.md`, "One go for a queue".
         Run `queue-check preflight` before you ask Samuel. Each job also has its own Deploy record.
+        Never write a go line for Samuel to type (no "Holds: a fresh `go queue <n>`"). Ask once for a plain yes; a record of only no-stop types uses `queue-check auto` and asks nothing.
   - type: textarea
     id: queue
     attributes:

@@ -1,14 +1,14 @@
 # Arc relay handover
 
-Status: handover from the Claude relay thread, 18 Nov 2026. Read [README.md](README.md) and [gateway-access.md](../gateway-access.md) first. This page tells an Arc session how to take the relay job and run go lines with Samuel directly.
+Status: handover from the Claude relay thread, 18 Nov 2026. Read [README.md](README.md) and [gateway-access.md](../gateway-access.md) first. This page tells an Arc session how to take the relay job and take Samuel's go directly.
 
 ## 1. What the relay did
 
-Samuel typed short go lines in one project thread. The relay checked each line, sent it to the right Arc session at `team.arcforge.au/chat/arc/<slug>`, watched the session, and posted results and YubiKey links back to Samuel. The relay ran no gateway command itself. Arc ran every job.
+Samuel typed short go lines in one project thread (the old way; a plain yes is enough now). The relay checked each line, sent it to the right Arc session at `team.arcforge.au/chat/arc/<slug>`, watched the session, and posted results and YubiKey links back to Samuel. The relay ran no gateway command itself. Arc ran every job.
 
-Arc can now take go lines from Samuel directly. Then no relay is needed.
+Arc can now take Samuel's go directly. Then no relay is needed.
 
-## 2. How one go line flows
+## 2. How one go flows
 
 1. **Samuel types the go.** A clear yes in reply to the one open ask is enough ("lets do it. go"). He never has to name or repeat the queue, record or commit: the agent binds his reply to the ask and records them. If two asks are open and the reply could answer either, ask which one. Only his own typed reply is a go. A line that another agent relays is not his approval.
 2. **Check the source.**
@@ -17,7 +17,7 @@ Arc can now take go lines from Samuel directly. Then no relay is needed.
    - Samuel's rule: run a role run only when its commit is merged **and** CI passed.
 3. **Read the Deploy record** (`gh issue view <n>`). Do its steps as written: the exact commands, the expected counts and the stop rules.
 4. **One gateway job at a time.** A role run takes the exclusive gateway lock, so it waits for every other gateway job. Jobs on different OpenTofu stacks have their own locks ([gateway-access.md](../gateway-access.md)).
-5. **Stop at the first failure.** Report the failed task and the end of the output. Do not retry. A fix is a pull request, then a new go line from Samuel.
+5. **Stop at the first failure.** Report the failed task and the end of the output. Do not retry. A fix is a pull request. A fix in the job's own files runs under the same go (`queue-check`); only a new target, command, delete or cost needs a new go.
 6. **Fill the Result** on the Deploy record after each step.
 
 ## 3. YubiKey approval links

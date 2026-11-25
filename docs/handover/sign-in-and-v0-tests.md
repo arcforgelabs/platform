@@ -62,6 +62,6 @@ Test person: the existing `dev@` Google group on the company domain, Keycloak pe
 - Never print or record a password, code, key or approval link in an issue, a PR or a log.
 - Lockout and failed sign-ins target the test person only.
 - No purchase and no payment session. No change to any account's sign-in rule.
-- Follow the [Platform review and proof policy](../../AGENTS.md#review-and-proof) for PRs. A live step needs a Deploy record and his go line in the relay thread.
+- Follow the [Platform review and proof policy](../../AGENTS.md#review-and-proof) for PRs. A live step needs a Deploy record and his go (a plain yes to the open ask).
 - Say "YubiKey approval link". Do not assume a YubiKey step: say so only when a real prompt shows.
 - One gateway job at a time; stop at the first failure; no retry without a new go.
