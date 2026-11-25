@@ -51,11 +51,15 @@ export async function callTranscript(c: HubSpotClient, _cfg: ResolvedHubSpotConf
   const transcriptId = s(call?.properties?.hs_call_transcription_id);
   let transcript: unknown = null; let transcriptSource = "none: the call has no transcription id; read hs_call_body and notes on the linked records";
   if (transcriptId && IDS.test(transcriptId)) {
-    try { transcript = await c.request("GET", `/crm/v3/extensions/calling/transcripts/${transcriptId}`); transcriptSource = "calling transcripts API"; }
+    // The dated 2026-09 API documents HubSpot-generated transcripts too (transcriptSource HUBSPOT_GENERATED); try it first, then the legacy v3 path.
+    let firstRefusal = "";
+    try { transcript = await c.request("GET", `/crm/extensions/calling/2026-09/transcripts/${transcriptId}`); transcriptSource = "calling transcripts API 2026-09"; }
+    catch (error) { firstRefusal = refusal(error); }
+    if (!transcript) try { transcript = await c.request("GET", `/crm/v3/extensions/calling/transcripts/${transcriptId}`); transcriptSource = "calling transcripts API v3"; }
     catch (error) {
       // Say why, so a refusal (403 scope or plan) and a missing transcript (404) can be told apart.
       const why = refusal(error);
-      transcriptSource = `the calling transcripts API refused it (${why}); read recap, hs_call_summary, hs_call_body and notes on the linked records`;
+      transcriptSource = `the calling transcripts API refused it (2026-09: ${firstRefusal}; v3: ${why}); read recap, hs_call_summary, hs_call_body and notes on the linked records`;
     }
   }
   // HubSpot's own call recap: AI summary, action items, questions and answers, participants. Best effort.
