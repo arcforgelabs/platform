@@ -254,7 +254,15 @@ describe('the account page acts as the person', () => {
             {
               os: 'Linux',
               browser: 'Firefox',
-              sessions: [{ id: 's1', ipAddress: '1.2.3.4', current: true }],
+              sessions: [
+                {
+                  id: 's1',
+                  ipAddress: '1.2.3.4',
+                  started: 1795000000,
+                  lastAccess: 1795560000,
+                  current: true,
+                },
+              ],
             },
           ])
         return Response.json([
@@ -282,8 +290,9 @@ describe('the account page acts as the person', () => {
           id: 's1',
           device: 'Firefox on Linux',
           ip: '1.2.3.4',
-          started: null,
-          lastAccess: null,
+          // Keycloak's seconds become milliseconds.
+          started: 1795000000000,
+          lastAccess: 1795560000000,
           current: true,
         },
       ],
