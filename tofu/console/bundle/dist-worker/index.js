@@ -1256,7 +1256,7 @@ var mascots = Object.keys(mascots_default);
 async function withAppearances(db, claws, records) {
   if (!db || claws.length === 0) return claws;
   const select = /* @__PURE__ */ __name(() => db.prepare(
-    "SELECT box_id, style, palette, mascot FROM agent_appearance WHERE box_id IN (SELECT value FROM json_each(?))"
+    "SELECT box_id, style, palette, mascot, label FROM agent_appearance WHERE box_id IN (SELECT value FROM json_each(?))"
   ).bind(JSON.stringify(claws.map((c) => c.name))).all(), "select");
   let saved = await select();
   const known = new Set(saved.results.map((r) => r.box_id));
@@ -1295,12 +1295,19 @@ async function withAppearances(db, claws, records) {
     saved = await select();
   }
   const appearances = new Map(
-    saved.results.map(({ box_id, ...appearance }) => [box_id, appearance])
+    saved.results.map(({ box_id, label, ...appearance }) => [
+      box_id,
+      { appearance, label }
+    ])
   );
-  return claws.map((claw) => ({
-    ...claw,
-    appearance: appearances.get(claw.name)
-  }));
+  return claws.map((claw) => {
+    const saved2 = appearances.get(claw.name);
+    return {
+      ...claw,
+      ...saved2?.label ? { label: saved2.label } : {},
+      appearance: saved2?.appearance
+    };
+  });
 }
 __name(withAppearances, "withAppearances");
 
@@ -24569,10 +24576,11 @@ async function claimAdoptedOrders(db, uid, accounts, dir) {
 __name(claimAdoptedOrders, "claimAdoptedOrders");
 
 // worker/routes/appearance.ts
-var MASCOT = /^\/api\/claws\/([bc][0-9a-hjkmnp-tv-z]{5})\/mascot$/;
+var PATH3 = /^\/api\/claws\/([bc][0-9a-hjkmnp-tv-z]{5})\/(mascot|label)$/;
+var LABEL_MAX = 60;
 var names = new Set(Object.keys(mascots_default));
 var handleAppearance = /* @__PURE__ */ __name(async (request, ctx) => {
-  const m = MASCOT.exec(ctx.url.pathname);
+  const m = PATH3.exec(ctx.url.pathname);
   if (!m) return null;
   if (request.method !== "PUT")
     return json({ error: "method not allowed" }, 405);
@@ -24594,7 +24602,24 @@ var handleAppearance = /* @__PURE__ */ __name(async (request, ctx) => {
   } catch {
     value = null;
   }
-  const mascot = typeof value === "object" && value !== null && !Array.isArray(value) && Object.keys(value).length === 1 ? value.mascot : void 0;
+  const one = typeof value === "object" && value !== null && !Array.isArray(value) && Object.keys(value).length === 1 ? value : {};
+  if (m[2] === "label") {
+    const given = one.label;
+    const label = typeof given === "string" ? given.trim() : given;
+    if (!("label" in one) || label !== null && (typeof label !== "string" || label.length > LABEL_MAX || /\p{Cc}/u.test(label)))
+      return json(
+        {
+          error: `send {"label": <a name of at most ${LABEL_MAX} characters, or null>}`
+        },
+        400
+      );
+    const saved = label || null;
+    const done3 = await ctx.db.prepare("UPDATE agent_appearance SET label = ?1 WHERE box_id = ?2").bind(saved, record.name).run();
+    if (!done3.meta.changes) return json({ error: "not found" }, 404);
+    await audit(ctx, record.account, "box.label", record.name);
+    return json({ label: saved ?? record.label ?? record.name });
+  }
+  const mascot = one.mascot;
   if (typeof mascot !== "string" || !names.has(mascot))
     return json({ error: 'send {"mascot": <one of the mascot names>}' }, 400);
   const done2 = await ctx.db.prepare("UPDATE agent_appearance SET mascot = ?1 WHERE box_id = ?2").bind(mascot, record.name).run();
@@ -25240,7 +25265,7 @@ var handleBoxes = /* @__PURE__ */ __name(async (request, ctx) => {
 // worker/routes/connector.ts
 var ACCOUNT2 = "(c[0-9a-hjkmnp-tv-z]{5})";
 var BOX3 = "([bc][0-9a-hjkmnp-tv-z]{5})";
-var PATH3 = new RegExp(`^/api/accounts/${ACCOUNT2}/boxes/${BOX3}/connector$`);
+var PATH4 = new RegExp(`^/api/accounts/${ACCOUNT2}/boxes/${BOX3}/connector$`);
 var CONNECTED_MS = 3 * 60 * 1e3;
 var BadRequest3 = class extends Error {
   static {
@@ -25321,7 +25346,7 @@ async function change(request) {
 }
 __name(change, "change");
 var handleConnectorSettings = /* @__PURE__ */ __name(async (request, ctx) => {
-  const hit = PATH3.exec(ctx.url.pathname);
+  const hit = PATH4.exec(ctx.url.pathname);
   if (!hit) return null;
   if (!ctx.db || !ctx.dir) return json({ error: "not connected" }, 404);
   const [, accountId, boxId] = hit;
@@ -26442,10 +26467,10 @@ var handleStepUp = /* @__PURE__ */ __name(async (request, ctx) => {
 }, "handleStepUp");
 
 // worker/routes/support.ts
-var PATH4 = /^\/api\/claws\/([bc][0-9a-hjkmnp-tv-z]{5})\/support$/;
+var PATH5 = /^\/api\/claws\/([bc][0-9a-hjkmnp-tv-z]{5})\/support$/;
 var WEEK = 7 * 24 * 60 * 60 * 1e3;
 var handleSupport = /* @__PURE__ */ __name(async (request, ctx) => {
-  const match = PATH4.exec(ctx.url.pathname);
+  const match = PATH5.exec(ctx.url.pathname);
   if (!match) return null;
   if (!ctx.dir || !ctx.db) return json({ error: "not connected" }, 404);
   const record = parseClaws(await ctx.claws.get("claws")).find(
@@ -27062,9 +27087,9 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
 }, "handleTeam");
 
 // worker/routes/ticket-access.ts
-var PATH5 = /^\/api\/claws\/([bc][0-9a-hjkmnp-tv-z]{5})\/ticket-access$/;
+var PATH6 = /^\/api\/claws\/([bc][0-9a-hjkmnp-tv-z]{5})\/ticket-access$/;
 var handleTicketAccess = /* @__PURE__ */ __name(async (request, ctx) => {
-  const m = PATH5.exec(ctx.url.pathname);
+  const m = PATH6.exec(ctx.url.pathname);
   if (!m) return null;
   if (!ctx.dir || !ctx.db) return json({ error: "not connected" }, 404);
   const box3 = m[1];

@@ -1,0 +1,1 @@
+import{t as e}from"./support-B5O8_w4g.js";var t=e;export{t as component};
