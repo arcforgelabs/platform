@@ -1837,7 +1837,7 @@ def build_box(state: dict, deps: dict) -> dict:
                     state["push_token"] = made
                     save()
                     comment(gh, state["record"], f"Stage 8: tofu/grafana: the push token `{token_address(box)}` "
-                            + ("made." if made else "was there already."))
+                            + ("made." if made else "is in the state already."))
             # The role's code, not the box's resources: a reviewed role fix on
             # main reaches an order that stopped here (#1459: the noatime fix).
             role_sha = cut or newest_same_file(state, deps, sha)
@@ -2354,8 +2354,10 @@ def run_fixed_grant(req, dest, sha, deps):
             raise Refused("grant gateway build or restore test failed")
     setup = (verify_host, list_current,
              lambda: deps["keycloak_new_box"](grant["account"], box, grant["recipient"]),
-             lambda: deps["backup_key"](box, sha), lambda: grafana_step(deps, f"grant-{gid}-{box}", box),
-             lambda: gateway("apply"),
+             lambda: deps["backup_key"](box, sha),
+             # One step with the role apply: the ledger saves step positions,
+             # so a new step must not move the later ones.
+             lambda: (grafana_step(deps, f"grant-{gid}-{box}", box), gateway("apply")),
              lambda: gateway("restore-test"),
              lambda: comment(deps["gh"], grant["deploy"], f"Fixed grant {gid}, slot {box}, at {sha}: restore test passed."))
     return tick({"grant": dict(reviewed=reviewed, owner=lambda account: grant["recipient"]

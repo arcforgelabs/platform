@@ -2308,9 +2308,12 @@ class PromotedCut(unittest.TestCase):
             self.assertEqual({tree for stack, _, tree in tofu.trees if stack == "tofu/grafana"},
                              {os.path.join(d, LIVE[:1] + NEWEST[:1])})
             self.assertTrue(any(f"push token `{r.token_address(self.BOX)}` made" in c for c in gh.comments))
-            # The token comment comes before the role run's comment.
-            at = [i for i, c in enumerate(gh.comments) if "push token" in c or "restore-test" in c]
-            self.assertIn("push token", gh.comments[at[0]])
+            # The token comes before the role run.
+            token = [i for i, c in enumerate(gh.comments) if "push token" in c]
+            role = [i for i, c in enumerate(gh.comments) if c.startswith("Stage 8: platform-customer-gateway restore-test")]
+            self.assertEqual(len(token), 1)
+            self.assertEqual(len(role), 1)
+            self.assertLess(token[0], role[0])
 
     def test_stage_8_waits_when_grafana_is_applied_during_its_plan(self):
         with tempfile.TemporaryDirectory() as d:
