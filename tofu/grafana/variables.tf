@@ -134,3 +134,9 @@ variable "sentry_upgrade_line" {
   description = "Errors in 30 days above which the Team plan ask starts (half the free 5,000)."
   default     = 2500
 }
+
+variable "customers_dir" {
+  type        = string
+  description = "The customer files. A box with box_status: true gets an Alloy push token (alloy.tf)."
+  default     = "../../customers"
+}

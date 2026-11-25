@@ -27,6 +27,8 @@ export type Claw = {
   // The box's account, for a ticket about it; none for a legacy box.
   account?: string
   status?: string
+  // The status strip: the last checks, oldest first (box-status.ts).
+  checks?: { at: string; state: 'ok' | 'unknown' | 'down' }[]
   version?: string
 }
 

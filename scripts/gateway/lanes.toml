@@ -591,6 +591,10 @@ why = "root copies the console-accounts client secret and the Keycloak admin API
 lane = "named-go"
 why = "root reads the console Metronome key and finds or makes the AI use metric, products and AUD rate card at our cost, then places their IDs in the console env files; no person sees the key. Samuel, 16 Nov 2026: \"From code, before first sale\""
 
+[job."console.box-status-values"]
+lane = "named-go"
+why = "root copies tofu/grafana's box status read token (metrics read, status series only) from state to the console apply key file; no person sees it"
+
 [job."order-setup.vultr-keys"]
 lane = "named-go"
 why = "root copies the two tofu/customers Vultr keys from state to their env files; no person sees them"

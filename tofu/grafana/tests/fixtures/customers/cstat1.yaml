@@ -1,0 +1,8 @@
+# Test fixture: a version 2 file with one box on the status light (the
+# default) and one left out.
+id: cstat1
+boxes:
+  cstat1:
+    agent_name: Status box
+  bquiet:
+    box_status: false

@@ -1,0 +1,68 @@
+// Box status only, for managed customer boxes (security_agent_status_only).
+// The console's "online" light reads it (ui/worker/box-status.ts). Two
+// series a box, about US$0.013 a month (docs/handover/box-telemetry.md):
+//   up{collector="alloy-status"}            Alloy on the box reports
+//   probe_success{collector="alloy-status"} the OpenClaw Gateway answers /healthz
+// No logs, no host metrics, no customer content. The fuller set (#1543)
+// replaces this file later. collector="alloy-status" keeps these series out
+// of the internal host rules (Host silent pages a phone; customer boxes must
+// not, box-telemetry.md section 5).
+
+prometheus.exporter.blackbox "gateway" {
+	config = "{ modules: { http_2xx: { prober: http, timeout: 5s } } }"
+
+	target {
+		name    = "gateway"
+		address = "http://127.0.0.1:18789/healthz"
+		module  = "http_2xx"
+	}
+}
+
+prometheus.scrape "gateway" {
+	targets         = prometheus.exporter.blackbox.gateway.targets
+	scrape_interval = "60s"
+	sample_limit    = 100
+	forward_to      = [prometheus.relabel.status.receiver]
+}
+
+// Keep only probe_success, and up of this scrape: up is 1 while Alloy runs.
+prometheus.relabel "status" {
+	forward_to = [prometheus.remote_write.grafana.receiver]
+
+	rule {
+		source_labels = ["__name__"]
+		regex         = "up|probe_success"
+		action        = "keep"
+	}
+
+	rule {
+		regex  = "job|instance"
+		action = "labeldrop"
+	}
+
+	rule {
+		target_label = "host"
+		replacement  = sys.env("ARCFORGE_HOST")
+	}
+
+	rule {
+		target_label = "box"
+		replacement  = sys.env("ARCFORGE_BOX")
+	}
+
+	rule {
+		target_label = "collector"
+		replacement  = "alloy-status"
+	}
+}
+
+prometheus.remote_write "grafana" {
+	endpoint {
+		url = sys.env("GRAFANA_PROM_URL")
+
+		basic_auth {
+			username = sys.env("GRAFANA_PROM_USER")
+			password = sys.env("GRAFANA_TOKEN")
+		}
+	}
+}
