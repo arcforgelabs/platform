@@ -94,6 +94,63 @@ There is no generic HTTP tool. Do not try to hit arbitrary URLs.
   and `Acme Landscaping` in documentation and tests; never put customer data in
   this package.
 
+## Correct formats
+
+These are HubSpot API rules. Follow them to avoid refused (HTTP 400) writes.
+
+- **Record ids and owners.** Ids are digit strings. `hubspot_owner_id` is an
+  owner id from `hs_owners`, not a user id or an email.
+- **Dates.** `hs_timestamp`, `closedate` and meeting times take Unix
+  milliseconds as a string, or ISO 8601 in UTC (`2026-11-26T06:30:00Z`).
+  Convert the portal's local time (`hs_status` timezone) to UTC first.
+- **Tasks** (`hs_tasks`): `subject`, `body`, and the due date in `timestamp`
+  (or `properties.hs_timestamp`). Properties: `hs_task_status` is
+  `NOT_STARTED`, `IN_PROGRESS`, `WAITING`, `COMPLETED` or `DEFERRED`;
+  `hs_task_priority` is `LOW`, `MEDIUM` or `HIGH`; `hs_task_type` is `CALL`,
+  `EMAIL` or `TODO`. Give `contactId`, `companyId` and `dealId` on create to
+  link the task in the same call.
+- **Notes** (`hs_notes`): `body` is the note text (HubSpot keeps it as HTML).
+  The same `contactId` / `companyId` / `dealId` links apply.
+- **Meetings** (`hs_meetings`): `hs_meeting_title`, `hs_meeting_start_time`,
+  `hs_meeting_end_time`, `hs_meeting_outcome` (`SCHEDULED`, `COMPLETED`,
+  `RESCHEDULED`, `NO_SHOW`, `CANCELED`). A meeting made here is a CRM record
+  only: it sends no invite.
+- **Emails** (`hs_emails`): logs an email on the record. It never sends one.
+- **Calls** (`hs_calls`): `hs_call_disposition` (the outcome) is an id, not a
+  word. Read its options with `hs_properties` before you set it.
+- **Deals** (`hs_deals`): `pipeline` and `dealstage` take ids, not labels.
+  Read them with `hs_pipelines` (`objectType: "deals"`). Search before you
+  create: create is not an upsert.
+- **Choice properties.** For any dropdown property, read the allowed values
+  with `hs_properties` `get`. Never guess a value from its label.
+- **Links** (`hs_associations`): leave out `associationTypeId` and the tool
+  picks the right type (task to contact 204, company 192, deal 216; note 202,
+  190, 214; call 194, 182, 206; email 198, 186, 210; meeting 200, 188, 212).
+  The tool sends HubSpot's own format; do not build the request body.
+- **Search.** Filters in one `filterGroups` entry are AND; separate groups are
+  OR. At most 5 groups and 6 filters in each. Dates in filters are
+  milliseconds. One page holds at most 200 records; use `after` for the next.
+- **Limits.** HTTP 429 means too many requests: wait about 10 seconds and try
+  once more. HTTP 403 means the app lacks a permission (scope): report it and
+  do not retry.
+
+## Walk the portal
+
+Do this once in a new HubSpot account, and again when a write is refused.
+Write what you find to the account profile (see Account context). Read only;
+change nothing.
+
+1. `hs_status`: portal id and timezone.
+2. `hs_owners` list: owner ids and names.
+3. `hs_pipelines` for `deals` (and `tickets`): pipeline and stage ids and labels.
+4. `hs_properties` get on `calls` `hs_call_disposition`, `tasks` `hs_task_type`
+   and `meetings` `hs_meeting_outcome`: the values this portal allows.
+5. `hs_properties` list on `deals` and `contacts`: note any custom fields the
+   business fills in.
+6. One read of each tool you will use (a contact, a deal, a call, a meeting,
+   a task). A 403 names a missing permission.
+7. Report what you can do by yourself, what is refused, and the ids you found.
+
 ## CLI
 
 The bundled CLI uses the same operations as native tools:

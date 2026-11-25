@@ -23,4 +23,9 @@ describe("task to deal links", () => {
     const body = JSON.parse((f.mock.calls[0][1] as RequestInit).body as string);
     expect(body.associations.map((a: any) => a.types[0].associationTypeId)).toEqual([204, 192, 216]);
   });
+  it("keeps a due date given in properties.hs_timestamp", async () => {
+    const f = vi.fn(async () => ok()); const c = createHubSpotClient({ token: "x", fetchImpl: f as any });
+    await tasks(c, cfg, { action: "create", subject: "Call back", properties: { hs_timestamp: "2026-11-26T06:30:00Z" } });
+    expect(JSON.parse((f.mock.calls[0][1] as RequestInit).body as string).properties.hs_timestamp).toBe("2026-11-26T06:30:00Z");
+  });
 });
