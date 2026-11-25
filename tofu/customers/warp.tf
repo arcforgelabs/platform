@@ -17,6 +17,9 @@
 # Who may enrol a computer: anyone who signs in with an Arc Forge login.
 # Enrolment opens no box: the box's Access policies decide who gets in.
 resource "cloudflare_zero_trust_access_policy" "warp_enrol" {
+  # Account-wide: the shared state only, never the own state of a box.
+  count = local.shared ? 1 : 0
+
   account_id       = var.account_id
   name             = "Connect a computer: enrol with an Arc Forge login"
   decision         = "allow"
@@ -25,13 +28,16 @@ resource "cloudflare_zero_trust_access_policy" "warp_enrol" {
 }
 
 resource "cloudflare_zero_trust_access_application" "warp_enrol" {
+  # Account-wide: the shared state only, never the own state of a box.
+  count = local.shared ? 1 : 0
+
   account_id                = var.account_id
   type                      = "warp"
   name                      = "Warp Login App"
   allowed_idps              = [local.idp_by_login.arcforge]
   auto_redirect_to_identity = true
   session_duration          = "24h"
-  policies                  = [{ id = cloudflare_zero_trust_access_policy.warp_enrol.id, precedence = 1 }]
+  policies                  = [{ id = cloudflare_zero_trust_access_policy.warp_enrol[0].id, precedence = 1 }]
 }
 
 # Only Arc Forge traffic goes through WARP: the boxes, the sign-in host and
@@ -39,6 +45,9 @@ resource "cloudflare_zero_trust_access_application" "warp_enrol" {
 # rest of the computer's traffic does not touch Cloudflare.
 # The default profile always exists; the provider edits it in place (PATCH).
 resource "cloudflare_zero_trust_device_default_profile" "warp" {
+  # Account-wide: the shared state only, never the own state of a box.
+  count = local.shared ? 1 : 0
+
   account_id = var.account_id
   include = [
     { host = "*.arcforge.space", description = "Agent boxes" },
@@ -53,6 +62,9 @@ resource "cloudflare_zero_trust_device_default_profile" "warp" {
 # We keep no record of a customer's lookups.
 # Account-wide, written whole (PUT): all three rule types are set here.
 resource "cloudflare_zero_trust_gateway_logging" "warp" {
+  # Account-wide: the shared state only, never the own state of a box.
+  count = local.shared ? 1 : 0
+
   account_id = var.account_id
   redact_pii = true
   settings_by_rule_type = {
