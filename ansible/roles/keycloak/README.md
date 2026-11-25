@@ -27,9 +27,13 @@ ansible-playbook playbooks/keycloak.yml --diff
 ## Restarts
 
 A change to the theme, the Keycloak image, the compose file or an env file
-swaps only the Keycloak container (`docker compose up -d --wait`); PostgreSQL
-keeps running, and sign-in sessions stay in the database. New sign-ins stop
-only for the swap: about 10 seconds in a local proof (25 November 2026), down
+swaps only the Keycloak container (`docker compose up -d --wait`, a task that
+runs every time and does nothing when nothing changed); PostgreSQL keeps
+running, and sign-in sessions stay in the database. `--wait` waits for the
+Keycloak healthcheck (HTTP 200 from `/health/ready`). The image is built
+only on the box (`pull_policy: never`): if it is lost, for example after a
+manual `docker image prune -a`, run the playbook again to build it. New sign-ins stop
+only for the swap: about 9 seconds in a local proof (25 November 2026), down
 from about 29 seconds with the old in-place rebuild and a full
 `compose down`; production measured 57 and 68 seconds the old way. Built
 images of earlier pins are removed after the swap. Realm settings change

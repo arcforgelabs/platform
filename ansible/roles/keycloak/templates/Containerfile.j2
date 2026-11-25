@@ -2,7 +2,7 @@
 # An optimized Keycloak: the theme and the build options are baked in, so the
 # container starts with `start --optimized` and does not rebuild.
 FROM {{ keycloak_image }}
-COPY --chmod=0644 arcforge-keycloak-theme.jar /opt/keycloak/providers/arcforge-keycloak-theme.jar
+COPY arcforge-keycloak-theme.jar /opt/keycloak/providers/arcforge-keycloak-theme.jar
 {% for k, v in keycloak_build_env.items() %}
 ENV {{ k }}={{ v }}
 {% endfor %}

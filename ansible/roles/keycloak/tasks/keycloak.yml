@@ -42,7 +42,6 @@
     owner: root
     group: root
     mode: "0644"
-  register: keycloak_build_jar
 
 - name: Write the image build file
   ansible.builtin.template:
@@ -51,7 +50,6 @@
     owner: root
     group: root
     mode: "0644"
-  register: keycloak_build_file
 
 - name: Look for the built image
   ansible.builtin.command:
@@ -61,15 +59,15 @@
   failed_when: false
   check_mode: false
 
-# The old container keeps serving sign-ins while this runs. A theme or
-# Keycloak version change gives a new tag, so the image is built once per pin.
+# The old container keeps serving sign-ins while this runs. A change to the
+# base image, the theme or the build file gives a new tag (defaults), so the
+# image is built once for each pin, and again after a failed run.
 - name: Build the optimized Keycloak image
   ansible.builtin.command:
     argv: [docker, build, --pull=false, --file, Containerfile, --tag, "{{ keycloak_built_image }}", .]
     chdir: "{{ keycloak_build_dir }}"
-  when: keycloak_image_have.rc != 0 or keycloak_build_jar is changed or keycloak_build_file is changed
+  when: keycloak_image_have.rc != 0
   changed_when: true
-  notify: Swap the keycloak container
 
 - name: Write the compose file
   ansible.builtin.template:
@@ -78,7 +76,6 @@
     owner: root
     group: root
     mode: "0644"
-  notify: Swap the keycloak container
 
 - name: Install the keycloak service
   ansible.builtin.copy:
@@ -112,8 +109,22 @@
     state: started
     daemon_reload: true
 
-- name: Run the handlers now, so the checks see the new config
+- name: Run the handlers now
   ansible.builtin.meta: flush_handlers
+
+# Compose swaps only the services whose image or config changed (env files
+# included): a new theme or Keycloak image replaces the Keycloak container
+# and leaves PostgreSQL running. It does nothing when nothing changed, so it
+# runs every time and a failed earlier run cannot lose a swap. --wait waits
+# for the healthchecks (Keycloak: /health/ready). The old way,
+# `systemctl restart keycloak`, ran `docker compose down` and stopped the
+# database too.
+- name: Swap the containers that changed
+  ansible.builtin.command:
+    argv: [docker, compose, up, --detach, --wait, --wait-timeout, "300", --remove-orphans]
+    chdir: "{{ keycloak_dir }}"
+  register: keycloak_swap
+  changed_when: keycloak_swap.stderr is search('Recreate|Creat|Starting')
 
 # The folder of the old theme mount. The container no longer reads it.
 - name: Remove the old theme mount folder

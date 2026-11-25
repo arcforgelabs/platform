@@ -26,7 +26,11 @@ keycloak_dir: /opt/keycloak
 # for the container swap. The tag names the base digest and the theme.
 keycloak_build_dir: "{{ keycloak_dir }}/build"
 keycloak_built_image: >-
-  arcforge-keycloak:{{ keycloak_image.split('@sha256:')[1][:12] }}-theme-{{ keycloak_theme_version }}
+  arcforge-keycloak:{{ keycloak_image.split('@sha256:')[1][:12] }}-theme-{{ keycloak_theme_version }}-{{
+  (keycloak_theme_sha256 ~ lookup('ansible.builtin.template', 'Containerfile.j2')) | hash('sha256') | truncate(12, True, '') }}
+# The tag names the base digest, the theme and a hash of the theme file and
+# the build file, so any change to them is a new tag and a new build, even
+# after a failed run.
 # Build-time options (`kc.sh build`). The compose file passes the same values
 # at start, so the start never asks for a rebuild.
 keycloak_build_env:

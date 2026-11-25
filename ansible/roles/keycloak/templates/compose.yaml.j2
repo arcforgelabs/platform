@@ -24,6 +24,16 @@ services:
     pull_policy: never
     restart: unless-stopped
     command: ["start", "--optimized"]
+    # Ready means sign-in works: HTTP 200 from /health/ready. The image has
+    # no curl, so bash asks the management port ($$ is a literal $ in
+    # compose). `docker compose up --wait` waits for it.
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.0\\r\\n\\r\\n' >&3 && read -r s <&3 && [[ $$s == *' 200 '* ]]"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 120s
+      start_interval: 1s
     depends_on:
       db:
         condition: service_healthy
