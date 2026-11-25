@@ -88,6 +88,11 @@ describe('Connect a computer', () => {
     await expect
       .element(s.getByRole('link', { name: /Download for/ }))
       .toBeVisible()
+    // The desktop apps pass Access with the person's WARP sign-in.
+    await expect
+      .element(s.getByRole('link', { name: 'Get Cloudflare One (WARP)' }))
+      .toBeVisible()
+    await expect.element(s.getByText('steep-queen-0096')).toBeVisible()
     await s.getByRole('button', { name: 'Connect this computer' }).click()
     await s.getByRole('button', { name: 'Approve Sam laptop' }).click()
     await s.getByRole('button', { name: 'Remove Office PC' }).click()

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, ChevronDown, Copy, Download, Laptop } from 'lucide-react'
 import type { AccountSummary } from '@/lib/accounts-api'
-import { DOWNLOADS, type System, thisSystem } from '@/lib/downloads'
+import { DOWNLOADS, type System, thisSystem, WARP } from '@/lib/downloads'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -185,17 +185,30 @@ export function BoxDevices({ box }: { box: Box }) {
       {d && (
         <>
           <ol className='space-y-4'>
-            <Step n={1} title='Download the OpenClaw app'>
+            <Step n={1} title='Sign this computer in to Arc Forge'>
+              <Button asChild variant='outline'>
+                <a href={WARP.href} target='_blank' rel='noreferrer'>
+                  <Download /> Get Cloudflare One (WARP)
+                </a>
+              </Button>
+              <p className='text-xs text-muted-foreground'>
+                Install it once. Choose Zero Trust, enter the team name{' '}
+                <code className='font-mono'>{WARP.team}</code>, and sign in with
+                the same login as this console. Only Arc Forge addresses go
+                through it.
+              </p>
+            </Step>
+            <Step n={2} title='Download the OpenClaw app'>
               <DownloadButton system={thisSystem()} />
             </Step>
-            <Step n={2} title='Add this agent in the app and sign in'>
+            <Step n={3} title='Add this agent in the app'>
               <CopyAddress url={d.url} />
               <p className='text-xs text-muted-foreground'>
-                Use the same sign-in as this console. Then turn on node mode.
+                Then turn on node mode.
               </p>
             </Step>
             <Step
-              n={3}
+              n={4}
               title={d.can_approve ? 'Connect this computer' : 'Ask to connect'}
             >
               {d.can_approve ? (

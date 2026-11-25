@@ -1,1 +1,0 @@
-import{t as e}from"./forbidden-BANyu7Nf.js";var t=e;export{t as component};

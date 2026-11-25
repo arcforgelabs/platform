@@ -73,6 +73,10 @@ resource "cloudflare_zero_trust_access_application" "gateway" {
   app_launcher_visible       = false
   http_only_cookie_attribute = true
   session_duration           = "24h"
+  # A computer enrolled in WARP with the person's own login passes Access as
+  # that person, so the OpenClaw desktop apps can reach the box (they have no
+  # Access sign-in). The policies below still decide (tofu/keycloak warp.tf).
+  allow_authenticate_via_warp = var.allow_warp
 
   # Support on the UI only for internal hosts. On a customer Gateway support
   # works over SSH, which the host itself closes at the grant's end

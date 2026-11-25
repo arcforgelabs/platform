@@ -141,3 +141,11 @@ variable "tunnel_secret" {
     error_message = "With token_from_secret, tunnel_secret is base64 of at least 32 bytes; without it, leave tunnel_secret unset."
   }
 }
+
+# Accept the person's WARP sign-in (an enrolled computer, tofu/keycloak
+# warp.tf) in place of a browser sign-in. Only identity changes; the same
+# Allow policies decide. Customer boxes set it for Connect a computer.
+variable "allow_warp" {
+  type    = bool
+  default = false
+}
