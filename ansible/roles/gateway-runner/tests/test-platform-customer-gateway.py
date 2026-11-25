@@ -1613,6 +1613,14 @@ tofu() {
         self.assertEqual(lists, {"users": ["uma@quarry.example"], "administrators": ["olive@quarry.example"]})
         self.assertTrue(all(m == "GET" for m, p in asked if p.startswith("/admin/")), "the sync never writes Keycloak")
 
+    def test_arc_forge_boxes_keep_their_explicit_lists(self):
+        staff = [{"id": self.ORG, "alias": pcg.STAFF_ACCOUNT, "enabled": True}]
+        asked, bao, https = self.keycloak(self.replies(orgs=staff, members=[
+            {"email": "everyone@arcforge.au", "enabled": True, "emailVerified": True}]))
+        with bao, https:
+            lists = pcg.keycloak_box_users(pcg.STAFF_ACCOUNT, "b4x9tz")
+        self.assertEqual(lists, {"users": ["ann@quarry.example"], "administrators": ["bob@quarry.example"]})
+
     def test_a_person_on_the_no_access_list_is_never_on_the_box(self):
         org = f"/admin/realms/arcforge/organizations/{self.ORG}"
         blocked = "44444444-2222-3333-4444-555555555555"

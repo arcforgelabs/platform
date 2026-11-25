@@ -74,7 +74,12 @@ describe('box user lists', () => {
       'boxes/c0test/administer': { id: 'g4', members: [3] },
       'boxes/c0test/blocked': { id: 'g5', members: [5] },
     }
-    const user = (n: number) => ({ id: id(n), email: `p${n}@acme.example` })
+    const user = (n: number) => ({
+      id: id(n),
+      email: `p${n}@acme.example`,
+      enabled: n !== 6,
+      emailVerified: true,
+    })
     vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url.endsWith('/token'))
@@ -98,7 +103,7 @@ describe('box user lists', () => {
             .members.map(user)
         )
       if (url.includes('/o1/members?'))
-        return Response.json([1, 2, 3, 4, 5].map(user))
+        return Response.json([1, 2, 3, 4, 5, 6].map(user))
       return Response.json([])
     })
     const users = await directoryFrom(env)!.boxUsers('c0test', 'c0test')

@@ -179,6 +179,7 @@ type KcUser = {
   lastName?: string
   username?: string
   emailVerified?: boolean
+  enabled?: boolean
 }
 
 // Null when a binding is missing: the account routes then answer 404, and
@@ -202,6 +203,10 @@ export function directoryFrom(
   if (need.some((v) => !v)) return null
   return new KeycloakDirectory(env as Required<KeycloakEnv>, fetcher)
 }
+
+// Arc Forge's own account (platform-customer-gateway STAFF_ACCOUNT): its
+// boxes admit only the people on their lists, never every member.
+const ARC_FORGE_ACCOUNT = 'c235hc'
 
 export class KeycloakDirectory implements AccountsDirectory {
   private token: { value: string; until: number } | null = null
@@ -943,12 +948,30 @@ export class KeycloakDirectory implements AccountsDirectory {
     if (!BOX_ID.test(boxId)) throw new KeycloakError(404, 'no such box')
     const org = await this.mustOrg(accountId)
     const out = new Map<string, BoxUser>()
-    for (const m of await this.members(accountId))
-      out.set(m.uid, {
-        uid: m.uid,
-        email: m.email,
-        level: m.role === 'member' ? 'operate' : 'administer',
-      })
+    // As the gateway reader: only enabled people with a verified email. Arc
+    // Forge's own boxes keep their explicit staff lists (no default).
+    const all =
+      accountId === ARC_FORGE_ACCOUNT
+        ? []
+        : await this.json<KcUser[]>(
+            await this.call(
+              'GET',
+              `/${org.id}/members?first=0&max=1000&briefRepresentation=true`
+            ),
+            'members'
+          )
+    const managers = new Set<string>()
+    for (const path of ['owners', 'admins']) {
+      const g = await this.group(org, path)
+      if (g) for (const u of await this.groupMembers(org, g)) managers.add(u.id)
+    }
+    for (const u of all)
+      if (u.enabled === true && u.emailVerified === true && u.email)
+        out.set(u.id, {
+          uid: u.id,
+          email: u.email,
+          level: managers.has(u.id) ? 'administer' : 'operate',
+        })
     for (const level of ['operate', 'administer'] as const) {
       const g = await this.group(org, `boxes/${boxId}/${level}`)
       if (!g) continue

@@ -979,11 +979,12 @@ def keycloak_box_users(account: str, box: str) -> dict:
                 break
             first += 100
         lists[level] = sorted(set(emails))
-    # Every member opens every box of their account by default (Samuel,
+    # Every member opens every box of a customer account by default (Samuel,
     # 24 Nov 2026): Owners and Admins administer it, Users operate it. The
     # box groups add to that; the no-access list below takes a person off.
     # The console's reader (ui/worker/keycloak.ts boxUsers) does the same.
-    everyone = set(org_member_emails(call))
+    # Arc Forge's own boxes (STAFF_ACCOUNT) keep their explicit staff lists.
+    everyone = set() if account == STAFF_ACCOUNT else set(org_member_emails(call))
     managers = set(box_group_emails(call, "owners")) | set(box_group_emails(call, "admins"))
     lists["administer"] = sorted(set(lists["administer"]) | (everyone & managers))
     lists["operate"] = sorted(set(lists["operate"]) | everyone)
