@@ -1,0 +1,395 @@
+#!/usr/bin/python3 -I
+"""Fixed console jobs: sudo -n platform-console migrate|stripe-values|runner-token|account-values|metronome-values|box-status-values main|<main SHA>.
+
+migrate: applies ui/worker/migrations to the console's D1 order database
+from a copy of merged main (scripts/console/migrate.py).
+stripe-values: reads tofu/stripe's outputs as root and places the webhook
+signing secret (apply/console.env), the box price IDs and the credit packs
+(plan and apply)
+with place-key, so the secret never reaches an operator.
+runner-token: reads tofu/console's output order_runner_api_token as root (the
+order runner's Access service token for the console's runner API) and places
+it as order-runner/runner-api-token.json with place-key. Run it after the
+console apply that sets order_runner_api, and again after that token is
+replaced.
+box-status-values: reads tofu/grafana's output box_status_read as root (the
+console's read token for the box status series, whose label policy shows
+only collector="alloy-status") and places it as TF_VAR_box_status_read in
+apply/console.env with place-key. No person sees the value. Run it after the
+grafana apply that makes the token, then a console apply.
+account-values: gives the console Worker its road to Keycloak (customer
+accounts). Root reads the console-accounts client secret and
+the Access service token of the Keycloak admin API from OpenBao
+(secret/keycloak-customer/console-accounts-client and .../admin-api-token,
+with the gateway's certificate sign-in) and the admin API address from
+tofu/keycloak-host's outputs, and places the four values in
+apply/console.env with place-key. No person sees a value. Run it after
+`platform-keycloak console-handoff` has filled the two OpenBao paths, and
+before the console apply that must hold the account routes. A second run
+writes the same values again. Samuel approved this job on 14 November 2026
+("Yes, all three (named go)").
+metronome-values: root reads the console's Metronome key in
+apply/console.env and finds or makes, by fixed name, the router_usage
+metric, the products AI use, Prepaid credit and Plan AI allowance, and the
+AUD rate card with AI use at our cost (catalogue/router.json
+router_aud_per_usd per US$). It places the five IDs as
+TF_VAR_metronome_config in both console files. A second run changes nothing,
+unless the catalogue rate moved: then it adds the new rate from this hour.
+Samuel chose this on 16 November 2026 ("From code, before first sale").
+Uses the root-owned main
+resolver, source unpacker and gateway locks. No caller SQL, path, account,
+credential, shell or provider operation is admitted. A Deploy record remains
+an operational prerequisite.
+"""
+import datetime
+import importlib.machinery
+import importlib.util
+import json
+import re
+import subprocess
+import sys
+import tempfile
+import os
+import urllib.error
+import urllib.parse
+import urllib.request
+
+
+# The tool shelf this file runs from (/opt/platform-tools/releases/<id>),
+# else /usr/local. A job calls only the tools of its own shelf, so a role run
+# that fills a new shelf never changes the tools of a job that is running.
+def tools_root(path: str) -> str:
+    parts = os.path.realpath(path).split("/")
+    shelf = (len(parts) > 5 and parts[1:4] == ["opt", "platform-tools", "releases"]
+             and len(parts[4]) == 40 and set(parts[4]) <= set("0123456789abcdef"))
+    return "/".join(parts[:5]) if shelf else "/usr/local"
+
+
+TOOLS = tools_root(__file__)
+
+PLATFORM_TOFU = f"{TOOLS}/sbin/platform-tofu"
+PLACE_KEY = f"{TOOLS}/sbin/place-key"
+PRICE = re.compile(r"price_[A-Za-z0-9]{8,64}")
+SKU = re.compile(r"[a-z][a-z0-9-]{0,39}")
+# account-values: the OpenBao paths (kv-v2 mount secret/), each with exactly
+# the fields client_id and client_secret, and the env name of each value.
+ACCOUNT_CLIENT = "keycloak-customer/console-accounts-client"
+ACCOUNT_ACCESS = "keycloak-customer/admin-api-token"
+ORIGIN = re.compile(r"https://[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.arcforge\.au")
+
+
+class Refused(Exception):
+    """A stop with a fixed text of ours: it holds no key and no provider text."""
+
+
+def stripe_values(dest, env):
+    out = subprocess.run([PLATFORM_TOFU, "output", "tofu/stripe"], cwd=dest, env=env, stdout=subprocess.PIPE)
+    if out.returncode:
+        raise ValueError("platform-tofu could not read tofu/stripe's outputs")
+    outputs = json.loads(out.stdout)
+    secret = (outputs.get("webhook_secret") or {}).get("value")
+    prices = (outputs.get("box_price_ids") or {}).get("value")
+    if not isinstance(secret, str) or not re.fullmatch(r"whsec_[A-Za-z0-9]{20,200}", secret):
+        raise ValueError("tofu/stripe has no webhook secret; apply tofu/stripe first")
+    if not isinstance(prices, dict) or not prices or not all(
+            isinstance(k, str) and SKU.fullmatch(k) and isinstance(v, str) and PRICE.fullmatch(v) for k, v in prices.items()):
+        raise ValueError("tofu/stripe has no box price IDs")
+    compact = json.dumps(dict(sorted(prices.items())), separators=(",", ":"))
+    packs = (outputs.get("credit_packs") or {}).get("value")
+    if not isinstance(packs, list) or not packs:
+        raise ValueError("tofu/stripe has no credit packs")
+    packs_line = json.dumps(packs, separators=(",", ":"))
+    # The coupons a staff grant may apply (checkout.ts admit). An empty map
+    # is valid: no promotion yet.
+    found = (outputs.get("promotion_coupons") or {}).get("value")
+    if not isinstance(found, dict) or not all(
+            isinstance(k, str) and SKU.fullmatch(k) and isinstance(v, dict) and set(v) == {"coupon", "products"}
+            and isinstance(v["coupon"], str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", v["coupon"])
+            and isinstance(v["products"], list) and v["products"]
+            and all(isinstance(p, str) and SKU.fullmatch(p) for p in v["products"])
+            for k, v in found.items()):
+        raise ValueError("tofu/stripe has no valid promotion coupons")
+    coupons_line = json.dumps({k: {"coupon": found[k]["coupon"], "products": found[k]["products"]} for k in sorted(found)},
+                              separators=(",", ":"))
+    # The GST tax rates (checkout.ts, credits.ts): null until tofu/stripe's
+    # tax_and_portal is on. Then both IDs, or nothing is placed.
+    rates = (outputs.get("gst_tax_rates") or {}).get("value")
+    if rates is not None and not (
+            isinstance(rates, dict) and set(rates) == {"exclusive", "inclusive"}
+            and all(isinstance(v, str) and re.fullmatch(r"txr_[A-Za-z0-9]{1,64}", v) for v in rates.values())):
+        raise ValueError("tofu/stripe has no valid GST tax rates")
+    gst = [] if rates is None else [
+        (target, "TF_VAR_gst_tax_rates", json.dumps({"exclusive": rates["exclusive"], "inclusive": rates["inclusive"]},
+                                                    separators=(",", ":")))
+        for target in ("apply/console.env", "plan/console.env")]
+    # The customer portal configuration (routes/billing.ts): null until
+    # tax_and_portal is on, like the tax rates.
+    portal = (outputs.get("portal_configuration_id") or {}).get("value")
+    if portal is not None and not (isinstance(portal, str) and re.fullmatch(r"bpc_[A-Za-z0-9]{1,64}", portal)):
+        raise ValueError("tofu/stripe has no valid portal configuration")
+    gst += [] if portal is None else [(target, "TF_VAR_portal_configuration", portal)
+                                      for target in ("apply/console.env", "plan/console.env")]
+    # place-key owns the format checks, atomic writes and the protected targets.
+    for target, name, value in gst + [("apply/console.env", "TF_VAR_stripe_webhook_secret", secret),
+                                ("apply/console.env", "TF_VAR_checkout_price_ids", compact),
+                                ("plan/console.env", "TF_VAR_checkout_price_ids", compact),
+                                ("apply/console.env", "TF_VAR_credit_packs", packs_line),
+                                ("plan/console.env", "TF_VAR_credit_packs", packs_line),
+                                ("apply/console.env", "TF_VAR_checkout_coupons", coupons_line),
+                                ("plan/console.env", "TF_VAR_checkout_coupons", coupons_line)]:
+        subprocess.run([PLACE_KEY, target, name, "--replace"], input=value.encode(), env=env, capture_output=True, check=True)
+    print("platform-console: webhook secret, " + str(len(prices)) + " box prices and " + str(len(packs)) + " credit packs and " + str(len(found)) + " coupons placed" + (", GST tax rates placed" if rates is not None else ", no GST tax rates yet") + (", portal placed" if portal is not None else "") + "; run a console apply next", flush=True)
+    return 0
+
+
+def runner_token(dest, env):
+    # platform-tofu output takes the console stack's lock itself.
+    out = subprocess.run([PLATFORM_TOFU, "output", "tofu/console"], cwd=dest, env=env, stdout=subprocess.PIPE)
+    if out.returncode:
+        raise ValueError("platform-tofu could not read tofu/console's outputs")
+    token = (json.loads(out.stdout).get("order_runner_api_token") or {}).get("value")
+    if not isinstance(token, dict) or set(token) != {"client_id", "client_secret"}:
+        raise ValueError("tofu/console has no order runner token; apply it with order_runner_api first")
+    # place-key owns the format check, the atomic write and the protected target.
+    subprocess.run([PLACE_KEY, "order-runner/runner-api-token.json", "--replace"],
+                   input=json.dumps(token).encode(), env=env, capture_output=True, check=True)
+    print("platform-console: the order runner's console API token is placed", flush=True)
+    return 0
+
+
+def box_status_values(dest, env):
+    # platform-tofu output takes the grafana stack's lock itself.
+    out = subprocess.run([PLATFORM_TOFU, "output", "tofu/grafana"], cwd=dest, env=env, stdout=subprocess.PIPE)
+    if out.returncode:
+        raise Refused("platform-tofu could not read tofu/grafana's outputs; nothing changed")
+    value = (json.loads(out.stdout).get("box_status_read") or {}).get("value")
+    if not isinstance(value, str):
+        raise Refused("tofu/grafana has no box_status_read; apply it first; nothing changed")
+    # place-key owns the format check, the atomic write and the protected target.
+    done = subprocess.run([PLACE_KEY, "apply/console.env", "TF_VAR_box_status_read", "--replace"],
+                          input=value.encode(), env=env, capture_output=True)
+    value = None
+    if done.returncode:
+        raise Refused("place-key did not take TF_VAR_box_status_read; nothing changed")
+    print("platform-console: the box status read token is placed in apply/console.env; run a console apply next", flush=True)
+    return 0
+
+
+def account_values(dest, env, owner):
+    out = subprocess.run([PLATFORM_TOFU, "output", "tofu/keycloak-host"], cwd=dest, env=env, stdout=subprocess.PIPE)
+    if out.returncode:
+        raise Refused("platform-tofu could not read tofu/keycloak-host's outputs; nothing changed")
+    origin = (json.loads(out.stdout).get("admin_api_origin") or {}).get("value")
+    if not isinstance(origin, str) or not ORIGIN.fullmatch(origin):
+        raise Refused("tofu/keycloak-host has no admin API address; apply it with the admin API route first; nothing changed")
+    pairs = {}
+    with owner.openbao() as request:
+        for path in (ACCOUNT_CLIENT, ACCOUNT_ACCESS):
+            reply = request("GET", "secret/data/" + path, missing=True)
+            if reply is None:
+                raise Refused("OpenBao has no secret/" + path + "; run platform-keycloak console-handoff first; nothing changed")
+            data = owner.kv_data(reply)
+            if set(data) != {"client_id", "client_secret"} or not all(isinstance(v, str) and owner.VALUE.fullmatch(v) for v in data.values()):
+                raise Refused("secret/" + path + " does not hold exactly client_id and client_secret; nothing changed")
+            pairs[path] = data
+    if pairs[ACCOUNT_CLIENT]["client_id"] != "console-accounts":
+        raise Refused("secret/" + ACCOUNT_CLIENT + " is not the client console-accounts; nothing changed")
+    values = (("TF_VAR_keycloak_admin_origin", origin),
+              ("TF_VAR_keycloak_client_secret", pairs[ACCOUNT_CLIENT]["client_secret"]),
+              ("TF_VAR_keycloak_access_client_id", pairs[ACCOUNT_ACCESS]["client_id"]),
+              ("TF_VAR_keycloak_access_client_secret", pairs[ACCOUNT_ACCESS]["client_secret"]))
+    pairs = None
+    # place-key owns the format checks, atomic writes and the protected target.
+    # Its own forms are checked here first, for all four values, so a value
+    # it would refuse stops the job before the first write: a re-run after a
+    # rotation never leaves a new secret beside an old one. The address goes
+    # first: it is not secret, and a file that is not there stops the job at it.
+    loader = importlib.machinery.SourceFileLoader("place_key_forms", PLACE_KEY)
+    forms = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(forms)
+    for name, value in values:
+        if not forms.VALUE_RES.get(name, forms.VALUE_RE).match(value):
+            raise Refused(f"the value for {name} is not in the form place-key takes; nothing changed")
+    for number, (name, value) in enumerate(values):
+        done = subprocess.run([PLACE_KEY, "apply/console.env", name, "--replace"], input=value.encode(), env=env, capture_output=True)
+        if done.returncode:
+            raise Refused(f"place-key did not take {name}; " + ("nothing changed" if not number else
+                          f"{number} of 4 values are placed: fix the cause and run again before a console apply"))
+    values = None
+    print("platform-console: the Keycloak admin API address, the console-accounts client secret and the admin API service "
+          "token are placed in apply/console.env; run a console apply next", flush=True)
+    return 0
+
+
+# metronome-values: the Metronome objects that count AI use, by fixed name.
+# Metronome counts AI use at our cost, the same unit as the ClawRouter stop
+# (US$ x router_aud_per_usd), so one allowance number holds in both. The
+# customer sees only the share of the allowance used (Samuel, 16 Nov 2026).
+METRONOME = "https://api.metronome.com"
+METRONOME_NAMES = {"metric": "router_usage", "ai": "AI use", "credit": "Prepaid credit",
+                   "allowance": "Plan AI allowance", "card": "Arc Forge AUD"}
+UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+def metronome_https(key):
+    """One Metronome call; a refusal names the path and the status, never the body or the key."""
+    def call(path, body=None):
+        request = urllib.request.Request(METRONOME + path, method="GET" if body is None else "POST",
+                                         data=None if body is None else json.dumps(body).encode(),
+                                         headers={"Authorization": "Bearer " + key, "Accept": "application/json",
+                                                  "Content-Type": "application/json", "User-Agent": "arcforge-platform-console"})
+        try:
+            with urllib.request.urlopen(request, timeout=30) as reply:
+                return json.loads(reply.read() or b"{}")
+        except urllib.error.HTTPError as error:
+            raise Refused(f"Metronome answered {error.code} to {path.split('?')[0]}") from None
+        except (urllib.error.URLError, TimeoutError, ValueError):
+            raise Refused(f"Metronome did not answer {path.split('?')[0]}") from None
+    return call
+
+
+def metronome_every(call, path, body=None):
+    found, page = [], None
+    while True:
+        reply = call(path + ("" if page is None else ("&" if "?" in path else "?") + "next_page=" + urllib.parse.quote(page)), body)
+        found += reply.get("data") or []
+        page = reply.get("next_page")
+        if not page:
+            return found
+
+
+def metronome_setup(call, aud_per_usd, now):
+    """Find or make the AI use metric, the three products and the AUD rate card; return the console's IDs.
+
+    Safe to repeat: each object is found by its fixed name first. An object of
+    that name with another definition stops the job, and nothing is changed
+    in it. A new router_aud_per_usd adds a rate from this hour."""
+    n = METRONOME_NAMES
+    aud = [t["id"] for t in metronome_every(call, "/v1/credit-types/list") if t.get("name") == "AUD" and t.get("is_currency")]
+    if len(aud) != 1:
+        raise Refused("the Metronome account has no AUD currency; ask Metronome to add it; nothing changed")
+    aud = aud[0]
+    metric = [x for x in metronome_every(call, "/v1/billable-metrics?include_archived=false") if x.get("name") == n["metric"]]
+    if metric and not ((metric[0].get("event_type_filter") or {}).get("in_values") == ["router_usage"]
+                       and str(metric[0].get("aggregation_type")).lower() == "sum"
+                       and metric[0].get("aggregation_key") == "cost_micro_usd"):
+        raise Refused(f"the Metronome metric {n['metric']} counts something else; nothing changed")
+    metric = metric[0]["id"] if metric else call("/v1/billable-metrics/create", {
+        "name": n["metric"], "event_type_filter": {"in_values": ["router_usage"]}, "aggregation_type": "SUM",
+        "aggregation_key": "cost_micro_usd", "property_filters": [{"name": "cost_micro_usd", "exists": True}]})["data"]["id"]
+    products = metronome_every(call, "/v1/contract-pricing/products/list", {"archive_filter": "NOT_ARCHIVED"})
+
+    def product(name, kind, extra):
+        same = [p for p in products if (p.get("current") or {}).get("name") == name]
+        if not same:
+            return call("/v1/contract-pricing/products/create", {"name": name, "type": kind, **extra})["data"]["id"]
+        current = same[0].get("current") or {}
+        conversion = current.get("quantity_conversion") or {}
+        if (len(same) != 1 or same[0].get("type") != kind
+                or (kind == "USAGE" and (current.get("billable_metric_id") != metric or conversion.get("conversion_factor") != 1000000
+                                         or str(conversion.get("operation")).lower() != "divide"))):
+            raise Refused(f"the Metronome product {name} is not the one this job makes; nothing changed")
+        return same[0]["id"]
+    ai = product(n["ai"], "USAGE", {"billable_metric_id": metric, "quantity_conversion": {
+        "conversion_factor": 1000000, "operation": "DIVIDE", "name": "US dollars"}})
+    credit = product(n["credit"], "FIXED", {})
+    allowance = product(n["allowance"], "FIXED", {})
+    cards = [c for c in metronome_every(call, "/v1/contract-pricing/rate-cards/list", {}) if c.get("name") == n["card"]]
+    if len(cards) > 1 or (cards and (cards[0].get("fiat_credit_type") or {}).get("id") != aud):
+        raise Refused(f"the Metronome rate card {n['card']} is not one AUD card; nothing changed")
+    card = cards[0]["id"] if cards else call("/v1/contract-pricing/rate-cards/create", {
+        "name": n["card"], "description": "Arc Forge AI use at cost (platform-console metronome-values).",
+        "fiat_credit_type_id": aud})["data"]["id"]
+    hour = now.replace(minute=0, second=0, microsecond=0).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    rates = metronome_every(call, "/v1/contract-pricing/rate-cards/getRates", {"rate_card_id": card, "at": hour})
+    held = [r for r in rates if r.get("product_id") == ai]
+    if not held or (held[0].get("rate") or {}).get("price") != aud_per_usd:
+        call("/v1/contract-pricing/rate-cards/addRate", {"rate_card_id": card, "product_id": ai, "starting_at": hour,
+                                                         "entitled": True, "rate_type": "FLAT", "price": aud_per_usd,
+                                                         "credit_type_id": aud})
+    ids = {"rate_card_id": card, "credit_product_id": credit, "credit_type_id": aud, "ai_product_id": ai, "allowance_product_id": allowance}
+    if not all(isinstance(v, str) and UUID.fullmatch(v) for v in ids.values()):
+        raise Refused("Metronome gave an ID that is not a UUID; nothing changed")
+    return ids
+
+
+def place_key_forms():
+    """The installed place-key as a module: its value forms and its env file reader."""
+    loader = importlib.machinery.SourceFileLoader("place_key_forms", PLACE_KEY)
+    forms = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(forms)
+    return forms
+
+
+def metronome_values(dest, env, call=None, now=None):
+    with open(os.path.join(dest, "catalogue/router.json")) as stream:
+        rate = json.load(stream).get("router_aud_per_usd")
+    if not isinstance(rate, (int, float)) or isinstance(rate, bool) or not 0.5 <= rate <= 5:
+        raise Refused("catalogue/router.json has no router_aud_per_usd between 0.5 and 5; nothing changed")
+    forms = place_key_forms()
+    if call is None:
+        # place-key reads the one key line and stops if it is not there; the key stays in this process.
+        call = metronome_https(forms.read_env_value(forms.SECRETS, "apply/console.env", "TF_VAR_metronome_api_key"))
+    ids = metronome_setup(call, rate, now or datetime.datetime.now(datetime.timezone.utc))
+    line = json.dumps(ids, separators=(",", ":"))
+    if not forms.VALUE_RES["TF_VAR_metronome_config"].match(line):
+        raise Refused("the Metronome IDs are not in the form place-key takes; nothing changed")
+    for number, target in enumerate(("apply/console.env", "plan/console.env")):
+        if subprocess.run([PLACE_KEY, target, "TF_VAR_metronome_config", "--replace"], input=line.encode(), env=env, capture_output=True).returncode:
+            raise Refused(f"place-key did not take TF_VAR_metronome_config in {target}; "
+                          + ("nothing changed" if not number else "apply/console.env holds the new IDs: run the job again"))
+    print(f"platform-console: Metronome AI use at A${rate} per US$ of cost; rate card, products and AUD IDs placed in "
+          "both console files; run a console apply next", flush=True)
+    return 0
+
+
+def main(argv):
+    if len(argv) != 2 or argv[0] not in ("migrate", "stripe-values", "runner-token", "account-values", "metronome-values", "box-status-values") or not re.fullmatch(r"main|[0-9a-f]{40}", argv[1]):
+        raise SystemExit(__doc__)
+    if os.geteuid() != 0:
+        raise SystemExit("run as root")
+    loader = importlib.machinery.SourceFileLoader("platform_role_self", f"{TOOLS}/sbin/platform-role-self")
+    rs = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(rs)
+    # The same stack lock as platform-tofu, then the role lock shared: no
+    # console apply and no role run while the tables change.
+    # runner-token reads tofu/console itself: platform-tofu output takes that
+    # stack's lock, so this job must not hold it.
+    locks = ([] if argv[0] == "runner-token" else [rs.host_lock("console")]) + [rs.host_lock(rs.ROLE_LOCK, shared=True)]
+    with open(rs.CONFIG) as stream:
+        repo = json.load(stream)["repo"]
+    tt = rs.load("platform_github_token", rs.LIBEXEC + "/platform-github-token")
+    ps = rs.load("platform_plan_source", rs.LIBEXEC + "/platform-plan-source")
+    token = tt.installation_token({"contents": "read"})
+    sha = rs.resolve(tt.github, repo, token, argv[1])
+    # A crashed transient apply can outlive its parent and host lock (#527).
+    units = subprocess.run(["/usr/bin/systemctl", "list-units", "--plain", "--no-legend", "--type=service", "--state=active,activating,deactivating,reloading", "platform-apply-console-*"], check=True, capture_output=True, text=True)
+    if re.search(r"^platform-apply-console-[0-9]+-[0-9]+\.service", units.stdout, re.MULTILINE):
+        raise ValueError("a console apply unit remains active")
+    with tempfile.TemporaryDirectory(prefix="platform-console-", dir="/run") as dest:
+        with ps.tarball(repo, token, sha) as stream:
+            base = repo.replace("/", "-")
+            rs.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+        print("platform-console: " + argv[0] + " from main at " + sha, file=sys.stderr, flush=True)
+        if argv[0] == "stripe-values":
+            return stripe_values(dest, {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"})
+        if argv[0] == "runner-token":
+            return runner_token(dest, {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"})
+        if argv[0] == "box-status-values":
+            return box_status_values(dest, {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"})
+        if argv[0] == "metronome-values":
+            return metronome_values(dest, {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"})
+        if argv[0] == "account-values":
+            # The owner of the gateway's OpenBao certificate sign-in (openbao, kv_data).
+            owner = rs.load("platform_gateway_deployment", f"{TOOLS}/sbin/platform-customer-gateway")
+            return account_values(dest, {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}, owner)
+        return subprocess.run(["/usr/bin/python3", "-I", "scripts/console/migrate.py"], cwd=dest, env={"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8", "PLATFORM_TOFU": PLATFORM_TOFU}, pass_fds=locks).returncode
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except Refused as refused:
+        raise SystemExit("platform-console refused: " + str(refused))
+    except Exception as error:
+        raise SystemExit("platform-console refused: " + type(error).__name__)

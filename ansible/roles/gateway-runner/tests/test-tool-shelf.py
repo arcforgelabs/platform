@@ -607,6 +607,21 @@ class ToolShelf(unittest.TestCase):
             item for item in tools if item['dest'] == 'platform-reviewed-apply')).read_bytes())
         self.assertEqual(pin.read_bytes(), old_pin)
         self.assertRegex(host.run(repo, batch16, play), r"changed=0\s")
+        # Release 17 starts from the batch-16 shelf: the box online light (#1720, Deploy #1833).
+        batch16_shelf = current.resolve()
+        batch17 = {**selected, "platform_runner_release": "c235hc-gateway-batch-17"}
+        host.run(repo, batch17, play)
+        self.assertEqual(
+            {f"{sub(item)}/{item['dest']}" for item in tools
+             if host.shelf(host.current(), item).read_bytes()
+             != (batch16_shelf / sub(item) / item['dest']).read_bytes()},
+            {"sbin/platform-console", "sbin/place-key"},
+        )
+        self.assertEqual(host.current(), "9e0b1a69ac96e80af564736d360e047c4df94a37")
+        self.assertIn(b"box-status-values", host.shelf(host.current(), next(
+            item for item in tools if item['dest'] == 'platform-console')).read_bytes())
+        self.assertEqual(pin.read_bytes(), old_pin)
+        self.assertRegex(host.run(repo, batch17, play), r"changed=0\s")
         current.unlink()
         current.symlink_to(clawhub)
         audit = {**selected, "platform_runner_release": "bubblewrap-audit-1628"}
