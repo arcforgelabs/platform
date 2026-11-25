@@ -21,10 +21,7 @@ test('an invite preview survives stale navigation until reload', async ({
     page.getByText('lifetime@invite.example', { exact: true })
   ).toBeVisible()
   await page.waitForTimeout(11_500)
-  // Billing sits in Settings; the Usage button opens Settings on Usage.
-  await page
-    .getByRole('link', { name: 'Usage', exact: true })
-    .click()
+  // Team and Billing are both in the Settings second sidebar.
   await page.getByRole('link', { name: 'Billing', exact: true }).click()
   await page.getByRole('heading', { name: /^Billing/ }).waitFor()
   await page.getByRole('link', { name: 'Team', exact: true }).click()
@@ -37,36 +34,6 @@ test('an invite preview survives stale navigation until reload', async ({
   await expect(
     page.getByText('lifetime@invite.example', { exact: true })
   ).toHaveCount(0)
-})
-
-test('support preview survives stale navigation until reload', async ({
-  page,
-}) => {
-  await page.goto('/support')
-  await page.getByRole('button', { name: 'New request', exact: true }).click()
-  await page
-    .getByLabel('What went wrong?')
-    .fill('Synthetic lifetime regression')
-  await page
-    .getByRole('button', { name: 'Preview request', exact: true })
-    .click()
-  const row = page.getByRole('button', {
-    name: /Synthetic lifetime regression/,
-  })
-  await expect(row).toBeVisible()
-  await page.waitForTimeout(11_500)
-  // Billing sits in Settings; the Usage button opens Settings on Usage.
-  await page
-    .getByRole('link', { name: 'Usage', exact: true })
-    .click()
-  await page.getByRole('link', { name: 'Billing', exact: true }).click()
-  await page.getByRole('heading', { name: /^Billing/ }).waitFor()
-  await page.getByRole('link', { name: 'Support', exact: true }).click()
-  await page.waitForLoadState('networkidle')
-  await expect(row).toBeVisible()
-  await page.reload()
-  await page.getByRole('button', { name: /Quote PDF shows old logo/ }).waitFor()
-  await expect(row).toHaveCount(0)
 })
 
 test('model choice survives stale navigation and reopen until reload', async ({
@@ -88,10 +55,7 @@ test('model choice survives stale navigation and reopen until reload', async ({
   await page.waitForTimeout(11_500)
   await page.getByRole('link', { name: 'Team', exact: true }).click()
   await page.getByRole('heading', { name: /^Team/ }).waitFor()
-  // Billing sits in Settings; the Usage button opens Settings on Usage.
-  await page
-    .getByRole('link', { name: 'Usage', exact: true })
-    .click()
+  // Team and Billing are both in the Settings second sidebar.
   await page.getByRole('link', { name: 'Billing', exact: true }).click()
   await settings.click()
   await page.waitForLoadState('networkidle')

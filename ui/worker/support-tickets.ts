@@ -1,0 +1,311 @@
+// Support tickets (migrations/0020_support_tickets.sql). The routes check who
+// may act (routes/tickets.ts); this file only reads and writes the tables,
+// so the box connector can open a ticket for an agent with the same code.
+//
+// States: open = Arc Forge acts next, waiting = the customer acts next,
+// closed. A customer's reply opens the ticket again; a staff reply sets
+// waiting unless the staff person picks another state.
+import { HttpError } from './authz'
+
+export type TicketState = 'open' | 'waiting' | 'closed'
+export type AuthorKind = 'customer' | 'staff' | 'agent'
+
+export type Ticket = {
+  id: string
+  account: string
+  // The box the ticket is for (changeable), and the box whose agent opened
+  // it (fixed; null when a person opened it).
+  box: string | null
+  originBox: string | null
+  title: string
+  state: TicketState
+  openedBy: string
+  openedName: string
+  source: 'console' | 'agent'
+  created: string
+  updated: string
+}
+
+export type TicketMessage = {
+  id: number
+  author: string
+  kind: AuthorKind
+  body: string
+  at: string
+}
+
+const TICKET_ID = /^s[0-9a-hjkmnp-tv-z]{9}$/
+export const STATES: readonly TicketState[] = ['open', 'waiting', 'closed']
+export const TITLE_MAX = 120
+export const BODY_MAX = 4000
+// A guard against a loop (an agent that opens ticket after ticket): an
+// account keeps at most this many tickets that are not closed.
+const OPEN_MAX = 50
+const MESSAGES_MAX = 200
+
+const ALPHABET = '0123456789abcdefghjkmnpqrstvwxyz'
+
+function newId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(9))
+  return 's' + [...bytes].map((b) => ALPHABET[b % 32]).join('')
+}
+
+type Row = {
+  id: string
+  account_id: string
+  box_id: string | null
+  origin_box: string | null
+  title: string
+  state: TicketState
+  opened_by: string
+  opened_name: string
+  source: 'console' | 'agent'
+  created_at: number
+  updated_at: number
+}
+
+const COLUMNS =
+  'id, account_id, box_id, origin_box, title, state, opened_by, opened_name, source, created_at, updated_at'
+
+function toTicket(r: Row): Ticket {
+  return {
+    id: r.id,
+    account: r.account_id,
+    box: r.box_id,
+    originBox: r.origin_box,
+    title: r.title,
+    state: r.state,
+    openedBy: r.opened_by,
+    openedName: r.opened_name,
+    source: r.source,
+    created: new Date(r.created_at).toISOString(),
+    updated: new Date(r.updated_at).toISOString(),
+  }
+}
+
+// A JSON body as a plain object with only the given keys, or a 400.
+export async function readBody(
+  request: Request,
+  keys: readonly string[],
+  hint: string
+): Promise<Record<string, unknown>> {
+  let value: unknown
+  try {
+    value = await request.json()
+  } catch {
+    throw new HttpError(400, hint)
+  }
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    Array.isArray(value) ||
+    Object.keys(value).some((k) => !keys.includes(k))
+  )
+    throw new HttpError(400, hint)
+  return value as Record<string, unknown>
+}
+
+export function text(value: unknown, max: number, what: string): string {
+  const v = typeof value === 'string' ? value.trim() : ''
+  if (!v || v.length > max)
+    throw new HttpError(400, `Give ${what} in 1 to ${max} characters.`)
+  return v
+}
+
+export async function createTicket(
+  db: D1Database,
+  input: {
+    account: string
+    box: string | null
+    // The box whose agent opens it; null for a person in the console.
+    originBox: string | null
+    title: string
+    body: string
+    by: string
+    name: string
+    kind: 'customer' | 'agent'
+  },
+  now = Date.now()
+): Promise<Ticket> {
+  const open = await db
+    .prepare(
+      "SELECT COUNT(*) AS n FROM support_tickets WHERE account_id = ? AND state != 'closed'"
+    )
+    .bind(input.account)
+    .first<{ n: number }>()
+  if ((open?.n ?? 0) >= OPEN_MAX)
+    throw new HttpError(
+      400,
+      `This account has ${OPEN_MAX} tickets that are not closed. Close some first.`
+    )
+  const id = newId()
+  const source = input.kind === 'agent' ? 'agent' : 'console'
+  await db.batch([
+    db
+      .prepare(
+        `INSERT INTO support_tickets (${COLUMNS}) VALUES (?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        id,
+        input.account,
+        input.box,
+        input.originBox,
+        input.title,
+        input.by,
+        input.name,
+        source,
+        now,
+        now
+      ),
+    db
+      .prepare(
+        'INSERT INTO support_messages (ticket_id, author_uid, author_name, author_kind, body, at) VALUES (?, ?, ?, ?, ?, ?)'
+      )
+      .bind(id, input.by, input.name, input.kind, input.body, now),
+  ])
+  return toTicket({
+    id,
+    account_id: input.account,
+    box_id: input.box,
+    origin_box: input.originBox,
+    title: input.title,
+    state: 'open',
+    opened_by: input.by,
+    opened_name: input.name,
+    source,
+    created_at: now,
+    updated_at: now,
+  })
+}
+
+// Tickets of one account, newest change first. by: only those this person
+// opened (a User sees their own tickets only).
+export async function listTickets(
+  db: D1Database,
+  filter: { account?: string; by?: string; state?: TicketState },
+  limit = 200
+): Promise<Ticket[]> {
+  const where: string[] = []
+  const args: unknown[] = []
+  if (filter.account) {
+    where.push('account_id = ?')
+    args.push(filter.account)
+  }
+  if (filter.by) {
+    where.push('opened_by = ?')
+    args.push(filter.by)
+  }
+  if (filter.state) {
+    where.push('state = ?')
+    args.push(filter.state)
+  }
+  const rows = await db
+    .prepare(
+      `SELECT ${COLUMNS} FROM support_tickets ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY updated_at DESC, id LIMIT ?`
+    )
+    .bind(...args, limit)
+    .all<Row>()
+  return rows.results.map(toTicket)
+}
+
+export async function getTicket(
+  db: D1Database,
+  id: string
+): Promise<Ticket | null> {
+  if (!TICKET_ID.test(id)) return null
+  const row = await db
+    .prepare(`SELECT ${COLUMNS} FROM support_tickets WHERE id = ?`)
+    .bind(id)
+    .first<Row>()
+  return row ? toTicket(row) : null
+}
+
+export async function ticketMessages(
+  db: D1Database,
+  id: string
+): Promise<TicketMessage[]> {
+  const rows = await db
+    .prepare(
+      'SELECT id, author_name, author_kind, body, at FROM support_messages WHERE ticket_id = ? ORDER BY id LIMIT ?'
+    )
+    .bind(id, MESSAGES_MAX)
+    .all<{
+      id: number
+      author_name: string
+      author_kind: AuthorKind
+      body: string
+      at: number
+    }>()
+  return rows.results.map((m) => ({
+    id: m.id,
+    author: m.author_name,
+    kind: m.author_kind,
+    body: m.body,
+    at: new Date(m.at).toISOString(),
+  }))
+}
+
+// Adds a reply and sets the ticket's new state in one batch.
+export async function reply(
+  db: D1Database,
+  ticket: Ticket,
+  input: {
+    by: string
+    name: string
+    kind: AuthorKind
+    body: string
+    state: TicketState
+  },
+  now = Date.now()
+): Promise<void> {
+  const count = await db
+    .prepare('SELECT COUNT(*) AS n FROM support_messages WHERE ticket_id = ?')
+    .bind(ticket.id)
+    .first<{ n: number }>()
+  if ((count?.n ?? 0) >= MESSAGES_MAX)
+    throw new HttpError(
+      400,
+      'This ticket is full. Open a new ticket and name this one.'
+    )
+  await db.batch([
+    db
+      .prepare(
+        'INSERT INTO support_messages (ticket_id, author_uid, author_name, author_kind, body, at) VALUES (?, ?, ?, ?, ?, ?)'
+      )
+      .bind(ticket.id, input.by, input.name, input.kind, input.body, now),
+    db
+      .prepare(
+        'UPDATE support_tickets SET state = ?, updated_at = ? WHERE id = ?'
+      )
+      .bind(input.state, now, ticket.id),
+  ])
+}
+
+export async function setState(
+  db: D1Database,
+  id: string,
+  state: TicketState,
+  now = Date.now()
+): Promise<void> {
+  await db
+    .prepare(
+      'UPDATE support_tickets SET state = ?, updated_at = ? WHERE id = ?'
+    )
+    .bind(state, now, id)
+    .run()
+}
+
+// Sets the box the ticket is for (null: the whole account).
+export async function setBox(
+  db: D1Database,
+  id: string,
+  box: string | null,
+  now = Date.now()
+): Promise<void> {
+  await db
+    .prepare(
+      'UPDATE support_tickets SET box_id = ?, updated_at = ? WHERE id = ?'
+    )
+    .bind(box, now, id)
+    .run()
+}

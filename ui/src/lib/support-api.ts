@@ -1,53 +1,138 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { demo, type Claw, type Me } from './api'
-import { type SupportRequest } from './console-api'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { ApiError, demo, getJson, type Me, sendJson, useMe } from './api'
+import { pickedAccount } from './console-api'
 
-export type SupportInput = {
-  claw: string
-  details: string
-  app: string
-  priority: 'normal' | 'urgent'
+// Support tickets (worker/routes/tickets.ts). open = Arc Forge acts next,
+// waiting = the customer acts next, closed.
+export type TicketState = 'open' | 'waiting' | 'closed'
+
+export type Ticket = {
+  id: string
+  account: string
+  box: string | null
+  title: string
+  state: TicketState
+  openedBy: string
+  openedName: string
+  source: 'console' | 'agent'
+  created: string
+  updated: string
 }
-export function useCreateSupport() {
+
+type TicketMessage = {
+  id: number
+  author: string
+  kind: 'customer' | 'staff' | 'agent'
+  body: string
+  at: string
+}
+
+export type TicketThread = { ticket: Ticket; messages: TicketMessage[] }
+
+const demoNote = 'Demo only. Support tickets are not sent in the demo.'
+
+// The account the Support page is for: ?account= or the person's first.
+async function accountId(client: ReturnType<typeof useQueryClient>) {
+  const picked = pickedAccount()
+  if (picked) return picked
+  const me = client.getQueryData<Me>(['me']) ?? (await getJson<Me>('/api/me'))
+  const id = me.accounts?.[0]?.id
+  if (!id) throw new ApiError(404)
+  return id
+}
+
+// The account's tickets, for ?account= or the person's first account.
+export function useTickets() {
+  const me = useMe()
+  const account = pickedAccount() ?? me.data?.accounts?.[0]?.id
+  return useQuery({
+    queryKey: ['tickets', account],
+    enabled: demo || !!account,
+    queryFn: async () =>
+      demo
+        ? []
+        : (
+            await getJson<{ tickets: Ticket[] }>(
+              `/api/accounts/${account}/tickets`
+            )
+          ).tickets,
+  })
+}
+
+// staff: read through the staff route (any account).
+const threadPath = (t: Pick<Ticket, 'id' | 'account'>, staff: boolean) =>
+  staff
+    ? `/api/staff/tickets/${t.id}`
+    : `/api/accounts/${t.account}/tickets/${t.id}`
+
+export function useTicket(
+  ticket: Pick<Ticket, 'id' | 'account'> | null,
+  staff = false
+) {
+  const id = ticket?.id ?? ''
+  const account = ticket?.account ?? ''
+  return useQuery({
+    queryKey: ['ticket', id, account, staff],
+    enabled: !!id && !demo,
+    queryFn: () => getJson<TicketThread>(threadPath({ id, account }, staff)),
+  })
+}
+
+export function useCreateTicket() {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: async (input: SupportInput) => {
-      if (!demo)
-        throw new Error(
-          'Support is not connected. Try again after the service is connected.'
-        )
-      const details = input.details.trim()
-      if (!details || details.length > 4000)
-        throw new Error('Describe the problem in 1 to 4000 characters.')
-      const claw = client
-        .getQueryData<Claw[]>(['claws'])
-        ?.find((c) => c.name === input.claw)
-      if (!claw)
-        throw new Error(
-          'Choose an available agent. Reload if the list is empty.'
-        )
-      const now = new Date().toISOString()
-      const request: SupportRequest = {
-        id: 'demo-' + crypto.randomUUID(),
-        title: details.split('\n')[0].slice(0, 100),
-        app: input.app.trim() || claw.label,
-        state: 'new',
-        reporter: client.getQueryData<Me>(['me'])?.email ?? 'demo@acme.example',
-        inCarePlan: false,
-        updated: now,
-        steps: [
-          { label: 'Opened', at: now, note: details },
-          { label: 'Agent took it' },
-          { label: 'Fix shipped' },
-          { label: 'Closed and rated' },
-        ],
-        demoDetails: { claw: claw.label, priority: input.priority },
-      }
-      client.setQueryData<SupportRequest[]>(['support'], (all) => [
-        request,
-        ...(all ?? []),
-      ])
-      return request
+    mutationFn: async (input: {
+      title: string
+      body: string
+      box: string | null
+    }) => {
+      if (demo) throw new Error(demoNote)
+      return sendJson<{ ticket: Ticket }>(
+        'POST',
+        `/api/accounts/${await accountId(client)}/tickets`,
+        input
+      )
     },
+    onSuccess: () => client.invalidateQueries({ queryKey: ['tickets'] }),
+  })
+}
+
+// A reply, or a state change. A staff reply may also set the state.
+export function useTicketAction(
+  ticket: Pick<Ticket, 'id' | 'account'>,
+  staff = false
+) {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: async (
+      input: { body: string; state?: TicketState } | { state: TicketState }
+    ) => {
+      if (demo) throw new Error(demoNote)
+      const path = threadPath(ticket, staff)
+      return 'body' in input
+        ? sendJson('POST', `${path}/messages`, input)
+        : sendJson('PUT', path, input)
+    },
+    onSuccess: () =>
+      Promise.all([
+        client.invalidateQueries({ queryKey: ['ticket', ticket.id] }),
+        client.invalidateQueries({ queryKey: ['tickets'] }),
+        client.invalidateQueries({ queryKey: ['staff-tickets'] }),
+      ]),
+  })
+}
+
+// The staff list: every account's tickets in one state, or all.
+export function useStaffTickets(state: TicketState | 'all') {
+  return useQuery({
+    queryKey: ['staff-tickets', state],
+    queryFn: async () =>
+      (
+        await getJson<{ tickets: Ticket[] }>(
+          state === 'all'
+            ? '/api/staff/tickets'
+            : `/api/staff/tickets?state=${state}`
+        )
+      ).tickets,
   })
 }
