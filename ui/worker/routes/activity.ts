@@ -11,6 +11,10 @@ const PATH = /^\/api\/accounts\/([a-z0-9]{6})\/activity$/
 // Staff-only routes that wrote their rows before Citadel named staff rows
 // "staff.*" (routes/grants.ts, routes/adoptions.ts).
 const STAFF_ACTIONS = new Set(['grant.set', 'grant.remove', 'order.adopt'])
+// Rows only staff routes write: "staff.*", and "support.staff.*" from the
+// staff ticket routes (routes/tickets.ts). These are staff rows even when the
+// staff person is also a member of this account.
+const STAFF_ROW = /^(support\.)?staff\./
 
 const BOX_TARGET = /^([bc][0-9a-hjkmnp-tv-z]{5})(?:\/|$)/
 
@@ -51,7 +55,7 @@ export const handleActivity: Route = async (request, ctx) => {
       .filter((r) => !hidden.has(r.target.match(BOX_TARGET)?.[1] ?? ''))
       .map((r) => {
         const byStaff =
-          r.action.startsWith('staff.') ||
+          STAFF_ROW.test(r.action) ||
           STAFF_ACTIONS.has(r.action) ||
           (staff.has(r.actor_uid) && !names.has(r.actor_uid))
         const who = byStaff
@@ -64,7 +68,7 @@ export const handleActivity: Route = async (request, ctx) => {
         )
         return {
           at: r.at,
-          action: r.action.replace(/^staff\./, ''),
+          action: r.action.replace(STAFF_ROW, '$1'),
           target,
           by: who,
           staff: byStaff,
