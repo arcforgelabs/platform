@@ -1,7 +1,7 @@
 # Baked images for customer boxes
 
-Status: plan, 24 November 2026. Nothing is built or applied. The free build-speed
-fixes are in #1772. Samuel chose "Fixes 1 to 3 plus a baked image" on
+Status: plan, 24 November 2026. Nothing is applied. The free build-speed
+fixes are in #1772 (merged). The stack is in code: [tofu/box-images](../../tofu/box-images/README.md). Samuel chose "Fixes 1 to 3 plus a baked image" on
 24 November 2026 (a separate design and test of a Vultr snapshot image job).
 
 Explainer page (timings, ranked wins, security): https://claude.ai/artifact/WhxTpVDkdg7LbSH2Djw9XV
@@ -24,7 +24,7 @@ confirm the saving before step 4 below.
 | Ubuntu 26.04 base packages of `tasks/base.yml` (Docker, bubblewrap, Git, build tools) | The Cloudflare tunnel token (cloud-init user data) |
 | Node and the GitHub command line tool, from their signed repositories (`tasks/openclaw.yml`) | The box's backup key, model router key and every OpenClaw secret |
 | Homebrew at its pinned commit (`tasks/brew.yml`) | The gateway admin user's `authorized_keys` |
-| The pinned OpenClaw release and the pinned plugins (`versions.yaml`) | SSH host keys and `/etc/machine-id` (each box makes its own) |
+| The pinned OpenClaw release (`openclaw_gateway_version`, role defaults); plugins later | SSH host keys and `/etc/machine-id` (each box makes its own) |
 | | `/var/lib/cloud` (cloud-init state and the user data copy) |
 | | OpenClaw state, config, agents and logs |
 
@@ -46,15 +46,18 @@ The clean-up before power-off, in this order:
 ## Shape
 
 ```text
-reviewed main + versions.yaml pins
+reviewed main + openclaw-gateway role pins (defaults/main.yml)
    │
    ▼
 tofu/box-images  (new stack, prod-forge-gateway only)
-   ├─ vultr_instance.builder    stock Ubuntu 26.04, VX1 Sydney, no SSH key,
+   ├─ vultr_instance.builder    stock Ubuntu 26.04, small plan vc2-2c-4gb (80 GB
+   │                            disk, not larger than VX1's 120 GB), no SSH key,
    │                            firewall group with no inbound rule,
    │                            user data = install shared software, clean, power off
+   ├─ time_sleep + check        the apply stops unless the builder is off
    ├─ vultr_snapshot.image      from the builder, after it is powered off
-   └─ vultr_instance.probe      (test only) a box from the snapshot, to time the start
+   └─ vultr_instance.probe      (test only) VX1 from the snapshot: times the start;
+                                its own user data checks the box and powers it off
    │
    ▼
 versions.yaml  box_images.team-cloud = <snapshot id>   (reviewed pull request)
@@ -69,8 +72,8 @@ tofu/modules/team-cloud  snapshot_id = image, else os_id   (ignore_changes keeps
   cancel the gain. The probe in step 3 measures it next to a stock start.
 - **cloud-init on a snapshot box.** The box's own user data (tunnel token) must
   still run at first boot. `cloud-init clean` before the snapshot should make it
-  run as a new instance. The probe checks that `cloud-init status` is `done`
-  and that a marker from its user data is there.
+  run as a new instance. The probe's own user data checks the box and powers
+  it off; the apply stops unless the probe is off.
 - **Service user rights.** Snapshot create and delete may need an ACL that
   `svc-customers` does not have. Check before step 2; any change goes through
   `tofu/vultr-identities`.
@@ -86,7 +89,7 @@ and Samuel's go.
 1. **Free fixes and task timing** (#1772). After its tools release and role run,
    read the slowest tasks on the next order's Deploy record.
 2. **Stack set-up** (one sitting if batched): `tofu/box-images` in code with
-   its plan tests; its state bucket in `tofu/bootstrap`; its state key and key
+   its plan tests (done); in one pull request just before the sitting: its state bucket in `tofu/bootstrap`; its state key and key
    files through `platform-stack-setup`; its Vultr service user in
    `tofu/vultr-identities` (the same ACLs as `svc-customers`, plus any snapshot
    right that step 2 finds).

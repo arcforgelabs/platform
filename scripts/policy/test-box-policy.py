@@ -185,6 +185,13 @@ resource "linode_instance" "box" {"""
     def test_vultr_box_without_firewall_group(self):
         self.assertStops("BOX-FW-4", vultr=VULTR.replace("firewall_group_id = vultr_firewall_group.box.id", ""))
 
+    def test_vultr_counted_box_with_its_own_counted_group_passes(self):
+        counted = VULTR.replace("firewall_group_id = vultr_firewall_group.box.id", "firewall_group_id = vultr_firewall_group.box[0].id")
+        self.assertEqual(self.rules(self.repo(vultr=counted)), (set(), []))
+
+    def test_vultr_box_with_another_stacks_counted_group(self):
+        self.assertStops("BOX-FW-4", vultr=VULTR.replace("firewall_group_id = vultr_firewall_group.box.id", "firewall_group_id = vultr_firewall_group.other[0].id"))
+
     def test_vultr_bare_metal_with_host_firewall_passes(self):
         metal = VULTR.replace('resource "vultr_instance" "box"', 'resource "vultr_bare_metal_server" "box"').replace("  firewall_group_id = vultr_firewall_group.box.id\n", "")
         self.assertEqual(self.rules(self.repo(vultr=metal)), (set(), []))
