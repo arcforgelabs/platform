@@ -1,0 +1,1 @@
+import{n as e}from"./checkout-BKO-m5-S.js";var t=e;export{t as component};

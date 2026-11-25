@@ -70,7 +70,8 @@ def gate_tasks():
     checks = yaml.safe_load((ROLE / "tasks/checks.yml").read_text())
     audit = next(t for t in checks if t["name"] == "Security audit")
     gate = next(t for t in checks if t["name"] == "Only the expected trusted-proxy warnings remain")
-    return [audit, gate]
+    note = next(t for t in checks if t["name"].startswith("Note audit warnings over the limit"))
+    return [audit, gate, note]
 
 
 REPAIR = [{"ansible.builtin.include_role": {"name": str(ROLE), "tasks_from": "audit-repair"}}]
@@ -131,35 +132,44 @@ class AuditGate(unittest.TestCase):
     def test_lossless_as_only_extension_is_accepted(self):
         self.assertEqual(self.gate(TRUSTED + lossless()).returncode, 0)
 
-    def test_another_extension_fails_and_names_each_finding(self):
+    def noted(self, result):
+        """Samuel's rule (25 Nov 2026): warnings are noted and the run carries on."""
+        self.assertEqual(result.returncode, 0, result.stdout)
+        return "Noted, not blocking" in result.stdout
+
+    def test_another_extension_is_noted_with_each_finding(self):
         result = self.gate(TRUSTED + lossless(("lossless-claw", "other")))
-        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(self.noted(result))
         self.assertIn("[warn] plugins.extensions_no_allowlist: Found 2 extension(s)", result.stdout)
 
     def test_reviewed_hubspot_is_accepted_only_on_a_hubspot_box(self):
         for extensions in (("arcforgelabs-hubspot",), ("arcforgelabs-hubspot", "lossless-claw")):
-            self.assertEqual(self.gate(TRUSTED + lossless(extensions), hubspot=True).returncode, 0, extensions)
-            self.assertNotEqual(self.gate(TRUSTED + lossless(extensions), hubspot=False).returncode, 0, extensions)
-        self.assertNotEqual(self.gate(TRUSTED + lossless(("arcforgelabs-hubspot", "other")), hubspot=True).returncode, 0)
+            self.assertFalse(self.noted(self.gate(TRUSTED + lossless(extensions), hubspot=True)), extensions)
+            self.assertTrue(self.noted(self.gate(TRUSTED + lossless(extensions), hubspot=False)), extensions)
+        self.assertTrue(self.noted(self.gate(TRUSTED + lossless(("arcforgelabs-hubspot", "other")), hubspot=True)))
 
     def test_limited_access_keeps_the_default_docker_settings(self):
         defaults_off = {"checkId": "sandbox.docker_config_mode_off", "severity": "warn", "detail":
                         "These docker settings will not take effect until sandbox mode is enabled:\n- agents.defaults.sandbox.docker"}
         both = dict(defaults_off, detail=defaults_off["detail"] + "\n- agents.entries.ultra.sandbox.docker")
         extra = [dict(defaults_off, checkId="x.one"), dict(defaults_off, checkId="x.two")]
-        self.assertEqual(self.gate(TRUSTED + lossless() + [defaults_off] + extra[:1], limited=True).returncode, 0)
-        self.assertNotEqual(self.gate(TRUSTED + lossless() + [defaults_off] + extra[:1], limited=False).returncode, 0)
-        self.assertNotEqual(self.gate(TRUSTED + lossless() + [both] + extra[:1], limited=True).returncode, 0)
+        self.assertFalse(self.noted(self.gate(TRUSTED + lossless() + [defaults_off] + extra[:1], limited=True)))
+        self.assertTrue(self.noted(self.gate(TRUSTED + lossless() + [defaults_off] + extra[:1], limited=False)))
+        self.assertTrue(self.noted(self.gate(TRUSTED + lossless() + [both] + extra[:1], limited=True)))
 
-    def test_unrepaired_drift_fails_an_apply(self):
-        self.assertNotEqual(self.gate(TRUSTED + lossless() + [DOCKER_OFF, UNPINNED]).returncode, 0)
+    def test_unrepaired_drift_is_noted_not_blocking(self):
+        self.assertTrue(self.noted(self.gate(TRUSTED + lossless() + [DOCKER_OFF, UNPINNED])))
 
     def test_check_run_discounts_only_what_repair_covers(self):
         drift = TRUSTED + lossless() + [DOCKER_OFF, UNPINNED]
         repairable = ["plugins.installs_unpinned_npm_specs", "sandbox.docker_config_mode_off"]
-        self.assertEqual(self.gate(drift, check=True, repairable=repairable).returncode, 0)
-        self.assertNotEqual(self.gate(drift + [dict(DOCKER_OFF, checkId="x.one"), dict(DOCKER_OFF, checkId="x.two")], check=True,
-                                      repairable=repairable).returncode, 0)
+        self.assertFalse(self.noted(self.gate(drift, check=True, repairable=repairable)))
+        self.assertTrue(self.noted(self.gate(drift + [dict(DOCKER_OFF, checkId="x.one"), dict(DOCKER_OFF, checkId="x.two")],
+                                             check=True, repairable=repairable)))
+
+    def test_a_critical_finding_still_blocks(self):
+        critical = {"checkId": "gateway.bind_public", "severity": "critical", "detail": "public bind"}
+        self.assertNotEqual(self.gate(TRUSTED + lossless() + [critical]).returncode, 0)
 
 
 if __name__ == "__main__":

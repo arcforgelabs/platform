@@ -48,6 +48,16 @@
     - ((openclaw_gateway_config_now.agents | default({})).defaults | default({})).model | default(none) is not none
     - (openclaw_gateway_customer | default({})).model_default | default('own') != 'plan'
 
+# The agent-wide sandbox mode is a first default only: a mode the box already
+# has stays, so a person who turned the sandbox off keeps that choice (Samuel's
+# user config rule, 25 Nov 2026). Limited Access sets its own mode.
+- name: Keep the box's own sandbox mode
+  ansible.builtin.set_fact:
+    openclaw_gateway_config_want: "{{ openclaw_gateway_config_want | combine({'agents': {'defaults': {'sandbox': {'mode': openclaw_gateway_config_now.agents.defaults.sandbox.mode}}}}, recursive=True) }}"
+  when:
+    - not (openclaw_gateway_limited_access | default(false) | bool)
+    - (((openclaw_gateway_config_now.agents | default({})).defaults | default({})).sandbox | default({})).mode | default(none) is not none
+
 # Internal role policy has one owner: remove old custom definitions/GitHub
 # assignments rather than retaining a privilege beside the reviewed roster.
 - name: Replace internal role policy without retaining legacy grants
