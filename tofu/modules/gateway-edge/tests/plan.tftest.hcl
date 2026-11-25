@@ -38,6 +38,10 @@ run "access_app_and_tunnel" {
     error_message = "Access app: one login method, instant authentication, launcher hidden, HttpOnly cookies."
   }
   assert {
+    condition     = cloudflare_zero_trust_access_application.gateway.allow_authenticate_via_warp == false
+    error_message = "WARP sign-in stays off unless the caller opts in (allow_warp)."
+  }
+  assert {
     condition     = cloudflare_zero_trust_access_policy.staff.session_duration == "24h" && cloudflare_zero_trust_access_policy.support.session_duration == "8h"
     error_message = "Staff 24 h, support 8 h."
   }
@@ -426,4 +430,21 @@ run "a_hook_route_is_listed_once" {
   }
 
   expect_failures = [var.hook_routes]
+}
+
+run "warp_sign_in_when_the_caller_opts_in" {
+  command = plan
+
+  variables {
+    allow_warp = true
+  }
+
+  assert {
+    condition     = cloudflare_zero_trust_access_application.gateway.allow_authenticate_via_warp == true
+    error_message = "allow_warp lets a WARP-enrolled computer pass Access as its person."
+  }
+  assert {
+    condition     = cloudflare_zero_trust_access_policy.staff.decision == "allow"
+    error_message = "WARP sign-in works only with Allow or Block policies; the box policy must stay Allow."
+  }
 }

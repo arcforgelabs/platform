@@ -25,3 +25,10 @@ export function thisSystem(agent = navigator.userAgent): System {
   if (/Mac OS X|Macintosh/i.test(agent)) return 'mac'
   return 'linux'
 }
+
+// Connect a computer passes Cloudflare Access with the person's WARP sign-in
+// (tofu/keycloak warp.tf): the desktop apps have no Access sign-in of their own.
+export const WARP = {
+  href: 'https://developers.cloudflare.com/cloudflare-one/team-and-resources/devices/cloudflare-one-client/download/',
+  team: 'steep-queen-0096',
+} as const
