@@ -22,6 +22,7 @@ export type Permission =
   | 'local-gateways.manage'
   | 'boxes.backups.manage'
   | 'boxes.devices.manage'
+  | 'boxes.settings.manage'
   | 'boxes.appearance.manage'
   | 'support.tickets'
   | 'boxes.tickets.manage'
@@ -50,6 +51,8 @@ const MATRIX: Record<Permission, readonly Role[]> = {
   'boxes.backups.manage': ['owner', 'admin'],
   // Approve, refuse or remove a computer on a box (routes/devices.ts).
   'boxes.devices.manage': ['owner', 'admin'],
+  // Change a box's user-owned connector fields (routes/connector.ts).
+  'boxes.settings.manage': ['owner', 'admin'],
   // The agent's mascot on its card (routes/appearance.ts).
   'boxes.appearance.manage': ['owner', 'admin'],
   // Open, read and answer support tickets (routes/tickets.ts). A User sees
