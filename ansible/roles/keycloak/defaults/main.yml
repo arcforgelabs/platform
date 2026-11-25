@@ -18,6 +18,23 @@ keycloak_image: quay.io/keycloak/keycloak:26.8.1-0@sha256:79c623a22abacf3fe6c00a
 keycloak_postgres_image: docker.io/library/postgres:18.4-trixie@sha256:a02db8cac496f15b094798a38254f14d6e00741f709360e5e00bb6668ea31636
 
 keycloak_dir: /opt/keycloak
+# The image the box runs: keycloak_image with the theme JAR and the build
+# options baked in by `kc.sh build`, so Keycloak starts with `--optimized` and
+# skips the about 30 second rebuild at each start (Keycloak's production
+# guide, "Creating an optimized Keycloak build"). The role builds it on the
+# box while the old container still serves, so a deploy stops sign-in only
+# for the container swap. The tag names the base digest and the theme.
+keycloak_build_dir: "{{ keycloak_dir }}/build"
+keycloak_built_image: >-
+  arcforge-keycloak:{{ keycloak_image.split('@sha256:')[1][:12] }}-theme-{{ keycloak_theme_version }}
+# Build-time options (`kc.sh build`). The compose file passes the same values
+# at start, so the start never asks for a rebuild.
+keycloak_build_env:
+  KC_DB: postgres
+  KC_HEALTH_ENABLED: "true"
+  KC_METRICS_ENABLED: "true"
+  KC_FEATURES: user-event-metrics,recovery-codes
+  KC_EVENT_METRICS_USER_ENABLED: "true"
 keycloak_secrets_dir: /etc/arcforge/secrets/keycloak
 keycloak_swap_size_mb: 2048
 

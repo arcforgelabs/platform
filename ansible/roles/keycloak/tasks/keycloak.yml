@@ -7,16 +7,16 @@
     group: root
     mode: "0755"
 
-- name: Make the providers folder
+- name: Make the build folder
   ansible.builtin.file:
-    path: "{{ keycloak_dir }}/providers"
+    path: "{{ keycloak_build_dir }}"
     state: directory
     owner: root
     group: root
     mode: "0755"
 
-# Keycloak builds itself again at start when a provider changes ("start",
-# not "start --optimized").
+# The theme is baked into the image (Containerfile), and the image starts with
+# "start --optimized": no rebuild at start.
 - name: Check the fetched theme JAR on the gateway against the pin
   ansible.builtin.stat:
     path: "{{ keycloak_theme_jar }}"
@@ -35,14 +35,41 @@
       No theme JAR matching keycloak_theme_sha256 at keycloak_theme_jar. Run
       this playbook with `platform-keycloak playbook`, which fetches it.
 
-- name: Install the login theme from the platform release
+- name: Put the login theme from the platform release in the build folder
   ansible.builtin.copy:
     src: "{{ keycloak_theme_jar }}"
-    dest: "{{ keycloak_dir }}/providers/arcforge-keycloak-theme.jar"
+    dest: "{{ keycloak_build_dir }}/arcforge-keycloak-theme.jar"
     owner: root
     group: root
     mode: "0644"
-  notify: Restart keycloak
+  register: keycloak_build_jar
+
+- name: Write the image build file
+  ansible.builtin.template:
+    src: Containerfile.j2
+    dest: "{{ keycloak_build_dir }}/Containerfile"
+    owner: root
+    group: root
+    mode: "0644"
+  register: keycloak_build_file
+
+- name: Look for the built image
+  ansible.builtin.command:
+    argv: [docker, image, inspect, --format, "{{ '{{.Id}}' }}", "{{ keycloak_built_image }}"]
+  register: keycloak_image_have
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+# The old container keeps serving sign-ins while this runs. A theme or
+# Keycloak version change gives a new tag, so the image is built once per pin.
+- name: Build the optimized Keycloak image
+  ansible.builtin.command:
+    argv: [docker, build, --pull=false, --file, Containerfile, --tag, "{{ keycloak_built_image }}", .]
+    chdir: "{{ keycloak_build_dir }}"
+  when: keycloak_image_have.rc != 0 or keycloak_build_jar is changed or keycloak_build_file is changed
+  changed_when: true
+  notify: Swap the keycloak container
 
 - name: Write the compose file
   ansible.builtin.template:
@@ -51,7 +78,7 @@
     owner: root
     group: root
     mode: "0644"
-  notify: Restart keycloak
+  notify: Swap the keycloak container
 
 - name: Install the keycloak service
   ansible.builtin.copy:
@@ -76,7 +103,7 @@
     owner: root
     group: root
     mode: "0644"
-  notify: Restart keycloak
+  notify: Reload systemd
 
 - name: Enable and start keycloak
   ansible.builtin.systemd_service:
@@ -87,3 +114,16 @@
 
 - name: Run the handlers now, so the checks see the new config
   ansible.builtin.meta: flush_handlers
+
+# The folder of the old theme mount. The container no longer reads it.
+- name: Remove the old theme mount folder
+  ansible.builtin.file:
+    path: "{{ keycloak_dir }}/providers"
+    state: absent
+
+# Built images of earlier pins. The running image is in use, so it stays.
+- name: Remove built Keycloak images that no container uses
+  ansible.builtin.command:
+    argv: [docker, image, prune, --all, --force, --filter, label=org.arcforge.keycloak-build=1]
+  register: keycloak_prune
+  changed_when: "'Total reclaimed space: 0B' not in keycloak_prune.stdout"

@@ -5,8 +5,16 @@
     state: restarted
     daemon_reload: true
 
-- name: Restart keycloak
+# Compose swaps only the services whose config or image changed: a new
+# theme or Keycloak image replaces the Keycloak container and leaves
+# PostgreSQL running. The old `systemctl restart keycloak` ran
+# `docker compose down` first and stopped the database too.
+- name: Swap the keycloak container
+  ansible.builtin.command:
+    argv: [docker, compose, up, --detach, --wait, --wait-timeout, "300", --remove-orphans]
+    chdir: "{{ keycloak_dir }}"
+  changed_when: true
+
+- name: Reload systemd
   ansible.builtin.systemd_service:
-    name: keycloak.service
-    state: restarted
     daemon_reload: true
