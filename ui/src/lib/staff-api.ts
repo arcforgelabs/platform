@@ -42,7 +42,7 @@ export const stepUpHref = (back: string) =>
 // With no step-up session yet, Cloudflare Access itself answers a step-up
 // call with a redirect to its sign-in page on another origin, so fetch fails
 // with no answer to read. That too means "step-up needed".
-async function sendHigh<T>(
+export async function sendHigh<T>(
   method: 'POST' | 'PUT' | 'DELETE',
   path: string,
   body: unknown

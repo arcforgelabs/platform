@@ -43,6 +43,7 @@ beforeAll(async () => {
     '0003_account_audit.sql',
     '0014_agent_appearance.sql',
     '0017_agent_mascot.sql',
+    '0023_agent_label.sql',
   ]) {
     const sql = readFileSync(`worker/migrations/${file}`, 'utf8').replace(
       /^--.*$/gm,
@@ -94,10 +95,15 @@ const env = (): Env =>
     CHECKOUT_DB: db,
   }) as unknown as Env
 
-const put = (uid: string, body: unknown, box = 'cqrs00') => {
+const put = (
+  uid: string,
+  body: unknown,
+  box = 'cqrs00',
+  what: 'mascot' | 'label' = 'mascot'
+) => {
   const text = JSON.stringify(body)
   return handleApi(
-    new Request(`${ORIGIN}/api/claws/${box}/mascot`, {
+    new Request(`${ORIGIN}/api/claws/${box}/${what}`, {
       method: 'PUT',
       body: text,
       headers: {
@@ -159,5 +165,57 @@ describe('PUT /api/claws/:box/mascot', () => {
 
   it('does not find an agent that is not listed', async () => {
     expect((await put(OWNER, { mascot: 'owl' }, 'bzzz00')).status).toBe(404)
+  })
+})
+
+const label = async () =>
+  (
+    await db
+      .prepare("SELECT label FROM agent_appearance WHERE box_id = 'cqrs00'")
+      .first<{ label: string | null }>()
+  )?.label
+
+describe('PUT /api/claws/:box/label', () => {
+  it('lets an Owner rename the agent, as written, and logs it', async () => {
+    const res = await put(
+      OWNER,
+      { label: '  ÜberBot 3000 ✨ ' },
+      'cqrs00',
+      'label'
+    )
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ label: 'ÜberBot 3000 ✨' })
+    expect(await label()).toBe('ÜberBot 3000 ✨')
+    const rows = await db
+      .prepare('SELECT action, target FROM account_audit')
+      .all<{ action: string; target: string }>()
+    expect(rows.results).toEqual([{ action: 'box.label', target: 'cqrs00' }])
+  })
+
+  it('goes back to the inventory name on null or blank', async () => {
+    await put(OWNER, { label: 'Other' }, 'cqrs00', 'label')
+    const res = await put(ADMIN, { label: '   ' }, 'cqrs00', 'label')
+    expect(await res.json()).toEqual({ label: 'Quarry' })
+    expect(await label()).toBeNull()
+    await put(OWNER, { label: 'Other' }, 'cqrs00', 'label')
+    await put(OWNER, { label: null }, 'cqrs00', 'label')
+    expect(await label()).toBeNull()
+  })
+
+  it('refuses a member, a long name, and control or invisible characters', async () => {
+    expect([403, 404]).toContain(
+      (await put(USER, { label: 'Mine' }, 'cqrs00', 'label')).status
+    )
+    expect(
+      (await put(OWNER, { label: 'x'.repeat(61) }, 'cqrs00', 'label')).status
+    ).toBe(400)
+    expect(
+      (await put(OWNER, { label: 'a\u0007b' }, 'cqrs00', 'label')).status
+    ).toBe(400)
+    // Invisible format characters: a zero-width space, a right-to-left mark.
+    for (const label of ['\u200b', 'a\u202eb'])
+      expect((await put(OWNER, { label }, 'cqrs00', 'label')).status).toBe(400)
+    expect((await put(OWNER, {}, 'cqrs00', 'label')).status).toBe(400)
+    expect(await label()).toBeNull()
   })
 })

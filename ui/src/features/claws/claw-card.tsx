@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { Ellipsis, LifeBuoy, Shield, Smile } from 'lucide-react'
+import { Ellipsis, LifeBuoy, Smile } from 'lucide-react'
 import { agentPalette } from '@/lib/agent-palette'
 import {
   type AgentPicture,
@@ -24,9 +24,9 @@ import { AsciiArt } from '@/components/ascii-art'
 import { mascotOf } from '@/components/mascots'
 import { OpenClawMark } from '@/components/openclaw-mark'
 import { PixelRain, type Pointer } from '@/components/pixel-rain'
+import { ContactSupport } from '@/features/support/new-request'
+import { AgentName } from './agent-name'
 import { MascotPicker } from './mascot-picker'
-import { SupportAccess } from './support-access'
-import { TicketAccess } from './ticket-access'
 
 // The status line under the picture (Samuel, 24 Nov 2026): a timeline of the
 // box's latest checks in a fixed number of marks, newest on the right. Green
@@ -173,6 +173,7 @@ export function ClawCard({
   layout?: 'poster' | 'row' | 'feature'
 }) {
   const row = layout === 'row'
+  const { managed } = useUpdateState(claw.name)
   const last = useLastBackup(claw.name)
   const picture = useAgentPicture()
   const [hover, setHover] = useState(false)
@@ -187,9 +188,8 @@ export function ClawCard({
         pointer.current.inside = false
         setHover(false)
       }}
-      // On the Card, not the picture: the card-wide link lies on top of the
-      // picture and takes its pointer events, so a handler there never ran
-      // (Samuel, 24 Nov 2026: the mascot did not follow the pointer).
+      // On the Card, so the mascot follows the pointer anywhere on the card
+      // (Samuel, 24 Nov 2026).
       onPointerMove={(e) => {
         const pic = e.currentTarget.querySelector('canvas[data-mascot]')
         if (!pic) return
@@ -205,15 +205,6 @@ export function ClawCard({
         row && 'sm:flex-row'
       )}
     >
-      {/* The whole card opens the agent (Samuel, 24 Nov 2026: no Open
-          button). The link covers the card; the more menu sits above it. */}
-      <a
-        href={claw.url}
-        target='_blank'
-        rel='noopener noreferrer'
-        aria-label={`Open ${claw.label}`}
-        className='absolute inset-0 z-[1] rounded-[inherit] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50'
-      />
       <CardPicture
         claw={claw}
         picture={picture}
@@ -238,23 +229,30 @@ export function ClawCard({
         }
       >
         <div className={cn('min-w-0', row && 'flex-1')}>
-          <div className='flex flex-wrap items-center gap-3'>
-            {/* The outline OpenClaw mark until each box reports the profile
-                picture set in OpenClaw (Samuel, 24 Nov 2026). */}
-            <span
-              aria-hidden
-              className='flex size-8 shrink-0 items-center justify-center rounded-full border bg-muted/40 text-muted-foreground'
+          <div className='flex min-w-0 items-center gap-3'>
+            {/* Only this button opens the agent; the card does not
+                (Samuel, 25 Nov 2026). At rest the grey OpenClaw mark; on
+                hover or focus it turns the accent and grows to say Open. */}
+            <a
+              href={claw.url}
+              target='_blank'
+              rel='noopener noreferrer'
+              aria-label={`Open ${claw.label}`}
+              className='group/open relative z-[2] flex h-8 shrink-0 items-center rounded-full border bg-muted/40 px-[7px] text-muted-foreground transition-colors duration-200 outline-none hover:border-primary/60 hover:bg-primary/15 hover:text-primary focus-visible:border-primary/60 focus-visible:bg-primary/15 focus-visible:text-primary'
             >
-              <OpenClawMark outline className='size-4' />
-            </span>
-            <h3
-              className={cn(
-                'truncate leading-tight font-normal text-strong',
-                row ? 'text-lg' : 'text-xl'
-              )}
-            >
-              {claw.label}
-            </h3>
+              <OpenClawMark outline className='size-4 shrink-0' />
+              <span
+                aria-hidden
+                className='max-w-0 overflow-hidden text-sm font-medium whitespace-nowrap opacity-0 transition-all duration-200 group-hover/open:ms-1.5 group-hover/open:me-1 group-hover/open:max-w-16 group-hover/open:opacity-100 group-focus-visible/open:ms-1.5 group-focus-visible/open:me-1 group-focus-visible/open:max-w-16 group-focus-visible/open:opacity-100'
+              >
+                Open
+              </span>
+            </a>
+            <AgentName
+              claw={claw}
+              canRename={managed}
+              className={row ? 'text-lg' : 'text-xl'}
+            />
             {row && <ClawStatus claw={claw} />}
           </div>
           <p className='mt-1 truncate font-mono text-xs text-muted-foreground'>
@@ -320,7 +318,9 @@ function Corner({
   )
 }
 
-// The three-dot menu holds management tools. The card itself opens the agent.
+// The three-dot menu (Samuel, 25 Nov 2026): Contact support for everyone on
+// the agent; Change avatar for an Owner or Admin. Staff access to the box is
+// not set from this menu. The Open button opens the agent.
 export function ClawActions({
   claw,
   split = false,
@@ -331,78 +331,60 @@ export function ClawActions({
 }) {
   const { managed } = useUpdateState(claw.name)
   const [supportOpen, setSupportOpen] = useState(false)
-  const [mascotOpen, setMascotOpen] = useState(false)
-  const [ticketsOpen, setTicketsOpen] = useState(false)
+  const [avatarOpen, setAvatarOpen] = useState(false)
   const menuButton = useRef<HTMLButtonElement>(null)
+  const backToMenu = (e: Event) => {
+    e.preventDefault()
+    menuButton.current?.focus()
+  }
   return (
     <>
+      <Corner split={split} at='end-4'>
+        <DropdownMenu modal={false}>
+          <DropdownMenuTrigger asChild>
+            <Button
+              ref={menuButton}
+              variant='outline'
+              size='icon'
+              className='rounded-full'
+              aria-label={`More for ${claw.label}`}
+            >
+              <Ellipsis />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            align='end'
+            onCloseAutoFocus={(e) => {
+              if (supportOpen || avatarOpen) e.preventDefault()
+            }}
+          >
+            {/* View backups and Update OpenClaw are off the menu for now
+                (Samuel, 24 Nov 2026); their routes stay. */}
+            {managed && (
+              <DropdownMenuItem onSelect={() => setAvatarOpen(true)}>
+                <Smile /> Change avatar
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuItem onSelect={() => setSupportOpen(true)}>
+              <LifeBuoy /> Contact support
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </Corner>
       {managed && (
-        <>
-          <Corner split={split} at='end-4'>
-            <DropdownMenu modal={false}>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  ref={menuButton}
-                  variant='outline'
-                  size='icon'
-                  className='rounded-full'
-                  aria-label={`More for ${claw.label}`}
-                >
-                  <Ellipsis />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent
-                align='end'
-                onCloseAutoFocus={(e) => {
-                  if (supportOpen || mascotOpen || ticketsOpen)
-                    e.preventDefault()
-                }}
-              >
-                {/* View backups and Update OpenClaw are off the menu for now
-                    (Samuel, 24 Nov 2026); their routes stay. */}
-                <DropdownMenuItem onSelect={() => setMascotOpen(true)}>
-                  <Smile /> Change mascot
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => setSupportOpen(true)}>
-                  <Shield /> Support access
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => setTicketsOpen(true)}>
-                  <LifeBuoy /> Ticket access
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </Corner>
-          <MascotPicker
-            claw={claw}
-            open={mascotOpen}
-            onOpenChange={setMascotOpen}
-            onCloseAutoFocus={(e) => {
-              e.preventDefault()
-              menuButton.current?.focus()
-            }}
-          />
-          <TicketAccess
-            box={claw.name}
-            label={claw.label}
-            open={ticketsOpen}
-            onOpenChange={setTicketsOpen}
-            onCloseAutoFocus={(e) => {
-              e.preventDefault()
-              menuButton.current?.focus()
-            }}
-          />
-          <SupportAccess
-            box={claw.name}
-            label={claw.label}
-            open={supportOpen}
-            onOpenChange={setSupportOpen}
-            onCloseAutoFocus={(e) => {
-              e.preventDefault()
-              menuButton.current?.focus()
-            }}
-          />
-        </>
+        <MascotPicker
+          claw={claw}
+          open={avatarOpen}
+          onOpenChange={setAvatarOpen}
+          onCloseAutoFocus={backToMenu}
+        />
       )}
+      <ContactSupport
+        agent={claw}
+        open={supportOpen}
+        onOpenChange={setSupportOpen}
+        onCloseAutoFocus={backToMenu}
+      />
     </>
   )
 }

@@ -1,7 +1,9 @@
 import { useState } from 'react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useMe } from '@/lib/api'
 import {
   STEP_UP_NEEDED,
+  sendHigh,
   type StaffAccount,
   stepUpHref,
   useAccountSearch,
@@ -132,12 +134,15 @@ function Card({ a, admin }: { a: StaffAccount; admin: boolean }) {
       aria-label={`Account ${a.account.id}`}
       className='space-y-5 rounded-lg border p-5'
     >
-      <h2 className='text-lg font-semibold'>
-        {a.account.name}{' '}
-        <span className='font-mono text-sm text-muted-foreground'>
-          {a.account.id}
-        </span>
-      </h2>
+      <div className='flex flex-wrap items-center gap-3'>
+        <h2 className='text-lg font-semibold'>
+          {a.account.name}{' '}
+          <span className='font-mono text-sm text-muted-foreground'>
+            {a.account.id}
+          </span>
+        </h2>
+        {admin && <RenameAccount account={a.account} onError={setError} />}
+      </div>
       <Part title='People'>
         <Table>
           <TableHeader>
@@ -291,4 +296,70 @@ function Part({
 
 function Empty({ children }: { children: React.ReactNode }) {
   return <p className='text-muted-foreground'>{children}</p>
+}
+
+// A staff Admin renames the organisation (Samuel, 25 Nov 2026: it shows the
+// business name, not a person's). It needs the security key, as other big
+// staff actions do.
+function RenameAccount({
+  account,
+  onError,
+}: {
+  account: { id: string; name: string }
+  onError: (message: string) => void
+}) {
+  const client = useQueryClient()
+  const [draft, setDraft] = useState<string | null>(null)
+  const rename = useMutation({
+    mutationFn: (name: string) =>
+      sendHigh('PUT', `/api/staff/high/accounts/${account.id}/name`, { name }),
+    onSuccess: () => {
+      setDraft(null)
+      onError('')
+      return Promise.all([
+        client.invalidateQueries({ queryKey: ['staff-account', account.id] }),
+        client.invalidateQueries({ queryKey: ['staff-search'] }),
+      ])
+    },
+    onError: (e: Error) => onError(e.message),
+  })
+  if (draft === null)
+    return (
+      <Button
+        size='sm'
+        variant='outline'
+        onClick={() => setDraft(account.name)}
+      >
+        Rename
+      </Button>
+    )
+  return (
+    <form
+      className='flex items-center gap-2'
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (draft.trim()) rename.mutate(draft.trim())
+      }}
+    >
+      <Input
+        autoFocus
+        aria-label='Organisation name'
+        value={draft}
+        maxLength={60}
+        onChange={(e) => setDraft(e.target.value)}
+        className='h-8 w-56'
+      />
+      <Button type='submit' size='sm' disabled={rename.isPending}>
+        Save
+      </Button>
+      <Button
+        type='button'
+        size='sm'
+        variant='ghost'
+        onClick={() => setDraft(null)}
+      >
+        Cancel
+      </Button>
+    </form>
+  )
 }

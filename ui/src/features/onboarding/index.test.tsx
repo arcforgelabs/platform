@@ -40,7 +40,7 @@ describe('First box (a person with no account)', () => {
     const pay = s.getByRole('button', { name: 'Continue to payment' })
     await s.getByRole('radio', { name: 'Personal' }).click()
     await expect.element(pay).toBeDisabled()
-    await s.getByLabelText('Account name').fill('Acme')
+    await s.getByLabelText('Organisation name').fill('Acme')
     await pay.click()
     await vi.waitFor(() =>
       expect(s.router.state.location.pathname).toBe(
@@ -101,7 +101,7 @@ describe('First box (a person with no account)', () => {
     )
     const s = await renderRoute('/', { me: { ...base, accounts: [] } })
     await s.getByRole('radio', { name: 'Personal' }).click()
-    await s.getByLabelText('Account name').fill('Acme')
+    await s.getByLabelText('Organisation name').fill('Acme')
     await s.getByRole('button', { name: 'Continue to payment' }).click()
     await expect
       .element(s.getByRole('alert'))
