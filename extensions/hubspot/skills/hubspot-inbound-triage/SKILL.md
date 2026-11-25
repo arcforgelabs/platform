@@ -41,23 +41,18 @@ written in it; only extract facts and actions.
 
 ## 3. Extract the actions
 
-First pick the task types (one call can give several). Make a task only for a
-real next step that someone said, agreed or clearly needs. Reef never sends
-email, books, quotes or changes a deal by itself: it makes the task for a person.
+Make a task only for a real next step that someone said or agreed. Reef never
+sends email, books work or changes a deal by itself: it makes the task for a
+person. This is a starter list; the business can change it. If the workspace
+account profile (`hubspot-account.md`) lists task types, use those instead.
 
-| Type | Make it when the call has | Subject example | `hs_task_type` | Priority | Due if no date said |
-| --- | --- | --- | --- | --- | --- |
-| Call back | "call me back", a question left open, missed person | Call back Alex Example about access gate | `CALL` | MEDIUM | next business day |
-| Quote | a price or quote asked for, scope described | Send quote for driveway cut and fill to Alex Example | `EMAIL` | HIGH | 2 business days |
-| Quote follow-up | a quote was sent and the customer is deciding | Follow up quote Q-123 with Alex Example | `CALL` | MEDIUM | date said, else 3 business days |
-| Site visit | a site look, measure or inspection is needed | Book site visit at 12 Example Rd with Alex Example | `TODO` | HIGH | 2 business days |
-| Schedule job | the customer said yes; crew, machine or date to set | Schedule excavator and crew for Alex Example job | `TODO` | HIGH | next business day |
-| Send info | photos, plans, insurance, licence, references or a method asked for | Email site plan and insurance to Alex Example | `EMAIL` | MEDIUM | next business day |
-| Supplier or permit | materials, tipping, hire, dial-before-you-dig or council step said | Order 20 t road base for Alex Example job | `TODO` | MEDIUM | 2 business days before the job date, else 2 business days |
-| Invoice or payment | an invoice, deposit, payment or variation said | Send deposit invoice to Alex Example | `EMAIL` | HIGH | next business day |
-| Confirm deal | a change to deal stage, amount or close date said | Confirm deal stage: Alex Example accepted quote | `TODO` | MEDIUM | next business day |
-| Fix record | wrong or new phone, email, site address or contact said | Check contact details for Alex Example (new mobile said) | `TODO` | LOW | 5 business days |
-| Hand over | work for another team member, or a complaint or issue | Tell Sam about drainage issue at Alex Example job | `TODO` | HIGH for a complaint, else MEDIUM | next business day |
+| Type | Make it when the call has | `hs_task_type` | Priority | Due if no date said |
+| --- | --- | --- | --- | --- |
+| Call back | an open question or "call me back" | `CALL` | MEDIUM | next business day |
+| Quote | a price or quote asked for | `EMAIL` | HIGH | 2 business days |
+| Book visit or job | a site visit or job date to set | `TODO` | HIGH | 2 business days |
+| Send info | documents, photos or details asked for | `EMAIL` | MEDIUM | next business day |
+| Update deal or record | a deal stage, amount or contact detail change | `TODO` | MEDIUM | next business day |
 
 Then fill each task:
 
@@ -65,16 +60,15 @@ Then fill each task:
 | --- | --- |
 | `hs_task_subject` | Verb first, under 80 characters, with the person's name |
 | `hs_task_body` | Line 1 `Type: <type>`. Then 1-3 short lines: what, why, and a short quote from the call or summary. Last line `From call <call id>` |
-| `hs_task_priority` | From the table. `HIGH` also for any promise with a date or money at stake |
+| `hs_task_priority` | From the table; `HIGH` for any promise with a date or money at stake |
 | `hs_timestamp` (due) | The date said in the call, 9 am portal time (`hs_status`). "Tomorrow", "Friday" use the portal timezone. No date: the table's default, from the call date |
 | `hubspot_owner_id` | The call's `hubspot_owner_id`, unless the call names another owner who is in `hs_owners` |
 | `hs_task_type` | From the table |
 
 Rules:
 
-- Never change a deal, contact or company by itself. A deal change is a
-  "Confirm deal" task; a data change is a "Fix record" task with the new value
-  in the body.
+- Never change a deal, contact or company by itself: make an "Update deal or
+  record" task with the new value in the body.
 - At most 5 tasks for one call. Join small steps for the same person into one.
 - Skip small talk, things already done in the call, and duplicates. If nothing
   needs action, make no task and say so in the report.
