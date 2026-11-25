@@ -24252,6 +24252,7 @@ var handleAccounts = /* @__PURE__ */ __name((request, ctx) => accountsRoute((c) 
 // worker/routes/activity.ts
 var PATH2 = /^\/api\/accounts\/([a-z0-9]{6})\/activity$/;
 var STAFF_ACTIONS = /* @__PURE__ */ new Set(["grant.set", "grant.remove", "order.adopt"]);
+var STAFF_ROW = /^(support\.)?staff\./;
 var BOX_TARGET = /^([bc][0-9a-hjkmnp-tv-z]{5})(?:\/|$)/;
 var handleActivity = /* @__PURE__ */ __name(async (request, ctx) => {
   const m = PATH2.exec(ctx.url.pathname);
@@ -24279,7 +24280,7 @@ var handleActivity = /* @__PURE__ */ __name(async (request, ctx) => {
       staff.set(p.uid, p.name.split(" ")[0]);
   return json({
     activity: rows2.filter((r) => !hidden.has(r.target.match(BOX_TARGET)?.[1] ?? "")).map((r) => {
-      const byStaff = r.action.startsWith("staff.") || STAFF_ACTIONS.has(r.action) || staff.has(r.actor_uid) && !names2.has(r.actor_uid);
+      const byStaff = STAFF_ROW.test(r.action) || STAFF_ACTIONS.has(r.action) || staff.has(r.actor_uid) && !names2.has(r.actor_uid);
       const who = byStaff ? `Arc Forge support${staff.get(r.actor_uid) ? ` (${staff.get(r.actor_uid)})` : ""}` : names2.get(r.actor_uid) ?? "A former member";
       const target = r.target.replace(
         /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g,
@@ -24287,7 +24288,7 @@ var handleActivity = /* @__PURE__ */ __name(async (request, ctx) => {
       );
       return {
         at: r.at,
-        action: r.action.replace(/^staff\./, ""),
+        action: r.action.replace(STAFF_ROW, "$1"),
         target,
         by: who,
         staff: byStaff

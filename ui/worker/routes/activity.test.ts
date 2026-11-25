@@ -12,6 +12,13 @@ const ADMIN = '55555555-5555-4555-8555-555555555555'
 const ORIGIN = 'https://console.example'
 
 const rows = [
+  // A staff reply by a staff person who is also an Owner of this account.
+  {
+    actor_uid: OWNER,
+    action: 'support.staff.reply',
+    target: 's3pbcetykj',
+    at: 6,
+  },
   { actor_uid: SAM, action: 'staff.role.set', target: `${USER} admin`, at: 5 },
   { actor_uid: SAM, action: 'grant.set', target: 'team-server promo', at: 4 },
   { actor_uid: SAM, action: 'member.invite', target: 'a@acme.example', at: 3 },
@@ -89,6 +96,13 @@ describe('account activity', () => {
     expect(seen).toEqual([['cqrs00']])
     expect(body.activity).toEqual([
       {
+        at: 6,
+        action: 'support.reply',
+        target: 's3pbcetykj',
+        by: 'Arc Forge support',
+        staff: true,
+      },
+      {
         at: 5,
         action: 'role.set',
         target: 'Jo Kim admin',
@@ -136,7 +150,7 @@ describe('account activity', () => {
   it('hides the rows about a box from an Admin blocked from it', async () => {
     const { status, body } = await call(ADMIN)
     expect(status).toBe(200)
-    expect(body.activity).toHaveLength(5)
+    expect(body.activity).toHaveLength(6)
     expect(JSON.stringify(body.activity)).not.toContain('b4x9tz')
   })
 
