@@ -15,7 +15,7 @@ Turn on the shared router for every account (Samuel, 11 and 14 Nov 2026: one
 router that Arc Forge runs; each account, our own team console included, is one
 tenant on the router and one customer in Metronome; each box spends inside the
 budget of its plan). Transcription is one use, not the goal. The order runner's stage 8 then makes the box's policy, budget
-(catalogue `router_budget_aud_month`, reserve mode) and key, and the box's role
+(catalogue `router_budget_aud_month`, soft mode) and key, and the box's role
 run binds the stock `clawrouter` plugin to that key (models.providers.clawrouter,
 SecretRef `/clawrouter/apiKey`). Chat keeps the box's own default model; the
 router's granted models are there to pick. Audio transcription uses the stock

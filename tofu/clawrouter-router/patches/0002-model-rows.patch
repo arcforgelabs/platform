@@ -1,0 +1,96 @@
+diff --git a/providers/baseten.provider.yaml b/providers/baseten.provider.yaml
+index 19b8354..c8d0fe9 100644
+--- a/providers/baseten.provider.yaml
++++ b/providers/baseten.provider.yaml
+@@ -63,6 +63,48 @@ models:
+             sources: [https://docs.baseten.co/inference/model-apis/overview, https://docs.baseten.co/inference/model-apis/vision]
+             checkedAt: "2026-11-03"
+             input: [text, image]
++      # Arc Forge build overlay (tofu/clawrouter-router/patches): Baseten list
++      # price, so budgeted policies can admit this model.
++      pricingRef: baseten-deepseek-v4.1-flash-2026-11-24
++      pricing:
++        effectiveAt: "2026-11-24"
++        checkedAt: "2026-11-24"
++        source: https://www.baseten.co/pricing/
++        inputMicrosPerMillion: 300000
++        cachedInputMicrosPerMillion: 7000
++        outputMicrosPerMillion: 1200000
++        maxInputTokens: 1048576
++        defaultMaxOutputTokens: 262144
++    - id: baseten/deepseek-ai/DeepSeek-V4.1-Flash-1017
++      displayName: "DeepSeek V4.1 Flash (1017)"
++      upstream: deepseek-ai/DeepSeek-V4.1-Flash-1017
++      capabilities: [llm.chat]
++      supportedReasoningEfforts: [none, low, high, max]
++      requestParameters:
++        chat_completions:
++          sources: [https://docs.baseten.co/inference/model-apis/reasoning, https://docs.baseten.co/inference/model-apis/overview]
++          checkedAt: "2026-11-03"
++          toolCalling: supported
++          defaultReasoningEffort: high
++      nativeCapabilities:
++        version: clawrouter.native-capabilities.v1
++        endpoints:
++          chat_completions:
++            sources: [https://docs.baseten.co/inference/model-apis/overview, https://docs.baseten.co/inference/model-apis/vision]
++            checkedAt: "2026-11-03"
++            input: [text, image]
++      # Arc Forge build overlay (tofu/clawrouter-router/patches): Baseten list
++      # price, so budgeted policies can admit this model.
++      pricingRef: baseten-deepseek-v4.1-flash-1017-2026-11-24
++      pricing:
++        effectiveAt: "2026-11-24"
++        checkedAt: "2026-11-24"
++        source: https://www.baseten.co/pricing/
++        inputMicrosPerMillion: 300000
++        cachedInputMicrosPerMillion: 7000
++        outputMicrosPerMillion: 1200000
++        maxInputTokens: 1048576
++        defaultMaxOutputTokens: 262144
+     - id: baseten/deepseek-ai/DeepSeek-V4-Pro-0813
+       displayName: "DeepSeek V4 Pro (0813)"
+       upstream: deepseek-ai/DeepSeek-V4-Pro-0813
+diff --git a/providers/meta.provider.yaml b/providers/meta.provider.yaml
+index 2ce4967..0c397fc 100644
+--- a/providers/meta.provider.yaml
++++ b/providers/meta.provider.yaml
+@@ -92,6 +92,38 @@ models:
+             checkedAt: "2026-11-03"
+             input: [text, image]
+             contextWindow: 1048576
++    # Arc Forge build overlay (tofu/clawrouter-router/patches): Muse Ember is
++    # not in upstream yet. Standard mode id only (never a -contributor id).
++    - id: meta/muse-ember-1.0
++      displayName: "Muse Ember 1.0"
++      upstream: muse-ember-1.0
++      capabilities: [llm.chat, llm.responses]
++      nativeCapabilities:
++        version: clawrouter.native-capabilities.v1
++        endpoints:
++          responses:
++            sources: [https://dev.meta.ai/docs/muse-ember, https://dev.meta.ai/docs/protocols/responses]
++            checkedAt: "2026-11-24"
++            input: [text, image]
++            contextWindow: 1048576
++            maxOutputTokens: 524288
++      pricingRef: meta-muse-ember-1.0-2026-11-24
++      pricing:
++        effectiveAt: "2026-11-24"
++        checkedAt: "2026-11-24"
++        source: https://dev.meta.ai/docs/pricing-rate-limits
++        inputMicrosPerMillion: 100000
++        cachedInputMicrosPerMillion: 4000
++        outputMicrosPerMillion: 500000
++        maxInputTokens: 1048576
++        defaultMaxOutputTokens: 524288
++        longContext:
++          # Meta bills the whole request at these rates above 200K input tokens;
++          # the runtime compares input > threshold.
++          thresholdInputTokens: 200000
++          inputMicrosPerMillion: 300000
++          cachedInputMicrosPerMillion: 12000
++          outputMicrosPerMillion: 1500000
+     - id: meta/muse-wonder-1.0
+       displayName: "Muse Wonder 1.0"
+       upstream: muse-wonder-1.0
