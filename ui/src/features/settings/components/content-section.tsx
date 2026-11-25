@@ -2,16 +2,22 @@
 // 2026): the rows say what each setting does.
 export function ContentSection({
   title,
+  tag,
   children,
 }: {
   title: string
+  // A small chip beside the title, such as Coming soon.
+  tag?: React.ReactNode
   children: React.ReactNode
 }) {
   return (
     <div className='flex min-w-0 flex-1 flex-col'>
-      <h1 className='mb-4 text-xl font-normal tracking-tight text-strong'>
-        {title}
-      </h1>
+      <div className='mb-4 flex items-center gap-2'>
+        <h1 className='text-xl font-normal tracking-tight text-strong'>
+          {title}
+        </h1>
+        {tag}
+      </div>
       <div className='space-y-4 pb-12'>{children}</div>
     </div>
   )

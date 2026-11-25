@@ -21,6 +21,11 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover'
+import {
   SidebarMenuButton,
   SidebarMenuItem,
   useSidebar,
@@ -117,13 +122,26 @@ export function SettingsMenu({ active }: { active: boolean }) {
 
 // The bell under Settings, as the Blacksmith console. No notifications are
 // sent yet, so it says so.
+// No notification system yet (Samuel, 25 Nov 2026): hover or click shows
+// that there is nothing new, and the bell goes nowhere.
 export function NotificationsButton() {
   return (
     <SidebarMenuItem>
-      <SidebarMenuButton tooltip='No new notifications'>
-        <Bell />
-        <span>Notifications</span>
-      </SidebarMenuButton>
+      <Popover>
+        <PopoverTrigger asChild>
+          <SidebarMenuButton tooltip='No new notifications'>
+            <Bell />
+            <span>Notifications</span>
+          </SidebarMenuButton>
+        </PopoverTrigger>
+        <PopoverContent
+          side='right'
+          align='end'
+          className='w-56 p-3 text-sm text-muted-foreground'
+        >
+          No new notifications
+        </PopoverContent>
+      </Popover>
     </SidebarMenuItem>
   )
 }

@@ -1,26 +1,22 @@
 import { Link } from '@tanstack/react-router'
-import {
-  ArrowRight,
-  LifeBuoy,
-  MessagesSquare,
-  Plus,
-  UserPlus,
-} from 'lucide-react'
+import { ArrowRight } from 'lucide-react'
 import { type Claw, demo, useMe, useClaws } from '@/lib/api'
 import { useUsage } from '@/lib/console-api'
 import { money } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
+import { GLYPHS } from '@/components/glyphs'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { MascotPreview } from '@/components/mascot-preview'
 import { MASCOTS, mascotOf } from '@/components/mascots'
+import { PixelGlyph } from '@/components/pixel-glyph'
 import { ClawStatus } from '@/features/claws/claw-card'
 
-// Home, as the Blacksmith home (Samuel, 24 Nov 2026): one narrow column in
-// the middle of the window, a greeting, two big cards side by side (the
-// main agent on the accent tint, and Support), then wide rows. Each big
-// card has one main button and one quieter link under a line.
+// Home, measured from the Blacksmith home (Samuel, 24 Nov 2026): an 845 px
+// column in the middle of the window; the greeting; two 300 px cards side
+// by side with a 14 px gap; then 131 px wide rows. Every card and row has
+// 20 px padding, its own pixel glyph, and a hover state.
 export function Home() {
   const { data: me } = useMe()
   const first = (me?.name ?? '').split(' ')[0]
@@ -28,15 +24,15 @@ export function Home() {
     <>
       <Header title='Home' />
       <Main>
-        <div className='mx-auto flex min-h-[calc(100svh-6rem)] max-w-3xl flex-col justify-center gap-4 py-6'>
-          <div className='flex items-center gap-2'>
+        <div className='mx-auto flex min-h-[calc(100svh-6rem)] max-w-[845px] flex-col justify-center gap-3.5 py-6'>
+          <div className='mb-2.5 flex items-center gap-2'>
             <h1 className='text-2xl font-normal tracking-tight text-strong'>
               {greeting()}
               {first && `, ${first}`}
             </h1>
             {demo && <Badge variant='outline'>Demo data</Badge>}
           </div>
-          <div className='grid gap-4 md:grid-cols-2'>
+          <div className='grid gap-3.5 md:grid-cols-2'>
             <AgentTile />
             <SupportTile />
           </div>
@@ -54,8 +50,10 @@ function greeting(hour = new Date().getHours()) {
   return 'Good evening'
 }
 
-// A big card: a picture at the top right, the name, one main button, a line,
-// then one quieter link.
+const surface = 'rounded-md border bg-card'
+
+// A big card: the picture at the top right, the name and one main button at
+// the bottom left of the top part, a line, then one quieter link.
 function Tile({
   className,
   picture,
@@ -74,12 +72,16 @@ function Tile({
   return (
     <div
       className={cn(
-        'flex min-h-72 flex-col rounded-xl border p-5',
-        className ?? 'bg-card'
+        'group/tile flex min-h-[300px] flex-col px-5',
+        surface,
+        className
       )}
     >
-      <div className='flex flex-1 items-end justify-between gap-4'>
-        <div className='grid min-w-0 gap-3 pb-1'>
+      <div className='relative flex flex-1 items-end pt-7 pb-4'>
+        <div className='absolute top-7 right-2 transition-transform duration-300 group-hover/tile:-translate-y-0.5'>
+          {picture}
+        </div>
+        <div className='relative grid min-w-0 gap-2.5'>
           <div className='flex min-w-0 items-center gap-2'>
             <h2 className='truncate text-xl font-normal text-strong'>
               {title}
@@ -88,38 +90,41 @@ function Tile({
           </div>
           <div>{action}</div>
         </div>
-        <div className='self-start'>{picture}</div>
       </div>
-      <div className='mt-5 border-t pt-4'>{foot}</div>
+      <div className='border-t py-5'>{foot}</div>
     </div>
   )
 }
 
 const pill =
-  'inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50'
+  'inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium outline-none transition-[filter] hover:brightness-110 focus-visible:ring-[3px] focus-visible:ring-ring/50'
 
 function FootLink({
   to,
-  icon: Icon,
+  glyph,
   title,
   text,
 }: {
   to: '/team' | '/usage' | '/support' | '/create-agent'
-  icon: React.ElementType
+  glyph: readonly string[]
   title: string
   text: string
 }) {
   return (
     <Link
       to={to}
-      className='group flex items-center gap-3 rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50'
+      className='group flex items-center gap-4 rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50'
     >
-      <Icon className='size-7 shrink-0 stroke-1 text-muted-foreground' />
-      <span className='min-w-0 flex-1'>
-        <span className='block text-sm font-medium text-strong'>{title}</span>
-        <span className='block text-sm text-muted-foreground'>{text}</span>
+      <span className='flex w-10 justify-center text-muted-foreground'>
+        <PixelGlyph rows={[...glyph]} cell={5} />
       </span>
-      <ArrowRight className='size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5' />
+      <span className='min-w-0 flex-1'>
+        <span className='block text-[13px] font-medium text-strong'>
+          {title}
+        </span>
+        <span className='block text-[13px] text-muted-foreground'>{text}</span>
+      </span>
+      <ArrowRight className='size-4 text-muted-foreground transition-transform group-hover:translate-x-1' />
     </Link>
   )
 }
@@ -130,10 +135,11 @@ function AgentTile() {
   const { data: claws } = useClaws()
   const claw: Claw | undefined =
     claws?.find((c) => c.status === 'online') ?? claws?.[0]
+  const tint = 'bg-[color-mix(in_srgb,var(--primary)_10%,var(--card))]'
   const foot = (
     <FootLink
       to='/team'
-      icon={UserPlus}
+      glyph={GLYPHS.invite}
       title='Invite your team'
       text='Every member can use every agent.'
     />
@@ -141,10 +147,10 @@ function AgentTile() {
   if (!claw)
     return (
       <Tile
-        className='bg-[color-mix(in_srgb,var(--primary)_10%,var(--card))]'
+        className={tint}
         picture={
           <span className='text-primary/40'>
-            <MascotPreview rows={MASCOTS[mascotOf({ name: 'new' })]} cell={7} />
+            <MascotPreview rows={MASCOTS[mascotOf({ name: 'new' })]} cell={8} />
           </span>
         }
         title='No agent yet'
@@ -153,7 +159,7 @@ function AgentTile() {
             to='/create-agent'
             className={cn(pill, 'bg-primary text-primary-foreground')}
           >
-            <Plus className='size-4' /> Create agent
+            Create agent
           </Link>
         }
         foot={foot}
@@ -161,10 +167,10 @@ function AgentTile() {
     )
   return (
     <Tile
-      className='bg-[color-mix(in_srgb,var(--primary)_10%,var(--card))]'
+      className={tint}
       picture={
         <span className='text-primary'>
-          <MascotPreview rows={MASCOTS[mascotOf(claw)]} cell={7} />
+          <MascotPreview rows={MASCOTS[mascotOf(claw)]} cell={8} />
         </span>
       }
       title={claw.label}
@@ -188,7 +194,9 @@ function SupportTile() {
   return (
     <Tile
       picture={
-        <LifeBuoy className='size-24 stroke-[0.75] text-muted-foreground/60' />
+        <span className='text-strong/70'>
+          <PixelGlyph rows={[...GLYPHS.support]} cell={9} />
+        </span>
       }
       title='Support'
       action={
@@ -199,7 +207,7 @@ function SupportTile() {
       foot={
         <FootLink
           to='/support'
-          icon={MessagesSquare}
+          glyph={GLYPHS.requests}
           title='See your requests'
           text='Arc Forge answers each request here.'
         />
@@ -208,18 +216,18 @@ function SupportTile() {
   )
 }
 
-// A wide row: an icon, a name with an optional tag, a line of text, a
-// picture on the right, and an arrow when it opens a page.
+// A wide row: the glyph, the name with an optional tag, one line of text,
+// a picture on the right, and an arrow when it opens a page.
 function WideRow({
   to,
-  icon,
+  glyph,
   title,
   tag,
   text,
   picture,
 }: {
   to?: '/usage'
-  icon: React.ReactNode
+  glyph: readonly string[]
   title: string
   tag?: React.ReactNode
   text: string
@@ -227,25 +235,31 @@ function WideRow({
 }) {
   const body = (
     <>
-      <span className='shrink-0'>{icon}</span>
+      <span className='flex w-[72px] shrink-0 justify-center text-strong'>
+        <PixelGlyph rows={[...glyph]} cell={8} />
+      </span>
       <span className='min-w-0 flex-1'>
         <span className='flex items-center gap-2'>
           <span className='text-xl font-normal text-strong'>{title}</span>
           {tag}
         </span>
-        <span className='block text-sm text-muted-foreground'>{text}</span>
+        <span className='mt-1 block max-w-sm text-[13px] leading-relaxed text-muted-foreground'>
+          {text}
+        </span>
       </span>
       <span className='shrink-0 max-sm:hidden'>{picture}</span>
       <ArrowRight
         className={cn(
-          'size-4 shrink-0 text-muted-foreground',
+          'size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-1',
           !to && 'invisible'
         )}
       />
     </>
   )
-  const box =
-    'flex items-center gap-5 rounded-xl border bg-card px-5 py-5 outline-none'
+  const box = cn(
+    'group flex min-h-[131px] items-center gap-5 px-5 outline-none',
+    surface
+  )
   return to ? (
     <Link
       to={to}
@@ -261,8 +275,9 @@ function WideRow({
   )
 }
 
-// A strip of squares, filled up to a share (0 to 1), as Blacksmith's
-// Sandboxes picture.
+// A strip of squares, as Blacksmith's Sandboxes picture: lit up to a share
+// (0 to 1), column by column. On hover the lit columns fill again from the
+// left, one step at a time.
 function Squares({
   share,
   cols = 22,
@@ -272,50 +287,32 @@ function Squares({
   cols?: number
   soon?: boolean
 }) {
-  const total = cols * 4
-  const on = Math.round(Math.min(1, Math.max(0, share)) * total)
+  const lit = Math.round(Math.min(1, Math.max(0, share)) * cols)
   return (
     <span
       aria-hidden
-      className='grid gap-[3px]'
-      style={{ gridTemplateColumns: `repeat(${cols}, 6px)` }}
+      className='grid w-[240px] gap-[4px]'
+      style={{ gridTemplateColumns: `repeat(${cols}, 1fr)` }}
     >
-      {Array.from({ length: total }, (_, i) => {
+      {Array.from({ length: cols * 4 }, (_, i) => {
         const col = i % cols
-        const lit = col < Math.round((on / total) * cols)
+        const on = col < lit
         return (
           <span
             key={i}
+            style={{ transitionDelay: `${col * 25}ms` }}
             className={cn(
-              'size-1.5 rounded-[1px]',
-              lit
-                ? soon
-                  ? 'bg-muted-foreground/60'
-                  : 'bg-primary'
+              'aspect-square rounded-[1.5px] motion-safe:transition-opacity motion-safe:ease-[steps(2)]',
+              on
+                ? cn(
+                    soon ? 'bg-muted-foreground/60' : 'bg-primary',
+                    'motion-safe:group-hover:animate-[pixel-in_400ms_steps(3)_both]'
+                  )
                 : 'bg-muted-foreground/25'
             )}
           />
         )
       })}
-    </span>
-  )
-}
-
-function PixelIcon({ rows }: { rows: string[] }) {
-  return (
-    <span aria-hidden className='grid grid-cols-4 gap-1'>
-      {rows
-        .join('')
-        .split('')
-        .map((c, i) => (
-          <span
-            key={i}
-            className={cn(
-              'size-3 rounded-[2px]',
-              c === '#' ? 'bg-strong' : 'bg-muted-foreground/40'
-            )}
-          />
-        ))}
     </span>
   )
 }
@@ -326,7 +323,7 @@ function UsageRow() {
   return (
     <WideRow
       to='/usage'
-      icon={<PixelIcon rows={['#...', '#.#.', '#.##', '####']} />}
+      glyph={GLYPHS.usage}
       title='Usage'
       text={
         usage
@@ -341,7 +338,7 @@ function UsageRow() {
 function ActivityRow() {
   return (
     <WideRow
-      icon={<PixelIcon rows={['##.#', '#.##', '.###', '##.#']} />}
+      glyph={GLYPHS.activity}
       title='Activity'
       tag={
         <span className='rounded-md bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground'>

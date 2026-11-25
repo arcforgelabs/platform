@@ -222,3 +222,14 @@
     animation: none;
   }
 }
+
+/* Home's square strips (features/home): a lit square fades in, in steps.
+   Each square's own delay makes the fill sweep from the left. */
+@keyframes pixel-in {
+  from {
+    opacity: 0.15;
+  }
+  to {
+    opacity: 1;
+  }
+}
