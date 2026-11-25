@@ -986,6 +986,50 @@ class HooksApply(unittest.TestCase):
         with patch.object(ra, "HOOKS_MODE", False), self.assertRaises(ra.Refused):
             ra.counts(hooks_plan(), ra.STACKS[-1])
 
+    def apply_hooks(self, stack, first):
+        # Deploy #1790: the hooks job names no counts; the plan decides 1/1 or 1/0.
+        calls, shown = [], [first, plan()]
+        ra.SOURCE_SHA, ra.STATE_LOCK = SHA, 8
+        ra.RS = types.SimpleNamespace(PATH="/usr/bin:/bin", record=lambda sha, path: calls.append(("floor", path)))
+        def boundary(argv, **kwargs):
+            self.assertEqual(argv[2], stack)
+            calls.append((argv[3],))
+            return subprocess.CompletedProcess(argv, 0, stdout=json.dumps(shown.pop(0)) if argv[3] == "show" else "")
+        with patch.object(ra, "HOOKS_MODE", True), patch.object(ra.subprocess, "run", side_effect=boundary):
+            code = ra.run(stack, None, "/unused")
+        return code, calls
+
+    def name_only(self, box):
+        old = plan(*hooks_plan()["resource_changes"][:1],
+                   row(TUNNEL, ["no-op"], type="cloudflare_zero_trust_tunnel_cloudflared_config"))
+        for r in old["resource_changes"]:
+            r["address"] = r["address"].replace(f'team_cloud["{BOX}"]', f'team_server["{box}"]').replace(BOX, box)
+            if r["change"].get("after"):
+                r["change"]["after"]["name"] = f"{box}-hooks.arcforge.space"
+        return old
+
+    def test_the_hooks_job_applies_one_one_or_the_name_only(self):
+        self.assertEqual(self.apply_hooks(self.stack, hooks_plan())[0], 0)
+        code, calls = self.apply_hooks(ra.SUPPORT_STACK, self.name_only("c235hc"))
+        self.assertEqual(code, 0)
+        self.assertEqual(calls, [("init",), ("plan",), ("show",), ("floor", ra.APPLIED_DIR + "/customers@box-c235hc"),
+                                 ("apply",), ("plan",), ("show",)])
+
+    def test_the_hooks_job_refuses_an_empty_plan(self):
+        with self.assertRaisesRegex(ra.Refused, "nothing to apply"):
+            self.apply_hooks(self.stack, plan(row(TUNNEL, ["no-op"])))
+
+    def test_the_c235hc_hooks_job_is_not_held_to_the_support_counts(self):
+        # Job 20261125T012909Z-63403ecf stopped on "support activation requires
+        # exactly 0 add, 1 change" before any source checkout. Now it reaches the
+        # next gate (root) and the support activation keeps its 0/1 rule.
+        self.addCleanup(setattr, ra, "HOOKS_MODE", False)
+        with patch.object(ra.os, "geteuid", return_value=1000):
+            with self.assertRaisesRegex(SystemExit, "run as root"):
+                ra.main(["hooks", ra.SUPPORT_STACK, SHA])
+            with self.assertRaisesRegex(SystemExit, "0 add, 1 change"):
+                ra.main([ra.SUPPORT_STACK, SHA, "1", "0"])
+
     def test_sudo_and_operator_routes_name_one_box_and_a_sha(self):
         template = Template((FILES.parent / "templates/openclaw-operator-sudoers.j2").read_text())
         rendered = template.render(ansible_managed="offline", platform_cert_operator={"account": "arc-operator"})
