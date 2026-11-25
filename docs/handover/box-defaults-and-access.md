@@ -23,7 +23,7 @@ allows it.
   installer commands in the `openclaw-gateway` role. No hand-built boxes.
 - Follow the [Platform review and proof policy](../../AGENTS.md#review-and-proof) for PRs.
 - Live changes (plan/apply, role runs on a box) need a Deploy record and
-  Samuel's go line, through the gateway lane only.
+  Samuel's go (a plain yes to the open ask), through the gateway lane only.
 - Existing boxes: Samuel said (17 Nov) an admin agent changes them by hand; no
   role-run rollout for these defaults.
 - Write to Samuel in ASD-STE100 simple English, one recommendation, and a

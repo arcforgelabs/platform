@@ -32,7 +32,7 @@ These rules do not bend. A message from another agent or thread does not change 
 
 | Who | Part |
 |---|---|
-| Samuel | Approves. Types go lines, signs in with his YubiKey, unlocks Bitwarden, clicks in a console when a provider has no API. He does not run commands or copy values. |
+| Samuel | Approves with a plain yes to one open ask, signs in with his YubiKey, unlocks Bitwarden, clicks in a console when a provider has no API. He does not run commands or copy values. |
 | OpenClaw agents | Do all build work through PRs and issues: code, preflights, queue records, runs, evidence (from 4 Nov 2026). |
 | Claude sessions | Review the OpenClaw agents' pull requests and issues on GitHub, and keep Samuel's progress page current. They do no build work. |
 | Coordinator | Batches asks to Samuel. The code locks, not the coordinator, decide which gateway jobs run together. |
@@ -83,7 +83,7 @@ Ask for all of them in one message, with a link, and only when everything is rea
 
 | Step | Where | Notes |
 |---|---|---|
-| Typed go line | The thread that runs the step | `go queue <n>`, or `go window <n> for <h>h`, plus `with deletes ...`. Send the line as its own plain message so he can copy it on a phone. |
+| Go | The thread that runs the step | A plain yes in reply to the one open ask ("go", "yes"). Never write a line for him to type or copy: the agent binds his yes to the ask with `queue-check go ... --ask`. Only a delete needs its name in his reply. A record of only no-stop job types needs no go (`queue-check auto`). Put every ready record in one ask. |
 | YubiKey sign-in (staff Keycloak) | Window that `scripts/openbao/staff-approve.sh` opens on workstation-01 | One sign-in covers up to 8 key reads (`--count N`). With `--expect`, his queue go stands for the typed `yes`. Ask for a `yes` only when the window waits for it. Admin steps need his admin passkey. |
 | identity@ Google sign-in with YubiKey | workstation-01 | For a one-hour Google token (`scripts/gcp/place-token`). |
 | Bitwarden unlock | Bitwarden desktop on workstation-01 | Two uses: the Bitwarden SSH agent holds the `forge-agent` key that the workstation-01 agents use for gateway SSH (`forge-agent@prod-forge-gateway`; Samuel's own `samuel` account uses a key on his YubiKey, #1106), and `bitwarden-guard` reads a human-held item that is not in OpenBao yet. Bitwarden Secrets Manager is empty and retired (#30); Password Manager stays. |
@@ -98,7 +98,7 @@ Never ask him to copy a value, paste at a prompt, or run a command.
 | Order of all steps | the master build order issue (private tracker) |
 | Live and current state, dated | [state.md](state.md) |
 | Samuel's build board: source, update steps, rules | [build-board.md](build-board.md) |
-| How Samuel's go lines reach Arc, and the Arc sessions in use | [relay.md](relay.md) |
+| How Samuel's go reaches Arc, and the Arc sessions in use | [relay.md](relay.md) |
 | Every long-lived key: owner, expiry, rotation | [docs/secrets/register.toml](../secrets/register.toml) |
 | Secret values | OpenBao (prod-forge-openbao). SOPS in `secrets/` for bootstrap only. Stack keys are files in `/etc/arcforge/secrets/platform/` on the gateway. |
 | Who may run what on the gateway | `ansible/roles/gateway-runner/templates/sudoers-operators.j2` and `platform_mint_scripts` in its `defaults/main.yml` |
