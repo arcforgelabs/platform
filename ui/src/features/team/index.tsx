@@ -77,7 +77,7 @@ function People({
     .sort((a, b) => a.name.localeCompare(b.name) * (desc ? -1 : 1))
 
   return (
-    <div className='overflow-hidden rounded-xl border bg-card'>
+    <div className='overflow-hidden rounded-lg border bg-card'>
       <div className='flex items-center gap-1 border-b p-2'>
         <DropdownMenu>
           <DropdownMenuTrigger

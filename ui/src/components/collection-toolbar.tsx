@@ -65,7 +65,7 @@ export function CollectionToolbar({
 // One message for a search with no results.
 export function NoMatch({ search }: { search: string }) {
   return (
-    <div className='rounded-xl border border-dashed p-8 text-center text-muted-foreground'>
+    <div className='rounded-lg border border-dashed p-8 text-center text-muted-foreground'>
       Nothing matches “{search.trim()}”.
     </div>
   )

@@ -1,7 +1,7 @@
 import { Link } from '@tanstack/react-router'
 import { ArrowRight } from 'lucide-react'
 import { type Claw, demo, useMe, useClaws } from '@/lib/api'
-import { useUsage } from '@/lib/console-api'
+import { type Usage, useUsage } from '@/lib/console-api'
 import { money } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
@@ -317,9 +317,54 @@ function Squares({
   )
 }
 
+// Usage's own picture: one pixel column for each day of the period, as tall
+// as that day's AI cost. Days still to come show one faint base pixel. On
+// hover the columns build up again from the bottom, day by day.
+const BAR_ROWS = 8
+
+function DailyBars({ usage }: { usage?: Usage }) {
+  const days = usage ? periodDays(usage.periodStart, usage.periodEnd) : 30
+  const costs = Array.from({ length: days }, (_, i) => usage?.daily[i]?.cost)
+  const top = Math.max(0, ...costs.map((c) => c ?? 0)) || 1
+  const height = costs.map((c) =>
+    c === undefined ? 0 : Math.max(1, Math.round((c / top) * BAR_ROWS))
+  )
+  return (
+    <span
+      aria-hidden
+      className='grid w-[240px] gap-[2px]'
+      style={{ gridTemplateColumns: `repeat(${days}, 1fr)` }}
+    >
+      {Array.from({ length: days * BAR_ROWS }, (_, i) => {
+        const col = i % days
+        const level = BAR_ROWS - Math.floor(i / days)
+        const past = costs[col] !== undefined
+        const on = past && level <= height[col]
+        const base = !past && level === 1
+        return (
+          <span
+            key={i}
+            style={{ animationDelay: `${col * 20 + level * 30}ms` }}
+            className={cn(
+              'aspect-square rounded-[1px]',
+              on &&
+                'bg-primary motion-safe:group-hover:animate-[pixel-in_300ms_steps(2)_both]',
+              base && 'bg-muted-foreground/25'
+            )}
+          />
+        )
+      })}
+    </span>
+  )
+}
+
+function periodDays(start: string, end: string) {
+  const ms = Date.parse(end) - Date.parse(start)
+  return Number.isFinite(ms) ? Math.min(31, Math.max(1, ms / 864e5 + 1)) : 30
+}
+
 function UsageRow() {
   const { data: usage } = useUsage()
-  const share = usage ? usage.included.used / (usage.included.limit || 1) : 0
   return (
     <WideRow
       to='/usage'
@@ -330,7 +375,7 @@ function UsageRow() {
           ? `${money(usage.included.used, usage.currency)} of ${money(usage.included.limit, usage.currency)} AI use this month.`
           : 'AI use by agent, person and model.'
       }
-      picture={<Squares share={share} />}
+      picture={<DailyBars usage={usage} />}
     />
   )
 }

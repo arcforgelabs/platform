@@ -228,7 +228,7 @@ function Agents({
       {found.length === 0 ? (
         <NoMatch search={search} />
       ) : shown.length === 0 ? (
-        <div className='rounded-xl border border-dashed p-8 text-center text-muted-foreground'>
+        <div className='rounded-lg border border-dashed p-8 text-center text-muted-foreground'>
           No agents are {filter} now.
         </div>
       ) : view === 'list' ? (

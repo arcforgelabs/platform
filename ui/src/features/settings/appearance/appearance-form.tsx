@@ -189,14 +189,14 @@ export function AgentPictures() {
                   disabled={soon}
                   onClick={() => setAgentPicture(p)}
                   className={cn(
-                    'group relative grid gap-2 rounded-xl border p-2 text-start text-sm transition-colors',
+                    'group relative grid gap-2 rounded-lg border p-2 text-start text-sm transition-colors',
                     on
                       ? 'border-primary ring-1 ring-primary'
                       : 'hover:bg-muted/50',
                     soon && 'cursor-not-allowed opacity-60'
                   )}
                 >
-                  <span className='flex h-20 items-center justify-center overflow-hidden rounded-lg bg-primary/5'>
+                  <span className='flex h-20 items-center justify-center overflow-hidden rounded-md bg-primary/5'>
                     <PicturePreview picture={p} />
                   </span>
                   <span className='flex items-center justify-between gap-2 px-1'>

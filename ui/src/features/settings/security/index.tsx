@@ -86,8 +86,8 @@ function Part({
   children: React.ReactNode
 }) {
   return (
-    <section className='overflow-hidden rounded-xl border bg-card'>
-      <div className='border-b px-5 py-4'>
+    <section>
+      <div className='px-5 pt-4 pb-1'>
         <h2 className='text-sm font-medium text-strong'>{title}</h2>
         <p className='text-sm text-muted-foreground'>{desc}</p>
       </div>
@@ -141,7 +141,7 @@ function Account({ a }: { a: MeAccount }) {
   const name = `${a.profile.firstName} ${a.profile.lastName}`.trim()
 
   return (
-    <div className='space-y-4'>
+    <div className='divide-y overflow-hidden rounded-lg border bg-card'>
       <Part
         title='Your details'
         desc='Your name and the email you sign in with.'

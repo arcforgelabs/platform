@@ -28,7 +28,7 @@ export function ContentSection({
 // and a line parts the rows inside it.
 export function SettingsCard({ children }: { children: React.ReactNode }) {
   return (
-    <div className='overflow-hidden rounded-xl border bg-card'>{children}</div>
+    <div className='overflow-hidden rounded-lg border bg-card'>{children}</div>
   )
 }
 

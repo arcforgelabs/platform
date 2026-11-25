@@ -54,7 +54,7 @@ function SupportView({
   return (
     <div className='space-y-6'>
       {open.length === 0 ? (
-        <div className='rounded-xl border border-dashed p-8 text-center text-muted-foreground'>
+        <div className='rounded-lg border border-dashed p-8 text-center text-muted-foreground'>
           No open requests. Use New request, or ask your agent to open one.
         </div>
       ) : (
@@ -80,7 +80,7 @@ export function TicketTable({
   staff?: boolean
 }) {
   return (
-    <div className='rounded-xl border bg-card'>
+    <div className='rounded-lg border bg-card'>
       <Table>
         <TableHeader>
           <TableRow>

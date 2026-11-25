@@ -72,7 +72,7 @@ type QueryViewProps<T> = {
 
 // Shows the loading, not-connected and error states that every page shares.
 export function QueryView<T>({ query, what, children }: QueryViewProps<T>) {
-  if (query.isPending) return <Skeleton className='h-64 rounded-xl' />
+  if (query.isPending) return <Skeleton className='h-64 rounded-lg' />
   if (query.error instanceof ApiError && query.error.status === 404)
     return <ComingSoon what={what} />
   if (query.error || query.data === undefined)
