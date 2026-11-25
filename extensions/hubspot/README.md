@@ -74,8 +74,14 @@ The prompt is a guiding prompt to workshop, kept apart from the skills. The
 business's own workflows belong in Knowledge, not in the package.
 
 In the HubSpot private app: Webhooks, target URL `<publicUrl>/hubspot/webhook`,
-subscriptions Calls (created; property change `hs_call_has_transcript`,
-`hs_call_body`, `hs_call_summary`) and Notes (created). The app's client secret goes in the store
+subscriptions Calls (created; property change `hs_call_summary`,
+`hs_call_body`, `hs_call_has_transcript`) and Notes (created). The app sends
+all of them; the plugin setting `webhook.wakeOn` (Control UI: Plugins >
+HubSpot > "Events that wake the agent") picks which ones start a follow-up,
+so a change needs no release or app upload. Unset, it wakes on
+`call.hs_call_summary` (HubSpot's AI summary is ready) and `note.creation`;
+an empty list wakes on nothing. Other events are dropped after the signature
+check. The app's client secret goes in the store
 as `HUBSPOT_WEBHOOK_SECRET`; its access token as `HUBSPOT_TOKEN`. Scopes for
 the follow-up: contacts, companies, deals and tickets read/write (engagements
 use the contacts scopes), `crm.objects.owners.read`, and
