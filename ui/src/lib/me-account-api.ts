@@ -94,9 +94,15 @@ function clearConnect() {
 
 // The button on the page: start the trip by hand, once. ask: open the
 // sign-in page when Keycloak has no session.
+// The page a trip to the sign-in pages comes back to: General or Security.
+function fromHere(url: string): string {
+  if (window.location.pathname !== '/settings/general') return url
+  return `${url}${url.includes('?') ? '&' : '?'}from=general`
+}
+
 export function connectMeAccount(opts: { ask?: boolean } = {}) {
   markConnect()
-  window.location.assign(`${BASE}/connect${opts.ask ? '?ask=1' : ''}`)
+  window.location.assign(fromHere(`${BASE}/connect${opts.ask ? '?ask=1' : ''}`))
 }
 
 export function useMeAccount() {
@@ -121,7 +127,7 @@ export function useMeAccount() {
         if (connect?.startsWith('/api/me/account/')) {
           if (!connectedRecently()) {
             markConnect()
-            window.location.assign(connect)
+            window.location.assign(fromHere(connect))
             return new Promise<MeAccount>(() => {})
           }
           // Not an ApiError: a 401 ApiError means the Access session ended,

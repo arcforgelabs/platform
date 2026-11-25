@@ -13,7 +13,7 @@ describe('QueryView', () => {
       </QueryView>
     )
     await expect
-      .element(getByText('Usage is not connected yet.', { exact: false }))
+      .element(getByText('Usage is on the way.', { exact: false }))
       .toBeInTheDocument()
   })
 

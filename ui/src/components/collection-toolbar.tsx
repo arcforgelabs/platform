@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { cn } from '@/lib/utils'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { Input } from '@/components/ui/input'
+import { EmptyState } from '@/components/empty-state'
 import { useHeaderActionsSlot } from '@/components/layout/header-actions'
 import { soonProps, useSoon } from '@/components/soon-context'
 
@@ -65,8 +66,8 @@ export function CollectionToolbar({
 // One message for a search with no results.
 export function NoMatch({ search }: { search: string }) {
   return (
-    <div className='rounded-lg border border-dashed p-8 text-center text-muted-foreground'>
-      Nothing matches “{search.trim()}”.
-    </div>
+    <EmptyState item='ghost' title={`Nothing matches “${search.trim()}”`}>
+      Try another word.
+    </EmptyState>
   )
 }

@@ -23737,6 +23737,19 @@ var KeycloakDirectory = class _KeycloakDirectory {
   async membershipsOf(uid) {
     return (await this.orgsOf(uid)).filter((org) => ACCOUNT_ID2.test(org.alias)).map((org) => ({ id: org.alias, name: accountName(org) })).sort((a, b) => a.name.localeCompare(b.name));
   }
+  // Read through one of the person's accounts: the admin route carries only
+  // the Organizations path family (tofu/keycloak-host admin-api.tf).
+  async nameOf(uid) {
+    const org = (await this.orgsOf(uid))[0];
+    if (!org) return null;
+    const res = await this.call(
+      "GET",
+      `/${org.id}/members/${encodeURIComponent(uid)}`
+    );
+    if (!res.ok) return null;
+    const u = await res.json();
+    return { first: u.firstName ?? "", last: u.lastName ?? "" };
+  }
   async accountsOf(uid) {
     const orgs = await this.orgsOf(uid);
     const out = [];
@@ -25989,6 +26002,7 @@ var handleLocalGateways = /* @__PURE__ */ __name(async (request, ctx) => {
 var CLIENT_ID = "console-account";
 var DONE_PATH = "/api/me/account/done";
 var PAGE = "/settings/security";
+var GENERAL = "/settings/general";
 var TOKEN_COOKIE = "__Host-af-account";
 var FLOW_COOKIE = "__Host-af-account-flow";
 var FLOW_SECONDS = 600;
@@ -26098,6 +26112,7 @@ async function start(ctx, key, now, opts) {
     verifier: b64url(crypto.getRandomValues(new Uint8Array(32))),
     silent: opts.silent,
     action: opts.action,
+    page: opts.page,
     exp: now + FLOW_SECONDS * 1e3
   };
   const q = new URLSearchParams({
@@ -26131,9 +26146,9 @@ function subOf(token) {
   }
 }
 __name(subOf, "subOf");
-function back(done2, cookies) {
+function back(done2, cookies, page = PAGE) {
   const headers2 = new Headers({
-    location: done2 ? `${PAGE}?done=${done2}` : PAGE,
+    location: done2 ? `${page}?done=${done2}` : page,
     "cache-control": "no-store"
   });
   for (const c of cookies) headers2.append("set-cookie", c);
@@ -26147,10 +26162,15 @@ async function done(request, ctx, key, now) {
   const status2 = p.get("kc_action_status");
   const shown = status2 ? STATUS.has(status2) ? status2 : "error" : null;
   if (!flow || p.get("state") !== flow.state) return back("error", [clearFlow]);
+  const page = flow.page ?? PAGE;
   if (p.get("error") === "login_required" && flow.silent)
-    return flow.action ? start(ctx, key, now, { silent: false, action: flow.action }) : back("sign-in", [clearFlow]);
+    return flow.action ? start(ctx, key, now, {
+      silent: false,
+      action: flow.action,
+      page: flow.page
+    }) : back("sign-in", [clearFlow], page);
   const code = p.get("code");
-  if (!code) return back(shown ?? "error", [clearFlow]);
+  if (!code) return back(shown ?? "error", [clearFlow], page);
   const res = await fetch(
     issuerUrl(ctx.meAccount.issuer, "/protocol/openid-connect/token"),
     {
@@ -26164,11 +26184,11 @@ async function done(request, ctx, key, now) {
       })
     }
   );
-  if (!res.ok) return back("error", [clearFlow]);
+  if (!res.ok) return back("error", [clearFlow], page);
   const body8 = await res.json();
   const token = body8.access_token ?? "";
   const sub = subOf(token);
-  if (!sub) return back("error", [clearFlow]);
+  if (!sub) return back("error", [clearFlow], page);
   if (sub !== ctx.identity.uid) {
     if (body8.refresh_token)
       await fetch(
@@ -26181,14 +26201,15 @@ async function done(request, ctx, key, now) {
           })
         }
       ).catch(() => void 0);
-    return back("other-person", [clearFlow]);
+    return back("other-person", [clearFlow], page);
   }
   const seconds = Math.max(0, Math.min(300, (body8.expires_in ?? 0) - 10));
   const held2 = { token, sub, exp: now + seconds * 1e3 };
-  return back(shown, [
-    clearFlow,
-    setCookie(TOKEN_COOKIE, await seal(key, held2), seconds)
-  ]);
+  return back(
+    shown,
+    [clearFlow, setCookie(TOKEN_COOKIE, await seal(key, held2), seconds)],
+    page
+  );
 }
 __name(done, "done");
 var NeedSignIn = class extends Error {
@@ -26274,8 +26295,12 @@ var handleMeAccount = /* @__PURE__ */ __name(async (request, ctx) => {
   const path = url.pathname.slice(BASE2.length);
   if (request.method === "GET" && path === "/done")
     return done(request, ctx, key, now);
+  const page = url.searchParams.get("from") === "general" ? GENERAL : void 0;
   if (request.method === "GET" && path === "/connect")
-    return start(ctx, key, now, { silent: url.searchParams.get("ask") !== "1" });
+    return start(ctx, key, now, {
+      silent: url.searchParams.get("ask") !== "1",
+      page
+    });
   if (request.method === "GET" && path === "/action") {
     const p = url.searchParams;
     const add = p.get("add");
@@ -26289,7 +26314,11 @@ var handleMeAccount = /* @__PURE__ */ __name(async (request, ctx) => {
       else if (link && ALIAS.test(link)) action2 = `idp_link:${link}`;
     }
     if (!action2) throw new HttpError(400, "unknown action");
-    return start(ctx, key, now, { silent: true, action: action2 });
+    return start(ctx, key, now, {
+      silent: true,
+      action: action2,
+      page: add === "name" ? GENERAL : page
+    });
   }
   try {
     const token = await held(request, ctx, key, now);
@@ -28057,9 +28086,12 @@ async function builtIn(url, env, ctx) {
         accounts.sort(
           (a, b) => Number(b.id === ctx.staffAccount) - Number(a.id === ctx.staffAccount)
         );
+      const kc = dir?.nameOf && identity.uid ? await dir.nameOf(identity.uid).catch(() => null) : null;
+      const full = kc ? `${kc.first} ${kc.last}`.trim() : "";
       return json({
         email: identity.email,
-        name: identity.name,
+        name: full || identity.name,
+        firstName: kc?.first.trim() || null,
         uid: identity.uid,
         // Whether this sign-in used a second step. Null when the sign-in
         // did not say how it was made.

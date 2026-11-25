@@ -27,6 +27,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { CollectionToolbar, NoMatch } from '@/components/collection-toolbar'
+import { EmptyState } from '@/components/empty-state'
 import { Page, QueryView } from '@/components/page'
 import { AgentBackups, AgentImport } from '@/features/backups'
 import { ConnectComputerDialog } from '@/features/onboarding/connect-computer'
@@ -178,7 +179,14 @@ function ViewTab({
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <TabsTrigger value={value} aria-label={label}>
+        {/* The tooltip's own data-state would hide which view is on, so
+            the selected one is marked by aria-selected (Samuel, 25 Nov
+            2026: a lighter fill and a grey border). */}
+        <TabsTrigger
+          value={value}
+          aria-label={label}
+          className='aria-selected:border-border aria-selected:bg-background aria-selected:text-strong aria-selected:shadow-sm dark:aria-selected:border-foreground/15 dark:aria-selected:bg-foreground/10'
+        >
           {children}
         </TabsTrigger>
       </TooltipTrigger>
@@ -228,9 +236,11 @@ function Agents({
       {found.length === 0 ? (
         <NoMatch search={search} />
       ) : shown.length === 0 ? (
-        <div className='rounded-lg border border-dashed p-8 text-center text-muted-foreground'>
-          No agents are {filter} now.
-        </div>
+        <EmptyState
+          item='ghost'
+          shape='cards'
+          title={`No agents are ${filter} now`}
+        />
       ) : view === 'list' ? (
         <ClawList claws={shown} />
       ) : (
