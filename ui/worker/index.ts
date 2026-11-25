@@ -16,7 +16,7 @@
 //   box export downloads (optional): R2 binding BOX_EXPORTS (routes/backups.ts)
 //   support desk (optional): vars CHATWOOT_URL, CHATWOOT_WEBSITE_TOKEN,
 //   secret CHATWOOT_IDENTITY_KEY (support-desk.ts)
-import { AccessError, verifyAccess } from './access'
+import { AccessError, verifyAccess, type Identity } from './access'
 import { withAppearances } from './agent-appearance'
 import { HttpError } from './authz'
 import { boxStatuses, type BoxStatusEnv } from './box-status'
@@ -60,6 +60,8 @@ import { handleTeam } from './routes/team'
 import { handleTicketAccess } from './routes/ticket-access'
 import { handleTickets } from './routes/tickets'
 import { handleRunner, type RunnerEnv } from './runner'
+import { cookieKey } from './sealed-cookie'
+import { checkSession, SESSION_PATH } from './session'
 import { handleSignOut } from './sign-out'
 import { STEP_UP_PREFIX, staffRoleOf, stepUpFresh } from './staff'
 import {
@@ -190,6 +192,47 @@ export async function handleApi(
   identity.stepUp = stepUp && stepUpFresh(identity)
   if (report) return handleErrorReport(request, env, deps.fetcher)
 
+  // The idle clock (session.ts). The sign-out trip itself (me-account.ts
+  // end and done) must pass after an idle answer.
+  let sessionCookie: string | undefined
+  if (env.KEYCLOAK_CLIENT_SECRET && !SIGN_OUT_TRIP.has(url.pathname)) {
+    const check = await checkSession(
+      request,
+      identity,
+      await cookieKey(env.KEYCLOAK_CLIENT_SECRET),
+      Date.now(),
+      url.pathname === SESSION_PATH && request.headers.get('x-af-use') === '1'
+    )
+    if (check.idle) return json({ error: 'idle' }, 401)
+    sessionCookie = check.cookie
+    if (url.pathname === SESSION_PATH && request.method === 'GET')
+      return withCookie(
+        json({ leftSeconds: Math.floor(check.leftMs / 1000) }),
+        sessionCookie
+      )
+  }
+  return withCookie(
+    await routeApi(request, env, url, identity, deps),
+    sessionCookie
+  )
+}
+
+const SIGN_OUT_TRIP = new Set(['/api/me/account/end', '/api/me/account/done'])
+
+function withCookie(res: Response, cookie: string | undefined): Response {
+  if (!cookie) return res
+  const out = new Response(res.body, res)
+  out.headers.append('set-cookie', cookie)
+  return out
+}
+
+async function routeApi(
+  request: Request,
+  env: Env,
+  url: URL,
+  identity: Identity,
+  deps: { directory?: AccountsDirectory | null }
+): Promise<Response> {
   const dir = deps.directory === undefined ? directoryFrom(env) : deps.directory
   const ctx: RouteContext = {
     url,

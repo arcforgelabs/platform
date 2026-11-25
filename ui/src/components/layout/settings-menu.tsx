@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import {
   Bell,
@@ -9,7 +10,7 @@ import {
   Settings,
   Sun,
 } from 'lucide-react'
-import { signOutUrl, useMe } from '@/lib/api'
+import { useMe } from '@/lib/api'
 import { type ThemeMode } from '@/lib/theme'
 import { cn } from '@/lib/utils'
 import { useTheme } from '@/context/theme-provider'
@@ -25,6 +26,7 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from '@/components/ui/sidebar'
+import { SignOutDialog } from './sign-out-dialog'
 
 const modes: { value: ThemeMode; label: string; icon: React.ElementType }[] = [
   { value: 'system', label: 'System', icon: Monitor },
@@ -44,8 +46,10 @@ export function SettingsMenu({ active }: { active: boolean }) {
   // the sign-in (Google: the Google email; password: the email). The GitHub
   // username needs the sign-in's provider from Keycloak first.
   const who = me?.email || me?.name || ''
+  const [signingOut, setSigningOut] = useState(false)
   return (
     <SidebarMenuItem>
+      <SignOutDialog open={signingOut} onOpenChange={setSigningOut} who={who} />
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <SidebarMenuButton tooltip='Settings' isActive={active}>
@@ -98,8 +102,8 @@ export function SettingsMenu({ active }: { active: boolean }) {
             </div>
           </div>
           <DropdownMenuSeparator />
-          {/* The Arc Forge sign-in page asks to confirm (worker/sign-out.ts). */}
-          <DropdownMenuItem onClick={() => window.location.assign(signOutUrl)}>
+          {/* Asks first, on the console (sign-out-dialog.tsx). */}
+          <DropdownMenuItem onSelect={() => setSigningOut(true)}>
             <LogOut />
             Log out
             <span

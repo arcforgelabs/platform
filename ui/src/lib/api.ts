@@ -47,9 +47,24 @@ export type Check = { at: string; state: 'ok' | 'unknown' | 'down' }
 export const CHECKS_MAX = 24
 
 export class ApiError extends Error {
-  constructor(public status: number) {
+  // reason: the Worker's short error word, such as 'idle' (a 401 after 1
+  // hour with no use, worker/session.ts).
+  constructor(
+    public status: number,
+    public reason?: string
+  ) {
     super(`API error ${status}`)
   }
+}
+
+// The error for a failed answer, with the Worker's error text when it sent
+// one.
+export async function apiErrorOf(res: Response): Promise<ApiError> {
+  const data = (await res.json().catch(() => ({}))) as { error?: unknown }
+  const text = typeof data.error === 'string' ? data.error : undefined
+  const e = new ApiError(res.status, text)
+  if (text) e.message = text
+  return e
 }
 
 // Demo mode (VITE_DEMO=1) shows synthetic data with no Worker. It is for
@@ -89,7 +104,7 @@ export async function getJson<T>(path: string): Promise<T> {
     credentials: 'same-origin',
     headers: { accept: 'application/json' },
   })
-  if (!res.ok) throw new ApiError(res.status)
+  if (!res.ok) throw await apiErrorOf(res)
   return (await res.json()) as T
 }
 
@@ -106,13 +121,8 @@ export async function sendJson<T = unknown>(
     headers: { accept: 'application/json', 'content-type': 'application/json' },
     body: JSON.stringify(body),
   })
-  const data = (await res.json().catch(() => ({}))) as { error?: string }
-  if (!res.ok) {
-    const e = new ApiError(res.status)
-    if (data.error) e.message = data.error
-    throw e
-  }
-  return data as T
+  if (!res.ok) throw await apiErrorOf(res)
+  return (await res.json().catch(() => ({}))) as T
 }
 
 export function useMe() {

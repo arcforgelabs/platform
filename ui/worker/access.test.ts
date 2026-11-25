@@ -41,6 +41,7 @@ describe('verifyAccess', () => {
       uid: '',
       orgs: [],
       amr: [],
+      issuedAt: expect.any(Number),
     })
   })
 

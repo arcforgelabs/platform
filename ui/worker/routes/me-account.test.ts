@@ -379,3 +379,55 @@ describe('the account page acts as the person', () => {
     expect(res.status).toBe(404)
   })
 })
+
+describe('the sign-out trip ends the Keycloak session from the Worker', () => {
+  const logoutAt = `${ISSUER}/protocol/openid-connect/logout`
+
+  it('gets the refresh token silently and logs out with it, with no "sign out?" page', async () => {
+    const { to, back, seen } = await signIn(ME, '/api/me/account/end')
+    expect(to.searchParams.get('prompt')).toBe('none')
+    expect(back.status).toBe(302)
+    expect(back.headers.get('location')).toBe(`${ORIGIN}/auth/signed-out`)
+    const logout = seen.find((c) => c.url === logoutAt)
+    expect(Object.fromEntries(new URLSearchParams(logout?.body))).toEqual({
+      client_id: 'console-account',
+      refresh_token: 'fixture-refresh',
+    })
+  })
+
+  it("ends another person's Keycloak session too", async () => {
+    const { back, seen } = await signIn(OTHER, '/api/me/account/end')
+    expect(back.headers.get('location')).toBe(`${ORIGIN}/auth/signed-out`)
+    expect(seen.some((c) => c.url === logoutAt)).toBe(true)
+  })
+
+  it('goes on to the Access sign-out when Keycloak has no session', async () => {
+    const go = await call('/api/me/account/end')
+    const state = new URL(go.headers.get('location')!).searchParams.get('state')
+    const back = await call(
+      `/api/me/account/done?state=${state}&error=login_required`,
+      { headers: { cookie: jar(go) } }
+    )
+    expect(back.headers.get('location')).toBe(`${ORIGIN}/auth/signed-out`)
+  })
+
+  it("uses Keycloak's logout page with the ID token when the Worker logout fails", async () => {
+    const go = await call('/api/me/account/end')
+    const state = new URL(go.headers.get('location')!).searchParams.get('state')
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) =>
+      String(input) === logoutAt
+        ? new Response(null, { status: 500 })
+        : Response.json({ refresh_token: 'r', id_token: 'fixture-id' })
+    )
+    const back = await call(`/api/me/account/done?state=${state}&code=abc`, {
+      headers: { cookie: jar(go) },
+    })
+    const to = new URL(back.headers.get('location')!)
+    expect(`${to.origin}${to.pathname}`).toBe(logoutAt)
+    expect(Object.fromEntries(to.searchParams)).toEqual({
+      client_id: 'console-account',
+      post_logout_redirect_uri: `${ORIGIN}/auth/signed-out`,
+      id_token_hint: 'fixture-id',
+    })
+  })
+})
