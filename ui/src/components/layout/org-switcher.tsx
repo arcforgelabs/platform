@@ -1,9 +1,10 @@
-import { ChevronsUpDown } from 'lucide-react'
-import { signOutUrl, useMe } from '@/lib/api'
+import { useState } from 'react'
+import { Check, ChevronsUpDown, Plus } from 'lucide-react'
+import { useMe } from '@/lib/api'
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuLabel,
+  DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
@@ -13,20 +14,28 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from '@/components/ui/sidebar'
-import { UserMenuItems } from '@/components/user-menu-items'
+import { AddOrgDialog } from './add-org-dialog'
 
-const roleName = { owner: 'Owner', admin: 'Admin', member: 'Member' }
+function Initials({ name }: { name: string }) {
+  return (
+    <span className='flex size-5 shrink-0 items-center justify-center rounded-[5px] bg-primary text-[10px] font-semibold text-primary-foreground'>
+      {name.slice(0, 2).toUpperCase()}
+    </span>
+  )
+}
 
-// The account switcher under the word mark, as the Blacksmith console's
-// organisation menu. It also holds the person's own menu (sign-in and
-// security, appearance, sign out), so the foot of the sidebar is free for
-// the live box. One account for now; more accounts list here with seats.
+// The organisation switcher under the word mark, as the Blacksmith console:
+// only organisations, a tick on the current one, then "Add an
+// organisation" (Samuel, 24 Nov 2026). The person's own items live in the
+// Settings menu in the rail (settings-menu.tsx). The console works on the
+// first organisation for now; the others are listed.
 export function OrgSwitcher() {
   const { isMobile } = useSidebar()
   const { data: me } = useMe()
-  const account = me?.accounts?.[0]
-  const name = account?.name ?? me?.name ?? ''
-  const initials = name.slice(0, 2).toUpperCase()
+  const accounts = me?.accounts ?? []
+  const current = accounts[0]
+  const name = current?.name ?? me?.name ?? ''
+  const [adding, setAdding] = useState(false)
 
   return (
     <SidebarMenu>
@@ -37,9 +46,7 @@ export function OrgSwitcher() {
               tooltip={name}
               className='h-9 border border-sidebar-border group-data-[collapsible=icon]:border-transparent data-[state=open]:bg-sidebar-accent'
             >
-              <span className='flex size-5 shrink-0 items-center justify-center rounded-[5px] bg-primary text-[10px] font-semibold text-primary-foreground'>
-                {initials}
-              </span>
+              <Initials name={name} />
               <span className='truncate font-medium text-strong'>{name}</span>
               <ChevronsUpDown className='ms-auto text-muted-foreground' />
             </SidebarMenuButton>
@@ -50,33 +57,27 @@ export function OrgSwitcher() {
             align='start'
             sideOffset={4}
           >
-            {account && (
-              <>
-                <DropdownMenuLabel className='text-xs font-normal text-muted-foreground'>
-                  Account
-                </DropdownMenuLabel>
-                <div className='flex items-center justify-between gap-2 px-2 pb-1.5 text-sm'>
-                  <span className='truncate font-medium'>{account.name}</span>
-                  <span className='text-xs text-muted-foreground'>
-                    {roleName[account.role]}
-                  </span>
-                </div>
-                <DropdownMenuSeparator />
-              </>
-            )}
-            <DropdownMenuLabel className='grid font-normal'>
-              <span className='truncate text-sm font-medium'>{me?.name}</span>
-              <span className='truncate text-xs text-muted-foreground'>
-                {me?.email}
-              </span>
-            </DropdownMenuLabel>
-            <DropdownMenuSeparator />
-            {/* The Arc Forge sign-in page asks to confirm (worker/sign-out.ts). */}
-            <UserMenuItems
-              onSignOut={() => window.location.assign(signOutUrl)}
-            />
+            <DropdownMenuItem onSelect={() => setAdding(true)}>
+              <Plus />
+              Add an organisation
+            </DropdownMenuItem>
+            {accounts.length > 0 && <DropdownMenuSeparator />}
+            {accounts.map((a) => (
+              <DropdownMenuItem
+                key={a.id}
+                disabled={a.id !== current?.id}
+                className='justify-between'
+              >
+                <span className='flex min-w-0 items-center gap-2'>
+                  <Initials name={a.name} />
+                  <span className='truncate font-medium'>{a.name}</span>
+                </span>
+                {a.id === current?.id && <Check className='text-strong' />}
+              </DropdownMenuItem>
+            ))}
           </DropdownMenuContent>
         </DropdownMenu>
+        <AddOrgDialog open={adding} onOpenChange={setAdding} />
       </SidebarMenuItem>
     </SidebarMenu>
   )

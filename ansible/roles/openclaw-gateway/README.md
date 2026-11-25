@@ -141,7 +141,9 @@ the box: the file's fields, then the box's own, with `id` = box ID and
 An Arc Forge sign-in box (`login: arcforge`) has no staff list in git. The
 role needs `openclaw_gateway_box_users` = `{users: [email], administrators:
 [email]}`, which `platform-customer-gateway` reads from the box's Keycloak
-groups (`/boxes/<box id>/operate` and `/administer`) and passes as
+groups (`/boxes/<box id>/operate` and `/administer`), plus every customer-account
+member by default (Owners and Admins administer), less the box's
+`/blocked` list, and passes as
 `-e '{"box_users": ...}'` with `-e customer=<box id>`. No list or a staff
 block stops the run before any host change. An empty list closes the box:
 `allowUsers` is `["no-box-user@closed.invalid"]`, because OpenClaw reads an

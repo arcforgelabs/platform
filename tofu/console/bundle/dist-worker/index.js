@@ -23406,6 +23406,7 @@ function directoryFrom(env, fetcher = globalFetch) {
   return new KeycloakDirectory(env, fetcher);
 }
 __name(directoryFrom, "directoryFrom");
+var ARC_FORGE_ACCOUNT = "c235hc";
 var KeycloakDirectory = class _KeycloakDirectory {
   constructor(env, fetcher = globalFetch, now = Date.now) {
     this.env = env;
@@ -24004,16 +24005,44 @@ var KeycloakDirectory = class _KeycloakDirectory {
       "set box support grants"
     );
   }
+  // The people who can open a box. Every member opens every box of their
+  // account by default (Samuel, 24 Nov 2026): Owners and Admins administer
+  // it, Users operate it. The box groups /operate and /administer add to
+  // that, and the box's no-access list (/blocked) takes a person off.
+  // platform-customer-gateway reads the same lists in the same way.
   async boxUsers(accountId, boxId) {
     if (!BOX_ID2.test(boxId)) throw new KeycloakError(404, "no such box");
     const org = await this.mustOrg(accountId);
     const out = /* @__PURE__ */ new Map();
+    const all = accountId === ARC_FORGE_ACCOUNT ? [] : await this.json(
+      await this.call(
+        "GET",
+        `/${org.id}/members?first=0&max=1000&briefRepresentation=true`
+      ),
+      "members"
+    );
+    const managers = /* @__PURE__ */ new Set();
+    for (const path of ["owners", "admins"]) {
+      const g = await this.group(org, path);
+      if (g) for (const u of await this.groupMembers(org, g)) managers.add(u.id);
+    }
+    for (const u of all)
+      if (u.enabled === true && u.emailVerified === true && u.email)
+        out.set(u.id, {
+          uid: u.id,
+          email: u.email,
+          level: managers.has(u.id) ? "administer" : "operate"
+        });
     for (const level3 of ["operate", "administer"]) {
       const g = await this.group(org, `boxes/${boxId}/${level3}`);
       if (!g) continue;
       for (const u of await this.groupMembers(org, g))
-        out.set(u.id, { uid: u.id, email: u.email ?? "", level: level3 });
+        if (level3 === "administer" || out.get(u.id)?.level !== "administer")
+          out.set(u.id, { uid: u.id, email: u.email ?? "", level: level3 });
     }
+    const blocked = await this.group(org, `boxes/${boxId}/blocked`);
+    if (blocked)
+      for (const u of await this.groupMembers(org, blocked)) out.delete(u.id);
     return [...out.values()];
   }
   async setBoxUser(accountId, boxId, uid, level3) {
@@ -24086,6 +24115,7 @@ __name(body2, "body");
 function accountsRoute(orders) {
   const route3 = /* @__PURE__ */ __name(async (request, ctx) => {
     const path = ctx.url.pathname;
+    if (path === "/api/accounts") return emptyAccount(request, ctx);
     const order = path.match(
       /^\/api\/accounts\/([^/]+)\/orders(?:\/([^/]+)(\/session)?)?$/
     );
@@ -24125,6 +24155,31 @@ function accountsRoute(orders) {
   return route3;
 }
 __name(accountsRoute, "accountsRoute");
+async function emptyAccount(request, ctx) {
+  if (!ctx.dir || !ctx.identity.uid)
+    return json({ error: "not connected" }, 404);
+  if (request.method !== "POST")
+    return json({ error: "method not allowed" }, 405);
+  const input2 = await body2(request);
+  if (Object.keys(input2).some((k) => k !== "name"))
+    return json({ error: "Only a name is accepted" }, 400);
+  const name = accountName2(input2.name);
+  if (!name) return json({ error: NAME_ERROR }, 400);
+  const uid = ctx.identity.uid;
+  const owned = (await ctx.dir.accountsOf(uid)).filter(
+    (a) => a.role === "owner"
+  );
+  if (owned.length >= MAX_OWNED)
+    return json(
+      { error: `You own ${MAX_OWNED} accounts, the most allowed` },
+      409
+    );
+  const made = await ctx.dir.createAccount(uid, name);
+  await audit(ctx, made.id, "account.create", made.id);
+  return json(made, 201);
+}
+__name(emptyAccount, "emptyAccount");
+var NAME_ERROR = "Name the account with 1 to 60 letters, digits, spaces or simple punctuation";
 async function firstBox(request, ctx, orders, orderId) {
   const uid = ctx.identity.uid;
   if (orderId !== void 0) {
@@ -24148,13 +24203,7 @@ async function firstBox(request, ctx, orders, orderId) {
       400
     );
   const name = accountName2(input2.account_name);
-  if (!name)
-    return json(
-      {
-        error: "Name the account with 1 to 60 letters, digits, spaces or simple punctuation"
-      },
-      400
-    );
+  if (!name) return json({ error: NAME_ERROR }, 400);
   const agentName = agent(input2);
   if (typeof input2.sku !== "string" || !input2.sku)
     return json({ error: "Select an available product" }, 400);

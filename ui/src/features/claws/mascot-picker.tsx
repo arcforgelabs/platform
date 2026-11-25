@@ -10,8 +10,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { MascotPreview } from '@/components/mascot-preview'
 import { MASCOTS, mascotOf } from '@/components/mascots'
-import { PixelIcon } from '@/components/pixel-icon'
 
 const names = Object.keys(MASCOTS)
 
@@ -92,12 +92,7 @@ export function MascotPicker({
                   on ? 'ring-2 ring-primary' : 'hover:bg-primary/20'
                 )}
               >
-                <PixelIcon
-                  name={name}
-                  rows={MASCOTS[name]}
-                  bare
-                  className='size-10'
-                />
+                <MascotPreview rows={MASCOTS[name]} />
                 {on && (
                   <Check className='absolute end-1 top-1 size-3.5 text-primary' />
                 )}

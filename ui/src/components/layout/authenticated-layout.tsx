@@ -1,5 +1,4 @@
 import { Outlet } from '@tanstack/react-router'
-import { getCookie } from '@/lib/cookies'
 import { cn } from '@/lib/utils'
 import { LayoutProvider } from '@/context/layout-provider'
 import { SearchProvider } from '@/context/search-provider'
@@ -15,11 +14,14 @@ type AuthenticatedLayoutProps = {
 }
 
 export function AuthenticatedLayout({ children }: AuthenticatedLayoutProps) {
-  const defaultOpen = getCookie('sidebar_state') !== 'false'
   return (
     <SearchProvider>
       <LayoutProvider>
-        <SidebarProvider defaultOpen={defaultOpen}>
+        {/* Desktop: the main sidebar is always the icon rail, as the
+            Blacksmith console (Samuel, 24 Nov 2026). Names show on hover.
+            Only a section's second panel folds (section-sidebar.tsx). The
+            phone drawer opens on its own state. */}
+        <SidebarProvider open={false} onOpenChange={() => {}}>
           <SkipToMain />
           <AppSidebar />
           <SectionSidebar />
@@ -34,7 +36,12 @@ export function AuthenticatedLayout({ children }: AuthenticatedLayoutProps) {
 
               // If layout is fixed and sidebar is inset,
               // set the height to 100svh - spacing (total margins) to prevent overflow
-              'peer-data-[variant=inset]:has-data-[layout=fixed]:h-[calc(100svh-(var(--spacing)*4))]'
+              'peer-data-[variant=inset]:has-data-[layout=fixed]:h-[calc(100svh-(var(--spacing)*4))]',
+
+              // Desktop: the rounded panel keeps its shape at the window
+              // height, and long pages scroll inside it (Samuel, 24 Nov
+              // 2026). The scroll bar sits inside the panel.
+              'md:peer-data-[variant=inset]:h-[calc(100svh-(var(--spacing)*4))] md:peer-data-[variant=inset]:overflow-y-auto'
             )}
           >
             <AccountGate>{children ?? <Outlet />}</AccountGate>

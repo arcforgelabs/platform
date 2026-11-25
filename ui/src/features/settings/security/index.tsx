@@ -13,7 +13,6 @@ import {
 } from '@/lib/me-account-api'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Separator } from '@/components/ui/separator'
 import { ContentSection } from '../components/content-section'
 
 const route = getRouteApi('/_authenticated/settings/security')
@@ -49,7 +48,7 @@ function Row({
   children?: React.ReactNode
 }) {
   return (
-    <div className='flex items-center justify-between gap-4 py-2'>
+    <div className='flex min-h-14 items-center justify-between gap-4 py-3'>
       <div className='min-w-0'>
         <p className='truncate text-sm font-medium'>{title}</p>
         {detail && (
@@ -87,10 +86,12 @@ function Part({
   children: React.ReactNode
 }) {
   return (
-    <section className='space-y-1'>
-      <h4 className='text-sm font-semibold'>{title}</h4>
-      <p className='text-xs text-muted-foreground'>{desc}</p>
-      <div className='divide-y'>{children}</div>
+    <section>
+      <div className='px-5 pt-4 pb-1'>
+        <h2 className='text-sm font-medium text-strong'>{title}</h2>
+        <p className='text-sm text-muted-foreground'>{desc}</p>
+      </div>
+      <div className='divide-y px-5'>{children}</div>
     </section>
   )
 }
@@ -140,7 +141,7 @@ function Account({ a }: { a: MeAccount }) {
   const name = `${a.profile.firstName} ${a.profile.lastName}`.trim()
 
   return (
-    <div className='space-y-6'>
+    <div className='divide-y overflow-hidden rounded-lg border bg-card'>
       <Part
         title='Your details'
         desc='Your name and the email you sign in with.'
@@ -149,8 +150,6 @@ function Account({ a }: { a: MeAccount }) {
           <Go href={actionUrl({ add: 'name' })}>Edit name</Go>
         </Row>
       </Part>
-
-      <Separator />
 
       <Part title='Password' desc='Sign in with your email and password.'>
         <Row
@@ -165,8 +164,6 @@ function Account({ a }: { a: MeAccount }) {
         </Row>
       </Part>
 
-      <Separator />
-
       <Part
         title='Passkeys'
         desc='Sign in with your fingerprint, face or device PIN, with no password.'
@@ -179,8 +176,6 @@ function Account({ a }: { a: MeAccount }) {
           add={{ key: 'passkey', label: 'Add a passkey' }}
         />
       </Part>
-
-      <Separator />
 
       <Part
         title='Two-step sign-in'
@@ -219,8 +214,6 @@ function Account({ a }: { a: MeAccount }) {
         </Row>
       </Part>
 
-      <Separator />
-
       <Part
         title='Devices'
         desc='Where you are signed in. Sign out a device you do not know.'
@@ -256,8 +249,6 @@ function Account({ a }: { a: MeAccount }) {
           </Row>
         ))}
       </Part>
-
-      <Separator />
 
       <Part
         title='Linked accounts'
@@ -309,10 +300,7 @@ export function SettingsSecurity() {
   }, [done, navigate])
 
   return (
-    <ContentSection
-      title='Sign-in and security'
-      desc='Your details, password, passkeys, two-step sign-in and devices.'
-    >
+    <ContentSection title='Sign-in and security'>
       {data ? (
         <Account a={data} />
       ) : signIn ? (

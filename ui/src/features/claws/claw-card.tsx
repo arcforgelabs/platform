@@ -6,7 +6,8 @@ import {
   useAgentPicture,
   useBlobMotion,
 } from '@/lib/agent-picture'
-import { type Claw } from '@/lib/api'
+import { lineColor } from '@/lib/agent-status'
+import { type Check, CHECKS_MAX, type Claw } from '@/lib/api'
 import { useBackups } from '@/lib/console-api'
 import { ago } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -20,28 +21,53 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { AgentAvatar } from '@/components/agent-avatar'
 import { AsciiArt } from '@/components/ascii-art'
-import { MASCOTS, mascotOf } from '@/components/mascots'
+import { mascotOf } from '@/components/mascots'
 import { OpenClawMark } from '@/components/openclaw-mark'
-import { PixelIcon } from '@/components/pixel-icon'
 import { PixelRain, type Pointer } from '@/components/pixel-rain'
 import { MascotPicker } from './mascot-picker'
 import { SupportAccess } from './support-access'
 import { TicketAccess } from './ticket-access'
 
+// The status line under the picture (Samuel, 24 Nov 2026): a timeline of the
+// box's latest checks in a fixed number of marks, newest on the right. Green
+// is online, yellow is "could not tell", red is offline. Marks with no check
+// yet are grey, so every card always shows the same count. Each new check
+// takes the right-hand mark and the older ones step left. An agent with no
+// checks yet shows its single status, if any.
 function StatusStrip({ claw, row }: { claw: Claw; row: boolean }) {
-  if (!claw.status) return null
-  const online = claw.status === 'online'
+  const checks: Check[] =
+    claw.checks && claw.checks.length > 0
+      ? claw.checks.slice(-CHECKS_MAX)
+      : claw.status
+        ? [{ at: '', state: claw.status === 'online' ? 'ok' : 'down' }]
+        : []
+  if (checks.length === 0) return null
+  const empty = CHECKS_MAX - checks.length
   return (
     <div
       aria-hidden
       className={cn(
-        'h-[3px] opacity-80',
-        row && 'absolute inset-x-0 bottom-0',
-        online
-          ? 'bg-[repeating-linear-gradient(90deg,var(--color-ok)_0_6px,transparent_6px_8px)]'
-          : 'bg-[repeating-linear-gradient(90deg,var(--color-warn)_0_6px,transparent_6px_8px)]'
+        'flex h-[3px] gap-[2px] opacity-80',
+        row && 'absolute inset-x-0 bottom-0'
       )}
-    />
+    >
+      {Array.from({ length: CHECKS_MAX }, (_, i) => {
+        const c = i < empty ? undefined : checks[i - empty]
+        const newest = i === CHECKS_MAX - 1
+        return (
+          <span
+            // The newest mark is keyed by its time, so it alone fades in (in
+            // steps, as all console motion) when a check arrives.
+            key={newest ? `new-${c?.at}` : i}
+            className={cn(
+              'min-w-0 flex-1',
+              c ? lineColor[c.state] : 'bg-muted-foreground/25',
+              newest && c && 'animate-[check-in_450ms_steps(3)]'
+            )}
+          />
+        )
+      })}
+    </div>
   )
 }
 
@@ -56,25 +82,18 @@ function useLastBackup(name: string) {
   return last ? ago(last) : undefined
 }
 
-// The latest Update OpenClaw job of an agent the person manages (an Owner or
-// Admin: the Backups list holds only those agents), or undefined.
+// Whether the person manages this agent (an Owner or
+// Admin: the Backups list holds only those agents).
 function useUpdateState(name: string) {
   const { data } = useBackups()
   const box = data?.find((b) => b.claw === name)
-  return { managed: Boolean(box), update: box?.update }
+  return { managed: Boolean(box) }
 }
-
-const updateText = {
-  queued: 'OpenClaw update asked',
-  running: 'OpenClaw update running',
-  done: 'OpenClaw updated',
-  failed: 'Last OpenClaw update failed',
-} as const
 
 // The card picture, as Settings, Appearance sets it. ASCII art and the pixel
 // mascot come from the agent's name; Lobsterdex is the agent's assigned
 // lobster on its shell colour. The OpenClaw profile picture is not readable
-// yet, so it shows the ASCII art. On the poster card the pixel mascot gets
+// yet, so it shows the ASCII art. In every layout the pixel mascot gets
 // the hover rain (PixelRain).
 function CardPicture({
   claw,
@@ -114,23 +133,17 @@ function CardPicture({
           : picture === 'pixel'
             ? 'bg-primary/10 text-primary'
             : 'bg-primary/5 text-primary/70',
-        row ? 'h-20 shrink-0 sm:h-auto sm:w-28' : tall ? 'h-56' : 'h-36'
+        row ? 'h-32 shrink-0 sm:w-40' : tall ? 'h-56' : 'h-36'
       )}
     >
       {lobster ? (
         <AgentAvatar claw={claw} className={row ? 'size-14' : 'size-24'} />
-      ) : picture === 'pixel' && row ? (
-        <PixelIcon
-          name={claw.name}
-          rows={MASCOTS[mascotOf(claw)]}
-          bare
-          className='size-12'
-        />
       ) : picture === 'pixel' ? (
         <PixelRain
           mascot={mascotOf(claw)}
           active={hover}
           pointer={pointer}
+          sprite={row ? 5 : 7}
           className='absolute inset-0'
         />
       ) : (
@@ -161,7 +174,6 @@ export function ClawCard({
 }) {
   const row = layout === 'row'
   const last = useLastBackup(claw.name)
-  const { update } = useUpdateState(claw.name)
   const picture = useAgentPicture()
   const [hover, setHover] = useState(false)
   const pointer = useRef<Pointer>({ x: 0.5, y: 0.5, at: 0, inside: false })
@@ -174,6 +186,17 @@ export function ClawCard({
       onPointerLeave={() => {
         pointer.current.inside = false
         setHover(false)
+      }}
+      // On the Card, not the picture: the card-wide link lies on top of the
+      // picture and takes its pointer events, so a handler there never ran
+      // (Samuel, 24 Nov 2026: the mascot did not follow the pointer).
+      onPointerMove={(e) => {
+        const pic = e.currentTarget.querySelector('canvas[data-mascot]')
+        if (!pic) return
+        const r = pic.getBoundingClientRect()
+        pointer.current.x = (e.clientX - r.left) / r.width
+        pointer.current.y = (e.clientY - r.top) / r.height
+        pointer.current.at = performance.now()
       }}
       onFocus={() => setHover(true)}
       onBlur={() => setHover(false)}
@@ -201,15 +224,7 @@ export function ClawCard({
       >
         {/* The more menu at the top right, shown on hover or focus. */}
         {!row && (
-          <div
-            className='absolute inset-0'
-            onPointerMove={(e) => {
-              const r = e.currentTarget.getBoundingClientRect()
-              pointer.current.x = (e.clientX - r.left) / r.width
-              pointer.current.y = (e.clientY - r.top) / r.height
-              pointer.current.at = performance.now()
-            }}
-          >
+          <div className='absolute inset-0'>
             <ClawActions claw={claw} split />
           </div>
         )}
@@ -249,11 +264,6 @@ export function ClawCard({
           <p className='mt-1 text-xs text-muted-foreground'>
             {last ? `Last backup ${last} ago` : 'No backup yet'}
           </p>
-          {update && update.state !== 'done' && (
-            <p className='mt-1 text-xs text-muted-foreground'>
-              {updateText[update.state]}
-            </p>
-          )}
         </div>
         <div
           className={cn(
