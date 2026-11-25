@@ -6,7 +6,8 @@
 #
 # One platform-wide change: after it, a customer connects a computer from the
 # console alone (ui/src/features/onboarding/connect-computer.tsx), with no
-# deploy per customer. Proved first with c0test (Deploy record).
+# deploy per customer. Proved first with c0test (Deploy record). It lives
+# with the box Access apps: the same key writes Access apps and policies.
 
 # The account's Zero Trust organization is not managed here: its WARP sign-in
 # stays off, and each box Access app opts in (allow_authenticate_via_warp
@@ -20,14 +21,14 @@ resource "cloudflare_zero_trust_access_policy" "warp_enrol" {
   name             = "Connect a computer: enrol with an Arc Forge login"
   decision         = "allow"
   session_duration = "24h"
-  include          = [{ login_method = { id = cloudflare_zero_trust_access_identity_provider.arcforge.id } }]
+  include          = [{ login_method = { id = local.idp_by_login.arcforge } }]
 }
 
 resource "cloudflare_zero_trust_access_application" "warp_enrol" {
   account_id                = var.account_id
   type                      = "warp"
   name                      = "Warp Login App"
-  allowed_idps              = [cloudflare_zero_trust_access_identity_provider.arcforge.id]
+  allowed_idps              = [local.idp_by_login.arcforge]
   auto_redirect_to_identity = true
   session_duration          = "24h"
   policies                  = [{ id = cloudflare_zero_trust_access_policy.warp_enrol.id, precedence = 1 }]
@@ -41,7 +42,7 @@ resource "cloudflare_zero_trust_device_default_profile" "warp" {
   account_id = var.account_id
   include = [
     { host = "*.arcforge.space", description = "Agent boxes" },
-    { host = var.issuer_host, description = "Arc Forge sign-in" },
+    { host = "accounts.arcforge.au", description = "Arc Forge sign-in (tofu/keycloak issuer_host)" },
     { host = "${var.team_name}.cloudflareaccess.com", description = "Cloudflare Access team domain" },
   ]
   allowed_to_leave = true

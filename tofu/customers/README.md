@@ -135,6 +135,25 @@ rule and the tunnel token as a root-only file. The other runs use the real
 Vultr provider with the placeholder key and no Vultr resource, so they also
 show that a plan with no team server needs no Vultr key.
 
+## Connect a computer (WARP)
+
+The OpenClaw desktop apps have no Cloudflare Access sign-in, so `warp.tf`
+lets a computer pass Access with its person's own WARP sign-in (Samuel,
+25 November 2026). It is set once for the account, not per box:
+
+- `warp_enrol` (Access app of type `warp`, and its policy): anyone with an
+  Arc Forge login may enrol a computer. Enrolment opens no box.
+- `cloudflare_zero_trust_device_default_profile.warp`: Include mode. Only
+  `*.arcforge.space`, the sign-in host and the Access team domain go through
+  WARP. Edited in place.
+- `cloudflare_zero_trust_gateway_logging.warp`: no DNS log for enrolled
+  computers, personal data redacted.
+
+Each box Access app accepts the WARP sign-in (`allow_warp` in
+`modules/customer-gateway`), and its own Allow policies still decide. The
+customer follows the steps in the console (Connect a computer). The keys need
+Zero Trust Read (plan) and Write (apply): `docs/secrets/cloudflare-rotation.toml`.
+
 ## Host key
 
 Each host takes one SSH key: the gateway's `customers-deploy` key. Only the
