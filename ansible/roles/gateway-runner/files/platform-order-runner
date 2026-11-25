@@ -66,8 +66,10 @@ newest main while its customer file is unchanged (build_commit).
    itself: no person (standing_backup_key). Before that, an operator mints it
    with `mint-token` under this order's Deploy record; the runner asks once on
    the record and waits (attended_backup_key).
-8. platform-customer-gateway restore-test: every apply task once, then the
-   restore gate. The slowest tasks go on the Deploy record.
+8. The box's Grafana push token (push_token): a plan of tofu/grafana
+   that targets only that token, at the live code (GRAFANA_APPLIED). Then
+   platform-customer-gateway restore-test: every apply task once, then the
+   restore gate; its security-agent role puts the token on the box. The slowest tasks go on the Deploy record.
 9. Close the Deploy record with the commit, plan addresses, test result and
    the time of each stage (timing_lines), from the console's paid time.
 
@@ -146,6 +148,9 @@ ORDER_CUT = "/etc/arcforge/platform/order-cut"
 # The last commit applied to tofu/console, by platform-tofu apply or
 # platform-reviewed-apply (the floor, #1312). Stage 5 plans that code.
 CONSOLE_APPLIED = "/var/lib/platform-tofu-applied/console"
+# The same floor for tofu/grafana. Stage 8 plans that code for the box's
+# Grafana push token (push_token).
+GRAFANA_APPLIED = "/var/lib/platform-tofu-applied/grafana"
 SECRETS = "/etc/arcforge/secrets/platform"
 # platform-customer-gateway reads the box's backup key pair from here
 # (tofu/customers README, Backup key).
@@ -190,6 +195,14 @@ BOX_TYPES = {
     "random_bytes",
 }
 CLAWS_KV = "cloudflare_workers_kv.claws"
+
+
+def token_address(box: str) -> str:
+    """The box's own Alloy push token in tofu/grafana (alloy.tf). A file the
+    runner writes has no instance line, so the host is always <box>-01."""
+    if not BOX_ID.fullmatch(box):
+        raise Refused("invalid box id")
+    return f'grafana_cloud_access_policy_token.alloy["prod-gw-{box}-01"]'
 
 # One entry per build type: the module of tofu/customers that holds the box,
 # the types a one-box plan may create and the host it must create. A product in the catalogue names one of these
@@ -732,6 +745,22 @@ def listed(plan: dict, box: str, account: str) -> bool:
         return False
     same = [c for c in plan.get("resource_changes", []) if c.get("address") == CLAWS_KV]
     return len(same) == 1 and any(is_box(r, box, account) for r in box_list(same[0], "after"))
+
+
+def check_grafana_plan(plan: dict, box: str) -> bool:
+    """The targeted tofu/grafana plan of stage 8. True: it makes exactly the
+    box's push token and nothing else. False: the token is there already (an
+    empty plan that holds it). Anything else is Refused: an update or delete,
+    a change to the shared access policy, another host's token."""
+    address = token_address(box)
+    found = [(c["address"], c["change"]["actions"]) for c in changes(plan)]
+    if found == [(address, ["create"])]:
+        return True
+    if not found and any(c.get("address") == address for c in plan.get("resource_changes", [])):
+        return False
+    if not found:
+        raise Refused("the live tofu/grafana code makes no push token for the box")
+    raise Refused(f"the tofu/grafana plan is not exactly one new push token for the box: {len(found)} changes")
 
 
 # ---- Stage 2 and 9: the Deploy record --------------------------------------
@@ -1490,9 +1519,9 @@ def gateway_run(argv: list, env: dict, mode: str, keep: list | None = None) -> i
     return 0
 
 
-def saved_plan(tofu, dest: str, stack: str, name: str, state_dir: str = STATE) -> tuple[str, dict]:
+def saved_plan(tofu, dest: str, stack: str, name: str, state_dir: str = STATE, target: str = "") -> tuple[str, dict]:
     planfile = os.path.join(state_dir, name + ".tfplan")
-    tofu(dest, stack, "plan", "-input=false", "-no-color", f"-out={planfile}")
+    tofu(dest, stack, "plan", "-input=false", "-no-color", *([f"-target={target}"] if target else []), f"-out={planfile}")
     try:
         plan = json.loads(tofu(dest, stack, "show", "-json", planfile, out=True))
     except (TypeError, ValueError):
@@ -1592,26 +1621,73 @@ def list_box(tofu, dest: str, order_id: str, box: str, account: str, state_dir: 
     return others
 
 
+def push_token(tofu, dest: str, order_id: str, box: str, state_dir: str = STATE,
+               still=lambda: True) -> bool:
+    """Stage 8, before the role run: the box's own Grafana push token, so
+    its heartbeat (status.alloy) starts with the role run (Samuel's card,
+    25 November 2026: the order build makes the key). True when it made it.
+
+    The plan targets that one address (token_address), so no other part of
+    tofu/grafana is in it; check_grafana_plan allows only its create. dest
+    holds the live tofu/grafana code (GRAFANA_APPLIED) with the customer
+    files of the newest main, and the caller holds the grafana lock: two
+    orders never hold saved plans of that one state at the same time.
+    still() is False when an operator applied tofu/grafana during the plan:
+    then Wait.
+    """
+    stack, target = "tofu/grafana", token_address(box)
+    tofu(dest, stack, "init", "-input=false", "-lockfile=readonly", "-no-color")
+    planfile, plan = saved_plan(tofu, dest, stack, f"{order_id}-grafana", state_dir, target)
+    if not check_grafana_plan(plan, box):
+        return False
+    if not still():
+        raise Wait("tofu/grafana was applied at another commit during this plan")
+    tofu(dest, stack, "apply", "-input=false", "-no-color", planfile)
+    _, after = saved_plan(tofu, dest, stack, f"{order_id}-grafana-after", state_dir, target)
+    if changes(after):
+        raise Refused(f"{stack} is not empty for the box's push token after the apply")
+    return True
+
+
+def grafana_step(deps: dict, order_id: str, box: str) -> bool | None:
+    """push_token at the live tofu/grafana code, under the grafana lock.
+    None when this runner has no grafana_applied dep (tests, before the
+    gateway wiring): the stage is then left out."""
+    if "grafana_applied" not in deps:
+        return None
+    with deps["grafana_lock"]() if "grafana_lock" in deps else contextlib.nullcontext():
+        with applied_tree(deps, "grafana_applied", "tofu/grafana") as (tree, code, _):
+            return push_token(deps["tofu"], tree, order_id, box, deps["state"],
+                              lambda: deps["grafana_applied"]() == code)
+
+
 @contextlib.contextmanager
 def console_tree(deps: dict):
-    """(tree, code, data) for stage 5: the code that is live on tofu/console
-    (deps console_applied) with the customer files of the newest main. The
-    caller holds the console lock. With no console_applied dep (tests, one
+    with applied_tree(deps, "console_applied", "tofu/console") as trio:
+        yield trio
+
+
+@contextlib.contextmanager
+def applied_tree(deps: dict, applied: str, stack: str):
+    """(tree, code, data) for one shared stack (stage 5: tofu/console, stage
+    8: tofu/grafana): the code that is live on it (deps <applied>, the file
+    platform-tofu writes) with the customer files of the newest main. The
+    caller holds that stack's lock. With no <applied> dep (tests, one
     worker), both are the newest main."""
     data = deps["main"]() if "main" in deps else None
-    if "console_applied" not in deps:
+    if applied not in deps:
         with deps["checkout"](data) as tree:
             yield tree, data, data
         return
-    code = deps["console_applied"]()
+    code = deps[applied]()
     if code is None:
-        raise Wait("tofu/console has no applied commit on this gateway yet")
+        raise Wait(f"{stack} has no applied commit on this gateway yet")
     with deps["checkout"](code, data=data) as tree:
         try:
             check_data(tree)
         except Refused as error:
             # A form change on main waits for its console apply: not a fault of this order.
-            raise Wait(f"the live tofu/console code does not accept main's customer files yet ({error})") from None
+            raise Wait(f"the live {stack} code does not accept main's customer files yet ({error})") from None
         yield tree, code, data
 
 
@@ -1753,6 +1829,15 @@ def build_box(state: dict, deps: dict) -> dict:
                 state["router_noted"] = True
                 save()
                 comment(gh, state["record"], f"Stage 8: ClawRouter: {note}")
+            # The box's Grafana push token before its role run, which puts
+            # it on the box (security-agent, status.alloy): no hand apply.
+            if "push_token" not in state:
+                made = grafana_step(deps, oid, box)
+                if made is not None:
+                    state["push_token"] = made
+                    save()
+                    comment(gh, state["record"], f"Stage 8: tofu/grafana: the push token `{token_address(box)}` "
+                            + ("made." if made else "is in the state already."))
             # The role's code, not the box's resources: a reviewed role fix on
             # main reaches an order that stopped here (#1459: the noatime fix).
             role_sha = cut or newest_same_file(state, deps, sha)
@@ -2157,6 +2242,7 @@ ROLE_SELF = f"{TOOLS}/sbin/platform-role-self"
 # Host locks of the workers, in platform-role-self's lock folder: one lease
 # for each order and account in work (leases), and one for stage 5.
 CONSOLE_LOCK = "order-runner-console"
+GRAFANA_LOCK = "order-runner-grafana"
 # What each repo needs: the code repo is read, the tracker gets the Deploy
 # record, the data repo gets the one-file pull request. One repo with two
 # roles gets both (repo_permissions).
@@ -2268,7 +2354,10 @@ def run_fixed_grant(req, dest, sha, deps):
             raise Refused("grant gateway build or restore test failed")
     setup = (verify_host, list_current,
              lambda: deps["keycloak_new_box"](grant["account"], box, grant["recipient"]),
-             lambda: deps["backup_key"](box, sha), lambda: gateway("apply"),
+             lambda: deps["backup_key"](box, sha),
+             # One step with the role apply: the ledger saves step positions,
+             # so a new step must not move the later ones.
+             lambda: (grafana_step(deps, f"grant-{gid}-{box}", box), gateway("apply")),
              lambda: gateway("restore-test"),
              lambda: comment(deps["gh"], grant["deploy"], f"Fixed grant {gid}, slot {box}, at {sha}: restore test passed."))
     return tick({"grant": dict(reviewed=reviewed, owner=lambda account: grant["recipient"]
@@ -2399,6 +2488,18 @@ def run_once(grant_request=None) -> int:
             finally:
                 os.close(fd)
 
+        @contextlib.contextmanager
+        def grafana_lock():
+            # As console_lock: one order at a time holds a saved tofu/grafana plan.
+            try:
+                fd = rs.host_lock(GRAFANA_LOCK, wait=0)
+            except rs.Refused:
+                raise Wait("another order has the tofu/grafana step") from None
+            try:
+                yield
+            finally:
+                os.close(fd)
+
         def newest_main():
             return rs.resolve(token_tool.github, REPO, fresh_token(), "main")
 
@@ -2410,6 +2511,7 @@ def run_once(grant_request=None) -> int:
             "backup_key": backup_key, "gateway": gateway, "router": router,
             "lease": lease, "release": os.close, "console_lock": console_lock, "main": newest_main,
             "cut": lambda: read_commit(ORDER_CUT), "console_applied": lambda: read_commit(CONSOLE_APPLIED),
+            "grafana_applied": lambda: read_commit(GRAFANA_APPLIED), "grafana_lock": grafana_lock,
             "soon_for": SOON_FOR, "sleep": time.sleep, "clock": time.monotonic, "slowest": lambda: list(slowest),
         }
         main_sha = newest_main()

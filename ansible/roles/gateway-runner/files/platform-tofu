@@ -281,22 +281,29 @@ plan() {
 # and only these four commands: init, a plan saved to its own state folder,
 # show -json of that file, and apply of that saved file. Its own checks read
 # the saved plan before it applies it, so no other tofu command and no other
-# stack is open to it. The shared state of tofu/customers (the support group,
-# the build token, the boxes built before) is never open to it.
+# stack is open to it. tofu/grafana is open to it too, but its plan must
+# target the one Alloy push token of a box (stage 8, Samuel's card of 25
+# November 2026), so nothing else of that stack is in the saved plan. The
+# shared state of tofu/customers (the support group, the build token, the
+# boxes built before) is never open to it.
 order_runner_ok=0
 # >>> order-runner-args
 order_runner_args() { # <stack> <tofu args...>: return 0 only for an allowed command
-  local stack="$1" plan='/var/lib/platform-order-runner/[a-z0-9-]+\.tfplan'
+  local stack="$1" plan='/var/lib/platform-order-runner/[a-z0-9-]+\.tfplan' target=''
   shift
   case "$stack" in
     tofu/customers) [ -n "${workspace:-}" ] || return 1 ;;
     tofu/console) [ -z "${workspace:-}" ] || return 1 ;;
+    tofu/grafana)
+      [ -z "${workspace:-}" ] || return 1
+      target='\ -target=grafana_cloud_access_policy_token\.alloy\["prod-gw-[bc][0-9abcdefghjkmnpqrstvwxyz]{5}-01"\]'
+      ;;
     *) return 1 ;;
   esac
   local a IFS=' '
   for a in "$@"; do [[ "$a" =~ [[:space:]] ]] && return 1; done
   [[ "$*" =~ ^init\ -input=false\ -lockfile=readonly(\ -no-color)?$ ]] && return 0
-  [[ "$*" =~ ^plan\ -input=false(\ -no-color)?\ -out=${plan}$ ]] && return 0
+  [[ "$*" =~ ^plan\ -input=false(\ -no-color)?${target}\ -out=${plan}$ ]] && return 0
   [[ "$*" =~ ^show\ -json\ ${plan}$ ]] && return 0
   [[ "$*" =~ ^apply\ -input=false(\ -no-color)?\ ${plan}$ ]] && return 0
   return 1

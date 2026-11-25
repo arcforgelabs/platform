@@ -377,3 +377,13 @@ After the gate test, and only with Samuel's go:
 `box_status_read`, placed by `platform-console box-status-values`). Two
 series a box, about US$0.013 a month. These series stay out of the internal
 host rules (Host silent pages a phone; customer boxes must not).
+
+A box that the order runner builds gets its token in the build, with no hand
+apply (Samuel's card, 25 November 2026). At stage 8, before the role run, the
+runner plans this stack at its live code (the last applied commit) with the
+newest customer files. The plan targets only
+`grafana_cloud_access_policy_token.alloy["prod-gw-<box>-01"]`, and the runner
+applies it only when that one create is the whole plan
+(`check_grafana_plan`). `platform-tofu` admits no other `tofu/grafana` plan
+for the runner. The role run then places the token on the box. A box from a
+person-written customer file still needs a `tofu/grafana` apply.
