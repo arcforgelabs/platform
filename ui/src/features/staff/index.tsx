@@ -112,7 +112,7 @@ function AdoptForm() {
       {kind === 'new' ? (
         <>
           <Field id='email' label='Customer email' type='email' />
-          <Field id='account_name' label='Account name' />
+          <Field id='account_name' label='Organisation name (the business)' />
           <p className='text-sm text-muted-foreground'>
             The customer gets a sign-in invite now. The box builds after they
             join.

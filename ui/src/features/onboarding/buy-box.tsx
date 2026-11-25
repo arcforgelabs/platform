@@ -193,13 +193,15 @@ export function BuyBox({ account }: { account?: string }) {
             </fieldset>
             {!account && (
               <div className='flex flex-col gap-2'>
-                <Label htmlFor='account-name'>Account name</Label>
+                {/* The business or team, not the person (Samuel, 25 Nov
+                    2026): it is the organisation's name everywhere. */}
+                <Label htmlFor='account-name'>Organisation name</Label>
                 <Input
                   id='account-name'
                   value={name}
                   maxLength={60}
                   required
-                  placeholder='Your company or your name'
+                  placeholder='Your business or team'
                   onChange={(e) => setName(e.target.value)}
                 />
               </div>

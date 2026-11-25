@@ -69,6 +69,8 @@ export interface AccountsDirectory {
     on: boolean
   ): Promise<void>
   accountsOf(uid: string): Promise<Account[]>
+  // A new name for the organisation (routes/account-name.ts).
+  renameAccount?(accountId: string, name: string): Promise<void>
   // The person's name as they wrote it in Settings, General (Keycloak first
   // and last name), or null when not known.
   nameOf?(uid: string): Promise<{ first: string; last: string } | null>
@@ -638,6 +640,16 @@ export class KeycloakDirectory implements AccountsDirectory {
         ),
         'take rule'
       )
+  }
+
+  // The name the customer sees; the stored name keeps its " (<ID>)" tail.
+  async renameAccount(accountId: string, name: string): Promise<void> {
+    const org = await this.mustOrg(accountId)
+    const stored = `${name} (${org.alias})`
+    if (org.name === stored) return
+    const res = await this.call('PUT', `/${org.id}`, { ...org, name: stored })
+    if (res.status === 409) throw new ConflictError('that name is taken')
+    await this.ok(res, 'rename account')
   }
 
   async createAccount(uid: string, name: string) {

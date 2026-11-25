@@ -2,6 +2,7 @@ import { useCallback } from 'react'
 import { getRouteApi } from '@tanstack/react-router'
 import { actionUrl } from '@/lib/me-account-api'
 import { AccountPage, Go, Part, Row } from '../components/account'
+import { OrgName } from './org-name'
 
 const route = getRouteApi('/_authenticated/settings/general')
 
@@ -20,6 +21,7 @@ export function SettingsGeneral() {
         const name = `${a.profile.firstName} ${a.profile.lastName}`.trim()
         return (
           <div className='divide-y overflow-hidden rounded-lg border bg-card'>
+            <OrgName />
             <Part
               title='Your details'
               desc='Your name and the email you sign in with.'

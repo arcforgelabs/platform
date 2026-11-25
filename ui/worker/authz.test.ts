@@ -13,6 +13,7 @@ import type { AccountsDirectory } from './keycloak'
 const table: Record<Permission, Record<Role, boolean>> = {
   'account.read': { owner: true, admin: true, member: true },
   'account.close': { owner: true, admin: false, member: false },
+  'account.rename': { owner: true, admin: true, member: false },
   'members.read': { owner: true, admin: true, member: true },
   'members.invite': { owner: true, admin: true, member: false },
   'members.remove': { owner: true, admin: true, member: false },
