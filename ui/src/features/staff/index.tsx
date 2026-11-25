@@ -64,7 +64,7 @@ function AdoptForm() {
   const [error, setError] = useState('')
   return (
     <form
-      className='max-w-xl space-y-4 rounded-xl border p-5'
+      className='max-w-xl space-y-4 rounded-lg border p-5'
       onSubmit={(e) => {
         e.preventDefault()
         const f = new FormData(e.currentTarget)
@@ -203,7 +203,7 @@ function NextSteps({ done }: { done: Adopted }) {
 function AdoptionTable({ rows }: { rows: Adoption[] }) {
   if (rows.length === 0)
     return (
-      <div className='rounded-xl border border-dashed p-8 text-center text-muted-foreground'>
+      <div className='rounded-lg border border-dashed p-8 text-center text-muted-foreground'>
         No linked purchases yet.
       </div>
     )

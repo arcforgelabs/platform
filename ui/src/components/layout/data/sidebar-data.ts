@@ -1,10 +1,11 @@
 import {
   BarChart3,
+  Bell,
   Bot,
   CreditCard,
   House,
-  LifeBuoy,
   Palette,
+  Plug,
   Settings,
   ShieldCheck,
   Users,
@@ -12,7 +13,8 @@ import {
 } from 'lucide-react'
 import { type SidebarData } from '../types'
 
-// As the Blacksmith console: the work at the top, the account at the foot,
+// As the Blacksmith console: the work at the top (Support is Contact
+// Support in the Settings menu, Samuel 25 Nov 2026), the account at the foot,
 // no group headings. A section with more than one page opens its own second
 // sidebar (sections below).
 export const sidebarData: SidebarData = {
@@ -22,49 +24,57 @@ export const sidebarData: SidebarData = {
       items: [
         { title: 'Home', url: '/', icon: House },
         { title: 'Agents', url: '/agents', icon: Bot },
-        { title: 'Support', url: '/support', icon: LifeBuoy },
       ],
     },
     {
       title: 'Manage',
       place: 'bottom',
       items: [
-        { title: 'Team', url: '/team', icon: Users },
         { title: 'Staff', url: '/staff', icon: Wrench, staffOnly: true },
+        // Usage keeps its own button, but its pages sit in Settings
+        // (Samuel, 24 Nov 2026): the button opens Settings on Usage.
         {
-          title: 'Usage and billing',
+          title: 'Usage',
           url: '/usage',
           icon: BarChart3,
           match: ['/usage', '/billing'],
         },
+        // Opens the person's menu, as the Blacksmith console.
         {
           title: 'Settings',
           url: '/settings/security',
           icon: Settings,
-          match: ['/settings'],
+          match: ['/settings', '/team'],
+          menu: 'settings',
+        },
+        {
+          title: 'Notifications',
+          url: '/',
+          icon: Bell,
+          menu: 'notifications',
         },
       ],
     },
   ],
   sections: [
     {
-      title: 'Usage and billing',
-      paths: ['/usage', '/billing'],
+      title: 'Settings',
+      paths: ['/settings', '/usage', '/billing', '/team'],
       items: [
         { title: 'Usage', url: '/usage', icon: BarChart3 },
         { title: 'Billing', url: '/billing', icon: CreditCard },
-      ],
-    },
-    {
-      title: 'Settings',
-      paths: ['/settings'],
-      items: [
         {
           title: 'Sign-in and security',
           url: '/settings/security',
           icon: ShieldCheck,
         },
         { title: 'Appearance', url: '/settings/appearance', icon: Palette },
+        { title: 'Integrations', url: '/settings/integrations', icon: Plug },
+        // Team sits in Settings, as the Blacksmith console (Samuel, 25 Nov).
+        { title: 'Team', url: '/team', icon: Users },
+        // Each product's settings, under the product's own rail icon and
+        // name (Samuel, 25 Nov 2026).
+        { title: 'Agents', url: '/settings/agents', icon: Bot },
       ],
     },
   ],

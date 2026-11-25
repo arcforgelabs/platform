@@ -74,7 +74,7 @@ describe('SearchProvider and CommandMenu', () => {
     await expect.element(getByText('Dark')).toBeInTheDocument()
     await expect.element(getByText('System')).toBeInTheDocument()
     await expect
-      .element(getByRole('option', { name: 'Agents' }))
+      .element(getByRole('option', { name: 'Agents', exact: true }))
       .toBeInTheDocument()
   })
 
@@ -111,7 +111,9 @@ describe('SearchProvider and CommandMenu', () => {
 
     await openCommandPalette(screen)
 
-    await userEvent.click(screen.getByRole('option', { name: 'Agents' }))
+    await userEvent.click(
+      screen.getByRole('option', { name: 'Agents', exact: true })
+    )
 
     expect(mocks.navigate).toHaveBeenCalledWith({ to: '/agents' })
     await expect
@@ -125,7 +127,9 @@ describe('SearchProvider and CommandMenu', () => {
 
     await openCommandPalette(screen)
 
-    await userEvent.click(getByRole('option', { name: 'Billing', exact: true }))
+    await userEvent.click(
+      getByRole('option', { name: 'Settings Billing', exact: true })
+    )
 
     expect(mocks.navigate).toHaveBeenCalledWith({ to: '/billing' })
     await expect

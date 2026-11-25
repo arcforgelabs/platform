@@ -6,7 +6,7 @@ test.beforeEach(async ({ page }) => {
   })
 })
 
-test('invite and seat count survive stale navigation until reload', async ({
+test('an invite preview survives stale navigation until reload', async ({
   page,
 }) => {
   await page.goto('/team')
@@ -18,13 +18,10 @@ test('invite and seat count survive stale navigation until reload', async ({
     .getByRole('button', { name: 'Preview invite', exact: true })
     .click()
   await expect(
-    page.getByText('5 of 10 seats used.', { exact: true })
+    page.getByText('lifetime@invite.example', { exact: true })
   ).toBeVisible()
   await page.waitForTimeout(11_500)
-  // Billing sits in the Usage and billing section's own sidebar.
-  await page
-    .getByRole('link', { name: 'Usage and billing', exact: true })
-    .click()
+  // Team and Billing are both in the Settings second sidebar.
   await page.getByRole('link', { name: 'Billing', exact: true }).click()
   await page.getByRole('heading', { name: /^Billing/ }).waitFor()
   await page.getByRole('link', { name: 'Team', exact: true }).click()
@@ -32,13 +29,8 @@ test('invite and seat count survive stale navigation until reload', async ({
   await expect(
     page.getByText('lifetime@invite.example', { exact: true })
   ).toBeVisible()
-  await expect(
-    page.getByText('5 of 10 seats used.', { exact: true })
-  ).toBeVisible()
   await page.reload()
-  await expect(
-    page.getByText('4 of 10 seats used.', { exact: true })
-  ).toBeVisible()
+  await expect(page.getByText('Jordan Lee', { exact: true })).toBeVisible()
   await expect(
     page.getByText('lifetime@invite.example', { exact: true })
   ).toHaveCount(0)
@@ -63,10 +55,7 @@ test('model choice survives stale navigation and reopen until reload', async ({
   await page.waitForTimeout(11_500)
   await page.getByRole('link', { name: 'Team', exact: true }).click()
   await page.getByRole('heading', { name: /^Team/ }).waitFor()
-  // Billing sits in the Usage and billing section's own sidebar.
-  await page
-    .getByRole('link', { name: 'Usage and billing', exact: true })
-    .click()
+  // Team and Billing are both in the Settings second sidebar.
   await page.getByRole('link', { name: 'Billing', exact: true }).click()
   await settings.click()
   await page.waitForLoadState('networkidle')

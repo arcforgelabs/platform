@@ -113,6 +113,9 @@ export type Billing = {
   renews: string
   items: { name: string; detail: string; kind: 'included' | 'addon' }[]
   invoices: { id: string; date: string; items: string }[]
+  // The billing email and card on the Stripe customer, when known.
+  email?: string
+  card?: string
 }
 
 // Backups of each claw. Arc Forge holds the encryption key,

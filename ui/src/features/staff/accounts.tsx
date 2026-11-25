@@ -130,7 +130,7 @@ function Card({ a, admin }: { a: StaffAccount; admin: boolean }) {
   return (
     <article
       aria-label={`Account ${a.account.id}`}
-      className='space-y-5 rounded-xl border p-5'
+      className='space-y-5 rounded-lg border p-5'
     >
       <h2 className='text-lg font-semibold'>
         {a.account.name}{' '}

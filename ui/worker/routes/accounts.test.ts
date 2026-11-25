@@ -86,6 +86,65 @@ async function call(
   }
 }
 
+describe('an empty account', () => {
+  function withCreate() {
+    const { dir, accounts } = fakeDirectory()
+    const made: [string, string][] = []
+    ;(dir as { createAccount: unknown }).createAccount = async (
+      uid: string,
+      name: string
+    ) => {
+      made.push([uid, name])
+      return { id: 'cnew00', name, pending: true }
+    }
+    return { dir, accounts, made }
+  }
+
+  it('makes an account with no box, and the creator confirms by email', async () => {
+    const { dir, made } = withCreate()
+    const res = await call(dir, fakeOrders().orders, '/api/accounts', 'POST', {
+      name: ' Acme  Labs ',
+    })
+    expect(res?.status).toBe(201)
+    expect(await res?.json()).toEqual({
+      id: 'cnew00',
+      name: 'Acme Labs',
+      pending: true,
+    })
+    expect(made).toEqual([['u-1', 'Acme Labs']])
+  })
+
+  it('refuses a bad name, other fields, other methods and a full owner', async () => {
+    const { dir, accounts, made } = withCreate()
+    const o = fakeOrders().orders
+    expect(
+      (await call(dir, o, '/api/accounts', 'POST', { name: '<b>' }))?.status
+    ).toBe(400)
+    expect(
+      (
+        await call(dir, o, '/api/accounts', 'POST', {
+          name: 'Acme',
+          sku: 'personal',
+        })
+      )?.status
+    ).toBe(400)
+    expect((await call(dir, o, '/api/accounts', 'GET'))?.status).toBe(405)
+    for (let i = 0; i < MAX_OWNED; i++)
+      accounts.push({
+        id: `cown0${i}`,
+        name: `A ${i}`,
+        members: new Map([['u-1', 'owner']]),
+      })
+    expect(
+      (await call(dir, o, '/api/accounts', 'POST', { name: 'Acme' }))?.status
+    ).toBe(409)
+    expect(made).toHaveLength(0)
+    expect(
+      (await call(null, o, '/api/accounts', 'POST', { name: 'Acme' }))?.status
+    ).toBe(404)
+  })
+})
+
 describe('a first box (its account is made when it is paid)', () => {
   const buy = {
     request_id: ORDER,
@@ -196,12 +255,9 @@ describe('a first box (its account is made when it is paid)', () => {
     expect(await res?.json()).toEqual({ error: 'not connected' })
   })
 
-  it('has no route that makes only an account, and leaves other paths alone', async () => {
+  it('leaves other paths alone', async () => {
     const { dir } = fakeDirectory()
     const { orders } = fakeOrders()
-    expect(
-      await call(dir, orders, '/api/accounts', 'POST', { name: 'Acme' })
-    ).toBeNull()
     expect(await call(dir, orders, '/api/team', 'GET')).toBeNull()
     expect((await call(dir, orders, '/api/orders', 'PUT', buy))?.status).toBe(
       405

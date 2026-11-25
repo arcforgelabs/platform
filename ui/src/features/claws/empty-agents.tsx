@@ -32,7 +32,7 @@ export function EmptyAgents() {
         {ghosts.map((item) => (
           <div
             key={item}
-            className='rounded-xl bg-foreground/[0.03] max-sm:[&:nth-child(n+2)]:hidden sm:max-xl:[&:nth-child(n+3)]:hidden'
+            className='rounded-lg bg-foreground/[0.03] max-sm:[&:nth-child(n+2)]:hidden sm:max-xl:[&:nth-child(n+3)]:hidden'
           >
             <div className='grid h-36 place-items-center'>
               <PixelIcon
@@ -50,7 +50,7 @@ export function EmptyAgents() {
         ))}
       </div>
       <div className='absolute inset-0 grid place-items-center px-6'>
-        <div className='flex flex-col items-center gap-3 rounded-2xl bg-background/85 px-8 py-6 text-center shadow-[0_0_40px_24px_var(--background)] backdrop-blur-sm'>
+        <div className='flex flex-col items-center gap-3 rounded-lg bg-background/85 px-8 py-6 text-center shadow-[0_0_40px_24px_var(--background)] backdrop-blur-sm'>
           <div aria-hidden className='relative'>
             <PixelIcon
               name='lobster'

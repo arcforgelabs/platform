@@ -27,6 +27,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '../ui/dropdown-menu'
+import { NotificationsButton, SettingsMenu } from './settings-menu'
 import {
   type NavCollapsible,
   type NavItem,
@@ -48,6 +49,13 @@ export function NavGroup({ title, items, place }: NavGroupProps) {
           .filter((i) => staff || !i.staffOnly)
           .map((item) => {
             const key = `${item.title}-${item.url}`
+
+            if (item.menu === 'settings')
+              return (
+                <SettingsMenu key={key} active={checkIsActive(href, item)} />
+              )
+            if (item.menu === 'notifications')
+              return <NotificationsButton key={key} />
 
             if (!item.items)
               return <SidebarMenuLink key={key} item={item} href={href} />

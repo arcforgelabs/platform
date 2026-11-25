@@ -54,7 +54,7 @@ export function TwoStepNudge() {
         : 'Turn on two-step sign-in.'
 
   return (
-    <div className='mb-6 flex flex-wrap items-center gap-3 rounded-xl border p-4'>
+    <div className='mb-6 flex flex-wrap items-center gap-3 rounded-lg border p-4'>
       <ShieldCheck className='size-5 shrink-0' />
       <p className='min-w-0 flex-1 text-sm'>{text}</p>
       <div className='flex gap-2'>

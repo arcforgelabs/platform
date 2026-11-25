@@ -52,13 +52,25 @@ export function watchedChanges(events: unknown, portalId?: string): WatchedChang
   return [...byId.values()];
 }
 
-export function followUpMessage(change: WatchedChange): string {
+/** The default call-to-tasks prompt. A guiding prompt to workshop, not business rules:
+ *  the business's own workflows belong in Knowledge, and webhook.followUpPrompt replaces this text. */
+export const DEFAULT_FOLLOW_UP_PROMPT = [
+  "GOAL: Turn this call or note into the next steps a person must take, with the work already done where your tools allow it.",
+  "READ: the transcript if HubSpot gives one, hs_call_summary (HubSpot's summary with follow-up actions), the recap, and hs_call_body (the rep's notes). Also the linked contact, company and open deals. Stop if all are empty: another event comes when one lands.",
+  "KNOW: before you decide, recall what Knowledge holds about this customer and about how this business works. Follow it where it applies.",
+  "DO BY YOURSELF: prepare the work. Pick a free time from the owner's HubSpot meetings, write the talking points, the email text or the booking message, and find the right open deal.",
+  "DO NOT DO: send an email, an invite, a text or a quote; create or change a deal; change a contact. Draft these for the person instead.",
+  "MAKE: one HubSpot task for each real next step, at most 5, linked to the contact, company and deal. Body lines: Heard (a short quote), Done for you (the draft), To accept (the one step for the person), From call <id>. Due: the date said, else the next business day. Owner: the call owner.",
+  "NEW WORK WITH NO DEAL: a task with the draft deal fields (name, pipeline and stage from hs_pipelines, amount, close date).",
+  "NO REPEATS: if a note \"Tasks made from call <id>\" exists, add only what is new. After you create, write that note on the contact and deal.",
+  "REPORT: one line with the task subjects and anything you could not link.",
+].join("\n");
+
+export function followUpMessage(change: WatchedChange, prompt?: string): string {
   const tool = change.kind === "call" ? "hs_call_transcript" : "hs_notes (action get)";
   return [
-    `A HubSpot ${change.kind} changed: id ${change.objectId} (${change.reasons.join(", ")}).`,
-    `Follow the hubspot-inbound-triage skill. Read the ${change.kind} with ${tool} and its associated contact, company and deal.`,
-    "Use the transcript if HubSpot gives one; if not, use hs_call_body and hs_call_summary. Stop only if all three are empty: another event comes when one lands.",
-    "Before you create, look for a note \"Tasks made from call <id>\" on the contact or deal. If one exists, do not make the same tasks again; only add what is new.",
+    `A HubSpot ${change.kind} changed: id ${change.objectId} (${change.reasons.join(", ")}). Read it with ${tool}. Use the hubspot-inbound-triage skill for the tool steps.`,
+    prompt?.trim() || DEFAULT_FOLLOW_UP_PROMPT,
   ].join("\n");
 }
 

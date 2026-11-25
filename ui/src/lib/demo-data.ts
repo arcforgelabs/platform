@@ -74,6 +74,8 @@ export const demoUsage: Usage = {
 
 export const demoBilling: Billing = {
   plan: 'Business',
+  email: 'billing@acme.example',
+  card: 'Visa ••••4242',
   renews: '2026-12-01',
   items: [
     {
