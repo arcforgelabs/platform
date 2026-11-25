@@ -554,8 +554,10 @@ def count(stack: str, dest: str) -> int:
 def run(stack: str, want: tuple[int, int], dest: str) -> int:
     tofu(dest, stack, "init", "-input=false", "-lockfile=readonly", "-no-color")
     got = plan_counts(dest, stack)
-    if got[:2] != want:
-        raise Refused(f"the plan is {got[0]} add, {got[1]} change, no unlisted delete, not {want[0]}/{want[1]}")
+    allowed = ((1, 0), (1, 1)) if HOOKS_MODE else (want,)
+    if got[:2] not in allowed:
+        expected = " or ".join(f"{add}/{change}" for add, change in allowed)
+        raise Refused(f"the plan is {got[0]} add, {got[1]} change, no unlisted delete, not {expected}")
     # #1415: 0 0 saves only outputs (for example after an apply whose provider
     # erred once its changes were made); with no output change there is nothing to apply.
     if want == (0, 0) and not got[2]:
@@ -718,7 +720,7 @@ def main(argv: list[str]) -> int:
         stack, sha = argv[0], argv[1]
         want = (int(argv[2]), int(argv[3]))
     SOURCE_SHA = sha
-    if stack == SUPPORT_STACK and not counting and not repair and want != (0, 1):
+    if stack == SUPPORT_STACK and not counting and not repair and not hooks and want != (0, 1):
         raise SystemExit("support activation requires exactly 0 add, 1 change")
     if os.geteuid() != 0:
         raise SystemExit("run as root")

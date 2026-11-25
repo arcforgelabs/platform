@@ -901,6 +901,80 @@ class HooksApply(unittest.TestCase):
 
     stack = f"tofu/customers@box-{BOX}"
 
+    def test_c235hc_hooks_argv_reaches_the_root_gate_not_the_support_gate(self):
+        # #1790: the real hooks entrypoint shares a stack with support activation.
+        with patch.object(ra, "HOOKS_MODE", False), patch.object(ra.os, "geteuid", return_value=1000):
+            with self.assertRaisesRegex(SystemExit, "^run as root$"):
+                ra.main(["hooks", ra.SUPPORT_STACK, SHA])
+        for counts in (("1", "0"), ("1", "1"), ("0", "0")):
+            with self.subTest(counts=counts), self.assertRaisesRegex(SystemExit, "support activation requires"):
+                ra.main([ra.SUPPORT_STACK, SHA, *counts])
+
+    def run_c235hc(self, shown, second=None):
+        calls = []
+        plans = [shown, plan() if second is None else second]
+        def boundary(argv, **kwargs):
+            self.assertEqual(argv[:3], [ra.TOFU, "tofu", ra.SUPPORT_STACK])
+            self.assertEqual(kwargs["pass_fds"], (8,))
+            calls.append(argv[3:])
+            return subprocess.CompletedProcess(argv, 0, stdout=json.dumps(plans.pop(0)) if argv[3] == "show" else "")
+        def record(sha, path):
+            self.assertEqual((sha, path), (SHA, ra.APPLIED_DIR + "/customers@box-c235hc"))
+            calls.append(["floor"])
+        with patch.multiple(ra, HOOKS_MODE=True, SOURCE_SHA=SHA, STATE_LOCK=8,
+                            RS=types.SimpleNamespace(PATH="/usr/bin:/bin", record=record), create=True), \
+                patch.object(ra.subprocess, "run", side_effect=boundary):
+            try:
+                result = ra.run(ra.SUPPORT_STACK, (1, 1), "/unused")
+            except (ra.Refused, ra.Applied) as error:
+                result = error
+        return result, calls
+
+    def c235hc_plan(self, dns_only=False):
+        shown = copy.deepcopy(hooks_plan())
+        if dns_only:
+            shown["resource_changes"][1]["change"]["actions"] = ["no-op"]
+        for r in shown["resource_changes"]:
+            r["address"] = r["address"].replace("team_cloud", "team_server").replace(BOX, "c235hc")
+        shown["resource_changes"][0]["change"]["after"]["name"] = "c235hc-hooks.arcforge.space"
+        tunnel = shown["resource_changes"][1]["change"]
+        for value in (tunnel["before"], tunnel["after"]):
+            for rule in value["config"]["ingress"]:
+                if rule.get("hostname"):
+                    rule["hostname"] = rule["hostname"].replace(BOX, "c235hc")
+        return shown
+
+    def test_c235hc_hooks_apply_accepts_dns_only_and_retains_the_route_variant(self):
+        for dns_only in (True, False):
+            with self.subTest(dns_only=dns_only):
+                result, calls = self.run_c235hc(self.c235hc_plan(dns_only))
+                self.assertEqual(result, 0)
+                self.assertEqual([c[0] for c in calls], ["init", "plan", "show", "floor", "apply", "plan", "show"])
+                self.assertEqual(calls[4], ["apply", "-input=false", "-no-color", "reviewed.tfplan"])
+                self.assertFalse(any(c[0] == "plan" and any(a.startswith("-target") for a in c) for c in calls))
+
+    def test_c235hc_hooks_apply_refuses_empty_or_access_changes_and_checks_postplan(self):
+        bad = self.c235hc_plan(dns_only=True)
+        bad["resource_changes"].append(row(ra.SUPPORT_SSH, ["update"]))
+        for shown in (plan(), bad):
+            result, calls = self.run_c235hc(shown)
+            self.assertIsInstance(result, ra.Refused)
+            self.assertEqual([c[0] for c in calls], ["init", "plan", "show"])
+        result, calls = self.run_c235hc(self.c235hc_plan(dns_only=True), self.c235hc_plan(dns_only=True))
+        self.assertIsInstance(result, ra.Applied)
+        self.assertIn("second plan", str(result))
+
+    def test_batch15_patch_builds_exactly_the_tested_owner_from_immutable_batch13(self):
+        releases = FILES.parent / "releases"
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "files/platform-reviewed-apply"
+            target.parent.mkdir()
+            target.write_bytes((releases / "c235hc-gateway-batch-13/platform-reviewed-apply").read_bytes())
+            subprocess.run(["patch", "--batch", "--forward", "--fuzz=0", "-p1", "-i",
+                            str(releases / "c235hc-gateway-batch-15/release.patch")], cwd=directory, check=True,
+                           stdout=subprocess.PIPE)
+            self.assertEqual(target.read_bytes(), (FILES / "platform-reviewed-apply").read_bytes())
+
     def test_the_hooks_host_is_one_add_and_one_change(self):
         self.assertEqual(ra.hooks_counts(hooks_plan(), self.stack), (1, 1))
         self.assertEqual(ra.hooks_counts(plan(row(TUNNEL, ["no-op"])), self.stack), (0, 0))
