@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds the ClawRouter edge Worker that tofu/clawrouter-router/bundle/RELEASE
-# names, and proves the committed bundle is that build. Needs no token
-# (openclaw/clawrouter is public). Runs on a GitHub-hosted runner only:
+# names, with the patches in tofu/clawrouter-router/patches, and proves the
+# committed bundle is that build. Needs no token (openclaw/clawrouter is
+# public). Runs on a GitHub-hosted runner only:
 # never on the gateway or a workstation with keys, where pnpm and upstream's
 # build scripts would run beside them (arcforge-proof).
 #   scripts/clawrouter/check-bundle.sh [bundle-dir] [out-dir]
@@ -19,15 +20,35 @@ repo="$(value repo)"
 tag="$(value tag)"
 commit="$(value commit)"
 [[ "$repo" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || { echo "bad repo in RELEASE" >&2; exit 1; }
-[[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "bad tag in RELEASE" >&2; exit 1; }
+# tag=main: a reviewed commit of upstream main that no release tags yet.
+[[ "$tag" =~ ^(v[0-9]+\.[0-9]+\.[0-9]+|main)$ ]] || { echo "bad tag in RELEASE" >&2; exit 1; }
 [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "bad commit in RELEASE" >&2; exit 1; }
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 git clone --quiet --filter=blob:none --no-checkout "https://github.com/$repo.git" "$work/src"
-[ "$(git -C "$work/src" rev-parse "refs/tags/$tag^{commit}")" = "$commit" ] \
-  || { echo "$tag of $repo is not $commit" >&2; exit 1; }
+if [ "$tag" = main ]; then
+  # Only a commit on upstream main: never a fork, branch or pull request head.
+  git -C "$work/src" merge-base --is-ancestor "$commit" refs/remotes/origin/main \
+    || { echo "$commit is not on main of $repo" >&2; exit 1; }
+else
+  [ "$(git -C "$work/src" rev-parse "refs/tags/$tag^{commit}")" = "$commit" ] \
+    || { echo "$tag of $repo is not $commit" >&2; exit 1; }
+fi
 git -C "$work/src" -c advice.detachedHead=false checkout --quiet "$commit"
+
+# Our own reviewed changes to upstream source, in name order: model rows that
+# upstream does not have yet, with the supplier's list price (a hard-cap
+# policy budget refuses a model with no price). Each patch must apply cleanly.
+patches="$(dirname "$bundle")/patches"
+if [ -d "$patches" ]; then
+  for patch in $(find "$patches" -maxdepth 1 -type f -name '*.patch' | LC_ALL=C sort); do
+    git -C "$work/src" apply --check "$(realpath "$patch")" \
+      || { echo "$patch does not apply to $repo $commit" >&2; exit 1; }
+    git -C "$work/src" apply "$(realpath "$patch")"
+    echo "applied $(basename "$patch")"
+  done
+fi
 
 # The checked-in wrangler config with no routes: tofu owns the custom domain
 # and every binding. Upstream's build hook makes the provider snapshot and

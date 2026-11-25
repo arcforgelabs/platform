@@ -7,6 +7,7 @@ import {
   actionUrl,
   useMeAccount,
   connectMeAccount,
+  NeedAccountSignIn,
   useSignOutDevice,
   useUnlink,
 } from '@/lib/me-account-api'
@@ -296,13 +297,14 @@ function Account({ a }: { a: MeAccount }) {
 export function SettingsSecurity() {
   const { done } = route.useSearch()
   const navigate = route.useNavigate()
-  const { data, isError, isPending } = useMeAccount()
+  const { data, error, isError, isPending } = useMeAccount()
+  const signIn = error instanceof NeedAccountSignIn
 
   useEffect(() => {
     if (!done) return
     if (done === 'success') toast.success(shown.success)
     else if (done === 'cancelled') toast(shown.cancelled)
-    else toast.error(shown[done])
+    else if (done !== 'sign-in') toast.error(shown[done])
     void navigate({ search: {}, replace: true })
   }, [done, navigate])
 
@@ -313,12 +315,25 @@ export function SettingsSecurity() {
     >
       {data ? (
         <Account a={data} />
+      ) : signIn ? (
+        <div className='space-y-3'>
+          <p className='text-sm text-muted-foreground'>
+            To see your sign-in settings, confirm it is you.
+          </p>
+          <Button size='sm' onClick={() => connectMeAccount({ ask: true })}>
+            Confirm it is you
+          </Button>
+        </div>
       ) : isError ? (
         <div className='space-y-3'>
           <p className='text-sm text-muted-foreground'>
             Your sign-in settings are not available right now.
           </p>
-          <Button variant='outline' size='sm' onClick={connectMeAccount}>
+          <Button
+            variant='outline'
+            size='sm'
+            onClick={() => connectMeAccount()}
+          >
             Try again
           </Button>
         </div>

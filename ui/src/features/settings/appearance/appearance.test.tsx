@@ -37,11 +37,20 @@ describe('Appearance', () => {
     await expect
       .element(s.getByRole('radio', { name: /OpenClaw picture/ }))
       .toBeDisabled()
+    await expect
+      .element(s.getByRole('tab', { name: 'Drift' }))
+      .not.toBeInTheDocument()
     await userEvent.click(s.getByRole('radio', { name: 'ASCII art' }))
     await expect
       .element(s.getByRole('radio', { name: 'ASCII art' }))
       .toHaveAttribute('aria-checked', 'true')
     expect(localStorage.getItem('agent-picture')).toBe('ascii')
-    localStorage.removeItem('agent-picture')
+    // ASCII blobs can drift.
+    await userEvent.click(s.getByRole('tab', { name: 'Drift' }))
+    expect(localStorage.getItem('agent-picture-blobs')).toBe('drift')
+    await userEvent.click(s.getByRole('tab', { name: 'Still' }))
+    await userEvent.click(s.getByRole('radio', { name: 'Pixel art' }))
+    for (const key of ['agent-picture', 'agent-picture-blobs'])
+      localStorage.removeItem(key)
   })
 })

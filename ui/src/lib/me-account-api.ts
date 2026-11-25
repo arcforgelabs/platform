@@ -56,6 +56,13 @@ const demoAccount: MeAccount = {
   ],
 }
 
+// The page needs a fresh Keycloak sign-in: it shows a button for it.
+export class NeedAccountSignIn extends Error {
+  constructor() {
+    super('Keycloak sign-in needed')
+  }
+}
+
 const CONNECT_KEY = 'me-account-connect'
 const CONNECT_WAIT = 2 * 60 * 1000
 
@@ -85,10 +92,11 @@ function clearConnect() {
   }
 }
 
-// The button on the page: start the trip by hand, once.
-export function connectMeAccount() {
+// The button on the page: start the trip by hand, once. ask: open the
+// sign-in page when Keycloak has no session.
+export function connectMeAccount(opts: { ask?: boolean } = {}) {
   markConnect()
-  window.location.assign(`${BASE}/connect`)
+  window.location.assign(`${BASE}/connect${opts.ask ? '?ask=1' : ''}`)
 }
 
 export function useMeAccount() {
@@ -110,10 +118,17 @@ export function useMeAccount() {
         // sign-in pages are signed in as another person), going again loops
         // the page without end (Samuel, 24 Nov 2026). Then show the error
         // and let the person start again by hand.
-        if (connect?.startsWith('/api/me/account/') && !connectedRecently()) {
-          markConnect()
-          window.location.assign(connect)
-          return new Promise<MeAccount>(() => {})
+        if (connect?.startsWith('/api/me/account/')) {
+          if (!connectedRecently()) {
+            markConnect()
+            window.location.assign(connect)
+            return new Promise<MeAccount>(() => {})
+          }
+          // Not an ApiError: a 401 ApiError means the Access session ended,
+          // and the app then reloads or shows the signed-out page
+          // (session.ts). Here only the Keycloak token is missing, and the
+          // page asks with a button.
+          throw new NeedAccountSignIn()
         }
       }
       if (!res.ok) throw new ApiError(res.status)
@@ -121,6 +136,8 @@ export function useMeAccount() {
       return (await res.json()) as MeAccount
     },
     staleTime: 60 * 1000,
+    // A refetch on focus could start the trip again and reload the page.
+    refetchOnWindowFocus: false,
   })
 }
 

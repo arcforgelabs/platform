@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { cn } from '@/lib/utils'
 
 // A density ramp from empty to full. One ramp, one colour and one font keep
@@ -27,14 +27,15 @@ function random(seed: number) {
 }
 
 // Three waves and one soft light, all from the seed, give a contour field.
-export function asciiArt(seed: string, cols: number, rows: number) {
+// Step t moves each wave by its own amount, so the blobs drift.
+export function asciiArt(seed: string, cols: number, rows: number, t = 0) {
   const r = random(hash(seed))
   const waves = Array.from({ length: 3 }, () => ({
     fx: 0.05 + r() * 0.18,
     fy: 0.12 + r() * 0.35,
     phase: r() * Math.PI * 2,
     angle: r() * Math.PI,
-  }))
+  })).map((w, i) => ({ ...w, phase: w.phase + t * 0.35 * (0.6 + i * 0.35) }))
   const lx = 0.3 + r() * 0.4
   const ly = 0.35 + r() * 0.3
   const lines: string[] = []
@@ -58,18 +59,36 @@ export function asciiArt(seed: string, cols: number, rows: number) {
   return lines.join('\n')
 }
 
+const STEP = 450 // ms per drift step: stepped, never smooth
+
 export function AsciiArt({
   seed,
   cols = 72,
   rows = 14,
+  drift = false,
   className,
 }: {
   seed: string
   cols?: number
   rows?: number
+  // Move the blobs one step every 450 ms. Reduced motion keeps them still.
+  drift?: boolean
   className?: string
 }) {
-  const art = useMemo(() => asciiArt(seed, cols, rows), [seed, cols, rows])
+  const [t, setT] = useState(0)
+  useEffect(() => {
+    if (!drift) return
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
+    const id = window.setInterval(() => {
+      if (!document.hidden) setT((n) => n + 1)
+    }, STEP)
+    return () => window.clearInterval(id)
+  }, [drift])
+  const step = drift ? t : 0
+  const art = useMemo(
+    () => asciiArt(seed, cols, rows, step),
+    [seed, cols, rows, step]
+  )
   return (
     <pre
       aria-hidden

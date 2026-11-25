@@ -26,6 +26,10 @@ const table: Record<Permission, Record<Role, boolean>> = {
   'local-gateways.manage': { owner: true, admin: false, member: false },
   'boxes.backups.manage': { owner: true, admin: true, member: false },
   'boxes.devices.manage': { owner: true, admin: true, member: false },
+  'boxes.settings.manage': { owner: true, admin: true, member: false },
+  'boxes.appearance.manage': { owner: true, admin: true, member: false },
+  'support.tickets': { owner: true, admin: true, member: true },
+  'boxes.tickets.manage': { owner: true, admin: true, member: false },
   'signin.manage': { owner: true, admin: false, member: false },
   'billing.manage': { owner: true, admin: false, member: false },
 }

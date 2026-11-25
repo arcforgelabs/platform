@@ -73,9 +73,9 @@ Discover live IDs instead of guessing.
 | `hs_tasks` | tasks, including complete |
 | `hs_emails` | logged emails |
 | `hs_calls` | calls |
-| `hs_call_transcript` | one call with its links and its transcript when HubSpot gives one |
+| `hs_call_transcript` | one call with its links, HubSpot's call recap, and its transcript when HubSpot gives one |
 | `hs_meetings` | meetings |
-| `hs_associations` | list / create / delete |
+| `hs_associations` | list / create / delete; without `associationTypeId` it picks the right link type, or HubSpot's default link |
 | `hs_pipelines` | list / get / create |
 | `hs_properties` | list / get / create |
 | `hs_owners` | list / get |

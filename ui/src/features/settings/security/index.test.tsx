@@ -48,8 +48,9 @@ describe('Sign-in and security page', () => {
   })
 
   it('does not go to the sign-in pages again after a trip that came back with no token', async () => {
-    // The trip just went and came back with ?done=error (Samuel, 24 Nov
-    // 2026: the page reloaded without end).
+    // The trip just went and came back with no Keycloak session (Samuel,
+    // 24 Nov 2026: the page reloaded without end, then Settings opened the
+    // sign-in page). The page asks with a button instead.
     sessionStorage.setItem('me-account-connect', String(Date.now()))
     vi.stubGlobal(
       'fetch',
@@ -60,14 +61,12 @@ describe('Sign-in and security page', () => {
         )
       )
     )
-    const s = await renderRoute('/settings/security?done=error', {})
+    const s = await renderRoute('/settings/security?done=sign-in', {})
     await expect
-      .element(
-        s.getByText('Your sign-in settings are not available right now.')
-      )
+      .element(s.getByText('To see your sign-in settings, confirm it is you.'))
       .toBeVisible()
     await expect
-      .element(s.getByRole('button', { name: 'Try again' }))
+      .element(s.getByRole('button', { name: 'Confirm it is you' }))
       .toBeVisible()
   })
 

@@ -30,8 +30,11 @@ ensure-box (the order runner calls it at stage 8, before the box's role run):
   3. PUT /v1/admin/policies/box_<box id>: the providers and models of the
      reviewed template in catalogue/router.json (box_template; no policy in
      the router console), tenant = the
-     account, a monthly budget in microUSD, budgetMode reserve (a hard stop;
-     soft fails open), no retained request content;
+     account, a monthly budget in microUSD, budgetMode soft (upstream's
+     default; Samuel 24 Nov 2026: reserve refuses dictation uploads and
+     unpriced models before the call, soft checks the box total beside each
+     call and can go over by the calls in flight), no retained request
+     content;
      An existing box policy keeps every other field (daily and weekly caps,
      fixed tariff, token role, routing): a full PUT clears what it omits.
   4. one proxy key box_<box id>_key for that policy. The router reads a key
@@ -262,7 +265,7 @@ def box_policy(template: dict, box: str, account: str, budget: int, old: dict | 
         "models": models,
         "tenantId": account,
         "monthlyBudgetMicros": budget,
-        "budgetMode": "reserve",
+        "budgetMode": "soft",
         "budgetScope": "policy",
         "retainRequestContent": False,
         "limitHint": f"Box {box}: the plan's monthly model allowance is used. It resets on the 1st (UTC).",

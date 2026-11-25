@@ -159,6 +159,23 @@ describe('the account page acts as the person', () => {
     )
   })
 
+  it('comes back to the page, not the sign-in page, when only opening it finds no Keycloak session', async () => {
+    const go = await call('/api/me/account/connect')
+    const state = new URL(go.headers.get('location')!).searchParams.get('state')
+    const back = await call(
+      `/api/me/account/done?state=${state}&error=login_required`,
+      { headers: { cookie: jar(go) } }
+    )
+    expect(back.headers.get('location')).toBe('/settings/security?done=sign-in')
+  })
+
+  it('opens the sign-in page when the person asks', async () => {
+    const res = await call('/api/me/account/connect?ask=1')
+    const to = new URL(res.headers.get('location')!)
+    expect(to.searchParams.has('prompt')).toBe(false)
+    expect(to.searchParams.get('login_hint')).toBe('me@example.com')
+  })
+
   it('starts each change as a Keycloak action, and nothing else', async () => {
     const want: Record<string, string> = {
       'add=name': 'UPDATE_PROFILE',

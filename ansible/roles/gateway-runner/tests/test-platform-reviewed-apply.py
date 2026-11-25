@@ -577,6 +577,24 @@ class RoboForgeOutputRepair(unittest.TestCase):
                 self.assertEqual(result, 0)
                 self.assertTrue(recorded)
 
+    def test_restores_server_id_when_the_saved_output_has_no_such_field(self):
+        # Job 20261124T211810Z-ce6177e8: the saved c235hc output had no server_id key at all.
+        shown = self.with_after_field("hooks_hostname", "")
+        del shown["output_changes"]["gateways"]["before"]["c235hc"]["server_id"]
+        result, calls, recorded = self.run_fixture(
+            [shown, self.with_after_field("hooks_hostname", "", repaired=True)])
+        self.assertEqual(result, 0)
+        self.assertTrue(recorded)
+
+    def test_refuses_a_wrong_server_id_when_the_saved_output_has_no_such_field(self):
+        shown = self.shown()
+        del shown["output_changes"]["gateways"]["before"]["c235hc"]["server_id"]
+        shown["output_changes"]["gateways"]["after"]["c235hc"]["server_id"] = "wrong"
+        result, calls, recorded = self.run_fixture([shown])
+        self.assertIsInstance(result, ra.Refused)
+        self.assertIn("server_id differs", str(result))
+        self.assertFalse(recorded)
+
     def test_names_the_output_field_that_breaks_the_repair(self):
         removed = self.shown()
         del removed["output_changes"]["gateways"]["after"]["c235hc"]["linode_id"]
