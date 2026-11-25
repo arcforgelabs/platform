@@ -1,0 +1,1 @@
+import{a as e}from"./index-zUF-KS2Y.js";var t=e;export{t as component};
