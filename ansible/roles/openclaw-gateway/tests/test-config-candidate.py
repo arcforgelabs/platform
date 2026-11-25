@@ -87,6 +87,18 @@ class ConfigCandidate(unittest.TestCase):
         self.assertLess(calls.index(validations[1]), next(i for i, c in enumerate(calls) if c.startswith('gateway stop')))
         self.assertEqual(leftovers, [])
 
+    def test_the_same_settings_in_another_key_order_are_not_rewritten(self):
+        # Deploy #1828: the check predicted a write that only reordered keys.
+        _, first, _, _ = self.run_setup('accept')
+        reordered = json.loads(json.dumps(first, sort_keys=True))
+        reordered = dict(reversed(list(reordered.items())))
+        result, written, calls, leftovers = self.run_setup('accept', reordered)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(written, first)
+        self.assertFalse(any(c.startswith('gateway') for c in calls), calls)
+        self.assertRegex(result.stdout, r'Write the recommended setup in one write[^\n]*\*+\nskipping')
+        self.assertEqual(leftovers, [])
+
     def test_a_rejected_config_stops_nothing_and_writes_nothing(self):
         start = {'plugins': {'entries': {'unrelated-test-plugin': {'enabled': True}}}}
         result, written, calls, leftovers = self.run_setup('reject-all', start)
