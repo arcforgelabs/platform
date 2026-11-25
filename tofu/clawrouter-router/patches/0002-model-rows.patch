@@ -1,8 +1,8 @@
 diff --git a/providers/baseten.provider.yaml b/providers/baseten.provider.yaml
-index 19b8354..c8d0fe9 100644
+index 19b8354..cbce81f 100644
 --- a/providers/baseten.provider.yaml
 +++ b/providers/baseten.provider.yaml
-@@ -63,6 +63,48 @@ models:
+@@ -63,6 +63,78 @@ models:
              sources: [https://docs.baseten.co/inference/model-apis/overview, https://docs.baseten.co/inference/model-apis/vision]
              checkedAt: "2026-11-03"
              input: [text, image]
@@ -47,6 +47,36 @@ index 19b8354..c8d0fe9 100644
 +        cachedInputMicrosPerMillion: 7000
 +        outputMicrosPerMillion: 1200000
 +        maxInputTokens: 1048576
++        defaultMaxOutputTokens: 262144
++    # Arc Forge build overlay (tofu/clawrouter-router/patches): Kimi K3.1 Pro
++    # on Baseten Model APIs, with Baseten's list price.
++    - id: baseten/moonshotai/Kimi-K3.1-Pro
++      displayName: "Kimi K3.1 Pro"
++      upstream: moonshotai/Kimi-K3.1-Pro
++      capabilities: [llm.chat]
++      supportedReasoningEfforts: [none, low, medium, high, max]
++      requestParameters:
++        chat_completions:
++          sources: [https://docs.baseten.co/inference/model-apis/reasoning, https://docs.baseten.co/inference/model-apis/overview]
++          checkedAt: "2026-11-25"
++          toolCalling: supported
++          defaultReasoningEffort: high
++      nativeCapabilities:
++        version: clawrouter.native-capabilities.v1
++        endpoints:
++          chat_completions:
++            sources: [https://docs.baseten.co/inference/model-apis/overview, https://docs.baseten.co/inference/model-apis/vision]
++            checkedAt: "2026-11-25"
++            input: [text, image, video]
++      pricingRef: baseten-kimi-k3.1-pro-2026-11-25
++      pricing:
++        effectiveAt: "2026-11-25"
++        checkedAt: "2026-11-25"
++        source: https://www.baseten.co/pricing/
++        inputMicrosPerMillion: 2000000
++        cachedInputMicrosPerMillion: 200000
++        outputMicrosPerMillion: 10000000
++        maxInputTokens: 1000000
 +        defaultMaxOutputTokens: 262144
      - id: baseten/deepseek-ai/DeepSeek-V4-Pro-0813
        displayName: "DeepSeek V4 Pro (0813)"
