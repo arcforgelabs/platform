@@ -1,0 +1,101 @@
+import { useState } from 'react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { Pencil } from 'lucide-react'
+import { toast } from 'sonner'
+import { type Claw, demo, sendJson } from '@/lib/api'
+import { cn } from '@/lib/utils'
+
+// Save the agent's name for everyone on the box (worker/routes/
+// appearance.ts). A blank name goes back to the inventory name.
+function useRename(claw: Claw) {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: async (label: string) => {
+      const saved = demo
+        ? label.trim() || claw.name
+        : (
+            await sendJson<{ label: string }>(
+              'PUT',
+              `/api/claws/${encodeURIComponent(claw.name)}/label`,
+              { label: label.trim() || null }
+            )
+          ).label
+      client.setQueryData<Claw[]>(['claws'], (all) =>
+        all?.map((c) => (c.name === claw.name ? { ...c, label: saved } : c))
+      )
+      return saved
+    },
+    onSuccess: (saved) => toast.success(`Renamed to ${saved}.`),
+    onError: (e: Error) => toast.error(e.message),
+  })
+}
+
+// The agent's name on its card. An Owner or Admin sees a pencil on hover
+// and renames the agent in place (Samuel, 25 Nov 2026): Enter or leaving
+// the field saves, Escape cancels. The name shows exactly as written.
+export function AgentName({
+  claw,
+  canRename,
+  className,
+}: {
+  claw: Claw
+  canRename: boolean
+  className?: string
+}) {
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState(claw.label)
+  const rename = useRename(claw)
+  const save = () => {
+    setEditing(false)
+    if (draft.trim() !== claw.label) rename.mutate(draft)
+  }
+
+  if (editing)
+    return (
+      <input
+        autoFocus
+        aria-label={`Name of ${claw.label}`}
+        value={draft}
+        maxLength={60}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={save}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') save()
+          if (e.key === 'Escape') {
+            setDraft(claw.label)
+            setEditing(false)
+          }
+        }}
+        className={cn(
+          'relative z-[2] min-w-0 flex-1 rounded-md border border-input bg-background px-1.5 py-0.5 leading-tight font-normal text-strong outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
+          className
+        )}
+      />
+    )
+
+  return (
+    <span className='group/name flex min-w-0 items-center gap-1.5'>
+      <h3
+        className={cn(
+          'min-w-0 truncate leading-tight font-normal text-strong',
+          className
+        )}
+      >
+        {claw.label}
+      </h3>
+      {canRename && (
+        <button
+          type='button'
+          aria-label={`Rename ${claw.label}`}
+          onClick={() => {
+            setDraft(claw.label)
+            setEditing(true)
+          }}
+          className='relative z-[2] flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity outline-none group-hover/name:opacity-100 hover:bg-accent hover:text-strong focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/50'
+        >
+          <Pencil className='size-3.5' />
+        </button>
+      )}
+    </span>
+  )
+}

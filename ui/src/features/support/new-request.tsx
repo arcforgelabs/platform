@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Plus } from 'lucide-react'
-import { useClaws } from '@/lib/api'
+import { type Claw, useClaws } from '@/lib/api'
 import { useCreateTicket } from '@/lib/support-api'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -24,28 +24,76 @@ export function NewRequest() {
           <Plus /> New request
         </Button>
       </SheetTrigger>
-      <SheetContent className='w-full overflow-y-auto sm:max-w-md'>
-        <SheetHeader>
-          <SheetTitle>New support request</SheetTitle>
-          <SheetDescription>
-            Arc Forge support reads it and answers here. Do not enter passwords
-            or keys.
-          </SheetDescription>
-        </SheetHeader>
-        <div className='px-4 pb-4'>
-          {open && <RequestForm done={() => setOpen(false)} />}
-        </div>
-      </SheetContent>
+      <RequestSheet open={open} done={() => setOpen(false)} />
     </Sheet>
   )
 }
 
-function RequestForm({ done }: { done: () => void }) {
+// Contact support, from an agent card's menu (Samuel, 25 Nov 2026): the same
+// form, about this one agent. The ticket stores the agent's box ID and the
+// account, so staff see which box needs help. Access for staff is not set
+// here.
+export function ContactSupport({
+  agent,
+  open,
+  onOpenChange,
+  onCloseAutoFocus,
+}: {
+  agent: Claw
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  onCloseAutoFocus?: (e: Event) => void
+}) {
+  return (
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      <RequestSheet
+        open={open}
+        agent={agent}
+        done={() => onOpenChange(false)}
+        onCloseAutoFocus={onCloseAutoFocus}
+      />
+    </Sheet>
+  )
+}
+
+function RequestSheet({
+  open,
+  agent,
+  done,
+  onCloseAutoFocus,
+}: {
+  open: boolean
+  agent?: Claw
+  done: () => void
+  onCloseAutoFocus?: (e: Event) => void
+}) {
+  return (
+    <SheetContent
+      className='w-full overflow-y-auto sm:max-w-md'
+      onCloseAutoFocus={onCloseAutoFocus}
+    >
+      <SheetHeader>
+        <SheetTitle>
+          {agent ? 'Contact support' : 'New support request'}
+        </SheetTitle>
+        <SheetDescription>
+          Arc Forge support reads it and answers on the Support page. Do not
+          enter passwords or keys.
+        </SheetDescription>
+      </SheetHeader>
+      <div className='px-4 pb-4'>
+        {open && <RequestForm agent={agent} done={done} />}
+      </div>
+    </SheetContent>
+  )
+}
+
+function RequestForm({ agent, done }: { agent?: Claw; done: () => void }) {
   const claws = useClaws()
   const create = useCreateTicket()
-  const [title, setTitle] = useState('')
+  const [title, setTitle] = useState(agent ? `Help with ${agent.label}` : '')
   const [body, setBody] = useState('')
-  const [box, setBox] = useState('')
+  const [box, setBox] = useState(agent?.name ?? '')
   const ready = title.trim() && body.trim()
   return (
     <form
@@ -77,22 +125,32 @@ function RequestForm({ done }: { done: () => void }) {
           onChange={(e) => setBody(e.target.value)}
         />
       </div>
-      <div className='space-y-2'>
-        <Label htmlFor='support-claw'>Agent</Label>
-        <select
-          id='support-claw'
-          className='block w-full rounded-md border bg-background p-2'
-          value={box}
-          onChange={(e) => setBox(e.target.value)}
-        >
-          <option value=''>Not about one agent</option>
-          {(claws.data ?? []).map((c) => (
-            <option key={c.name} value={c.name}>
-              {c.label}
-            </option>
-          ))}
-        </select>
-      </div>
+      {agent ? (
+        <div className='space-y-1 rounded-md border bg-muted/40 p-3'>
+          <p className='text-xs text-muted-foreground'>About this agent</p>
+          <p className='font-medium text-strong'>{agent.label}</p>
+          <p className='font-mono text-xs text-muted-foreground'>
+            {new URL(agent.url).host}
+          </p>
+        </div>
+      ) : (
+        <div className='space-y-2'>
+          <Label htmlFor='support-claw'>Agent</Label>
+          <select
+            id='support-claw'
+            className='block w-full rounded-md border bg-background p-2'
+            value={box}
+            onChange={(e) => setBox(e.target.value)}
+          >
+            <option value=''>Not about one agent</option>
+            {(claws.data ?? []).map((c) => (
+              <option key={c.name} value={c.name}>
+                {c.label}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
       {create.error && (
         <p role='alert' className='text-sm text-destructive'>
           {create.error.message}

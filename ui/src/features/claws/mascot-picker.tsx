@@ -35,12 +35,13 @@ function useSetMascot(claw: Claw) {
         )
       )
     },
-    onSuccess: () => toast.success(`Mascot changed for ${claw.label}.`),
+    onSuccess: () => toast.success(`Avatar changed for ${claw.label}.`),
     onError: (e: Error) => toast.error(e.message),
   })
 }
 
-// Change mascot, from the agent card's menu (Samuel, 24 Nov 2026): the 20
+// Change avatar (Samuel, 25 Nov 2026: the word GitHub, Slack and Discord
+// use; was Change mascot), from the agent card's menu (Samuel, 24 Nov 2026): the 20
 // mascots in the card's pixel style. A click saves and closes.
 export function MascotPicker({
   claw,
@@ -62,14 +63,14 @@ export function MascotPicker({
         onCloseAutoFocus={onCloseAutoFocus}
       >
         <DialogHeader>
-          <DialogTitle>Change mascot — {claw.label}</DialogTitle>
+          <DialogTitle>Change avatar — {claw.label}</DialogTitle>
           <DialogDescription>
-            Everyone on this agent sees the new mascot.
+            Everyone on this agent sees the new avatar.
           </DialogDescription>
         </DialogHeader>
         <div
           role='radiogroup'
-          aria-label='Mascot'
+          aria-label='Avatar'
           className='grid grid-cols-4 gap-2 sm:grid-cols-5'
         >
           {names.map((name) => {

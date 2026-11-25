@@ -38,7 +38,7 @@ import { EmptyAgents } from './empty-agents'
 import { TwoStepNudge } from './two-step-nudge'
 
 type View = 'cards' | 'list'
-type Filter = 'all' | 'online' | 'offline'
+type Filter = 'all' | 'online' | 'offline' | 'unknown'
 const VIEW_KEY = 'agents-view'
 
 function savedView(): View {
@@ -213,13 +213,11 @@ function Agents({
     matches(search, c.label, c.name, new URL(c.url).host)
   )
   const online = found.filter((c) => c.status === 'online').length
-  const shown = found.filter((c) =>
-    filter === 'all'
-      ? true
-      : filter === 'online'
-        ? c.status === 'online'
-        : !!c.status && c.status !== 'online'
-  )
+  // An agent with no status has not reported one: not offline, but
+  // Unknown (Samuel, 25 Nov 2026: All 2 with Online 0 and Offline 0).
+  const stateOf = (c: Claw): Filter =>
+    !c.status ? 'unknown' : c.status === 'online' ? 'online' : 'offline'
+  const shown = found.filter((c) => filter === 'all' || stateOf(c) === filter)
   return (
     <>
       <StatusChips
@@ -228,9 +226,8 @@ function Agents({
         counts={{
           all: found.length,
           online,
-          // An agent with no status has not reported one: not offline.
-          offline: found.filter((c) => c.status && c.status !== 'online')
-            .length,
+          offline: found.filter((c) => stateOf(c) === 'offline').length,
+          unknown: found.filter((c) => stateOf(c) === 'unknown').length,
         }}
       />
       {found.length === 0 ? (
@@ -239,7 +236,11 @@ function Agents({
         <EmptyState
           item='ghost'
           shape='cards'
-          title={`No agents are ${filter} now`}
+          title={
+            filter === 'unknown'
+              ? 'Every agent has reported its status'
+              : `No agents are ${filter} now`
+          }
         />
       ) : view === 'list' ? (
         <ClawList claws={shown} />
@@ -269,6 +270,16 @@ function StatusChips({
     { key: 'all', label: 'All' },
     { key: 'online', label: 'Online', dot: 'bg-ok' },
     { key: 'offline', label: 'Offline', dot: 'bg-warn' },
+    // Shown only while some agent has no status yet.
+    ...(counts.unknown > 0 || filter === 'unknown'
+      ? [
+          {
+            key: 'unknown' as const,
+            label: 'Unknown',
+            dot: 'bg-muted-foreground/60',
+          },
+        ]
+      : []),
   ]
   return (
     <div className='mb-4 flex flex-wrap gap-2' role='group' aria-label='Status'>
