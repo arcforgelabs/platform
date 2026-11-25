@@ -316,9 +316,10 @@ function RenameAccount({
     onSuccess: () => {
       setDraft(null)
       onError('')
-      return client.invalidateQueries({
-        queryKey: ['staff-account', account.id],
-      })
+      return Promise.all([
+        client.invalidateQueries({ queryKey: ['staff-account', account.id] }),
+        client.invalidateQueries({ queryKey: ['staff-search'] }),
+      ])
     },
     onError: (e: Error) => onError(e.message),
   })

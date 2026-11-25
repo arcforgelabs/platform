@@ -1315,6 +1315,7 @@ __name(withAppearances, "withAppearances");
 var MATRIX = {
   "account.read": ["owner", "admin", "member"],
   "account.close": ["owner"],
+  "account.rename": ["owner", "admin"],
   "members.read": ["owner", "admin", "member"],
   "members.invite": ["owner", "admin"],
   "members.remove": ["owner", "admin"],
@@ -23774,6 +23775,15 @@ var KeycloakDirectory = class _KeycloakDirectory {
         "take rule"
       );
   }
+  // The name the customer sees; the stored name keeps its " (<ID>)" tail.
+  async renameAccount(accountId, name) {
+    const org = await this.mustOrg(accountId);
+    const stored = `${name} (${org.alias})`;
+    if (org.name === stored) return;
+    const res = await this.call("PUT", `/${org.id}`, { ...org, name: stored });
+    if (res.status === 409) throw new ConflictError("that name is taken");
+    await this.ok(res, "rename account");
+  }
   async createAccount(uid, name) {
     const clean = name.trim().replace(/\s+/g, " ").slice(0, 80);
     if (!clean) throw new ConflictError("name is empty");
@@ -24101,6 +24111,60 @@ function randomBytes(n) {
 }
 __name(randomBytes, "randomBytes");
 
+// worker/staff.ts
+var SUPPORT_GROUP = "staff/support";
+var STEP_UP_PREFIX = "/api/staff/high/";
+var STEP_UP_SECONDS = 15 * 60;
+var SKEW_SECONDS = 60;
+function stepUpFresh(identity, now = Date.now()) {
+  const t = identity.authTime;
+  if (!t || !identity.amr?.includes("hwk")) return false;
+  const age = now / 1e3 - t;
+  return age >= -SKEW_SECONDS && age <= STEP_UP_SECONDS + SKEW_SECONDS;
+}
+__name(stepUpFresh, "stepUpFresh");
+var MATRIX2 = {
+  "staff.read": { roles: ["admin", "support"], stepUp: false },
+  "staff.invite": { roles: ["admin", "support"], stepUp: false },
+  "staff.access.ask": { roles: ["admin", "support"], stepUp: false },
+  "staff.roles": { roles: ["admin"], stepUp: true },
+  "staff.grants.read": { roles: ["admin"], stepUp: false },
+  "staff.support.manage": { roles: ["admin"], stepUp: true },
+  "staff.remove": { roles: ["admin"], stepUp: true },
+  "staff.accounts.create": { roles: ["admin"], stepUp: true },
+  "staff.accounts.rename": { roles: ["admin"], stepUp: true },
+  "staff.boxes.build": { roles: ["admin"], stepUp: true },
+  "staff.grants": { roles: ["admin"], stepUp: true },
+  // Read and answer every account's support tickets (routes/tickets.ts).
+  "staff.tickets": { roles: ["admin", "support"], stepUp: false }
+};
+function staffAllowed(role, action2) {
+  return MATRIX2[action2].roles.includes(role);
+}
+__name(staffAllowed, "staffAllowed");
+function needsStepUp(action2) {
+  return MATRIX2[action2].stepUp;
+}
+__name(needsStepUp, "needsStepUp");
+async function staffRoleOf(dir, staffAccount, uid) {
+  if (!uid) return null;
+  const role = await dir.roleOf(staffAccount, uid);
+  if (role === "owner") return "admin";
+  if (!role) return null;
+  return await dir.inGroup(staffAccount, uid, SUPPORT_GROUP) ? "support" : null;
+}
+__name(staffRoleOf, "staffRoleOf");
+async function authorizeStaff(dir, staffAccount, identity, action2) {
+  if (!dir || !staffAccount) throw new HttpError(404, "not found");
+  const role = await staffRoleOf(dir, staffAccount, identity.uid);
+  if (!role) throw new HttpError(404, "not found");
+  if (!staffAllowed(role, action2)) throw new HttpError(403, "forbidden");
+  if (needsStepUp(action2) && !identity.stepUp)
+    throw new HttpError(403, "step-up needed");
+  return role;
+}
+__name(authorizeStaff, "authorizeStaff");
+
 // worker/routes/accounts.ts
 var MAX_OWNED = 5;
 var NAME2 = /^[\p{L}\p{N}][\p{L}\p{N} .,'&()+-]{0,59}$/u;
@@ -24319,13 +24383,53 @@ async function orderRoute(request, ctx, orders, accountId, orderId) {
 __name(orderRoute, "orderRoute");
 var handleAccounts = /* @__PURE__ */ __name((request, ctx) => accountsRoute((c) => ordersFrom(c.checkout ?? {}))(request, ctx), "handleAccounts");
 
+// worker/routes/account-name.ts
+var PATH2 = /^\/api\/(staff\/high\/)?accounts\/(c[0-9a-hjkmnp-tv-z]{5})\/name$/;
+var handleAccountName = /* @__PURE__ */ __name(async (request, ctx) => {
+  const m = PATH2.exec(ctx.url.pathname);
+  if (!m) return null;
+  if (request.method !== "PUT")
+    return json({ error: "method not allowed" }, 405);
+  if (!ctx.dir?.renameAccount) return json({ error: "not connected" }, 404);
+  const [, staff, account2] = m;
+  if (staff)
+    await authorizeStaff(
+      ctx.dir,
+      ctx.staffAccount,
+      ctx.identity,
+      "staff.accounts.rename"
+    );
+  else await authorize(ctx.dir, ctx.identity, account2, "account.rename");
+  let value;
+  try {
+    value = await request.json();
+  } catch {
+    value = null;
+  }
+  const keys = value && typeof value === "object" && !Array.isArray(value) ? Object.keys(value) : [];
+  const name = keys.length === 1 && keys[0] === "name" ? accountName2(value.name) : null;
+  if (!name || / \(c[0-9a-z]{5}\)$/i.test(name))
+    throw new HttpError(
+      400,
+      "Give a name of 1 to 60 letters, digits, spaces or plain punctuation."
+    );
+  await ctx.dir.renameAccount(account2, name);
+  await audit(
+    ctx,
+    account2,
+    staff ? "staff.account.rename" : "account.rename",
+    name
+  );
+  return json({ id: account2, name });
+}, "handleAccountName");
+
 // worker/routes/activity.ts
-var PATH2 = /^\/api\/accounts\/([a-z0-9]{6})\/activity$/;
+var PATH3 = /^\/api\/accounts\/([a-z0-9]{6})\/activity$/;
 var STAFF_ACTIONS = /* @__PURE__ */ new Set(["grant.set", "grant.remove", "order.adopt"]);
 var STAFF_ROW = /^(support\.)?staff\./;
 var BOX_TARGET = /^([bc][0-9a-hjkmnp-tv-z]{5})(?:\/|$)/;
 var handleActivity = /* @__PURE__ */ __name(async (request, ctx) => {
-  const m = PATH2.exec(ctx.url.pathname);
+  const m = PATH3.exec(ctx.url.pathname);
   if (!m) return null;
   const id = m[1];
   if (!ACCOUNT_ID.test(id) || !ctx.dir) return json({ error: "not found" }, 404);
@@ -24366,59 +24470,6 @@ var handleActivity = /* @__PURE__ */ __name(async (request, ctx) => {
     })
   });
 }, "handleActivity");
-
-// worker/staff.ts
-var SUPPORT_GROUP = "staff/support";
-var STEP_UP_PREFIX = "/api/staff/high/";
-var STEP_UP_SECONDS = 15 * 60;
-var SKEW_SECONDS = 60;
-function stepUpFresh(identity, now = Date.now()) {
-  const t = identity.authTime;
-  if (!t || !identity.amr?.includes("hwk")) return false;
-  const age = now / 1e3 - t;
-  return age >= -SKEW_SECONDS && age <= STEP_UP_SECONDS + SKEW_SECONDS;
-}
-__name(stepUpFresh, "stepUpFresh");
-var MATRIX2 = {
-  "staff.read": { roles: ["admin", "support"], stepUp: false },
-  "staff.invite": { roles: ["admin", "support"], stepUp: false },
-  "staff.access.ask": { roles: ["admin", "support"], stepUp: false },
-  "staff.roles": { roles: ["admin"], stepUp: true },
-  "staff.grants.read": { roles: ["admin"], stepUp: false },
-  "staff.support.manage": { roles: ["admin"], stepUp: true },
-  "staff.remove": { roles: ["admin"], stepUp: true },
-  "staff.accounts.create": { roles: ["admin"], stepUp: true },
-  "staff.boxes.build": { roles: ["admin"], stepUp: true },
-  "staff.grants": { roles: ["admin"], stepUp: true },
-  // Read and answer every account's support tickets (routes/tickets.ts).
-  "staff.tickets": { roles: ["admin", "support"], stepUp: false }
-};
-function staffAllowed(role, action2) {
-  return MATRIX2[action2].roles.includes(role);
-}
-__name(staffAllowed, "staffAllowed");
-function needsStepUp(action2) {
-  return MATRIX2[action2].stepUp;
-}
-__name(needsStepUp, "needsStepUp");
-async function staffRoleOf(dir, staffAccount, uid) {
-  if (!uid) return null;
-  const role = await dir.roleOf(staffAccount, uid);
-  if (role === "owner") return "admin";
-  if (!role) return null;
-  return await dir.inGroup(staffAccount, uid, SUPPORT_GROUP) ? "support" : null;
-}
-__name(staffRoleOf, "staffRoleOf");
-async function authorizeStaff(dir, staffAccount, identity, action2) {
-  if (!dir || !staffAccount) throw new HttpError(404, "not found");
-  const role = await staffRoleOf(dir, staffAccount, identity.uid);
-  if (!role) throw new HttpError(404, "not found");
-  if (!staffAllowed(role, action2)) throw new HttpError(403, "forbidden");
-  if (needsStepUp(action2) && !identity.stepUp)
-    throw new HttpError(403, "step-up needed");
-  return role;
-}
-__name(authorizeStaff, "authorizeStaff");
 
 // worker/routes/adoptions.ts
 var ORIGIN = "staff-adoption";
@@ -24577,11 +24628,11 @@ async function claimAdoptedOrders(db, uid, accounts, dir) {
 __name(claimAdoptedOrders, "claimAdoptedOrders");
 
 // worker/routes/appearance.ts
-var PATH3 = /^\/api\/claws\/([bc][0-9a-hjkmnp-tv-z]{5})\/(mascot|label)$/;
+var PATH4 = /^\/api\/claws\/([bc][0-9a-hjkmnp-tv-z]{5})\/(mascot|label)$/;
 var LABEL_MAX = 60;
 var names = new Set(Object.keys(mascots_default));
 var handleAppearance = /* @__PURE__ */ __name(async (request, ctx) => {
-  const m = PATH3.exec(ctx.url.pathname);
+  const m = PATH4.exec(ctx.url.pathname);
   if (!m) return null;
   if (request.method !== "PUT")
     return json({ error: "method not allowed" }, 405);
@@ -25266,7 +25317,7 @@ var handleBoxes = /* @__PURE__ */ __name(async (request, ctx) => {
 // worker/routes/connector.ts
 var ACCOUNT2 = "(c[0-9a-hjkmnp-tv-z]{5})";
 var BOX3 = "([bc][0-9a-hjkmnp-tv-z]{5})";
-var PATH4 = new RegExp(`^/api/accounts/${ACCOUNT2}/boxes/${BOX3}/connector$`);
+var PATH5 = new RegExp(`^/api/accounts/${ACCOUNT2}/boxes/${BOX3}/connector$`);
 var CONNECTED_MS = 3 * 60 * 1e3;
 var BadRequest3 = class extends Error {
   static {
@@ -25347,7 +25398,7 @@ async function change(request) {
 }
 __name(change, "change");
 var handleConnectorSettings = /* @__PURE__ */ __name(async (request, ctx) => {
-  const hit = PATH4.exec(ctx.url.pathname);
+  const hit = PATH5.exec(ctx.url.pathname);
   if (!hit) return null;
   if (!ctx.db || !ctx.dir) return json({ error: "not connected" }, 404);
   const [, accountId, boxId] = hit;
@@ -26468,10 +26519,10 @@ var handleStepUp = /* @__PURE__ */ __name(async (request, ctx) => {
 }, "handleStepUp");
 
 // worker/routes/support.ts
-var PATH5 = /^\/api\/claws\/([bc][0-9a-hjkmnp-tv-z]{5})\/support$/;
+var PATH6 = /^\/api\/claws\/([bc][0-9a-hjkmnp-tv-z]{5})\/support$/;
 var WEEK = 7 * 24 * 60 * 60 * 1e3;
 var handleSupport = /* @__PURE__ */ __name(async (request, ctx) => {
-  const match = PATH5.exec(ctx.url.pathname);
+  const match = PATH6.exec(ctx.url.pathname);
   if (!match) return null;
   if (!ctx.dir || !ctx.db) return json({ error: "not connected" }, 404);
   const record = parseClaws(await ctx.claws.get("claws")).find(
@@ -27088,9 +27139,9 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
 }, "handleTeam");
 
 // worker/routes/ticket-access.ts
-var PATH6 = /^\/api\/claws\/([bc][0-9a-hjkmnp-tv-z]{5})\/ticket-access$/;
+var PATH7 = /^\/api\/claws\/([bc][0-9a-hjkmnp-tv-z]{5})\/ticket-access$/;
 var handleTicketAccess = /* @__PURE__ */ __name(async (request, ctx) => {
-  const m = PATH6.exec(ctx.url.pathname);
+  const m = PATH7.exec(ctx.url.pathname);
   if (!m) return null;
   if (!ctx.dir || !ctx.db) return json({ error: "not connected" }, 404);
   const box3 = m[1];
@@ -27912,7 +27963,8 @@ var routes = [
   handleConnectorSettings,
   handleMeAccount,
   handleLocalGateways,
-  handleAppearance
+  handleAppearance,
+  handleAccountName
 ];
 var MAX_BODY3 = 8 * 1024;
 var MAX_IMPORT_DONE_BODY = 32 * 1024;

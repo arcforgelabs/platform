@@ -81,6 +81,7 @@ describe('PUT /api/accounts/:id/name', () => {
     expect((await put(OWNER, { name: '' })).status).toBe(400)
     expect((await put(OWNER, { name: 'x'.repeat(61) })).status).toBe(400)
     expect((await put(OWNER, { name: 'A', extra: 1 })).status).toBe(400)
+    expect((await put(OWNER, { name: 'Acme (c9zzzz)' })).status).toBe(400)
     expect([403, 404]).toContain(
       (await put(OWNER, { name: 'Other' }, '/api/accounts/c9zzzz/name')).status
     )

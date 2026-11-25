@@ -40,12 +40,18 @@ export const handleAccountName: Route = async (request, ctx) => {
     keys.length === 1 && keys[0] === 'name'
       ? accountName((value as { name: unknown }).name)
       : null
-  if (!name)
+  // A name that ends like " (c7k2mq)" would look like a second account ID.
+  if (!name || / \(c[0-9a-z]{5}\)$/i.test(name))
     throw new HttpError(
       400,
       'Give a name of 1 to 60 letters, digits, spaces or plain punctuation.'
     )
   await ctx.dir.renameAccount(account, name)
-  await audit(ctx, account, 'account.rename', name)
+  await audit(
+    ctx,
+    account,
+    staff ? 'staff.account.rename' : 'account.rename',
+    name
+  )
   return json({ id: account, name })
 }

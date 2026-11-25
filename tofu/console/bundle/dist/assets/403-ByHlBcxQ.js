@@ -1,0 +1,1 @@
+import{t as e}from"./forbidden-DdiaMQJy.js";var t=e;export{t as component};
