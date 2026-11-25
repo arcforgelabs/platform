@@ -29,8 +29,8 @@ describe('Appearance', () => {
     )
   })
 
-  it('sets the agent card picture on this device', async () => {
-    const s = await renderRoute('/settings/appearance', {})
+  it('sets the agent card picture on this device, in Settings > Agents', async () => {
+    const s = await renderRoute('/settings/agents', {})
     await expect
       .element(s.getByRole('radio', { name: 'Pixel art' }))
       .toHaveAttribute('aria-checked', 'true')

@@ -72,6 +72,9 @@ export const sidebarData: SidebarData = {
         { title: 'Integrations', url: '/settings/integrations', icon: Plug },
         // Team sits in Settings, as the Blacksmith console (Samuel, 25 Nov).
         { title: 'Team', url: '/team', icon: Users },
+        // Each product's settings, under the product's own rail icon and
+        // name (Samuel, 25 Nov 2026).
+        { title: 'Agents', url: '/settings/agents', icon: Bot },
       ],
     },
   ],

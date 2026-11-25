@@ -23,8 +23,8 @@ const modes: { value: ThemeMode; label: string }[] = [
   { value: 'dark', label: 'Dark' },
 ]
 
-// Appearance: light or dark mode on the Arc Forge theme, then the agent card
-// picture. Both apply at once and stay on this device.
+// Appearance: light or dark mode on the Arc Forge theme. It applies at once
+// and stays on this device. The agent card picture is in Settings > Agents.
 export function AppearanceForm() {
   const { mode, setMode } = useTheme()
   return (
@@ -75,9 +75,6 @@ export function AppearanceForm() {
             </div>
           }
         />
-      </SettingsCard>
-      <SettingsCard>
-        <AgentPictures />
       </SettingsCard>
     </>
   )
@@ -165,7 +162,7 @@ function PicturePreview({ picture }: { picture: AgentPicture }) {
 
 // The picture on each agent card. The OpenClaw profile picture needs each box
 // to report it first, so it is shown but not yet selectable.
-function AgentPictures() {
+export function AgentPictures() {
   const picture = useAgentPicture()
   const blobs = useBlobMotion()
   return (
