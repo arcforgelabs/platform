@@ -36,6 +36,8 @@ export type Claw = {
   name: string
   label: string
   url: string
+  // The box's account; none for a legacy box.
+  account?: string
   status?: string
   version?: string
   // The latest status checks of the box, oldest first, at most CHECKS_MAX

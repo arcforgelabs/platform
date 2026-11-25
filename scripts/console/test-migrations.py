@@ -61,7 +61,7 @@ class Migrations(unittest.TestCase):
         m.apply(self.query, live)
         m.apply(self.query, self.entries)
         names = [r[0] for r in self.db.execute("SELECT name FROM d1_migrations ORDER BY id")]
-        self.assertEqual(names[-1], "0022_box_connector.sql")
+        self.assertEqual(names[names.index("0021_ticket_agent_access.sql") + 1], "0022_box_connector.sql")
         self.assertEqual(names, [n for n, _ in self.entries])
 
     def test_the_manifest_lists_every_migration_file(self):

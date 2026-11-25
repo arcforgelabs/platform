@@ -9,6 +9,7 @@ export type { Role }
 export type Permission =
   | 'account.read'
   | 'account.close'
+  | 'account.rename'
   | 'members.read'
   | 'members.invite'
   | 'members.remove'
@@ -35,6 +36,7 @@ export type Permission =
 const MATRIX: Record<Permission, readonly Role[]> = {
   'account.read': ['owner', 'admin', 'member'],
   'account.close': ['owner'],
+  'account.rename': ['owner', 'admin'],
   'members.read': ['owner', 'admin', 'member'],
   'members.invite': ['owner', 'admin'],
   'members.remove': ['owner', 'admin'],

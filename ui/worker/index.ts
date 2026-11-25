@@ -37,6 +37,7 @@ import {
   type AccountsDirectory,
   type KeycloakEnv,
 } from './keycloak'
+import { handleAccountName } from './routes/account-name'
 import { handleAccounts } from './routes/accounts'
 import { handleActivity } from './routes/activity'
 import { claimAdoptedOrders, handleAdoptions } from './routes/adoptions'
@@ -121,6 +122,7 @@ const routes: Route[] = [
   handleMeAccount,
   handleLocalGateways,
   handleAppearance,
+  handleAccountName,
 ]
 
 const MAX_BODY = 8 * 1024

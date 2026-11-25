@@ -2,6 +2,9 @@
 // agent's pixel mascot from the card's menu. Everyone on the box then sees it.
 //
 //   PUT /api/claws/:box/mascot  {mascot}   one of the 20 mascot names
+//   PUT /api/claws/:box/label   {label}    the agent's name, 1 to 60
+//                                          characters; null goes back to
+//                                          the inventory name
 //
 // The Worker gives each box a mascot when it is first listed
 // (agent-appearance.ts); this changes that saved choice.
@@ -11,11 +14,12 @@ import { authorizeBox, HttpError } from '../authz'
 import { parseClaws } from '../claws'
 import { json, type Route } from './context'
 
-const MASCOT = /^\/api\/claws\/([bc][0-9a-hjkmnp-tv-z]{5})\/mascot$/
+const PATH = /^\/api\/claws\/([bc][0-9a-hjkmnp-tv-z]{5})\/(mascot|label)$/
+const LABEL_MAX = 60
 const names = new Set(Object.keys(mascotSprites))
 
 export const handleAppearance: Route = async (request, ctx) => {
-  const m = MASCOT.exec(ctx.url.pathname)
+  const m = PATH.exec(ctx.url.pathname)
   if (!m) return null
   if (request.method !== 'PUT')
     return json({ error: 'method not allowed' }, 405)
@@ -37,13 +41,41 @@ export const handleAppearance: Route = async (request, ctx) => {
   } catch {
     value = null
   }
-  const mascot =
+  const one =
     typeof value === 'object' &&
     value !== null &&
     !Array.isArray(value) &&
     Object.keys(value).length === 1
-      ? (value as { mascot?: unknown }).mascot
-      : undefined
+      ? (value as Record<string, unknown>)
+      : {}
+  if (m[2] === 'label') {
+    const given = one.label
+    // Shown as written: only spaces at the ends go, and no control or
+    // invisible format characters (Samuel, 25 Nov 2026: names keep their case and symbols).
+    const label = typeof given === 'string' ? given.trim() : given
+    if (
+      !('label' in one) ||
+      (label !== null &&
+        (typeof label !== 'string' ||
+          label.length > LABEL_MAX ||
+          /[\p{Cc}\p{Cf}]/u.test(label)))
+    )
+      return json(
+        {
+          error: `send {"label": <a name of at most ${LABEL_MAX} characters, or null>}`,
+        },
+        400
+      )
+    const saved = label || null
+    const done = await ctx.db
+      .prepare('UPDATE agent_appearance SET label = ?1 WHERE box_id = ?2')
+      .bind(saved, record.name)
+      .run()
+    if (!done.meta.changes) return json({ error: 'not found' }, 404)
+    await audit(ctx, record.account!, 'box.label', record.name)
+    return json({ label: saved ?? record.label ?? record.name })
+  }
+  const mascot = one.mascot
   if (typeof mascot !== 'string' || !names.has(mascot))
     return json({ error: 'send {"mascot": <one of the mascot names>}' }, 400)
   // The row exists once the box has been listed, as it is before its card

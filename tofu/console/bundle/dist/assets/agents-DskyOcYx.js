@@ -1,1 +1,0 @@
-import{t as e}from"./jsx-runtime-Wy9s6hX0.js";import{c as t,u as n}from"./index-DXXhbdOF.js";import{t as r}from"./appearance-form-ClRm19nW.js";var i=e();function a(){return(0,i.jsx)(t,{title:`Agents`,children:(0,i.jsx)(n,{children:(0,i.jsx)(r,{})})})}var o=a;export{o as component};
