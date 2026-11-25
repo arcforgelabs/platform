@@ -54,9 +54,9 @@ beforeAll(async () => {
   )) as unknown as D1Database
   for (const file of [
     '0003_account_audit.sql',
-    '0019_box_connector.sql',
     '0020_support_tickets.sql',
     '0021_ticket_agent_access.sql',
+    '0022_box_connector.sql',
   ]) {
     const sql = readFileSync(`worker/migrations/${file}`, 'utf8').replace(
       /^--.*$/gm,

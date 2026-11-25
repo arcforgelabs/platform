@@ -1,4 +1,4 @@
-// The console's two documents per box (migrations/0019_box_connector.sql):
+// The console's two documents per box (migrations/0022_box_connector.sql):
 // the wanted state that people change in the console, and the last report
 // of the box connector. Both sides use these helpers: routes/connector.ts
 // for people, connector-api.ts for the connector.
