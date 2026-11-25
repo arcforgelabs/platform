@@ -88,7 +88,7 @@ class EnsureBox(unittest.TestCase):
         self.assertEqual((grant[2]["provider"], grant[2]["kind"], grant[2]["credential"]), ("openai", "api_key", OPENAI))
         self.assertEqual(put[1], "/v1/admin/policies/box_c235hc")
         body = put[2]
-        self.assertEqual((body["tenantId"], body["monthlyBudgetMicros"], body["budgetMode"]), ("c235hc", 100_000_000, "reserve"))
+        self.assertEqual((body["tenantId"], body["monthlyBudgetMicros"], body["budgetMode"]), ("c235hc", 100_000_000, "soft"))
         self.assertEqual((body["providers"], body["models"]), (BOX_TEMPLATE["providers"], BOX_TEMPLATE["models"]))
         self.assertFalse(body["retainRequestContent"])
         post = [x for x in fake.calls if x[0] == "POST"][0]
@@ -754,8 +754,11 @@ class RotateAdminToken(unittest.TestCase):
 
     def test_the_bundle_compares_the_sha256_of_the_bearer(self):
         bundle = (REPO / "tofu/clawrouter-router/bundle/index.js").read_text()
-        self.assertIn("safeEqual(await sha256Hex(token), expected2)", bundle)
+        self.assertRegex(bundle, r"const actual = (\w+) && expected2 \? await sha256Hex\(\1\) : null;")
+        self.assertIn("!safeEqual(actual, expected2)", bundle)
         self.assertIn("env.CLAWROUTER_ADMIN_TOKEN_SHA256", bundle)
+        # The admin token sign-in form stays closed while Access is set.
+        self.assertIn("if (env.CLAWROUTER_ACCESS_TEAM_DOMAIN || env.CLAWROUTER_ACCESS_AUD) return false;", bundle)
 
 
 if __name__ == "__main__":

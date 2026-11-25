@@ -153,7 +153,7 @@ describe('Staff page', () => {
   it('lets Support find an account by email and read its card', async () => {
     const paths: string[] = []
     vi.stubGlobal('fetch', async (url: string) => {
-      paths.push(url)
+      if (url.startsWith('/api/staff/accounts')) paths.push(url)
       if (url.startsWith('/api/staff/accounts?'))
         return Response.json({
           accounts: [{ id: 'c7k2mq', name: 'Acme' }],

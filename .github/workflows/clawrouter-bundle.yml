@@ -37,7 +37,10 @@ jobs:
         node-version: 24
     - name: Build the release that RELEASE names and compare
       run: scripts/clawrouter/check-bundle.sh tofu/clawrouter-router/bundle "$RUNNER_TEMP/clawrouter-edge"
+    # Also when the compare fails: a new RELEASE is committed from this
+    # artifact (tofu/clawrouter-router README, release upgrade).
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      if: ${{ !cancelled() }}
       with:
         name: clawrouter-edge-bundle
         path: ${{ runner.temp }}/clawrouter-edge

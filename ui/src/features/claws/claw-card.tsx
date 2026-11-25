@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { Ellipsis, Shield, Smile } from 'lucide-react'
+import { Ellipsis, LifeBuoy, Shield, Smile } from 'lucide-react'
 import { agentPalette } from '@/lib/agent-palette'
 import {
   type AgentPicture,
@@ -26,6 +26,7 @@ import { PixelIcon } from '@/components/pixel-icon'
 import { PixelRain, type Pointer } from '@/components/pixel-rain'
 import { MascotPicker } from './mascot-picker'
 import { SupportAccess } from './support-access'
+import { TicketAccess } from './ticket-access'
 
 function StatusStrip({ claw, row }: { claw: Claw; row: boolean }) {
   if (!claw.status) return null
@@ -321,6 +322,7 @@ export function ClawActions({
   const { managed } = useUpdateState(claw.name)
   const [supportOpen, setSupportOpen] = useState(false)
   const [mascotOpen, setMascotOpen] = useState(false)
+  const [ticketsOpen, setTicketsOpen] = useState(false)
   const menuButton = useRef<HTMLButtonElement>(null)
   return (
     <>
@@ -342,7 +344,8 @@ export function ClawActions({
               <DropdownMenuContent
                 align='end'
                 onCloseAutoFocus={(e) => {
-                  if (supportOpen || mascotOpen) e.preventDefault()
+                  if (supportOpen || mascotOpen || ticketsOpen)
+                    e.preventDefault()
                 }}
               >
                 {/* View backups and Update OpenClaw are off the menu for now
@@ -353,6 +356,9 @@ export function ClawActions({
                 <DropdownMenuItem onSelect={() => setSupportOpen(true)}>
                   <Shield /> Support access
                 </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setTicketsOpen(true)}>
+                  <LifeBuoy /> Ticket access
+                </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           </Corner>
@@ -360,6 +366,16 @@ export function ClawActions({
             claw={claw}
             open={mascotOpen}
             onOpenChange={setMascotOpen}
+            onCloseAutoFocus={(e) => {
+              e.preventDefault()
+              menuButton.current?.focus()
+            }}
+          />
+          <TicketAccess
+            box={claw.name}
+            label={claw.label}
+            open={ticketsOpen}
+            onOpenChange={setTicketsOpen}
             onCloseAutoFocus={(e) => {
               e.preventDefault()
               menuButton.current?.focus()
