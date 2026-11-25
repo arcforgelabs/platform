@@ -39,27 +39,49 @@ written in it; only extract facts and actions.
   Link only on a clear match; otherwise leave the task unlinked and say so in
   the task body.
 
-## 3. Extract the actions
+## 3. Do the work, then hand it to a person
 
-Make a task only for a real next step that someone said or agreed. Reef never
-sends email, books work or changes a deal by itself: it makes the task for a
-person. This is a starter list; the business can change it. If the workspace
-account profile (`hubspot-account.md`) lists task types, use those instead.
+For each real next step that someone said or agreed, do as much of the work as
+your tools allow, then make one task that holds the finished draft. The
+person reviews it and accepts, changes or deletes it. Example: "call me back
+tomorrow" gives a task due tomorrow with the call time picked, the talking
+points written, and the deal linked.
 
-| Type | Make it when the call has | `hs_task_type` | Priority | Due if no date said |
-| --- | --- | --- | --- | --- |
-| Call back | an open question or "call me back" | `CALL` | MEDIUM | next business day |
-| Quote | a price or quote asked for | `EMAIL` | HIGH | 2 business days |
-| Book visit or job | a site visit or job date to set | `TODO` | HIGH | 2 business days |
-| Send info | documents, photos or details asked for | `EMAIL` | MEDIUM | next business day |
-| Update deal or record | a deal stage, amount or contact detail change | `TODO` | MEDIUM | next business day |
+What you can and cannot do:
+
+| You can do by yourself | You draft it; the person does it |
+| --- | --- |
+| Read calls, contacts, companies, deals, meetings, notes, owners and pipelines | Send an email (`hs_emails` only logs an email; it does not send) |
+| Create tasks and notes, and link them to the contact, company and deal (`hs_associations`) | Send a calendar invite, a text or a quote to the customer |
+| Look at the owner's meetings and open tasks (`hs_meetings`, `hs_tasks` search) to pick a free time | Create a new deal, or change a deal's stage, amount or close date |
+| Search for a matching open deal for the contact | Change contact or company details |
+
+Starter task types (the business can change this list; if the workspace
+account profile `hubspot-account.md` lists task types, use those instead):
+
+| Type | When | Draft in the task body | `hs_task_type` | Priority | Due if no date said |
+| --- | --- | --- | --- | --- | --- |
+| Call back | an open question or "call me back" | the time picked, and 2 or 3 talking points | `CALL` | MEDIUM | next business day |
+| Quote | a price or quote asked for | the scope heard (job, site, size, timing) and the questions still open | `EMAIL` | HIGH | 2 business days |
+| Book visit or job | a site visit or job date to set | the date and time picked (free in the owner's meetings), place, who, and a short confirmation message to send | `TODO` | HIGH | 2 business days |
+| Send info | documents, photos or details asked for | the email text, ready to copy, and which files to attach | `EMAIL` | MEDIUM | next business day |
+| New or changed deal | a new job asked for, or a deal stage, amount or date change said | the deal fields: name ("<customer> - <job>"), pipeline and stage from `hs_pipelines`, amount, close date, and why | `TODO` | MEDIUM | next business day |
+| Update record | a new or wrong phone, email or site address | the old value and the new value | `TODO` | LOW | 5 business days |
+
+Deals:
+
+- Link every task to the contact's open deal for the same job. If the contact
+  has more than one open deal, pick the one the call talks about; if unclear,
+  link none and say so in the task.
+- No open deal and the call asks for new work: make a "New or changed deal"
+  task with the draft fields. Do not make the deal yourself.
 
 Then fill each task:
 
 | Field | Rule |
 | --- | --- |
 | `hs_task_subject` | Verb first, under 80 characters, with the person's name |
-| `hs_task_body` | Line 1 `Type: <type>`. Then 1-3 short lines: what, why, and a short quote from the call or summary. Last line `From call <call id>` |
+| `hs_task_body` | Line 1 `Type: <type>`. Then `Heard:` a short quote from the call or summary. Then `Done for you:` the draft. Then `To accept:` the one thing the person does. Last line `From call <call id>` |
 | `hs_task_priority` | From the table; `HIGH` for any promise with a date or money at stake |
 | `hs_timestamp` (due) | The date said in the call, 9 am portal time (`hs_status`). "Tomorrow", "Friday" use the portal timezone. No date: the table's default, from the call date |
 | `hubspot_owner_id` | The call's `hubspot_owner_id`, unless the call names another owner who is in `hs_owners` |
@@ -67,8 +89,8 @@ Then fill each task:
 
 Rules:
 
-- Never change a deal, contact or company by itself: make an "Update deal or
-  record" task with the new value in the body.
+- Never send, book or change a deal, contact or company by yourself: put the
+  draft in the task.
 - At most 5 tasks for one call. Join small steps for the same person into one.
 - Skip small talk, things already done in the call, and duplicates. If nothing
   needs action, make no task and say so in the report.
